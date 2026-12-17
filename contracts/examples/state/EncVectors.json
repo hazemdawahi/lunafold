@@ -1,0 +1,36 @@
+{
+  "vectors": [
+    {
+      "name": "short",
+      "input": "/Users/sam/Projects/lunafold",
+      "output": "-Users-sam-Projects-lunafold"
+    },
+    {
+      "name": "long-ascii-250",
+      "input": "/Users/sam/Projects/abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij",
+      "output": "-Users-sam-Projects-abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij-hfjxxa",
+      "linuxFallback": "-Users-sam-Projects-abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdef-b84bcd5cbbb6e8a4"
+    },
+    {
+      "name": "e-acute-nfc",
+      "input": "/Users/sam/Projects/café",
+      "output": "-Users-sam-Projects-caf-"
+    },
+    {
+      "name": "e-acute-nfd",
+      "input": "/Users/sam/Projects/café",
+      "output": "-Users-sam-Projects-cafe-"
+    },
+    {
+      "name": "emoji-non-bmp",
+      "input": "/Users/sam/Projects/🚀app",
+      "output": "-Users-sam-Projects---app"
+    },
+    {
+      "name": "hash-min-int32",
+      "input": "/Users/sam/Projects/klmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrst/xBFJOYUWV",
+      "output": "-Users-sam-Projects-klmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrst-zik0zk",
+      "linuxFallback": "-Users-sam-Projects-klmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnopqrstklmnop-5fefa5e4f1444ee8"
+    }
+  ]
+}

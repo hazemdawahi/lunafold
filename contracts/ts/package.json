@@ -1,0 +1,25 @@
+{
+  "name": "@lunafold/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lunafold protocol v1: wire types and constants, the FilesService and MachineProvider seams, and schema conformance tests",
+  "exports": {
+    ".": "./src/index.ts",
+    "./files-service": "./src/files-service.ts",
+    "./machine-provider": "./src/machine-provider.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && vitest run"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

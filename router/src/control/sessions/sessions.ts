@@ -1,0 +1,775 @@
+// Session registry, desired runner, leases and the prompt queue (modes.md §3–§7, §9; stream.md §8.5).
+import {
+  DEFAULTS,
+  type CanonicalEvent,
+  type CanonicalEventInput,
+  type ContinuationReason,
+  type GrantReason,
+  type PausedReason,
+  type ResumeFrom,
+  type RevokeReason,
+  type RunnerKind,
+  type SessionSummary,
+  type Settings,
+  type Where,
+} from "../../../../contracts/ts/src/index.ts";
+import { FilesError } from "../../../../contracts/ts/src/files-service.ts";
+import { isRecord } from "../../lib/json.ts";
+import { sha256HexSync } from "../../lib/sha256.ts";
+import type { Db } from "../db.ts";
+import type { Devices, StoredDevice } from "../devices.ts";
+import { AGENT_NS, type FilesEngine } from "../files/engine.ts";
+import type { Hub, OutMsg } from "../hub.ts";
+import type { Machine } from "../machine.ts";
+import type { Warnings } from "../warnings.ts";
+import { Events } from "./events.ts";
+import { detailOf, leaseView, SessionStore, stripQueue, summaryOf, type SessionRec } from "./model.ts";
+
+export interface SessionsHost {
+  readonly db: Db;
+  readonly hub: Hub;
+  readonly devices: Devices;
+  readonly machine: Machine;
+  readonly files: FilesEngine;
+  readonly warnings: Warnings;
+  settings(): Settings;
+  statusChanged(): void;
+}
+
+/** `wait` (modes.md §4): the machine is the runner, but the laptop holding a `metadata` session's state uploads it first. */
+export type Desired = { kind: "device"; device: StoredDevice } | { kind: "paused"; reason: PausedReason } | { kind: "wait"; device: StoredDevice };
+type Derived = NonNullable<SessionRec["derived"]>;
+
+const BUSY = new Set(["running", "awaiting_permission"]);
+const ERROR_REASONS = new Set(["resume_failed", "session_not_found", "sync_timeout", "agent_start_failed", "agent_crashed", "install_failed", "create_failed", "internal"]);
+const CLOSED_INPUTS_MAX = 500;
+const TURN_PROMPTS_MAX = 8;
+
+const paused = (reason: PausedReason): Desired => ({ kind: "paused", reason });
+const target = (device: StoredDevice): Desired => ({ kind: "device", device });
+const authMissing = (d: StoredDevice, agent: string) => d.agents.some((a) => a.agent === agent && a.kind === "none");
+
+const CONTINUATION_OF: Record<RevokeReason, ContinuationReason> = {
+  bring_back: "bring_back",
+  mode_change: "mode_change",
+  return_to_laptop: "return_to_laptop",
+  resize: "resize",
+  stop: "shutdown",
+  owner: "owner",
+};
+const GRANT_AFTER: Partial<Record<RevokeReason, GrantReason>> = {
+  bring_back: "bring_back",
+  mode_change: "mode_change",
+  return_to_laptop: "return_to_laptop",
+};
+
+export class Sessions {
+  readonly store: SessionStore;
+  readonly events: Events;
+  private dirty = new Set<string>();
+  private removed = new Set<string>();
+  private allDirty = false;
+  /** Live ephemeral batches per session (stream.md §8.1): memory only, lost on hibernation. */
+  private ring = new Map<string, { at: number; count: number; msg: OutMsg }[]>();
+
+  constructor(private readonly host: SessionsHost) {
+    this.store = new SessionStore(host.db);
+    this.events = new Events(host.db);
+  }
+
+  reset(): void {
+    this.store.reset();
+    this.dirty.clear();
+    this.removed.clear();
+  }
+
+  // -- lookup ---------------------------------------------------------------------------------
+
+  get(id: string): SessionRec | null {
+    return this.store.get(id);
+  }
+
+  /** A registered session (not a web `req_…` request); `404 session_not_found` otherwise. */
+  require(id: string): SessionRec {
+    const s = this.store.get(id);
+    if (s === null || s.request !== null) throw new FilesError("session_not_found", "no such session", { sessionId: id });
+    return s;
+  }
+
+  sessions(): SessionRec[] {
+    return this.store.list().filter((s) => s.request === null);
+  }
+
+  touch(s: SessionRec, at: number): void {
+    s.updatedAt = at;
+    this.store.save(s);
+    this.dirty.add(s.sessionId);
+  }
+
+  remove(id: string): void {
+    this.store.delete(id);
+    this.events.deleteSession(id);
+    this.ring.delete(id);
+    this.removed.add(id);
+    this.dirty.delete(id);
+  }
+
+  markAll(): void {
+    this.allDirty = true;
+  }
+
+  dropOutbox(deviceId: string, msgId: string): void {
+    this.host.hub.drop(deviceId, msgId);
+  }
+
+  dropOutboxWhere(deviceId: string, pred: (m: OutMsg) => boolean): void {
+    this.host.hub.dropWhere(deviceId, pred);
+  }
+
+  connected(deviceId: string): boolean {
+    return this.host.hub.connected(deviceId);
+  }
+
+  push(deviceId: string, msg: OutMsg): string {
+    return this.host.hub.push(deviceId, msg);
+  }
+
+  referencesBlob(sid: string, sha256: string): boolean {
+    const s = this.store.get(sid);
+    if (s === null) return false;
+    if (s.queue.some((q) => JSON.stringify(q.content).includes(sha256))) return true;
+    return this.events.referencesBlob(sid, sha256);
+  }
+
+  // -- presence -------------------------------------------------------------------------------
+
+  online(d: StoredDevice | null, at: number): boolean {
+    return d !== null && d.revokedAt === null && this.host.hub.online(d.deviceId, d.closedAt, at);
+  }
+
+  present(d: StoredDevice | null, at: number): boolean {
+    return d !== null && d.kind === "laptop" && d.awake && this.online(d, at);
+  }
+
+  homeLaptop(s: SessionRec): StoredDevice | null {
+    const h = s.homeLaptopId === null ? null : this.host.devices.get(s.homeLaptopId);
+    if (h !== null && h.revokedAt === null && h.kind === "laptop") return h;
+    return this.host.devices.primaryLaptop();
+  }
+
+  private deviceWhere(id: string | null): Where {
+    if (id === null) return "none";
+    const d = this.host.devices.get(id);
+    return d === null ? "none" : d.kind === "machine" ? "cloud" : "laptop";
+  }
+
+  // -- modes.md §3–§4 -------------------------------------------------------------------------
+
+  busy(s: SessionRec): boolean {
+    return s.lease !== null && s.holderReported && s.holderState !== null && BUSY.has(s.holderState);
+  }
+
+  needsRunner(s: SessionRec): boolean {
+    if (s.request !== null) return s.request.state === "pending" || s.request.state === "starting";
+    if (s.queue.length > 0 || s.pendingContinuation?.needed === true) return true;
+    if (s.nextGrantReason === "bring_back" || s.nextGrantReason === "return_to_laptop") return true;
+    if (this.busy(s)) return true;
+    return s.lease?.revoke?.when === "turn_end" && s.lease.revoke.reason === "return_to_laptop";
+  }
+
+  desired(s: SessionRec, at: number): Desired {
+    const mode = this.host.settings().mode;
+    const home = this.homeLaptop(s);
+    if (s.attached !== null && mode !== "cloud") {
+      const a = this.host.devices.get(s.attached.deviceId);
+      if (this.present(a, at)) {
+        const tui = s.lease !== null && s.lease.holderDeviceId === a!.deviceId && s.lease.kind === "tui";
+        if (!s.attached.wrapped && !tui) return paused("open_in_stale_terminal");
+        return this.laptopTarget(a!, s);
+      }
+    }
+    if (mode === "laptop") return this.present(home, at) ? this.laptopTarget(home!, s) : paused("laptop_away");
+    if (mode === "auto" && this.present(home, at)) return this.laptopTarget(home!, s);
+    return this.machineTarget(s, at);
+  }
+
+  private laptopTarget(l: StoredDevice, s: SessionRec): Desired {
+    return authMissing(l, s.agent) ? paused("agent_auth_missing") : target(l);
+  }
+
+  private machineTarget(s: SessionRec, at: number): Desired {
+    const m = this.host.machine;
+    const device = this.host.devices.machine();
+    if (!m.configured() || device === null) return paused("machine_not_configured");
+    const state = m.state(at);
+    if (state === "failed") return paused("machine_start_failed");
+    if (state === "offline") return paused("machine_offline");
+    if (s.request === null && s.stateSync === "metadata") {
+      const holder = this.host.devices.get(s.registeredByDeviceId ?? s.homeLaptopId ?? "");
+      if (!this.online(holder, at)) return paused("state_unavailable");
+      return { kind: "wait", device };
+    }
+    if (m.budgetExceeded(at)) return paused("budget_exceeded");
+    if (authMissing(device, s.agent)) return paused("agent_auth_missing");
+    return target(device);
+  }
+
+  derive(s: SessionRec, at: number): Derived {
+    const where = this.deviceWhere(s.lease?.holderDeviceId ?? s.lastHolderDeviceId);
+    if (s.errorReason !== null) return { state: "error", pausedReason: null, where };
+    if (this.needsRunner(s)) {
+      if (s.stickyPause !== null) return { state: "paused", pausedReason: s.stickyPause, where };
+      const d = this.desired(s, at);
+      if (d.kind === "paused") return { state: "paused", pausedReason: d.reason, where };
+      if (s.lease === null || s.lease.status !== "active" || !s.holderReported) return { state: "handoff", pausedReason: null, where };
+    }
+    if (s.lease !== null && s.holderReported && s.holderState === "awaiting_permission") return { state: "awaiting_permission", pausedReason: null, where };
+    if (s.lease !== null && s.holderReported && s.holderState === "running") return { state: "running", pausedReason: null, where };
+    return { state: "idle", pausedReason: null, where };
+  }
+
+  /** Current heads as a ResumeFrom (modes.md §5.2 step 1). */
+  heads(s: SessionRec): ResumeFrom {
+    const files = this.host.files;
+    const agent = files.nsRow(AGENT_NS);
+    const space = files.nsRow(s.spaceId);
+    const t = agent === null ? null : files.tree.get(AGENT_NS, `sessions/${s.sessionId}/transcript.jsonl`);
+    return {
+      agentSeq: agent?.head_seq ?? 0,
+      spaceSeqs: space === null ? {} : { [space.id]: space.head_seq },
+      transcript: t !== null && t.kind === "file" ? { version: t.version, size: t.size, contentId: t.contentId ?? "" } : null,
+    };
+  }
+
+  // -- router events (stream.md §8.5) ---------------------------------------------------------
+
+  emit(s: SessionRec, type: CanonicalEventInput["type"], key: string, data: Record<string, unknown>, at: number): CanonicalEvent | null {
+    const input = { eventKey: key, type, ts: at, contentHash: sha256HexSync(JSON.stringify(data)), data } as unknown as CanonicalEventInput;
+    const r = this.events.insert(s, input, "router", s.epoch, at);
+    if (r.event !== null) {
+      this.broadcast(s, [r.event]);
+      this.applyEvent(s, r.event, at);
+    }
+    return r.event;
+  }
+
+  broadcast(s: SessionRec, events: CanonicalEvent[]): void {
+    if (events.length > 0) this.host.hub.toSessionViewers(s.sessionId, { type: "session.events", sessionId: s.sessionId, events, replay: null });
+  }
+
+  /** Registry side effects of a newly inserted canonical event (stream.md §8.5 items 4). */
+  applyEvent(s: SessionRec, e: CanonicalEvent, at: number): void {
+    const d = e.data as unknown as Record<string, unknown>;
+    s.lastActivityAt = Math.max(s.lastActivityAt, at);
+    switch (e.type) {
+      case "permission.requested": {
+        const id = d["requestId"] as string;
+        if (!s.closedInputs.includes(id) && !s.permissions.some((p) => p.requestId === id)) {
+          s.permissions.push({ requestId: id, toolCall: d["toolCall"] as never, options: (d["options"] as never) ?? [], requestedAt: at, seq: e.seq });
+        }
+        break;
+      }
+      case "elicitation.requested": {
+        const id = d["requestId"] as string;
+        if (!s.closedInputs.includes(id) && !s.elicitations.some((p) => p.requestId === id)) {
+          s.elicitations.push({
+            requestId: id,
+            message: String(d["message"] ?? ""),
+            requestedSchema: d["requestedSchema"] as never,
+            toolCallId: (d["toolCallId"] as string | null) ?? null,
+            requestedAt: at,
+            seq: e.seq,
+          });
+        }
+        break;
+      }
+      case "permission.resolved":
+        s.permissions = s.permissions.filter((p) => p.requestId !== d["requestId"]);
+        break;
+      case "elicitation.resolved":
+        s.elicitations = s.elicitations.filter((p) => p.requestId !== d["requestId"]);
+        break;
+      case "turn.started": {
+        const turnId = String(d["turnId"] ?? "");
+        const promptId = typeof d["promptId"] === "string" ? d["promptId"] : null;
+        s.currentTurn = { turnId, startedAt: e.ts, promptId };
+        if (promptId !== null) {
+          const i = s.queue.findIndex((q) => q.promptId === promptId);
+          if (i >= 0) {
+            s.turnPrompts[turnId] = stripQueue(s.queue[i]!);
+            s.queue.splice(i, 1);
+            const keys = Object.keys(s.turnPrompts);
+            for (const k of keys.slice(0, Math.max(0, keys.length - TURN_PROMPTS_MAX))) delete s.turnPrompts[k];
+          }
+        }
+        break;
+      }
+      case "turn.ended": {
+        const turnId = String(d["turnId"] ?? "");
+        if (s.currentTurn?.turnId === turnId) s.currentTurn = null;
+        const err = d["error"] as { code?: unknown } | null | undefined;
+        if (err?.code === "agent_auth_failed") {
+          // CR-18: the turn's prompt goes back to the head of the queue; the session pauses until the credential works.
+          const prompt = s.turnPrompts[turnId];
+          if (prompt !== undefined && !s.queue.some((q) => q.promptId === prompt.promptId)) s.queue.unshift({ ...prompt, state: "queued" });
+          s.stickyPause = "agent_auth_failed";
+        }
+        delete s.turnPrompts[turnId];
+        this.ring.delete(s.sessionId);
+        break;
+      }
+      case "session.error": {
+        const err = d["error"] as { code?: unknown; message?: unknown; details?: unknown } | undefined;
+        const limit = isRecord(err?.details) ? err.details["limitName"] : undefined;
+        if (err?.code === "insufficient_storage" && limit === "machineSpaceMaxPercent") {
+          // CR-15: the holder releases with its continuation; the session waits for a retry or a mode change.
+          s.stickyPause = "space_too_large";
+          break;
+        }
+        const code = typeof err?.code === "string" && ERROR_REASONS.has(err.code) ? err.code : "internal";
+        s.errorReason = code;
+        s.errorMessage = typeof err?.message === "string" ? err.message.slice(0, 1000) : null;
+        break;
+      }
+      case "acp.update":
+        this.applyUpdate(s, d["update"] as Record<string, unknown>, e.deviceId, at);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private applyUpdate(s: SessionRec, u: Record<string, unknown>, deviceId: string, at: number): void {
+    switch (u["sessionUpdate"]) {
+      case "session_info_update":
+        if (typeof u["title"] === "string") s.agentTitle = u["title"].slice(0, 200);
+        break;
+      case "current_mode_update":
+        if (typeof u["currentModeId"] === "string") s.agentModeId = u["currentModeId"];
+        break;
+      case "usage_update": {
+        const cost = u["cost"] as { amount?: unknown } | null | undefined;
+        const amount = typeof cost?.amount === "number" && Number.isFinite(cost.amount) ? cost.amount : null;
+        if (typeof u["used"] === "number" && typeof u["size"] === "number") s.usage = { used: u["used"], size: u["size"], costUsd: amount };
+        if (amount !== null) {
+          // modes.md §11: API spend of turns billed to an API key on the machine counts against apiSpendDailyMaxUsd.
+          const d = this.host.devices.get(deviceId === "router" ? (s.lease?.holderDeviceId ?? "") : deviceId);
+          const apiKey = d?.kind === "machine" && d.agents.some((a) => a.agent === s.agent && a.kind === "api_key");
+          const delta = amount >= s.costSeen ? amount - s.costSeen : amount;
+          if (apiKey) this.host.machine.addApiCost(delta, at);
+          s.costSeen = amount;
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  // -- ephemeral relay (stream.md §8.1, §8.6) ---------------------------------------------------
+
+  relayEphemeral(s: SessionRec, events: unknown[], at: number): void {
+    const msg: OutMsg = { type: "session.ephemeral", sessionId: s.sessionId, afterSeq: s.lastSeq, events };
+    this.host.hub.toSessionViewers(s.sessionId, msg);
+    const ring = this.ring.get(s.sessionId) ?? [];
+    ring.push({ at, count: events.length, msg });
+    let total = ring.reduce((n, r) => n + r.count, 0);
+    while (ring.length > 0 && (total > DEFAULTS.ephemeralBufferMaxEvents || at - ring[0]!.at > DEFAULTS.ephemeralEventTtlMs)) total -= ring.shift()!.count;
+    this.ring.set(s.sessionId, ring);
+  }
+
+  bufferedEphemeral(sid: string, at: number): OutMsg[] {
+    return (this.ring.get(sid) ?? []).filter((r) => at - r.at <= DEFAULTS.ephemeralEventTtlMs).map((r) => r.msg);
+  }
+
+  // -- leases (modes.md §5) -----------------------------------------------------------------------
+
+  grant(s: SessionRec, device: StoredDevice, reason: GrantReason, at: number, opts: { kind?: RunnerKind; activeInstance?: string | null } = {}): void {
+    const prev = s.lastHolderDeviceId;
+    const continued = s.pendingContinuation?.needed === true;
+    const active = opts.activeInstance !== undefined;
+    s.epoch += 1;
+    const kind = opts.kind ?? "acp";
+    s.lease = {
+      holderDeviceId: device.deviceId,
+      epoch: s.epoch,
+      kind,
+      status: active ? "active" : "granted",
+      grantedAt: at,
+      expiresAt: at + (active ? DEFAULTS.leaseTtlMs : DEFAULTS.leaseGrantAckTimeoutMs),
+      revoke: null,
+      grantMsgId: null,
+    };
+    s.kind = kind;
+    s.holderReported = false;
+    s.holderState = null;
+    s.holderInstanceId = active ? (opts.activeInstance ?? null) : null;
+    if (active) s.lastHolderDeviceId = device.deviceId;
+    if (s.attached !== null && s.attached.deviceId !== device.deviceId) s.attached = null;
+    if (device.kind === "laptop") s.homeLaptopId = device.deviceId;
+    s.nextGrantReason = null;
+    s.resumeFrom ??= this.heads(s);
+    this.host.db.run(
+      "INSERT INTO lease_cwd (space, cwd, device, at) VALUES (?, ?, ?, ?) ON CONFLICT (space, cwd) DO UPDATE SET device = excluded.device, at = excluded.at",
+      s.spaceId,
+      s.cwd,
+      device.deviceId,
+      at,
+    );
+    if (!active) {
+      const lease = leaseView(s)!;
+      const msg: OutMsg =
+        s.request !== null
+          ? { type: "session.create", requestId: s.sessionId, agent: s.agent, spaceId: s.spaceId, cwd: s.cwd, agentModeId: s.request.agentModeId, lease, prompt: s.request.prompt }
+          : { type: "lease.granted", lease, reason, resumeFrom: s.resumeFrom, continuation: s.pendingContinuation, session: summaryOf(s) };
+      if (s.request !== null) {
+        s.request.state = "starting";
+        s.request.updatedAt = at;
+      }
+      s.lease.grantMsgId = this.host.hub.push(device.deviceId, msg);
+    }
+    if (s.request === null && (prev !== device.deviceId || continued)) {
+      this.emit(
+        s,
+        "handoff",
+        `handoff:${s.epoch}`,
+        {
+          from: prev === null ? null : { deviceId: prev, where: this.deviceWhere(prev) },
+          to: { deviceId: device.deviceId, where: device.kind === "machine" ? "cloud" : "laptop" },
+          epoch: s.epoch,
+          reason,
+          continued,
+        },
+        at,
+      );
+    }
+    this.touch(s, at);
+  }
+
+  /** modes.md §5.4 / CR-20: a grant that was never acked is withdrawn; the epoch keeps its value. */
+  withdrawGrant(s: SessionRec, at: number, notify: boolean): void {
+    const l = s.lease;
+    if (l === null) return;
+    if (l.grantMsgId !== null) this.host.hub.retire(l.holderDeviceId, l.grantMsgId, at);
+    if (notify && this.host.hub.connected(l.holderDeviceId)) {
+      this.host.hub.toDevice(l.holderDeviceId, { type: "lease.lost", sessionId: s.sessionId, epoch: l.epoch, reason: "superseded" });
+    }
+    s.lease = null;
+    s.holderInstanceId = null;
+    if (s.request !== null && s.request.state === "starting") s.request.state = "pending";
+    this.touch(s, at);
+  }
+
+  revoke(s: SessionRec, reason: RevokeReason, when: "now" | "turn_end", at: number): void {
+    const l = s.lease;
+    if (l === null) return;
+    const after = GRANT_AFTER[reason];
+    if (l.status === "granted") {
+      this.withdrawGrant(s, at, true);
+      if (after !== undefined) s.nextGrantReason = after;
+      this.touch(s, at);
+      return;
+    }
+    if (l.revoke !== null && (l.revoke.when === "now" || when === "turn_end")) return;
+    l.status = "revoking";
+    l.revoke = { reason, when, sentAt: at };
+    if (l.grantMsgId !== null) this.host.hub.drop(l.holderDeviceId, l.grantMsgId);
+    this.host.hub.push(l.holderDeviceId, {
+      type: "lease.revoke",
+      sessionId: s.sessionId,
+      epoch: l.epoch,
+      reason,
+      when,
+      deadlineMs: when === "now" ? DEFAULTS.revokeDeadlineMs : null,
+    });
+    if (when === "now") this.closeInputs(s);
+    if (after !== undefined) s.nextGrantReason = after;
+    this.touch(s, at);
+  }
+
+  /** CR-19: withdraw a pending `turn_end` revoke; the holder continues (lease.revoke_cancel is acked). */
+  cancelRevoke(s: SessionRec, at: number): void {
+    const l = s.lease;
+    if (l === null || l.revoke === null || l.revoke.when !== "turn_end") return;
+    l.revoke = null;
+    l.status = "active";
+    s.nextGrantReason = null;
+    this.host.hub.dropWhere(l.holderDeviceId, (m) => m.type === "lease.revoke" && m["sessionId"] === s.sessionId && m["epoch"] === l.epoch);
+    this.host.hub.push(l.holderDeviceId, { type: "lease.revoke_cancel", sessionId: s.sessionId, epoch: l.epoch });
+    this.touch(s, at);
+  }
+
+  closeInputs(s: SessionRec): void {
+    const ids = [...s.permissions.map((p) => p.requestId), ...s.elicitations.map((p) => p.requestId)];
+    if (ids.length === 0) return;
+    s.closedInputs = [...s.closedInputs, ...ids].slice(-CLOSED_INPUTS_MAX);
+    s.permissions = [];
+    s.elicitations = [];
+  }
+
+  /** modes.md §7: delivering entries go back to the head of the queue in their original order. */
+  requeueDelivering(s: SessionRec, holder: string | null, onlyUnacked = false): void {
+    const back: SessionRec["queue"] = [];
+    const rest: SessionRec["queue"] = [];
+    for (const q of s.queue) {
+      if (q.state === "delivering" && !(onlyUnacked && q.deliveredAt !== undefined)) {
+        if (holder !== null && q.msgId !== undefined) this.host.hub.drop(holder, q.msgId);
+        const { sentAt: _s, msgId: _m, ...entry } = q;
+        back.push({ ...entry, state: "queued" });
+      } else rest.push(q);
+    }
+    if (back.length > 0) s.queue = [...rest.filter((q) => q.state === "delivering"), ...back, ...rest.filter((q) => q.state !== "delivering")];
+  }
+
+  /** Lease expiry (modes.md §5.5), also used for revoke deadlines, drains and device deletion. */
+  expire(s: SessionRec, at: number, lost: "expired" | "superseded" | "device_revoked", reason: ContinuationReason): void {
+    const l = s.lease;
+    if (l === null) return;
+    const holder = l.holderDeviceId;
+    if (this.busy(s)) {
+      const turnId = s.currentTurn?.turnId ?? null;
+      if (turnId !== null) this.emit(s, "turn.ended", `turn:${turnId}:end`, { turnId, stopReason: "lease_lost", error: null }, at);
+      for (const p of s.permissions) {
+        this.emit(s, "permission.resolved", `perm:${p.requestId}:resolved`, { requestId: p.requestId, outcome: { outcome: "cancelled" }, by: "router", principal: null }, at);
+      }
+      for (const p of s.elicitations) {
+        this.emit(s, "elicitation.resolved", `elic:${p.requestId}:resolved`, { requestId: p.requestId, response: { action: "cancel" }, by: "router", principal: null }, at);
+      }
+      s.pendingContinuation = {
+        needed: true,
+        reason,
+        turnState: s.holderState === "awaiting_permission" ? "awaiting_permission" : "mid_turn",
+        turnId,
+        cutAt: at,
+        fromDeviceId: holder,
+      };
+      s.lostEpochs = [...s.lostEpochs, l.epoch].slice(-20);
+      s.currentTurn = null;
+    } else if (s.queue.some((q) => q.state === "delivering" && q.deliveredEpoch === l.epoch)) {
+      s.pendingContinuation = { needed: true, reason, turnState: "unknown", turnId: null, cutAt: at, fromDeviceId: holder };
+    }
+    this.closeInputs(s);
+    this.requeueDelivering(s, holder);
+    this.host.hub.dropWhere(holder, (m) => m["sessionId"] === s.sessionId && (m["epoch"] === l.epoch || (m["lease"] as { epoch?: number } | undefined)?.epoch === l.epoch));
+    s.resumeFrom = null;
+    s.lease = null;
+    s.holderReported = false;
+    s.holderState = null;
+    s.holderInstanceId = null;
+    if (lost !== "device_revoked" && this.host.hub.connected(holder)) this.host.hub.toDevice(holder, { type: "lease.lost", sessionId: s.sessionId, epoch: l.epoch, reason: lost });
+    this.touch(s, at);
+  }
+
+  // -- prompt delivery (modes.md §7) ----------------------------------------------------------------
+
+  private deliver(s: SessionRec, at: number): void {
+    const l = s.lease;
+    if (l === null || l.status !== "active" || l.revoke !== null || !s.holderReported || s.holderState !== "idle") return;
+    if (l.kind === "tui" && !this.injects(s, l.holderDeviceId)) return;
+    if (s.queue.some((q) => q.state === "delivering")) return;
+    const q = s.queue.find((x) => x.state === "queued");
+    if (q === undefined) return;
+    q.state = "delivering";
+    q.sentAt = at;
+    q.msgId = this.host.hub.push(l.holderDeviceId, { type: "session.prompt", sessionId: s.sessionId, epoch: l.epoch, prompt: stripQueue(q) });
+    this.touch(s, at);
+  }
+
+  /** modes.md §7: a `tui` holder takes prompts only through an attached wrapper with `prompt_injection`. */
+  private injects(s: SessionRec, holderId: string): boolean {
+    const a = s.attached;
+    if (a === null || !a.wrapped || a.deviceId !== holderId) return false;
+    return this.host.devices.get(holderId)?.capabilities.includes("prompt_injection") === true;
+  }
+
+  /** modes.md §4: `session.upload_request {scope: resume}` to the laptop holding the state, once per need. */
+  private requestUpload(s: SessionRec, at: number): void {
+    if (s.uploadRequested === true) return;
+    const owner = s.registeredByDeviceId ?? s.homeLaptopId;
+    if (owner === null || !this.host.hub.connected(owner)) return;
+    this.host.hub.push(owner, { type: "session.upload_request", sessionId: s.sessionId, scope: "resume" });
+    s.uploadRequested = true;
+    this.touch(s, at);
+  }
+
+  /** modes.md §3.2: a mode change clears `space_too_large`. */
+  onModeChange(at: number): void {
+    for (const s of this.store.list()) {
+      if (s.stickyPause !== "space_too_large") continue;
+      s.stickyPause = null;
+      this.touch(s, at);
+    }
+  }
+
+  // -- evaluation (modes.md §4, §9) ---------------------------------------------------------------
+
+  evaluate(s: SessionRec, at: number): void {
+    if (s.request !== null && s.request.state !== "pending" && s.request.state !== "starting") return;
+    const l = s.lease;
+    if (l !== null && l.status === "granted") return;
+    const holder = l === null ? null : this.host.devices.get(l.holderDeviceId);
+    if (l !== null && holder !== null && l.revoke === null) {
+      const mode = this.host.settings().mode;
+      if ((holder.kind === "laptop" && mode === "cloud") || (holder.kind === "machine" && mode === "laptop")) {
+        this.revoke(s, "mode_change", "now", at);
+        return;
+      }
+      if (holder.kind === "machine" && this.host.machine.budgetExceeded(at)) {
+        this.revoke(s, "stop", this.busy(s) ? "turn_end" : "now", at);
+        return;
+      }
+    }
+    if (s.uploadRequested === true && !this.needsRunner(s)) {
+      s.uploadRequested = false;
+      this.store.save(s);
+    }
+    if (s.errorReason !== null || s.stickyPause !== null) return;
+    if (!this.needsRunner(s)) {
+      // handoff.md §5, modes.md §4: in auto, an idle session the machine holds goes back once its home laptop is
+      // present (revoke now, return_to_laptop); the return grant is made although the session needs no runner.
+      if (l !== null && l.status === "active" && l.revoke === null && holder?.kind === "machine" && this.host.settings().mode === "auto" && this.present(this.homeLaptop(s), at)) {
+        this.revoke(s, "return_to_laptop", "now", at);
+      }
+      return;
+    }
+    const d = this.desired(s, at);
+    if (l !== null) {
+      if (d.kind === "device" && d.device.deviceId === l.holderDeviceId) {
+        if (l.revoke?.when === "turn_end" && l.revoke.reason === "return_to_laptop") this.cancelRevoke(s, at);
+        this.deliver(s, at);
+        return;
+      }
+      if (l.revoke !== null) return;
+      if (d.kind === "device" && d.device.kind === "laptop" && holder?.kind === "machine" && this.host.settings().mode === "auto") {
+        this.revoke(s, "return_to_laptop", this.busy(s) ? "turn_end" : "now", at);
+      }
+      return;
+    }
+    if (d.kind === "wait") {
+      this.requestUpload(s, at);
+      if (this.host.machine.state(at) !== "ready") this.host.machine.ensureStarted(at);
+      return;
+    }
+    if (d.kind !== "device") return;
+    const device = d.device;
+    if (device.kind === "machine" && this.host.machine.state(at) !== "ready") {
+      this.host.machine.ensureStarted(at);
+      return;
+    }
+    if (!this.host.hub.connected(device.deviceId)) return;
+    const reason: GrantReason =
+      s.nextGrantReason ?? (s.request !== null ? "new_session" : s.pendingContinuation?.needed === true ? "handoff" : s.queue.length > 0 ? "prompt" : "handoff");
+    this.grant(s, device, reason, at);
+  }
+
+  evaluateAll(at: number): void {
+    for (const s of this.store.list()) this.evaluate(s, at);
+    this.allDirty = true;
+  }
+
+  /** Whether some session wants the machine now (modes.md §8, idle exit). */
+  machineWanted(at: number): boolean {
+    for (const s of this.store.list()) {
+      if (!this.needsRunner(s) || s.errorReason !== null || s.stickyPause !== null) continue;
+      const d = this.desired(s, at);
+      if (d.kind === "wait" || (d.kind === "device" && d.device.kind === "machine")) return true;
+    }
+    return false;
+  }
+
+  machineLeases(): SessionRec[] {
+    const m = this.host.devices.machine();
+    return m === null ? [] : this.store.list().filter((s) => s.lease?.holderDeviceId === m.deviceId);
+  }
+
+  // -- alarm ----------------------------------------------------------------------------------------
+
+  tick(at: number): void {
+    for (const s of this.store.list()) {
+      const l = s.lease;
+      if (l !== null) {
+        if (l.status === "granted" && at >= l.expiresAt) this.withdrawGrant(s, at, false);
+        else if (l.status !== "granted" && at >= l.expiresAt) this.expire(s, at, "expired", "lease_expired");
+        else if (l.revoke?.when === "now" && at >= l.revoke.sentAt + DEFAULTS.revokeDeadlineMs) this.expire(s, at, "superseded", CONTINUATION_OF[l.revoke.reason]);
+      }
+      const stale = s.queue.some((q) => q.state === "delivering" && q.deliveredAt === undefined && q.sentAt !== undefined && at >= q.sentAt + DEFAULTS.promptDeliveryAckTimeoutMs);
+      if (stale) {
+        this.requeueDelivering(s, s.lease?.holderDeviceId ?? null, true);
+        this.touch(s, at);
+      }
+      if (this.events.retain(s, at)) this.touch(s, at);
+    }
+    this.evaluateAll(at);
+  }
+
+  nextDeadline(at: number): number | null {
+    let next = Infinity;
+    let needsPolling = false;
+    for (const s of this.store.list()) {
+      const l = s.lease;
+      if (l !== null) {
+        needsPolling = true;
+        next = Math.min(next, l.expiresAt);
+        if (l.revoke?.when === "now") next = Math.min(next, l.revoke.sentAt + DEFAULTS.revokeDeadlineMs);
+      }
+      for (const q of s.queue) if (q.state === "delivering" && q.deliveredAt === undefined && q.sentAt !== undefined) next = Math.min(next, q.sentAt + DEFAULTS.promptDeliveryAckTimeoutMs);
+      if (this.needsRunner(s)) needsPolling = true;
+    }
+    for (const d of this.host.devices.active()) if (d.closedAt !== null && at - d.closedAt < DEFAULTS.wsCloseGraceMs) next = Math.min(next, d.closedAt + DEFAULTS.wsCloseGraceMs);
+    if (needsPolling) next = Math.min(next, at + DEFAULTS.presenceCheckIntervalMs);
+    return next === Infinity ? null : next;
+  }
+
+  // -- viewers ----------------------------------------------------------------------------------------
+
+  /** Sends sessions.changed / session.changed for changed sessions; returns whether any derived state changed. */
+  flush(at: number): boolean {
+    const ids = this.allDirty ? this.store.list().map((s) => s.sessionId) : [...this.dirty];
+    let changedAny = false;
+    const summaries: SessionSummary[] = [];
+    for (const id of ids) {
+      const s = this.store.get(id);
+      if (s === null) continue;
+      const d = this.derive(s, at);
+      const changed = s.derived === null || s.derived.state !== d.state || s.derived.pausedReason !== d.pausedReason || s.derived.where !== d.where;
+      if (changed) {
+        s.derived = d;
+        this.store.save(s);
+        changedAny = true;
+      }
+      if (!changed && !this.dirty.has(id)) continue;
+      if (s.request !== null) continue;
+      summaries.push(summaryOf(s));
+      this.host.hub.toSessionViewers(id, { type: "session.changed", session: detailOf(s) });
+    }
+    const removed = [...this.removed];
+    if ((summaries.length > 0 || removed.length > 0) && this.host.hub.hasViewers("sessions")) {
+      for (let i = 0; i < Math.max(summaries.length, 1); i += DEFAULTS.sessionsChangedPageMax) {
+        this.host.hub.toViewers("sessions", { type: "sessions.changed", sessions: summaries.slice(i, i + DEFAULTS.sessionsChangedPageMax), removed: i === 0 ? removed : [] });
+      }
+    }
+    if (removed.length > 0) changedAny = true;
+    this.dirty.clear();
+    this.removed.clear();
+    this.allDirty = false;
+    return changedAny;
+  }
+
+  /** First sessions.changed pages after a subscribe: all non-archived sessions (CR-27). */
+  snapshot(at: number): OutMsg[] {
+    const list = this.sessions()
+      .filter((s) => !s.archived)
+      .map((s) => {
+        s.derived = this.derive(s, at);
+        return summaryOf(s);
+      })
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    const out: OutMsg[] = [];
+    const max = DEFAULTS.sessionsChangedPageMax;
+    const pages = Math.max(1, Math.ceil(list.length / max));
+    for (let p = 0; p < pages; p++) {
+      out.push({ type: "sessions.changed", sessions: list.slice(p * max, (p + 1) * max), removed: [], snapshot: { done: p === pages - 1 } });
+    }
+    return out;
+  }
+}

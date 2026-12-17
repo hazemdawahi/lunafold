@@ -1,0 +1,17 @@
+{
+  "seq": 121,
+  "eventKey": "err:01m9zm55j0swfeqb5jt23nky9y",
+  "type": "session.error",
+  "ts": 1797431406000,
+  "contentHash": "b34e77803da2cdbb5102406dced0cf3c47726b519f4be0e3d52a631b5203bed0",
+  "data": {
+    "error": {
+      "code": "insufficient_storage",
+      "message": "the space is larger than machineSpaceMaxPercent of the machine volume",
+      "retryable": false,
+      "details": { "limitName": "machineSpaceMaxPercent", "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz" }
+    }
+  },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 6
+}

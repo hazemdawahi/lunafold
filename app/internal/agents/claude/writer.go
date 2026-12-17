@@ -1,0 +1,145 @@
+package claude
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// One local writer per session (CR-5, agents.md §4.4): Claude lists its running processes in
+// <cfg>/sessions/<pid>.json; a session is open locally while such a file names it with a live pid.
+
+var liveFileRe = regexp.MustCompile(`^[0-9]+\.json$`)
+
+// liveFileMax bounds what is read of one registry file.
+const liveFileMax = 1 << 20
+
+// LiveSession is a registry entry of a running Claude process.
+type LiveSession struct {
+	PID       int
+	SessionID string
+	Cwd       string
+	// Entrypoint is the process's CLAUDE_CODE_ENTRYPOINT: cli for a terminal, sdk-* for a process
+	// an SDK started (Lunafold's own ACP agent among them).
+	Entrypoint string
+}
+
+// LiveSessions lists the registry entries whose process is alive.
+func (a *Adapter) LiveSessions() []LiveSession {
+	dir := filepath.Join(a.opts.ConfigDir, "sessions")
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []LiveSession
+	for _, e := range ents {
+		if !e.Type().IsRegular() || !liveFileRe.MatchString(e.Name()) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || info.Size() > liveFileMax {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var rec struct {
+			PID        int64  `json:"pid"`
+			SessionID  string `json:"sessionId"`
+			Cwd        string `json:"cwd"`
+			Entrypoint string `json:"entrypoint"`
+		}
+		if json.Unmarshal(data, &rec) != nil {
+			continue
+		}
+		pid := int(rec.PID)
+		if pid == 0 {
+			pid, _ = strconv.Atoi(strings.TrimSuffix(e.Name(), ".json"))
+		}
+		if rec.SessionID != "" && processAlive(pid) {
+			out = append(out, LiveSession{PID: pid, SessionID: rec.SessionID, Cwd: rec.Cwd, Entrypoint: rec.Entrypoint})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
+	return out
+}
+
+// SessionOpen reports whether a live local Claude process has the session open, and their pids.
+func (a *Adapter) SessionOpen(sessionID string) (bool, []int) {
+	var pids []int
+	for _, l := range a.LiveSessions() {
+		if l.SessionID == sessionID {
+			pids = append(pids, l.PID)
+		}
+	}
+	return len(pids) > 0, pids
+}
+
+// terminalPID is the highest live pid outside Claude Code's SDK processes that has the session
+// open: an unwrapped terminal unless a wrapper claims it (agents.md §3.1, modes.md §6 CR-5).
+func (a *Adapter) terminalPID(sessionID string) (int64, bool) {
+	var pid int64
+	for _, l := range a.LiveSessions() {
+		if l.SessionID == sessionID && !strings.HasPrefix(l.Entrypoint, "sdk-") {
+			pid = int64(l.PID)
+		}
+	}
+	return pid, pid > 0
+}
+
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// WrapperControl reaches wrapped TUIs (`lunafold claude`, A5).
+type WrapperControl interface {
+	// StopWrapped sends WrapperEvent stop {sessionId, reason} to the wrapped TUIs that have the
+	// session open and returns how many it reached.
+	StopWrapped(ctx context.Context, sessionID, reason string) (int, error)
+}
+
+// EnsureSingleWriter runs before a session is adopted or materialized here: wrapped TUIs that
+// have it open get stop {sessionId, reason} (kind_switch, lease_lost or stale) and are waited for
+// up to AgentExitWaitMs. When a process still has it open (an unwrapped TUI) it returns
+// open_in_terminal with details {sessionId, pids, pausedReason: "open_in_stale_terminal"}: the
+// caller releases with the granted continuation and the session stays paused until the pid exits.
+func (a *Adapter) EnsureSingleWriter(ctx context.Context, sessionID, reason string, wrappers WrapperControl) error {
+	open, pids := a.SessionOpen(sessionID)
+	if !open {
+		return nil
+	}
+	if wrappers != nil {
+		if n, err := wrappers.StopWrapped(ctx, sessionID, reason); err == nil && n > 0 {
+			deadline := time.Now().Add(contract.AgentExitWaitMs * time.Millisecond)
+			for open && time.Now().Before(deadline) {
+				select {
+				case <-ctx.Done():
+					return ctxErr(ctx)
+				case <-time.After(50 * time.Millisecond):
+				}
+				open, pids = a.SessionOpen(sessionID)
+			}
+		}
+	}
+	if !open {
+		return nil
+	}
+	return contract.Errorf(contract.CodeOpenInTerminal, "session %s is open in a terminal on this device (pid %v)",
+		sessionID, pids).WithDetails(map[string]any{"sessionId": sessionID, "pids": pids,
+		"pausedReason": string(contract.PausedOpenInStaleTerminal)})
+}

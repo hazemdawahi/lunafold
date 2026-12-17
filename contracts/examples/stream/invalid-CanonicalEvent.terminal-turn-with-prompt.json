@@ -1,0 +1,15 @@
+{
+  "seq": 110,
+  "eventKey": "turn:trn_01m9zm4e40jfg3debmm1py2yrx:start",
+  "type": "turn.started",
+  "ts": 1797431345000,
+  "contentHash": "0b1af26ebb4b4946ca438f57a4c114d792d989c740133f124edd699552eb7394",
+  "data": {
+    "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+    "promptId": null,
+    "source": "terminal",
+    "prompt": [{ "type": "text", "text": "typed in the terminal" }]
+  },
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "epoch": 3
+}

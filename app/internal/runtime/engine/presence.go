@@ -1,0 +1,391 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// AttachPower subscribes to power transitions (handoff.md §3, modes.md §2).
+func (e *Engine) AttachPower(p contract.PowerEvents) (cancel func()) {
+	return p.Subscribe(func(ev contract.PowerEvent) {
+		switch ev.Kind {
+		case contract.PowerWillSleep:
+			e.Sleep(contract.ContinuationSleep, "system_sleep", e.d.Timing.SleepBudget)
+			if ev.Allow != nil {
+				ev.Allow()
+			}
+			e.setOnline(false)
+		case contract.PowerWillShutdown:
+			e.Sleep(contract.ContinuationShutdown, "shutdown", e.d.Timing.SleepBudget)
+			if ev.Allow != nil {
+				ev.Allow()
+			}
+		case contract.PowerDidWake:
+			e.Wake(true)
+		case contract.PowerDarkWake:
+			e.Wake(false)
+		}
+	})
+}
+
+func (e *Engine) setOnline(on bool) {
+	if e.d.SetOnline != nil {
+		e.d.SetOnline(on)
+	}
+}
+
+// Sleep announces presence.sleeping and releases every lease within budget (handoff.md §3).
+// reason is system_sleep, shutdown or user.
+func (e *Engine) Sleep(cont contract.ContinuationReason, reason string, budget time.Duration) {
+	e.mu.Lock()
+	e.awake = false
+	e.mu.Unlock()
+	// presence.sleeping and the releases run together; both must finish before the caller allows
+	// the sleep or closes the socket.
+	var wg sync.WaitGroup
+	if e.d.Role == contract.DeviceLaptop || reason == "shutdown" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := e.withTimeout(context.WithoutCancel(e.runCtx()), budget)
+			defer cancel()
+			if _, err := e.d.Router.Call(ctx, &contract.PresenceSleepingMsg{Reason: reason, FlushBudgetMs: budget.Milliseconds()}); err != nil {
+				e.log.Info("presence.sleeping not acked", "code", string(contract.CodeOf(err)))
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		e.releaseAll(cont, budget)
+	}()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	t := e.d.Clock.NewTimer(budget)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C():
+		e.log.Warn("sleep budget ended before every lease was released")
+	}
+	e.kickStatus()
+}
+
+// Wake handles did-wake (full) and dark wakes: leases are suspended until welcome or an ok renew
+// confirms them; only a full wake reconnects and claims presence (CR-36).
+func (e *Engine) Wake(full bool) {
+	e.d.Leases.SuspendAll()
+	if !full {
+		return
+	}
+	e.mu.Lock()
+	e.awake = true
+	e.mu.Unlock()
+	e.setOnline(true)
+	if e.d.Router.State() == contract.ConnReady {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), time.Duration(contract.AckTimeoutMs)*time.Millisecond)
+			defer cancel()
+			_, _ = e.d.Router.Call(ctx, &contract.PresenceAwakeMsg{})
+		}()
+		e.d.Leases.RenewNow()
+	}
+	e.kickStatus()
+}
+
+// OnDisconnect suspends every lease when the socket drops (modes.md §5.5).
+func (e *Engine) OnDisconnect() { e.d.Leases.SuspendAll() }
+
+// OnReplaced runs when the router closed the socket with 4409: another process connected as this
+// device and its hello ended every lease of this one (modes.md §2 Instances, CR-4). They are lost
+// now rather than at the welcome after reconnectMaxMs: a suspended turn would keep its agent
+// writing to the space meanwhile, and those edits would be committed as the holder's.
+func (e *Engine) OnReplaced() { e.d.Leases.LoseAll() }
+
+// OnWelcome applies welcome.leases (handoff.md §9) and welcome.heads. It does not wait for replies.
+func (e *Engine) OnWelcome(_ context.Context, w contract.DeviceWelcomeMsg) {
+	// Commits that landed while this device was away sent it no sync.head; the welcome's heads are
+	// that hint, so the namespaces pull them now (state.md §6).
+	for ns, seq := range w.Heads {
+		e.onHead(ns, seq)
+	}
+	res := e.d.Leases.Reconcile(w.Leases, w.ServerTime)
+	for _, l := range w.Leases {
+		e.d.Leases.SeenEpoch(l.SessionID, l.Epoch)
+	}
+	go func() {
+		for _, l := range res.FencedListed {
+			if s := e.session(l.SessionID); s != nil {
+				s.releaseFenced()
+				continue
+			}
+			me := e.deviceID()
+			e.releaseBare(l, contract.Continuation{Needed: false, Reason: contract.ContinuationSelfFence, TurnState: contract.TurnIdle, FromDeviceID: &me}, "", 0)
+		}
+		for _, l := range res.Unknown {
+			// Listed but unknown here (process restart): give it back; the next holder decides from
+			// the transcript tail (handoff.md §11 rule 1, turnState unknown).
+			if e.d.Leases.Grant(l) {
+				me := e.deviceID()
+				e.releaseBare(l, contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnUnknown, FromDeviceID: &me}, "", 0)
+			}
+		}
+	}()
+	e.kickRegistrations()
+	e.kickStatus()
+}
+
+// ---- registrations ----
+
+func (e *Engine) registrationLoop(ctx context.Context) {
+	t := e.d.Clock.NewTicker(e.d.Timing.RegistrationEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C():
+		case <-e.kickReg:
+		}
+		e.syncRegistrations(ctx)
+	}
+}
+
+// syncRegistrations sends session.register for sessions whose registration changed.
+func (e *Engine) syncRegistrations(ctx context.Context) {
+	if e.d.Agent == nil || e.d.Router.State() != contract.ConnReady {
+		return
+	}
+	regs, err := e.d.Agent.Registrations(ctx)
+	if err != nil {
+		e.log.Info("registrations unavailable", "code", string(contract.CodeOf(err)))
+		return
+	}
+	for _, r := range regs {
+		e.sendRegistration(ctx, r)
+	}
+}
+
+// registerSession sends sid's current registration now, so that the router sees its attachment
+// before whatever this device sends next for it (CR-5: the unwrapped terminal, then the release).
+func (e *Engine) registerSession(ctx context.Context, sid string) {
+	if e.d.Agent == nil {
+		return
+	}
+	regs, err := e.d.Agent.Registrations(ctx)
+	if err != nil {
+		e.log.Info("registrations unavailable", "sessionId", sid, "code", string(contract.CodeOf(err)))
+		return
+	}
+	for _, r := range regs {
+		if r.SessionID == sid {
+			e.sendRegistration(ctx, r)
+		}
+	}
+}
+
+// sendRegistration sends one session.register unless the same registration was acked before.
+func (e *Engine) sendRegistration(ctx context.Context, r contract.SessionRegistration) {
+	r.Attached = e.wrappers.attachment(r.SessionID, r.Attached)
+	raw, _ := json.Marshal(r)
+	key := contract.SHA256Hex(raw)
+	e.mu.Lock()
+	same := e.regSent[r.SessionID] == key
+	e.mu.Unlock()
+	if same {
+		return
+	}
+	res, err := contract.CallResult[contract.SessionRegisterResult](ctx, e.d.Router, &contract.SessionRegisterMsg{Session: r})
+	if err != nil {
+		e.log.Info("session.register failed", "sessionId", r.SessionID, "code", string(contract.CodeOf(err)))
+		return
+	}
+	e.mu.Lock()
+	e.regSent[r.SessionID] = key
+	e.mu.Unlock()
+	if res.Created {
+		e.d.Leases.SetRegistrar(r.SessionID)
+	}
+}
+
+// ---- device.status and DaemonStatus ----
+
+func (e *Engine) statusLoop(ctx context.Context) {
+	t := e.d.Clock.NewTicker(e.d.Timing.StatusEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C():
+		case <-e.kickStat:
+		}
+		e.sendDeviceStatus(ctx)
+	}
+}
+
+func (e *Engine) markAuthFailed() {
+	var st contract.AgentAuthStatus
+	if e.d.Adapter != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), 30*time.Second)
+		st, _ = e.d.Adapter.AuthStatus(ctx)
+		cancel()
+		st.Agent = e.d.Adapter.Kind()
+	}
+	st.OK = false
+	st.Warnings = append(st.Warnings, contract.WarnAgentAuthFailed)
+	st.CheckedAt = e.now().UnixMilli()
+	e.mu.Lock()
+	e.authFail = &st
+	e.mu.Unlock()
+	e.kickStatus()
+}
+
+// AgentAuth returns the agent's auth status (hello.agents, device.status).
+func (e *Engine) AgentAuth(ctx context.Context) []contract.AgentAuthStatus {
+	e.mu.Lock()
+	failed := e.authFail
+	e.mu.Unlock()
+	if failed != nil {
+		return []contract.AgentAuthStatus{e.withAgentWarnings(*failed)}
+	}
+	if e.d.Adapter == nil {
+		return []contract.AgentAuthStatus{}
+	}
+	st, err := e.d.Adapter.AuthStatus(ctx)
+	if err != nil {
+		return []contract.AgentAuthStatus{}
+	}
+	if st.Agent == "" {
+		st.Agent = e.d.Adapter.Kind()
+	}
+	return []contract.AgentAuthStatus{e.withAgentWarnings(st)}
+}
+
+func (e *Engine) withAgentWarnings(st contract.AgentAuthStatus) contract.AgentAuthStatus {
+	if e.d.AgentWarnings == nil {
+		return st
+	}
+	ws := append([]contract.WarningCode{}, st.Warnings...)
+	for _, w := range e.d.AgentWarnings() {
+		if !slices.Contains(ws, w) {
+			ws = append(ws, w)
+		}
+	}
+	st.Warnings = ws
+	return st
+}
+
+// deviceWarnings are device.status warnings: this device's own, A1's and A2's (stream.md §7.6).
+func (e *Engine) deviceWarnings() []contract.Warning {
+	out := []contract.Warning{}
+	if e.d.Warnings != nil {
+		out = append(out, e.d.Warnings()...)
+	}
+	if e.d.Syncer != nil {
+		out = append(out, e.d.Syncer.Warnings()...)
+	}
+	if e.d.Agent != nil {
+		out = append(out, e.d.Agent.Warnings()...)
+	}
+	return out
+}
+
+// Guards are the sync guards of device.status and DaemonStatus (A1's local and router-held ones).
+func (e *Engine) Guards() []contract.LocalGuard {
+	out := []contract.LocalGuard{}
+	if e.d.Syncer != nil {
+		out = append(out, e.d.Syncer.Guards()...)
+	}
+	return out
+}
+
+// MarkAuthFailed reports the agent's auth as failed (a terminal turn failed authenticating, CR-18).
+func (e *Engine) MarkAuthFailed() { e.markAuthFailed() }
+
+// ClearAuthFailure is called when a turn succeeded again or the credential changed.
+func (e *Engine) ClearAuthFailure() {
+	e.mu.Lock()
+	e.authFail = nil
+	e.mu.Unlock()
+}
+
+// sendDeviceStatus sends device.status at most every deviceStatusMinIntervalMs.
+func (e *Engine) sendDeviceStatus(ctx context.Context) {
+	if e.d.Router.State() != contract.ConnReady {
+		return
+	}
+	minGap := time.Duration(contract.DeviceStatusMinIntervalMs) * time.Millisecond
+	e.mu.Lock()
+	wait := e.lastStat.Add(minGap).Sub(e.now())
+	e.mu.Unlock()
+	if wait > 0 {
+		if e.sleep(ctx, wait) != nil {
+			return
+		}
+	}
+	st := contract.DeviceRuntimeStatus{Agents: e.AgentAuth(ctx), UptimeS: int64(e.now().Sub(e.startedAt).Seconds()), Warnings: e.deviceWarnings()}
+	st.Sync = e.syncStatus()
+	if err := e.d.Router.Send(&contract.DeviceStatusMsg{Status: st}); err == nil {
+		e.mu.Lock()
+		e.lastStat = e.now()
+		e.mu.Unlock()
+	}
+}
+
+func (e *Engine) syncStatus() contract.DeviceSyncStatus {
+	out := contract.DeviceSyncStatus{State: contract.SyncIdle, Namespaces: []contract.NamespaceSyncStatus{}, Guards: e.Guards()}
+	if e.d.Syncer != nil {
+		out.Namespaces = append(out.Namespaces, e.d.Syncer.Status()...)
+	}
+	if e.d.Agent != nil {
+		out.Namespaces = append(out.Namespaces, e.d.Agent.Status()...)
+	}
+	for _, ns := range out.Namespaces {
+		if ns.LastError != nil {
+			out.State = contract.SyncError
+		} else if out.State == contract.SyncIdle && (ns.PendingUploads > 0 || ns.PendingDownloads > 0) {
+			out.State = contract.SyncSyncing
+		}
+	}
+	sort.Slice(out.Namespaces, func(i, j int) bool { return out.Namespaces[i].Namespace < out.Namespaces[j].Namespace })
+	return out
+}
+
+// Awake reports the laptop's presence claim.
+func (e *Engine) Awake() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.awake
+}
+
+// SpaceStatus maps sync status to DaemonStatus spaces.
+func (e *Engine) SpaceStatus() []contract.DaemonSpaceStatus {
+	byNS := map[string]contract.NamespaceSyncStatus{}
+	if e.d.Syncer != nil {
+		for _, ns := range e.d.Syncer.Status() {
+			byNS[ns.Namespace] = ns
+		}
+	}
+	out := []contract.DaemonSpaceStatus{}
+	for _, sp := range e.spaces() {
+		ns := byNS[sp.SpaceID]
+		st := contract.SyncIdle
+		if ns.LastError != nil {
+			st = contract.SyncError
+		} else if ns.PendingUploads > 0 || ns.PendingDownloads > 0 {
+			st = contract.SyncSyncing
+		}
+		out = append(out, contract.DaemonSpaceStatus{SpaceID: sp.SpaceID, Path: sp.Path, State: st, PendingUploads: ns.PendingUploads, PendingDownloads: ns.PendingDownloads})
+	}
+	return out
+}

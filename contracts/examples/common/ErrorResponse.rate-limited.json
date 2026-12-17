@@ -1,0 +1,9 @@
+{
+  "error": {
+    "code": "rate_limited",
+    "message": "too many failed sign-in attempts",
+    "retryable": true,
+    "retryAfterMs": 900000,
+    "details": { "retryAfterMs": 900000 }
+  }
+}

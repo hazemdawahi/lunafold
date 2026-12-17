@@ -1,0 +1,6 @@
+{
+  "idempotencyKey": "01m9zm4wz3m8d2t6q0r5h7c1kb",
+  "path": "docs/hello.txt",
+  "seq": 41,
+  "base": { "version": 43 }
+}

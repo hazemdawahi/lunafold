@@ -1,0 +1,205 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// createRecord is stored before session/new so a repeated session.create never makes a second
+// session (handoff.md §12, CR-37).
+type createRecord struct {
+	RequestID string `json:"requestId"`
+	SessionID string `json:"sessionId,omitempty"`
+	SpaceID   string `json:"spaceId"`
+	Cwd       string `json:"cwd"`
+}
+
+func (e *Engine) createPath(requestID string) string {
+	return filepath.Join(e.d.StateDir, "creates", filepath.Base(requestID)+".json")
+}
+
+func (e *Engine) loadCreate(requestID string) (*createRecord, error) {
+	if e.d.StateDir == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(e.createPath(requestID))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r createRecord
+	if err := json.Unmarshal(data, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (e *Engine) saveCreate(r createRecord) error {
+	if e.d.StateDir == "" {
+		return nil
+	}
+	p := e.createPath(r.RequestID)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	if f, err := os.Open(tmp); err == nil {
+		_ = f.Sync()
+		f.Close()
+	}
+	return os.Rename(tmp, p)
+}
+
+// onCreate acks session.create and creates the session in the background (stream.md §5).
+func (e *Engine) onCreate(_ context.Context, m *contract.SessionCreateMsg) (any, error) {
+	if e.d.Adapter == nil || m.Agent != e.d.Adapter.Kind() {
+		go e.createFailed(m, contract.Errorf(contract.CodeNotSupported, "agent %q is not available on this device", m.Agent))
+		return nil, nil
+	}
+	if !e.modeAllowed(m.AgentModeID) {
+		go e.createFailed(m, contract.Errorf(contract.CodeModeNotAllowed, "agent mode %q is not allowed from the web on this laptop", *m.AgentModeID))
+		return nil, nil
+	}
+	rec, err := e.loadCreate(m.RequestID)
+	if err != nil {
+		return nil, contract.NewError(contract.CodeInternal, "state dir: "+err.Error())
+	}
+	if rec != nil && rec.SessionID != "" {
+		go e.reRegister(m, rec)
+		return nil, nil
+	}
+	e.mu.Lock()
+	if _, busy := e.sessions[m.RequestID]; busy {
+		e.mu.Unlock()
+		return nil, nil
+	}
+	e.mu.Unlock()
+	if rec != nil {
+		// Crashed between storing the request and session/new: the agent may have created a
+		// session we cannot identify; refuse rather than risk a second one.
+		go e.createFailed(m, contract.NewError(contract.CodeCreateFailed, "an earlier attempt of this request was interrupted"))
+		return nil, nil
+	}
+	go e.create(m)
+	return nil, nil
+}
+
+func (e *Engine) createFailed(m *contract.SessionCreateMsg, err error) {
+	ctx := context.WithoutCancel(e.runCtx())
+	body := asContractError(err).Body()
+	if _, cerr := e.d.Router.Call(ctx, &contract.SessionCreateFailedMsg{RequestID: m.RequestID, Error: body}); cerr != nil {
+		e.log.Warn("session.create_failed not sent", "requestId", m.RequestID, "code", string(contract.CodeOf(cerr)))
+	}
+	e.d.Leases.Released(m.RequestID, m.Lease.Epoch)
+}
+
+func (e *Engine) reRegister(m *contract.SessionCreateMsg, rec *createRecord) {
+	ctx := context.WithoutCancel(e.runCtx())
+	now := e.now().UnixMilli()
+	reg := contract.SessionRegistration{SessionID: rec.SessionID, Agent: m.Agent, SpaceID: rec.SpaceID, Cwd: rec.Cwd, CreatedAt: &now, UpdatedAt: now,
+		Kind: contract.RunnerACP, StateSync: contract.StateSyncFull, RequestID: contract.Some(m.RequestID)}
+	if _, err := e.d.Router.Call(ctx, &contract.SessionRegisterMsg{Session: reg}); err != nil {
+		e.log.Warn("re-register failed", "requestId", m.RequestID, "code", string(contract.CodeOf(err)))
+	}
+}
+
+// create starts the agent with session/new, registers the session (re-keying the lease from the
+// request id) and delivers the prompt.
+func (e *Engine) create(m *contract.SessionCreateMsg) {
+	ctx := e.runCtx()
+	root, ok := e.spaceRoot(m.SpaceID)
+	if !ok {
+		e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "space %s is not on this device", m.SpaceID))
+		return
+	}
+	if e.d.SpaceCheck != nil {
+		if err := e.d.SpaceCheck(m.SpaceID); err != nil {
+			e.createFailed(m, err)
+			return
+		}
+	}
+	cwd := cwdAbs(root, m.Cwd)
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "cwd: %v", err))
+		return
+	}
+	lease := m.Lease
+	lease.SessionID = m.RequestID
+	if !e.d.Leases.Grant(lease) {
+		return
+	}
+	rec := createRecord{RequestID: m.RequestID, SpaceID: m.SpaceID, Cwd: m.Cwd}
+	if err := e.saveCreate(rec); err != nil {
+		e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "state dir: %v", err))
+		return
+	}
+	h := &acpHandler{}
+	var bound *session
+	onExit := func(ap *agentProc) {
+		if s := h.s.Load(); s != nil {
+			s.onAgentExit(ap)
+		}
+	}
+	ap, err := e.spawnAgent(ctx, m.RequestID, cwd, h, onExit)
+	if err != nil {
+		e.createFailed(m, err)
+		return
+	}
+	sid, _, err := ap.acp.NewSession(ctx, cwd)
+	if err != nil {
+		ap.stopping.Store(true)
+		_ = ap.acp.Close()
+		e.createFailed(m, contract.Errorf(contract.CodeAgentStartFailed, "session/new: %v", err))
+		return
+	}
+	rec.SessionID = sid
+	if err := e.saveCreate(rec); err != nil {
+		e.log.Warn("could not record the created session id", "requestId", m.RequestID)
+	}
+	if m.AgentModeID != nil {
+		if err := ap.acp.SetMode(ctx, sid, *m.AgentModeID); err != nil {
+			ap.stopping.Store(true)
+			_ = ap.acp.Close()
+			e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "session/set_mode: %v", err))
+			return
+		}
+	}
+	bound = e.newSession(sid, m.Lease.Epoch, m.SpaceID, m.Cwd, cwd)
+	bound.agent = ap
+	h.s.Store(bound)
+	e.d.Leases.Rekey(m.RequestID, sid)
+	e.mu.Lock()
+	e.sessions[sid] = bound
+	e.mu.Unlock()
+	now := e.now().UnixMilli()
+	reg := contract.SessionRegistration{SessionID: sid, Agent: m.Agent, SpaceID: m.SpaceID, Cwd: m.Cwd, CreatedAt: &now, UpdatedAt: now,
+		Kind: contract.RunnerACP, StateSync: contract.StateSyncFull, RequestID: contract.Some(m.RequestID)}
+	if _, err := e.d.Router.Call(ctx, &contract.SessionRegisterMsg{Session: reg}); err != nil {
+		e.log.Warn("session.register after create failed", "requestId", m.RequestID, "code", string(contract.CodeOf(err)))
+	}
+	bound.mu.Lock()
+	bound.phase = phaseReady
+	bound.mu.Unlock()
+	bound.sendState()
+	if m.Prompt != nil {
+		if _, err := bound.deliver(*m.Prompt, "viewer"); err != nil {
+			e.log.Warn("initial prompt not delivered", "sessionId", sid, "code", string(contract.CodeOf(err)))
+		}
+		return
+	}
+	bound.armIdle()
+}

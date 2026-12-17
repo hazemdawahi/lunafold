@@ -1,0 +1,6 @@
+{
+  "leases": [
+    { "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73", "epoch": 4, "ok": true, "expiresAt": 1797431465000 },
+    { "sessionId": "0b9d6c1e-2f3a-4b5c-8d7e-6f5a4b3c2d1e", "epoch": 1, "ok": false, "expiresAt": null }
+  ]
+}

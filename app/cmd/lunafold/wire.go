@@ -1,0 +1,116 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+
+	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
+)
+
+// components wires A1 (sync) and A2 (agentstate, agents/claude) into the runtime (architecture.md §5.1).
+func components() node.Components {
+	return node.Components{
+		Storage: func(o node.StorageOptions) (contract.Storage, error) {
+			return lfsync.NewStorage(lfsync.StorageOptions{BaseURL: o.BaseURL, Token: o.Token, UserAgent: o.UserAgent,
+				HTTPClient: o.HTTPClient, Clock: o.Clock, Caps: o.Caps, UploadConcurrency: o.UploadConcurrency})
+		},
+		Syncer:       lfsync.New,
+		AgentSync:    agentstate.New,
+		Adapter:      claude.NewAdapter,
+		AgentAdapter: agentAdapter,
+		Tokenizer: func(p contract.PathProfile, secrets ...string) (contract.Tokenizer, error) {
+			all := append(append([]string{}, secrets...), agentstate.CredentialEnvSecrets(os.Environ())...)
+			return agentstate.NewTokenizer(p, all...)
+		},
+		Hooks:      newHookHandler,
+		RedactText: agentstate.RedactText,
+		LastSyncAt: lastSyncAt,
+	}
+}
+
+// lastSyncAt reads A1's Report for the DaemonStatus spaces (decisions-device.md A1 #2).
+func lastSyncAt(s contract.Syncer) map[string]int64 {
+	rs, ok := s.(*lfsync.Syncer)
+	if !ok {
+		return nil
+	}
+	out := map[string]int64{}
+	for _, sp := range rs.Report() {
+		if sp.LastSyncAt != nil {
+			out[sp.SpaceID] = *sp.LastSyncAt
+		}
+	}
+	return out
+}
+
+// agentAdapter builds A2's adapter for the agent's HOME, config dir and temp root (on the machine
+// the agent user's, which the runner decides) and the machine's data volume.
+func agentAdapter(o node.AdapterOptions) (contract.AgentAdapter, error) {
+	a, err := claude.New(claude.Options{Role: o.Role, Executable: o.Executable, ConfigDir: o.ConfigDir, Home: o.Home, TmpRoot: o.TmpRoot,
+		ToolDataDir: o.DataDir, AgentHome: o.AgentHome, GenerateManifest: o.Role == contract.DeviceLaptop})
+	if err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func newHookHandler(d node.HookDeps) (node.HookHandler, error) {
+	ad, ok := d.Adapter.(*claude.Adapter)
+	if !ok {
+		return nil, contract.NewError(contract.CodeInvalidState, "hooks need the Claude adapter")
+	}
+	h, err := claude.NewHookHandler(claude.HookDeps{Adapter: ad, Leases: d.Leases, Oracle: d.Oracle, Events: d.Events,
+		Permissions: d.Permissions, Router: d.Router, Registration: d.Registration, Profile: d.Profile, DeviceName: d.DeviceName,
+		Wrapped: d.Wrapped, OnAuthFailed: d.OnAuthFailed, Clock: d.Clock})
+	if err != nil {
+		return nil, err
+	}
+	return hookHandler{h}, nil
+}
+
+// hookHandler passes the terminal claude's pid to A2's handler.
+type hookHandler struct{ h *claude.HookHandler }
+
+func (h hookHandler) Handle(ctx context.Context, event string, input json.RawMessage, tuiPID int64) (contract.HookReply, error) {
+	if tuiPID > 0 {
+		ctx = claude.WithHookCaller(ctx, claude.HookCaller{PID: tuiPID})
+	}
+	return h.h.Handle(ctx, event, input)
+}
+
+func (h hookHandler) Close() error { return h.h.Close() }
+
+func review() func(contract.Syncer) control.ReviewBackend {
+	return func(s contract.Syncer) control.ReviewBackend {
+		if rs, ok := s.(*lfsync.Syncer); ok {
+			return reviewQueue{rs}
+		}
+		return nil
+	}
+}
+
+// reviewQueue adapts A1's review queue to the control socket.
+type reviewQueue struct{ s *lfsync.Syncer }
+
+func (r reviewQueue) Reviews(context.Context) ([]control.ReviewItem, error) {
+	out := []control.ReviewItem{}
+	for _, sp := range r.s.Report() {
+		for _, it := range sp.Reviews {
+			out = append(out, control.ReviewItem{Namespace: it.Namespace, Path: it.Path, Kind: it.Kind, Writer: it.Writer, Seq: it.Seq, Deleted: it.Entry == nil})
+		}
+	}
+	return out, nil
+}
+
+func (r reviewQueue) Decide(ctx context.Context, d control.ReviewDecision) error {
+	if d.Accept {
+		return r.s.AcceptReview(ctx, d.Namespace, d.Path)
+	}
+	return r.s.RejectReview(ctx, d.Namespace, d.Path)
+}

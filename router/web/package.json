@@ -1,0 +1,51 @@
+{
+  "name": "@lunafold/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lunafold web page: phone-first installable app served as the router's static assets",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 18500 --strictPort",
+    "build": "vite build && vite build --config vite.sw.config.ts && node scripts/check-build.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.node.json",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "check:xlsx": "node scripts/check-xlsx-source.mjs",
+    "check": "npm run check:xlsx && npm run typecheck && npm test && npm run build && npm run e2e"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-css": "6.3.1",
+    "@codemirror/lang-go": "6.0.1",
+    "@codemirror/lang-html": "6.4.12",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/lang-python": "6.2.1",
+    "@codemirror/lang-rust": "6.0.2",
+    "@codemirror/lang-yaml": "6.1.4",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/merge": "6.13.0",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@lezer/highlight": "1.2.5",
+    "@simplewebauthn/browser": "14.2.0",
+    "marked": "18.4.2",
+    "preact": "11.3.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "26.6.12",
+    "@types/ws": "8.18.2",
+    "fake-indexeddb": "6.2.9",
+    "happy-dom": "21.0.4",
+    "typescript": "7.0.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2",
+    "ws": "8.23.3"
+  }
+}

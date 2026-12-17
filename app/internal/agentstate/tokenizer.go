@@ -1,0 +1,390 @@
+package agentstate
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"path"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// Path tokens (state.md §15). The Tokenizer is pure after construction and safe for concurrent use.
+
+const (
+	tokenPrefix    = "@@LF_"
+	secretTokenPre = "@@LF_SECRET:"
+	spaceTokenPre  = "@@LF_SPACE:"
+	// minSecretLen keeps short values (flags, regions) from being replaced everywhere.
+	minSecretLen = 8
+	// minEnvSecretLen applies to credential-variable values that no detector recognizes.
+	minEnvSecretLen = 16
+)
+
+type prefixEntry struct {
+	path  string
+	token string
+	rank  int // tie-break among equal lengths: spaces, config dir, tmp, home
+}
+
+// Tokenizer implements contract.Tokenizer for one device's PathProfile and secrets.
+type Tokenizer struct {
+	profile  contract.PathProfile
+	prefixes []prefixEntry     // longest first
+	paths    map[string]string // token → configured path
+	secrets  map[string]string // token → secret value
+	byLength []string          // secret values, longest first
+}
+
+var _ contract.Tokenizer = (*Tokenizer)(nil)
+
+// NewTokenizer builds the prefix table of profile (configured paths, their realpaths and on macOS the
+// /tmp and /private/tmp variants of the temp root). secrets are the device's own secret values (device
+// token, agent credential, credential variables, see CredentialEnvSecrets); values shorter than 8
+// bytes are ignored.
+func NewTokenizer(profile contract.PathProfile, secrets ...string) (*Tokenizer, error) {
+	t := &Tokenizer{profile: profile, paths: map[string]string{}, secrets: map[string]string{}}
+	add := func(p, token string, rank int, variants bool) error {
+		if p == "" {
+			return nil
+		}
+		if !filepath.IsAbs(p) {
+			return contract.Errorf(contract.CodeInvalidRequest, "path profile: %s is not absolute: %q", token, p)
+		}
+		p = filepath.Clean(p)
+		if p == "/" {
+			return contract.Errorf(contract.CodeInvalidRequest, "path profile: %s is the root directory", token)
+		}
+		t.paths[token] = p
+		cands := []string{p}
+		if real, err := filepath.EvalSymlinks(p); err == nil && real != p {
+			cands = append(cands, real)
+		}
+		if variants && runtime.GOOS == "darwin" {
+			for _, c := range append([]string(nil), cands...) {
+				switch {
+				case strings.HasPrefix(c, "/private/tmp/"):
+					cands = append(cands, strings.TrimPrefix(c, "/private"))
+				case strings.HasPrefix(c, "/tmp/"):
+					cands = append(cands, "/private"+c)
+				}
+			}
+		}
+		for _, c := range cands {
+			t.prefixes = append(t.prefixes, prefixEntry{path: c, token: token, rank: rank})
+		}
+		return nil
+	}
+	ids := make([]string, 0, len(profile.Spaces))
+	for id := range profile.Spaces {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if strings.Contains(id, "@") || id == "" {
+			return nil, contract.Errorf(contract.CodeInvalidRequest, "path profile: invalid space id %q", id)
+		}
+		if err := add(profile.Spaces[id], contract.PathTokenSpace(id), 0, false); err != nil {
+			return nil, err
+		}
+	}
+	for _, e := range []struct {
+		p, token string
+		rank     int
+		variants bool
+	}{
+		{profile.ClaudeConfigDir, contract.PathTokenClaudeConfig, 1, false},
+		{profile.TmpRoot, contract.PathTokenTmp, 2, true},
+		{profile.Home, contract.PathTokenHome, 3, false},
+	} {
+		if err := add(e.p, e.token, e.rank, e.variants); err != nil {
+			return nil, err
+		}
+	}
+	sort.SliceStable(t.prefixes, func(i, j int) bool {
+		a, b := t.prefixes[i], t.prefixes[j]
+		if len(a.path) != len(b.path) {
+			return len(a.path) > len(b.path)
+		}
+		return a.rank < b.rank
+	})
+	seen := map[string]bool{}
+	uniq := t.prefixes[:0]
+	for _, p := range t.prefixes {
+		if !seen[p.path] {
+			seen[p.path] = true
+			uniq = append(uniq, p)
+		}
+	}
+	t.prefixes = uniq
+	for _, s := range secrets {
+		if len(s) < minSecretLen {
+			continue
+		}
+		tok := SecretToken(s)
+		if _, dup := t.secrets[tok]; !dup {
+			t.secrets[tok] = s
+			t.byLength = append(t.byLength, s)
+		}
+	}
+	sort.SliceStable(t.byLength, func(i, j int) bool { return len(t.byLength[i]) > len(t.byLength[j]) })
+	return t, nil
+}
+
+// SecretToken is @@LF_SECRET:<first 8 hex of sha256(value)>@@ (state.md §15.1).
+func SecretToken(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return secretTokenPre + hex.EncodeToString(sum[:])[:8] + "@@"
+}
+
+// credentialVars are the §14.1 credential variable names (AWS_* by prefix).
+var credentialVars = map[string]bool{
+	"ANTHROPIC_API_KEY": true, "ANTHROPIC_AUTH_TOKEN": true, "CLAUDE_CODE_OAUTH_TOKEN": true,
+	"CLAUDE_CODE_OAUTH_REFRESH_TOKEN": true, "CLAUDE_CODE_USE_BEDROCK": true, "CLAUDE_CODE_USE_VERTEX": true,
+	"CLAUDE_CODE_USE_FOUNDRY": true, "GOOGLE_APPLICATION_CREDENTIALS": true, "ANTHROPIC_PROFILE": true,
+	"ANTHROPIC_FEDERATION_RULE_ID": true, "ANTHROPIC_ORGANIZATION_ID": true,
+}
+
+// IsCredentialVar reports whether name is a credential variable of state.md §14.1.
+func IsCredentialVar(name string) bool {
+	return credentialVars[name] || strings.HasPrefix(name, "AWS_")
+}
+
+// CredentialEnvSecrets returns the values of credential variables in env (KEY=value pairs) that look
+// like secrets: a detector matches or the value is at least 16 bytes long (flags such as
+// CLAUDE_CODE_USE_BEDROCK=1 and regions are not secrets).
+func CredentialEnvSecrets(env []string) []string {
+	var out []string
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || !IsCredentialVar(k) {
+			continue
+		}
+		if DetectSecret(v) != "" || len(v) >= minEnvSecretLen {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// Profile returns the profile the tokenizer was built from.
+func (t *Tokenizer) Profile() contract.PathProfile { return t.profile }
+
+// knownToken returns the length of the token at s[0:] that this device would detokenize, or 0.
+func (t *Tokenizer) knownToken(s string) (int, string) {
+	if !strings.HasPrefix(s, tokenPrefix) {
+		return 0, ""
+	}
+	end := strings.Index(s[len(tokenPrefix):], "@@")
+	if end < 0 {
+		return 0, ""
+	}
+	tok := s[:len(tokenPrefix)+end+2]
+	switch {
+	case tok == contract.PathTokenEscape:
+		return len(tok), tokenPrefix
+	case strings.HasPrefix(tok, secretTokenPre):
+		if v, ok := t.secrets[tok]; ok {
+			return len(tok), v
+		}
+	default:
+		if p, ok := t.paths[tok]; ok {
+			return len(tok), p
+		}
+	}
+	return 0, ""
+}
+
+// escape replaces every "@@LF_" with "@@LF_ESC@@" (state.md §15.2 step 1), also where it starts a
+// token this device does not know: text never chooses where another device restores its secrets
+// or paths. Stored bytes this device did not change are carried as they are (the transcript mirror).
+func (t *Tokenizer) escape(s string) string {
+	return strings.ReplaceAll(s, tokenPrefix, contract.PathTokenEscape)
+}
+
+func isPathChar(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+		c == '.' || c == '_' || c == '~' || c == '+' || c == '@' || c == '%' || c == '-'
+}
+
+// replacePaths is step 2 of tokenize: left to right, longest prefix at a path boundary.
+func (t *Tokenizer) replacePaths(s string) string {
+	if len(t.prefixes) == 0 {
+		return s
+	}
+	var b *strings.Builder
+	last := 0
+	for i := strings.IndexByte(s, '/'); i >= 0 && i < len(s); {
+		matched := 0
+		if i == 0 || !isPathChar(s[i-1]) {
+			for _, p := range t.prefixes {
+				n := len(p.path)
+				if strings.HasPrefix(s[i:], p.path) && (i+n == len(s) || s[i+n] == '/' || !isPathChar(s[i+n])) {
+					if b == nil {
+						b = &strings.Builder{}
+						b.Grow(len(s))
+					}
+					b.WriteString(s[last:i])
+					b.WriteString(p.token)
+					last, matched = i+n, n
+					break
+				}
+			}
+		}
+		next := i + 1
+		if matched > 0 {
+			next = i + matched
+		}
+		j := strings.IndexByte(s[next:], '/')
+		if j < 0 {
+			break
+		}
+		i = next + j
+	}
+	if b == nil {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func (t *Tokenizer) replaceSecrets(s string) string {
+	for _, v := range t.byLength {
+		if strings.Contains(s, v) {
+			s = strings.ReplaceAll(s, v, SecretToken(v))
+		}
+	}
+	return s
+}
+
+// TokenizeString is the state.md §15.2 tokenize: escape, then path prefixes.
+func (t *Tokenizer) TokenizeString(s string) string { return t.replacePaths(t.escape(s)) }
+
+// tokenizeSecretString also replaces the device's own secrets (transcripts and tool results only).
+func (t *Tokenizer) tokenizeSecretString(s string) string {
+	return t.replacePaths(t.replaceSecrets(t.escape(s)))
+}
+
+// DetokenizeString maps known tokens back to this device's configured paths and secrets; unknown
+// tokens stay as they are.
+func (t *Tokenizer) DetokenizeString(s string) string {
+	i := strings.Index(s, tokenPrefix)
+	if i < 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 32)
+	for i >= 0 {
+		b.WriteString(s[:i])
+		s = s[i:]
+		if n, repl := t.knownToken(s); n > 0 {
+			b.WriteString(repl)
+			s = s[n:]
+		} else {
+			b.WriteString(tokenPrefix)
+			s = s[len(tokenPrefix):]
+		}
+		i = strings.Index(s, tokenPrefix)
+	}
+	b.WriteString(s)
+	return b.String()
+}
+
+// fileMode is how a logical file is rewritten.
+type fileMode int
+
+const (
+	modeBinary     fileMode = iota // untouched
+	modeJSONL                      // line-wise JSON, path tokens
+	modeJSON                       // one JSON value, path tokens
+	modeText                       // string transform, path tokens
+	modeSecretText                 // tool results: escape and secrets only
+)
+
+func isSessionTranscript(logicalPath string) bool {
+	segs := strings.Split(logicalPath, "/")
+	if len(segs) < 3 || segs[0] != "sessions" || !strings.HasSuffix(logicalPath, ".jsonl") {
+		return false
+	}
+	return segs[2] == "transcript.jsonl" || (len(segs) > 4 && segs[2] == "dir" && segs[3] == "subagents")
+}
+
+// IsToolResult reports whether logicalPath is under sessions/<sid>/dir/tool-results/.
+func IsToolResult(logicalPath string) bool {
+	segs := strings.SplitN(logicalPath, "/", 5)
+	return len(segs) == 5 && segs[0] == "sessions" && segs[2] == "dir" && segs[3] == "tool-results"
+}
+
+func modeOf(logicalPath string, data []byte) fileMode {
+	if IsToolResult(logicalPath) {
+		if utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 {
+			return modeSecretText
+		}
+		return modeBinary
+	}
+	switch path.Ext(logicalPath) {
+	case ".jsonl":
+		return modeJSONL
+	case ".json":
+		return modeJSON
+	}
+	if utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 {
+		return modeText
+	}
+	return modeBinary
+}
+
+// TokenizeFile rewrites a logical file (state.md §15.3): JSONL line by line, JSON token by token,
+// other text as one string; transcripts and tool results also get the device's secret tokens.
+func (t *Tokenizer) TokenizeFile(logicalPath string, data []byte) ([]byte, error) {
+	fn := t.TokenizeString
+	if isSessionTranscript(logicalPath) {
+		fn = t.tokenizeSecretString
+	}
+	return t.rewrite(logicalPath, data, fn, func(s string) string { return t.replaceSecrets(t.escape(s)) })
+}
+
+// DetokenizeFile is the inverse of TokenizeFile on the same device.
+func (t *Tokenizer) DetokenizeFile(logicalPath string, data []byte) ([]byte, error) {
+	return t.rewrite(logicalPath, data, t.DetokenizeString, t.DetokenizeString)
+}
+
+func (t *Tokenizer) rewrite(logicalPath string, data []byte, fn, secretText func(string) string) ([]byte, error) {
+	switch modeOf(logicalPath, data) {
+	case modeJSONL:
+		return transformJSONL(data, fn), nil
+	case modeJSON:
+		out, _ := transformJSON(data, fn)
+		return out, nil
+	case modeText:
+		if s := string(data); fn(s) != s {
+			return []byte(fn(s)), nil
+		}
+		return data, nil
+	case modeSecretText:
+		s := string(data)
+		if out := secretText(s); out != s {
+			return []byte(out), nil
+		}
+		return data, nil
+	case modeBinary:
+		return data, nil
+	}
+	return nil, fmt.Errorf("agentstate: unknown file mode for %s", logicalPath)
+}
+
+// TokenizeLine rewrites one transcript line (without its newline) like TokenizeFile does for
+// sessions/<sid>/transcript.jsonl.
+func (t *Tokenizer) TokenizeLine(line []byte) []byte {
+	out, _ := transformJSON(line, t.tokenizeSecretString)
+	return out
+}
+
+// RedactOwnSecrets replaces exact occurrences of the device's secrets in event text (stream.md §8.7).
+func (t *Tokenizer) RedactOwnSecrets(s string) string { return t.replaceSecrets(s) }

@@ -1,0 +1,13 @@
+{
+  "passkeys": [
+    {
+      "passkeyId": "psk_01m7674jy84czdz9ccgj27e4q9",
+      "name": "iPhone",
+      "createdAt": 1797000000000,
+      "lastUsedAt": 1797431405000,
+      "backedUp": true,
+      "deviceType": "multiDevice",
+      "transports": ["internal", "hybrid"]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "generatedAt": 1797431405000,
+  "claudeCodeVersion": "2.1.340",
+  "node": { "version": "22.22.1" },
+  "npmGlobals": [
+    { "name": "@agentclientprotocol/claude-agent-acp", "version": "0.118.1" },
+    { "name": "typescript", "version": "7.0.2" }
+  ]
+}

@@ -1,0 +1,434 @@
+# Cloud machine: image, MachineProvider, Fly, own machine
+
+Implemented by: C1 (image `machine/`, providers `providers/`, `deploy/`), A3 (the `lunafold runner` inside the image),
+B1 (calls the provider from the DO), C2 (creates everything at setup, through `providers/` and `deploy/install.sh`).
+Sources: docs/research/fly.md, docs/research/acp.md §2, DESIGN §16.13. Limits are config.md §9 names. Settled at
+integration: docs/integration/decisions-machine.md.
+
+## 1. Image contract (`ghcr.io/hazemdawahi/lunafold-machine`)
+
+### 1.1 Base, packages, versions
+
+- `FROM node:24-trixie-slim@sha256:<digest>` (Debian 13 + Node 24 LTS, pinned by digest at build; npm 11 bundled).
+- apt (`--no-install-recommends`): `git ripgrep jq curl ca-certificates openssh-client zip unzip procps less tini
+  python3 python3-venv poppler-utils qpdf pandoc libreoffice-calc-nogui libreoffice-writer-nogui
+  libreoffice-impress-nogui fonts-liberation2 fonts-dejavu-core`.
+- Python venv `/opt/lunafold/venv` (first on `PATH`): `openpyxl==3.1.5 pandas==3.1.2 markitdown==0.1.10 pypdf==7.4.0
+  pdfplumber==0.11.11 reportlab==5.1.3 pypdfium2==5.15.2 python-pptx==1.0.2 pillow==13.0.0 defusedxml==0.7.1 lxml==6.2.1
+  xlsxwriter==3.3.6 python-docx==1.2.0` (PyPI latest on 2026-12-16; C1 may bump and must record versions in the image
+  labels), installed from a committed requirements file with `pip install --require-hashes --only-binary=:all:`
+  (SEC-13). npm globals `docx` and `pptxgenjs` (versions pinned and recorded by C1) from a committed lockfile, found by
+  agents through a `/usr/local/lib/node` symlink (the agent environment drops `NODE_PATH`, agents.md §2.2). OCR is
+  COULD.
+- Supply chain (SEC-13): every npm install in the build is `npm ci --ignore-scripts` from a committed lockfile written
+  by the image's npm major (npm 11 records `libc`, so no musl builds are installed); GitHub Actions are pinned to
+  commit SHAs; base-image digest bumps arrive by pull request.
+- Claude Code 2.1.347 (the version paired with the adapter's SDK; ≥ `claudeCodeMinVersion`): `npm ci --ignore-scripts`
+  into `/opt/lunafold/claude-code` from a committed lockfile, then only the package's own `install.cjs` (it places the
+  native binary for this architecture), and a symlink `/usr/local/bin/claude`. `ENV DISABLE_UPDATES=1
+  DISABLE_AUTOUPDATER=1`. The runner may install another version at runtime (§1.7).
+- ACP adapter: `@agentclientprotocol/claude-agent-acp@0.118.1` (agents.md §2.1) in `/opt/lunafold/acp` from a committed
+  `package.json` and lockfile: `npm ci --prefix /opt/lunafold/acp --omit=optional --ignore-scripts`; entry
+  `/opt/lunafold/acp/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js`.
+- `lunafold` binary at `/usr/local/bin/lunafold` (0755), a static `CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH` build of
+  `app/cmd/lunafold` with `-trimpath -ldflags "-s -w -X main.version=<version>"`: build arg `LUNAFOLD_BINARY=source`
+  compiles it in a `--platform=$BUILDPLATFORM` Go 1.27.5 stage (release builds, `image.yml`; flags in
+  `LUNAFOLD_GO_LDFLAGS`), `LUNAFOLD_BINARY=context` (default) copies `machine/dist/linux-<arch>/lunafold` from the build
+  context (local builds and tests). `lunafold version` in the image prints `lunafold <version>`, the image tag.
+- `/opt/lunafold/empty.npmrc`: an empty file, root, 0444 (the global npm config of every npm call, §1.2).
+- `/etc/claude-code/managed-settings.json` (0644 in a 0755 directory): `{"cleanupPeriodDays": 3650}` (Claude's own
+  sweep must not delete synced state on the machine).
+- Labels: `org.opencontainers.image.source=https://github.com/hazemdawahi/lunafold`, `org.opencontainers.image.version`
+  (build arg `LUNAFOLD_VERSION`), `org.opencontainers.image.revision` (`LUNAFOLD_REVISION`),
+  `dev.lunafold.claude-code-version`, `dev.lunafold.acp-adapter-version`.
+- Platforms `linux/amd64` (required by Fly) and `linux/arm64` (own machines, local E2E). Expected size 1.5–2 GB
+  uncompressed (measured 1.95 GB for linux/arm64 with the real runner, 0.66 GB compressed; Fly rootfs limit 8 GB). Tags: `:<lunafold version>` (semver, same as the npm package
+  and the Go binary) on the multi-arch index, plus the digest. Setup always deploys an exact version **and its index
+  digest**: Fly config and compose reference `ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<digest>`
+  (`MACHINE_IMAGE_REF`, `contracts/ts/src/machine-provider.ts`), with the digest taken from the npm package's
+  `release-digests.json` (architecture.md §4.2, SEC-13). `image.yml` builds, tests, pushes and attests the image and
+  outputs the index digest; `release.yml` is the only writer of `release-digests.json`. A manual rebuild
+  (`workflow_dispatch`) may move the `:<version>` tag; digests pinned by published packages must stay in GHCR.
+- SEC-12 image check: setup records the reference it deployed in the Worker var `LUNAFOLD_MACHINE_IMAGE` (Fly and own;
+  config.md §4). At every runner `hello` the router reads `ProviderStatus.image` and, when `sameImage(expected, actual)`
+  is false (different `@sha256:` digest, or different strings when the expected reference has no digest), raises the
+  status warning `security_event` with details `{event: "machine_image_mismatch", expected, actual}`. Own machines
+  report no image and are not checked.
+- The GHCR package must be **public** (Fly cannot be given registry credentials): a one-time owner action after the
+  first push.
+
+### 1.2 User and paths
+
+- **Users (SEC-8, supersedes D-61's single user)**: the container starts as root; tini and the runner run as root. The
+  runner sets `PR_SET_DUMPABLE` to 0 (so `luna` cannot read its `/proc/<pid>/environ` or memory), keeps the device token
+  and the agent credential out of every agent environment except the one credential agents.md §2.2 passes, and starts
+  agents as `luna` (uid 1000, gid 1000, no supplementary groups, home `/home/luna`, shell `/bin/bash`; `WORKDIR
+  /home/luna`; the base image's own uid-1000 user is removed). Claude never runs as root (it refuses bypass mode as root
+  and the adapter clamps it). Files the runner materializes belong to `luna`: the runner passes `luna`
+  (`contract.FileOwner{UID: 1000, GID: 1000}`) as `SyncDeps.Owner` and `AgentDeps.Owner`, and A1 and A2 give every
+  file, symlink and directory they create (space files, materialized agent state, missing parents) that owner on the new
+  entry's own descriptor: `fchown` of the temp file before its rename and of the new directory's handle, a symlink
+  through a descriptor of the link itself checked to be that lone link. Never by path, since `luna` controls the tree;
+  entries that exist already keep their owner.
+- npm: every npm call on the machine, as root (§1.7) or as `luna` (tool setup, agents.md §5), passes
+  `--userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc` (Go: `contract.MachineNpmConfigArgs()`; npm refuses
+  one file for both, "double-loading config"), so files `luna` controls (`~/.npmrc`) cannot steer it; root's npm uses
+  the root-owned cache `<LUNAFOLD_DATA>/cache/npm`. Residual risk, stated: the agent can read its own Claude credential
+  (it is in its environment).
+- `PATH`: the image `PATH` holds only root-owned directories (`/opt/lunafold/venv/bin:/usr/local/sbin:/usr/local/bin:
+  /usr/sbin:/usr/bin:/sbin:/bin`), and the runner never adds a `luna`-writable one to its own. Agents (and the tool
+  setup as `luna`) get that `PATH` plus `:<LUNAFOLD_DATA>/npm-global/bin` at the end.
+- `/.fly` (Fly's machine API socket `/.fly/api`, created by Fly's init): at start, when it exists, the runner sets it to
+  root:root 0700, so `luna` cannot call the machine API (verified against an emulated socket only).
+- Writable for `luna`: `/home/luna`, the space roots and mirror directories the runner creates for it (owned by `luna`,
+  0755), `<LUNAFOLD_DATA>/npm-global`, `/private/tmp` (created with mode 1777 for `CLAUDE_CODE_TMPDIR=/private/tmp` in
+  mirror mode, agents.md §2.2). `/work` and `/Users` are created in the image root:root 0755, so an agent cannot replace
+  a space root below them (sec-device F1).
+- `/data` layout (a disposable cache: losing it costs only a re-sync). A Fly volume starts empty (Docker named volumes
+  copy the image's `/data` once), so the runner creates every directory below and resets its owner and mode at every
+  start, before it reads anything from `/data`:
+
+| Path | Owner, mode | Content |
+|---|---|---|
+| `/data/` | root 0755 | |
+| `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json`, `machine-setup.<sha256>.done` markers |
+| `/data/cache/` | root 0700 | `blobs/<sha256>` local blob cache (LRU, at most `machineBlobCacheMaxPercent` of the volume), so a cold start re-materializes without re-downloading; `npm/` root's npm cache |
+| `/data/claude/` | root 0755 | `<version>/`: Claude Code versions installed at runtime (the newest `claudeVersionsKept` kept); readable and executable by `luna` |
+| `/data/npm-global/` | luna 0755 | npm globals from the tool manifest (agents.md §5) |
+| `/data/logs/` | root 0700 | runner and agent logs (JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept); `agents/` (root 0700) agent stderr; `machine-setup.log` |
+
+### 1.3 Path modes
+
+| | `mirror` (default, DESIGN §5) | `rewrite` (E2E tests use it) |
+|---|---|---|
+| Agent `HOME` | the primary laptop's `PathProfile.home` (e.g. `/Users/<name>`), created by the runner | `/home/luna` |
+| Space roots | the laptop's absolute space paths | `/work/<davName>` |
+| Claude config dir | `<HOME>/.claude` | `/home/luna/.claude` |
+| Claude temp root | `/private/tmp/claude-1000` (`CLAUDE_CODE_TMPDIR=/private/tmp`) | `/tmp/claude-1000` |
+| Path tokens | identity, except `@@LF_TMP@@` (the uid differs: the Mac user's uid there, 1000 here) | every token rewritten |
+
+- The mode comes from `settings.pathMode` (env `LUNAFOLD_PATH_MODE` overrides, for tests) and applies at runner start:
+  the first start uses `welcome.settings.pathMode`; later starts the mode and laptop paths kept in
+  `/data/state/welcome.json`, so the first `hello` already carries the right profile (IM-11); a `welcome` whose
+  `laptopPaths` differ makes the runner reconnect with the new profile.
+- Mirror works per path: only laptop paths under `/Users/` are recreated. Any other path (a space on `/Volumes/…`, a
+  HOME elsewhere) gets its rewrite location instead, and the runner reports warning `mirror_unavailable` naming it.
+- `LUNAFOLD_PROVIDER=local` (§5): rewrite locations are `$HOME` (absolute, required) and `<LUNAFOLD_DATA>/work/<davName>`,
+  and the uid is the runner's own (no `luna`, no chown). The Claude temp root is `$CLAUDE_CODE_TMPDIR/claude-<uid>` when
+  the runner's environment sets an absolute `CLAUDE_CODE_TMPDIR`, else `<LUNAFOLD_DATA>/tmp/claude-<uid>`; it is
+  `PathProfile.tmpRoot`, the `@@LF_TMP@@` target and where lazy temp files are materialized, and agents get
+  `CLAUDE_CODE_TMPDIR` set to its parent. Tool setup runs with the agents' `HOME`, not `/home/luna`.
+- Trees live on the machine's root filesystem, never behind a symlink (Linux `getcwd` returns the path without
+  symlinks, so a symlinked tree could change the cwd Claude records, state.md §16). On Fly the rootfs is reset at every
+  start, so a cold start re-materializes from `/data/cache/blobs` plus the change feed, the granted session's space
+  first. Space size on Fly is bounded by the 8 GB rootfs minus the image (1.5–2 GB) in v1; larger spaces need an own
+  machine (COULD: Fly `rootfs.size_gb`, beta). A space whose size exceeds `machineSpaceMaxPercent` of the free space of
+  the filesystem holding the trees is not materialized: its sessions become `paused(space_too_large)` (CR-15). Fly caps
+  disk throughput (16 MiB/s on shared-cpu-2x, rootfs and volume alike), so cold-start materialization time is an open
+  measurement (DECISIONS.md); handoffs wait on progress, not a fixed time (`handoffSyncStallMs`, handoff.md A2).
+- After a start the runner scans a space for local changes only after the initial materialization of that space has
+  reached the index head it read at start; a changed tree identity never yields deletes (state.md §9, CR-1).
+
+### 1.4 Environment
+
+| Name | Secret | Req | Value |
+|---|---|---|---|
+| `LUNAFOLD_ROUTER_URL` | no | yes | `https://<host>` (an origin: no path, no trailing slash); `http://` only for a loopback host (local provider) |
+| `LUNAFOLD_MACHINE_TOKEN` | yes | one of these two | device token `lfd_…` (Fly secret) |
+| `LUNAFOLD_ENROLL_CODE` | yes | | own machine first start: `lfe_…`; exchanged once, token kept in `/data/state/device-token` |
+| `CLAUDE_CODE_OAUTH_TOKEN` | yes | exactly one of these two | from `claude setup-token`; with both set the OAuth token wins and warning `multiple_credentials` is raised |
+| `ANTHROPIC_API_KEY` | yes | | API key |
+| `LUNAFOLD_AGENT_CREDENTIAL_SET_AT` | no (stored with the secrets) | no | epoch ms when the credential was set (expiry warning) |
+| `LUNAFOLD_PROVIDER` | no | yes | `fly` \| `own` \| `local` |
+| `LUNAFOLD_IDLE_EXIT` | no | yes | whole seconds: `idleExitS` on Fly, `0` (never) on an own machine |
+| `LUNAFOLD_DATA` | no | no | absolute; default `/data` |
+| `LUNAFOLD_PATH_MODE` | no | no | `mirror` \| `rewrite` (overrides the setting) |
+| `LUNAFOLD_LOG_LEVEL` | no | no | `debug` \| `info` (default) \| `warn` \| `error` |
+| `HOME` | no | `local` only | absolute; the rewrite HOME of a local-provider runner (§1.3) |
+| `FLY_APP_NAME`, `FLY_MACHINE_ID`, `FLY_REGION` | no | — | injected by Fly; logged only |
+| `LUNAFOLD_ACP_AGENT_COMMAND` | no | no | **tests only** (IM-16): JSON argv replacing the adapter command (agents.md §2.2); the local provider sets it to the fake ACP agent. While it is set the runner skips the Claude Code alignment (§1.7) and the tool setup (agents.md §5) |
+
+- Device token sources, in order: `/data/state/device-token` (enrolled or rotated earlier), then
+  `LUNAFOLD_MACHINE_TOKEN`, then `LUNAFOLD_ENROLL_CODE` (exchanged once with `POST /v1/enroll`, the token kept in
+  `/data/state/device-token`). A `401` or close `4401` moves to the next source: a rejected stored token is deleted, then
+  the environment token is tried, then the enrollment code (once). So a new enrollment code or Fly secret takes effect
+  as soon as the old token is revoked (recovery revokes every device token, auth.md §6).
+- The runner rotates a token that came from the environment or an enrollment once after it connects and keeps the new
+  one only in `/data/state/device-token` (auth.md §11).
+- After reading them, the runner removes `LUNAFOLD_MACHINE_TOKEN` and `LUNAFOLD_ENROLL_CODE` from its own environment;
+  it passes agents only what agents.md §2.2 allows and never logs a secret. Invalid values make `lunafold runner` exit
+  non-zero before it connects.
+
+### 1.5 Entrypoint and runner lifecycle
+
+`ENTRYPOINT ["/usr/bin/tini", "-s", "-g", "--", "lunafold", "runner"]` (`-s`: Fly's init is PID 1; `-g`: signals reach
+the agents' process groups). No `CMD`. Steps:
+
+1. Mark itself not dumpable, recreate the `/data` layout and lock `/.fly` (§1.2), read env, resolve the device token
+   (§1.4; enroll if needed), open `/v1/ws/device`, `hello {role: machine, pathMode, paths, capabilities: ["acp"],
+   agents}`.
+2. Sync the agent namespace's `config` and `shared` classes and materialize the Claude config; then start the tool
+   setup (agents.md §5) in the background, once per start: it does not delay grants, and its warnings
+   (`tool_install_failed`, `machine_setup_failed`) go into `device.status`. The Claude Code version is aligned before
+   each agent start (§1.7).
+3. Serve grants (handoff.md §2.2), `device.drain`, renewals, prompts.
+4. SIGTERM/SIGINT: release every lease within `machineStopTimeoutS` − 5 s (turns cut → continuation `{needed: true,
+   reason: shutdown}`), then exit 0.
+
+### 1.6 Idle exit
+
+With `LUNAFOLD_IDLE_EXIT` > 0: when the runner has held no lease, run no agent and had no grant or drain for that many
+seconds, it sends `presence.sleeping {reason: shutdown}`; on `ack` it exits 0 (Fly `restart.policy: on-failure` → the
+machine stops and bills only storage); on `error machine_busy` it stays and starts counting again. Crashes (non-zero
+exit) are restarted by Fly up to `flyRestartMaxRetries` times.
+
+### 1.7 Claude Code version on the machine
+
+Before starting an agent the runner reads the primary laptop's `Device.claudeCodeVersion`. If that version is not the
+image's and not under `/data/claude/<version>/`, it runs (as root, SEC-13, environment `PATH`, `HOME=/root`,
+`npm_config_cache=<LUNAFOLD_DATA>/cache/npm`, never a secret) `npm install --prefix /data/claude/<version>
+--registry=https://registry.npmjs.org/ --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc
+@anthropic-ai/claude-code@<version>` (install scripts allowed for `@anthropic-ai/claude-code` only, with
+`--allow-scripts=@anthropic-ai/claude-code` on npm ≥ 12; timeout `claudeInstallTimeoutMs`) and uses
+`/data/claude/<version>/node_modules/.bin/claude` as `CLAUDE_CODE_EXECUTABLE`. Failure → the image's version if ≥
+`claudeCodeMinVersion` with warning `claude_version_skew`, else `session.error {install_failed}`. Skipped while
+`LUNAFOLD_ACP_AGENT_COMMAND` is set (§1.4).
+
+### 1.8 Health and logs
+
+- `/data/state/health.json` = `{ "ts": int, "state": "starting"|"ready"|"draining"|"error", "routerConnected": bool,
+  "leases": int, "version": string }` (0600), rewritten every `runnerHealthIntervalMs` and at every state change.
+  `lunafold runner health` reads `<LUNAFOLD_DATA>/state/health.json` and exits 0 when `ts` is within 3 intervals and
+  `routerConnected` is true, else 1 (no health file, unreadable, stale or disconnected). The Dockerfile uses it as
+  `HEALTHCHECK --interval=10s --start-period=90s` (`runnerHealthIntervalMs`, `machineStartTimeoutMs`; own machines).
+- Logs: JSON lines on stdout/stderr (Fly log capture, `docker logs`), agent stderr under `/data/logs/agents/`.
+- **Logging rule** (SEC-24, also for B1): log the route or message id, status, timing and principal kind; never request
+  bodies, prompt text, tokens or file paths at `info` (paths only at `debug`). `/data/logs` is root-owned 0700, and
+  `machine-setup.log` never syncs.
+
+## 2. MachineProvider (TypeScript, `providers/`)
+
+Used by the router (status, start, stop, resize, sizes) and by setup (every Fly call, §3.3). Every method is async and
+throws `ProviderError {code (§3.4), retryable, providerStatus?: number, retryAfterMs?: number, message}`.
+
+| Member | Semantics |
+|---|---|
+| `kind` | `"fly"` \| `"own"` \| `"local"` |
+| `status(): ProviderStatus` | `{state: "stopped" \| "starting" \| "started" \| "stopping" \| "failed" \| "destroyed" \| "always_on" \| "unknown", providerState: string, region: string \| null, size: SizeOption \| null, image: string \| null, updatedAt: number, lastExit: {exitCode: number, oomKilled: boolean, at: number} \| null}`; `image` is the reference the provider runs (Fly `config.image` verbatim) |
+| `start(): void` | idempotent (already started = success); resolves when the provider reports `started` (the router then waits for the runner's `hello`, `machineStartTimeoutMs` in total) |
+| `stop(opts: {timeoutS?: number}): void` | idempotent; SIGTERM, SIGKILL after `timeoutS` (default `machineStopTimeoutS`, a whole number 1–300, else RangeError) |
+| `resize(sizeId): void` | only on a stopped machine (the router drains and stops first, modes.md §8); else `invalid_state` |
+| `sizes(): SizeOption[]` | Fly: the §3.5 table priced for the machine's region; own and local: `[]` |
+| Setup only (`MachineProviderSetup`): `orgs`, `regions`, `findApps`, `createApp`, `createVolume`, `deleteVolume`, `createMachine`, `findMachine`, `updateImage`, `setSecrets(values) → {version}`, `updateForSecrets(version)`, `mintDeployToken({expiryHours})`, `destroy` | never called by the router; signatures and semantics in `contracts/ts/src/machine-provider.ts`; only `FlyProvider` has them |
+
+`machine-provider.ts` also exports the factory `CreateProvider = (config: ProviderConfig) => MachineProvider` (the
+router and setup build providers only through providers/ `createProvider`/`createFlyProvider`; `ProviderConfig` holds
+`localProviderUrl` for kind `local`), `FakeMachineProvider` (records calls, scripted state and `image`, `failNext`) for
+B1 and C2 tests (IM-14), `MACHINE_IMAGE_REF`, `imageDigestOf` and `sameImage` (§1.1).
+
+`SizeOption` = `{ "id": "small"|"medium"|"large", "label": string, "cpuKind": "shared"|"performance", "cpus": int,
+"memoryMb": int, "regionMultiplier": number, "pricePerHourUsd": number, "pricePerMonthUsd": number, "available": bool,
+"unavailableReason": string|null }`. Prices are the §3.5 `iad` prices × `regionMultiplier` of the machine's region,
+rounded to 4 decimals (hour) and 2 decimals (month, always on). `available: false` with a reason when the Fly plan
+cannot run the size (§3.5).
+
+## 3. Fly provider
+
+### 3.1 API and tokens
+
+- Base `https://api.machines.dev/v1`; header `Authorization: <token verbatim>` (tokens start with `FlyV1 `).
+  providers/ `FlyProvider` is the only Fly Machines API client in TypeScript (router and setup); the laptop CLI's
+  `lunafold agent auth set` (Go, auth.md §11) makes its own three calls.
+- The router holds an **app-scoped deploy token** (`FLY_API_TOKEN`, Worker secret) minted by setup with
+  `POST /v1/apps/{app}/deploy_token` and an explicit expiry of `flyTokenExpiryHours` (the default is 20 years, research
+  fly.md §2); setup records the expiry, and setup and `lunafold doctor` warn 30 days before it (SEC-12). A token minted
+  by a setup run that fails before the Worker is deployed stays valid until it expires; the next run mints another.
+- SHOULD (SEC-12): setup attenuates the Worker's token (`fly tokens attenuate`: `Apps` read on the app, `Machines`
+  read, write and control on the one machine, no `FeatureSet` grant, a `ValidityWindow`), but only after it has checked
+  that status, start, stop and update succeed and that machine create and secrets updates are refused with the
+  attenuated token; which API calls map to which macaroon actions is not verified (open question). If update cannot be
+  separated from image changes, resize moves to the laptop CLI and the Worker keeps read and control.
+- **No Fly token is stored on the laptop.** `lunafold agent auth set` (auth.md §11) asks for a token or mints a one-hour
+  one with the owner's `fly` login (`fly tokens create deploy -a <app> --expiry 1h`), uses it once and discards it. The
+  org token used during setup is never stored. Usage: `lunafold agent auth set (--app <fly app> --machine <machine id>
+  [--mint] | --ssh <[user@]host> [--dir <dir>]) [--now]`: `--app`/`--machine` (Fly) or `--ssh` (an own machine's
+  `machine.env` in `--dir`, default `$HOME/.lunafold`, §6); without `--now` a running machine picks the credential up
+  at its next restart, with `--now` it restarts (Fly: an update with `min_secrets_version`; own: `docker compose … up
+  -d --force-recreate`, an error naming `lunafold setup` when the host has no compose install).
+- Rate limits (`flyActionRateLimitPerS`): 1 request/s per action per machine, bursts to 3; Get Machine 5/s, bursts to
+  10. The provider serializes calls and waits with `wait`, never tight polling, and honours `Retry-After`. A call never
+  waits for a rate-limit token past its operation's deadline (start: `machineStartTimeoutMs`; stop: `timeoutS` +
+  `flyWaitTimeoutS`): it fails with `provider_rate_limited` and `retryAfterMs` instead; calls without a deadline
+  (`status`, `sizes`, setup members) wait for the `Retry-After`. Never call Fly inside `blockConcurrencyWhile`; re-read
+  DO state after every `await`.
+
+### 3.2 Calls per method
+
+| Method | Calls |
+|---|---|
+| `status` | `GET /apps/{app}/machines/{id}` → `state`: `created`, `stopped`, `suspended`, `archived` → `stopped`; `creating`, `pending`, `starting`, `restarting`, `updating`, `replacing`, `migrating` → `starting`; `started` → `started`; `stopping`, `suspending` → `stopping`; `failed`, `launch_failed` → `failed`; `destroying`, `destroyed` → `destroyed`; anything else → `unknown`. `lastExit` from the newest `exit` event (`request.exit_event`) of `GET …/events?limit=20` |
+| `start` | `status`; if not started: `POST …/{id}/start`, then `GET …/{id}/wait?state=started&timeout=60` (`flyWaitTimeoutS`), repeated until `machineStartTimeoutMs`; a `408` answer is a wait timeout (repeat) |
+| `stop` | `POST …/{id}/stop {"signal": "SIGTERM", "timeout": "<timeoutS>s"}`, then `GET …/{id}/wait?state=stopped&version=<Machine.version>&timeout=60` (always pass the version: the older guide requires it), until `timeoutS` + `flyWaitTimeoutS` |
+| `resize` | `POST …/{id}/lease {"ttl": 60}`; fresh `GET` of the machine; replace `config.guest`; `POST …/{id} {config, current_version, skip_launch: true}` with header `fly-machine-lease-nonce`; `DELETE …/lease` |
+| `sizes` | static table (§3.5) |
+
+Every request is abandoned at its operation's deadline. Concurrent `start`/`stop` calls share one in-flight operation
+per kind and run in the order they were asked for.
+
+### 3.3 Created resources (setup, C2, through `FlyProvider`)
+
+- Setup takes an org token, reads its organization with `orgs()` (`GET /v1/tokens/current`; an app-scoped token has
+  none and is refused), then creates the app `lunafold-<rand6>` (`createApp`: `POST /v1/apps` with `Idempotency-Key`;
+  setup persists the name before the call, and a name taken by another organization makes it pick another), the volume
+  `lunafold_data` (`createVolume`: `size_gb: flyVolumeSizeGb`, at most `flyFreeVolumeMaxGb` on the Free plan;
+  `encrypted: true`; same region; no `compute` hint) and the machine `lunafold-runner` (`createMachine`, size `small`):
+  `{name, region, skip_launch: true, config: {image: "ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<digest>",
+  guest: {cpu_kind, cpus, memory_mb}, env: {LUNAFOLD_ROUTER_URL, LUNAFOLD_PROVIDER: "fly", LUNAFOLD_IDLE_EXIT:
+  "<idleExitS>", LUNAFOLD_DATA: "/data", LUNAFOLD_LOG_LEVEL: "info"}, restart: {policy: "on-failure", max_retries:
+  <flyRestartMaxRetries>}, stop_config: {signal: "SIGTERM", timeout: "<machineStopTimeoutS>s"}, auto_destroy: false,
+  mounts: [{volume, path: "/data"}], metadata: {lunafold_role: "runner", lunafold_version: "<image tag>"}}}`. No
+  `services`, no IP addresses, no suspend, never a secret or `LUNAFOLD_ACP_AGENT_COMMAND` in `env`. The body is built
+  only by providers/ (`machineCreateBody`).
+- When `createVolume`/`createMachine` fail with `machine_insufficient_capacity`, setup deletes the volume it made
+  (`deleteVolume`) and offers the next region.
+- Recovery or a takeover (a Mac without setup state) adopts the existing app (`findApps`, the owner picks when there
+  are several) and machine (`findMachine`); nothing new is created.
+- A new version: setup stops a running machine (below), then `updateImage(<new reference>)`.
+- App secrets: `LUNAFOLD_MACHINE_TOKEN`, exactly one of `CLAUDE_CODE_OAUTH_TOKEN`/`ANTHROPIC_API_KEY` (setting one
+  deletes the other), `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. Fly gives app secrets to every machine start, so before any
+  secrets change setup reads the live machine (`findMachine`, also when adopting) and, when its image is not
+  `sameImage` as the pinned reference, stops it and runs `updateImage(<pinned>)` first (SEC-12). Then `setSecrets`
+  (`POST /v1/apps/{app}/secrets {values}` → `version`) and `updateForSecrets(version, <pinned>)` (fresh config,
+  `min_secrets_version: version` and `image` in one update, `skip_launch: true` when stopped). Setup's "already done"
+  check compares the live machine's image, not its own state file.
+- Stopping a running machine (image or secrets update): setup asks the router (`POST /v1/machine/stop` with its admin
+  token: drain, then stop); when the router answers `409 machine_busy` or cannot be reached it calls the provider's
+  `stop()` (SIGTERM: the runner hands running turns back with continuations, §1.5 step 4); then it waits for `stopped`.
+- Region: `regions()` lists the non-deprecated regions (today `fra iad lhr nrt sin sjc`) nearest first; the first is
+  the default and the owner can override. Setup stores it as the Worker var `FLY_REGION`, from which the router seeds
+  `settings.machineRegion` (informational; the admin token cannot PATCH settings).
+- Tokens: setup mints one app-scoped deploy token with `mintDeployToken({expiryHours: flyTokenExpiryHours})` (`POST
+  /v1/apps/{app}/deploy_token {expiry: "<flyTokenExpiryHours>h"}`): the Worker secret `FLY_API_TOKEN` (§3.1). The
+  machine image is referenced by version and digest (§1.1) and recorded in `LUNAFOLD_MACHINE_IMAGE`.
+- Plan: the Machines API exposes no plan, so setup asks the owner (`free` or `paid`) and stores it as `FLY_PLAN`
+  (config.md §4; unset = `paid`). On `free`, setup warns that without a card on file Fly stops every machine after 5
+  minutes of runtime, creates a volume of at most `flyFreeVolumeMaxGb`, and the router reports `medium` and `large` as
+  unavailable (Free orgs get no performance machines).
+- `destroy()` deletes the machine, the volume (data loss) and the app; setup never calls it without the owner's
+  explicit confirmation (uninstall prints the commands instead).
+
+### 3.4 Failure codes
+
+| Fly answer | Code (files-api.md §3.2) |
+|---|---|
+| 401, 403 (unknown, expired, revoked or app-scoped token) | `provider_auth_failed` |
+| 429 | `provider_rate_limited` (`retryAfterMs` from `Retry-After`) |
+| `status: insufficient_capacity` or `volume_placement_capacity`, or a 409 whose error is one of fly-go's host-capacity phrases (`insufficient CPUs/memory/IPs/resources available to fulfill request`) | `machine_insufficient_capacity` (message ends with the capacity fix) |
+| 404 for the machine or app | `machine_not_found` |
+| 409 lease held by someone else | `machine_lease_conflict` |
+| `wait` timeouts (408) until `machineStartTimeoutMs`, or no runner `hello` in time | `machine_start_timeout` |
+| last `exit` event with non-zero `exit_code` or `oom_killed` | `machine_crashed` |
+| 5xx, network errors, a request abandoned at its deadline | `provider_unavailable` |
+| resize of a running machine; a size or volume the Free plan cannot have; an app name of another organization; `lunafold-runner` in another region | `invalid_state` |
+| a stop that does not reach `stopped` within `timeoutS` + `flyWaitTimeoutS`; anything else | `provider_error` |
+
+### 3.5 Sizes (iad prices, USD; other regions multiply CPU and RAM by the region factor)
+
+| id | Fly guest | Per hour | Per month always on |
+|---|---|---|---|
+| `small` (default) | `shared`, 2 CPUs, 4096 MB | 0.0353 | 25.39 |
+| `medium` | `performance`, 2 CPUs, 4096 MB | 0.0917 | 66.00 |
+| `large` | `performance`, 4 CPUs, 8192 MB | 0.1833 | 132.01 |
+
+Claude Code needs at least 4 GB RAM, hence 4096 MB for `small` (DESIGN §16.13). Stopped machines cost only storage
+(rootfs and the volume at $0.15/GB-month). Region multipliers (CPU and RAM, so the whole machine price): `iad` 1.000,
+`lhr` 1.135, `fra` 1.154, `sjc` 1.192, `sin` 1.269, `nrt` 1.308; deprecated regions use providers/ `REGION_MULTIPLIERS`
+(research fly.md §4), unknown regions 1. With `FLY_PLAN=free`, `medium` and `large` have `available: false`,
+`unavailableReason` = `FLY_PAID_PLAN_REASON` (`machine-provider.ts`: "Needs a paid Fly plan (the Free plan has no
+performance machines)", IM-15).
+
+After the start retries end with `machine_insufficient_capacity` (the volume pins the machine to one host), the router
+shows the fix of modes.md §8 (providers/ `CAPACITY_FIX`: "re-run `lunafold setup` to recreate the machine in another
+region"; `lunafold setup` is the CLI's launcher of `npx lunafold@<its version> init`); automatic re-creation of the
+volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
+
+## 4. Router side (B1)
+
+- Bindings and secrets (config.md §4): `LUNAFOLD_MACHINE_PROVIDER` (`fly` \| `own` \| `local` \| `none`; the machine
+  lifecycle's kind), `FLY_API_TOKEN`, `FLY_APP_NAME`, `FLY_MACHINE_ID`, `FLY_REGION`, `FLY_PLAN`, optional
+  `LUNAFOLD_MACHINE_IMAGE` (§1.1); for tests `LOCAL_PROVIDER_URL`.
+- `router/src/control/provider.ts` builds the provider with providers/ `createProvider` from those bindings
+  (`localProviderUrl` = `LOCAL_PROVIDER_URL`), once per Durable Object instance and again only when a binding it uses
+  changes. Kind `none` (or a failed build) → no provider: machine actions answer `409 machine_not_configured` and
+  sessions that need the machine are `paused(machine_not_configured)`.
+- Kind `own`: the router never calls the provider. `POST /v1/machine/start|stop` → `409 machine_always_on`, resize →
+  `501 not_supported`, sizes `[]`, `machine.state` = `ready` while the runner is connected, else `offline` (§6).
+- The DO owns `machine.state` (modes.md §8), calls the provider from requests and alarms, records `lastError`, applies
+  `machineStartRetryDelaysMs`, and runs the image check of §1.1 at every runner `hello`.
+
+## 5. Local provider (E2E, integration step)
+
+`kind: "local"` (providers/ `LocalProvider`) talks HTTP to a small Node server in `e2e/` at `LOCAL_PROVIDER_URL`
+(`http://127.0.0.1:<port>`), which runs one `lunafold runner` process as the test user.
+
+- Endpoints, all answering `200` with `ProviderStatus` JSON (machine.json): `GET /status`; `POST /start` (spawns the
+  runner if it is not running; answers `started` once the process runs, or `starting`); `POST /stop` (no body: SIGTERM,
+  SIGKILL after `machineStopTimeoutS`; answers `stopped`, or `stopping`); `POST /resize {"size"}`
+  (`LocalProviderResizeRequest`; only when stopped). `LocalProvider` follows a `starting`/`stopping` answer with
+  `GET /status` every `localProviderPollMs` (config.md §9) until `machineStartTimeoutMs`
+  (start → `machine_start_timeout`) or `timeoutS` + `flyWaitTimeoutS` (stop → `provider_error`), and abandons any
+  request at its operation's deadline (`provider_unavailable`). `sizes()` is `[]`, so the router never calls
+  `/resize`.
+- Errors: the files-api.md error envelope `{"error": {"code", "message", "retryAfterMs"?}}` with a §3.4 code (e.g.
+  `409 invalid_state` for a resize while running); any other non-2xx answer is mapped by HTTP status as for Fly.
+- Status: `state` `stopped` before the first start and after an exit 0 (idle exit, SIGTERM); `failed` after a non-zero
+  exit, with `lastExit {exitCode, oomKilled: false, at}`; `providerState` = `state`; `region` and `image` may be null;
+  `size` null or the SizeOption last resized to; `updatedAt` = now.
+- The runner's environment: `LUNAFOLD_ROUTER_URL` (the `wrangler dev` origin), `LUNAFOLD_MACHINE_TOKEN` (the harness
+  bootstraps with `machine.provider: "fly"`, which returns a machine device token; the lifecycle kind comes from the
+  Worker's `LUNAFOLD_MACHINE_PROVIDER=local`), `LUNAFOLD_PROVIDER=local`, `LUNAFOLD_IDLE_EXIT` (seconds, `0` = never),
+  `LUNAFOLD_DATA` and `HOME` (absolute directories of the run), `LUNAFOLD_PATH_MODE=rewrite`,
+  `LUNAFOLD_ACP_AGENT_COMMAND` (the fake ACP agent's argv), one fake agent credential (`ANTHROPIC_API_KEY`), and `PATH`.
+
+## 6. Own Linux machine (Docker)
+
+- Anyone in the host's `docker` group is root on the host and can read the container's environment (`docker inspect`),
+  and `machine.env` keeps the agent credential at rest (SEC-8): the owner should treat the host accordingly.
+- `deploy/install.sh` (POSIX sh, `umask 077`) is the only installer: setup and the docs use it, `lunafold agent auth
+  set --ssh` relies on its layout. Into `--dir` (default `$HOME/.lunafold`, made 0700) it writes atomically, mode 0600:
+  `machine.env` and `compose.yaml` (deploy/compose.yaml with the image, container and volume filled in), then pulls the
+  image and starts the container with `docker compose --project-directory <dir> -f <dir>/compose.yaml up -d` (or the
+  equivalent `docker run -d --name lunafold-machine --restart unless-stopped --env-file <dir>/machine.env -v
+  lunafold-data:/data --stop-timeout 30 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 <image>`
+  when compose is missing or with `--no-compose`). A container of the same name that compose does not manage gets
+  `docker stop -t 30` first, never `docker rm -f` (the runner must get its SIGTERM grace, §1.5).
+- Options: `--router-url`, `--enroll-code`, `--image` (required, `MACHINE_IMAGE_REF`), `--env-stdin` (KEY=VALUE lines:
+  `LUNAFOLD_ROUTER_URL`, `LUNAFOLD_ENROLL_CODE` or `LUNAFOLD_MACHINE_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` or
+  `ANTHROPIC_API_KEY`, `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`), `--dir`,
+  `--name` (container and compose project name, default `lunafold-machine`; lowercase letters, digits, `_`, `-`),
+  `--volume` (default `lunafold-data`), `--no-pull`, `--no-compose`, `--dry-run`, `--help`. Settings not given are kept
+  from an earlier install in `--dir` (`--name` and `--volume` are read back from `<dir>/compose.yaml`); with no agent
+  credential on stdin or in `--dir` it asks on `/dev/tty` without echo.
+- `deploy/compose.yaml`: project and service `lunafold-machine`, `container_name: lunafold-machine`, image
+  `${LUNAFOLD_IMAGE:?…}` (install.sh writes the literal `<repository>:<version>@sha256:<digest>`), `restart:
+  unless-stopped`, `env_file: ./machine.env`, volume `lunafold-data:/data` (named `lunafold-data`), `stop_grace_period:
+  30s`, no `init` (tini is in the image), json-file logs `max-size: 10m`, `max-file: "5"` (`logMaxBytes`,
+  `logFilesKept`).
+- `machine.env`: `LUNAFOLD_ROUTER_URL`, `LUNAFOLD_ENROLL_CODE` (first start) or `LUNAFOLD_MACHINE_TOKEN`, one agent
+  credential, `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PROVIDER=own`, `LUNAFOLD_IDLE_EXIT=0` (with
+  `unless-stopped`, an idle exit would only restart the container), optional `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`.
+- Install from setup, two ways; secrets never on a command line:
+  - over SSH: setup streams `LUNAFOLD_INSTALL_DEFER=1`, install.sh (its packaged copy), then `lunafold_install --image
+    '<reference>' --env-stdin <<'LUNAFOLD_ENV'`, the KEY=VALUE lines and `LUNAFOLD_ENV`, to `ssh -T -- <host> sh -s`
+    (dash reads a script ahead, so the secrets must be part of the script text);
+  - a printed one-liner holding only the router URL, the single-use enrollment code, the image reference and the
+    script's SHA-256; it downloads install.sh of that version, checks the hash and runs it, and the agent credential is
+    typed at the script's prompt on the host:
+    `f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/hazemdawahi/lunafold/v<version>/deploy/install.sh -o "$f" && if [ "$(sha256sum "$f" | cut -d' ' -f1)" = "<sha256>" ]; then sh "$f" --router-url https://<host> --enroll-code lfe_… --image '<reference>'; else echo "install.sh: checksum mismatch" >&2; fi; rm -f "$f"`
+    (on a mismatch it says so on stderr; the line's status is that of the cleanup).
+- Upgrade: when the image setup recorded for an own machine differs from the release's, setup runs install.sh again
+  with only `--image '<new reference>'` (over SSH, with no secrets in the stream; or printed as the one-liner without
+  `--router-url` and `--enroll-code`, and waits for the owner to confirm). install.sh keeps `machine.env` and the
+  other settings from `--dir`, pulls, recreates the container, and setup records the new image.
+- Router view: always on (§4). `POST /v1/machine/start|stop` → `409 machine_always_on`; resize → `501 not_supported`;
+  `machine.state` = `ready` while the runner is connected, else `offline` (modes.md §8); sizes = `[]`.

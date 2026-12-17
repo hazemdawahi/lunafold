@@ -1,0 +1,631 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/events"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/testrouter"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/leases"
+)
+
+type fakeBackend struct {
+	mu        sync.Mutex
+	status    contract.DaemonStatus
+	watchers  map[int]func()
+	next      int
+	mode      contract.Mode
+	modeErr   error
+	hookEvent string
+	hookInput string
+	hookPID   int64
+	scopes    []string
+	flushNS   *string
+	shutdowns int
+	wr        *engine.Wrappers
+	power     []contract.PowerEventKind
+	online    []bool
+}
+
+func (b *fakeBackend) Status(context.Context) contract.DaemonStatus {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.status
+}
+
+func (b *fakeBackend) WatchStatus(fn func()) func() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	id := b.next
+	b.next++
+	b.watchers[id] = fn
+	return func() {
+		b.mu.Lock()
+		delete(b.watchers, id)
+		b.mu.Unlock()
+	}
+}
+
+func (b *fakeBackend) setVersion(v string) {
+	b.mu.Lock()
+	b.status.Version = v
+	fns := make([]func(), 0, len(b.watchers))
+	for _, fn := range b.watchers {
+		fns = append(fns, fn)
+	}
+	b.mu.Unlock()
+	for _, fn := range fns {
+		fn()
+	}
+}
+
+func (b *fakeBackend) SetMode(_ context.Context, m contract.Mode) (contract.ModeResponse, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.modeErr != nil {
+		return contract.ModeResponse{}, b.modeErr
+	}
+	b.mode = m
+	return contract.ModeResponse{Mode: m, ChangedAt: 1234}, nil
+}
+
+func (b *fakeBackend) Sessions(context.Context) ([]contract.SessionSummary, error) { return nil, nil }
+
+func (b *fakeBackend) Hook(_ context.Context, event string, input json.RawMessage, pid int64) (contract.HookReply, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.hookEvent, b.hookInput, b.hookPID = event, string(input), pid
+	out := `{"decision":"block"}`
+	return contract.HookReply{ExitCode: 2, Stdout: &out}, nil
+}
+
+func (b *fakeBackend) Wrappers() WrapperRegistry { return b.wr }
+
+func (b *fakeBackend) Flush(_ context.Context, ns *string) (map[string]int64, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.flushNS = ns
+	return map[string]int64{"spc_A": 12}, nil
+}
+
+func (b *fakeBackend) scope(action string, id *string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	v := "all"
+	if id != nil {
+		v = *id
+	}
+	b.scopes = append(b.scopes, action+":"+v)
+	return nil
+}
+
+func (b *fakeBackend) Pause(_ context.Context, id *string) error  { return b.scope("pause", id) }
+func (b *fakeBackend) Resume(_ context.Context, id *string) error { return b.scope("resume", id) }
+func (b *fakeBackend) Rescan(_ context.Context, id *string) error {
+	if id != nil && *id == "spc_missing" {
+		return contract.NewError(contract.CodeNotFound, "no such space")
+	}
+	return b.scope("rescan", id)
+}
+
+func (b *fakeBackend) RejectGuard(_ context.Context, id string) (contract.GuardConfirmation, error) {
+	if id != "gc_1" {
+		return contract.GuardConfirmation{}, contract.NewError(contract.CodeNotFound, "no such guard")
+	}
+	return contract.GuardConfirmation{ConfirmationID: id, Namespace: "spc_1", Reason: "mass_delete", State: "rejected", DeleteCount: 40}, nil
+}
+
+// config.md §3: POST /v1/sync/reject answers GuardRejectResponse; errors pass through.
+func TestSyncRejectRoute(t *testing.T) {
+	h := (&Server{Backend: &fakeBackend{watchers: map[int]func(){}, wr: newRegistry()}}).Handler()
+	do := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sync/reject", strings.NewReader(body)))
+		return rec
+	}
+	var res contract.GuardRejectResponse
+	if rec := do(`{"confirmationId":"gc_1"}`); rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &res) != nil || res.Guard.State != "rejected" {
+		t.Fatalf("reject: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(`{"confirmationId":"gc_9"}`); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "not_found") {
+		t.Fatalf("unknown guard: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(`{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("no id: %d", rec.Code)
+	}
+}
+
+// auth.md §4.1: a body over controlBodyMaxBytes is refused with 413 too_large naming the limit.
+func TestBodyLimit(t *testing.T) {
+	h := (&Server{Backend: &fakeBackend{watchers: map[int]func(){}, wr: newRegistry()}}).Handler()
+	body := `{"confirmationId":"gc_1","pad":"` + strings.Repeat("x", contract.ControlBodyMaxBytes) + `"}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sync/reject", strings.NewReader(body)))
+	var res contract.ErrorResponse
+	if rec.Code != http.StatusRequestEntityTooLarge || json.Unmarshal(rec.Body.Bytes(), &res) != nil || res.Error.Code != contract.CodeTooLarge ||
+		res.Error.Details["limitName"] != "controlBodyMaxBytes" {
+		t.Fatalf("over the limit: %d %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sync/reject", strings.NewReader(body[:contract.ControlBodyMaxBytes-2]+`"}`)))
+	if rec.Code == http.StatusRequestEntityTooLarge {
+		t.Fatal("a body at the limit was refused")
+	}
+}
+
+func (b *fakeBackend) Doctor(context.Context) ([]contract.DoctorCheck, error) {
+	return []contract.DoctorCheck{{ID: "hooks", OK: true, Severity: "info", Message: "installed"}}, nil
+}
+
+func (b *fakeBackend) Shutdown() {
+	b.mu.Lock()
+	b.shutdowns++
+	b.mu.Unlock()
+}
+
+func (b *fakeBackend) Power(k contract.PowerEventKind) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.power = append(b.power, k)
+	return nil
+}
+
+func (b *fakeBackend) Network(on bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.online = append(b.online, on)
+	return nil
+}
+
+func newRegistry() *engine.Wrappers {
+	r := testrouter.New()
+	clk := fakes.NewClock(time.Now())
+	lm := leases.New(leases.Config{Router: r, Clock: clk})
+	e := engine.New(engine.Deps{Router: r, Leases: lm, Events: events.New(events.Config{Router: r, Leases: lm, Clock: clk}), Adapter: fakes.NewAdapter(), Clock: clk})
+	return e.Wrappers()
+}
+
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "lfc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+type env struct {
+	b      *fakeBackend
+	client *Client
+	sock   string
+	stop   func()
+}
+
+func start(t *testing.T, testHooks bool) *env {
+	t.Helper()
+	sock := filepath.Join(shortDir(t), "run", "daemon.sock")
+	l, err := Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &fakeBackend{watchers: map[int]func(){}, wr: newRegistry(), status: contract.DaemonStatus{Version: "1"}}
+	srv := &Server{Backend: b, StatusEvery: 100 * time.Millisecond, Ping: time.Hour}
+	if testHooks {
+		srv.Test = b
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, l) }()
+	stopped := false
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+	}
+	t.Cleanup(stop)
+	return &env{b: b, client: NewClient(sock), sock: sock, stop: stop}
+}
+
+func TestSocketPermissionsAndSingleDaemon(t *testing.T) {
+	e := start(t, false)
+	st, err := os.Stat(e.sock)
+	if err != nil || st.Mode().Perm() != 0o600 || st.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("socket mode %v %v", st.Mode(), err)
+	}
+	if dir, _ := os.Stat(filepath.Dir(e.sock)); dir.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v", dir.Mode())
+	}
+	if _, err := Listen(e.sock); !contract.IsCode(err, contract.CodeAlreadyExists) {
+		t.Fatalf("second daemon: %v", err)
+	}
+	e.stop()
+	// A stale socket file (daemon gone) is replaced.
+	if err := os.WriteFile(e.sock, nil, 0o600); err != nil && !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
+	l, err := Listen(e.sock)
+	if err != nil {
+		t.Fatalf("stale socket not replaced: %v", err)
+	}
+	l.Close()
+	if _, err := NewClient(filepath.Join(filepath.Dir(e.sock), "none.sock")).Status(context.Background()); !errors.Is(err, ErrDaemonDown) {
+		t.Fatalf("missing daemon: %v", err)
+	}
+}
+
+// Connections from another uid are closed before any request is served.
+func TestPeerUIDChecked(t *testing.T) {
+	dir := shortDir(t)
+	sock := filepath.Join(dir, "x.sock")
+	inner, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &peerListener{Listener: inner, uid: os.Getuid() + 1}
+	defer l.Close()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		c, err := l.Accept()
+		if err == nil {
+			accepted <- c
+		}
+	}()
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("connection from another uid not closed: %v", err)
+	}
+	select {
+	case <-accepted:
+		t.Fatal("foreign connection accepted")
+	default:
+	}
+	// The peer of an accepted connection is this process.
+	sock2 := filepath.Join(dir, "y.sock")
+	own, err := net.Listen("unix", sock2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer own.Close()
+	p, err := peerOf(mustDialAccept(t, own, sock2))
+	if err != nil || p.uid != os.Getuid() || p.pid != os.Getpid() {
+		t.Fatalf("peer %+v %v", p, err)
+	}
+	if ppid, err := parentPID(os.Getpid()); err != nil || ppid != os.Getppid() {
+		t.Fatalf("parent pid %d %v", ppid, err)
+	}
+}
+
+func mustDialAccept(t *testing.T, l net.Listener, sock string) net.Conn {
+	t.Helper()
+	ch := make(chan net.Conn, 1)
+	go func() {
+		c, err := l.Accept()
+		if err == nil {
+			ch <- c
+		}
+	}()
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	select {
+	case s := <-ch:
+		t.Cleanup(func() { s.Close() })
+		return s
+	case <-time.After(waitTime):
+		t.Fatal("no accept")
+		return nil
+	}
+}
+
+const waitTime = 5 * time.Second
+
+func TestRoutes(t *testing.T) {
+	e := start(t, false)
+	ctx := context.Background()
+	st, err := e.client.Status(ctx)
+	if err != nil || st.Version != "1" {
+		t.Fatalf("status %+v %v", st, err)
+	}
+	res, err := e.client.SetMode(ctx, contract.ModeCloud)
+	if err != nil || res.Mode != contract.ModeCloud || res.ChangedAt != 1234 {
+		t.Fatalf("mode %+v %v", res, err)
+	}
+	if _, err := e.client.SetMode(ctx, "sideways"); !contract.IsCode(err, contract.CodeBadRequest) {
+		t.Fatalf("bad mode: %v", err)
+	}
+	e.b.mu.Lock()
+	e.b.modeErr = contract.NewError(contract.CodeModeForbids, "no machine")
+	e.b.mu.Unlock()
+	if _, err := e.client.SetMode(ctx, contract.ModeCloud); !contract.IsCode(err, contract.CodeModeForbids) {
+		t.Fatalf("router error not passed through: %v", err)
+	} else if ce := err.(*contract.Error); ce.Status != 409 {
+		t.Fatalf("status %d", ce.Status)
+	}
+	list, err := e.client.Sessions(ctx)
+	if err != nil || list == nil || len(list) != 0 {
+		t.Fatalf("sessions %v %v", list, err)
+	}
+	reply, err := e.client.Hook(ctx, "UserPromptSubmit", []byte(`{"session_id":"s1","prompt":"hi"}`))
+	if err != nil || reply.ExitCode != 2 || reply.Stdout == nil {
+		t.Fatalf("hook reply %+v %v", reply, err)
+	}
+	e.b.mu.Lock()
+	ev, in, pid := e.b.hookEvent, e.b.hookInput, e.b.hookPID
+	e.b.mu.Unlock()
+	wantPID := int64(os.Getppid())
+	if wantPID <= 1 {
+		wantPID = 0 // an orphan's parent (init, e.g. as PID 1's child in a container) is no terminal claude
+	}
+	if ev != "UserPromptSubmit" || in != `{"session_id":"s1","prompt":"hi"}` || pid != wantPID {
+		t.Fatalf("hook got %q %q pid %d (want parent %d)", ev, in, pid, wantPID)
+	}
+	if _, err := e.client.Hook(ctx, "Stop", []byte(`{not json`)); !contract.IsCode(err, contract.CodeBadRequest) {
+		t.Fatalf("invalid hook input: %v", err)
+	}
+	ns := "spc_A"
+	heads, err := e.client.Flush(ctx, &ns)
+	if err != nil || heads["spc_A"] != 12 {
+		t.Fatalf("flush %v %v", heads, err)
+	}
+	for _, a := range []string{"pause", "resume", "rescan"} {
+		if err := e.client.SyncControl(ctx, a, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	missing := "spc_missing"
+	if err := e.client.SyncControl(ctx, "rescan", &missing); !contract.IsCode(err, contract.CodeNotFound) {
+		t.Fatalf("rescan missing: %v", err)
+	}
+	e.b.mu.Lock()
+	scopes := strings.Join(e.b.scopes, ",")
+	e.b.mu.Unlock()
+	if scopes != "pause:all,resume:all,rescan:all" {
+		t.Fatalf("scopes %s", scopes)
+	}
+	checks, err := e.client.Doctor(ctx)
+	if err != nil || len(checks) != 1 || checks[0].ID != "hooks" {
+		t.Fatalf("doctor %v %v", checks, err)
+	}
+	if err := e.client.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.client.Do(ctx, http.MethodGet, "/v1/nothing", nil, nil); !contract.IsCode(err, contract.CodeNotFound) {
+		t.Fatalf("unknown route: %v", err)
+	}
+	if err := e.client.Do(ctx, http.MethodPost, "/v1/sync/pause", json.RawMessage(`[1,2`), nil); !contract.IsCode(err, contract.CodeBadRequest) {
+		t.Fatalf("malformed body: %v", err)
+	}
+	if err := e.client.TestPower(ctx, contract.PowerWillSleep); !contract.IsCode(err, contract.CodeNotFound) {
+		t.Fatalf("test hooks served without LUNAFOLD_TEST_HOOKS: %v", err)
+	}
+	e.b.mu.Lock()
+	n := e.b.shutdowns
+	e.b.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("shutdowns %d", n)
+	}
+}
+
+func TestTestHookRoutes(t *testing.T) {
+	e := start(t, true)
+	ctx := context.Background()
+	if err := e.client.TestPower(ctx, contract.PowerWillSleep); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.client.TestNetwork(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	e.b.mu.Lock()
+	defer e.b.mu.Unlock()
+	if len(e.b.power) != 1 || e.b.power[0] != contract.PowerWillSleep || len(e.b.online) != 1 || e.b.online[0] {
+		t.Fatalf("power %v online %v", e.b.power, e.b.online)
+	}
+}
+
+// GET /v1/events: the status at once, then changes at most every StatusEvery.
+func TestStatusEvents(t *testing.T) {
+	e := start(t, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got := make(chan string, 10)
+	go func() {
+		_ = e.client.Stream(ctx, "/v1/events", func(name string, data []byte) error {
+			var st contract.DaemonStatus
+			if name == "status" && json.Unmarshal(data, &st) == nil {
+				got <- st.Version
+			}
+			return nil
+		})
+	}()
+	if v := <-got; v != "1" {
+		t.Fatalf("first status %s", v)
+	}
+	start := time.Now()
+	e.b.setVersion("2")
+	e.b.setVersion("3")
+	e.b.setVersion("4")
+	select {
+	case v := <-got:
+		if v != "4" && v != "2" {
+			t.Fatalf("pushed %s", v)
+		}
+	case <-time.After(waitTime):
+		t.Fatal("no push after a change")
+	}
+	if time.Since(start) < 50*time.Millisecond {
+		t.Fatal("pushed faster than StatusEvery")
+	}
+}
+
+func TestWrapperRoutes(t *testing.T) {
+	e := start(t, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	id, err := e.client.RegisterWrapper(ctx, contract.WrapperHello{PID: int64(os.Getpid()), Cwd: "/tmp", Argv: []string{"claude"}})
+	if err != nil || !strings.HasPrefix(id, contract.IDPrefixWrapper) {
+		t.Fatalf("register %q %v", id, err)
+	}
+	if _, err := e.client.RegisterWrapper(ctx, contract.WrapperHello{PID: 1, Cwd: "relative"}); !contract.IsCode(err, contract.CodeBadRequest) {
+		t.Fatalf("bad hello: %v", err)
+	}
+	if err := e.client.WrapperState(ctx, id, contract.WrapperStateReport{ChildPID: 4242, State: "started"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.client.WrapperState(ctx, "wrp_nope", contract.WrapperStateReport{ChildPID: 1, State: "started"}); !contract.IsCode(err, contract.CodeNotFound) {
+		t.Fatalf("unknown wrapper: %v", err)
+	}
+	e.b.wr.Banner("hello", "info")
+	type ev struct {
+		name string
+		data string
+	}
+	got := make(chan ev, 10)
+	ended := make(chan error, 1)
+	go func() {
+		ended <- e.client.Stream(ctx, "/v1/wrapper/"+id+"/events", func(name string, data []byte) error {
+			got <- ev{name, string(data)}
+			return nil
+		})
+	}()
+	first := <-got
+	if first.name != "banner" || !strings.Contains(first.data, `"text":"hello"`) {
+		t.Fatalf("event %+v", first)
+	}
+	if !e.b.wr.MatchChild(4242, "sess-1") {
+		t.Fatal("child not matched")
+	}
+	second := <-got
+	if second.name != "session" || second.data != `{"sessionId":"sess-1"}` {
+		t.Fatalf("event %+v", second)
+	}
+	if err := e.client.UnregisterWrapper(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatalf("stream end: %v", err)
+		}
+	case <-time.After(waitTime):
+		t.Fatal("stream not closed after DELETE")
+	}
+	if err := e.client.Stream(ctx, "/v1/wrapper/"+id+"/events", func(string, []byte) error { return nil }); !contract.IsCode(err, contract.CodeNotFound) {
+		t.Fatalf("stream of an unknown wrapper: %v", err)
+	}
+}
+
+// Events queued while no stream is connected are delivered on the next connection.
+func TestWrapperEventsSurviveReconnect(t *testing.T) {
+	e := start(t, false)
+	ctx := context.Background()
+	id, err := e.client.RegisterWrapper(ctx, contract.WrapperHello{PID: 7, Cwd: "/tmp", Argv: []string{"claude"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.b.wr.Banner("one", "info")
+	stop := errors.New("stop")
+	read := func() string {
+		var got string
+		sctx, cancel := context.WithTimeout(ctx, waitTime)
+		defer cancel()
+		err := e.client.Stream(sctx, "/v1/wrapper/"+id+"/events", func(name string, data []byte) error {
+			got = string(data)
+			return stop
+		})
+		if !errors.Is(err, stop) {
+			t.Fatalf("stream: %v", err)
+		}
+		return got
+	}
+	if got := read(); !strings.Contains(got, "one") {
+		t.Fatalf("first stream %s", got)
+	}
+	time.Sleep(100 * time.Millisecond) // the server notices the disconnect
+	e.b.wr.Banner("two", "warn")
+	if got := read(); !strings.Contains(got, "two") {
+		t.Fatalf("second stream %s", got)
+	}
+}
+
+type fakeReview struct {
+	mu        sync.Mutex
+	decisions []ReviewDecision
+}
+
+func (f *fakeReview) Reviews(context.Context) ([]ReviewItem, error) {
+	return []ReviewItem{{Namespace: "spc_1", Path: ".gitignore", Kind: "rules", Writer: "dev_m", Seq: 4}}, nil
+}
+
+func (f *fakeReview) Decide(_ context.Context, d ReviewDecision) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d.Path == "missing" {
+		return contract.NewError(contract.CodeNotFound, "no held change")
+	}
+	f.decisions = append(f.decisions, d)
+	return nil
+}
+
+func TestReviewRoutes(t *testing.T) {
+	b := &fakeBackend{watchers: map[int]func(){}, wr: newRegistry()}
+	do := func(h http.Handler, method, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, "/v1/review", strings.NewReader(body)))
+		return rec
+	}
+	none := (&Server{Backend: b}).Handler()
+	if rec := do(none, http.MethodGet, ""); rec.Code != http.StatusNotImplemented && !strings.Contains(rec.Body.String(), "not_supported") {
+		t.Fatalf("no review backend: %d %s", rec.Code, rec.Body)
+	}
+	fr := &fakeReview{}
+	h := (&Server{Backend: b, Review: fr}).Handler()
+	rec := do(h, http.MethodGet, "")
+	var list ReviewList
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list.Items) != 1 || list.Items[0].Kind != "rules" {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, http.MethodPost, `{"namespace":"spc_1","path":".gitignore","accept":true}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("accept: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, http.MethodPost, `{"namespace":"spc_1"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing path: %d", rec.Code)
+	}
+	if rec := do(h, http.MethodPost, `{"namespace":"spc_1","path":"missing"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown item: %d", rec.Code)
+	}
+	if rec := do(h, http.MethodPost, `{`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("malformed: %d", rec.Code)
+	}
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	if len(fr.decisions) != 1 || !fr.decisions[0].Accept {
+		t.Fatalf("decisions %+v", fr.decisions)
+	}
+}

@@ -1,0 +1,18 @@
+{
+  "lockId": "lck_01m9zm3skrkayfyj9eq37z4wr3",
+  "token": "urn:uuid:7d3f9a2e-4b1c-4e8a-9f6d-2c5b8e1a0f34",
+  "namespace": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "path": "docs/plan.md",
+  "depth": 0,
+  "scope": "exclusive",
+  "kind": "advisory",
+  "reason": "editing",
+  "informational": true,
+  "holder": { "kind": "web_session", "id": "wss_01m840t5e8v7egcs3fjs3mmhp5", "name": "Safari on iPhone" },
+  "owner": null,
+  "timeoutS": 120,
+  "createdAt": 1797431405000,
+  "expiresAt": 1797431525000,
+  "lockNull": false,
+  "baseEtag": "\"62f0c724870209c6550985e921e668ef9fa4732a13ef0e2718d2032753539f6f\""
+}

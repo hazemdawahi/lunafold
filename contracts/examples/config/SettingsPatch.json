@@ -1,0 +1,7 @@
+{
+  "massDeletePercent": 20,
+  "historyRetentionDays": 60,
+  "awaitingInputMaxS": 1800,
+  "apiSpendDailyMaxUsd": 10,
+  "machineRegion": "ams"
+}

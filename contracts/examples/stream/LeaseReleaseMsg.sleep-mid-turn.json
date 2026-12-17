@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "type": "lease.release",
+  "id": "m-000023",
+  "ts": 1797431405000,
+  "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "epoch": 3,
+  "continuation": {
+    "needed": true,
+    "reason": "sleep",
+    "turnState": "mid_turn",
+    "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+    "cutAt": 1797431400000,
+    "fromDeviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+  },
+  "resumeFrom": {
+    "agentSeq": 117,
+    "spaceSeqs": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 43 },
+    "transcript": null
+  }
+}

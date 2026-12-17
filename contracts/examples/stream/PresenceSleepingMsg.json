@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "type": "presence.sleeping",
+  "id": "m-000017",
+  "ts": 1797431405000,
+  "reason": "system_sleep",
+  "flushBudgetMs": 20000
+}

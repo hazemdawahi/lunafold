@@ -1,0 +1,286 @@
+// Namespaces, reads and paging over the index (state.md §1, §3, §6; files-api.md §6, §7, §8).
+import { DEFAULTS, type ChangeRecord, type Entry, type Space } from "../../../../contracts/ts/src/index.ts";
+import { FilesError, validatePath, type FilesPrincipal } from "../../../../contracts/ts/src/files-service.ts";
+import { newId } from "../../lib/ids.ts";
+import type { Db } from "../db.ts";
+import { CommitLog } from "./log.ts";
+import { Locks } from "./locks.ts";
+import { Props } from "./props.ts";
+import { cmpCodePoints, inSubtree, joinPath, parentOf, Tree } from "./tree.ts";
+
+export const AGENT_NS = "agt_claude";
+const NS_ID = /^(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31})$/;
+const DAV_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
+
+export interface NsRow {
+  id: string;
+  kind: "space" | "agent";
+  name: string | null;
+  dav_name: string | null;
+  case_insensitive: number;
+  created_at: number;
+  head_seq: number;
+  tracked_files: number;
+  total_bytes: number;
+}
+
+export const withoutChunks = (e: Entry): Entry => {
+  const { chunks: _c, ...rest } = e;
+  return rest as Entry;
+};
+
+export function spaceView(n: NsRow): Space {
+  return {
+    spaceId: n.id,
+    name: n.name ?? n.id,
+    davName: n.dav_name ?? n.id,
+    caseInsensitive: n.case_insensitive === 1,
+    createdAt: n.created_at,
+    headSeq: n.head_seq,
+    trackedFiles: n.tracked_files,
+    totalBytes: n.total_bytes,
+  };
+}
+
+export function defaultDavName(name: string): string {
+  // files-api.md §6: other characters (code points, so one `-` for an emoji too) are replaced by `-`.
+  let d = name.replace(/[^A-Za-z0-9 ._-]/gu, "-").slice(0, 64);
+  if (!/^[A-Za-z0-9]/.test(d)) d = ("s" + d).slice(0, 64);
+  return d;
+}
+
+export class FilesEngine {
+  readonly tree: Tree;
+  readonly log: CommitLog;
+  readonly locks: Locks;
+  readonly props: Props;
+
+  constructor(
+    readonly db: Db,
+    onLockChanged: (ns: string, path: string, lock: import("../../../../contracts/ts/src/index.ts").Lock | null) => void,
+  ) {
+    this.tree = new Tree(db);
+    this.log = new CommitLog(db);
+    this.locks = new Locks(db, onLockChanged);
+    this.props = new Props(db);
+  }
+
+  // -- namespaces ---------------------------------------------------------------------------
+
+  nsRow(ns: string): NsRow | null {
+    if (!NS_ID.test(ns)) return null;
+    return this.db.one<NsRow>("SELECT * FROM ns WHERE id = ?", ns);
+  }
+
+  spaces(): Space[] {
+    return this.db.all<NsRow>("SELECT * FROM ns WHERE kind = 'space' ORDER BY created_at, id").map(spaceView);
+  }
+
+  firstSpace(): Space | null {
+    return this.spaces()[0] ?? null;
+  }
+
+  namespaces(): NsRow[] {
+    return this.db.all<NsRow>("SELECT * FROM ns ORDER BY created_at, id");
+  }
+
+  private davTaken(davName: string, except: string | null): boolean {
+    return this.db
+      .all<{ id: string; dav_name: string }>("SELECT id, dav_name FROM ns WHERE kind = 'space'")
+      .some((r) => r.id !== except && r.dav_name.toLowerCase() === davName.toLowerCase());
+  }
+
+  createSpace(input: { name: string; davName?: string; caseInsensitive: boolean }, at: number): Space {
+    const davName = input.davName ?? defaultDavName(input.name);
+    if (!DAV_NAME.test(davName)) throw new FilesError("invalid_request", "invalid davName", { field: "davName", reason: "format" });
+    if (this.davTaken(davName, null)) throw new FilesError("already_exists", "a space already has this WebDAV name", { path: davName });
+    const id = newId("spc_", at);
+    this.db.run(
+      "INSERT INTO ns (id, kind, name, dav_name, case_insensitive, created_at) VALUES (?, 'space', ?, ?, ?, ?)",
+      id,
+      input.name,
+      davName,
+      input.caseInsensitive ? 1 : 0,
+      at,
+    );
+    this.ensureAgentNamespace(at);
+    return spaceView(this.nsRow(id)!);
+  }
+
+  updateSpace(id: string, patch: { name?: string; davName?: string }): Space {
+    const n = this.nsRow(id);
+    if (n === null || n.kind !== "space") throw new FilesError("not_found", "no such space", { spaceId: id });
+    if (patch.davName !== undefined) {
+      if (!DAV_NAME.test(patch.davName)) throw new FilesError("invalid_request", "invalid davName", { field: "davName", reason: "format" });
+      if (this.davTaken(patch.davName, id)) throw new FilesError("already_exists", "a space already has this WebDAV name", { path: patch.davName });
+      this.db.run("UPDATE ns SET dav_name = ? WHERE id = ?", patch.davName, id);
+    }
+    if (patch.name !== undefined) this.db.run("UPDATE ns SET name = ? WHERE id = ?", patch.name, id);
+    return spaceView(this.nsRow(id)!);
+  }
+
+  ensureAgentNamespace(at: number): void {
+    this.db.run(
+      "INSERT INTO ns (id, kind, name, dav_name, case_insensitive, created_at) VALUES (?, 'agent', NULL, NULL, 0, ?) ON CONFLICT (id) DO NOTHING",
+      AGENT_NS,
+      at,
+    );
+  }
+
+  /** Scope (auth.md §12, webdav.md §12): admin reaches no files; only devices reach agent namespaces. */
+  access(p: FilesPrincipal, ns: string, write: boolean): NsRow {
+    if (p.kind === "admin") throw new FilesError("forbidden", "admin tokens do not reach files (auth.md §12)");
+    // state.md §4.2: scope (step 1) comes before "namespace exists" (step 2), so a restricted app password learns
+    // nothing about spaces outside its list.
+    if (p.kind === "app_password") {
+      if (p.spaces !== null && !p.spaces.includes(ns)) throw new FilesError("space_not_allowed", "this app password cannot access the space", { spaceId: ns });
+      if (write && p.readOnly) throw new FilesError("read_only", "read-only app password");
+    }
+    const n = this.nsRow(ns);
+    if (n === null) throw new FilesError("not_found", "no such namespace", { namespace: ns });
+    if (n.kind === "agent" && p.kind !== "device") throw new FilesError("forbidden", "only devices reach agent namespaces");
+    return n;
+  }
+
+  rootEntry(n: NsRow): Entry {
+    return {
+      path: "",
+      kind: "dir",
+      version: n.head_seq,
+      size: 0,
+      mtimeMs: n.created_at,
+      exec: false,
+      etag: null,
+      deviceId: "router",
+      deviceName: "Lunafold",
+      committedAt: n.created_at,
+      conflictOf: null,
+    };
+  }
+
+  // -- reads --------------------------------------------------------------------------------
+
+  /** Current or historical entry with chunks; `atSeq` outside retained history → null. */
+  stat(n: NsRow, path: string, atSeq?: number): Entry | null {
+    validatePath(path, true);
+    if (path === "") return this.rootEntry(n);
+    const current = this.tree.get(n.id, path);
+    if (atSeq === undefined) return current;
+    if (atSeq < 0 || atSeq > n.head_seq) return null;
+    const e = this.log.stateAt(n.id, path, atSeq, current, this.log.oldestSeq(n.id, n.head_seq));
+    if (e != null && this.log.hidden(n.id, n.head_seq, e)) return null;
+    return e ?? null;
+  }
+
+  /** files-api.md §7.2 order: directories first, then by name in code point order. */
+  listDir(n: NsRow, dir: string, cursor: string | null, limit: number): { dir: Entry; entries: Entry[]; nextCursor: string | null } {
+    validatePath(dir, true);
+    const d = dir === "" ? this.rootEntry(n) : this.tree.get(n.id, dir);
+    if (d === null || d.kind !== "dir") throw new FilesError("not_found", "no such directory", { path: dir });
+    const kids = this.tree
+      .children(n.id, dir)
+      .sort((a, b) => ((a.kind === "dir") !== (b.kind === "dir") ? (a.kind === "dir" ? -1 : 1) : cmpCodePoints(a.path, b.path)));
+    let start = 0;
+    if (cursor !== null) {
+      const at = kids.findIndex((e) => e.path === cursor);
+      start = at >= 0 ? at + 1 : kids.findIndex((e) => cmpCodePoints(e.path, cursor) > 0 && e.kind !== "dir");
+      if (start < 0) start = kids.length;
+    }
+    const page = kids.slice(start, start + limit);
+    const more = start + limit < kids.length;
+    return { dir: withoutChunks(d), entries: page.map(withoutChunks), nextCursor: more ? page[page.length - 1]!.path : null };
+  }
+
+  /** Full index in UTF-8 byte (code point) order, `cursor` = last path returned (files-api.md §7.1). */
+  indexPage(n: NsRow, prefix: string, cursor: string | null, limit: number): { asOfSeq: number; entries: Entry[]; nextCursor: string | null } {
+    validatePath(prefix, true);
+    const out: Entry[] = [];
+    const after = (p: string) => cursor === null || cmpCodePoints(p, cursor) > 0;
+    const walk = (dir: string): boolean => {
+      const keys: { key: string; entry: Entry; subtree: boolean }[] = [];
+      for (const e of this.tree.children(n.id, dir)) {
+        const name = e.path.slice(dir === "" ? 0 : dir.length + 1);
+        keys.push({ key: name, entry: e, subtree: false });
+        if (e.kind === "dir") keys.push({ key: name + "/", entry: e, subtree: true });
+      }
+      keys.sort((a, b) => cmpCodePoints(a.key, b.key));
+      for (const k of keys) {
+        if (!k.subtree) {
+          if (after(k.entry.path)) {
+            out.push(k.entry);
+            if (out.length > limit) return false;
+          }
+          continue;
+        }
+        const sub = k.entry.path + "/";
+        if (cursor !== null && cmpCodePoints(sub, cursor) < 0 && !cursor.startsWith(sub)) continue;
+        if (!walk(k.entry.path)) return false;
+      }
+      return true;
+    };
+    if (prefix !== "") {
+      const top = this.tree.get(n.id, prefix);
+      if (top !== null && after(prefix)) out.push(top);
+      if (top?.kind === "dir") walk(prefix);
+    } else {
+      walk("");
+    }
+    const more = out.length > limit;
+    const page = out.slice(0, limit);
+    return { asOfSeq: n.head_seq, entries: page, nextCursor: more ? page[page.length - 1]!.path : null };
+  }
+
+  conflicts(n: NsRow, cursor: string | null, limit: number): { items: Entry[]; nextCursor: string | null } {
+    const all = this.tree
+      .descendants(n.id, "")
+      .filter((e) => e.conflictOf !== null)
+      .sort((a, b) => cmpCodePoints(a.path, b.path));
+    const start = cursor === null ? 0 : all.findIndex((e) => cmpCodePoints(e.path, cursor) > 0);
+    const from = start < 0 ? all.length : start;
+    const page = all.slice(from, from + limit);
+    return { items: page.map(withoutChunks), nextCursor: from + limit < all.length ? page[page.length - 1]!.path : null };
+  }
+
+  changes(n: NsRow, since: number, limit: number, compact: boolean): { head: number; changes: ChangeRecord[]; nextSince: number; hasMore: boolean } {
+    const oldest = this.log.oldestSeq(n.id, n.head_seq);
+    if (since < n.head_seq && since + 1 < oldest) throw new FilesError("feed_expired", "the change feed no longer reaches that seq", { oldestSeq: oldest });
+    if (since >= n.head_seq) return { head: n.head_seq, changes: [], nextSince: Math.max(since, n.head_seq), hasMore: false };
+    const { records, more } = this.log.after(n.id, since, limit, 4 * 1024 * 1024);
+    let changes = records.map(CommitLog.toChangeRecord);
+    if (compact && changes.length > 1) {
+      // Latest item per path, kept in the record that carried it (state.md §6).
+      const latest = new Map<string, number>();
+      changes.forEach((c, i) => c.items.forEach((it) => latest.set(it.path, i)));
+      changes = changes
+        .map((c, i) => ({ ...c, items: c.items.filter((it) => latest.get(it.path) === i) }))
+        .filter((c) => c.items.length > 0 || c === changes[changes.length - 1]);
+    }
+    const last = records[records.length - 1];
+    return { head: n.head_seq, changes, nextSince: last?.seq ?? since, hasMore: more };
+  }
+
+  /** Locks on `dir` and its direct children (files-api.md §7.2). */
+  dirLocks(n: NsRow, dir: string, p: FilesPrincipal, at: number) {
+    return this.locks.list(n.id, at, (l) => l.path === dir || parentOf(l.path) === dir, p);
+  }
+
+  locksUnder(n: NsRow, prefix: string, p: FilesPrincipal, at: number) {
+    return this.locks.list(n.id, at, (l) => prefix === "" || inSubtree(prefix, l.path), p);
+  }
+
+  /** Deletes the locks, lock tombstones and seen records of a principal (auth.md §7, §11). */
+  dropPrincipalState(kind: "app_password" | "device" | "web_session", id: string): void {
+    this.locks.dropHolder(kind, id);
+    if (kind === "app_password") this.props.dropSeenOf(id);
+  }
+
+  /** Entries of a subtree (root included when it exists), for zip and recursive restore. */
+  subtree(n: NsRow, root: string, limit: number, tooMany: (count: number) => never): Entry[] {
+    const top = root === "" ? null : this.tree.get(n.id, root);
+    const below = top === null && root !== "" ? [] : this.tree.descendants(n.id, root, limit, tooMany);
+    return top === null ? below : [top, ...below];
+  }
+
+  childPath = joinPath;
+  readonly pageMax = DEFAULTS.pageMax;
+}

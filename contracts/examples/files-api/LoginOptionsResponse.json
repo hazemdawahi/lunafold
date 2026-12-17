@@ -1,0 +1,10 @@
+{
+  "ceremonyId": "cer_01m9zm50nr1avr1fbabceqxvvg",
+  "optionsJSON": {
+    "challenge": "TG9naW5FWEFNUExFY2hhbGxlbmdlRVhBTVBMRTAwMA",
+    "timeout": 120000,
+    "rpId": "lunafold.example.com",
+    "allowCredentials": [],
+    "userVerification": "required"
+  }
+}

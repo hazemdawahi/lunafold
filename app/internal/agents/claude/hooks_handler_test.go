@@ -1,0 +1,480 @@
+package claude
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+)
+
+// grantingRequester is fakes.LeaseRequester whose grants also reach the oracle, like A3's.
+type grantingRequester struct {
+	*fakes.LeaseRequester
+	oracle *fakes.Leases
+	block  bool
+}
+
+func (g *grantingRequester) RequestLease(ctx context.Context, sid string, kind contract.RunnerKind, reason string) (contract.Lease, error) {
+	if g.block {
+		<-ctx.Done()
+		return contract.Lease{}, ctx.Err()
+	}
+	l, err := g.LeaseRequester.RequestLease(ctx, sid, kind, reason)
+	if err == nil {
+		g.oracle.Grant(sid, l.Epoch)
+	}
+	return l, err
+}
+
+// recordingRelay records asks and answers outcome, or waits for ctx when outcome is nil.
+type recordingRelay struct {
+	mu       sync.Mutex
+	outcome  contract.AcpRequestPermissionOutcome
+	toolCall []json.RawMessage
+	options  [][]contract.AcpPermissionOption
+	resolved []string
+}
+
+func (r *recordingRelay) Ask(ctx context.Context, sid string, epoch int64, tc contract.AcpToolCallUpdate, opts []contract.AcpPermissionOption) (contract.AcpRequestPermissionOutcome, error) {
+	r.mu.Lock()
+	r.toolCall = append(r.toolCall, tc)
+	r.options = append(r.options, opts)
+	out := r.outcome
+	r.mu.Unlock()
+	if out == nil {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return out, nil
+}
+
+func (r *recordingRelay) Resolve(sid, requestID, by string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.resolved = append(r.resolved, requestID+":"+by)
+	return nil
+}
+
+type hookRig struct {
+	e          *testEnv
+	h          *HookHandler
+	req        *grantingRequester
+	oracle     *fakes.Leases
+	events     *fakes.Events
+	relay      *recordingRelay
+	router     *fakes.Router
+	transcript string
+	authFailed []string
+}
+
+func newHookRig(t *testing.T) *hookRig {
+	t.Helper()
+	e := newEnv(t, contract.DeviceLaptop, nil)
+	r := &hookRig{e: e, oracle: fakes.NewLeases(nil), events: fakes.NewEvents("dev_l"), relay: &recordingRelay{},
+		router: fakes.NewRouter()}
+	r.transcript = e.writeTranscript(t, testSID, e.space, userPrompt(t, "u1", e.space, "first prompt", 0),
+		assistant(t, "a1", "msg_1", 1, "end_turn", textBlk("ok")))
+	r.req = &grantingRequester{LeaseRequester: &fakes.LeaseRequester{Grant: contract.Lease{Epoch: 1,
+		HolderDeviceID: "dev_l", Status: "active"}}, oracle: r.oracle}
+	h, err := NewHookHandler(HookDeps{Adapter: e.a, Leases: r.req, Oracle: r.oracle, Events: r.events,
+		Permissions: r.relay, Router: r.router,
+		Profile: func() contract.PathProfile {
+			return contract.PathProfile{Home: e.home, Spaces: map[string]string{"spc_a": e.space}}
+		},
+		DeviceName: func(id string) string {
+			if id == "dev_m" {
+				return "the cloud machine"
+			}
+			return ""
+		},
+		OnAuthFailed: func(sid string) { r.authFailed = append(r.authFailed, sid) },
+		Clock:        e.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.quiet, h.pollEvery = 30*time.Millisecond, 5*time.Millisecond
+	r.h = h
+	t.Cleanup(func() { _ = h.Close() })
+	return r
+}
+
+func (r *hookRig) call(t *testing.T, event string, extra map[string]any) contract.HookReply {
+	t.Helper()
+	in := map[string]any{"session_id": testSID, "transcript_path": r.transcript, "cwd": r.e.space,
+		"hook_event_name": event, "permission_mode": "default"}
+	for k, v := range extra {
+		in[k] = v
+	}
+	raw, _ := json.Marshal(in)
+	reply, err := r.h.Handle(context.Background(), event, raw)
+	if err != nil {
+		t.Fatalf("%s: %v", event, err)
+	}
+	if reply.ExitCode != 0 {
+		t.Fatalf("%s exit %d", event, reply.ExitCode)
+	}
+	return reply
+}
+
+func stdout(r contract.HookReply) string {
+	if r.Stdout == nil {
+		return ""
+	}
+	return *r.Stdout
+}
+
+func blockedJSON(guard string) string {
+	g, _ := contract.Marshal(guard)
+	return `{"decision":"block","reason":` + string(g) +
+		`,"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}`
+}
+
+func deniedJSON(guard string) string {
+	g, _ := contract.Marshal(guard)
+	return `{"continue":false,"stopReason":` + string(g) + `,"hookSpecificOutput":{"hookEventName":"PreToolUse",` +
+		`"permissionDecision":"deny","permissionDecisionReason":` + string(g) + `}}`
+}
+
+var promptSources = []string{"user", "sdk", "system", "loop_wakeup", "schedule_wakeup", "poll_event"}
+
+func TestHookTurnsForEveryPromptSource(t *testing.T) {
+	r := newHookRig(t)
+	if out := stdout(r.call(t, "SessionStart", map[string]any{"source": "startup"})); out != "" {
+		t.Fatalf("SessionStart output %q", out)
+	}
+	for _, src := range promptSources {
+		if out := stdout(r.call(t, "UserPromptSubmit", map[string]any{"prompt": "go", "source": src})); out != "" {
+			t.Fatalf("%s: output %q", src, out)
+		}
+		r.call(t, "Stop", map[string]any{"last_assistant_message": "done"})
+	}
+	r.call(t, "SessionEnd", map[string]any{"reason": "prompt_input_exit"})
+	_ = r.h.Close()
+
+	wantReq := []string{testSID + ":tui_started"}
+	for range promptSources {
+		wantReq = append(wantReq, testSID+":tui_prompt")
+	}
+	if strings.Join(r.req.Requests, ",") != strings.Join(wantReq, ",") {
+		t.Fatalf("requests %v", r.req.Requests)
+	}
+	stored := r.events.Stored(testSID)
+	if len(stored) != 2*len(promptSources) {
+		t.Fatalf("%d events", len(stored))
+	}
+	for i := 0; i < len(stored); i += 2 {
+		var start contract.TurnStartedData
+		var end contract.TurnEndedData
+		if stored[i].Type != contract.EventTurnStarted || stored[i+1].Type != contract.EventTurnEnded {
+			t.Fatalf("types %s %s", stored[i].Type, stored[i+1].Type)
+		}
+		_ = json.Unmarshal(stored[i].Data, &start)
+		_ = json.Unmarshal(stored[i+1].Data, &end)
+		if start.Source != "terminal" || start.Prompt != nil || start.PromptID != nil || !strings.HasPrefix(start.TurnID, "trn_") {
+			t.Fatalf("turn.started %s", stored[i].Data)
+		}
+		if !strings.Contains(string(stored[i].Data), `"prompt":null`) {
+			t.Fatalf("prompt not null: %s", stored[i].Data)
+		}
+		if end.TurnID != start.TurnID || end.StopReason != contract.TurnEndEndTurn || end.Error != nil {
+			t.Fatalf("turn.ended %s", stored[i+1].Data)
+		}
+	}
+	states := r.events.States()
+	if len(states) != 2*len(promptSources) || states[0].State != contract.HolderRunning ||
+		states[1].State != contract.HolderIdle || states[0].TurnID == nil || states[1].TurnID != nil {
+		t.Fatalf("states %+v", states)
+	}
+	var regs []contract.SessionRegistration
+	for _, m := range r.router.Sent() {
+		if reg, ok := m.(*contract.SessionRegisterMsg); ok {
+			regs = append(regs, reg.Session)
+		}
+	}
+	if len(regs) != 2 {
+		t.Fatalf("registrations %+v", regs)
+	}
+	first := regs[0]
+	if first.SpaceID != "spc_a" || first.Cwd != "" || first.Kind != contract.RunnerTUI || first.Attached == nil ||
+		first.Attached.Kind != "tui" || first.Title == nil || *first.Title != "first prompt" || first.CreatedAt == nil {
+		t.Fatalf("registration %+v", first)
+	}
+	if regs[1].Attached != nil {
+		t.Fatalf("SessionEnd did not detach: %+v", regs[1])
+	}
+}
+
+func TestHookGuards(t *testing.T) {
+	elsewhere := GuardElsewhere("the cloud machine", testSID)
+	held := contract.NewError(contract.CodeLeaseHeld, "held").WithDetails(map[string]any{"holderDeviceId": "dev_m",
+		"holderKind": "acp"})
+
+	t.Run("lease elsewhere blocks every source", func(t *testing.T) {
+		r := newHookRig(t)
+		r.req.Err = held
+		if out := stdout(r.call(t, "SessionStart", map[string]any{"source": "resume"})); out != `{"systemMessage":`+jsonString(elsewhere)+`}` {
+			t.Fatalf("SessionStart %q", out)
+		}
+		for _, src := range promptSources {
+			if out := stdout(r.call(t, "UserPromptSubmit", map[string]any{"prompt": "x", "source": src})); out != blockedJSON(elsewhere) {
+				t.Fatalf("%s: %q", src, out)
+			}
+		}
+		if out := stdout(r.call(t, "PreToolUse", map[string]any{"tool_name": "Bash", "tool_use_id": "toolu_1",
+			"tool_input": map[string]any{"command": "ls"}})); out != deniedJSON(elsewhere) {
+			t.Fatalf("PreToolUse %q", out)
+		}
+		_ = r.h.Close()
+		if len(r.events.Stored(testSID)) != 0 {
+			t.Fatal("events emitted without the lease")
+		}
+	})
+
+	t.Run("cloud mode", func(t *testing.T) {
+		r := newHookRig(t)
+		r.req.Err = contract.NewError(contract.CodeModeForbids, "cloud").WithDetails(map[string]any{"mode": "cloud"})
+		if out := stdout(r.call(t, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})); out != blockedJSON(GuardCloudMode) {
+			t.Fatalf("%q", out)
+		}
+	})
+
+	t.Run("stale terminal", func(t *testing.T) {
+		r := newHookRig(t)
+		r.call(t, "SessionStart", map[string]any{"source": "startup"})
+		// the lease went to another device at epoch 2 and came back at 3
+		r.oracle.Lose(testSID)
+		r.req.Grant.Epoch = 3
+		stale := GuardStale("another device", testSID)
+		if out := stdout(r.call(t, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})); out != blockedJSON(stale) {
+			t.Fatalf("%q", out)
+		}
+		if out := stdout(r.call(t, "PreToolUse", map[string]any{"tool_name": "Read", "tool_use_id": "toolu_2",
+			"tool_input": map[string]any{"file_path": "/x"}})); out != deniedJSON(stale) {
+			t.Fatalf("PreToolUse %q", out)
+		}
+		_ = r.h.Close()
+		if len(r.req.Released) == 0 {
+			t.Fatal("stale grant not released")
+		}
+	})
+
+	t.Run("own grants in between are not stale", func(t *testing.T) {
+		r := newHookRig(t)
+		r.call(t, "SessionStart", map[string]any{"source": "startup"})
+		r.oracle.Release(testSID)
+		r.oracle.Grant(testSID, 2) // an ACP turn here, then released
+		r.oracle.Release(testSID)
+		r.req.Grant.Epoch = 3
+		if out := stdout(r.call(t, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})); out != "" {
+			t.Fatalf("%q", out)
+		}
+		if out := stdout(r.call(t, "PreToolUse", map[string]any{"tool_name": "Read", "tool_use_id": "toolu_3",
+			"tool_input": map[string]any{"file_path": "/x"}})); out != "" {
+			t.Fatalf("PreToolUse %q", out)
+		}
+	})
+}
+
+func jsonString(s string) string {
+	raw, _ := contract.Marshal(s)
+	return string(raw)
+}
+
+func TestHookFailsOpenWhenLate(t *testing.T) {
+	r := newHookRig(t)
+	r.req.block = true
+	start := time.Now()
+	if out := stdout(r.call(t, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})); out != "" {
+		t.Fatalf("%q", out)
+	}
+	if d := time.Since(start); d < contract.HookFastPathMs*time.Millisecond || d > 3*contract.HookFastPathMs*time.Millisecond {
+		t.Fatalf("answered after %v", d)
+	}
+}
+
+func TestHookIgnoresMalformedAndUnmanaged(t *testing.T) {
+	r := newHookRig(t)
+	for _, in := range []string{`not json`, `{"session_id":"../../etc"}`, `{}`} {
+		reply, err := r.h.Handle(context.Background(), "UserPromptSubmit", json.RawMessage(in))
+		if err != nil || reply.ExitCode != 0 || reply.Stdout != nil {
+			t.Fatalf("%s: %+v %v", in, reply, err)
+		}
+	}
+	other := "1b6a8f0e-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
+	raw, _ := json.Marshal(map[string]any{"session_id": other, "cwd": r.e.home, "prompt": "x", "source": "user"})
+	if reply, _ := r.h.Handle(context.Background(), "UserPromptSubmit", raw); reply.Stdout != nil {
+		t.Fatal("session outside spaces got output")
+	}
+	if reply, _ := r.h.Handle(context.Background(), "NoSuchEvent", raw); reply.Stdout != nil {
+		t.Fatal("unknown event got output")
+	}
+	if len(r.req.Requests) != 0 {
+		t.Fatalf("lease requested for unmanaged sessions: %v", r.req.Requests)
+	}
+}
+
+func TestHookPermissionRelay(t *testing.T) {
+	bash := map[string]any{"command": "rm -rf build"}
+	suggestions := []map[string]any{{"type": "addRules", "rules": []map[string]any{{"toolName": "Bash"}},
+		"behavior": "allow", "destination": "localSettings"}}
+
+	cases := []struct {
+		option, want string
+		withSuggest  bool
+	}{
+		{"allow-once", `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`, false},
+		{"allow-always", `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedPermissions":[{"behavior":"allow","destination":"localSettings","rules":[{"toolName":"Bash"}],"type":"addRules"}]}}}`, true},
+		{"reject", `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied in Lunafold"}}}`, false},
+	}
+	for _, c := range cases {
+		t.Run(c.option, func(t *testing.T) {
+			r := newHookRig(t)
+			r.call(t, "SessionStart", map[string]any{"source": "startup"})
+			r.call(t, "PreToolUse", map[string]any{"tool_name": "Bash", "tool_use_id": "toolu_9", "tool_input": bash})
+			r.relay.outcome = contract.AcpRequestPermissionOutcome(`{"outcome":"selected","optionId":"` + c.option + `"}`)
+			extra := map[string]any{"tool_name": "Bash", "tool_input": bash}
+			if c.withSuggest {
+				extra["permission_suggestions"] = suggestions
+			}
+			out := stdout(r.call(t, "PermissionRequest", extra))
+			if c.withSuggest {
+				// compare as JSON: the suggestions are passed through as given
+				var got, want any
+				_ = json.Unmarshal([]byte(out), &got)
+				_ = json.Unmarshal([]byte(c.want), &want)
+				gb, _ := json.Marshal(got)
+				wb, _ := json.Marshal(want)
+				if string(gb) != string(wb) {
+					t.Fatalf("reply %s", out)
+				}
+			} else if out != c.want {
+				t.Fatalf("reply %s", out)
+			}
+			tc := mustJSON(t, r.relay.toolCall[0])
+			if tc["toolCallId"] != "toolu_9" || tc["kind"] != "execute" || tc["status"] != "pending" {
+				t.Fatalf("tool call %v", tc)
+			}
+			var ids []string
+			for _, o := range r.relay.options[0] {
+				ids = append(ids, mustJSON(t, o)["optionId"].(string))
+			}
+			want := "allow-once,reject"
+			if c.withSuggest {
+				want = "allow-once,allow-always,reject"
+			}
+			if strings.Join(ids, ",") != want {
+				t.Fatalf("options %v", ids)
+			}
+			_ = r.h.Close()
+			states := r.events.States()
+			if len(states) < 2 || states[0].State != contract.HolderAwaitingPermission || states[1].State != contract.HolderRunning {
+				t.Fatalf("states %+v", states)
+			}
+		})
+	}
+
+	t.Run("not relayed", func(t *testing.T) {
+		r := newHookRig(t)
+		r.call(t, "SessionStart", map[string]any{"source": "startup"})
+		for _, tool := range []string{"ExitPlanMode", "AskUserQuestion"} {
+			if out := stdout(r.call(t, "PermissionRequest", map[string]any{"tool_name": tool, "tool_input": map[string]any{}})); out != "" {
+				t.Fatalf("%s: %q", tool, out)
+			}
+		}
+		if len(r.relay.toolCall) != 0 {
+			t.Fatal("relayed")
+		}
+	})
+
+	t.Run("terminal answers first", func(t *testing.T) {
+		r := newHookRig(t)
+		r.call(t, "SessionStart", map[string]any{"source": "startup"})
+		r.call(t, "PreToolUse", map[string]any{"tool_name": "Bash", "tool_use_id": "toolu_7", "tool_input": bash})
+		done := make(chan string, 1)
+		go func() {
+			done <- stdout(r.call(t, "PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": bash}))
+		}()
+		time.Sleep(50 * time.Millisecond)
+		f, err := os.OpenFile(r.transcript, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.WriteString(toolResult(t, "u7", "toolu_7", "removed", 9))
+		_ = f.Close()
+		select {
+		case out := <-done:
+			if out != "" {
+				t.Fatalf("reply %q", out)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the relayed ask was not ended by the terminal's answer")
+		}
+		r.relay.mu.Lock()
+		defer r.relay.mu.Unlock()
+		if strings.Join(r.relay.resolved, ",") != "toolu_7:terminal" {
+			t.Fatalf("resolved %v", r.relay.resolved)
+		}
+	})
+
+	t.Run("stop resolves a pending ask", func(t *testing.T) {
+		r := newHookRig(t)
+		r.call(t, "SessionStart", map[string]any{"source": "startup"})
+		done := make(chan string, 1)
+		go func() {
+			done <- stdout(r.call(t, "PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": bash}))
+		}()
+		time.Sleep(50 * time.Millisecond)
+		r.call(t, "Stop", nil)
+		if out := <-done; out != "" {
+			t.Fatalf("reply %q", out)
+		}
+		r.relay.mu.Lock()
+		defer r.relay.mu.Unlock()
+		if len(r.relay.resolved) != 1 || !strings.HasSuffix(r.relay.resolved[0], ":terminal") {
+			t.Fatalf("resolved %v", r.relay.resolved)
+		}
+	})
+}
+
+func TestHookTurnFailures(t *testing.T) {
+	r := newHookRig(t)
+	r.call(t, "SessionStart", map[string]any{"source": "startup"})
+	r.call(t, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})
+	r.call(t, "StopFailure", map[string]any{"error": "authentication_failed", "error_details": "401 invalid x-api-key"})
+	r.call(t, "UserPromptSubmit", map[string]any{"prompt": "y", "source": "user"})
+	r.call(t, "Interrupt", map[string]any{"source": "user", "reason": "escape"})
+	r.call(t, "UserPromptSubmit", map[string]any{"prompt": "z", "source": "user"})
+	r.call(t, "StopFailure", map[string]any{"error": map[string]any{"type": "overloaded_error", "message": "Overloaded"}})
+	r.call(t, "Notification", map[string]any{"notification_type": "permission_prompt", "message": "needs you"})
+	_ = r.h.Close()
+	stored := r.events.Stored(testSID)
+	if len(stored) != 6 {
+		t.Fatalf("%d events", len(stored))
+	}
+	var e1, e2, e3 contract.TurnEndedData
+	_ = json.Unmarshal(stored[1].Data, &e1)
+	_ = json.Unmarshal(stored[3].Data, &e2)
+	_ = json.Unmarshal(stored[5].Data, &e3)
+	if e1.StopReason != contract.TurnEndError || e1.Error == nil || e1.Error.Code != contract.CodeAgentAuthFailed {
+		t.Fatalf("auth failure %+v", e1)
+	}
+	if e2.StopReason != contract.TurnEndInterrupted || e2.Error != nil {
+		t.Fatalf("interrupt %+v", e2)
+	}
+	if e3.Error == nil || e3.Error.Code != contract.CodeUnavailable || !e3.Error.Retryable {
+		t.Fatalf("overloaded %+v", e3)
+	}
+	if len(r.authFailed) != 1 {
+		t.Fatalf("auth failed callbacks %v", r.authFailed)
+	}
+	states := r.events.States()
+	if last := states[len(states)-1]; last.State != contract.HolderAwaitingPermission {
+		t.Fatalf("last state %+v", last)
+	}
+}

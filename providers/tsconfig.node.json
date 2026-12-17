@@ -1,0 +1,9 @@
+{
+  "//": "src as Node consumers compile it (setup: lib es2023 and @types/node, no DOM): no DOM-only names such as RequestInfo",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2023"],
+    "types": ["node"]
+  },
+  "include": ["src"]
+}

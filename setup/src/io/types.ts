@@ -1,0 +1,301 @@
+// Every external effect of setup goes through one of these interfaces. Real implementations live next to this file,
+// dry-run ones in dry-run.ts, fakes in test/helpers/.
+import type {
+  BootstrapRequest,
+  BootstrapResponse,
+  CreateAppPasswordRequest,
+  CreateAppPasswordResponse,
+  CreateDeviceRequest,
+  CreateEnrollmentCodeRequest,
+  Device,
+  DeviceTokenResponse,
+  EnrollmentCodeResponse,
+  MachineProvider,
+  MachineProviderSetup,
+  Passkey,
+  Plan,
+  SetupCodeResponse,
+  WebSession,
+} from "../contract.ts";
+
+// ---- processes and files --------------------------------------------------------------------------------------
+
+export interface ExecOptions {
+  /** The complete environment of the child (never merged with process.env implicitly). */
+  env?: Record<string, string>;
+  /** Written to the child's stdin, then stdin is closed. Secrets travel only this way, never in argv. */
+  stdin?: string;
+  cwd?: string;
+  /** Connect the child to the terminal (interactive tools); stdout/stderr are then not captured. */
+  inherit?: boolean;
+  timeoutMs?: number;
+}
+export interface ExecResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+export interface Exec {
+  run(cmd: string, args: readonly string[], opts?: ExecOptions): Promise<ExecResult>;
+  /** Absolute path of `cmd` on PATH, or null. */
+  which(cmd: string): Promise<string | null>;
+}
+
+export interface FileStat {
+  isFile: boolean;
+  isDirectory: boolean;
+  mode: number;
+  size: number;
+}
+export interface Fs {
+  /** null when the file does not exist. */
+  readText(path: string): Promise<string | null>;
+  readBytes(path: string): Promise<Uint8Array | null>;
+  /** Temp file in the same directory + rename; the file gets `mode`. */
+  writeFileAtomic(path: string, data: string | Uint8Array, mode: number): Promise<void>;
+  /** Creates the file only if it does not exist (O_EXCL); false when it exists. */
+  createExclusive(path: string, data: string, mode: number): Promise<boolean>;
+  /** mkdir -p, then chmod `mode` on the last directory. */
+  mkdir(path: string, mode: number): Promise<void>;
+  /** rm -rf; no error when missing. */
+  remove(path: string): Promise<void>;
+  /** Follows symlinks; null when missing. */
+  stat(path: string): Promise<FileStat | null>;
+  readdir(path: string): Promise<string[]>;
+  /** A fresh directory `<prefix>XXXXXX`, mode 0700. */
+  mkdtemp(prefix: string): Promise<string>;
+  copyDir(src: string, dst: string): Promise<void>;
+}
+
+// ---- Cloudflare ---------------------------------------------------------------------------------------------------
+
+export interface CloudflareAccount {
+  id: string;
+  name: string;
+}
+export interface WranglerWhoami {
+  loggedIn: boolean;
+  email: string | null;
+  accounts: CloudflareAccount[];
+  /** This call made wrangler move an existing plaintext login into its keyring store and delete the plaintext file. */
+  migratedPlaintextLogin?: boolean;
+}
+export interface WranglerDeployArgs {
+  /** Directory holding wrangler.json, worker.js and web/. */
+  dir: string;
+  configPath: string;
+  /** JSON secrets file, or null to keep the Worker's current secrets. */
+  secretsFile: string | null;
+  /** The Worker exists already: add `--durable-objects-code-update-mode immediate`. */
+  upgrade: boolean;
+  accountId: string;
+}
+export interface WranglerDeployResult {
+  /** Hostnames and URLs wrangler reports (workers.dev URL, custom domains). */
+  targets: string[];
+  versionId: string | null;
+}
+/** The pinned wrangler CLI (config.md §4). One instance per credential mode. */
+export interface Wrangler {
+  whoami(): Promise<WranglerWhoami>;
+  /** OAuth login; the credential goes to the OS keyring (`CLOUDFLARE_AUTH_USE_KEYRING`). */
+  login(): Promise<void>;
+  logout(): Promise<void>;
+  /** The current credential as a bearer token for the Cloudflare API. */
+  authToken(): Promise<string>;
+  deploy(args: WranglerDeployArgs): Promise<WranglerDeployResult>;
+  /** `wrangler secret bulk` with JSON on stdin; null deletes a secret. */
+  putSecrets(args: { workerName: string; accountId: string; secrets: Record<string, string | null> }): Promise<void>;
+}
+
+export interface R2Bucket {
+  name: string;
+}
+export interface Zone {
+  id: string;
+  name: string;
+}
+/** Cloudflare REST calls setup needs beyond wrangler (cloudflare.md §2, §5). */
+export interface CloudflareApi {
+  /** The account's workers.dev subdomain, or null when none is registered yet. */
+  getWorkersSubdomain(accountId: string): Promise<string | null>;
+  subdomainAvailable(accountId: string, name: string): Promise<boolean>;
+  createWorkersSubdomain(accountId: string, name: string): Promise<void>;
+  workerExists(accountId: string, name: string): Promise<boolean>;
+  /** Creates the bucket; "exists" when the account already has a bucket of that name. */
+  createBucket(accountId: string, name: string): Promise<"created" | "exists">;
+  getBucket(accountId: string, name: string): Promise<R2Bucket | null>;
+  listBuckets(accountId: string): Promise<R2Bucket[]>;
+  /** The bucket's r2.dev public URL setting. */
+  getManagedDomain(accountId: string, bucket: string): Promise<{ enabled: boolean; domain: string | null }>;
+  setManagedDomain(accountId: string, bucket: string, enabled: boolean): Promise<void>;
+  listBucketCustomDomains(accountId: string, bucket: string): Promise<string[]>;
+  /** The zone that holds `host` (longest matching suffix) in this account, or null. */
+  findZone(accountId: string, host: string): Promise<Zone | null>;
+  getAlwaysUseHttps(zoneId: string): Promise<boolean>;
+  setAlwaysUseHttps(zoneId: string): Promise<void>;
+}
+
+// ---- Fly ----------------------------------------------------------------------------------------------------------
+
+/**
+ * providers/ `FlyProvider` (`createFlyProvider`), the only Fly Machines API client (machine.md §2, §3.3): every Fly
+ * call of setup goes through these members. Errors are `ProviderError` with the codes of machine.md §3.4.
+ */
+export type SetupFly = MachineProvider & MachineProviderSetup;
+export interface FlyProviderConfig {
+  /** The org token of this run (memory only, machine.md §3.1). */
+  token: string;
+  plan: Plan;
+  app?: string;
+  machineId?: string;
+}
+
+/** flyctl, used only to mint the org token when the owner has it installed and logged in. */
+export interface FlyCtl {
+  available(): Promise<boolean>;
+  /** `fly tokens create org --org <slug> --name <name> --expiry <h>h --json`; the token stays in memory. */
+  createOrgToken(org: string, name: string, expiryHours: number): Promise<string>;
+}
+
+// ---- router -------------------------------------------------------------------------------------------------------
+
+/** The router's HTTP API as setup uses it (files-api.md §12, §13, §14.2, §15). */
+export interface RouterClient {
+  /** true when `GET /v1/health` answers 200 `{ok: true}`. */
+  health(): Promise<boolean>;
+  /** `GET /v1/health` with the admin token: the router's `version` (files-api.md §14.2), null when it reports none. */
+  version(admin: string): Promise<string | null>;
+  bootstrap(bootstrapToken: string, req: BootstrapRequest): Promise<BootstrapResponse>;
+  createSetupCode(admin: string): Promise<SetupCodeResponse>;
+  listPasskeys(admin: string): Promise<Passkey[]>;
+  deletePasskey(admin: string, passkeyId: string, force: boolean): Promise<void>;
+  listWebSessions(admin: string): Promise<WebSession[]>;
+  createAppPassword(admin: string, req: CreateAppPasswordRequest): Promise<CreateAppPasswordResponse>;
+  /** `GET /v1/devices`, revoked devices included. */
+  listDevices(admin: string): Promise<Device[]>;
+  createDevice(admin: string, req: CreateDeviceRequest): Promise<DeviceTokenResponse>;
+  /** `POST /v1/devices/{id}/rotate-token` with the admin token (machine devices, auth.md §6): the new token. */
+  rotateDeviceToken(admin: string, deviceId: string): Promise<string>;
+  createEnrollmentCode(admin: string, req: CreateEnrollmentCodeRequest): Promise<EnrollmentCodeResponse>;
+  /** `POST /v1/machine/stop` (drains first). */
+  stopMachine(admin: string): Promise<void>;
+}
+
+// ---- local tools --------------------------------------------------------------------------------------------------
+
+/** The installed `lunafold` binary (A3's CLI). */
+export interface LunafoldCli {
+  /** `lunafold keychain set device-token`, token on stdin. */
+  keychainSetDeviceToken(bin: string, token: string): Promise<void>;
+  hooksInstall(bin: string): Promise<void>;
+  hooksUninstall(bin: string): Promise<void>;
+  /** `lunafold doctor`, attached to the terminal; true when it exits 0. */
+  doctor(bin: string): Promise<boolean>;
+}
+export interface Launchd {
+  isLoaded(label: string): Promise<boolean>;
+  /** No error when the job is not loaded. */
+  bootout(label: string): Promise<void>;
+  bootstrap(plistPath: string): Promise<void>;
+}
+export interface Ssh {
+  /** `ssh <host> sh -s` with `script` on stdin; the owner answers host-key and password prompts on the terminal. */
+  runScript(host: string, script: string): Promise<ExecResult>;
+}
+export interface Gh {
+  available(): Promise<boolean>;
+  authenticated(): Promise<boolean>;
+  /** `gh attestation verify <file> --repo <repo>`. */
+  attestationVerify(file: string, repo: string): Promise<{ ok: boolean; output: string }>;
+}
+export interface ClaudeCli {
+  available(): Promise<boolean>;
+  /** `claude setup-token`, attached to the terminal (the owner finishes in the browser). */
+  setupToken(): Promise<void>;
+}
+export interface GoBuilder {
+  /** Builds `./cmd/lunafold` in `<repoRoot>/app` into `out` (dev mode). */
+  buildLaptopBinary(repoRoot: string, out: string): Promise<void>;
+}
+export interface Downloader {
+  /** GET with redirects; fails above `maxBytes`. */
+  download(url: string, maxBytes: number): Promise<Uint8Array>;
+}
+
+// ---- the owner ----------------------------------------------------------------------------------------------------
+
+export interface Choice<T extends string> {
+  value: T;
+  label: string;
+}
+export interface TextOptions {
+  default?: string;
+  /** Returns an error message, or null when the answer is acceptable. */
+  validate?: (answer: string) => string | null;
+}
+export interface Prompter {
+  text(question: string, opts?: TextOptions): Promise<string>;
+  /** Not echoed. */
+  secret(question: string, opts?: Pick<TextOptions, "validate">): Promise<string>;
+  confirm(question: string, defaultAnswer: boolean): Promise<boolean>;
+  select<T extends string>(question: string, choices: readonly Choice<T>[], defaultValue?: T): Promise<T>;
+  /** "Press Enter to continue". */
+  pause(message: string): Promise<void>;
+}
+export interface Browser {
+  open(url: string): Promise<void>;
+}
+export interface Output {
+  step(title: string): void;
+  info(message: string): void;
+  warn(message: string): void;
+  success(message: string): void;
+  /** Printed verbatim (QR codes, scripts to copy). */
+  block(text: string): void;
+}
+
+// ---- environment --------------------------------------------------------------------------------------------------
+
+export interface Clock {
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+export interface Random {
+  bytes(n: number): Uint8Array;
+}
+export interface SystemInfo {
+  home: string;
+  tmpdir: string;
+  uid: number;
+  platform: string;
+  /** `arm64` or `amd64` (Go naming). */
+  arch: string;
+  hostname: string;
+  cwd: string;
+  env: Readonly<Record<string, string | undefined>>;
+  pid: number;
+  processAlive(pid: number): boolean;
+}
+
+export interface Io {
+  fs: Fs;
+  wrangler: (opts: { apiToken: string | null; accountId: string | null }) => Wrangler;
+  cloudflare: (token: string) => CloudflareApi;
+  fly: (config: FlyProviderConfig) => SetupFly;
+  flyctl: FlyCtl;
+  router: (routerUrl: string) => RouterClient;
+  lunafold: LunafoldCli;
+  launchd: Launchd;
+  ssh: Ssh;
+  gh: Gh;
+  claude: ClaudeCli;
+  go: GoBuilder;
+  downloader: Downloader;
+  prompt: Prompter;
+  browser: Browser;
+  out: Output;
+  clock: Clock;
+  random: Random;
+  sys: SystemInfo;
+}

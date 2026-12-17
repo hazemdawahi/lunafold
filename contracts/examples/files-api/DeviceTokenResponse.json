@@ -1,0 +1,18 @@
+{
+  "device": {
+    "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "kind": "laptop",
+    "name": "Studio MacBook",
+    "primary": true,
+    "createdAt": 1797000000000,
+    "lastSeenAt": null,
+    "presence": "offline",
+    "appVersion": null,
+    "os": null,
+    "arch": null,
+    "agents": [],
+    "claudeCodeVersion": null,
+    "revokedAt": null
+  },
+  "token": "lfd_EXAMPLEdeviceTOKENexampleDEVICEtokenEXAMPLE"
+}

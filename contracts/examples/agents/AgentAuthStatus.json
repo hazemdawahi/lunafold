@@ -1,0 +1,12 @@
+{
+  "agent": "claude",
+  "kind": "subscription",
+  "method": "claude.ai",
+  "ok": true,
+  "cliVersion": "2.1.340",
+  "adapterVersion": "0.118.1",
+  "credentialSetAt": null,
+  "loginExpiresAt": null,
+  "warnings": [],
+  "checkedAt": 1797431405000
+}

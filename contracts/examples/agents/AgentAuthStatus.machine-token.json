@@ -1,0 +1,12 @@
+{
+  "agent": "claude",
+  "kind": "subscription",
+  "method": "oauth_token",
+  "ok": true,
+  "cliVersion": "2.1.340",
+  "adapterVersion": "0.118.1",
+  "credentialSetAt": 1771000000000,
+  "loginExpiresAt": null,
+  "warnings": ["agent_token_expiring"],
+  "checkedAt": 1797431405000
+}

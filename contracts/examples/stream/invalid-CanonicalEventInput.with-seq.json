@@ -1,0 +1,12 @@
+{
+  "seq": 117,
+  "eventKey": "turn:trn_01m9zm4e40jfg3debmm1py2yrx:end",
+  "type": "turn.ended",
+  "ts": 1797431404000,
+  "contentHash": "b56cc08987817e2462f2889bc15531f67baf10a96d8e645e6a4e25f2e537e528",
+  "data": {
+    "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+    "stopReason": "end_turn",
+    "error": null
+  }
+}

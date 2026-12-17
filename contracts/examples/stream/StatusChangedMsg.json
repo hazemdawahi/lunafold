@@ -1,0 +1,56 @@
+{
+  "v": 1,
+  "type": "status.changed",
+  "ts": 1797431405000,
+  "status": {
+    "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+    "routerVersion": "0.1.0",
+    "protocol": 1,
+    "serverTime": 1797431405000,
+    "mode": "cloud",
+    "settings": {
+      "mode": "cloud",
+      "pathMode": "mirror",
+      "sessionRecentDays": 14,
+      "massDeleteMinFiles": 50,
+      "massDeletePercent": 30,
+      "historyRetentionDays": 30,
+      "webdavLockTimeoutDefaultS": 600,
+      "storageBudgetBytes": 107374182400,
+      "awaitingInputMaxS": 3600,
+      "turnMaxDurationS": 14400,
+      "machineDailyRunMaxS": 43200,
+      "apiSpendDailyMaxUsd": 25,
+      "machineSize": "small",
+      "machineRegion": null
+    },
+    "caps": {
+      "plan": "paid",
+      "webdavPutMaxBytes": 100000000,
+      "downloadMaxChunkReads": 45000,
+      "zipMaxChunkReads": 45000,
+      "blobBatchMaxCount": 256,
+      "blobMissingQueryMax": 1000,
+      "workerCpuMs": 60000
+    },
+    "devices": [],
+    "machine": {
+      "provider": "own",
+      "state": "ready",
+      "size": null,
+      "region": null,
+      "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "image": null,
+      "claudeCodeVersion": "2.1.340",
+      "startedAt": 1797000100000,
+      "lastError": null,
+      "retry": null,
+      "alwaysOn": true
+    },
+    "spaces": [],
+    "sync": { "namespaces": [] },
+    "guards": [],
+    "sessions": { "total": 0, "running": 0, "awaitingPermission": 0, "paused": 0, "error": 0 },
+    "warnings": []
+  }
+}

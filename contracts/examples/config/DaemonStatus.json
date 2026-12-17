@@ -1,0 +1,36 @@
+{
+  "version": "0.1.0",
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "router": { "connected": true, "lastConnectedAt": 1797427805000, "lastError": null },
+  "mode": "auto",
+  "awake": true,
+  "spaces": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "/Users/sam/Projects",
+      "state": "syncing",
+      "pendingUploads": 3,
+      "pendingDownloads": 0,
+      "lastSyncAt": 1797431405000
+    },
+    {
+      "spaceId": "spc_01m5aksdy83s8z8vrksxg7ecky",
+      "path": "/Users/sam/Notes",
+      "state": "guard_pending",
+      "pendingUploads": 0,
+      "pendingDownloads": 0,
+      "lastSyncAt": 1797431000000
+    }
+  ],
+  "leases": [
+    { "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73", "epoch": 3, "expiresAt": 1797431465000 }
+  ],
+  "guards": [
+    {
+      "spaceId": "spc_01m5aksdy83s8z8vrksxg7ecky",
+      "reason": "batch_threshold",
+      "deleteCount": 75,
+      "confirmationId": "cnf_01m9zm3fv8q9wxf149zqpz9r1a"
+    }
+  ]
+}

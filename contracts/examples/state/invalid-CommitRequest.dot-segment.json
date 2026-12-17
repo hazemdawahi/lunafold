@@ -1,0 +1,6 @@
+{
+  "idempotencyKey": "01m9zm4rdc8kqxw7m2v5t3h9ja",
+  "changes": [
+    { "op": "mkdir", "path": "docs/../outside", "base": { "absent": true }, "mtimeMs": 1797431401000 }
+  ]
+}

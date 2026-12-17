@@ -1,0 +1,36 @@
+{
+  "v": 1,
+  "type": "hello",
+  "id": "h-1",
+  "ts": 1797431405000,
+  "instanceId": "01mb2k7q4r8s9t0v1w2x3y4z5a",
+  "role": "laptop",
+  "appVersion": "0.1.0",
+  "os": "darwin",
+  "arch": "arm64",
+  "agents": [
+    {
+      "agent": "claude",
+      "kind": "subscription",
+      "method": "claude.ai",
+      "ok": true,
+      "cliVersion": "2.1.340",
+      "adapterVersion": "0.118.1",
+      "credentialSetAt": null,
+      "loginExpiresAt": null,
+      "warnings": [],
+      "checkedAt": 1797431405000
+    }
+  ],
+  "paths": {
+    "home": "/Users/sam",
+    "spaces": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": "/Users/sam/Projects" },
+    "tmpRoot": "/private/tmp/claude-501",
+    "claudeConfigDir": "/Users/sam/.claude",
+    "uid": 501
+  },
+  "pathMode": null,
+  "capabilities": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events"],
+  "held": [{ "sessionId": "0b9d6c1e-2f3a-4b5c-8d7e-6f5a4b3c2d1e", "epoch": 2 }],
+  "heads": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 43, "agt_claude": 118 }
+}

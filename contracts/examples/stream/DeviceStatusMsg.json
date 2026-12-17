@@ -1,0 +1,55 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": {
+      "state": "syncing",
+      "namespaces": [
+        {
+          "namespace": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+          "appliedSeq": 43,
+          "pendingUploads": 3,
+          "pendingDownloads": 0,
+          "lastError": null
+        },
+        {
+          "namespace": "agt_claude",
+          "appliedSeq": 118,
+          "pendingUploads": 0,
+          "pendingDownloads": 0,
+          "lastError": {
+            "code": "locked",
+            "message": "sessions/5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73/transcript.jsonl is locked",
+            "retryable": true
+          }
+        }
+      ],
+      "guards": []
+    },
+    "agents": [
+      {
+        "agent": "claude",
+        "kind": "subscription",
+        "method": "claude.ai",
+        "ok": true,
+        "cliVersion": "2.1.340",
+        "adapterVersion": "0.118.1",
+        "credentialSetAt": null,
+        "loginExpiresAt": null,
+        "warnings": [],
+        "checkedAt": 1797431405000
+      }
+    ],
+    "diskFreeBytes": 120000000000,
+    "uptimeS": 86400,
+    "warnings": [
+      {
+        "code": "session_large",
+        "message": "Session 5c8e2f1a uses 600 MB of agent state",
+        "details": { "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73", "bytes": 600000000 },
+        "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
+      }
+    ]
+  }
+}

@@ -1,0 +1,335 @@
+// Package engine drives sessions on a device: router handlers, ACP agents, prompts, permissions
+// and elicitations, handoff (handoff.md R1–R6, A1–A6), presence and status. The laptop daemon and
+// the machine runner both run one Engine.
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/events"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/leases"
+)
+
+// Timing holds the engine's limits; zero values use config.md §9.
+type Timing struct {
+	LeaseIdleRelease   time.Duration
+	AcpCancelWait      time.Duration
+	AgentExitWait      time.Duration
+	KillGrace          time.Duration
+	ContinuationDetect time.Duration
+	ResumeRetryDelay   time.Duration
+	ResumeRetries      int
+	HandoffSyncStall   time.Duration
+	SleepBudget        time.Duration
+	RevokeDeadline     time.Duration
+	ReleaseRetry       time.Duration
+	RegistrationEvery  time.Duration
+	StatusEvery        time.Duration
+	R6Margin           time.Duration
+}
+
+func (t *Timing) defaults() {
+	set := func(p *time.Duration, ms int64) {
+		if *p <= 0 {
+			*p = time.Duration(ms) * time.Millisecond
+		}
+	}
+	set(&t.LeaseIdleRelease, contract.LeaseIdleReleaseMs)
+	set(&t.AcpCancelWait, contract.AcpCancelWaitMs)
+	set(&t.AgentExitWait, contract.AgentExitWaitMs)
+	set(&t.KillGrace, 2000)
+	set(&t.ContinuationDetect, contract.ContinuationDetectMs)
+	set(&t.ResumeRetryDelay, contract.ResumeRetryDelayMs)
+	set(&t.HandoffSyncStall, contract.HandoffSyncStallMs)
+	set(&t.SleepBudget, contract.SleepFlushBudgetMs)
+	set(&t.RevokeDeadline, contract.RevokeDeadlineMs)
+	set(&t.ReleaseRetry, 1000)
+	set(&t.RegistrationEvery, 30_000)
+	set(&t.StatusEvery, 60_000)
+	set(&t.R6Margin, 2000)
+	if t.ResumeRetries <= 0 {
+		t.ResumeRetries = contract.ResumeRetryCount
+	}
+}
+
+// Deps are the engine's collaborators; every one is injected.
+type Deps struct {
+	Role    contract.DeviceKind
+	Version string
+	// DeviceID returns this device's id (from config or welcome).
+	DeviceID func() string
+	Router   contract.RouterClient
+	Leases   *leases.Manager
+	Events   *events.Sink
+	Syncer   contract.Syncer
+	Agent    contract.AgentStateSync
+	Adapter  contract.AgentAdapter
+	Clock    contract.Clock
+	Logger   *slog.Logger
+	// StateDir keeps engine state (session.create request ids).
+	StateDir string
+	// Spaces returns this device's spaces with local root paths.
+	Spaces func() []contract.LocalSpace
+	// SpawnOptions returns the spawn options of a session's agent in cwd (env, credential,
+	// executable, HOME/CLAUDE_CONFIG_DIR/CLAUDE_CODE_TMPDIR).
+	SpawnOptions func(sessionID, cwd string) (contract.SpawnOptions, error)
+	// Prepare runs step A4 on the machine (Claude Code version, credential); nil on laptops.
+	Prepare func(ctx context.Context) error
+	// SpaceCheck refuses a grant whose space this device cannot hold before anything is
+	// materialized (machine: SpaceTooLarge); nil accepts every space.
+	SpaceCheck func(spaceID string) error
+	// RemoteModes are the agent modes a laptop accepts from the web (nil: no check).
+	RemoteModes []string
+	// Settings returns the deployment settings (welcome, settings.changed).
+	Settings func() contract.Settings
+	// SetOnline closes or reopens the router socket (dark wake); nil when unsupported.
+	SetOnline func(bool)
+	// Storage fetches image prompt blocks offloaded to blobs (agents.md §2.4); nil: sent as is.
+	Storage contract.Storage
+	// HolderOf names the device now holding a session (wrapper lease_lost banner); nil: unknown.
+	HolderOf func(ctx context.Context, sessionID string) (contract.DeviceKind, string)
+	// Warnings are this device's own warnings for device.status (mirror_unavailable, …); nil: none.
+	Warnings func() []contract.Warning
+	// AgentWarnings are added to the agent's auth status (claude_version_skew); nil: none.
+	AgentWarnings func() []contract.WarningCode
+	Timing        Timing
+}
+
+// Engine runs the sessions of one device.
+type Engine struct {
+	d   Deps
+	log *slog.Logger
+
+	mu        sync.Mutex
+	sessions  map[string]*session
+	ctx       context.Context
+	awake     bool
+	draining  bool
+	authFail  *contract.AgentAuthStatus
+	answered  map[string]bool // permission/elicitation request ids already answered
+	wrappers  *Wrappers
+	statusFns []func()
+	startedAt time.Time
+	kickReg   chan struct{}
+	kickStat  chan struct{}
+	lastStat  time.Time
+	regSent   map[string]string
+	tuiTurns  map[string]bool
+	hookIns   map[string]*hookInput // terminal permission prompts relayed to viewers
+}
+
+// New wires the router handlers; call Run to start the loops.
+func New(d Deps) *Engine {
+	d.Timing.defaults()
+	if d.Clock == nil {
+		d.Clock = contract.SystemClock
+	}
+	if d.Logger == nil {
+		d.Logger = slog.New(slog.DiscardHandler)
+	}
+	if d.Settings == nil {
+		d.Settings = func() contract.Settings { return contract.Settings{} }
+	}
+	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, ctx: context.Background(), awake: true,
+		answered: map[string]bool{}, startedAt: d.Clock.Now(), kickReg: make(chan struct{}, 1), kickStat: make(chan struct{}, 1),
+		regSent: map[string]string{}, tuiTurns: map[string]bool{}, hookIns: map[string]*hookInput{}}
+	e.wrappers = newWrappers(e)
+	e.register()
+	d.Leases.Watch(e.onLeaseChange)
+	return e
+}
+
+func (e *Engine) deviceID() string {
+	if e.d.DeviceID == nil {
+		return ""
+	}
+	return e.d.DeviceID()
+}
+
+func (e *Engine) now() time.Time { return e.d.Clock.Now() }
+
+// withTimeout is context.WithTimeout on the engine's clock (budgets are measured on it).
+func (e *Engine) withTimeout(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	if d <= 0 {
+		cancel()
+		return ctx, cancel
+	}
+	t := e.d.Clock.NewTimer(d)
+	go func() {
+		defer t.Stop()
+		select {
+		case <-t.C():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
+// withDeadline is withTimeout until at; a zero at means no deadline.
+func (e *Engine) withDeadline(parent context.Context, at time.Time) (context.Context, context.CancelFunc) {
+	if at.IsZero() {
+		return context.WithCancel(parent)
+	}
+	return e.withTimeout(parent, at.Sub(e.now()))
+}
+
+// Wrappers returns the PTY wrapper registry (control socket routes).
+func (e *Engine) Wrappers() *Wrappers { return e.wrappers }
+
+// Run starts the background loops and blocks until ctx ends.
+func (e *Engine) Run(ctx context.Context) {
+	e.mu.Lock()
+	e.ctx = ctx
+	e.mu.Unlock()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); e.registrationLoop(ctx) }()
+	go func() { defer wg.Done(); e.statusLoop(ctx) }()
+	<-ctx.Done()
+	wg.Wait()
+}
+
+func (e *Engine) runCtx() context.Context {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.ctx
+}
+
+func (e *Engine) session(sid string) *session {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.sessions[sid]
+}
+
+func (e *Engine) dropSession(s *session) {
+	e.mu.Lock()
+	if e.sessions[s.id] == s {
+		delete(e.sessions, s.id)
+	}
+	e.mu.Unlock()
+	e.kickStatus()
+}
+
+// Sessions lists the running sessions (ids).
+func (e *Engine) Sessions() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]string, 0, len(e.sessions))
+	for id := range e.sessions {
+		out = append(out, id)
+	}
+	return out
+}
+
+// Busy reports whether any lease, agent, pending grant or drain exists (idle exit, machine.md §1.6).
+func (e *Engine) Busy() bool {
+	e.mu.Lock()
+	n, draining := len(e.sessions), e.draining
+	e.mu.Unlock()
+	return n > 0 || draining || e.d.Leases.Count() > 0
+}
+
+// emit sends canonical events for s under its epoch.
+func (e *Engine) emit(ctx context.Context, sid string, epoch int64, evs ...contract.CanonicalEventInput) error {
+	if len(evs) == 0 {
+		return nil
+	}
+	_, err := e.d.Events.Canonical(ctx, sid, epoch, evs)
+	if err != nil {
+		e.log.Warn("events not sent", "sessionId", sid, "code", string(contract.CodeOf(err)))
+		if contract.IsCode(err, contract.CodeStaleEpoch) && e.d.Agent != nil {
+			if cur, ok := currentEpoch(err); ok {
+				_ = e.d.Agent.OnStaleEpoch(ctx, sid, cur)
+			}
+		}
+	}
+	return err
+}
+
+func currentEpoch(err error) (int64, bool) {
+	var ce *contract.Error
+	if !asErr(err, &ce) || ce.Details == nil {
+		return 0, false
+	}
+	switch v := ce.Details["currentEpoch"].(type) {
+	case float64:
+		return int64(v), true
+	case int64:
+		return v, true
+	case int:
+		return int64(v), true
+	case json.Number:
+		n, err := v.Int64()
+		return n, err == nil
+	}
+	return 0, false
+}
+
+func (e *Engine) event(key string, data contract.EventData) contract.CanonicalEventInput {
+	ev, err := contract.NewEvent(key, e.now().UnixMilli(), data)
+	if err != nil {
+		e.log.Error("event encode failed", "key", key)
+	}
+	return ev
+}
+
+// errorReasons are the session.error codes (stream.json ErrorReason, modes.md §3.2), plus
+// insufficient_storage for a space too large for the machine (stream.md §8.3).
+var errorReasons = map[contract.ErrorCode]bool{
+	contract.ErrorCode(contract.ErrorReasonResumeFailed): true, contract.ErrorCode(contract.ErrorReasonSessionNotFound): true,
+	contract.ErrorCode(contract.ErrorReasonSyncTimeout): true, contract.ErrorCode(contract.ErrorReasonAgentStartFailed): true,
+	contract.ErrorCode(contract.ErrorReasonAgentCrashed): true, contract.ErrorCode(contract.ErrorReasonInstallFailed): true,
+	contract.ErrorCode(contract.ErrorReasonCreateFailed): true, contract.ErrorCode(contract.ErrorReasonInternal): true,
+	contract.CodeInsufficientStorage: true,
+}
+
+// sessionError emits a canonical session.error; its code is an ErrorReason (others become
+// internal, the original code kept in details.cause).
+func (e *Engine) sessionError(ctx context.Context, sid string, epoch int64, err error) {
+	body := asContractError(err).Body()
+	if !errorReasons[body.Code] {
+		details := map[string]any{"cause": string(body.Code)}
+		for k, v := range body.Details {
+			details[k] = v
+		}
+		body.Code, body.Details = contract.CodeInternal, details
+	}
+	_ = e.emit(ctx, sid, epoch, e.event(contract.ErrorEventKey(contract.NewULID(e.now())), &contract.SessionErrorData{Error: body}))
+}
+
+func (e *Engine) kickStatus() {
+	select {
+	case e.kickStat <- struct{}{}:
+	default:
+	}
+	e.mu.Lock()
+	fns := append([]func(){}, e.statusFns...)
+	e.mu.Unlock()
+	for _, fn := range fns {
+		fn()
+	}
+}
+
+// RefreshStatus sends device.status (rate-limited) and notifies status watchers.
+func (e *Engine) RefreshStatus() { e.kickStatus() }
+
+// OnStatusChange registers fn for local status changes (control socket SSE).
+func (e *Engine) OnStatusChange(fn func()) {
+	e.mu.Lock()
+	e.statusFns = append(e.statusFns, fn)
+	e.mu.Unlock()
+}
+
+func (e *Engine) kickRegistrations() {
+	select {
+	case e.kickReg <- struct{}{}:
+	default:
+	}
+}

@@ -1,0 +1,18 @@
+{
+  "lockId": "lck_01m9zm3skrkayfyj9eq37z4wr3",
+  "token": null,
+  "namespace": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "path": "docs",
+  "depth": 1,
+  "scope": "exclusive",
+  "kind": "advisory",
+  "reason": "user",
+  "informational": false,
+  "holder": { "kind": "admin", "id": "admin", "name": "Admin" },
+  "owner": null,
+  "timeoutS": 600,
+  "createdAt": 1797431405000,
+  "expiresAt": 1797432005000,
+  "lockNull": false,
+  "baseEtag": null
+}

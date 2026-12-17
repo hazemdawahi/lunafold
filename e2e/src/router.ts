@@ -1,0 +1,154 @@
+// The router under `wrangler dev` (local mode only), on 127.0.0.1 over https. The wrangler config is derived from
+// router/wrangler.json into the run directory (absolute `main` and assets, the run's vars), so wrangler's build
+// output, state (--persist-to), cache and home all stay inside the run directory. The Worker is built from a copy of
+// its sources taken at start: wrangler dev reloads the Worker whenever a watched file changes, which would restart
+// the runtime (and drop the Durable Object's pending work) mid-run whenever someone edits router/.
+import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ManagedProcess } from "./proc.ts";
+import { REPO_ROOT } from "./paths.ts";
+import { waitFor } from "./wait.ts";
+
+export interface RouterOptions {
+  /** Directory of this router instance (config, state, home, cache). */
+  dir: string;
+  logFile: string;
+  port: number;
+  inspectorPort: number;
+  /** Router host name; also LUNAFOLD_RP_ID. Must resolve to 127.0.0.1 (localhost). */
+  host: string;
+  keyPath: string;
+  certPath: string;
+  bootstrapSha256: string;
+  /** Extra or overriding vars (LUNAFOLD_MACHINE_PROVIDER, LOCAL_PROVIDER_URL, ...). */
+  vars: Record<string, string>;
+  startTimeoutMs?: number;
+}
+
+export interface RouterInstance {
+  /** `https://<host>:<port>`, also LUNAFOLD_ORIGIN. */
+  url: string;
+  origin: string;
+  rpId: string;
+  process: ManagedProcess;
+  stop(): Promise<void>;
+}
+
+const ROUTER_DIR = join(REPO_ROOT, "router");
+
+/** Variables every harness router gets; `vars` may override them. */
+function baseVars(origin: string, host: string): Record<string, string> {
+  return {
+    LUNAFOLD_PLAN: "paid",
+    LUNAFOLD_ORIGIN: origin,
+    LUNAFOLD_RP_ID: host,
+    LUNAFOLD_STORAGE: "r2",
+    LUNAFOLD_MACHINE_PROVIDER: "none",
+  };
+}
+
+export function deriveWranglerConfig(origin: string, host: string, vars: Record<string, string>, routerRoot: string, assetsDir: string): Record<string, unknown> {
+  const base = JSON.parse(readFileSync(join(ROUTER_DIR, "wrangler.json"), "utf8")) as Record<string, unknown>;
+  delete base.$schema;
+  return {
+    ...base,
+    main: join(routerRoot, String(base.main)),
+    assets: { ...(base.assets as Record<string, unknown>), directory: assetsDir },
+    vars: { ...(base.vars as Record<string, string>), ...baseVars(origin, host), ...vars },
+  };
+}
+
+/**
+ * Copies router/src with the sources it imports by relative path (contracts/ts/src, providers/src) and their
+ * tsconfig.json files into `<dir>/src`, keeping the repository layout, plus the built web page (or an empty assets
+ * directory). Returns the copied router root and assets directory.
+ */
+export function snapshotRouter(dir: string): { routerRoot: string; assetsDir: string } {
+  const snap = join(dir, "src");
+  // LUNAFOLD_E2E_ROUTER_SRC: a root laid out like the repository whose router/src, contracts/ts/src and providers/src
+  // are copied instead (a chaos check breaks a router mechanism in a scratch copy to see its scenario fail).
+  const from = process.env.LUNAFOLD_E2E_ROUTER_SRC ?? REPO_ROOT;
+  for (const pkg of ["router", "contracts/ts", "providers"]) {
+    cpSync(join(from, pkg, "src"), join(snap, pkg, "src"), { recursive: true });
+    cpSync(join(from, pkg, "tsconfig.json"), join(snap, pkg, "tsconfig.json"));
+  }
+  const routerRoot = join(snap, "router");
+  symlinkSync(join(ROUTER_DIR, "node_modules"), join(routerRoot, "node_modules"), "dir");
+  const assetsDir = join(dir, "assets");
+  const built = join(ROUTER_DIR, "web", "dist");
+  if (existsSync(built)) cpSync(built, assetsDir, { recursive: true });
+  else mkdirSync(assetsDir, { recursive: true });
+  return { routerRoot, assetsDir };
+}
+
+export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
+  const origin = `https://${o.host}:${o.port}`;
+  mkdirSync(o.dir, { recursive: true, mode: 0o700 });
+  const { routerRoot, assetsDir } = snapshotRouter(o.dir);
+  const configPath = join(o.dir, "wrangler.json");
+  writeFileSync(configPath, JSON.stringify(deriveWranglerConfig(origin, o.host, o.vars, routerRoot, assetsDir), null, 2));
+  // Local secrets for wrangler dev; the value is a hash, but it is a Worker secret, so it stays out of argv.
+  writeFileSync(join(o.dir, ".dev.vars"), `LUNAFOLD_BOOTSTRAP_SHA256=${o.bootstrapSha256}\n`, { mode: 0o600 });
+  const home = join(o.dir, "home");
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    HOME: home,
+    XDG_CONFIG_HOME: join(home, ".config"),
+    TMPDIR: process.env.TMPDIR ?? "/tmp",
+    WRANGLER_SEND_METRICS: "false",
+    WRANGLER_LOG_PATH: join(o.dir, "wrangler-logs"),
+    CLOUDFLARE_CF_FETCH_ENABLED: "false",
+    MINIFLARE_CACHE_DIR: join(o.dir, "cache"),
+    NO_COLOR: "1",
+    FORCE_COLOR: "0",
+  };
+  const proc = new ManagedProcess("router", {
+    command: join(ROUTER_DIR, "node_modules", ".bin", "wrangler"),
+    args: [
+      "dev",
+      "--config", configPath,
+      "--ip", "127.0.0.1",
+      "--port", String(o.port),
+      "--inspector-ip", "127.0.0.1",
+      "--inspector-port", String(o.inspectorPort),
+      "--local-protocol", "https",
+      "--https-key-path", o.keyPath,
+      "--https-cert-path", o.certPath,
+      "--persist-to", join(o.dir, "state"),
+      "--show-interactive-dev-session=false",
+      "--log-level", "info",
+    ],
+    env,
+    cwd: o.dir,
+    logFile: o.logFile,
+  });
+  const instance: RouterInstance = {
+    url: origin,
+    origin,
+    rpId: o.host,
+    process: proc,
+    async stop() {
+      await proc.stop({ graceMs: 10_000, group: true });
+    },
+  };
+  try {
+    await waitFor(
+      `router health at ${origin}/v1/health`,
+      async () => {
+        if (!proc.running) throw new Error(`wrangler dev exited (${JSON.stringify(proc.exit)}); see ${o.logFile}`);
+        try {
+          const res = await fetch(`${origin}/v1/health`, { signal: AbortSignal.timeout(5_000) });
+          return res.status === 200 ? true : undefined;
+        } catch {
+          return undefined;
+        }
+      },
+      { timeoutMs: o.startTimeoutMs ?? 90_000, intervalMs: 250 },
+    );
+  } catch (err) {
+    await instance.stop();
+    throw err;
+  }
+  return instance;
+}

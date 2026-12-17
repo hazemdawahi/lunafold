@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "type": "session.events",
+  "ts": 1797431405000,
+  "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "events": [
+    {
+      "seq": 117,
+      "eventKey": "turn:trn_01m9zm4e40jfg3debmm1py2yrx:end",
+      "type": "turn.ended",
+      "ts": 1797431404000,
+      "contentHash": "b56cc08987817e2462f2889bc15531f67baf10a96d8e645e6a4e25f2e537e528",
+      "data": {
+        "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+        "stopReason": "end_turn",
+        "error": null
+      },
+      "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "epoch": 4
+    }
+  ],
+  "replay": { "done": true }
+}

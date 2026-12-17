@@ -1,0 +1,47 @@
+{
+  "dir": {
+    "path": "",
+    "kind": "dir",
+    "version": 0,
+    "size": 0,
+    "mtimeMs": 1797000000000,
+    "exec": false,
+    "etag": null,
+    "deviceId": "router",
+    "deviceName": "Lunafold",
+    "committedAt": 1797000000000,
+    "conflictOf": null
+  },
+  "entries": [
+    {
+      "path": "docs",
+      "kind": "dir",
+      "version": 7,
+      "size": 0,
+      "mtimeMs": 1797431000000,
+      "exec": false,
+      "etag": null,
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "Studio MacBook",
+      "committedAt": 1797431000000,
+      "conflictOf": null
+    },
+    {
+      "path": "README.md",
+      "kind": "file",
+      "version": 2,
+      "size": 36,
+      "mtimeMs": 1797000500000,
+      "exec": false,
+      "crc32": "8dabd2fd",
+      "contentId": "62f0c724870209c6550985e921e668ef9fa4732a13ef0e2718d2032753539f6f",
+      "etag": "\"62f0c724870209c6550985e921e668ef9fa4732a13ef0e2718d2032753539f6f\"",
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "Studio MacBook",
+      "committedAt": 1797000500000,
+      "conflictOf": null
+    }
+  ],
+  "locks": [],
+  "nextCursor": null
+}

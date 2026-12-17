@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "type": "session.prompt",
+  "id": "r-000041",
+  "ts": 1797431405000,
+  "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "epoch": 4,
+  "prompt": {
+    "promptId": "prm_01m9zm4px8tmqbts1j6mqrm9tf",
+    "content": [
+      { "type": "text", "text": "What is wrong in this screenshot?" },
+      {
+        "type": "image",
+        "data": "",
+        "mimeType": "image/png",
+        "uri": "lunafold-blob:1042e56e696831c5622736907d9a77371290950a6941f35bcf29871af8aa81c0"
+      }
+    ],
+    "from": { "kind": "web_session", "id": "wss_01m840t5e8v7egcs3fjs3mmhp5" },
+    "queuedAt": 1797431404000,
+    "state": "delivering"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "head": 43,
+  "changes": [
+    {
+      "seq": 43,
+      "committedAt": 1797431405000,
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "Studio MacBook",
+      "message": null,
+      "items": [
+        {
+          "path": "docs/hello.txt",
+          "op": "put",
+          "entry": {
+            "path": "docs/hello.txt",
+            "kind": "file",
+            "version": 43,
+            "size": 12,
+            "mtimeMs": 1797431400000,
+            "exec": false,
+            "crc32": "af083b2d",
+            "contentId": "975a5942c66d362ee6e0203f053b726fb268a9fb800ab9f236a1467a0a2a0075",
+            "etag": "\"975a5942c66d362ee6e0203f053b726fb268a9fb800ab9f236a1467a0a2a0075\"",
+            "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+            "deviceName": "Studio MacBook",
+            "committedAt": 1797431405000,
+            "conflictOf": null
+          },
+          "movedFrom": null
+        }
+      ]
+    }
+  ],
+  "nextSince": 43,
+  "hasMore": false
+}

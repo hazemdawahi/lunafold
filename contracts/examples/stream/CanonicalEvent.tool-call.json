@@ -1,0 +1,23 @@
+{
+  "seq": 112,
+  "eventKey": "tool:toolu_01A9bQ7cX3mN5pK2wR8tY4vZ",
+  "type": "acp.update",
+  "ts": 1797431347000,
+  "contentHash": "8080be342a15e41f63d89a85ad3698d1b0c2bab50c61499ae146c2287edfdfa8",
+  "data": {
+    "update": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "toolu_01A9bQ7cX3mN5pK2wR8tY4vZ",
+      "title": "Edit app/internal/sync/debounce.go",
+      "kind": "edit",
+      "status": "pending",
+      "rawInput": { "file_path": "/Users/sam/Projects/lunafold/app/internal/sync/debounce.go" }
+    },
+    "source": "transcript",
+    "promptId": null,
+    "recordUuid": "4c2a3d5e-6f7b-4c8d-9e0f-1a2b3c4d5e6f",
+    "truncated": null
+  },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 4
+}

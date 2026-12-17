@@ -1,0 +1,23 @@
+{
+  "seq": 111,
+  "eventKey": "msg:msg_01Hx3kP7vQwB2nR9tL5yZ8cD:0",
+  "type": "acp.update",
+  "ts": 1797431346000,
+  "contentHash": "35a2a4535524ecb7b0dabf36144c5476f557d1a8404be04727230a33827c64ee",
+  "data": {
+    "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "The debounce timer resets on every event, so a steady burst never flushes. I will cap the wait at 2 s."
+      },
+      "messageId": "msg_01Hx3kP7vQwB2nR9tL5yZ8cD"
+    },
+    "source": "transcript",
+    "promptId": null,
+    "recordUuid": "3b1f2c4d-5e6a-4b7c-8d9e-0f1a2b3c4d5e",
+    "truncated": null
+  },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 4
+}

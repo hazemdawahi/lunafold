@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "type": "hello",
+  "id": "v-1",
+  "ts": 1797431405000,
+  "appVersion": "0.1.0",
+  "topics": ["sessions", "status", "files:spc_01m4ct3ve8hmpcbsmmqz5y9jyz"]
+}

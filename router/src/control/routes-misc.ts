@@ -1,0 +1,199 @@
+// Devices, enrollment, machine, settings, mode, status and health (files-api.md §12–§14).
+import type { Mode } from "../../../contracts/ts/src/index.ts";
+import { FilesError } from "../../../contracts/ts/src/files-service.ts";
+import { DEVICE_NAME, bodyOf, forbid, invalid, isAdmin, isDevice, isWeb, notFound, optBool, optStr, reply, requireStepUp, route, str, type Req, type Route } from "./http.ts";
+import { mintEnrollmentCode, takeCode } from "./routes-auth.ts";
+import { onDeviceRevoked } from "./sessions/device.ts";
+import { parseSettingsPatch } from "./settings.ts";
+
+// -- devices (files-api.md §12) ----------------------------------------------------------------------
+
+function listDevices(req: Req) {
+  return reply(200, { devices: req.app.devices.list().map((d) => req.app.deviceView(d)) });
+}
+
+async function createDevice(req: Req) {
+  const b = bodyOf(req);
+  const kind = b["kind"];
+  if (kind !== "laptop" && kind !== "machine") throw invalid("kind", "enum");
+  const name = str(b, "name", DEVICE_NAME);
+  const { app, at } = req;
+  if (kind === "machine" && app.devices.machine() !== null) throw new FilesError("already_exists", "a machine device already exists");
+  const d = app.devices.create(kind, name, at);
+  const token = await app.auth.issueDeviceToken(d.deviceId, at);
+  app.warnings.security("device_created", { deviceId: d.deviceId, kind }, at);
+  app.statusChanged();
+  return reply(201, { device: app.deviceView(d), token });
+}
+
+function deviceOf(req: Req) {
+  const d = req.app.devices.get(req.params["id"]!);
+  if (d === null || d.revokedAt !== null) notFound("no such device");
+  return d;
+}
+
+function renameDevice(req: Req) {
+  const d = deviceOf(req);
+  const name = optStr(bodyOf(req), "name", DEVICE_NAME);
+  if (name !== undefined) {
+    d.name = name;
+    req.app.devices.save(d);
+    req.app.statusChanged();
+  }
+  return reply(200, req.app.deviceView(d));
+}
+
+function deleteDevice(req: Req) {
+  if (isWeb(req.principal)) requireStepUp(req);
+  const { app, at } = req;
+  const d = deviceOf(req);
+  d.revokedAt = at;
+  app.devices.save(d);
+  app.auth.revokeDeviceCredentials(d.deviceId);
+  app.hub.closeDevice(d.deviceId, 4401, "unauthorized");
+  app.hub.clearOutbox(d.deviceId);
+  onDeviceRevoked(app.sessions, d, at);
+  app.files.dropPrincipalState("device", d.deviceId);
+  app.warnings.security("device_revoked", { deviceId: d.deviceId }, at);
+  app.sessions.evaluateAll(at);
+  app.statusChanged();
+  return reply(204);
+}
+
+async function rotateToken(req: Req) {
+  const { app, at } = req;
+  const d = deviceOf(req);
+  const p = req.principal;
+  const self = isDevice(p) && p.id === d.deviceId;
+  const adminForMachine = isAdmin(p) && d.kind === "machine";
+  if (!self && !adminForMachine) forbid("only the device itself, or an admin token for the machine, rotates this token");
+  const token = await app.auth.rotateDeviceToken(d.deviceId, at);
+  app.warnings.security("device_token_rotated", { deviceId: d.deviceId }, at);
+  return reply(200, { token });
+}
+
+async function enrollmentCode(req: Req) {
+  const b = bodyOf(req);
+  if (b["kind"] !== "machine") throw invalid("kind", "enum");
+  const name = str(b, "name", DEVICE_NAME);
+  const out = await mintEnrollmentCode(req.app, name, req.at);
+  req.app.warnings.security("enrollment_code_created", {}, req.at);
+  return reply(201, { code: out.enrollmentCode, expiresAt: out.expiresAt });
+}
+
+/** `POST /v1/enroll` (code): the machine gets its device token; an existing machine device is re-used. */
+async function enroll(req: Req) {
+  const { app, at } = req;
+  const b = bodyOf(req);
+  // auth.md §3: wrong codes (malformed ones included) → `401 code_invalid`, counted towards codeFailuresMax.
+  const code = str(b, "code", { max: 200 });
+  const info = { appVersion: str(b, "appVersion", { max: 64 }), os: str(b, "os", { pattern: /^(darwin|linux)$/ }), arch: str(b, "arch", { pattern: /^(arm64|amd64)$/ }) };
+  const dep = app.deployment();
+  if (dep === null) throw new FilesError("invalid_state", "the deployment is not set up", { state: "not_bootstrapped" });
+  const taken = await takeCode(req, code, "enroll");
+  const name = typeof taken.data["name"] === "string" ? taken.data["name"] : "machine";
+  let device = app.devices.machine();
+  app.db.tx(() => {
+    app.db.run("DELETE FROM code WHERE hash = ?", taken.hash);
+    if (device === null) device = app.devices.create("machine", name, at, info);
+    else {
+      Object.assign(device, info);
+      app.devices.save(device);
+    }
+  });
+  app.auth.revokeDeviceCredentials(device!.deviceId);
+  const token = await app.auth.issueDeviceToken(device!.deviceId, at);
+  app.warnings.security("machine_enrolled", { deviceId: device!.deviceId }, at);
+  app.statusChanged();
+  return reply(201, { deploymentId: dep.deploymentId, device: app.deviceView(device!), token });
+}
+
+// -- machine (files-api.md §13) ------------------------------------------------------------------------
+
+function machineStatus(req: Req) {
+  return reply(200, req.app.machine.view(req.at));
+}
+
+async function machineSizes(req: Req) {
+  return reply(200, { sizes: await req.app.machine.sizes(), current: req.app.settings().machineSize });
+}
+
+function machineStart(req: Req) {
+  const out = req.app.machine.start(req.at);
+  req.app.statusChanged();
+  return reply(202, out);
+}
+
+function machineStop(req: Req) {
+  const force = optBool(bodyOf(req), "force") === true;
+  const out = req.app.machine.stop(req.at, force);
+  req.app.statusChanged();
+  return reply(202, out);
+}
+
+async function machineResize(req: Req) {
+  const b = bodyOf(req);
+  const size = str(b, "size", { max: 16 });
+  const out = await req.app.machine.resize(req.at, size, optBool(b, "force") === true);
+  req.app.statusChanged();
+  return reply(202, out);
+}
+
+// -- settings, mode, status, health (files-api.md §14) ---------------------------------------------------
+
+function getSettings(req: Req) {
+  return reply(200, req.app.settings());
+}
+
+function patchSettings(req: Req) {
+  requireStepUp(req);
+  // bodyOf: malformed JSON or a wrong Content-Type is refused (400/415) instead of being read as an empty patch.
+  const patch = parseSettingsPatch(bodyOf(req));
+  const settings = req.app.updateSettings(patch, req.at);
+  req.app.warnings.security("settings_changed", { fields: Object.keys(patch) }, req.at);
+  return reply(200, settings);
+}
+
+function getMode(req: Req) {
+  return reply(200, req.app.modeView());
+}
+
+function putMode(req: Req) {
+  const mode = bodyOf(req)["mode"];
+  if (mode !== "auto" && mode !== "laptop" && mode !== "cloud") throw invalid("mode", "enum");
+  return reply(200, req.app.changeMode(mode as Mode, req.at));
+}
+
+function status(req: Req) {
+  return reply(200, req.app.status(req.at));
+}
+
+function health(req: Req) {
+  if (req.principal === null) return reply(200, { ok: true });
+  return reply(200, { ok: true, version: req.app.version, durableObject: "ok" });
+}
+
+export function miscRoutes(): Route[] {
+  const readers = ["web", "admin", "laptop", "machine"] as const;
+  const owner = ["web", "admin"] as const;
+  return [
+    route("GET", "/v1/health", ["none"], health),
+    route("GET", "/v1/status", [...readers], status),
+    route("GET", "/v1/settings", [...readers], getSettings),
+    route("PATCH", "/v1/settings", ["web"], patchSettings),
+    route("GET", "/v1/mode", [...readers], getMode),
+    route("PUT", "/v1/mode", [...owner, "laptop"], putMode),
+    route("GET", "/v1/devices", [...readers], listDevices),
+    route("POST", "/v1/devices", ["admin"], createDevice),
+    route("PATCH", "/v1/devices/{id}", [...owner], renameDevice),
+    route("DELETE", "/v1/devices/{id}", [...owner], deleteDevice),
+    route("POST", "/v1/devices/{id}/rotate-token", ["admin", "laptop", "machine"], rotateToken),
+    route("POST", "/v1/enrollment-codes", ["admin"], enrollmentCode),
+    route("POST", "/v1/enroll", ["none"], enroll),
+    route("GET", "/v1/machine", [...readers], machineStatus),
+    route("GET", "/v1/machine/sizes", [...readers], machineSizes),
+    route("POST", "/v1/machine/start", [...owner], machineStart),
+    route("POST", "/v1/machine/stop", [...owner], machineStop),
+    route("POST", "/v1/machine/resize", [...owner], machineResize),
+  ];
+}

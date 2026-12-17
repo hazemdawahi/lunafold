@@ -1,0 +1,3 @@
+# Built by run.sh: the lunafold binaries of the test image (.out) and the test tools mounted into its containers (.tools).
+.out/
+.tools/

@@ -1,0 +1,12 @@
+{
+  "id": "medium",
+  "label": "Medium: 2 performance CPUs, 4 GB",
+  "cpuKind": "performance",
+  "cpus": 2,
+  "memoryMb": 4096,
+  "regionMultiplier": 1,
+  "pricePerHourUsd": 0.0917,
+  "pricePerMonthUsd": 66,
+  "available": false,
+  "unavailableReason": "Needs a paid Fly plan (the Free plan has no performance machines)"
+}

@@ -1,0 +1,361 @@
+// Package node assembles the runtime stack that the laptop daemon and the machine runner share
+// (architecture.md §5.1): router socket, leases, events, storage, A1's Syncer, A2's adapter,
+// tokenizer and AgentStateSync, the engine and, on laptops, A2's TUI hook handler.
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/events"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/leases"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
+)
+
+// Components are the other builders' constructors. cmd/lunafold wires the real ones (wire.go);
+// tests pass app/internal/contract/fakes.
+type Components struct {
+	Storage   func(StorageOptions) (contract.Storage, error)
+	Syncer    contract.NewSyncer
+	AgentSync contract.NewAgentStateSync
+	Adapter   contract.NewAgentAdapter
+	// AgentAdapter builds the adapter with this device's agent paths; it wins over Adapter. The
+	// machine needs it: its agents run with the agent user's HOME, not the runner's.
+	AgentAdapter func(AdapterOptions) (contract.AgentAdapter, error)
+	Tokenizer    func(profile contract.PathProfile, secrets ...string) (contract.Tokenizer, error)
+	// Hooks builds the TUI hook handler (laptop only); nil leaves hooks unanswered (fail-open).
+	Hooks func(HookDeps) (HookHandler, error)
+	// RedactText replaces value-detector matches with [redacted:<detector>] (A2's
+	// agentstate.RedactText, state.md §14.3); nil: only the device's own secrets are replaced.
+	RedactText func(string) (string, bool)
+	// LastSyncAt is each space's lastSyncAt (ms) from A1's Report, an extra beyond the Syncer seam
+	// (decisions-device.md A1 #2); nil leaves DaemonStatus lastSyncAt null.
+	LastSyncAt func(contract.Syncer) map[string]int64
+}
+
+// AdapterOptions are the agent's paths: HOME, Claude config dir and temp root come from the
+// path profile (on the machine the agent user's, agents.md §2.2); DataDir is the machine's data
+// volume (tool setup, npm globals on the agents' PATH; "" on laptops).
+type AdapterOptions struct {
+	Role       contract.DeviceKind
+	Executable string
+	// ConfigDir is the CLAUDE_CONFIG_DIR the owner set on the laptop (else ""), the agent user's
+	// Claude config dir on the machine.
+	ConfigDir string
+	Home      string
+	TmpRoot   string
+	DataDir   string
+	// AgentHome is HOME of the machine's tool setup ("": the adapter's default, the image's agent user).
+	AgentHome string
+}
+
+// StorageOptions configure the router storage client (A1's sync.NewStorage).
+type StorageOptions struct {
+	BaseURL    string
+	UserAgent  string
+	Token      func(ctx context.Context) (string, error)
+	HTTPClient *http.Client
+	Clock      contract.Clock
+	Caps       func() contract.Caps
+	// UploadConcurrency is the config.md §1 uploadConcurrency override (blob PUTs at a time);
+	// 0: the default.
+	UploadConcurrency int
+}
+
+// HookDeps are what A2's hook handler needs from the runtime (agents.md §4.1).
+type HookDeps struct {
+	Adapter      contract.AgentAdapter
+	Leases       contract.LeaseRequester
+	Oracle       contract.LeaseOracle
+	Events       contract.EventSink
+	Permissions  contract.PermissionRelay
+	Router       contract.RouterClient
+	Registration func(ctx context.Context, sessionID string) (*contract.SessionRegistration, error)
+	Profile      func() contract.PathProfile
+	DeviceName   func(deviceID string) string
+	Wrapped      func(pid int64) bool
+	OnAuthFailed func(sessionID string)
+	Clock        contract.Clock
+}
+
+// HookHandler answers one `lunafold hook <Event>` call; tuiPID is the claude process that ran the
+// hook (0 when unknown).
+type HookHandler interface {
+	Handle(ctx context.Context, event string, input json.RawMessage, tuiPID int64) (contract.HookReply, error)
+}
+
+// Config configures a Node.
+type Config struct {
+	Role       contract.DeviceKind
+	Version    string
+	RouterURL  string
+	Components Components
+	// DeviceID is the configured device id (laptop config.json); the welcome's id wins.
+	DeviceID string
+	// Token returns the device token for every request and upgrade.
+	Token func(ctx context.Context) (string, error)
+	// OnUnauthorized runs on an upgrade 401 or close 4401; true retries at once.
+	OnUnauthorized func(ctx context.Context) bool
+	// Secrets are this device's own secret values the tokenizer replaces (device token, agent credential).
+	Secrets []string
+	// StateDir is ~/.lunafold/state or /data/state.
+	StateDir string
+	// AgentLogDir receives the agents' stderr logs.
+	AgentLogDir string
+	// Executable is the agent CLI ("" = the adapter's default); ConfigDir the CLAUDE_CONFIG_DIR the
+	// owner set on the laptop ("" otherwise).
+	Executable string
+	ConfigDir  string
+	// Profile is this device's path profile at start (hello.paths, tokenizer).
+	Profile contract.PathProfile
+	// PathMode is the machine's path mode; nil on laptops.
+	PathMode     *contract.PathMode
+	Capabilities []contract.Capability
+	// Spaces returns the local spaces (laptop: config.json; machine: welcome spaces by path mode).
+	Spaces func() []contract.LocalSpace
+	// SyncSpaces are the spaces A1 materializes (machine: without the ones too large for its
+	// disk); nil: Spaces.
+	SyncSpaces func() []contract.LocalSpace
+	// SpaceCheck refuses a grant whose space this device cannot hold (engine.Deps.SpaceCheck).
+	SpaceCheck func(spaceID string) error
+	// Overrides are config.json's overrides for A1 and A2 (zero on the machine).
+	Overrides contract.Overrides
+	// DataDir is the machine's LUNAFOLD_DATA ("" on laptops).
+	DataDir string
+	// AgentHome is HOME of the machine's tool setup (AdapterOptions.AgentHome).
+	AgentHome string
+	// Owner is the owner of what A1 and A2 create (SyncDeps.Owner): the agent user on a root
+	// runner, nil otherwise.
+	Owner *contract.FileOwner
+	// Spawn completes an agent's spawn options (machine: HOME, temp dir, credential, executable).
+	Spawn func(opts contract.SpawnOptions) (contract.SpawnOptions, error)
+	// Prepare is step A4 on the machine (Claude Code version); nil on laptops.
+	Prepare     func(ctx context.Context) error
+	RemoteModes []string
+	// AcceptWelcome runs first on every welcome. Returning false closes that socket before any
+	// pushed message is dispatched and reconnects at once (changed mirror paths, stream.md §5).
+	AcceptWelcome func(w contract.DeviceWelcomeMsg) bool
+	// OnSettings runs after welcome and settings.changed with the new settings.
+	OnSettings func(s contract.Settings, c contract.Caps)
+	// Warnings (device.status) and AgentWarnings (agent auth status) of this device; nil: none.
+	Warnings      func() []contract.Warning
+	AgentWarnings func() []contract.WarningCode
+	Clock         contract.Clock
+	Logger        *slog.Logger
+	HTTPClient    *http.Client
+	Timing        engine.Timing
+	// TuneWS adjusts router-socket timings (tests).
+	TuneWS func(*wsclient.Config)
+}
+
+// Node is one assembled runtime stack.
+type Node struct {
+	cfg Config
+	log *slog.Logger
+
+	WS        *wsclient.Client
+	API       *routerapi.Client
+	Leases    *leases.Manager
+	Events    *events.Sink
+	Storage   contract.Storage
+	Adapter   contract.AgentAdapter
+	Tokenizer *Tokenizer
+	Syncer    contract.Syncer
+	Agent     contract.AgentStateSync
+	Engine    *engine.Engine
+	Hooks     HookHandler
+	Redactor  *events.Redactor
+
+	instance string
+	started  time.Time
+	welcomed chan struct{}
+	welcOnce sync.Once
+
+	mu       sync.Mutex
+	profile  contract.PathProfile
+	pathMode *contract.PathMode
+	settings contract.Settings
+	caps     contract.Caps
+	hasSet   bool
+	deviceID string
+	names    map[string]contract.Device
+	namesAt  time.Time
+	syncing  bool
+	// agentStop ends the AgentStateSync loop StartSync started.
+	agentStop context.CancelFunc
+}
+
+// New builds the stack in dependency order; nothing runs until Run.
+func New(cfg Config) (*Node, error) {
+	if cfg.Clock == nil {
+		cfg.Clock = contract.SystemClock
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Spaces == nil {
+		cfg.Spaces = func() []contract.LocalSpace { return nil }
+	}
+	if err := checkComponents(cfg); err != nil {
+		return nil, err
+	}
+	n := &Node{cfg: cfg, log: cfg.Logger, instance: contract.NewULID(cfg.Clock.Now()), started: cfg.Clock.Now(),
+		welcomed: make(chan struct{}), profile: cfg.Profile, pathMode: cfg.PathMode, deviceID: cfg.DeviceID, settings: defaultSettings(),
+		caps: contract.CapsFor(contract.PlanFree)}
+	ua := contract.UserAgent(cfg.Version, hostOS(), hostArch(), cfg.Role)
+
+	wsCfg := wsclient.Config{URL: cfg.RouterURL, Token: cfg.Token, UserAgent: ua, Hello: n.hello, OnWelcome: n.onWelcome,
+		OnUnauthorized: cfg.OnUnauthorized, OnConnError: n.onConnError, OnReplaced: n.onReplaced, Clock: cfg.Clock, HTTPClient: cfg.HTTPClient,
+		Logger: cfg.Logger.With("component", "router")}
+	if cfg.TuneWS != nil {
+		cfg.TuneWS(&wsCfg)
+	}
+	n.WS = wsclient.New(wsCfg)
+	n.API = &routerapi.Client{BaseURL: cfg.RouterURL, UserAgent: ua, HTTP: cfg.HTTPClient, Token: cfg.Token}
+	n.Leases = leases.New(leases.Config{Router: n.WS, Clock: cfg.Clock, StateDir: cfg.StateDir, Logger: cfg.Logger.With("component", "leases")})
+
+	var err error
+	var uploads int
+	if v := cfg.Overrides.UploadConcurrency; v != nil && *v > 0 {
+		uploads = int(*v)
+	}
+	if n.Storage, err = cfg.Components.Storage(StorageOptions{BaseURL: cfg.RouterURL, UserAgent: ua, Token: cfg.Token,
+		HTTPClient: cfg.HTTPClient, Clock: cfg.Clock, Caps: n.Caps, UploadConcurrency: uploads}); err != nil {
+		return nil, wrap("storage", err)
+	}
+	if mk := cfg.Components.AgentAdapter; mk != nil {
+		n.Adapter, err = mk(AdapterOptions{Role: cfg.Role, Executable: cfg.Executable, ConfigDir: cfg.ConfigDir, Home: cfg.Profile.Home,
+			TmpRoot: cfg.Profile.TmpRoot, DataDir: cfg.DataDir, AgentHome: cfg.AgentHome})
+	} else {
+		n.Adapter, err = cfg.Components.Adapter(cfg.Role, cfg.Executable, cfg.ConfigDir)
+	}
+	if err != nil {
+		return nil, wrap("agent adapter", err)
+	}
+	if n.Tokenizer, err = newTokenizer(cfg.Components.Tokenizer, cfg.Profile, cfg.Secrets); err != nil {
+		return nil, wrap("tokenizer", err)
+	}
+	n.Redactor = events.NewRedactor(cfg.Profile.Home, cfg.Spaces())
+	n.Redactor.Text = n.redactText
+	n.Events = events.New(events.Config{Router: n.WS, Leases: n.Leases, Storage: n.Storage, Keys: n.API, Clock: cfg.Clock,
+		Redact: n.Redactor, Logger: cfg.Logger.With("component", "events"), StateDir: cfg.StateDir})
+	if n.Syncer, err = cfg.Components.Syncer(contract.SyncDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
+		Role: cfg.Role, StateDir: cfg.StateDir, Settings: n.Settings, Spaces: n.laptopSpaces, Overrides: cfg.Overrides, Owner: cfg.Owner}); err != nil {
+		return nil, wrap("syncer", err)
+	}
+	if n.Agent, err = cfg.Components.AgentSync(contract.AgentDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
+		Events: n.Events, Tokenizer: n.Tokenizer, Adapter: n.Adapter, Role: cfg.Role, StateDir: cfg.StateDir, Overrides: cfg.Overrides,
+		Owner: cfg.Owner}); err != nil {
+		return nil, wrap("agent state sync", err)
+	}
+	n.Engine = engine.New(engine.Deps{Role: cfg.Role, Version: cfg.Version, DeviceID: n.DeviceID, Router: n.WS, Leases: n.Leases,
+		Events: n.Events, Syncer: n.Syncer, Agent: n.Agent, Adapter: n.Adapter, Clock: cfg.Clock, Logger: cfg.Logger.With("component", "engine"),
+		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, SpaceCheck: cfg.SpaceCheck,
+		RemoteModes: cfg.RemoteModes, Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
+		Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing})
+	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
+	n.WS.OnState(func(s contract.ConnState) {
+		if s != contract.ConnReady {
+			n.Engine.OnDisconnect()
+		}
+	})
+	if cfg.Components.Hooks != nil {
+		if n.Hooks, err = cfg.Components.Hooks(HookDeps{Adapter: n.Adapter, Leases: n.Engine, Oracle: n.Leases, Events: n.Events,
+			Permissions: n.Engine, Router: n.WS, Registration: n.registration, Profile: n.Profile, DeviceName: n.DeviceName,
+			Wrapped: n.Engine.Wrappers().IsChild, OnAuthFailed: n.onTUIAuthFailed, Clock: cfg.Clock}); err != nil {
+			return nil, wrap("hook handler", err)
+		}
+	}
+	return n, nil
+}
+
+func checkComponents(cfg Config) error {
+	c := cfg.Components
+	if c.Storage == nil || c.Syncer == nil || c.AgentSync == nil || (c.Adapter == nil && c.AgentAdapter == nil) || c.Tokenizer == nil {
+		return contract.NewError(contract.CodeInvalidState, "runtime: components are not wired")
+	}
+	if cfg.RouterURL == "" || cfg.Token == nil {
+		return contract.NewError(contract.CodeInvalidRequest, "runtime: router URL and token are required")
+	}
+	return nil
+}
+
+func wrap(what string, err error) error {
+	var ce *contract.Error
+	if errors.As(err, &ce) {
+		return contract.Errorf(ce.Code, "%s: %s", what, ce.Message)
+	}
+	return contract.Errorf(contract.CodeInternal, "%s: %v", what, err)
+}
+
+func defaultSettings() contract.Settings {
+	return contract.Settings{Mode: contract.ModeAuto, PathMode: contract.PathModeMirror,
+		AwaitingInputMaxS: contract.AwaitingInputMaxS, TurnMaxDurationS: contract.TurnMaxDurationS}
+}
+
+func hostOS() contract.OS {
+	if runtime.GOOS == "darwin" {
+		return contract.OSDarwin
+	}
+	return contract.OSLinux
+}
+
+func hostArch() contract.Arch {
+	if runtime.GOARCH == "arm64" {
+		return contract.ArchARM64
+	}
+	return contract.ArchAMD64
+}
+
+// onConnError receives router error frames that answer no request (late grant acks); it runs
+// off the socket's read loop, which must not wait for the engine.
+func (n *Node) onConnError(e *contract.Error) {
+	if n.Engine != nil {
+		go n.Engine.OnConnError(e)
+	}
+}
+
+// onReplaced: another process connected as this device (4409); its hello ended this process's
+// leases (modes.md §2 Instances, CR-4).
+func (n *Node) onReplaced() {
+	if n.Engine != nil {
+		n.Engine.OnReplaced()
+	}
+}
+
+// redactText is the SEC-2 text redaction of events (stream.md §8.7): value detectors, then this
+// device's own secrets become their @@LF_SECRET tokens.
+func (n *Node) redactText(s string) string {
+	if f := n.cfg.Components.RedactText; f != nil {
+		s, _ = f(s)
+	}
+	return n.Tokenizer.RedactOwnSecrets(s)
+}
+
+// laptopSpaces feeds SyncDeps.Spaces: the laptop's spaces; nil on the machine (contract).
+func (n *Node) laptopSpaces() []contract.LocalSpace {
+	if n.cfg.Role != contract.DeviceLaptop {
+		return nil
+	}
+	return n.cfg.Spaces()
+}
+
+// spawnOptions are the engine's agent spawn options (agents.md §2.2).
+func (n *Node) spawnOptions(sessionID, cwd string) (contract.SpawnOptions, error) {
+	opts := contract.SpawnOptions{Cwd: cwd, LogDir: n.cfg.AgentLogDir, Executable: n.cfg.Executable, ConfigDir: n.cfg.ConfigDir,
+		LogName: "agent-" + filepath.Base(sessionID) + ".log"}
+	if n.cfg.Spawn != nil {
+		return n.cfg.Spawn(opts)
+	}
+	return opts, nil
+}

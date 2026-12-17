@@ -1,0 +1,365 @@
+# Architecture: components, trust boundaries, data flows, repo layout, seams
+
+Protocol v1. Owner: contracts phase. Wire formats live in the other contract files, limits in config.md §9. This file
+says who runs what where, which credential crosses which boundary, how data moves, who owns which directory, and the
+code seams between builders who share a process.
+
+## 1. Components
+
+| Component | Runs on | Builder | Talks to | Contract |
+|---|---|---|---|---|
+| `lunafold daemon` | owner's Mac (launchd agent, config.md §7) | A3 wiring; A1 sync; A2 agent state and Claude adapter | router (HTTPS, WSS), Claude Code (hooks, wrapper, ACP adapter), Keychain | stream.md, files-api.md, state.md, agents.md, config.md §1–§3 |
+| `lunafold` CLI, `lunafold hook <Event>`, `lunafold claude` wrapper, tray | owner's Mac | A3 (hook logic: A2) | daemon over the control socket; router with a short-lived admin token from the device-authorization flow (CLI only, auth.md §4.1) | config.md §3, agents.md §4 |
+| `lunafold runner` | cloud machine (image, machine.md §1) | same as the daemon | router (HTTPS, WSS), ACP adapter | as the daemon, plus machine.md §1 |
+| ACP adapter `claude-agent-acp` + Claude Code CLI | child processes of the daemon or runner | upstream, pinned (agents.md §2.1) | runner over stdio (ACP v1); Anthropic API | agents.md §2 |
+| Claude Code TUI | owner's terminal | upstream | daemon through hooks and the wrapper | agents.md §4 |
+| Worker (router) | owner's Cloudflare account | B1 | DO, bucket, Fly API, every client | files-api.md, stream.md, auth.md, config.md §4 |
+| DO `Control` (one per deployment, SQLite) | same | B1 | Worker, WebSockets (hibernation), bucket, machine provider | modes.md, state.md, stream.md |
+| WebDAV endpoint `/dav/*` | inside the Worker | B3 | `FilesService` (implemented by B1) | webdav.md |
+| Web page (PWA) | owner's browsers; Worker static assets | B2 | `/v1/*`, `/v1/ws/view`, `/share-target` | files-api.md, stream.md §6, auth.md |
+| Bucket | R2 (binding) or S3-compatible | — | the Worker only | state.md §2 |
+| Machine provider | inside the Worker (called by the DO) and in setup (the same `providers/` code) | C1 | Fly Machines API; nothing for an own machine | machine.md §2–§6 |
+| Machine image | Fly Machine or the owner's Linux host (Docker) | C1 | — | machine.md §1 |
+| Setup `npx lunafold init` | owner's Mac | C2 | Cloudflare (wrangler), Fly API (through `providers/`), own Linux host (SSH, `deploy/install.sh`), `POST /v1/bootstrap`, Keychain, laptop files, the `lunafold` CLI | config.md §7, auth.md §6, machine.md §3.3, §6 |
+| Fake ACP agent `fake-acp-agent` | tests | A2 | runner over stdio | agents.md §6 |
+| E2E harness and local provider server | tests | integration step | runner processes | machine.md §5 |
+
+## 2. Trust boundaries
+
+```mermaid
+flowchart LR
+  subgraph Mac["Owner's Mac"]
+    TUI["Claude Code TUI"]
+    D["lunafold daemon"]
+    KC[("Keychain")]
+    AL["ACP adapter + claude"]
+  end
+  subgraph Clients["Owner's browsers and phone apps"]
+    PWA["Web page"]
+    DAV["WebDAV app"]
+  end
+  subgraph CF["Owner's Cloudflare account"]
+    W["Worker"]
+    DO["DO Control"]
+    B[("Bucket")]
+  end
+  subgraph Cloud["Owner's Fly org or Linux host"]
+    R["lunafold runner"]
+    AM["ACP adapter + claude"]
+  end
+  ANT["Anthropic API"]
+  FLY["Fly Machines API"]
+  TUI -- "hooks, wrapper" --> D
+  D --- KC
+  D -- "device token" --> W
+  R -- "device token" --> W
+  PWA -- "web session cookie" --> W
+  DAV -- "app password" --> W
+  W --- DO
+  W --- B
+  DO -- "FLY_API_TOKEN" --> FLY
+  D -- "one-hour token, never stored: secrets only" --> FLY
+  FLY -. "start, stop" .-> R
+  D -- stdio --> AL
+  R -- stdio --> AM
+  AL --> ANT
+  AM --> ANT
+```
+
+| Boundary | Credential | Rules |
+|---|---|---|
+| Device ↔ router | device token `lfd_…` (Keychain on the Mac; Fly secret or `/data/state/device-token` on the machine) | TLS only; the DO stores hashes; revocation closes the socket with `4401` (auth.md §4, §11) |
+| CLI, setup ↔ router | admin token `lfa_…`, minted per command through the device-authorization flow, valid `adminTokenTtlMs`, never written to disk or Keychain | HTTP only, never WebSockets; no space-file access; step-up routes refuse it (auth.md §4, §12) |
+| Browser ↔ router | passkey sign-in → cookie `__Host-lf_session` | Origin check and `Lunafold-Request: 1` on non-GET; CSP; user content only as an attachment or sandboxed inline (auth.md §8–§9) |
+| WebDAV app ↔ router | app password `lfp-…` (HTTP Basic) | per-space scope, optional read-only, revocable, failures rate-limited (auth.md §7, §10) |
+| Router ↔ bucket | R2 binding (or S3 keys as Worker secrets) | devices and browsers never get bucket credentials; every byte passes the Worker |
+| Router ↔ Fly | app-scoped deploy token `FLY_API_TOKEN` with expiry `flyTokenExpiryHours` (attenuation SHOULD, machine.md §3.1) | status, start, stop, resize only; setup's org token is never stored (machine.md §3.1) |
+| Laptop ↔ Fly | a one-hour deploy token the owner pastes or the CLI mints with the owner's `fly` login, used once and never stored | only to write the agent credential and machine token into Fly secrets (auth.md §11, machine.md §3.1) |
+| Daemon, runner ↔ Anthropic | each device's own Claude credential | never leaves its device: not in the bucket, not through the router, not in the agent namespace (state.md §14.5) |
+| Agent ↔ files | the OS user | Claude runs as the device user (on the machine the runner runs as root and agents as `luna`, machine.md §1.2); Lunafold adds no sandbox beyond Claude's permission modes. Protected paths (state.md §10.4) keep web and app-password writers away from hooks, settings and git config; `CLAUDE.md` and memory stay writable, a residual prompt-injection risk |
+| CLI, hooks, wrapper ↔ daemon | Unix socket, mode 0600 in a 0700 directory | same OS user only (config.md §3) |
+
+Never stored outside its home: agent credentials, Lunafold tokens (only SHA-256 hashes in the DO), passkey private
+keys, app passwords (only hashes).
+
+## 3. Data flows
+
+### 3.1 Files (space namespaces)
+
+```mermaid
+sequenceDiagram
+  participant L as Laptop syncer (A1)
+  participant W as Worker + DO (B1)
+  participant B as Bucket
+  participant M as Machine syncer (A1)
+  participant V as Web page (B2)
+  L->>W: POST /v1/blobs/missing
+  W->>B: head each hash
+  W-->>L: missing hashes
+  L->>W: PUT /v1/blobs/{sha256} or POST /v1/blobs/batch
+  W->>B: put with sha256 check
+  L->>W: POST /v1/ns/{ns}/commit
+  W-->>L: CommitResult with seq
+  W-)M: sync.head {namespace, seq}
+  W-)V: files.changed {namespace, seq}
+  M->>W: GET /v1/ns/{ns}/changes?since=
+  M->>W: GET /v1/blobs/{sha256}
+```
+
+Web uploads and editor saves take the same path (files-api.md §11). WebDAV writes are cut into `workerChunkBytes`
+chunks and hashed inside the Worker, then committed through `FilesService` with the implied base (webdav.md §6, §8);
+devices apply them like any remote change.
+
+### 3.2 Agent state (namespace `agt_claude`)
+
+The device maps Claude's files to logical paths (state.md §13.2), sanitizes the config class (state.md §14), replaces device
+paths with tokens (state.md §15) and commits through the same blob and commit routes. Session files carry
+`epochs[<sid>]` and are accepted only from the lease holder or last holder (state.md §13.4). The receiving device
+replaces tokens with its own paths and materializes the files (state.md §13.3).
+
+### 3.3 Live session, prompts and approvals
+
+```mermaid
+sequenceDiagram
+  participant V as Web page
+  participant W as Worker + DO
+  participant R as Runner (lease holder)
+  participant A as ACP adapter
+  V->>W: POST /v1/sessions/{id}/prompt
+  W-)R: session.prompt {epoch, prompt}
+  R->>A: session/prompt
+  A--)R: session/update notifications
+  R-)W: session.ephemeral (chunks)
+  R->>W: session.events (canonical, acked)
+  W-)V: session.ephemeral, session.events
+  A->>R: session/request_permission
+  R->>W: session.events [permission.requested]
+  V->>W: POST /v1/sessions/{id}/permissions/{requestId}
+  W-)R: session.permission_response
+  R->>A: permission outcome
+```
+
+When no device holds the lease, the DO picks the runner (modes.md §4), starts the machine if needed and grants the
+lease before it delivers the prompt (modes.md §7).
+
+### 3.4 Handoff and machine lifecycle
+
+The DO alone decides who runs a session: it grants, revokes and fences leases (modes.md §5); devices release with a
+final flush and acquire after syncing up to `resumeFrom` (handoff.md §2). When the desired runner is the machine and
+the machine is not `ready`, the DO calls `MachineProvider.start` and waits for the runner's `hello`
+(`machineStartTimeoutMs`). An idle runner sends `presence.sleeping {reason: shutdown}` and exits 0, which stops a Fly
+Machine (machine.md §1.6).
+
+### 3.5 Setup
+
+`npx lunafold@<exact version> init` (C2): pick the folder → Cloudflare (bucket, Worker with secrets and vars, config.md
+§4) → machine (Fly app, volume, machine, secrets, one deploy token with expiry, machine.md §3.3; or own machine,
+machine.md §6) → `POST /v1/bootstrap` → laptop binary, config, Keychain (device token only), launchd agent, hooks
+(config.md §7) → passkey link and QR → optional app password.
+
+## 4. Repo layout and ownership
+
+### 4.1 Directories
+
+Each path has exactly one owner. Builders change only their own paths; contract changes go through the integration
+step.
+
+| Path | Owner | Content |
+|---|---|---|
+| `docs/` | owner | plan, design, research (read-only for builders) |
+| `contracts/*.md` | contracts phase | this specification |
+| `contracts/schema/`, `contracts/examples/` | schema agent | JSON Schema 2020-12 and examples generated from these files |
+| `contracts/ts/` | schema agent | TypeScript wire types, `src/files-service.ts`, `src/machine-provider.ts`, conformance tests |
+| `app/internal/contract/` | schema agent | Go wire types and the seam interfaces of §5 |
+| `app/cmd/lunafold/` | A3 | `main`, CLI wiring |
+| `app/cmd/fake-acp-agent/` | A2 | fake agent (agents.md §6) |
+| `app/internal/sync/` | A1 | storage client, chunker, scanner, watcher, index and commits, conflicts, guards, locks, ignore rules |
+| `app/internal/agentstate/` | A2 | state capture, sanitizer, tokenizer, agent-state sync |
+| `app/internal/agents/claude/` | A2 | Claude adapter, transcript tailer, hooks, tool setup |
+| `app/internal/runtime/` | A3 | router client, ACP client, session runner, leases, handoff, power events, control socket, wrapper, tray, Keychain, config |
+| `router/` (except below) | B1 | Worker, DO, `wrangler.json`, router tests |
+| `router/src/webdav/` | B3 | WebDAV endpoint |
+| `router/web/` | B2 | web page (own `package.json`; build output becomes Worker assets) |
+| `providers/` | C1 | `fly`, `own`, `local` providers; the only Fly Machines API client in TypeScript (router and setup) |
+| `machine/` | C1 | Dockerfile, managed settings, image tests |
+| `deploy/` | C1 | `compose.yaml`, `install.sh` (the only own-machine installer, machine.md §6) |
+| `setup/` | C2 | npm package `lunafold` (imports `providers/` by relative path; ships `deploy/install.sh`) |
+| `e2e/` | integration step | E2E harness, local provider server |
+| `.github/workflows/` | C1 `image.yml`; C2 `release.yml`; integration `ci.yml` | |
+
+### 4.2 Release artifacts and versions
+
+- One semver for the Go binary, the image, the npm package and the router bundle (`appVersion`, `routerVersion` in
+  `hello`/`welcome`). Compatibility between versions comes from the protocol rule (README.md §2), not from lockstep.
+- The version is the tag without `v`, set only at build time: Go `-ldflags "-X main.version=<version>"` (`lunafold
+  version` prints `lunafold <version>`; unset: `0.0.0-dev`); image build args `LUNAFOLD_VERSION` (label) and
+  `LUNAFOLD_GO_LDFLAGS` (the binary inside, machine.md §1.1); router `wrangler deploy --dry-run --outdir dist --define
+  'LUNAFOLD_ROUTER_VERSION:"<version>"'` (the bundle's `routerVersion`; unset: `0.0.0-dev`); npm: the release job sets
+  `setup/package.json` `version`.
+- One workflow per tag `v<version>`: `release.yml` builds the archives and the router bundle, calls the reusable
+  `image.yml` (build, test, push, attest; outputs `digest`, the index digest, and `reference`), writes
+  `release-digests.json` with `setup/scripts/write-release-digests.mjs` (its only writer), creates the GitHub Release
+  and publishes npm. `release-digests.json`: `{"schemaVersion": 1, "version": "<version>", "repository":
+  "hazemdawahi/lunafold", "archives": {"lunafold-<version>-<os>-<arch>.tar.gz": "<sha256 hex>", …the four archives},
+  "image": {"repository": "ghcr.io/hazemdawahi/lunafold-machine", "tag": "<version>", "digest": "sha256:<hex>",
+  "reference": "ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<hex>"}}`; setup refuses a file whose
+  `schemaVersion` or `version` differs from its own.
+- npm package `lunafold@<version>`: `dist/cli.js` (setup, with `providers/` bundled), `assets/router/worker.js` and
+  `assets/router/web/` (the prebuilt router bundle and web assets), `assets/deploy/install.sh` (machine.md §6),
+  `release-digests.json`, `npm-shrinkwrap.json`; the release job checks that each is in the packed tarball.
+- The `lunafold` CLI commands setup calls (C2 ↔ A3): `lunafold version` (prints `lunafold <version>`), `lunafold
+  keychain set device-token` (the token on stdin), `lunafold hooks install|uninstall`, `lunafold doctor` (exit 1 when a
+  check with severity error fails, 2 on usage errors) and the launchd agent's `lunafold daemon`. `lunafold setup
+  [args]` runs `npx --yes lunafold@<its own version> init [args]` (a dev build refuses, exit 2).
+- GitHub Release `v<version>` on `github.com/hazemdawahi/lunafold`: `lunafold-<version>-darwin-arm64.tar.gz`,
+  `lunafold-<version>-darwin-amd64.tar.gz`, `lunafold-<version>-linux-amd64.tar.gz`,
+  `lunafold-<version>-linux-arm64.tar.gz` (each holds one file, `lunafold`) and `SHA256SUMS` (`sha256sum` format).
+  Darwin builds use cgo (IOKit power events, tray) and are built on macOS runners.
+- Setup downloads the darwin archive for the Mac's architecture, checks its SHA-256 against `release-digests.json`
+  (written by the release job and shipped inside the npm package, so a replaced release asset cannot match; SEC-13),
+  runs `gh attestation verify <archive> --repo hazemdawahi/lunafold` when `gh` is installed, and installs
+  `~/.lunafold/bin/lunafold` (0755). `SHA256SUMS` stays for manual checks. Dev mode builds from the repo.
+- Image `ghcr.io/hazemdawahi/lunafold-machine:<version>` (machine.md §1.1), always deployed as
+  `:<version>@sha256:<digest>` from `release-digests.json`; setup records it in the Worker var `LUNAFOLD_MACHINE_IMAGE`
+  (config.md §4) for the router's image check (machine.md §1.1). Docs pin the exact version (`npx lunafold@<version> init`).
+- Supply chain (SEC-13): npm publishes with trusted publishing and provenance; release archives and the image carry
+  GitHub artifact attestations (`gh attestation verify`); workflows pin Actions by commit SHA; builds use lockfiles
+  (`npm ci`, `go.sum`, pip `--require-hashes`).
+
+## 5. Seams
+
+### 5.1 Rules for the Go seams (`app/internal/contract`)
+
+- Methods that block take a `context.Context` first. Errors are `*contract.Error {Code, Status, Retryable,
+  RetryAfterMs, Details}` carrying a files-api.md §3.2 code (router errors verbatim; local failures use the closest
+  code, else `internal`).
+- Parameter and result shapes are the generated Go types of the named contract shapes (`CommitRequest`, `Lock`,
+  `PathProfile`, `ResumeFrom`, `CanonicalEventInput`, …).
+- `cmd/lunafold` (A3) builds everything: `Storage` → `Syncer` → `Tokenizer` → `AgentAdapter` → `AgentStateSync`, then
+  the runtime, which implements `LeaseOracle` and `EventSink`.
+- Consumers test against their own fakes of these interfaces; no builder waits for another.
+
+### 5.2 `Storage` (A1 implements; A1, A2 and A3 use)
+
+The device's HTTP client for files and blobs: auth header, retries of `retryable` errors after `retryAfterMs` (or
+backoff), the same `idempotencyKey` on every retry.
+
+| Method | Semantics | Contract |
+|---|---|---|
+| `MissingBlobs(ctx, hashes []string) ([]string, error)` | splits into calls of at most `blobMissingQueryMax` | files-api.md §5 |
+| `PutBlobs(ctx, blobs []BlobSource) error` | single PUTs or batches, `uploadConcurrency` in parallel | files-api.md §5 |
+| `GetBlob(ctx, sha256 string, r *ByteRange) (io.ReadCloser, error)` | whole-blob reads are checked against the hash | files-api.md §5 |
+| `Index(ctx, ns string, opts IndexOptions{Prefix, Cursor, Limit}) (IndexPage, error)` | one page | files-api.md §7.1 |
+| `Changes(ctx, ns string, since int64, opts ChangesOptions{Limit, Compact}) (ChangesPage, error)` | pages by `since`/`nextSince` (the feed has no cursor); `feed_expired`: caller re-reads the index | state.md §6 |
+| `Commit(ctx, ns string, req CommitRequest) (CommitResult, error)` | | state.md §4 |
+| `Locks(ctx, ns, prefix string) ([]Lock, error)`, `AcquireLock(ctx, ns, CreateLockRequest)`, `RefreshLock(ctx, ns, lockId, RefreshLockRequest)`, `ReleaseLock(ctx, ns, lockId, force bool)` | `force` needs the owner: devices get `403 forbidden` | files-api.md §8.6 |
+| `History`, `Restore`, `Deleted` | CLI use | files-api.md §8.3–§8.5 |
+
+### 5.3 `Syncer` (A1 implements; A3 uses)
+
+| Method | Semantics | Contract |
+|---|---|---|
+| `Start(ctx, spaces []LocalSpace, profile PathProfile) error` | scan, watch, pull, upload | state.md §3–§12 |
+| `Stop(ctx) error` | stop watching; pending work stays queued on disk | |
+| `OnHead(ns string, seq int64)` | `sync.head` hint: pull now | stream.md §5 |
+| `Flush(ctx, ns string, first ...string) (seq int64, err error)` | commit every pending local change now, no debounce, changes at or under the `first` paths (the cut turn's) in the first commits; returns this device's last committed seq | handoff.md §2.1 R4–R5 (CR-7) |
+| `PendingPaths(ns string) []string` | sorted paths whose latest change is not committed at its path (lock-blocked `.git` puts, refused paths, conflict copies of the latest `Flush`); feeds `continuation.pendingPaths` | handoff.md §2.1, §11 |
+| `WaitApplied(ctx, ns string, seq int64) error` | returns once the local tree reflects ≥ `seq` | handoff.md §2.2 A2 |
+| `AppliedSeq(ns string) int64` | | |
+| `DownloadedBytes(ns string) int64` | blob bytes downloaded since `Start`; growth counts as handoff progress like `AppliedSeq` | handoff.md §2.2 A2 |
+| `Status() []NamespaceSyncStatus` | for `device.status` and the control socket | config.md §3, stream.md §7.6 |
+| `Warnings() []Warning`, `Guards() []LocalGuard` | the spaces' sync warnings (with `details.spaceId`) and local guards, merged into `device.status` and `DaemonStatus` | files-api.md §3.2, config.md §3 |
+| `OnGuardResolved(GuardResolvedMsg)` | restore local files unless `confirmed` | state.md §9 |
+| `OnLockChanged(LockChangedMsg)` | refresh the lock view | state.md §11 |
+| `Pause(ns, reason string)`, `Resume(ns string)` | stop and restart uploads and applies of `ns` (e.g. `protected_review`); never block | state.md §10.4 |
+| `Rescan(ctx, ns string) error` | full scan now (after a wake, `lunafold sync rescan`) | state.md §9 |
+| `Apply(ctx, ns string) (appliedSeq int64, err error)` | pull to the router head now; the new holder loops on it and reports `sync_timeout` after `handoffSyncStallMs` without progress | handoff.md §2.2 A2 |
+| `OnLeaseLost(spaceID, cwd string, lastAck time.Time)` | edits under `cwd` after `lastAck` become conflict copies (`lease_lost_edits`) | state.md §8.2 |
+
+A3 builds it with `contract.NewSyncer(SyncDeps{Storage, Router, Clock, Leases, Role, StateDir, Settings, Spaces,
+Overrides, Owner})` (`deps.go`). `Owner` (`FileOwner{UID, GID}`) is set by a root machine runner to the agent user:
+A1 and A2 give every file, symlink and directory they create that owner, on the new entry's own descriptor (machine.md
+§1.2).
+
+### 5.4 `AgentStateSync` (A2 implements; A3 uses)
+
+| Method | Semantics | Contract |
+|---|---|---|
+| `Start(ctx, adapter AgentAdapter, tok Tokenizer, leases LeaseOracle, events EventSink) error` | find, tail and upload sessions by class rules | state.md §13 |
+| `Stopped() <-chan struct{}` | closed once the loop of `Start` ended and saved its state (nil before `Start`); the runtime waits for it at shutdown | |
+| `Registrations(ctx) ([]SessionRegistration, error)` | what A3 sends as `session.register` | stream.md §7.5 |
+| `SyncConfig(ctx) error` | pull and materialize the `config` and `shared` classes (machine at start); the laptop uploads them | state.md §13.1, §14 |
+| `FlushSession(ctx, sessionId string, epoch int64) (FlushResult, error)` | tail to the last complete line, send remaining canonical events, commit the resume set with `epochs[sid]`; `FlushResult {AgentSeq int64, Transcript *TranscriptRef}` feeds ResumeFrom | handoff.md §2.1 R4–R5 |
+| `PrepareSession(ctx, sessionId string, epoch int64, from ResumeFrom, lastHolder bool) error` | wait for `from.agentSeq` and the transcript version; commit a strictly appended local tail when `lastHolder`, else materialize; divergent files go to a conflict branch | handoff.md §2.2 A2–A3, state.md §13.3–§13.4 |
+| `Apply(ctx) (appliedSeq int64, err error)` | pull the agent namespace to the head now and materialize the config and shared classes (machine start, handoffs) | state.md §13.3 |
+| `Upload(ctx, sessionId, scope string) error` | `session.upload_request` (`resume` or `full`) | state.md §13.3 |
+| `OnStaleEpoch(ctx, sessionId string, currentEpoch int64) error` | conflict branch, then re-materialize | state.md §13.4 |
+| `OnHead(ns string, seq int64)` | `sync.head` for the agent namespace (A3 routes `agt_*` heads here, space heads to `Syncer`); never blocks | stream.md §5 |
+| `Status() []NamespaceSyncStatus` | the agent namespace's sync state for `device.status` | stream.md §7.6 |
+| `Warnings() []Warning` | agent-state warnings (`session_large`, `conflict_branch`, `unsafe_path`, …) for `device.status` | files-api.md §3.2 |
+
+A3 builds it with `contract.NewAgentStateSync(AgentDeps{…})` and the adapter with `contract.NewAgentAdapter` (`deps.go`).
+`deps.go` also holds `HookHandler` (A2 implements, A3 serves `lunafold hook`), `LeaseRequester` and `PermissionRelay`
+(A3 implements, A2's hook handler and the wrapper use them; agents.md §4).
+
+### 5.5 `AgentAdapter` (A2 implements; A3 and `AgentStateSync` use)
+
+Method table in agents.md §1.
+
+### 5.6 `LeaseOracle` (A3 implements; A2 uses)
+
+| Method | Semantics | Contract |
+|---|---|---|
+| `Held(sessionId string) (epoch int64, ok bool)` | ok only while the lease is granted or active here and not self-fenced | modes.md §5 |
+| `LastHolder(sessionId string) (epoch int64, ok bool)` | this device released or lost the lease at `epoch` and has seen no higher grant; the router has the final word (`409 stale_epoch`) | modes.md §5.3 |
+| `Registrar(sessionId string) bool` | this device registered the never-leased session (epoch 0 uploads, rule c) | modes.md §5.3 |
+| `Watch(fn func(LeaseChange)) (cancel func())` | `granted`, `released`, `lost`, `fenced`, `resumed` | modes.md §5.5 |
+| `CheckDeadlines()` (optional; A3's `leases.Manager` has it) | fences, before it returns, every lease whose fence deadline passed (its watchers run `Syncer.OnLeaseLost`); A1 calls it before each space commit | modes.md §5.5 |
+| `Suspended(sessionId string) bool` (optional; `leases.Manager` has it) | true while the lease waits for `welcome.leases` or an `ok` renew after a wake or reconnect; A2 neither uploads nor branches the session meanwhile | modes.md §5.5 |
+
+### 5.7 `EventSink` (A3 implements; A2 and the ACP client use)
+
+| Method | Semantics | Contract |
+|---|---|---|
+| `Canonical(ctx, sessionId string, epoch int64, events []CanonicalEventInput) ([]int64, error)` | `session.events` in order, at most 200 per message; returns seqs after the ack; `stale_epoch` → error | stream.md §8 |
+| `Ephemeral(sessionId string, epoch int64, events []EphemeralEvent)` | never blocks; coalesced every `ephemeralFlushIntervalMs`; dropped while offline | stream.md §8.6 |
+| `State(ctx, msg SessionStateMsg) error` | `session.state` | stream.md §5 |
+| `KnownKeys(ctx, sessionId string) (map[string]EventKeyInfo, error)` | `GET /v1/sessions/{id}/event-keys`: `{Seq, ContentHash, Retracted}` per key the router already has, so a new holder's tailer skips known events and re-sends changed ones | files-api.md §10.4 |
+
+### 5.8 `Tokenizer` (A2 implements and uses)
+
+| Method | Semantics | Contract |
+|---|---|---|
+| `Profile() PathProfile` | this device's paths | stream.md §7.7 |
+| `TokenizeFile(logicalPath string, data []byte) ([]byte, error)` | JSONL and JSON line by line, lossless; other text by string transform; binary untouched | state.md §15.2–§15.3 |
+| `DetokenizeFile(logicalPath string, data []byte) ([]byte, error)` | the inverse with this device's profile | state.md §15 |
+| `TokenizeString(s string) string`, `DetokenizeString(s string) string` | | state.md §15.2 |
+
+Property tests: `DetokenizeFile(TokenizeFile(x)) == x` on one device; the state.md §15–§16 vectors pass.
+
+### 5.9 TypeScript seams
+
+| Interface | File | Implements | Uses | Contract |
+|---|---|---|---|---|
+| `FilesService` (incl. `locks.tombstone`) | `contracts/ts/src/files-service.ts` | B1 | B3 (tests against the in-memory fake) | webdav.md §12 |
+| `MachineProvider`, `MachineProviderSetup`, `CreateProvider`, `FakeMachineProvider`, `MACHINE_IMAGE_REF`, `sameImage` | `contracts/ts/src/machine-provider.ts` | C1 (`providers/`) | B1 (`createProvider`), C2 (`createFlyProvider`; setup members) | machine.md §2, §3.3 |
+| `PATH_RULES`, `isNeverSynced`, `isProtected` | `contracts/ts/src/index.ts` (Go: `contract.IsNeverSynced`, `contract.IsProtected`; both checked against `examples/state/PathRules.json`) | — | A1, B1, B3 | state.md §10.3–§10.4 |
+
+### 5.10 Other Go seams
+
+`app/internal/contract/seams.go` holds every interface of §5.2–§5.8 (Go signatures are authoritative for argument
+types; D-74) and these, each with semantics, concurrency and errors in doc comments:
+
+| Interface | Implements | Uses |
+|---|---|---|
+| `RouterClient` (`Call`, `Send`, `Handle`, `Welcome`, `State`, `OnState`): the device WebSocket, stream.md §4–§5 | A3 | A1, A2, A3 |
+| `ACPClient` and `ACPHandler`: the hand-written ACP client and the callbacks it makes (agents.md §2) | A3 | A3 |
+| `AgentProcess` (`Stdin`, `Stdout`, `Pid`, `Wait`, `Signal`, `Kill`): what `AgentAdapter.Spawn` returns | A2 | A3 |
+| `PowerEvents` (`will_sleep`, `did_wake`, `will_shutdown`) | A3 | A3 |
+| `SecretStore` (Keychain accounts, config.md §2) | A3 | A1, A3 |
+| `Clock` (`Now`, timers, tickers; `contract.SystemClock` is the real one) | — | all |
+
+`app/internal/contract/fakes` has a fake of every seam except `ACPClient`/`ACPHandler`; A3 tests its ACP client against
+`fakes.ACPAgent`, an in-process ACP v1 agent on a `fakes.Process` that runs the agents.md §6 `fake:` commands without
+transcripts (IM-9), and end to end against A2's `app/cmd/fake-acp-agent`. The storage fake enforces the commit order of
+state.md §4.2 (`As`, `SetSessionLease`, `Guards`, `ResolveGuard`).

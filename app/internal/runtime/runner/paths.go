@@ -1,0 +1,200 @@
+package runner
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+)
+
+// The agent user and the machine's fixed paths (machine.md §1.2–§1.3).
+const (
+	LunaUID      = 1000
+	LunaGID      = 1000
+	lunaHome     = "/home/luna"
+	workRoot     = "/work"
+	mirrorTmpDir = "/private/tmp"
+)
+
+// welcomeState is /data/state/welcome.json: what the last welcome said about paths (stream.md §5,
+// IM-11), so the next start's first hello already carries the mirror profile.
+type welcomeState struct {
+	LaptopPaths *contract.PathProfile `json:"laptopPaths"`
+	Spaces      []contract.Space      `json:"spaces"`
+	PathMode    contract.PathMode     `json:"pathMode,omitempty"`
+}
+
+func loadWelcome(path string) (welcomeState, bool, error) {
+	var w welcomeState
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return w, false, nil
+	}
+	if err != nil {
+		return w, false, fmt.Errorf("runner: %w", err)
+	}
+	if err := json.Unmarshal(data, &w); err != nil {
+		// A damaged cache file is dropped; the next welcome rewrites it.
+		return welcomeState{}, false, nil
+	}
+	return w, true, nil
+}
+
+func saveWelcome(path string, w welcomeState) error {
+	data, err := json.Marshal(w)
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(path, data, 0o600)
+}
+
+// base are the rewrite-mode locations: /home/luna, /work and uid 1000 on a machine; the local
+// test provider (machine.md §5) runs unprivileged with its own HOME and LUNAFOLD_DATA/work.
+type base struct {
+	Home string
+	Work string
+	UID  int64
+	// Tmp is the agents' CLAUDE_CODE_TMPDIR in rewrite mode; "" is Claude's default /tmp.
+	Tmp string
+}
+
+func machineBase() base { return base{Home: lunaHome, Work: workRoot, UID: LunaUID} }
+
+// localBase is the rewrite layout of LUNAFOLD_PROVIDER=local (contract issue: machine.md §5 names
+// the runner's own HOME and space paths but defines no variables for them). Its Claude temp root
+// is never the owner's own /tmp/claude-<uid>: tmp (the runner's CLAUDE_CODE_TMPDIR) or
+// LUNAFOLD_DATA/tmp (harness.md N4).
+func localBase(home, data string, uid int, tmp string) base {
+	if !filepath.IsAbs(tmp) {
+		tmp = filepath.Join(data, "tmp")
+	}
+	return base{Home: filepath.Clean(home), Work: filepath.Join(data, "work"), UID: int64(uid), Tmp: filepath.Clean(tmp)}
+}
+
+// layout is the machine's paths in one path mode.
+type layout struct {
+	Profile  contract.PathProfile
+	Spaces   []contract.LocalSpace
+	Warnings []contract.Warning
+}
+
+func (l layout) equal(o layout) bool {
+	return reflect.DeepEqual(l.Profile, o.Profile) && reflect.DeepEqual(l.Spaces, o.Spaces)
+}
+
+// computeLayout maps the laptop's profile and the deployment's spaces to this machine
+// (machine.md §1.3). Mirror recreates only paths under /Users/; any other path gets its rewrite
+// location and warning mirror_unavailable.
+func computeLayout(mode contract.PathMode, laptop *contract.PathProfile, spaces []contract.Space, b base) layout {
+	uid := strconv.FormatInt(b.UID, 10)
+	tmp := b.Tmp
+	if tmp == "" {
+		tmp = "/tmp"
+	}
+	l := layout{Profile: contract.PathProfile{Home: b.Home, Spaces: map[string]string{}, TmpRoot: tmp + "/claude-" + uid,
+		ClaudeConfigDir: filepath.Join(b.Home, ".claude"), UID: b.UID}, Spaces: []contract.LocalSpace{}, Warnings: []contract.Warning{}}
+	mirror := mode == contract.PathModeMirror && laptop != nil
+	if mirror {
+		l.Profile.TmpRoot = mirrorTmpDir + "/claude-" + uid
+		if underUsers(laptop.Home) {
+			l.Profile.Home = filepath.Clean(laptop.Home)
+		} else {
+			l.Warnings = append(l.Warnings, mirrorUnavailable(laptop.Home))
+		}
+		l.Profile.ClaudeConfigDir = l.Profile.Home + "/.claude"
+	}
+	for _, s := range spaces {
+		root := filepath.Join(b.Work, davDir(s))
+		if mirror {
+			if p, ok := laptop.Spaces[s.SpaceID]; ok && underUsers(p) {
+				root = filepath.Clean(p)
+			} else if ok {
+				l.Warnings = append(l.Warnings, mirrorUnavailable(p))
+			}
+		}
+		l.Profile.Spaces[s.SpaceID] = root
+		l.Spaces = append(l.Spaces, contract.LocalSpace{SpaceID: s.SpaceID, Path: root, Name: s.Name})
+	}
+	return l
+}
+
+func underUsers(p string) bool {
+	if !filepath.IsAbs(p) {
+		return false
+	}
+	c := filepath.Clean(p)
+	return strings.HasPrefix(c, "/Users/") && !strings.Contains(c, "/../")
+}
+
+// davDir is the space's directory under /work: its davName when that is one safe path element.
+func davDir(s contract.Space) string {
+	d := s.DavName
+	if d == "" || d == "." || d == ".." || strings.ContainsAny(d, "/\\\x00") {
+		return s.SpaceID
+	}
+	return d
+}
+
+func mirrorUnavailable(path string) contract.Warning {
+	return contract.Warning{Code: contract.WarnMirrorUnavailable, Message: "this path cannot be mirrored on the machine; its rewrite location is used",
+		Details: map[string]any{"path": path}}
+}
+
+// makeDirs creates HOME, the Claude config dir and the space roots under root ("/" on a machine;
+// tests pass a temporary directory). With chown (the runner runs as root) those new directories
+// belong to luna, the parents it creates stay root's, so luna cannot swap a space root for a
+// symlink from its parent (security-device F1), and a symlink on the way is an error (machine.md
+// §1.3: trees never live behind a symlink).
+func makeDirs(l layout, root string, chown func(path string, uid, gid int) error) error {
+	dirs := []string{l.Profile.Home, l.Profile.ClaudeConfigDir}
+	for _, s := range l.Spaces {
+		dirs = append(dirs, s.Path)
+	}
+	lunas := map[string]bool{}
+	for _, d := range dirs {
+		lunas[filepath.Clean(d)] = true
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return fmt.Errorf("runner: %w", err)
+	}
+	for _, d := range dirs {
+		if err := mkdirOwned(root, d, lunas, chown); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mkdirOwned(root, dir string, lunas map[string]bool, chown func(string, int, int) error) error {
+	rel := "/"
+	for _, el := range strings.Split(filepath.Clean(dir), "/") {
+		if el == "" {
+			continue
+		}
+		rel = filepath.Join(rel, el)
+		p := filepath.Join(root, rel)
+		st, err := os.Lstat(p)
+		if err == nil {
+			if chown != nil && st.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("runner: %s is a symlink", rel)
+			}
+			continue
+		}
+		if err := os.Mkdir(p, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("runner: creating a mirror path: %w", err)
+		}
+		if chown != nil && lunas[rel] {
+			if err := chown(p, LunaUID, LunaGID); err != nil {
+				return fmt.Errorf("runner: chown: %w", err)
+			}
+		}
+	}
+	return nil
+}

@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "type": "welcome",
+  "ts": 1797431405010,
+  "replyTo": "v-1",
+  "serverTime": 1797431405010,
+  "protocol": 1,
+  "routerVersion": "0.1.0",
+  "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+  "webSessionId": "wss_01m840t5e8v7egcs3fjs3mmhp5",
+  "caps": {
+    "plan": "free",
+    "webdavPutMaxBytes": 8388608,
+    "downloadMaxChunkReads": 900,
+    "zipMaxChunkReads": 900,
+    "blobBatchMaxCount": 256,
+    "blobMissingQueryMax": 900,
+    "workerCpuMs": 10
+  }
+}

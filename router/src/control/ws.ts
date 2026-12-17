@@ -1,0 +1,459 @@
+// Device and viewer WebSockets on the DO (stream.md §1–§6, §11), with the hibernation API.
+import { DEFAULTS, PROTOCOL_VERSION, WS_SUBPROTOCOL } from "../../../contracts/ts/src/index.ts";
+import { FilesError } from "../../../contracts/ts/src/files-service.ts";
+import { applySecurityHeaders, errorBodyOf, toFilesError } from "../lib/http.ts";
+import { isRecord, utf8Bytes } from "../lib/json.ts";
+import type { App } from "./app.ts";
+import { sessionExpiresAt } from "./auth.ts";
+import type { StoredDevice } from "./devices.ts";
+import type { OutMsg, SocketInfo } from "./hub.ts";
+import {
+  badMessage,
+  onAck,
+  onCreateFailed,
+  onEphemeral,
+  onEvents,
+  onHello,
+  onLeaseRequest,
+  onRefused,
+  onRegister,
+  onRelease,
+  onRenew,
+  onSleeping,
+  onSocketClosed,
+  onState,
+  type Conn,
+} from "./sessions/device.ts";
+import { detailOf } from "./sessions/model.ts";
+import type { AuthInput } from "./types.ts";
+
+const TYPE = /^[a-z][a-z_]*(\.[a-z][a-z_]*)*$/;
+const MSG_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const INSTANCE = /^[0-9A-Za-z]{26}$/;
+const RATE_WINDOW_MS = 10_000;
+const RATE_MAX = 50 * 10;
+
+function httpError(err: unknown): Response {
+  const e = toFilesError(err);
+  const headers = new Headers({ "Content-Type": "application/json" });
+  applySecurityHeaders(headers);
+  return new Response(JSON.stringify({ error: e.toBody() }), { status: e.status, headers });
+}
+
+function authInputOf(request: Request): AuthInput {
+  const h = request.headers;
+  return {
+    method: "GET",
+    authorization: h.get("Authorization"),
+    cookie: h.get("Cookie"),
+    origin: h.get("Origin"),
+    csrf: h.get("Lunafold-Request"),
+    ip: h.get("CF-Connecting-IP"),
+    userAgent: h.get("User-Agent"),
+  };
+}
+
+/** `GET /v1/ws/device` and `GET /v1/ws/view`: every check happens before the upgrade (stream.md §1). */
+export async function upgrade(app: App, request: Request, at: number): Promise<Response> {
+  try {
+    const path = new URL(request.url).pathname;
+    const viewer = path === "/v1/ws/view";
+    if (!viewer && path !== "/v1/ws/device") throw new FilesError("not_found");
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") throw new FilesError("upgrade_required", "this endpoint needs a WebSocket upgrade");
+    const protocols = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(",").map((p) => p.trim());
+    if (!protocols.includes(WS_SUBPROTOCOL)) throw new FilesError("unsupported_version", `subprotocol ${WS_SUBPROTOCOL} is required`);
+    const input = authInputOf(request);
+    if (viewer && input.origin !== app.origin) throw new FilesError("origin_mismatch", "the Origin header must be the deployment origin");
+    const { principal } = await app.auth.resolve(input, at, true);
+    let info: SocketInfo;
+    const base = { instanceId: null, welcomed: false, openedAt: at, lastMsgAt: at, invalid: 0, topics: [], sessions: [], rateStart: at, rateCount: 0, rateStrikes: 0, replaced: null, statusAt: 0 };
+    // auth.md §12: /v1/ws/device is for device tokens, /v1/ws/view for web sessions; other valid credentials → 403.
+    if (principal === null) throw new FilesError("unauthorized", "credentials are required", { reason: "missing" });
+    if (viewer) {
+      if (principal.kind !== "web_session") throw new FilesError("forbidden", "a web session is required", { required: ["web"] });
+      const open = app.hub.viewerSockets().sort((a, b) => (app.hub.info(a)?.openedAt ?? 0) - (app.hub.info(b)?.openedAt ?? 0));
+      for (const ws of open.slice(0, Math.max(0, open.length - DEFAULTS.viewerSocketsMax + 1))) app.hub.close(ws, 4409, "replaced");
+      info = { ...base, kind: "view", deviceId: null, wssId: principal.id };
+    } else {
+      if (principal.kind !== "device") throw new FilesError("forbidden", "a device token is required", { required: ["laptop", "machine"] });
+      let replaced: string | null = null;
+      for (const old of app.hub.sockets(`device:${principal.id}`)) {
+        const oi = app.hub.info(old);
+        if (oi?.welcomed === true && at - app.hub.lastSeen(old) <= DEFAULTS.offlineAfterMs) replaced = oi.instanceId;
+        app.hub.close(old, 4409, "replaced");
+      }
+      info = { ...base, kind: principal.deviceKind, deviceId: principal.id, wssId: null, replaced };
+    }
+    const pair = new WebSocketPair();
+    const [client, server] = [pair[0], pair[1]];
+    app.hub.accept(server, info);
+    return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": WS_SUBPROTOCOL } });
+  } catch (err) {
+    return httpError(err);
+  }
+}
+
+function sendError(app: App, ws: WebSocket, replyTo: string | null, err: unknown): void {
+  const body = errorBodyOf(err);
+  const msg: OutMsg = { type: "error", code: body.code, message: body.message, retryable: body.retryable };
+  if (replyTo !== null) msg["replyTo"] = replyTo;
+  if (body.retryAfterMs !== undefined) msg["retryAfterMs"] = body.retryAfterMs;
+  else if (typeof body.details?.["retryAfterMs"] === "number") msg["retryAfterMs"] = body.details["retryAfterMs"];
+  if (body.details !== undefined) msg["details"] = body.details;
+  app.hub.send(ws, msg);
+}
+
+function ack(app: App, ws: WebSocket, replyTo: string, result?: unknown): void {
+  app.hub.send(ws, result === undefined ? { type: "ack", replyTo } : { type: "ack", replyTo, result });
+}
+
+/** One inbound frame. Errors become `error` frames; protocol violations close the socket. */
+export function onMessage(app: App, ws: WebSocket, data: string | ArrayBuffer, at: number): void {
+  const info = app.hub.info(ws);
+  if (info === null) return app.hub.close(ws, 1011, "internal");
+  if (typeof data !== "string") return app.hub.close(ws, 4000, "invalid_message");
+  info.lastMsgAt = at;
+  if (at - info.rateStart >= RATE_WINDOW_MS) {
+    info.rateStart = at;
+    info.rateCount = 0;
+  }
+  info.rateCount += 1;
+  if (info.rateCount > RATE_MAX) {
+    info.rateStrikes += 1;
+    const retryAfterMs = Math.max(1, info.rateStart + RATE_WINDOW_MS - at);
+    info.rateStart = at;
+    info.rateCount = 0;
+    app.hub.setInfo(ws, info);
+    if (info.rateStrikes >= 2) return app.hub.close(ws, 4429, "rate_limited");
+    return sendError(app, ws, null, new FilesError("rate_limited", "too many messages", { retryAfterMs }));
+  }
+  let id: string | null = null;
+  try {
+    if (utf8Bytes(data) > DEFAULTS.wsMessageMaxBytes) throw new FilesError("too_large", "frame over wsMessageMaxBytes", { limitName: "wsMessageMaxBytes", limit: DEFAULTS.wsMessageMaxBytes });
+    let m: unknown;
+    try {
+      m = JSON.parse(data);
+    } catch {
+      throw badMessage("frame", "json");
+    }
+    if (!isRecord(m) || typeof m["type"] !== "string" || !TYPE.test(m["type"])) throw badMessage("type");
+    if (m["id"] !== undefined) {
+      if (typeof m["id"] !== "string" || !MSG_ID.test(m["id"])) throw badMessage("id");
+      id = m["id"];
+    }
+    if (m["v"] !== PROTOCOL_VERSION) {
+      sendError(app, ws, id, new FilesError("unsupported_version", "protocol version 1 is required"));
+      return app.hub.close(ws, 4001, "unsupported_version");
+    }
+    if (!info.welcomed && m["type"] !== "hello") throw badMessage("type", "before_welcome");
+    if (info.kind === "view") viewerMessage(app, ws, info, m, id, at);
+    else deviceMessage(app, ws, info, m, id, at);
+  } catch (err) {
+    const e = toFilesError(err);
+    if (!info.welcomed && e.code === "invalid_message") {
+      info.invalid += 1;
+      if (info.invalid >= 3) {
+        app.hub.setInfo(ws, info);
+        return app.hub.close(ws, 4000, "invalid_message");
+      }
+    }
+    sendError(app, ws, id, e);
+  } finally {
+    if (ws.readyState === WebSocket.OPEN) {
+      const latest = app.hub.info(ws);
+      if (latest !== null) app.hub.setInfo(ws, { ...latest, lastMsgAt: info.lastMsgAt, rateStart: info.rateStart, rateCount: info.rateCount, rateStrikes: info.rateStrikes, invalid: info.invalid });
+    }
+  }
+}
+
+// -- devices ------------------------------------------------------------------------------------
+
+function needId(id: string | null): string {
+  if (id === null) throw badMessage("id", "required");
+  return id;
+}
+
+function deviceOf(app: App, info: SocketInfo): StoredDevice {
+  const d = info.deviceId === null ? null : app.devices.get(info.deviceId);
+  if (d === null || d.revokedAt !== null) throw new FilesError("unauthorized", "the device was revoked", { reason: "revoked" });
+  return d;
+}
+
+function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<string, unknown>, id: string | null, at: number): void {
+  const type = m["type"] as string;
+  if (type === "hello") return deviceHello(app, ws, info, m, needId(id), at);
+  const d = deviceOf(app, info);
+  const c: Conn = { device: d, instanceId: info.instanceId };
+  const ss = app.sessions;
+  switch (type) {
+    case "ack": {
+      const sent = typeof m["replyTo"] === "string" ? app.run(() => app.hub.acked(d.deviceId, m["replyTo"] as string)) : null;
+      if (sent === null) return;
+      const err = app.run(() => onAck(ss, c, sent, at));
+      if (err !== null) sendError(app, ws, null, err);
+      return;
+    }
+    case "error": {
+      const sent = typeof m["replyTo"] === "string" ? app.run(() => app.hub.acked(d.deviceId, m["replyTo"] as string)) : null;
+      if (sent !== null) app.run(() => onRefused(ss, c, sent, m, at));
+      return;
+    }
+    case "presence.sleeping": {
+      const reason = m["reason"];
+      if (reason !== "system_sleep" && reason !== "shutdown" && reason !== "user") throw badMessage("reason");
+      app.run(() => {
+        if (d.kind === "machine") {
+          if (reason === "shutdown") app.machine.onRunnerShutdown(at);
+          return;
+        }
+        d.awake = false;
+        app.devices.save(d);
+        const busy = onSleeping(ss, d, at);
+        // modes.md §8: in auto mode a busy laptop going to sleep pre-starts the machine.
+        if (busy && app.settings().mode === "auto") app.machine.ensureStarted(at);
+        ss.evaluateAll(at);
+        app.statusChanged();
+      });
+      return ack(app, ws, needId(id));
+    }
+    case "presence.awake":
+      app.run(() => {
+        if (d.kind === "laptop") {
+          d.awake = true;
+          d.lastSeenAt = at;
+          app.devices.save(d);
+          ss.evaluateAll(at);
+          app.statusChanged();
+        }
+      });
+      return ack(app, ws, needId(id));
+    case "device.status":
+      if (at - info.statusAt < DEFAULTS.deviceStatusMinIntervalMs) return;
+      info.statusAt = at;
+      app.hub.setInfo(ws, info);
+      app.run(() => deviceStatus(app, d, m["status"], at));
+      return;
+    case "lease.request":
+      return ack(app, ws, needId(id), app.run(() => onLeaseRequest(ss, c, m, at, app.settings().mode, (hid) => app.devices.get(hid)?.kind ?? null)));
+    case "lease.renew":
+      return ack(app, ws, needId(id), app.run(() => onRenew(ss, c, m, at)));
+    case "lease.release":
+      return ack(app, ws, needId(id), app.run(() => onRelease(ss, c, m, at)));
+    case "session.register":
+      return ack(app, ws, needId(id), app.run(() => onRegister(ss, c, m, at, (sid) => app.files.nsRow(sid)?.kind === "space")));
+    case "session.state":
+      app.run(() => onState(ss, c, m, at));
+      return ack(app, ws, needId(id));
+    case "session.events":
+      return ack(app, ws, needId(id), app.run(() => onEvents(ss, c, m, at)));
+    case "session.ephemeral":
+      onEphemeral(ss, c, m, at);
+      return;
+    case "session.create_failed":
+      app.run(() => onCreateFailed(ss, c, m, at));
+      return ack(app, ws, needId(id));
+    default:
+      if (id !== null) ack(app, ws, id);
+  }
+}
+
+function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string, unknown>, id: string, at: number): void {
+  if (info.welcomed) throw badMessage("type", "second_hello");
+  const d = deviceOf(app, info);
+  if (m["role"] !== d.kind) {
+    sendError(app, ws, id, new FilesError("forbidden", "hello.role does not match the device kind"));
+    return app.hub.close(ws, 4403, "forbidden");
+  }
+  const instanceId = m["instanceId"];
+  if (typeof instanceId !== "string" || !INSTANCE.test(instanceId)) throw badMessage("instanceId");
+  const agents = Array.isArray(m["agents"]) ? m["agents"].filter(isRecord).slice(0, 16) : [];
+  const welcome = app.run(() => {
+    d.appVersion = typeof m["appVersion"] === "string" ? m["appVersion"].slice(0, 64) : d.appVersion;
+    d.os = typeof m["os"] === "string" ? m["os"].slice(0, 16) : d.os;
+    d.arch = typeof m["arch"] === "string" ? m["arch"].slice(0, 16) : d.arch;
+    d.paths = isRecord(m["paths"]) ? (m["paths"] as never) : d.paths;
+    d.capabilities = Array.isArray(m["capabilities"]) ? m["capabilities"].filter((x): x is string => typeof x === "string").slice(0, 16) : [];
+    setAgents(app, d, agents as never, at);
+    d.instanceId = instanceId;
+    d.awake = true;
+    d.closedAt = null;
+    d.lastSeenAt = at;
+    app.devices.save(d);
+    if (info.replaced !== null && info.replaced !== instanceId) {
+      app.warnings.raise("duplicate_instance", `two ${d.kind} processes use the token of ${d.name}`, { deviceId: d.deviceId }, at, { key: `duplicate_instance:${d.deviceId}` });
+    }
+    const leases = onHello(app.sessions, d, instanceId, at);
+    if (d.kind === "machine") app.machine.onRunnerHello(at);
+    info.welcomed = true;
+    info.instanceId = instanceId;
+    app.hub.setInfo(ws, info);
+    const heads: Record<string, number> = {};
+    for (const n of app.files.namespaces()) heads[n.id] = n.head_seq;
+    const primary = app.devices.primaryLaptop();
+    return {
+      type: "welcome",
+      replyTo: id,
+      deviceId: d.deviceId,
+      deviceName: d.name,
+      kind: d.kind,
+      deploymentId: app.deployment()?.deploymentId ?? "",
+      serverTime: at,
+      protocol: PROTOCOL_VERSION,
+      routerVersion: app.version,
+      settings: app.settings(),
+      caps: app.caps,
+      spaces: app.files.spaces(),
+      leases,
+      heads,
+      laptopPaths: d.kind === "machine" ? (primary?.paths ?? null) : null,
+    } satisfies OutMsg;
+  });
+  app.hub.send(ws, welcome);
+  for (const msg of app.hub.pending(d.deviceId)) app.hub.send(ws, msg);
+  app.run(() => {
+    app.sessions.evaluateAll(at);
+    app.statusChanged();
+  });
+}
+
+/** Agent credential reports; `ok: true` again clears paused(agent_auth_failed) for that agent (modes.md §3.2). */
+function setAgents(app: App, d: StoredDevice, agents: StoredDevice["agents"], at: number): void {
+  d.agents = agents;
+  const claude = agents.find((a) => a.agent === "claude");
+  if (claude !== undefined && typeof claude.cliVersion === "string") d.claudeCodeVersion = claude.cliVersion;
+  for (const s of app.sessions.store.list()) {
+    if (s.stickyPause !== "agent_auth_failed") continue;
+    if (agents.some((a) => a.agent === s.agent && a.ok === true)) {
+      s.stickyPause = null;
+      app.sessions.touch(s, at);
+    }
+  }
+}
+
+function deviceStatus(app: App, d: StoredDevice, status: unknown, at: number): void {
+  if (!isRecord(status) || JSON.stringify(status).length > 256 * 1024) return;
+  d.runtime = status as never;
+  d.lastSeenAt = at;
+  if (Array.isArray(status["agents"])) setAgents(app, d, status["agents"].filter(isRecord).slice(0, 16) as never, at);
+  app.devices.save(d);
+  app.sessions.evaluateAll(at);
+  app.statusChanged();
+}
+
+// -- viewers ------------------------------------------------------------------------------------
+
+function topicOk(app: App, t: unknown): t is string {
+  if (t === "sessions" || t === "status") return true;
+  if (typeof t !== "string" || !t.startsWith("files:")) return false;
+  return app.files.nsRow(t.slice("files:".length))?.kind === "space";
+}
+
+function subscribe(app: App, ws: WebSocket, info: SocketInfo, topics: unknown, at: number): void {
+  if (!Array.isArray(topics) || topics.length > 64 || !topics.every((t) => topicOk(app, t))) throw badMessage("topics");
+  const fresh = (topics as string[]).filter((t) => !info.topics.includes(t));
+  info.topics = [...info.topics, ...fresh];
+  app.hub.setInfo(ws, info);
+  for (const t of fresh) {
+    if (t === "sessions") for (const msg of app.sessions.snapshot(at)) app.hub.send(ws, msg);
+    else if (t === "status") app.hub.send(ws, { type: "status.changed", status: app.status(at) });
+    else {
+      const ns = t.slice("files:".length);
+      app.hub.send(ws, { type: "files.changed", namespace: ns, seq: app.files.nsRow(ns)?.head_seq ?? 0 });
+    }
+  }
+}
+
+function viewerMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<string, unknown>, id: string | null, at: number): void {
+  // The row is read on every message (a revoked session is gone at once), and its expiry checked (auth.md §5).
+  const session = info.wssId === null ? null : app.auth.webSessionById(info.wssId);
+  if (session === null || at >= sessionExpiresAt(session.session)) {
+    if (session !== null) app.db.run("DELETE FROM websess WHERE hash = ?", session.hash);
+    return app.hub.close(ws, 4401, "unauthorized");
+  }
+  switch (m["type"]) {
+    case "hello": {
+      if (info.welcomed) throw badMessage("type", "second_hello");
+      info.welcomed = true;
+      app.hub.setInfo(ws, info);
+      app.hub.send(ws, {
+        type: "welcome",
+        replyTo: needId(id),
+        serverTime: at,
+        protocol: PROTOCOL_VERSION,
+        routerVersion: app.version,
+        deploymentId: app.deployment()?.deploymentId ?? "",
+        webSessionId: info.wssId,
+        caps: app.caps,
+      });
+      if (m["topics"] !== undefined) subscribe(app, ws, info, m["topics"], at);
+      return;
+    }
+    case "subscribe":
+      subscribe(app, ws, info, m["topics"], at);
+      return ack(app, ws, needId(id));
+    case "unsubscribe": {
+      const topics = m["topics"];
+      if (!Array.isArray(topics)) throw badMessage("topics");
+      info.topics = info.topics.filter((t) => !topics.includes(t));
+      app.hub.setInfo(ws, info);
+      return ack(app, ws, needId(id));
+    }
+    case "session.subscribe":
+      return sessionSubscribe(app, ws, info, m, needId(id), at);
+    case "session.unsubscribe": {
+      info.sessions = info.sessions.filter((s) => s !== m["sessionId"]);
+      app.hub.setInfo(ws, info);
+      return ack(app, ws, needId(id));
+    }
+    default:
+      if (id !== null) ack(app, ws, id);
+  }
+}
+
+function sessionSubscribe(app: App, ws: WebSocket, info: SocketInfo, m: Record<string, unknown>, id: string, at: number): void {
+  const sid = m["sessionId"];
+  const since = m["sinceSeq"];
+  if (typeof sid !== "string") throw badMessage("sessionId");
+  if (typeof since !== "number" || !Number.isSafeInteger(since) || since < 0) throw badMessage("sinceSeq");
+  const s = app.sessions.require(sid);
+  if (!info.sessions.includes(sid) && info.sessions.length >= DEFAULTS.viewerMaxSessionSubscriptions) {
+    throw new FilesError("rate_limited", "too many session subscriptions on this socket", { retryAfterMs: 1000, limit: DEFAULTS.viewerMaxSessionSubscriptions });
+  }
+  const reset = since > s.lastSeq || (since < s.oldestSeq - 1 && s.oldestSeq > 1);
+  const from = reset ? s.oldestSeq - 1 : since;
+  if (s.lastSeq - from > DEFAULTS.replayMaxEvents) throw new FilesError("replay_too_large", "load older events over HTTP", { lastSeq: s.lastSeq });
+  if (!info.sessions.includes(sid)) info.sessions = [...info.sessions, sid];
+  app.hub.setInfo(ws, info);
+  ack(app, ws, id, reset ? { lastSeq: s.lastSeq, reset: true } : { lastSeq: s.lastSeq });
+  let cursor = from;
+  for (;;) {
+    const page = app.sessions.events.since(s, cursor, DEFAULTS.eventsPageMax);
+    const last = page[page.length - 1];
+    const done = last === undefined || last.seq >= s.lastSeq;
+    app.hub.send(ws, { type: "session.events", sessionId: sid, events: page, replay: { done } });
+    if (done) break;
+    cursor = last.seq;
+  }
+  s.derived = app.sessions.derive(s, at);
+  app.hub.send(ws, { type: "session.changed", session: detailOf(s) });
+  for (const msg of app.sessions.bufferedEphemeral(sid, at)) app.hub.send(ws, msg);
+}
+
+// -- close ----------------------------------------------------------------------------------------
+
+export function onClose(app: App, ws: WebSocket, at: number): void {
+  const info = app.hub.info(ws);
+  if (info === null || info.deviceId === null || !info.welcomed) return;
+  const others = app.hub.deviceSockets(info.deviceId).filter((o) => o !== ws && app.hub.info(o)?.welcomed === true);
+  if (others.length > 0) return;
+  const d = app.devices.get(info.deviceId);
+  if (d === null) return;
+  app.run(() => {
+    d.closedAt = at;
+    d.lastSeenAt = at;
+    app.devices.save(d);
+    onSocketClosed(app.sessions, d, at);
+    if (d.kind === "machine") app.machine.onRunnerClosed(at);
+    app.statusChanged();
+  });
+}

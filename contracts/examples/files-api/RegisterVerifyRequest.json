@@ -1,0 +1,16 @@
+{
+  "ceremonyId": "cer_01m9zm50nr1avr1fbabceqxvvg",
+  "response": {
+    "id": "Y3JlZGVudGlhbEVYQU1QTEU",
+    "rawId": "Y3JlZGVudGlhbEVYQU1QTEU",
+    "response": {
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIn0",
+      "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVhF",
+      "transports": ["internal", "hybrid"]
+    },
+    "type": "public-key",
+    "clientExtensionResults": {},
+    "authenticatorAttachment": "platform"
+  },
+  "name": "iPhone"
+}

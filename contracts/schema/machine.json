@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/machine.json",
+  "title": "Lunafold machine records: provider status, sizes, runner health (machine.md)",
+  "anyOf": [
+    { "$ref": "#/$defs/ProviderStatus" },
+    { "$ref": "#/$defs/SizeOption" },
+    { "$ref": "#/$defs/RunnerHealth" },
+    { "$ref": "#/$defs/LocalProviderResizeRequest" }
+  ],
+  "$defs": {
+    "ProviderKind": { "enum": ["fly", "own", "local"] },
+    "ProviderState": { "enum": ["stopped", "starting", "started", "stopping", "failed", "destroyed", "always_on", "unknown"] },
+    "SizeId": { "enum": ["small", "medium", "large"] },
+    "SizeOption": {
+      "description": "machine.md §2",
+      "type": "object",
+      "required": ["id", "label", "cpuKind", "cpus", "memoryMb", "regionMultiplier", "pricePerHourUsd", "pricePerMonthUsd", "available", "unavailableReason"],
+      "properties": {
+        "id": { "$ref": "#/$defs/SizeId" },
+        "label": { "type": "string" },
+        "cpuKind": { "enum": ["shared", "performance"] },
+        "cpus": { "type": "integer", "minimum": 1 },
+        "memoryMb": { "type": "integer", "minimum": 256 },
+        "regionMultiplier": { "type": "number", "exclusiveMinimum": 0 },
+        "pricePerHourUsd": { "type": "number", "minimum": 0 },
+        "pricePerMonthUsd": { "type": "number", "minimum": 0 },
+        "available": { "type": "boolean" },
+        "unavailableReason": { "type": ["string", "null"] }
+      },
+      "if": { "properties": { "available": { "const": false } }, "required": ["available"] },
+      "then": { "properties": { "unavailableReason": { "type": "string" } } },
+      "else": { "properties": { "unavailableReason": { "type": "null" } } },
+      "unevaluatedProperties": false
+    },
+    "ProviderExit": {
+      "type": "object",
+      "required": ["exitCode", "oomKilled", "at"],
+      "properties": {
+        "exitCode": { "type": "integer" },
+        "oomKilled": { "type": "boolean" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ProviderStatus": {
+      "description": "MachineProvider.status() and the local provider endpoints (machine.md §2, §5)",
+      "type": "object",
+      "required": ["state", "providerState", "region", "size", "image", "updatedAt", "lastExit"],
+      "properties": {
+        "state": { "$ref": "#/$defs/ProviderState" },
+        "providerState": { "type": "string" },
+        "region": { "type": ["string", "null"] },
+        "size": { "anyOf": [ { "$ref": "#/$defs/SizeOption" }, { "type": "null" } ] },
+        "image": { "description": "the image reference the provider runs (Fly config.image verbatim); null for an own machine", "type": ["string", "null"] },
+        "updatedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "lastExit": { "anyOf": [ { "$ref": "#/$defs/ProviderExit" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "LocalProviderResizeRequest": {
+      "description": "POST /resize of the local provider server (machine.md §5)",
+      "type": "object", "required": ["size"],
+      "properties": { "size": { "$ref": "#/$defs/SizeId" } },
+      "unevaluatedProperties": false
+    },
+    "RunnerHealth": {
+      "description": "/data/state/health.json (machine.md §1.8)",
+      "type": "object",
+      "required": ["ts", "state", "routerConnected", "leases", "version"],
+      "properties": {
+        "ts": { "$ref": "common.json#/$defs/TimestampMs" },
+        "state": { "enum": ["starting", "ready", "draining", "error"] },
+        "routerConnected": { "type": "boolean" },
+        "leases": { "$ref": "common.json#/$defs/Count" },
+        "version": { "$ref": "common.json#/$defs/Semver" }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

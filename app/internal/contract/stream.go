@@ -1,0 +1,504 @@
+package contract
+
+import "encoding/json"
+
+// Types of contracts/schema/stream.json (stream.md): shared shapes and WebSocket messages.
+
+// ACP payloads, relayed unchanged (vendored ACP schema v1.39.0).
+type (
+	AcpContentBlock              = json.RawMessage
+	AcpSessionUpdate             = json.RawMessage
+	AcpToolCallUpdate            = json.RawMessage
+	AcpPermissionOption          = json.RawMessage
+	AcpRequestPermissionOutcome  = json.RawMessage
+	AcpCreateElicitationResponse = json.RawMessage
+	AcpElicitationSchema         = json.RawMessage
+	AcpSessionModeState          = json.RawMessage
+	AcpAvailableCommand          = json.RawMessage
+	AcpSessionConfigOption       = json.RawMessage
+)
+
+// PromptContentBlock is an ACP ContentBlock limited to text blocks and image blocks offloaded to a
+// blob (`data: ""`, `uri: lunafold-blob:<sha256>`), stream.md §7.3.
+type PromptContentBlock = json.RawMessage
+
+// TextBlock returns a text prompt block.
+func TextBlock(text string) PromptContentBlock {
+	b, _ := Marshal(struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}{"text", text})
+	return b
+}
+
+// ImageBlobBlock returns an image prompt block whose bytes are the blob sha256.
+func ImageBlobBlock(sha256, mimeType string) PromptContentBlock {
+	b, _ := Marshal(struct {
+		Type     string `json:"type"`
+		Data     string `json:"data"`
+		MimeType string `json:"mimeType"`
+		URI      string `json:"uri"`
+	}{"image", "", mimeType, BlobURIScheme + sha256})
+	return b
+}
+
+// Envelope is the header of request messages: they carry an id and are answered with an ack or an
+// error frame (stream.md §2).
+type Envelope struct {
+	V    int    `json:"v"`
+	Type string `json:"type"`
+	// ID is unique per connection and sender.
+	ID string `json:"id"`
+	TS int64  `json:"ts"`
+}
+
+// Header is the envelope of messages that never carry an id (acks, errors, pushes).
+type Header struct {
+	V    int    `json:"v"`
+	Type string `json:"type"`
+	TS   int64  `json:"ts"`
+}
+
+// SessionState (stream.json SessionState, modes.md §3).
+type SessionState string
+
+const (
+	StateIdle               SessionState = "idle"
+	StateRunning            SessionState = "running"
+	StateAwaitingPermission SessionState = "awaiting_permission"
+	StateHandoff            SessionState = "handoff"
+	StatePaused             SessionState = "paused"
+	StateError              SessionState = "error"
+)
+
+// HolderState is the state a lease holder reports (session.state).
+type HolderState string
+
+const (
+	HolderIdle               HolderState = "idle"
+	HolderRunning            HolderState = "running"
+	HolderAwaitingPermission HolderState = "awaiting_permission"
+)
+
+// PausedReason (stream.json PausedReason, modes.md §3.2).
+type PausedReason string
+
+const (
+	PausedLaptopAway           PausedReason = "laptop_away"
+	PausedMachineNotConfigured PausedReason = "machine_not_configured"
+	PausedMachineStartFailed   PausedReason = "machine_start_failed"
+	PausedMachineOffline       PausedReason = "machine_offline"
+	PausedAgentAuthMissing     PausedReason = "agent_auth_missing"
+	PausedStateUnavailable     PausedReason = "state_unavailable"
+	PausedOpenInStaleTerminal  PausedReason = "open_in_stale_terminal"
+	PausedSpaceTooLarge        PausedReason = "space_too_large"
+	PausedAgentAuthFailed      PausedReason = "agent_auth_failed"
+	PausedInputTimeout         PausedReason = "input_timeout"
+	PausedBudgetExceeded       PausedReason = "budget_exceeded"
+)
+
+// ErrorReason (stream.json ErrorReason, modes.md §3.2).
+type ErrorReason string
+
+const (
+	ErrorReasonResumeFailed     ErrorReason = "resume_failed"
+	ErrorReasonSessionNotFound  ErrorReason = "session_not_found"
+	ErrorReasonSyncTimeout      ErrorReason = "sync_timeout"
+	ErrorReasonAgentStartFailed ErrorReason = "agent_start_failed"
+	ErrorReasonAgentCrashed     ErrorReason = "agent_crashed"
+	ErrorReasonInstallFailed    ErrorReason = "install_failed"
+	ErrorReasonCreateFailed     ErrorReason = "create_failed"
+	ErrorReasonInternal         ErrorReason = "internal"
+)
+
+// Where a session runs.
+type Where string
+
+const (
+	WhereLaptop Where = "laptop"
+	WhereCloud  Where = "cloud"
+	WhereNone   Where = "none"
+)
+
+// RunnerKind (stream.json RunnerKind).
+type RunnerKind string
+
+const (
+	RunnerTUI RunnerKind = "tui"
+	RunnerACP RunnerKind = "acp"
+)
+
+// StateSync is how much of a session's state is synced (state.md §13).
+type StateSync string
+
+const (
+	StateSyncMetadata StateSync = "metadata"
+	StateSyncPartial  StateSync = "partial"
+	StateSyncFull     StateSync = "full"
+)
+
+// LeaseStatus (modes.md §5.1).
+type LeaseStatus string
+
+const (
+	LeaseGranted  LeaseStatus = "granted"
+	LeaseActive   LeaseStatus = "active"
+	LeaseRevoking LeaseStatus = "revoking"
+)
+
+// GrantReason (stream.json GrantReason).
+type GrantReason string
+
+const (
+	GrantPrompt         GrantReason = "prompt"
+	GrantNewSession     GrantReason = "new_session"
+	GrantHandoff        GrantReason = "handoff"
+	GrantReturnToLaptop GrantReason = "return_to_laptop"
+	GrantBringBack      GrantReason = "bring_back"
+	GrantModeChange     GrantReason = "mode_change"
+	GrantTUIRequest     GrantReason = "tui_request"
+	GrantRetry          GrantReason = "retry"
+)
+
+// RevokeReason (stream.json RevokeReason).
+type RevokeReason string
+
+const (
+	RevokeModeChange     RevokeReason = "mode_change"
+	RevokeBringBack      RevokeReason = "bring_back"
+	RevokeReturnToLaptop RevokeReason = "return_to_laptop"
+	RevokeResize         RevokeReason = "resize"
+	RevokeStop           RevokeReason = "stop"
+	RevokeOwner          RevokeReason = "owner"
+)
+
+// TurnState is the agent turn state at a handoff (agents.md §3.4).
+type TurnState string
+
+const (
+	TurnIdle               TurnState = "idle"
+	TurnMidTurn            TurnState = "mid_turn"
+	TurnAwaitingPermission TurnState = "awaiting_permission"
+	TurnUnknown            TurnState = "unknown"
+)
+
+// ContinuationReason (handoff.md §11).
+type ContinuationReason string
+
+const (
+	ContinuationSleep          ContinuationReason = "sleep"
+	ContinuationLeaseExpired   ContinuationReason = "lease_expired"
+	ContinuationModeChange     ContinuationReason = "mode_change"
+	ContinuationBringBack      ContinuationReason = "bring_back"
+	ContinuationReturnToLaptop ContinuationReason = "return_to_laptop"
+	ContinuationSelfFence      ContinuationReason = "self_fence"
+	ContinuationResize         ContinuationReason = "resize"
+	ContinuationShutdown       ContinuationReason = "shutdown"
+	ContinuationOwner          ContinuationReason = "owner"
+	ContinuationAgentRestarted ContinuationReason = "agent_restarted"
+	ContinuationInputTimeout   ContinuationReason = "input_timeout"
+	ContinuationNone           ContinuationReason = "none"
+)
+
+// TurnEndReason is turn.ended stopReason.
+type TurnEndReason string
+
+const (
+	TurnEndEndTurn         TurnEndReason = "end_turn"
+	TurnEndMaxTokens       TurnEndReason = "max_tokens"
+	TurnEndMaxTurnRequests TurnEndReason = "max_turn_requests"
+	TurnEndRefusal         TurnEndReason = "refusal"
+	TurnEndCancelled       TurnEndReason = "cancelled"
+	TurnEndError           TurnEndReason = "error"
+	TurnEndInterrupted     TurnEndReason = "interrupted"
+	TurnEndHandoff         TurnEndReason = "handoff"
+	TurnEndLeaseLost       TurnEndReason = "lease_lost"
+	TurnEndUnknown         TurnEndReason = "unknown"
+)
+
+// Capability is a device capability in hello.
+type Capability string
+
+const (
+	CapabilityACP             Capability = "acp"
+	CapabilityTUIHooks        Capability = "tui_hooks"
+	CapabilityWrapper         Capability = "wrapper"
+	CapabilityPromptInjection Capability = "prompt_injection"
+	CapabilitySleepEvents     Capability = "sleep_events"
+)
+
+// SeqMap maps namespaces to seqs.
+type SeqMap = map[string]int64
+
+// Lease (modes.md §5.1).
+type Lease struct {
+	SessionID      string      `json:"sessionId"`
+	HolderDeviceID string      `json:"holderDeviceId"`
+	Epoch          int64       `json:"epoch"`
+	Kind           RunnerKind  `json:"kind"`
+	Status         LeaseStatus `json:"status"`
+	GrantedAt      int64       `json:"grantedAt"`
+	ExpiresAt      int64       `json:"expiresAt"`
+}
+
+// HeldLease names a lease a device believes it holds.
+type HeldLease struct {
+	SessionID string `json:"sessionId"`
+	Epoch     int64  `json:"epoch"`
+}
+
+// LeaseRenewal is the per-lease answer to lease.renew.
+type LeaseRenewal struct {
+	SessionID string `json:"sessionId"`
+	Epoch     int64  `json:"epoch"`
+	OK        bool   `json:"ok"`
+	ExpiresAt *int64 `json:"expiresAt"`
+}
+
+// TranscriptRef pins the transcript version a new holder waits for (handoff.md §2).
+type TranscriptRef struct {
+	Version   int64  `json:"version"`
+	Size      int64  `json:"size"`
+	ContentID string `json:"contentId"`
+}
+
+// ResumeFrom is what a new holder waits for before starting the agent (handoff.md §2.2).
+type ResumeFrom struct {
+	AgentSeq   int64            `json:"agentSeq"`
+	SpaceSeqs  map[string]int64 `json:"spaceSeqs"`
+	Transcript *TranscriptRef   `json:"transcript"`
+}
+
+// Continuation tells a new holder whether to continue a cut turn (handoff.md §11).
+type Continuation struct {
+	Needed       bool               `json:"needed"`
+	Reason       ContinuationReason `json:"reason"`
+	TurnState    TurnState          `json:"turnState"`
+	TurnID       *string            `json:"turnId"`
+	CutAt        *int64             `json:"cutAt"`
+	FromDeviceID *string            `json:"fromDeviceId"`
+	// SpaceComplete false: the releasing holder ran out of budget before its space changes were
+	// committed (handoff.md §2.1 R4). Absent means complete.
+	SpaceComplete *bool `json:"spaceComplete,omitempty"`
+	// PendingPaths lists the first 100 of: the cut turn's touched space paths when the release
+	// flush did not finish, plus the flush's conflict-copy and lock-blocked paths (Syncer.PendingPaths).
+	PendingPaths []string `json:"pendingPaths,omitempty"`
+}
+
+// PromptSource is who queued a prompt.
+type PromptSource struct {
+	Kind string `json:"kind"` // web_session, device, admin
+	ID   string `json:"id"`
+}
+
+// QueuedPrompt (stream.md §7.3).
+type QueuedPrompt struct {
+	PromptID string               `json:"promptId"`
+	Content  []PromptContentBlock `json:"content"`
+	From     PromptSource         `json:"from"`
+	QueuedAt int64                `json:"queuedAt"`
+	State    string               `json:"state"` // queued, delivering
+	// DeliveredEpoch and DeliveredAt are set together when a holder acked the delivery
+	// (modes.md §7).
+	DeliveredEpoch *int64 `json:"deliveredEpoch,omitempty"`
+	DeliveredAt    *int64 `json:"deliveredAt,omitempty"`
+}
+
+// SessionUsage is the context usage from ACP usage_update.
+type SessionUsage struct {
+	Used    int64    `json:"used"`
+	Size    int64    `json:"size"`
+	CostUsd *float64 `json:"costUsd"`
+}
+
+// SessionAttached describes a terminal attached to the session.
+type SessionAttached struct {
+	DeviceID string `json:"deviceId"`
+	Kind     string `json:"kind"` // "tui"
+	Wrapped  bool   `json:"wrapped"`
+	Since    int64  `json:"since"`
+}
+
+// SessionSummary (stream.md §7.1; schema SessionSummaryCore).
+type SessionSummary struct {
+	SessionID          string           `json:"sessionId"`
+	Agent              string           `json:"agent"`
+	SpaceID            string           `json:"spaceId"`
+	Cwd                string           `json:"cwd"`
+	Title              *string          `json:"title"`
+	State              SessionState     `json:"state"`
+	PausedReason       *PausedReason    `json:"pausedReason"`
+	ErrorReason        *ErrorReason     `json:"errorReason"`
+	ErrorMessage       Optional[string] `json:"errorMessage,omitzero"`
+	Where              Where            `json:"where"`
+	Kind               *RunnerKind      `json:"kind"`
+	RunnerDeviceID     *string          `json:"runnerDeviceId"`
+	Lease              *Lease           `json:"lease"`
+	Epoch              int64            `json:"epoch"`
+	LastHolderDeviceID *string          `json:"lastHolderDeviceId"`
+	Attached           *SessionAttached `json:"attached"`
+	QueueLength        int64            `json:"queueLength"`
+	PendingInputs      int64            `json:"pendingInputs"`
+	LastSeq            int64            `json:"lastSeq"`
+	StateSync          StateSync        `json:"stateSync"`
+	StateBytes         *int64           `json:"stateBytes"`
+	Pinned             bool             `json:"pinned"`
+	Archived           bool             `json:"archived"`
+	CreatedAt          *int64           `json:"createdAt"`
+	UpdatedAt          int64            `json:"updatedAt"`
+	LastActivityAt     int64            `json:"lastActivityAt"`
+	CreatedFrom        *string          `json:"createdFrom"`
+	Usage              *SessionUsage    `json:"usage"`
+	AgentModeID        *string          `json:"agentModeId"`
+	// RegisteredByDeviceID is the device whose session.register created the session; empty for
+	// sessions created with session.create (modes.md §5.3 rule c).
+	RegisteredByDeviceID string `json:"registeredByDeviceId,omitempty"`
+}
+
+// PendingPermission is an open permission request (stream.md §7.2).
+type PendingPermission struct {
+	RequestID   string                `json:"requestId"`
+	ToolCall    AcpToolCallUpdate     `json:"toolCall"`
+	Options     []AcpPermissionOption `json:"options"`
+	RequestedAt int64                 `json:"requestedAt"`
+	Seq         int64                 `json:"seq"`
+}
+
+// PendingElicitation is an open elicitation (stream.md §7.2).
+type PendingElicitation struct {
+	RequestID       string               `json:"requestId"`
+	Message         string               `json:"message"`
+	RequestedSchema AcpElicitationSchema `json:"requestedSchema"`
+	ToolCallID      *string              `json:"toolCallId"`
+	RequestedAt     int64                `json:"requestedAt"`
+	Seq             int64                `json:"seq"`
+}
+
+// CurrentTurn is the running turn.
+type CurrentTurn struct {
+	TurnID    string  `json:"turnId"`
+	StartedAt int64   `json:"startedAt"`
+	PromptID  *string `json:"promptId"`
+}
+
+// SessionDetail (stream.md §7.2). AgentModes is ACP SessionModeState or null.
+type SessionDetail struct {
+	SessionSummary
+	Queue             []QueuedPrompt           `json:"queue"`
+	Permissions       []PendingPermission      `json:"permissions"`
+	Elicitations      []PendingElicitation     `json:"elicitations"`
+	CurrentTurn       *CurrentTurn             `json:"currentTurn"`
+	AgentModes        AcpSessionModeState      `json:"agentModes"`
+	AvailableCommands []AcpAvailableCommand    `json:"availableCommands"`
+	ConfigOptions     []AcpSessionConfigOption `json:"configOptions"`
+}
+
+// SessionSnapshot is the ACP-derived state in session.state; absent fields are unchanged, null
+// clears.
+type SessionSnapshot struct {
+	Usage             Optional[SessionUsage]             `json:"usage,omitzero"`
+	AgentModes        Optional[AcpSessionModeState]      `json:"agentModes,omitzero"`
+	AvailableCommands Optional[[]AcpAvailableCommand]    `json:"availableCommands,omitzero"`
+	ConfigOptions     Optional[[]AcpSessionConfigOption] `json:"configOptions,omitzero"`
+	Title             Optional[string]                   `json:"title,omitzero"`
+}
+
+// RegistrationAttached is a terminal attachment in a registration.
+type RegistrationAttached struct {
+	Kind    string `json:"kind"` // "tui"
+	Wrapped bool   `json:"wrapped"`
+	PID     *int64 `json:"pid"`
+}
+
+// SessionRegistration is session.register's session (stream.md §7.5).
+type SessionRegistration struct {
+	SessionID  string                `json:"sessionId"`
+	Agent      string                `json:"agent"`
+	SpaceID    string                `json:"spaceId"`
+	Cwd        string                `json:"cwd"`
+	Title      *string               `json:"title"`
+	CreatedAt  *int64                `json:"createdAt"`
+	UpdatedAt  int64                 `json:"updatedAt"`
+	Kind       RunnerKind            `json:"kind"`
+	Attached   *RegistrationAttached `json:"attached"`
+	StateSync  StateSync             `json:"stateSync"`
+	StateBytes *int64                `json:"stateBytes"`
+	// RequestID links a web-created session to its session.create.
+	RequestID Optional[string] `json:"requestId,omitzero"`
+}
+
+// NamespaceSyncStatus is one namespace in device.status.
+type NamespaceSyncStatus struct {
+	Namespace        string     `json:"namespace"`
+	AppliedSeq       int64      `json:"appliedSeq"`
+	PendingUploads   int64      `json:"pendingUploads"`
+	PendingDownloads int64      `json:"pendingDownloads"`
+	LastError        *ErrorBody `json:"lastError"`
+}
+
+// DeviceSyncStatus is the sync part of device.status.
+type DeviceSyncStatus struct {
+	State      SyncState             `json:"state"`
+	Namespaces []NamespaceSyncStatus `json:"namespaces"`
+	Guards     []LocalGuard          `json:"guards"`
+}
+
+// DeviceRuntimeStatus is device.status's status (stream.md §7.6).
+type DeviceRuntimeStatus struct {
+	Sync          DeviceSyncStatus  `json:"sync"`
+	Agents        []AgentAuthStatus `json:"agents"`
+	DiskFreeBytes *int64            `json:"diskFreeBytes"`
+	UptimeS       int64             `json:"uptimeS"`
+	Warnings      []Warning         `json:"warnings"`
+}
+
+// PathProfile is a device's paths (stream.md §7.7, state.md §15).
+type PathProfile struct {
+	Home            string            `json:"home"`
+	Spaces          map[string]string `json:"spaces"`
+	TmpRoot         string            `json:"tmpRoot"`
+	ClaudeConfigDir string            `json:"claudeConfigDir"`
+	UID             int64             `json:"uid"`
+}
+
+// ReplayInfo marks replay pages in viewer session.events.
+type ReplayInfo struct {
+	Done bool `json:"done"`
+}
+
+// Ack results (stream.md §4–§7).
+
+// LeaseRequestResult is the ack result of lease.request.
+type LeaseRequestResult struct {
+	Lease Lease `json:"lease"`
+}
+
+// LeaseRenewResult is the ack result of lease.renew.
+type LeaseRenewResult struct {
+	Leases []LeaseRenewal `json:"leases"`
+}
+
+// LeaseReleaseResult is the ack result of lease.release: Stale is true when the released epoch was
+// not the current one. A missing result decodes as the zero value.
+type LeaseReleaseResult struct {
+	Stale bool `json:"stale,omitempty"`
+}
+
+// SessionRegisterResult is the ack result of session.register.
+type SessionRegisterResult struct {
+	SessionID string `json:"sessionId"`
+	Created   bool   `json:"created"`
+}
+
+// SessionEventsResult is the ack result of session.events: one seq per event, in order.
+type SessionEventsResult struct {
+	Seqs    []int64 `json:"seqs"`
+	LastSeq int64   `json:"lastSeq"`
+}
+
+// SessionSubscribeResult is the ack result of session.subscribe.
+type SessionSubscribeResult struct {
+	LastSeq int64 `json:"lastSeq"`
+	// Reset: sinceSeq was ahead of lastSeq or below retention; the viewer drops its copy.
+	Reset bool `json:"reset,omitempty"`
+}

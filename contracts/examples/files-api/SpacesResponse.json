@@ -1,0 +1,24 @@
+{
+  "spaces": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "name": "Projects",
+      "davName": "Projects",
+      "caseInsensitive": true,
+      "createdAt": 1797000000000,
+      "headSeq": 43,
+      "trackedFiles": 1200,
+      "totalBytes": 734003200
+    },
+    {
+      "spaceId": "spc_01m5aksdy83s8z8vrksxg7ecky",
+      "name": "Notes",
+      "davName": "Notes",
+      "caseInsensitive": true,
+      "createdAt": 1797100000000,
+      "headSeq": 12,
+      "trackedFiles": 85,
+      "totalBytes": 1048576
+    }
+  ]
+}

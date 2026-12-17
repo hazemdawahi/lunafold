@@ -1,0 +1,6 @@
+{
+  "results": [
+    { "sha256": "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447", "status": "stored" },
+    { "sha256": "1042e56e696831c5622736907d9a77371290950a6941f35bcf29871af8aa81c0", "status": "existed" }
+  ]
+}

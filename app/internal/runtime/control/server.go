@@ -1,0 +1,566 @@
+// Package control is the daemon's local control socket: HTTP/1.1 over a Unix socket that only
+// the daemon's own uid may use (config.md §3), and the client the CLI, hooks and wrapper use.
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
+)
+
+// Backend is what the socket serves; the daemon implements it.
+type Backend interface {
+	Status(ctx context.Context) contract.DaemonStatus
+	// WatchStatus calls fn after every status change until cancel is called.
+	WatchStatus(fn func()) (cancel func())
+	SetMode(ctx context.Context, mode contract.Mode) (contract.ModeResponse, error)
+	Sessions(ctx context.Context) ([]contract.SessionSummary, error)
+	// Hook answers `lunafold hook <event>`; tuiPID is the hook's parent process (the terminal
+	// claude), 0 when unknown.
+	Hook(ctx context.Context, event string, input json.RawMessage, tuiPID int64) (contract.HookReply, error)
+	Wrappers() WrapperRegistry
+	Flush(ctx context.Context, namespace *string) (map[string]int64, error)
+	Pause(ctx context.Context, spaceID *string) error
+	Resume(ctx context.Context, spaceID *string) error
+	Rescan(ctx context.Context, spaceID *string) error
+	// RejectGuard rejects a guard held for this laptop's own commit (`lunafold sync reject`).
+	RejectGuard(ctx context.Context, confirmationID string) (contract.GuardConfirmation, error)
+	Doctor(ctx context.Context) ([]contract.DoctorCheck, error)
+	// Shutdown starts the graceful stop (flush, release, exit 0) and returns at once.
+	Shutdown()
+}
+
+// WrapperRegistry is the PTY wrapper registry (engine.Wrappers).
+type WrapperRegistry interface {
+	Register(ctx context.Context, h contract.WrapperHello) (contract.WrapperRegistered, error)
+	Report(id string, r contract.WrapperStateReport) error
+	Next(ctx context.Context, id string) (engine.WrapperEvent, error)
+	Unread(id string, ev engine.WrapperEvent)
+	Exists(id string) bool
+	Unregister(id string) error
+}
+
+var _ WrapperRegistry = (*engine.Wrappers)(nil)
+
+// TestHooks simulate power and network events on a running daemon; served only when the
+// daemon runs with LUNAFOLD_TEST_HOOKS=1 (A3 report, contract issues).
+// ReviewItem is a remote change held for `lunafold review` (state.md §10.1, §10.4).
+type ReviewItem struct {
+	Namespace string `json:"namespace"`
+	Path      string `json:"path"`
+	Kind      string `json:"kind"` // protected or rules
+	Writer    string `json:"writer"`
+	Seq       int64  `json:"seq"`
+	Deleted   bool   `json:"deleted"`
+}
+
+// ReviewDecision is POST /v1/review: accept applies the held change, else this laptop's version
+// is committed over it.
+type ReviewDecision struct {
+	Namespace string `json:"namespace"`
+	Path      string `json:"path"`
+	Accept    bool   `json:"accept"`
+}
+
+// ReviewList is GET /v1/review.
+type ReviewList struct {
+	Items []ReviewItem `json:"items"`
+}
+
+// ReviewBackend serves GET/POST /v1/review (an A3 addition to config.md §3).
+type ReviewBackend interface {
+	Reviews(ctx context.Context) ([]ReviewItem, error)
+	Decide(ctx context.Context, d ReviewDecision) error
+}
+
+type TestHooks interface {
+	Power(kind contract.PowerEventKind) error
+	Network(online bool) error
+}
+
+// TestHooksEnv enables the test-only routes.
+const TestHooksEnv = "LUNAFOLD_TEST_HOOKS"
+
+// maxBody bounds request bodies (controlBodyMaxBytes; hook inputs carry tool inputs).
+const maxBody = contract.ControlBodyMaxBytes
+
+// Server serves the control socket.
+type Server struct {
+	Backend Backend
+	// Test is non-nil only when test hooks are enabled.
+	Test TestHooks
+	// Review serves the review routes; nil answers not_supported.
+	Review ReviewBackend
+	Logger *slog.Logger
+	// StatusEvery is the minimum gap between status pushes (default deviceStatusMinIntervalMs).
+	StatusEvery time.Duration
+	// Ping is the SSE keep-alive comment interval (default 15 s).
+	Ping time.Duration
+}
+
+// Listen creates the socket at path: parent dir 0700, a stale socket file removed, the socket
+// 0600. A live daemon on path is reported as already_exists.
+func Listen(path string) (net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
+		c.Close()
+		return nil, contract.NewError(contract.CodeAlreadyExists, "a daemon is already listening on "+path)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return &peerListener{Listener: l, uid: os.Getuid()}, nil
+}
+
+// Serve serves l until ctx ends.
+func (s *Server) Serve(ctx context.Context, l net.Listener) error {
+	if s.Logger == nil {
+		s.Logger = slog.New(slog.DiscardHandler)
+	}
+	if s.StatusEvery <= 0 {
+		s.StatusEvery = time.Duration(contract.DeviceStatusMinIntervalMs) * time.Millisecond
+	}
+	if s.Ping <= 0 {
+		s.Ping = 15 * time.Second
+	}
+	if pl, ok := l.(*peerListener); ok {
+		pl.log = s.Logger
+	}
+	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx },
+		ConnContext: func(c context.Context, conn net.Conn) context.Context {
+			if pc, ok := conn.(*peerConn); ok {
+				return context.WithValue(c, peerKey{}, pc.peer)
+			}
+			return c
+		}}
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = srv.Shutdown(sctx)
+			cancel()
+			_ = srv.Close()
+		case <-done:
+		}
+	}()
+	err := srv.Serve(l)
+	close(done)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+// Handler returns the routes (config.md §3).
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	b := s.Backend
+	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, b.Status(r.Context())) })
+	mux.HandleFunc("GET /v1/events", s.statusEvents)
+	mux.HandleFunc("PUT /v1/mode", func(w http.ResponseWriter, r *http.Request) {
+		var req contract.SetModeRequest
+		if !readJSON(w, r, &req) {
+			return
+		}
+		switch req.Mode {
+		case contract.ModeAuto, contract.ModeLaptop, contract.ModeCloud:
+		default:
+			writeError(w, contract.NewError(contract.CodeBadRequest, "mode must be auto, laptop or cloud"))
+			return
+		}
+		res, err := b.SetMode(r.Context(), req.Mode)
+		reply(w, http.StatusOK, res, err)
+	})
+	mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, r *http.Request) {
+		list, err := b.Sessions(r.Context())
+		if list == nil {
+			list = []contract.SessionSummary{}
+		}
+		reply(w, http.StatusOK, contract.LocalSessionsResponse{Sessions: list}, err)
+	})
+	mux.HandleFunc("POST /v1/hooks/{event}", func(w http.ResponseWriter, r *http.Request) {
+		body, ok := readBody(w, r)
+		if !ok {
+			return
+		}
+		if len(strings.TrimSpace(string(body))) == 0 {
+			body = []byte("{}")
+		}
+		if !json.Valid(body) {
+			writeError(w, contract.NewError(contract.CodeBadRequest, "hook input is not JSON"))
+			return
+		}
+		res, err := b.Hook(r.Context(), r.PathValue("event"), body, tuiPID(r.Context()))
+		reply(w, http.StatusOK, res, err)
+	})
+	mux.HandleFunc("POST /v1/wrapper", func(w http.ResponseWriter, r *http.Request) {
+		var hello contract.WrapperHello
+		if !readJSON(w, r, &hello) {
+			return
+		}
+		res, err := b.Wrappers().Register(r.Context(), hello)
+		reply(w, http.StatusOK, res, err)
+	})
+	mux.HandleFunc("GET /v1/wrapper/{id}/events", s.wrapperEvents)
+	mux.HandleFunc("POST /v1/wrapper/{id}/state", func(w http.ResponseWriter, r *http.Request) {
+		var rep contract.WrapperStateReport
+		if !readJSON(w, r, &rep) {
+			return
+		}
+		noContent(w, b.Wrappers().Report(r.PathValue("id"), rep))
+	})
+	mux.HandleFunc("DELETE /v1/wrapper/{id}", func(w http.ResponseWriter, r *http.Request) {
+		noContent(w, b.Wrappers().Unregister(r.PathValue("id")))
+	})
+	mux.HandleFunc("POST /v1/sync/flush", func(w http.ResponseWriter, r *http.Request) {
+		var req contract.FlushRequest
+		if !readJSON(w, r, &req) {
+			return
+		}
+		heads, err := b.Flush(r.Context(), req.Namespace)
+		if heads == nil {
+			heads = map[string]int64{}
+		}
+		reply(w, http.StatusOK, contract.FlushResponse{Heads: heads}, err)
+	})
+	scope := func(fn func(context.Context, *string) error) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var req contract.SpaceScopeRequest
+			if !readJSON(w, r, &req) {
+				return
+			}
+			noContent(w, fn(r.Context(), req.SpaceID))
+		}
+	}
+	mux.HandleFunc("POST /v1/sync/pause", scope(b.Pause))
+	mux.HandleFunc("POST /v1/sync/resume", scope(b.Resume))
+	mux.HandleFunc("POST /v1/sync/rescan", scope(b.Rescan))
+	mux.HandleFunc("POST /v1/sync/reject", func(w http.ResponseWriter, r *http.Request) {
+		var req contract.GuardRejectRequest
+		if !readJSON(w, r, &req) {
+			return
+		}
+		if req.ConfirmationID == "" {
+			writeError(w, contract.NewError(contract.CodeBadRequest, "confirmationId is required"))
+			return
+		}
+		g, err := b.RejectGuard(r.Context(), req.ConfirmationID)
+		reply(w, http.StatusOK, contract.GuardRejectResponse{Guard: g}, err)
+	})
+	mux.HandleFunc("POST /v1/doctor", func(w http.ResponseWriter, r *http.Request) {
+		checks, err := b.Doctor(r.Context())
+		if checks == nil {
+			checks = []contract.DoctorCheck{}
+		}
+		reply(w, http.StatusOK, contract.DoctorResponse{Checks: checks}, err)
+	})
+	mux.HandleFunc("POST /v1/shutdown", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		b.Shutdown()
+	})
+	mux.HandleFunc("GET /v1/review", func(w http.ResponseWriter, r *http.Request) {
+		if s.Review == nil {
+			writeError(w, contract.NewError(contract.CodeNotSupported, "review is not available"))
+			return
+		}
+		items, err := s.Review.Reviews(r.Context())
+		if items == nil {
+			items = []ReviewItem{}
+		}
+		reply(w, http.StatusOK, ReviewList{Items: items}, err)
+	})
+	mux.HandleFunc("POST /v1/review", func(w http.ResponseWriter, r *http.Request) {
+		if s.Review == nil {
+			writeError(w, contract.NewError(contract.CodeNotSupported, "review is not available"))
+			return
+		}
+		var d ReviewDecision
+		if !readJSON(w, r, &d) {
+			return
+		}
+		if d.Namespace == "" || d.Path == "" {
+			writeError(w, contract.NewError(contract.CodeBadRequest, "namespace and path are required"))
+			return
+		}
+		noContent(w, s.Review.Decide(r.Context(), d))
+	})
+	if s.Test != nil {
+		mux.HandleFunc("POST /v1/test/power", func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				Event contract.PowerEventKind `json:"event"`
+			}
+			if !readJSON(w, r, &req) {
+				return
+			}
+			noContent(w, s.Test.Power(req.Event))
+		})
+		mux.HandleFunc("POST /v1/test/network", func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				Online bool `json:"online"`
+			}
+			if !readJSON(w, r, &req) {
+				return
+			}
+			noContent(w, s.Test.Network(req.Online))
+		})
+	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, contract.NewError(contract.CodeNotFound, "no route "+r.Method+" "+r.URL.Path))
+	})
+	return mux
+}
+
+// statusEvents is GET /v1/events: the status now, then on change at most every StatusEvery.
+func (s *Server) statusEvents(w http.ResponseWriter, r *http.Request) {
+	sse, ok := startSSE(w)
+	if !ok {
+		return
+	}
+	changed := make(chan struct{}, 1)
+	cancel := s.Backend.WatchStatus(func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	defer cancel()
+	ping := time.NewTicker(s.Ping)
+	defer ping.Stop()
+	var last time.Time
+	send := func() bool {
+		last = time.Now()
+		return sse.event("status", s.Backend.Status(r.Context())) == nil
+	}
+	if !send() {
+		return
+	}
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ping.C:
+			if sse.comment("ping") != nil {
+				return
+			}
+		case <-changed:
+			if wait := s.StatusEvery - time.Since(last); wait > 0 {
+				t := time.NewTimer(wait)
+				select {
+				case <-r.Context().Done():
+					t.Stop()
+					return
+				case <-t.C:
+				}
+			}
+			if !send() {
+				return
+			}
+		}
+	}
+}
+
+// wrapperEvents is GET /v1/wrapper/{id}/events.
+func (s *Server) wrapperEvents(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	ws := s.Backend.Wrappers()
+	if !ws.Exists(id) {
+		writeError(w, contract.NewError(contract.CodeNotFound, "unknown wrapper "+id))
+		return
+	}
+	sse, ok := startSSE(w)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	evs := make(chan engine.WrapperEvent)
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		for {
+			ev, err := ws.Next(ctx, id)
+			if err != nil {
+				return
+			}
+			select {
+			case evs <- ev:
+			case <-ctx.Done():
+				ws.Unread(id, ev)
+				return
+			}
+		}
+	}()
+	ping := time.NewTicker(s.Ping)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-gone:
+			return // wrapper unregistered: EOF
+		case <-ping.C:
+			if sse.comment("ping") != nil {
+				return
+			}
+		case ev := <-evs:
+			if sse.event(string(ev.Name), ev.Data) != nil {
+				ws.Unread(id, ev) // the wrapper reconnects and gets it again
+				return
+			}
+		}
+	}
+}
+
+// ---- helpers ----
+
+type sseWriter struct {
+	w http.ResponseWriter
+	f http.Flusher
+}
+
+func startSSE(w http.ResponseWriter) (*sseWriter, bool) {
+	f, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, contract.NewError(contract.CodeInternal, "streaming unsupported"))
+		return nil, false
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	f.Flush()
+	return &sseWriter{w: w, f: f}, true
+}
+
+func (s *sseWriter) event(name string, data any) error {
+	raw, err := contract.Marshal(data)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", name, raw); err != nil {
+		return err
+	}
+	s.f.Flush()
+	return nil
+}
+
+func (s *sseWriter) comment(text string) error {
+	if _, err := fmt.Fprintf(s.w, ": %s\n\n", text); err != nil {
+		return err
+	}
+	s.f.Flush()
+	return nil
+}
+
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeError(w, contract.NewError(contract.CodeTooLarge, "request body too large").
+				WithDetails(map[string]any{"limitName": "controlBodyMaxBytes"}))
+		} else {
+			writeError(w, contract.NewError(contract.CodeBadRequest, "reading body: "+err.Error()))
+		}
+		return nil, false
+	}
+	return body, true
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	body, ok := readBody(w, r)
+	if !ok {
+		return false
+	}
+	if len(strings.TrimSpace(string(body))) == 0 {
+		body = []byte("{}")
+	}
+	if err := json.Unmarshal(body, v); err != nil {
+		writeError(w, contract.NewError(contract.CodeBadRequest, "invalid JSON: "+err.Error()))
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	raw, err := contract.Marshal(v)
+	if err != nil {
+		writeError(w, contract.NewError(contract.CodeInternal, err.Error()))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(raw)
+}
+
+func reply(w http.ResponseWriter, status int, v any, err error) {
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, status, v)
+}
+
+func noContent(w http.ResponseWriter, err error) {
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeError writes the router error body (files-api.md §3.1).
+func writeError(w http.ResponseWriter, err error) {
+	ce := asError(err)
+	status := ce.Status
+	if status == 0 {
+		status = contract.ErrorCodes[ce.Code].Status
+	}
+	if status == 0 {
+		status = http.StatusBadRequest
+		if ce.Code == contract.CodeInternal {
+			status = http.StatusInternalServerError
+		}
+	}
+	raw, _ := contract.Marshal(contract.ErrorResponse{Error: ce.Body()})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(raw)
+}
+
+func asError(err error) *contract.Error {
+	var ce *contract.Error
+	if errors.As(err, &ce) {
+		return ce
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return contract.NewError(contract.CodeUnavailable, err.Error())
+	}
+	return contract.NewError(contract.CodeInternal, err.Error())
+}

@@ -1,0 +1,19 @@
+# Dependencies and build output (make binaries: dist/darwin-*, machine/dist/linux-*, bin/fake-acp-agent;
+# make web-build: router/web/dist). machine/test, router/web, setup and e2e list their own outputs too.
+node_modules/
+dist/
+.wrangler/
+coverage/
+bin/
+# `go build ./cmd/...` run inside app/
+/app/lunafold
+/app/fake-acp-agent
+
+# Local state: E2E run directories and built binaries, wrangler dev secrets
+e2e/.state/
+.dev.vars
+
+# OS and local files
+.DS_Store
+.env*
+*.local

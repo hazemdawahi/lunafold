@@ -1,0 +1,341 @@
+package sync
+
+import (
+	"context"
+	"log/slog"
+	"path/filepath"
+	gosync "sync"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// Options tune a Syncer beyond contract.SyncDeps. Zero values mean the config.md §9 defaults; the
+// laptop-overridable values (kind O) come from config.md §1 `overrides`.
+type Options struct {
+	// FileSyncDebounce is fileSyncDebounceMs.
+	FileSyncDebounce time.Duration
+	// FullRescanInterval is fullRescanIntervalS.
+	FullRescanInterval time.Duration
+	// UploadConcurrency is uploadConcurrency; downloads use it too.
+	UploadConcurrency int
+	// NoWatcher disables FSEvents/inotify (scans then come from Rescan, Flush and the interval).
+	NoWatcher bool
+	// Logger receives sync logs (paths and codes, never file contents or tokens).
+	Logger *slog.Logger
+}
+
+func (o Options) withDefaults() Options {
+	if o.FileSyncDebounce <= 0 {
+		o.FileSyncDebounce = contract.FileSyncDebounceMs * time.Millisecond
+	}
+	if o.FullRescanInterval <= 0 {
+		o.FullRescanInterval = contract.FullRescanIntervalS * time.Second
+	}
+	if o.UploadConcurrency <= 0 {
+		o.UploadConcurrency = contract.UploadConcurrency
+	}
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.DiscardHandler)
+	}
+	return o
+}
+
+// Syncer implements contract.Syncer for this device's space folders.
+type Syncer struct {
+	deps contract.SyncDeps
+	opts Options
+	log  *slog.Logger
+
+	mu      gosync.Mutex
+	started bool
+	stopped bool
+	store   *store
+	engines map[string]*engine
+	cancel  context.CancelFunc
+	wg      gosync.WaitGroup
+	unwatch func()
+
+	id      identity
+	devices *deviceKinds
+	// born is the wall time this syncer was made: a temp file last modified before it is an earlier
+	// process's (file times are the OS clock's, not deps.Clock's).
+	born time.Time
+}
+
+var (
+	_ contract.NewSyncer = New
+	_ contract.Syncer    = (*Syncer)(nil)
+)
+
+// New builds the Syncer from its dependencies (architecture.md §5.3); deps.Overrides tune it.
+func New(deps contract.SyncDeps) (contract.Syncer, error) {
+	return NewWithOptions(deps, Options{})
+}
+
+// withOverrides fills the options not set explicitly from the config.md §1 overrides (positive
+// values only; the rest keep the §9 defaults).
+func (o Options) withOverrides(ov contract.Overrides) Options {
+	if v := ov.FileSyncDebounceMs; o.FileSyncDebounce <= 0 && v != nil && *v > 0 {
+		o.FileSyncDebounce = time.Duration(*v) * time.Millisecond
+	}
+	if v := ov.FullRescanIntervalS; o.FullRescanInterval <= 0 && v != nil && *v > 0 {
+		o.FullRescanInterval = time.Duration(*v) * time.Second
+	}
+	if v := ov.UploadConcurrency; o.UploadConcurrency <= 0 && v != nil && *v > 0 {
+		o.UploadConcurrency = int(*v)
+	}
+	return o
+}
+
+// NewWithOptions is New with test knobs; options left zero come from deps.Overrides, then the
+// defaults.
+func NewWithOptions(deps contract.SyncDeps, opts Options) (*Syncer, error) {
+	switch {
+	case deps.Storage == nil:
+		return nil, contract.NewError(contract.CodeInvalidRequest, "sync: Storage is required")
+	case deps.Router == nil:
+		return nil, contract.NewError(contract.CodeInvalidRequest, "sync: Router is required")
+	case deps.StateDir == "":
+		return nil, contract.NewError(contract.CodeInvalidRequest, "sync: StateDir is required")
+	case deps.Role != contract.DeviceLaptop && deps.Role != contract.DeviceMachine:
+		return nil, contract.Errorf(contract.CodeInvalidRequest, "sync: invalid role %q", deps.Role)
+	}
+	if deps.Clock == nil {
+		deps.Clock = contract.SystemClock
+	}
+	opts = opts.withOverrides(deps.Overrides).withDefaults()
+	s := &Syncer{deps: deps, opts: opts, log: opts.Logger, engines: map[string]*engine{}, born: time.Now()}
+	s.id.router = deps.Router
+	s.id.clock = deps.Clock
+	s.devices = newDeviceKinds(deps.Storage, deps.Clock, opts.FullRescanInterval)
+	return s, nil
+}
+
+// Start opens the sync database, then scans, watches, pulls and uploads every space until Stop.
+// It returns once each space's first scan is queued.
+func (s *Syncer) Start(ctx context.Context, spaces []contract.LocalSpace, profile contract.PathProfile) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.started {
+		return contract.NewError(contract.CodeInvalidState, "sync: already started")
+	}
+	st, err := openStore(s.deps.StateDir)
+	if err != nil {
+		return err
+	}
+	s.store = st
+	s.started = true
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	s.cancel = cancel
+	s.unwatch = s.deps.Router.OnState(func(cs contract.ConnState) {
+		if cs == contract.ConnReady {
+			s.id.refresh()
+			for _, e := range s.engineList() {
+				e.signal()
+			}
+		}
+	})
+	s.id.refresh()
+	var ready []chan struct{}
+	for _, sp := range spaces {
+		root := sp.Path
+		if p, ok := profile.Spaces[sp.SpaceID]; ok && p != "" {
+			root = p
+		}
+		e := newEngine(s, sp.SpaceID, root)
+		s.engines[sp.SpaceID] = e
+		r := make(chan struct{})
+		ready = append(ready, r)
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			e.run(runCtx, r)
+		}()
+	}
+	for _, r := range ready {
+		select {
+		case <-r:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func (s *Syncer) engineList() []*engine {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]*engine, 0, len(s.engines))
+	for _, e := range s.engines {
+		out = append(out, e)
+	}
+	return out
+}
+
+// otherRoots are the resolved roots of every space this Syncer syncs.
+func (s *Syncer) otherRoots() []string {
+	var out []string
+	for _, e := range s.engineList() {
+		if real, err := filepath.EvalSymlinks(e.root); err == nil {
+			out = append(out, real)
+		}
+	}
+	return out
+}
+
+func (s *Syncer) engine(ns string) *engine {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.engines[ns]
+}
+
+// Stop stops watching and syncing; pending work stays in the database for the next Start.
+func (s *Syncer) Stop(ctx context.Context) error {
+	s.mu.Lock()
+	if !s.started || s.stopped {
+		s.mu.Unlock()
+		return nil
+	}
+	s.stopped = true
+	s.cancel()
+	if s.unwatch != nil {
+		s.unwatch()
+	}
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return s.store.close()
+}
+
+func unknownNamespace(ns string) error {
+	return contract.NewError(contract.CodeNotFound, "sync: unknown namespace "+ns).WithDetails(map[string]any{"namespace": ns})
+}
+
+// OnHead is the sync.head hint: pull now. Never blocks.
+func (s *Syncer) OnHead(ns string, seq int64) {
+	if e := s.engine(ns); e != nil {
+		e.noteHead(seq)
+	}
+}
+
+// Flush commits every pending local change of ns now and returns this device's last committed
+// seq, or the applied seq when it never committed (handoff.md §2.1 R4–R5). Changes at or under
+// the first paths (namespace-relative, the cut turn's paths) go out in the first commits (CR-7).
+func (s *Syncer) Flush(ctx context.Context, ns string, first ...string) (int64, error) {
+	e := s.engine(ns)
+	if e == nil {
+		return 0, unknownNamespace(ns)
+	}
+	var seq int64
+	err := e.call(ctx, func(ctx context.Context) error {
+		var err error
+		seq, err = e.flush(ctx, first)
+		return err
+	})
+	return seq, err
+}
+
+// WaitApplied returns once the local tree reflects at least seq.
+func (s *Syncer) WaitApplied(ctx context.Context, ns string, seq int64) error {
+	e := s.engine(ns)
+	if e == nil {
+		return unknownNamespace(ns)
+	}
+	return e.waitApplied(ctx, seq)
+}
+
+// AppliedSeq is the seq the local tree reflects.
+func (s *Syncer) AppliedSeq(ns string) int64 {
+	if e := s.engine(ns); e != nil {
+		return e.appliedSeq()
+	}
+	return 0
+}
+
+// Status is the per-namespace state for device.status and the control socket.
+func (s *Syncer) Status() []contract.NamespaceSyncStatus {
+	out := []contract.NamespaceSyncStatus{}
+	for _, e := range s.sortedEngines() {
+		out = append(out, e.status())
+	}
+	return out
+}
+
+// OnGuardResolved restores the held deletes locally unless the decision is confirmed.
+func (s *Syncer) OnGuardResolved(msg contract.GuardResolvedMsg) {
+	if e := s.engine(msg.Namespace); e != nil {
+		e.post(func(ctx context.Context) { e.guardResolved(ctx, msg) })
+	}
+}
+
+// OnLockChanged refreshes the lock view and retries changes the lock blocked.
+func (s *Syncer) OnLockChanged(msg contract.LockChangedMsg) {
+	if e := s.engine(msg.Namespace); e != nil {
+		e.post(func(ctx context.Context) { e.lockChanged(ctx, msg) })
+	}
+}
+
+// Pause stops uploads and applies of ns; local changes stay queued. Never blocks.
+func (s *Syncer) Pause(ns, reason string) {
+	if e := s.engine(ns); e != nil {
+		e.setPaused(reason)
+	}
+}
+
+// Resume undoes Pause. Never blocks.
+func (s *Syncer) Resume(ns string) {
+	if e := s.engine(ns); e != nil {
+		e.setPaused("")
+	}
+}
+
+// Rescan runs a full scan of ns now; it also lifts paused_root_missing once the root is back.
+func (s *Syncer) Rescan(ctx context.Context, ns string) error {
+	e := s.engine(ns)
+	if e == nil {
+		return unknownNamespace(ns)
+	}
+	return e.call(ctx, func(ctx context.Context) error { return e.rescan(ctx) })
+}
+
+// Apply pulls ns to the router head now and returns the applied seq.
+func (s *Syncer) Apply(ctx context.Context, ns string) (int64, error) {
+	e := s.engine(ns)
+	if e == nil {
+		return 0, unknownNamespace(ns)
+	}
+	var seq int64
+	err := e.call(ctx, func(ctx context.Context) error {
+		var err error
+		seq, err = e.applyNow(ctx)
+		return err
+	})
+	return seq, err
+}
+
+// OnLeaseLost turns local edits under cwd made after lastAck into conflict copies (state.md §8.2).
+func (s *Syncer) OnLeaseLost(spaceID, cwd string, lastAck time.Time) {
+	if e := s.engine(spaceID); e != nil {
+		root := lostRoot(cwd)
+		e.mu.Lock()
+		e.lostPending[root]++
+		e.mu.Unlock()
+		e.post(func(ctx context.Context) {
+			e.leaseLost(ctx, cwd, lastAck)
+			e.mu.Lock()
+			if e.lostPending[root]--; e.lostPending[root] <= 0 {
+				delete(e.lostPending, root)
+			}
+			e.mu.Unlock()
+		})
+	}
+}

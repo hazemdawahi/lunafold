@@ -1,0 +1,16 @@
+{
+  "ceremonyId": "cer_01m9zm50nr1avr1fbabceqxvvg",
+  "response": {
+    "id": "Y3JlZGVudGlhbEVYQU1QTEU",
+    "rawId": "Y3JlZGVudGlhbEVYQU1QTEU",
+    "response": {
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0",
+      "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAQ",
+      "signature": "MEUCIQDexampleSIGNATUREexampleAiEAexampleSIGNATURE",
+      "userHandle": "ZGVwXzAxbTFrZDMzeThoa2h5ZTdxcmNkZWpxd2tz"
+    },
+    "type": "public-key",
+    "clientExtensionResults": {},
+    "authenticatorAttachment": "platform"
+  }
+}

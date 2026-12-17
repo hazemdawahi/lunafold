@@ -1,0 +1,136 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+func validConfig() contract.LaptopConfig {
+	now := time.Unix(1_800_000_000, 0)
+	return contract.LaptopConfig{
+		Version:      1,
+		RouterURL:    "https://lunafold.example.workers.dev",
+		DeploymentID: contract.NewID(contract.IDPrefixDeployment, now),
+		DeviceID:     contract.NewID(contract.IDPrefixDevice, now),
+		DeviceName:   "My Mac_1",
+		Spaces:       []contract.LocalSpace{{SpaceID: contract.NewID(contract.IDPrefixSpace, now), Path: "/Users/me/work", Name: "work"}},
+		Agents:       contract.AgentsConfig{Claude: contract.ClaudeAgentConfig{Enabled: true, AcpAdapter: AcpAdapterSpec}},
+		Plan:         contract.PlanFree,
+	}
+}
+
+func TestSaveLoadRoundTripAndModes(t *testing.T) {
+	p := PathsIn(filepath.Join(t.TempDir(), ".lunafold"))
+	if err := p.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := validConfig()
+	if err := Save(p.ConfigFile, cfg); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(p.ConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", st.Mode().Perm())
+	}
+	for _, d := range []string{p.Root, p.RunDir, p.StateDir, p.LogDir} {
+		st, err := os.Stat(d)
+		if err != nil || st.Mode().Perm() != 0o700 {
+			t.Fatalf("%s: %v %v", d, err, st.Mode().Perm())
+		}
+	}
+	got, warnings, err := Load(p.ConfigFile)
+	if err != nil || len(warnings) != 0 {
+		t.Fatal(err, warnings)
+	}
+	if got.DeviceName != cfg.DeviceName || got.Spaces[0].Path != cfg.Spaces[0].Path {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestValidateRules(t *testing.T) {
+	cases := map[string]func(c *contract.LaptopConfig){
+		"version":         func(c *contract.LaptopConfig) { c.Version = 2 },
+		"routerUrl":       func(c *contract.LaptopConfig) { c.RouterURL = "http://example.com" },
+		"routerUrl slash": func(c *contract.LaptopConfig) { c.RouterURL = "https://example.com/" },
+		"routerUrl path":  func(c *contract.LaptopConfig) { c.RouterURL = "https://example.com/x" },
+		"deploymentId":    func(c *contract.LaptopConfig) { c.DeploymentID = "dep_x" },
+		"deviceId":        func(c *contract.LaptopConfig) { c.DeviceID = "spc_01J00000000000000000000000" },
+		"deviceName":      func(c *contract.LaptopConfig) { c.DeviceName = "bad/name" },
+		"deviceName long": func(c *contract.LaptopConfig) { c.DeviceName = strings.Repeat("a", 33) },
+		"spaces":          func(c *contract.LaptopConfig) { c.Spaces = nil },
+		"space path":      func(c *contract.LaptopConfig) { c.Spaces[0].Path = "rel/path" },
+		"space name":      func(c *contract.LaptopConfig) { c.Spaces[0].Name = "" },
+		"overrides cap":   func(c *contract.LaptopConfig) { c.Spaces[0].NeverSyncOverrides = make([]string, 101) },
+		"adapter": func(c *contract.LaptopConfig) {
+			c.Agents.Claude.AcpAdapter = "@agentclientprotocol/claude-agent-acp@latest"
+		},
+		"executable": func(c *contract.LaptopConfig) { c.Agents.Claude.Executable = contract.Some("claude") },
+		"plan":       func(c *contract.LaptopConfig) { c.Plan = "pro" },
+		"logLevel":   func(c *contract.LaptopConfig) { c.LogLevel = "trace" },
+	}
+	for name, mutate := range cases {
+		c := validConfig()
+		mutate(&c)
+		if err := Validate(c); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	c := validConfig()
+	c.RouterURL = "http://127.0.0.1:18301"
+	if err := Validate(c); err != nil {
+		t.Fatalf("loopback http rejected: %v", err)
+	}
+}
+
+func TestLoadWarnsUnknownOverridesAndKeepsUnknownFields(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	cfg := validConfig()
+	raw, _ := json.Marshal(cfg)
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	m["overrides"] = map[string]any{"uploadConcurrency": 2, "leaseTtlMs": 5}
+	m["futureField"] = "kept"
+	raw, _ = json.Marshal(m)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, warnings, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "leaseTtlMs") {
+		t.Fatalf("warnings %v", warnings)
+	}
+	if got.Overrides == nil || *got.Overrides.UploadConcurrency != 2 {
+		t.Fatalf("overrides %+v", got.Overrides)
+	}
+	if err := Update(path, func(c *contract.LaptopConfig) error {
+		c.Spaces[0].NeverSyncOverrides = append(c.Spaces[0].NeverSyncOverrides, ".env")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "futureField") || !strings.Contains(string(data), `".env"`) {
+		t.Fatalf("update lost data: %s", data)
+	}
+	if err := Update(path, func(c *contract.LaptopConfig) error { c.Plan = "bad"; return nil }); err == nil {
+		t.Fatal("invalid update accepted")
+	}
+}
+
+func TestLoadMissingFile(t *testing.T) {
+	if _, _, err := Load(filepath.Join(t.TempDir(), "none.json")); err == nil || !strings.Contains(err.Error(), "init") {
+		t.Fatalf("err %v", err)
+	}
+}

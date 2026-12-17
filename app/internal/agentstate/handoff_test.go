@@ -1,0 +1,213 @@
+package agentstate_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// advanceUntil advances the fake clock by step until done delivers (at most limit steps).
+func advanceUntil(t *testing.T, w *world, step time.Duration, limit int, done <-chan error) error {
+	t.Helper()
+	for i := 0; i < limit; i++ {
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(2 * time.Millisecond):
+			w.clock.Advance(step)
+		}
+	}
+	t.Fatal("call did not return")
+	return nil
+}
+
+func TestFlushThenPrepareOnTheNewHolder(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+	mac := w.device(t, contract.DeviceMachine, machineID, "cloud", "work/app")
+	w.storage.SetSessionLease(sid, 1, laptopID, "", "")
+	lap.leases.Grant(sid, 1)
+	l1 := prompt(t, "u1", lap.space, 1, "build it")
+	l2 := reply(t, "a1", "msg_1", lap.space, 2, text("building"), toolUse("toolu_1", "Bash", map[string]any{"command": "make"}))
+	lap.writeTranscript(t, l1, l2)
+
+	res, err := lap.s.FlushSession(ctx, sid, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := w.storage.Entry(ns, transcriptLP)
+	if res.AgentSeq != w.storage.Head(ns) || res.Transcript == nil || res.Transcript.Version != e.Version ||
+		res.Transcript.ContentID != e.ContentID || res.Transcript.Size != e.Size {
+		t.Fatalf("flush result = %+v (entry v%d, head %d)", res, e.Version, w.storage.Head(ns))
+	}
+	sent := len(w.events.Stored(sid))
+	if sent != 3 {
+		t.Fatalf("flush sent %d events: %v", sent, eventKeys(w.events.Stored(sid)))
+	}
+
+	// the router moves the lease; an event of epoch 1 never reached the stored transcript
+	w.storage.SetSessionLease(sid, 2, machineID, laptopID, "")
+	lap.leases.Release(sid)
+	mac.leases.Grant(sid, 2)
+	ghost, err := contract.NewEvent("msg:msg_ghost:0", t0.UnixMilli(), contract.AcpUpdateData{Source: "transcript",
+		Update: []byte(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"lost"},"messageId":"msg_ghost"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.events.Canonical(ctx, sid, 1, []contract.CanonicalEventInput{ghost}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := mac.s.PrepareSession(ctx, sid, 2, contract.ResumeFrom{AgentSeq: res.AgentSeq, Transcript: res.Transcript}, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := mac.readTranscript(t); got != strings.ReplaceAll(l1+l2, lap.space, mac.space) {
+		t.Fatalf("machine transcript = %q", got)
+	}
+	evs := w.events.Stored(sid)
+	r := retracts(t, evs)
+	if len(r) != 1 || len(r[0].EventKeys) != 1 || r[0].EventKeys[0] != "msg:msg_ghost:0" || r[0].Reason != "transcript_truncated" {
+		t.Fatalf("retracts = %+v", r)
+	}
+	if len(evs) != sent+2 { // the ghost and the retract; identical events are not sent again
+		t.Fatalf("events after prepare: %v", eventKeys(evs))
+	}
+	if last := evs[len(evs)-1]; last.Epoch != 2 {
+		t.Fatalf("retract sent under epoch %d", last.Epoch)
+	}
+
+	// the new holder's appends are uploaded under its epoch
+	mac.appendTranscript(t, reply(t, "a2", "msg_2", mac.space, 3, text("built")))
+	mac.run(t)
+	if e2, _ := w.storage.Entry(ns, transcriptLP); e2.DeviceID != machineID || e2.Version <= e.Version {
+		t.Fatalf("machine upload: %+v", e2)
+	}
+}
+
+func TestPrepareCommitsAStrictExtensionAsLastHolder(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+	w.storage.SetSessionLease(sid, 1, laptopID, "", "")
+	lap.leases.Grant(sid, 1)
+	l1 := prompt(t, "u1", lap.space, 1, "one")
+	lap.writeTranscript(t, l1)
+	res, err := lap.s.FlushSession(ctx, sid, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.storage.SetSessionLease(sid, 1, "", laptopID, "")
+	lap.leases.Release(sid)
+	l2 := reply(t, "a1", "msg_1", lap.space, 2, text("two"))
+	lap.appendTranscript(t, l2)
+
+	w.storage.SetSessionLease(sid, 2, laptopID, "", "")
+	lap.leases.Grant(sid, 2)
+	if err := lap.s.PrepareSession(ctx, sid, 2, contract.ResumeFrom{AgentSeq: res.AgentSeq, Transcript: res.Transcript}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := w.stored(t, transcriptLP); got != lap.logical(t, l1+l2) {
+		t.Fatalf("extension not committed: %q", got)
+	}
+	if b := w.storedUnder(t, "conflicts/"); len(b) != 0 {
+		t.Fatalf("unexpected conflict branch %v", b)
+	}
+	if got := lap.readTranscript(t); got != l1+l2 {
+		t.Fatal("local transcript changed")
+	}
+}
+
+func TestPrepareBranchesADivergentLastHolderCopy(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+	w.storage.SetSessionLease(sid, 1, laptopID, "", "")
+	lap.leases.Grant(sid, 1)
+	l1 := prompt(t, "u1", lap.space, 1, "one")
+	l2 := reply(t, "a1", "msg_1", lap.space, 2, text("two"))
+	lap.writeTranscript(t, l1, l2)
+	res, err := lap.s.FlushSession(ctx, sid, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lap.leases.Release(sid)
+	rewritten := l1 + reply(t, "a9", "msg_9", lap.space, 3, text("rewritten locally"))
+	lap.writeTranscript(t, rewritten)
+
+	w.storage.SetSessionLease(sid, 2, laptopID, "", "")
+	lap.leases.Grant(sid, 2)
+	if err := lap.s.PrepareSession(ctx, sid, 2, contract.ResumeFrom{AgentSeq: res.AgentSeq, Transcript: res.Transcript}, true); err != nil {
+		t.Fatal(err)
+	}
+	branches := w.storedUnder(t, "conflicts/sessions/"+sid+"/")
+	if len(branches) != 1 {
+		t.Fatalf("branches = %v", branches)
+	}
+	if got, _ := w.stored(t, branches[0]); got != lap.logical(t, rewritten) {
+		t.Fatalf("branch = %q", got)
+	}
+	if got := lap.readTranscript(t); got != l1+l2 {
+		t.Fatalf("stored state not materialized: %q", got)
+	}
+}
+
+func TestPrepareTimesOutWithoutProgress(t *testing.T) {
+	w := newWorld()
+	mac := w.device(t, contract.DeviceMachine, machineID, "cloud", "work/app")
+	mac.leases.Grant(sid, 2)
+	done := make(chan error, 1)
+	go func() {
+		done <- mac.s.PrepareSession(context.Background(), sid, 2, contract.ResumeFrom{AgentSeq: 99}, false)
+	}()
+	err := advanceUntil(t, w, time.Second, 500, done)
+	if !contract.IsCode(err, contract.CodeSyncTimeout) {
+		t.Fatalf("PrepareSession = %v, want sync_timeout", err)
+	}
+	if st := mac.s.Status(); st[0].LastError == nil || st[0].LastError.Code != contract.CodeSyncTimeout {
+		t.Fatalf("status = %+v", st)
+	}
+}
+
+func TestFlushNeverSplitsACompaction(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+	w.storage.SetSessionLease(sid, 1, laptopID, "", "")
+	lap.leases.Grant(sid, 1)
+	l1 := prompt(t, "u1", lap.space, 1, "long task")
+	l2 := reply(t, "a1", "msg_1", lap.space, 2, text("working"))
+	boundary := compactBoundary(t, "cb1", lap.space, 3)
+	lap.writeTranscript(t, l1, l2, boundary)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := lap.s.FlushSession(ctx, sid, 1)
+		done <- err
+	}()
+	if err := advanceUntil(t, w, 250*time.Millisecond, 500, done); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := w.stored(t, transcriptLP); got != lap.logical(t, l1+l2) {
+		t.Fatalf("flush with an open compaction stored %q", got)
+	}
+	if w.clock.Now().Sub(t0) < 5*time.Second {
+		t.Fatalf("flush waited only %v", w.clock.Now().Sub(t0))
+	}
+
+	summary := compactSummary(t, "cs1", lap.space, 4)
+	lap.appendTranscript(t, summary)
+	if _, err := lap.s.FlushSession(ctx, sid, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := w.stored(t, transcriptLP); got != lap.logical(t, l1+l2+boundary+summary) {
+		t.Fatalf("closed compaction not stored whole: %q", got)
+	}
+	keys := eventKeys(w.events.Stored(sid))
+	if !strings.Contains(strings.Join(keys, " "), "compact:cb1:summary") {
+		t.Fatalf("events = %v", keys)
+	}
+}

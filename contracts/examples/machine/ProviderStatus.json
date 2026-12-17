@@ -1,0 +1,20 @@
+{
+  "state": "started",
+  "providerState": "started",
+  "region": "iad",
+  "size": {
+    "id": "small",
+    "label": "Small: 2 shared CPUs, 4 GB",
+    "cpuKind": "shared",
+    "cpus": 2,
+    "memoryMb": 4096,
+    "regionMultiplier": 1,
+    "pricePerHourUsd": 0.0353,
+    "pricePerMonthUsd": 25.39,
+    "available": true,
+    "unavailableReason": null
+  },
+  "image": "ghcr.io/hazemdawahi/lunafold-machine:0.1.0@sha256:5f4c2a1b9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b",
+  "updatedAt": 1797431405000,
+  "lastExit": { "exitCode": 137, "oomKilled": true, "at": 1797420000000 }
+}

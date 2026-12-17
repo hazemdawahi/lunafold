@@ -1,0 +1,28 @@
+{
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "kind": "laptop",
+  "name": "Studio MacBook",
+  "primary": true,
+  "createdAt": 1797000000000,
+  "lastSeenAt": 1797431405000,
+  "presence": "online",
+  "appVersion": "0.1.0",
+  "os": "darwin",
+  "arch": "arm64",
+  "agents": [
+    {
+      "agent": "claude",
+      "kind": "subscription",
+      "method": "claude.ai",
+      "ok": true,
+      "cliVersion": "2.1.340",
+      "adapterVersion": "0.118.1",
+      "credentialSetAt": null,
+      "loginExpiresAt": null,
+      "warnings": [],
+      "checkedAt": 1797431405000
+    }
+  ],
+  "claudeCodeVersion": "2.1.340",
+  "revokedAt": null
+}

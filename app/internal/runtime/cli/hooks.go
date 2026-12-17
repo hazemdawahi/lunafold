@@ -1,0 +1,103 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+)
+
+// maxHookInput bounds what `lunafold hook` reads from Claude Code (the control socket's limit).
+const maxHookInput = 16 << 20
+
+func runHooks(ctx context.Context, e *Env, args []string) error {
+	if len(args) != 1 || (args[0] != "install" && args[0] != "uninstall") {
+		return usageError{"expected install or uninstall"}
+	}
+	cfg, err := e.loadConfig()
+	if err != nil {
+		return err
+	}
+	ad, err := e.adapter(cfg)
+	if err != nil {
+		return err
+	}
+	h := ad.Hooks()
+	if h == nil {
+		return errors.New("this agent has no terminal hooks")
+	}
+	install := args[0] == "install"
+	if install {
+		if e.Executable == "" {
+			return errors.New("cannot find the lunafold binary's path")
+		}
+		err = h.Install(ctx, e.Executable)
+	} else {
+		err = h.Uninstall(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	if err := config.Update(e.paths().ConfigFile, func(c *contract.LaptopConfig) error {
+		c.Hooks = &contract.HooksConfig{Installed: &install}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if install {
+		e.printf("hooks installed in Claude Code's settings.json\n")
+	} else {
+		e.printf("hooks removed from Claude Code's settings.json\n")
+	}
+	return nil
+}
+
+// hookBudget is how long `lunafold hook <event>` waits for the daemon (agents.md §4.3).
+func hookBudget(event string) time.Duration {
+	switch event {
+	case "UserPromptSubmit", "PreToolUse":
+		return time.Duration(contract.HookFastPathMs) * time.Millisecond
+	case "PermissionRequest":
+		return time.Duration(contract.HookPermissionTimeoutS) * time.Second
+	case "SessionEnd":
+		return time.Duration(contract.HookSessionEndBudgetMs) * time.Millisecond
+	}
+	return 2 * time.Second
+}
+
+// runHookCommand forwards one hook to the daemon. Every failure exits 0 with no output
+// (fail-open): the real guard against stale writers is the syncer's fencing.
+func runHookCommand(ctx context.Context, e *Env, args []string) int {
+	if len(args) != 1 || args[0] == "" {
+		return exitOK
+	}
+	event := args[0]
+	input, err := io.ReadAll(io.LimitReader(e.Stdin, maxHookInput+1))
+	if err != nil || len(input) > maxHookInput {
+		return exitOK
+	}
+	if len(input) == 0 {
+		input = []byte("{}")
+	}
+	hctx, cancel := context.WithTimeout(ctx, hookBudget(event))
+	defer cancel()
+	rep, err := e.client().Hook(hctx, event, input)
+	if err != nil || event == "SessionEnd" {
+		return exitOK
+	}
+	if rep.Stdout != nil {
+		_, _ = io.WriteString(e.Stdout, *rep.Stdout)
+	}
+	if rep.Stderr != nil {
+		_, _ = io.WriteString(e.Stderr, *rep.Stderr)
+	}
+	if rep.ExitCode == 2 {
+		return 2
+	}
+	return exitOK
+}
+
+func runHook(context.Context, *Env, []string) error { return nil } // dispatched by runHookCommand

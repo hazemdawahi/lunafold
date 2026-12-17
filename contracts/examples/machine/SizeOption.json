@@ -1,0 +1,12 @@
+{
+  "id": "small",
+  "label": "Small: 2 shared CPUs, 4 GB",
+  "cpuKind": "shared",
+  "cpus": 2,
+  "memoryMb": 4096,
+  "regionMultiplier": 1,
+  "pricePerHourUsd": 0.0353,
+  "pricePerMonthUsd": 25.39,
+  "available": true,
+  "unavailableReason": null
+}

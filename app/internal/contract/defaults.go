@@ -1,0 +1,450 @@
+package contract
+
+// Defaults (config.md §9, "the one table"). Each constant is the config.md name with the first
+// letter upper-cased; Defaults maps the exact names to the Paid-plan values and FreePlanDefaults
+// holds the values that differ on the Free plan. Units are in the name suffix.
+const (
+	DeviceHeartbeatIntervalMs    = 10000
+	ViewerHeartbeatIntervalMs    = 25000
+	OfflineAfterMs               = 30000
+	WsCloseGraceMs               = 20000
+	PresenceCheckIntervalMs      = 10000
+	DeviceStatusMinIntervalMs    = 5000
+	WsMessageMaxBytes            = 1048576
+	WsMaxInFlight                = 8
+	AckTimeoutMs                 = 15000
+	ReconnectBaseMs              = 1000
+	ReconnectFactor              = 2
+	ReconnectMaxMs               = 30000
+	ReconnectResetAfterMs        = 60000
+	ViewerSocketsMax             = 32
+	CloseReasonMaxBytes          = 123
+	LeaseTtlMs                   = 60000
+	LeaseRenewIntervalMs         = 20000
+	SelfFenceMarginMs            = 15000
+	LeaseGrantAckTimeoutMs       = 10000
+	LeaseIdleReleaseMs           = 30000
+	RevokeDeadlineMs             = 30000
+	SleepFlushBudgetMs           = 20000
+	AcpCancelWaitMs              = 5000
+	AgentExitWaitMs              = 5000
+	ContinuationDetectMs         = 5000
+	ResumeRetryCount             = 3
+	ResumeRetryDelayMs           = 2000
+	HandoffSyncStallMs           = 60000
+	MachineStartTimeoutMs        = 90000
+	IdleExitS                    = 600
+	MachineStopTimeoutS          = 30
+	FlyRestartMaxRetries         = 3
+	FlyWaitTimeoutS              = 60
+	FlyActionRateLimitPerS       = 1
+	FlyVolumeSizeGb              = 10
+	FlyFreeVolumeMaxGb           = 5
+	RunnerHealthIntervalMs       = 10000
+	ClaudeInstallTimeoutMs       = 300000
+	ClaudeVersionsKept           = 3
+	MachineBlobCacheMaxPercent   = 60
+	LogMaxBytes                  = 10485760
+	LogFilesKept                 = 5
+	FileSyncDebounceMs           = 2000
+	TranscriptSyncDebounceMs     = 1000
+	FullRescanIntervalS          = 3600
+	MassDeleteMinFiles           = 50
+	MassDeletePercent            = 30
+	GuardConfirmationTtlDays     = 7
+	UploadConcurrency            = 4
+	GitLockRetryMs               = 2000
+	GitLockMaxWaitMs             = 600000
+	SessionRecentDays            = 14
+	SessionLazyWarnBytes         = 524288000
+	MaxFileBytes                 = 5368709120
+	ChunkMaxBytes                = 4194304
+	SingleChunkMaxBytes          = 1048576
+	WorkerChunkBytes             = 4194304
+	CommitMaxChanges             = 1000
+	CommitMaxAffectedEntries     = 10000
+	CommitBodyMaxBytes           = 8388608
+	IdempotencyTtlMs             = 86400000
+	BlobMissingQueryMax          = 1000
+	BlobBatchMaxBytes            = 8388608
+	BlobBatchMaxCount            = 256
+	BlobBatchItemMaxBytes        = 1048576
+	BlobRecheckAfterMs           = 259200000
+	PageMax                      = 1000
+	HistoryPageMax               = 100
+	HistoryRetentionDays         = 30
+	GcGraceDays                  = 7
+	GcIntervalHours              = 24
+	IndexCheckpointIntervalHours = 24
+	PathMaxBytes                 = 1024
+	SegmentMaxBytes              = 255
+	DeviceNameMaxChars           = 32
+	FileLockDefaultTtlS          = 600
+	FileLockMaxTtlS              = 3600
+	EditingLockTtlS              = 120
+	EditingLockRefreshS          = 60
+	WebdavLockTimeoutDefaultS    = 600
+	WebdavLockTimeoutMaxS        = 3600
+	EditorMaxBytes               = 2097152
+	DownloadPrefetchChunks       = 4
+	DownloadMaxChunkReads        = 45000
+	ZipMaxChunkReads             = 45000
+	ZipMaxEntries                = 10000
+	WebdavPutMaxBytes            = 100000000
+	WebdavXmlBodyMaxBytes        = 65536
+	WebdavDeadPropsMax           = 32
+	WebdavDeadPropValueMaxBytes  = 4096
+	WebdavDeadPropsTotalMaxBytes = 16384
+	WebdavSeenTtlMs              = 86400000
+	WebdavPropfindMaxEntries     = 10000
+	WebdavQuotaAvailableBytes    = 1099511627776
+	EventPayloadMaxBytes         = 262144
+	EventTextPreviewBytes        = 65536
+	EphemeralEventTtlMs          = 3600000
+	EphemeralFlushIntervalMs     = 100
+	EphemeralBufferMaxEvents     = 2000
+	EventsPageMax                = 200
+	ReplayPageMaxBytes           = 524288
+	ReplayMaxEvents              = 2000
+	SessionEventRetentionDays    = 90
+	PromptQueueMax               = 20
+	PromptMaxBytes               = 65536
+	PromptDeliveryAckTimeoutMs   = 10000
+	SetupCodeTtlMs               = 600000
+	EnrollmentCodeTtlMs          = 3600000
+	WebauthnChallengeTtlMs       = 300000
+	WebauthnTimeoutMs            = 120000
+	WebSessionTtlDays            = 7
+	WebSessionTouchIntervalMs    = 3600000
+	TokenRotationOverlapMs       = 604800000
+	AppPasswordFailuresMax       = 10
+	LoginFailuresMax             = 20
+	CodeFailuresMax              = 10
+	RateWindowMs                 = 900000
+	AppPasswordTouchIntervalMs   = 3600000
+	AgentTokenWarnAfterDays      = 335
+	HookFastPathMs               = 1000
+	HookPermissionTimeoutS       = 3600
+	HookSessionEndBudgetMs       = 500
+	ClaudeCodeMinVersion         = "2.1.327"
+	AcpProtocolVersion           = 1
+	ClaudeAgentAcpVersion        = "0.118.1"
+	WorkerRequestBodyMaxBytes    = 100000000
+	WorkerCpuMs                  = 60000
+	WorkerSubrequests            = 50000
+	WorkerConcurrentFetches      = 6
+	R2WritesPerKeyPerS           = 1
+	R2KeyMaxBytes                = 1024
+	DoSqlRowMaxBytes             = 8388608
+	WsReceiveMaxBytes            = 33554432
+	DoAutoResponseMaxChars       = 2048
+	DoTagsPerSocket              = 10
+	DoAttachmentMaxBytes         = 16384
+	WindowsWebdavFileMaxBytes    = 50000000
+
+	// Added by the contracts review round (DECISIONS.md §11).
+	ViewerMaxSessionSubscriptions = 64
+	SessionsChangedPageMax        = 200
+	MachineSpaceMaxPercent        = 40
+	FlyTokenExpiryHours           = 8760
+	MassDeleteWindowMs            = 600000
+	MassChangeWindowMs            = 600000
+	StorageBudgetBytes            = 107374182400
+	StorageWarnPercent            = 80
+	AppPasswordDailyUploadBytes   = 5368709120
+	WebDailyUploadBytes           = 10737418240
+	HistoryMaxVersionsPerPath     = 500
+	SessionEventsMaxBytes         = 268435456
+	WebdavDeadPropsSpaceMaxBytes  = 16777216
+	LocksPerPrincipalMax          = 500
+	WebdavLockInfinityMaxEntries  = 1000
+	WebdavLockBlockMaxS           = 900
+	ShareMaxFiles                 = 20
+	ShareMaxBytes                 = 104857600
+	ShareHoldMs                   = 600000
+	WebSessionMaxAgeDays          = 30
+	StepUpMaxAgeMs                = 300000
+	StepUpApproveMaxAgeMs         = 900000
+	AdminTokenTtlMs               = 3600000
+	WebauthnOpenCeremoniesMax     = 1000
+	AuthFailuresWarnPerWindow     = 200
+	AwaitingInputMaxS             = 3600
+	TurnMaxDurationS              = 14400
+	MachineDailyRunMaxS           = 43200
+	ApiSpendDailyMaxUsd           = 25
+
+	// Added by the integration settling round (docs/integration/decisions-router.md).
+	CliPollIntervalMs         = 2000
+	LocalProviderPollMs       = 1000
+	JsonBodyMaxBytes          = 1048576
+	SheetInputMaxBytes        = 20971520
+	SheetDecompressedMaxBytes = 209715200
+	SheetZipEntriesMax        = 10000
+	SheetParseTimeoutMs       = 20000
+	SheetRowsMax              = 2000
+	SheetColumnsMax           = 200
+	WebdavXmlDepthMax         = 64
+	WebdavIfConditionsMax     = 64
+	ControlBodyMaxBytes       = 16777216
+	WrapperBringBackPollMs    = 1000
+	WrapperBringBackWaitMs    = 120000
+	SetupRouterHealthWaitMs   = 300000
+	SetupHttpAttempts         = 5
+	SetupHttpTimeoutMs        = 60000
+	SetupArchiveMaxBytes      = 209715200
+	SetupFlyAppNameAttempts   = 5
+)
+
+// MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
+var MachineStartRetryDelaysMs = []int64{5000, 15000, 45000}
+
+// Free-plan values (config.md §9 "Free" column). DoRowsWrittenPerDay and DoRequestsPerDay have no
+// Paid daily quota.
+const (
+	FreeBlobMissingQueryMax   = 900
+	FreeDownloadMaxChunkReads = 900
+	FreeZipMaxChunkReads      = 900
+	FreeWebdavPutMaxBytes     = 8388608
+	FreeWorkerCpuMs           = 10
+	FreeWorkerSubrequests     = 1000
+	FreeDoRowsWrittenPerDay   = 100000
+	FreeDoRequestsPerDay      = 100000
+)
+
+// Defaults maps every config.md §9 name to its Paid-plan value: int64, string, []int64, or nil
+// (no Paid value).
+var Defaults = map[string]any{
+	"deviceHeartbeatIntervalMs":    int64(DeviceHeartbeatIntervalMs),
+	"viewerHeartbeatIntervalMs":    int64(ViewerHeartbeatIntervalMs),
+	"offlineAfterMs":               int64(OfflineAfterMs),
+	"wsCloseGraceMs":               int64(WsCloseGraceMs),
+	"presenceCheckIntervalMs":      int64(PresenceCheckIntervalMs),
+	"deviceStatusMinIntervalMs":    int64(DeviceStatusMinIntervalMs),
+	"wsMessageMaxBytes":            int64(WsMessageMaxBytes),
+	"wsMaxInFlight":                int64(WsMaxInFlight),
+	"ackTimeoutMs":                 int64(AckTimeoutMs),
+	"reconnectBaseMs":              int64(ReconnectBaseMs),
+	"reconnectFactor":              int64(ReconnectFactor),
+	"reconnectMaxMs":               int64(ReconnectMaxMs),
+	"reconnectResetAfterMs":        int64(ReconnectResetAfterMs),
+	"viewerSocketsMax":             int64(ViewerSocketsMax),
+	"closeReasonMaxBytes":          int64(CloseReasonMaxBytes),
+	"leaseTtlMs":                   int64(LeaseTtlMs),
+	"leaseRenewIntervalMs":         int64(LeaseRenewIntervalMs),
+	"selfFenceMarginMs":            int64(SelfFenceMarginMs),
+	"leaseGrantAckTimeoutMs":       int64(LeaseGrantAckTimeoutMs),
+	"leaseIdleReleaseMs":           int64(LeaseIdleReleaseMs),
+	"revokeDeadlineMs":             int64(RevokeDeadlineMs),
+	"sleepFlushBudgetMs":           int64(SleepFlushBudgetMs),
+	"acpCancelWaitMs":              int64(AcpCancelWaitMs),
+	"agentExitWaitMs":              int64(AgentExitWaitMs),
+	"continuationDetectMs":         int64(ContinuationDetectMs),
+	"resumeRetryCount":             int64(ResumeRetryCount),
+	"resumeRetryDelayMs":           int64(ResumeRetryDelayMs),
+	"handoffSyncStallMs":           int64(HandoffSyncStallMs),
+	"machineStartTimeoutMs":        int64(MachineStartTimeoutMs),
+	"machineStartRetryDelaysMs":    MachineStartRetryDelaysMs,
+	"idleExitS":                    int64(IdleExitS),
+	"machineStopTimeoutS":          int64(MachineStopTimeoutS),
+	"flyRestartMaxRetries":         int64(FlyRestartMaxRetries),
+	"flyWaitTimeoutS":              int64(FlyWaitTimeoutS),
+	"flyActionRateLimitPerS":       int64(FlyActionRateLimitPerS),
+	"flyVolumeSizeGb":              int64(FlyVolumeSizeGb),
+	"flyFreeVolumeMaxGb":           int64(FlyFreeVolumeMaxGb),
+	"runnerHealthIntervalMs":       int64(RunnerHealthIntervalMs),
+	"claudeInstallTimeoutMs":       int64(ClaudeInstallTimeoutMs),
+	"claudeVersionsKept":           int64(ClaudeVersionsKept),
+	"machineBlobCacheMaxPercent":   int64(MachineBlobCacheMaxPercent),
+	"logMaxBytes":                  int64(LogMaxBytes),
+	"logFilesKept":                 int64(LogFilesKept),
+	"fileSyncDebounceMs":           int64(FileSyncDebounceMs),
+	"transcriptSyncDebounceMs":     int64(TranscriptSyncDebounceMs),
+	"fullRescanIntervalS":          int64(FullRescanIntervalS),
+	"massDeleteMinFiles":           int64(MassDeleteMinFiles),
+	"massDeletePercent":            int64(MassDeletePercent),
+	"guardConfirmationTtlDays":     int64(GuardConfirmationTtlDays),
+	"uploadConcurrency":            int64(UploadConcurrency),
+	"gitLockRetryMs":               int64(GitLockRetryMs),
+	"gitLockMaxWaitMs":             int64(GitLockMaxWaitMs),
+	"sessionRecentDays":            int64(SessionRecentDays),
+	"sessionLazyWarnBytes":         int64(SessionLazyWarnBytes),
+	"maxFileBytes":                 int64(MaxFileBytes),
+	"chunkMaxBytes":                int64(ChunkMaxBytes),
+	"singleChunkMaxBytes":          int64(SingleChunkMaxBytes),
+	"workerChunkBytes":             int64(WorkerChunkBytes),
+	"commitMaxChanges":             int64(CommitMaxChanges),
+	"commitMaxAffectedEntries":     int64(CommitMaxAffectedEntries),
+	"commitBodyMaxBytes":           int64(CommitBodyMaxBytes),
+	"idempotencyTtlMs":             int64(IdempotencyTtlMs),
+	"blobMissingQueryMax":          int64(BlobMissingQueryMax),
+	"blobBatchMaxBytes":            int64(BlobBatchMaxBytes),
+	"blobBatchMaxCount":            int64(BlobBatchMaxCount),
+	"blobBatchItemMaxBytes":        int64(BlobBatchItemMaxBytes),
+	"blobRecheckAfterMs":           int64(BlobRecheckAfterMs),
+	"pageMax":                      int64(PageMax),
+	"historyPageMax":               int64(HistoryPageMax),
+	"historyRetentionDays":         int64(HistoryRetentionDays),
+	"gcGraceDays":                  int64(GcGraceDays),
+	"gcIntervalHours":              int64(GcIntervalHours),
+	"indexCheckpointIntervalHours": int64(IndexCheckpointIntervalHours),
+	"pathMaxBytes":                 int64(PathMaxBytes),
+	"segmentMaxBytes":              int64(SegmentMaxBytes),
+	"deviceNameMaxChars":           int64(DeviceNameMaxChars),
+	"fileLockDefaultTtlS":          int64(FileLockDefaultTtlS),
+	"fileLockMaxTtlS":              int64(FileLockMaxTtlS),
+	"editingLockTtlS":              int64(EditingLockTtlS),
+	"editingLockRefreshS":          int64(EditingLockRefreshS),
+	"webdavLockTimeoutDefaultS":    int64(WebdavLockTimeoutDefaultS),
+	"webdavLockTimeoutMaxS":        int64(WebdavLockTimeoutMaxS),
+	"editorMaxBytes":               int64(EditorMaxBytes),
+	"downloadPrefetchChunks":       int64(DownloadPrefetchChunks),
+	"downloadMaxChunkReads":        int64(DownloadMaxChunkReads),
+	"zipMaxChunkReads":             int64(ZipMaxChunkReads),
+	"zipMaxEntries":                int64(ZipMaxEntries),
+	"webdavPutMaxBytes":            int64(WebdavPutMaxBytes),
+	"webdavXmlBodyMaxBytes":        int64(WebdavXmlBodyMaxBytes),
+	"webdavDeadPropsMax":           int64(WebdavDeadPropsMax),
+	"webdavDeadPropValueMaxBytes":  int64(WebdavDeadPropValueMaxBytes),
+	"webdavDeadPropsTotalMaxBytes": int64(WebdavDeadPropsTotalMaxBytes),
+	"webdavSeenTtlMs":              int64(WebdavSeenTtlMs),
+	"webdavPropfindMaxEntries":     int64(WebdavPropfindMaxEntries),
+	"webdavQuotaAvailableBytes":    int64(WebdavQuotaAvailableBytes),
+	"eventPayloadMaxBytes":         int64(EventPayloadMaxBytes),
+	"eventTextPreviewBytes":        int64(EventTextPreviewBytes),
+	"ephemeralEventTtlMs":          int64(EphemeralEventTtlMs),
+	"ephemeralFlushIntervalMs":     int64(EphemeralFlushIntervalMs),
+	"ephemeralBufferMaxEvents":     int64(EphemeralBufferMaxEvents),
+	"eventsPageMax":                int64(EventsPageMax),
+	"replayPageMaxBytes":           int64(ReplayPageMaxBytes),
+	"replayMaxEvents":              int64(ReplayMaxEvents),
+	"sessionEventRetentionDays":    int64(SessionEventRetentionDays),
+	"promptQueueMax":               int64(PromptQueueMax),
+	"promptMaxBytes":               int64(PromptMaxBytes),
+	"promptDeliveryAckTimeoutMs":   int64(PromptDeliveryAckTimeoutMs),
+	"setupCodeTtlMs":               int64(SetupCodeTtlMs),
+	"enrollmentCodeTtlMs":          int64(EnrollmentCodeTtlMs),
+	"webauthnChallengeTtlMs":       int64(WebauthnChallengeTtlMs),
+	"webauthnTimeoutMs":            int64(WebauthnTimeoutMs),
+	"webSessionTtlDays":            int64(WebSessionTtlDays),
+	"webSessionTouchIntervalMs":    int64(WebSessionTouchIntervalMs),
+	"tokenRotationOverlapMs":       int64(TokenRotationOverlapMs),
+	"appPasswordFailuresMax":       int64(AppPasswordFailuresMax),
+	"loginFailuresMax":             int64(LoginFailuresMax),
+	"codeFailuresMax":              int64(CodeFailuresMax),
+	"rateWindowMs":                 int64(RateWindowMs),
+	"appPasswordTouchIntervalMs":   int64(AppPasswordTouchIntervalMs),
+	"agentTokenWarnAfterDays":      int64(AgentTokenWarnAfterDays),
+	"hookFastPathMs":               int64(HookFastPathMs),
+	"hookPermissionTimeoutS":       int64(HookPermissionTimeoutS),
+	"hookSessionEndBudgetMs":       int64(HookSessionEndBudgetMs),
+	"claudeCodeMinVersion":         ClaudeCodeMinVersion,
+	"acpProtocolVersion":           int64(AcpProtocolVersion),
+	"claudeAgentAcpVersion":        ClaudeAgentAcpVersion,
+	"workerRequestBodyMaxBytes":    int64(WorkerRequestBodyMaxBytes),
+	"workerCpuMs":                  int64(WorkerCpuMs),
+	"workerSubrequests":            int64(WorkerSubrequests),
+	"workerConcurrentFetches":      int64(WorkerConcurrentFetches),
+	"doRowsWrittenPerDay":          nil,
+	"doRequestsPerDay":             nil,
+	"r2WritesPerKeyPerS":           int64(R2WritesPerKeyPerS),
+	"r2KeyMaxBytes":                int64(R2KeyMaxBytes),
+	"doSqlRowMaxBytes":             int64(DoSqlRowMaxBytes),
+	"wsReceiveMaxBytes":            int64(WsReceiveMaxBytes),
+	"doAutoResponseMaxChars":       int64(DoAutoResponseMaxChars),
+	"doTagsPerSocket":              int64(DoTagsPerSocket),
+	"doAttachmentMaxBytes":         int64(DoAttachmentMaxBytes),
+	"windowsWebdavFileMaxBytes":    int64(WindowsWebdavFileMaxBytes),
+
+	"viewerMaxSessionSubscriptions": int64(ViewerMaxSessionSubscriptions),
+	"sessionsChangedPageMax":        int64(SessionsChangedPageMax),
+	"machineSpaceMaxPercent":        int64(MachineSpaceMaxPercent),
+	"flyTokenExpiryHours":           int64(FlyTokenExpiryHours),
+	"massDeleteWindowMs":            int64(MassDeleteWindowMs),
+	"massChangeWindowMs":            int64(MassChangeWindowMs),
+	"storageBudgetBytes":            int64(StorageBudgetBytes),
+	"storageWarnPercent":            int64(StorageWarnPercent),
+	"appPasswordDailyUploadBytes":   int64(AppPasswordDailyUploadBytes),
+	"webDailyUploadBytes":           int64(WebDailyUploadBytes),
+	"historyMaxVersionsPerPath":     int64(HistoryMaxVersionsPerPath),
+	"sessionEventsMaxBytes":         int64(SessionEventsMaxBytes),
+	"webdavDeadPropsSpaceMaxBytes":  int64(WebdavDeadPropsSpaceMaxBytes),
+	"locksPerPrincipalMax":          int64(LocksPerPrincipalMax),
+	"webdavLockInfinityMaxEntries":  int64(WebdavLockInfinityMaxEntries),
+	"webdavLockBlockMaxS":           int64(WebdavLockBlockMaxS),
+	"shareMaxFiles":                 int64(ShareMaxFiles),
+	"shareMaxBytes":                 int64(ShareMaxBytes),
+	"shareHoldMs":                   int64(ShareHoldMs),
+	"webSessionMaxAgeDays":          int64(WebSessionMaxAgeDays),
+	"stepUpMaxAgeMs":                int64(StepUpMaxAgeMs),
+	"stepUpApproveMaxAgeMs":         int64(StepUpApproveMaxAgeMs),
+	"adminTokenTtlMs":               int64(AdminTokenTtlMs),
+	"webauthnOpenCeremoniesMax":     int64(WebauthnOpenCeremoniesMax),
+	"authFailuresWarnPerWindow":     int64(AuthFailuresWarnPerWindow),
+	"awaitingInputMaxS":             int64(AwaitingInputMaxS),
+	"turnMaxDurationS":              int64(TurnMaxDurationS),
+	"machineDailyRunMaxS":           int64(MachineDailyRunMaxS),
+	"apiSpendDailyMaxUsd":           int64(ApiSpendDailyMaxUsd),
+
+	"cliPollIntervalMs":         int64(CliPollIntervalMs),
+	"localProviderPollMs":       int64(LocalProviderPollMs),
+	"jsonBodyMaxBytes":          int64(JsonBodyMaxBytes),
+	"sheetInputMaxBytes":        int64(SheetInputMaxBytes),
+	"sheetDecompressedMaxBytes": int64(SheetDecompressedMaxBytes),
+	"sheetZipEntriesMax":        int64(SheetZipEntriesMax),
+	"sheetParseTimeoutMs":       int64(SheetParseTimeoutMs),
+	"sheetRowsMax":              int64(SheetRowsMax),
+	"sheetColumnsMax":           int64(SheetColumnsMax),
+	"webdavXmlDepthMax":         int64(WebdavXmlDepthMax),
+	"webdavIfConditionsMax":     int64(WebdavIfConditionsMax),
+	"controlBodyMaxBytes":       int64(ControlBodyMaxBytes),
+	"wrapperBringBackPollMs":    int64(WrapperBringBackPollMs),
+	"wrapperBringBackWaitMs":    int64(WrapperBringBackWaitMs),
+	"setupRouterHealthWaitMs":   int64(SetupRouterHealthWaitMs),
+	"setupHttpAttempts":         int64(SetupHttpAttempts),
+	"setupHttpTimeoutMs":        int64(SetupHttpTimeoutMs),
+	"setupArchiveMaxBytes":      int64(SetupArchiveMaxBytes),
+	"setupFlyAppNameAttempts":   int64(SetupFlyAppNameAttempts),
+}
+
+// FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.
+var FreePlanDefaults = map[string]int64{
+	"blobMissingQueryMax":   FreeBlobMissingQueryMax,
+	"downloadMaxChunkReads": FreeDownloadMaxChunkReads,
+	"zipMaxChunkReads":      FreeZipMaxChunkReads,
+	"webdavPutMaxBytes":     FreeWebdavPutMaxBytes,
+	"workerCpuMs":           FreeWorkerCpuMs,
+	"workerSubrequests":     FreeWorkerSubrequests,
+	"doRowsWrittenPerDay":   FreeDoRowsWrittenPerDay,
+	"doRequestsPerDay":      FreeDoRequestsPerDay,
+}
+
+// DefaultFor returns the value of a config.md §9 name under plan (nil for unknown names).
+func DefaultFor(name string, plan Plan) any {
+	if plan == PlanFree {
+		if v, ok := FreePlanDefaults[name]; ok {
+			return v
+		}
+	}
+	return Defaults[name]
+}
+
+// CapsFor returns the effective plan caps reported in GET /v1/status and welcome (config.md §8).
+func CapsFor(plan Plan) Caps {
+	c := Caps{
+		Plan:                  plan,
+		WebdavPutMaxBytes:     WebdavPutMaxBytes,
+		DownloadMaxChunkReads: DownloadMaxChunkReads,
+		ZipMaxChunkReads:      ZipMaxChunkReads,
+		BlobBatchMaxCount:     BlobBatchMaxCount,
+		BlobMissingQueryMax:   BlobMissingQueryMax,
+		WorkerCPUMs:           WorkerCpuMs,
+	}
+	if plan == PlanFree {
+		c.WebdavPutMaxBytes = FreeWebdavPutMaxBytes
+		c.DownloadMaxChunkReads = FreeDownloadMaxChunkReads
+		c.ZipMaxChunkReads = FreeZipMaxChunkReads
+		c.BlobMissingQueryMax = FreeBlobMissingQueryMax
+		c.WorkerCPUMs = FreeWorkerCpuMs
+	}
+	return c
+}

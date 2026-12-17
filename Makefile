@@ -1,0 +1,169 @@
+# Lunafold build and test targets (contracts/architecture.md §4.1). The commands come from the components' build
+# reports (docs/build/*.md); docs/integration/ci.md lists what each target runs and its last results.
+#
+#   make test          every test target: contracts app router web providers machine setup e2e
+#   make chaos         the chaos suite (e2e/chaos, docs/chaos/REPORT.md); not part of make test
+#   make binaries      lunafold for linux/arm64 and linux/amd64 (machine/dist/linux-<arch>/lunafold, where
+#                      machine/Dockerfile reads them) and, on a macOS host, darwin/arm64 and darwin/amd64
+#                      (dist/darwin-<arch>/lunafold); the fake ACP agent for this host (bin/fake-acp-agent)
+#   make web-build     the web page (router/web/dist)
+#   make image         the local machine image $(IMAGE) with the real linux binary
+#
+# Variables: VERSION (main.version of the binaries, version label of the image), IMAGE, LUNAFOLD_TEST_IMAGE and
+# LUNAFOLD_TEST_PREFIX (Docker names the machine and deploy tests use), GO, GOFMT, NPM, DOCKER.
+# There is no router bundle target: wrangler bundles only through `wrangler deploy --dry-run` (`wrangler build` runs
+# the same command), which release.yml's package job runs.
+
+GO ?= go
+GOFMT ?= gofmt
+NPM ?= npm
+DOCKER ?= docker
+VERSION ?= 0.0.0-dev
+IMAGE ?= lunafold-machine:dev
+LUNAFOLD_TEST_IMAGE ?= lunafold-machine:test
+LUNAFOLD_TEST_PREFIX ?= lunafold-test-
+export LUNAFOLD_TEST_IMAGE LUNAFOLD_TEST_PREFIX
+
+HOST_OS := $(shell uname -s)
+
+# app/cmd/lunafold kept a stub behind the build tag lunafold_wire until the wiring landed (docs/build/A3.md). No file
+# there carries the constraint now, so WIRE_TAG is empty and no tag is passed; machine/Dockerfile and
+# machine/test/run.sh make the same check.
+WIRE_TAG := $(if $(shell grep -l '^//go:build lunafold_wire$$' app/cmd/lunafold/*.go 2>/dev/null),lunafold_wire)
+GO_TAGS := $(if $(WIRE_TAG),-tags $(WIRE_TAG))
+# Darwin builds also carry the menu bar item (cgo; docs/integration/decisions-machine.md #55).
+TRAY_TAGS := $(strip $(WIRE_TAG) lunafold_tray)
+GO_LDFLAGS := -s -w -X main.version=$(VERSION)
+
+# gofmt -l over a directory; fails listing the files that need formatting.
+gofmt_check = files=$$($(GOFMT) -l $(1)) && \
+	if [ -n "$$files" ]; then printf 'gofmt: not formatted:\n%s\n' "$$files" >&2; exit 1; fi
+
+NODE_PACKAGES := contracts/ts router router/web providers setup e2e
+
+.PHONY: test contracts contracts-go contracts-ts app app-fmt app-vet app-test app-build router web web-build providers \
+	machine machine-image-test deploy-test setup e2e chaos binaries binaries-darwin binaries-linux fake-acp-agent image
+
+test: contracts app router web providers machine setup e2e
+
+# npm ci only when node_modules is missing or older than the lockfile (npm ci rewrites node_modules/.package-lock.json).
+$(NODE_PACKAGES:%=%/node_modules/.package-lock.json): %/node_modules/.package-lock.json: %/package-lock.json
+	cd $* && $(NPM) ci $(if $(filter setup,$*),--ignore-scripts)
+
+contracts: contracts-go contracts-ts
+
+# Go wire types, seam interfaces and fakes (app/internal/contract).
+contracts-go:
+	cd app && $(GO) vet ./internal/contract/... && $(GO) test ./internal/contract/...
+
+# JSON Schemas, examples, TypeScript types and the FilesService fake (contracts/ts).
+contracts-ts: contracts/ts/node_modules/.package-lock.json
+	cd contracts/ts && $(NPM) test
+
+# A1 sync, A2 agent state and Claude adapter, A3 runtime and CLI.
+app: app-fmt app-vet app-test app-build
+
+app-fmt:
+	@cd app && $(call gofmt_check,.)
+
+# go vet for darwin and linux, each also with the tags that swap files (the wiring, the menu bar item). Cross-OS vet
+# runs without cgo, so a Linux host leaves the darwin menu bar item (cgo only) to the macOS job.
+DARWIN_VET_TAGS := $(if $(filter Darwin,$(HOST_OS)),$(TRAY_TAGS),$(WIRE_TAG))
+
+app-vet:
+	cd app && GOOS=darwin $(GO) vet ./... && GOOS=darwin $(GO) vet -tags '$(DARWIN_VET_TAGS)' ./...
+	cd app && GOOS=linux $(GO) vet ./... && GOOS=linux $(GO) vet -tags '$(TRAY_TAGS)' ./...
+
+app-test:
+	cd app && $(GO) test -race -count=1 ./...
+	$(if $(WIRE_TAG),cd app && $(GO) test -race -count=1 $(GO_TAGS) ./cmd/lunafold/)
+
+app-build:
+	cd app && $(GO) build $(GO_TAGS) ./...
+
+# B1 router and B3 WebDAV (router/src/webdav): typecheck, then every vitest file.
+router: router/node_modules/.package-lock.json
+	cd router && $(NPM) run typecheck && $(NPM) test
+
+# B2 web page: xlsx source check, typecheck, unit tests, build, then the browser tests against the build.
+web: router/web/node_modules/.package-lock.json
+	cd router/web && $(NPM) run check:xlsx && $(NPM) run typecheck && $(NPM) test && $(NPM) run build
+	cd router/web && ./node_modules/.bin/playwright install chromium webkit && $(NPM) run e2e
+
+web-build: router/web/node_modules/.package-lock.json
+	cd router/web && $(NPM) run build
+
+# C1 fly, own and local providers.
+providers: providers/node_modules/.package-lock.json
+	cd providers && $(NPM) test
+
+# C1 machine image and deploy files.
+machine: machine-image-test deploy-test
+
+# Builds the image with the real runner (linux binaries from app/) for this host's architecture as
+# $(LUNAFOLD_TEST_IMAGE), then runs the image tests; their router fixture runs router/'s wrangler through the e2e
+# harness library (machine/test/router/fixture.ts), on LUNAFOLD_TEST_ROUTER_PORT (default 18960) and the next port.
+machine-image-test: router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json
+	sh machine/test/run.sh
+
+# install.sh tests, with the dash variants in the test image and a live install of it. The live install pins the image
+# as <name>:<tag>@<image id>, which only the containerd image store resolves; elsewhere TestLiveInstall skips.
+deploy-test: machine-image-test
+	@cd deploy/test && $(call gofmt_check,.)
+	cd deploy/test && $(GO) vet ./...
+	cd deploy/test && id=$$($(DOCKER) image inspect --format '{{.Id}}' '$(LUNAFOLD_TEST_IMAGE)') && \
+		live='$(LUNAFOLD_TEST_IMAGE)'"@$$id" && \
+		if ! $(DOCKER) image inspect "$$live" >/dev/null 2>&1; then \
+			echo "deploy-test: this Docker image store does not resolve $$live; TestLiveInstall skips" >&2; live=; fi && \
+		DEPLOY_TEST_SHELL_IMAGE='$(LUNAFOLD_TEST_IMAGE)' DEPLOY_TEST_LIVE_IMAGE="$$live" $(GO) test -race -count=1 ./...
+
+# C2 setup CLI (npm package lunafold): typecheck and tests, then the bundle (setup/dist/cli.js).
+setup: setup/node_modules/.package-lock.json
+	cd setup && $(NPM) test && $(NPM) run build
+
+# End-to-end harness (e2e/, docs/integration/harness.md). It runs router/'s wrangler with the built web page as the
+# router's assets, and builds its own lunafold and fake ACP agent from app/ unless LUNAFOLD_E2E_BIN_DIR names them.
+e2e: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json web-build
+	cd e2e && $(NPM) test
+
+# Chaos suite (e2e/chaos, docs/chaos/REPORT.md): faults injected into the same harness's stacks (sleep, network loss,
+# frozen and killed processes, a TCP fault proxy, failed machine starts). Its files run one after another for about
+# 17 minutes, so make test leaves it out. Same ports and variables as e2e.
+chaos: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json web-build
+	cd e2e && $(NPM) run test:chaos
+
+ifeq ($(HOST_OS),Darwin)
+binaries: binaries-darwin binaries-linux fake-acp-agent
+
+# Darwin builds use cgo (A1's FSEvents watcher, A3's IOKit power events, the menu bar item) and release.yml's
+# deployment target.
+binaries-darwin:
+	cd app && for arch in arm64 amd64; do \
+		CGO_ENABLED=1 GOOS=darwin GOARCH=$$arch MACOSX_DEPLOYMENT_TARGET=13.0 $(GO) build -trimpath -tags '$(TRAY_TAGS)' \
+			-ldflags '$(GO_LDFLAGS)' -o ../dist/darwin-$$arch/lunafold ./cmd/lunafold || exit 1; \
+	done
+else
+binaries: binaries-linux fake-acp-agent
+	@echo "binaries: darwin/arm64 and darwin/amd64 need a macOS host (cgo); not built here"
+
+binaries-darwin:
+	@echo "binaries-darwin: needs a macOS host (cgo)" >&2; exit 1
+endif
+
+binaries-linux:
+	cd app && for arch in arm64 amd64; do \
+		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -trimpath $(GO_TAGS) \
+			-ldflags '$(GO_LDFLAGS)' -o ../machine/dist/linux-$$arch/lunafold ./cmd/lunafold || exit 1; \
+	done
+
+# A2's fake ACP agent for this host: LUNAFOLD_ACP_AGENT_COMMAND='["<repo>/bin/fake-acp-agent"]'.
+fake-acp-agent:
+	cd app && $(GO) build -trimpath -o ../bin/fake-acp-agent ./cmd/fake-acp-agent
+
+# The machine image with the real linux binary for the Docker host's architecture; checks that the image runs it.
+image: binaries-linux
+	arch=$$($(DOCKER) version --format '{{.Server.Arch}}') && \
+		$(DOCKER) buildx build -f machine/Dockerfile --platform "linux/$$arch" --build-arg LUNAFOLD_VERSION='$(VERSION)' \
+			--load -t '$(IMAGE)' .
+	out=$$($(DOCKER) run --rm --name '$(LUNAFOLD_TEST_PREFIX)image-version' --entrypoint lunafold '$(IMAGE)' version) && \
+		[ "$$out" = 'lunafold $(VERSION)' ] || { echo "image: $(IMAGE) printed '$$out', want 'lunafold $(VERSION)'" >&2; exit 1; }

@@ -1,0 +1,312 @@
+// The owner's phone: the HTTP routes the web page uses (files-api.md), with a web session cookie obtained through
+// the real flows (auth.md §2–§7): bootstrap, setup code, passkey registration, sign-in, step-up, app passwords.
+import { createHash, randomBytes } from "node:crypto";
+import { idempotencyKey, requestJson, type JsonResponse } from "./http.ts";
+import { SoftAuthenticator, type CreationOptionsJSON, type RequestOptionsJSON } from "./webauthn.ts";
+
+export const SESSION_COOKIE = "__Host-lf_session";
+
+export interface BootstrapRequest {
+  laptop: { name: string; appVersion: string; os: "darwin" | "linux"; arch: "arm64" | "amd64" };
+  space: { name: string; caseInsensitive: boolean };
+  machine: { provider: "fly" | "own" | "none"; name: string };
+}
+
+export interface Space {
+  spaceId: string;
+  name: string;
+  davName: string;
+  caseInsensitive: boolean;
+  headSeq: number;
+}
+
+export interface Device {
+  deviceId: string;
+  kind: "laptop" | "machine";
+  name: string;
+  primary: boolean;
+  presence: "online" | "sleeping" | "offline";
+  claudeCodeVersion: string | null;
+}
+
+export interface BootstrapResult {
+  deploymentId: string;
+  laptop: { device: Device; token: string };
+  admin: { token: string };
+  machine: { device: Device; token: string } | { enrollmentCode: string; expiresAt: number } | null;
+  space: Space;
+}
+
+export interface WebSession {
+  webSessionId: string;
+  passkeyId: string;
+  stepUpAt?: number;
+}
+
+export interface SessionSummary {
+  sessionId: string;
+  spaceId: string;
+  state: string;
+  pausedReason: string | null;
+  errorReason: string | null;
+  where: "laptop" | "cloud" | "none";
+  runnerDeviceId: string | null;
+  lastHolderDeviceId: string | null;
+  epoch: number;
+  lastSeq: number;
+  queueLength: number;
+}
+
+export interface SessionRequest {
+  requestId: string;
+  state: "pending" | "starting" | "created" | "failed" | "cancelled";
+  pausedReason: string | null;
+  sessionId: string | null;
+  error: { code: string; message: string } | null;
+}
+
+export interface CanonicalEvent {
+  seq: number;
+  type: string;
+  eventKey: string;
+  deviceId?: string | null;
+  data: Record<string, unknown>;
+  [k: string]: unknown;
+}
+
+export interface EventsPage {
+  events: CanonicalEvent[];
+  firstSeq: number;
+  lastSeq: number;
+  hasMoreBefore: boolean;
+  hasMoreAfter: boolean;
+}
+
+export interface Entry {
+  path: string;
+  kind: string;
+  size?: number;
+  contentId?: string | null;
+  version?: number;
+  deleted?: boolean;
+  [k: string]: unknown;
+}
+
+export interface MachineStatus {
+  provider: string;
+  state: string;
+  deviceId: string | null;
+  lastError: { code: string; message: string } | null;
+}
+
+/** A bootstrap token (auth.md §1: `lfb_` + 43 base64url characters) and the SHA-256 the Worker secret holds. */
+export function newBootstrapToken(): { token: string; sha256: string } {
+  const token = `lfb_${randomBytes(32).toString("base64url")}`;
+  return { token, sha256: createHash("sha256").update(token).digest("hex") };
+}
+
+export class Phone {
+  readonly url: string;
+  readonly origin: string;
+  readonly userAgent: string;
+  readonly authenticator = new SoftAuthenticator();
+  private cookie: string | null = null;
+  webSession: WebSession | null = null;
+
+  constructor(url: string, origin: string, userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Lunafold-E2E") {
+    this.url = url;
+    this.origin = origin;
+    this.userAgent = userAgent;
+  }
+
+  get sessionCookie(): string | null {
+    return this.cookie;
+  }
+
+  // ---- Credentials other than the web session (setup's side of the flows) ----
+
+  async bootstrap(token: string, body: BootstrapRequest): Promise<BootstrapResult> {
+    const res = await requestJson<BootstrapResult>(`${this.url}/v1/bootstrap`, {
+      body,
+      headers: { authorization: `Bearer ${token}`, "user-agent": this.userAgent },
+    });
+    return res.body;
+  }
+
+  async mintSetupCode(adminToken: string): Promise<{ code: string; url: string; expiresAt: number }> {
+    return (await this.bearer<{ code: string; url: string; expiresAt: number }>(adminToken, "POST", "/v1/setup-codes", {})).body;
+  }
+
+  async createEnrollmentCode(adminToken: string, name: string): Promise<{ code: string; expiresAt: number }> {
+    return (await this.bearer<{ code: string; expiresAt: number }>(adminToken, "POST", "/v1/enrollment-codes", { kind: "machine", name })).body;
+  }
+
+  bearer<T>(token: string, method: string, path: string, body?: unknown, accept?: number[]): Promise<JsonResponse<T>> {
+    return requestJson<T>(`${this.url}${path}`, {
+      method,
+      body,
+      accept,
+      headers: { authorization: `Bearer ${token}`, "user-agent": this.userAgent },
+    });
+  }
+
+  // ---- Passkeys and the web session ----
+
+  /** The page at /setup#code=…: registers this phone's passkey with the setup code and keeps the web session. */
+  async registerPasskey(setupCode: string, name = "E2E phone"): Promise<{ passkeyId: string }> {
+    const opts = await this.web<{ ceremonyId: string; optionsJSON: CreationOptionsJSON }>("POST", "/v1/auth/register/options", { setupCode });
+    const response = this.authenticator.create(opts.body.optionsJSON, this.origin);
+    const res = await this.web<{ passkey: { passkeyId: string }; webSession: WebSession }>("POST", "/v1/auth/register/verify", {
+      ceremonyId: opts.body.ceremonyId,
+      response,
+      name,
+    });
+    if (this.cookie === null) throw new Error("passkey registration set no session cookie");
+    this.webSession = res.body.webSession;
+    return res.body.passkey;
+  }
+
+  /** Passkey sign-in (discoverable credential): a new web session. */
+  async signIn(): Promise<WebSession> {
+    this.cookie = null;
+    const opts = await this.web<{ ceremonyId: string; optionsJSON: RequestOptionsJSON }>("POST", "/v1/auth/login/options", {});
+    const response = this.authenticator.get(opts.body.optionsJSON, this.origin);
+    const res = await this.web<{ webSession: WebSession }>("POST", "/v1/auth/login/verify", { ceremonyId: opts.body.ceremonyId, response });
+    if (this.cookie === null) throw new Error("sign-in set no session cookie");
+    this.webSession = res.body.webSession;
+    return res.body.webSession;
+  }
+
+  /** Step-up (auth.md §4.4): a passkey assertion on the current web session. */
+  async stepUp(): Promise<void> {
+    const opts = await this.web<{ ceremonyId: string; optionsJSON: RequestOptionsJSON }>("POST", "/v1/auth/login/options", { stepUp: true });
+    const response = this.authenticator.get(opts.body.optionsJSON, this.origin);
+    await this.web("POST", "/v1/auth/login/verify", { ceremonyId: opts.body.ceremonyId, response });
+  }
+
+  async me(): Promise<{ webSession: WebSession; passkeyId: string }> {
+    return (await this.web<{ webSession: WebSession; passkeyId: string }>("GET", "/v1/auth/me")).body;
+  }
+
+  /** App password for WebDAV (auth.md §7): needs a fresh step-up. */
+  async createAppPassword(name: string, spaces: string[] | null = null, readOnly = false): Promise<{ appPasswordId: string; password: string }> {
+    await this.stepUp();
+    const res = await this.web<{ appPassword: { appPasswordId: string }; password: string }>("POST", "/v1/app-passwords", { name, spaces, readOnly });
+    return { appPasswordId: res.body.appPassword.appPasswordId, password: res.body.password };
+  }
+
+  /** A cookie-authenticated request as the web page sends it (auth.md §8). */
+  async web<T>(method: string, path: string, body?: unknown, accept?: number[]): Promise<JsonResponse<T>> {
+    const headers: Record<string, string> = { origin: this.origin, "user-agent": this.userAgent };
+    if (this.cookie !== null) headers.cookie = `${SESSION_COOKIE}=${this.cookie}`;
+    if (method !== "GET" && method !== "HEAD") headers["lunafold-request"] = "1";
+    const res = await requestJson<T>(`${this.url}${path}`, { method, body, headers, accept });
+    this.takeCookie(res.headers);
+    return res;
+  }
+
+  private takeCookie(headers: Headers): void {
+    for (const c of headers.getSetCookie()) {
+      const [pair, ...attrs] = c.split(";");
+      const eq = pair?.indexOf("=") ?? -1;
+      if (pair === undefined || eq < 0 || pair.slice(0, eq).trim() !== SESSION_COOKIE) continue;
+      const cleared = attrs.some((a) => /^\s*max-age=0\s*$/i.test(a));
+      this.cookie = cleared ? null : pair.slice(eq + 1).trim();
+    }
+  }
+
+  // ---- What the web page shows and does ----
+
+  async status(): Promise<Record<string, unknown>> {
+    return (await this.web<Record<string, unknown>>("GET", "/v1/status")).body;
+  }
+
+  async devices(): Promise<Device[]> {
+    return (await this.web<{ devices: Device[] }>("GET", "/v1/devices")).body.devices;
+  }
+
+  async spaces(): Promise<Space[]> {
+    return (await this.web<{ spaces: Space[] }>("GET", "/v1/spaces")).body.spaces;
+  }
+
+  async setMode(mode: "auto" | "laptop" | "cloud"): Promise<void> {
+    await this.web("PUT", "/v1/mode", { mode });
+  }
+
+  async machine(): Promise<MachineStatus> {
+    return (await this.web<MachineStatus>("GET", "/v1/machine")).body;
+  }
+
+  async machineAction(action: "start" | "stop", body: Record<string, unknown> = {}, accept?: number[]): Promise<JsonResponse<MachineStatus>> {
+    return this.web<MachineStatus>("POST", `/v1/machine/${action}`, body, accept);
+  }
+
+  /** POST /v1/sessions (files-api.md §10.3) with a text prompt. */
+  async createSession(spaceId: string, prompt: string | null, cwd = ""): Promise<SessionRequest> {
+    const res = await this.web<SessionRequest>("POST", "/v1/sessions", {
+      idempotencyKey: idempotencyKey(),
+      agent: "claude",
+      spaceId,
+      cwd,
+      prompt: prompt === null ? null : [{ type: "text", text: prompt }],
+    });
+    return res.body;
+  }
+
+  async sessionRequest(requestId: string): Promise<SessionRequest> {
+    return (await this.web<SessionRequest>("GET", `/v1/session-requests/${requestId}`)).body;
+  }
+
+  async session(sessionId: string): Promise<SessionSummary & Record<string, unknown>> {
+    return (await this.web<SessionSummary & Record<string, unknown>>("GET", `/v1/sessions/${encodeURIComponent(sessionId)}`)).body;
+  }
+
+  async prompt(sessionId: string, text: string): Promise<{ prompt: { promptId: string }; position: number }> {
+    const res = await this.web<{ prompt: { promptId: string }; position: number }>("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/prompt`, {
+      idempotencyKey: idempotencyKey(),
+      content: [{ type: "text", text }],
+    });
+    return res.body;
+  }
+
+  /** Every canonical event of a session, oldest first (pages of files-api.md §10.4). */
+  async allEvents(sessionId: string): Promise<CanonicalEvent[]> {
+    const out: CanonicalEvent[] = [];
+    let after = 0;
+    for (;;) {
+      const page = (await this.web<EventsPage>("GET", `/v1/sessions/${encodeURIComponent(sessionId)}/events?afterSeq=${after}`)).body;
+      out.push(...page.events);
+      if (!page.hasMoreAfter || page.events.length === 0) return out;
+      after = page.lastSeq;
+    }
+  }
+
+  /** Every live file of a space namespace, recursively (files-api.md §7.2), path → entry. */
+  async tree(ns: string): Promise<Map<string, Entry>> {
+    const files = new Map<string, Entry>();
+    const walk = async (dir: string): Promise<void> => {
+      let cursor: string | null = null;
+      do {
+        const q: string = `path=${encodeURIComponent(dir)}${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
+        const page: { entries: Entry[]; nextCursor: string | null } = (await this.web<{ entries: Entry[]; nextCursor: string | null }>("GET", `/v1/ns/${ns}/entries?${q}`)).body;
+        for (const e of page.entries) {
+          if (e.deleted === true) continue;
+          if (e.kind === "dir") await walk(e.path);
+          else files.set(e.path, e);
+        }
+        cursor = page.nextCursor;
+      } while (cursor !== null);
+    };
+    await walk("");
+    return files;
+  }
+
+  /** GET /v1/ns/{ns}/file (files-api.md §9.1). */
+  async download(ns: string, path: string): Promise<Buffer> {
+    const headers: Record<string, string> = { origin: this.origin, "user-agent": this.userAgent };
+    if (this.cookie !== null) headers.cookie = `${SESSION_COOKIE}=${this.cookie}`;
+    const res = await fetch(`${this.url}/v1/ns/${ns}/file?path=${encodeURIComponent(path)}`, { headers, signal: AbortSignal.timeout(30_000) });
+    if (res.status !== 200) throw new Error(`download ${path}: ${res.status} ${await res.text()}`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+}

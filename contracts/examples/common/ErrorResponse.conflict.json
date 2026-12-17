@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "conflict",
+    "message": "docs/plan.md changed since version 41",
+    "retryable": false,
+    "details": {
+      "conflicts": [
+        { "path": "docs/plan.md", "expected": { "version": 41 }, "current": null }
+      ]
+    }
+  }
+}

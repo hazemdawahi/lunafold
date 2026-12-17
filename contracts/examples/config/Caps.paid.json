@@ -1,0 +1,9 @@
+{
+  "plan": "paid",
+  "webdavPutMaxBytes": 100000000,
+  "downloadMaxChunkReads": 45000,
+  "zipMaxChunkReads": 45000,
+  "blobBatchMaxCount": 256,
+  "blobMissingQueryMax": 1000,
+  "workerCpuMs": 60000
+}

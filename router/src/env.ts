@@ -1,0 +1,47 @@
+import type { Plan, ProviderKind } from "../../contracts/ts/src/index.ts";
+import type { Control } from "./index.ts";
+
+/** Worker bindings, vars and secrets (contracts/config.md §4). Only the router reads them; B2 and B3 never do. */
+export interface Env {
+  CONTROL: DurableObjectNamespace<Control>;
+  /** Present when `LUNAFOLD_STORAGE` is `r2`. */
+  BUCKET?: R2Bucket;
+  ASSETS: Fetcher;
+  LUNAFOLD_PLAN: Plan;
+  LUNAFOLD_ORIGIN: string;
+  LUNAFOLD_RP_ID: string;
+  LUNAFOLD_STORAGE: "r2" | "s3";
+  LUNAFOLD_MACHINE_PROVIDER: ProviderKind | "none";
+  LUNAFOLD_ZONE_BODY_LIMIT_BYTES?: string;
+  LUNAFOLD_WEBDAV_PUT_MAX_BYTES?: string;
+  FLY_APP_NAME?: string;
+  FLY_MACHINE_ID?: string;
+  FLY_REGION?: string;
+  FLY_PLAN?: Plan;
+  LOCAL_PROVIDER_URL?: string;
+  /**
+   * Image reference setup recorded (`ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<digest>`), compared with
+   * `ProviderStatus.image` (machine.md §1.1, SEC-12). Not in config.md §4: B1 contract issue; optional.
+   */
+  LUNAFOLD_MACHINE_IMAGE?: string;
+  S3_ENDPOINT?: string;
+  S3_BUCKET?: string;
+  S3_REGION?: string;
+  LUNAFOLD_BOOTSTRAP_SHA256: string;
+  FLY_API_TOKEN?: string;
+  S3_ACCESS_KEY_ID?: string;
+  S3_SECRET_ACCESS_KEY?: string;
+}
+
+type RouterEnv = Env;
+
+// Types `env` and `exports` from "cloudflare:workers" (tests use both) after the router's Env and main module.
+declare global {
+  namespace Cloudflare {
+    interface Env extends RouterEnv {}
+    interface GlobalProps {
+      mainModule: typeof import("./index.ts");
+      durableNamespaces: "Control";
+    }
+  }
+}

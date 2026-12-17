@@ -1,0 +1,201 @@
+package sync
+
+import (
+	"regexp"
+	"strings"
+)
+
+// pattern is one gitignore-syntax line compiled to a regular expression over the path relative
+// to its domain (the directory of the file that holds it).
+type pattern struct {
+	domain  string // "" = space root
+	negate  bool
+	dirOnly bool
+	re      *regexp.Regexp
+	// anchored patterns match the whole relative path; others only the last segment.
+	anchored bool
+}
+
+// parsePatterns parses a gitignore-style file: blank lines and # comments skipped, \# and \!
+// escapes, trailing spaces trimmed unless escaped.
+func parsePatterns(data []byte, domain string) []pattern {
+	var out []pattern
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if p, ok := compilePattern(line, domain); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// compilePattern compiles one line; ok is false for blank lines, comments and invalid globs.
+func compilePattern(line, domain string) (pattern, bool) {
+	line = trimTrailingSpaces(line)
+	if line == "" || strings.HasPrefix(line, "#") {
+		return pattern{}, false
+	}
+	p := pattern{domain: domain}
+	switch {
+	case strings.HasPrefix(line, "!"):
+		p.negate = true
+		line = line[1:]
+	case strings.HasPrefix(line, `\!`), strings.HasPrefix(line, `\#`):
+		line = line[1:]
+	}
+	if strings.HasSuffix(line, "/") && !strings.HasSuffix(line, `\/`) {
+		p.dirOnly = true
+		line = strings.TrimRight(line, "/")
+	}
+	if line == "" {
+		return pattern{}, false
+	}
+	p.anchored = strings.Contains(line, "/")
+	line = strings.TrimPrefix(line, "/")
+	expr, ok := globToRegexp(line, p.anchored)
+	if !ok {
+		return pattern{}, false
+	}
+	re, err := regexp.Compile("^" + expr + "$")
+	if err != nil {
+		return pattern{}, false
+	}
+	p.re = re
+	return p, true
+}
+
+// mustPatterns compiles built-in patterns (no comment handling: "#*#" is a pattern here).
+func mustPatterns(lines ...string) []pattern {
+	var out []pattern
+	for _, l := range lines {
+		p := pattern{}
+		if strings.HasSuffix(l, "/") {
+			p.dirOnly = true
+			l = strings.TrimSuffix(l, "/")
+		}
+		p.anchored = strings.Contains(l, "/")
+		l = strings.TrimPrefix(l, "/")
+		expr, ok := globToRegexp(l, p.anchored)
+		if !ok {
+			panic("sync: invalid built-in pattern " + l)
+		}
+		p.re = regexp.MustCompile("^" + expr + "$")
+		out = append(out, p)
+	}
+	return out
+}
+
+func trimTrailingSpaces(s string) string {
+	for strings.HasSuffix(s, " ") && !strings.HasSuffix(s, `\ `) {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+// globToRegexp converts a gitignore glob. In anchored patterns "**/" (leading or after a slash)
+// matches zero or more directories and a trailing "/**" everything inside; elsewhere "**" is "*".
+func globToRegexp(g string, anchored bool) (string, bool) {
+	var b strings.Builder
+	for i := 0; i < len(g); {
+		c := g[i]
+		switch {
+		case anchored && strings.HasPrefix(g[i:], "**/") && (i == 0 || g[i-1] == '/'):
+			b.WriteString("(?:.*/)?")
+			i += 3
+		case anchored && g[i:] == "**" && i > 0 && g[i-1] == '/':
+			b.WriteString(".*")
+			i += 2
+		case c == '*':
+			for i < len(g) && g[i] == '*' {
+				i++
+			}
+			b.WriteString("[^/]*")
+		case c == '?':
+			b.WriteString("[^/]")
+			i++
+		case c == '[':
+			cls, n, ok := bracket(g[i:])
+			if !ok {
+				b.WriteString(regexp.QuoteMeta("["))
+				i++
+				continue
+			}
+			b.WriteString(cls)
+			i += n
+		case c == '\\' && i+1 < len(g):
+			b.WriteString(regexp.QuoteMeta(g[i+1 : i+2]))
+			i += 2
+		default:
+			b.WriteString(regexp.QuoteMeta(g[i : i+1]))
+			i++
+		}
+	}
+	return b.String(), true
+}
+
+// bracket converts a [...] class; it never matches "/".
+func bracket(s string) (string, int, bool) {
+	i := 1
+	var b strings.Builder
+	b.WriteString("[")
+	if i < len(s) && (s[i] == '!' || s[i] == '^') {
+		b.WriteString("^/")
+		i++
+	}
+	first := true
+	for i < len(s) {
+		c := s[i]
+		if c == ']' && !first {
+			b.WriteString("]")
+			return b.String(), i + 1, true
+		}
+		first = false
+		switch c {
+		case '\\':
+			if i+1 < len(s) {
+				b.WriteString(regexp.QuoteMeta(s[i+1 : i+2]))
+				i += 2
+				continue
+			}
+		case '[', ']', '^':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+			i++
+			continue
+		}
+		b.WriteByte(c)
+		i++
+	}
+	return "", 0, false
+}
+
+// match reports whether the pattern matches p (relative to the space root). The result is only
+// meaningful when it matched; negate tells include from exclude.
+func (p pattern) match(rel string, isDir bool) bool {
+	if p.dirOnly && !isDir {
+		return false
+	}
+	if p.domain != "" {
+		if !strings.HasPrefix(rel, p.domain+"/") {
+			return false
+		}
+		rel = rel[len(p.domain)+1:]
+	}
+	if !p.anchored {
+		rel = baseOf(rel)
+	}
+	return p.re.MatchString(rel)
+}
+
+// lastMatch returns the decision of the last matching pattern: 1 exclude, -1 include, 0 none.
+func lastMatch(ps []pattern, rel string, isDir bool) int {
+	for i := len(ps) - 1; i >= 0; i-- {
+		if ps[i].match(rel, isDir) {
+			if ps[i].negate {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}

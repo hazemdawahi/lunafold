@@ -1,0 +1,598 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// spaceRoot returns the local root of spaceID.
+func (e *Engine) spaceRoot(spaceID string) (string, bool) {
+	for _, sp := range e.spaces() {
+		if sp.SpaceID == spaceID {
+			return sp.Path, true
+		}
+	}
+	return "", false
+}
+
+// ---- acquire (handoff.md §2.2) ----
+
+// acquire runs A2–A6 for a grant already acked (A1).
+func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation) {
+	ctx := s.ctx
+	e := s.e
+	me := e.deviceID()
+	granted := contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle, FromDeviceID: &me}
+	if cont != nil {
+		granted = *cont
+	}
+	fail := func(err error) {
+		s.mu.Lock()
+		epoch, acquiring := s.epoch, s.phase == phaseAcquiring
+		s.mu.Unlock()
+		if ctx.Err() != nil || !acquiring {
+			return // released, lost or fenced meanwhile
+		}
+		e.log.Warn("acquire failed", "sessionId", s.id, "code", string(contract.CodeOf(err)))
+		if contract.IsCode(err, contract.CodeOpenInTerminal) {
+			// CR-5 (agents.md §4.4): an unwrapped terminal has the session open here. Register it as
+			// attached first, then release with the granted continuation and no session.error: the
+			// router pauses it (open_in_stale_terminal, modes.md §3.2).
+			e.registerSession(ctx, s.id)
+			s.releaseWithFrom(granted, &from)
+			return
+		}
+		e.sessionError(ctx, s.id, epoch, err)
+		// A holder that never reported state releases with what it was granted (modes.md §5.2 item 8).
+		s.releaseWithFrom(granted, &from)
+	}
+	if e.d.SpaceCheck != nil && s.spaceID != "" {
+		if err := e.d.SpaceCheck(s.spaceID); err != nil {
+			fail(err)
+			return
+		}
+	}
+	if err := e.syncTo(ctx, from); err != nil {
+		fail(err)
+		return
+	}
+	// One local writer (CR-5): a wrapped terminal with the session open ends its child first.
+	e.wrappers.stopChildren(s.id, "kind_switch")
+	s.mu.Lock()
+	epoch, last := s.epoch, s.lastHolder
+	s.mu.Unlock()
+	if e.d.Agent != nil {
+		if err := e.d.Agent.PrepareSession(ctx, s.id, epoch, from, last); err != nil {
+			fail(err)
+			return
+		}
+	}
+	if e.d.Prepare != nil {
+		if err := e.d.Prepare(ctx); err != nil {
+			fail(err)
+			return
+		}
+	}
+	if _, err := s.resumeAgent(ctx); err != nil {
+		fail(err)
+		return
+	}
+	s.mu.Lock()
+	ready := s.phase == phaseAcquiring
+	if ready {
+		s.phase = phaseReady
+	}
+	revoked := s.revokeEnd != nil
+	s.mu.Unlock()
+	if !ready {
+		return
+	}
+	if revoked {
+		// lease.revoke {turn_end} arrived while acquiring: hand the granted continuation on.
+		s.releaseWithFrom(granted, &from)
+		return
+	}
+	s.continueAfter(granted)
+}
+
+// syncTo is A2: pull until the agent namespace and every space reached from, failing with
+// sync_timeout after handoffSyncStallMs without progress.
+func (e *Engine) syncTo(ctx context.Context, from contract.ResumeFrom) error {
+	stall := e.d.Timing.HandoffSyncStall
+	if e.d.Agent != nil && from.AgentSeq > 0 {
+		last, lastProgress := int64(-1), e.now()
+		for {
+			seq, err := e.d.Agent.Apply(ctx)
+			if err != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if seq >= from.AgentSeq {
+				break
+			}
+			if seq > last {
+				last, lastProgress = seq, e.now()
+			} else if e.now().Sub(lastProgress) >= stall {
+				return contract.Errorf(contract.CodeSyncTimeout, "agent state stuck at %d, need %d", last, from.AgentSeq)
+			}
+			if err := e.sleep(ctx, time.Second); err != nil {
+				return err
+			}
+		}
+	}
+	for ns, seq := range from.SpaceSeqs {
+		if err := e.waitSpace(ctx, ns, seq, stall); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// waitSpace waits until ns reached seq. Progress is a newer applied seq or a changed download
+// byte count (a large blob moves no seq for a long time); a full disk fails at once.
+func (e *Engine) waitSpace(ctx context.Context, ns string, seq int64, stall time.Duration) error {
+	if e.d.Syncer == nil || seq <= 0 {
+		return nil
+	}
+	last, lastBytes, lastProgress := e.d.Syncer.AppliedSeq(ns), e.d.Syncer.DownloadedBytes(ns), e.now()
+	for {
+		if last >= seq {
+			return nil
+		}
+		wctx, cancel := e.withTimeout(ctx, time.Second)
+		err := e.d.Syncer.WaitApplied(wctx, ns, seq)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if contract.IsCode(err, contract.CodeInsufficientStorage) {
+			return SpaceTooLarge(ns)
+		}
+		// A1 may decide only now (its first listing) that the space is too large to materialize.
+		if e.d.SpaceCheck != nil {
+			if err := e.d.SpaceCheck(ns); err != nil {
+				return err
+			}
+		}
+		cur, bytes := e.d.Syncer.AppliedSeq(ns), e.d.Syncer.DownloadedBytes(ns)
+		if cur > last || bytes != lastBytes {
+			last, lastBytes, lastProgress = max(cur, last), bytes, e.now()
+		} else if e.now().Sub(lastProgress) >= stall {
+			return contract.Errorf(contract.CodeSyncTimeout, "space %s stuck at %d, need %d", ns, last, seq)
+		}
+	}
+}
+
+// SpaceTooLarge is the session.error of a space the machine cannot hold (modes.md §3.2
+// space_too_large): the router pauses the session instead of retrying it.
+func SpaceTooLarge(spaceID string) *contract.Error {
+	return contract.NewError(contract.CodeInsufficientStorage, "the space is larger than machineSpaceMaxPercent of the machine volume").
+		WithDetails(map[string]any{"limitName": "machineSpaceMaxPercent", "spaceId": spaceID})
+}
+
+// ---- release (handoff.md §2.1) ----
+
+// release cuts the running turn when cut is set; budget 0 means no budget.
+func (s *session) release(reason contract.ContinuationReason, budget time.Duration, cut bool) {
+	me := s.e.deviceID()
+	c := contract.Continuation{Needed: false, Reason: reason, TurnState: contract.TurnIdle, FromDeviceID: &me}
+	s.releaseWith(c, budget, cut)
+}
+
+// releaseWith runs R1–R6 once per epoch. base is the continuation when no turn is cut.
+func (s *session) releaseWith(base contract.Continuation, budget time.Duration, cut bool) {
+	s.relOnce.Do(func() { s.doRelease(base, budget, cut, nil) })
+	<-s.done
+}
+
+// releaseWithFrom releases a session that never reached session.state, with the granted
+// resumeFrom (modes.md §5.2 item 8).
+func (s *session) releaseWithFrom(c contract.Continuation, from *contract.ResumeFrom) {
+	s.relOnce.Do(func() { s.doRelease(c, 0, false, from) })
+	<-s.done
+}
+
+func (s *session) doRelease(base contract.Continuation, budget time.Duration, cut bool, fixedFrom *contract.ResumeFrom) {
+	e := s.e
+	start := e.now()
+	// R1: stop taking work.
+	s.mu.Lock()
+	switch s.phase {
+	case phaseDone:
+		s.mu.Unlock()
+		return
+	case phaseFenced:
+		s.mu.Unlock()
+		s.doReleaseFenced()
+		return
+	}
+	wasAcquiring := s.phase == phaseAcquiring
+	s.phase = phaseReleasing
+	s.stopIdleLocked()
+	t, ap := s.turn, s.agent
+	inputs := s.openInputsLocked()
+	epoch, spaceID := s.epoch, s.spaceID
+	touched := append([]string(nil), s.touched...)
+	granted, stateSent, grantedFrom := s.grantCont, s.stateSent, s.resumeFrom
+	s.mu.Unlock()
+	me := e.deviceID()
+	cont := base
+	if !stateSent && granted != nil && granted.Needed {
+		// The continuation was never consumed (modes.md §5.2 item 8): hand it on unchanged.
+		cont = *granted
+	}
+	if wasAcquiring && fixedFrom == nil {
+		fixedFrom = &grantedFrom
+	}
+	if cont.FromDeviceID == nil {
+		cont.FromDeviceID = &me
+	}
+	cutTurn := t != nil && cut
+	if cutTurn {
+		ts := contract.TurnMidTurn
+		if len(inputs) > 0 {
+			ts = contract.TurnAwaitingPermission
+		}
+		cutAt := e.now().UnixMilli()
+		tid := t.id
+		cont = contract.Continuation{Needed: true, Reason: base.Reason, TurnState: ts, TurnID: &tid, CutAt: &cutAt, FromDeviceID: &me}
+	}
+	bg := context.WithoutCancel(s.ctx)
+	var flushDeadline time.Time
+	if budget > 0 {
+		flushDeadline = start.Add(budget - e.d.Timing.R6Margin)
+	}
+	withDeadline := func(at time.Time) (context.Context, context.CancelFunc) { return e.withDeadline(bg, at) }
+	// R2 + R3, in parallel with the space part of R4.
+	stopDone := make(chan struct{})
+	go func() {
+		defer close(stopDone)
+		if cutTurn {
+			t.cut.Store(true)
+			if ap != nil {
+				_ = ap.acp.Cancel(s.id)
+			}
+			s.waitTurn(t, inputs, e.d.Timing.AcpCancelWait)
+			ctx, cancel := withDeadline(flushDeadline)
+			_ = e.emit(ctx, s.id, epoch, e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndHandoff}))
+			cancel()
+		}
+		if ap != nil {
+			s.stopAgent(ap)
+		}
+		s.mu.Lock()
+		if s.agent == ap {
+			s.agent = nil
+		}
+		s.mu.Unlock()
+	}()
+	type spaceResult struct {
+		seq int64
+		err error
+	}
+	spaceCh := make(chan spaceResult, 1)
+	go func() {
+		if e.d.Syncer == nil || spaceID == "" {
+			spaceCh <- spaceResult{}
+			return
+		}
+		ctx, cancel := withDeadline(flushDeadline)
+		defer cancel()
+		// A device that stalled past the router's revoke deadline reads the revoke late: its edits
+		// are no holder's commits then but Syncer.OnLeaseLost's conflict copies (state.md §8.2).
+		if !e.d.Leases.Confirm(ctx, s.id, epoch) {
+			spaceCh <- spaceResult{err: contract.NewError(contract.CodeNotLeaseHolder, "the lease is not confirmed")}
+			return
+		}
+		// The cut turn's paths go out first (CR-7).
+		seq, err := e.d.Syncer.Flush(ctx, spaceID, touched...)
+		spaceCh <- spaceResult{seq, err}
+	}()
+	if budget > 0 {
+		half := e.d.Clock.NewTimer(budget / 2)
+		select {
+		case <-stopDone:
+		case <-half.C():
+			e.log.Warn("agent stop exceeded half the release budget", "sessionId", s.id)
+		}
+		half.Stop()
+	} else {
+		<-stopDone
+	}
+	// R4 (2)+(3): resume set, transcript tail and its canonical events.
+	var flush contract.FlushResult
+	var flushErr error
+	if e.d.Agent != nil {
+		ctx, cancel := withDeadline(flushDeadline)
+		flush, flushErr = e.d.Agent.FlushSession(ctx, s.id, epoch)
+		if flushErr == nil {
+			// The flush uploaded the resume set. The router learns the new stateSync before the
+			// release: a session it still holds as metadata would otherwise wait for an upload
+			// request this device, going to sleep, may never answer (modes.md §4).
+			e.registerSession(ctx, s.id)
+		}
+		cancel()
+		if flushErr != nil {
+			e.log.Warn("session flush failed", "sessionId", s.id, "code", string(contract.CodeOf(flushErr)))
+		}
+	}
+	var space spaceResult
+	spaceDone := false
+	if flushDeadline.IsZero() {
+		space, spaceDone = <-spaceCh, true
+	} else {
+		wait := flushDeadline.Sub(e.now())
+		if wait < 0 {
+			wait = 0
+		}
+		timer := e.d.Clock.NewTimer(wait)
+		select {
+		case space = <-spaceCh:
+			spaceDone = true
+		case <-timer.C():
+		}
+		timer.Stop()
+	}
+	spaceOK := spaceDone && space.err == nil
+	// R5.
+	rf := contract.ResumeFrom{AgentSeq: flush.AgentSeq, SpaceSeqs: map[string]int64{}, Transcript: flush.Transcript}
+	if flushErr != nil || flush.AgentSeq == 0 {
+		rf.AgentSeq = e.agentApplied()
+	}
+	if spaceID != "" {
+		if spaceOK && space.seq > 0 {
+			rf.SpaceSeqs[spaceID] = space.seq
+		} else if e.d.Syncer != nil {
+			rf.SpaceSeqs[spaceID] = e.d.Syncer.AppliedSeq(spaceID)
+		}
+	}
+	if fixedFrom != nil {
+		rf = *fixedFrom
+	}
+	if spaceID != "" {
+		// pendingPaths (handoff.md §2.1 R4): the touched paths only when the flush did not finish,
+		// plus the flush's conflict copies and lock-blocked paths in any case. A continuation
+		// handed on unchanged keeps the paths it came with.
+		pending := append([]string(nil), cont.PendingPaths...)
+		if !spaceOK {
+			f := false
+			cont.SpaceComplete = &f
+			pending = append(pending, touched...)
+		}
+		if e.d.Syncer != nil {
+			pending = append(pending, e.d.Syncer.PendingPaths(spaceID)...)
+		}
+		cont.PendingPaths = pendingPathsOf(pending)
+	}
+	// R6: send until acked or the budget ends.
+	e.sendRelease(s.id, epoch, cont, rf, start, budget)
+	e.d.Leases.Released(s.id, epoch)
+	s.finish()
+}
+
+// pendingPathsOf is continuation.pendingPaths: the first maxPendingPaths of the sorted set.
+func pendingPathsOf(paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	out := slices.Clone(paths)
+	slices.Sort(out)
+	out = slices.Compact(out)
+	if len(out) > maxPendingPaths {
+		out = out[:maxPendingPaths]
+	}
+	return out
+}
+
+// agentApplied is the applied seq of the agent namespace (R5 fallback).
+func (e *Engine) agentApplied() int64 {
+	if e.d.Agent == nil || e.d.Adapter == nil {
+		return 0
+	}
+	ns := contract.AgentNamespace(e.d.Adapter.Kind())
+	for _, st := range e.d.Agent.Status() {
+		if st.Namespace == ns {
+			return st.AppliedSeq
+		}
+	}
+	return 0
+}
+
+// sendRelease is R6: lease.release, resent until acked; with a budget it gives up at its end
+// (the lease then expires and the next holder starts from what was committed). It returns nil
+// once the router acked the release.
+func (e *Engine) sendRelease(sid string, epoch int64, cont contract.Continuation, rf contract.ResumeFrom, start time.Time, budget time.Duration) error {
+	ctx := context.WithoutCancel(e.runCtx())
+	var end time.Time
+	if budget > 0 {
+		end = start.Add(budget)
+	}
+	for {
+		cctx, cancel := e.withDeadline(ctx, end)
+		res, err := e.callRelease(cctx, &contract.LeaseReleaseMsg{SessionID: sid, Epoch: epoch, Continuation: cont, ResumeFrom: rf})
+		cancel()
+		if err == nil {
+			if res.Stale {
+				e.log.Info("release was stale", "sessionId", sid, "epoch", epoch)
+			}
+			return nil
+		}
+		if !contract.IsCode(err, contract.CodeUnavailable) && !contract.IsCode(err, contract.CodeInternal) && !asContractError(err).Retryable {
+			e.log.Warn("release refused", "sessionId", sid, "code", string(contract.CodeOf(err)))
+			return err
+		}
+		if budget > 0 && !e.now().Before(start.Add(budget)) {
+			e.log.Warn("release budget ended before the ack; the lease will expire", "sessionId", sid)
+			return err
+		}
+		if err := e.sleep(ctx, e.d.Timing.ReleaseRetry); err != nil {
+			return err
+		}
+	}
+}
+
+// callRelease sends lease.release; an ack whose result is missing, null or {} is a normal
+// release, {stale: true} a stale one (stream.md §5).
+func (e *Engine) callRelease(ctx context.Context, m *contract.LeaseReleaseMsg) (contract.LeaseReleaseResult, error) {
+	var res contract.LeaseReleaseResult
+	raw, err := e.d.Router.Call(ctx, m)
+	if err != nil || contract.RawIsNull(raw) {
+		return res, err
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return res, contract.NewError(contract.CodeInvalidMessage, "lease.release: "+err.Error())
+	}
+	return res, nil
+}
+
+// ---- loss, fencing ----
+
+// stopDriving reacts to a lost or self-fenced lease (modes.md §5.5): cancel the turn, answer open
+// inputs cancelled, stop the agent. A fenced session stays known until welcome decides.
+func (s *session) stopDriving(fenced bool) {
+	s.mu.Lock()
+	if s.phase == phaseDone || s.phase == phaseFenced || s.phase == phaseReleasing {
+		// A running release ends by itself: its lease.release is refused and it finishes.
+		s.mu.Unlock()
+		return
+	}
+	t, ap := s.turn, s.agent
+	if t != nil {
+		t.cut.Store(true)
+		if fenced {
+			ts := contract.TurnMidTurn
+			if len(s.inputs) > 0 {
+				ts = contract.TurnAwaitingPermission
+			}
+			me := s.e.deviceID()
+			cutAt := s.e.now().UnixMilli()
+			tid := t.id
+			s.fenceCut = &contract.Continuation{Needed: true, Reason: contract.ContinuationSelfFence, TurnState: ts, TurnID: &tid, CutAt: &cutAt, FromDeviceID: &me}
+		}
+	}
+	s.stopIdleLocked()
+	if fenced {
+		s.phase = phaseFenced
+	} else {
+		s.phase = phaseDone
+	}
+	s.mu.Unlock()
+	if ap != nil {
+		_ = ap.acp.Cancel(s.id)
+		go s.stopAgent(ap)
+	}
+	if !fenced {
+		s.finish()
+	}
+}
+
+// releaseFenced releases a self-fenced lease still listed in welcome (IM-10).
+func (s *session) releaseFenced() {
+	s.relOnce.Do(s.doReleaseFenced)
+	<-s.done
+}
+
+func (s *session) doReleaseFenced() {
+	s.mu.Lock()
+	epoch := s.epoch
+	c := s.fenceCut
+	s.mu.Unlock()
+	me := s.e.deviceID()
+	cont := contract.Continuation{Needed: false, Reason: contract.ContinuationSelfFence, TurnState: contract.TurnIdle, FromDeviceID: &me}
+	if c != nil {
+		cont = *c
+	}
+	s.e.sendRelease(s.id, epoch, cont, s.e.appliedFrom(s.spaceID), s.e.now(), 0)
+	s.e.d.Leases.Released(s.id, epoch)
+	s.finish()
+}
+
+// appliedFrom builds a ResumeFrom from what this device applied (no new commits).
+func (e *Engine) appliedFrom(spaceID string) contract.ResumeFrom {
+	rf := contract.ResumeFrom{AgentSeq: e.agentApplied(), SpaceSeqs: map[string]int64{}}
+	if spaceID != "" && e.d.Syncer != nil {
+		rf.SpaceSeqs[spaceID] = e.d.Syncer.AppliedSeq(spaceID)
+	}
+	return rf
+}
+
+// releaseBare releases a lease this device holds without a running session (unknown after a
+// restart, TUI leases).
+func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, spaceID string, budget time.Duration) {
+	start := e.now()
+	if e.d.Agent != nil {
+		var flushEnd time.Time
+		if budget > 0 {
+			flushEnd = start.Add(budget - e.d.Timing.R6Margin)
+		}
+		ctx, cancel := e.withDeadline(context.WithoutCancel(e.runCtx()), flushEnd)
+		if spaceID != "" && e.d.Syncer != nil {
+			_, _ = e.d.Syncer.Flush(ctx, spaceID)
+		}
+		flush, err := e.d.Agent.FlushSession(ctx, l.SessionID, l.Epoch)
+		cancel()
+		rf := e.appliedFrom(spaceID)
+		if err == nil && flush.AgentSeq > 0 {
+			rf.AgentSeq, rf.Transcript = flush.AgentSeq, flush.Transcript
+		}
+		e.sendRelease(l.SessionID, l.Epoch, cont, rf, start, budget)
+	} else {
+		e.sendRelease(l.SessionID, l.Epoch, cont, e.appliedFrom(spaceID), start, budget)
+	}
+	e.d.Leases.Released(l.SessionID, l.Epoch)
+}
+
+// releaseAll releases every held lease in parallel (sleep, shutdown, drain).
+func (e *Engine) releaseAll(reason contract.ContinuationReason, budget time.Duration) {
+	e.mu.Lock()
+	sessions := make([]*session, 0, len(e.sessions))
+	for _, s := range e.sessions {
+		sessions = append(sessions, s)
+	}
+	e.mu.Unlock()
+	var wg sync.WaitGroup
+	held := map[string]bool{}
+	for _, s := range sessions {
+		held[s.id] = true
+		wg.Add(1)
+		go func(s *session) {
+			defer wg.Done()
+			s.release(reason, budget, true)
+		}(s)
+	}
+	me := e.deviceID()
+	for _, h := range e.d.Leases.HeldForHello() {
+		if held[h.SessionID] {
+			continue
+		}
+		l, ok := e.d.Leases.Lease(h.SessionID)
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		go func(l contract.Lease) {
+			defer wg.Done()
+			if l.Kind == contract.RunnerTUI {
+				e.releaseTUI(l, reason, budget)
+				return
+			}
+			e.releaseBare(l, contract.Continuation{Needed: false, Reason: reason, TurnState: contract.TurnIdle, FromDeviceID: &me}, "", budget)
+		}(l)
+	}
+	wg.Wait()
+}
+
+func cwdAbs(root, rel string) string {
+	if rel == "" {
+		return root
+	}
+	return filepath.Join(root, filepath.FromSlash(rel))
+}

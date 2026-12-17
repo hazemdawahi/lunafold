@@ -1,0 +1,59 @@
+{
+  "v": 1,
+  "type": "welcome",
+  "ts": 1797431405000,
+  "replyTo": "h-1",
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "deviceName": "cloud",
+  "kind": "machine",
+  "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+  "serverTime": 1797431405012,
+  "protocol": 1,
+  "routerVersion": "0.1.0",
+  "settings": {
+    "mode": "auto",
+    "pathMode": "mirror",
+    "sessionRecentDays": 14,
+    "massDeleteMinFiles": 50,
+    "massDeletePercent": 30,
+    "historyRetentionDays": 30,
+    "webdavLockTimeoutDefaultS": 600,
+    "storageBudgetBytes": 107374182400,
+    "awaitingInputMaxS": 3600,
+    "turnMaxDurationS": 14400,
+    "machineDailyRunMaxS": 43200,
+    "apiSpendDailyMaxUsd": 25,
+    "machineSize": "small",
+    "machineRegion": null
+  },
+  "caps": {
+    "plan": "paid",
+    "webdavPutMaxBytes": 100000000,
+    "downloadMaxChunkReads": 45000,
+    "zipMaxChunkReads": 45000,
+    "blobBatchMaxCount": 256,
+    "blobMissingQueryMax": 1000,
+    "workerCpuMs": 60000
+  },
+  "spaces": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "name": "Projects",
+      "davName": "Projects",
+      "caseInsensitive": true,
+      "createdAt": 1797000000000,
+      "headSeq": 43,
+      "trackedFiles": 1200,
+      "totalBytes": 734003200
+    }
+  ],
+  "leases": [],
+  "heads": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 43, "agt_claude": 118 },
+  "laptopPaths": {
+    "home": "/Users/sam",
+    "spaces": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": "/Users/sam/Projects" },
+    "tmpRoot": "/private/tmp/claude-501",
+    "claudeConfigDir": "/Users/sam/.claude",
+    "uid": 501
+  }
+}

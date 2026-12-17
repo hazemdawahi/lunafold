@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "type": "lease.release",
+  "id": "m-000022",
+  "ts": 1797431405000,
+  "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "epoch": 4,
+  "continuation": {
+    "needed": false,
+    "reason": "none",
+    "turnState": "mid_turn",
+    "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+    "cutAt": 1797431400000,
+    "fromDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d"
+  },
+  "resumeFrom": { "agentSeq": 118, "spaceSeqs": {}, "transcript": null }
+}

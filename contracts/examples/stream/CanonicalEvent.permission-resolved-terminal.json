@@ -1,0 +1,15 @@
+{
+  "seq": 116,
+  "eventKey": "perm:per_01m9zm4j1023cc1e44xz2renc7:resolved",
+  "type": "permission.resolved",
+  "ts": 1797431364000,
+  "contentHash": "257dc54544fa6c9be5dad0078ba83b35c20b2ccf1c9e2bcf9b45558c2a5ace1d",
+  "data": {
+    "requestId": "per_01m9zm4j1023cc1e44xz2renc7",
+    "outcome": { "outcome": "cancelled" },
+    "by": "terminal",
+    "principal": null
+  },
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "epoch": 3
+}

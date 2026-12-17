@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "type": "session.state",
+  "id": "m-000025",
+  "ts": 1797431350000,
+  "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "epoch": 4,
+  "state": "awaiting_permission",
+  "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+  "snapshot": {
+    "usage": { "used": 53210, "size": 200000, "costUsd": 0.42 },
+    "agentModes": {
+      "currentModeId": "default",
+      "availableModes": [
+        { "id": "default", "name": "Default" },
+        { "id": "acceptEdits", "name": "Accept Edits" },
+        { "id": "plan", "name": "Plan Mode" }
+      ]
+    },
+    "title": "Fix the sync debounce"
+  }
+}

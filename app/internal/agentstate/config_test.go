@@ -1,0 +1,181 @@
+package agentstate_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+func TestConfigAndSharedClasses(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+	mac := w.device(t, contract.DeviceMachine, machineID, "cloud", "work/app")
+	writeFile(t, filepath.Join(lap.cfg, "settings.json"), `{"apiKeyHelper":"/bin/get-key","env":{"ANTHROPIC_API_KEY":"sk-ant-api03-FAKEFAKEFAKE","FOO":"bar"},"permissions":{"allow":["Bash(ls)"]},"statusLine":{"command":"`+lap.home+`/bin/status"}}`)
+	writeFile(t, filepath.Join(lap.cfg, "CLAUDE.md"), "be brief\n")
+	writeFile(t, filepath.Join(lap.cfg, "agent-memory", "notes.md"), "remember this\n")
+	writeFile(t, filepath.Join(lap.cfg, "projects", lap.a.ProjectDirName(lap.space), "memory", "MEMORY.md"), "project memory\n")
+	if err := lap.s.SyncConfig(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	settings, ok := w.stored(t, "config/settings.json")
+	if !ok || strings.Contains(settings, "apiKeyHelper") || strings.Contains(settings, "ANTHROPIC_API_KEY") ||
+		strings.Contains(settings, "FAKEFAKE") || !strings.Contains(settings, `"@@LF_HOME@@/bin/status"`) {
+		t.Fatalf("stored settings = %q", settings)
+	}
+	var red contract.Redactions
+	raw, _ := w.stored(t, "config/redactions.json")
+	if err := json.Unmarshal([]byte(raw), &red); err != nil {
+		t.Fatal(err)
+	}
+	var items []string
+	for _, it := range red.Items {
+		items = append(items, it.File+" "+it.KeyPath+" "+string(it.Reason))
+	}
+	if !slices.Contains(items, "settings.json /apiKeyHelper dropped_key") ||
+		!slices.Contains(items, "settings.json /env/ANTHROPIC_API_KEY credential_var") || strings.Contains(raw, "FAKEFAKE") {
+		t.Fatalf("redactions = %v", items)
+	}
+	for _, p := range []string{"config/CLAUDE.md", "agent-memory/notes.md", "memory/" + spaceID + "/_root/MEMORY.md"} {
+		if _, ok := w.stored(t, p); !ok {
+			t.Fatalf("%s not uploaded", p)
+		}
+	}
+	head := w.storage.Head(ns)
+	if err := lap.s.SyncConfig(ctx); err != nil || w.storage.Head(ns) != head {
+		t.Fatalf("unchanged config committed again: %v (head %d→%d)", err, head, w.storage.Head(ns))
+	}
+
+	// the machine materializes and merges; it keeps its own permissions
+	writeFile(t, filepath.Join(mac.cfg, "settings.json"), `{"permissions":{"allow":["Bash(make)"]}}`)
+	if _, err := mac.s.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var ms struct {
+		Permissions       struct{ Allow []string } `json:"permissions"`
+		StatusLine        struct{ Command string } `json:"statusLine"`
+		CleanupPeriodDays int64                    `json:"cleanupPeriodDays"`
+	}
+	b, err := os.ReadFile(filepath.Join(mac.cfg, "settings.json"))
+	if err != nil || json.Unmarshal(b, &ms) != nil {
+		t.Fatalf("machine settings: %s, %v", b, err)
+	}
+	if !slices.Contains(ms.Permissions.Allow, "Bash(ls)") || !slices.Contains(ms.Permissions.Allow, "Bash(make)") ||
+		ms.StatusLine.Command != mac.home+"/bin/status" || ms.CleanupPeriodDays < contract.HistoryRetentionDays {
+		t.Fatalf("machine settings = %+v", ms)
+	}
+	read := func(p string) string {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if read(filepath.Join(mac.cfg, "CLAUDE.md")) != "be brief\n" || read(filepath.Join(mac.cfg, "agent-memory", "notes.md")) != "remember this\n" ||
+		read(filepath.Join(mac.cfg, "projects", mac.a.ProjectDirName(mac.space), "memory", "MEMORY.md")) != "project memory\n" {
+		t.Fatal("config or shared files not materialized on the machine")
+	}
+
+	// both edit the same memory file: the laptop commits first, the machine's edit becomes a conflict copy
+	writeFile(t, filepath.Join(mac.cfg, "agent-memory", "notes.md"), "machine edit, longer\n")
+	writeFile(t, filepath.Join(lap.cfg, "agent-memory", "notes.md"), "laptop edit\n")
+	if err := lap.s.SyncConfig(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := mac.s.SyncConfig(ctx); err != nil {
+		t.Fatal(err)
+	}
+	copyPath := "agent-memory/notes (conflict from cloud 2026-12-01 100000).md"
+	if got, ok := w.stored(t, copyPath); !ok || got != "machine edit, longer\n" {
+		t.Fatalf("conflict copy = %q, %v (%v)", got, ok, w.storedUnder(t, "agent-memory/"))
+	}
+	if e, _ := w.storage.Entry(ns, copyPath); e.ConflictOf == nil || e.ConflictOf.Path != "agent-memory/notes.md" {
+		t.Fatalf("conflictOf = %+v", e.ConflictOf)
+	}
+	if read(filepath.Join(mac.cfg, "agent-memory", "notes.md")) != "laptop edit\n" {
+		t.Fatal("remote version not applied after the conflict copy")
+	}
+
+	// laptop deletes propagate for config and memory; the machine never uploads config
+	if err := os.Remove(filepath.Join(lap.cfg, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(lap.cfg, "agent-memory", "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := lap.s.SyncConfig(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"config/CLAUDE.md", "agent-memory/notes.md"} {
+		if _, ok := w.stored(t, p); ok {
+			t.Fatalf("%s not deleted", p)
+		}
+	}
+	writeFile(t, filepath.Join(mac.cfg, "settings.json"), `{"permissions":{"allow":["Bash(rm)"]}}`)
+	before, _ := w.stored(t, "config/settings.json")
+	if _, err := mac.s.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(mac.cfg, "CLAUDE.md"), filepath.Join(mac.cfg, "agent-memory", "notes.md")} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s not removed on the machine: %v", p, err)
+		}
+	}
+	if after, _ := w.stored(t, "config/settings.json"); after != before {
+		t.Fatal("the machine uploaded config")
+	}
+}
+
+// genAdapter is the Claude adapter with a fixed generated tool manifest.
+type genAdapter struct{ *claude.Adapter }
+
+func (genAdapter) Generate(_ context.Context, lp string) ([]byte, bool, error) {
+	return []byte(`{"generatedAt":1,"npmGlobals":[]}`), lp == claude.ManifestPath, nil
+}
+
+func TestGeneratedConfigFilesAreUploaded(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+	s, err := agentstate.NewSync(contract.AgentDeps{Storage: w.storage.As(laptopID, "MacBook"), Clock: w.clock,
+		Leases: lap.leases, Events: w.events, Tokenizer: lap.tok, Adapter: genAdapter{lap.a}, Role: contract.DeviceLaptop,
+		StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncConfig(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := w.stored(t, claude.ManifestPath); !ok || got != `{"generatedAt":1,"npmGlobals":[]}` {
+		t.Fatalf("manifest = %q, %v", got, ok)
+	}
+	head := w.storage.Head(ns)
+	if err := s.SyncConfig(ctx); err != nil || w.storage.Head(ns) != head {
+		t.Fatalf("unchanged manifest committed again: %v", err)
+	}
+}
+
+func TestConfigFailsClosedOnUnparsableSettings(t *testing.T) {
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+	writeFile(t, filepath.Join(lap.cfg, "settings.json"), `{"env":{"ANTHROPIC_API_KEY":"sk-ant-api03-FAKE"`)
+	err := lap.s.SyncConfig(context.Background())
+	if err == nil {
+		t.Fatal("unparsable settings.json was accepted")
+	}
+	if _, ok := w.stored(t, "config/settings.json"); ok {
+		t.Fatal("unsanitized settings.json uploaded")
+	}
+	if st := lap.s.Status(); st[0].LastError == nil {
+		t.Fatal("error not reported in status")
+	}
+}

@@ -1,0 +1,24 @@
+{
+  "name": "@lunafold/providers",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lunafold MachineProvider implementations: fly, own and local (contracts/machine.md §2-§6)",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
+    "test": "npm run typecheck && vitest run"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

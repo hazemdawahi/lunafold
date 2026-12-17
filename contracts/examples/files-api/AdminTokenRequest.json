@@ -1,0 +1,10 @@
+{
+  "requestId": "atr_01mb2k7q4r8s9t0v1w2x3y4z5c",
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "purpose": "lunafold machine rotate-token",
+  "userCode": "KQ7M-X4TP",
+  "verifyUrl": "https://lunafold-k3x9q2.sam.workers.dev/approve#atr_01mb2k7q4r8s9t0v1w2x3y4z5c",
+  "state": "pending",
+  "createdAt": 1797431405000,
+  "expiresAt": 1797432005000
+}

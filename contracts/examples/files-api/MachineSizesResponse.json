@@ -1,0 +1,41 @@
+{
+  "sizes": [
+    {
+      "id": "small",
+      "label": "Small: 2 shared CPUs, 4 GB",
+      "cpuKind": "shared",
+      "cpus": 2,
+      "memoryMb": 4096,
+      "regionMultiplier": 1,
+      "pricePerHourUsd": 0.0353,
+      "pricePerMonthUsd": 25.39,
+      "available": true,
+      "unavailableReason": null
+    },
+    {
+      "id": "medium",
+      "label": "Medium: 2 performance CPUs, 4 GB",
+      "cpuKind": "performance",
+      "cpus": 2,
+      "memoryMb": 4096,
+      "regionMultiplier": 1,
+      "pricePerHourUsd": 0.0917,
+      "pricePerMonthUsd": 66,
+      "available": true,
+      "unavailableReason": null
+    },
+    {
+      "id": "large",
+      "label": "Large: 4 performance CPUs, 8 GB",
+      "cpuKind": "performance",
+      "cpus": 4,
+      "memoryMb": 8192,
+      "regionMultiplier": 1,
+      "pricePerHourUsd": 0.1833,
+      "pricePerMonthUsd": 132.01,
+      "available": true,
+      "unavailableReason": null
+    }
+  ],
+  "current": "small"
+}

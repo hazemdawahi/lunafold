@@ -1,0 +1,186 @@
+// The router of the machine image tests: the real router under `wrangler dev` (local mode, https) with the owner set
+// up through the e2e harness library (bootstrap with an own machine, setup code, passkey), reachable from containers
+// at https://host.docker.internal:<port> (Docker Desktop forwards that name to the host's loopback; on Linux, give the
+// container --add-host host.docker.internal:host-gateway). The router keeps running and answers one JSON command per
+// stdin line until stdin closes.
+//
+//   node machine/test/router/fixture.ts <state dir> <port> <inspector port>
+//
+// stdout, one JSON line each: {"ready": Info} once, then {"id", "result"} or {"id", "error"} per command
+// {"id", "op", "args"}. The router logs to <state dir>/router.log. Every token here belongs to this throwaway router.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { deviceHello } from "../../../e2e/src/device-probe.ts";
+import { requestJson } from "../../../e2e/src/http.ts";
+import { newBootstrapToken, Phone, type BootstrapResult } from "../../../e2e/src/phone.ts";
+import { startRouter, type RouterInstance } from "../../../e2e/src/router.ts";
+import { trustCa } from "../../../e2e/src/tls.ts";
+
+/** The name containers use for the host (Docker Desktop; host-gateway on Linux). */
+const CONTAINER_HOST = "host.docker.internal";
+
+interface Info {
+  url: string;
+  containerUrl: string;
+  caFile: string;
+  spaceId: string;
+  davName: string;
+  laptopDeviceId: string;
+}
+
+type Args = Record<string, unknown>;
+
+/** A CA (valid 2 days) and a server certificate for localhost, the loopback addresses and CONTAINER_HOST. */
+function makeCertificates(dir: string): { caFile: string; caPem: string; keyPath: string; certPath: string } {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const caKey = join(dir, "ca.key");
+  const caFile = join(dir, "ca.pem");
+  const keyPath = join(dir, "server.key");
+  const certPath = join(dir, "server.pem");
+  const csr = join(dir, "server.csr");
+  const caExt = join(dir, "ca.ext");
+  const ext = join(dir, "server.ext");
+  writeFileSync(caExt, "[req]\ndistinguished_name = dn\nx509_extensions = v3_ca\nprompt = no\n[dn]\nCN = Lunafold image test CA\n" +
+    "[v3_ca]\nbasicConstraints = critical, CA:TRUE\nkeyUsage = critical, keyCertSign, cRLSign\nsubjectKeyIdentifier = hash\n");
+  writeFileSync(ext, "basicConstraints = critical, CA:FALSE\nkeyUsage = critical, digitalSignature, keyEncipherment\n" +
+    `extendedKeyUsage = serverAuth\nsubjectAltName = DNS:localhost, DNS:${CONTAINER_HOST}, IP:127.0.0.1, IP:::1\n` +
+    "subjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid\n");
+  const openssl = (args: string[]): void => {
+    execFileSync("openssl", args, { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+  };
+  openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", caKey, "-out", caFile, "-days", "2", "-config", caExt]);
+  openssl(["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", keyPath, "-out", csr, "-subj", "/CN=localhost"]);
+  openssl(["x509", "-req", "-in", csr, "-CA", caFile, "-CAkey", caKey, "-CAcreateserial", "-days", "2", "-sha256", "-extfile", ext, "-out", certPath]);
+  return { caFile, caPem: readFileSync(caFile, "utf8"), keyPath, certPath };
+}
+
+function str(args: Args, key: string): string {
+  const v = args[key];
+  if (typeof v !== "string" || v === "") throw new Error(`argument ${key} must be a non-empty string`);
+  return v;
+}
+
+class Fixture {
+  readonly router: RouterInstance;
+  readonly phone: Phone;
+  readonly boot: BootstrapResult;
+  readonly caPem: string;
+
+  constructor(router: RouterInstance, phone: Phone, boot: BootstrapResult, caPem: string) {
+    this.router = router;
+    this.phone = phone;
+    this.boot = boot;
+    this.caPem = caPem;
+  }
+
+  async run(op: string, args: Args): Promise<unknown> {
+    const p = this.phone;
+    switch (op) {
+      case "enrollmentCode":
+        return { code: (await p.createEnrollmentCode(this.boot.admin.token, "image-machine")).code };
+      case "machineToken": {
+        // A fresh machine device token, as a runner gets it by enrolling (auth.md §6).
+        const code = (await p.createEnrollmentCode(this.boot.admin.token, "image-machine")).code;
+        const res = await requestJson<{ token: string }>(`${this.router.url}/v1/enroll`, {
+          body: { code, appVersion: "0.0.0", os: "linux", arch: process.arch === "arm64" ? "arm64" : "amd64" },
+        });
+        return { token: res.body.token };
+      }
+      case "setMode": {
+        const mode = str(args, "mode");
+        if (mode !== "auto" && mode !== "laptop" && mode !== "cloud") throw new Error(`mode ${mode}`);
+        await p.setMode(mode);
+        return {};
+      }
+      case "laptopHello": {
+        // The primary laptop's hello with its PathProfile: the machine's mirror layout comes from it (machine.md §1.3).
+        const home = str(args, "home");
+        const space = str(args, "spacePath");
+        const f = await deviceHello(this.router.url, this.boot.laptop.token, this.caPem, {
+          role: "laptop", appVersion: "0.0.0", os: "darwin", arch: "arm64", pathMode: null,
+          paths: { home, spaces: { [this.boot.space.spaceId]: space }, tmpRoot: "/private/tmp/claude-501", claudeConfigDir: `${home}/.claude`, uid: 501 },
+        });
+        return { type: f.type };
+      }
+      case "createSession":
+        return p.createSession(this.boot.space.spaceId, str(args, "prompt"));
+      case "sessionRequest":
+        return p.sessionRequest(str(args, "requestId"));
+      case "session":
+        return p.session(str(args, "sessionId"));
+      case "events":
+        return p.allEvents(str(args, "sessionId"));
+      case "machine":
+        return p.machine();
+      case "devices":
+        return p.devices();
+      case "files":
+        return [...(await p.tree(this.boot.space.spaceId)).keys()].sort();
+      default:
+        throw new Error(`unknown op ${op}`);
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const [stateArg, portArg, inspectorArg] = process.argv.slice(2);
+  const port = Number(portArg);
+  const inspectorPort = Number(inspectorArg);
+  if (stateArg === undefined || !Number.isInteger(port) || !Number.isInteger(inspectorPort)) {
+    throw new Error("usage: fixture.ts <state dir> <port> <inspector port>");
+  }
+  const dir = resolve(stateArg);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const certs = makeCertificates(join(dir, "tls"));
+  trustCa(certs.caPem);
+  const bootstrap = newBootstrapToken();
+  const router = await startRouter({
+    dir: join(dir, "router"), logFile: join(dir, "router.log"), port, inspectorPort, host: "localhost",
+    keyPath: certs.keyPath, certPath: certs.certPath, bootstrapSha256: bootstrap.sha256,
+    vars: { LUNAFOLD_MACHINE_PROVIDER: "own" },
+  });
+  let closing: Promise<void> | null = null;
+  const close = (): Promise<void> => (closing ??= router.stop());
+  for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => void close().finally(() => process.exit(0)));
+  try {
+    const phone = new Phone(router.url, router.origin);
+    const boot = await phone.bootstrap(bootstrap.token, {
+      laptop: { name: "image-laptop", appVersion: "0.0.0", os: "darwin", arch: "arm64" },
+      space: { name: "Demo", caseInsensitive: true },
+      machine: { provider: "own", name: "image-machine" },
+    });
+    await phone.registerPasskey((await phone.mintSetupCode(boot.admin.token)).code, "image test phone");
+    const fx = new Fixture(router, phone, boot, certs.caPem);
+    const info: Info = {
+      url: router.url, containerUrl: router.url.replace("//localhost:", `//${CONTAINER_HOST}:`), caFile: certs.caFile,
+      spaceId: boot.space.spaceId, davName: boot.space.davName, laptopDeviceId: boot.laptop.device.deviceId,
+    };
+    process.stdout.write(`${JSON.stringify({ ready: info })}\n`);
+    const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+    for await (const line of lines) {
+      if (line.trim() === "") continue;
+      let id: unknown = null;
+      try {
+        const cmd = JSON.parse(line) as { id?: unknown; op?: unknown; args?: unknown };
+        id = cmd.id ?? null;
+        if (typeof cmd.op !== "string") throw new Error("a command needs an op");
+        const args = typeof cmd.args === "object" && cmd.args !== null ? (cmd.args as Args) : {};
+        process.stdout.write(`${JSON.stringify({ id, result: (await fx.run(cmd.op, args)) ?? null })}\n`);
+      } catch (err) {
+        process.stdout.write(`${JSON.stringify({ id, error: err instanceof Error ? err.message : String(err) })}\n`);
+      }
+    }
+  } finally {
+    await close();
+  }
+}
+
+main().then(
+  () => process.exit(0),
+  (err: unknown) => {
+    process.stderr.write(`fixture: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
+    process.exit(1);
+  },
+);

@@ -1,0 +1,33 @@
+package logsafe
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+func TestErrNamesNoPath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "Users", "sam", "secret-project")
+	_, openErr := os.Open(filepath.Join(dir, "missing.txt"))
+	linkErr := os.Rename(filepath.Join(dir, "a"), filepath.Join(dir, "b"))
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("runner: creating a mirror path: %w", openErr), "open: no such file or directory"},
+		{linkErr, "rename: no such file or directory"},
+		{os.NewSyscallError("prctl", os.ErrPermission), "prctl: permission denied"},
+		{contract.NewError(contract.CodeUnavailable, "router at "+dir+" down"), "unavailable"},
+		{fmt.Errorf("plain %s", dir), "internal"},
+		{nil, ""},
+	} {
+		got := Err(tc.err)
+		if got != tc.want || strings.Contains(got, "secret-project") {
+			t.Fatalf("Err(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}

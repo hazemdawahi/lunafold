@@ -1,0 +1,31 @@
+{
+  "v": 1,
+  "type": "session.events",
+  "id": "m-000042",
+  "ts": 1797431405000,
+  "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "epoch": 4,
+  "events": [
+    {
+      "eventKey": "turn:trn_01m9zm4e40jfg3debmm1py2yrx:end",
+      "type": "turn.ended",
+      "ts": 1797431404000,
+      "contentHash": "b56cc08987817e2462f2889bc15531f67baf10a96d8e645e6a4e25f2e537e528",
+      "data": {
+        "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+        "stopReason": "end_turn",
+        "error": null
+      }
+    },
+    {
+      "eventKey": "retract:01m9zm56h8wy8eb36fp69aq5pb",
+      "type": "retract",
+      "ts": 1797431405000,
+      "contentHash": "37ba22d3e577979dd748f3102e8372b00432de9946d478b28271692d6184b452",
+      "data": {
+        "eventKeys": ["msg:msg_01Hx3kP7vQwB2nR9tL5yZ8cD:0"],
+        "reason": "transcript_rewritten"
+      }
+    }
+  ]
+}

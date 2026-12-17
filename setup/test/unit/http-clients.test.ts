@@ -1,0 +1,225 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULTS, TOKEN_PREFIXES } from "../../src/contract.ts";
+import { ApiError, SetupError } from "../../src/errors.ts";
+import { cloudflareApi } from "../../src/io/cloudflare-api.ts";
+import { flyProvider } from "../../src/io/fly.ts";
+import { routerClient } from "../../src/io/router-client.ts";
+
+interface Call {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
+type Reply = { status?: number; json?: unknown; text?: string; headers?: Record<string, string> } | Error;
+
+function fakeFetch(handler: (c: Call) => Reply) {
+  const calls: Call[] = [];
+  const fetchFn = async (url: string, init: RequestInit): Promise<Response> => {
+    const c: Call = {
+      method: init.method ?? "GET",
+      url,
+      headers: { ...(init.headers as Record<string, string>) },
+      body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
+    };
+    calls.push(c);
+    const r = handler(c);
+    if (r instanceof Error) throw r;
+    const text = r.text ?? (r.json === undefined ? "" : JSON.stringify(r.json));
+    return new Response(text === "" ? null : text, { status: r.status ?? 200, headers: r.headers ?? {} });
+  };
+  return { fetchFn, calls };
+}
+
+const ok = (result: unknown): Reply => ({ json: { success: true, errors: [], result } });
+const cfErr = (status: number, code: number, message = "nope"): Reply => ({
+  status,
+  json: { success: false, errors: [{ code, message }], result: null },
+});
+const ACCT = "0123456789abcdef0123456789abcdef";
+const CF_TOKEN = "cf-test-token-not-real";
+
+describe("Cloudflare API client", () => {
+  it("sends the token as Bearer and unwraps the result envelope", async () => {
+    const f = fakeFetch(() => ok({ subdomain: "owner" }));
+    expect(await cloudflareApi(f.fetchFn, CF_TOKEN).getWorkersSubdomain(ACCT)).toBe("owner");
+    expect(f.calls[0]).toMatchObject({
+      method: "GET",
+      url: `https://api.cloudflare.com/client/v4/accounts/${ACCT}/workers/subdomain`,
+      headers: { authorization: `Bearer ${CF_TOKEN}` },
+    });
+  });
+
+  it("maps the error codes setup switches on", async () => {
+    const replies = new Map<string, Reply>([
+      ["/workers/subdomain", cfErr(404, 10007)],
+      ["/workers/subdomains/free", cfErr(400, 10032)],
+      ["/workers/subdomains/taken", cfErr(409, 10031)],
+      ["/workers/services/gone", cfErr(404, 10090)],
+      ["/r2/buckets", cfErr(409, 10073)],
+      ["/r2/buckets/missing", cfErr(404, 10006)],
+    ]);
+    const f = fakeFetch((c) => replies.get(c.url.replace(`https://api.cloudflare.com/client/v4/accounts/${ACCT}`, "")) ?? ok({}));
+    const api = cloudflareApi(f.fetchFn, CF_TOKEN);
+    expect(await api.getWorkersSubdomain(ACCT)).toBeNull();
+    expect(await api.subdomainAvailable(ACCT, "free")).toBe(true);
+    expect(await api.subdomainAvailable(ACCT, "taken")).toBe(false);
+    expect(await api.workerExists(ACCT, "gone")).toBe(false);
+    expect(await api.createBucket(ACCT, "lunafold-abc123")).toBe("exists");
+    expect(f.calls.at(-1)?.body).toEqual({ name: "lunafold-abc123" });
+    expect(await api.getBucket(ACCT, "missing")).toBeNull();
+  });
+
+  it("R2 not enabled surfaces as code 10042; 429 and 5xx are retryable with Retry-After", async () => {
+    const f = fakeFetch((c) =>
+      c.method === "POST" ? cfErr(403, 10042, "Please enable R2") : { status: 429, json: {}, headers: { "retry-after": "3" } },
+    );
+    const api = cloudflareApi(f.fetchFn, CF_TOKEN);
+    await expect(api.createBucket(ACCT, "b")).rejects.toMatchObject({ code: "10042", status: 403, retryable: false });
+    await expect(api.listBuckets(ACCT)).rejects.toMatchObject({ status: 429, retryable: true, retryAfterMs: 3000 });
+    const down = fakeFetch(() => ({ status: 502, text: "<html>bad gateway</html>" }));
+    await expect(cloudflareApi(down.fetchFn, CF_TOKEN).listBuckets(ACCT)).rejects.toMatchObject({ status: 502, code: null, retryable: true });
+    const net = fakeFetch(() => new TypeError("fetch failed"));
+    const e = await cloudflareApi(net.fetchFn, CF_TOKEN).listBuckets(ACCT).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ApiError);
+    expect(e).toMatchObject({ status: 0, retryable: true });
+  });
+
+  it("finds the zone by walking up the host's labels within the account", async () => {
+    const f = fakeFetch((c) => {
+      const name = new URL(c.url).searchParams.get("name");
+      return ok(name === "example.com" ? [{ id: "zone1", name: "example.com" }] : []);
+    });
+    const api = cloudflareApi(f.fetchFn, CF_TOKEN);
+    expect(await api.findZone(ACCT, "Files.Sub.Example.com")).toEqual({ id: "zone1", name: "example.com" });
+    expect(f.calls.map((c) => new URL(c.url).searchParams.get("name"))).toEqual(["files.sub.example.com", "sub.example.com", "example.com"]);
+    expect(new URL(f.calls[0]?.url ?? "").searchParams.get("account.id")).toBe(ACCT);
+    const none = fakeFetch(() => ok([]));
+    expect(await cloudflareApi(none.fetchFn, CF_TOKEN).findZone(ACCT, "a.b.c")).toBeNull();
+  });
+
+  it("R2 public access and Always Use HTTPS endpoints", async () => {
+    const f = fakeFetch((c) => {
+      if (c.url.endsWith("/domains/managed") && c.method === "GET") return ok({ enabled: true, domain: "pub-x.r2.dev" });
+      if (c.url.endsWith("/domains/custom")) return ok({ domains: [{ domain: "cdn.example.com" }] });
+      if (c.url.endsWith("/always_use_https") && c.method === "GET") return ok({ id: "always_use_https", value: "off" });
+      return ok({});
+    });
+    const api = cloudflareApi(f.fetchFn, CF_TOKEN);
+    expect(await api.getManagedDomain(ACCT, "b")).toEqual({ enabled: true, domain: "pub-x.r2.dev" });
+    await api.setManagedDomain(ACCT, "b", false);
+    expect(f.calls.at(-1)).toMatchObject({ method: "PUT", body: { enabled: false } });
+    expect(await api.listBucketCustomDomains(ACCT, "b")).toEqual(["cdn.example.com"]);
+    expect(await api.getAlwaysUseHttps("zone1")).toBe(false);
+    await api.setAlwaysUseHttps("zone1");
+    expect(f.calls.at(-1)).toMatchObject({
+      method: "PATCH",
+      url: "https://api.cloudflare.com/client/v4/zones/zone1/settings/always_use_https",
+      body: { value: "on" },
+    });
+  });
+});
+
+describe("Fly through providers/ FlyProvider (io/fly.ts)", () => {
+  it("builds the provider with the org token, app, machine and fetch, with its setup members", async () => {
+    const image = `ghcr.io/hazemdawahi/lunafold-machine:1.2.3@sha256:${"d".repeat(64)}`;
+    const seen: { url: string; auth: string | null }[] = [];
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(input), auth: new Headers(init?.headers).get("authorization") });
+      const machines = [{ id: "m1", name: "lunafold-runner", state: "stopped", region: "fra", config: { image, mounts: [{ volume: "vol_1", path: "/data" }] } }];
+      return new Response(JSON.stringify(machines), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const fly = flyProvider({ token: "FlyV1 fm2_test_not_real", plan: "free", app: "lunafold-abc123", machineId: "m1" }, fetchFn);
+    expect(await fly.findMachine()).toEqual({ machineId: "m1", region: "fra", image, volumeId: "vol_1", state: "stopped" });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toMatch(/^https:\/\/api\.machines\.dev\/v1\/apps\/lunafold-abc123\/machines(\?|$)/);
+    expect(seen[0]?.auth).toBe("FlyV1 fm2_test_not_real");
+    for (const m of ["orgs", "regions", "findApps", "createApp", "createVolume", "deleteVolume", "createMachine", "updateImage", "setSecrets", "updateForSecrets", "mintDeployToken", "destroy"] as const) {
+      expect(typeof fly[m]).toBe("function");
+    }
+  });
+});
+
+describe("router client", () => {
+  const UA = "lunafold/1.2.3 (darwin; arm64; laptop)";
+  const device = (prefix: string, id: string) => ({ device: { deviceId: id, name: "x" }, token: `${prefix}abc` });
+  const bootstrapAnswer = {
+    deploymentId: "dep_01j00000000000000000000001",
+    admin: { token: `${TOKEN_PREFIXES.admin}secret` },
+    space: { spaceId: "spc_01j00000000000000000000003", name: "notes" },
+    laptop: device(TOKEN_PREFIXES.device, "dev_01j00000000000000000000002"),
+    machine: { enrollmentCode: `${TOKEN_PREFIXES.enrollmentCode}code`, expiresAt: 1 },
+  };
+
+  it("bootstrap sends the bootstrap token and User-Agent and checks the answer", async () => {
+    const f = fakeFetch(() => ({ json: bootstrapAnswer }));
+    const r = await routerClient(f.fetchFn, "https://r.example.com", UA).bootstrap("lfb_test", {} as never);
+    expect(r.deploymentId).toBe(bootstrapAnswer.deploymentId);
+    expect(f.calls[0]).toMatchObject({
+      method: "POST",
+      url: "https://r.example.com/v1/bootstrap",
+      headers: { authorization: "Bearer lfb_test", "user-agent": UA },
+    });
+    for (const bad of [
+      { ...bootstrapAnswer, admin: { token: "wrong" } },
+      { ...bootstrapAnswer, laptop: { device: {}, token: "lfd_x" } },
+      { ...bootstrapAnswer, machine: { enrollmentCode: "x" } },
+      { ...bootstrapAnswer, machine: { device: { deviceId: "d" }, token: "nope" } },
+    ]) {
+      const g = fakeFetch(() => ({ json: bad }));
+      await expect(routerClient(g.fetchFn, "https://r.example.com", UA).bootstrap("t", {} as never)).rejects.toMatchObject({
+        code: "invalid_response",
+      });
+    }
+  });
+
+  it("maps the error body and its retry hints", async () => {
+    const f = fakeFetch((c) =>
+      c.url.endsWith("/v1/bootstrap")
+        ? { status: 409, json: { error: { code: "already_bootstrapped", message: "done", retryable: false } } }
+        : { status: 503, json: { error: { code: "unavailable", message: "busy", retryable: true, retryAfterMs: 1500 } } },
+    );
+    const r = routerClient(f.fetchFn, "https://r.example.com", UA);
+    await expect(r.bootstrap("t", {} as never)).rejects.toMatchObject({ status: 409, code: "already_bootstrapped", retryable: false });
+    await expect(r.listPasskeys("lfa_x")).rejects.toMatchObject({ status: 503, retryable: true, retryAfterMs: 1500 });
+  });
+
+  it("health version, device list and machine token rotation go with the admin token and are shape-checked", async () => {
+    const f = fakeFetch((c) => {
+      if (c.url.endsWith("/v1/health")) return { json: { ok: true, version: "1.2.3", durableObject: "ok" } };
+      if (c.url.endsWith("/v1/devices")) return { json: { devices: [{ deviceId: "dev_1", kind: "machine", revokedAt: null }] } };
+      return { json: { token: `${TOKEN_PREFIXES.device}rotated` } };
+    });
+    const r = routerClient(f.fetchFn, "https://r", UA);
+    expect(await r.version("lfa_x")).toBe("1.2.3");
+    expect(f.calls.at(-1)).toMatchObject({ method: "GET", url: "https://r/v1/health", headers: { authorization: "Bearer lfa_x" } });
+    expect(await r.listDevices("lfa_x")).toEqual([{ deviceId: "dev_1", kind: "machine", revokedAt: null }]);
+    expect(await r.rotateDeviceToken("lfa_x", "dev_1")).toBe(`${TOKEN_PREFIXES.device}rotated`);
+    expect(f.calls.at(-1)).toMatchObject({ method: "POST", url: "https://r/v1/devices/dev_1/rotate-token", headers: { authorization: "Bearer lfa_x" } });
+    const bad = routerClient(fakeFetch(() => ({ json: { token: "nope", devices: "x" } })).fetchFn, "https://r", UA);
+    await expect(bad.rotateDeviceToken("lfa_x", "dev_1")).rejects.toMatchObject({ code: "invalid_response" });
+    await expect(bad.listDevices("lfa_x")).rejects.toMatchObject({ code: "invalid_response" });
+    expect(await bad.version("lfa_x")).toBeNull();
+  });
+
+  it("health is false on any failure", async () => {
+    expect(await routerClient(fakeFetch(() => ({ json: { ok: true } })).fetchFn, "https://r", UA).health()).toBe(true);
+    expect(await routerClient(fakeFetch(() => new TypeError("dns")).fetchFn, "https://r", UA).health()).toBe(false);
+    expect(await routerClient(fakeFetch(() => ({ status: 404, text: "" })).fetchFn, "https://r", UA).health()).toBe(false);
+  });
+
+  it("passkey deletion passes force; codes and passwords are shape-checked", async () => {
+    const f = fakeFetch((c) => {
+      if (c.url.includes("/v1/setup-codes")) return { json: { code: "abc", url: "https://r/#setup=abc" } };
+      if (c.url.includes("/v1/app-passwords")) return { json: { password: "plain" } };
+      if (c.url.includes("/v1/enrollment-codes")) return { json: { code: `${TOKEN_PREFIXES.enrollmentCode}x`, expiresAt: 5 } };
+      return { status: 204, text: "" };
+    });
+    const r = routerClient(f.fetchFn, "https://r", UA);
+    await r.deletePasskey("lfa_x", "pk_1", true);
+    expect(f.calls.at(-1)).toMatchObject({ method: "DELETE", url: "https://r/v1/passkeys/pk_1?force=1" });
+    await expect(r.createSetupCode("lfa_x")).rejects.toMatchObject({ code: "invalid_response" });
+    await expect(r.createAppPassword("lfa_x", { name: "Phone" } as never)).rejects.toMatchObject({ code: "invalid_response" });
+    expect(await r.createEnrollmentCode("lfa_x", {} as never)).toEqual({ code: `${TOKEN_PREFIXES.enrollmentCode}x`, expiresAt: 5 });
+  });
+});

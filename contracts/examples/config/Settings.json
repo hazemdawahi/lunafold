@@ -1,0 +1,16 @@
+{
+  "mode": "auto",
+  "pathMode": "mirror",
+  "sessionRecentDays": 14,
+  "massDeleteMinFiles": 50,
+  "massDeletePercent": 30,
+  "historyRetentionDays": 30,
+  "webdavLockTimeoutDefaultS": 600,
+  "storageBudgetBytes": 107374182400,
+  "awaitingInputMaxS": 3600,
+  "turnMaxDurationS": 14400,
+  "machineDailyRunMaxS": 43200,
+  "apiSpendDailyMaxUsd": 25,
+  "machineSize": "small",
+  "machineRegion": null
+}

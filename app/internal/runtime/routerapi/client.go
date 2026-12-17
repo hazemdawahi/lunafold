@@ -1,0 +1,202 @@
+// Package routerapi is the device's HTTP client for the router (files-api.md): error bodies,
+// User-Agent, retries of retryable errors, and the routes the runtime and CLI use.
+package routerapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// maxErrorBody bounds how much of an error response is read.
+const maxErrorBody = 64 << 10
+
+// Client calls the router with a bearer token.
+type Client struct {
+	BaseURL   string // router origin, no trailing slash
+	UserAgent string
+	HTTP      *http.Client
+	// Token returns the device token; tokens are never logged.
+	Token func(ctx context.Context) (string, error)
+	// Attempts is the number of tries for retryable failures of idempotent calls (default 3).
+	Attempts int
+	// Sleep waits between attempts (tests replace it).
+	Sleep func(ctx context.Context, d time.Duration) error
+}
+
+// WithToken returns a copy that authenticates with a fixed token (an in-memory admin token).
+func (c *Client) WithToken(token string) *Client {
+	cp := *c
+	cp.Token = func(context.Context) (string, error) { return token, nil }
+	return &cp
+}
+
+func (c *Client) httpClient() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return &http.Client{Timeout: 60 * time.Second}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// Request describes one call.
+type Request struct {
+	Method string
+	Path   string // starts with /v1
+	Body   any    // JSON-encoded when non-nil
+	// NoAuth sends no Authorization header (enrollment).
+	NoAuth bool
+	// Retry allows retries of retryable failures (idempotent calls only).
+	Retry bool
+}
+
+// Do performs the request and decodes a 2xx JSON body into out (when non-nil). It returns the
+// HTTP status. Router error bodies become *contract.Error.
+func (c *Client) Do(ctx context.Context, req Request, out any) (int, error) {
+	attempts := 1
+	if req.Retry {
+		attempts = c.Attempts
+		if attempts <= 0 {
+			attempts = 3
+		}
+	}
+	sleep := c.Sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		status, retryAfter, err := c.once(ctx, req, out)
+		if err == nil {
+			return status, nil
+		}
+		lastErr = err
+		if !retryable(err) || i == attempts-1 || ctx.Err() != nil {
+			return status, err
+		}
+		wait := time.Duration(rand.Int64N(int64(time.Second)<<i)) + retryAfter
+		if wait > 30*time.Second {
+			wait = 30 * time.Second
+		}
+		if err := sleep(ctx, wait); err != nil {
+			return status, lastErr
+		}
+	}
+	return 0, lastErr
+}
+
+func retryable(err error) bool {
+	var e *contract.Error
+	if errors.As(err, &e) {
+		return e.Retryable
+	}
+	var ne *netError
+	return errors.As(err, &ne)
+}
+
+// netError marks transport failures (always retryable for idempotent calls).
+type netError struct{ err error }
+
+func (e *netError) Error() string { return "router unreachable: " + e.err.Error() }
+func (e *netError) Unwrap() error { return e.err }
+
+func (c *Client) once(ctx context.Context, req Request, out any) (int, time.Duration, error) {
+	var body io.Reader
+	if req.Body != nil {
+		data, err := contract.Marshal(req.Body)
+		if err != nil {
+			return 0, 0, fmt.Errorf("routerapi: encode: %w", err)
+		}
+		body = bytes.NewReader(data)
+	}
+	hreq, err := http.NewRequestWithContext(ctx, req.Method, strings.TrimRight(c.BaseURL, "/")+req.Path, body)
+	if err != nil {
+		return 0, 0, fmt.Errorf("routerapi: %w", err)
+	}
+	if req.Body != nil {
+		hreq.Header.Set("Content-Type", "application/json")
+	}
+	hreq.Header.Set("Accept", "application/json")
+	if c.UserAgent != "" {
+		hreq.Header.Set("User-Agent", c.UserAgent)
+	}
+	if !req.NoAuth {
+		if c.Token == nil {
+			return 0, 0, contract.NewError(contract.CodeUnauthorized, "no device token")
+		}
+		tok, err := c.Token(ctx)
+		if err != nil {
+			return 0, 0, err
+		}
+		hreq.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := c.httpClient().Do(hreq)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, 0, ctx.Err()
+		}
+		return 0, 0, &netError{err: err}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		if out == nil || resp.StatusCode == http.StatusNoContent {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBody))
+			return resp.StatusCode, 0, nil
+		}
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			return resp.StatusCode, 0, fmt.Errorf("routerapi: decode %s %s: %w", req.Method, req.Path, err)
+		}
+		return resp.StatusCode, 0, nil
+	}
+	e := decodeError(resp)
+	var retryAfter time.Duration
+	if e.RetryAfterMs > 0 {
+		retryAfter = time.Duration(e.RetryAfterMs) * time.Millisecond
+	}
+	return resp.StatusCode, retryAfter, e
+}
+
+func decodeError(resp *http.Response) *contract.Error {
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	var er contract.ErrorResponse
+	if err := json.Unmarshal(data, &er); err == nil && er.Error.Code != "" {
+		return contract.ErrorFromBody(er.Error, resp.StatusCode)
+	}
+	code := contract.CodeInternal
+	retry := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		code = contract.CodeUnauthorized
+	case http.StatusForbidden:
+		code = contract.CodeForbidden
+	case http.StatusNotFound:
+		code = contract.CodeNotFound
+	case http.StatusTooManyRequests:
+		code = contract.CodeRateLimited
+	case http.StatusServiceUnavailable, http.StatusBadGateway, http.StatusGatewayTimeout:
+		code = contract.CodeUnavailable
+	}
+	e := contract.NewError(code, fmt.Sprintf("router answered %d", resp.StatusCode))
+	e.Status = resp.StatusCode
+	e.Retryable = retry
+	return e
+}

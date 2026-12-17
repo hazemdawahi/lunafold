@@ -1,0 +1,12 @@
+{
+  "id": "large",
+  "label": "Large: 4 performance CPUs, 8 GB",
+  "cpuKind": "performance",
+  "cpus": 4,
+  "memoryMb": 8192,
+  "regionMultiplier": 1,
+  "pricePerHourUsd": 0.1833,
+  "pricePerMonthUsd": 132.01,
+  "available": false,
+  "unavailableReason": null
+}

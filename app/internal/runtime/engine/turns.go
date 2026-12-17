@@ -1,0 +1,629 @@
+package engine
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
+)
+
+const maxCrashRestarts = 3
+
+func (e *Engine) sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := e.d.Clock.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C():
+		return nil
+	}
+}
+
+func promptText(content []contract.PromptContentBlock) string {
+	var parts []string
+	for _, b := range content {
+		var v struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(b, &v) == nil && v.Type == "text" {
+			parts = append(parts, v.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// maxPromptImageBytes bounds one image fetched for a prompt.
+const maxPromptImageBytes = 32 << 20
+
+// inlineImages fetches image blocks offloaded to blobs (uri lunafold-blob:<sha256>, data "") and
+// sends them with base64 data (agents.md §2.4).
+func (e *Engine) inlineImages(ctx context.Context, content []contract.PromptContentBlock) ([]contract.PromptContentBlock, error) {
+	out := make([]contract.PromptContentBlock, 0, len(content))
+	for _, b := range content {
+		var img struct {
+			Type     string `json:"type"`
+			Data     string `json:"data"`
+			MimeType string `json:"mimeType"`
+			URI      string `json:"uri"`
+		}
+		if json.Unmarshal(b, &img) != nil || img.Type != "image" || img.Data != "" || !strings.HasPrefix(img.URI, contract.BlobURIScheme) {
+			out = append(out, b)
+			continue
+		}
+		if e.d.Storage == nil {
+			return nil, contract.NewError(contract.CodeNotSupported, "image prompts need blob storage")
+		}
+		rc, err := e.d.Storage.GetBlob(ctx, strings.TrimPrefix(img.URI, contract.BlobURIScheme), nil)
+		if err != nil {
+			return nil, err
+		}
+		data, err := io.ReadAll(io.LimitReader(rc, maxPromptImageBytes+1))
+		rc.Close()
+		if err != nil {
+			return nil, contract.Errorf(contract.CodeInternal, "image blob: %v", err)
+		}
+		if len(data) > maxPromptImageBytes {
+			return nil, contract.NewError(contract.CodeTooLarge, "image blob too large")
+		}
+		raw, _ := contract.Marshal(map[string]string{"type": "image", "data": base64.StdEncoding.EncodeToString(data), "mimeType": img.MimeType})
+		out = append(out, raw)
+	}
+	return out, nil
+}
+
+// deliver starts a turn for a router prompt; the returned Deferred resolves once session/prompt
+// was written (the ack point of session.prompt).
+func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Deferred, error) {
+	d := wsclient.NewDeferred()
+	s.mu.Lock()
+	if s.started[p.PromptID] {
+		s.mu.Unlock()
+		d.Resolve(nil, nil)
+		return d, nil
+	}
+	if s.phase != phaseReady || s.revokeEnd != nil {
+		s.mu.Unlock()
+		return nil, contract.NewError(contract.CodeInvalidState, "session is not taking prompts")
+	}
+	if s.turn != nil {
+		s.mu.Unlock()
+		return nil, contract.NewError(contract.CodeInvalidState, "a turn is running")
+	}
+	if lv := s.e.d.Leases; lv.Suspended(s.id) || lv.Fenced(s.id) {
+		s.mu.Unlock()
+		return nil, contract.NewError(contract.CodeInvalidState, "lease not confirmed")
+	}
+	s.started[p.PromptID] = true
+	pid := p.PromptID
+	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), promptID: &pid, source: source, done: make(chan struct{})}
+	s.turn = t
+	s.touched = nil
+	s.lastUsage = nil
+	s.stopIdleLocked()
+	epoch := s.epoch
+	rerun := p.DeliveredEpoch != nil && *p.DeliveredEpoch < epoch
+	s.mu.Unlock()
+	if !rerun {
+		go s.runTurn(t, p.Content, func(err error) { d.Resolve(nil, err) }, nil)
+		return d, nil
+	}
+	go func() {
+		ran, cut := s.alreadyRan(p)
+		if !ran {
+			s.runTurn(t, p.Content, func(err error) { d.Resolve(nil, err) }, nil)
+			return
+		}
+		// CR-3: the prompt reached the transcript in an earlier epoch: announce it so the router
+		// drops it, and treat the rest as a continuation instead of sending it again.
+		_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, PromptID: &pid, Source: source, Prompt: p.Content}))
+		d.Resolve(nil, nil)
+		if !cut {
+			s.endTurn(t, string(contract.TurnEndEndTurn), nil) // its turn ended: nothing to continue (§11 rule 1)
+			return
+		}
+		s.runTurn(t, nil, func(error) {}, &contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnMidTurn})
+	}()
+	return d, nil
+}
+
+// runTurn runs one turn: content nil with cont set continues a cut turn instead of prompting.
+func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, written func(error), cont *contract.Continuation) {
+	ctx := s.ctx
+	ap, err := s.ensureAgent(ctx)
+	if err != nil {
+		written(err)
+		s.mu.Lock()
+		if s.turn == t {
+			s.turn = nil
+		}
+		epoch := s.epoch
+		s.mu.Unlock()
+		close(t.done)
+		if ctx.Err() == nil {
+			s.e.sessionError(ctx, s.id, epoch, err)
+			go s.release(contract.ContinuationNone, 0, false)
+		}
+		return
+	}
+	s.mu.Lock()
+	epoch := s.epoch
+	s.state = contract.HolderRunning
+	s.mu.Unlock()
+	if cont != nil && content == nil {
+		text := s.e.d.Adapter.ContinuationPrompt(ctx, s.id, *cont)
+		content = []contract.PromptContentBlock{contract.TextBlock(text)}
+	} else {
+		_ = s.e.emit(ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, PromptID: t.promptID, Source: t.source, Prompt: content}))
+		if t.promptID != nil {
+			s.e.d.Events.SetTurnPrompt(s.id, *t.promptID, promptText(content))
+		}
+	}
+	go s.sendState()
+	acpContent, err := s.e.inlineImages(ctx, content)
+	if err != nil {
+		// The prompt was taken (turn.started is out); the turn fails with the reason.
+		written(nil)
+		s.endTurn(t, "", err)
+		return
+	}
+	stopTimer := s.turnLimit(t, ap)
+	stop, err := ap.acp.PromptNotify(ctx, s.id, acpContent, written)
+	stopTimer()
+	s.endTurn(t, stop, err)
+}
+
+// turnLimit cancels cloud turns longer than turnMaxDurationS (modes.md §11).
+func (s *session) turnLimit(t *turn, ap *agentProc) func() {
+	if s.e.d.Role != contract.DeviceMachine {
+		return func() {}
+	}
+	limit := time.Duration(s.e.d.Settings().TurnMaxDurationS) * time.Second
+	if limit <= 0 {
+		limit = time.Duration(contract.TurnMaxDurationS) * time.Second
+	}
+	stop := make(chan struct{})
+	timer := s.e.d.Clock.NewTimer(limit)
+	go func() {
+		defer timer.Stop()
+		select {
+		case <-stop:
+		case <-t.done:
+		case <-timer.C():
+			t.timedOut.Store(true)
+			_ = ap.acp.Cancel(s.id)
+		}
+	}()
+	return func() { close(stop) }
+}
+
+func mapStop(stop string) contract.TurnEndReason {
+	switch contract.TurnEndReason(stop) {
+	case contract.TurnEndEndTurn, contract.TurnEndMaxTokens, contract.TurnEndMaxTurnRequests, contract.TurnEndRefusal, contract.TurnEndCancelled:
+		return contract.TurnEndReason(stop)
+	}
+	return contract.TurnEndUnknown
+}
+
+// endTurn finishes a turn that ended by itself (not cut by a release or fence).
+func (s *session) endTurn(t *turn, stop string, err error) {
+	s.mu.Lock()
+	if s.turn == t {
+		s.turn = nil
+	}
+	revoke := s.revokeEnd
+	epoch := s.epoch
+	usage := s.lastUsage
+	ph := s.phase
+	s.mu.Unlock()
+	defer close(t.done)
+	if t.cut.Load() || ph == phaseDone || ph == phaseFenced || s.ctx.Err() != nil {
+		return // cut by a release, or the engine stopped: nothing to report, restart or release
+	}
+	ctx := s.ctx
+	if err != nil && isAuthFailure(err) {
+		s.authFailed(t, err)
+		return
+	}
+	if err != nil && contract.IsCode(err, contract.CodeAgentCrashed) && ph == phaseReady {
+		s.crashed(t)
+		return
+	}
+	var evs []contract.CanonicalEventInput
+	if usage != nil {
+		evs = append(evs, s.e.event(contract.UsageEventKey(t.id), &contract.AcpUpdateData{Update: contract.AcpSessionUpdate(usage), Source: "runner"}))
+	}
+	ended := &contract.TurnEndedData{TurnID: t.id, StopReason: mapStop(stop)}
+	if err != nil {
+		b := asContractError(err).Body()
+		ended.StopReason, ended.Error = contract.TurnEndError, &b
+	}
+	if t.timedOut.Load() {
+		ended.StopReason = contract.TurnEndCancelled
+		notice, _ := contract.Marshal(map[string]string{"sessionUpdate": "notice", "severity": "warning", "title": "Turn time limit reached"})
+		evs = append(evs, s.e.event("notice:"+t.id, &contract.AcpUpdateData{Update: notice, Source: "runner"}))
+	}
+	evs = append(evs, s.e.event(contract.TurnEndEventKey(t.id), ended))
+	_ = s.e.emit(ctx, s.id, epoch, evs...)
+	s.e.d.Events.DropEphemeral(s.id)
+	s.setState(contract.HolderIdle)
+	s.mu.Lock()
+	s.restarts = 0
+	s.grantCont = nil // a turn ran to its end: the granted continuation is done (CR-18 release)
+	s.mu.Unlock()
+	s.sendState()
+	if revoke != nil {
+		go s.release(*revoke, 0, false)
+		return
+	}
+	s.armIdle()
+}
+
+// authFailed handles a credential rejected inside a turn (modes.md §7 CR-18).
+func (s *session) authFailed(t *turn, err error) {
+	s.mu.Lock()
+	epoch := s.epoch
+	cont := s.grantCont
+	s.mu.Unlock()
+	b := contract.NewError(contract.CodeAgentAuthFailed, asContractError(err).Message).Body()
+	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndError, Error: &b}))
+	s.e.markAuthFailed()
+	c := contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle}
+	if cont != nil {
+		c = *cont
+	}
+	go s.releaseWith(c, 0, false)
+}
+
+// crashed restarts the agent mid-turn and continues (CR-24, continuation agent_restarted).
+func (s *session) crashed(t *turn) {
+	s.mu.Lock()
+	s.restarts++
+	n := s.restarts
+	epoch := s.epoch
+	s.mu.Unlock()
+	b := contract.NewError(contract.CodeAgentCrashed, "the agent process ended during the turn").Body()
+	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndError, Error: &b}))
+	me := s.e.deviceID()
+	cut := s.e.now().UnixMilli()
+	tid := t.id
+	cont := contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnMidTurn, TurnID: &tid, CutAt: &cut, FromDeviceID: &me}
+	if n > maxCrashRestarts {
+		s.e.sessionError(s.ctx, s.id, epoch, contract.NewError(contract.CodeAgentCrashed, "the agent keeps crashing"))
+		go s.releaseWith(cont, 0, false)
+		return
+	}
+	go func() {
+		// Make sure the crashed process is gone before a new one resumes the session.
+		s.mu.Lock()
+		dead := s.agent
+		s.mu.Unlock()
+		if dead != nil {
+			s.stopAgent(dead)
+			s.mu.Lock()
+			if s.agent == dead {
+				s.agent = nil
+			}
+			s.mu.Unlock()
+		}
+		if _, err := s.ensureAgent(s.ctx); err != nil {
+			if s.ctx.Err() != nil {
+				return // the engine stopped during the restart
+			}
+			s.e.sessionError(s.ctx, s.id, epoch, err)
+			s.releaseWith(cont, 0, false)
+			return
+		}
+		s.continueAfter(cont)
+	}()
+}
+
+// armIdle schedules the idle release (modes.md §5.7).
+func (s *session) armIdle() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopIdleLocked()
+	stop := make(chan struct{})
+	s.idleStop = stop
+	timer := s.e.d.Clock.NewTimer(s.e.d.Timing.LeaseIdleRelease)
+	go func() {
+		defer timer.Stop()
+		select {
+		case <-stop:
+			return
+		case <-s.ctx.Done():
+			return
+		case <-timer.C():
+		}
+		s.mu.Lock()
+		ok := s.idleStop == stop && s.turn == nil && len(s.inputs) == 0 && s.phase == phaseReady
+		s.mu.Unlock()
+		if ok {
+			s.release(contract.ContinuationNone, 0, false)
+		}
+	}()
+}
+
+func (s *session) stopIdleLocked() {
+	if s.idleStop != nil {
+		close(s.idleStop)
+		s.idleStop = nil
+	}
+}
+
+// ---- permissions and elicitations (stream.md §10) ----
+
+func (e *Engine) inputLimit() time.Duration {
+	if v := e.d.Settings().AwaitingInputMaxS; v > 0 {
+		return time.Duration(v) * time.Second
+	}
+	return time.Duration(contract.AwaitingInputMaxS) * time.Second
+}
+
+func (s *session) openInput(kind, id string) (*input, int64, bool) {
+	in := &input{id: id, kind: kind, answer: make(chan json.RawMessage, 1), done: make(chan struct{})}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.phase != phaseReady {
+		return nil, 0, false
+	}
+	s.inputs[id] = in
+	s.state = contract.HolderAwaitingPermission
+	return in, s.epoch, true
+}
+
+func (s *session) closeInput(id string) {
+	s.mu.Lock()
+	delete(s.inputs, id)
+	if len(s.inputs) == 0 && s.turn != nil {
+		s.state = contract.HolderRunning
+	}
+	s.mu.Unlock()
+}
+
+// answerInput delivers a viewer's answer; false when the request is unknown.
+func (s *session) answerInput(id string, answer json.RawMessage) bool {
+	s.mu.Lock()
+	in, ok := s.inputs[id]
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	select {
+	case in.answer <- answer:
+	default:
+	}
+	return true
+}
+
+// waitInput waits for an answer, a cancellation (ctx) or the awaitingInputMaxS limit.
+func (s *session) waitInput(ctx context.Context, in *input, epoch int64) (json.RawMessage, bool) {
+	defer close(in.done)
+	timer := s.e.d.Clock.NewTimer(s.e.inputLimit())
+	defer timer.Stop()
+	select {
+	case ans := <-in.answer:
+		s.closeInput(in.id)
+		go s.sendState()
+		return ans, true
+	case <-ctx.Done():
+		s.closeInput(in.id)
+		s.resolvedCancelled(in, epoch)
+		return nil, false
+	case <-timer.C():
+		s.closeInput(in.id)
+		s.resolvedCancelled(in, epoch)
+		go s.inputTimeout()
+		return nil, false
+	}
+}
+
+// resolvedCancelled emits *.resolved {by: runner, outcome cancelled} for an input the holder
+// cancelled itself (modes.md §5.5 CR-30).
+func (s *session) resolvedCancelled(in *input, epoch int64) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), 10*time.Second)
+	defer cancel()
+	if in.kind == "permission" {
+		_ = s.e.emit(ctx, s.id, epoch, s.e.event(contract.PermissionResolvedEventKey(in.id), &contract.PermissionResolvedData{
+			RequestID: in.id, Outcome: contract.AcpRequestPermissionOutcome(`{"outcome":"cancelled"}`), By: contract.ResolvedByRunner}))
+		return
+	}
+	_ = s.e.emit(ctx, s.id, epoch, s.e.event(contract.ElicitationResolvedEventKey(in.id), &contract.ElicitationResolvedData{
+		RequestID: in.id, Response: contract.AcpCreateElicitationResponse(`{"action":"cancel"}`), By: contract.ResolvedByRunner}))
+}
+
+func (s *session) askPermission(ctx context.Context, tc contract.AcpToolCallUpdate, opts []contract.AcpPermissionOption) (contract.AcpRequestPermissionOutcome, error) {
+	id := contract.NewID(contract.IDPrefixPermissionRequest, s.e.now())
+	in, epoch, ok := s.openInput("permission", id)
+	if !ok {
+		return nil, contract.NewError(contract.CodeInvalidState, "session not running")
+	}
+	if opts == nil {
+		opts = []contract.AcpPermissionOption{}
+	}
+	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.PermissionEventKey(id), &contract.PermissionRequestedData{RequestID: id, ToolCall: tc, Options: opts, Source: "acp"}))
+	go s.sendState()
+	ans, ok := s.waitInput(ctx, in, epoch)
+	if !ok {
+		return nil, context.Canceled
+	}
+	return contract.AcpRequestPermissionOutcome(ans), nil
+}
+
+func (s *session) askElicitation(ctx context.Context, params json.RawMessage) (contract.AcpCreateElicitationResponse, error) {
+	var p struct {
+		Mode            string          `json:"mode"`
+		Message         string          `json:"message"`
+		RequestedSchema json.RawMessage `json:"requestedSchema"`
+		ToolCallID      *string         `json:"toolCallId"`
+	}
+	if json.Unmarshal(params, &p) != nil || (p.Mode != "" && p.Mode != "form") {
+		return contract.AcpCreateElicitationResponse(`{"action":"decline"}`), nil
+	}
+	id := contract.NewID(contract.IDPrefixElicitationRequest, s.e.now())
+	in, epoch, ok := s.openInput("elicitation", id)
+	if !ok {
+		return nil, contract.NewError(contract.CodeInvalidState, "session not running")
+	}
+	if len(p.RequestedSchema) == 0 {
+		p.RequestedSchema = json.RawMessage(`{"type":"object","properties":{}}`)
+	}
+	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.ElicitationEventKey(id), &contract.ElicitationRequestedData{RequestID: id, Message: p.Message, RequestedSchema: p.RequestedSchema, ToolCallID: p.ToolCallID}))
+	go s.sendState()
+	ans, ok := s.waitInput(ctx, in, epoch)
+	if !ok {
+		return nil, context.Canceled
+	}
+	return contract.AcpCreateElicitationResponse(ans), nil
+}
+
+// inputTimeout cancels the turn and releases with continuation input_timeout (modes.md §11).
+func (s *session) inputTimeout() {
+	s.mu.Lock()
+	t := s.turn
+	ap := s.agent
+	inputs := s.openInputsLocked()
+	s.mu.Unlock()
+	if t == nil || ap == nil {
+		return
+	}
+	t.cut.Store(true)
+	_ = ap.acp.Cancel(s.id)
+	s.waitTurn(t, inputs, s.e.d.Timing.AcpCancelWait)
+	s.mu.Lock()
+	epoch := s.epoch
+	s.turn = nil
+	s.mu.Unlock()
+	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndCancelled}))
+	me := s.e.deviceID()
+	cut := s.e.now().UnixMilli()
+	tid := t.id
+	s.releaseWith(contract.Continuation{Needed: true, Reason: contract.ContinuationInputTimeout, TurnState: contract.TurnAwaitingPermission, TurnID: &tid, CutAt: &cut, FromDeviceID: &me}, 0, false)
+}
+
+// waitTurn waits at most d for a cancelled turn to end and for the inputs it had open to send
+// their *.resolved (CR-30), so those go out before turn.ended and lease.release.
+func (s *session) waitTurn(t *turn, inputs []*input, d time.Duration) bool {
+	timer := s.e.d.Clock.NewTimer(d)
+	defer timer.Stop()
+	for _, in := range inputs {
+		select {
+		case <-in.done:
+		case <-timer.C():
+			return false
+		}
+	}
+	select {
+	case <-t.done:
+		return true
+	case <-timer.C():
+		return false
+	}
+}
+
+// openInputsLocked lists the open inputs; s.mu is held.
+func (s *session) openInputsLocked() []*input {
+	out := make([]*input, 0, len(s.inputs))
+	for _, in := range s.inputs {
+		out = append(out, in)
+	}
+	return out
+}
+
+// cancelTurn handles session.cancel: ACP session/cancel; open inputs are answered cancelled.
+func (s *session) cancelTurn() {
+	s.mu.Lock()
+	t, ap := s.turn, s.agent
+	s.mu.Unlock()
+	if t != nil && ap != nil {
+		_ = ap.acp.Cancel(s.id)
+	}
+}
+
+// ---- continuation (handoff.md §11) ----
+
+// continueAfter runs A6: detect the agent's built-in continuation within continuationDetectMs,
+// else send the Lunafold continuation prompt; with no continuation needed it reports idle.
+func (s *session) continueAfter(c contract.Continuation) {
+	if c.Needed && c.TurnState == contract.TurnUnknown {
+		// §11 rule 1: with turnState unknown the transcript tail decides; an ended turn needs none.
+		if ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id); err == nil && ts == contract.TurnIdle {
+			c.Needed = false
+		}
+	}
+	if !c.Needed {
+		s.setState(contract.HolderIdle)
+		s.sendState()
+		s.armIdle()
+		return
+	}
+	detect := make(chan struct{}, 1)
+	s.mu.Lock()
+	s.detect = detect
+	s.mu.Unlock()
+	timer := s.e.d.Clock.NewTimer(s.e.d.Timing.ContinuationDetect)
+	detected := false
+	select {
+	case <-detect:
+		detected = true
+	case <-timer.C():
+	case <-s.ctx.Done():
+		timer.Stop()
+		return
+	}
+	timer.Stop()
+	s.mu.Lock()
+	s.detect = nil
+	if s.phase != phaseReady || s.turn != nil {
+		s.mu.Unlock()
+		return
+	}
+	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), source: "continuation", done: make(chan struct{})}
+	s.turn = t
+	s.stopIdleLocked()
+	epoch := s.epoch
+	s.mu.Unlock()
+	if detected {
+		_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, Source: "continuation", Prompt: nil}))
+		s.setState(contract.HolderRunning)
+		s.sendState()
+		s.watchBuiltIn(t)
+		return
+	}
+	text := s.e.d.Adapter.ContinuationPrompt(s.ctx, s.id, c)
+	content := []contract.PromptContentBlock{contract.TextBlock(text)}
+	s.runTurn(t, content, func(error) {}, nil)
+}
+
+// watchBuiltIn ends a built-in continuation turn once updates are quiet and the transcript
+// shows the turn ended (agents.md §3.4).
+func (s *session) watchBuiltIn(t *turn) {
+	for {
+		if err := s.e.sleep(s.ctx, time.Second); err != nil {
+			return
+		}
+		s.mu.Lock()
+		quiet := s.e.now().Sub(s.lastUpdate) >= 2*time.Second
+		cut := t.cut.Load()
+		s.mu.Unlock()
+		if cut {
+			return
+		}
+		if !quiet {
+			continue
+		}
+		if ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id); err == nil && ts == contract.TurnIdle {
+			s.endTurn(t, string(contract.TurnEndEndTurn), nil)
+			return
+		}
+	}
+}

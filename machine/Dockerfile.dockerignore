@@ -1,0 +1,13 @@
+# The build context is the repository root; send only what machine/Dockerfile copies.
+*
+!app
+!machine/requirements.txt
+!machine/managed-settings.json
+!machine/acp/package.json
+!machine/acp/package-lock.json
+!machine/claude-code/package.json
+!machine/claude-code/package-lock.json
+!machine/npm-globals/package.json
+!machine/npm-globals/package-lock.json
+!machine/dist
+!machine/test/.out

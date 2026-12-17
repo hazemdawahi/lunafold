@@ -1,0 +1,264 @@
+// Session registry records and their views (stream.md §7; modes.md §3, §5.1).
+import type {
+  Continuation,
+  ErrorBody,
+  GrantReason,
+  Lease,
+  PausedReason,
+  PendingElicitation,
+  PendingPermission,
+  QueuedPrompt,
+  ResumeFrom,
+  RevokeReason,
+  SessionDetail,
+  SessionState,
+  SessionSummary,
+} from "../../../../contracts/ts/src/index.ts";
+import type { Db } from "../db.ts";
+
+export interface LeaseRec extends Omit<Lease, "sessionId"> {
+  revoke: { reason: RevokeReason; when: "now" | "turn_end"; sentAt: number } | null;
+  /** Outbox message id of the grant (acked → active). */
+  grantMsgId: string | null;
+}
+
+export interface SessionRec {
+  sessionId: string;
+  /** A web `POST /v1/sessions` request waiting for its agent session (keyed by `req_…`). */
+  request: {
+    requestId: string;
+    state: "pending" | "starting" | "created" | "failed" | "cancelled";
+    prompt: QueuedPrompt | null;
+    agentModeId: string | null;
+    error: ErrorBody | null;
+    /** The agent's session id once `session.register {requestId}` arrived. */
+    sessionId: string | null;
+    createdAt: number;
+    updatedAt: number;
+  } | null;
+  agent: string;
+  spaceId: string;
+  cwd: string;
+  agentTitle: string | null;
+  customTitle: string | null;
+  errorReason: string | null;
+  errorMessage: string | null;
+  /** Sticky pause reasons set by events (input_timeout, agent_auth_failed, open_in_stale_terminal). */
+  stickyPause: PausedReason | null;
+  kind: "tui" | "acp" | null;
+  epoch: number;
+  lease: LeaseRec | null;
+  lastHolderDeviceId: string | null;
+  holderReported: boolean;
+  holderState: "idle" | "running" | "awaiting_permission" | null;
+  holderInstanceId: string | null;
+  pendingContinuation: Continuation | null;
+  resumeFrom: ResumeFrom | null;
+  registeredByDeviceId: string | null;
+  homeLaptopId: string | null;
+  attached: { deviceId: string; kind: "tui"; wrapped: boolean; since: number; pid: number | null } | null;
+  queue: (QueuedPrompt & { sentAt?: number; msgId?: string })[];
+  permissions: PendingPermission[];
+  elicitations: PendingElicitation[];
+  /** Inputs closed by a lease change: later answers get `409 input_closed` (CR-30). */
+  closedInputs: string[];
+  currentTurn: { turnId: string; startedAt: number; promptId: string | null } | null;
+  /** Prompt content of turns, for putting an auth-failed prompt back (CR-18). */
+  turnPrompts: Record<string, QueuedPrompt>;
+  lastSeq: number;
+  oldestSeq: number;
+  eventBytes: number;
+  lostEpochs: number[];
+  stateSync: "metadata" | "partial" | "full";
+  stateBytes: number | null;
+  /** `session.upload_request` went out for the current need (modes.md §4); absent in records written before it existed. */
+  uploadRequested: boolean;
+  pinned: boolean;
+  archived: boolean;
+  createdAt: number | null;
+  updatedAt: number;
+  lastActivityAt: number;
+  createdFrom: string | null;
+  usage: { used: number; size: number; costUsd: number | null } | null;
+  agentModeId: string | null;
+  agentModes: unknown;
+  availableCommands: unknown;
+  configOptions: unknown;
+  /** Last cumulative `usage_update.cost.amount` seen (API spend deltas, modes.md §11). */
+  costSeen: number;
+  /** Derived state, kept for change detection. */
+  derived: { state: SessionState; pausedReason: PausedReason | null; where: "laptop" | "cloud" | "none" } | null;
+  /** Reason for the next grant, set by the revoke that moves the session (bring_back, return_to_laptop, mode_change, retry). */
+  nextGrantReason: GrantReason | null;
+}
+
+export function newSessionRec(sessionId: string, at: number, init: Partial<SessionRec>): SessionRec {
+  return {
+    sessionId,
+    request: null,
+    agent: "claude",
+    spaceId: "",
+    cwd: "",
+    agentTitle: null,
+    customTitle: null,
+    errorReason: null,
+    errorMessage: null,
+    stickyPause: null,
+    kind: null,
+    epoch: 0,
+    lease: null,
+    lastHolderDeviceId: null,
+    holderReported: false,
+    holderState: null,
+    holderInstanceId: null,
+    pendingContinuation: null,
+    resumeFrom: null,
+    registeredByDeviceId: null,
+    homeLaptopId: null,
+    attached: null,
+    queue: [],
+    permissions: [],
+    elicitations: [],
+    closedInputs: [],
+    currentTurn: null,
+    turnPrompts: {},
+    lastSeq: 0,
+    oldestSeq: 1,
+    eventBytes: 0,
+    lostEpochs: [],
+    stateSync: "metadata",
+    stateBytes: null,
+    uploadRequested: false,
+    pinned: false,
+    archived: false,
+    createdAt: at,
+    updatedAt: at,
+    lastActivityAt: at,
+    createdFrom: null,
+    usage: null,
+    agentModeId: null,
+    agentModes: null,
+    availableCommands: null,
+    configOptions: null,
+    costSeen: 0,
+    derived: null,
+    nextGrantReason: null,
+    ...init,
+  };
+}
+
+export function leaseView(s: SessionRec): Lease | null {
+  if (s.lease === null) return null;
+  return {
+    sessionId: s.sessionId,
+    holderDeviceId: s.lease.holderDeviceId,
+    epoch: s.lease.epoch,
+    kind: s.lease.kind,
+    status: s.lease.status,
+    grantedAt: s.lease.grantedAt,
+    expiresAt: s.lease.expiresAt,
+  };
+}
+
+export function summaryOf(s: SessionRec): SessionSummary {
+  const d = s.derived ?? { state: "idle" as const, pausedReason: null, where: "none" as const };
+  const summary: SessionSummary = {
+    sessionId: s.sessionId,
+    agent: s.agent as SessionSummary["agent"],
+    spaceId: s.spaceId,
+    cwd: s.cwd,
+    title: s.customTitle ?? s.agentTitle,
+    state: d.state,
+    pausedReason: d.state === "paused" ? d.pausedReason : null,
+    errorReason: (s.errorReason as SessionSummary["errorReason"]) ?? null,
+    errorMessage: s.errorMessage,
+    where: d.where,
+    kind: s.lease?.kind ?? s.kind,
+    runnerDeviceId: s.lease?.holderDeviceId ?? null,
+    lease: leaseView(s),
+    epoch: s.epoch,
+    lastHolderDeviceId: s.lastHolderDeviceId,
+    attached: s.attached === null ? null : { deviceId: s.attached.deviceId, kind: "tui", wrapped: s.attached.wrapped, since: s.attached.since },
+    queueLength: s.queue.length,
+    pendingInputs: s.permissions.length + s.elicitations.length,
+    lastSeq: s.lastSeq,
+    stateSync: s.stateSync,
+    stateBytes: s.stateBytes,
+    pinned: s.pinned,
+    archived: s.archived,
+    createdAt: s.createdAt,
+    updatedAt: s.updatedAt,
+    lastActivityAt: s.lastActivityAt,
+    createdFrom: s.createdFrom,
+    usage: s.usage,
+    agentModeId: s.agentModeId,
+  };
+  if (s.registeredByDeviceId !== null) summary.registeredByDeviceId = s.registeredByDeviceId;
+  return summary;
+}
+
+const stripQueue = (q: SessionRec["queue"][number]): QueuedPrompt => {
+  const { sentAt: _s, msgId: _m, ...rest } = q;
+  return rest;
+};
+
+export function detailOf(s: SessionRec): SessionDetail {
+  return {
+    ...summaryOf(s),
+    queue: s.queue.map(stripQueue),
+    permissions: s.permissions,
+    elicitations: s.elicitations,
+    currentTurn: s.currentTurn,
+    agentModes: s.agentModes as SessionDetail["agentModes"],
+    availableCommands: s.availableCommands as SessionDetail["availableCommands"],
+    configOptions: s.configOptions as SessionDetail["configOptions"],
+  };
+}
+
+export { stripQueue };
+
+/** Persistent store with an in-memory cache of every record (sessions are few: hundreds to thousands). */
+export class SessionStore {
+  private cache: Map<string, SessionRec> | null = null;
+
+  constructor(private readonly db: Db) {}
+
+  private all(): Map<string, SessionRec> {
+    if (this.cache === null) {
+      this.cache = new Map();
+      for (const r of this.db.all<{ data: string }>("SELECT data FROM sess")) {
+        const s = JSON.parse(r.data) as SessionRec;
+        this.cache.set(s.sessionId, s);
+      }
+    }
+    return this.cache;
+  }
+
+  get(id: string): SessionRec | null {
+    return this.all().get(id) ?? null;
+  }
+
+  list(): SessionRec[] {
+    return [...this.all().values()];
+  }
+
+  save(s: SessionRec): void {
+    const active = s.lease !== null || s.queue.length > 0 || s.pendingContinuation?.needed === true || s.request?.state === "pending" ? 1 : 0;
+    this.db.run(
+      "INSERT INTO sess (id, active, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET active = excluded.active, data = excluded.data",
+      s.sessionId,
+      active,
+      JSON.stringify(s),
+    );
+    this.all().set(s.sessionId, s);
+  }
+
+  delete(id: string): void {
+    this.db.run("DELETE FROM sess WHERE id = ?", id);
+    this.all().delete(id);
+  }
+
+  reset(): void {
+    this.cache = null;
+  }
+}

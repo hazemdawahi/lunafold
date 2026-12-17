@@ -1,0 +1,338 @@
+// Commit log (state.md §6, §7): one row per commit (split into parts of ≤ LOG_PART_MAX_BYTES), items as JSON.
+// History, "deleted" and "as of seq" are answered by scanning retained rows newest first.
+import { DEFAULTS, type ChangeItem, type ChangeRecord, type DeletedItem, type Entry, type HistoryVersion } from "../../../../contracts/ts/src/index.ts";
+import type { Db } from "../db.ts";
+import { cmpCodePoints, inSubtree } from "./tree.ts";
+
+export const LOG_PART_MAX_BYTES = 1024 * 1024;
+
+export type HistoryOp = HistoryVersion["op"];
+
+/** One stored log item: the feed item plus what history needs. */
+export interface LogItem {
+  p: string;
+  o: "put" | "mkdir" | "delete";
+  e: Entry | null;
+  m: string | null;
+  h: HistoryOp;
+  /** Entry before this commit touched the path (null when absent). */
+  v: Entry | null;
+}
+
+export interface LogRecord {
+  seq: number;
+  at: number;
+  writer: string;
+  writerName: string;
+  message: string | null;
+  items: LogItem[];
+}
+
+interface LogRow {
+  seq: number;
+  part: number;
+  at: number;
+  writer: string;
+  writer_name: string;
+  message: string | null;
+  items: string;
+}
+
+const SHA_IN_JSON = /"sha256":"([0-9a-f]{64})"/g;
+
+const withoutChunks = (e: Entry | null): Entry | null => {
+  if (e === null) return null;
+  const { chunks: _c, ...rest } = e;
+  return rest as Entry;
+};
+
+export class CommitLog {
+  constructor(private readonly db: Db) {}
+
+  append(ns: string, r: LogRecord): void {
+    const parts: string[] = [];
+    let current: string[] = [];
+    let size = 0;
+    for (const item of r.items) {
+      const j = JSON.stringify(item);
+      if (current.length > 0 && size + j.length > LOG_PART_MAX_BYTES) {
+        parts.push(`[${current.join(",")}]`);
+        current = [];
+        size = 0;
+      }
+      current.push(j);
+      size += j.length + 1;
+    }
+    parts.push(`[${current.join(",")}]`);
+    parts.forEach((items, part) =>
+      this.db.run(
+        "INSERT INTO log (ns, seq, part, at, writer, writer_name, message, items) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ns,
+        r.seq,
+        part,
+        r.at,
+        r.writer,
+        r.writerName,
+        r.message,
+        items,
+      ),
+    );
+  }
+
+  private rowsToRecords(rows: LogRow[]): LogRecord[] {
+    const out: LogRecord[] = [];
+    for (const row of rows) {
+      const items = JSON.parse(row.items) as LogItem[];
+      const last = out[out.length - 1];
+      if (last !== undefined && last.seq === row.seq) last.items.push(...items);
+      else out.push({ seq: row.seq, at: row.at, writer: row.writer, writerName: row.writer_name, message: row.message, items });
+    }
+    return out;
+  }
+
+  /** Oldest retained seq (head + 1 when the log is empty). */
+  oldestSeq(ns: string, head: number): number {
+    return this.db.one<{ s: number | null }>("SELECT min(seq) AS s FROM log WHERE ns = ?", ns)?.s ?? head + 1;
+  }
+
+  /** Records with seq > since, stopping at roughly `maxBytes` of items or `limit` records. */
+  after(ns: string, since: number, limit: number, maxBytes: number): { records: LogRecord[]; more: boolean } {
+    const rows = this.db.all<LogRow>(
+      "SELECT seq, part, at, writer, writer_name, message, items FROM log WHERE ns = ? AND seq > ? ORDER BY seq, part LIMIT ?",
+      ns,
+      since,
+      limit * 4 + 4,
+    );
+    const picked: LogRow[] = [];
+    let bytes = 0;
+    let seqs = 0;
+    let lastSeq = -1;
+    for (const row of rows) {
+      if (row.seq !== lastSeq) {
+        if (seqs >= limit || (seqs > 0 && bytes + row.items.length > maxBytes)) break;
+        seqs++;
+        lastSeq = row.seq;
+      }
+      picked.push(row);
+      bytes += row.items.length;
+    }
+    const records = this.rowsToRecords(picked);
+    const more = this.db.one("SELECT 1 AS x FROM log WHERE ns = ? AND seq > ? LIMIT 1", ns, lastSeq === -1 ? since : lastSeq) !== null;
+    return { records, more };
+  }
+
+  /** Feed shape (state.md §6). */
+  static toChangeRecord(r: LogRecord): ChangeRecord {
+    return {
+      seq: r.seq,
+      committedAt: r.at,
+      deviceId: r.writer,
+      deviceName: r.writerName,
+      message: r.message,
+      items: r.items.map((i): ChangeItem => ({ path: i.p, op: i.o, entry: i.e, movedFrom: i.m })),
+    };
+  }
+
+  /** Rows (newest first) whose items mention `needle` as a JSON string (a cheap SQL prefilter). */
+  private scan(ns: string, needle: string | null, beforeSeq: number, batch: number): LogRecord[] {
+    const rows =
+      needle === null
+        ? this.db.all<LogRow>(
+            "SELECT seq, part, at, writer, writer_name, message, items FROM log WHERE ns = ? AND seq < ? ORDER BY seq DESC, part LIMIT ?",
+            ns,
+            beforeSeq,
+            batch,
+          )
+        : this.db.all<LogRow>(
+            "SELECT seq, part, at, writer, writer_name, message, items FROM log WHERE ns = ? AND seq < ? AND instr(items, ?) > 0 ORDER BY seq DESC, part LIMIT ?",
+            ns,
+            beforeSeq,
+            needle,
+            batch,
+          );
+    const records = this.rowsToRecords(rows);
+    // A full batch may end inside a multi-part record: drop that record, the next scan starts at its seq.
+    if (rows.length === batch && records.length > 1) records.pop();
+    return records;
+  }
+
+  /** History of one path, newest first (state.md §7.1), at most `cap` versions overall (historyMaxVersionsPerPath). */
+  history(ns: string, path: string, beforeSeq: number, limit: number, cap: number): { versions: HistoryVersion[]; nextBeforeSeq: number | null } {
+    const needle = `"p":${JSON.stringify(path)}`;
+    const versions: HistoryVersion[] = [];
+    const newer = this.db.one<{ n: number }>(
+      "SELECT count(DISTINCT seq) AS n FROM log WHERE ns = ? AND seq >= ? AND instr(items, ?) > 0",
+      ns,
+      beforeSeq,
+      needle,
+    )!.n;
+    let before = beforeSeq;
+    let more = false;
+    outer: for (;;) {
+      const records = this.scan(ns, needle, before, 64);
+      if (records.length === 0) break;
+      for (const r of records) {
+        before = r.seq;
+        for (const i of r.items) {
+          if (i.p !== path) continue;
+          if (versions.length >= limit || newer + versions.length >= cap) {
+            more = newer + versions.length < cap;
+            break outer;
+          }
+          versions.push({
+            seq: r.seq,
+            op: i.h,
+            entry: withoutChunks(i.e),
+            deviceId: r.writer,
+            deviceName: r.writerName,
+            committedAt: r.at,
+            message: r.message,
+          });
+        }
+      }
+    }
+    const last = versions[versions.length - 1];
+    return { versions, nextBeforeSeq: more && last !== undefined ? last.seq : null };
+  }
+
+  /**
+   * state.md §7.2 (B1 M8): a version with `historyMaxVersionsPerPath` newer versions of its path is neither listed nor
+   * restorable, and GC does not keep its blobs. `e.version` is the commit that wrote it.
+   */
+  hidden(ns: string, head: number, e: Entry): boolean {
+    const cap = DEFAULTS.historyMaxVersionsPerPath;
+    if (head - e.version < cap) return false;
+    const needle = `"p":${JSON.stringify(e.path)}`;
+    return this.db.one<{ n: number }>("SELECT count(DISTINCT seq) AS n FROM log WHERE ns = ? AND seq > ? AND instr(items, ?) > 0", ns, e.version, needle)!.n >= cap;
+  }
+
+  /** Adds the blob ids of every version that is not hidden (see `hidden`) to `refs` (GC marking, state.md §7.4). */
+  liveRefs(refs: Set<string>): void {
+    const cap = DEFAULTS.historyMaxVersionsPerPath;
+    const add = (e: Entry | null) => {
+      if (e !== null) for (const m of JSON.stringify(e).matchAll(SHA_IN_JSON)) refs.add(m[1]!);
+    };
+    // Newest first per namespace: `seen` counts the commits of each path met so far.
+    const seen = new Map<string, { commits: number; seq: number }>();
+    for (const r of this.db.all<{ ns: string; seq: number; items: string }>("SELECT ns, seq, items FROM log ORDER BY ns, seq DESC, part")) {
+      for (const i of JSON.parse(r.items) as LogItem[]) {
+        const key = `${r.ns}\n${i.p}`;
+        const c = seen.get(key) ?? { commits: 0, seq: -1 };
+        if (c.seq !== r.seq) {
+          c.commits += 1;
+          c.seq = r.seq;
+          seen.set(key, c);
+        }
+        const newer = c.commits - 1;
+        if (newer < cap) add(i.e);
+        // `v` is the version before this commit: one rank older.
+        if (newer + 1 < cap) add(i.v);
+      }
+    }
+  }
+
+  /**
+   * The entry at `path` right after commit `seq` (with chunks), or null when absent then. `current` is today's entry.
+   * Undefined when `seq` is older than the retained log and the answer cannot be known.
+   */
+  stateAt(ns: string, path: string, seq: number, current: Entry | null, oldestSeq: number): Entry | null | undefined {
+    const needle = `"p":${JSON.stringify(path)}`;
+    const latest = this.db.all<LogRow>(
+      "SELECT seq, part, at, writer, writer_name, message, items FROM log WHERE ns = ? AND seq <= ? AND instr(items, ?) > 0 ORDER BY seq DESC, part LIMIT 16",
+      ns,
+      seq,
+      needle,
+    );
+    for (const r of this.rowsToRecords(latest)) {
+      const hits = r.items.filter((i) => i.p === path);
+      const last = hits[hits.length - 1];
+      if (last !== undefined) return last.e;
+    }
+    const next = this.db.all<LogRow>(
+      "SELECT seq, part, at, writer, writer_name, message, items FROM log WHERE ns = ? AND seq > ? AND instr(items, ?) > 0 ORDER BY seq, part LIMIT 16",
+      ns,
+      seq,
+      needle,
+    );
+    for (const r of this.rowsToRecords(next)) {
+      const first = r.items.find((i) => i.p === path);
+      if (first !== undefined) return seq + 1 < oldestSeq ? undefined : first.v;
+    }
+    return seq + 1 < oldestSeq && current !== null && current.version > seq ? undefined : current;
+  }
+
+  /** Every path under `root` as it was right after `seq`, from today's entries rolled back through newer commits. */
+  subtreeAt(ns: string, root: string, seq: number, current: Entry[]): Map<string, Entry> {
+    const state = new Map<string, Entry>();
+    for (const e of current) if (inSubtree(root, e.path)) state.set(e.path, e);
+    let before = Number.MAX_SAFE_INTEGER;
+    for (;;) {
+      const records = this.scan(ns, null, before, 64).filter((r) => r.seq > seq);
+      if (records.length === 0) break;
+      for (const r of records) {
+        before = r.seq;
+        for (let k = r.items.length - 1; k >= 0; k--) {
+          const i = r.items[k]!;
+          if (!inSubtree(root, i.p)) continue;
+          if (i.v === null) state.delete(i.p);
+          else state.set(i.p, i.v);
+        }
+      }
+      if (before <= seq + 1) break;
+    }
+    return state;
+  }
+
+  /** Paths whose latest log record is a delete and that are not current (state.md §7.3), newest first. */
+  deleted(ns: string, prefix: string, exists: (p: string) => boolean, cursor: string | null, limit: number): { items: DeletedItem[]; nextCursor: string | null } {
+    const seen = new Set<string>();
+    const out: (DeletedItem & { key: string })[] = [];
+    let before = Number.MAX_SAFE_INTEGER;
+    for (;;) {
+      const records = this.scan(ns, null, before, 64);
+      if (records.length === 0) break;
+      for (const r of records) {
+        before = r.seq;
+        for (let k = r.items.length - 1; k >= 0; k--) {
+          const i = r.items[k]!;
+          if (seen.has(i.p)) continue;
+          seen.add(i.p);
+          if (i.o !== "delete" || i.v === null || (prefix !== "" && !inSubtree(prefix, i.p)) || exists(i.p)) continue;
+          out.push({ key: `${String(r.seq).padStart(16, "0")}\n${i.p}`, path: i.p, deletedSeq: r.seq, deletedAt: r.at, deviceName: r.writerName, lastEntry: withoutChunks(i.v)! });
+        }
+      }
+    }
+    out.sort((a, b) => b.deletedSeq - a.deletedSeq || cmpCodePoints(a.path, b.path));
+    const start = cursor === null ? 0 : out.findIndex((x) => x.key === cursor) + 1;
+    const page = out.slice(start, start + limit);
+    const more = start + limit < out.length;
+    return { items: page.map(({ key: _k, ...rest }) => rest), nextCursor: more ? page[page.length - 1]!.key : null };
+  }
+
+  /** Every retained item of `paths` and their subtrees is removed (purge, files-api.md §8.9). Returns the count. */
+  purgePaths(ns: string, roots: string[]): { versions: number; entries: Entry[] } {
+    const removed: Entry[] = [];
+    let versions = 0;
+    const rows = this.db.all<LogRow>("SELECT seq, part, at, writer, writer_name, message, items FROM log WHERE ns = ?", ns);
+    for (const row of rows) {
+      const items = JSON.parse(row.items) as LogItem[];
+      const kept = items.filter((i) => {
+        const hit = roots.some((root) => inSubtree(root, i.p) || (i.m !== null && inSubtree(root, i.m)));
+        if (hit) {
+          versions++;
+          if (i.e !== null) removed.push(i.e);
+          if (i.v !== null) removed.push(i.v);
+        }
+        return !hit;
+      });
+      if (kept.length === items.length) continue;
+      this.db.run("UPDATE log SET items = ? WHERE ns = ? AND seq = ? AND part = ?", JSON.stringify(kept), ns, row.seq, row.part);
+    }
+    return { versions, entries: removed };
+  }
+
+  /** Drops records older than `cutoffAt` (state.md §7.2). */
+  prune(ns: string, cutoffAt: number): number {
+    return this.db.run("DELETE FROM log WHERE ns = ? AND at < ?", ns, cutoffAt);
+  }
+}

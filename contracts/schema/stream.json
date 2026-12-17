@@ -1,0 +1,995 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/stream.json",
+  "title": "Lunafold stream protocol: WebSocket messages, shared session shapes, session events (stream.md)",
+  "anyOf": [
+    { "$ref": "#/$defs/PingMsg" }, { "$ref": "#/$defs/PongMsg" }, { "$ref": "#/$defs/AckMsg" }, { "$ref": "#/$defs/ErrorMsg" },
+    { "$ref": "#/$defs/DeviceHelloMsg" }, { "$ref": "#/$defs/DeviceWelcomeMsg" }, { "$ref": "#/$defs/PresenceSleepingMsg" },
+    { "$ref": "#/$defs/PresenceAwakeMsg" }, { "$ref": "#/$defs/DeviceStatusMsg" }, { "$ref": "#/$defs/SettingsChangedMsg" },
+    { "$ref": "#/$defs/SyncHeadMsg" }, { "$ref": "#/$defs/LeaseRequestMsg" }, { "$ref": "#/$defs/LeaseGrantedMsg" },
+    { "$ref": "#/$defs/LeaseRenewMsg" }, { "$ref": "#/$defs/LeaseRevokeMsg" }, { "$ref": "#/$defs/LeaseReleaseMsg" },
+    { "$ref": "#/$defs/LeaseLostMsg" }, { "$ref": "#/$defs/LeaseRevokeCancelMsg" },
+    { "$ref": "#/$defs/SessionRegisterMsg" }, { "$ref": "#/$defs/SessionStateMsg" },
+    { "$ref": "#/$defs/SessionEventsMsg" }, { "$ref": "#/$defs/SessionEphemeralMsg" }, { "$ref": "#/$defs/SessionCreateMsg" },
+    { "$ref": "#/$defs/SessionCreateFailedMsg" }, { "$ref": "#/$defs/SessionPromptMsg" }, { "$ref": "#/$defs/SessionCancelMsg" },
+    { "$ref": "#/$defs/SessionPermissionResponseMsg" }, { "$ref": "#/$defs/SessionElicitationResponseMsg" },
+    { "$ref": "#/$defs/SessionUploadRequestMsg" }, { "$ref": "#/$defs/DeviceDrainMsg" }, { "$ref": "#/$defs/GuardResolvedMsg" },
+    { "$ref": "#/$defs/LockChangedMsg" },
+    { "$ref": "#/$defs/ViewerHelloMsg" }, { "$ref": "#/$defs/ViewerWelcomeMsg" }, { "$ref": "#/$defs/SubscribeMsg" },
+    { "$ref": "#/$defs/UnsubscribeMsg" }, { "$ref": "#/$defs/SessionSubscribeMsg" }, { "$ref": "#/$defs/SessionUnsubscribeMsg" },
+    { "$ref": "#/$defs/SessionsChangedMsg" }, { "$ref": "#/$defs/StatusChangedMsg" }, { "$ref": "#/$defs/FilesChangedMsg" },
+    { "$ref": "#/$defs/FilesConflictMsg" }, { "$ref": "#/$defs/SessionChangedMsg" }, { "$ref": "#/$defs/SessionEventsViewerMsg" },
+    { "$ref": "#/$defs/SessionEphemeralViewerMsg" },
+    { "$ref": "#/$defs/LeaseRequestResult" }, { "$ref": "#/$defs/LeaseRenewResult" }, { "$ref": "#/$defs/LeaseReleaseResult" },
+    { "$ref": "#/$defs/SessionRegisterResult" }, { "$ref": "#/$defs/SessionEventsResult" }, { "$ref": "#/$defs/SessionSubscribeResult" },
+    { "$ref": "#/$defs/SessionSummary" }, { "$ref": "#/$defs/SessionDetail" }, { "$ref": "#/$defs/CanonicalEvent" },
+    { "$ref": "#/$defs/CanonicalEventInput" }, { "$ref": "#/$defs/EphemeralEvent" }
+  ],
+  "$defs": {
+    "AcpContentBlock": { "$ref": "vendor/acp-schema-v1.39.0.json#/$defs/ContentBlock" },
+    "AcpSessionUpdate": { "$ref": "vendor/acp-schema-v1.39.0.json#/$defs/SessionUpdate" },
+    "AcpToolCallUpdate": { "$ref": "vendor/acp-schema-v1.39.0.json#/$defs/ToolCallUpdate" },
+    "AcpPermissionOption": { "$ref": "vendor/acp-schema-v1.39.0.json#/$defs/PermissionOption" },
+    "AcpRequestPermissionOutcome": { "$ref": "vendor/acp-schema-v1.39.0.json#/$defs/RequestPermissionOutcome" },
+    "AcpCreateElicitationResponse": { "$ref": "vendor/acp-schema-v1.39.0.json#/$defs/CreateElicitationResponse" },
+    "AcpElicitationSchema": { "$ref": "vendor/acp-schema-v1.39.0.json#/$defs/ElicitationSchema" },
+    "AcpSessionModeState": { "$ref": "vendor/acp-schema-v1.39.0.json#/$defs/SessionModeState" },
+    "AcpAvailableCommand": { "$ref": "vendor/acp-schema-v1.39.0.json#/$defs/AvailableCommand" },
+    "AcpSessionConfigOption": { "$ref": "vendor/acp-schema-v1.39.0.json#/$defs/SessionConfigOption" },
+
+    "MsgId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+    "Envelope": {
+      "type": "object",
+      "required": ["v", "type", "ts"],
+      "properties": {
+        "v": { "const": 1 },
+        "type": { "type": "string", "pattern": "^[a-z][a-z_]*(\\.[a-z][a-z_]*)*$" },
+        "id": { "$ref": "#/$defs/MsgId" },
+        "ts": { "$ref": "common.json#/$defs/TimestampMs" }
+      }
+    },
+    "PingMsg": { "type": "object", "required": ["v", "type"], "properties": { "v": { "const": 1 }, "type": { "const": "ping" } }, "additionalProperties": false },
+    "PongMsg": { "type": "object", "required": ["v", "type"], "properties": { "v": { "const": 1 }, "type": { "const": "pong" } }, "additionalProperties": false },
+    "AckMsg": {
+      "$ref": "#/$defs/Envelope",
+      "required": ["replyTo"],
+      "properties": { "type": { "const": "ack" }, "id": false, "replyTo": { "$ref": "#/$defs/MsgId" }, "result": { "type": "object" } },
+      "unevaluatedProperties": false
+    },
+    "ErrorMsg": {
+      "$ref": "#/$defs/Envelope",
+      "required": ["code", "message", "retryable"],
+      "properties": {
+        "type": { "const": "error" }, "id": false,
+        "replyTo": { "$ref": "#/$defs/MsgId" },
+        "code": { "$ref": "common.json#/$defs/ErrorCode" },
+        "message": { "type": "string" },
+        "retryable": { "type": "boolean" },
+        "retryAfterMs": { "type": "integer", "minimum": 0 },
+        "details": { "type": "object" }
+      },
+      "unevaluatedProperties": false
+    },
+
+    "SessionState": { "enum": ["idle", "running", "awaiting_permission", "handoff", "paused", "error"] },
+    "HolderState": { "enum": ["idle", "running", "awaiting_permission"] },
+    "PausedReason": { "enum": ["laptop_away", "machine_not_configured", "machine_start_failed", "machine_offline", "agent_auth_missing", "state_unavailable", "open_in_stale_terminal", "space_too_large", "agent_auth_failed", "input_timeout", "budget_exceeded"] },
+    "ErrorReason": { "enum": ["resume_failed", "session_not_found", "sync_timeout", "agent_start_failed", "agent_crashed", "install_failed", "create_failed", "internal"] },
+    "Where": { "enum": ["laptop", "cloud", "none"] },
+    "RunnerKind": { "enum": ["tui", "acp"] },
+    "StateSync": { "enum": ["metadata", "partial", "full"] },
+    "LeaseStatus": { "enum": ["granted", "active", "revoking"] },
+    "GrantReason": { "enum": ["prompt", "new_session", "handoff", "return_to_laptop", "bring_back", "mode_change", "tui_request", "retry"] },
+    "RevokeReason": { "enum": ["mode_change", "bring_back", "return_to_laptop", "resize", "stop", "owner"] },
+    "TurnState": { "enum": ["idle", "mid_turn", "awaiting_permission", "unknown"] },
+    "ContinuationReason": { "enum": ["sleep", "lease_expired", "mode_change", "bring_back", "return_to_laptop", "self_fence", "resize", "shutdown", "owner", "agent_restarted", "input_timeout", "none"] },
+    "TurnEndReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error", "interrupted", "handoff", "lease_lost", "unknown"] },
+    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events"] },
+    "Topic": { "type": "string", "pattern": "^(sessions|status|files:(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31}))$" },
+    "SeqMap": {
+      "type": "object",
+      "propertyNames": { "$ref": "common.json#/$defs/NamespaceId" },
+      "additionalProperties": { "$ref": "common.json#/$defs/Seq" }
+    },
+
+    "Lease": {
+      "type": "object",
+      "required": ["sessionId", "holderDeviceId", "epoch", "kind", "status", "grantedAt", "expiresAt"],
+      "properties": {
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "holderDeviceId": { "$ref": "common.json#/$defs/DeviceId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "kind": { "$ref": "#/$defs/RunnerKind" },
+        "status": { "$ref": "#/$defs/LeaseStatus" },
+        "grantedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "HeldLease": {
+      "type": "object",
+      "required": ["sessionId", "epoch"],
+      "properties": { "sessionId": { "$ref": "common.json#/$defs/SessionId" }, "epoch": { "type": "integer", "minimum": 1 } },
+      "unevaluatedProperties": false
+    },
+    "LeaseRenewal": {
+      "type": "object",
+      "required": ["sessionId", "epoch", "ok", "expiresAt"],
+      "properties": {
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "ok": { "type": "boolean" },
+        "expiresAt": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "unevaluatedProperties": false
+    },
+    "TranscriptRef": {
+      "type": "object",
+      "required": ["version", "size", "contentId"],
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "size": { "$ref": "common.json#/$defs/Bytes" },
+        "contentId": { "$ref": "common.json#/$defs/Sha256" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ResumeFrom": {
+      "type": "object",
+      "required": ["agentSeq", "spaceSeqs", "transcript"],
+      "properties": {
+        "agentSeq": { "$ref": "common.json#/$defs/Seq" },
+        "spaceSeqs": { "type": "object", "propertyNames": { "$ref": "common.json#/$defs/SpaceId" }, "additionalProperties": { "$ref": "common.json#/$defs/Seq" } },
+        "transcript": { "anyOf": [ { "$ref": "#/$defs/TranscriptRef" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "Continuation": {
+      "type": "object",
+      "required": ["needed", "reason", "turnState", "turnId", "cutAt", "fromDeviceId"],
+      "properties": {
+        "needed": { "type": "boolean" },
+        "reason": { "$ref": "#/$defs/ContinuationReason" },
+        "turnState": { "$ref": "#/$defs/TurnState" },
+        "turnId": { "anyOf": [ { "$ref": "common.json#/$defs/TurnId" }, { "type": "null" } ] },
+        "cutAt": { "type": ["integer", "null"], "minimum": 0 },
+        "fromDeviceId": { "anyOf": [ { "$ref": "common.json#/$defs/DeviceId" }, { "type": "null" } ] },
+        "spaceComplete": { "type": "boolean", "description": "false: the releasing holder ran out of budget before its space changes were committed (handoff.md §2.1 R4)" },
+        "pendingPaths": { "type": "array", "maxItems": 100, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "first 100 of: the space paths touched by the cut turn when the release flush did not finish, plus the paths the flush left as conflict copies or lock-blocked (Syncer.PendingPaths); handoff.md §2.1 R4" }
+      },
+      "if": { "properties": { "needed": { "const": false } }, "required": ["needed"] },
+      "then": { "properties": { "turnState": { "const": "idle" }, "turnId": { "type": "null" }, "cutAt": { "type": "null" } } },
+      "unevaluatedProperties": false
+    },
+    "PromptSource": {
+      "type": "object",
+      "required": ["kind", "id"],
+      "properties": { "kind": { "enum": ["web_session", "device", "admin"] }, "id": { "type": "string", "minLength": 1 } },
+      "unevaluatedProperties": false
+    },
+    "PromptContentBlock": {
+      "description": "ACP ContentBlock limited to text, and image blocks offloaded to a blob (stream.md §7.3, §8.7)",
+      "allOf": [ { "$ref": "#/$defs/AcpContentBlock" } ],
+      "oneOf": [
+        { "type": "object", "required": ["type"], "properties": { "type": { "const": "text" } } },
+        { "type": "object", "required": ["type", "data", "uri"], "properties": { "type": { "const": "image" }, "data": { "const": "" }, "uri": { "type": "string", "pattern": "^lunafold-blob:[0-9a-f]{64}$" } } }
+      ]
+    },
+    "QueuedPrompt": {
+      "type": "object",
+      "required": ["promptId", "content", "from", "queuedAt", "state"],
+      "properties": {
+        "promptId": { "$ref": "common.json#/$defs/PromptId" },
+        "content": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/PromptContentBlock" } },
+        "from": { "$ref": "#/$defs/PromptSource" },
+        "queuedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "state": { "enum": ["queued", "delivering"] },
+        "deliveredEpoch": { "type": "integer", "minimum": 1, "description": "epoch whose holder acked the delivery (modes.md §7)" },
+        "deliveredAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "dependentRequired": { "deliveredEpoch": ["deliveredAt"], "deliveredAt": ["deliveredEpoch"] },
+      "unevaluatedProperties": false
+    },
+    "SessionUsage": {
+      "type": "object",
+      "required": ["used", "size", "costUsd"],
+      "properties": {
+        "used": { "type": "integer", "minimum": 0 },
+        "size": { "type": "integer", "minimum": 0 },
+        "costUsd": { "type": ["number", "null"] }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionAttached": {
+      "type": "object",
+      "required": ["deviceId", "kind", "wrapped", "since"],
+      "properties": {
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
+        "kind": { "const": "tui" },
+        "wrapped": { "type": "boolean" },
+        "since": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionSummaryCore": {
+      "type": "object",
+      "required": ["sessionId", "agent", "spaceId", "cwd", "title", "state", "pausedReason", "errorReason", "where", "kind", "runnerDeviceId", "lease", "epoch", "lastHolderDeviceId", "attached", "queueLength", "pendingInputs", "lastSeq", "stateSync", "stateBytes", "pinned", "archived", "createdAt", "updatedAt", "lastActivityAt", "createdFrom", "usage", "agentModeId"],
+      "properties": {
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "cwd": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "title": { "type": ["string", "null"] },
+        "state": { "$ref": "#/$defs/SessionState" },
+        "pausedReason": { "anyOf": [ { "$ref": "#/$defs/PausedReason" }, { "type": "null" } ] },
+        "errorReason": { "anyOf": [ { "$ref": "#/$defs/ErrorReason" }, { "type": "null" } ] },
+        "errorMessage": { "type": ["string", "null"] },
+        "where": { "$ref": "#/$defs/Where" },
+        "kind": { "anyOf": [ { "$ref": "#/$defs/RunnerKind" }, { "type": "null" } ] },
+        "runnerDeviceId": { "anyOf": [ { "$ref": "common.json#/$defs/DeviceId" }, { "type": "null" } ] },
+        "lease": { "anyOf": [ { "$ref": "#/$defs/Lease" }, { "type": "null" } ] },
+        "epoch": { "$ref": "common.json#/$defs/Epoch" },
+        "lastHolderDeviceId": { "anyOf": [ { "$ref": "common.json#/$defs/DeviceId" }, { "type": "null" } ] },
+        "attached": { "anyOf": [ { "$ref": "#/$defs/SessionAttached" }, { "type": "null" } ] },
+        "queueLength": { "$ref": "common.json#/$defs/Count" },
+        "pendingInputs": { "$ref": "common.json#/$defs/Count" },
+        "lastSeq": { "$ref": "common.json#/$defs/Seq" },
+        "stateSync": { "$ref": "#/$defs/StateSync" },
+        "stateBytes": { "type": ["integer", "null"], "minimum": 0 },
+        "pinned": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": ["integer", "null"], "minimum": 0 },
+        "updatedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "lastActivityAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "createdFrom": { "anyOf": [ { "$ref": "common.json#/$defs/SessionRequestId" }, { "type": "null" } ] },
+        "usage": { "anyOf": [ { "$ref": "#/$defs/SessionUsage" }, { "type": "null" } ] },
+        "agentModeId": { "type": ["string", "null"] },
+        "registeredByDeviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "device whose session.register created the session; absent for sessions created with session.create (modes.md §5.3 rule c)" }
+      },
+      "allOf": [
+        { "if": { "properties": { "state": { "const": "paused" } }, "required": ["state"] }, "then": { "properties": { "pausedReason": { "$ref": "#/$defs/PausedReason" } } } },
+        { "if": { "properties": { "state": { "const": "error" } }, "required": ["state"] }, "then": { "properties": { "errorReason": { "$ref": "#/$defs/ErrorReason" } } } }
+      ]
+    },
+    "SessionSummary": { "$ref": "#/$defs/SessionSummaryCore", "unevaluatedProperties": false },
+    "PendingPermission": {
+      "type": "object",
+      "required": ["requestId", "toolCall", "options", "requestedAt", "seq"],
+      "properties": {
+        "requestId": { "$ref": "common.json#/$defs/PermissionRequestId" },
+        "toolCall": { "$ref": "#/$defs/AcpToolCallUpdate" },
+        "options": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/AcpPermissionOption" } },
+        "requestedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "seq": { "type": "integer", "minimum": 1 }
+      },
+      "unevaluatedProperties": false
+    },
+    "PendingElicitation": {
+      "type": "object",
+      "required": ["requestId", "message", "requestedSchema", "toolCallId", "requestedAt", "seq"],
+      "properties": {
+        "requestId": { "$ref": "common.json#/$defs/ElicitationRequestId" },
+        "message": { "type": "string" },
+        "requestedSchema": { "$ref": "#/$defs/AcpElicitationSchema" },
+        "toolCallId": { "type": ["string", "null"] },
+        "requestedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "seq": { "type": "integer", "minimum": 1 }
+      },
+      "unevaluatedProperties": false
+    },
+    "CurrentTurn": {
+      "type": "object",
+      "required": ["turnId", "startedAt", "promptId"],
+      "properties": {
+        "turnId": { "$ref": "common.json#/$defs/TurnId" },
+        "startedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "promptId": { "anyOf": [ { "$ref": "common.json#/$defs/PromptId" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionDetail": {
+      "$ref": "#/$defs/SessionSummaryCore",
+      "required": ["queue", "permissions", "elicitations", "currentTurn", "agentModes", "availableCommands", "configOptions"],
+      "properties": {
+        "queue": { "type": "array", "items": { "$ref": "#/$defs/QueuedPrompt" } },
+        "permissions": { "type": "array", "items": { "$ref": "#/$defs/PendingPermission" } },
+        "elicitations": { "type": "array", "items": { "$ref": "#/$defs/PendingElicitation" } },
+        "currentTurn": { "anyOf": [ { "$ref": "#/$defs/CurrentTurn" }, { "type": "null" } ] },
+        "agentModes": { "anyOf": [ { "$ref": "#/$defs/AcpSessionModeState" }, { "type": "null" } ] },
+        "availableCommands": { "anyOf": [ { "type": "array", "items": { "$ref": "#/$defs/AcpAvailableCommand" } }, { "type": "null" } ] },
+        "configOptions": { "anyOf": [ { "type": "array", "items": { "$ref": "#/$defs/AcpSessionConfigOption" } }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionSnapshot": {
+      "description": "runner -> router, last value wins; omitted = unchanged, null = clear (stream.md §7.4)",
+      "type": "object",
+      "properties": {
+        "usage": { "anyOf": [ { "$ref": "#/$defs/SessionUsage" }, { "type": "null" } ] },
+        "agentModes": { "anyOf": [ { "$ref": "#/$defs/AcpSessionModeState" }, { "type": "null" } ] },
+        "availableCommands": { "anyOf": [ { "type": "array", "items": { "$ref": "#/$defs/AcpAvailableCommand" } }, { "type": "null" } ] },
+        "configOptions": { "anyOf": [ { "type": "array", "items": { "$ref": "#/$defs/AcpSessionConfigOption" } }, { "type": "null" } ] },
+        "title": { "type": ["string", "null"] }
+      },
+      "unevaluatedProperties": false
+    },
+    "RegistrationAttached": {
+      "type": "object",
+      "required": ["kind", "wrapped", "pid"],
+      "properties": { "kind": { "const": "tui" }, "wrapped": { "type": "boolean" }, "pid": { "type": ["integer", "null"], "minimum": 1 } },
+      "unevaluatedProperties": false
+    },
+    "SessionRegistration": {
+      "type": "object",
+      "required": ["sessionId", "agent", "spaceId", "cwd", "title", "createdAt", "updatedAt", "kind", "attached", "stateSync", "stateBytes"],
+      "properties": {
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "cwd": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "title": { "type": ["string", "null"] },
+        "createdAt": { "type": ["integer", "null"], "minimum": 0 },
+        "updatedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "kind": { "$ref": "#/$defs/RunnerKind" },
+        "attached": { "anyOf": [ { "$ref": "#/$defs/RegistrationAttached" }, { "type": "null" } ] },
+        "stateSync": { "$ref": "#/$defs/StateSync" },
+        "stateBytes": { "type": ["integer", "null"], "minimum": 0 },
+        "requestId": { "anyOf": [ { "$ref": "common.json#/$defs/SessionRequestId" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "NamespaceSyncStatus": {
+      "type": "object",
+      "required": ["namespace", "appliedSeq", "pendingUploads", "pendingDownloads", "lastError"],
+      "properties": {
+        "namespace": { "$ref": "common.json#/$defs/NamespaceId" },
+        "appliedSeq": { "$ref": "common.json#/$defs/Seq" },
+        "pendingUploads": { "$ref": "common.json#/$defs/Count" },
+        "pendingDownloads": { "$ref": "common.json#/$defs/Count" },
+        "lastError": { "anyOf": [ { "$ref": "common.json#/$defs/ErrorBody" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "DeviceSyncStatus": {
+      "type": "object",
+      "required": ["state", "namespaces", "guards"],
+      "properties": {
+        "state": { "$ref": "config.json#/$defs/SyncState" },
+        "namespaces": { "type": "array", "items": { "$ref": "#/$defs/NamespaceSyncStatus" } },
+        "guards": { "type": "array", "items": { "$ref": "config.json#/$defs/LocalGuard" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "DeviceRuntimeStatus": {
+      "type": "object",
+      "required": ["sync", "agents", "diskFreeBytes", "uptimeS", "warnings"],
+      "properties": {
+        "sync": { "$ref": "#/$defs/DeviceSyncStatus" },
+        "agents": { "type": "array", "items": { "$ref": "agents.json#/$defs/AgentAuthStatus" } },
+        "diskFreeBytes": { "type": ["integer", "null"], "minimum": 0 },
+        "uptimeS": { "type": "integer", "minimum": 0 },
+        "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "PathProfile": {
+      "type": "object",
+      "required": ["home", "spaces", "tmpRoot", "claudeConfigDir", "uid"],
+      "properties": {
+        "home": { "$ref": "common.json#/$defs/AbsPath" },
+        "spaces": { "type": "object", "propertyNames": { "$ref": "common.json#/$defs/SpaceId" }, "additionalProperties": { "$ref": "common.json#/$defs/AbsPath" } },
+        "tmpRoot": { "$ref": "common.json#/$defs/AbsPath" },
+        "claudeConfigDir": { "$ref": "common.json#/$defs/AbsPath" },
+        "uid": { "type": "integer", "minimum": 0 }
+      },
+      "unevaluatedProperties": false
+    },
+
+    "DeviceHelloMsg": {
+      "$ref": "#/$defs/Envelope",
+      "required": ["id", "instanceId", "role", "appVersion", "os", "arch", "agents", "paths", "pathMode", "capabilities", "held", "heads"],
+      "properties": {
+        "type": { "const": "hello" },
+        "instanceId": { "$ref": "common.json#/$defs/Ulid", "description": "new ULID per daemon/runner process start (stream.md §5.1)" },
+        "role": { "$ref": "common.json#/$defs/DeviceKind" },
+        "appVersion": { "$ref": "common.json#/$defs/Semver" },
+        "os": { "$ref": "common.json#/$defs/Os" },
+        "arch": { "$ref": "common.json#/$defs/Arch" },
+        "agents": { "type": "array", "items": { "$ref": "agents.json#/$defs/AgentAuthStatus" } },
+        "paths": { "$ref": "#/$defs/PathProfile" },
+        "pathMode": { "anyOf": [ { "$ref": "config.json#/$defs/PathMode" }, { "type": "null" } ] },
+        "capabilities": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Capability" } },
+        "held": { "type": "array", "items": { "$ref": "#/$defs/HeldLease" } },
+        "heads": { "$ref": "#/$defs/SeqMap" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "role": { "const": "laptop" } }, "required": ["role"] },
+          "then": { "properties": { "pathMode": { "type": "null" } } },
+          "else": { "properties": { "pathMode": { "$ref": "config.json#/$defs/PathMode" } } }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "DeviceWelcomeMsg": {
+      "$ref": "#/$defs/Envelope",
+      "required": ["replyTo", "deviceId", "deviceName", "kind", "deploymentId", "serverTime", "protocol", "routerVersion", "settings", "caps", "spaces", "leases", "heads", "laptopPaths"],
+      "properties": {
+        "type": { "const": "welcome" }, "id": false,
+        "replyTo": { "$ref": "#/$defs/MsgId" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
+        "deviceName": { "$ref": "common.json#/$defs/DeviceName" },
+        "kind": { "$ref": "common.json#/$defs/DeviceKind" },
+        "deploymentId": { "$ref": "common.json#/$defs/DeploymentId" },
+        "serverTime": { "$ref": "common.json#/$defs/TimestampMs" },
+        "protocol": { "const": 1 },
+        "routerVersion": { "$ref": "common.json#/$defs/Semver" },
+        "settings": { "$ref": "config.json#/$defs/Settings" },
+        "caps": { "$ref": "config.json#/$defs/Caps" },
+        "spaces": { "type": "array", "items": { "$ref": "files-api.json#/$defs/Space" } },
+        "leases": { "type": "array", "items": { "$ref": "#/$defs/Lease" } },
+        "heads": { "$ref": "#/$defs/SeqMap" },
+        "laptopPaths": { "anyOf": [ { "$ref": "#/$defs/PathProfile" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "PresenceSleepingMsg": {
+      "$ref": "#/$defs/Envelope",
+      "required": ["id", "reason", "flushBudgetMs"],
+      "properties": {
+        "type": { "const": "presence.sleeping" },
+        "reason": { "enum": ["system_sleep", "shutdown", "user"] },
+        "flushBudgetMs": { "type": "integer", "minimum": 0 }
+      },
+      "unevaluatedProperties": false
+    },
+    "PresenceAwakeMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id"],
+      "properties": { "type": { "const": "presence.awake" } },
+      "unevaluatedProperties": false
+    },
+    "DeviceStatusMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["status"],
+      "properties": { "type": { "const": "device.status" }, "id": false, "status": { "$ref": "#/$defs/DeviceRuntimeStatus" } },
+      "unevaluatedProperties": false
+    },
+    "SettingsChangedMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["settings", "caps"],
+      "properties": { "type": { "const": "settings.changed" }, "id": false, "settings": { "$ref": "config.json#/$defs/Settings" }, "caps": { "$ref": "config.json#/$defs/Caps" } },
+      "unevaluatedProperties": false
+    },
+    "SyncHeadMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["namespace", "seq"],
+      "properties": { "type": { "const": "sync.head" }, "id": false, "namespace": { "$ref": "common.json#/$defs/NamespaceId" }, "seq": { "$ref": "common.json#/$defs/Seq" } },
+      "unevaluatedProperties": false
+    },
+    "LeaseRequestMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "kind", "reason"],
+      "properties": {
+        "type": { "const": "lease.request" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "kind": { "$ref": "#/$defs/RunnerKind" },
+        "reason": { "enum": ["tui_prompt", "tui_started", "local_new", "local_resume"] }
+      },
+      "unevaluatedProperties": false
+    },
+    "LeaseGrantedMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "lease", "reason", "resumeFrom", "continuation", "session"],
+      "properties": {
+        "type": { "const": "lease.granted" },
+        "lease": { "$ref": "#/$defs/Lease" },
+        "reason": { "$ref": "#/$defs/GrantReason" },
+        "resumeFrom": { "anyOf": [ { "$ref": "#/$defs/ResumeFrom" }, { "type": "null" } ] },
+        "continuation": { "anyOf": [ { "$ref": "#/$defs/Continuation" }, { "type": "null" } ] },
+        "session": { "$ref": "#/$defs/SessionSummary" }
+      },
+      "unevaluatedProperties": false
+    },
+    "LeaseRenewMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "leases"],
+      "properties": { "type": { "const": "lease.renew" }, "leases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/HeldLease" } } },
+      "unevaluatedProperties": false
+    },
+    "LeaseRevokeMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "epoch", "reason", "when", "deadlineMs"],
+      "properties": {
+        "type": { "const": "lease.revoke" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "reason": { "$ref": "#/$defs/RevokeReason" },
+        "when": { "enum": ["now", "turn_end"] },
+        "deadlineMs": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "when": { "const": "turn_end" } }, "required": ["when"] },
+          "then": { "properties": { "deadlineMs": { "type": "null" } } },
+          "else": { "properties": { "deadlineMs": { "type": "integer" } } }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "LeaseReleaseMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "epoch", "continuation", "resumeFrom"],
+      "properties": {
+        "type": { "const": "lease.release" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "continuation": { "$ref": "#/$defs/Continuation" },
+        "resumeFrom": { "$ref": "#/$defs/ResumeFrom" }
+      },
+      "unevaluatedProperties": false
+    },
+    "LeaseLostMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["sessionId", "epoch", "reason"],
+      "properties": {
+        "type": { "const": "lease.lost" }, "id": false,
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "reason": { "enum": ["expired", "superseded", "device_revoked"] }
+      },
+      "unevaluatedProperties": false
+    },
+    "LeaseRevokeCancelMsg": {
+      "description": "R→D: a pending lease.revoke {when: turn_end} is withdrawn; the holder keeps the lease (stream.md §7.2)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "epoch"],
+      "properties": {
+        "type": { "const": "lease.revoke_cancel" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionRegisterMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "session"],
+      "properties": { "type": { "const": "session.register" }, "session": { "$ref": "#/$defs/SessionRegistration" } },
+      "unevaluatedProperties": false
+    },
+    "SessionStateMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "epoch", "state", "turnId", "snapshot"],
+      "properties": {
+        "type": { "const": "session.state" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "state": { "$ref": "#/$defs/HolderState" },
+        "turnId": { "anyOf": [ { "$ref": "common.json#/$defs/TurnId" }, { "type": "null" } ] },
+        "snapshot": { "anyOf": [ { "$ref": "#/$defs/SessionSnapshot" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionEventsMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "epoch", "events"],
+      "properties": {
+        "type": { "const": "session.events" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "events": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/CanonicalEventInput" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionEphemeralMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["sessionId", "epoch", "events"],
+      "properties": {
+        "type": { "const": "session.ephemeral" }, "id": false,
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "events": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/EphemeralEvent" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionCreateMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "requestId", "agent", "spaceId", "cwd", "agentModeId", "lease", "prompt"],
+      "properties": {
+        "type": { "const": "session.create" },
+        "requestId": { "$ref": "common.json#/$defs/SessionRequestId" },
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "cwd": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "agentModeId": { "type": ["string", "null"] },
+        "lease": { "$ref": "#/$defs/Lease" },
+        "prompt": { "anyOf": [ { "$ref": "#/$defs/QueuedPrompt" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionCreateFailedMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "requestId", "error"],
+      "properties": { "type": { "const": "session.create_failed" }, "requestId": { "$ref": "common.json#/$defs/SessionRequestId" }, "error": { "$ref": "common.json#/$defs/ErrorBody" } },
+      "unevaluatedProperties": false
+    },
+    "SessionPromptMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "epoch", "prompt"],
+      "properties": {
+        "type": { "const": "session.prompt" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "prompt": { "$ref": "#/$defs/QueuedPrompt" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionCancelMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "epoch", "reason"],
+      "properties": {
+        "type": { "const": "session.cancel" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "reason": { "enum": ["owner", "bring_back", "mode_change"] }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionPermissionResponseMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "epoch", "requestId", "outcome"],
+      "properties": {
+        "type": { "const": "session.permission_response" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "requestId": { "$ref": "common.json#/$defs/PermissionRequestId" },
+        "outcome": { "$ref": "#/$defs/AcpRequestPermissionOutcome" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionElicitationResponseMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "epoch", "requestId", "response"],
+      "properties": {
+        "type": { "const": "session.elicitation_response" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "requestId": { "$ref": "common.json#/$defs/ElicitationRequestId" },
+        "response": { "$ref": "#/$defs/AcpCreateElicitationResponse" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionUploadRequestMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "scope"],
+      "properties": { "type": { "const": "session.upload_request" }, "sessionId": { "$ref": "common.json#/$defs/SessionId" }, "scope": { "enum": ["resume", "full"] } },
+      "unevaluatedProperties": false
+    },
+    "DeviceDrainMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "reason", "deadlineMs"],
+      "properties": { "type": { "const": "device.drain" }, "reason": { "enum": ["resize", "stop", "update"] }, "deadlineMs": { "type": "integer", "minimum": 0 } },
+      "unevaluatedProperties": false
+    },
+    "GuardResolvedMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "confirmationId", "namespace", "decision", "seq"],
+      "properties": {
+        "type": { "const": "guard.resolved" },
+        "confirmationId": { "$ref": "common.json#/$defs/ConfirmationId" },
+        "namespace": { "$ref": "common.json#/$defs/NamespaceId" },
+        "decision": { "enum": ["confirmed", "rejected", "expired", "failed"] },
+        "seq": { "type": ["integer", "null"], "minimum": 1 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "decision": { "const": "confirmed" } }, "required": ["decision"] },
+          "then": { "properties": { "seq": { "type": "integer" } } },
+          "else": { "properties": { "seq": { "type": "null" } } }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "LockChangedMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["namespace", "path", "lock"],
+      "properties": {
+        "type": { "const": "lock.changed" }, "id": false,
+        "namespace": { "$ref": "common.json#/$defs/NamespaceId" },
+        "path": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "lock": { "anyOf": [ { "$ref": "state.json#/$defs/Lock" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+
+    "LeaseRequestResult": { "type": "object", "required": ["lease"], "properties": { "lease": { "$ref": "#/$defs/Lease" } }, "unevaluatedProperties": false },
+    "LeaseRenewResult": { "type": "object", "required": ["leases"], "properties": { "leases": { "type": "array", "items": { "$ref": "#/$defs/LeaseRenewal" } } }, "unevaluatedProperties": false },
+    "LeaseReleaseResult": { "description": "ack result of lease.release: {} for a release of the current epoch, {stale: true} for a release of an older epoch (nothing changed); a client treats a missing result as {}", "type": "object", "properties": { "stale": { "const": true } }, "unevaluatedProperties": false },
+    "SessionRegisterResult": { "type": "object", "required": ["sessionId", "created"], "properties": { "sessionId": { "$ref": "common.json#/$defs/SessionId" }, "created": { "type": "boolean" } }, "unevaluatedProperties": false },
+    "SessionEventsResult": {
+      "type": "object", "required": ["seqs", "lastSeq"],
+      "properties": { "seqs": { "type": "array", "items": { "type": "integer", "minimum": 1 } }, "lastSeq": { "$ref": "common.json#/$defs/Seq" } },
+      "unevaluatedProperties": false
+    },
+    "SessionSubscribeResult": { "type": "object", "required": ["lastSeq"], "properties": { "lastSeq": { "$ref": "common.json#/$defs/Seq" }, "reset": { "const": true, "description": "sinceSeq was ahead of lastSeq or older than retention: the viewer drops its copy and pages from the start (stream.md §6)" } }, "unevaluatedProperties": false },
+
+    "ViewerHelloMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "appVersion"],
+      "properties": { "type": { "const": "hello" }, "appVersion": { "$ref": "common.json#/$defs/Semver" }, "topics": { "type": "array", "items": { "$ref": "#/$defs/Topic" } } },
+      "unevaluatedProperties": false
+    },
+    "ViewerWelcomeMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["replyTo", "serverTime", "protocol", "routerVersion", "deploymentId", "webSessionId", "caps"],
+      "properties": {
+        "type": { "const": "welcome" }, "id": false,
+        "replyTo": { "$ref": "#/$defs/MsgId" },
+        "serverTime": { "$ref": "common.json#/$defs/TimestampMs" },
+        "protocol": { "const": 1 },
+        "routerVersion": { "$ref": "common.json#/$defs/Semver" },
+        "deploymentId": { "$ref": "common.json#/$defs/DeploymentId" },
+        "webSessionId": { "$ref": "common.json#/$defs/WebSessionId" },
+        "caps": { "$ref": "config.json#/$defs/Caps" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SubscribeMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "topics"],
+      "properties": { "type": { "const": "subscribe" }, "topics": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Topic" } } },
+      "unevaluatedProperties": false
+    },
+    "UnsubscribeMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "topics"],
+      "properties": { "type": { "const": "unsubscribe" }, "topics": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Topic" } } },
+      "unevaluatedProperties": false
+    },
+    "SessionSubscribeMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "sinceSeq"],
+      "properties": { "type": { "const": "session.subscribe" }, "sessionId": { "$ref": "common.json#/$defs/SessionId" }, "sinceSeq": { "$ref": "common.json#/$defs/Seq" } },
+      "unevaluatedProperties": false
+    },
+    "SessionUnsubscribeMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId"],
+      "properties": { "type": { "const": "session.unsubscribe" }, "sessionId": { "$ref": "common.json#/$defs/SessionId" } },
+      "unevaluatedProperties": false
+    },
+    "SessionsChangedMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["sessions", "removed"],
+      "properties": {
+        "type": { "const": "sessions.changed" }, "id": false,
+        "sessions": { "type": "array", "items": { "$ref": "#/$defs/SessionSummary" } },
+        "removed": { "type": "array", "items": { "$ref": "common.json#/$defs/SessionId" } },
+        "snapshot": { "$ref": "#/$defs/ReplayInfo", "description": "present only on the snapshot pages sent after subscribe {topics: [sessions]}; done: true on the last page. A client drops the sessions it holds that no page of a completed snapshot listed. Absent on live changes" }
+      },
+      "unevaluatedProperties": false
+    },
+    "StatusChangedMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["status"],
+      "properties": { "type": { "const": "status.changed" }, "id": false, "status": { "$ref": "files-api.json#/$defs/DeploymentStatus" } },
+      "unevaluatedProperties": false
+    },
+    "FilesChangedMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["namespace", "seq"],
+      "properties": { "type": { "const": "files.changed" }, "id": false, "namespace": { "$ref": "common.json#/$defs/NamespaceId" }, "seq": { "$ref": "common.json#/$defs/Seq" } },
+      "unevaluatedProperties": false
+    },
+    "FilesConflictMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["namespace", "path", "originalPath", "deviceName", "at"],
+      "properties": {
+        "type": { "const": "files.conflict" }, "id": false,
+        "namespace": { "$ref": "common.json#/$defs/NamespaceId" },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "originalPath": { "$ref": "common.json#/$defs/RelPath" },
+        "deviceName": { "type": "string" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionChangedMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["session"],
+      "properties": { "type": { "const": "session.changed" }, "id": false, "session": { "$ref": "#/$defs/SessionDetail" } },
+      "unevaluatedProperties": false
+    },
+    "ReplayInfo": { "type": "object", "required": ["done"], "properties": { "done": { "type": "boolean" } }, "unevaluatedProperties": false },
+    "SessionEventsViewerMsg": {
+      "description": "session.events router -> viewer",
+      "$ref": "#/$defs/Envelope", "required": ["sessionId", "events", "replay"],
+      "properties": {
+        "type": { "const": "session.events" }, "id": false,
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "events": { "type": "array", "items": { "$ref": "#/$defs/CanonicalEvent" } },
+        "replay": { "anyOf": [ { "$ref": "#/$defs/ReplayInfo" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionEphemeralViewerMsg": {
+      "description": "session.ephemeral router -> viewer",
+      "$ref": "#/$defs/Envelope", "required": ["sessionId", "afterSeq", "events"],
+      "properties": {
+        "type": { "const": "session.ephemeral" }, "id": false,
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "afterSeq": { "$ref": "common.json#/$defs/Seq" },
+        "events": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/EphemeralEvent" } }
+      },
+      "unevaluatedProperties": false
+    },
+
+    "EventType": { "enum": ["acp.update", "turn.started", "turn.ended", "permission.requested", "permission.resolved", "elicitation.requested", "elicitation.resolved", "handoff", "session.error", "retract"] },
+    "EventKey": { "type": "string", "maxLength": 256, "pattern": "^[a-z]+:[^\\s]{1,250}$" },
+    "BlobRef": {
+      "type": "object",
+      "required": ["sha256", "size", "contentType"],
+      "properties": { "sha256": { "$ref": "common.json#/$defs/Sha256" }, "size": { "$ref": "common.json#/$defs/Bytes" }, "contentType": { "const": "application/json" } },
+      "unevaluatedProperties": false
+    },
+    "Truncation": {
+      "type": "object",
+      "required": ["originalBytes", "ref"],
+      "properties": { "originalBytes": { "$ref": "common.json#/$defs/Bytes" }, "ref": { "$ref": "#/$defs/BlobRef" } },
+      "unevaluatedProperties": false
+    },
+    "CanonicalSessionUpdate": {
+      "description": "ACP SessionUpdate variants allowed in canonical events (stream.md §8.3)",
+      "allOf": [ { "$ref": "#/$defs/AcpSessionUpdate" } ],
+      "type": "object",
+      "required": ["sessionUpdate"],
+      "properties": { "sessionUpdate": { "enum": ["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "current_mode_update", "session_info_update", "usage_update", "compaction_update", "compaction_summary_chunk", "notice"] } }
+    },
+    "EphemeralSessionUpdate": {
+      "description": "ACP SessionUpdate variants allowed in ephemeral events (stream.md §8.6)",
+      "allOf": [ { "$ref": "#/$defs/AcpSessionUpdate" } ],
+      "type": "object",
+      "required": ["sessionUpdate"],
+      "properties": { "sessionUpdate": { "enum": ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "usage_update", "current_mode_update", "session_info_update", "notice", "compaction_update", "compaction_summary_chunk"] } }
+    },
+    "ResolvedBy": { "enum": ["viewer", "terminal", "runner", "router"] },
+    "AcpUpdateData": {
+      "type": "object",
+      "required": ["update", "source", "promptId", "recordUuid", "truncated"],
+      "properties": {
+        "update": { "$ref": "#/$defs/CanonicalSessionUpdate" },
+        "source": { "enum": ["transcript", "runner"] },
+        "promptId": { "anyOf": [ { "$ref": "common.json#/$defs/PromptId" }, { "type": "null" } ] },
+        "recordUuid": { "type": ["string", "null"] },
+        "truncated": { "anyOf": [ { "$ref": "#/$defs/Truncation" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "TurnStartedData": {
+      "type": "object",
+      "required": ["turnId", "promptId", "source", "prompt"],
+      "properties": {
+        "turnId": { "$ref": "common.json#/$defs/TurnId" },
+        "promptId": { "anyOf": [ { "$ref": "common.json#/$defs/PromptId" }, { "type": "null" } ] },
+        "source": { "enum": ["viewer", "terminal", "continuation"] },
+        "prompt": { "anyOf": [ { "type": "array", "items": { "$ref": "#/$defs/PromptContentBlock" } }, { "type": "null" } ] },
+        "truncated": { "$ref": "#/$defs/Truncation" }
+      },
+      "if": { "properties": { "source": { "const": "terminal" } }, "required": ["source"] },
+      "then": { "properties": { "prompt": { "type": "null" } } },
+      "unevaluatedProperties": false
+    },
+    "TurnEndedData": {
+      "type": "object",
+      "required": ["turnId", "stopReason", "error"],
+      "properties": {
+        "turnId": { "$ref": "common.json#/$defs/TurnId" },
+        "stopReason": { "$ref": "#/$defs/TurnEndReason" },
+        "error": { "anyOf": [ { "$ref": "common.json#/$defs/ErrorBody" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "PermissionRequestedData": {
+      "type": "object",
+      "required": ["requestId", "toolCall", "options", "source"],
+      "properties": {
+        "requestId": { "$ref": "common.json#/$defs/PermissionRequestId" },
+        "toolCall": { "$ref": "#/$defs/AcpToolCallUpdate" },
+        "options": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/AcpPermissionOption" } },
+        "source": { "enum": ["acp", "tui_hook"] },
+        "truncated": { "$ref": "#/$defs/Truncation" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PermissionResolvedData": {
+      "type": "object",
+      "required": ["requestId", "outcome", "by", "principal"],
+      "properties": {
+        "requestId": { "$ref": "common.json#/$defs/PermissionRequestId" },
+        "outcome": { "$ref": "#/$defs/AcpRequestPermissionOutcome" },
+        "by": { "$ref": "#/$defs/ResolvedBy" },
+        "principal": { "anyOf": [ { "$ref": "common.json#/$defs/PrincipalRef" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "ElicitationRequestedData": {
+      "type": "object",
+      "required": ["requestId", "message", "requestedSchema", "toolCallId"],
+      "properties": {
+        "requestId": { "$ref": "common.json#/$defs/ElicitationRequestId" },
+        "message": { "type": "string" },
+        "requestedSchema": { "$ref": "#/$defs/AcpElicitationSchema" },
+        "toolCallId": { "type": ["string", "null"] },
+        "truncated": { "$ref": "#/$defs/Truncation" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ElicitationResolvedData": {
+      "type": "object",
+      "required": ["requestId", "response", "by", "principal"],
+      "properties": {
+        "requestId": { "$ref": "common.json#/$defs/ElicitationRequestId" },
+        "response": { "$ref": "#/$defs/AcpCreateElicitationResponse" },
+        "by": { "$ref": "#/$defs/ResolvedBy" },
+        "principal": { "anyOf": [ { "$ref": "common.json#/$defs/PrincipalRef" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "HandoffEndpoint": {
+      "type": "object",
+      "required": ["deviceId", "where"],
+      "properties": { "deviceId": { "$ref": "common.json#/$defs/DeviceId" }, "where": { "enum": ["laptop", "cloud"] } },
+      "unevaluatedProperties": false
+    },
+    "HandoffData": {
+      "type": "object",
+      "required": ["from", "to", "epoch", "reason", "continued"],
+      "properties": {
+        "from": { "anyOf": [ { "$ref": "#/$defs/HandoffEndpoint" }, { "type": "null" } ] },
+        "to": { "$ref": "#/$defs/HandoffEndpoint" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "reason": { "$ref": "#/$defs/GrantReason" },
+        "continued": { "type": "boolean" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionErrorData": {
+      "type": "object", "required": ["error"],
+      "properties": { "error": { "$ref": "common.json#/$defs/ErrorBody" } },
+      "unevaluatedProperties": false
+    },
+    "RetractData": {
+      "type": "object",
+      "required": ["eventKeys", "reason"],
+      "properties": {
+        "eventKeys": { "type": "array", "minItems": 1, "maxItems": 1000, "items": { "$ref": "#/$defs/EventKey" } },
+        "reason": { "enum": ["transcript_rewritten", "transcript_truncated", "superseded"] }
+      },
+      "unevaluatedProperties": false
+    },
+    "EventDataByType": {
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "acp.update" } }, "required": ["type"] },
+          "then": { "properties": { "eventKey": { "pattern": "^(msg|tool|plan|compact|title|mode|sys|usage):" }, "data": { "$ref": "#/$defs/AcpUpdateData" } } } },
+        { "if": { "properties": { "type": { "const": "turn.started" } }, "required": ["type"] },
+          "then": { "properties": { "eventKey": { "pattern": "^turn:trn_[0-7][0-9a-hjkmnp-tv-z]{25}:start$" }, "data": { "$ref": "#/$defs/TurnStartedData" } } } },
+        { "if": { "properties": { "type": { "const": "turn.ended" } }, "required": ["type"] },
+          "then": { "properties": { "eventKey": { "pattern": "^turn:trn_[0-7][0-9a-hjkmnp-tv-z]{25}:end$" }, "data": { "$ref": "#/$defs/TurnEndedData" } } } },
+        { "if": { "properties": { "type": { "const": "permission.requested" } }, "required": ["type"] },
+          "then": { "properties": { "eventKey": { "pattern": "^perm:per_[0-7][0-9a-hjkmnp-tv-z]{25}$" }, "data": { "$ref": "#/$defs/PermissionRequestedData" } } } },
+        { "if": { "properties": { "type": { "const": "permission.resolved" } }, "required": ["type"] },
+          "then": { "properties": { "eventKey": { "pattern": "^perm:per_[0-7][0-9a-hjkmnp-tv-z]{25}:resolved$" }, "data": { "$ref": "#/$defs/PermissionResolvedData" } } } },
+        { "if": { "properties": { "type": { "const": "elicitation.requested" } }, "required": ["type"] },
+          "then": { "properties": { "eventKey": { "pattern": "^elic:eli_[0-7][0-9a-hjkmnp-tv-z]{25}$" }, "data": { "$ref": "#/$defs/ElicitationRequestedData" } } } },
+        { "if": { "properties": { "type": { "const": "elicitation.resolved" } }, "required": ["type"] },
+          "then": { "properties": { "eventKey": { "pattern": "^elic:eli_[0-7][0-9a-hjkmnp-tv-z]{25}:resolved$" }, "data": { "$ref": "#/$defs/ElicitationResolvedData" } } } },
+        { "if": { "properties": { "type": { "const": "handoff" } }, "required": ["type"] },
+          "then": { "properties": { "eventKey": { "pattern": "^handoff:[1-9][0-9]*$" }, "data": { "$ref": "#/$defs/HandoffData" } } } },
+        { "if": { "properties": { "type": { "const": "session.error" } }, "required": ["type"] },
+          "then": { "properties": { "eventKey": { "pattern": "^err:[0-7][0-9a-hjkmnp-tv-z]{25}$" }, "data": { "$ref": "#/$defs/SessionErrorData" } } } },
+        { "if": { "properties": { "type": { "const": "retract" } }, "required": ["type"] },
+          "then": { "properties": { "eventKey": { "pattern": "^retract:[0-7][0-9a-hjkmnp-tv-z]{25}$" }, "data": { "$ref": "#/$defs/RetractData" } } } }
+      ]
+    },
+    "EventCore": {
+      "type": "object",
+      "required": ["eventKey", "type", "ts", "contentHash", "data"],
+      "properties": {
+        "eventKey": { "$ref": "#/$defs/EventKey" },
+        "type": { "$ref": "#/$defs/EventType" },
+        "ts": { "$ref": "common.json#/$defs/TimestampMs" },
+        "contentHash": { "$ref": "common.json#/$defs/Sha256" },
+        "data": { "type": "object" }
+      },
+      "allOf": [ { "$ref": "#/$defs/EventDataByType" } ]
+    },
+    "CanonicalEvent": {
+      "$ref": "#/$defs/EventCore",
+      "required": ["seq", "deviceId", "epoch"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1 },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceOrRouterId" },
+        "epoch": { "$ref": "common.json#/$defs/Epoch" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CanonicalEventInput": {
+      "description": "a canonical event as a device sends it: no seq, deviceId or epoch (the router sets them)",
+      "$ref": "#/$defs/EventCore",
+      "unevaluatedProperties": false
+    },
+    "EphemeralEvent": {
+      "type": "object",
+      "required": ["n", "ts", "update"],
+      "properties": {
+        "n": { "type": "integer", "minimum": 1 },
+        "ts": { "$ref": "common.json#/$defs/TimestampMs" },
+        "update": { "$ref": "#/$defs/EphemeralSessionUpdate" }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

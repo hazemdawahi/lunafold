@@ -1,0 +1,53 @@
+{
+  "asOfSeq": 43,
+  "entries": [
+    {
+      "path": "config.yaml",
+      "kind": "symlink",
+      "version": 12,
+      "size": 21,
+      "mtimeMs": 1797430000000,
+      "exec": false,
+      "contentId": "a47d385dbf9cfc30054f73e6f65aec3245d0ef3b3f1a06cfacec11eea003572e",
+      "etag": "\"a47d385dbf9cfc30054f73e6f65aec3245d0ef3b3f1a06cfacec11eea003572e\"",
+      "target": "../shared/config.yaml",
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "Studio MacBook",
+      "committedAt": 1797430000000,
+      "conflictOf": null
+    },
+    {
+      "path": "docs",
+      "kind": "dir",
+      "version": 7,
+      "size": 0,
+      "mtimeMs": 1797431000000,
+      "exec": false,
+      "etag": null,
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "Studio MacBook",
+      "committedAt": 1797431000000,
+      "conflictOf": null
+    },
+    {
+      "path": "docs/archive.bin",
+      "kind": "file",
+      "version": 20,
+      "size": 17,
+      "mtimeMs": 1797400000000,
+      "exec": false,
+      "chunks": [
+        { "sha256": "bf2cb58a68f684d95a3b78ef8f661c9a4e5b09e82cc8f9cc88cce90528caeb27", "size": 10 },
+        { "sha256": "ea415a61bd19915084366a0a2fdaebe070a9c3168877ecdb5e36f4905b5f8aa3", "size": 7 }
+      ],
+      "crc32": "4cca4f5d",
+      "contentId": "cbf37d495d8e63228bfa8a33ad30e78ac280b22a92e3e8f62cd520ca1536cde1",
+      "etag": "\"cbf37d495d8e63228bfa8a33ad30e78ac280b22a92e3e8f62cd520ca1536cde1\"",
+      "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "deviceName": "cloud",
+      "committedAt": 1797400000000,
+      "conflictOf": null
+    }
+  ],
+  "nextCursor": "ZG9jcy9hcmNoaXZlLmJpbg"
+}

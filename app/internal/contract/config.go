@@ -1,0 +1,337 @@
+package contract
+
+// Types of contracts/schema/config.json (config.md).
+
+// Mode is the deployment mode (modes.md §2).
+type Mode string
+
+const (
+	ModeAuto   Mode = "auto"
+	ModeLaptop Mode = "laptop"
+	ModeCloud  Mode = "cloud"
+)
+
+// PathMode (config.md §6, state.md §15).
+type PathMode string
+
+const (
+	PathModeMirror  PathMode = "mirror"
+	PathModeRewrite PathMode = "rewrite"
+)
+
+// Plan is the Cloudflare plan (config.md §8).
+type Plan string
+
+const (
+	PlanFree Plan = "free"
+	PlanPaid Plan = "paid"
+)
+
+// LogLevel (config.md §1).
+type LogLevel string
+
+const (
+	LogDebug LogLevel = "debug"
+	LogInfo  LogLevel = "info"
+	LogWarn  LogLevel = "warn"
+	LogError LogLevel = "error"
+)
+
+// KeychainAccount is a Keychain account under service "lunafold" (config.md §2). Only the
+// device token is stored: admin tokens stay in memory and Fly tokens are never kept (SEC-4).
+type KeychainAccount string
+
+const KeychainDeviceToken KeychainAccount = "device-token"
+
+// Settings are the owner settings (config.md §6). Never-synced overrides are laptop-local
+// (LocalSpace.NeverSyncOverrides), never a deployment setting.
+type Settings struct {
+	Mode                      Mode     `json:"mode"`
+	PathMode                  PathMode `json:"pathMode"`
+	SessionRecentDays         int64    `json:"sessionRecentDays"`
+	MassDeleteMinFiles        int64    `json:"massDeleteMinFiles"`
+	MassDeletePercent         int64    `json:"massDeletePercent"`
+	HistoryRetentionDays      int64    `json:"historyRetentionDays"`
+	WebdavLockTimeoutDefaultS int64    `json:"webdavLockTimeoutDefaultS"`
+	StorageBudgetBytes        int64    `json:"storageBudgetBytes"`
+	AwaitingInputMaxS         int64    `json:"awaitingInputMaxS"`
+	TurnMaxDurationS          int64    `json:"turnMaxDurationS"`
+	MachineDailyRunMaxS       int64    `json:"machineDailyRunMaxS"` // 0 = no limit
+	APISpendDailyMaxUsd       int64    `json:"apiSpendDailyMaxUsd"` // 0 = no limit
+	MachineSize               SizeID   `json:"machineSize"`
+	MachineRegion             *string  `json:"machineRegion"`
+}
+
+// SettingsPatch is PATCH /v1/settings (mode changes go through PUT /v1/mode).
+type SettingsPatch struct {
+	PathMode                  PathMode         `json:"pathMode,omitempty"`
+	SessionRecentDays         *int64           `json:"sessionRecentDays,omitzero"`
+	MassDeleteMinFiles        *int64           `json:"massDeleteMinFiles,omitzero"`
+	MassDeletePercent         *int64           `json:"massDeletePercent,omitzero"`
+	HistoryRetentionDays      *int64           `json:"historyRetentionDays,omitzero"`
+	WebdavLockTimeoutDefaultS *int64           `json:"webdavLockTimeoutDefaultS,omitzero"`
+	StorageBudgetBytes        *int64           `json:"storageBudgetBytes,omitzero"`
+	AwaitingInputMaxS         *int64           `json:"awaitingInputMaxS,omitzero"`
+	TurnMaxDurationS          *int64           `json:"turnMaxDurationS,omitzero"`
+	MachineDailyRunMaxS       *int64           `json:"machineDailyRunMaxS,omitzero"`
+	APISpendDailyMaxUsd       *int64           `json:"apiSpendDailyMaxUsd,omitzero"`
+	MachineRegion             Optional[string] `json:"machineRegion,omitzero"`
+}
+
+// Caps are the effective plan caps (config.md §8); see CapsFor.
+type Caps struct {
+	Plan                  Plan  `json:"plan"`
+	WebdavPutMaxBytes     int64 `json:"webdavPutMaxBytes"`
+	DownloadMaxChunkReads int64 `json:"downloadMaxChunkReads"`
+	ZipMaxChunkReads      int64 `json:"zipMaxChunkReads"`
+	BlobBatchMaxCount     int64 `json:"blobBatchMaxCount"`
+	BlobMissingQueryMax   int64 `json:"blobMissingQueryMax"`
+	WorkerCPUMs           int64 `json:"workerCpuMs"`
+}
+
+// LocalSpace is a space folder on this laptop (config.md §1).
+type LocalSpace struct {
+	SpaceID string `json:"spaceId"`
+	Path    string `json:"path"`
+	Name    string `json:"name"`
+	// NeverSyncOverrides are project-file globs this laptop syncs despite the never-synced list
+	// (state.md §10.3); laptop-local, never set from the web.
+	NeverSyncOverrides []string `json:"neverSyncOverrides,omitempty"`
+}
+
+// DefaultRemoteSessionModes is the default of LaptopConfig.RemoteSessionModes (config.md §1).
+var DefaultRemoteSessionModes = []string{"default", "acceptEdits", "plan"}
+
+// ClaudeAgentConfig (config.md §1).
+type ClaudeAgentConfig struct {
+	Enabled    bool             `json:"enabled"`
+	Executable Optional[string] `json:"executable,omitzero"`
+	ConfigDir  Optional[string] `json:"configDir,omitzero"`
+	AcpAdapter string           `json:"acpAdapter"`
+}
+
+// AgentsConfig (config.md §1).
+type AgentsConfig struct {
+	Claude ClaudeAgentConfig `json:"claude"`
+}
+
+// HooksConfig (config.md §1).
+type HooksConfig struct {
+	Installed *bool `json:"installed,omitzero"`
+}
+
+// Overrides are the laptop-overridable defaults (config.md §1, kind O in §9).
+type Overrides struct {
+	FileSyncDebounceMs       *int64 `json:"fileSyncDebounceMs,omitzero"`
+	TranscriptSyncDebounceMs *int64 `json:"transcriptSyncDebounceMs,omitzero"`
+	FullRescanIntervalS      *int64 `json:"fullRescanIntervalS,omitzero"`
+	UploadConcurrency        *int64 `json:"uploadConcurrency,omitzero"`
+}
+
+// LaptopConfig is ~/.lunafold/config.json (config.md §1).
+type LaptopConfig struct {
+	Version      int          `json:"version"`
+	RouterURL    string       `json:"routerUrl"`
+	DeploymentID string       `json:"deploymentId"`
+	DeviceID     string       `json:"deviceId"`
+	DeviceName   string       `json:"deviceName"`
+	Spaces       []LocalSpace `json:"spaces"`
+	Agents       AgentsConfig `json:"agents"`
+	Plan         Plan         `json:"plan"`
+	LogLevel     LogLevel     `json:"logLevel,omitempty"`
+	Hooks        *HooksConfig `json:"hooks,omitzero"`
+	Overrides    *Overrides   `json:"overrides,omitzero"`
+	// RemoteSessionModes are the agent modes remotely started or switched sessions may use on
+	// this laptop; nil means DefaultRemoteSessionModes.
+	RemoteSessionModes []string `json:"remoteSessionModes,omitempty"`
+}
+
+// SyncState (config.json SyncState).
+type SyncState string
+
+const (
+	SyncIdle              SyncState = "idle"
+	SyncSyncing           SyncState = "syncing"
+	SyncPaused            SyncState = "paused"
+	SyncPausedRootMissing SyncState = "paused_root_missing"
+	SyncGuardPending      SyncState = "guard_pending"
+	SyncError             SyncState = "error"
+)
+
+// LocalGuard is a guard on this laptop's changes (config.md §3, state.md §9).
+type LocalGuard struct {
+	SpaceID string `json:"spaceId"`
+	// Reason is LocalGuardRootMissing or LocalGuardBatchThreshold (held on the laptop), or the
+	// GuardReason of a guard the router holds for this laptop's commit (then ConfirmationID is set).
+	Reason         string  `json:"reason"`
+	DeleteCount    int64   `json:"deleteCount"`
+	ConfirmationID *string `json:"confirmationId"`
+}
+
+// Laptop-held LocalGuard reasons.
+const (
+	LocalGuardRootMissing    = "root_missing"
+	LocalGuardBatchThreshold = "batch_threshold"
+)
+
+// DaemonRouterStatus is the router part of DaemonStatus.
+type DaemonRouterStatus struct {
+	Connected       bool       `json:"connected"`
+	LastConnectedAt *int64     `json:"lastConnectedAt"`
+	LastError       *ErrorBody `json:"lastError"`
+}
+
+// DaemonSpaceStatus is one space in DaemonStatus.
+type DaemonSpaceStatus struct {
+	SpaceID          string    `json:"spaceId"`
+	Path             string    `json:"path"`
+	State            SyncState `json:"state"`
+	PendingUploads   int64     `json:"pendingUploads"`
+	PendingDownloads int64     `json:"pendingDownloads"`
+	LastSyncAt       *int64    `json:"lastSyncAt"`
+}
+
+// DaemonLease is one lease held by this device.
+type DaemonLease struct {
+	SessionID string `json:"sessionId"`
+	Epoch     int64  `json:"epoch"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
+
+// DaemonStatus is GET /v1/status on the local control socket (config.md §3).
+type DaemonStatus struct {
+	Version  string              `json:"version"`
+	DeviceID string              `json:"deviceId"`
+	Router   DaemonRouterStatus  `json:"router"`
+	Mode     *Mode               `json:"mode"`
+	Awake    bool                `json:"awake"`
+	Spaces   []DaemonSpaceStatus `json:"spaces"`
+	Leases   []DaemonLease       `json:"leases"`
+	Guards   []LocalGuard        `json:"guards"`
+}
+
+// HookReply is the daemon's answer to `lunafold hook <Event>` (config.md §3).
+type HookReply struct {
+	ExitCode int     `json:"exitCode"` // 0 or 2
+	Stdout   *string `json:"stdout"`
+	Stderr   *string `json:"stderr"`
+}
+
+// WrapperHello is POST /v1/wrapper (config.md §3).
+type WrapperHello struct {
+	PID       int64    `json:"pid"`
+	TTY       *string  `json:"tty"`
+	Cwd       string   `json:"cwd"`
+	Argv      []string `json:"argv"`
+	SessionID *string  `json:"sessionId"`
+}
+
+// WrapperRegistered answers WrapperHello.
+type WrapperRegistered struct {
+	WrapperID string `json:"wrapperId"`
+}
+
+// WrapperStateReport is a wrapper's child-process report.
+type WrapperStateReport struct {
+	SessionID *string `json:"sessionId"`
+	ChildPID  int64   `json:"childPid"`
+	State     string  `json:"state"` // "started" or "exited"
+	ExitCode  *int64  `json:"exitCode"`
+}
+
+// WrapperEventName is the SSE event name of a WrapperEvent (config.md §3).
+type WrapperEventName string
+
+const (
+	WrapperEventSession      WrapperEventName = "session"
+	WrapperEventLeaseLost    WrapperEventName = "lease_lost"
+	WrapperEventRestart      WrapperEventName = "restart"
+	WrapperEventInterrupt    WrapperEventName = "interrupt"
+	WrapperEventBanner       WrapperEventName = "banner"
+	WrapperEventInjectPrompt WrapperEventName = "inject_prompt"
+	WrapperEventStop         WrapperEventName = "stop"
+)
+
+// WrapperStopEvent is the "stop" event data: exit the TUI without restarting it.
+type WrapperStopEvent struct {
+	SessionID string `json:"sessionId"`
+	Reason    string `json:"reason"` // kind_switch, lease_lost, stale
+}
+
+// WrapperSessionEvent is the "session" event data.
+type WrapperSessionEvent struct {
+	SessionID string `json:"sessionId"`
+}
+
+// WrapperLeaseLostEvent is the "lease_lost" event data.
+type WrapperLeaseLostEvent struct {
+	SessionID  string     `json:"sessionId"`
+	Holder     DeviceKind `json:"holder"`
+	HolderName string     `json:"holderName"`
+	Reason     string     `json:"reason"`
+}
+
+// WrapperRestartEvent is the "restart" event data.
+type WrapperRestartEvent struct {
+	SessionID string   `json:"sessionId"`
+	Args      []string `json:"args"`
+	Prompt    *string  `json:"prompt"`
+}
+
+// WrapperInterruptEvent is the "interrupt" event data.
+type WrapperInterruptEvent struct {
+	SessionID string `json:"sessionId"`
+}
+
+// WrapperBannerEvent is the "banner" event data.
+type WrapperBannerEvent struct {
+	Text  string `json:"text"`
+	Level string `json:"level"` // "info" or "warn"
+}
+
+// WrapperInjectPromptEvent is the "inject_prompt" event data.
+type WrapperInjectPromptEvent struct {
+	SessionID string `json:"sessionId"`
+	PromptID  string `json:"promptId"`
+	Text      string `json:"text"`
+}
+
+// FlushRequest is POST /v1/sync/flush on the control socket; Namespace nil = all.
+type FlushRequest struct {
+	Namespace *string `json:"namespace"`
+}
+
+// FlushResponse maps namespaces to the seq committed by the flush.
+type FlushResponse struct {
+	Heads map[string]int64 `json:"heads"`
+}
+
+// SpaceScopeRequest is POST /v1/sync/pause, /resume and /rescan: one space, or nil for all.
+type SpaceScopeRequest struct {
+	SpaceID *string `json:"spaceId"`
+}
+
+// GuardRejectRequest is POST /v1/sync/reject on the control socket (config.md §3); the answer is
+// GuardRejectResponse.
+type GuardRejectRequest struct {
+	ConfirmationID string `json:"confirmationId"`
+}
+
+// DoctorCheck is one `lunafold doctor` result.
+type DoctorCheck struct {
+	ID       string  `json:"id"`
+	OK       bool    `json:"ok"`
+	Severity string  `json:"severity"` // info, warn, error
+	Message  string  `json:"message"`
+	Fix      *string `json:"fix"`
+}
+
+// DoctorResponse is POST /v1/doctor on the control socket.
+type DoctorResponse struct {
+	Checks []DoctorCheck `json:"checks"`
+}
+
+// LocalSessionsResponse is GET /v1/sessions on the control socket.
+type LocalSessionsResponse struct {
+	Sessions []SessionSummary `json:"sessions"`
+}

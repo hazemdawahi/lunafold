@@ -1,0 +1,148 @@
+package routerapi
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// GetMode is GET /v1/mode.
+func (c *Client) GetMode(ctx context.Context) (contract.ModeResponse, error) {
+	var out contract.ModeResponse
+	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/mode", Retry: true}, &out)
+	return out, err
+}
+
+// SetMode is PUT /v1/mode with the laptop's device token (config.md §3).
+func (c *Client) SetMode(ctx context.Context, mode contract.Mode) (contract.ModeResponse, error) {
+	var out contract.ModeResponse
+	_, err := c.Do(ctx, Request{Method: http.MethodPut, Path: "/v1/mode", Body: contract.SetModeRequest{Mode: mode}, Retry: true}, &out)
+	return out, err
+}
+
+// ListSessions reads every page of GET /v1/sessions.
+func (c *Client) ListSessions(ctx context.Context) ([]contract.SessionSummary, error) {
+	var all []contract.SessionSummary
+	cursor := ""
+	for {
+		path := "/v1/sessions"
+		if cursor != "" {
+			path += "?cursor=" + url.QueryEscape(cursor)
+		}
+		var page contract.SessionsPage
+		if _, err := c.Do(ctx, Request{Method: http.MethodGet, Path: path, Retry: true}, &page); err != nil {
+			return nil, err
+		}
+		all = append(all, page.Sessions...)
+		if page.NextCursor == nil || *page.NextCursor == "" || *page.NextCursor == cursor {
+			return all, nil
+		}
+		cursor = *page.NextCursor
+	}
+}
+
+// EventKeys reads every page of GET /v1/sessions/{id}/event-keys (lease holder only).
+func (c *Client) EventKeys(ctx context.Context, sessionID, prefix string) (map[string]contract.EventKeyInfo, error) {
+	out := map[string]contract.EventKeyInfo{}
+	cursor := ""
+	for {
+		q := url.Values{}
+		if prefix != "" {
+			q.Set("prefix", prefix)
+		}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		path := "/v1/sessions/" + url.PathEscape(sessionID) + "/event-keys"
+		if len(q) > 0 {
+			path += "?" + q.Encode()
+		}
+		var page contract.EventKeysPage
+		if _, err := c.Do(ctx, Request{Method: http.MethodGet, Path: path, Retry: true}, &page); err != nil {
+			return nil, err
+		}
+		for _, k := range page.Keys {
+			out[k.EventKey] = k
+		}
+		if page.NextCursor == nil || *page.NextCursor == "" || *page.NextCursor == cursor {
+			return out, nil
+		}
+		cursor = *page.NextCursor
+	}
+}
+
+// BringBack is POST /v1/sessions/{id}/bring-back with the laptop's device token (auth.md §4.3).
+// changed is false when the session already runs on the laptop (200 {changed:false}).
+func (c *Client) BringBack(ctx context.Context, sessionID string) (changed bool, session *contract.SessionSummary, err error) {
+	var raw struct {
+		Session *contract.SessionSummary `json:"session"`
+		Changed *bool                    `json:"changed"`
+	}
+	status, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/sessions/" + url.PathEscape(sessionID) + "/bring-back", Body: struct{}{}}, &raw)
+	if err != nil {
+		return false, nil, err
+	}
+	if status == http.StatusOK && raw.Changed != nil && !*raw.Changed {
+		return false, raw.Session, nil
+	}
+	return true, raw.Session, nil
+}
+
+// RejectGuard is POST /v1/guards/{id}/reject with this device's token: a guard held for this
+// device's own commit (files-api.md §8.8).
+func (c *Client) RejectGuard(ctx context.Context, confirmationID string) (contract.GuardConfirmation, error) {
+	var out contract.GuardRejectResponse
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/guards/" + url.PathEscape(confirmationID) + "/reject", Body: struct{}{}}, &out)
+	return out.Guard, err
+}
+
+// Devices is GET /v1/devices.
+func (c *Client) Devices(ctx context.Context) ([]contract.Device, error) {
+	var out contract.DevicesResponse
+	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/devices", Retry: true}, &out)
+	return out.Devices, err
+}
+
+// Enroll is POST /v1/enroll with a one-time enrollment code (no token).
+func (c *Client) Enroll(ctx context.Context, req contract.EnrollRequest) (contract.EnrollResponse, error) {
+	var out contract.EnrollResponse
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/enroll", Body: req, NoAuth: true}, &out)
+	return out, err
+}
+
+// RotateToken is POST /v1/devices/{id}/rotate-token; the caller stores the new token before using it.
+func (c *Client) RotateToken(ctx context.Context, deviceID string) (string, error) {
+	var out contract.TokenResponse
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/devices/" + url.PathEscape(deviceID) + "/rotate-token", Body: struct{}{}}, &out)
+	return out.Token, err
+}
+
+// CreateAdminTokenRequest is POST /v1/admin-token-requests (laptop device token).
+func (c *Client) CreateAdminTokenRequest(ctx context.Context, purpose string) (contract.AdminTokenRequest, error) {
+	var out contract.AdminTokenRequest
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/admin-token-requests", Body: contract.AdminTokenRequestCreateRequest{Purpose: purpose}}, &out)
+	return out, err
+}
+
+// GetAdminTokenRequest is GET /v1/admin-token-requests/{id}.
+func (c *Client) GetAdminTokenRequest(ctx context.Context, id string) (contract.AdminTokenRequest, error) {
+	var out contract.AdminTokenRequest
+	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/admin-token-requests/" + url.PathEscape(id), Retry: true}, &out)
+	return out, err
+}
+
+// MachineAction is POST /v1/machine/{start|stop} (owner: needs an admin token client).
+func (c *Client) MachineAction(ctx context.Context, action string) (map[string]any, error) {
+	var out map[string]any
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/machine/" + url.PathEscape(action), Body: struct{}{}}, &out)
+	return out, err
+}
+
+// Machine is GET /v1/machine.
+func (c *Client) Machine(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/machine", Retry: true}, &out)
+	return out, err
+}

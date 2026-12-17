@@ -1,0 +1,381 @@
+# Agents: adapter seam, Claude adapter, TUI integration, fake agent
+
+Implemented by: A2 (Claude adapter, transcript tailer, hooks, tool setup, fake ACP agent), A3 (ACP client, runner,
+wrapper, hook transport). Sources: docs/research/acp.md, claude-state.md, the ACP schema `schema-v1.39.0`. Limits are
+config.md §9 names.
+
+## 1. AgentAdapter (Go seam `app/internal/contract`, agent-agnostic)
+
+The runner (A3) is a generic ACP client; everything agent-specific sits behind `AgentAdapter`. Nothing outside the
+adapter may assume Claude.
+
+| Method | Returns | Semantics |
+|---|---|---|
+| `Kind()` | `"claude"` | agent id; namespace `agt_<kind>` |
+| `Capabilities()` | `AgentCaps {acpResume, acpLoad, acpList, elicitationForm, tuiHooks, builtInContinuation: bool}` | Claude: all true |
+| `Spawn(ctx, SpawnOptions{cwd, credential, logDir})` | process with stdin/stdout pipes, own process group | §2.1–§2.3 |
+| `ClientCapabilities()` | ACP `ClientCapabilities` JSON | §2.4 |
+| `ListLocal(ctx)` | `[]LocalSession{sessionId, cwdAbs, transcriptPath, createdAt, updatedAt, title, stateBytes}` | sessions on this device's disk (§3.1) |
+| `Locate(ctx, sessionId)` | `SessionFiles{transcript, sessionDir, fileHistoryDir, uploadsDir, scratchpadDir}` | device paths, by scanning (never by computing `enc`) |
+| `StateMap(ctx, sessionId)` | `[]StateFile{logicalPath, devicePath, class, tokenize, set: resume\|lazy}` | state.md §13.2 rows for the session |
+| `SharedAndConfigMap(ctx, spaces)` | same for `shared`/`config` classes | state.md §13.2 |
+| `Sanitize(logicalPath, bytes)` | sanitized bytes + `[]Redaction` | state.md §14 |
+| `ProjectDirName(cwdAbs)` | string | state.md §16 |
+| `Tail(r, checkpoint)` | `[]CanonicalEventInput`, new checkpoint, `rewritten bool` | §3.3 |
+| `TurnState(ctx, sessionId)` | `idle \| mid_turn \| awaiting_permission \| unknown` | §3.4 |
+| `Title(ctx, sessionId)` | string or empty | §3.5 |
+| `AuthStatus(ctx)` | `AgentAuthStatus` | §3.6 |
+| `ContinuationEnv()` | env pairs | §3.7 |
+| `ContinuationPrompt(Continuation)` | string | handoff.md §11 |
+| `TUIResumeArgv(sessionId, prompt)` | argv | `["claude", "-r", id]` + prompt |
+| `Hooks()` | `HookInstaller` or nil | §4.2 |
+
+## 2. Claude adapter: process, environment, ACP
+
+### 2.1 Pins and installation
+
+- ACP adapter `@agentclientprotocol/claude-agent-acp@0.118.1` (exact; `claudeAgentAcpVersion`), bin `claude-agent-acp`
+  → `dist/index.js`, Node ≥ 22 (Lunafold requires Node ≥ 22.19 everywhere). Its tree (the adapter,
+  `@agentclientprotocol/sdk` 2.15.0, `@anthropic-ai/claude-agent-sdk` 0.3.347, `diff` 9.0.0, `zod` 4.6.7) declares no
+  install scripts (`npm view`, 2026-12-16).
+- Laptop: `lunafold` installs it into `~/.lunafold/agents/claude-agent-acp/0.118.1/` with
+  `npm install --prefix <dir> --omit=optional --ignore-scripts @agentclientprotocol/claude-agent-acp@0.118.1`
+  (`--omit=optional` skips the SDK's own ~313 MB `claude` binary). Machine: baked into the image the same way
+  (machine.md §1.1).
+- The Claude CLI is never the SDK's bundled one: `CLAUDE_CODE_EXECUTABLE` always points at the installed `claude`
+  (laptop: `agents.claude.executable` or the first `claude` on `PATH`, resolved with `realpath`; machine: machine.md §1.7).
+  Its version must be ≥ `claudeCodeMinVersion` (adapter requirement) or the runner refuses to start it
+  (`agent_start_failed`, details `{cliVersion}`).
+
+### 2.2 Command and environment
+
+Command: `node <prefix>/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js`, cwd = the session's cwd on
+this device (must exist), new process group, stdin/stdout = ACP, stderr → `<logs>/agent-<sessionId>.log` (the runtime
+passes `SpawnOptions.LogName`: `agent-<requestId>.log` for a `session.create` before the session id exists; empty →
+`agent-<ULID>.log`).
+
+| Variable | Value |
+|---|---|
+| `CLAUDE_AGENT_ACP_PROTOCOL` | `v1` (`acpProtocolVersion`) |
+| `CLAUDE_CODE_EXECUTABLE` | absolute path of `claude` (§2.1) |
+| `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`, `CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS` | `1` (§3.7) |
+| `CLAUDE_CONFIG_DIR` | only when the user set it on the laptop (`agents.claude.configDir`); never on the machine |
+| `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES` | `1` on the machine |
+| `CLAUDE_CODE_TMPDIR` | machine in `mirror` path mode: `/private/tmp` (temp paths then differ from the Mac's only in the uid, state.md §15) |
+
+- **Laptop**: the agent inherits the daemon's environment (the user's own login and settings) minus every `LUNAFOLD_*`
+  variable and minus the "Never set" variables below.
+- **Machine**: the environment is built from an allowlist: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`,
+  `TZ`, `TERM`, `NODE_OPTIONS`, the table above, and exactly **one** credential (DESIGN §16.12): `CLAUDE_CODE_OAUTH_TOKEN`
+  (subscription) or `ANTHROPIC_API_KEY`. Never passed: `LUNAFOLD_*`, `FLY_*`, `ANTHROPIC_AUTH_TOKEN`,
+  `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`,
+  `ANTHROPIC_PROFILE`, `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `AWS_*`, `GOOGLE_*`. If both credentials
+  are present, the runner keeps `CLAUDE_CODE_OAUTH_TOKEN`, drops `ANTHROPIC_API_KEY` (the API key would otherwise win and
+  bill the API account) and reports warning `multiple_credentials`.
+- Never set: `CLAUDE_CODE_SKIP_PROMPT_HISTORY`, `CLAUDE_CODE_TRANSCRIPT_LOCAL_GC`, `--bare`, `--no-session-persistence`.
+  The synced `config/settings.json` drops both variables from `env` (state.md §14.1, CR-32), and the machine image sets
+  `cleanupPeriodDays` ≥ `historyRetentionDays` in `/etc/claude-code/managed-settings.json` (machine.md §1.2), so synced
+  settings can never trim the transcripts Lunafold syncs.
+- **Tests only** (IM-16): `LUNAFOLD_ACP_AGENT_COMMAND` = a JSON array of argv that replaces the adapter command above
+  (for example `["/path/fake-acp-agent"]`); the Claude adapter honours it on both device kinds, and the local machine
+  provider (machine.md §5) sets it to `fake-acp-agent`. Never set in production images or by setup.
+- **Machine user** (SEC-8): the runner runs as root and starts the agent as `luna` (uid 1000) with this environment;
+  the agent can still read its own credential (residual risk, machine.md §1.2). The user is fixed when the adapter is
+  built (`SpawnOptions` has no uid). The agent's `PATH` is the image `PATH` plus `:/data/npm-global/bin` (the tool
+  setup prefix, §5); the runner's own `PATH` holds only root-owned directories.
+
+### 2.3 Lifecycle
+
+One adapter process per running session. Start → `initialize` → `session/new` or `session/resume` → prompts. Stop:
+`session/cancel` if a turn runs, answer open requests `cancelled`, close stdin, wait `agentExitWaitMs`, then SIGTERM and
+SIGKILL the process group (orphaned `claude` children, adapter issue #1011). The runner reads stdout continuously even
+with no viewer (adapter issue #1269) and keeps no line-length limit (transcript-sized lines exist).
+
+### 2.4 ACP client contract (hand-written Go JSON-RPC client, DESIGN §16.11)
+
+- Newline-delimited JSON-RPC 2.0 over stdio; no line limit; unknown fields kept as raw JSON when relaying.
+- `initialize`: `{protocolVersion: 1, clientInfo: {name: "lunafold", title: "Lunafold", version}, clientCapabilities:
+  {fs: {readTextFile: false, writeTextFile: false}, terminal: false, auth: {terminal: false}, elicitation: {form: {}},
+  session: {compaction: {}, notices: {}}}}`. Not advertised: `plan` (the adapter then sends whole-plan `plan` updates),
+  `subagents`, URL elicitation, unstable features (cursors, `token_usage`, fork, rewind, quota, `_session/*`).
+- Methods used: `session/new {cwd, mcpServers: []}`, `session/resume {sessionId, cwd, mcpServers: []}`,
+  `session/prompt`, `session/cancel` (notification), `session/set_mode`, `session/close`; served: `session/update`
+  (notification), `session/request_permission`, `elicitation/create` (form mode). `fs/*` and `terminal/*` requests are
+  answered with JSON-RPC "method not found".
+- `session/load` is not used in v1 (replay is slow on long sessions, adapter issue #1721); history comes from the
+  transcript tailer.
+- Prompt content: `text` blocks as given; `image` blocks with a `lunafold-blob:` URI are fetched (`GET /v1/blobs`) and
+  sent with base64 `data`.
+- Updates: every `session/update` goes to (1) the ephemeral relay (allowed variants, stream.md §8.6), (2) the
+  SessionSnapshot (`available_commands_update`, `config_option_update`, `current_mode_update`, `usage_update`,
+  `session_info_update`), and (3) canonical events only for the turn-end `usage_update` (key `usage:<turnId>`) and
+  `current_mode_update`; all other canonical events come from the transcript (§3.3).
+- The runner emits `turn.started` (with the prompt) itself: a live v1 prompt is not echoed back by the adapter.
+
+## 3. Claude adapter: sessions
+
+### 3.1 Finding and registering sessions
+
+- Transcripts are `<cfg>/projects/*/<uuid>.jsonl` (UUID names only, state.md §13.2). A session is located by scanning
+  for `<sid>.jsonl`, never by computing `enc`.
+- Session cwd = the `cwd` of the last record that has one (sessions moved with `/cd` follow the move). Only sessions
+  whose cwd is inside a space are registered (`session.register`, stream.md §7.5), with `cwd` relative to the space root.
+  `kind` is `tui` when the session is attached to a terminal or the transcript's `entrypoint` is `cli`, else `acp`. A
+  session open in a live unwrapped terminal (its `<cfg>/sessions/*.json` names a live pid) registers with `attached
+  {kind: tui, wrapped: false, pid}` (modes.md §6 CR-5).
+- `createdAt` = first record `timestamp`; `updatedAt` = transcript mtime; `stateBytes` = sum of the session's files.
+
+### 3.2 Starting and resuming
+
+- New (web page): `session/new {cwd, mcpServers: []}`; the returned `sessionId` is the Claude session UUID and the
+  transcript stem. Then `session/set_mode` if `agentModeId` was given.
+- Resume (any handoff or a prompt to an idle session): `session/resume {sessionId, cwd, mcpServers: []}` (no replay).
+  `-32002` → pull and re-materialize, retry after `resumeRetryDelayMs`, at most `resumeRetryCount` times, then
+  `session.error {session_not_found}`. Other errors → `resume_failed`.
+- Same-version rule: the machine runs the laptop's Claude Code version (§3.8): known adapter issues #1019 (history lost
+  on resume) and #1319 (user settings dropped) come from version skew; E2E tests must resume a TUI-created session and
+  check that the model knows its history.
+- `allow_always` options (`allow-with-updates`, `allow-skill-exact`, `allow-skill-prefix`, `exit-plan-auto`,
+  `exit-plan-bypass`, `exit-plan-accept-edits`) are relayed unchanged; rules they write on the machine stay there and are
+  merged with the laptop's on config sync (state.md §14.1 item 5).
+
+### 3.3 Transcript tailer: records → canonical events
+
+The lease holder tails `sessions/<sid>/transcript.jsonl` in its logical (tokenized) form (state.md §15) from a checkpoint,
+reading complete lines only, and emits `CanonicalEventInput`s with keys from stream.md §8.4. Strings stay in logical
+form; viewers display tokens as: `@@LF_SPACE:<id>@@` → the space name, `@@LF_HOME@@` → `~`, `@@LF_CLAUDE_CONFIG@@` →
+`~/.claude`, `@@LF_TMP@@` → `$TMPDIR`, `@@LF_ESC@@` → `@@LF_`. Records with `isSidechain: true` are skipped. Unknown
+record types are skipped (and kept byte-exact in sync).
+
+| Record | Condition | `acp.update` (`data.update`) | Key |
+|---|---|---|---|
+| `user` | prompt (not `isMeta`, not `isCompactSummary`, content text/image) | `user_message_chunk {content, messageId: uuid}` per text/image block; image → offloaded (`lunafold-blob:`); `data.promptId` set when the holder delivered a prompt with the same text whose copy it has not sent yet (stream.md §8.3 `acp.update`) | `msg:<uuid>:<n>` |
+| `user` | `tool_result` blocks | `tool_call_update {toolCallId: tool_use_id, status: completed \| failed (is_error), content: [{type: "content", content: {type: "text", text}}]}` | `tool:<tool_use_id>:result` |
+| `user` | `isCompactSummary: true` | `compaction_summary_chunk {compactionId: <boundary uuid>, content: text}` | `compact:<boundary uuid>:summary` |
+| `user` | `isMeta: true` | none | — |
+| `assistant` | `text` block | `agent_message_chunk {content: text, messageId: message.id}` | `msg:<message.id>:<n>` |
+| `assistant` | `thinking` block (`redacted_thinking` skipped) | `agent_thought_chunk {content: text, messageId}` | `msg:<message.id>:<n>` |
+| `assistant` | `tool_use` block | `tool_call {toolCallId: id, title, kind, status: in_progress, rawInput: input, locations, content}` (Edit/Write/MultiEdit: a `diff` content item when old/new text is in the input) | `tool:<id>` |
+| `assistant` | `tool_use` named `TodoWrite` | additionally `plan {entries: [{content: activeForm if status = in_progress else content, status, priority: "medium"}]}` | `plan:<id>` |
+| `system` | `compact_boundary` | `compaction_update {compactionId: uuid, status: completed}` | `compact:<uuid>` |
+| `system` | `informational`, `api_error`, `local_command`; interrupt markers | `notice {severity: info \| error, title, description}` | `sys:<uuid>` |
+| `ai-title`, `custom-title` | — | `session_info_update {title}` | `title:<sha256(line)[0:16]>` |
+| `mode`, `permission-mode` | — | `current_mode_update {currentModeId}` | `mode:<sha256(line)[0:16]>` |
+| everything else (`attachment`, `file-history-*`, `queue-operation`, `last-prompt`, `api-request*`, `cost-state`, …) | — | none | — |
+
+- Tool kinds (as claude-agent-acp 0.118.1 reports them): `Agent`/`Task` → `think`; `Bash`/`PowerShell` → `execute`;
+  `Read` → `read`; `Write`/`Edit`/`MultiEdit`/`NotebookEdit` → `edit`; `Glob`/`Grep` → `search`; `WebFetch`/`WebSearch` →
+  `fetch`; `TodoWrite` and `Task*` task tools → `think`; anything else (`mcp__*`) → `other`.
+- Titles: `Bash` → the command's first line; `Read`/`Write`/`Edit` → `<Tool> <file_path>`; `Glob`/`Grep` → the pattern;
+  `WebFetch` → URL; `WebSearch` → query; `Agent`/`Task` → `description`; `TodoWrite` → `Update plan`; else the tool name.
+  At most 200 characters. `locations` = `[{path: file_path}]` when the input has `file_path`/`notebook_path`.
+- `<n>` counts blocks per message id in file order (stream.md §8.4); one API message spans several records.
+- `ts` = record `timestamp`. Oversized `data` is offloaded (stream.md §8.7).
+- **Rewrites** (shrink or changed tail hash, state.md §15.4): recompute keys from the whole file, compare with
+  `GET /v1/sessions/{id}/event-keys`, emit one `retract` for keys that vanished, re-emit changed ones.
+
+### 3.4 Turn-state detection
+
+| Signal | State |
+|---|---|
+| ACP: a `session/prompt` is in flight | `running`; with an open permission/elicitation: `awaiting_permission` |
+| TUI hooks: `UserPromptSubmit` | `running` |
+| TUI hooks: `PermissionRequest`, or `Notification` with `notification_type: permission_prompt` | `awaiting_permission` |
+| TUI hooks: `Stop`, `StopFailure`, `Interrupt` | `idle`, after the final assistant record is in the transcript (hooks fire before the file catches up: wait until the transcript is quiet for `transcriptSyncDebounceMs`, at most 5 s) |
+| Transcript only (`turnState: unknown` at a handoff) | leaf = latest non-sidechain record (cross-check the last `last-prompt.leafUuid`); leaf is an assistant record with `stop_reason` ∈ {`end_turn`, `stop_sequence`, `max_tokens`, `refusal`} and no unanswered `tool_use`, or an interrupt marker, or a `system api_error` → **ended**; a `user` record (prompt or tool result) or an assistant `tool_use` without result → **mid_turn** |
+
+### 3.5 Titles
+
+Display title = Lunafold title (`PATCH /v1/sessions/{id}`) > last `custom-title` record > last `ai-title` record > the
+first prompt's text cut to 80 characters > null.
+
+### 3.6 Auth status and billing check
+
+`AgentAuthStatus` = `{ "agent": "claude", "kind": "subscription"|"api_key"|"cloud_provider"|"other"|"none", "method":
+string|null, "ok": bool, "cliVersion": string|null, "adapterVersion": string|null, "credentialSetAt": int|null,
+"loginExpiresAt": int|null, "warnings": [string], "checkedAt": int }`.
+
+- Source: `claude auth status` (JSON by default; exit 0 = logged in, 1 = not) run at runner start and hourly with the
+  agent's environment; `method` = its `authMethod` (`none`, `claude.ai`, `oauth_token`, `api_key`, `api_key_helper`,
+  `third_party`); `kind`: `claude.ai`/`oauth_token` → `subscription`, `api_key`/`api_key_helper` → `api_key`,
+  `third_party` → `cloud_provider`, `none` → `none`. `cliVersion` = the first semver in `claude --version`.
+- Warnings: `api_key_billing` (kind `api_key`: usage is billed to the API account), `agent_token_expiring`
+  (`credentialSetAt` older than `agentTokenWarnAfterDays`; setup-tokens last one year; `credentialSetAt` comes from the
+  machine secret `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, machine.md §1.4), `multiple_credentials`, `claude_version_skew`.
+- Sent in `hello.agents` and `device.status`; shown on the status screen. A machine with `kind: none` makes sessions
+  `paused(agent_auth_missing)`.
+- **Failures inside a turn** (CR-18): `auth status` shows that a credential exists, not that the API accepts it. An
+  authentication failure inside a turn (an API 401 or 403 in the turn's error, or the ACP authentication error) sets
+  `AgentAuthStatus {ok: false}` with warning `agent_auth_failed` at once, on laptops and the machine alike; the session
+  becomes `paused(agent_auth_failed)`, the failing prompt goes back to the head of the queue (`deliveredEpoch` cleared)
+  and the continuation is kept until a turn starts (modes.md §7). The failed turn ends with `turn.ended {stopReason:
+  error, error: {code: agent_auth_failed}}`; no `session.error` is emitted.
+
+### 3.7 Continuation
+
+Rules and the exact prompt: handoff.md §11. ACP: `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` and
+`CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS=1` on every agent start; detection window `continuationDetectMs`; fallback
+prompt. TUI wrapper: always the Lunafold prompt. Whether the adapter surfaces the built-in continuation as updates
+without a prompt is unverified: the fallback guarantees progress, and E2E tests must check no turn runs twice.
+`AgentAdapter.ContinuationPrompt(ctx, sessionID, c)` builds the prompt; with the session id it adds the stopped
+subagents sentence (handoff.md §11 rule 9).
+
+### 3.8 Claude Code version alignment (DESIGN §16.10)
+
+- The laptop reports `cliVersion`; the machine reads the primary laptop's `Device.claudeCodeVersion` (files-api.md §12)
+  before starting an agent and uses that exact version (machine.md §1.7). If it cannot be installed, the runner uses
+  the image's version when ≥ `claudeCodeMinVersion` and reports `claude_version_skew`; below that → `install_failed`.
+
+## 4. TUI integration (plain `claude` in a laptop terminal)
+
+### 4.1 Hooks
+
+| Event | Daemon action | Reply (`HookReply`, config.md §3) |
+|---|---|---|
+| `SessionStart` (`source` startup/resume/clear/compact/fork) | register the session, record the attachment (TUI pid = the hook's parent pid; matched to a wrapper by child pid), `lease.request {reason: tui_started}` | exit 0; if the lease is elsewhere: `{"systemMessage": <guard text>}` |
+| `UserPromptSubmit` | `lease.request {reason: tui_prompt}`; on success emit `turn.started {source: terminal}`, state `running` | allowed: exit 0, no output; refused: `{"decision": "block", "reason": <guard>, "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": true}}` |
+| `PreToolUse` | lease held here and the TUI not stale? | allowed: exit 0, no output; else `{"continue": false, "stopReason": <guard>, "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": <guard>}}` |
+| `PermissionRequest` (SHOULD) | emit `permission.requested {source: tui_hook}` with options `allow-once` (allow_once), `allow-always` (allow_always, only if `permission_suggestions` is non-empty), `reject` (reject_once); wait for an answer | `{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}` (+ `"updatedPermissions": <permission_suggestions>` for allow-always) or `{"behavior": "deny", "message": "Denied in Lunafold"}`; tools `ExitPlanMode` and `AskUserQuestion` are not relayed (exit 0, no output) |
+| `Stop` | turn ended (`end_turn`) after the transcript catches up (§3.4) | exit 0 |
+| `StopFailure` | `turn.ended {stopReason: error, error}` | exit 0 |
+| `Interrupt` | `turn.ended {stopReason: interrupted}` | exit 0 |
+| `SessionEnd` | detach | fire-and-forget |
+| `Notification` (matcher `permission_prompt`, COULD) | state `awaiting_permission` | exit 0 |
+
+`UserPromptSubmit` fires with `source` `user`, `sdk`, `system`, `loop_wakeup`, `schedule_wakeup` or `poll_event`
+(claude-state.md): every source requests the lease and emits `turn.started {source: terminal}`, and a refusal blocks
+every source the same way (IM-21).
+
+If the terminal answers a relayed permission first ("whichever decides first applies"), the daemon resolves the pending
+request with `by: terminal` once the tool result (or `Stop`) shows up. Whether the terminal dialog stays usable while the
+hook waits must be tested before "approve from phone" is promised for terminals (claude-state.md risk 2).
+
+### 4.2 Install and uninstall without clobbering
+
+- `lunafold hooks install` edits only `<cfg>/settings.json` (user settings), read-modify-write, preserving every other
+  key. Invalid JSON → refuse and report (`lunafold doctor`).
+- Per event it appends one matcher group: `{"matcher": "*", "hooks": [{"type": "command", "command":
+  "<absolute path of lunafold>", "args": ["hook", "<Event>"], "timeout": <s>}]}` (no `matcher` for events without one).
+  Timeouts (s): `PermissionRequest` `hookPermissionTimeoutS`; `SessionEnd` 1; all others 10. No `onFailure` (fail-open).
+- Lunafold's groups are recognised by `args[0] == "hook"` and a `command` whose basename is `lunafold`. Re-install
+  replaces them (also after the binary moved); uninstall removes only them (an event array left empty is removed).
+- Write a temp file in the same directory, fsync, rename; keep `settings.json.lunafold-backup-<UTC YYYYMMDDTHHMMSSZ>`
+  (newest 3). Running terminals pick the change up (hooks are hot-reloaded).
+- Never written into project settings; stripped from the synced config (state.md §14.1).
+
+### 4.3 Hook handler `lunafold hook <Event>`
+
+Reads the hook input from stdin, `POST /v1/hooks/<Event>` to the daemon (config.md §3), writes `HookReply`. Budgets:
+`UserPromptSubmit`, `PreToolUse` `hookFastPathMs` (the daemon answers from memory; a lease request that needs the router
+waits at most this long, then fails open); `PermissionRequest` up to `hookPermissionTimeoutS`; `SessionEnd`
+`hookSessionEndBudgetMs`, no reply awaited; others 2000 ms. Daemon down or late → exit 0, no output (fail-open); malformed
+input fails open too. The handler sends the caller's (the `claude` process's) pid as `tuiPID`; in Go it reaches
+`HookHandler.Handle` through `claude.WithHookCaller(ctx, …)`. A `PermissionRequest` goes through `PermissionRelay.Ask`
+with `toolCall.toolCallId` = the hook's `tool_use_id` (else `lf_perm_<ULID>`); an answer typed in the terminal is
+reported with `Resolve(sessionId, toolCallId, "terminal")` (stream.md §8.3: outcome `cancelled`, `by: terminal`). The real
+guard against stale writers is syncer fencing (state.md §13.4).
+
+### 4.4 Stale terminals and guard messages
+
+- Each attached TUI process has `attachEpoch` (the session epoch when it attached or last held the lease). It is
+  **stale** when the session's lease moved to another device after `attachEpoch` (DESIGN §16.9).
+- Exact texts (`<id>` = session id, `<device>` = device name):
+  - elsewhere: `Lunafold: this session is running on <device>. Exit, then run "lunafold claude --resume <id>" to continue here (it asks to bring the session back).`
+  - stale: `Lunafold: this session continued on <device> while this terminal was open, so this copy is out of date. Exit, then run "lunafold claude --resume <id>".`
+  - cloud mode: `Lunafold is in cloud mode, so sessions run on the cloud machine. Use the web page, or run "lunafold mode auto".`
+- `lease.lost` for a wrapped TUI → wrapper `lease_lost` event (banner, interrupt). Unwrapped: the guards above.
+- **One local writer** (CR-5): before a handoff step A3 (handoff.md) adopts or materializes a session, a wrapped TUI that
+  has it open gets WrapperEvent `stop {sessionId, reason}` (end the child, keep the terminal; reasons `kind_switch`,
+  `lease_lost`, `stale`) and is waited for up to `agentExitWaitMs`; A5 later sends `restart`. With an unwrapped TUI open
+  (a live pid in `<cfg>/sessions/*.json`) the device releases with the granted continuation and the session is
+  `paused(open_in_stale_terminal)` until that pid exits. A kind switch on the holding device (`tui_*` while its ACP agent
+  runs the session) is refused with `lease_held {holderKind}` while the session is `running`, `awaiting_permission` or has
+  open inputs; when idle it is granted as a new epoch (modes.md §5.2).
+
+### 4.5 `lunafold claude [args]` (PTY wrapper, SHOULD)
+
+- Runs `claude` with the same args in a PTY (raw mode, `SIGWINCH` forwarding, exit code passthrough), registers with
+  `POST /v1/wrapper`, follows `WrapperEvent`s (config.md §3).
+- `--resume <id>` (or `-r <id>`): first `lease.request {local_resume}` through the daemon; if the machine holds the
+  session, ask "This session is running on the cloud machine. Bring it back now? [Y/n]" and call
+  `POST /v1/sessions/{id}/bring-back` with the laptop's device token (auth.md §4.3; no admin token), wait for the
+  grant and materialization, then start `claude -r <id>`.
+- `stop` event → end the child (SIGTERM to its process group, SIGKILL after `agentExitWaitMs`), print the event's guard
+  text and keep the terminal open.
+- `restart` event → terminate the child, start `claude -r <id> ["<prompt>"]`. Daemon unreachable → run `claude`
+  directly with a warning.
+
+### 4.6 `lunafold doctor` checks (agent part)
+
+Hooks installed and pointing at the current binary; `disableAllHooks` set (error); managed `allowManagedHooksOnly`
+(error); `settings.json` parses; `claude` found, version ≥ `claudeCodeMinVersion`; adapter installed at the pin; Node ≥
+22.19; Keychain items present; daemon and router reachable with the Lunafold User-Agent (BIC check).
+
+## 5. Tool setup on the cloud machine (DESIGN §5 "tool setup")
+
+| Level | What | How |
+|---|---|---|
+| MUST | Claude Code version alignment (§3.8) and the synced user config (`config` class) | runner |
+| SHOULD | `tooling/manifest.json` from the laptop: `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version}]}` (`npm ls -g --depth=0 --json`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator; a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
+| SHOULD | `tooling/machine-setup.sh` (the owner's `~/.lunafold/machine-setup.sh`) | runs once per content SHA-256 as user `luna`, cwd `/data`, timeout 15 min, log `/data/logs/machine-setup.log`; success marker `/data/state/machine-setup.<sha256>.done`; failure → warning `machine_setup_failed`, the runner continues |
+| COULD | Python tools (`pipx`/`uv tool` lists) | same pattern |
+
+The runner runs the tool setup once per start, in the background after the first config sync (machine.md §1.5): it
+never delays `hello` or grants, and it is skipped while `LUNAFOLD_ACP_AGENT_COMMAND` is set. Its npm calls and
+`machine-setup.sh` get only `PATH` (the runner's, then `<LUNAFOLD_DATA>/npm-global/bin`), `HOME=/home/luna`, `LANG`
+when set, and for npm `npm_config_prefix` and `npm_config_cache=/home/luna/.npm`: no agent credential, no
+`LUNAFOLD_*` or `FLY_*` (sec-device F6). Go: an adapter that does tool setup implements the optional
+`contract.ToolSetup`; the runner calls `SetupTools` once per start and adds the returned warnings to `device.status`.
+
+## 6. Fake ACP agent (`app/cmd/fake-acp-agent`, A2)
+
+A Go binary speaking ACP v1 over stdio that behaves like claude-agent-acp 0.118.1 for tests (no model calls).
+`fakes.ACPAgent` (`app/internal/contract/fakes/acp.go`, IM-9) is the in-process version on a `fakes.Process`: same
+methods and `fake:` commands, no transcripts (`fake:truncate` is a no-op, no continuation on resume), `AddSession` stands
+in for an existing transcript. A3 tests its ACP client against it; A2's binary may reuse it and adds the transcripts.
+
+- `initialize` → `{protocolVersion: 1, agentCapabilities: {loadSession: true, sessionCapabilities: {resume: {}, list:
+  {}, close: {}}, promptCapabilities: {image: true, embeddedContext: true}}, agentInfo: {name: "fake-acp-agent",
+  version}}`.
+- `session/new` → a random UUID; `session/resume` → `-32002` if no transcript; `session/load` replays; `session/list`;
+  `session/set_mode` (modes `default`, `acceptEdits`, `plan`); `session/close`; `session/cancel` ends the running turn
+  with `stopReason: cancelled`.
+- `session/resume` and `session/load` look only at `<cfg>/projects/<enc(realpath(cwd))>/<sid>.jsonl` (no scan).
+- Writes Claude-format transcripts at `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<enc(realpath(cwd))>/<sid>.jsonl`:
+  `user` records (uuid, parentUuid, cwd, timestamp, sessionId), `assistant` records sharing `message.id` across blocks,
+  `tool_use`/`tool_result`, `ai-title`, `last-prompt`, `system compact_boundary` + `isCompactSummary`; live updates use
+  the same ids (`messageId` = `message.id`, `toolCallId` = `tool_use.id`).
+- Scripted by the prompt text: each line of a prompt starting with `fake:` is a command, run in order:
+
+| Command | Behaviour |
+|---|---|
+| `fake:echo <text>` | stream `<text>` as `agent_message_chunk`s, end turn |
+| `fake:stream <n> <ms>` | n chunks, `<ms>` apart |
+| `fake:tool <Name> <json input>` | `tool_call` then `tool_call_update completed` (Claude tool names and kinds, §3.3) |
+| `fake:write <relpath> <text>` | write a file under cwd (as a `Write` tool call) |
+| `fake:rm <relpath>...` | remove files or whole folders under cwd, like `rm -rf` (as a `Bash` tool call) |
+| `fake:read <relpath>` | a `Read` tool call whose result is the file's text |
+| `fake:ls <relpath>` | a `Bash` tool call `ls -1A <relpath>` whose result is the directory's names, one per line |
+| `fake:context` | say `context {"chain": [...]}`: the messages the agent would send to the model. Like Claude Code loading a session, it follows `parentUuid` from the transcript's last message back to the first record or the last `compact_boundary`; tool blocks are named, not quoted |
+| `fake:permission` | `session/request_permission` with the adapter's options (`allow-once`, `allow-with-updates`, `reject`); records the outcome as a tool result |
+| `fake:elicit <json schema>` | `elicitation/create` (form) and echo the answer |
+| `fake:plan <item>;<item>` | `TodoWrite` tool call + `plan` update |
+| `fake:sleep <ms>` | keep the turn running (cancel and handoff tests) |
+| `fake:compact [<ms>]` | append `compact_boundary` + summary records and `compaction_update`. With `<ms>`, the summary follows the boundary after `<ms>`; a turn cut meanwhile abandons it, leaving a boundary without a summary |
+| `fake:title <text>` | `ai-title` record + `session_info_update` |
+| `fake:truncate <n>` | remove the last n transcript lines (rewrite tests) |
+| `fake:crash` | exit 1 mid-turn |
+| `fake:hang` | stop responding |
+
+- With `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1`, a `session/resume` of a transcript whose last turn did not end starts a
+  continuation turn without a prompt (unless `FAKE_ACP_NO_AUTO_CONTINUE=1`), so both continuation paths are testable.
+
+## 7. Future agents
+
+| Agent | ACP command | Resume | State capture | Credentials (never synced) |
+|---|---|---|---|---|
+| Codex | `codex-acp` (`@agentclientprotocol/codex-acp` 2.16.1) | `session/resume` | rollouts `~/.codex/…jsonl(.zst)` + SQLite thread index: per-agent export/import, not live file copies | `CODEX_API_KEY`/`OPENAI_API_KEY`, ChatGPT login |
+| Gemini CLI | `gemini --acp` (0.74.0) | no `session/resume`/`session/list`: resume via `session/load` and discard the replay; local listing | `~/.gemini/tmp/<project_hash>/chats/` (hash unverified) | Google login or key |
+| OpenCode | `opencode acp` (1.19.6) | `session/resume` | live SQLite `opencode.db`: stop-then-copy or export | `auth.json`, `mcp-auth.json` |
+
+Each needs its own `AgentAdapter`, namespace `agt_<kind>`, layout table and allowlist before it ships.

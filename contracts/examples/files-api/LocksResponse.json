@@ -1,0 +1,22 @@
+{
+  "locks": [
+    {
+      "lockId": "lck_01m9zm3skrkayfyj9eq37z4wr3",
+      "token": null,
+      "namespace": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "lunafold",
+      "depth": "infinity",
+      "scope": "shared",
+      "kind": "advisory",
+      "reason": "agent_writing",
+      "informational": false,
+      "holder": { "kind": "device", "id": "dev_01m3f0e8y8fyaaajtar921sh8d", "name": "cloud" },
+      "owner": null,
+      "timeoutS": 600,
+      "createdAt": 1797431405000,
+      "expiresAt": 1797432005000,
+      "lockNull": false,
+      "baseEtag": null
+    }
+  ]
+}

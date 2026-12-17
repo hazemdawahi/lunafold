@@ -1,0 +1,8 @@
+{
+  "idempotencyKey": "01m9zm4xk7p2w9c4n6t1b3s8qd",
+  "agent": "claude",
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "lunafold",
+  "prompt": [{ "type": "text", "text": "Fix the sync debounce so bursts still flush" }],
+  "agentModeId": "plan"
+}

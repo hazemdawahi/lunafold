@@ -1,0 +1,331 @@
+package engine
+
+import (
+	"context"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// WrapperEvent is one SSE event for a PTY wrapper (config.md §3).
+type WrapperEvent struct {
+	Name contract.WrapperEventName
+	Data any
+}
+
+// maxWrapperQueue bounds the events kept for a wrapper between SSE reconnects (oldest dropped).
+const maxWrapperQueue = 64
+
+type wrapper struct {
+	id      string
+	hello   contract.WrapperHello
+	sid     string
+	child   int64
+	running bool
+	queue   []WrapperEvent
+	notify  chan struct{} // has room for one pending signal
+	exited  chan struct{} // closed when the current child reported "exited"
+	gone    chan struct{} // closed on DELETE
+}
+
+// Wrappers tracks the `lunafold claude` PTY wrappers attached through the control socket
+// (agents.md §4.4–§4.5).
+type Wrappers struct {
+	e    *Engine
+	mu   sync.Mutex
+	byID map[string]*wrapper
+}
+
+func newWrappers(e *Engine) *Wrappers { return &Wrappers{e: e, byID: map[string]*wrapper{}} }
+
+// Register handles POST /v1/wrapper. With a sessionId (`lunafold claude --resume <id>`) it first
+// asks for the terminal lease (local_resume, agents.md §4.5): lease_held and mode_forbids go back to
+// the wrapper, which offers bring-back. A session the router does not know yet is let through: its
+// SessionStart hook registers it.
+func (w *Wrappers) Register(ctx context.Context, h contract.WrapperHello) (contract.WrapperRegistered, error) {
+	if h.PID <= 0 || !filepath.IsAbs(h.Cwd) {
+		return contract.WrapperRegistered{}, contract.NewError(contract.CodeBadRequest, "pid must be positive and cwd absolute")
+	}
+	if h.SessionID != nil && *h.SessionID != "" {
+		_, err := w.e.RequestLease(ctx, *h.SessionID, contract.RunnerTUI, "local_resume")
+		if err != nil && !contract.IsCode(err, contract.CodeSessionNotFound) {
+			return contract.WrapperRegistered{}, err
+		}
+	}
+	wr := &wrapper{id: contract.NewID(contract.IDPrefixWrapper, w.e.now()), hello: h, notify: make(chan struct{}, 1),
+		exited: make(chan struct{}), gone: make(chan struct{})}
+	close(wr.exited) // no child yet
+	if h.SessionID != nil {
+		wr.sid = *h.SessionID
+	}
+	w.mu.Lock()
+	w.byID[wr.id] = wr
+	w.mu.Unlock()
+	return contract.WrapperRegistered{WrapperID: wr.id}, nil
+}
+
+func (w *Wrappers) get(id string) (*wrapper, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	wr, ok := w.byID[id]
+	if !ok {
+		return nil, contract.NewError(contract.CodeNotFound, "unknown wrapper "+id)
+	}
+	return wr, nil
+}
+
+// Unregister handles DELETE /v1/wrapper/{id}.
+func (w *Wrappers) Unregister(id string) error {
+	w.mu.Lock()
+	wr, ok := w.byID[id]
+	delete(w.byID, id)
+	w.mu.Unlock()
+	if !ok {
+		return contract.NewError(contract.CodeNotFound, "unknown wrapper "+id)
+	}
+	close(wr.gone)
+	w.e.kickRegistrations()
+	return nil
+}
+
+// Report handles POST /v1/wrapper/{id}/state (child claude started or exited).
+func (w *Wrappers) Report(id string, r contract.WrapperStateReport) error {
+	if r.State != "started" && r.State != "exited" {
+		return contract.NewError(contract.CodeBadRequest, `state must be "started" or "exited"`)
+	}
+	w.mu.Lock()
+	wr, ok := w.byID[id]
+	if !ok {
+		w.mu.Unlock()
+		return contract.NewError(contract.CodeNotFound, "unknown wrapper "+id)
+	}
+	if r.SessionID != nil && *r.SessionID != "" {
+		wr.sid = *r.SessionID
+	}
+	if r.State == "started" {
+		if r.ChildPID <= 0 {
+			w.mu.Unlock()
+			return contract.NewError(contract.CodeBadRequest, "childPid must be positive")
+		}
+		wr.child, wr.running = r.ChildPID, true
+		wr.exited = make(chan struct{})
+	} else if wr.running {
+		wr.running = false
+		close(wr.exited)
+	}
+	w.mu.Unlock()
+	w.e.kickRegistrations()
+	return nil
+}
+
+// Next blocks until the wrapper has an event (GET /v1/wrapper/{id}/events); not_found once the
+// wrapper is gone.
+func (w *Wrappers) Next(ctx context.Context, id string) (WrapperEvent, error) {
+	wr, err := w.get(id)
+	if err != nil {
+		return WrapperEvent{}, err
+	}
+	for {
+		w.mu.Lock()
+		if len(wr.queue) > 0 {
+			ev := wr.queue[0]
+			wr.queue = wr.queue[1:]
+			w.mu.Unlock()
+			return ev, nil
+		}
+		w.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return WrapperEvent{}, ctx.Err()
+		case <-wr.gone:
+			return WrapperEvent{}, contract.NewError(contract.CodeNotFound, "wrapper unregistered")
+		case <-wr.notify:
+		}
+	}
+}
+
+// Exists reports whether id is a registered wrapper.
+func (w *Wrappers) Exists(id string) bool {
+	_, err := w.get(id)
+	return err == nil
+}
+
+// Unread puts an event taken by Next back at the head of the queue (stream ended before it was
+// written).
+func (w *Wrappers) Unread(id string, ev WrapperEvent) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	wr, ok := w.byID[id]
+	if !ok {
+		return
+	}
+	wr.queue = append([]WrapperEvent{ev}, wr.queue...)
+	if len(wr.queue) > maxWrapperQueue {
+		wr.queue = wr.queue[:maxWrapperQueue]
+	}
+	select {
+	case wr.notify <- struct{}{}:
+	default:
+	}
+}
+
+// Attachment is the wrapped terminal that runs sid now, nil when none does.
+func (w *Wrappers) Attachment(sid string) *contract.RegistrationAttached {
+	return w.attachment(sid, nil)
+}
+
+// IsChild reports whether pid is the running claude child of a registered wrapper.
+func (w *Wrappers) IsChild(pid int64) bool {
+	if pid <= 0 {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, wr := range w.byID {
+		if wr.running && wr.child == pid {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchChild links a terminal claude process (the SessionStart hook's parent) to the wrapper
+// whose child it is and sends the wrapper a "session" event.
+func (w *Wrappers) MatchChild(pid int64, sid string) bool {
+	if pid <= 0 || sid == "" {
+		return false
+	}
+	w.mu.Lock()
+	var hit *wrapper
+	for _, wr := range w.byID {
+		if wr.running && wr.child == pid {
+			wr.sid, hit = sid, wr
+		}
+	}
+	if hit != nil {
+		w.enqueueLocked(hit, WrapperEvent{Name: contract.WrapperEventSession, Data: contract.WrapperSessionEvent{SessionID: sid}})
+	}
+	w.mu.Unlock()
+	if hit != nil {
+		w.e.kickRegistrations()
+	}
+	return hit != nil
+}
+
+// Banner prints text above every wrapper's TUI.
+func (w *Wrappers) Banner(text, level string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, wr := range w.byID {
+		w.enqueueLocked(wr, WrapperEvent{Name: contract.WrapperEventBanner, Data: contract.WrapperBannerEvent{Text: text, Level: level}})
+	}
+}
+
+func (w *Wrappers) enqueueLocked(wr *wrapper, ev WrapperEvent) {
+	if len(wr.queue) >= maxWrapperQueue {
+		wr.queue = wr.queue[1:]
+	}
+	wr.queue = append(wr.queue, ev)
+	select {
+	case wr.notify <- struct{}{}:
+	default:
+	}
+}
+
+// push queues ev for every wrapper attached to sid; it returns how many got it.
+func (w *Wrappers) push(sid string, ev WrapperEvent) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, wr := range w.byID {
+		if wr.sid == sid {
+			w.enqueueLocked(wr, ev)
+			n++
+		}
+	}
+	return n
+}
+
+func (w *Wrappers) attached(sid string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, wr := range w.byID {
+		if wr.sid == sid {
+			return true
+		}
+	}
+	return false
+}
+
+// interrupt asks wrapped TUIs of sid to interrupt their running turn.
+func (w *Wrappers) interrupt(sid string) int {
+	return w.push(sid, WrapperEvent{Name: contract.WrapperEventInterrupt, Data: contract.WrapperInterruptEvent{SessionID: sid}})
+}
+
+// onLeaseLost shows the lease_lost banner in wrapped TUIs of sid.
+func (w *Wrappers) onLeaseLost(sid, reason string) {
+	if !w.attached(sid) {
+		return
+	}
+	holder, name := contract.DeviceMachine, "the cloud machine"
+	if f := w.e.d.HolderOf; f != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(w.e.runCtx()), 5*time.Second)
+		if k, n := f(ctx, sid); k != "" {
+			holder, name = k, n
+		}
+		cancel()
+	}
+	w.push(sid, WrapperEvent{Name: contract.WrapperEventLeaseLost, Data: contract.WrapperLeaseLostEvent{SessionID: sid, Holder: holder, HolderName: name, Reason: reason}})
+}
+
+// stopChildren ends the claude child of every wrapper that has sid open and waits up to
+// agentExitWaitMs for them (agents.md §4.4 CR-5).
+func (w *Wrappers) stopChildren(sid, reason string) {
+	w.mu.Lock()
+	var waits []chan struct{}
+	for _, wr := range w.byID {
+		if wr.sid == sid && wr.running {
+			w.enqueueLocked(wr, WrapperEvent{Name: contract.WrapperEventStop, Data: contract.WrapperStopEvent{SessionID: sid, Reason: reason}})
+			waits = append(waits, wr.exited)
+		}
+	}
+	w.mu.Unlock()
+	if len(waits) == 0 {
+		return
+	}
+	t := w.e.d.Clock.NewTimer(w.e.d.Timing.AgentExitWait)
+	defer t.Stop()
+	for _, ch := range waits {
+		select {
+		case <-ch:
+		case <-t.C():
+			w.e.log.Warn("wrapped terminal did not stop in time", "sessionId", sid)
+			return
+		}
+	}
+}
+
+// restart starts `claude -r <id> ["<prompt>"]` in every wrapper attached to sid.
+func (w *Wrappers) restart(sid string, prompt *string) {
+	argv := w.e.d.Adapter.TUIResumeArgv(sid, "")
+	args := []string{}
+	if len(argv) > 1 {
+		args = append(args, argv[1:]...)
+	}
+	w.push(sid, WrapperEvent{Name: contract.WrapperEventRestart, Data: contract.WrapperRestartEvent{SessionID: sid, Args: args, Prompt: prompt}})
+}
+
+// attachment marks a registration as wrapped while a wrapper's child runs the session.
+func (w *Wrappers) attachment(sid string, cur *contract.RegistrationAttached) *contract.RegistrationAttached {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, wr := range w.byID {
+		if wr.sid == sid && wr.running {
+			pid := wr.child
+			return &contract.RegistrationAttached{Kind: "tui", Wrapped: true, PID: &pid}
+		}
+	}
+	return cur
+}

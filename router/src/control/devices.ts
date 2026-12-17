@@ -1,0 +1,125 @@
+// Device registry (files-api.md §12, stream.md §3, §7.6).
+import type { AgentAuthStatus, Device, DeviceRuntimeStatus, PathProfile, Presence } from "../../../contracts/ts/src/index.ts";
+import { newId } from "../lib/ids.ts";
+import type { Db } from "./db.ts";
+
+export interface StoredDevice {
+  deviceId: string;
+  kind: "laptop" | "machine";
+  name: string;
+  primary: boolean;
+  createdAt: number;
+  lastSeenAt: number | null;
+  appVersion: string | null;
+  os: string | null;
+  arch: string | null;
+  agents: AgentAuthStatus[];
+  claudeCodeVersion: string | null;
+  revokedAt: number | null;
+  /** Laptop awake flag (presence.sleeping / presence.awake / hello). */
+  awake: boolean;
+  /** Socket closed at (wsCloseGraceMs keeps the device online for a while). */
+  closedAt: number | null;
+  runtime: DeviceRuntimeStatus | null;
+  paths: PathProfile | null;
+  instanceId: string | null;
+  capabilities: string[];
+}
+
+export class Devices {
+  private cache = new Map<string, StoredDevice>();
+  private loaded = false;
+
+  constructor(private readonly db: Db) {}
+
+  private loadAll(): void {
+    if (this.loaded) return;
+    for (const row of this.db.all<{ data: string }>("SELECT data FROM device")) {
+      const d = JSON.parse(row.data) as StoredDevice;
+      this.cache.set(d.deviceId, d);
+    }
+    this.loaded = true;
+  }
+
+  get(id: string): StoredDevice | null {
+    this.loadAll();
+    return this.cache.get(id) ?? null;
+  }
+
+  list(): StoredDevice[] {
+    this.loadAll();
+    return [...this.cache.values()].sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  active(): StoredDevice[] {
+    return this.list().filter((d) => d.revokedAt === null);
+  }
+
+  create(kind: "laptop" | "machine", name: string, at: number, extra: Partial<StoredDevice> = {}): StoredDevice {
+    const d: StoredDevice = {
+      deviceId: newId("dev_", at),
+      kind,
+      name,
+      primary: false,
+      createdAt: at,
+      lastSeenAt: null,
+      appVersion: null,
+      os: null,
+      arch: null,
+      agents: [],
+      claudeCodeVersion: null,
+      revokedAt: null,
+      awake: true,
+      closedAt: null,
+      runtime: null,
+      paths: null,
+      instanceId: null,
+      capabilities: [],
+      ...extra,
+    };
+    this.save(d);
+    return d;
+  }
+
+  save(d: StoredDevice): void {
+    this.loadAll();
+    this.db.run(
+      "INSERT INTO device (id, data) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data",
+      d.deviceId,
+      JSON.stringify(d),
+    );
+    this.cache.set(d.deviceId, d);
+  }
+
+  /** Drops the in-memory copy (after a rolled-back transaction). */
+  reset(): void {
+    this.cache.clear();
+    this.loaded = false;
+  }
+
+  primaryLaptop(): StoredDevice | null {
+    return this.active().find((d) => d.kind === "laptop" && d.primary) ?? this.active().find((d) => d.kind === "laptop") ?? null;
+  }
+
+  machine(): StoredDevice | null {
+    return this.active().find((d) => d.kind === "machine") ?? null;
+  }
+
+  view(d: StoredDevice, presence: Presence): Device {
+    return {
+      deviceId: d.deviceId,
+      kind: d.kind,
+      name: d.name,
+      primary: d.primary,
+      createdAt: d.createdAt,
+      lastSeenAt: d.lastSeenAt,
+      presence,
+      appVersion: d.appVersion as Device["appVersion"],
+      os: d.os as Device["os"],
+      arch: d.arch as Device["arch"],
+      agents: d.agents,
+      claudeCodeVersion: d.claudeCodeVersion as Device["claudeCodeVersion"],
+      revokedAt: d.revokedAt,
+    };
+  }
+}
