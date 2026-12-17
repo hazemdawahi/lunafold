@@ -1,0 +1,26 @@
+{
+  "items": [
+    {
+      "path": "notes/ideas.md",
+      "deletedSeq": 40,
+      "deletedAt": 1797429000000,
+      "deviceName": "cloud",
+      "lastEntry": {
+        "path": "notes/ideas.md",
+        "kind": "file",
+        "version": 35,
+        "size": 36,
+        "mtimeMs": 1797300000000,
+        "exec": false,
+        "crc32": "8dabd2fd",
+        "contentId": "62f0c724870209c6550985e921e668ef9fa4732a13ef0e2718d2032753539f6f",
+        "etag": "\"62f0c724870209c6550985e921e668ef9fa4732a13ef0e2718d2032753539f6f\"",
+        "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+        "deviceName": "cloud",
+        "committedAt": 1797300000000,
+        "conflictOf": null
+      }
+    }
+  ],
+  "nextCursor": null
+}

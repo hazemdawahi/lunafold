@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "type": "session.create",
+  "id": "r-000040",
+  "ts": 1797431405000,
+  "requestId": "req_01m9zm488gs150jxbyqapkvfe0",
+  "agent": "claude",
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "lunafold",
+  "agentModeId": "plan",
+  "lease": {
+    "sessionId": "req_01m9zm488gs150jxbyqapkvfe0",
+    "holderDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "epoch": 1,
+    "kind": "acp",
+    "status": "granted",
+    "grantedAt": 1797431405000,
+    "expiresAt": 1797431465000
+  },
+  "prompt": {
+    "promptId": "prm_01m9zm4d4rancj3y4msgagehn7",
+    "content": [{ "type": "text", "text": "Fix the sync debounce so bursts still flush" }],
+    "from": { "kind": "web_session", "id": "wss_01m840t5e8v7egcs3fjs3mmhp5" },
+    "queuedAt": 1797431404000,
+    "state": "delivering"
+  }
+}

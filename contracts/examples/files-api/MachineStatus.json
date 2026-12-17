@@ -1,0 +1,24 @@
+{
+  "provider": "fly",
+  "state": "ready",
+  "size": {
+    "id": "small",
+    "label": "Small: 2 shared CPUs, 4 GB",
+    "cpuKind": "shared",
+    "cpus": 2,
+    "memoryMb": 4096,
+    "regionMultiplier": 1,
+    "pricePerHourUsd": 0.0353,
+    "pricePerMonthUsd": 25.39,
+    "available": true,
+    "unavailableReason": null
+  },
+  "region": "iad",
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "image": "ghcr.io/hazemdawahi/lunafold-machine:0.1.0",
+  "claudeCodeVersion": "2.1.340",
+  "startedAt": 1797431000000,
+  "lastError": null,
+  "retry": null,
+  "alwaysOn": false
+}

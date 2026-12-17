@@ -1,0 +1,94 @@
+package contract
+
+import (
+	"context"
+	"encoding/json"
+)
+
+// Wiring between builders (architecture.md §5): A3 constructs every component through these
+// dependency structs and constructor types, so A1 and A2 can be built and tested in isolation.
+
+// SyncDeps are the dependencies of A1's Syncer.
+type SyncDeps struct {
+	Storage Storage
+	Router  RouterClient
+	Clock   Clock
+	// Leases is not needed for space commits (they are not epoch-fenced, state.md §8.2); the
+	// Syncer may ignore it.
+	Leases   LeaseOracle
+	Role     DeviceKind
+	StateDir string // ~/.lunafold/state or /data/state
+	// Settings returns the current deployment settings (welcome, settings.changed).
+	Settings func() Settings
+	// Spaces returns this laptop's spaces with their neverSyncOverrides (machine: nil).
+	Spaces func() []LocalSpace
+	// Overrides are the laptop's config.md §1 overrides (fileSyncDebounceMs,
+	// fullRescanIntervalS, uploadConcurrency; downloads use uploadConcurrency too); nil fields
+	// and the zero value mean the config.md §9 defaults (the machine passes the zero value).
+	Overrides Overrides
+	// Owner is set by a machine runner that runs as root: the agent user, owner of every file and
+	// directory the Syncer creates (machine.md §1.2). nil keeps the process's own.
+	Owner *FileOwner
+}
+
+// FileOwner is the uid and gid A1 and A2 give the files and directories they create below the
+// agent's directories (machine.md §1.2: the agent user `luna` on a root runner). They set it on
+// the new entry's own descriptor, never by path, since the agent controls the tree.
+type FileOwner struct {
+	UID int
+	GID int
+}
+
+// NewSyncer is A1's constructor.
+type NewSyncer func(deps SyncDeps) (Syncer, error)
+
+// AgentDeps are the dependencies of A2's AgentStateSync.
+type AgentDeps struct {
+	Storage   Storage
+	Router    RouterClient
+	Clock     Clock
+	Leases    LeaseOracle
+	Events    EventSink
+	Tokenizer Tokenizer
+	Adapter   AgentAdapter
+	Role      DeviceKind
+	StateDir  string
+	// Overrides as in SyncDeps (transcriptSyncDebounceMs, uploadConcurrency).
+	Overrides Overrides
+	// Owner as in SyncDeps, for what agent state materializes on the device.
+	Owner *FileOwner
+}
+
+// NewAgentStateSync is A2's constructor.
+type NewAgentStateSync func(deps AgentDeps) (AgentStateSync, error)
+
+// NewAgentAdapter is A2's adapter constructor (one per agent kind).
+type NewAgentAdapter func(role DeviceKind, executable, configDir string) (AgentAdapter, error)
+
+// HookHandler answers `lunafold hook <Event>` calls that the daemon control socket receives
+// (agents.md §4.1, §4.3). A2 implements it; A3 serves it. The pid of the calling claude process
+// travels in ctx through the adapter package's own helper (claude.WithHookCaller), set by the
+// composition root; malformed or late input fails open.
+type HookHandler interface {
+	Handle(ctx context.Context, event string, input json.RawMessage) (HookReply, error)
+}
+
+// LeaseRequester asks the router for a lease for a terminal session (A3 implements; A2's hook
+// handler and the wrapper use it). reason is tui_started, tui_prompt, local_new or local_resume.
+type LeaseRequester interface {
+	RequestLease(ctx context.Context, sessionID string, kind RunnerKind, reason string) (Lease, error)
+	ReleaseLease(ctx context.Context, sessionID string, epoch int64) error
+}
+
+// PermissionRelay relays a terminal permission prompt to viewers and waits for the first answer
+// (A3 implements; A2's PermissionRequest hook uses it). Ask assigns the per_<ulid> requestId,
+// emits permission.requested and returns when a viewer answers or ctx ends (the hook cancels ctx
+// when the lease ends, then denies). toolCall.toolCallId must be set: the hook's tool_use_id, else
+// lf_perm_<ULID>. Resolve reports an answer given in the terminal itself for the open Ask whose
+// toolCall.toolCallId is toolCallID ("" = every open terminal request of the session): the
+// runtime emits permission.resolved {by, outcome: {outcome: "cancelled"}} because the terminal's
+// choice is unknown (stream.md §8.3); unknown_request when no such Ask is open.
+type PermissionRelay interface {
+	Ask(ctx context.Context, sessionID string, epoch int64, toolCall AcpToolCallUpdate, options []AcpPermissionOption) (AcpRequestPermissionOutcome, error)
+	Resolve(sessionID, toolCallID, by string) error
+}

@@ -1,0 +1,469 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/acp"
+)
+
+type phase int
+
+const (
+	phaseAcquiring phase = iota
+	phaseReady
+	phaseReleasing
+	phaseFenced
+	phaseDone
+)
+
+// maxPendingPaths bounds continuation.pendingPaths (handoff.md §2.1).
+const maxPendingPaths = 100
+
+// session is one ACP session held by this device under one epoch.
+type session struct {
+	e      *Engine
+	id     string
+	ctx    context.Context
+	cancel context.CancelFunc
+	done   chan struct{} // closed when the session ended (released, lost)
+
+	mu         sync.Mutex
+	epoch      int64
+	spaceID    string
+	cwdRel     string
+	cwdAbs     string
+	phase      phase
+	agent      *agentProc
+	turn       *turn
+	inputs     map[string]*input
+	revokeEnd  *contract.ContinuationReason
+	idleStop   chan struct{}
+	started    map[string]bool
+	snapshot   contract.SessionSnapshot
+	state      contract.HolderState
+	grantCont  *contract.Continuation
+	fenceCut   *contract.Continuation
+	touched    []string
+	lastUsage  json.RawMessage
+	restarts   int
+	detect     chan struct{}
+	lastUpdate time.Time
+	resumeFrom contract.ResumeFrom
+	lastHolder bool
+	stateSent  bool // a session.state of this epoch was acked (the continuation is consumed)
+	relOnce    sync.Once
+	// sendMu orders session.state sends: each one reads the state current when its turn comes,
+	// so a send that waited (suspended lease, reconnect) never lands after a newer state.
+	sendMu sync.Mutex
+}
+
+type agentProc struct {
+	proc     contract.AgentProcess
+	acp      *acp.Client
+	exited   chan struct{}
+	stopping atomic.Bool
+}
+
+type turn struct {
+	id       string
+	promptID *string
+	source   string
+	done     chan struct{}
+	cut      atomic.Bool
+	timedOut atomic.Bool
+}
+
+type input struct {
+	id     string
+	kind   string // permission, elicitation
+	answer chan json.RawMessage
+	done   chan struct{} // closed when waitInput returns, after any *.resolved it sent
+}
+
+func (e *Engine) newSession(sid string, epoch int64, spaceID, cwdRel, cwdAbs string) *session {
+	ctx, cancel := context.WithCancel(e.runCtx())
+	return &session{e: e, id: sid, ctx: ctx, cancel: cancel, done: make(chan struct{}), epoch: epoch, spaceID: spaceID,
+		cwdRel: cwdRel, cwdAbs: cwdAbs, inputs: map[string]*input{}, started: map[string]bool{}, state: contract.HolderIdle}
+}
+
+func (s *session) currentEpoch() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.epoch
+}
+
+// finish ends the session locally (after release or loss).
+func (s *session) finish() {
+	s.mu.Lock()
+	s.phase = phaseDone
+	s.stopIdleLocked()
+	s.mu.Unlock()
+	s.cancel()
+	select {
+	case <-s.done:
+	default:
+		close(s.done)
+	}
+	s.e.d.Events.SetTurnPrompt(s.id, "", "")
+	s.e.d.Events.DropEphemeral(s.id)
+	s.e.dropSession(s)
+}
+
+// ---- agent process ----
+
+func (e *Engine) spawnOptions(logID, cwd string) (contract.SpawnOptions, error) {
+	var opts contract.SpawnOptions
+	if f := e.d.SpawnOptions; f != nil {
+		o, err := f(logID, cwd)
+		if err != nil {
+			return opts, err
+		}
+		opts = o
+	}
+	opts.Cwd = cwd
+	opts.ExtraEnv = append(opts.ExtraEnv, e.d.Adapter.ContinuationEnv()...)
+	if opts.LogName == "" {
+		opts.LogName = "agent-" + filepath.Base(logID) + ".log"
+	}
+	return opts, nil
+}
+
+// spawnAgent starts the adapter in cwd and sends initialize (agents.md §2.3). h receives the
+// agent's updates and requests; onExit runs when the process ends.
+func (e *Engine) spawnAgent(ctx context.Context, logID, cwd string, h *acpHandler, onExit func(*agentProc)) (*agentProc, error) {
+	opts, err := e.spawnOptions(logID, cwd)
+	if err != nil {
+		return nil, contract.Errorf(contract.CodeAgentStartFailed, "agent environment: %v", err)
+	}
+	proc, err := e.d.Adapter.Spawn(ctx, opts)
+	if err != nil {
+		return nil, contract.Errorf(contract.CodeAgentStartFailed, "spawn: %v", err)
+	}
+	ap := &agentProc{proc: proc, exited: make(chan struct{})}
+	ap.acp = acp.New(proc.Stdin(), proc.Stdout(), h, e.log)
+	go func() {
+		_ = proc.Wait()
+		close(ap.exited)
+		onExit(ap)
+	}()
+	ictx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if _, err := ap.acp.Initialize(ictx, contract.NewAcpInitializeParams(e.d.Version)); err != nil {
+		ap.stopping.Store(true)
+		_ = ap.acp.Close()
+		_ = proc.Kill()
+		return nil, contract.Errorf(contract.CodeAgentStartFailed, "initialize: %v", err)
+	}
+	return ap, nil
+}
+
+// startAgent spawns the session's adapter.
+func (s *session) startAgent(ctx context.Context) (*agentProc, error) {
+	h := &acpHandler{}
+	h.s.Store(s)
+	ap, err := s.e.spawnAgent(ctx, s.id, s.cwdAbs, h, s.onAgentExit)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	gone := s.phase == phaseDone || s.phase == phaseFenced || s.phase == phaseReleasing
+	if !gone {
+		s.agent = ap
+	}
+	s.mu.Unlock()
+	if gone {
+		go s.stopAgent(ap)
+		return nil, contract.NewError(contract.CodeNotLeaseHolder, "the session ended while its agent started")
+	}
+	return ap, nil
+}
+
+// resumeAgent starts the agent and resumes the session, retrying -32002 (handoff.md A5).
+func (s *session) resumeAgent(ctx context.Context) (*agentProc, error) {
+	ap, err := s.startAgent(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for attempt := 0; ; attempt++ {
+		_, err := ap.acp.ResumeSession(ctx, s.id, s.cwdAbs)
+		if err == nil {
+			return ap, nil
+		}
+		if !isResourceNotFound(err) || attempt >= s.e.d.Timing.ResumeRetries {
+			go s.stopAgent(ap)
+			s.mu.Lock()
+			if s.agent == ap {
+				s.agent = nil
+			}
+			s.mu.Unlock()
+			if isResourceNotFound(err) {
+				return nil, contract.Errorf(contract.CodeSessionNotFound, "session/resume: %v", err)
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, contract.Errorf(contract.CodeResumeFailed, "session/resume: %v", err)
+		}
+		s.e.log.Info("session/resume not found; pulling again", "sessionId", s.id, "attempt", attempt+1)
+		s.mu.Lock()
+		from, last, epoch := s.resumeFrom, s.lastHolder, s.epoch
+		s.mu.Unlock()
+		if s.e.d.Agent != nil {
+			_, _ = s.e.d.Agent.Apply(ctx)
+			_ = s.e.d.Agent.PrepareSession(ctx, s.id, epoch, from, last)
+		}
+		if err := s.e.sleep(ctx, s.e.d.Timing.ResumeRetryDelay); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// ensureAgent returns the running agent, resuming it after a crash or an earlier stop.
+func (s *session) ensureAgent(ctx context.Context) (*agentProc, error) {
+	s.mu.Lock()
+	ap := s.agent
+	s.mu.Unlock()
+	if ap != nil {
+		return ap, nil
+	}
+	return s.resumeAgent(ctx)
+}
+
+// stopAgent is R3: close stdin, wait agentExitWaitMs, SIGTERM, SIGKILL after 2 s.
+func (s *session) stopAgent(ap *agentProc) {
+	ap.stopping.Store(true)
+	_ = ap.acp.Close()
+	if s.waitExit(ap, s.e.d.Timing.AgentExitWait) {
+		return
+	}
+	_ = ap.proc.Signal(syscall.SIGTERM)
+	if s.waitExit(ap, s.e.d.Timing.KillGrace) {
+		return
+	}
+	_ = ap.proc.Kill()
+	s.waitExit(ap, s.e.d.Timing.KillGrace)
+}
+
+func (s *session) waitExit(ap *agentProc, d time.Duration) bool {
+	t := s.e.d.Clock.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ap.exited:
+		return true
+	case <-t.C():
+		return false
+	}
+}
+
+func (s *session) onAgentExit(ap *agentProc) {
+	if ap.stopping.Load() {
+		return
+	}
+	s.mu.Lock()
+	if s.agent == ap {
+		s.agent = nil
+	}
+	s.mu.Unlock()
+	s.e.log.Warn("agent exited unexpectedly", "sessionId", s.id)
+}
+
+// ---- ACP handler ----
+
+// acpHandler serves the agent side for the session it is bound to; before binding (session.create
+// before session/new returned) updates are dropped and requests answered cancelled.
+type acpHandler struct{ s atomic.Pointer[session] }
+
+func (h *acpHandler) SessionUpdate(_ string, u contract.AcpSessionUpdate) {
+	if s := h.s.Load(); s != nil {
+		s.onUpdate(u)
+	}
+}
+
+func (h *acpHandler) RequestPermission(ctx context.Context, _ string, tc contract.AcpToolCallUpdate, opts []contract.AcpPermissionOption) (contract.AcpRequestPermissionOutcome, error) {
+	if s := h.s.Load(); s != nil {
+		return s.askPermission(ctx, tc, opts)
+	}
+	return nil, context.Canceled
+}
+
+func (h *acpHandler) CreateElicitation(ctx context.Context, params json.RawMessage) (contract.AcpCreateElicitationResponse, error) {
+	if s := h.s.Load(); s != nil {
+		return s.askElicitation(ctx, params)
+	}
+	return nil, context.Canceled
+}
+
+type updateHead struct {
+	SessionUpdate string                  `json:"sessionUpdate"`
+	Locations     []struct{ Path string } `json:"locations"`
+	AvailableCmds json.RawMessage         `json:"availableCommands"`
+	ConfigOptions json.RawMessage         `json:"configOptions"`
+	CurrentModeID string                  `json:"currentModeId"`
+	Title         *string                 `json:"title"`
+	Used          *int64                  `json:"used"`
+	Size          *int64                  `json:"size"`
+	Cost          *struct {
+		Amount float64 `json:"amount"`
+	} `json:"cost"`
+}
+
+// onUpdate relays one session/update: ephemeral, snapshot, continuation detection, cut-turn
+// paths, and the canonical current_mode_update (agents.md §2.4). It never blocks.
+func (s *session) onUpdate(u contract.AcpSessionUpdate) {
+	var h updateHead
+	_ = json.Unmarshal(u, &h)
+	now := s.e.now()
+	s.mu.Lock()
+	epoch := s.epoch
+	s.lastUpdate = now
+	snapChanged := false
+	switch h.SessionUpdate {
+	case "available_commands_update":
+		var cmds []contract.AcpAvailableCommand
+		if json.Unmarshal(h.AvailableCmds, &cmds) == nil {
+			s.snapshot.AvailableCommands = contract.Some(cmds)
+			snapChanged = true
+		}
+	case "config_option_update":
+		var opts []contract.AcpSessionConfigOption
+		if json.Unmarshal(h.ConfigOptions, &opts) == nil {
+			s.snapshot.ConfigOptions = contract.Some(opts)
+			snapChanged = true
+		}
+	case "current_mode_update":
+		s.snapshot.AgentModes = contract.Some(withCurrentMode(s.snapshot.AgentModes, h.CurrentModeID))
+		snapChanged = true
+	case "usage_update":
+		s.lastUsage = json.RawMessage(u)
+		if h.Used != nil && h.Size != nil {
+			usage := contract.SessionUsage{Used: *h.Used, Size: *h.Size}
+			if h.Cost != nil {
+				c := h.Cost.Amount
+				usage.CostUsd = &c
+			}
+			s.snapshot.Usage = contract.Some(usage)
+			snapChanged = true
+		}
+	case "session_info_update":
+		if h.Title != nil {
+			s.snapshot.Title = contract.Some(*h.Title)
+			snapChanged = true
+		}
+	case "agent_message_chunk", "agent_thought_chunk", "tool_call":
+		if s.detect != nil {
+			select {
+			case s.detect <- struct{}{}:
+			default:
+			}
+		}
+	}
+	if (h.SessionUpdate == "tool_call" || h.SessionUpdate == "tool_call_update") && s.turn != nil {
+		for _, l := range h.Locations {
+			if p := s.relPath(l.Path); p != "" {
+				s.touched = addTouched(s.touched, p)
+			}
+		}
+	}
+	idle := s.turn == nil && s.phase == phaseReady
+	s.mu.Unlock()
+	s.e.d.Events.Ephemeral(s.id, epoch, []contract.EphemeralEvent{{TS: now.UnixMilli(), Update: u}})
+	if h.SessionUpdate == "current_mode_update" {
+		ev := s.e.event(contract.ModeEventKey(u), &contract.AcpUpdateData{Update: u, Source: "runner"})
+		go func() { _ = s.e.emit(s.ctx, s.id, epoch, ev) }()
+	}
+	if snapChanged && idle {
+		go s.sendState()
+	}
+}
+
+func withCurrentMode(cur contract.Optional[contract.AcpSessionModeState], id string) contract.AcpSessionModeState {
+	m := map[string]json.RawMessage{}
+	if v, ok := cur.Get(); ok {
+		_ = json.Unmarshal(v, &m)
+	}
+	raw, _ := contract.Marshal(id)
+	m["currentModeId"] = raw
+	out, _ := contract.Marshal(m)
+	return out
+}
+
+// relPath maps an absolute path under the session's space to a space-relative path.
+// addTouched keeps the maxPendingPaths smallest touched paths, sorted: exactly the ones the
+// sorted pendingPaths can list (handoff.md §2.1), with bounded memory however much a turn touches.
+func addTouched(touched []string, p string) []string {
+	i, found := slices.BinarySearch(touched, p)
+	if found || i >= maxPendingPaths {
+		return touched
+	}
+	touched = slices.Insert(touched, i, p)
+	if len(touched) > maxPendingPaths {
+		touched = touched[:maxPendingPaths]
+	}
+	return touched
+}
+
+func (s *session) relPath(p string) string {
+	root := ""
+	for _, sp := range s.e.spaces() {
+		if sp.SpaceID == s.spaceID {
+			root = sp.Path
+		}
+	}
+	if root == "" || p == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(root, p)
+	if err != nil || rel == "." || filepath.IsAbs(rel) || len(rel) >= 2 && rel[:2] == ".." {
+		return ""
+	}
+	return filepath.ToSlash(rel)
+}
+
+func (e *Engine) spaces() []contract.LocalSpace {
+	if e.d.Spaces == nil {
+		return nil
+	}
+	return e.d.Spaces()
+}
+
+// sendState sends session.state with the snapshot (last value wins).
+func (s *session) sendState() {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	s.mu.Lock()
+	if s.phase != phaseReady && s.phase != phaseAcquiring {
+		s.mu.Unlock()
+		return
+	}
+	msg := contract.SessionStateMsg{SessionID: s.id, Epoch: s.epoch, State: s.state}
+	if s.turn != nil {
+		id := s.turn.id
+		msg.TurnID = &id
+	}
+	snap := s.snapshot
+	msg.Snapshot = &snap
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
+	defer cancel()
+	if err := s.e.d.Events.State(ctx, msg); err != nil {
+		s.e.log.Info("session.state not sent", "sessionId", s.id, "code", string(contract.CodeOf(err)))
+		return
+	}
+	s.mu.Lock()
+	s.stateSent = true
+	s.mu.Unlock()
+}
+
+func (s *session) setState(st contract.HolderState) {
+	s.mu.Lock()
+	s.state = st
+	s.mu.Unlock()
+}

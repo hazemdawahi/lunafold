@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/common.json",
+  "title": "Lunafold common shapes (README.md §4, files-api.md §3-§4)",
+  "$comment": "Lunafold schemas describe what v1 writers send and are closed (unevaluatedProperties: false) so examples and tests catch unknown fields. Readers still ignore unknown fields, message types and event types (README.md §2, D-1, D-65).",
+  "anyOf": [
+    { "$ref": "#/$defs/ErrorResponse" }
+  ],
+  "$defs": {
+    "Ulid": { "type": "string", "pattern": "^[0-7][0-9a-hjkmnp-tv-z]{25}$", "description": "26-character ULID in lowercase Crockford base32" },
+    "DeploymentId": { "type": "string", "pattern": "^dep_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "DeviceId": { "type": "string", "pattern": "^dev_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "SpaceId": { "type": "string", "pattern": "^spc_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "AppPasswordId": { "type": "string", "pattern": "^apw_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "PasskeyId": { "type": "string", "pattern": "^psk_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "WebSessionId": { "type": "string", "pattern": "^wss_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "ConfirmationId": { "type": "string", "pattern": "^cnf_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "LockId": { "type": "string", "pattern": "^lck_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "PromptId": { "type": "string", "pattern": "^prm_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "PermissionRequestId": { "type": "string", "pattern": "^per_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "ElicitationRequestId": { "type": "string", "pattern": "^eli_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "TurnId": { "type": "string", "pattern": "^trn_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "SessionRequestId": { "type": "string", "pattern": "^req_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "WrapperId": { "type": "string", "pattern": "^wrp_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "CeremonyId": { "type": "string", "pattern": "^cer_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "NamespaceId": { "type": "string", "pattern": "^(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31})$", "description": "a space id, or agt_<agent> (state.md §1)" },
+    "AgentKind": { "type": "string", "pattern": "^[a-z][a-z0-9]{1,31}$", "description": "agent id: claude (future: codex, gemini, opencode)" },
+    "SessionId": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$", "description": "the agent's own session id; Claude: lowercase UUID" },
+    "WriterId": { "type": "string", "pattern": "^((dev|apw|wss)_[0-7][0-9a-hjkmnp-tv-z]{25}|router)$", "description": "writer of an entry or event: a device, an app password, a web session, or router" },
+    "DeviceOrRouterId": { "type": "string", "pattern": "^(dev_[0-7][0-9a-hjkmnp-tv-z]{25}|router)$" },
+    "Sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "Crc32": { "type": "string", "pattern": "^[0-9a-f]{8}$" },
+    "Etag": { "type": "string", "pattern": "^\"[0-9a-f]{64}\"$", "description": "the quoted contentId (strong ETag)" },
+    "TimestampMs": { "type": "integer", "minimum": 0, "description": "Unix epoch milliseconds, UTC" },
+    "Seq": { "type": "integer", "minimum": 0 },
+    "Epoch": { "type": "integer", "minimum": 0 },
+    "Bytes": { "type": "integer", "minimum": 0 },
+    "Count": { "type": "integer", "minimum": 0 },
+    "IdempotencyKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$" },
+    "Semver": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
+    "RelPath": {
+      "type": "string", "minLength": 1, "maxLength": 1024,
+      "pattern": "^(?!/)(?!.*//)(?!.*/$)(?!(?:.*/)?\\.{1,2}(?:/|$))[^\\u0000-\\u001f\\u007f\\\\]+$",
+      "description": "relative, /-separated, NFC path (state.md §5); NFC and byte limits are checked by code"
+    },
+    "RelPathOrRoot": { "anyOf": [ { "const": "" }, { "$ref": "#/$defs/RelPath" } ] },
+    "AbsPath": { "type": "string", "pattern": "^/", "minLength": 1 },
+    "DeviceName": { "type": "string", "pattern": "^[A-Za-z0-9 _-]{1,32}$" },
+    "DisplayName": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "DeviceKind": { "enum": ["laptop", "machine"] },
+    "Os": { "enum": ["darwin", "linux"] },
+    "Arch": { "enum": ["arm64", "amd64"] },
+    "EmptyObject": { "type": "object", "maxProperties": 0 },
+    "ErrorCode": {
+      "description": "files-api.md §3.2 catalog, event/status-only codes, and WebSocket-only codes (stream.md §11)",
+      "enum": [
+        "bad_request", "upgrade_required", "invalid_path", "unsupported_version", "unauthorized", "code_invalid", "forbidden",
+        "origin_mismatch", "csrf_required", "space_not_allowed", "read_only", "too_many_entries", "not_found",
+        "session_not_found", "method_not_allowed", "conflict", "stale_epoch", "lease_held", "mode_forbids",
+        "mass_delete_guard", "case_conflict", "dir_not_empty", "parent_missing", "already_exists", "already_bootstrapped",
+        "already_resolved", "invalid_state", "open_in_terminal", "queue_full", "laptop_not_present", "state_unavailable",
+        "machine_not_configured", "machine_always_on", "machine_busy", "machine_lease_conflict", "feed_expired",
+        "events_purged", "expired", "precondition_failed", "too_large", "zip_too_large", "unsupported_media_type",
+        "range_not_satisfiable", "invalid_request", "idempotency_mismatch", "digest_mismatch", "never_synced_path",
+        "invalid_agent_path", "locked", "rate_limited", "internal", "blob_missing", "not_supported", "provider_error",
+        "provider_auth_failed", "machine_not_found", "machine_crashed", "unavailable", "platform_quota_exceeded",
+        "provider_unavailable", "provider_rate_limited", "machine_insufficient_capacity", "machine_start_timeout",
+        "insufficient_storage",
+        "protected_path", "step_up_required", "bootstrap_disabled", "parent_not_dir", "not_git_authority", "input_closed",
+        "idempotency_expired", "upload_budget_exceeded",
+        "resume_failed", "sync_timeout", "agent_start_failed", "agent_crashed", "install_failed", "create_failed",
+        "agent_auth_missing", "agent_auth_failed", "mode_not_allowed",
+        "invalid_message", "not_lease_holder", "replay_too_large", "unknown_request"
+      ]
+    },
+    "WarningCode": {
+      "description": "device and status warning codes (files-api.md §3.2), never HTTP errors",
+      "enum": [
+        "invalid_name", "git_locked", "settings_contains_secret", "session_large", "duplicate_instance", "hooks_disabled",
+        "claude_version_skew", "agent_token_expiring", "api_key_billing", "free_plan_quota", "bic_blocked",
+        "multiple_credentials", "mirror_unavailable", "tool_install_failed", "machine_setup_failed",
+        "lease_lost_edits", "conflict_branch", "agent_auth_failed", "protected_change_pending",
+        "project_file_contains_secret", "security_event", "unsafe_path", "gitdir_outside_space", "auth_failures_high",
+        "app_password_exposed", "storage_over_budget"
+      ]
+    },
+    "ErrorBody": {
+      "type": "object",
+      "required": ["code", "message", "retryable"],
+      "properties": {
+        "code": { "$ref": "#/$defs/ErrorCode" },
+        "message": { "type": "string" },
+        "retryable": { "type": "boolean" },
+        "retryAfterMs": { "type": "integer", "minimum": 0 },
+        "details": { "type": "object" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "required": ["error"],
+      "properties": { "error": { "$ref": "#/$defs/ErrorBody" } },
+      "unevaluatedProperties": false
+    },
+    "PrincipalKind": { "enum": ["device", "admin", "web_session", "app_password", "router"] },
+    "Principal": {
+      "type": "object",
+      "required": ["kind", "id", "name"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/PrincipalKind" },
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PrincipalRef": {
+      "type": "object",
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/PrincipalKind" },
+        "id": { "type": "string", "minLength": 1 }
+      },
+      "unevaluatedProperties": false
+    },
+    "Warning": {
+      "type": "object",
+      "required": ["code", "message", "details", "deviceId"],
+      "properties": {
+        "code": { "$ref": "#/$defs/WarningCode" },
+        "message": { "type": "string" },
+        "details": { "type": ["object", "null"] },
+        "deviceId": { "anyOf": [ { "$ref": "#/$defs/DeviceId" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

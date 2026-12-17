@@ -1,0 +1,319 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+var (
+	_ contract.LeaseRequester  = (*Engine)(nil)
+	_ contract.PermissionRelay = (*Engine)(nil)
+)
+
+// hookInput is a terminal permission prompt relayed to viewers.
+type hookInput struct {
+	id         string
+	sid        string
+	epoch      int64
+	toolCallID string // the toolCall.toolCallId the hook handler gave Ask
+	answer     chan json.RawMessage
+	done       chan struct{}
+	once       sync.Once
+}
+
+// toolCallIDOf reads toolCall.toolCallId ("" when the update has none).
+func toolCallIDOf(tc contract.AcpToolCallUpdate) string {
+	var v struct {
+		ToolCallID string `json:"toolCallId"`
+	}
+	_ = json.Unmarshal(tc, &v)
+	return v.ToolCallID
+}
+
+// RequestLease implements contract.LeaseRequester (modes.md §6). A lease the device already
+// holds comes back with the requested kind; the device then stops its ACP agent for the session
+// (handoff.md §10).
+func (e *Engine) RequestLease(ctx context.Context, sid string, kind contract.RunnerKind, reason string) (contract.Lease, error) {
+	res, err := contract.CallResult[contract.LeaseRequestResult](ctx, e.d.Router, &contract.LeaseRequestMsg{SessionID: sid, Kind: kind, Reason: reason})
+	if err != nil {
+		return contract.Lease{}, err
+	}
+	l := res.Lease
+	if kind == contract.RunnerTUI {
+		if s := e.session(sid); s != nil {
+			s.stopDriving(false)
+		}
+	}
+	if cur, ok := e.d.Leases.Lease(sid); !ok || cur.Epoch != l.Epoch {
+		e.d.Leases.Grant(l)
+	}
+	if kind == contract.RunnerTUI {
+		e.mu.Lock()
+		if reason == "tui_prompt" {
+			e.tuiTurns[sid] = true
+		} else if _, ok := e.tuiTurns[sid]; !ok {
+			e.tuiTurns[sid] = false
+		}
+		e.mu.Unlock()
+	}
+	e.kickStatus()
+	return l, nil
+}
+
+// ReleaseLease implements contract.LeaseRequester: an idle terminal gives its lease back.
+func (e *Engine) ReleaseLease(ctx context.Context, sid string, epoch int64) error {
+	l, ok := e.d.Leases.Lease(sid)
+	if !ok || l.Epoch != epoch {
+		return nil
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if s := e.session(sid); s != nil {
+			s.release(contract.ContinuationNone, 0, false)
+			return
+		}
+		e.forgetTUI(sid)
+		me := e.deviceID()
+		e.releaseBare(l, contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle, FromDeviceID: &me}, "", 0)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (e *Engine) forgetTUI(sid string) {
+	e.mu.Lock()
+	delete(e.tuiTurns, sid)
+	e.mu.Unlock()
+}
+
+// tuiBusy reports whether a terminal turn runs: set by a tui_prompt lease request, cleared once
+// the transcript shows the turn ended (agents.md §3.4).
+func (e *Engine) tuiBusy(sid string) bool {
+	e.mu.Lock()
+	busy := e.tuiTurns[sid]
+	e.mu.Unlock()
+	if !busy || e.d.Adapter == nil {
+		return busy
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), 5*time.Second)
+	defer cancel()
+	if ts, err := e.d.Adapter.TurnState(ctx, sid); err == nil && ts == contract.TurnIdle {
+		e.mu.Lock()
+		if _, ok := e.tuiTurns[sid]; ok {
+			e.tuiTurns[sid] = false
+		}
+		e.mu.Unlock()
+		return false
+	}
+	return true
+}
+
+// tuiContinuation cuts a terminal turn for a release (handoff.md §10, §11 rule 10): a wrapped
+// TUI is interrupted and given acpCancelWaitMs to end the turn; an unwrapped one cannot be
+// interrupted and reports turnState unknown.
+func (e *Engine) tuiContinuation(sid string, reason contract.ContinuationReason) contract.Continuation {
+	me := e.deviceID()
+	c := contract.Continuation{Needed: false, Reason: reason, TurnState: contract.TurnIdle, FromDeviceID: &me}
+	if !e.tuiBusy(sid) {
+		return c
+	}
+	cutAt := e.now().UnixMilli()
+	if e.wrappers.interrupt(sid) == 0 {
+		c.Needed, c.TurnState, c.CutAt = true, contract.TurnUnknown, &cutAt
+		return c
+	}
+	end := e.now().Add(e.d.Timing.AcpCancelWait)
+	for e.now().Before(end) && e.tuiBusy(sid) {
+		if e.sleep(context.WithoutCancel(e.runCtx()), 250*time.Millisecond) != nil {
+			break
+		}
+	}
+	c.Needed, c.TurnState, c.CutAt = true, contract.TurnMidTurn, &cutAt
+	return c
+}
+
+// releaseTUI releases a terminal lease and tells attached wrappers the session left.
+func (e *Engine) releaseTUI(l contract.Lease, reason contract.ContinuationReason, budget time.Duration) {
+	cont := e.tuiContinuation(l.SessionID, reason)
+	e.releaseBare(l, cont, "", budget)
+	e.forgetTUI(l.SessionID)
+	e.wrappers.onLeaseLost(l.SessionID, string(reason))
+}
+
+// waitTUITurn waits until the terminal turn ended; false when the revoke was cancelled or the
+// lease changed meanwhile (revoke turn_end).
+func (e *Engine) waitTUITurn(l contract.Lease) bool {
+	for e.tuiBusy(l.SessionID) {
+		if cur, ok := e.d.Leases.Lease(l.SessionID); !ok || cur.Epoch != l.Epoch || cur.Status != contract.LeaseRevoking {
+			return false
+		}
+		if e.sleep(e.runCtx(), time.Second) != nil {
+			return false
+		}
+	}
+	cur, ok := e.d.Leases.Lease(l.SessionID)
+	return ok && cur.Epoch == l.Epoch && cur.Status == contract.LeaseRevoking
+}
+
+// Ask implements contract.PermissionRelay: emit permission.requested {source: tui_hook} and wait
+// for a viewer's answer; a lost, fenced or released lease ends the wait with not_lease_holder.
+func (e *Engine) Ask(ctx context.Context, sid string, epoch int64, toolCall contract.AcpToolCallUpdate, options []contract.AcpPermissionOption) (contract.AcpRequestPermissionOutcome, error) {
+	if cur, ok := e.d.Leases.Held(sid); !ok || cur != epoch {
+		return nil, contract.NewError(contract.CodeNotLeaseHolder, "lease not held")
+	}
+	id := contract.NewID(contract.IDPrefixPermissionRequest, e.now())
+	in := &hookInput{id: id, sid: sid, epoch: epoch, toolCallID: toolCallIDOf(toolCall), answer: make(chan json.RawMessage, 1), done: make(chan struct{})}
+	lost := make(chan struct{})
+	var lostOnce sync.Once
+	cancelWatch := e.d.Leases.Watch(func(c contract.LeaseChange) {
+		switch c.Kind {
+		case contract.LeaseChangeLost, contract.LeaseChangeFenced, contract.LeaseChangeReleased:
+			if c.SessionID == sid {
+				lostOnce.Do(func() { close(lost) })
+			}
+		}
+	})
+	defer cancelWatch()
+	e.mu.Lock()
+	e.hookIns[id] = in
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.hookIns, id)
+		e.mu.Unlock()
+	}()
+	if options == nil {
+		options = []contract.AcpPermissionOption{}
+	}
+	if err := e.emit(ctx, sid, epoch, e.event(contract.PermissionEventKey(id), &contract.PermissionRequestedData{RequestID: id, ToolCall: toolCall, Options: options, Source: "tui_hook"})); err != nil {
+		return nil, err
+	}
+	select {
+	case ans := <-in.answer:
+		return contract.AcpRequestPermissionOutcome(ans), nil
+	case <-in.done:
+		return nil, context.Canceled
+	case <-lost:
+		return nil, contract.NewError(contract.CodeNotLeaseHolder, "lease lost while waiting")
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Resolve implements contract.PermissionRelay: the terminal answered first. It resolves the
+// open Ask whose toolCall.toolCallId is toolCallID ("" = every open terminal request of the
+// session). The terminal's choice is not known here, so the outcome is reported as cancelled
+// with by: terminal (stream.md §8.3).
+func (e *Engine) Resolve(sid, toolCallID, by string) error {
+	e.mu.Lock()
+	var ins []*hookInput
+	for _, h := range e.hookIns {
+		if h.sid == sid && !e.answered[h.id] && (toolCallID == "" || h.toolCallID == toolCallID) {
+			ins = append(ins, h)
+		}
+	}
+	for _, in := range ins {
+		e.answered[in.id] = true
+	}
+	e.mu.Unlock()
+	if len(ins) == 0 {
+		return contract.NewError(contract.CodeUnknownRequest, "no open terminal permission request")
+	}
+	if by == "" {
+		by = string(contract.ResolvedByTerminal)
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), time.Minute)
+	defer cancel()
+	var first error
+	for _, in := range ins {
+		in.once.Do(func() { close(in.done) })
+		err := e.emit(ctx, sid, in.epoch, e.event(contract.PermissionResolvedEventKey(in.id), &contract.PermissionResolvedData{
+			RequestID: in.id, Outcome: contract.AcpRequestPermissionOutcome(`{"outcome":"cancelled"}`), By: contract.ResolvedBy(by)}))
+		if first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// answerHook delivers a viewer answer to a waiting terminal permission prompt.
+func (e *Engine) answerHook(sid string, epoch int64, requestID string, answer []byte) bool {
+	e.mu.Lock()
+	in, ok := e.hookIns[requestID]
+	e.mu.Unlock()
+	if !ok || in.sid != sid || in.epoch != epoch {
+		return false
+	}
+	select {
+	case in.answer <- json.RawMessage(answer):
+	default:
+	}
+	return true
+}
+
+// onTUIGrant handles a tui-kind grant (a wrapper is attached here): sync, stop the wrapper's
+// stale child, materialize, then restart it with the continuation prompt (handoff.md §10,
+// §11 rule 3; agents.md §4.4 CR-5).
+func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
+	l := m.Lease
+	from := contract.ResumeFrom{}
+	if m.ResumeFrom != nil {
+		from = *m.ResumeFrom
+	}
+	e.mu.Lock()
+	e.tuiTurns[l.SessionID] = false
+	e.mu.Unlock()
+	go func() {
+		ctx := context.WithoutCancel(e.runCtx())
+		me := e.deviceID()
+		granted := contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle, FromDeviceID: &me}
+		if m.Continuation != nil {
+			granted = *m.Continuation
+		}
+		fail := func(err error) {
+			if contract.IsCode(err, contract.CodeOpenInTerminal) { // CR-5: see session.acquire
+				e.registerSession(ctx, l.SessionID)
+			} else {
+				e.sessionError(ctx, l.SessionID, l.Epoch, err)
+			}
+			e.sendRelease(l.SessionID, l.Epoch, granted, from, e.now(), 0)
+			e.d.Leases.Released(l.SessionID, l.Epoch)
+			e.forgetTUI(l.SessionID)
+		}
+		if !e.wrappers.attached(l.SessionID) {
+			// session.error codes are ErrorReasons (modes.md §3.2): the terminal agent cannot start here.
+			fail(contract.NewError(contract.CodeAgentStartFailed, "no terminal wrapper is attached to this session"))
+			return
+		}
+		if err := e.syncTo(ctx, from); err != nil {
+			fail(err)
+			return
+		}
+		e.wrappers.stopChildren(l.SessionID, "stale")
+		if e.d.Agent != nil {
+			if err := e.d.Agent.PrepareSession(ctx, l.SessionID, l.Epoch, from, lastHolder); err != nil {
+				fail(err)
+				return
+			}
+		}
+		var prompt *string
+		if granted.Needed {
+			p := e.d.Adapter.ContinuationPrompt(ctx, l.SessionID, granted)
+			prompt = &p
+		}
+		e.wrappers.restart(l.SessionID, prompt)
+		// The first session.state of the epoch consumes the continuation (handoff.md §11 rule 5).
+		if err := e.d.Events.State(ctx, contract.SessionStateMsg{SessionID: l.SessionID, Epoch: l.Epoch, State: contract.HolderIdle}); err != nil {
+			e.log.Info("session.state not sent", "sessionId", l.SessionID, "code", string(contract.CodeOf(err)))
+		}
+	}()
+}

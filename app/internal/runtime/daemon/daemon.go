@@ -1,0 +1,333 @@
+// Package daemon is `lunafold daemon` on the laptop: config.json and the Keychain device token,
+// the runtime stack (node), power events, the control socket and the graceful stop
+// (config.md §1–§3, handoff.md §3, modes.md §2).
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
+)
+
+// Options configure the laptop daemon.
+type Options struct {
+	Paths config.Paths
+	// Home is the user's home directory (path profile).
+	Home    string
+	UID     int
+	Version string
+	// Components are A1/A2's constructors (cmd/lunafold wire.go).
+	Components node.Components
+	// Secrets is the login Keychain (tests: fakes.Secrets).
+	Secrets contract.SecretStore
+	Clock   contract.Clock
+	// Logger defaults to JSON lines in Paths.LogFile at config.json's logLevel.
+	Logger     *slog.Logger
+	HTTPClient *http.Client
+	// StartPower starts the OS power source (power.StartIOKit); nil starts none.
+	StartPower func(h *power.Hub, budget time.Duration, log *slog.Logger) error
+	// TestHooks enables the control routes that simulate sleep, wake and network loss
+	// (LUNAFOLD_TEST_HOOKS=1, test-only).
+	TestHooks bool
+	// Doctor are the probes of `lunafold doctor`.
+	Doctor DoctorProbes
+	// Review adapts A1's Syncer to the review routes; nil: `lunafold review` is not available.
+	Review func(contract.Syncer) control.ReviewBackend
+	// Env is the process environment (CLAUDE_CODE_TMPDIR); nil uses os.Environ.
+	Env    []string
+	Timing engine.Timing
+	TuneWS func(*wsclient.Config)
+}
+
+// Daemon is one running laptop daemon.
+type Daemon struct {
+	opts Options
+	cfg  contract.LaptopConfig
+	warn []string
+	log  *slog.Logger
+	Node *node.Node
+	Hub  *power.Hub
+
+	netSwitch *testNet // test hooks only
+
+	watch   *broadcaster
+	stopReq chan string
+	stopped sync.Once
+
+	tmu   sync.Mutex
+	token string
+
+	cmu     sync.Mutex
+	cfgMod  time.Time
+	cfgSize int64
+}
+
+// ErrNotSetUp means config.json is missing.
+var ErrNotSetUp = errors.New("lunafold is not set up on this laptop (no ~/.lunafold/config.json): run npx lunafold init")
+
+// Run starts the daemon and blocks until ctx ends (SIGTERM: presence.sleeping shutdown) or
+// POST /v1/shutdown (reason user); both flush and release every lease first.
+func Run(ctx context.Context, opts Options) error {
+	if _, err := os.Stat(opts.Paths.ConfigFile); errors.Is(err, os.ErrNotExist) {
+		return ErrNotSetUp
+	}
+	if err := opts.Paths.EnsureDirs(); err != nil {
+		return err
+	}
+	cfg, warns, err := config.Load(opts.Paths.ConfigFile)
+	if err != nil {
+		return err
+	}
+	if opts.Logger == nil {
+		lf, err := OpenLog(opts.Paths.LogFile)
+		if err != nil {
+			return err
+		}
+		defer lf.Close()
+		opts.Logger = slog.New(slog.NewJSONHandler(lf, &slog.HandlerOptions{Level: Level(cfg.LogLevel)}))
+	}
+	d := &Daemon{opts: opts, cfg: cfg, warn: warns, log: opts.Logger, stopReq: make(chan string, 1)}
+	for _, w := range warns {
+		d.log.Warn("config warning", "warning", w)
+	}
+	token, err := opts.Secrets.Get(ctx, contract.KeychainDeviceToken)
+	if err != nil {
+		if errors.Is(err, contract.ErrSecretNotFound) {
+			return errors.New("no device token in the Keychain: run `lunafold keychain set device-token`")
+		}
+		return err
+	}
+	d.token = token
+	ln, err := control.Listen(opts.Paths.Socket)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	if err := d.build(); err != nil {
+		return err
+	}
+	return d.serve(ctx, ln)
+}
+
+// build assembles the runtime stack.
+func (d *Daemon) build() error {
+	o, c := d.opts, d.cfg
+	clock := o.Clock
+	if clock == nil {
+		clock = contract.SystemClock
+	}
+	exe, _ := c.Agents.Claude.Executable.Get()
+	cfgDir, _ := c.Agents.Claude.ConfigDir.Get()
+	httpClient := o.HTTPClient
+	if o.TestHooks {
+		d.netSwitch, httpClient = newTestNet(o.HTTPClient)
+	}
+	n, err := node.New(node.Config{Role: contract.DeviceLaptop, Version: o.Version, RouterURL: c.RouterURL, Components: o.Components,
+		DeviceID: c.DeviceID, Token: d.currentToken, OnUnauthorized: d.reloadToken, Secrets: []string{d.token},
+		StateDir: o.Paths.StateDir, AgentLogDir: filepath.Join(o.Paths.LogDir, "agents"), Executable: exe, ConfigDir: cfgDir,
+		Profile: d.profile(), Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityTUIHooks,
+			contract.CapabilityWrapper, contract.CapabilitySleepEvents},
+		Spaces: d.spaces, RemoteModes: config.RemoteModes(c), Overrides: overrides(c), Clock: clock, Logger: d.log,
+		HTTPClient: httpClient, Timing: o.Timing, TuneWS: o.TuneWS})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(o.Paths.LogDir, "agents"), 0o700); err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
+	d.Node = n
+	d.Hub = power.NewHub(clock)
+	n.Engine.AttachPower(d.Hub)
+	d.watch = newBroadcaster()
+	n.Engine.OnStatusChange(d.watch.notify)
+	n.WS.OnState(func(contract.ConnState) { d.watch.notify() })
+	return nil
+}
+
+// overrides are config.json's overrides for A1 and A2 (config.md §1); none: the defaults.
+func overrides(c contract.LaptopConfig) contract.Overrides {
+	if c.Overrides == nil {
+		return contract.Overrides{}
+	}
+	return *c.Overrides
+}
+
+func (d *Daemon) sleepBudget() time.Duration {
+	if d.opts.Timing.SleepBudget > 0 {
+		return d.opts.Timing.SleepBudget
+	}
+	return time.Duration(contract.SleepFlushBudgetMs) * time.Millisecond
+}
+
+func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	srv := &control.Server{Backend: &backend{d: d}, Logger: d.log.With("component", "control")}
+	if d.opts.Review != nil {
+		srv.Review = d.opts.Review(d.Node.Syncer)
+	}
+	if d.opts.TestHooks {
+		srv.Test = testHooks{d: d}
+		d.log.Warn("test hooks enabled (LUNAFOLD_TEST_HOOKS=1)")
+	}
+	srvDone := make(chan error, 1)
+	go func() { srvDone <- srv.Serve(runCtx, ln) }()
+	nodeDone := make(chan error, 1)
+	go func() { nodeDone <- d.Node.Run(runCtx) }()
+	// Under test hooks only POST /v1/test/power moves the test laptop, never the real Mac's sleep.
+	if d.opts.StartPower != nil && !d.opts.TestHooks {
+		if err := d.opts.StartPower(d.Hub, d.sleepBudget(), d.log.With("component", "power")); err != nil {
+			d.log.Warn("power events unavailable", "error", err.Error())
+		}
+	}
+	if err := d.Node.StartSync(runCtx); err != nil {
+		d.log.Error("sync did not start", "code", string(contract.CodeOf(err)))
+	}
+	d.log.Info("daemon started", "version", d.opts.Version)
+	var reason string
+	for reason == "" {
+		select {
+		case <-ctx.Done():
+			reason = "shutdown"
+		case reason = <-d.stopReq:
+		case err := <-nodeDone:
+			// The router stopped this device (revoked token, another instance): keep the control
+			// socket so `lunafold status` shows why, until stopped.
+			d.log.Error("router connection stopped", "error", errString(err))
+			nodeDone = nil
+		}
+	}
+	d.log.Info("daemon stopping", "reason", reason)
+	d.Node.Engine.Sleep(contract.ContinuationShutdown, reason, d.sleepBudget())
+	cancel()
+	if nodeDone != nil {
+		<-nodeDone
+	}
+	<-srvDone
+	return nil
+}
+
+func errString(err error) string {
+	if err == nil {
+		return "stopped"
+	}
+	return err.Error()
+}
+
+// Shutdown requests the graceful stop of POST /v1/shutdown (presence.sleeping reason user).
+func (d *Daemon) Shutdown() {
+	d.stopped.Do(func() { d.stopReq <- "user" })
+}
+
+func (d *Daemon) currentToken(context.Context) (string, error) {
+	d.tmu.Lock()
+	defer d.tmu.Unlock()
+	return d.token, nil
+}
+
+// reloadToken re-reads the Keychain after a 401/4401; a changed token is retried at once.
+func (d *Daemon) reloadToken(ctx context.Context) bool {
+	v, err := d.opts.Secrets.Get(ctx, contract.KeychainDeviceToken)
+	if err != nil {
+		return false
+	}
+	d.tmu.Lock()
+	defer d.tmu.Unlock()
+	if v == d.token {
+		return false
+	}
+	d.token = v
+	return true
+}
+
+// spaces are config.json's spaces, re-read when the file changed (`lunafold spaces allow-secret`
+// edits neverSyncOverrides while the daemon runs).
+func (d *Daemon) spaces() []contract.LocalSpace {
+	d.reloadSpaces()
+	d.cmu.Lock()
+	defer d.cmu.Unlock()
+	return append([]contract.LocalSpace(nil), d.cfg.Spaces...)
+}
+
+func (d *Daemon) reloadSpaces() {
+	st, err := os.Stat(d.opts.Paths.ConfigFile)
+	if err != nil {
+		return
+	}
+	d.cmu.Lock()
+	same := st.ModTime().Equal(d.cfgMod) && st.Size() == d.cfgSize
+	first := d.cfgMod.IsZero()
+	d.cfgMod, d.cfgSize = st.ModTime(), st.Size()
+	d.cmu.Unlock()
+	if same || first {
+		return
+	}
+	cfg, _, err := config.Load(d.opts.Paths.ConfigFile)
+	if err != nil {
+		d.log.Warn("config.json changed but is invalid; keeping the previous spaces", "error", err.Error())
+		return
+	}
+	d.cmu.Lock()
+	d.cfg.Spaces = cfg.Spaces
+	d.cmu.Unlock()
+	if d.Node != nil {
+		d.Node.Redactor.SetSpaces(cfg.Spaces)
+	}
+	d.log.Info("config.json spaces reloaded", "spaces", len(cfg.Spaces))
+}
+
+// profile is this laptop's PathProfile (stream.md §5).
+func (d *Daemon) profile() contract.PathProfile {
+	p := contract.PathProfile{Home: d.opts.Home, Spaces: map[string]string{}, ClaudeConfigDir: config.ClaudeConfigDir(d.cfg, d.opts.Home),
+		UID: int64(d.opts.UID), TmpRoot: tmpRoot(d.env(), d.opts.UID)}
+	for _, s := range d.cfg.Spaces {
+		p.Spaces[s.SpaceID] = s.Path
+	}
+	return p
+}
+
+func (d *Daemon) env() []string {
+	if d.opts.Env != nil {
+		return d.opts.Env
+	}
+	return os.Environ()
+}
+
+// tmpRoot is Claude Code's temp root: $CLAUDE_CODE_TMPDIR/claude-<uid>, else /tmp/claude-<uid>
+// (/private/tmp on macOS, where /tmp is a symlink).
+func tmpRoot(env []string, uid int) string {
+	base := "/tmp"
+	if runtime.GOOS == "darwin" {
+		base = "/private/tmp"
+	}
+	for _, kv := range env {
+		if v, ok := cutPrefix(kv, "CLAUDE_CODE_TMPDIR="); ok && filepath.IsAbs(v) {
+			base = filepath.Clean(v)
+		}
+	}
+	return filepath.Join(base, "claude-"+strconv.Itoa(uid))
+}
+
+func cutPrefix(s, prefix string) (string, bool) {
+	if len(s) >= len(prefix) && s[:len(prefix)] == prefix {
+		return s[len(prefix):], true
+	}
+	return "", false
+}

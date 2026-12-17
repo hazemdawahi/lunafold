@@ -1,0 +1,369 @@
+import { afterEach, describe, expect, it } from "vitest";
+import elicRequested from "../../../contracts/examples/stream/CanonicalEvent.elicitation-requested.json";
+import errorSummary from "../../../contracts/examples/stream/SessionSummary.error.json";
+import pausedSummary from "../../../contracts/examples/stream/SessionSummary.paused.json";
+import runningSummary from "../../../contracts/examples/stream/SessionSummary.running.json";
+import sessionsChanged from "../../../contracts/examples/stream/SessionsChangedMsg.json";
+import { D, type AcpElicitationSchema, type SessionSummary } from "../src/contract.ts";
+import { ApiError } from "../src/api/errors.ts";
+import { captureSetupLink, normalizeUserCode, parseApproveId } from "../src/auth/links.ts";
+import { guessPasskeyName, PasskeyCancelled, passkeyError } from "../src/auth/passkeys.ts";
+import { completeStepUp, requestStepUp, StepUpCancelled, stepUpFresh, stepUpState, withStepUp } from "../src/auth/stepUp.ts";
+import { serverClock } from "../src/lib/clock.ts";
+import { app, onViewerMessage, onViewerState } from "../src/state/app.ts";
+import { buildContent, initialValues, parseSchema } from "../src/state/elicitation.ts";
+import { promptBytes, promptPreview, promptProblem, textPrompt } from "../src/state/prompt.ts";
+import { applySessionsChanged, canRetry, errorText, mergeSessionsPage, PAUSED_TEXT, pausedText, sessionTitle, sortedSessions } from "../src/state/sessions.ts";
+import { answerPermission, needsApproveStepUp } from "../src/ui/sessions/PermissionCard.tsx";
+import { href, parseHash } from "../src/ui/router.ts";
+import { setFetch } from "../src/api/http.ts";
+import { apiError, json } from "./helpers/fakeRouter.ts";
+import { flush } from "./helpers/timers.ts";
+
+afterEach(() => {
+  completeStepUp(false);
+  app.set({ stepUpAt: null });
+});
+
+describe("step-up (auth.md §4.4)", () => {
+  it("is fresh within stepUpMaxAgeMs minus a margin, on router time", () => {
+    const now = serverClock.now();
+    app.set({ stepUpAt: now - 60_000 });
+    expect(stepUpFresh(D.stepUpMaxAgeMs, now)).toBe(true);
+    app.set({ stepUpAt: now - D.stepUpMaxAgeMs + 1000 });
+    expect(stepUpFresh(D.stepUpMaxAgeMs, now)).toBe(false);
+    expect(stepUpFresh(D.stepUpApproveMaxAgeMs, now)).toBe(true);
+    app.set({ stepUpAt: null });
+    expect(stepUpFresh(D.stepUpMaxAgeMs, now)).toBe(false);
+  });
+
+  it("asks before the action when stale, and the action runs once confirmed", async () => {
+    let runs = 0;
+    const p = withStepUp(async () => ++runs, { reason: "Purge" });
+    await flush();
+    expect(stepUpState.get().request?.reason).toBe("Purge");
+    expect(runs).toBe(0);
+    completeStepUp(true);
+    expect(await p).toBe(1);
+  });
+
+  it("skips the prompt when fresh and asks once more on 403 step_up_required", async () => {
+    app.set({ stepUpAt: serverClock.now() });
+    let runs = 0;
+    const p = withStepUp(async () => {
+      runs++;
+      if (runs === 1) throw new ApiError(403, { code: "step_up_required" });
+      return "ok";
+    }, { reason: "Create app password" });
+    await flush();
+    expect(stepUpState.get().request).not.toBeNull();
+    completeStepUp(true);
+    expect(await p).toBe("ok");
+    expect(runs).toBe(2);
+  });
+
+  it("does not retry other errors and rejects when cancelled", async () => {
+    app.set({ stepUpAt: serverClock.now() });
+    await expect(withStepUp(async () => Promise.reject(new ApiError(409, { code: "conflict" })), { reason: "x" })).rejects.toMatchObject({ code: "conflict" });
+    app.set({ stepUpAt: null });
+    let ran = false;
+    const p = withStepUp(async () => {
+      ran = true;
+    }, { reason: "x" });
+    await flush();
+    completeStepUp(false);
+    await expect(p).rejects.toBeInstanceOf(StepUpCancelled);
+    expect(ran).toBe(false);
+  });
+
+  it("a second request cancels the first one", async () => {
+    const first = requestStepUp("one");
+    const second = requestStepUp("two");
+    await expect(first).rejects.toBeInstanceOf(StepUpCancelled);
+    expect(stepUpState.get().request?.reason).toBe("two");
+    completeStepUp(true);
+    await expect(second).resolves.toBeUndefined();
+  });
+
+  it("allow answers on laptop sessions need the approve step-up, others none", () => {
+    const allow = { optionId: "allow_once", name: "Allow", kind: "allow_once" } as const;
+    const reject = { optionId: "reject_once", name: "Reject", kind: "reject_once" } as const;
+    expect(needsApproveStepUp(allow, { where: "laptop" })).toBe(true);
+    expect(needsApproveStepUp({ ...allow, kind: "allow_always" }, { where: "laptop" })).toBe(true);
+    expect(needsApproveStepUp(reject, { where: "laptop" })).toBe(false);
+    expect(needsApproveStepUp(allow, { where: "cloud" })).toBe(false);
+    expect(needsApproveStepUp(allow, null)).toBe(false);
+  });
+
+  it("answers send the option unchanged; a stale `where` still gets the passkey prompt on 403 step_up_required", async () => {
+    const posted: unknown[] = [];
+    let refuse = 1;
+    setFetch(async (_input, init) => {
+      posted.push(JSON.parse(String(init.body)));
+      if (refuse-- > 0) return apiError(403, "step_up_required");
+      return json(200, { resolved: true });
+    });
+    const allow = { optionId: "opt-allow", name: "Allow", kind: "allow_once" } as const;
+    // The page thinks the session runs in the cloud: no prompt before the first try.
+    const p = answerPermission("s1", "per_01", allow, { where: "cloud" });
+    await flush();
+    expect(posted).toHaveLength(1);
+    expect(stepUpState.get().request?.reason).toBe("Allow this action on your laptop");
+    completeStepUp(true);
+    await p;
+    expect(posted).toEqual([
+      { outcome: { outcome: "selected", optionId: "opt-allow" } },
+      { outcome: { outcome: "selected", optionId: "opt-allow" } },
+    ]);
+  });
+
+  it("a laptop allow asks before sending when the step-up is older than stepUpApproveMaxAgeMs; already_resolved is not an error", async () => {
+    let posts = 0;
+    setFetch(async () => {
+      posts++;
+      return apiError(409, "already_resolved");
+    });
+    app.set({ stepUpAt: serverClock.now() - D.stepUpApproveMaxAgeMs - 1 });
+    const p = answerPermission("s1", "per_02", { optionId: "a", name: "Allow", kind: "allow_always" }, { where: "laptop" });
+    await flush();
+    expect(posts).toBe(0);
+    completeStepUp(true);
+    await expect(p).resolves.toBeUndefined();
+    expect(posts).toBe(1);
+    // Within the window: no prompt.
+    app.set({ stepUpAt: serverClock.now() - 60_000 });
+    await expect(answerPermission("s1", "per_03", { optionId: "a", name: "Allow", kind: "allow_once" }, { where: "laptop" })).resolves.toBeUndefined();
+    expect(stepUpState.get().request).toBeNull();
+    expect(posts).toBe(2);
+  });
+});
+
+describe("setup and approval links (auth.md §3, §4.1)", () => {
+  const code = `lfs_${"A".repeat(43)}`;
+  const hist = () => {
+    const calls: unknown[][] = [];
+    return { calls, h: { replaceState: (...a: unknown[]) => void calls.push(a) } as unknown as History };
+  };
+
+  it("reads the code from /setup#code= and removes the fragment at once", () => {
+    const { calls, h } = hist();
+    expect(captureSetupLink({ pathname: "/setup", hash: `#code=${code}` }, h)).toEqual({ code, malformed: false });
+    expect(calls).toEqual([[null, "", "/setup"]]);
+  });
+
+  it("flags malformed codes, still clearing the fragment", () => {
+    const { calls, h } = hist();
+    expect(captureSetupLink({ pathname: "/setup", hash: "#code=lfs_short" }, h)).toEqual({ code: null, malformed: true });
+    expect(captureSetupLink({ pathname: "/setup", hash: `#code=${code}<script>` }, h)).toEqual({ code: null, malformed: true });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("ignores other paths and a bare /setup", () => {
+    const { calls, h } = hist();
+    expect(captureSetupLink({ pathname: "/", hash: `#code=${code}` }, h)).toBeNull();
+    expect(captureSetupLink({ pathname: "/setup", hash: "" }, h)).toEqual({ code: null, malformed: false });
+    expect(calls).toEqual([]);
+  });
+
+  it("parses approval ids and normalizes typed user codes", () => {
+    expect(parseApproveId("#atr_01m9zm50nr1avr1fbabceqxvvg")).toBe("atr_01m9zm50nr1avr1fbabceqxvvg");
+    expect(parseApproveId("#atr_81m9zm50nr1avr1fbabceqxvvg")).toBeNull();
+    expect(parseApproveId("#atr_01m9zm50nr1avr1fbabceqxvvi")).toBeNull();
+    expect(normalizeUserCode("abcd efgh")).toBe("ABCD-EFGH");
+    expect(normalizeUserCode("WXYZ-2345")).toBe("WXYZ-2345");
+    expect(normalizeUserCode("ABCD-EFGI")).toBeNull(); // I is not in the alphabet
+    expect(normalizeUserCode("ABCD-EFG0")).toBeNull();
+    expect(normalizeUserCode("ABC")).toBeNull();
+  });
+});
+
+describe("passkey errors", () => {
+  it("maps WebAuthn failures to owner-facing outcomes", () => {
+    expect(passkeyError(Object.assign(new Error("x"), { name: "NotAllowedError" }))).toBeInstanceOf(PasskeyCancelled);
+    expect(passkeyError({ name: "InvalidStateError" }).message).toMatch(/already has a Lunafold passkey/);
+    expect(passkeyError({ name: "SecurityError" }).message).toMatch(/not allowed on this address/);
+    expect(guessPasskeyName("Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X)")).toBe("iPhone");
+    expect(guessPasskeyName("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe("Mac");
+    expect(guessPasskeyName("curl/8")).toBe("Passkey");
+  });
+});
+
+describe("elicitation forms (stream.md §10, files-api.md §10.8)", () => {
+  it("parses the contract example", () => {
+    const form = parseSchema(elicRequested.data.requestedSchema as unknown as AcpElicitationSchema);
+    expect(form.fields.map((f) => [f.name, f.kind, f.title, f.required])).toEqual([["branch", "string", "Branch", true]]);
+    expect(buildContent(form, { branch: "" })).toEqual({ content: null, errors: { branch: "Required" } });
+    expect(buildContent(form, { branch: "main" })).toEqual({ content: { branch: "main" }, errors: null });
+  });
+
+  const schema = {
+    type: "object",
+    properties: {
+      name: { type: "string", minLength: 2, maxLength: 4 },
+      email: { type: "string", format: "email" },
+      site: { type: "string", format: "uri" },
+      day: { type: "string", format: "date" },
+      count: { type: "integer", minimum: 1, maximum: 5, default: 2 },
+      ratio: { type: "number" },
+      ok: { type: "boolean", default: true },
+      color: { type: "string", enum: ["r", "g"], enumNames: ["Red", "Green"] },
+      size: { oneOf: [{ const: "s", title: "Small" }, { const: "l", title: "Large" }] },
+      tags: { type: "array", items: { enum: ["a", "b", "c"] }, minItems: 1, maxItems: 2 },
+      nested: { type: "object", properties: {} },
+      apiToken: { type: "string" },
+    },
+    required: ["name", "tags"],
+  } as unknown as AcpElicitationSchema;
+
+  it("supports the field kinds, flags unsupported ones and secrets", () => {
+    const form = parseSchema(schema);
+    expect(form.fields.map((f) => f.kind)).toEqual(["string", "string", "string", "string", "integer", "number", "boolean", "select", "select", "multiselect", "string"]);
+    expect(form.unsupported).toEqual(["nested"]);
+    expect(form.asksForSecret).toBe(true);
+    expect(form.fields.find((f) => f.name === "color")!.options).toEqual([
+      { value: "r", label: "Red" },
+      { value: "g", label: "Green" },
+    ]);
+    expect(initialValues(form)).toMatchObject({ count: "2", ok: true, tags: [], name: "" });
+    expect(parseSchema({ type: "object", properties: { pw: { type: "string", format: "password" } } } as unknown as AcpElicitationSchema).asksForSecret).toBe(true);
+    expect(parseSchema({ type: "object", properties: { branch: { type: "string" } } } as unknown as AcpElicitationSchema).asksForSecret).toBe(false);
+    expect(parseSchema(null).fields).toEqual([]);
+  });
+
+  it("validates every rule and leaves out empty optional fields", () => {
+    const form = parseSchema(schema);
+    const bad = buildContent(form, {
+      ...initialValues(form),
+      name: "x",
+      email: "not-mail",
+      site: "nope",
+      day: "17/12/2026",
+      count: "2.5",
+      ratio: "abc",
+      color: "blue",
+      tags: ["a", "b", "c"],
+    });
+    expect(bad.errors).toEqual({
+      name: "At least 2 characters",
+      email: "Not an email address",
+      site: "Not a URL",
+      day: "Use YYYY-MM-DD",
+      count: "Whole number only",
+      ratio: "Not a number",
+      color: "Not one of the choices",
+      tags: "Choose at most 2",
+    });
+    const good = buildContent(form, { ...initialValues(form), name: "😀😀😀😀", count: "5", ok: false, tags: ["a", "zzz"], size: "l" });
+    expect(good).toEqual({ content: { name: "😀😀😀😀", count: 5, ok: false, size: "l", tags: ["a"] }, errors: null });
+    expect(buildContent(form, { ...initialValues(form), name: "ab", count: "9", tags: [] }).errors).toEqual({ count: "At most 5", tags: "Choose at least one" });
+  });
+});
+
+describe("prompts (files-api.md §10.6)", () => {
+  it("refuses empty prompts and prompts above promptMaxBytes of serialized content", () => {
+    expect(promptProblem("   \n")).toBe("Type a message first.");
+    expect(promptProblem("hello")).toBeNull();
+    const overhead = promptBytes(textPrompt(""));
+    expect(promptProblem("a".repeat(D.promptMaxBytes - overhead))).toBeNull();
+    expect(promptProblem("a".repeat(D.promptMaxBytes - overhead + 1))).toMatch(/too long/);
+    expect(promptBytes(textPrompt('"'))).toBe(overhead + 2); // JSON escaping counts
+  });
+
+  it("previews the first line of queued prompts", () => {
+    expect(promptPreview(textPrompt("first line\nsecond"))).toBe("first line");
+    expect(promptPreview(textPrompt("x".repeat(200)))).toHaveLength(141);
+  });
+});
+
+describe("sessions list (stream.md §6)", () => {
+  const running = runningSummary as unknown as SessionSummary;
+
+  it("applies sessions.changed with removals", () => {
+    const map = applySessionsChanged({ "7e1d2c3b-4a5f-4e6d-9c8b-7a6f5e4d3c2b": running }, sessionsChanged.sessions as unknown as SessionSummary[], sessionsChanged.removed);
+    expect(Object.keys(map)).toEqual([sessionsChanged.sessions[0]!.sessionId]);
+  });
+
+  it("never lets an older HTTP page overwrite newer live data", () => {
+    const live = { ...running, updatedAt: 200, title: "live" };
+    const merged = mergeSessionsPage({ [running.sessionId]: live }, [{ ...running, updatedAt: 100, title: "stale" }]);
+    expect(merged[running.sessionId]!.title).toBe("live");
+    expect(mergeSessionsPage({}, [running])[running.sessionId]).toBe(running);
+  });
+
+  it("sorts by last activity and filters archived and space", () => {
+    const a = { ...running, sessionId: "a", lastActivityAt: 1 };
+    const b = { ...running, sessionId: "b", lastActivityAt: 3 };
+    const c = { ...running, sessionId: "c", lastActivityAt: 2, archived: true };
+    const d = { ...running, sessionId: "d", lastActivityAt: 4, spaceId: "spc_other" };
+    const map = { a, b, c, d };
+    expect(sortedSessions(map).map((s) => s.sessionId)).toEqual(["d", "b", "a"]);
+    expect(sortedSessions(map, { archived: true }).map((s) => s.sessionId)).toEqual(["c"]);
+    expect(sortedSessions(map, { spaceId: running.spaceId }).map((s) => s.sessionId)).toEqual(["b", "a"]);
+  });
+
+  it("explains paused and error reasons and offers retry where it applies", () => {
+    const paused = pausedSummary as unknown as SessionSummary;
+    const errored = errorSummary as unknown as SessionSummary;
+    expect(pausedText(paused.pausedReason)).not.toMatch(/^Paused \(/);
+    expect(pausedText("brand_new_reason")).toBe("Paused (brand_new_reason)");
+    expect(errorText("resume_failed", "after 3 attempts")).toBe("Claude could not resume the session. after 3 attempts");
+    expect(canRetry(errored)).toBe(true);
+    expect(canRetry(running)).toBe(false);
+    expect(sessionTitle({ title: "  ", cwd: "app", sessionId: "x" })).toBe("Session in app");
+    expect(sessionTitle({ title: null, cwd: "", sessionId: "0123456789" })).toBe("Session 01234567");
+  });
+
+  it("offers Retry only for the paused reasons an owner retry clears (modes.md §3.3), and the text says so", () => {
+    const retryable = ["machine_start_failed", "input_timeout", "agent_auth_failed", "space_too_large", "state_unavailable"];
+    for (const reason of Object.keys(PAUSED_TEXT)) {
+      const offered = canRetry({ state: "paused", pausedReason: reason as SessionSummary["pausedReason"] });
+      expect([reason, offered]).toEqual([reason, retryable.includes(reason)]);
+      // The banner never tells the owner to retry where no Retry button is shown.
+      expect([reason, /retry/i.test(pausedText(reason))]).toEqual([reason, offered]);
+    }
+    expect(canRetry({ state: "paused", pausedReason: "open_in_stale_terminal" })).toBe(false);
+    expect(canRetry({ state: "paused", pausedReason: "laptop_away" })).toBe(false);
+    expect(canRetry({ state: "paused", pausedReason: null })).toBe(false);
+  });
+});
+
+describe("sessions snapshot marker (stream.md §6)", () => {
+  const s = (id: string) => ({ ...(runningSummary as unknown as SessionSummary), sessionId: id });
+  const page = (ids: string[], snapshot?: { done: boolean }) => onViewerMessage({ v: 1, type: "sessions.changed", ts: 1, sessions: ids.map(s), removed: [], ...(snapshot ? { snapshot } : {}) });
+  const held = () => Object.keys(app.get().sessions).sort();
+  afterEach(() => app.set({ sessions: {} }));
+
+  it("drops a session held before a reconnect that the completed snapshot did not list", () => {
+    app.set({ sessions: { a: s("a"), b: s("b"), c: s("c") } });
+    onViewerState({ kind: "connecting" });
+    page(["a"], { done: false });
+    // A live change while the snapshot is open counts as listed.
+    page(["c"]);
+    expect(held()).toEqual(["a", "b", "c"]);
+    page([], { done: true });
+    expect(held()).toEqual(["a", "c"]);
+  });
+
+  it("never drops on live changes, and a snapshot cut by a reconnect does not count", () => {
+    app.set({ sessions: { a: s("a"), b: s("b") } });
+    page(["x"]);
+    expect(held()).toEqual(["a", "b", "x"]);
+    page(["a"], { done: false });
+    onViewerState({ kind: "waiting", retryAt: 0, attempt: 0, lastCode: 1006 });
+    onViewerState({ kind: "connecting" });
+    page(["b"], { done: true });
+    expect(held()).toEqual(["b"]);
+  });
+});
+
+describe("hash routes", () => {
+  it("round-trips encoded parts and queries", () => {
+    const h = href(["files", "spc_1"], { path: "Fotos/Ü & #1.jpg", empty: undefined });
+    expect(h).toBe("#/files/spc_1?path=Fotos%2F%C3%9C+%26+%231.jpg");
+    const r = parseHash(h);
+    expect(r.parts).toEqual(["files", "spc_1"]);
+    expect(r.query.get("path")).toBe("Fotos/Ü & #1.jpg");
+    expect(parseHash("#/sessions/%E0%A4%A").parts).toEqual(["sessions", "%E0%A4%A"]);
+    expect(parseHash("").parts).toEqual([]);
+  });
+});

@@ -1,0 +1,12 @@
+{
+  "checks": [
+    { "id": "router.reachable", "ok": true, "severity": "info", "message": "Router reachable", "fix": null },
+    {
+      "id": "hooks.installed",
+      "ok": false,
+      "severity": "warn",
+      "message": "Claude Code hooks are not installed",
+      "fix": "lunafold hooks install"
+    }
+  ]
+}

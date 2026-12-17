@@ -1,0 +1,19 @@
+{
+  "seq": 115,
+  "eventKey": "elic:eli_01m9zm4k083khznb8rysdtkv9m",
+  "type": "elicitation.requested",
+  "ts": 1797431380000,
+  "contentHash": "361d97c17b1ef4b726f56d855eb8dff08a22f91f675bd4804a38c456b40a9689",
+  "data": {
+    "requestId": "eli_01m9zm4k083khznb8rysdtkv9m",
+    "message": "Which branch should I push to?",
+    "requestedSchema": {
+      "type": "object",
+      "properties": { "branch": { "type": "string", "title": "Branch" } },
+      "required": ["branch"]
+    },
+    "toolCallId": null
+  },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 4
+}

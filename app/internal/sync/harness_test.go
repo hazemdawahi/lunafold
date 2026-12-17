@@ -1,0 +1,521 @@
+package sync
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	gosync "sync"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+)
+
+const testNS = "spc_test"
+
+// cluster is one deployment: a shared fakes.Storage and the devices syncing testNS through it.
+type cluster struct {
+	t    testing.TB
+	base *fakes.Storage
+
+	mu      gosync.Mutex
+	kinds   map[string]contract.DeviceKind
+	gitAuth string // device id of the git authority ("" = none checked)
+	// hostile maps stored paths to the spelling every device reads in index pages and change
+	// records: a broken or hostile router sending paths the fake refuses to store.
+	hostile map[string]string
+}
+
+func newCluster(t testing.TB) *cluster {
+	return &cluster{t: t, base: fakes.NewStorage("dev_seed", "Seed", nil), kinds: map[string]contract.DeviceKind{}}
+}
+
+// served is the path a device reads for stored path p.
+func (c *cluster) served(p string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if h, ok := c.hostile[p]; ok {
+		return h
+	}
+	return p
+}
+
+func (c *cluster) entry(p string) (contract.Entry, bool) { return c.base.Entry(testNS, p) }
+
+func (c *cluster) mustEntry(p string) contract.Entry {
+	c.t.Helper()
+	e, ok := c.entry(p)
+	if !ok {
+		c.t.Fatalf("no remote entry %q", p)
+	}
+	return e
+}
+
+func (c *cluster) noEntry(p string) {
+	c.t.Helper()
+	if e, ok := c.entry(p); ok {
+		c.t.Fatalf("remote entry %q exists (version %d)", p, e.Version)
+	}
+}
+
+// remoteContent reads a remote file's bytes from the shared blobs.
+func (c *cluster) remoteContent(p string) string {
+	c.t.Helper()
+	e := c.mustEntry(p)
+	var b strings.Builder
+	for _, ch := range e.Chunks {
+		data, ok := c.base.Blob(ch.SHA256)
+		if !ok {
+			c.t.Fatalf("%s: blob %s missing", p, ch.SHA256)
+		}
+		b.Write(data)
+	}
+	return b.String()
+}
+
+// remotePaths lists remote paths under prefix (files and dirs).
+func (c *cluster) remotePaths(prefix string) []string {
+	var out []string
+	opts := contract.IndexOptions{Prefix: prefix}
+	for {
+		page, err := c.base.Index(context.Background(), testNS, opts)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		for _, e := range page.Entries {
+			out = append(out, e.Path)
+		}
+		if page.NextCursor == nil || *page.NextCursor == "" || len(page.Entries) == 0 {
+			return out
+		}
+		opts.Cursor = *page.NextCursor
+	}
+}
+
+// fileChange stores content's chunks in the shared blobs and returns its put.
+func (c *cluster) fileChange(p, content string, base *contract.Base) contract.Change {
+	data := []byte(content)
+	d := digestBytes(data)
+	var off int64
+	for _, ch := range d.Chunks {
+		c.base.AddBlob(data[off : off+ch.Size])
+		off += ch.Size
+	}
+	return contract.PutFile(p, base, d.Chunks, d.CRC32, time.Now().UnixMilli(), false)
+}
+
+// commitAs commits changes as another principal (a device without a Syncer, the web page, …).
+func (c *cluster) commitAs(id, name string, changes ...contract.Change) contract.CommitResult {
+	c.t.Helper()
+	auto := true
+	res, err := c.base.As(id, name).Commit(context.Background(), testNS, contract.CommitRequest{
+		IdempotencyKey: contract.NewULID(time.Now()), Changes: changes, Options: &contract.CommitOptions{AutoParents: &auto}})
+	if err != nil {
+		c.t.Fatalf("commit as %s: %v", name, err)
+	}
+	return res
+}
+
+// testStorage is one device's view of the cluster store. It adds the device list (for the
+// laptop/machine writer classification) and the git authority rule the fake does not model.
+type testStorage struct {
+	*fakes.Storage
+	c  *cluster
+	id string
+
+	mu        gosync.Mutex
+	commits   []contract.CommitRequest
+	putBytes  int64
+	onGetBlob func(sha string) error
+	onCommit  func(req contract.CommitRequest) error
+}
+
+func (s *testStorage) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
+	s.mu.Lock()
+	for _, b := range blobs {
+		s.putBytes += b.Size
+	}
+	s.mu.Unlock()
+	return s.Storage.PutBlobs(ctx, blobs)
+}
+
+func (s *testStorage) uploaded() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.putBytes
+}
+
+func (s *testStorage) Devices(ctx context.Context) ([]contract.Device, error) {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	var out []contract.Device
+	for id, k := range s.c.kinds {
+		out = append(out, contract.Device{DeviceID: id, Kind: k, Name: id})
+	}
+	return out, nil
+}
+
+func (s *testStorage) Commit(ctx context.Context, ns string, req contract.CommitRequest) (contract.CommitResult, error) {
+	s.mu.Lock()
+	hook := s.onCommit
+	s.commits = append(s.commits, req)
+	s.mu.Unlock()
+	if hook != nil {
+		if err := hook(req); err != nil {
+			return contract.CommitResult{}, err
+		}
+	}
+	s.c.mu.Lock()
+	auth := s.c.gitAuth
+	s.c.mu.Unlock()
+	if auth != "" && auth != s.id {
+		for _, ch := range req.Changes {
+			if ch.Base != nil && ch.Base.Any && strings.Contains("/"+ch.Path, "/.git/") {
+				return contract.CommitResult{}, contract.NewError(contract.CodeNotGitAuthority, ch.Path).
+					WithDetails(map[string]any{"path": ch.Path, "authorityDeviceId": auth})
+			}
+		}
+	}
+	return s.Storage.Commit(ctx, ns, req)
+}
+
+func (s *testStorage) Changes(ctx context.Context, ns string, since int64, opts contract.ChangesOptions) (contract.ChangesPage, error) {
+	page, err := s.Storage.Changes(ctx, ns, since, opts)
+	for i, rec := range page.Changes {
+		items := slices.Clone(rec.Items)
+		for j, it := range items {
+			items[j].Path = s.c.served(it.Path)
+			if it.Entry != nil {
+				en := *it.Entry
+				en.Path = s.c.served(en.Path)
+				items[j].Entry = &en
+			}
+		}
+		page.Changes[i].Items = items
+	}
+	return page, err
+}
+
+func (s *testStorage) Index(ctx context.Context, ns string, opts contract.IndexOptions) (contract.IndexPage, error) {
+	page, err := s.Storage.Index(ctx, ns, opts)
+	for i := range page.Entries {
+		page.Entries[i].Path = s.c.served(page.Entries[i].Path)
+	}
+	return page, err
+}
+
+func (s *testStorage) GetBlob(ctx context.Context, sha string, r *contract.ByteRange) (io.ReadCloser, error) {
+	s.mu.Lock()
+	hook := s.onGetBlob
+	s.mu.Unlock()
+	if hook != nil {
+		if err := hook(sha); err != nil {
+			return nil, err
+		}
+	}
+	return s.Storage.GetBlob(ctx, sha, r)
+}
+
+// committedPaths lists the paths of every commit request this device sent (attempts included).
+func (s *testStorage) committedPaths() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, r := range s.commits {
+		for _, ch := range r.Changes {
+			out = append(out, ch.Path)
+		}
+	}
+	return out
+}
+
+func (s *testStorage) requests() []contract.CommitRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.commits)
+}
+
+type deviceConfig struct {
+	watcher   bool
+	debounce  time.Duration
+	rescan    time.Duration
+	overrides []string
+	settings  contract.Settings
+	files     map[string]string // written into the root before the Syncer starts
+	// caseSensitive: the welcome lists the space with caseInsensitive false (the cluster's store
+	// is set to match with c.base.SetCaseInsensitive).
+	caseSensitive bool
+	owner         *contract.FileOwner  // SyncDeps.Owner
+	leases        contract.LeaseOracle // SyncDeps.Leases
+}
+
+func withOwner(o *contract.FileOwner) deviceOption { return func(c *deviceConfig) { c.owner = o } }
+
+func withLeases(o contract.LeaseOracle) deviceOption { return func(c *deviceConfig) { c.leases = o } }
+
+func withCaseSensitiveSpace() deviceOption { return func(c *deviceConfig) { c.caseSensitive = true } }
+
+type deviceOption func(*deviceConfig)
+
+func withWatcher(debounce time.Duration) deviceOption {
+	return func(c *deviceConfig) { c.watcher, c.debounce = true, debounce }
+}
+
+func withRescan(d time.Duration) deviceOption { return func(c *deviceConfig) { c.rescan = d } }
+
+func withOverrides(globs ...string) deviceOption {
+	return func(c *deviceConfig) { c.overrides = globs }
+}
+
+func withFiles(files map[string]string) deviceOption {
+	return func(c *deviceConfig) { c.files = files }
+}
+
+// device is one Lunafold device syncing testNS into its own temp folder.
+type device struct {
+	t        testing.TB
+	c        *cluster
+	id, name string
+	kind     contract.DeviceKind
+	root     string
+	stateDir string
+	cfg      deviceConfig
+	st       *testStorage
+	router   *fakes.Router
+	s        *Syncer
+	stopped  bool
+}
+
+func (c *cluster) device(name string, kind contract.DeviceKind, opts ...deviceOption) *device {
+	c.t.Helper()
+	cfg := deviceConfig{debounce: 20 * time.Millisecond, rescan: time.Hour}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	id := "dev_" + strings.ToLower(name)
+	c.mu.Lock()
+	c.kinds[id] = kind
+	c.mu.Unlock()
+	d := &device{t: c.t, c: c, id: id, name: name, kind: kind, cfg: cfg, stateDir: c.t.TempDir()}
+	d.root = filepath.Join(c.t.TempDir(), name)
+	if err := os.Mkdir(d.root, 0o755); err != nil {
+		c.t.Fatal(err)
+	}
+	for p, content := range cfg.files {
+		d.write(p, content)
+	}
+	d.st = &testStorage{Storage: c.base.As(id, name), c: c, id: id}
+	d.router = fakes.NewRouter()
+	d.router.SetWelcome(contract.DeviceWelcomeMsg{DeviceID: id, DeviceName: name, Kind: kind, ServerTime: time.Now().UnixMilli(),
+		Spaces: []contract.Space{{SpaceID: testNS, Name: "test", CaseInsensitive: !cfg.caseSensitive}}})
+	d.start()
+	c.t.Cleanup(d.stop)
+	return d
+}
+
+func (d *device) localSpace() contract.LocalSpace {
+	return contract.LocalSpace{SpaceID: testNS, Path: d.root, Name: "test", NeverSyncOverrides: d.cfg.overrides}
+}
+
+func (d *device) start() {
+	d.t.Helper()
+	d.begin()
+	// Run the first round now, so it cannot race with the files a test writes next. Its error (a
+	// missing root, space_too_large, …) is the test's to check.
+	_ = d.s.Rescan(testCtx(d.t), testNS)
+}
+
+// begin starts the Syncer the way the runtime does: no Rescan, Flush or Apply follows.
+func (d *device) begin() {
+	d.t.Helper()
+	deps := contract.SyncDeps{Storage: d.st, Router: d.router, Clock: contract.SystemClock, Role: d.kind, StateDir: d.stateDir,
+		Owner:    d.cfg.owner,
+		Leases:   d.cfg.leases,
+		Settings: func() contract.Settings { return d.cfg.settings },
+		Spaces:   func() []contract.LocalSpace { return []contract.LocalSpace{d.localSpace()} }}
+	opts := Options{FileSyncDebounce: d.cfg.debounce, FullRescanInterval: d.cfg.rescan, NoWatcher: !d.cfg.watcher}
+	if os.Getenv("LUNAFOLD_SYNC_TEST_LOG") != "" {
+		opts.Logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})).With("device", d.name)
+	}
+	s, err := NewWithOptions(deps, opts)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	if err := s.Start(context.Background(), []contract.LocalSpace{d.localSpace()}, contract.PathProfile{}); err != nil {
+		d.t.Fatal(err)
+	}
+	d.s, d.stopped = s, false
+}
+
+func (d *device) stop() {
+	if d.stopped {
+		return
+	}
+	d.stopped = true
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := d.s.Stop(ctx); err != nil {
+		d.t.Errorf("%s: Stop: %v", d.name, err)
+	}
+}
+
+func (d *device) restart() {
+	d.stop()
+	d.start()
+}
+
+func testCtx(t testing.TB) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+func (d *device) flush() int64 {
+	d.t.Helper()
+	seq, err := d.s.Flush(testCtx(d.t), testNS)
+	if err != nil {
+		d.t.Fatalf("%s: Flush: %v", d.name, err)
+	}
+	return seq
+}
+
+func (d *device) apply() int64 {
+	d.t.Helper()
+	seq, err := d.s.Apply(testCtx(d.t), testNS)
+	if err != nil {
+		d.t.Fatalf("%s: Apply: %v", d.name, err)
+	}
+	return seq
+}
+
+func (d *device) rescan() {
+	d.t.Helper()
+	if err := d.s.Rescan(testCtx(d.t), testNS); err != nil {
+		d.t.Fatalf("%s: Rescan: %v", d.name, err)
+	}
+}
+
+func (d *device) abs(rel string) string { return filepath.Join(d.root, filepath.FromSlash(rel)) }
+
+func (d *device) write(rel, content string) {
+	d.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(d.abs(rel)), 0o755); err != nil {
+		d.t.Fatal(err)
+	}
+	if err := os.WriteFile(d.abs(rel), []byte(content), 0o644); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func (d *device) mkdir(rel string) {
+	d.t.Helper()
+	if err := os.MkdirAll(d.abs(rel), 0o755); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func (d *device) symlink(rel, target string) {
+	d.t.Helper()
+	if err := os.Symlink(target, d.abs(rel)); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func (d *device) remove(rel string) {
+	d.t.Helper()
+	if err := os.RemoveAll(d.abs(rel)); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func (d *device) setMtime(rel string, at time.Time) {
+	d.t.Helper()
+	if err := os.Chtimes(d.abs(rel), at, at); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func (d *device) read(rel string) (string, bool) {
+	b, err := os.ReadFile(d.abs(rel))
+	if err != nil {
+		return "", false
+	}
+	return string(b), true
+}
+
+func (d *device) mustRead(rel, want string) {
+	d.t.Helper()
+	got, ok := d.read(rel)
+	if !ok || got != want {
+		d.t.Fatalf("%s: %s = %q (exists %v), want %q", d.name, rel, got, ok, want)
+	}
+}
+
+func (d *device) exists(rel string) bool {
+	_, err := os.Lstat(d.abs(rel))
+	return err == nil
+}
+
+// names lists a local directory.
+func (d *device) names(rel string) []string {
+	d.t.Helper()
+	ents, err := os.ReadDir(d.abs(rel))
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	var out []string
+	for _, e := range ents {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+// conflictCopies lists local names in dir that are conflict copies of base.
+func (d *device) conflictCopies(dir, base string) []string {
+	stem, _ := splitExt(base)
+	var out []string
+	for _, n := range d.names(dir) {
+		if strings.HasPrefix(n, stem+" (conflict from ") {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func (d *device) report() SpaceReport {
+	d.t.Helper()
+	for _, r := range d.s.Report() {
+		if r.SpaceID == testNS {
+			return r
+		}
+	}
+	d.t.Fatalf("%s: no report for %s", d.name, testNS)
+	return SpaceReport{}
+}
+
+func (d *device) warnings(code contract.WarningCode) []contract.Warning {
+	var out []contract.Warning
+	for _, w := range d.report().Warnings {
+		if w.Code == code {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// eventually polls cond until it holds or the timeout passes.
+func eventually(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

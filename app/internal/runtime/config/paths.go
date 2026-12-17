@@ -1,0 +1,54 @@
+// Package config reads and writes the laptop's ~/.lunafold directory (config.md §1).
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// Paths are the files of one ~/.lunafold directory.
+type Paths struct {
+	Root       string // ~/.lunafold (0700)
+	ConfigFile string // config.json (0600)
+	RunDir     string // run/ (0700)
+	Socket     string // run/daemon.sock
+	StateDir   string // state/ (0700)
+	LogDir     string // logs/
+	LogFile    string // logs/daemon.log
+}
+
+// PathsIn returns the layout under root.
+func PathsIn(root string) Paths {
+	return Paths{
+		Root:       root,
+		ConfigFile: filepath.Join(root, "config.json"),
+		RunDir:     filepath.Join(root, "run"),
+		Socket:     filepath.Join(root, "run", "daemon.sock"),
+		StateDir:   filepath.Join(root, "state"),
+		LogDir:     filepath.Join(root, "logs"),
+		LogFile:    filepath.Join(root, "logs", "daemon.log"),
+	}
+}
+
+// DefaultPaths is PathsIn($HOME/.lunafold).
+func DefaultPaths() (Paths, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Paths{}, fmt.Errorf("config: home directory: %w", err)
+	}
+	return PathsIn(filepath.Join(home, ".lunafold")), nil
+}
+
+// EnsureDirs creates the private directories with mode 0700 and tightens existing ones.
+func (p Paths) EnsureDirs() error {
+	for _, d := range []string{p.Root, p.RunDir, p.StateDir, p.LogDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
+		if err := os.Chmod(d, 0o700); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
+	}
+	return nil
+}

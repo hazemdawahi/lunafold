@@ -1,0 +1,11 @@
+{
+  "lease": {
+    "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+    "holderDeviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "epoch": 5,
+    "kind": "tui",
+    "status": "active",
+    "grantedAt": 1797431405000,
+    "expiresAt": 1797431465000
+  }
+}

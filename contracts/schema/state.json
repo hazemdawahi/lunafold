@@ -1,0 +1,469 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/state.json",
+  "title": "Lunafold state: entries, commits, feed, history, locks, guards (state.md)",
+  "anyOf": [
+    { "$ref": "#/$defs/Entry" },
+    { "$ref": "#/$defs/CommitRequest" },
+    { "$ref": "#/$defs/CommitResult" },
+    { "$ref": "#/$defs/ChangesPage" },
+    { "$ref": "#/$defs/HistoryPage" },
+    { "$ref": "#/$defs/RestoreRequest" },
+    { "$ref": "#/$defs/DeletedPage" },
+    { "$ref": "#/$defs/Lock" },
+    { "$ref": "#/$defs/GuardConfirmation" },
+    { "$ref": "#/$defs/CheckpointManifest" },
+    { "$ref": "#/$defs/Redactions" },
+    { "$ref": "#/$defs/EncVectors" },
+    { "$ref": "#/$defs/PathRules" }
+  ],
+  "$defs": {
+    "Chunk": {
+      "type": "object",
+      "required": ["sha256", "size"],
+      "properties": {
+        "sha256": { "$ref": "common.json#/$defs/Sha256" },
+        "size": { "type": "integer", "minimum": 1, "maximum": 4194304 }
+      },
+      "unevaluatedProperties": false
+    },
+    "EntryKind": { "enum": ["file", "dir", "symlink"] },
+    "ConflictOf": {
+      "type": "object",
+      "required": ["path", "deviceName", "at"],
+      "properties": {
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "deviceName": { "type": "string" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "Entry": {
+      "description": "index entry (state.md §3); chunks only when requested; version is >= 1 except the synthetic root (path \"\", version = headSeq)",
+      "type": "object",
+      "required": ["path", "kind", "version", "size", "mtimeMs", "exec", "etag", "deviceId", "deviceName", "committedAt", "conflictOf"],
+      "properties": {
+        "path": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "kind": { "$ref": "#/$defs/EntryKind" },
+        "version": { "$ref": "common.json#/$defs/Seq" },
+        "size": { "$ref": "common.json#/$defs/Bytes" },
+        "mtimeMs": { "type": "integer" },
+        "exec": { "type": "boolean" },
+        "chunks": { "type": "array", "items": { "$ref": "#/$defs/Chunk" } },
+        "crc32": { "$ref": "common.json#/$defs/Crc32" },
+        "contentId": { "$ref": "common.json#/$defs/Sha256" },
+        "etag": { "anyOf": [ { "$ref": "common.json#/$defs/Etag" }, { "type": "null" } ] },
+        "target": { "type": "string", "minLength": 1 },
+        "deviceId": { "$ref": "common.json#/$defs/WriterId" },
+        "deviceName": { "type": "string" },
+        "committedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "conflictOf": { "anyOf": [ { "$ref": "#/$defs/ConflictOf" }, { "type": "null" } ] },
+        "neverSyncOverride": { "const": true, "description": "a laptop committed this never-synced-list path under its per-space override (state.md §10.3)" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "file" } }, "required": ["kind"] },
+          "then": { "required": ["crc32", "contentId"], "properties": { "etag": { "$ref": "common.json#/$defs/Etag" }, "target": false } } },
+        { "if": { "properties": { "kind": { "const": "symlink" } }, "required": ["kind"] },
+          "then": { "required": ["contentId", "target"], "properties": { "etag": { "$ref": "common.json#/$defs/Etag" }, "exec": { "const": false }, "chunks": false, "crc32": false } } },
+        { "if": { "properties": { "kind": { "const": "dir" } }, "required": ["kind"] },
+          "then": { "properties": { "etag": { "type": "null" }, "size": { "const": 0 }, "exec": { "const": false }, "chunks": false, "crc32": false, "contentId": false, "target": false } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "EntryWithChunks": {
+      "description": "an Entry whose file entries carry chunks (index pages, change feed, checkpoint lines)",
+      "$ref": "#/$defs/Entry",
+      "if": { "properties": { "kind": { "const": "file" } }, "required": ["kind"] },
+      "then": { "required": ["chunks"] }
+    },
+    "Base": {
+      "description": "exactly one key (state.md §4.1)",
+      "oneOf": [
+        { "type": "object", "required": ["version"], "properties": { "version": { "type": "integer", "minimum": 1 } }, "additionalProperties": false },
+        { "type": "object", "required": ["etag"], "properties": { "etag": { "$ref": "common.json#/$defs/Etag" } }, "additionalProperties": false },
+        { "type": "object", "required": ["absent"], "properties": { "absent": { "const": true } }, "additionalProperties": false },
+        { "type": "object", "required": ["any"], "properties": { "any": { "const": true } }, "additionalProperties": false }
+      ]
+    },
+    "ClientGuard": {
+      "type": "object",
+      "required": ["reason"],
+      "properties": { "reason": { "const": "batch_threshold" } },
+      "unevaluatedProperties": false
+    },
+    "OnConflict": { "enum": ["fail", "conflict_copy"] },
+    "CommitOptions": {
+      "type": "object",
+      "properties": {
+        "autoParents": { "type": "boolean", "default": false },
+        "force": { "type": "boolean", "default": false },
+        "lockTokens": { "type": "array", "items": { "$ref": "#/$defs/LockToken" } },
+        "clientGuard": { "anyOf": [ { "$ref": "#/$defs/ClientGuard" }, { "type": "null" } ] },
+        "onConflict": { "$ref": "#/$defs/OnConflict" },
+        "allowProtected": { "const": true, "description": "web session with a fresh step-up only: allow changes to protected paths (state.md §10.4)" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PutChange": {
+      "type": "object",
+      "required": ["op", "path", "base", "kind", "size", "contentId", "mtimeMs"],
+      "properties": {
+        "op": { "const": "put" },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "base": { "$ref": "#/$defs/Base" },
+        "kind": { "enum": ["file", "symlink"] },
+        "size": { "$ref": "common.json#/$defs/Bytes" },
+        "chunks": { "type": "array", "items": { "$ref": "#/$defs/Chunk" } },
+        "crc32": { "$ref": "common.json#/$defs/Crc32" },
+        "contentId": { "$ref": "common.json#/$defs/Sha256" },
+        "exec": { "type": "boolean", "default": false },
+        "mtimeMs": { "type": "integer" },
+        "target": { "type": "string", "minLength": 1 },
+        "conflictOf": { "$ref": "#/$defs/ConflictOf" },
+        "neverSyncOverride": { "const": true, "description": "laptops only: the path is on the never-synced list and allowed by this laptop's per-space override (state.md §10.3)" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "file" } }, "required": ["kind"] },
+          "then": { "required": ["chunks", "crc32"], "properties": { "target": false } } },
+        { "if": { "properties": { "kind": { "const": "symlink" } }, "required": ["kind"] },
+          "then": { "required": ["target"], "properties": { "chunks": false, "crc32": false } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "MkdirChange": {
+      "type": "object",
+      "required": ["op", "path", "base", "mtimeMs"],
+      "properties": {
+        "op": { "const": "mkdir" },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "base": { "$ref": "#/$defs/Base" },
+        "mtimeMs": { "type": "integer" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DeleteChange": {
+      "type": "object",
+      "required": ["op", "path", "base"],
+      "properties": {
+        "op": { "const": "delete" },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "base": { "$ref": "#/$defs/Base" },
+        "recursive": { "type": "boolean", "default": false }
+      },
+      "unevaluatedProperties": false
+    },
+    "MoveChange": {
+      "type": "object",
+      "required": ["op", "from", "to", "base"],
+      "properties": {
+        "op": { "const": "move" },
+        "from": { "$ref": "common.json#/$defs/RelPath" },
+        "to": { "$ref": "common.json#/$defs/RelPath" },
+        "base": { "$ref": "#/$defs/Base" },
+        "toBase": { "$ref": "#/$defs/Base" },
+        "mtimeMs": { "type": "integer" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CopyChange": {
+      "type": "object",
+      "required": ["op", "from", "to"],
+      "properties": {
+        "op": { "const": "copy" },
+        "from": { "$ref": "common.json#/$defs/RelPath" },
+        "to": { "$ref": "common.json#/$defs/RelPath" },
+        "base": { "$ref": "#/$defs/Base" },
+        "toBase": { "$ref": "#/$defs/Base" }
+      },
+      "unevaluatedProperties": false
+    },
+    "Change": {
+      "oneOf": [
+        { "$ref": "#/$defs/PutChange" },
+        { "$ref": "#/$defs/MkdirChange" },
+        { "$ref": "#/$defs/DeleteChange" },
+        { "$ref": "#/$defs/MoveChange" },
+        { "$ref": "#/$defs/CopyChange" }
+      ]
+    },
+    "CommitRequest": {
+      "type": "object",
+      "required": ["idempotencyKey", "changes"],
+      "properties": {
+        "idempotencyKey": { "$ref": "common.json#/$defs/IdempotencyKey" },
+        "changes": { "type": "array", "minItems": 1, "maxItems": 1000, "items": { "$ref": "#/$defs/Change" } },
+        "epochs": { "type": "object", "propertyNames": { "$ref": "common.json#/$defs/SessionId" }, "additionalProperties": { "type": "integer", "minimum": 1 } },
+        "options": { "$ref": "#/$defs/CommitOptions" },
+        "message": { "type": "string", "maxLength": 200 }
+      },
+      "unevaluatedProperties": false
+    },
+    "CommitOp": { "enum": ["put", "mkdir", "delete", "move", "copy"] },
+    "CommitResultItem": {
+      "type": "object",
+      "required": ["op", "path", "entry", "previous", "affected"],
+      "properties": {
+        "op": { "$ref": "#/$defs/CommitOp" },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "entry": { "anyOf": [ { "$ref": "#/$defs/Entry" }, { "type": "null" } ] },
+        "previous": { "anyOf": [ { "$ref": "#/$defs/Entry" }, { "type": "null" } ] },
+        "affected": { "$ref": "common.json#/$defs/Count" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ConflictCopy": {
+      "type": "object",
+      "required": ["requestedPath", "path"],
+      "properties": {
+        "requestedPath": { "$ref": "common.json#/$defs/RelPath" },
+        "path": { "$ref": "common.json#/$defs/RelPath" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CommitResult": {
+      "type": "object",
+      "required": ["seq", "committedAt", "results", "conflictCopy"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1 },
+        "committedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "results": { "type": "array", "items": { "$ref": "#/$defs/CommitResultItem" } },
+        "conflictCopy": { "anyOf": [ { "$ref": "#/$defs/ConflictCopy" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "ChangeItem": {
+      "type": "object",
+      "required": ["path", "op", "entry", "movedFrom"],
+      "properties": {
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "op": { "enum": ["put", "mkdir", "delete"] },
+        "entry": { "anyOf": [ { "$ref": "#/$defs/EntryWithChunks" }, { "type": "null" } ] },
+        "movedFrom": { "anyOf": [ { "$ref": "common.json#/$defs/RelPath" }, { "type": "null" } ] }
+      },
+      "unevaluatedProperties": false
+    },
+    "ChangeRecord": {
+      "type": "object",
+      "required": ["seq", "committedAt", "deviceId", "deviceName", "message", "items"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1 },
+        "committedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "deviceId": { "$ref": "common.json#/$defs/WriterId" },
+        "deviceName": { "type": "string" },
+        "message": { "type": ["string", "null"] },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/ChangeItem" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "ChangesPage": {
+      "description": "GET /v1/ns/{ns}/changes (state.md §6)",
+      "type": "object",
+      "required": ["head", "changes", "nextSince", "hasMore"],
+      "properties": {
+        "head": { "$ref": "common.json#/$defs/Seq" },
+        "changes": { "type": "array", "items": { "$ref": "#/$defs/ChangeRecord" } },
+        "nextSince": { "$ref": "common.json#/$defs/Seq" },
+        "hasMore": { "type": "boolean" }
+      },
+      "unevaluatedProperties": false
+    },
+    "HistoryOp": { "enum": ["put", "mkdir", "delete", "move_in", "move_out", "copy_in", "restore"] },
+    "HistoryVersion": {
+      "type": "object",
+      "required": ["seq", "op", "entry", "deviceId", "deviceName", "committedAt", "message"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1 },
+        "op": { "$ref": "#/$defs/HistoryOp" },
+        "entry": { "anyOf": [ { "$ref": "#/$defs/Entry" }, { "type": "null" } ] },
+        "deviceId": { "$ref": "common.json#/$defs/WriterId" },
+        "deviceName": { "type": "string" },
+        "committedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "message": { "type": ["string", "null"] }
+      },
+      "unevaluatedProperties": false
+    },
+    "HistoryPage": {
+      "description": "GET /v1/ns/{ns}/history, newest first (state.md §7.1)",
+      "type": "object",
+      "required": ["versions", "nextBeforeSeq"],
+      "properties": {
+        "versions": { "type": "array", "items": { "$ref": "#/$defs/HistoryVersion" } },
+        "nextBeforeSeq": { "type": ["integer", "null"], "minimum": 1 }
+      },
+      "unevaluatedProperties": false
+    },
+    "RestoreRequest": {
+      "description": "POST /v1/ns/{ns}/restore (state.md §7.3)",
+      "type": "object",
+      "required": ["idempotencyKey", "path", "seq"],
+      "properties": {
+        "idempotencyKey": { "$ref": "common.json#/$defs/IdempotencyKey" },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "to": { "$ref": "common.json#/$defs/RelPath" },
+        "recursive": { "type": "boolean" },
+        "base": { "$ref": "#/$defs/Base" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DeletedItem": {
+      "type": "object",
+      "required": ["path", "deletedSeq", "deletedAt", "deviceName", "lastEntry"],
+      "properties": {
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "deletedSeq": { "type": "integer", "minimum": 1 },
+        "deletedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "deviceName": { "type": "string" },
+        "lastEntry": { "$ref": "#/$defs/Entry" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DeletedPage": {
+      "description": "GET /v1/ns/{ns}/deleted (files-api.md §8.5)",
+      "type": "object",
+      "required": ["items", "nextCursor"],
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/$defs/DeletedItem" } },
+        "nextCursor": { "type": ["string", "null"] }
+      },
+      "unevaluatedProperties": false
+    },
+    "LockToken": { "type": "string", "pattern": "^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+    "LockDepth": { "enum": [0, "infinity"] },
+    "LockScope": { "enum": ["exclusive", "shared"] },
+    "LockKind": { "enum": ["advisory", "webdav"] },
+    "LockReason": { "enum": ["open_in_app", "uploading", "agent_writing", "user", "editing", "webdav"] },
+    "LockHolderKind": { "enum": ["device", "app_password", "web_session", "admin"] },
+    "LockHolder": {
+      "type": "object",
+      "required": ["kind", "id", "name"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/LockHolderKind" },
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" }
+      },
+      "unevaluatedProperties": false
+    },
+    "Lock": {
+      "description": "shared lock record (state.md §11.1); token is null in listings for locks the caller does not hold",
+      "type": "object",
+      "required": ["lockId", "token", "namespace", "path", "depth", "scope", "kind", "reason", "informational", "holder", "owner", "timeoutS", "createdAt", "expiresAt", "lockNull", "baseEtag"],
+      "properties": {
+        "lockId": { "$ref": "common.json#/$defs/LockId" },
+        "token": { "anyOf": [ { "$ref": "#/$defs/LockToken" }, { "type": "null" } ] },
+        "namespace": { "$ref": "common.json#/$defs/NamespaceId" },
+        "path": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "depth": { "$ref": "#/$defs/LockDepth" },
+        "scope": { "$ref": "#/$defs/LockScope" },
+        "kind": { "$ref": "#/$defs/LockKind" },
+        "reason": { "$ref": "#/$defs/LockReason" },
+        "informational": { "type": "boolean" },
+        "holder": { "$ref": "#/$defs/LockHolder" },
+        "owner": { "type": ["string", "null"], "maxLength": 4096 },
+        "timeoutS": { "type": "integer", "minimum": 1, "maximum": 3600 },
+        "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "lockNull": { "type": "boolean" },
+        "baseEtag": { "anyOf": [ { "$ref": "common.json#/$defs/Etag" }, { "type": "null" } ] }
+      },
+      "allOf": [
+        { "if": { "properties": { "reason": { "const": "editing" } }, "required": ["reason"] }, "then": { "properties": { "informational": { "const": true } } } },
+        { "if": { "properties": { "kind": { "const": "webdav" } }, "required": ["kind"] }, "then": { "properties": { "reason": { "const": "webdav" }, "informational": { "const": false } } } },
+        { "if": { "properties": { "lockNull": { "const": true } }, "required": ["lockNull"] }, "then": { "properties": { "baseEtag": { "type": "null" } } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "GuardReason": { "enum": ["server_threshold", "client_batch_threshold", "mass_change", "recent_other_writer"] },
+    "GuardState": { "enum": ["pending", "confirmed", "rejected", "expired", "failed"] },
+    "GuardConfirmation": {
+      "description": "stored mass-delete commit (state.md §9); also the details of 409 mass_delete_guard",
+      "type": "object",
+      "required": ["confirmationId", "namespace", "principal", "reason", "deleteCount", "trackedCount", "threshold", "samplePaths", "state", "createdAt", "expiresAt", "resolvedSeq"],
+      "properties": {
+        "confirmationId": { "$ref": "common.json#/$defs/ConfirmationId" },
+        "namespace": { "$ref": "common.json#/$defs/NamespaceId" },
+        "principal": { "$ref": "common.json#/$defs/Principal" },
+        "reason": { "$ref": "#/$defs/GuardReason" },
+        "deleteCount": { "$ref": "common.json#/$defs/Count" },
+        "trackedCount": { "$ref": "common.json#/$defs/Count" },
+        "threshold": { "$ref": "common.json#/$defs/Count" },
+        "samplePaths": { "type": "array", "maxItems": 20, "items": { "$ref": "common.json#/$defs/RelPath" } },
+        "state": { "$ref": "#/$defs/GuardState" },
+        "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "resolvedSeq": { "type": ["integer", "null"], "minimum": 1 },
+        "changeCount": { "$ref": "common.json#/$defs/Count", "description": "reason mass_change: overwrites counted in the window (state.md §9)" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CheckpointManifest": {
+      "description": "checkpoints/<namespace>/<seq>/manifest.json (state.md §7.5); each index-<n>.jsonl line is an Entry with chunks",
+      "type": "object",
+      "required": ["namespace", "seq", "parts", "createdAt"],
+      "properties": {
+        "namespace": { "$ref": "common.json#/$defs/NamespaceId" },
+        "seq": { "$ref": "common.json#/$defs/Seq" },
+        "parts": { "type": "array", "items": { "type": "string", "pattern": "^index-[0-9]+\\.jsonl$" } },
+        "createdAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "RedactionReason": { "enum": ["credential_var", "secret_name", "secret_value", "dropped_key", "lunafold_hook", "url_credentials"] },
+    "EncVector": {
+      "type": "object",
+      "required": ["name", "input", "output"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "input": { "type": "string", "minLength": 1 },
+        "output": { "type": "string", "minLength": 1, "maxLength": 208 },
+        "linuxFallback": { "type": "string", "minLength": 143, "maxLength": 143, "description": "rule 4 result, given when output is longer than 143 characters" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PathRules": {
+      "description": "never-synced (state.md §10.3) and protected (§10.4) path patterns, gitignore-style, matching at any depth; examples/state/PathRules.json is normative and equals the TS and Go constants",
+      "type": "object",
+      "required": ["neverSynced", "neverSyncedExceptions", "protected", "protectedExceptions"],
+      "properties": {
+        "neverSynced": { "$ref": "#/$defs/PathPatternList" },
+        "neverSyncedExceptions": { "$ref": "#/$defs/PathPatternList" },
+        "protected": { "$ref": "#/$defs/PathPatternList" },
+        "protectedExceptions": { "$ref": "#/$defs/PathPatternList" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PathPatternList": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\s/][^\\s]*$" }
+    },
+    "EncVectors": {
+      "description": "test vectors of the project-directory name encoding enc (state.md §16); examples/state/EncVectors.json is normative",
+      "type": "object",
+      "required": ["vectors"],
+      "properties": { "vectors": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/EncVector" } } },
+      "unevaluatedProperties": false
+    },
+    "Redaction": {
+      "type": "object",
+      "required": ["file", "keyPath", "reason"],
+      "properties": {
+        "file": { "enum": ["settings.json", "claude.json"] },
+        "keyPath": { "type": "string", "pattern": "^(/.*)?$", "description": "JSON pointer" },
+        "reason": { "$ref": "#/$defs/RedactionReason" }
+      },
+      "unevaluatedProperties": false
+    },
+    "Redactions": {
+      "description": "agent namespace config/redactions.json (state.md §14.4): names only, never values",
+      "type": "object",
+      "required": ["generatedAt", "items"],
+      "properties": {
+        "generatedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/Redaction" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "SyncClass": { "enum": ["session", "shared", "config", "conflicts", "local"] }
+  }
+}

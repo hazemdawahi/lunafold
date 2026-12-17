@@ -1,0 +1,16 @@
+# Python packages of the machine image venv /opt/lunafold/venv (contracts/machine.md §1.1).
+# requirements.txt is generated from this file by lock-requirements.py (exact versions and sha256 hashes for
+# linux/amd64 and linux/arm64); the image installs it with `pip install --require-hashes`.
+openpyxl==3.1.5
+pandas==3.1.2
+markitdown==0.1.10
+pypdf==7.4.0
+pdfplumber==0.11.11
+reportlab==5.1.3
+pypdfium2==5.15.2
+python-pptx==1.0.2
+pillow==13.0.0
+defusedxml==0.7.1
+lxml==6.2.1
+xlsxwriter==3.3.6
+python-docx==1.2.0

@@ -1,0 +1,15 @@
+{
+  "path": "config.yaml",
+  "kind": "symlink",
+  "version": 12,
+  "size": 21,
+  "mtimeMs": 1797430000000,
+  "exec": false,
+  "contentId": "a47d385dbf9cfc30054f73e6f65aec3245d0ef3b3f1a06cfacec11eea003572e",
+  "etag": "\"a47d385dbf9cfc30054f73e6f65aec3245d0ef3b3f1a06cfacec11eea003572e\"",
+  "target": "../shared/config.yaml",
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "deviceName": "Studio MacBook",
+  "committedAt": 1797430000000,
+  "conflictOf": null
+}

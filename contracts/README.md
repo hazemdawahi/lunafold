@@ -1,0 +1,322 @@
+# Lunafold contracts
+
+The shared interfaces of Lunafold, protocol v1. Eight builders implement them in parallel without talking to each
+other: A1 sync, A2 state + Claude adapter + fake ACP agent, A3 runtime, B1 router, B2 web page, B3 WebDAV endpoint,
+C1 machine image + providers + deploy, C2 setup. The schema agent turns these files into JSON Schemas, examples and
+Go/TypeScript types. Scope comes from docs/PLAN.md; decisions and deviations are in DECISIONS.md.
+
+## 1. Index
+
+| File | Defines | Main readers |
+|---|---|---|
+| architecture.md | components, trust boundaries, data flows, repo layout and ownership, code seams | all |
+| stream.md | WebSocket protocol: envelope, heartbeats, device and viewer messages, shapes, session events, replay, approvals | A3, B1, B2 |
+| state.md | namespaces, blobs and chunks, index entries, commits, paths, change feed, history, conflicts, guard, ignore rules, locks, `.git`, agent namespace, sanitization, path tokens, `enc` | A1, A2, B1, B3 |
+| modes.md | modes, presence, session states, desired runner, leases and fencing, prompt queue, machine lifecycle | A3, B1, B2 |
+| handoff.md | release and acquire procedures, every handoff scenario, continuation, idempotency | A3, A2, B1 |
+| files-api.md | HTTP API: conventions, route index, error catalog, every route and shape | all |
+| webdav.md | the WebDAV endpoint and the `FilesService` interface | B3, B1 |
+| auth.md | principals, passkeys, codes, tokens, web sessions, bootstrap, app passwords, CSRF, headers, rate limits, rotation, scope matrix | B1, B2, B3, A3, C2 |
+| agents.md | `AgentAdapter`, the Claude adapter, TUI hooks and wrapper, tool setup, fake ACP agent | A2, A3 |
+| machine.md | machine image, `MachineProvider`, Fly provider, local provider, own machine | C1, A3, B1, C2 |
+| config.md | laptop config, Keychain, control socket, Worker config, machine env, settings, setup outputs, caps, **all defaults** | all |
+| DECISIONS.md | decisions `D-n`, deviations from DESIGN and PLAN, open questions | all |
+
+Each file starts with who implements it and its sources. Every timer, threshold and limit is a name from config.md §9;
+no other file holds a number for it. Every error is a code from files-api.md §3.2 (WebSocket close codes: stream.md
+§11).
+
+## 2. Versioning
+
+- Everything here is **protocol v1**: `protocol: 1` in `hello`/`welcome`, `"v": 1` in WebSocket envelopes, `/v1/` in
+  HTTP paths, `version: 1` in local files.
+- Changes inside v1 are **additive only**: new optional fields, message types, event types, error codes, warning codes,
+  enum values, routes. Nothing is renamed, removed, retyped or made required.
+- Readers **ignore unknown fields and unknown message and event types**, and treat an unknown enum value as the
+  fallback the field documents (`unknown`, or "ignore"). Writers never send a field they were not asked for with a
+  meaning that changes old readers.
+- The JSON Schemas in `contracts/schema/` describe what v1 writers send and are closed (`unevaluatedProperties:
+  false`), so a writer's test fails on an unknown or misspelled field. Readers do not reject what the schemas would
+  (D-65).
+- A breaking change needs protocol v2: new `/v2/` routes and `protocol: 2`, with v1 kept until every component speaks v2.
+- Component versions (one semver for binary, image, npm package and router bundle, architecture.md §4.2) are separate
+  from the protocol version; any v1 component works with any other v1 component.
+
+## 3. Glossary
+
+| Term | Meaning |
+|---|---|
+| Deployment | One owner's installation: one router, one bucket, zero or one cloud machine, one or more laptops (`dep_…`). |
+| Owner | The one person who uses the deployment; signs in with passkeys. |
+| Router | The Cloudflare Worker plus its one Durable Object `Control`. |
+| Device | A laptop or the machine; has a device token (`dev_…`). |
+| Laptop / home laptop / primary laptop | A Mac running the daemon; the session's laptop that may take it back; the laptop enrolled by setup (modes.md §2). |
+| Machine | The cloud machine running `lunafold runner` (Fly Machine or own Linux host). |
+| Viewer | A web page connection (`/v1/ws/view`). |
+| Space | A synced folder root (`spc_…`); also the id of its namespace. |
+| Namespace | A versioned file tree in the router: a space, or the agent namespace `agt_claude`. |
+| Project | A directory inside a space where sessions run (their cwd). |
+| Session | One agent conversation; for Claude, the Claude session UUID. |
+| Turn | One prompt and the agent's work on it, until `turn.ended` (`trn_…`). |
+| Runner / holder | The device that holds a session's lease and drives it. |
+| Lease, epoch | Permission to drive one session; the epoch grows by 1 with every grant (modes.md §5). |
+| Last holder | The device that held the lease most recently (`lastHolderDeviceId`). |
+| Fencing | Refusing writes from anyone but the current holder (or last holder, D-14) of an epoch. |
+| Handoff | Moving a session between devices: release, then acquire (handoff.md). |
+| ResumeFrom | What the new holder must have synced before resuming (stream.md §7.3). |
+| Continuation | Whether and how to continue a cut turn after a handoff (handoff.md §11). |
+| Mode | `auto`, `laptop` or `cloud` (modes.md §1). |
+| Present | A laptop that is online and awake (modes.md §2). |
+| Canonical / ephemeral event | Stored session event with a stable key and `seq` / streaming chunk relayed live only (stream.md §8). |
+| Commit, seq | An atomic change of a namespace; `seq` orders commits per namespace (state.md §4). |
+| Base | The version a change was made against: `version`, `etag`, `absent` or `any` (state.md §4). |
+| Blob, chunk, content id | Stored bytes keyed by sha256; a file is a list of chunks; `contentId` identifies that list (state.md §2). |
+| Conflict copy / conflict branch | A file saved next to the original when bases disagree / session files from a stale device (state.md §8, §13.4). |
+| Guard | A stored mass-delete commit waiting for the owner (`cnf_…`, state.md §9). |
+| Lock | Advisory, editing or WebDAV lock record (`lck_…`, state.md §11). |
+| App password | A per-app WebDAV password (`apw_…` record, secret `lfp-…`, auth.md §7). |
+| Path token, PathProfile | `@@LF_…@@` placeholders for device paths; a device's paths (state.md §15, stream.md §7.7). |
+| Path mode | `mirror` or `rewrite`: how the machine lays out paths (machine.md §1.3). |
+| Resume set / lazy set | Session files needed to resume / the rest (state.md §13.3). |
+| Caps | Plan-dependent limits in effect (config.md §8). |
+
+## 4. Naming conventions
+
+- **Ids**: `<prefix>_<ulid>`, where `<ulid>` is a 26-character ULID in lowercase Crockford base32, generated by whoever
+  creates the object.
+
+| Prefix | Object | Prefix | Object |
+|---|---|---|---|
+| `dep_` | deployment | `prm_` | queued prompt |
+| `dev_` | device | `per_` | permission request |
+| `spc_` | space and its namespace | `eli_` | elicitation request |
+| `apw_` | app password | `trn_` | turn |
+| `psk_` | passkey | `req_` | new-session request |
+| `wss_` | web session | `wrp_` | terminal wrapper |
+| `cnf_` | guard confirmation | `cer_` | WebAuthn ceremony |
+| `lck_` | lock | | |
+
+  Not ULIDs: agent namespaces `agt_<agent>` (`agt_claude`); session ids are the agent's own (Claude: UUID); WebDAV
+  lock tokens `urn:uuid:<uuid>`; secrets use the formats of auth.md §1.
+- **Time**: integer milliseconds since the Unix epoch, UTC, in fields named `…At`; durations and sizes carry their
+  unit in the name (`…Ms`, `…S`, `…Days`, `…Bytes`); dates inside names (conflict copies) are UTC.
+- **JSON**: camelCase keys; enum values, error and warning codes snake_case; message and event types are dotted
+  lowercase (`lease.granted`, `turn.started`); absent optional fields are omitted, `null` only where a shape says so.
+- **HTTP and env**: Lunafold headers `Lunafold-*`; environment variables `LUNAFOLD_*` (plus the agents' own names);
+  WebSocket topics `sessions`, `status`, `files:<namespace>`.
+- **Hashes**: lowercase hex SHA-256; CRC-32 as 8 lowercase hex characters; ETags are the quoted `contentId`.
+- **Paths**: inside namespaces, relative, `/`-separated, NFC, no leading slash (state.md §5); absolute device paths
+  appear only in PathProfile, local config and logs.
+- **Versions**: semver strings; Claude Code versions as Claude prints them (`2.1.347`).
+
+## 5. Ownership map
+
+Paths: architecture.md §4.1. A builder changes only its own paths and asks the integration step for contract changes.
+
+| Builder | Owns | Implements |
+|---|---|---|
+| A1 sync | `app/internal/sync/` | `Storage`, `Syncer`; state.md §2–§12 device side; files-api.md §5–§9 client side |
+| A2 state + agents | `app/internal/agentstate/`, `app/internal/agents/claude/`, `app/cmd/fake-acp-agent/` | `AgentAdapter`, `AgentStateSync`, `Tokenizer`; state.md §13–§16; agents.md |
+| A3 runtime | `app/cmd/lunafold/`, `app/internal/runtime/` | `LeaseOracle`, `EventSink`; stream.md device side; modes.md §5–§6 device side; handoff.md; config.md §1–§3; machine.md §1.2–§1.8 runner side; the CLI commands setup calls (architecture.md §4.2) |
+| B1 router | `router/` except below | files-api.md; stream.md router side; modes.md; state.md router side; auth.md; config.md §4, §6, §8; `FilesService` |
+| B2 web page | `router/web/` | stream.md §6 viewer side; files-api.md client side; auth.md browser side |
+| B3 WebDAV | `router/src/webdav/` | webdav.md |
+| C1 machine | `machine/`, `providers/`, `deploy/`, `.github/workflows/image.yml` | machine.md; `MachineProvider` and `MachineProviderSetup` (the one Fly client); `deploy/install.sh` (the one installer) |
+| C2 setup | `setup/`, `.github/workflows/release.yml` | config.md §7; auth.md §3, §6 setup side; machine.md §3.3, §6 setup side (through `providers/` and `deploy/install.sh`); architecture.md §4.2 |
+| Integration | `e2e/`, `.github/workflows/ci.yml` | E2E harness, local provider server (machine.md §5), conformance runs |
+| Schema agent | `contracts/schema/`, `contracts/examples/`, `contracts/ts/`, `app/internal/contract/` | types, schemas and examples of every shape here |
+
+## 6. Checklists
+
+MUST = needed for the v1 demo loop (prompt from the phone → laptop sleeps → the machine continues → laptop wakes →
+the session comes back, files and history intact) and for safety. SHOULD = v1, but the loop works without it.
+COULD = only if time remains. Every item names the section that defines it; test each against your own fakes.
+
+### 6.1 A1 sync
+
+- MUST `Storage` client with retries and stable idempotency keys (architecture.md §5.2; files-api.md §1, §3, §5, §7, §8).
+- MUST the single and fixed chunk profiles, `contentId`, CRC-32 (state.md §2.3, D-76); blob missing check and uploads
+  (files-api.md §5).
+- MUST scanner and watcher (FSEvents on macOS, inotify on Linux), `fileSyncDebounceMs`, rescan every `fullRescanIntervalS`.
+- MUST ignore rules and the never-synced list (state.md §10); path syntax, NFC, case collisions (state.md §5).
+- MUST commits with bases, conflict handling and conflict copies (state.md §4, §8); change feed and `feed_expired`
+  recovery (state.md §6); atomic local writes (temp file + rename).
+- MUST mass-delete guard handling, local restore unless `confirmed` (state.md §9); lock checks (state.md §11).
+- MUST `.git` rules: objects before refs, refs deferred until their objects arrive, `not_git_authority`, conflict refs
+  under `refs/lunafold/conflicts/` (state.md §12, D-77); `Syncer` seam (architecture.md §5.3) incl. `Flush`,
+  `WaitApplied`, `Pause`/`Resume`, `Rescan`, `Apply`, `OnLeaseLost`, built by `contract.NewSyncer(SyncDeps)`.
+- MUST safe local writes: no follow of symlinked parents (`openat2`/`O_NOFOLLOW`), temp file + rename, `unsafe_path`
+  (state.md §5.4); re-check size, mtime and inode before replacing a file, re-commit deleted-but-changed files (state.md
+  §8.1); edits after an involuntary lease loss become conflict copies (state.md §8.2).
+- MUST tree identity: infer deletes only for paths seen under the current identity and never before the initial
+  materialization (state.md §9); the windowed guard client side (state.md §9, D-85).
+- MUST the extended never-synced list, laptop-only `neverSyncOverrides`, `project_file_contains_secret` scans
+  (state.md §10.3); protected paths: hold machine-made changes for `lunafold review` (state.md §10.4); rule files from
+  the laptop's own copy (state.md §10.1). Shared constants: `contract.IsNeverSynced`/`IsProtected` (D-83).
+- MUST test against `fakes.Storage` with `As`, `SetSessionLease`, `Guards`/`ResolveGuard` (architecture.md §5.10).
+- SHOULD batch uploads (`blobBatchMaxBytes`), `uploadConcurrency`, `lock.changed`, CLI history/restore/deleted; sharded
+  index rows for large directories (state.md §1).
+- COULD per-file progress for the tray.
+
+### 6.2 A2 state + Claude adapter + fake agent
+
+- MUST `AgentAdapter` for Claude (agents.md §1–§3): finding sessions, resume, tailer → canonical events with stable
+  keys and `retract` (stream.md §8.4), turn state, titles, auth status.
+- MUST `AgentStateSync` (architecture.md §5.4): classes and layout, resume and lazy sets, lease-fenced uploads,
+  conflict branches, materialization rules (state.md §13).
+- MUST sanitization, `redactions.json`, never-synced items, every config string scanned, URL userinfo stripped, the
+  extended detectors (state.md §14); file-history backups of never-synced paths stay local (state.md §13.2); the
+  device's own secrets become `@@LF_SECRET:…@@` (state.md §15.1); `Tokenizer` and `enc` against
+  `examples/state/EncVectors.json` (state.md §15–§16).
+- MUST `AgentStateSync.Apply`, built by `contract.NewAgentStateSync(AgentDeps)`; never-leased sessions upload with
+  epoch 0 when `LeaseOracle.Registrar` says so (modes.md §5.3).
+- MUST hook install/uninstall without clobbering, `HookHandler` (`deps.go`) with `LeaseRequester` and
+  `PermissionRelay`, every `UserPromptSubmit` source, one local writer per session (wrapper `stop`,
+  `paused(open_in_stale_terminal)`), stale-terminal guard texts (agents.md §4.1–§4.5).
+- MUST fake ACP agent binary with every scripted command; it may reuse `fakes.ACPAgent` (agents.md §6).
+- SHOULD tool setup and `machine-setup.sh` (agents.md §5: linked packages left out, `--ignore-scripts`, as `luna`);
+  doctor checks (agents.md §4.6); size warnings.
+- COULD adapters for other agents (agents.md §7).
+
+### 6.3 A3 runtime
+
+- MUST CLI (`daemon`, `runner`, `status`, `mode`, `sessions`, `hooks`, `doctor`, `agent auth set`, `keychain set`,
+  `review`, `spaces allow-secret`), config and Keychain with only `device-token` (config.md §1–§2), control socket
+  (config.md §3).
+- MUST admin tokens only through the device-authorization flow and only in memory (auth.md §4.1); bring-back with the
+  laptop's device token (auth.md §4.3); `lunafold agent auth set` with a one-hour Fly token, never stored (auth.md §11).
+- MUST device WebSocket: hello, acks, in-flight limit, heartbeats, reconnect with backoff, close codes, User-Agent
+  (stream.md §1–§5, §8.8, §11).
+- MUST leases: ack grants, `lease.renew`, self-fencing, revoke, release, idle release, `lease.request` (modes.md §5–§6).
+- MUST handoff steps R1–R6 and A1–A6 and every scenario (handoff.md); continuation (handoff.md §11, agents.md §3.7).
+- MUST ACP client and process lifecycle (agents.md §2.3–§2.4), tested against `fakes.ACPAgent`; prompt delivery,
+  cancel, permission and elicitation relay (stream.md §5, §10); auth failures inside a turn pause the session and
+  re-queue the prompt (agents.md §3.6).
+- MUST macOS will-sleep/did-wake → `presence.sleeping`/`presence.awake` within `sleepFlushBudgetMs`, with the split
+  budget (handoff.md §2.1, §3); presence only after a full wake, not a dark wake (modes.md §2).
+- MUST runner mode: env, enrollment, SIGTERM, idle exit, Claude version install, health file (machine.md §1.4–§1.8);
+  runner as root and agents as `luna`, not dumpable, device token in root-only `/data/state` (machine.md §1.2, D-81);
+  the `/data` layout with owners and modes recreated at every start, `/.fly` locked, npm flags
+  `contract.MachineNpmConfigArgs()`, device token sources in order (machine.md §1.2, §1.4); logging rules (machine.md
+  §1.8); `LUNAFOLD_ACP_AGENT_COMMAND` for tests (config.md §5); `lunafold setup` (architecture.md §4.2).
+- MUST `LeaseOracle` and `EventSink` (architecture.md §5.6–§5.7); wiring of all seams (architecture.md §5.1).
+- SHOULD `lunafold claude` PTY wrapper (agents.md §4.5); tray (build-tagged) with status and mode; token rotation.
+- COULD prompt injection into an idle TUI (`inject_prompt`, config.md §3).
+
+### 6.4 B1 router
+
+- MUST routing order, `run_worker_first`, wrangler config (config.md §4); error catalog (files-api.md §3).
+- MUST auth: passkeys, codes, tokens, web sessions (7-day idle, 30-day absolute), bootstrap and recovery
+  (`bootstrap_disabled`, constant-time compare, recovery revokes everything), app-password verification, Origin/CSRF,
+  security headers, rate limits (IPv6 /64, `auth_failures_high`, ceremony cap), scope matrix (auth.md §1–§12).
+- MUST step-up (`stepUpAt`, `stepUpMaxAgeMs`, `stepUpApproveMaxAgeMs`, `403 step_up_required`), admin-token requests
+  (device-authorization flow, `adminTokenTtlMs`), `security_event` warnings (auth.md §4, files-api.md §15).
+- MUST DO `Control` with a compact SQLite schema; device and viewer WebSockets with hibernation and the auto-response
+  heartbeat; presence (stream.md §1–§7; modes.md §2).
+- MUST session registry and states, desired runner, leases and fencing, prompt queue, mode changes, machine lifecycle
+  with the provider (modes.md; machine.md §4).
+- MUST events: idempotent insert, ephemeral relay, replay, retention (stream.md §8–§9).
+- MUST files: blobs, index, commit evaluation in the order of state.md §4.2 (idempotency per principal and
+  `idempotency_expired`, never-synced and protected paths, `parent_not_dir`, git authority, budgets), change feed,
+  history, restore, deleted, purge, GC with `touchedAt`, checkpoints, conflict copies, guards (windowed mass delete,
+  mass change, recent other writer; `guard.resolved` through the outbox), locks (state.md §1–§12; files-api.md §5–§8);
+  web blob reads only for referenced hashes (files-api.md §5); downloads and zip with `symlinks=1` (files-api.md §9).
+- MUST budgets and limits: bucket bytes, daily uploads, versions, events, dead properties, locks; machine time and API
+  spend → `paused(budget_exceeded)` (files-api.md §3.3, modes.md §11, config.md §9); `LUNAFOLD_MACHINE_IMAGE` compared
+  with `ProviderStatus.image` by `sameImage` at each runner hello (machine.md §1.1); the provider built with providers/
+  `createProvider` (machine.md §4).
+- MUST sessions, uploads, editor saves, devices, enrollment, machine, settings, status, health routes (files-api.md
+  §10–§15); `FilesService` for B3 (webdav.md §12); Free caps and `platform_quota_exceeded` (config.md §8–§9).
+- SHOULD `lock.changed`, `POST /v1/admin/rotate-token`, share target route, checkpoints to the bucket, DO storage
+  warnings (files-api.md §3.2).
+- COULD `image` prompt blocks with `lunafold-blob:` URIs (modes.md §7).
+
+### 6.5 B2 web page
+
+- MUST PWA shell and Home Screen install; passkey registration from the setup link and sign-in; `Lunafold-Request: 1`
+  on every non-GET (auth.md §2–§5, §8).
+- MUST viewer WebSocket with topics, `session.subscribe` replay, live events, reconnect (stream.md §1, §3–§4, §6, §9).
+- MUST session list and chat: render canonical and ephemeral events, prompt, queue, cancel, bring back, retry,
+  approve/deny, elicitation forms (stream.md §8, §10; files-api.md §10).
+- MUST status, mode switch, machine controls and sizes, paused and error reasons (files-api.md §13–§14; modes.md §3).
+- MUST Files tab: browse, view (text, code, PDF, images, Excel as tables), upload with WebCrypto hashing, download file
+  and zip (files-api.md §7, §9, §11.1); conflicts and guard confirmations (files-api.md §8.7–§8.8).
+- MUST app passwords: create (shown once), list, revoke, with the WebDAV URL and suggested apps (files-api.md §15;
+  webdav.md §11).
+- MUST CodeMirror 6 editor with the editing lock, base = ETag of the loaded content, `409` with `current: null` → save
+  as new (files-api.md §11.2); open in app by download and "replace with new version" (files-api.md §11.3).
+- MUST step-up passkey prompts for the actions of auth.md §4.4; approving admin-token requests with the user code;
+  protected-path writes with `allowProtected` (state.md §10.4); guard confirmations with step-up.
+- MUST rendering rules of auth.md §9: inline types, PDF framing, blob URLs, links, bidi and zero-width characters,
+  permission and elicitation display; SheetJS 0.20.3 from the CDN tarball, not npm (SEC-19).
+- SHOULD share target with caps, hold and an explicit confirm (files-api.md §11.4); history, restore, recently
+  deleted, purge; devices, passkeys, web sessions and WebDAV lock screens.
+- COULD offline shell, image prompts.
+
+### 6.6 B3 WebDAV
+
+- MUST everything in webdav.md §1–§10 against the in-memory `FilesService` fake (webdav.md §12.4), in particular:
+  HTTPS only and `app_password_exposed` (§1); read-only and protected-path refusals (§1); dead-property caps and
+  text-only rendering (§4.2); symlinks omitted, only GET records `seen` (§5); implied bases 4–6 and conflict copies
+  (§6); Overwrite guard, MOVE split, recursive DELETE guard (§7.2, §7.4); LOCK limits, `locksPerPrincipalMax`,
+  `webdavLockBlockMaxS`, expired-lock tombstones (`locks.tombstone`, §7.3); the status mapping (§10).
+- MUST litmus `basic copymove props locks` passing against `wrangler dev`; Finder and rclone behaviour (webdav.md §11).
+- SHOULD Windows quirks, `X-OC-Mtime`, quota properties.
+- COULD anything beyond class 1 and 2.
+
+### 6.7 C1 machine image, providers, deploy
+
+- MUST image per machine.md §1.1–§1.3 with the entrypoint (machine.md §1.5) and health command (machine.md §1.8), for
+  `linux/amd64` and `linux/arm64`, public on GHCR; pip `--require-hashes`, `npm ci` from committed lockfiles, Actions
+  pinned by SHA, `image.yml` outputs the index digest for `release-digests.json` (machine.md §1.1, architecture.md
+  §4.2); root runner, agents as `luna`, `/opt/lunafold/empty.npmrc`, the `/.fly/api` test (machine.md §1.2);
+  `MachineProvider` with `CreateProvider` and every `MachineProviderSetup` member (`orgs`, `regions`, `findApps`,
+  `createApp`, `createVolume`, `deleteVolume`, `createMachine`, `findMachine`, `updateImage`, `setSecrets`,
+  `updateForSecrets`, `mintDeployToken`, `destroy`), so setup needs no Fly client of its own (machine.md §2, §3.3).
+- MUST Fly provider: calls, state mapping, waits, rate limits, failure codes, sizes and prices, token expiry, the
+  capacity fix (machine.md §3).
+- MUST own-machine provider and `deploy/compose.yaml` with the image digest, `deploy/install.sh` (machine.md §6); local
+  provider client (machine.md §5).
+- SHOULD Docker `HEALTHCHECK` (machine.md §1.8); measured image size and cold-start time (DECISIONS.md open questions).
+- COULD OCR packages; `rootfs.size_gb`.
+
+### 6.8 C2 setup
+
+- MUST `npx lunafold@<exact version> init` steps 1–7 (PLAN; DESIGN §12) producing every output of config.md §7,
+  idempotent on re-run; npm publishing with trusted publishing and provenance, `release-digests.json` from the release
+  job (architecture.md §4.2).
+- MUST Cloudflare: bucket (not public, scoped R2 token), Worker deploy with vars and secrets from a 0700 temp file
+  deleted in `finally`, invocation logs off, wrangler keyring or logout, spending-limit step, "Always Use HTTPS" with a
+  custom domain (config.md §4), workers.dev URL, plan question.
+- MUST Fly through providers/ `createFlyProvider`: org token, app, volume, machine, secrets, one deploy token with
+  expiry `flyTokenExpiryHours`, region, plan, adoption and image updates (machine.md §3.3); `LUNAFOLD_MACHINE_IMAGE`
+  (machine.md §1.1); no Fly token on the laptop; or own machine with an enrollment code through the packaged
+  `deploy/install.sh`, over SSH or the hash-checked one-liner (machine.md §6; auth.md §3).
+- MUST bootstrap (auth.md §6; files-api.md §15); binary install checked against `release-digests.json` and, with
+  `gh`, `gh attestation verify` (architecture.md §4.2); config, `lunafold keychain set device-token` from stdin
+  (config.md §2), launchd agent, `lunafold hooks install`; agent credential straight into machine secrets (D-25).
+- MUST passkey link and QR, fragment removed with `history.replaceState`, "Is this you?" after redemption (auth.md
+  §3); optional app password (step 7).
+- SHOULD custom domain option (D-47); uninstall path; `lunafold doctor` at the end.
+- COULD pushing the image to `registry.fly.io/<app>` when GHCR is private.
+
+### 6.9 Integration step
+
+- MUST conformance: every example validates against its schema in Go and TypeScript; the PathRules and EncVectors
+  examples match both languages' constants and functions.
+- MUST E2E harness: router under `wrangler dev`, a laptop instance and a runner instance with different HOME and space
+  paths (`rewrite`), the fake ACP agent, the local provider (machine.md §5; DESIGN §14).
+- MUST the demo loop above, plus a phone edit over WebDAV landing on both devices.
+- SHOULD deploy smoke test on a real workers.dev (WebDAV methods, BIC with client User-Agents); rclone scripted client.
+- COULD the chaos list from PLAN ahead of its own phase. (Done in that phase: `e2e/chaos/`, `make chaos`, outside
+  `make test`; docs/chaos/REPORT.md.)
+
+## 7. What "never synced" covers (SEC-2)
+
+The never-synced list (state.md §10.3) keeps matching files out of every namespace, and the router refuses their
+paths. It does not cover what an agent reads or prints: transcripts and `tool-results/` keep tool output byte for byte
+(D-29), so a secret an agent displayed reaches the bucket and the owner's other devices. Lunafold narrows this:
+events are redacted before they leave the device (stream.md §8.7), file-history backups of never-synced files stay
+local (state.md §13.2), a device's own secrets are replaced in uploads (state.md §15.1), and a synced secret can be
+purged (files-api.md §8.9). User-facing text must therefore say "never synced as files; agent transcripts can contain
+secrets an agent displayed". Whether PLAN changes its wording is the owner's decision (DECISIONS.md open questions).

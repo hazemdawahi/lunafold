@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "session.create_failed",
+  "id": "m-000041",
+  "ts": 1797431406000,
+  "requestId": "req_01m9zm488gs150jxbyqapkvfe0",
+  "error": {
+    "code": "agent_start_failed",
+    "message": "claude exited during initialize",
+    "retryable": false,
+    "details": { "cliVersion": "2.1.340" }
+  }
+}

@@ -1,0 +1,341 @@
+import type { CanonicalEvent, SessionDetail } from "../../src/contract.ts";
+import { requireApproveStepUp, requireStepUp } from "./auth.ts";
+import { later } from "./clock.ts";
+import type { State, WebSessionRec } from "./state.ts";
+import { fail, noContent, ok, ulid, type ApiReq, type Out } from "./util.ts";
+import { summary, type Viewers } from "./viewer.ts";
+
+// Sessions API of the mock router (files-api.md §10) with a scripted agent that answers prompts.
+
+type Detail = SessionDetail;
+
+const OWNER_RETRY_REASONS = new Set(["machine_start_failed", "input_timeout", "agent_auth_failed", "space_too_large", "state_unavailable"]);
+
+function emit(st: State, viewers: Viewers, id: string, type: string, eventKey: string, data: Record<string, unknown>): CanonicalEvent {
+  const list = st.events.get(id) ?? [];
+  const seq = (list[list.length - 1]?.seq ?? 0) + 1;
+  const e = { seq, eventKey, type, ts: Date.now(), contentHash: `${id.slice(0, 8)}-${seq}`, data, deviceId: "dev_01m3f0e8y8fyaaajtar921sh8d", epoch: 4 } as unknown as CanonicalEvent;
+  list.push(e);
+  st.events.set(id, list);
+  const s = st.sessions.get(id);
+  if (s) s.lastSeq = seq;
+  viewers.sessionEvents(id, [e]);
+  return e;
+}
+
+function changed(st: State, viewers: Viewers, s: Detail, patch: Partial<Detail>): void {
+  Object.assign(s, patch, { updatedAt: Date.now() });
+  s.queueLength = s.queue?.length ?? 0;
+  s.pendingInputs = (s.permissions?.length ?? 0) + (s.elicitations?.length ?? 0);
+  viewers.sessionChanged(s);
+  st.status.sessions = sessionCounts(st);
+  st.status.serverTime = Date.now();
+  viewers.statusChanged(st.status);
+}
+
+export function sessionCounts(st: State) {
+  const all = [...st.sessions.values()];
+  return {
+    total: all.length,
+    running: all.filter((s) => s.state === "running").length,
+    awaitingPermission: all.filter((s) => s.state === "awaiting_permission").length,
+    paused: all.filter((s) => s.state === "paused").length,
+    error: all.filter((s) => s.state === "error").length,
+  };
+}
+
+/** The scripted agent: streams a reply as ephemeral chunks, then the canonical message, then ends the turn. */
+function runTurn(st: State, viewers: Viewers, s: Detail, promptId: string, text: string, source = "viewer"): void {
+  const turnId = `trn_${ulid()}`;
+  const mid = `msg_${ulid()}`;
+  changed(st, viewers, s, { state: "running", currentTurn: { turnId, startedAt: Date.now(), promptId }, lastActivityAt: Date.now() } as Partial<Detail>);
+  emit(st, viewers, s.sessionId, "turn.started", `turn:${turnId}:start`, { turnId, promptId, source, prompt: [{ type: "text", text }] });
+  const reply = `Done: ${text.slice(0, 80)}. I updated **one** file and ran the tests.`;
+  const words = reply.split(" ");
+  let n = 0;
+  const afterSeq = () => st.events.get(s.sessionId)!.at(-1)!.seq;
+  const step = () => {
+    if (s.currentTurn?.turnId !== turnId) return;
+    if (n < words.length) {
+      const piece = (n === 0 ? "" : " ") + words.slice(n, n + 3).join(" ");
+      n += 3;
+      viewers.sessionEphemeral(s.sessionId, afterSeq(), [{ n, ts: Date.now(), update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: piece }, messageId: mid } }]);
+      return later(120, step);
+    }
+    emit(st, viewers, s.sessionId, "acp.update", `msg:${mid}:0`, { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply }, messageId: mid }, source: "transcript", promptId: null, recordUuid: null, truncated: null });
+    endTurn(st, viewers, s, turnId, "end_turn");
+  };
+  later(150, step);
+}
+
+function endTurn(st: State, viewers: Viewers, s: Detail, turnId: string, stopReason: string): void {
+  emit(st, viewers, s.sessionId, "turn.ended", `turn:${turnId}:end`, { turnId, stopReason, error: null });
+  changed(st, viewers, s, { state: "idle", currentTurn: null, lastActivityAt: Date.now() } as Partial<Detail>);
+  const next = s.queue?.[0];
+  if (next) {
+    s.queue = s.queue.slice(1);
+    later(300, () => runTurn(st, viewers, s, next.promptId, next.content.map((b) => (b.type === "text" ? b.text : "")).join(" ")));
+  }
+}
+
+interface Schema {
+  properties?: Record<string, { type?: string; enum?: unknown[]; minLength?: number }>;
+  required?: string[];
+}
+
+/** files-api.md §10.8: required properties, types and enum values; returns the first bad field. */
+function invalidField(schema: Schema, content: Record<string, unknown> | undefined): string | null {
+  if (!content || typeof content !== "object") return "content";
+  const props = schema.properties ?? {};
+  for (const name of schema.required ?? []) if (!(name in content)) return name;
+  for (const [name, v] of Object.entries(content)) {
+    const p = props[name];
+    if (!p) return name;
+    if (p.enum && !p.enum.includes(v)) return name;
+    if (p.type === "string" && (typeof v !== "string" || v.length < (p.minLength ?? 0))) return name;
+    if (p.type === "boolean" && typeof v !== "boolean") return name;
+    if (p.type === "number" && typeof v !== "number") return name;
+    if (p.type === "integer" && !Number.isInteger(v)) return name;
+  }
+  return null;
+}
+
+function getSession(st: State, id: string): Detail {
+  const s = st.sessions.get(id);
+  if (!s) fail(404, "session_not_found");
+  return s as Detail;
+}
+
+export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, viewers: Viewers): Out | null {
+  const body = (r.body ?? {}) as Record<string, unknown>;
+  if (r.path === "/v1/sessions" && r.method === "GET") {
+    const archived = r.query.get("archived") === "1";
+    const spaceId = r.query.get("spaceId");
+    const list = [...st.sessions.values()]
+      .filter((s) => s.archived === archived && (!spaceId || s.spaceId === spaceId))
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
+      .map(summary);
+    return ok({ sessions: list, nextCursor: null });
+  }
+  if (r.path === "/v1/sessions" && r.method === "POST") {
+    const key = String(body.idempotencyKey ?? "");
+    if (!key) fail(422, "invalid_request", { field: "idempotencyKey" });
+    if (body.agent !== "claude") fail(422, "invalid_request", { field: "agent" });
+    const space = st.ns.get(String(body.spaceId ?? ""));
+    if (!space) fail(422, "invalid_request", { field: "spaceId" });
+    const cwd = String(body.cwd ?? "");
+    if (cwd && space!.files.get(cwd)?.entry.kind !== "dir") fail(422, "invalid_request", { field: "cwd" });
+    const seen = st.prompts.get(`new:${key}`);
+    if (seen) {
+      if (seen.body !== JSON.stringify(body)) fail(422, "idempotency_mismatch");
+      return ok(st.requests.get(String(seen.response)), 202);
+    }
+    const now = Date.now();
+    const requestId = `req_${ulid(now)}`;
+    const req = { requestId, state: "pending", pausedReason: null, sessionId: null as string | null, error: null, createdAt: now, updatedAt: now };
+    st.requests.set(requestId, req as never);
+    st.prompts.set(`new:${key}`, { body: JSON.stringify(body), response: requestId });
+    later(500, () => {
+      if (req.state === "pending") Object.assign(req, { state: "starting", updatedAt: Date.now() });
+    });
+    later(1200, () => {
+      if (req.state !== "starting") return;
+      const id = crypto.randomUUID();
+      const base = [...st.sessions.values()][0]!;
+      const s = {
+        ...structuredClone(base),
+        sessionId: id,
+        title: null,
+        cwd: String(body.cwd ?? ""),
+        spaceId: String(body.spaceId ?? base.spaceId),
+        state: "idle",
+        where: "cloud",
+        queue: [],
+        permissions: [],
+        elicitations: [],
+        currentTurn: null,
+        lastSeq: 0,
+        createdAt: now,
+        lastActivityAt: Date.now(),
+      } as unknown as Detail;
+      st.sessions.set(id, s);
+      st.events.set(id, []);
+      Object.assign(req, { state: "created", sessionId: id, updatedAt: Date.now() });
+      viewers.sessionChanged(s);
+      const prompt = Array.isArray(body.prompt) ? (body.prompt as Array<{ type: string; text?: string }>) : [];
+      if (prompt.length) runTurn(st, viewers, s, `prm_${ulid()}`, prompt.map((b) => b.text ?? "").join(" "));
+    });
+    return ok(req, 202);
+  }
+  let m = /^\/v1\/session-requests\/([^/]+)$/.exec(r.path);
+  if (m) {
+    const req = st.requests.get(decodeURIComponent(m[1]!)) as unknown as Record<string, unknown> | undefined;
+    if (!req) fail(404, "not_found");
+    if (r.method === "DELETE") {
+      if (req!.state !== "pending") fail(409, "invalid_state");
+      Object.assign(req!, { state: "cancelled", updatedAt: Date.now() });
+    }
+    return ok(req);
+  }
+  m = /^\/v1\/sessions\/([^/]+)(?:\/(.+))?$/.exec(r.path);
+  if (!m) return null;
+  const s = getSession(st, decodeURIComponent(m[1]!));
+  const sub = m[2] ?? "";
+  if (sub === "" && r.method === "GET") return ok(s);
+  if (sub === "" && r.method === "PATCH") {
+    if ("title" in body) s.title = body.title as string | null;
+    if (typeof body.archived === "boolean") s.archived = body.archived;
+    if (typeof body.pinned === "boolean") s.pinned = body.pinned;
+    changed(st, viewers, s, {});
+    return ok(summary(s));
+  }
+  if (sub === "" && r.method === "DELETE" && r.query.get("purge") === "1") {
+    requireStepUp(ws);
+    st.sessions.delete(s.sessionId);
+    st.events.delete(s.sessionId);
+    viewers.sessionsRemoved([s.sessionId]);
+    return noContent();
+  }
+  if (sub === "events" && r.method === "GET") {
+    const events = st.events.get(s.sessionId) ?? [];
+    const limit = Number(r.query.get("limit") ?? 200);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) fail(422, "invalid_request", { field: "limit" });
+    const before = r.query.get("beforeSeq");
+    const after = r.query.get("afterSeq");
+    if (before !== null && after !== null) fail(422, "invalid_request", { field: "afterSeq" });
+    const retained = st.retainedFrom.get(s.sessionId) ?? 1;
+    // Events below `retainedFrom` were purged: a page that holds none of the retained ones is gone.
+    if (before !== null && Number(before) <= retained && retained > 1) fail(410, "events_purged");
+    let page: CanonicalEvent[];
+    if (after !== null) page = events.filter((e) => e.seq > Number(after)).slice(0, limit);
+    else {
+      const pool = before !== null ? events.filter((e) => e.seq < Number(before)) : events;
+      page = pool.slice(Math.max(0, pool.length - limit));
+    }
+    const firstSeq = page[0]?.seq ?? 0;
+    const lastSeq = page[page.length - 1]?.seq ?? 0;
+    return ok({
+      events: page,
+      firstSeq,
+      lastSeq,
+      hasMoreBefore: page.length > 0 && firstSeq > 1,
+      hasMoreAfter: page.length > 0 && lastSeq < (events[events.length - 1]?.seq ?? 0),
+    });
+  }
+  if (sub === "prompt" && r.method === "POST") {
+    const key = String(body.idempotencyKey ?? "");
+    const raw = JSON.stringify(body);
+    const seen = st.prompts.get(`${s.sessionId}:${key}`);
+    if (seen) {
+      if (seen.body !== raw) fail(422, "idempotency_mismatch");
+      return ok(seen.response);
+    }
+    const content = Array.isArray(body.content) ? (body.content as Array<{ type: string; text?: string }>) : [];
+    if (content.length === 0 || content.some((b) => b.type !== "text" || typeof b.text !== "string")) fail(422, "invalid_request", { field: "content" });
+    if (Buffer.byteLength(JSON.stringify(content)) > 65536) fail(413, "too_large", { limit: 65536 });
+    if ((s.queue?.length ?? 0) >= 20) fail(409, "queue_full", { limit: 20 });
+    const prompt = { promptId: `prm_${ulid()}`, content, from: { kind: "web_session", id: ws?.webSessionId ?? "" }, queuedAt: Date.now(), state: "queued" };
+    const busy = s.state !== "idle";
+    let position = 0;
+    if (busy) {
+      s.queue = [...(s.queue ?? []), prompt as never];
+      position = s.queue.length - 1;
+      changed(st, viewers, s, {});
+    } else runTurn(st, viewers, s, prompt.promptId, content.map((b) => b.text).join(" "));
+    const response = { prompt, position };
+    st.prompts.set(`${s.sessionId}:${key}`, { body: raw, response });
+    return ok(response, 202);
+  }
+  m = /^queue\/([^/]+)$/.exec(sub);
+  if (m && r.method === "DELETE") {
+    const p = (s.queue ?? []).find((q) => q.promptId === decodeURIComponent(m![1]!));
+    if (!p) fail(404, "not_found");
+    if (p!.state === "delivering") fail(409, "invalid_state");
+    s.queue = s.queue.filter((q) => q !== p);
+    changed(st, viewers, s, {});
+    return noContent();
+  }
+  if (sub === "cancel" && r.method === "POST") {
+    const turn = s.currentTurn;
+    if (!turn) return ok({ sent: false }, 202);
+    later(250, () => {
+      if (s.currentTurn?.turnId !== turn.turnId) return;
+      for (const p of s.permissions ?? []) emit(st, viewers, s.sessionId, "permission.resolved", `perm:${p.requestId}:resolved`, { requestId: p.requestId, outcome: { outcome: "cancelled" }, by: "router", principal: null });
+      for (const e of s.elicitations ?? []) emit(st, viewers, s.sessionId, "elicitation.resolved", `elic:${e.requestId}:resolved`, { requestId: e.requestId, response: { action: "cancel" }, by: "router", principal: null });
+      s.permissions = [];
+      s.elicitations = [];
+      endTurn(st, viewers, s, turn.turnId, "cancelled");
+    });
+    return ok({ sent: true }, 202);
+  }
+  if (sub === "bring-back" && r.method === "POST") {
+    if (s.where !== "cloud") return ok({ changed: false });
+    changed(st, viewers, s, { state: "handoff" });
+    later(800, () => changed(st, viewers, s, { state: "idle", where: "laptop", currentTurn: null } as Partial<Detail>));
+    return ok({ session: summary(s) }, 202);
+  }
+  if (sub === "retry" && r.method === "POST") {
+    // modes.md §3.3: error, or paused with a reason an owner retry clears; anything else 409 invalid_state.
+    const retryable = s.state === "error" || (s.state === "paused" && OWNER_RETRY_REASONS.has(s.pausedReason ?? ""));
+    if (!retryable) fail(409, "invalid_state", { state: s.state });
+    changed(st, viewers, s, { state: "idle", errorReason: null, pausedReason: null, errorMessage: undefined } as Partial<Detail>);
+    return ok({ session: summary(s) }, 202);
+  }
+  if (sub === "resume" && r.method === "POST") {
+    if (s.where === "none" && s.stateSync === "metadata") fail(409, "state_unavailable");
+    return ok({ session: summary(s), uploadRequested: false });
+  }
+  m = /^permissions\/([^/]+)$/.exec(sub);
+  if (m && r.method === "POST") {
+    const rid = decodeURIComponent(m[1]!);
+    const p = (s.permissions ?? []).find((x) => x.requestId === rid);
+    if (!p) fail(409, "already_resolved");
+    const outcome = (body.outcome ?? {}) as { outcome?: string; optionId?: string };
+    const option = p!.options.find((o) => o.optionId === outcome.optionId);
+    if (outcome.outcome !== "selected" || !option) fail(422, "invalid_request", { field: "optionId" });
+    if (option!.kind.startsWith("allow") && s.where === "laptop") requireApproveStepUp(ws);
+    s.permissions = s.permissions.filter((x) => x !== p);
+    emit(st, viewers, s.sessionId, "permission.resolved", `perm:${rid}:resolved`, { requestId: rid, outcome: { outcome: "selected", optionId: option!.optionId }, by: "viewer", principal: { kind: "web_session", id: ws?.webSessionId } });
+    changed(st, viewers, s, { state: "running" });
+    const turn = s.currentTurn;
+    later(400, () => {
+      const allowed = option!.kind.startsWith("allow");
+      emit(st, viewers, s.sessionId, "acp.update", `tool:${p!.toolCall.toolCallId}:result`, {
+        update: { sessionUpdate: "tool_call_update", toolCallId: p!.toolCall.toolCallId, status: allowed ? "completed" : "failed", content: [{ type: "content", content: { type: "text", text: allowed ? "ok  \tall 42 tests passed" : "The user rejected this." } }] },
+        source: "transcript",
+        promptId: null,
+        recordUuid: null,
+        truncated: null,
+      });
+      if (turn) endTurn(st, viewers, s, turn.turnId, "end_turn");
+    });
+    return ok({ resolved: true });
+  }
+  m = /^elicitations\/([^/]+)$/.exec(sub);
+  if (m && r.method === "POST") {
+    const rid = decodeURIComponent(m[1]!);
+    const e = (s.elicitations ?? []).find((x) => x.requestId === rid);
+    if (!e) fail(409, "already_resolved");
+    const response = (body.response ?? {}) as { action?: string; content?: Record<string, unknown> };
+    if (!["accept", "decline", "cancel"].includes(response.action ?? "")) fail(422, "invalid_request", { field: "action" });
+    if (response.action === "accept") {
+      const field = invalidField(e!.requestedSchema as unknown as Schema, response.content);
+      if (field !== null) fail(422, "invalid_request", { field });
+    }
+    s.elicitations = s.elicitations.filter((x) => x !== e);
+    emit(st, viewers, s.sessionId, "elicitation.resolved", `elic:${rid}:resolved`, { requestId: rid, response, by: "viewer", principal: { kind: "web_session", id: ws?.webSessionId } });
+    const turn = s.currentTurn;
+    changed(st, viewers, s, { state: "running" });
+    if (turn) later(300, () => endTurn(st, viewers, s, turn.turnId, "end_turn"));
+    return ok({ resolved: true });
+  }
+  return null;
+}
+
+/** The session is gone (purged or archived elsewhere) and no viewer was told: only a later snapshot shows it. */
+export function forgetSession(st: State, id: string): boolean {
+  st.events.delete(id);
+  return st.sessions.delete(id);
+}
+
+export { emit as emitEvent, changed as sessionChanged };

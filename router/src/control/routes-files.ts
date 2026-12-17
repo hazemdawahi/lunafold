@@ -1,0 +1,459 @@
+// Files API routes (files-api.md §5–§9): spaces, index, commits, feed, history, restore, deleted, locks, conflicts,
+// guards, purge, and the plans the Worker executes for blob, download and zip bytes.
+import { DEFAULTS, capsFor, type Base, type Change, type CommitRequest, type Entry } from "../../../contracts/ts/src/index.ts";
+import { FilesError, validatePath, type FilesPrincipal, type LockRequest } from "../../../contracts/ts/src/files-service.ts";
+import { canonicalJson, isRecord } from "../lib/json.ts";
+import { sha256Hex } from "../lib/crypto.ts";
+import type { App } from "./app.ts";
+import { parseBase, parseCommitRequest } from "./files/commit-validate.ts";
+import { withoutChunks, type NsRow } from "./files/engine.ts";
+import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf } from "./files/tree.ts";
+import { idemLookup, idemStore } from "./idem.ts";
+import {
+  bodyOf,
+  DISPLAY_NAME,
+  forbid,
+  idemKey,
+  int,
+  invalid,
+  isDevice,
+  isWeb,
+  notFound,
+  optBool,
+  optStr,
+  pageLimit,
+  queryBool,
+  queryInt,
+  reply,
+  requireStepUp,
+  route,
+  str,
+  type Req,
+  type Route,
+} from "./http.ts";
+import type { Principal, Uploader, ZipItem } from "./types.ts";
+
+const SHA = /^[0-9a-f]{64}$/;
+
+export function filesPrincipal(p: Principal | null): FilesPrincipal & { deviceKind?: "laptop" | "machine"; stepUpAt?: number } {
+  if (p === null) throw new FilesError("unauthorized", "a credential is required", { reason: "missing" });
+  switch (p.kind) {
+    case "device":
+      return { kind: "device", id: p.id, name: p.name, deviceKind: p.deviceKind };
+    case "web_session":
+      return p.stepUpAt === undefined ? { kind: "web_session", id: p.id, name: p.name } : { kind: "web_session", id: p.id, name: p.name, stepUpAt: p.stepUpAt };
+    case "app_password":
+      return { kind: "app_password", id: p.id, name: p.name, spaces: p.spaces, readOnly: p.readOnly };
+    default:
+      return { kind: "admin", id: "admin", name: p.name };
+  }
+}
+
+export function uploaderOf(p: Principal): Uploader {
+  return { kind: p.kind, id: p.id, laptop: p.kind === "device" && p.deviceKind === "laptop" };
+}
+
+const nsOf = (req: Req, write = false): NsRow => req.app.files.access(filesPrincipal(req.principal), req.params["ns"]!, write);
+const pathParam = (req: Req, name = "path", allowRoot = false): string => {
+  const p = req.query[name] ?? "";
+  validatePath(p, allowRoot);
+  return p;
+};
+
+// -- spaces -----------------------------------------------------------------------------------
+
+function listSpaces(req: Req) {
+  return reply(200, { spaces: req.app.files.spaces() });
+}
+
+function createSpace(req: Req) {
+  const b = bodyOf(req);
+  const name = str(b, "name", DISPLAY_NAME);
+  const davName = optStr(b, "davName", { max: 64 });
+  const caseInsensitive = optBool(b, "caseInsensitive") ?? true;
+  const input: { name: string; davName?: string; caseInsensitive: boolean } = { name, caseInsensitive };
+  if (davName !== undefined) input.davName = davName;
+  const space = req.app.files.createSpace(input, req.at);
+  req.app.statusChanged();
+  return reply(201, space);
+}
+
+function updateSpace(req: Req) {
+  const b = bodyOf(req);
+  const patch: { name?: string; davName?: string } = {};
+  const name = optStr(b, "name", DISPLAY_NAME);
+  const davName = optStr(b, "davName", { max: 64 });
+  if (name !== undefined) patch.name = name;
+  if (davName !== undefined) patch.davName = davName;
+  const space = req.app.files.updateSpace(req.params["spaceId"]!, patch);
+  req.app.statusChanged();
+  return reply(200, space);
+}
+
+// -- index and entries --------------------------------------------------------------------------
+
+function indexPage(req: Req) {
+  const n = nsOf(req);
+  return reply(200, req.app.files.indexPage(n, pathParam(req, "prefix", true), req.query["cursor"] || null, pageLimit(req.query)));
+}
+
+function entries(req: Req) {
+  const n = nsOf(req);
+  const dir = pathParam(req, "path", true);
+  const page = req.app.files.listDir(n, dir, req.query["cursor"] || null, pageLimit(req.query));
+  return reply(200, { ...page, locks: req.app.files.dirLocks(n, dir, filesPrincipal(req.principal), req.at) });
+}
+
+function entry(req: Req) {
+  const n = nsOf(req);
+  const path = pathParam(req, "path", true);
+  const atSeq = queryInt(req.query, "atSeq", { min: 0 });
+  const e = req.app.files.stat(n, path, atSeq);
+  if (e === null) notFound("no such entry", { path });
+  return reply(200, queryBool(req.query, "chunks") ? e : withoutChunks(e));
+}
+
+// -- commits ----------------------------------------------------------------------------------
+
+async function commit(req: Req) {
+  const p = filesPrincipal(req.principal);
+  req.app.files.access(p, req.params["ns"]!, true);
+  const commitReq = await parseCommitRequest(bodyOf(req));
+  const result = await req.app.commit(p, req.params["ns"]!, commitReq, `POST /v1/ns/${req.params["ns"]}/commit`);
+  return reply(200, result);
+}
+
+function changes(req: Req) {
+  const n = nsOf(req);
+  const since = queryInt(req.query, "since", { min: 0 }) ?? 0;
+  return reply(200, req.app.files.changes(n, since, pageLimit(req.query), queryBool(req.query, "compact")));
+}
+
+function history(req: Req) {
+  const n = nsOf(req);
+  const path = pathParam(req);
+  const before = queryInt(req.query, "beforeSeq", { min: 1 }) ?? Number.MAX_SAFE_INTEGER;
+  const limit = pageLimit(req.query, DEFAULTS.historyPageMax);
+  return reply(200, req.app.files.log.history(n.id, path, before, limit, DEFAULTS.historyMaxVersionsPerPath));
+}
+
+async function restore(req: Req) {
+  const { app, at } = req;
+  const p = filesPrincipal(req.principal);
+  const n = nsOf(req, true);
+  const b = bodyOf(req);
+  const key = idemKey(b);
+  const path = str(b, "path", { max: 4096 });
+  validatePath(path);
+  const seq = int(b, "seq", { min: 1 });
+  const to = optStr(b, "to", { max: 4096 }) ?? path;
+  validatePath(to);
+  const recursive = optBool(b, "recursive") ?? false;
+  const base: Base = b["base"] === undefined ? { any: true } : parseBase(b["base"], "base");
+  if (seq > n.head_seq) throw new FilesError("not_found", "no such commit", { path });
+  const routeKey = `POST /v1/ns/${n.id}/restore`;
+  const hash = await sha256Hex(canonicalJson(b));
+  const prior = idemLookup(app.db, { principalKind: p.kind, principalId: p.id, route: routeKey, key }, hash, at);
+  if (prior !== null) return reply(prior.status, prior.body);
+  const oldest = app.files.log.oldestSeq(n.id, n.head_seq);
+  const changesOut: Change[] = [];
+  if (!recursive) {
+    const e = app.files.log.stateAt(n.id, path, seq, app.files.tree.get(n.id, path), oldest);
+    if (e === undefined || e === null || app.files.log.hidden(n.id, n.head_seq, e)) {
+      throw new FilesError("not_found", "the path did not exist at that seq (or it is outside retained history)", { path });
+    }
+    changesOut.push(restoreChange(e, to, base));
+  } else {
+    if (seq + 1 < oldest) throw new FilesError("not_found", "that seq is outside retained history", { path });
+    const current = app.files.subtree(n, path, DEFAULTS.commitMaxAffectedEntries, (actual) => {
+      throw new FilesError("too_large", "the subtree is too large to restore at once", { limitName: "commitMaxAffectedEntries", limit: DEFAULTS.commitMaxAffectedEntries, actual });
+    });
+    // Versions beyond historyMaxVersionsPerPath are gone (state.md §7.2): those paths keep their current entry.
+    const state = [...app.files.log.subtreeAt(n.id, path, seq, current).values()]
+      .filter((e) => !app.files.log.hidden(n.id, n.head_seq, e))
+      .sort((x, y) => cmpCodePoints(x.path, y.path));
+    if (state.length === 0) throw new FilesError("not_found", "the path did not exist at that seq", { path });
+    for (const e of state) {
+      const dest = to + e.path.slice(path.length);
+      const cur = app.files.tree.get(n.id, dest);
+      const same = cur !== null && cur.kind === e.kind && (e.kind === "dir" || (cur.contentId === e.contentId && cur.exec === e.exec));
+      if (same && e.path !== path) continue;
+      changesOut.push(restoreChange(e, dest, e.path === path ? base : { any: true }));
+    }
+  }
+  const commitReq: CommitRequest = { idempotencyKey: key, changes: changesOut, options: { autoParents: true }, message: "restore" };
+  const result = await app.commit(p, n.id, commitReq, routeKey, { hash, historyOp: "restore", skipGuards: true });
+  return reply(200, result);
+}
+
+function restoreChange(e: Entry, path: string, base: Base): Change {
+  if (e.kind === "dir") return { op: "mkdir", path, base, mtimeMs: e.mtimeMs };
+  if (e.kind === "symlink") return { op: "put", path, base, kind: "symlink", size: e.size, mtimeMs: e.mtimeMs, contentId: e.contentId!, target: e.target! } as Change;
+  return { op: "put", path, base, kind: "file", size: e.size, mtimeMs: e.mtimeMs, exec: e.exec, chunks: e.chunks ?? [], crc32: e.crc32!, contentId: e.contentId! } as Change;
+}
+
+function deleted(req: Req) {
+  const n = nsOf(req);
+  const prefix = pathParam(req, "prefix", true);
+  const files = req.app.files;
+  return reply(200, files.log.deleted(n.id, prefix, (p) => files.tree.get(n.id, p) !== null, req.query["cursor"] || null, pageLimit(req.query)));
+}
+
+function conflicts(req: Req) {
+  const n = nsOf(req);
+  return reply(200, req.app.files.conflicts(n, req.query["cursor"] || null, pageLimit(req.query)));
+}
+
+// -- locks ------------------------------------------------------------------------------------
+
+function listLocks(req: Req) {
+  const n = nsOf(req);
+  return reply(200, { locks: req.app.files.locksUnder(n, pathParam(req, "prefix", true), filesPrincipal(req.principal), req.at) });
+}
+
+function createLock(req: Req) {
+  const p = filesPrincipal(req.principal);
+  const n = nsOf(req, true);
+  const b = bodyOf(req);
+  const path = str(b, "path", { min: 0, max: 4096 });
+  validatePath(path, true);
+  const depth = b["depth"] === undefined ? 0 : b["depth"];
+  if (depth !== 0 && depth !== "infinity") throw invalid("depth", "enum");
+  const scope = b["scope"] === undefined ? "exclusive" : b["scope"];
+  if (scope !== "exclusive" && scope !== "shared") throw invalid("scope", "enum");
+  const reason = str(b, "reason", { pattern: /^(open_in_app|uploading|agent_writing|user|editing)$/ });
+  const informational = reason === "editing" ? true : (optBool(b, "informational") ?? false);
+  const timeoutS = b["timeoutS"] === undefined ? DEFAULTS.fileLockDefaultTtlS : int(b, "timeoutS", { min: 1 });
+  const entryNow = path === "" ? req.app.files.rootEntry(n) : req.app.files.tree.get(n.id, path);
+  if (entryNow === null) {
+    const parent = parentOf(path);
+    const pe = parent === "" ? req.app.files.rootEntry(n) : req.app.files.tree.get(n.id, parent);
+    if (pe === null || pe.kind !== "dir") throw new FilesError("parent_missing", "the parent directory does not exist", { path });
+  }
+  const lockReq: LockRequest = { path, depth, scope, kind: "advisory", reason: reason as LockRequest["reason"], informational, timeoutS, owner: null };
+  const lock = req.app.files.locks.acquire(p, n.id, lockReq, entryNow, req.at);
+  return reply(201, lock);
+}
+
+function refreshLock(req: Req) {
+  const p = filesPrincipal(req.principal);
+  const n = nsOf(req);
+  const b = bodyOf(req);
+  const lock = req.app.files.locks.findById(n.id, req.params["lockId"]!, req.at) ?? notFound("no such lock");
+  const timeoutS = b["timeoutS"] === undefined ? lock.timeoutS : int(b, "timeoutS", { min: 1 });
+  return reply(200, req.app.files.locks.refresh(p, lock, timeoutS, req.at));
+}
+
+function deleteLock(req: Req) {
+  const p = filesPrincipal(req.principal);
+  const n = nsOf(req);
+  const lock = req.app.files.locks.findById(n.id, req.params["lockId"]!, req.at) ?? notFound("no such lock");
+  req.app.files.locks.release(p, lock, queryBool(req.query, "force"));
+  return reply(204);
+}
+
+// -- guards -----------------------------------------------------------------------------------
+
+function listGuards(req: Req) {
+  const state = req.query["state"] === "all" ? "all" : "pending";
+  return reply(200, { guards: req.app.guards.list(state, req.at) });
+}
+
+async function confirmGuard(req: Req) {
+  requireStepUp(req);
+  const out = await req.app.confirmGuard(req.params["id"]!, req.at);
+  req.app.warnings.security("guard_confirmed", { confirmationId: req.params["id"]! }, req.at);
+  return reply(200, out);
+}
+
+async function rejectGuard(req: Req) {
+  const { app, at } = req;
+  const row = app.guards.get(req.params["id"]!, at) ?? notFound("no such guard confirmation");
+  const p = req.principal;
+  if (isDevice(p) && !(row.principal.kind === "device" && row.principal.id === p.id)) forbid("only the writing device rejects its guard");
+  if (row.guard.state === "expired") throw new FilesError("expired", "the confirmation expired");
+  if (row.guard.state !== "pending") throw new FilesError("already_resolved", "the guard was already resolved", { resolvedBy: row.guard.state });
+  const guard = await app.guards.resolve(row.guard.confirmationId, "rejected", null);
+  app.statusChanged();
+  return reply(200, { guard });
+}
+
+// -- purge (files-api.md §8.9) ------------------------------------------------------------------
+
+async function purge(req: Req) {
+  requireStepUp(req);
+  const p = filesPrincipal(req.principal);
+  const n = nsOf(req, true);
+  const b = bodyOf(req);
+  const key = idemKey(b);
+  const raw = b["paths"];
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 1000 || raw.some((x) => typeof x !== "string")) throw invalid("paths", "count");
+  const paths = [...new Set(raw as string[])];
+  for (const x of paths) validatePath(x);
+  const out = await req.app.purge(p, n.id, paths, key, await sha256Hex(canonicalJson(b)));
+  req.app.warnings.security("purge", { namespace: n.id, paths: paths.slice(0, 20) }, req.at);
+  return reply(200, out);
+}
+
+// -- bytes: blobs, downloads, zip (the Worker moves the bytes) ----------------------------------------
+
+function blobsMissing(req: Req) {
+  const b = bodyOf(req);
+  const list = b["sha256s"];
+  const max = capsFor(req.app.plan).blobMissingQueryMax;
+  if (!Array.isArray(list) || list.length < 1 || list.length > max) throw invalid("sha256s", "count");
+  if (list.some((s) => typeof s !== "string" || !SHA.test(s))) throw invalid("sha256s", "format");
+  // Web sessions get every hash as missing without probing the bucket (files-api.md §5).
+  return reply(200, undefined, { plan: { kind: "blob_missing", sha256s: list as string[], probe: isDevice(req.principal) } });
+}
+
+function blobPut(req: Req) {
+  const sha = req.params["sha256"]!;
+  if (!SHA.test(sha)) throw invalid("sha256", "format");
+  const length = req.call.contentLength;
+  if (length === null || length === undefined) throw new FilesError("bad_request", "Content-Length is required", { field: "Content-Length" });
+  if (length < 1 || length > DEFAULTS.chunkMaxBytes) {
+    throw new FilesError("too_large", "a blob is 1..chunkMaxBytes bytes", { limitName: "chunkMaxBytes", limit: DEFAULTS.chunkMaxBytes, actual: length });
+  }
+  const uploader = req.app.checkUploadBudget(req.principal!, length, req.at);
+  return reply(200, undefined, { plan: { kind: "blob_put", sha256: sha, uploader } });
+}
+
+function blobBatch(req: Req) {
+  const length = req.call.contentLength;
+  if (length === null || length === undefined) throw new FilesError("bad_request", "Content-Length is required", { field: "Content-Length" });
+  if (length > DEFAULTS.blobBatchMaxBytes) {
+    throw new FilesError("too_large", "the batch is too large", { limitName: "blobBatchMaxBytes", limit: DEFAULTS.blobBatchMaxBytes, actual: length });
+  }
+  const uploader = req.app.checkUploadBudget(req.principal!, length, req.at);
+  return reply(200, undefined, { plan: { kind: "blob_batch", uploader } });
+}
+
+function blobGet(req: Req) {
+  const sha = req.params["sha256"]!;
+  if (!SHA.test(sha)) throw invalid("sha256", "format");
+  if (isWeb(req.principal)) {
+    const sid = req.query["sessionId"];
+    if (sid === undefined || !req.app.sessions.referencesBlob(sid, sha)) notFound("no such blob");
+  }
+  return reply(200, undefined, { plan: { kind: "blob_get", sha256: sha } });
+}
+
+function blobBatchGet(req: Req) {
+  const list = bodyOf(req)["sha256s"];
+  if (!Array.isArray(list) || list.length < 1 || list.length > DEFAULTS.blobBatchMaxCount) throw invalid("sha256s", "count");
+  if (list.some((s) => typeof s !== "string" || !SHA.test(s))) throw invalid("sha256s", "format");
+  return reply(200, undefined, { plan: { kind: "blob_batch_get", sha256s: list as string[] } });
+}
+
+function file(req: Req) {
+  const n = nsOf(req);
+  const path = pathParam(req);
+  const atSeq = queryInt(req.query, "atSeq", { min: 0 });
+  const e = req.app.files.stat(n, path, atSeq);
+  if (e === null) notFound("no such file", { path });
+  if (e.kind !== "file") throw invalid("path", "not_a_file");
+  const caps = capsFor(req.app.plan);
+  const chunks = e.chunks?.length ?? 0;
+  if (chunks > caps.downloadMaxChunkReads) {
+    throw new FilesError("too_large", "too many chunks for one download", { limitName: "downloadMaxChunkReads", limit: caps.downloadMaxChunkReads, actual: chunks });
+  }
+  const disposition = req.query["disposition"] === "inline" ? "inline" : "attachment";
+  return reply(200, undefined, { plan: { kind: "file", entry: e, disposition } });
+}
+
+function zip(req: Req) {
+  const n = nsOf(req);
+  const root = pathParam(req, "path", true);
+  const top = root === "" ? req.app.files.rootEntry(n) : req.app.files.tree.get(n.id, root);
+  if (top === null || top.kind !== "dir") notFound("no such directory", { path: root });
+  const caps = capsFor(req.app.plan);
+  const tooBig = (limitName: string, limit: number, actual: number): never => {
+    throw new FilesError("zip_too_large", "the folder is too large to zip", { limitName, limit, actual });
+  };
+  const all = req.app.files.tree.descendants(n.id, root, DEFAULTS.zipMaxEntries * 4, (a) => tooBig("zipMaxEntries", DEFAULTS.zipMaxEntries, a));
+  const rel = (p: string) => (root === "" ? p : p.slice(root.length + 1));
+  // Names inside the zipped folder only: a folder that is itself called `._x` still zips.
+  const skipped = (p: string) => rel(p).split("/").some((s) => s === ".DS_Store" || s.startsWith("._"));
+  const kept = all.filter((e) => !skipped(e.path)).sort((a, b) => cmpCodePoints(a.path, b.path));
+  if (kept.length > DEFAULTS.zipMaxEntries) tooBig("zipMaxEntries", DEFAULTS.zipMaxEntries, kept.length);
+  const chunkReads = kept.reduce((s, e) => s + (e.chunks?.length ?? 0), 0);
+  if (chunkReads > caps.zipMaxChunkReads) tooBig("zipMaxChunkReads", caps.zipMaxChunkReads, chunkReads);
+  const withSymlinks = queryBool(req.query, "symlinks");
+  const items: ZipItem[] = [];
+  const listed: { path: string; target: string }[] = [];
+  for (const e of kept) {
+    if (e.kind === "symlink") {
+      if (withSymlinks && symlinkStaysInside(rel(e.path), e.target ?? "")) {
+        items.push({ name: rel(e.path), kind: "symlink", size: e.size, mtimeMs: e.mtimeMs, exec: false, crc32: "", chunks: [], target: e.target! });
+      } else {
+        listed.push({ path: rel(e.path), target: e.target ?? "" });
+      }
+      continue;
+    }
+    items.push({
+      name: e.kind === "dir" ? `${rel(e.path)}/` : rel(e.path),
+      kind: e.kind,
+      size: e.kind === "dir" ? 0 : e.size,
+      mtimeMs: e.mtimeMs,
+      exec: e.exec,
+      crc32: e.crc32 ?? "00000000",
+      chunks: e.chunks ?? [],
+    });
+  }
+  const fallback = root === "" ? (req.app.files.spaces().find((s) => s.spaceId === n.id)?.name ?? "files") : nameOf(root);
+  const name = (req.query["name"] ?? "").trim() || fallback;
+  return reply(200, undefined, { plan: { kind: "zip", name, root, items, symlinksListed: listed } });
+}
+
+/** A relative target that resolves inside the zipped folder (SEC-9). */
+export function symlinkStaysInside(relPath: string, target: string): boolean {
+  if (target === "" || target.startsWith("/") || target.includes("\\") || /^[A-Za-z]:/.test(target)) return false;
+  const stack = relPath.split("/").slice(0, -1);
+  for (const seg of target.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (stack.length === 0) return false;
+      stack.pop();
+    } else {
+      stack.push(seg);
+    }
+  }
+  return true;
+}
+
+export function filesRoutes(): Route[] {
+  const dev = ["laptop", "machine"] as const;
+  const devWeb = ["laptop", "machine", "web"] as const;
+  return [
+    route("GET", "/v1/spaces", ["web", "admin", ...dev], listSpaces),
+    route("POST", "/v1/spaces", ["web", "admin"], createSpace),
+    route("PATCH", "/v1/spaces/{spaceId}", ["web", "admin"], updateSpace),
+    route("GET", "/v1/ns/{ns}/index", [...dev], indexPage),
+    route("GET", "/v1/ns/{ns}/entries", [...devWeb], entries),
+    route("GET", "/v1/ns/{ns}/entry", [...devWeb], entry),
+    route("POST", "/v1/ns/{ns}/commit", [...devWeb], commit),
+    route("GET", "/v1/ns/{ns}/changes", [...devWeb], changes),
+    route("GET", "/v1/ns/{ns}/history", [...devWeb], history),
+    route("POST", "/v1/ns/{ns}/restore", [...devWeb], restore),
+    route("GET", "/v1/ns/{ns}/deleted", [...devWeb], deleted),
+    route("GET", "/v1/ns/{ns}/locks", [...devWeb], listLocks),
+    route("POST", "/v1/ns/{ns}/locks", [...devWeb], createLock),
+    route("POST", "/v1/ns/{ns}/locks/{lockId}/refresh", [...devWeb], refreshLock),
+    route("DELETE", "/v1/ns/{ns}/locks/{lockId}", [...devWeb], deleteLock),
+    route("GET", "/v1/ns/{ns}/conflicts", [...devWeb], conflicts),
+    route("GET", "/v1/guards", ["web", "admin", ...dev], listGuards),
+    route("POST", "/v1/guards/{id}/confirm", ["web", "admin"], confirmGuard),
+    route("POST", "/v1/guards/{id}/reject", ["web", "admin", ...dev], rejectGuard),
+    route("POST", "/v1/ns/{ns}/purge", ["web"], purge),
+    route("POST", "/v1/blobs/missing", [...devWeb], blobsMissing),
+    route("PUT", "/v1/blobs/{sha256}", [...devWeb], blobPut),
+    route("POST", "/v1/blobs/batch", [...devWeb], blobBatch),
+    route("GET", "/v1/blobs/{sha256}", [...devWeb], blobGet),
+    route("POST", "/v1/blobs/batch-get", [...dev], blobBatchGet),
+    route("GET", "/v1/ns/{ns}/file", [...devWeb], file),
+    route("GET", "/v1/ns/{ns}/zip", [...devWeb], zip),
+  ];
+}
+
+export { inSubtree, isAncestor };

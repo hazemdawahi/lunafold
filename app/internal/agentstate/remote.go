@@ -1,0 +1,231 @@
+package agentstate
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// The remote view: the namespace index read once, then kept current from the change feed.
+
+func (s *Sync) readIndex(ctx context.Context) error {
+	remote := map[string]contract.Entry{}
+	cursor := ""
+	var asOf int64 = -1
+	for {
+		page, err := s.deps.Storage.Index(ctx, s.ns, contract.IndexOptions{Cursor: cursor, Limit: contract.PageMax})
+		if err != nil {
+			return err
+		}
+		if asOf < 0 {
+			asOf = page.AsOfSeq
+		}
+		for _, e := range page.Entries {
+			remote[e.Path] = e
+		}
+		if page.NextCursor == nil || *page.NextCursor == "" {
+			break
+		}
+		cursor = *page.NextCursor
+	}
+	s.remote, s.indexed = remote, true
+	s.setApplied(max(asOf, 0))
+	return nil
+}
+
+func (s *Sync) setApplied(seq int64) {
+	s.mu.Lock()
+	s.applied = seq
+	if seq > s.head {
+		s.head = seq
+	}
+	s.mu.Unlock()
+	s.st.Applied = seq
+}
+
+func (s *Sync) appliedSeq() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.applied
+}
+
+// pull applies the change feed; with toHead it reads until the router reports no more pages,
+// else only while the known head is ahead.
+func (s *Sync) pull(ctx context.Context, toHead bool) error {
+	if !s.indexed {
+		if err := s.readIndex(ctx); err != nil {
+			return err
+		}
+	}
+	for {
+		s.mu.Lock()
+		behind := s.applied < s.head
+		s.mu.Unlock()
+		if !toHead && !behind {
+			return nil
+		}
+		more, err := s.pullPage(ctx)
+		if err != nil {
+			return err
+		}
+		if !more {
+			return nil
+		}
+	}
+}
+
+// pullPage applies one page of the change feed and reports whether more pages follow.
+func (s *Sync) pullPage(ctx context.Context) (bool, error) {
+	since := s.appliedSeq()
+	page, err := s.deps.Storage.Changes(ctx, s.ns, since, contract.ChangesOptions{Limit: contract.PageMax})
+	if contract.IsCode(err, contract.CodeFeedExpired) {
+		s.indexed = false
+		return false, s.readIndex(ctx)
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, rec := range page.Changes {
+		for _, it := range rec.Items {
+			switch it.Op {
+			case contract.OpDelete:
+				delete(s.remote, it.Path)
+				prefix := it.Path + "/"
+				for p := range s.remote {
+					if strings.HasPrefix(p, prefix) {
+						delete(s.remote, p)
+					}
+				}
+			default:
+				if it.Entry != nil {
+					s.remote[it.Path] = *it.Entry
+				}
+			}
+		}
+	}
+	next := page.NextSince
+	if next < since {
+		next = since
+	}
+	s.mu.Lock()
+	if page.Head > s.head {
+		s.head = page.Head
+	}
+	s.mu.Unlock()
+	s.setApplied(next)
+	return page.HasMore, nil
+}
+
+// waitFor pulls until cond holds; no progress for HandoffSyncStallMs → sync_timeout.
+func (s *Sync) waitFor(ctx context.Context, cond func() bool) error {
+	last, lastSeq := s.clock.Now(), s.appliedSeq()
+	for {
+		if err := s.pull(ctx, true); err != nil && !contract.IsCode(err, contract.CodeUnavailable) {
+			return err
+		}
+		if cond() {
+			return nil
+		}
+		if seq := s.appliedSeq(); seq != lastSeq {
+			last, lastSeq = s.clock.Now(), seq
+		}
+		if s.clock.Now().Sub(last) >= contract.HandoffSyncStallMs*time.Millisecond {
+			return contract.Errorf(contract.CodeSyncTimeout, "agent namespace made no progress for %d ms",
+				contract.HandoffSyncStallMs)
+		}
+		t := s.clock.NewTimer(s.debounce)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return ctxError(ctx)
+		case <-t.C():
+		case <-s.wake:
+			t.Stop()
+		}
+	}
+}
+
+// downloadReusing reads a file entry, taking its leading chunks that equal the local copy's chunks at
+// the same index from that copy (fixed chunk boundaries: an append changes only the last chunks).
+// A reused chunk that no longer hashes right falls back to a full download.
+func (s *Sync) downloadReusing(ctx context.Context, e contract.Entry, localPath string, local []contract.Chunk) ([]byte, error) {
+	n := 0
+	for n < len(local) && n < len(e.Chunks) && local[n] == e.Chunks[n] {
+		n++
+	}
+	if n == 0 || e.Kind != contract.EntryFile {
+		return s.download(ctx, e)
+	}
+	f, err := os.Open(localPath)
+	if err != nil {
+		return s.download(ctx, e)
+	}
+	defer f.Close()
+	var buf bytes.Buffer
+	buf.Grow(int(e.Size))
+	var off int64
+	for _, c := range e.Chunks[:n] {
+		start := buf.Len()
+		if _, err := io.Copy(&buf, io.NewSectionReader(f, off, c.Size)); err != nil || int64(buf.Len()-start) != c.Size {
+			return s.download(ctx, e)
+		}
+		if sum := sha256.Sum256(buf.Bytes()[start:]); hex.EncodeToString(sum[:]) != c.SHA256 {
+			return s.download(ctx, e)
+		}
+		off += c.Size
+	}
+	rest, err := s.download(ctx, contract.Entry{Path: e.Path, Kind: e.Kind, Chunks: e.Chunks[n:], Size: e.Size - off})
+	if err != nil {
+		return nil, err
+	}
+	buf.Write(rest)
+	return buf.Bytes(), nil
+}
+
+// download reads an entry's content, s.conc chunks at a time.
+func (s *Sync) download(ctx context.Context, e contract.Entry) ([]byte, error) {
+	if e.Kind == contract.EntrySymlink {
+		return []byte(e.Target), nil
+	}
+	parts := make([][]byte, len(e.Chunks))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(s.conc)
+	for i, c := range e.Chunks {
+		g.Go(func() error {
+			r, err := s.deps.Storage.GetBlob(gctx, c.SHA256, nil)
+			if err != nil {
+				return err
+			}
+			// one byte over the chunk's size is enough to see a mismatch
+			parts[i], err = io.ReadAll(io.LimitReader(r, c.Size+1))
+			if cerr := r.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				return contract.Errorf(contract.CodeInternal, "download %s: %v", e.Path, err)
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	buf.Grow(int(e.Size))
+	for _, p := range parts {
+		buf.Write(p)
+	}
+	if int64(buf.Len()) != e.Size {
+		return nil, contract.Errorf(contract.CodeDigestMismatch, "download %s: %d bytes, want %d", e.Path, buf.Len(), e.Size)
+	}
+	return buf.Bytes(), nil
+}

@@ -1,0 +1,442 @@
+package wrapper
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+)
+
+const fakeEnv = "LUNAFOLD_FAKE_CLAUDE"
+
+// TestFakeClaude is the claude the tests run: the test binary started again by a script. It
+// prints its args, READY once its terminal is raw, every byte it reads, and the signals it gets.
+func TestFakeClaude(t *testing.T) {
+	if os.Getenv(fakeEnv) != "1" {
+		t.Skip("helper process for the wrapper tests")
+	}
+	fmt.Printf("ARGS:%s\r\n", strings.Join(flag.Args(), " "))
+	if _, err := term.MakeRaw(0); err == nil {
+		fmt.Print("READY\r\n")
+	}
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+	in := make(chan byte)
+	go func() {
+		b := make([]byte, 1)
+		for {
+			n, err := os.Stdin.Read(b)
+			if n == 1 {
+				in <- b[0]
+			}
+			if err != nil {
+				close(in)
+				return
+			}
+		}
+	}()
+	for {
+		select {
+		case s := <-sigs:
+			fmt.Printf("SIG:%s\r\n", s)
+			if s == syscall.SIGINT {
+				os.Exit(130)
+			}
+			if os.Getenv("LUNAFOLD_FAKE_IGNORE_TERM") != "1" {
+				os.Exit(143)
+			}
+		case b, ok := <-in:
+			if !ok {
+				os.Exit(0)
+			}
+			fmt.Printf("BYTE:%02x\r\n", b)
+			if b == 'q' {
+				os.Exit(3)
+			}
+		}
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+type fakeDaemon struct {
+	mu        sync.Mutex
+	register  func(h contract.WrapperHello) (string, error)
+	hellos    []contract.WrapperHello
+	reports   []contract.WrapperStateReport
+	ids       []string // ids of the reports
+	gone      []string
+	streamErr error // returned once by Stream
+	events    chan [2]string
+}
+
+func (d *fakeDaemon) RegisterWrapper(_ context.Context, h contract.WrapperHello) (string, error) {
+	d.mu.Lock()
+	d.hellos = append(d.hellos, h)
+	fn := d.register
+	d.mu.Unlock()
+	if fn != nil {
+		return fn(h)
+	}
+	return "wrp_1", nil
+}
+
+func (d *fakeDaemon) WrapperState(_ context.Context, id string, r contract.WrapperStateReport) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.reports, d.ids = append(d.reports, r), append(d.ids, id)
+	return nil
+}
+
+func (d *fakeDaemon) UnregisterWrapper(_ context.Context, id string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.gone = append(d.gone, id)
+	return nil
+}
+
+func (d *fakeDaemon) Stream(ctx context.Context, _ string, fn func(string, []byte) error) error {
+	d.mu.Lock()
+	err := d.streamErr
+	d.streamErr = nil
+	d.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	for {
+		select {
+		case ev := <-d.events:
+			_ = fn(ev[0], []byte(ev[1]))
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (d *fakeDaemon) send(name contract.WrapperEventName, data any) {
+	raw, _ := json.Marshal(data)
+	d.events <- [2]string{string(name), string(raw)}
+}
+
+func (d *fakeDaemon) states() []contract.WrapperStateReport {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]contract.WrapperStateReport{}, d.reports...)
+}
+
+type rig struct {
+	d        *fakeDaemon
+	out, err *syncBuffer
+	in       *io.PipeWriter
+	o        Options
+}
+
+func newRig(t *testing.T, args ...string) *rig {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "claude")
+	body := "#!/bin/sh\nexec '" + exe + "' -test.run='^TestFakeClaude$' -- \"$@\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inR, inW := io.Pipe()
+	t.Cleanup(func() { _ = inW.Close() })
+	g := &rig{d: &fakeDaemon{events: make(chan [2]string, 16)}, out: &syncBuffer{}, err: &syncBuffer{}, in: inW}
+	g.o = Options{Args: args, Claude: script, Daemon: g.d, DeviceID: "dev_laptop", DeviceName: "Mac", In: inR, Out: g.out, Err: g.err,
+		Cwd: dir, PID: os.Getpid(), Env: append(os.Environ(), fakeEnv+"=1"), ExitWait: 5 * time.Second,
+		InterruptGrace: 100 * time.Millisecond, ComeBackWait: 5 * time.Second, ComeBackPoll: 10 * time.Millisecond, RetryEvery: 10 * time.Millisecond}
+	return g
+}
+
+func (g *rig) run(ctx context.Context) chan int {
+	done := make(chan int, 1)
+	go func() { done <- Run(ctx, g.o) }()
+	return done
+}
+
+func (g *rig) type_(t *testing.T, s string) {
+	t.Helper()
+	if _, err := g.in.Write([]byte(s)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func waitText(t *testing.T, b *syncBuffer, text string, n int) {
+	t.Helper()
+	waitFor(t, fmt.Sprintf("%q x%d in %q", text, n, b.String()), func() bool { return strings.Count(b.String(), text) >= n })
+}
+
+func exitOf(t *testing.T, done chan int) int {
+	t.Helper()
+	select {
+	case code := <-done:
+		return code
+	case <-time.After(20 * time.Second):
+		t.Fatal("wrapper did not exit")
+		return -1
+	}
+}
+
+func TestRunsClaudeOnAPTYAndPassesTheExitCode(t *testing.T) {
+	g := newRig(t, "--model", "opus")
+	done := g.run(context.Background())
+	waitText(t, g.out, "READY", 1)
+	g.type_(t, "hq")
+	if code := exitOf(t, done); code != 3 {
+		t.Fatalf("exit %d, output %q", code, g.out.String())
+	}
+	out := g.out.String()
+	if !strings.Contains(out, "ARGS:--model opus") || !strings.Contains(out, "BYTE:68") {
+		t.Fatalf("output %q", out)
+	}
+	h := g.d.hellos[0]
+	if strings.Join(h.Argv, " ") != "claude --model opus" || h.SessionID != nil || h.PID != int64(os.Getpid()) || h.Cwd != g.o.Cwd {
+		t.Fatalf("hello %+v", h)
+	}
+	st := g.d.states()
+	if len(st) != 2 || st[0].State != "started" || st[0].ChildPID <= 0 || st[1].State != "exited" || *st[1].ExitCode != 3 ||
+		st[1].ChildPID != st[0].ChildPID {
+		t.Fatalf("states %+v", st)
+	}
+	if len(g.d.gone) != 1 || g.d.gone[0] != "wrp_1" {
+		t.Fatalf("unregistered %v", g.d.gone)
+	}
+}
+
+func TestDaemonDownRunsClaudeDirectly(t *testing.T) {
+	g := newRig(t, "-p", "x")
+	g.d.register = func(contract.WrapperHello) (string, error) { return "", control.ErrDaemonDown }
+	g.o.In = strings.NewReader("q")
+	if code := exitOf(t, g.run(context.Background())); code != 3 {
+		t.Fatalf("exit %d %q %q", code, g.out.String(), g.err.String())
+	}
+	if !strings.Contains(g.err.String(), "not reachable") || !strings.Contains(g.out.String(), "ARGS:-p x") || len(g.d.states()) != 0 {
+		t.Fatalf("direct run: %q %q", g.err.String(), g.out.String())
+	}
+}
+
+func TestStopKeepsTheTerminalAndRestartResumes(t *testing.T) {
+	g := newRig(t, "--resume", "ses_1")
+	done := g.run(context.Background())
+	waitText(t, g.out, "READY", 1)
+	if h := g.d.hellos[0]; h.SessionID == nil || *h.SessionID != "ses_1" {
+		t.Fatalf("hello %+v", h)
+	}
+	g.d.send(contract.WrapperEventBanner, contract.WrapperBannerEvent{Text: "Lunafold: hello there", Level: "info"})
+	waitText(t, g.out, "Lunafold: hello there", 1)
+	g.d.send(contract.WrapperEventLeaseLost, contract.WrapperLeaseLostEvent{SessionID: "ses_1", Holder: contract.DeviceMachine, HolderName: "Cloud box", Reason: "lease_lost"})
+	waitText(t, g.out, "moved to Cloud box", 1)
+	g.d.send(contract.WrapperEventStop, contract.WrapperStopEvent{SessionID: "ses_1", Reason: "lease_lost"})
+	waitText(t, g.err, elsewhereText("Cloud box", "ses_1"), 1)
+	waitText(t, g.out, "SIG:terminated", 1)
+	if st := g.d.states(); len(st) != 2 || st[1].State != "exited" || *st[1].ExitCode != 143 || *st[1].SessionID != "ses_1" {
+		t.Fatalf("states after stop %+v", st)
+	}
+	g.type_(t, "x") // no child: dropped
+	prompt := "go on"
+	g.d.send(contract.WrapperEventRestart, contract.WrapperRestartEvent{SessionID: "ses_1", Args: []string{"--resume", "ses_1"}, Prompt: &prompt})
+	waitText(t, g.out, "ARGS:--resume ses_1 go on", 1)
+	waitText(t, g.out, "READY", 2)
+	g.type_(t, "q")
+	if code := exitOf(t, done); code != 3 {
+		t.Fatalf("exit %d", code)
+	}
+	if strings.Contains(g.out.String(), "BYTE:78") {
+		t.Fatal("input typed while stopped reached claude")
+	}
+	if st := g.d.states(); len(st) != 4 || st[2].State != "started" || st[3].State != "exited" || *st[3].ExitCode != 3 {
+		t.Fatalf("states %+v", st)
+	}
+}
+
+func TestStopKillsAfterExitWaitAndCancelEnds(t *testing.T) {
+	g := newRig(t, "--resume", "ses_2")
+	g.o.Env = append(g.o.Env, "LUNAFOLD_FAKE_IGNORE_TERM=1")
+	g.o.ExitWait = 200 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := g.run(ctx)
+	waitText(t, g.out, "READY", 1)
+	g.d.send(contract.WrapperEventStop, contract.WrapperStopEvent{SessionID: "ses_2", Reason: "stale"})
+	waitText(t, g.err, staleText(cloudMachine, "ses_2"), 1)
+	if st := g.d.states(); len(st) != 2 || *st[1].ExitCode != 128+int64(syscall.SIGKILL) {
+		t.Fatalf("states %+v", st)
+	}
+	cancel()
+	if code := exitOf(t, done); code != 130 {
+		t.Fatalf("exit after cancel %d", code)
+	}
+}
+
+func TestInterruptTypesEscThenSIGINT(t *testing.T) {
+	g := newRig(t)
+	done := g.run(context.Background())
+	waitText(t, g.out, "READY", 1)
+	g.d.send(contract.WrapperEventInterrupt, contract.WrapperInterruptEvent{SessionID: "ses_3"})
+	if code := exitOf(t, done); code != 130 {
+		t.Fatalf("exit %d %q", code, g.out.String())
+	}
+	out := g.out.String()
+	esc, sig := strings.Index(out, "BYTE:1b"), strings.Index(out, "SIG:interrupt")
+	if esc < 0 || sig < esc {
+		t.Fatalf("output %q", out)
+	}
+}
+
+func TestDaemonRestartRegistersAgain(t *testing.T) {
+	g := newRig(t)
+	g.d.streamErr = contract.NewError(contract.CodeNotFound, "unknown wrapper")
+	n := 0
+	g.d.register = func(contract.WrapperHello) (string, error) { n++; return fmt.Sprintf("wrp_%d", n), nil }
+	done := g.run(context.Background())
+	waitFor(t, "second registration", func() bool {
+		g.d.mu.Lock()
+		defer g.d.mu.Unlock()
+		return len(g.d.ids) == 2 && g.d.ids[1] == "wrp_2"
+	})
+	waitText(t, g.out, "READY", 1)
+	g.type_(t, "q")
+	if code := exitOf(t, done); code != 3 {
+		t.Fatalf("exit %d", code)
+	}
+	if g.d.gone[0] != "wrp_2" {
+		t.Fatalf("unregistered %v", g.d.gone)
+	}
+}
+
+func heldBy(device string) error {
+	e := contract.NewError(contract.CodeLeaseHeld, "held")
+	e.Details = map[string]any{"holderDeviceId": device, "holderKind": "acp"}
+	return e
+}
+
+func TestResumeBringsTheSessionBack(t *testing.T) {
+	g := newRig(t, "-r", "ses_9")
+	var mu sync.Mutex
+	broughtBack, polls := "", 0
+	g.d.register = func(h contract.WrapperHello) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if broughtBack == "" || polls < 1 {
+			if broughtBack != "" {
+				polls++
+			}
+			return "", heldBy("dev_machine")
+		}
+		return "wrp_9", nil
+	}
+	var asked string
+	g.o.Ask = func(q string) bool { asked = q; return true }
+	g.o.BringBack = func(_ context.Context, sid string) error { mu.Lock(); broughtBack = sid; mu.Unlock(); return nil }
+	done := g.run(context.Background())
+	waitText(t, g.out, "READY", 1)
+	g.type_(t, "q")
+	if code := exitOf(t, done); code != 3 {
+		t.Fatalf("exit %d %q", code, g.err.String())
+	}
+	if asked != bringBackQuestion || broughtBack != "ses_9" || len(g.d.hellos) != 3 || !strings.Contains(g.out.String(), "ARGS:-r ses_9") {
+		t.Fatalf("asked %q, brought back %q, hellos %d", asked, broughtBack, len(g.d.hellos))
+	}
+	if g.d.ids[0] != "wrp_9" {
+		t.Fatalf("state reported for %v", g.d.ids)
+	}
+}
+
+func TestResumeRefusals(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		ask  bool
+		want string
+	}{
+		{"declined", heldBy("dev_machine"), false, elsewhereText(cloudMachine, "ses_5")},
+		{"cloud mode", contract.NewError(contract.CodeModeForbids, "cloud"), true, cloudModeText},
+		{"own agent busy", heldBy("dev_laptop"), true, "busy in Lunafold on this laptop"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			g := newRig(t, "--resume=ses_5")
+			g.d.register = func(contract.WrapperHello) (string, error) { return "", c.err }
+			g.o.Ask = func(string) bool { return c.ask }
+			called := false
+			g.o.BringBack = func(context.Context, string) error { called = true; return nil }
+			if code := exitOf(t, g.run(context.Background())); code != 1 || called || !strings.Contains(g.err.String(), c.want) {
+				t.Fatalf("exit %d, bring-back %v, %q", code, called, g.err.String())
+			}
+			if len(g.d.states()) != 0 {
+				t.Fatal("claude started")
+			}
+		})
+	}
+}
+
+func TestResumeWhileRouterOfflineRunsAnyway(t *testing.T) {
+	g := newRig(t, "--resume", "ses_6")
+	g.d.register = func(h contract.WrapperHello) (string, error) {
+		if h.SessionID != nil {
+			return "", contract.NewError(contract.CodeUnavailable, "offline")
+		}
+		return "wrp_6", nil
+	}
+	done := g.run(context.Background())
+	waitText(t, g.out, "READY", 1)
+	g.type_(t, "q")
+	if code := exitOf(t, done); code != 3 || !strings.Contains(g.err.String(), "could not check") {
+		t.Fatalf("exit %d %q", code, g.err.String())
+	}
+}
+
+func TestResumeID(t *testing.T) {
+	for args, want := range map[string]string{
+		"--resume ses_1": "ses_1", "-r ses_2": "ses_2", "--resume=ses_3": "ses_3", "-r": "", "-r --model": "", "--model x": "",
+		"-c": "", "--print --resume ses_4 hi": "ses_4",
+	} {
+		if got := ResumeID(strings.Fields(args)); got != want {
+			t.Errorf("%q: %q, want %q", args, got, want)
+		}
+	}
+}

@@ -1,0 +1,542 @@
+# Decisions and deviations
+
+Each decision has an id that other files cite (`D-n`), the rule, the reason and the sources. **Deviation** names the
+earlier text a decision overrides. Precedence: docs/PLAN.md sets scope; docs/DESIGN.md §16 decisions are followed;
+elsewhere research (docs/research/*.md, retrieved 2026-12-16) beats the brief. "research x.md" means
+docs/research/x.md.
+
+## 1. Conventions and protocol
+
+- **D-1 Protocol v1, additive only.** Later v1 releases may only add optional fields, message types, event types, error
+  codes and enum values. Readers ignore unknown fields and unknown message and event types, and map unknown enum
+  values to the documented fallback. A breaking change needs `/v2` routes and `protocol: 2`. Why: eight builders ship
+  separately, and laptops, machines and routers update at different times. Source: task brief; README.md §2.
+- **D-2 Ids.** `<prefix>_<ulid>` (README.md §4); agent namespaces `agt_<kind>`; Claude session ids stay Claude's
+  UUIDs. Why: time-sortable, readable in logs, generated offline by any device.
+- **D-3 Time, units, casing.** Integer epoch milliseconds (UTC); units in names (`Ms`, `S`, `Days`, `Bytes`, `Gb`);
+  JSON keys camelCase; enum values and error codes snake_case. Why: one rule for Go, TypeScript and SQL.
+- **D-4 Secret formats.** Tokens and codes: type prefix (`lfd_`, `lfa_`, `lfb_`, `lfs_`, `lfe_`) + 43 base64url
+  characters (256 bits). App passwords: `lfp-` + 7 groups of 4 Crockford base32 characters (140 bits), typeable on a
+  phone. Only SHA-256 hashes are stored. Why: prefixes allow secret scanning and catch a token pasted into the wrong
+  place; long random values make a fast hash safe. Source: auth.md §1.
+- **D-5 One error format.** `{"error": {code, message, retryable, retryAfterMs?, details?}}`, one HTTP status per code,
+  one code space for HTTP, WebSocket errors and device warnings. Source: files-api.md §3.
+
+## 2. Router and platform
+
+- **D-6 Workers Paid is the supported plan; Free works with caps.** `LUNAFOLD_PLAN` selects the Free column of
+  config.md §9 (WebDAV PUT ≤ 8 MiB; 900 blob checks, chunk reads and zip reads per request). Why: Free allows 10 ms CPU
+  and 1000 internal subrequests per request, 100,000 DO rows written and 100,000 requests per day. Source: DESIGN
+  §16.1; research cloudflare.md.
+- **D-7 One SQLite Durable Object.** `Control`, reached with `env.CONTROL.getByName("control")`, declared through
+  `migrations` (`new_sqlite_classes`), with a compact schema (DESIGN §16.1) so a 100k-file first sync fits Free's
+  daily row quota. Why: one consistency point for leases, commits, locks and events. Source: research cloudflare.md.
+- **D-8 Routing.** WebSocket upgrades and `/dav/*` are routed before any framework; no Hono 5; `run_worker_first` for
+  `/v1/*`, `/dav`, `/dav/*`, `/share-target`. Source: DESIGN §16.14; research cloudflare.md.
+- **D-9 Hashing and chunks.** Devices and browsers hash and chunk; R2 checks each chunk's `sha256` on put; only WebDAV
+  bodies are hashed in the Worker. One chunk up to `singleChunkMaxBytes`, FastCDC up to `largeFileThresholdBytes`, fixed
+  `chunkMaxBytes` chunks above that and for Worker and browser writers; no multipart. Why: DESIGN §16.2; content-defined
+  chunks keep edits inside large files cheap; fixed chunks keep Worker and browser CPU flat. Source: state.md §2.3.
+  **Superseded in part by D-76:** no FastCDC; every writer uses fixed chunks above `singleChunkMaxBytes`.
+- **D-10 Free heartbeats.** Constant ping/pong frames answered by the WebSocket auto-response; presence reads the
+  auto-response timestamp. Why: heartbeats never wake the DO or write rows. Source: research cloudflare.md; stream.md §3.
+- **D-11 Explicit lease renewal.** Holders send `lease.renew` with every held `{sessionId, epoch}` each
+  `leaseRenewIntervalMs`; the reply gives `ok` and `expiresAt` per lease. **Deviation:** DESIGN §7 "renewed by the
+  holder's heartbeats". Why: auto-response heartbeats never run DO code (D-10), so they cannot renew, and a holder needs
+  a per-lease answer to fence on. Source: research cloudflare.md; modes.md §5.5.
+- **D-12 Self-fencing.** A holder stops driving at `sentAt` of its last acknowledged renewal + `leaseTtlMs` −
+  `selfFenceMarginMs`, on a clock that runs during sleep; after a wake every lease stays suspended until a renewal
+  confirms it. Why: a laptop waking after expiry must never write over the machine's work. Source: DESIGN §7, §15;
+  modes.md §5.5.
+- **D-13 Grants count from the ack.** `expiresAt = ackReceivedAt + leaseTtlMs`; an unacknowledged grant is withdrawn
+  after `leaseGrantAckTimeoutMs` and granted again with epoch + 1. Why: a grant lost in a reconnect must not block a
+  session for a whole TTL. Source: modes.md §5.2–§5.4.
+- **D-14 Late writes by the last holder.** While no lease is held, the last holder may still commit session files and
+  events for its epoch; anyone else gets `409 stale_epoch`. Why: lazy files are uploaded after a release (DESIGN
+  §16.9). Source: modes.md §5.3; state.md §13.4.
+- **D-15 Canonical and ephemeral events.** Streaming chunks are ephemeral (memory only, `ephemeralEventTtlMs`);
+  canonical events are stored under keys that follow the adapter's ids, so live and transcript-derived copies dedupe;
+  rewritten transcripts emit `retract`. Source: DESIGN §16.8; stream.md §8.
+- **D-16 Replay and retention.** One `session.subscribe` replays at most `replayMaxEvents` (more → HTTP pages); stored
+  events are kept `sessionEventRetentionDays` after the last activity; the transcript stays the full record. Why:
+  bounded DO storage and replay time. Source: stream.md §6, §9.
+- **D-17 Prompt queue in the DO.** At most `promptQueueMax` per session, delivered at least once to the holder and
+  deduplicated by `promptId` and `turn.started`. Why: prompts survive handoffs and machine starts. Source: modes.md §7.
+- **D-18 Terminal sessions are read-only from the phone.** Prompts to a session attached to a terminal answer `409
+  open_in_terminal`; a wrapped TUI can be interrupted; prompt injection is COULD. Why: a running TUI never reloads its
+  transcript, so a second writer would fork the session. Source: DESIGN §16.9; research claude-state.md; handoff.md §10.
+
+## 3. Agents
+
+- **D-19 Hand-written ACP client.** Go JSON-RPC over stdio, ACP v1, stable features of schema-v1.39.0 only;
+  `clientCapabilities` without fs or terminal delegation (Claude reads, writes and runs commands itself), with form
+  elicitation, compaction and notices. Source: DESIGN §16.11; research acp.md; agents.md §2.4.
+- **D-20 Resume by `session/resume`.** No replay; `-32002` → pull, re-materialize, retry up to `resumeRetryCount`
+  times; `session/load` is not used (it replays the whole history). Source: research acp.md (adapter 0.118.1).
+- **D-21 Continuation after a cut turn.** First `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` (documented for SDK mode only);
+  without a built-in continuation within `continuationDetectMs`, Lunafold's own prompt (exact text in handoff.md §11).
+  Source: DESIGN §16.10; research claude-state.md.
+- **D-22 Claude Code versions.** The adapter always runs the installed `claude` through `CLAUDE_CODE_EXECUTABLE`
+  (floor `claudeCodeMinVersion` 2.1.327). The image ships 2.1.347, the version paired with the adapter's SDK 0.3.347;
+  the machine installs the laptop's exact version into `/data/claude/<version>/` before it runs a session. Why: the
+  transcript format changes between versions, and adapter issues #1019 and #1319 came from version skew. Source:
+  DESIGN §16.10; research acp.md, fly.md §5.1.
+- **D-23 Adapter install.** `--omit=optional --ignore-scripts`: the dependency tree declares no install scripts
+  (`npm view`, 2026-12-16), and omitting optional packages avoids a second ~313 MB `claude`. Source: research fly.md
+  §5.1; agents.md §2.1.
+- **D-24 TUI integration.** Hooks SessionStart, UserPromptSubmit, PreToolUse, PermissionRequest, Stop, StopFailure,
+  Interrupt, SessionEnd and Notification run `lunafold hook <Event>`; the `lunafold claude` wrapper restarts the TUI on
+  handoff; a stale TUI is told to exit and run `lunafold claude --resume <id>`. Source: DESIGN §16.9; research
+  claude-state.md; agents.md §4.
+- **D-25 Agent credentials.** Exactly one per machine; with both present the runner keeps the OAuth token and reports
+  `multiple_credentials` (an API key would take precedence and bill per token). Set and changed only from the laptop
+  CLI, straight into Fly secrets with its own app-scoped token; never through the router or the phone. Source: DESIGN
+  §16.12; research acp.md, fly.md implication 10.
+
+## 4. Agent state
+
+- **D-26 Which sessions sync.** Sessions in a space that are active, modified within `sessionRecentDays` or pinned:
+  resume set first, the rest lazily with size warnings; older ones on demand while the laptop is online. Claude's own
+  cleanup never propagates as a delete. Source: DESIGN §16.7; state.md §13.3.
+- **D-27 Allowlisted agent files.** Only the files in state.md §13.2 sync; `~/.claude/sessions/` and `.superseded` and
+  `.orphaned` copies stay local. Why: `projects/` reaches many GB; unlisted files can hold secrets or machine state.
+  Source: research claude-state.md.
+- **D-28 Credential env entries are dropped whole.** A `settings.json` `env` entry with a credential or secret-looking
+  name or value is removed, name and value; `config/redactions.json` lists the names. **Deviation:** DESIGN §5 "names
+  kept, values redacted". Why: a kept name with a placeholder value would be exported on the other device and break its
+  login (`ANTHROPIC_API_KEY` wins over `CLAUDE_CODE_OAUTH_TOKEN`). Source: research acp.md; state.md §14.1, §14.4.
+- **D-29 Transcripts are not redacted.** Only the config class is sanitized. Why: transcripts must stay byte-exact for
+  resume, event-key dedupe and append detection, and go only to the owner's bucket. Source: state.md §14.
+  **Narrowed by SEC-2 (§11):** canonical events are redacted before they leave the device (stream.md §8.7), file-history
+  backups of never-synced paths stay local (state.md §13.2), and the device's own secrets are replaced in uploads;
+  transcripts themselves stay byte-exact.
+- **D-30 Path tokens and path modes.** Device paths become `@@LF_SPACE:<id>@@`, `@@LF_CLAUDE_CONFIG@@`, `@@LF_HOME@@`,
+  `@@LF_TMP@@` (escape `@@LF_ESC@@`), line by line and losslessly. The machine defaults to `mirror` (per path, for paths
+  under `/Users/`), `rewrite` for tests. The temp root keeps a different uid (Mac user vs 1000), so a handoff does not
+  make every path byte-identical. Source: DESIGN §5; research claude-state.md; state.md §15; machine.md §1.3.
+- **D-31 Lease-fenced session uploads.** Session files commit only with the current epoch from the holder or last
+  holder; anything else goes to `conflicts/sessions/<sid>/<deviceName>-<UTC>/`. Source: DESIGN §16.9; state.md §13.4.
+- **D-32 Sessions are found by scanning.** Existing transcripts are located by scanning `projects/*/<sid>.jsonl`; the
+  `enc` rule (state.md §16) is computed only to place a materialized session. Why: the encoding has edge cases (a
+  200-character cap with a hash suffix, a different Linux fallback). Source: research claude-state.md.
+
+## 5. Files
+
+- **D-33 Conflict copies.** `<stem> (conflict from <deviceName> <YYYY-MM-DD> <HHMMSS>)<ext>`, UTC, announced as
+  `files.conflict`. Why: the same name on every device in any time zone, and on every retry. Source: state.md §8.
+- **D-34 Case collisions refused.** In case-insensitive spaces, two names that differ only in case fail with `409
+  case_conflict`. Why: on case-insensitive APFS the second file would overwrite the first. Source: state.md §5.3.
+- **D-35 Mass-delete guard.** Commits over the threshold are stored and applied only on the owner's confirmation;
+  rejection or expiry restores the files on the device. Source: DESIGN §15; state.md §9. **Extended by D-85:** the
+  threshold counts over `massDeleteWindowMs` per writer, and overwrites by web, app-password and machine writers have
+  their own guard.
+- **D-36 `.git` authority.** No conflict copies inside `.git`: the device holding a lease of a session in that worktree
+  (else the laptop) re-commits its version; the other device takes the remote one and keeps its own file in local
+  `.git/lunafold-conflicts/<UTC>/`. **Deviation:** DESIGN §4 "the loser's version stays in history" (left open for this
+  phase): a rejected commit never reaches history, so the loser's file is kept locally. Source: state.md §12.
+  **Superseded by D-77:** the router names the git authority, and the loser's refs go to `refs/lunafold/conflicts/…`.
+- **D-37 "Allow always" stays on the machine.** When config syncs to the machine, its own `permissions.allow`, `deny`,
+  `ask` and `additionalDirectories` entries are kept and unioned with the laptop's. Why: approvals chosen while running
+  in the cloud must survive the next config sync. Source: state.md §14.1.
+- **D-38 One lock record.** Syncer locks, editor "editing" locks (informational, never blocking agent syncs) and WebDAV
+  locks share the state.md §11 record. Source: DESIGN §16.3, §16.5.
+- **D-39 Application-level history.** Versions, restore, recently deleted and GC live in the DO over content-addressed
+  blobs. Why: R2 has no bucket versioning; this is how PLAN's "R2 with versioning" is met. Source: research
+  cloudflare.md; state.md §7.
+- **D-40 Zip downloads.** Stored entries, CRC-32 from the index, ZIP64, exact `Content-Length`. Why: no compression CPU
+  in the Worker, known length, reads bounded by `zipMaxChunkReads`. Source: files-api.md §9.2.
+
+## 6. WebDAV and phones
+
+- **D-41 Implied base for PUT.** `If-Match` → `If-None-Match: *` → the lock's `baseEtag` → the version last served to
+  that app password (`seen`) → any. A stale base saves a conflict copy (`201` with `Location`). `seen` is recorded on
+  GET and LOCK, not PROPFIND (a listing does not give the app the content, and it would cost a row per entry). Source:
+  DESIGN §16.3; webdav.md §6.
+- **D-42 Lock-null resources.** LOCK on an unmapped URL creates only a lock record; nothing remains without a PUT.
+  **Deviation:** RFC 4918's SHOULD to create an empty resource (litmus checks only the `201`). Source: webdav.md §7.3.
+- **D-43 URL layout.** `/dav/<davName>/<path>`, one collection per space; MOVE or COPY across spaces answers `502`.
+  Source: webdav.md §2, §7.
+- **D-44 Phone apps.** iOS: Owlfiles, FE File Explorer, WebDAV Manager (File Provider apps, so Office and PDF apps
+  save in place); Android: Owlfiles, DAVx⁵. **Deviation:** PLAN's examples Documents and Solid Explorer work only
+  inside their own app. Source: DESIGN §16.5; research webdav-mobile.md.
+- **D-45 Open in app.** No Office URI schemes (they need Microsoft's WOPI program); Android receives edits through the
+  installed page as a Web Share Target; everywhere download and "replace with new version"; editor CodeMirror 6.
+  Source: DESIGN §16.5; files-api.md §11.
+- **D-46 User content isolation.** Downloads are attachments; an allowlist renders inline with `Content-Security-Policy:
+  sandbox` and `nosniff`. Source: DESIGN §16.6; auth.md §9; files-api.md §9.1.
+- **D-47 Domain and User-Agent.** workers.dev by default; an optional custom domain, recommended when Browser Integrity
+  Check answers 1010 to a WebDAV app; Lunafold's Go clients send `lunafold/<version> …` (stream.md §1). Passkeys are
+  bound to the host. Source: DESIGN §16.4; research cloudflare.md.
+
+## 7. Auth
+
+- **D-48 Passkeys.** RP ID = router host; resident key and user verification required; algorithms −8, −7, −257;
+  `@simplewebauthn/server` 14.2.1. Source: auth.md §2; research cloudflare.md.
+- **D-49 Web sessions.** Cookie `__Host-lf_session`, sliding `webSessionTtlDays`; non-GET requests need the expected
+  `Origin` and `Lunafold-Request: 1`. Source: DESIGN §15; auth.md §5, §8. **Superseded in part by D-82** (7-day idle,
+  30-day absolute lifetime).
+- **D-50 Bootstrap and recovery.** Only the SHA-256 of a one-time bootstrap token is a Worker secret; recovery sets a new
+  hash and calls bootstrap with `recover: true`, which revokes admin tokens. Source: auth.md §6.
+- **D-51 App passwords.** One per app or device, optionally limited to spaces and read-only; HTTP Basic, realm
+  "Lunafold"; failures limited per IP. Source: PLAN; auth.md §7, §10.
+- **D-52 Admin token scope.** CLI and setup only: no WebSockets and no space files (the laptop has its device token).
+  Source: auth.md §4, §12. **Extended by D-79:** admin tokens are short-lived and never stored.
+
+## 8. Machine
+
+- **D-53 Base image.** `node:24-trixie-slim`, pinned by digest. **Deviation:** DESIGN §10 "Debian bookworm-slim + Node
+  22". Why: bookworm's regular security support ended 2026-07-11, its Python 3.11 cannot take numpy 2.5, Node 22 ends
+  2027-04-30. Source: DESIGN §16.13; research fly.md §5.2.
+- **D-54 Sizes.** small = shared-cpu-2x 4096 MB ($0.0353/h), medium = performance-2x 4096 MB ($0.0917/h), large =
+  performance-4x 8192 MB ($0.1833/h), `iad` prices. **Deviation:** DESIGN §10's 2 GB small, below Claude Code's 4 GB
+  minimum. Source: DESIGN §16.13; research fly.md §4.
+- **D-55 Volume.** A `flyVolumeSizeGb` (10 GB) `/data` volume, at most 5 GB on Fly's Free plan, holds a disposable blob
+  cache, Claude versions and logs; trees stay on the rootfs. **Deviation:** research advised no volume by default;
+  DESIGN §16.13 chose one so cold starts don't re-download everything. Source: research fly.md §1.8.
+- **D-56 Scale to zero.** `restart: on-failure` (3 retries); the runner exits 0 after `idleExitS`, which stops the
+  machine; no suspend (it needs ≤ 2 GB RAM). Source: DESIGN §16.13; research fly.md §3.
+- **D-57 Fly tokens.** Setup's org token is used once and never stored; it mints two app-scoped deploy tokens, the
+  Worker's `FLY_API_TOKEN` and the laptop's `fly-app-token`. Source: DESIGN §16.13; research fly.md §2.
+  **Superseded by D-80:** one deploy token with an explicit expiry for the Worker; no Fly token on the laptop.
+- **D-58 Region.** The non-deprecated region nearest to Fly's `nearest` answer (today `fra iad lhr nrt sin sjc`),
+  owner-overridable. Source: DESIGN §16.13; research fly.md §1.9.
+- **D-59 Fly plan asked at setup.** The Machines API shows no plan, so setup asks and stores `FLY_PLAN`; `free` hides
+  performance sizes, caps the volume at `flyFreeVolumeMaxGb` and warns about the 5-minute runtime cap without a card.
+  Source: research fly.md §3–§4; machine.md §3.3.
+- **D-60 Own machine.** Docker, `--restart unless-stopped`, env file mode 0600, named volume, `LUNAFOLD_IDLE_EXIT=0`;
+  the one-liner carries only an enrollment code; secrets travel over SSH stdin or a local prompt. Source: DESIGN
+  §16.13; research fly.md §6.
+- **D-61 Image runtime.** User `luna` (uid 1000; never root: Claude rejects bypass as root and the adapter clamps it),
+  `tini -s -g`, `DISABLE_UPDATES=1`, managed setting `cleanupPeriodDays: 3650`. Source: research fly.md §5.1, §5.4,
+  acp.md. **Superseded in part by D-81:** the runner runs as root; Claude and every agent child still run as `luna`.
+- **D-62 Releases.** One version for the binary, image, npm package and router bundle; darwin and linux archives with
+  `SHA256SUMS` on GitHub Releases, checked by setup. Source: owner decisions in the task brief; architecture.md §4.2.
+- **D-63 Defaults.** Every DESIGN §15 value is kept; config.md §9 adds the limits DESIGN did not name. Source: DESIGN
+  §15.
+- **D-64 Priorities.** MUST covers the demo loop (PLAN "Launch": phone → laptop closes → keeps going → laptop opens →
+  back), safety (PLAN "Safety") and every PLAN "Access everywhere" item that needs no third-party app; the tray, the PTY
+  wrapper, token rotation and the Android share target are SHOULD, because the CLI and the web page cover their
+  functions. Source: PLAN; README.md §6.
+
+## 9. Open questions
+
+None blocks a MUST path; each has a fallback.
+
+1. macOS sleep: how long the daemon may delay sleep after the will-sleep notification was not verified;
+   `sleepFlushBudgetMs` must be measured (A3). Fallback: the lease expires (handoff.md §4).
+2. Whether Go's monotonic clock advances during macOS sleep was not verified. Fallback: leases are suspended after
+   every wake until a renewal confirms them (D-12).
+3. Whether `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` continues a turn through the adapter without a prompt is unverified.
+   Fallback: Lunafold's prompt; E2E checks that no turn runs twice (agents.md §3.7).
+4. A PermissionRequest hook that waits for the phone alongside the terminal's own dialog must be tested before
+   "approve from phone" is promised for terminals (agents.md §4).
+5. Adapter issues #1019 (a TUI-created session resumed through the adapter lost its history) and #1319 (user settings
+   dropped with the bundled binary) are unconfirmed for 0.118.1 with matched versions; E2E tests both.
+6. WebDAV methods, chunked bodies and `Expect: 100-continue` through Cloudflare's edge, and which User-Agents BIC blocks
+   on workers.dev, are undocumented. Fallback: custom domain; deploy smoke test (webdav.md §11).
+7. Free-plan DO CPU (10 ms or 30 s) and how WebSocket messages count against 100,000 requests/day are ambiguous;
+   Free caps may need tightening after measurement.
+8. `@simplewebauthn/server` 14.2.1 under workerd was checked by reading code only; passkeys inside an iOS Home Screen
+   web app have no primary source. Fallback: use the page in Safari.
+9. PDF inline preview under `sandbox` must be tested (B2). Fallback: attachment (files-api.md §9.1).
+10. Terms: whether storing the owner's own setup token as a machine secret and driving Claude Code through the adapter
+    counts as individual use is not settled by Anthropic's docs; the README states the caveat (owner decision).
+11. Fly: whether revoking the org token revokes the derived deploy tokens is undocumented (setup must not advise it);
+    a deploy token's rights to set secrets and update machines are not live-tested.
+12. Cold start: start time of a ~2 GB image on a fresh host and re-materialization at Fly's disk limit (16 MiB/s on
+    shared-cpu-2x) are unmeasured against `machineStartTimeoutMs` and `handoffSyncTimeoutMs`.
+13. Image: npm versions of `docx` and `pptxgenjs` were not verified (C1 pins them); the real image size must be
+    measured.
+14. Third-party WebDAV apps: LOCK and `If-Match` use, Office save-back through File Provider apps, and SAF `rw` mode
+    are unverified end to end (research webdav-mobile.md).
+15. Claude's transcript format is internal and changes between versions; the tailer and the tokenizer depend on it
+    (mitigated by D-22 and version-skew warnings).
+16. `permission.resolved` with `by: runner` (the runner cancels a pending request) has no listed emitter in stream.md
+    §8.3; the schemas accept any device as its writer.
+17. The synthetic root directory entry (`stat` of `""`) has no writer in state.md; the FilesService fake uses
+    `deviceId: "router"`, `deviceName: "Lunafold"`, which B1 should confirm.
+18. The fakes are partial. The Go `Storage` fake now models the commit order, epoch fencing, never-synced and agent
+    layout rules, case folding, `parent_not_dir`, the windowed mass-delete guard and per-writer idempotency (IM-8), but
+    not protected paths, the mass-change and recent-other-writer guards, budgets or blob presence. The TS `FilesService`
+    fake models never-synced and protected paths, step-up, `parent_not_dir` and lock tombstones, but not budgets.
+    Builders test the rest against the real implementations.
+19. Go types do not check patterns or ranges, so only Ajv (`contracts/ts`) rejects the `invalid-*` examples; the Go
+    conformance test checks names, required and nullable fields, enums, defaults and round trips of the valid examples.
+20. Owner decision (SEC-2 item 6): PLAN.md promises "never synced: logins and secrets", but agent transcripts and
+    `tool-results/` keep whatever a tool printed (D-29). README.md §7 now states this; the owner decides whether PLAN
+    changes its wording and whether agent state gets client-side encryption (claude-state.md implication 8).
+21. Owner action (SEC-13): register the npm name `lunafold` (today `npm view lunafold` answers E404) under a 2FA account
+    before anyone else does, and configure trusted publishing.
+22. Keychain access control (SEC-4): whether a code-signed binary with a Keychain ACL (or the data-protection keychain)
+    can keep other processes of the same user from reading the device token was not verified; until then any process
+    of the user can read it (config.md §2).
+23. Fly token attenuation (SEC-12): the caveat set that limits a deploy token to one app's machines and secrets was not
+    verified against Fly's docs; attenuation stays SHOULD, the expiry is MUST (machine.md §3.1).
+24. Spend limits: no Cloudflare or Fly API to set a spending cap was verified; setup only points to the dashboards
+    (config.md §4). `usage_update.cost` as the source of `apiSpendDailyMaxUsd` is unverified for claude-agent-acp
+    0.118.1 (modes.md §11).
+25. macOS dark wakes (CR-36): the API that tells a dark wake from a full wake was not verified; modes.md §2 claims
+    presence only after a full wake (display on or user activity), and a dark wake may sync without claiming it.
+26. Whether uid 1000 inside a Fly Machine can reach `/.fly/api` (machine.md §1.2) must be tested by C1; if it can, the
+    agent can call the Machines API with the machine's own identity.
+27. Worker hashing on Free (IM-22): whether `node:zlib` `crc32` exists in workerd and whether hashing an 8 MiB WebDAV
+    body fits the Free CPU limit are unmeasured; webdav.md §8 gives the fallback (pure-JS CRC-32, lower cap).
+28. HTTPS (SEC-23): "Always Use HTTPS" is a zone setting, so setup can turn it on only for a custom domain; whether
+    workers.dev answers plain `http:` at all was not verified. Either way the Worker answers `http:` under `/dav` with
+    `403` and revokes an app password sent over it (webdav.md §1).
+29. CR-38 (partial): after `machine_insufficient_capacity` the router shows a fix; it does not re-create the volume and
+    machine in another place, because that needs create rights the Worker's attenuated token should not have (SEC-12)
+    and a new `FLY_MACHINE_ID`, which is a Worker var (machine.md §3.5).
+
+## 10. Schemas, types and seams (schema agent, 2026-12-17)
+
+- **D-65 Closed writer schemas.** `contracts/schema/*.json` are JSON Schema 2020-12 with `$id` base
+  `https://schema.lunafold.invalid/v1/` (a placeholder, not a real host). They describe what v1 writers send: every
+  object is closed with `unevaluatedProperties: false`, so tests catch unknown and misspelled fields; readers still
+  ignore unknown fields and types (D-1). Each file's root is an `anyOf` of its documents; examples are
+  `contracts/examples/<file>/<Def>[.<label>].json`, and `invalid-…` ones must fail. `if`/`then`/`else` sit inside
+  `allOf`, because Ajv 8.20.0 rejected valid examples when they sat next to a root `$ref`. Source: task brief; README.md §2.
+- **D-66 Vendored ACP schema.** `contracts/schema/vendor/acp-schema-v1.39.0.json`, byte-identical to the
+  `schema-v1.39.0` release asset and to docs/research/acp-schema.json (sha256
+  `db91ef5f4f7b2d3ef00be47ecc0ce0ae8212a54e4f7b4b657ae08a86a85b7079`); Lunafold's ACP-shaped fields `$ref` its `$defs`.
+  **Deviation:** stream.md named `contracts/schema/acp/schema-v1.39.0.json`.
+- **D-67 `upgrade_required` (426).** A plain HTTP request to a WebSocket route gets `426 upgrade_required`.
+  **Deviation:** stream.md §1 and files-api.md §3.2 gave `bad_request` both 400 and 426, against D-5.
+- **D-68 Shape gaps closed.** `welcome.heads` is a `{namespace: seq}` map like `hello.heads`; `hello.pathMode` is null
+  from laptops; `lease.revoke.deadlineMs` is null for `turn_end`; `DeviceRuntimeStatus.warnings: [Warning]` (files-api.md
+  §3.2 put device warnings in `device.status`, which had no field); `Lock.token` is null in others' listings (as
+  files-api.md §8.6 said); `Settings.machineRegion` is null without a Fly machine; `EventsPage.firstSeq`/`lastSeq` are 0
+  when empty; `turn.started`, `permission.requested` and `elicitation.requested` may carry `truncated` (§8.7 cuts any
+  event); `CanonicalEventInput` is CanonicalEvent without `seq`, `deviceId`, `epoch`; event-key hashes are over the
+  logical line without its newline; `id` appears only in request messages; namespace ids use the Crockford ULID class;
+  bootstrap with `recover: true` needs only `laptop` and returns `machine: null` and the first space. Source: writing
+  the schemas and examples.
+- **D-69 New-session handshake.** `session.create` carries `agentModeId` (accepted by `POST /v1/sessions` but carried
+  nowhere); the device applies it with ACP `session/set_mode` after `session/new`. The lease granted with
+  `session.create` is keyed by the `requestId` until `session.register {requestId}` re-keys it to the agent's session
+  id, keeping `epoch` and `expiresAt`, because the id exists only after `session/new`. Source: stream.md §5, files-api.md
+  §10.3.
+- **D-70 Lock base follows the holder.** A commit that changes a lock's root with its token in `options.lockTokens`
+  moves `baseEtag` to the new etag and ends lock-null, so a WebDAV client that saves twice under one lock does not
+  conflict with its own first save (implied base, webdav.md §6). Source: state.md §11.1.
+- **D-71 Force is the owner's; admin tokens reach no files.** Commit and lock-release `force` are for web sessions
+  only. Admin tokens cannot commit or touch space files (files-api.md §2, auth.md §12, D-52), and only devices reach
+  agent namespaces; FilesService answers `forbidden`. **Deviation:** state.md §4.1 allowed owner and admin principals.
+- **D-72 TypeScript seams.** The FilesService caller is `FilesPrincipal` (files-api.md §4 `Principal` is the wire
+  shape); every FilesService method returns a Promise, `caps()` included; `locks.release` takes `opts.force`;
+  MachineProvider setup members are typed in `MachineProviderSetup` (`contracts/ts/src/machine-provider.ts`); the
+  control socket's `PUT /v1/mode` returns the router's `ModeResponse`. Source: webdav.md §12, machine.md §2, config.md
+  §3.
+- **D-73 One name per shape.** files-api.md §16 names the def of every HTTP body; WebSocket messages are `<Type>Msg`
+  defs; TypeScript (`contracts/ts/src/index.ts`) and Go (`app/internal/contract`) use the same names, Go with
+  initialisms (`ID`, `URL`). The conformance tests check names, enums, error codes and the config.md §9 defaults in
+  both languages.
+- **D-74 Go seams.** `app/internal/contract/seams.go` is authoritative for argument types. Changes to architecture.md
+  §5: `Index` and `Changes` take option structs (the feed pages by `since`, it has no cursor); `Locks` takes a prefix;
+  `Syncer` takes `GuardResolvedMsg`/`LockChangedMsg`; `AgentStateSync` gains `OnHead` and `Status` (agent-namespace
+  heads and status belong to A2); `FlushResult.Transcript` is a `*TranscriptRef` (`EntryRef` did not exist);
+  `KnownKeys` returns `EventKeyInfo` so a new holder can tell changed events from known ones; new §5.10 seams. The
+  brief's "StorageClient" and "StateCapture" are `Storage` and `AgentStateSync`. Source: task brief.
+- **D-75 Pinned toolchains and modules.** Go module `github.com/hazemdawahi/lunafold/app`, `go 1.27.5`. Third-party
+  modules builders need are pinned through `app/internal/tools/tools.go` (build tag `tools`), each checked on
+  proxy.golang.org: `github.com/coder/websocket` v1.8.16, `github.com/fsnotify/fsnotify` v1.10.1,
+  `github.com/creack/pty` v1.1.24, `fyne.io/systray` v1.12.2, `github.com/zalando/go-keyring` v0.2.9,
+  `github.com/go-git/go-git/v5` v5.19.5 (gitignore matching), `go.etcd.io/bbolt` v1.5.1, `golang.org/x/{text v0.45.0,
+  term v0.49.0, sys v0.51.0, sync v0.25.0, mod v0.44.0}` (the `github.com/PlakarKorp/go-cdc-chunkers` pin was removed
+  with D-76). No ACP SDK: the client is hand-written. `contracts/ts` devDependencies (exact): vitest 5.1.2, typescript
+  7.0.2, ajv 8.20.0, ajv-formats 3.0.1. Source: proxy.golang.org, npm registry.
+
+## 11. Contracts review round (2026-12-17)
+
+Inputs: docs/reviews/contracts-correctness.md (CR), contracts-implementability.md (IM) and contracts-security.md
+(SEC). Every blocker and major finding was applied, and so was every minor one, except for the parts §11.2 rejects
+with a reason. Contract text cites the finding id where it changed.
+
+### 11.1 Decisions
+
+- **D-76 One chunking profile.** A file up to `singleChunkMaxBytes` is one chunk; a larger file is cut into fixed
+  `workerChunkBytes` (4 MiB) chunks by every writer, so the same bytes always give the same `contentId` and ETag
+  (IM-2). **Deviation:** D-9 and DESIGN §16.2 (FastCDC for laptop files); the `go-cdc-chunkers` pin is removed. Why:
+  content ids must not depend on the writer; appends still re-upload only the last chunk. Source: state.md §2.3.
+- **D-77 Router-named git authority.** For each worktree the router names the git authority: the device with the
+  most recently granted lease of a session in it, else the primary laptop. Others' base-`any` commits under `.git`
+  get `409 not_git_authority`; a loser's refs are kept under `refs/lunafold/conflicts/<deviceName>/<UTC>/<refname>`
+  (warning `conflict_branch`); objects are committed before refs, and receivers defer refs until their objects are
+  present. **Deviation:** D-36 and IM-3's device-side rule. Source: state.md §12 (CR-13).
+- **D-78 Protected paths.** Hooks, settings, MCP and editor config and the executable parts of `.git` (state.md §10.4
+  lists them) change only from devices, or from a web session with `allowProtected` and a fresh step-up; app passwords
+  get `403`. Laptops hold machine-made changes to them until `lunafold review`. Residual risk: `CLAUDE.md` and memory
+  files stay writable from the phone and the machine (prompt injection). Source: state.md §10.4 (SEC-1, SEC-7).
+- **D-79 Admin tokens are short-lived and never stored.** The CLI gets one per command through the
+  device-authorization flow (laptop device token, user code approved on the web with step-up), valid
+  `adminTokenTtlMs`; bring-back uses the home laptop's device token. Source: auth.md §4 (SEC-5).
+- **D-80 Laptop and Fly secrets.** The Keychain holds only the device token (`KeychainAccount` = `device-token`); any
+  process of the user can read it (config.md §2). No Fly token is stored on the laptop: `lunafold agent auth set`
+  uses a one-hour token, pasted or minted per use. The Worker's `FLY_API_TOKEN` is one deploy token with expiry
+  `flyTokenExpiryHours`, attenuation SHOULD. Setup leaves no Cloudflare credential in plaintext (wrangler keyring or
+  logout, secrets file deleted). **Deviation:** D-57 and DESIGN §16.12–§16.13 (a second Fly token on the laptop).
+  Source: config.md §2, §4, machine.md §3.1, auth.md §11 (SEC-4, SEC-12, SEC-14).
+- **D-81 Root runner, agents as `luna`.** On the machine the runner runs as root, not dumpable, with its device token
+  in root-only `/data/state`; Claude, the adapter and tools run as `luna`. Why: the agent must not read the device
+  token. **Deviation:** D-61. Source: machine.md §1.2 (SEC-8).
+- **D-82 Web sessions and step-up.** Sliding idle expiry `webSessionTtlDays` 7, absolute `webSessionMaxAgeDays` 30;
+  sensitive actions need a passkey assertion within `stepUpMaxAgeMs`, and `allow_*` answers for a session running on
+  a laptop one within `stepUpApproveMaxAgeMs`. **Deviation:** DESIGN §15 "web session 30 days sliding". Source: auth.md §4.4, §5 (SEC-6).
+- **D-83 Path rules are data.** The never-synced and protected lists live in `examples/state/PathRules.json` (def
+  `state/PathRules`); the TS (`PATH_RULES`, `isNeverSynced`, `isProtected`) and Go (`contract.IsNeverSynced`,
+  `contract.IsProtected`) copies are tested against it with the same cases. Source: state.md §10.3–§10.4.
+- **D-84 Budgets.** Bucket bytes (`storageBudgetBytes`, `507` for non-laptop adds), daily uploads for app passwords
+  and the web, versions per path, `sessionEventsMaxBytes` 256 MiB (was 1 GiB), dead properties per space, locks per
+  principal and WebDAV lock blocking (`webdavLockBlockMaxS`); machine time and API spend per day, turn length and
+  waiting time end in `paused(budget_exceeded)`. Source: config.md §9, files-api.md §3.3, modes.md §11 (SEC-10,
+  SEC-11, SEC-15).
+- **D-85 Guards over a window.** The mass-delete threshold sums a writer's deletes per namespace over
+  `massDeleteWindowMs`; moves count once and `.git/**` not at all; content changes by web, app-password and machine
+  writers have their own guard over `massChangeWindowMs`; WebDAV `Overwrite: T` and recursive DELETE respect recent
+  other writers. Source: state.md §9, webdav.md §7 (CR-11, CR-34, CR-35, SEC-27).
+- **D-86 Seams for parallel builders.** `deps.go` constructors and dependency structs; `HookHandler`,
+  `LeaseRequester`, `PermissionRelay`; runtime controls on `Syncer` and `AgentStateSync`; full `SpawnOptions`; Go
+  fakes for every seam, including `fakes.ACPAgent` (an in-process ACP agent) and a multi-device `Storage` fake; TS
+  `CreateProvider` and `FakeMachineProvider`; `examples/state/EncVectors.json` with expected outputs. Source:
+  architecture.md §5 (IM-4 to IM-9, IM-14, IM-17, IM-18).
+
+### 11.2 Finding dispositions
+
+All CR, IM and SEC findings not listed below were applied as the review proposed; the contract text cites each id
+where it changed.
+
+| Finding | Disposition |
+|---|---|
+| CR-38 | Applied in part: capacity failures show a fix and a status reason. Rejected: automatic re-creation of the volume and machine elsewhere, because it needs create rights the attenuated Worker token should not have (SEC-12) and a new `FLY_MACHINE_ID`, a Worker var (open question 29). |
+| IM-2 | Applied with the review's alternative 3 (D-76: fixed chunks for every writer); items 1–2 are then unnecessary. |
+| IM-3 | Rejected: devices cannot agree on the git authority among themselves without the router's lease view; replaced by D-77 (CR-13). |
+| IM-9 | Applied: `fakes.ACPAgent` (`app/internal/contract/fakes/acp.go`), without transcripts; A2's binary may reuse it. |
+| IM-19 | Applied in part: unused enum values are marked reserved, not removed. Rejected: dropping the guard `reject` by the writing device, which `lunafold sync reject` uses (files-api.md §8.8). |
+| SEC-2 | Applied, except item 6: whether PLAN changes its "never synced" wording is the owner's decision (open question 20; README.md §7 states the limits). |
+| SEC-4 | Applied in part: the Keychain holds only the device token. Not done: restricting the item to the signed binary, which needs a stable code signature (open question 22). |
+| SEC-5 | Applied, except item 4 (list and revoke routes for admin tokens): tokens live at most `adminTokenTtlMs` and revoking the laptop revokes them. `adminTokenTtlMs` stays 1 h instead of the suggested 10 min because setup runs are longer. |
+| SEC-6 | Applied, except the `createdAt`/creator columns and "revoke what it created" in item 4: the `security_event` warning and the step-up rules cover the threat at lower cost. |
+| SEC-10 | Applied, except item 5 (delete unreferenced blobs after 24 h): it would delete blobs that offline devices' pending commits still need (CR-14); the budgets bound the cost. |
+| SEC-12 | Applied; token attenuation is SHOULD because its caveat mapping is unverified (open question 23). |
+| SEC-13 | Applied, except item 1 (register the npm name), an owner action (open question 21). Item 6 in part: `npm ls -g` reports no origin for global packages (verified on npm 10.9.4), so linked packages are left out and the rest install from the public registry with `--ignore-scripts` as `luna`. |
+| SEC-16 | Applied: the CLI shows the redeemed passkey and asks "Is this you?". Rejected: blocking step-up for unconfirmed passkeys; "no" and recovery remove them. |
+| SEC-17 | Applied, except stateless HMAC ceremonies: open ceremonies are capped instead (`webauthnOpenCeremoniesMax`). |
+
+## 12. Integration (2026-12-17)
+
+Inputs: docs/integration/decisions-device.md, decisions-router.md and decisions-machine.md (phase 1: every builder
+"contract issue" settled, rule: an implemented and tested choice is kept and written into the contract), the security
+reviews (security-device.md, security-router.md, security-supply.md), the phase 2 area reports, e2e.md and image.md
+(phase 3) and REPORT.md (phase 4). The decisions files hold one row per item; the ones below change behaviour or a
+seam.
+
+- **D-87 Seam additions.** `Syncer.Flush(ctx, ns, first...)` (the cut turn's paths go first, CR-7),
+  `PendingPaths`, `DownloadedBytes` (download progress counts against `handoffSyncStallMs`), `Warnings`/`Guards` (A1
+  and A2 warnings reach `device.status`); `AgentStateSync.Stopped`, `Warnings`; optional `ToolSetup`;
+  `PermissionRelay.Resolve(sessionId, toolCallId, by)`; `AgentAdapter.ContinuationPrompt(ctx, sessionId, c)`;
+  `SyncDeps`/`AgentDeps.Overrides`; `PowerDarkWake`. Why: each was a mismatch between two builders' code. Source:
+  architecture.md §5, decisions-device.md S7–S18.
+- **D-88 Metadata sessions and the upload before a machine grant.** For a `metadata` session the router asks the laptop
+  for an upload (`session.upload_request {scope: resume}`) and grants the machine only after the laptop re-registers
+  with more than `metadata`; an error answer or the laptop offline → `paused(state_unavailable)`, which an owner retry
+  asks again. A registration never lowers `stateSync`, and a releasing holder re-registers after its resume-set flush.
+  Why: the machine's grant fenced the laptop's upload; E2E then showed the machine's own `metadata` registration undoing
+  the laptop's `full`. Source: modes.md §3.2–§4, handoff.md §2.1 R5 (decisions-device S5, e2e bugs 2–3).
+- **D-89 Unwrapped terminals.** A live terminal `claude` the wrapper did not start registers as `attached {kind: tui,
+  wrapped: false, pid}` before a release; the router derives `paused(open_in_stale_terminal)` instead of granting the
+  laptop again (CR-5 loop); it clears when the attachment ends, a `tui` lease exists or the laptop is no longer
+  desired, not by owner retry. Prompts go only to `acp` leases or a wrapper with `prompt_injection`. Source: modes.md
+  §3.2, §4, §7, agents.md §3.1 (decisions-device S6, S20).
+- **D-90 Retry and space too large.** An owner retry clears `error` and `paused` with `machine_start_failed`,
+  `input_timeout`, `agent_auth_failed`, `space_too_large` or `state_unavailable`; anything else is `409
+  invalid_state`. A machine that cannot hold a space sends `session.error {insufficient_storage, limitName:
+  machineSpaceMaxPercent}` and releases; the router pauses the session `space_too_large` until a retry or a mode
+  change. Deviation: B2's "retry any paused reason". Source: modes.md §3.3, files-api.md §10.7.
+- **D-91 Path rules everywhere, folded.** The never-synced and protected lists compare folded in a case-insensitive
+  space and on a case-folding local filesystem; the protected check covers every entry a recursive delete, move or copy
+  removes or creates and, for non-device principals, the parents `autoParents` creates; agent namespaces refuse
+  never-synced names with no override. `.claude/agent-memory/**` is the only exception under `.claude/**` (the old
+  `.claude/**/memory/**` un-protected skills and commands named `memory`). Source: state.md §4.2, §5.3, §10.3–§10.4,
+  webdav.md §1 (sec-router F1–F3, sec-device F3, B3-3, B3-10, A2-31).
+- **D-92 History cap bounds storage.** Versions beyond the newest `historyMaxVersionsPerPath` of a path are not
+  listed, readable or restorable and do not keep blobs alive. Deviation: B1's listing-only cap (MUST M8). Source:
+  config.md §9, files-api.md §3.3.
+- **D-93 Recovery revokes what an attacker may hold.** Recovery deletes outstanding enrollment and setup codes and open
+  ceremonies, re-tokens the existing machine device, and its admin token alone may delete passkeys (the last one with
+  `force=1`). Viewer sockets close with 4401 when their web session expires. Source: auth.md §4.2, §6, §11
+  (sec-router F5–F6, sec-supply S-1).
+- **D-94 The pinned image is enforced.** The router compares `LUNAFOLD_MACHINE_IMAGE` with the machine's image by digest
+  at each runner `hello` (`machine_image_mismatch`); setup reads the live machine before any secrets change, puts the
+  pinned image back on a swapped machine, and sets secrets and image in one update; own machines get `install.sh
+  --image` on every release. providers/ is the only Fly client and `deploy/install.sh` the only installer. Source:
+  machine.md §1.1, §3.3, §6, config.md §4 (sec-supply S-2, S-3, decisions-machine 28, 39).
+- **D-95 Machine confinement.** `/work` and `/Users` are root's 0755; the root runner opens space roots and agent
+  directories without following symlinks the agent could plant (ConfinedDir), locks `/.fly`, resets the `/data`
+  layout at every start and runs npm and tool setup with fixed config files and a minimal environment; what A1 and A2
+  create belongs to `luna` through `SyncDeps`/`AgentDeps.Owner`, set on each new entry's own descriptor (found by the
+  image tests: the second machine could not continue a session in root-owned files). Source: machine.md §1.2, §1.5,
+  agents.md §5 (sec-device F1, F2, F6, image.md Found 1).
+- **D-96 Prompt identity across holders.** The `EventSink` fills `promptId` from delivered prompts whose transcript
+  copy it has not sent yet, oldest first, after the turn too; an `acp.update` equal to the stored one but for a null
+  `promptId` is a duplicate; viewers show each prompt once. A device uploads a session file only when it changed since
+  its last sync. Why: E2E showed prompts twice and a needless conflict branch after a handoff back. Source: stream.md
+  §8.3, §8.5, state.md §13.4 (e2e bugs 4–7).
+- **D-97 Build and release.** The `lunafold_wire` stub is gone, so every build is wired; versions reach the binary
+  (`-X main.version`), the image (build arg and check) and the router bundle (`--define LUNAFOLD_ROUTER_VERSION`);
+  release.yml is the only writer of `release-digests.json`; `lunafold setup [args]` runs the wizard of the binary's own
+  version. Source: architecture.md §4.2, machine.md §1.1 (decisions-machine 25, 37, 50, 71, 112).
+- **D-98 Test hooks.** `LUNAFOLD_TEST_HOOKS=1` (file secret store, extra CA, simulated power and network) and
+  `LUNAFOLD_PROVIDER=local` let the E2E harness run the real binaries against `wrangler dev` without the owner's
+  Keychain, IOKit, Docker or Fly; setup never sets them. Source: config.md §3, machine.md §5 (harness.md N1–N7).
+
+## 13. Chaos tests (2026-12-17)
+
+Inputs: the "Contract changes" of docs/chaos/chaos-power.md, chaos-network.md, chaos-files.md and chaos-sessions.md
+and their checks (docs/chaos/REPORT.md). Where a contract was silent about a fault, the fix chose the behaviour that
+loses nothing and keeps one runner per session; the decisions below record those choices.
+
+- **D-99 Stalled device HTTP requests.** Device requests to the router get a no-progress limit, not an overall
+  timeout: an overall timeout would cut large transfers (`maxFileBytes`), while an unbounded request let one half-open
+  keep-alive connection stop a laptop's agent-state loop (its index read held the loop's lock, so no transcript event
+  or registration went out and the next prompt was never delivered). The limit is `offlineAfterMs`, the silence after
+  which a device already treats its socket as dead (stream.md §3). The connection is closed with the request: HTTP/1.1
+  does that for a cancelled request, but HTTP/2, which devices negotiate with the router's edge, keeps it, and every
+  retry would go back onto the dead connection. Source: files-api.md §1 (chaos-network B1, check B2).
+- **D-100 `welcome.heads` are head hints.** Each entry is handled like a `sync.head`, also by a syncer that starts
+  after the welcome (the runner starts its syncer then). Why: a device away while commits landed (asleep, offline,
+  stopped, crashed mid-download) got no `sync.head` for them and stayed behind until someone committed again.
+  Source: stream.md §5, state.md §6 (chaos-power bug 3, chaos-files bug 2).
+- **D-101 What a crash must not lose.** A device persists the leases it holds and the viewer prompts it delivered
+  whose transcript copy it has not sent, in its state directory, and a scan removes sync temp files an earlier process
+  left. Why: after SIGKILL and a restart on the same HOME the device was not the last holder of its own lease (the cut
+  turn's tail went to a conflict branch), the phone showed the cut turn's prompt twice, and a partial download stayed
+  in the space for good. Source: handoff.md §2.2 A3, stream.md §8.3 `acp.update`, state.md §5.4 (chaos-power bugs 2,
+  4, 6). A prompt delivered by a device that dies before sending its copy, when another device sends it, still has
+  no `promptId` (docs/chaos/REPORT.md, open gaps).
+- **D-102 A late device commits nothing as the holder.** Space files carry no epoch, so the device fences itself
+  before it commits: every overdue lease is fenced before a space commit, a path under the cwd of a loss not yet
+  handled waits for its conflict copies, and a release flush first confirms a lease whose last `ok` renew is older
+  than `leaseRenewIntervalMs` or which is suspended. A loss reported twice copies each edit once. Why: a laptop woken
+  from SIGSTOP committed its late edits before its overdue fence ran, and a machine frozen past `revokeDeadlineMs`
+  flushed its late edits as the holder's when it read the revoke, both over the new holder's versions; a self-fence
+  followed by `lease.lost` made conflict copies of conflict copies. Source: modes.md §5.5, handoff.md §2.1 R4,
+  state.md §8.2, architecture.md §5.6 `CheckDeadlines` (chaos-power bug 5, chaos-sessions B1, B6).
+- **D-103 A replaced instance stops at once.** A process closed with `4409` treats every lease it holds as lost
+  without waiting for a welcome, and its `reconnectMaxMs` wait is not cut short by any wake or reconnect request. Why:
+  the newer instance's `hello` has already ended those leases; the old process kept driving its sessions and
+  committing space edits until its next welcome, and a stale wake token made it reconnect 31 ms after the close and
+  take the session back. Source: modes.md §2 Instances, stream.md §4.3 (chaos-sessions B2, B3, check C1).
+- **D-104 A runner seen again is ready.** A machine in `starting`, `stopped` or `failed` whose runner is seen within
+  `offlineAfterMs` on its open welcomed socket goes `ready` as after a `hello`. Why: a frozen runner (stalled process,
+  paused VM) taken for lost sends no new `hello` when it thaws on the socket it never lost, and sessions needing the
+  machine hung in `handoff`. Source: modes.md §8 (chaos-sessions B4).
+- **D-105 Agent-state sync follows the lease state.** While a lease is suspended, A2 neither uploads nor branches the
+  session (optional `LeaseOracle.Suspended`); after a grant it waits until A2–A3 prepared the session for that epoch;
+  a conflict branch carries the name from the latest welcome, also while disconnected. Why: the holder's own
+  unuploaded tail became a conflict branch during a reconnect; a new holder driving its stale local copy retracted the
+  previous holder's last turns and re-sent them without `promptId`; a branch made between connections was named
+  `device-…`. Source: modes.md §5.5, handoff.md §2.2, state.md §13.4 (chaos-sessions B5, B7, B8).
+- **D-106 The auto return does not need a runner.** In `auto` an idle session the machine holds is revoked `now`
+  (`return_to_laptop`) once its home laptop is present, as handoff.md §5 already said. Why: the router evaluated the
+  return only for sessions that needed a runner, so a session whose continuation ended on the machine stayed in the
+  cloud after the laptop woke. Source: modes.md §4 (chaos-power bug 1).

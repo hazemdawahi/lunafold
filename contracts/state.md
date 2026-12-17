@@ -1,0 +1,762 @@
+# State: storage layout, index, commits, history, locks, paths, ignore rules, agent state, path tokens
+
+Implemented by: B1 (router storage, DO index and commit log), A1 (device sync engine), A2 (agent-state capture,
+sanitizing, tokens, materializing), B3/B2 (through `FilesService` and the HTTP API). Limits are config.md §9 names. The HTTP
+routes that carry these shapes are in files-api.md; this file defines the shapes and their semantics.
+
+## 1. Namespaces
+
+A **namespace** is one versioned tree: an index (path → Entry), an append-only commit log, a head commit seq.
+
+| Namespace id | Kind | Content | Writers |
+|---|---|---|---|
+| `spc_<ulid>` (= the spaceId) | space | the synced project folder | laptop, machine, web page, WebDAV |
+| `agt_claude` | agent | Claude Code state (§13) | laptop, machine (per sync class) |
+
+Namespace ids match `^(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31})$` (a lowercase Crockford ULID,
+README.md §4); future agents get `agt_codex`, `agt_gemini`, `agt_opencode`. Each namespace has `caseInsensitive`
+(default `true`, §5.3), `headSeq` (0 when empty), `trackedFiles` (count of `file` + `symlink` entries) and
+`totalBytes`.
+
+The SQLite schema inside the DO is B1's choice, but it must stay compact (DESIGN §16.1): one commit-log row per commit
+(its changes as JSON), index entries packed per directory (or similar; a packed row holds at most 512 KiB, and a larger
+directory splits into `(dir, shard)` rows, so no row nears `doSqlRowMaxBytes`, CR-15), few secondary indexes, so that a first sync of
+about 100,000 files fits the Free plan's `doRowsWrittenPerDay`. Over a quota the router answers
+`503 platform_quota_exceeded`, never a silent failure.
+
+## 2. Bucket layout, blobs and chunks
+
+### 2.1 Bucket keys
+
+| Key | Content | Written by | Deleted by |
+|---|---|---|---|
+| `blobs/<sha256>` | one chunk's raw bytes, ≤ `chunkMaxBytes`; immutable; content-addressed (lowercase hex SHA-256 of the bytes) | B1 on `PUT /v1/blobs/…`, blob batches, WebDAV ingest | GC only (§7.4) |
+| `checkpoints/<namespace>/<seq>/manifest.json` and `…/index-<part>.jsonl` | disaster-recovery index snapshot (§7.5) | B1 | B1 (keeps the newest 3) |
+| `guards/<confirmationId>.json` | stored commit body of a pending mass-delete confirmation when > 1 MiB | B1 | B1 after resolution |
+
+Nothing else is stored in the bucket. The bucket has no versioning (R2 has none; history is application-level, §7).
+Devices and the web page never get storage credentials: all access goes through the router.
+
+### 2.2 Blob writes
+
+- `put("blobs/<sha256>", body, { sha256: <hex>, onlyIf: new Headers({"If-None-Match": "*"}) })`: R2 verifies the digest
+  (mismatch → R2 error 10037 → API `422 digest_mismatch`); `null` from the conditional put = already stored = success.
+  R2 error 10058 (1 write/s per key, two writers racing on one blob) → `head()`; present = success.
+- No multipart uploads for blobs: every blob is one put of ≤ `chunkMaxBytes` (4 MiB).
+- The router does not verify at commit time that referenced chunks exist (cost); **writers guarantee it**: upload (or
+  confirm with `POST /v1/blobs/missing`) every chunk before committing, and re-run the missing check when the upload is
+  older than `blobRecheckAfterMs`.
+- `POST /v1/blobs/missing` (devices) and `PUT /v1/blobs/…` record a `touchedAt` for every present or already stored blob
+  whose last upload or touch is older than `gcGraceDays − 1` days (DO table `blob_touch`, at most one write per hash per
+  day, files-api.md §5), so GC keeps a blob that a writer is about to reference again (CR-14, §7.4).
+
+### 2.3 Files, chunks, content id
+
+A file's content = the concatenation of its chunks. Writers pick chunk boundaries; readers do not care.
+
+| Profile | When | Rule | Used by |
+|---|---|---|---|
+| single | size ≤ `singleChunkMaxBytes` | one chunk (empty file: zero chunks) | every writer |
+| fixed | size > `singleChunkMaxBytes` | fixed `workerChunkBytes` (4 MiB) chunks, last one shorter | every writer (A1, A2, B2, B3) |
+
+There is one chunking profile (D-76, IM-2): every writer cuts the same file into the same chunks, so the same bytes
+always give the same `contentId`, whoever wrote them, and the router never has to re-chunk. Appends re-upload only the
+last (partial) chunk and the new ones. 4 MiB chunks keep a single download under the Free plan's subrequest cap
+(`downloadMaxChunkReads` 900 × 4 MiB ≈ 3.5 GiB). (Content-defined chunking was dropped: it gave different content ids
+for laptop and web uploads of the same bytes; the `go-cdc-chunkers` pin was removed from `go.mod`.)
+
+- **Chunk** = `{ "sha256": 64 lowercase hex, "size": integer 1..chunkMaxBytes }`.
+- **contentId** (64 lowercase hex) = SHA-256 of the ASCII text `"lf1\n"` followed by one line `"<sha256> <size>\n"` per
+  chunk in order (decimal size). Empty file: SHA-256 of `"lf1\n"`. Symlink: SHA-256 of `"lf1-link\n"` + the UTF-8 target.
+  Every writer computes it (cheap: no file bytes are hashed).
+- **crc32** = CRC-32/ISO-HDLC (zlib `crc32`) of the whole file content, as 8 lowercase hex digits (`"00000000"` for an
+  empty file). Writers compute it while chunking; the zip endpoint uses it (files-api.md §9).
+- **etag** = `"` + contentId + `"` (quoted, strong) for files and symlinks; `null` for directories. Same bytes ⇒ same
+  ETag on any path; metadata-only changes (mtime, exec) do not change it.
+
+## 3. Index entry
+
+| Field | Type | Req | Values / notes |
+|---|---|---|---|
+| `path` | string | yes | normalized relative path (§5) |
+| `kind` | string | yes | `file` \| `dir` \| `symlink` |
+| `version` | integer ≥ 1 | yes | commit seq of the commit that last created or changed this path (put, mkdir, move/copy target, restore) |
+| `size` | integer ≥ 0 | yes | bytes; dir: 0; symlink: UTF-8 length of `target` |
+| `mtimeMs` | integer | yes | writer-reported modification time |
+| `exec` | boolean | yes | file: executable bit; dir/symlink: `false` |
+| `chunks` | [Chunk] | file | omitted in listings unless requested (`chunks=1`) |
+| `crc32` | string | file | 8 hex |
+| `contentId` | string | file, symlink | 64 hex |
+| `etag` | string \| null | yes | §2.3 |
+| `target` | string | symlink | raw link target as read by `readlink` (never followed, never tokenized) |
+| `deviceId` | string | yes | writer (`dev_…`, or `apw_…` for WebDAV, `wss_…` for the web page, `router`) |
+| `deviceName` | string | yes | writer display name |
+| `committedAt` | integer | yes | |
+| `conflictOf` | {`path`, `deviceName`, `at`}\|null | yes | set when this entry is a conflict copy (§8) |
+
+- **Directories are explicit entries** (empty folders and MKCOL exist). The root `""` is implicit: never stored, never
+  changed; `stat("")` returns a synthetic `dir` entry with `version` = `headSeq`.
+- A directory's `version` changes only when the directory entry itself changes, not when children change.
+- Tombstones are not kept in the index; deletes live in the commit log (§6, §7).
+
+## 4. Commit protocol
+
+### 4.1 CommitRequest
+
+| Field | Type | Req | Notes |
+|---|---|---|---|
+| `idempotencyKey` | string | yes | 16–128 chars `[A-Za-z0-9_-]`; a ULID per logical commit; reused verbatim on retries |
+| `changes` | [Change] | yes | 1..`commitMaxChanges`; each path appears in at most one change (as `path`, `from` or `to`), and recursive subtrees do not overlap other changes → `422 invalid_request` |
+| `epochs` | {sessionId: integer} | conditional | required when any change touches `sessions/<sid>/…` in an agent namespace (§13.4) |
+| `options` | CommitOptions | no | |
+| `message` | string ≤ 200 chars | no | shown in history (e.g. `WebDAV PUT`, `restore`, `web edit`) |
+
+CommitOptions:
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `autoParents` | boolean | `false` | create missing parent directories (devices, web uploads); WebDAV uses `false` |
+| `force` | boolean | `false` | ignore enforced locks held by others; allowed for web sessions (the owner) only, `403 forbidden` otherwise (admin tokens cannot commit at all, auth.md §12; D-71) |
+| `lockTokens` | [string] | `[]` | lock tokens the writer submits (WebDAV `If` header) |
+| `clientGuard` | {`reason`: `batch_threshold`}\|null | `null` | the device-side guard tripped: store as a pending confirmation, never apply until confirmed (§9) |
+| `onConflict` | `fail` \| `conflict_copy` | `fail` | `conflict_copy` is valid only for a commit with exactly one `put`: on a base mismatch the router writes the content to a conflict-copy path (§8) instead and returns `200` with `conflictCopy` |
+| `allowProtected` | `true` (only value) | absent | web sessions only: allow changes to protected paths (§10.4); needs a step-up within `stepUpMaxAgeMs` (auth.md §4.4), else `403 step_up_required` |
+
+Change (discriminated by `op`):
+
+| `op` | Fields | Semantics |
+|---|---|---|
+| `put` | `path`, `base`, `kind` (`file`\|`symlink`), `size`, `chunks` (file), `crc32` (file), `contentId`, `exec` (default false), `mtimeMs`, `target` (symlink), `conflictOf` (optional), `neverSyncOverride` (optional `true`, laptops only, §10.3) | create or replace a file or symlink; replacing a `dir` → `409 conflict` |
+| `mkdir` | `path`, `base`, `mtimeMs` | create a directory |
+| `delete` | `path`, `base`, `recursive` (default false) | delete; a non-empty directory needs `recursive: true` → else `409 dir_not_empty` |
+| `move` | `from`, `to`, `base` (on `from`), `toBase` (on `to`, default `{absent: true}`), `mtimeMs` (optional) | atomic rename of a file, symlink or whole directory subtree; dead properties move with entries; locks on the old paths are dropped. If `to` exists and `toBase` is not `absent`, the destination (with its whole subtree) is replaced in the same commit |
+| `copy` | `from`, `to`, `base` (on `from`, default `{any: true}`), `toBase` (default `{absent: true}`) | atomic copy of a file, symlink or subtree (chunks shared, dead properties copied, locks not copied); destination replacement as for `move` |
+
+`Base` (exactly one key): `{ "version": int }` (entry version must equal) \| `{ "etag": string }` (entry etag must
+equal) \| `{ "absent": true }` (path must not exist) \| `{ "any": true }` (no precondition). Devices use `version` or
+`absent`; `any` only for restores, config-class writes and the `.git` authority overwrite (§12); every use is recorded.
+
+### 4.2 Evaluation (router)
+
+All preconditions are evaluated against the state before the commit; the commit is applied in one SQLite transaction
+or not at all. Order of checks and their errors:
+
+1. Auth and scope (`401`, `403 forbidden`, `403 space_not_allowed`, `403 read_only`).
+2. Namespace exists (`404 not_found`); paths valid (`400 invalid_path`); never-synced check (`422 never_synced_path`,
+   §10.3; agent namespaces too, without overrides, §14.5) and protected-path check (`403 protected_path`, `403
+   step_up_required`, §10.4; both checks cover every entry of a recursive delete, move or copy and match
+   case-insensitively in a space with `caseInsensitive: true`; for principals other than devices the protected check
+   also covers the ancestors `autoParents` would create), or agent layout check
+   (`422 invalid_agent_path`, `403 forbidden` for class rules, §13.2).
+3. Idempotency (records keyed by principal, route and key, files-api.md §1): same `idempotencyKey` within
+   `idempotencyTtlMs` and the same request hash → the stored result (status and body) is returned; same key, different
+   body → `422 idempotency_mismatch`; a ULID key older than `idempotencyTtlMs` → `422 idempotency_expired`. After
+   `idempotency_expired`, or a `409 conflict` on a retried commit, the writer treats a change whose intended result is
+   already current as done (a put whose current `contentId` is its own, a delete of an absent path, a move whose target
+   has the `contentId` and whose source is absent) and commits the rest under a new key (CR-39). This holds for any
+   `409 conflict` whose `details.conflicts[].current` equals the change's intended result (same kind and `contentId`
+   for a put, `null` for a delete): the writer cannot tell its own lost attempt from an identical write, and the result
+   is the same.
+4. Fencing: every `epochs` entry and every touched `sessions/<sid>/` path (§13.4; a touched session without an `epochs`
+   entry fails too) → `409 stale_epoch`.
+5. Locks (§11.3) → `423 locked`.
+6. Base preconditions: every failing change is collected → `409 conflict` with `details.conflicts: [{path, expected:
+   Base, current: Entry|null}]` (all of them, not only the first). A `.git/**` change with `base: {any: true}` from a
+   device that is not the git authority → `409 not_git_authority` (§12).
+7. Structure: parent missing without `autoParents` → `409 parent_missing`; an ancestor that is a file or symlink →
+   `409 parent_not_dir` (§5.4); non-empty dir delete → `409 dir_not_empty`;
+   case collision (§5.3) → `409 case_conflict` `{path, existingPath}`; replacing a dir by a file or vice versa →
+   `409 conflict`; affected entries > `commitMaxAffectedEntries` → `413 too_large`.
+8. Guards (§9: mass delete, mass change, recent other writer) → `409 mass_delete_guard`; storage budget (files-api.md
+   §3.3) → `507 insufficient_storage`.
+9. Apply: new versions = the new commit seq; append the log record; update `trackedFiles`, `totalBytes`; broadcast
+   `sync.head` to devices and `files.changed` to viewers; reply.
+
+Platform quota errors (Free daily row writes, `SQLITE_FULL`) → `503 platform_quota_exceeded` (`details.resetAt`) or
+`507 insufficient_storage`; the commit is not applied.
+
+### 4.3 CommitResult (`200`)
+
+| Field | Type | Notes |
+|---|---|---|
+| `seq` | integer | the new head |
+| `committedAt` | integer | |
+| `results` | [{`op`, `path`, `entry`: Entry\|null, `previous`: Entry\|null, `affected`: int}] | in change order; `path` = the target path (`to` for move/copy); `entry` without `chunks`; `affected` counts subtree entries |
+| `conflictCopy` | {`requestedPath`, `path`}\|null | when `onConflict: conflict_copy` triggered |
+
+## 5. Path rules
+
+### 5.1 Syntax
+
+A path is relative to the namespace root: UTF-8, Unicode **NFC**, segments separated by `/`; no leading or trailing
+`/`; no empty segment; no `.` or `..` segment; no NUL, no C0 control characters (U+0000–U+001F), no U+007F, no `\`;
+each segment ≤ `segmentMaxBytes` UTF-8 bytes; whole path ≤ `pathMaxBytes`. The root is `""`. Violations →
+`400 invalid_path` (API) or "skipped" with a `device.status` warning `invalid_name` (devices never upload them).
+
+### 5.2 NFC
+
+The API accepts only NFC (`400 invalid_path` otherwise); WebDAV normalizes request paths to NFC before lookup. Devices
+normalize names when scanning and remember the local spelling for writes; if two local names normalize to the same NFC
+path, the second is renamed locally to a conflict-copy name (§8) and committed under that name.
+
+### 5.3 Case collisions
+
+In a namespace with `caseInsensitive: true` no two entries may have equal **fold(path)**, where fold = Unicode simple
+lowercase mapping of each code point of the NFC path (Go `strings.ToLower`; TS `toLowerCase()` after mapping U+0130 to
+U+0069). A commit that would create a second entry with an existing fold → `409 case_conflict`. A `move` that only changes
+case of the same entry is allowed. A device on a case-sensitive filesystem (Linux machine) that gets `case_conflict`
+renames its local path to a conflict-copy name and commits that. Devices apply the never-synced, protected and
+settings-secret rules (§10.3, §10.4) folded when the space has `caseInsensitive: true` **or** the local filesystem folds
+case (the APFS default), so a case-sensitive space on such a disk is checked folded too (sec-device F3).
+
+### 5.4 Parents and safe materialization (SEC-9)
+
+- Every ancestor of a committed path must be a `dir` entry (or absent with `autoParents`): an ancestor that is a file or
+  symlink → `409 parent_not_dir {path, blockingPath}`, also with `autoParents`. Paths never resolve through symlinks
+  on the server.
+- Devices (A1, the runner) create or replace a file only by writing a temp file (`.lunafold-tmp-<random>`) in the same
+  directory and renaming it over the target; they never open an existing path for writing, except for the session
+  transcript append of §15.4, which opens the file itself without following it (`O_NOFOLLOW`, from the parent handle
+  below) and only when it is a regular file with no other hard link (else it is replaced as above, with warning
+  `unsafe_path`). Every parent component is
+  opened without following symlinks (Linux `openat2` with `RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS`; macOS per-component
+  `openat(…, O_NOFOLLOW|O_DIRECTORY)` from an open handle of the space root); deletes and renames use `unlinkat` and
+  `renameat` on those handles. A local parent that is a symlink, or a path that would leave the space root → the change
+  is skipped and the device reports warning `unsafe_path {path}`.
+- A scan removes a `.lunafold-tmp-*` file last modified before the device's current process started its syncer: an
+  earlier process left it when it died between writing and renaming (power loss, crash). These names are never synced
+  (§10.2).
+- Symlink entries are materialized as symlinks (also with an absolute target or one that climbs above the space root, as
+  git does), but such targets are flagged on the web page and never followed by the syncer, the zip export or previews.
+- Zip downloads omit symlinks unless `symlinks=1`, which includes only relative targets that stay inside the zipped
+  folder (files-api.md §9.2).
+
+## 6. Change feed
+
+- After every commit the router sends `sync.head {namespace, seq}` to all device sockets and `files.changed` to viewers
+  subscribed to `files:<namespace>`.
+- A device that was away (asleep, offline, stopped, crashed) got no `sync.head` for the commits made meanwhile:
+  `welcome.heads` carries them, and the device handles each entry like a `sync.head` (stream.md §5), also when its
+  syncer starts after the welcome.
+- `GET /v1/ns/{ns}/changes?since=<seq>&limit=<n>[&compact=1]` → `{ "head": int, "changes": [ChangeRecord], "nextSince":
+  int, "hasMore": bool }`. `ChangeRecord` = `{ "seq", "committedAt", "deviceId", "deviceName", "message": string|null,
+  "items": [ { "path", "op": "put"|"mkdir"|"delete", "entry": Entry|null, "movedFrom": string|null } ] }`. Moves appear
+  as `delete(from)` + `put/mkdir(to, movedFrom)` items under one seq; recursive operations list every affected path.
+  `entry` includes `chunks`.
+- `compact=1` collapses to the latest item per path (devices catching up after a long gap).
+- `since` older than the oldest retained log record → `410 feed_expired` (`details.oldestSeq`): the device re-lists the
+  index (`GET /v1/ns/{ns}/index`, files-api.md §7.1) from `asOfSeq` and resumes the feed from there.
+
+## 7. History, retention, restore, GC, checkpoints
+
+### 7.1 History
+
+`GET /v1/ns/{ns}/history?path=&beforeSeq=&limit=` (≤ `historyPageMax`) → `{ "versions": [ { "seq", "op": "put"|"mkdir"|
+"delete"|"move_in"|"move_out"|"copy_in"|"restore", "entry": Entry|null, "deviceId", "deviceName", "committedAt",
+"message" } ], "nextBeforeSeq": int|null }`, newest first.
+
+### 7.2 Retention
+
+Log records older than `historyRetentionDays` are pruned (alarm), except that the current version of each path is always
+kept (it is in the index). Pruning never removes chunks of retained versions (§7.4). Versions of one path beyond the
+newest `historyMaxVersionsPerPath` are not listed or restorable; the router applies that cap when it serves history and
+does not prune those records before `historyRetentionDays`.
+
+### 7.3 Restore
+
+`POST /v1/ns/{ns}/restore` `{ idempotencyKey, path, seq, to?: string, recursive?: bool, base?: Base }` creates a **new
+commit** that puts the entry (or, with `recursive`, every entry of the subtree) as it was right after commit `seq`, at
+`to` (default `path`). `base` applies to the destination (default `{any: true}`). Deleted paths are restored the same way
+(pick a `seq` before the delete). `GET /v1/ns/{ns}/deleted?prefix=&limit=` lists paths whose latest log record is a
+delete within retention (for "recently deleted" and recovery after a mass delete).
+
+### 7.4 Blob GC
+
+- Runs on DO alarms at most once per `gcIntervalHours`, incrementally (R2 `list` with cursor, ≤ 1,000 keys per step).
+- A blob is **live** if any of these references it: a current entry; an entry in a retained log record; a pending guard
+  confirmation; an event `truncated.ref` or image `lunafold-blob:` ref in a retained session event; or
+  `now − max(uploaded, touchedAt) < gcGraceDays` (R2 `uploaded`, `touchedAt` from §2.2, CR-14). Only non-live blobs are
+  deleted; blobs queued by a purge (files-api.md §8.9) get no grace.
+- COULD (setup): an R2 bucket lock on prefix `blobs/` with age `gcGraceDays` as a safety net against GC bugs.
+
+### 7.5 Checkpoints
+
+Every `indexCheckpointIntervalHours` B1 writes the full index of each namespace to `checkpoints/<namespace>/<seq>/`
+(`index-<n>.jsonl` parts of ≤ 4 MiB, one Entry with chunks per line; then `manifest.json` `{namespace, seq, parts: [name],
+createdAt}`), keeping the newest 3. Restoring from a checkpoint is an admin operation (COULD: `POST /v1/admin/restore-checkpoint`).
+
+## 8. Conflict copies
+
+- **Name**: `<stem> (conflict from <deviceName> <YYYY-MM-DD> <HHMMSS>)<ext>` in the same directory, where `ext` is the
+  last extension of the base name including its dot (none when the only dot is at position 0: `.env` has no extension),
+  `stem` the rest, the timestamp is the **UTC** time the conflict was detected, and `deviceName` is the writer's name (for
+  the web page: the browser's device type, e.g. `iPhone`) reduced to `[A-Za-z0-9 _-]` (other characters removed) and cut to `deviceNameMaxChars`. If the name exists, append
+  ` 2`, ` 3`, … before the closing parenthesis. If the result exceeds `segmentMaxBytes`, cut the stem.
+  Example: `report (conflict from MacBook 2026-12-16 143005).xlsx`.
+- **Who makes them**: the writer whose change lost a CAS race (A1 on `409 conflict` when its local content differs from
+  the current remote content: commit the local content to the conflict name with `base {absent: true}` and `conflictOf`,
+  then apply the remote version locally); the router for `onConflict: conflict_copy` (WebDAV implied base, webdav.md §6);
+  the web page only on explicit user choice. Both versions stay committed and in history.
+- **Exceptions**: `.git/**` (§12), agent `session` class (fencing → conflict branches, §13.4), agent `config` class
+  (laptop always wins), WebDAV `If-Match` mismatches (`412`, no copy).
+- The router broadcasts `files.conflict {namespace, path, originalPath, deviceName, at}` to viewers subscribed to
+  `status` (stream.md §6) whenever a commit creates an entry with `conflictOf`.
+
+### 8.1 Applying remote changes on a device (CR-12)
+
+Before replacing or deleting a local path, the device compares the file with its last-synced record (size, `mtimeMs`,
+inode). On a mismatch it first commits the local content as a conflict copy, then applies the remote change. It writes a
+temp file and renames it (§5.4), re-checking the record immediately before the rename. A remote delete of a locally
+changed file keeps the file and commits it again with base `{absent: true}` (the delete stays in history).
+
+### 8.2 Edits after an involuntary lease loss (CR-7)
+
+Space files are not epoch-fenced. When a device loses a session lease involuntarily (expiry, self-fence, superseded),
+`Syncer.OnLeaseLost(spaceId, cwd, lastAck)` makes every local change under the session cwd's subtree with an mtime after
+the last acknowledged renew (`lastAck`) a conflict copy instead of a normal commit, and reports warning
+`lease_lost_edits {spaceId, cwd, paths}` (the seam carries no session id); the new holder's versions stay current.
+Inside `.git` the §12 rules apply instead (no conflict copies there). Voluntary releases (§2.1 of handoff.md)
+commit normally before the release. A loss reported more than once (a self-fence, then `lease.lost` or a welcome
+without the lease) makes one conflict copy per edit: conflict copies not committed yet are not copied again. A device
+fences every overdue lease before it commits space changes, and commits no path under the cwd of a lost lease until
+`Syncer.OnLeaseLost` has made its conflict copies (modes.md §5.5).
+
+## 9. Mass-delete guard
+
+**Client side (A1)**: the syncer never commits deletes for a space whose root is missing, unmounted, unreadable or
+suddenly empty (state `paused_root_missing`; no confirmation possible: the owner fixes the folder or runs
+`lunafold sync rescan`). When one scan batch would delete more than the threshold, it sends the commit with
+`options.clientGuard: {reason: "batch_threshold"}`.
+
+**Tree identity (CR-1)**: a device's sync database records, for each space root, a tree identity (filesystem id, root
+inode, root birth time) taken when the device first materialized or adopted the root, and for each path whether it was
+observed on disk under that identity. A device infers a delete only for a path it has observed on disk under the current
+tree identity. When the identity differs (root replaced, restored from a backup, rootfs reset on Fly, a re-created
+container), the device discards its per-path state for that space and re-materializes from the index: local files that
+differ from the index are committed as conflict copies (§8.1), and no deletes are inferred across the change. The
+runner scans a space for local changes only after the initial materialization of that space has reached the index head
+it read at start (machine.md §1.3). **Suddenly empty** = the previous scan saw at least one tracked file and the root now
+has no entries.
+
+**Threshold**: deletes counted = `file` + `symlink` entries that no longer exist at their path, summed over a sliding
+window of `massDeleteWindowMs` per (namespace, principal) including the commit being evaluated (CR-11): recursive
+deletes included; entries of a destination subtree replaced by a move or copy count; entries moved to a new path do not;
+a delete paired with a put of the same `contentId` by the same principal within the window counts as a move (CR-35);
+`.git/**` paths are never counted (CR-13). Trip when the sum > max(`massDeleteMinFiles`, ceil(`massDeletePercent`/100 ×
+`trackedFiles`)). Devices sum their own scan batches over the same window for `clientGuard`. Applies to space namespaces
+only. A writer splits a move above `commitMaxAffectedEntries` into moves of child subtrees, each under the cap, in
+consecutive commits (CR-35).
+
+**Mass-change guard** (SEC-27): overwrites with a changed `contentId` by web sessions, app passwords and the machine are
+summed the same way over `massChangeWindowMs` against the same threshold; a trip holds the commit with reason
+`mass_change` and `changeCount`, and the status links to `POST /v1/ns/{ns}/restore {recursive: true, seq}`. Laptops are
+exempt (their folder is the source).
+
+**Recent other writer** (CR-34): a WebDAV recursive `DELETE`, or `MOVE`/`COPY` with `Overwrite: T` onto an existing
+subtree, is held with reason `recent_other_writer` (whatever the count) when any entry of the affected subtree was
+written by another principal after this principal last saw it (`seen`, webdav.md §6) or, with no seen record, within
+`webdavSeenTtlMs`.
+
+**Server side (B1)**: a tripping commit (or any `clientGuard` commit) is not applied. The router stores it as a
+GuardConfirmation and answers `409 mass_delete_guard` (WebDAV: `403`, webdav.md §7.4):
+
+| Field | Type | Notes |
+|---|---|---|
+| `confirmationId` | string | `cnf_<ulid>` |
+| `namespace` | string | |
+| `principal` | {`kind`, `id`, `name`} | writer |
+| `reason` | `server_threshold`\|`client_batch_threshold`\|`mass_change`\|`recent_other_writer` | |
+| `deleteCount`, `trackedCount`, `threshold` | integer | |
+| `changeCount` | integer | optional; `mass_change` only |
+| `samplePaths` | [string] | ≤ 20 |
+| `state` | `pending`\|`confirmed`\|`rejected`\|`expired`\|`failed` | |
+| `createdAt`, `expiresAt` | integer | `expiresAt` = created + `guardConfirmationTtlDays` |
+| `resolvedSeq` | integer\|null | commit seq when applied |
+
+Re-sending the same changes while pending returns the same `confirmationId` (keyed by the request hash). A confirmed
+commit is not added to the guard window, so it does not trigger the guard again at once. The owner
+confirms (`POST /v1/guards/{id}/confirm`, web page or `lunafold sync confirm`) → the router re-validates (bases must still
+hold, else state `failed`) and applies the stored commit itself, then sends `guard.resolved {decision: confirmed, seq}` to
+the writing device. Reject (`POST /v1/guards/{id}/reject`), expiry or failure → `guard.resolved {decision: rejected |
+expired | failed, seq: null}`; the writing device then restores the deleted paths locally from the index. Web and WebDAV
+writers simply see the files still there. `guard.resolved` carries an `id`, is acked and re-sent from the router's
+outbox until acked (CR-10). While its guard is pending the device keeps syncing every path outside the held commit; the
+held paths stay as they are locally.
+
+## 10. Ignore rules and the never-synced list (space namespaces)
+
+### 10.1 Order (later steps win)
+
+1. Built-in defaults (§10.2).
+2. `.gitignore` files at every level of the space plus `.git/info/exclude`, with git semantics (not the user's global
+   `core.excludesFile`).
+3. Force-includes, re-included even if gitignored: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/**`, `.mcp.json`.
+4. `.lunafoldignore` files at any level, gitignore syntax; may exclude anything or re-include with `!` (git rule: a file
+   cannot be re-included when a parent directory is excluded).
+5. The never-synced list (§10.3) overrides everything except this laptop's `neverSyncOverrides` for the space
+   (`LocalSpace.neverSyncOverrides`, config.md §1).
+
+Rules are path-based and evaluated by every device on its own copy of the rule files, in both directions: an ignored
+remote entry is not materialized, an ignored local file is not uploaded. Rule files themselves sync. For **uploads** a
+laptop evaluates the rule files (`.gitignore`, `.lunafoldignore`, `.git/info/exclude`) as last written by the laptop
+itself: a rule-file change from another principal applies to downloads at once and to uploads only after
+`lunafold review` accepts it (same queue as §10.4, SEC-7).
+
+### 10.2 Built-in defaults
+
+`.DS_Store`, `._*`, `.Spotlight-V100/`, `.Trashes/`, `.fseventsd/`, `.TemporaryItems/`, `Thumbs.db`, `desktop.ini`,
+`node_modules/`, `.venv/`, `venv/`, `__pycache__/`, `*.pyc`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `.tox/`,
+`.gradle/`, `.next/cache/`, `.turbo/`, `.parcel-cache/`, `*.swp`, `*.swo`, `*~`, `.#*`, `#*#`, `~$*`, `.~lock.*#`,
+`.lunafold-tmp-*`. Office owner files `~$<name>` and LibreOffice `.~lock.<name>#` are not synced but make the syncer take
+an `open_in_app` lock on `<name>` while they exist (§11).
+
+### 10.3 Never synced (project files)
+
+`.env`, `.env.*` except `.env.example`, `.env.sample`, `.env.template`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.keystore`,
+`*.jks`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `id_dsa*`; `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`; `.aws/`,
+`.ssh/`, `.gnupg/`, `.docker/config.json`; `credentials.json`, `service-account*.json`; `.dev.vars`, `.envrc`,
+`*.tfvars`, `*.tfstate`, `*.tfstate.backup`, `.terraform/`, `.kube/`, `kubeconfig*`, `*.ppk`, `*.p8`,
+`*.mobileprovision`, `.pgpass`, `.my.cnf`, `.yarnrc.yml`, `.cargo/credentials*`, `.gem/credentials`, `.htpasswd`,
+`.vercel/`, `.netlify/`, `firebase-adminsdk*.json`, `local.settings.json`, `secrets.yml`, `secrets.yaml`,
+`secrets.json` (SEC-2); `.git/hooks/` (SEC-1). Patterns use gitignore syntax and
+match at any depth. In a namespace with `caseInsensitive: true` the list compares fold(path) (§5.3) with the folded
+patterns and exceptions (Go `contract.IsNeverSyncedIn`, TS `isNeverSyncedIn`), so `.ENV` is never synced there; agent
+namespaces apply the list too, with no override (§4.2 step 2). The router rejects commits to these paths (`422 never_synced_path`) unless the change is a laptop
+`put` with `neverSyncOverride: true` (the laptop matched its own `LocalSpace.neverSyncOverrides`, SEC-7) or a device
+update of an entry that already carries `neverSyncOverride` (the update is sent with the flag set, and the stored entry
+keeps it). Overrides are laptop-local: the web page cannot add them,
+and other devices materialize such entries only on laptops. Additionally, A1 does not upload `.claude/settings.json` or
+`.claude/settings.local.json` while their `env` contains a secret-looking entry (§14.3); it reports warning
+`settings_contains_secret`. The space files `.mcp.json` and `.git/config` are scanned the same way (§14.3, plus URL
+userinfo, `Authorization`/`extraHeader` values and secret-named query parameters): a hit → warning
+`project_file_contains_secret {path, keyPath}` (names only, no rewrite; the file still syncs).
+
+### 10.4 Protected paths (SEC-1)
+
+**Protected** (gitignore syntax, any depth) = files that make tools run code or change agent behaviour with no owner
+action: `.git/**` except `objects/**`, `refs/**`, `packed-refs`, `HEAD`, `index`, `logs/**`, `ORIG_HEAD`, `FETCH_HEAD`,
+`MERGE_HEAD` (so `.git/config` and `.git/info/**` are protected; `.git/hooks/` is never synced at all, §10.3);
+`.claude/**` except `.claude/agent-memory/**` (project subagent memory, claude-state.md §1.5; nothing else under
+`.claude/` is exempt, so a skill or agent named `memory` stays protected, sec-router F1); `.mcp.json`; `.envrc`; `.vscode/**`; `.idea/**`; `.devcontainer/**`;
+`.husky/**`. The router applies the check to commits, restores and WebDAV writes (§4.2 step 2; every entry of a
+recursive change; case-insensitively in a space with `caseInsensitive: true`):
+
+| Principal | Changes to protected paths |
+|---|---|
+| device (laptop or machine) | accepted |
+| web session | commits only with `options.allowProtected: true` and a step-up within `stepUpMaxAgeMs` (auth.md §4.4), restores only with such a step-up; without the field → `403 protected_path`; with a stale step-up → `403 step_up_required` |
+| app password (WebDAV) | `403 protected_path` (WebDAV `403` with a text body) |
+
+(Admin tokens cannot commit at all, auth.md §12.) **Review on laptops**: a laptop does not materialize a remote change to
+a protected path that a machine device committed; it becomes a pending review item (warning `protected_change_pending
+{paths}`), and `lunafold review` shows the diff and applies or rejects it (reject = re-commit the laptop's version with
+the current version as base). Changes from laptops and stepped-up web sessions (owner actions) apply normally on every
+device. The git-authority rule (§12.3) applies to the non-protected `.git` files only. Residual risk, documented in
+architecture.md §2: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/agent-memory/**` and the shared `memory/**` class are not
+protected, so content a remote writer or a prompt-injected agent puts there can steer later agent turns.
+
+## 11. Locks
+
+### 11.1 Lock record (shared by the syncer, the web page and WebDAV)
+
+| Field | Type | Req | Notes |
+|---|---|---|---|
+| `lockId` | string | yes | `lck_<ulid>` |
+| `token` | string \| null | yes | `urn:uuid:<random v4 UUID>` (`crypto.randomUUID()`); null in listings for anyone but the holder (files-api.md §8.6) |
+| `namespace`, `path` | string | yes | lock root |
+| `depth` | `0` \| `"infinity"` | yes | infinity covers the subtree |
+| `scope` | `exclusive` \| `shared` | yes | |
+| `kind` | `advisory` \| `webdav` | yes | |
+| `reason` | string | yes | `open_in_app`\|`uploading`\|`agent_writing`\|`user`\|`editing`\|`webdav` |
+| `informational` | boolean | yes | `true` = shown, never enforced (the web editor's `editing` lock) |
+| `holder` | {`kind`: `device`\|`app_password`\|`web_session`\|`admin`, `id`, `name`} | yes | |
+| `owner` | string \| null | yes | WebDAV `owner` XML, raw, ≤ 4 KiB |
+| `timeoutS` | integer | yes | ≤ `fileLockMaxTtlS` (advisory) / `webdavLockTimeoutMaxS` (webdav) |
+| `createdAt`, `expiresAt` | integer | yes | refresh moves `expiresAt` |
+| `lockNull` | boolean | yes | WebDAV LOCK on an unmapped URL (webdav.md §7.3) |
+| `baseEtag` | string \| null | yes | the entry's `etag` when the lock was taken, moved to the new `etag` by each commit that changes the lock root with this lock's token in `options.lockTokens` (implied base for WebDAV PUTs, webdav.md §6; D-70); null for lock-null and directories |
+
+### 11.2 Compatibility
+
+Two locks **overlap** when their roots are equal or one is a depth-infinity lock on an ancestor of the other's root.
+Exclusive overlaps nothing; shared overlaps only shared; informational locks overlap nothing. Acquiring an overlapping
+incompatible lock → `423 locked` with the existing lock. Expired locks are ignored and removed by the alarm.
+
+### 11.3 Enforcement in commits
+
+A changed path P (every path of a recursive op, both `from` and `to` of moves) is blocked when an enforced lock L covers P
+(L root = P, L depth-infinity on an ancestor of P, or for recursive ops L root inside P's subtree) and none of: the
+committing principal is L's holder **and** is a device or web session; `L.token` ∈ `options.lockTokens`; `options.force`.
+WebDAV principals must always submit the token. Blocked → `423 locked {path, lock}`. The syncer keeps a blocked change
+pending, retries after `lock.changed` or expiry, and makes a conflict copy if the path changed meanwhile. A WebDAV lock
+blocks **device** commits on a path for at most `webdavLockBlockMaxS` per (app password, path, UTC day), counted from
+the first of these that day: that principal's WebDAV lock on that path is acquired or refreshed, or it blocks a device
+commit (later refreshes and re-locks do not restart it, and a lock kept across UTC midnight starts a new window); after that
+device commits proceed and the WebDAV holder's later PUT gets the implied-base conflict copy (SEC-15). Among WebDAV
+clients and web sessions the lock stays enforced until it expires. Deleting an app password or a device deletes its
+locks and lock-null records in the same transaction (CR-25, SEC-15).
+
+Lock reason `agent_writing` and holder kind `admin` are reserved: no v1 component sends them (IM-19); readers accept
+them.
+
+## 12. `.git` handling
+
+1. `.git/` directories (and nested repositories' `.git/`) are synced, except `*.lock`, `gc.pid`, `objects/pack/tmp_*`,
+   `objects/incoming-*`, `objects/*/tmp_obj_*`, `fsmonitor--daemon/`, `fsmonitor--daemon.ipc`, `hooks/` (SEC-1) and
+   `lunafold-conflicts/`. Contents are never tokenized. A `.git` **file** (worktree or submodule pointer) syncs as a
+   normal file; its absolute `gitdir:` path works only in `mirror` path mode (documented limitation). A device
+   materializes a `.git` file only when its `gitdir:` resolves inside a synced space on that device; otherwise it skips
+   it with warning `gitdir_outside_space {path}` (SEC-9).
+2. Remote `.git` changes are applied only while no `index.lock` exists in that `.git` (re-check every `gitLockRetryMs`,
+   report `git_locked` after `gitLockMaxWaitMs`; during a handoff flush A2 waits at most `handoffSyncStallMs`, then
+   releases without the git state and reports `git_locked`), in this order: `objects/**`, then `packed-refs`, `refs/**`,
+   `HEAD` and other top-level files, then `index` last. Writers commit in the same order across commits (objects
+   commits before ref commits); receivers defer a ref or `index` change until the objects it names exist locally
+   (CR-13).
+3. **Conflicts inside `.git` make no conflict copies.** The router names one **git authority** per repository (CR-13,
+   replacing IM-3's device-side rule): the device whose lease of a session with a cwd inside that worktree was granted
+   last; with no such lease ever granted, the primary laptop. On `409 conflict` for a `.git/**` path the authority
+   re-commits its version with `base: {any: true}`; the same base-any write from any other device →
+   `409 not_git_authority {path, authorityDeviceId}`. A non-authority device takes the remote version; for a ref it
+   first commits its own ref value to `refs/lunafold/conflicts/<deviceName>/<UTC YYYYMMDDTHHMMSSZ>/<refname>` (full
+   refname, e.g. `refs/heads/main`) as a put
+   with `conflictOf` (synced, so its commits stay reachable and the router sends `files.conflict`) and reports warning
+   `conflict_branch`; other losing files go to `.git/lunafold-conflicts/<UTC>/<path inside .git>` (never synced, pruned
+   after `historyRetentionDays`). Objects are content-addressed and never conflict: loose objects and
+   `objects/pack/pack-<hash>.*` (their bytes may differ by zlib level, the object is the same); other `objects/**`
+   files (`info/`, `commit-graph`, `multi-pack-index`) follow the authority rule. CR-16 does not apply inside `.git`: a
+   put blocked by another principal's lock stays pending, is listed by `Syncer.PendingPaths`, and is committed after
+   `lock.changed`. The device checks the objects named by refs and the index only in SHA-1 repositories.
+
+## 13. Agent-state namespace (`agt_claude`)
+
+### 13.1 Sync classes
+
+| Class | Direction | Fencing | Deletes propagate | Conflicts |
+|---|---|---|---|---|
+| `session` | two-way | lease epoch (§13.4) | only by `DELETE`-style router commits (none in v1) | conflict branches (§13.4) |
+| `shared` | two-way | CAS | only for `memory/**` and `agent-memory/**` | conflict copies (§8) |
+| `config` | laptop → cloud | laptop only (machines get `403 forbidden`) | yes | laptop wins (`base: {any: true}`) |
+| `conflicts` | write-only | none | never | — |
+| `local` | never synced | — | — | — |
+
+Claude Code's retention sweep (`cleanupPeriodDays`) and `claude purge` deletions are **local evictions**: never committed,
+never counted by the mass-delete guard.
+
+### 13.2 Logical layout (Claude; `<cfg>` = Claude config dir, `<tmp>` = Claude temp root, `<enc>` = §15)
+
+| Logical path | Device path | Class | Tokenized (§14) | Upload set |
+|---|---|---|---|---|
+| `sessions/<sid>/transcript.jsonl` | `<cfg>/projects/<enc(cwd)>/<sid>.jsonl` | session | yes | resume |
+| `sessions/<sid>/dir/tool-results/**` | `<cfg>/projects/<enc(cwd)>/<sid>/tool-results/**` | session | no (only escapes and `@@LF_SECRET` tokens, §15.1) | resume |
+| `sessions/<sid>/dir/subagents/**` | `…/<sid>/subagents/**` (incl. `workflows/wf_*/`, `model-calls/`) | session | `*.jsonl`, `*.meta.json` | lazy |
+| `sessions/<sid>/dir/workflows/**` | `…/<sid>/workflows/**` | session | `*.json` | lazy |
+| `sessions/<sid>/dir/mcp-tasks/**` | `…/<sid>/mcp-tasks/**` | session | no | resume |
+| `sessions/<sid>/file-history/**` | `<cfg>/file-history/<sid>/**` (incl. `starter.json`) | session | no | resume |
+| `sessions/<sid>/uploads/**` | `<cfg>/uploads/<sid>/**` | session | no | lazy |
+| `sessions/<sid>/scratchpad/**` | `<tmp>/<enc(cwd)>/<sid>/scratchpad/**` | session | no | lazy, SHOULD, skipped above `sessionLazyWarnBytes` |
+| `sessions/<sid>/dev-mods/**` | `<cfg>/dev-mods/<sid>/**` | session | no | COULD |
+| `memory/<spaceId>/<projectKey>/**` | `<cfg>/projects/<enc(repoRoot)>/memory/**` (or `autoMemoryDirectory`) | shared | no | always |
+| `agent-memory/**` | `<cfg>/agent-memory/**` | shared | no | always |
+| `plans/**` | `<cfg>/plans/**` | shared | no | always |
+| `tasks/<listId>/**` | `<cfg>/tasks/<listId>/**` | shared | no | always |
+| `config/CLAUDE.md` | `<cfg>/CLAUDE.md` | config | no | always |
+| `config/settings.json` | `<cfg>/settings.json`, sanitized (§14.1) | config | yes | always |
+| `config/claude.json` | allowlisted subset of `~/.claude.json` (§14.2) | config | yes | always |
+| `config/{rules,skills,commands,agents,output-styles,workflows}/**` | same under `<cfg>` (excluding `node_modules/`, `.venv/`, `venv/`, `__pycache__/`) | config | no | always |
+| `config/plugins/installed_plugins.json`, `config/plugins/known_marketplaces.json` | same | config | yes (`installPath`, `installLocation`) | always |
+| `config/plugins/{cache,marketplaces}/**` | same (same exclusions) | config | no | always |
+| `config/redactions.json` | generated (§14.4) | config | no | always |
+| `tooling/manifest.json` | generated tool record (agents.md §5) | config | no | always |
+| `tooling/machine-setup.sh` | `~/.lunafold/machine-setup.sh` | config | no | always |
+| `history/history.jsonl` | `<cfg>/history.jsonl` filtered to the space | shared | yes | COULD |
+| `conflicts/**` | — (conflict branches) | conflicts | as source | — |
+
+- A2 never uploads a `file-history` backup of a never-synced path (§10.3): for each session it computes
+  `sha256(absolute path)[0:16]` for the never-synced files under the session's cwd and reads the `trackedFileBackups`
+  keys of `file-history-snapshot` records; matching backups are `local` (SEC-2).
+- `<sid>` must be a lowercase UUID; transcripts are only files named `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$`.
+  `<sid>.jsonl.superseded-*` and `<sid>.orphaned-*.jsonl` are `local`.
+- `projectKey` = the repository root path relative to the space root, percent-encoded (RFC 3986: unreserved characters
+  kept, every other byte as `%XX` uppercase, so `/` becomes `%2F`); the space root itself is `_root`.
+- Everything else under `<cfg>` and in `~/.claude.json` is `local` or never synced (allowlist, §14.5). The router rejects
+  agent paths outside this layout with `422 invalid_agent_path`.
+
+### 13.3 Which sessions sync (DESIGN §16 item 7)
+
+- Only sessions whose cwd is inside a space are registered (stream.md §7.5) and synced.
+- **resume set** (`stateSync: partial`): uploaded for sessions with activity within `sessionRecentDays` or `pinned`,
+  in this order: transcript, `tool-results/`, `file-history/`, `mcp-tasks/`. **lazy set** (`full`): the rest of the
+  session rows above, uploaded after the resume set when idle, with a size warning (`device.status` warning
+  `session_large`, details `{sessionId, bytes}`) when above `sessionLazyWarnBytes`.
+- Older sessions are registered as `metadata`; their state is uploaded on demand (`session.upload_request`, only while the
+  laptop is online; files-api.md §10.5). For a session that needs the machine the router sends the request before any
+  machine grant and grants only after the laptop re-registers it (modes.md §4), so the upload is never fenced.
+- Materializing on a device: sessions with activity within `sessionRecentDays` (or pinned) are materialized when no
+  other device holds their lease and before this device takes a lease (up to `resumeFrom`). Files are written via a temp
+  file + rename, mode 0600 (dirs 0700), only while no local Claude process has the session open (`<cfg>/sessions/*.json`
+  lists it with a live pid); exactly one `<sid>.jsonl` may exist under `<cfg>/projects/` (another copy is moved to
+  `~/.lunafold/state/displaced/<sid>-<UTC YYYYMMDDTHHMMSSZ>-<project dir>.jsonl`). Lazy files of a session this device
+  holds that arrive after its handoff are not materialized (the holder's copy wins).
+
+### 13.4 Lease-fenced uploads (DESIGN §16 item 9)
+
+A commit touching `sessions/<sid>/**` must carry `epochs[<sid>]` = the session's current epoch, and the committing
+device must be the lease holder, or — while no lease is held — the last holder (`lastHolderDeviceId`). Otherwise
+`409 stale_epoch` `{sessionId, currentEpoch, holderDeviceId}`. The device then:
+
+1. commits its divergent files to `conflicts/sessions/<sid>/<deviceName>-<UTC YYYYMMDDTHHMMSSZ>/<path under sessions/<sid>/>`
+   (no epoch needed; `<deviceName>` is the name in the device's latest `welcome`, also while it is disconnected,
+   reduced as in §8), and
+2. re-materializes the canonical session state from storage once no local process has the session open.
+
+A device commits a session file only when its local copy differs from the copy it last synced. A local copy equal to
+that copy while the stored version has moved on (another holder continued the session) has nothing to upload: the
+device materializes the newer version (§13.3) and makes no conflict branch.
+
+## 14. Sanitization and redaction (config class only)
+
+Transcripts and other session files are **not redacted** (they must stay byte-exact apart from path tokens; their
+credential-like fields are enums, digests, UUIDs and an email, claude-state.md §8). The agent namespace is sensitive: the
+web page never renders raw transcript records, only canonical events.
+
+Every config-class file is sanitized before upload; a file that does not parse is not uploaded (the stored copy stays)
+and the device reports the error.
+
+### 14.1 `config/settings.json`
+
+1. Drop keys `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`.
+2. `env`: drop the entry (name **and** value) when the name is a credential variable (`ANTHROPIC_API_KEY`,
+   `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`,
+   `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `ANTHROPIC_PROFILE`,
+   `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`) or when the name or value is secret-looking (§14.3);
+   also drop `CLAUDE_CODE_TRANSCRIPT_LOCAL_GC` and `CLAUDE_CODE_SKIP_PROMPT_HISTORY` (they would trim or stop the
+   transcripts Lunafold syncs, CR-32). The machine's materializer sets `cleanupPeriodDays` to at least
+   `historyRetentionDays`.
+3. `hooks`: drop matcher groups whose handler command is the `lunafold` binary (Lunafold's own hooks never run on the
+   machine); tokenize the rest.
+4. Tokenize every string (hook commands, `statusLine.command`, paths).
+5. On the machine, the materializer keeps the machine's own `permissions.allow`, `permissions.deny`, `permissions.ask`
+   and `permissions.additionalDirectories` entries (union with the laptop's) so "allow always" chosen while running on
+   the cloud survives the next config sync (decision D-37).
+
+### 14.2 `config/claude.json` (allowlist from `~/.claude.json`)
+
+`{ "mcpServers": {…user-scope servers, sanitized…}, "projects": { "<tokenized path of a project inside a space>":
+{allowedTools, mcpServers, enabledMcpjsonServers, disabledMcpjsonServers, mcpContextUris, hasTrustDialogAccepted,
+hasClaudeMdExternalIncludesApproved, hasClaudeMdExternalIncludesWarningShown} } }`. Nothing else is copied (no
+`oauthAccount`, `userID`, `machineID`, `knownAccounts`, caches, counters). MCP servers: `command`, `args` tokenized;
+`env` and `headers` entries with secret-looking names or values removed. Every string of the config class (MCP
+`command`, `args`, `url`, `env`, `headers`; hook commands; `statusLine.command`) is scanned with §14.3: a secret-looking
+`args` item or command word is replaced by `[redacted]`, URL userinfo and secret-named query parameters are stripped
+(reason `url_credentials`), and each removal is recorded in `redactions.json` (SEC-2). The machine merges this into its own
+`~/.claude.json` (machine-owned keys untouched).
+
+### 14.3 Secret detection
+
+- Names (case-insensitive regex): `(api[_-]?key|token|secret|passw(or)?d|credential|private[_-]?key|auth|cookie|session[_-]?key|access[_-]?key)`.
+- Values: `sk-ant-`, `oat01-`, `oat02-`, `AKIA[0-9A-Z]{16}`, `ASIA[0-9A-Z]{16}`, `gh[pousr]_[A-Za-z0-9]{30,}`,
+  `github_pat_`, `xox[abprs]-`, `-----BEGIN [A-Z ]*PRIVATE KEY-----`, `FlyV1 `, `fm2_`, `lfd_`, `lfa_`, `lfp-`,
+  `AIza[0-9A-Za-z_-]{35}`, and any JWT-shaped value `^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.`; added by SEC-2: `sk-proj-`,
+  `sk-`, `sk_live_`, `rk_live_`, `glpat-`, `npm_`, `pypi-`, `hf_`, `ya29.`, `GOCSPX-`, `xoxe-`, `SG.`, `dop_v1_`, and URL
+  userinfo `://<user>:<password>@`.
+- Value prefixes match at the start of the value or after a character outside `[A-Za-z0-9_-]` (so `task-x` does not
+  match `sk-`).
+
+### 14.4 `config/redactions.json`
+
+`{ "generatedAt": int, "items": [ { "file": "settings.json"|"claude.json", "keyPath": string (JSON pointer), "reason":
+"credential_var"|"secret_name"|"secret_value"|"dropped_key"|"lunafold_hook"|"url_credentials" } ] }` — names only, never values. The web
+page status shows these as "needs a secret on the cloud machine" (injecting them is COULD).
+
+### 14.5 Never synced (enforced by every writer)
+
+Keychain items; `<cfg>/.credentials.json`; every `~/.claude.json` key not in §14.2; `<cfg>/sessions/` (incl. `*.key`),
+`session-env/`, `shell-snapshots/`, `ide/`, `rm-guard/`, `state/`, `backups/`, `cache/`, `debug/`, `telemetry/`,
+`chrome/`, `paste-cache/` (except with the COULD history item), `stats-cache.json`, `mcp-needs-auth-cache.json`,
+`device-keys.json`, `remote-settings*.json`, `policy-limits*`, `child-logs/`, `plugins/data/` (opt-in later),
+`plugins/synced/`, `known_marketplaces_claudeai.json`, every unknown entry. Unknown entries stay `local` by default
+(allowlist). The project never-synced list (§10.3) applies to agent namespaces too: devices skip matching names in
+every agent listing, and the router refuses them there with `422 never_synced_path` (no overrides in agent namespaces).
+
+## 15. Path tokens and the rewrite algorithm
+
+### 15.1 Tokens
+
+| Token | Replaces |
+|---|---|
+| `@@LF_SPACE:<spaceId>@@` | the absolute path of that space's root |
+| `@@LF_CLAUDE_CONFIG@@` | the Claude config dir (`~/.claude` or `CLAUDE_CONFIG_DIR`) |
+| `@@LF_HOME@@` | the home directory |
+| `@@LF_TMP@@` | the Claude temp root `<tmp>/claude-<uid>` (`/private/tmp/claude-501` on the Mac; on the machine `/private/tmp/claude-1000` in mirror mode, `/tmp/claude-1000` in rewrite mode, machine.md §1.3) |
+| `@@LF_ESC@@` | a literal `@@LF_` in the data |
+| `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1), `<8 hex>` = the first 8 hex digits of `sha256(value)`; transcripts and tool results only; restored on download only by a device holding a value with that digest, else left as is (SEC-2) |
+
+Each device builds its **prefix table** from its PathProfile (stream.md §7.7): every token's path as configured and its
+`realpath`, plus `/tmp/…` and `/private/tmp/…` variants on macOS for `@@LF_TMP@@`, sorted by length, longest first.
+Detokenizing uses the device's configured (first) path per token; tokens it does not know are kept verbatim. Explicit
+secrets shorter than 8 bytes are not tokenized; a credential variable's value counts as a secret only when a §14.3
+detector matches it or it is at least 16 bytes.
+
+### 15.2 String transform
+
+- **tokenize(s)**: (1) replace every `@@LF_` in s with `@@LF_ESC@@`; (2) scan left to right; at index i, if
+  (i = 0 or s[i−1] ∉ PathChar) and a prefix p from the table matches at i and (i + |p| = |s| or s[i+|p|] = `/` or
+  s[i+|p|] ∉ PathChar), replace p by its token (longest match wins) and continue after it. PathChar =
+  `[A-Za-z0-9._~+@%-]`.
+- **detokenize(s)**: scan left to right for `@@LF_`; `@@LF_ESC@@` → `@@LF_`; a known token → the device's path; an
+  unknown token → left as is.
+- Guarantee: detokenize(tokenize(s)) = s on the same device; tokenize is applied to every JSON string value **and every
+  object key** (e.g. `~/.claude.json` project keys, `file-history-snapshot.snapshot.trackedFileBackups` keys).
+- Not rewritten: file-history backup file names (they hash the original absolute path and are referenced explicitly),
+  symlink targets, `.git`, non-JSON files (markdown, scripts, tool results).
+
+### 15.3 JSONL and JSON files (line-wise, lossless)
+
+1. Split into lines on `\n` (no line-length limit; transcript lines over 24 MB exist: stream, never `bufio.Scanner`
+   defaults). A trailing line without `\n` is incomplete: not uploaded until complete (except at the final flush after
+   the writing process exited).
+2. Lex each line as one JSON value. Unparseable lines (or invalid UTF-8) pass through **byte for byte**.
+3. For each string token (keys included): decode, transform, and if the result differs, re-encode it with the
+   JS-compatible encoder; every other byte of the line is copied verbatim (key order, numbers, whitespace, unknown
+   fields untouched). A line with no changed string is byte-identical.
+4. JS-compatible encoder (what `JSON.stringify` produces): `"`→`\"`, `\`→`\\`, U+0008 `\b`, U+0009 `\t`, U+000A `\n`,
+   U+000C `\f`, U+000D `\r`, other U+0000–U+001F → `\u00xx` (lowercase hex), lone surrogates → `\udxxx` (lowercase);
+   everything else literal UTF-8 (no `\/`, no HTML escaping, no U+2028/U+2029 escaping).
+5. Whole JSON files (`settings.json`, `meta.json`, …) use the same token-level transform.
+
+### 15.4 Appends, rewrites and truncation (device side)
+
+- Per tracked JSONL file the device keeps a checkpoint `{localSize, tailHash (SHA-256 of the last min(65536, localSize)
+  bytes before localSize), logicalSize, remoteVersion}`.
+- **Append** (size grew and the tail hash still matches): transform only the new complete lines, append them to the
+  logical file, re-chunk from the last chunk boundary, commit with `base: {version: remoteVersion}`.
+- **Rewrite** (size shrank, or the tail hash differs: tail truncation after a streaming error, set-aside replacement,
+  local GC): re-transform the whole file and commit it as a new version (unchanged chunks dedupe). The tailer then
+  recomputes the file's event keys, compares them with the keys it emitted (`GET /v1/sessions/{id}/event-keys`,
+  files-api.md §10.4) and emits one `retract` event for keys that disappeared (stream.md §8.5).
+- **Materialize** (download): detokenize; if the local file equals the previously materialized content (size + tail
+  hash), append only the new lines in place (opened as §5.4 allows); otherwise write a temp file and rename. Never while a local process has the session
+  open (§13.3).
+- Runners never set `CLAUDE_CODE_TRANSCRIPT_LOCAL_GC`.
+
+## 16. Project-directory name encoding (`enc`)
+
+Input: the absolute cwd exactly as the agent process will see it (the `realpath` of the directory on that device; on
+macOS NFC-normalized). Computed per device; never synced.
+
+1. `name` = the input with every UTF-16 code unit outside `[A-Za-z0-9]` replaced by `-` (a non-BMP character becomes `--`;
+   no Unicode normalization beyond the input rule).
+2. If `len(name) ≤ 200` → `name`.
+3. Else → `name[0:200] + "-" + base36(abs(h))`, where `h` is the 32-bit signed Java `String.hashCode` over the UTF-16 code
+   units of the **input path** (`h = h*31 + unit`, int32 wrap-around), `abs` computed in 64 bits (so −2³¹ → 2147483648 →
+   `zik0zk`), base36 lowercase. Maximum length 208.
+4. Linux only, when `len(result) > 143` and creating a 144-character name under `<cfg>/projects` fails with
+   `ENAMETOOLONG`: `name[0:126] + "-" + sha256hex(input)[0:16]` (143 characters).
+5. `CLAUDE_CODE_PROJECT_DIR_NAME` (only with `CLAUDE_CONFIG_DIR`) overrides; Lunafold never sets it.
+
+Lookup of an existing session never relies on `enc`: scan `<cfg>/projects/*/<sid>.jsonl`. For names longer than 200
+characters, the Claude CLI (Bun) and SDK (Node) hash differently, so an existing directory with the same first 200
+characters is reused. Test vectors (A2 MUST): `contracts/examples/state/EncVectors.json` (schema `EncVectors`) holds a
+≤ 200 path, a 250-character ASCII path, a path with `é` (NFC and NFD inputs), a path with an emoji (non-BMP) and an input
+whose hash is −2³¹, with the expected `output` and `linuxFallback`; both conformance tests check them (IM-18).

@@ -1,0 +1,94 @@
+package sync
+
+import (
+	"context"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// holdGuard records a commit the router holds for confirmation (409 mass_delete_guard): its paths
+// stay as they are locally and are not committed again while it is pending (state.md §9).
+func (e *engine) holdGuard(conf contract.GuardConfirmation, batch []change) {
+	paths := make([]string, 0, len(batch))
+	for _, c := range batch {
+		paths = append(paths, c.path)
+		e.pending = append(e.pending, c)
+	}
+	for i, g := range e.meta.Guards {
+		if g.ConfirmationID == conf.ConfirmationID && conf.ConfirmationID != "" {
+			e.meta.Guards[i].Paths = mergePaths(g.Paths, paths)
+			e.metaDirty = true
+			return
+		}
+	}
+	e.meta.Guards = append(e.meta.Guards, heldGuard{ConfirmationID: conf.ConfirmationID, Reason: string(conf.Reason),
+		DeleteCount: conf.DeleteCount, Paths: paths, CreatedAt: conf.CreatedAt})
+	e.metaDirty = true
+	e.log.Warn("mass delete held for confirmation", "confirmationId", conf.ConfirmationID, "deleteCount", conf.DeleteCount)
+}
+
+func mergePaths(a, b []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range append(append([]string(nil), a...), b...) {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// heldByGuard reports whether p is part of a held commit (or below a held recursive delete).
+func (e *engine) heldByGuard(p string) bool {
+	for _, g := range e.meta.Guards {
+		for _, q := range g.Paths {
+			if isUnder(p, q) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// guardHeldBelow reports whether a held commit has a path strictly below p.
+func (e *engine) guardHeldBelow(p string) bool {
+	for _, g := range e.meta.Guards {
+		if aboveAny(p, g.Paths) {
+			return true
+		}
+	}
+	return false
+}
+
+// guardResolved handles guard.resolved: confirmed → the router applied the held commit, which
+// arrives through the feed; rejected, expired or failed → the deleted paths are restored locally
+// from the index and the held puts are committed again (state.md §9).
+func (e *engine) guardResolved(ctx context.Context, msg contract.GuardResolvedMsg) {
+	e.pullForced = true
+	if msg.Seq != nil {
+		e.noteHead(*msg.Seq)
+	}
+	idx := -1
+	for i, g := range e.meta.Guards {
+		if g.ConfirmationID == msg.ConfirmationID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	g := e.meta.Guards[idx]
+	e.meta.Guards = append(e.meta.Guards[:idx:idx], e.meta.Guards[idx+1:]...)
+	e.metaDirty = true
+	if msg.Decision == string(contract.GuardConfirmed) {
+		e.meta.DeleteMarks = append(e.meta.DeleteMarks, deleteMark{At: e.s.id.now().UnixMilli(), Count: g.DeleteCount})
+		return
+	}
+	for _, p := range g.Paths {
+		e.restoreTree(p)
+		e.markDirty(p)
+	}
+	e.log.Info("mass delete not confirmed; restoring the files", "confirmationId", g.ConfirmationID, "decision", msg.Decision)
+}

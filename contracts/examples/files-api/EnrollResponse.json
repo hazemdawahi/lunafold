@@ -1,0 +1,19 @@
+{
+  "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+  "device": {
+    "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "kind": "machine",
+    "name": "cloud",
+    "primary": false,
+    "createdAt": 1797000100000,
+    "lastSeenAt": null,
+    "presence": "offline",
+    "appVersion": "0.1.0",
+    "os": "linux",
+    "arch": "amd64",
+    "agents": [],
+    "claudeCodeVersion": null,
+    "revokedAt": null
+  },
+  "token": "lfd_EXAMPLEmachineTOKENexampleMACHINEtokenEXAMP"
+}

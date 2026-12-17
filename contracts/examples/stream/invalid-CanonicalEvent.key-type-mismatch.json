@@ -1,0 +1,14 @@
+{
+  "seq": 117,
+  "eventKey": "perm:per_01m9zm4j1023cc1e44xz2renc6",
+  "type": "turn.ended",
+  "ts": 1797431404000,
+  "contentHash": "b56cc08987817e2462f2889bc15531f67baf10a96d8e645e6a4e25f2e537e528",
+  "data": {
+    "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+    "stopReason": "end_turn",
+    "error": null
+  },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 4
+}

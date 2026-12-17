@@ -1,0 +1,480 @@
+# Stream protocol: WebSockets for devices and viewers (protocol v1)
+
+Implemented by: B1 (router side of both sockets), A3 (device client), B2 (viewer client). Event content is produced by
+A2 (transcript tailer) and A3 (live ACP relay). Shapes marked "ACP" are the stable shapes of the Agent Client Protocol
+schema release **`schema-v1.39.0`** (`docs/research/acp-schema.json`, vendored unchanged as
+`contracts/schema/vendor/acp-schema-v1.39.0.json`, D-66); only stable definitions are used (no unstable `token_usage`,
+cursors, fork, rewind, quota). Timers and limits are names from config.md §9. Every message and shape here is a def in
+`contracts/schema/stream.json` (names: files-api.md §16).
+
+## 1. Endpoints and authentication
+
+| Endpoint | Client | Auth (checked before the upgrade) | Subprotocol |
+|---|---|---|---|
+| `GET /v1/ws/device` (Upgrade: websocket) | laptop daemon, cloud runner | `Authorization: Bearer lfd_…` device token (auth.md §4) | `Sec-WebSocket-Protocol: lunafold.v1` |
+| `GET /v1/ws/view` (Upgrade: websocket) | web page | `__Host-lf_session` cookie (auth.md §5) **and** `Origin` equal to `LUNAFOLD_ORIGIN` | `lunafold.v1` |
+
+- The Worker routes both paths to `env.CONTROL.getByName("control").fetch(request)` before any framework or
+  header-changing middleware; the DO accepts with `ctx.acceptWebSocket(server, tags)` (hibernation API). Tags:
+  `kind:laptop` \| `kind:machine` \| `kind:view`, and `device:<deviceId>` or `wss:<webSessionId>`.
+- Upgrade failures are plain HTTP responses with the error body of files-api.md §3: `400 unsupported_version` (missing or
+  unknown subprotocol), `401 unauthorized`, `403 origin_mismatch`, `426 upgrade_required` (not a WebSocket request),
+  `429 rate_limited`.
+- Every Go client sends `User-Agent: lunafold/<version> (<os>/<arch>; <laptop|machine>) +https://github.com/hazemdawahi/lunafold`
+  (workers.dev Browser Integrity Check blocks some default library agents; cloudflare.md §9).
+- One device connection per device: a new `/v1/ws/device` connection for a device closes the older one with `4409`
+  (the newest wins; `duplicate_instance`: modes.md §2; the client's stop rule: §4.3).
+
+## 2. Envelope
+
+Every frame is one UTF-8 JSON text frame (binary frames → close `4000`). Fields of the envelope sit at the top level
+next to the type-specific fields.
+
+| Field | Type | Req | Format / values | Meaning |
+|---|---|---|---|---|
+| `v` | integer | yes | `1` | Protocol version. |
+| `type` | string | yes | `^[a-z][a-z_]*(\.[a-z][a-z_]*)*$` | Message type (catalog §5, §6). |
+| `id` | string | in request messages (Id = yes in §5, §6); never in the others | 1–64 chars `[A-Za-z0-9_-]`, unique per connection and direction | Present → the receiver MUST answer with exactly one `ack` or `error` whose `replyTo` equals it (or `welcome` for `hello`). Router → viewer messages never carry an `id`. |
+| `ts` | integer | yes, except `ping`/`pong` | Unix epoch milliseconds, sender clock | |
+| `replyTo` | string | in `ack`, `error`, `welcome` | an `id` from the other side | |
+
+Rules:
+
+- **Readers ignore unknown fields and unknown message types** (an unknown type with an `id` is answered with `ack` and
+  no `result`, so senders never block on it).
+- Frame size ≤ `wsMessageMaxBytes` (1 MiB). Larger frames get `error {code: "too_large"}` and are dropped (frames above
+  the platform limit 32 MiB are closed by the platform with 1009).
+- `ack`: `{ "v": 1, "type": "ack", "ts", "replyTo", "result": object? }`.
+- `error`: `{ "v": 1, "type": "error", "ts", "replyTo": string?, "code": string, "message": string, "retryable": bool,
+  "retryAfterMs": int?, "details": object? }`; `code` from files-api.md §3 or §11 below. An `error` without `replyTo` is
+  connection-level: it answers a message that had no `id`. The defined case is `stale_epoch` for a late ack of
+  `lease.granted` (modes.md §5.4); the device matches it by `details.sessionId` and drops that grant.
+
+## 3. Heartbeats and presence
+
+- Heartbeat = the constant text frame `{"v":1,"type":"ping"}`, answered by the constant `{"v":1,"type":"pong"}`. The DO
+  registers this pair with `ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(ping, pong))`, so heartbeats
+  never wake the DO, write no rows and cost no duration. The bytes must match exactly: no spaces, no `ts`, no `id`.
+- Devices send `ping` every `deviceHeartbeatIntervalMs`; viewers every `viewerHeartbeatIntervalMs`. A client that gets no
+  `pong` (or any frame) for `offlineAfterMs` closes the socket and reconnects (§4.3).
+- The DO computes a socket's **last seen** = max(`ctx.getWebSocketAutoResponseTimestamp(ws)`, time of the last message
+  received on it, kept in the socket attachment). A device is **online** while it has an open socket whose last seen is
+  within `offlineAfterMs`. On `webSocketClose`/`webSocketError` the device stays online for `wsCloseGraceMs` unless it
+  reconnects (network blips). Presence evaluation runs in the DO alarm, which is set to the earliest stored deadline and
+  never later than `presenceCheckIntervalMs` while any lease exists or any session needs a runner (modes.md §4, §5.1),
+  and on demand when status is read.
+- A laptop is **present** = online and awake. `presence.sleeping` sets awake = false immediately; `hello` and
+  `presence.awake` set it true.
+
+## 4. Connection lifecycle
+
+### 4.1 Device
+
+1. Upgrade with the device token. 2. Device sends `hello` (with `id`). 3. Router answers `welcome` (or `error` + close).
+4. Router then pushes any pending work: `lease.granted` for grants not yet acked, `session.prompt`,
+`session.permission_response`, `session.elicitation_response`, `lease.revoke` in that order, then every other unacked
+message of the device's outbox in send order (`guard.resolved`, `lease.revoke_cancel`, modes.md §7). 5. Device starts
+heartbeats and `lease.renew`, and re-reads the locks of its namespaces (`GET /v1/ns/{ns}/locks`; `lock.changed` pushes
+missed while offline are not replayed).
+
+- **Instance** (CR-4): `hello.instanceId` is a new ULID per process start (modes.md §2).
+- **Machine paths** (IM-11): the runner's first `hello` sends the `PathProfile` it persisted from its last `welcome`
+  (`/data/state/welcome.json`), or its own rewrite-mode profile on the very first start; the router only displays it.
+  When `welcome.laptopPaths` differs from what the runner persisted (mirror mode), the runner stores it, re-creates its
+  mirror paths and reconnects once.
+- **Request timeouts** (IM-23): a device request without an ack or error within `ackTimeoutMs` closes the socket
+  (code 4000); the seam call returns `unavailable`; the caller re-sends after reconnect with a new `id`. Router-side
+  dedupe is by each message's own keys (epoch, `eventKey`, `promptId`, `requestId`), never by `id`.
+
+Before `welcome`, any other device message gets `error {code: "invalid_message"}`; after 3 such errors the router closes
+with `4000`.
+
+### 4.2 Viewer
+
+1. Upgrade with cookie + Origin. 2. `hello` → `welcome`. 3. `subscribe` topics; `session.subscribe` per open session.
+
+### 4.3 Close codes and reconnect
+
+| Code | Name | Sent when | Client action |
+|---|---|---|---|
+| 1000 | normal | clean close | reconnect only if still needed |
+| 1001 | going_away | deploy, DO reset, runtime update | reconnect after `random(0, reconnectBaseMs)` |
+| 1009 | too_big | platform: frame > 32 MiB | fix sender; reconnect with backoff |
+| 1011 | internal | unexpected router error | backoff |
+| 4000 | invalid_message | protocol violation (binary frame, messages before `welcome`) | backoff; report a bug |
+| 4001 | unsupported_version | client protocol not supported | do not reconnect; tell the user to upgrade |
+| 4401 | unauthorized | token revoked/rotated out, web session expired | do not reconnect; device: status `unauthorized`; viewer: go to sign-in |
+| 4403 | forbidden | Origin mismatch, device kind mismatch with `hello.role` | do not reconnect |
+| 4409 | replaced | a newer connection for the same device (or the viewer cap `viewerSocketsMax`) | device: its leases are lost at once (modes.md §2 Instances); wait `reconnectMaxMs`, then reconnect; no wake or reconnect request, before the close or during the wait, shortens it; after 3 consecutive 4409s stop and report `duplicate_instance`. Viewer: the same wait; after 3 consecutive 4409s without a `welcome` stop and tell the user the page is open in too many tabs or devices |
+| 4429 | rate_limited | sustained message rate too high | backoff ≥ `retryAfterMs` from the last `error` |
+| 4500 | server_error | DO failed to process state | backoff |
+| 4503 | unavailable | platform quota exhausted (Free), maintenance | backoff with a floor of 60000 ms |
+
+Backoff: attempt *n* (0-based) waits `random(0, min(reconnectMaxMs, reconnectBaseMs × reconnectFactor^n))` (full
+jitter); a connection that lived `reconnectResetAfterMs` resets *n*. Close reasons are ≤ `closeReasonMaxBytes` UTF-8
+bytes and carry the code name.
+
+After reconnecting, a device sends `hello` with the leases it believes it holds (`held`); the `welcome.leases` list is
+authoritative: the device stops driving any session not in it (handoff.md §9). A viewer re-sends `session.subscribe` with
+`sinceSeq` = the last seq it rendered for each open session.
+
+## 5. Device messages
+
+D→R = device to router, R→D = router to device. "Id" = the message carries `id` and expects a reply.
+
+| Type | Dir | Id | Fields (beyond the envelope) | Reply / semantics |
+|---|---|---|---|---|
+| `hello` | D→R | yes | `instanceId`: ULID per process start; `role`: `laptop`\|`machine`; `appVersion`: semver; `os`: `darwin`\|`linux`; `arch`: `arm64`\|`amd64`; `agents`: [AgentAuthStatus] (agents.md §3.6); `paths`: PathProfile; `pathMode`: `mirror`\|`rewrite` from machines, null from laptops; `capabilities`: [string] from {`acp`, `tui_hooks`, `wrapper`, `prompt_injection`, `sleep_events`}; `held`: [{`sessionId`, `epoch`}]; `heads`: {namespace: seq} | `welcome` |
+| `welcome` | R→D | — | `replyTo`; `deviceId`; `deviceName`; `kind`; `deploymentId`; `serverTime`: int; `protocol`: 1; `routerVersion`: string; `settings`: Settings (config.md §6); `caps`: Caps (config.md §8); `spaces`: [Space] (files-api.md §6); `leases`: [Lease] held by this device; `heads`: {namespace: seq}; `laptopPaths`: PathProfile\|null (sent to machines: the primary laptop's profile for `mirror`) | Device drops every lease not in `leases`. Each `heads` entry is handled like a `sync.head` for that namespace (a syncer that starts after the welcome takes it from the latest welcome): the device pulls a namespace whose head is beyond its applied seq, since commits made while it was away sent it no `sync.head` (state.md §6). |
+| `presence.sleeping` | D→R | yes | `reason`: `system_sleep`\|`shutdown`\|`user`; `flushBudgetMs`: int | ack. Every reason is valid from a laptop; `shutdown` (the laptop shuts down or the daemon gets SIGTERM) is handled like `system_sleep`. Router marks the laptop not awake and starts laptop→cloud for sessions that need a runner (handoff.md §3). |
+| `presence.awake` | D→R | yes | — | ack. |
+| `device.status` | D→R | no | `status`: DeviceRuntimeStatus (§7.6) | Stored; shown in `status.changed`. At most one per `deviceStatusMinIntervalMs`. |
+| `settings.changed` | R→D | no | `settings`: Settings; `caps`: Caps | Mode and thresholds changed. |
+| `sync.head` | R→D | no | `namespace`; `seq`: int | A commit landed; pull `changes?since=` (state.md §6). Also sent to viewers subscribed to `files:<namespace>` as `files.changed`. |
+| `lease.request` | D→R | yes | `sessionId`; `kind`: `tui`\|`acp`; `reason`: `tui_prompt`\|`tui_started`\|`local_new`\|`local_resume` | ack `result: {lease: Lease}`, or `error` `lease_held` (details `{holderDeviceId, holderKind}`), `mode_forbids` (details `{mode}`), `session_not_found`. modes.md §6. |
+| `lease.granted` | R→D | yes | `lease`: Lease; `reason`: GrantReason; `resumeFrom`: ResumeFrom\|null; `continuation`: Continuation\|null; `session`: SessionSummary | Device acks when it has accepted the work (before syncing). Not acked within `leaseGrantAckTimeoutMs` → the router re-evaluates (modes.md §5.4). |
+| `lease.renew` | D→R | yes | `leases`: [{`sessionId`, `epoch`}] (all leases held) | ack `result: {leases: [{sessionId, epoch, ok: bool, expiresAt: int\|null}]}`. `ok: false` → lease lost: stop driving at once. Sent every `leaseRenewIntervalMs` while holding ≥ 1 lease. |
+| `lease.revoke` | R→D | yes | `sessionId`; `epoch`; `reason`: RevokeReason; `when`: `now`\|`turn_end`; `deadlineMs`: int for `now` (a budget in ms counted from receipt: `revokeDeadlineMs`), null for `turn_end` | Ack at once; then (now: cancel the turn; turn_end: wait for it) flush and send `lease.release`. |
+| `lease.release` | D→R | yes | `sessionId`; `epoch`; `continuation`: Continuation; `resumeFrom`: ResumeFrom | ack with `result` LeaseReleaseResult: `{}`, or `{stale: true}` when `epoch` is not current (no effect); a client treats a missing result as `{}`. Idempotent on (`sessionId`, `epoch`). Only after the final flush (handoff.md §2). |
+| `lease.lost` | R→D | no | `sessionId`; `epoch`; `reason`: `expired`\|`superseded`\|`device_revoked` | Stop driving; stale-TUI handling (agents.md §4.4). |
+| `lease.revoke_cancel` | R→D | yes | `sessionId`; `epoch` | A pending `lease.revoke {when: turn_end}` of that epoch is withdrawn; continue normally (modes.md §5.6). |
+| `session.register` | D→R | yes | `session`: SessionRegistration (§7.5) | ack `result: {sessionId, created: bool}`. Upsert of metadata; never changes leases. |
+| `session.state` | D→R | yes | `sessionId`; `epoch`; `state`: `idle`\|`running`\|`awaiting_permission`; `turnId`: string\|null; `snapshot`: SessionSnapshot\|null (§7.4) | ack. Only the lease holder (fencing, modes.md §5.3); else `error stale_epoch`. |
+| `session.events` | D→R | yes | `sessionId`; `epoch`; `events`: [CanonicalEventInput] (1–200) | ack `result: {seqs: [int], lastSeq: int}` in input order (existing seq for duplicates). §8. |
+| `session.ephemeral` | D→R | no | `sessionId`; `epoch`; `events`: [EphemeralEvent] (1–200) | Relayed to subscribed viewers; never persisted. Dropped silently on a stale epoch. |
+| `session.create` | R→D | yes | `requestId`: `req_<ulid>`; `agent`; `spaceId`; `cwd` (relative); `agentModeId`: string\|null (from `POST /v1/sessions`; null = the agent's default); `lease`: Lease (granted with this message; its `sessionId` is the `requestId` until the register below); `prompt`: QueuedPrompt\|null | Device acks, starts the agent with ACP `session/new` (then ACP `session/set_mode` when `agentModeId` is set), then sends `session.register` with `requestId` and delivers `prompt`. That register re-keys the lease from `requestId` to the agent's `sessionId`, keeping `epoch` and `expiresAt`. A `session.register` with this `requestId` that arrives before the ack also activates the lease. On failure: `session.create_failed`. |
+| `session.create_failed` | D→R | yes | `requestId`; `error`: ErrorBody | ack. Router marks the request failed (files-api.md §10.3). |
+| `session.prompt` | R→D | yes | `sessionId`; `epoch`; `prompt`: QueuedPrompt | Device acks after it wrote ACP `session/prompt` (or terminal input) for it; dedupe by `promptId`. Sent only for an `acp` lease, or a `tui` lease whose wrapper has `prompt_injection` (modes.md §7). |
+| `session.cancel` | R→D | yes | `sessionId`; `epoch`; `reason`: `owner`\|`bring_back`\|`mode_change` | Ack; runner sends ACP `session/cancel` (or interrupts the TUI). |
+| `session.permission_response` | R→D | yes | `sessionId`; `epoch`; `requestId`; `outcome`: RequestPermissionOutcome (ACP) | Ack after answering the agent (or the hook). Idempotent on `requestId`. |
+| `session.elicitation_response` | R→D | yes | `sessionId`; `epoch`; `requestId`; `response`: CreateElicitationResponse (ACP: `action` `accept`\|`decline`\|`cancel`, `content`?) | Same as above. |
+| `session.upload_request` | R→D | yes | `sessionId`; `scope`: `resume`\|`full` | Laptop uploads the session's state (state.md §13.3) and re-registers with the new `stateSync`. For a `metadata` session that needs the machine it goes out before any machine grant, and the machine is granted only after that re-register (modes.md §4); an `error` answer, or the laptop going offline first, → `paused(state_unavailable)`. |
+| `device.drain` | R→D | yes | `reason`: `resize`\|`stop`\|`update`; `deadlineMs` (a budget in ms counted from receipt) | Machine: finish turns, release all leases (continuation `needed` when cut), then expect stop. |
+| `guard.resolved` | R→D | yes (re-sent from the outbox until acked, CR-10) | `confirmationId`; `namespace`; `decision`: `confirmed`\|`rejected`\|`expired`\|`failed`; `seq`: int\|null | Confirmed → the router applied the stored commit at `seq`; any other decision → restore the deleted files locally from the index (state.md §9). |
+| `lock.changed` | R→D | no | `namespace`; `path`; `lock`: Lock\|null (state.md §11) | SHOULD; syncer refreshes its lock view. |
+
+Enumerations: `GrantReason` = `prompt`\|`new_session`\|`handoff`\|`return_to_laptop`\|`bring_back`\|`mode_change`\|
+`tui_request`\|`retry`. `RevokeReason` = `mode_change`\|`bring_back`\|`return_to_laptop`\|`resize`\|`stop`\|`owner`.
+
+## 6. Viewer messages
+
+| Type | Dir | Id | Fields | Semantics |
+|---|---|---|---|---|
+| `hello` | V→R | yes | `appVersion`; `topics`: [Topic]? | `welcome {replyTo, serverTime, protocol: 1, routerVersion, deploymentId, webSessionId, caps}` |
+| `subscribe` | V→R | yes | `topics`: [Topic] | ack. Router immediately sends the current snapshot of each topic. |
+| `unsubscribe` | V→R | yes | `topics` | ack |
+| `session.subscribe` | V→R | yes | `sessionId`; `sinceSeq`: int ≥ 0 | ack `result: {lastSeq}`; then replay pages, then live events and `session.changed`. If `lastSeq − sinceSeq > replayMaxEvents` → `error replay_too_large` (load older pages over HTTP, files-api.md §10.4, then subscribe again). If `sinceSeq > lastSeq` or `sinceSeq` is below the oldest retained seq, the ack carries `reset: true`: the viewer drops its copy and replays from the oldest retained event (CR-27). At most `viewerMaxSessionSubscriptions` per socket (`error rate_limited`, IM-28). |
+| `session.unsubscribe` | V→R | yes | `sessionId` | ack |
+| `sessions.changed` | R→V | no | `sessions`: [SessionSummary]; `removed`: [sessionId] | Topic `sessions`. First message after subscribe = all non-archived sessions, split into messages of at most `sessionsChangedPageMax` summaries (CR-27). Snapshot pages carry `snapshot: {done}` (`done: true` on the last page); a client drops the sessions it holds that no page of a completed snapshot listed. Live changes carry no `snapshot`. |
+| `status.changed` | R→V | no | `status`: DeploymentStatus (files-api.md §14.1) | Topic `status`; full snapshot each time. |
+| `files.changed` | R→V | no | `namespace`; `seq` | Topic `files:<namespace>`. |
+| `files.conflict` | R→V | no | `namespace`; `path` (the conflict copy); `originalPath`; `deviceName`; `at`: int | Topic `status`. A commit created an entry with `conflictOf` (state.md §8); the page shows a notice. |
+| `session.changed` | R→V | no | `session`: SessionDetail (§7.2) | For subscribed sessions, on any registry change. |
+| `session.events` | R→V | no | `sessionId`; `events`: [CanonicalEvent]; `replay`: {`done`: bool}\|null | `replay` non-null for catch-up pages (≤ `eventsPageMax` events and ≤ `replayPageMaxBytes`); null for live events. |
+| `session.ephemeral` | R→V | no | `sessionId`; `afterSeq`: int; `events`: [EphemeralEvent] | Live only. |
+
+`Topic` = `sessions` \| `status` \| `files:<namespace>`. Viewers send no state-changing messages: prompts, approvals,
+cancel, mode and machine actions use the HTTP API (files-api.md), which enforces Origin/CSRF.
+
+## 7. Shared shapes
+
+Timestamps are integer epoch ms; ids per README §4.
+
+### 7.1 SessionSummary
+
+| Field | Type | Req | Values / notes |
+|---|---|---|---|
+| `sessionId` | string | yes | agent's session id; Claude: lowercase UUID; 1–128 chars `[A-Za-z0-9._:-]` |
+| `agent` | string | yes | `claude` (future: `codex`, `gemini`, `opencode`) |
+| `spaceId` | string | yes | |
+| `cwd` | string | yes | session working directory relative to the space root (`""` = root), NFC |
+| `title` | string\|null | yes | custom title > `ai-title` (agents.md §3.5) |
+| `state` | SessionState | yes | `idle`\|`running`\|`awaiting_permission`\|`handoff`\|`paused`\|`error` (modes.md §3) |
+| `pausedReason` | string\|null | yes | PausedReason (modes.md §3.2) when `state = paused` |
+| `errorReason` | string\|null | yes | ErrorReason (modes.md §3.2) when `state = error` |
+| `errorMessage` | string\|null | no | human text |
+| `where` | string | yes | `laptop`\|`cloud`\|`none` (where the runner or last runner is) |
+| `kind` | string\|null | yes | `tui`\|`acp`: how the current/last runner drives it |
+| `runnerDeviceId` | string\|null | yes | lease holder |
+| `lease` | Lease\|null | yes | |
+| `epoch` | integer | yes | current lease epoch; 0 = never leased |
+| `lastHolderDeviceId` | string\|null | yes | holder of the latest epoch |
+| `attached` | {`deviceId`, `kind`: `tui`, `wrapped`: bool, `since`: int}\|null | yes | a terminal has the session open |
+| `queueLength` | integer | yes | queued prompts |
+| `pendingInputs` | integer | yes | unresolved permissions + elicitations |
+| `lastSeq` | integer | yes | last canonical event seq (0 = none) |
+| `stateSync` | string | yes | `metadata`\|`partial`\|`full` (state.md §13.3); the session keeps the highest any registration reported (modes.md §4) |
+| `stateBytes` | integer\|null | yes | local size of all session-state files (laptop report) |
+| `pinned` | boolean | yes | opened or resumed through Lunafold (always synced) |
+| `archived` | boolean | yes | hidden from the default list |
+| `createdAt` | integer\|null | yes | |
+| `updatedAt` | integer | yes | registry change time |
+| `lastActivityAt` | integer | yes | latest transcript or event activity |
+| `createdFrom` | string\|null | yes | `req_…` when created from the web page |
+| `usage` | {`used`: int, `size`: int, `costUsd`: number\|null}\|null | yes | from ACP `usage_update` |
+| `agentModeId` | string\|null | yes | ACP `currentModeId` (agent permission mode, not the deployment mode) |
+| `registeredByDeviceId` | string | no | device whose `session.register` created the session; absent for web-created sessions (modes.md §5.3 rule c) |
+
+### 7.2 SessionDetail
+
+SessionSummary plus:
+
+| Field | Type | Notes |
+|---|---|---|
+| `queue` | [QueuedPrompt] | in delivery order |
+| `permissions` | [PendingPermission] | `{requestId, toolCall (ACP ToolCallUpdate), options ([ACP PermissionOption]), requestedAt, seq}` |
+| `elicitations` | [PendingElicitation] | `{requestId, message, requestedSchema (ACP ElicitationSchema), toolCallId: string\|null, requestedAt, seq}` |
+| `currentTurn` | {`turnId`, `startedAt`, `promptId`: string\|null}\|null | |
+| `agentModes` | ACP SessionModeState\|null | `{currentModeId, availableModes}` |
+| `availableCommands` | [ACP AvailableCommand]\|null | |
+| `configOptions` | [ACP SessionConfigOption]\|null | |
+
+### 7.3 Lease, ResumeFrom, Continuation, QueuedPrompt
+
+| Shape | Field | Type | Req | Notes |
+|---|---|---|---|---|
+| Lease | `sessionId` | string | yes | |
+| | `holderDeviceId` | string | yes | |
+| | `epoch` | integer ≥ 1 | yes | +1 on every grant (modes.md §5) |
+| | `kind` | `tui`\|`acp` | yes | |
+| | `status` | `granted`\|`active`\|`revoking` | yes | modes.md §5.1 |
+| | `grantedAt`, `expiresAt` | integer | yes | |
+| ResumeFrom | `agentSeq` | integer | yes | commit seq of the agent namespace (`agt_claude`) the new runner must have applied |
+| | `spaceSeqs` | {spaceId: integer} | yes | commit seqs of the space namespaces the runner must have applied |
+| | `transcript` | {`version`: int, `size`: int, `contentId`: string}\|null | yes | entry of `sessions/<sid>/transcript.jsonl` at release; null = not in storage |
+| Continuation | `needed` | boolean | yes | true when a turn was cut and must continue |
+| | `reason` | string | yes | `sleep`\|`lease_expired`\|`mode_change`\|`bring_back`\|`return_to_laptop`\|`self_fence`\|`resize`\|`shutdown`\|`owner`\|`agent_restarted`\|`input_timeout`\|`none` |
+| | `turnState` | string | yes | `idle`\|`mid_turn`\|`awaiting_permission`\|`unknown` |
+| | `turnId` | string\|null | yes | the cut turn |
+| | `cutAt` | integer\|null | yes | |
+| | `fromDeviceId` | string\|null | yes | |
+| | `spaceComplete` | boolean | no | `false` when the releasing holder's space flush did not finish (handoff.md §2.1); absent = complete |
+| | `pendingPaths` | [string] | no | first 100 of: the cut turn's touched space paths when the release flush did not finish, plus the paths the flush left as conflict copies or lock-blocked (handoff.md §2.1 R4) |
+| QueuedPrompt | `promptId` | string | yes | `prm_<ulid>` |
+| | `deliveredEpoch`, `deliveredAt` | int | no (together) | set when a holder acked the delivery; the entry stays until a `turn.started` with its `promptId` is accepted (modes.md §7) |
+| | `content` | [ACP ContentBlock] | yes | v1 viewers send `text` blocks; images as `image` with `uri: "lunafold-blob:<sha256>"` and `data: ""` (COULD) |
+| | `from` | {`kind`: `web_session`\|`device`\|`admin`, `id`: string} | yes | |
+| | `queuedAt` | integer | yes | |
+| | `state` | `queued`\|`delivering` | yes | delivered prompts leave the queue |
+
+### 7.4 SessionSnapshot (runner → router, last value wins)
+
+`{ "usage": {used, size, costUsd}|null, "agentModes": ACP SessionModeState|null, "availableCommands": [ACP AvailableCommand]|null,
+"configOptions": [ACP SessionConfigOption]|null, "title": string|null }`. Omitted fields are unchanged; `null` clears.
+
+### 7.5 SessionRegistration (device → router)
+
+| Field | Type | Req | Notes |
+|---|---|---|---|
+| `sessionId`, `agent`, `spaceId`, `cwd` | as SessionSummary | yes | `cwd` relative; sessions whose cwd is outside every space are never registered |
+| `title` | string\|null | yes | |
+| `createdAt` | integer\|null | yes | first record timestamp |
+| `updatedAt` | integer | yes | transcript mtime |
+| `kind` | `tui`\|`acp` | yes | how it was last driven on this device |
+| `attached` | {`kind`: `tui`, `wrapped`: bool, `pid`: int\|null}\|null | yes | null clears attachment |
+| `stateSync` | `metadata`\|`partial`\|`full` | yes | what this device has uploaded |
+| `stateBytes` | integer\|null | yes | |
+| `requestId` | string\|null | no | answers `session.create` |
+
+### 7.6 DeviceRuntimeStatus
+
+`{ "sync": { "state": SyncState (config.md §3), "namespaces": [ { "namespace", "appliedSeq": int, "pendingUploads": int,
+"pendingDownloads": int, "lastError": ErrorBody|null } ], "guards": [LocalGuard] }, "agents": [AgentAuthStatus],
+"diskFreeBytes": int|null, "uptimeS": int, "warnings": [Warning] }`. `warnings` are the device's current warnings
+(files-api.md §3.2 codes, §4 shape); `GET /v1/status` shows them.
+
+### 7.7 PathProfile
+
+`{ "home": string, "spaces": {spaceId: absolute path}, "tmpRoot": string (Claude temp root, e.g. "/private/tmp/claude-501"),
+"claudeConfigDir": string, "uid": int }` (state.md §15).
+
+## 8. Session events
+
+### 8.1 Canonical vs ephemeral
+
+- **Canonical events** are the session's history. They are persisted in the DO's per-session log, numbered by `seq`
+  (integer, starts at 1, **gapless**: each newly inserted canonical event gets the next number; duplicates consume none),
+  retained `sessionEventRetentionDays` after the session's last activity, served by replay and history pages.
+  Only the **lease holder** (or the router itself) emits them, from the transcript tailer (agents.md §3.3) and the runner
+  (turns, permissions, elicitations). Transcript changes that arrive by sync are never re-emitted by non-holders.
+- **Ephemeral events** are the typing effect: ACP `session/update` notifications relayed live while the turn runs. They
+  have no `seq`, are never written to SQLite, are kept only in a per-session in-memory ring (`ephemeralBufferMaxEvents`,
+  `ephemeralEventTtlMs`, lost on DO hibernation) so a viewer that subscribes mid-turn sees the current partial message,
+  and are superseded by canonical events (§8.6).
+
+### 8.2 CanonicalEvent
+
+| Field | Type | Req | Notes |
+|---|---|---|---|
+| `seq` | integer ≥ 1 | yes (router) | absent in CanonicalEventInput |
+| `eventKey` | string | yes | ≤ 256 chars, `^[a-z]+:[^\s]{1,250}$` (§8.4) |
+| `type` | EventType | yes | §8.3 |
+| `ts` | integer | yes | transcript record `timestamp` (parsed to ms) or emit time |
+| `deviceId` | string | yes | emitter; `router` for router-generated events |
+| `epoch` | integer | yes | emitter's lease epoch (router events: the current epoch) |
+| `contentHash` | string | yes | lowercase hex SHA-256 of the UTF-8 bytes of `data` as the emitter serialized it |
+| `data` | object | yes | per type; serialized size ≤ `eventPayloadMaxBytes` (§8.7) |
+
+`CanonicalEventInput` (what devices send in `session.events` and what the adapter's `Tail` returns) is CanonicalEvent
+without `seq`, `deviceId` and `epoch`: the router assigns `seq`, takes `deviceId` from the connection and `epoch` from
+the message.
+
+### 8.3 Event types and `data`
+
+| `type` | `data` fields | Emitted by |
+|---|---|---|
+| `acp.update` | `update`: ACP SessionUpdate (stable variants); `source`: `transcript`\|`runner`; `promptId`: string\|null (the Lunafold prompt this user message carries; the tailer always leaves it null and the `EventSink` fills it in from a prompt it delivered whose transcript copy it has not sent yet, oldest first (the tailer often reads the record after the turn ended; the device keeps these prompts in its state directory, so a process restarted on it still fills them in), recomputing `contentHash`, IM-20); `recordUuid`: string\|null; `truncated`: Truncation\|null | tailer (most); runner promotes the turn-end `usage_update` and `current_mode_update` |
+| `turn.started` | `turnId`: `trn_<ulid>`; `promptId`: string\|null; `source`: `viewer`\|`terminal`\|`continuation`; `prompt`: [ACP ContentBlock]\|null (null for `terminal`); `truncated`?: Truncation | runner / daemon (UserPromptSubmit hook) |
+| `turn.ended` | `turnId`; `stopReason`: TurnEndReason; `error`: ErrorBody\|null | runner / daemon (Stop, StopFailure, Interrupt hooks) / router (`handoff`, `lease_lost`) |
+| `permission.requested` | `requestId`: `per_<ulid>`; `toolCall`: ACP ToolCallUpdate; `options`: [ACP PermissionOption]; `source`: `acp`\|`tui_hook`; `truncated`?: Truncation | runner / daemon |
+| `permission.resolved` | `requestId`; `outcome`: ACP RequestPermissionOutcome; `by`: `viewer`\|`terminal`\|`runner`\|`router`; `principal`: {`kind`, `id`}\|null | router (viewer answers, cancellations at handoff), daemon (`terminal`: the hook does not see the chosen option, so `outcome` is `{outcome: cancelled}`) |
+| `elicitation.requested` | `requestId`: `eli_<ulid>`; `message`; `requestedSchema`: ACP ElicitationSchema; `toolCallId`: string\|null; `truncated`?: Truncation | runner |
+| `elicitation.resolved` | `requestId`; `response`: ACP CreateElicitationResponse; `by`; `principal` | router |
+| `handoff` | `from`: {`deviceId`, `where`}\|null; `to`: {`deviceId`, `where`}; `epoch`; `reason`: GrantReason; `continued`: bool | router at grant |
+| `session.error` | `error`: ErrorBody (`code`: an ErrorReason; `insufficient_storage` with `details {limitName: machineSpaceMaxPercent, spaceId}` for a space too large for the machine, modes.md §3.2) | runner / router |
+| `retract` | `eventKeys`: [string] (1–1000); `reason`: `transcript_rewritten`\|`transcript_truncated`\|`superseded` | tailer |
+
+`TurnEndReason` = ACP StopReason (`end_turn`\|`max_tokens`\|`max_turn_requests`\|`refusal`\|`cancelled`) \| `error` \|
+`interrupted` \| `handoff` \| `lease_lost` \| `unknown`. `Truncation` = `{ "originalBytes": int, "ref": { "sha256": string,
+"size": int, "contentType": "application/json" } }`. `acp.update` always carries `truncated` (null when nothing was cut);
+the other types carry it only after offloading (§8.7).
+
+Allowed `update.sessionUpdate` values in canonical events: `user_message_chunk`, `agent_message_chunk`,
+`agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `current_mode_update`, `session_info_update`,
+`usage_update`, `compaction_update`, `compaction_summary_chunk`, `notice`. Others (e.g. `available_commands_update`,
+`config_option_update`) go into SessionSnapshot, not the log. Viewers render unknown variants as nothing.
+
+### 8.4 Event keys (stable, machine-independent)
+
+Keys follow the ids the ACP adapter emits identically live and in replay (DESIGN §16 item 8; acp.md §2 "messageId"):
+assistant `message.id`, user record `uuid`, `tool_use` id. All hashes below are lowercase hex SHA-256 over the UTF-8
+bytes of the **logical** (tokenized, state.md §15) transcript line without its trailing newline, so every machine
+computes the same key.
+
+| Source | `eventKey` | ACP update |
+|---|---|---|
+| assistant `text` block | `msg:<message.id>:<n>` | `agent_message_chunk` {content text, messageId = message.id} |
+| assistant `thinking` block | `msg:<message.id>:<n>` | `agent_thought_chunk` |
+| user prompt record (not meta, not tool_result, not compact summary) | `msg:<record.uuid>:<n>` | `user_message_chunk` {messageId = record uuid} |
+| assistant `tool_use` block | `tool:<tool_use.id>` | `tool_call` {toolCallId = tool_use.id} |
+| user `tool_result` block | `tool:<tool_use_id>:result` | `tool_call_update` {status completed\|failed} |
+| `TodoWrite` tool_use | `plan:<tool_use.id>` | `plan` {entries} (in addition to the `tool:` event) |
+| `system` `compact_boundary` | `compact:<record.uuid>` | `compaction_update` {compactionId = uuid, status `completed`} |
+| user record with `isCompactSummary` | `compact:<boundary uuid>:summary` | `compaction_summary_chunk` |
+| `ai-title` / `custom-title` | `title:<sha256(line)[0:16]>` | `session_info_update` {title} |
+| `mode` / `permission-mode` record | `mode:<sha256(line)[0:16]>` | `current_mode_update` |
+| `system` subtypes `informational`, `api_error`, `local_command`, interrupt markers | `sys:<record.uuid>` | `notice` |
+| turn-end usage (runner) | `usage:<turnId>` | `usage_update` |
+| turn start / end | `turn:<turnId>:start`, `turn:<turnId>:end` | — |
+| permission | `perm:<requestId>`, `perm:<requestId>:resolved` | — |
+| elicitation | `elic:<requestId>`, `elic:<requestId>:resolved` | — |
+| handoff | `handoff:<epoch>` | — |
+| turn time-limit notice (runner, modes.md §11) | `notice:<turnId>` | `notice` |
+| error | `err:<ulid>` | — |
+| retract | `retract:<ulid>` | — |
+
+`<n>` = 0-based ordinal of the block among the blocks of the same kind group (`text`+`thinking` for assistant; `text`+
+`image` for user) of that message id, counted in file order across all records sharing the id. Subagent and workflow
+transcripts are not turned into events in v1 (their parent `Agent`/`Task` tool call is). The full record-to-update mapping
+is agents.md §3.3.
+
+### 8.5 Idempotent insert (router)
+
+For each CanonicalEventInput with key K and hash H, under the fencing check (modes.md §5.3; router events skip it):
+
+1. If K's latest event exists, is not retracted, and has hash H → duplicate: return its `seq`; nothing is broadcast.
+   The same holds for an `acp.update` whose `data` equals the latest's apart from a null `promptId` where the latest
+   has one: a later holder re-sending the record cannot know the prompt another device delivered (IM-20).
+2. Otherwise append it with the next `seq` and broadcast. A same-key event with a different hash **replaces** the
+   earlier one for rendering.
+3. `retract` marks its `eventKeys` retracted (the earlier events stay in the log); a later insert of a retracted key is
+   appended as new.
+4. `permission.requested` / `elicitation.requested` add a pending entry; `*.resolved` (router-generated) removes it.
+   `turn.started` / `turn.ended` maintain `currentTurn`.
+
+Viewers keep a render map keyed by `eventKey`: a later event with the same key replaces the earlier one; `retract`
+removes keys; ordering on screen follows the seq of the **first** insert of a key. A prompt shows once: viewers show a
+`turn.started` prompt and hide the transcript copy of a viewer prompt (the `acp.update` user message carrying its
+`promptId`) and, for a `turn.started {source: continuation}` (no `promptId`), one `promptId`-less user message with the
+same text.
+
+### 8.6 EphemeralEvent and supersede rules
+
+`EphemeralEvent` = `{ "n": int (per sender connection and session, starts at 1, +1 per event), "ts": int, "update": ACP SessionUpdate }`.
+Allowed variants: `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `usage_update`,
+`current_mode_update`, `session_info_update`, `notice`, `compaction_update`, `compaction_summary_chunk`.
+
+Viewer rules: append chunks per (`messageId`, variant) into a live buffer; a canonical `acp.update` with the same
+`messageId` and variant drops that buffer; a canonical `tool:<id>` / `tool:<id>:result` drops ephemeral state for that
+`toolCallId`; `turn.ended` drops all ephemeral state of the session after the canonical events of the turn are in (or
+after 2 s). The runner coalesces chunks and sends at most one `session.ephemeral` per session per
+`ephemeralFlushIntervalMs`. An ephemeral event that does not fit in one frame (`wsMessageMaxBytes`) is dropped.
+
+### 8.7 Size limits and offloading
+
+- `data` serialized ≤ `eventPayloadMaxBytes`; a `session.events` frame ≤ `wsMessageMaxBytes`.
+- Over the cap, the emitter (1) uploads the full original `data` JSON as a blob (`PUT /v1/blobs/{sha256}`), (2) cuts
+  every text field longer than `eventTextPreviewBytes` to that many bytes on a UTF-8 boundary, and (3) sets
+  `data.truncated` to the blob ref. `contentHash` is over the truncated `data`. Still over the cap: the previews are
+  halved down to 256 bytes, then only the scalar fields of `update` stay.
+- Images are always offloaded: an ACP `image` ContentBlock keeps `mimeType`, gets `data: ""` and
+  `uri: "lunafold-blob:<sha256>"`; the blob holds the decoded image bytes. Viewers fetch `GET /v1/blobs/{sha256}`.
+- Transcript lines of any size (24 MB+ seen) are handled this way; the tailer never drops a record for size.
+- **Redaction before sending** (SEC-2): events are display copies, so the emitter redacts them before step (1); the
+  byte-exact transcript (state.md §14) is unaffected. For a `tool_call` or `tool_call_update` whose `locations`,
+  `diff.path` or tool input names a never-synced path (state.md §10.3), `rawInput`, `rawOutput` and
+  `diff.oldText`/`diff.newText` become `"[never-synced file]"`, and `content` stays an ACP array whose text blocks read
+  `[never-synced file]` (input path detection skips the prose keys `content`, `new_string`, `old_string`, `new_source`,
+  `prompt`, `description`, `text`, `body`, `message`); in every text field, substrings matching a state.md
+  §14.3 value detector become `[redacted:<detector>]`, and exact occurrences of the device's own secrets become their
+  `@@LF_SECRET:<8 hex>@@` token (state.md §15.1). Redaction runs before `contentHash` is computed.
+
+### 8.8 Acks, ordering and backpressure
+
+- Router → viewer: events of one session arrive in `seq` order on a connection. A viewer that sees a gap (seq jumps)
+  re-sends `session.subscribe` with its last contiguous seq.
+- Device → router: at most `wsMaxInFlight` messages with `id` outstanding. Canonical events wait in the device's on-disk
+  queue (they can always be regenerated from the transcript checkpoint); ephemeral events are coalesced and, under
+  backpressure, dropped. A device that sends more than 50 messages per second for 10 s gets `error rate_limited` with
+  `retryAfterMs`; a second violation closes with `4429`.
+- `ack` for pushed router messages (`lease.granted`, `session.prompt`, …): not acked before the socket closes → the
+  router re-sends after the device's next `welcome` (§4.1).
+
+## 9. Replay and history
+
+- WS catch-up: `session.subscribe {sinceSeq}` (§6), at most `replayMaxEvents` events.
+- HTTP pages: `GET /v1/sessions/{id}/events?beforeSeq=&afterSeq=&limit=` (files-api.md §10.4). The web page loads the
+  newest page over HTTP, renders, then subscribes with `sinceSeq` = the newest seq it has.
+- Events older than `sessionEventRetentionDays` after last activity are purged; their pages return `410 events_purged`.
+
+## 10. Permission requests and form elicitation (end to end)
+
+1. Agent → runner: ACP `session/request_permission {sessionId, toolCall, options}` (or `elicitation/create` with
+   `mode: "form"`). The runner assigns `per_<ulid>` / `eli_<ulid>`, keeps the JSON-RPC request open and emits a canonical
+   `permission.requested` / `elicitation.requested`. Session state → `awaiting_permission`.
+2. Viewers render options unchanged (`optionId`, `name`, `kind`) or the form from `requestedSchema` (string, number,
+   integer, boolean, single-select `enum`/`oneOf`, multi-select `array`).
+3. First answer wins: `POST /v1/sessions/{id}/permissions/{requestId}` or `…/elicitations/{requestId}`. The router
+   resolves it (canonical `*.resolved`, `by: viewer`), sends `session.permission_response` / `session.elicitation_response`
+   to the holder; later answers get `409 already_resolved`.
+4. The runner answers the agent `{"outcome":{"outcome":"selected","optionId":…}}` or `{action, content}`.
+5. On cancel, handoff, self-fence or lease loss the runner answers every open request with
+   `{"outcome":{"outcome":"cancelled"}}` / `{"action":"cancel"}` (ACP MUST) and the router resolves pending entries with
+   `by: router`. Requests are persisted until resolved; nothing times out on its own.
+
+## 11. WebSocket error codes
+
+Codes in `error` frames, in addition to files-api.md §3:
+
+| Code | Retryable | Meaning |
+|---|---|---|
+| `invalid_message` | no | envelope or fields invalid; the frame is dropped |
+| `unsupported_version` | no | `v` ≠ 1 or subprotocol unknown |
+| `not_lease_holder` | no | message requires the lease |
+| `stale_epoch` | no | epoch older than current (details `{sessionId, currentEpoch, holderDeviceId}`; `holderDeviceId` null when no lease) |
+| `lease_held` | yes | another device holds the lease |
+| `mode_forbids` | no | the deployment mode does not allow this device to run the session |
+| `replay_too_large` | no | use HTTP pages |
+| `too_large` | no | frame over `wsMessageMaxBytes` or `data` over `eventPayloadMaxBytes` |
+| `rate_limited` | yes | with `retryAfterMs` |
+| `unknown_request` | no | `replyTo`/`requestId`/`promptId` unknown |

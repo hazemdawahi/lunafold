@@ -1,0 +1,15 @@
+{
+  "seq": 116,
+  "eventKey": "elic:eli_01m9zm4k083khznb8rysdtkv9m:resolved",
+  "type": "elicitation.resolved",
+  "ts": 1797431390000,
+  "contentHash": "5f9b6e2e11e98639d9dfc77b072a0c8845d78709c63374198a7ab6319d487133",
+  "data": {
+    "requestId": "eli_01m9zm4k083khznb8rysdtkv9m",
+    "response": { "action": "accept", "content": { "branch": "main" } },
+    "by": "viewer",
+    "principal": { "kind": "web_session", "id": "wss_01m840t5e8v7egcs3fjs3mmhp5" }
+  },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 4
+}

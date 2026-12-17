@@ -1,0 +1,295 @@
+package sync
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// Commit phases: a path changing kind is deleted in a commit of its own first (a path appears once
+// per commit); .git files go objects (with everything else), then refs, then other top-level
+// files, then the index (state.md §12, CR-13).
+const (
+	phasePre = iota
+	phaseMain
+	phaseRefs
+	phaseGitTop
+	phaseIndex
+	phaseCount
+)
+
+// change is one local change to commit.
+type change struct {
+	path       string
+	name       string
+	op         contract.CommitOp
+	kind       contract.EntryKind
+	st         localStat
+	digest     Digest
+	target     string
+	base       *contract.Base
+	recursive  bool
+	conflictOf *contract.ConflictOf
+	override   bool
+	phase      int
+	// counted: file and symlink entries this change deletes (mass-delete guard, state.md §9).
+	counted int64
+	// affected: index entries a recursive delete removes, itself included (commitMaxAffectedEntries).
+	affected int
+}
+
+// affectedEntries is what the change counts against commitMaxAffectedEntries (state.md §4.2 step 7).
+func (c change) affectedEntries() int { return max(c.affected, 1) }
+
+func gitUploadPhase(p string) int {
+	_, inner, ok := gitDirOf(p)
+	switch {
+	case !ok || inner == "" || inner == "objects" || strings.HasPrefix(inner, "objects/"):
+		return phaseMain
+	case inner == "packed-refs" || inner == "refs" || strings.HasPrefix(inner, "refs/"):
+		return phaseRefs
+	case inner == "index":
+		return phaseIndex
+	}
+	return phaseGitTop
+}
+
+// gitMeta reports a path inside a .git directory other than objects: no conflict copies there,
+// the git authority decides (state.md §12.3).
+func gitMeta(p string) bool {
+	_, inner, ok := gitDirOf(p)
+	return ok && inner != "" && inner != "objects" && !strings.HasPrefix(inner, "objects/")
+}
+
+// gitObject reports a content-addressed file in .git/objects (a loose object or a pack-<hash>.*
+// file): two versions of one hold the same objects, so they never conflict (state.md §12.3).
+func gitObject(p string) bool {
+	_, inner, ok := gitDirOf(p)
+	rest, isObj := strings.CutPrefix(inner, "objects/")
+	dir, name, isFile := strings.Cut(rest, "/")
+	if !ok || !isObj || !isFile || strings.Contains(name, "/") {
+		return false
+	}
+	if dir == "pack" {
+		hash, _, ok := strings.Cut(strings.TrimPrefix(name, "pack-"), ".")
+		return strings.HasPrefix(name, "pack-") && ok && isObjectID(hash)
+	}
+	return len(dir) == 2 && isObjectID(dir+name)
+}
+
+// createChange makes the put or mkdir that uploads a local item.
+func (e *engine) createChange(it *localItem, base *contract.Base) (change, bool) {
+	c := change{path: it.path, name: it.name, st: it.st, base: base, override: it.override, phase: gitUploadPhase(it.path)}
+	switch it.st.Kind {
+	case kindDir:
+		c.op, c.kind = contract.OpMkdir, contract.EntryDir
+	case kindSymlink:
+		c.op, c.kind, c.target = contract.OpPut, contract.EntrySymlink, it.target
+	default:
+		if it.digest == nil {
+			return change{}, false
+		}
+		c.op, c.kind, c.digest = contract.OpPut, contract.EntryFile, *it.digest
+	}
+	if co, ok := e.meta.ConflictOf[it.path]; ok && c.op == contract.OpPut {
+		co := co
+		c.conflictOf = &co
+	}
+	return c, true
+}
+
+func deleteChange(p string, r *record, phase int) change {
+	c := change{path: p, name: p, op: contract.OpDelete, kind: r.Kind, base: contract.BaseVersion(r.Version), phase: phase}
+	if r.Kind != contract.EntryDir && !inGit(p) {
+		c.counted = 1
+	}
+	return c
+}
+
+// inGit reports a path inside a .git directory; its deletes never count toward the guard (CR-13).
+func inGit(p string) bool { _, inner, ok := gitDirOf(p); return ok && inner != "" }
+
+// diff compares a scan with the records and returns the changes to commit. Deletes are inferred
+// only for paths observed on disk under the current tree identity (record.observed, state.md §9).
+func (e *engine) diff(out *scanOut) []change {
+	var changes, deletes []change
+	var conflicts, swapped []string
+	paths := make([]string, 0, len(out.items))
+	for p := range out.items {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		it := out.items[p]
+		if it.unstable || e.reviewHeld(p) {
+			continue
+		}
+		rec := e.recs[p]
+		kind := entryKindOf(it.st.Kind)
+		switch {
+		case rec == nil:
+			if c, ok := e.createChange(it, contract.BaseAbsent()); ok {
+				changes = append(changes, c)
+			}
+		case !rec.observed():
+			// A remote entry not materialized here (excluded before, restored, or a copy pending).
+			if sameContent(it, rec) || (gitObject(p) && rec.Kind == kind) {
+				e.adopt(p, it)
+				continue
+			}
+			if inGit(p) {
+				if e.refetch[p] || e.deferred[p].force {
+					continue // lost to the git authority: the remote version is on its way (gitLoser)
+				}
+				if c, ok := e.createChange(it, contract.BaseVersion(rec.Version)); ok && rec.Kind == kind {
+					changes = append(changes, c)
+				}
+				continue
+			}
+			conflicts = append(conflicts, p)
+		case rec.Kind != kind:
+			if rec.Kind == contract.EntryDir {
+				// Its recorded subtree is gone too and is deleted with it (dir_not_empty otherwise).
+				swapped = append(swapped, p)
+				deletes = append(deletes, deleteChange(p, rec, phasePre))
+			} else {
+				changes = append(changes, deleteChange(p, rec, phasePre))
+			}
+			if c, ok := e.createChange(it, contract.BaseAbsent()); ok {
+				changes = append(changes, c)
+			}
+		default:
+			switch kind {
+			case contract.EntryDir:
+				if rec.LocalName != localNameFor(it) || rec.Local.Ino != it.st.Ino {
+					e.adopt(p, it)
+				}
+			case contract.EntrySymlink:
+				if unchanged(it.st, rec.Local) {
+					continue
+				}
+				if it.target == rec.Target {
+					e.adopt(p, it)
+					continue
+				}
+				if c, ok := e.createChange(it, contract.BaseVersion(rec.Version)); ok {
+					changes = append(changes, c)
+				}
+			default:
+				if (unchanged(it.st, rec.Local) && it.st.exec() == rec.Exec) || it.digest == nil {
+					continue
+				}
+				if it.digest.ContentID == rec.ContentID && it.st.exec() == rec.Exec {
+					e.adopt(p, it)
+					continue
+				}
+				if c, ok := e.createChange(it, contract.BaseVersion(rec.Version)); ok {
+					changes = append(changes, c)
+				}
+			}
+		}
+	}
+	for _, p := range conflicts {
+		if _, err := e.conflictCopyLocal(p); err != nil {
+			e.log.Warn("conflict copy", "path", p, "err", err)
+		}
+		e.refetch[p] = false
+	}
+	for p, rec := range e.recs {
+		inSwapped := underAny(p, swapped)
+		if !rec.observed() || out.items[p] != nil || !(out.covers(p) || inSwapped) || e.reviewHeld(p) {
+			continue
+		}
+		if out.excludedAt(p) {
+			r := *rec
+			r.Local = localStat{}
+			e.setRec(p, &r)
+			continue
+		}
+		phase := phaseMain
+		if inSwapped {
+			phase = phasePre
+		}
+		deletes = append(deletes, deleteChange(p, rec, phase))
+	}
+	return append(e.shapeDeletes(deletes), changes...)
+}
+
+func localNameFor(it *localItem) string {
+	if it.name == it.path {
+		return ""
+	}
+	return it.name
+}
+
+// adopt records that a local item already matches its record's remote entry.
+func (e *engine) adopt(p string, it *localItem) {
+	r := *e.recs[p]
+	r.Local, r.LocalName = it.st, localNameFor(it)
+	e.setRec(p, &r)
+}
+
+// shapeDeletes orders deletes deepest first. When the device is caught up with the feed, a deleted
+// directory whose recorded subtree is entirely deleted becomes one recursive delete.
+func (e *engine) shapeDeletes(deletes []change) []change {
+	if len(deletes) == 0 {
+		return nil
+	}
+	deleted := map[string]bool{}
+	hasDir := false
+	for _, c := range deletes {
+		deleted[c.path] = true
+		hasDir = hasDir || c.kind == contract.EntryDir
+	}
+	if hasDir && e.feedPos >= e.headSeq() {
+		total, gone, files := map[string]int{}, map[string]int{}, map[string]int64{}
+		for q, r := range e.recs {
+			for a := parentOf(q); ; a = parentOf(a) {
+				total[a]++
+				if deleted[q] {
+					gone[a]++
+					if r.Kind != contract.EntryDir && !inGit(q) {
+						files[a]++
+					}
+				}
+				if a == "" {
+					break
+				}
+			}
+		}
+		sort.Slice(deletes, func(i, j int) bool { return deletes[i].path < deletes[j].path })
+		var collapsed []string
+		var kept []change
+		for _, c := range deletes {
+			under := false
+			for _, d := range collapsed {
+				if isUnder(c.path, d) {
+					under = true
+					break
+				}
+			}
+			if under {
+				continue
+			}
+			// A subtree above commitMaxAffectedEntries stays per-entry deletes; its smaller child
+			// subtrees may still collapse (state.md §4.2 step 7 answers 413 too_large otherwise).
+			if c.kind == contract.EntryDir && total[c.path] == gone[c.path] && total[c.path]+1 <= contract.CommitMaxAffectedEntries {
+				c.recursive = total[c.path] > 0
+				c.counted = files[c.path]
+				c.affected = total[c.path] + 1
+				collapsed = append(collapsed, c.path)
+			}
+			kept = append(kept, c)
+		}
+		deletes = kept
+	}
+	sort.SliceStable(deletes, func(i, j int) bool {
+		di, dj := strings.Count(deletes[i].path, "/"), strings.Count(deletes[j].path, "/")
+		if di != dj {
+			return di > dj
+		}
+		return deletes[i].path < deletes[j].path
+	})
+	return deletes
+}

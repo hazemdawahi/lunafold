@@ -1,0 +1,873 @@
+package sync
+
+import (
+	"context"
+	"io"
+	"path"
+	"sort"
+	"strings"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// maxCommitRounds bounds how often one batch is re-sent after its errors were handled.
+const maxCommitRounds = 8
+
+// errNoWelcome: commits wait for the router's welcome (device name, clock, space flags).
+var errNoWelcome = contract.NewError(contract.CodeUnavailable, "sync: waiting for the router connection")
+
+// scanAndUpload scans (everything, or the directories of the dirty paths) and commits what changed.
+func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, kind stepKind) error {
+	out, err := e.scan(ctx, full, dirty)
+	if err != nil {
+		return err
+	}
+	if full && out.rootSeen && out.rootLen == 0 && e.meta.HadFiles && !e.forceGuard {
+		e.rootIssue = "empty"
+		return errRootMissing
+	}
+	changes := e.diff(out)
+	if !full {
+		for _, c := range changes {
+			if isRuleFile(c.path) {
+				e.rulesChanged()
+				return e.scanAndUpload(ctx, true, nil, kind)
+			}
+		}
+	}
+	e.syncOwnerLocks(ctx, out)
+	err = e.upload(ctx, changes, kind)
+	if full {
+		had := false
+		for _, r := range e.recs {
+			if r.observed() && r.Kind != contract.EntryDir {
+				had = true
+				break
+			}
+		}
+		if had != e.meta.HadFiles {
+			e.meta.HadFiles, e.metaDirty = had, true
+		}
+	}
+	return err
+}
+
+func (c change) contentID() string {
+	if c.kind == contract.EntrySymlink {
+		return contract.SymlinkContentID(c.target)
+	}
+	return c.digest.ContentID
+}
+
+// contract converts a change to its wire form.
+func (c change) contract() contract.Change {
+	mtime := c.st.MtimeNs / 1e6
+	switch c.op {
+	case contract.OpPut:
+		var ch contract.Change
+		if c.kind == contract.EntrySymlink {
+			ch = contract.PutSymlink(c.path, c.base, c.target, mtime)
+		} else {
+			ch = contract.PutFile(c.path, c.base, c.digest.Chunks, c.digest.CRC32, mtime, c.st.exec())
+		}
+		ch.ConflictOf, ch.NeverSyncOverride = c.conflictOf, c.override
+		return ch
+	case contract.OpMkdir:
+		return contract.Mkdir(c.path, c.base, mtime)
+	}
+	return contract.Delete(c.path, c.base, c.recursive)
+}
+
+// upload commits changes: filters what must wait, applies the client-side guard, then commits
+// phase by phase in batches of at most commitMaxChanges and commitBodyMaxBytes.
+func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) error {
+	ready, waiting := e.filter(changes, kind)
+	e.pending = waiting
+	if len(ready) == 0 {
+		return nil
+	}
+	if !e.s.id.known() {
+		e.pending = append(e.pending, ready...)
+		return errNoWelcome
+	}
+	guard := e.needGuard(ready)
+	e.forceGuard = false
+	groups := e.plan(ready, guard)
+	e.movePuts = putIDs(ready)
+	defer func() { e.movePuts = nil }()
+	for i, g := range groups {
+		if err := e.commitBatch(ctx, g.changes, g.guard, kind); err != nil {
+			for _, rest := range groups[i+1:] {
+				e.pending = append(e.pending, rest.changes...)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// refusal is a local version the router refused (never_synced_path, invalid_path, protected_path):
+// it is not sent again until it changes, and stays reported as invalid_name.
+type refusal struct {
+	st   localStat
+	rule string
+}
+
+func (e *engine) warnRefused(p, rule string) {
+	e.warn(contract.WarnInvalidName, p, "the router refused this path", map[string]any{"path": p, "rule": rule})
+}
+
+// filter splits changes into those to commit now and those that wait: held by a guard, blocked
+// by a lock, in a .git whose index.lock exists, or settings files with secrets. A flush turns a
+// lock-blocked put into a conflict copy (CR-16).
+func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []change) {
+	gitLocked := map[string]bool{}
+	for _, c := range changes {
+		// A directory delete waits for the held deletes below it (dir_not_empty would restore them).
+		if e.heldByGuard(c.path) || (c.op == contract.OpDelete && e.guardHeldBelow(c.path)) {
+			waiting = append(waiting, c)
+			continue
+		}
+		if rf, ok := e.refused[c.path]; ok && rf.st == c.st {
+			e.warnRefused(c.path, rf.rule)
+			continue
+		}
+		if e.blockedBy(c.path, c.recursive) != nil {
+			// .git files wait instead: no conflict copies inside .git (state.md §12.3).
+			if kind == stepFlush && c.op == contract.OpPut && !inGit(c.path) {
+				e.flushConflictCopy(c)
+				continue
+			}
+			waiting = append(waiting, c)
+			continue
+		}
+		if gitMeta(c.path) {
+			g, _, _ := gitDirOf(c.path)
+			locked, ok := gitLocked[g]
+			if !ok {
+				locked = e.indexLocked(g)
+				gitLocked[g] = locked
+			}
+			if locked {
+				waiting = append(waiting, c)
+				e.retryLater(c.path)
+				continue
+			}
+		}
+		if c.op == contract.OpPut && c.kind == contract.EntryFile && !e.secretsOK(c) {
+			waiting = append(waiting, c)
+			continue
+		}
+		ready = append(ready, c)
+	}
+	for g, locked := range gitLocked {
+		if !locked {
+			e.gitUnlocked(g)
+		}
+	}
+	return ready, waiting
+}
+
+// secretsOK applies state.md §10.3: Claude settings files with secret-looking env entries are not
+// uploaded (settings_contains_secret); .mcp.json and .git/config hits are reported and synced.
+func (e *engine) secretsOK(c change) bool {
+	spelled := c.path
+	if e.foldRules() {
+		spelled = fold(spelled)
+	}
+	if isClaudeSettings(spelled) {
+		data, _ := e.fs.readFile(c.name, 4*maxRuleBytes)
+		keys := settingsSecretKeys(data)
+		e.clearPathWarns(contract.WarnSettingsContainsSecret, c.path)
+		for _, k := range keys {
+			e.warn(contract.WarnSettingsContainsSecret, c.path+"\x00"+k,
+				"a Claude settings file has a secret-looking env entry and is not synced", map[string]any{"path": c.path, "keyPath": k})
+		}
+		if len(keys) > 0 {
+			return false
+		}
+	}
+	if scan := projectSecretScanner(spelled); scan != nil {
+		data, _ := e.fs.readFile(c.name, 4*maxRuleBytes)
+		e.clearPathWarns(contract.WarnProjectFileSecret, c.path)
+		for _, k := range scan(data) {
+			e.warn(contract.WarnProjectFileSecret, c.path+"\x00"+k, "a project file contains a secret-looking value",
+				map[string]any{"path": c.path, "keyPath": k})
+		}
+	}
+	return true
+}
+
+// settings are the current deployment settings with the defaults filled in.
+func (e *engine) settings() contract.Settings {
+	var s contract.Settings
+	if e.s.deps.Settings != nil {
+		s = e.s.deps.Settings()
+	} else if w, ok := e.s.id.welcomeSettings(); ok {
+		s = w
+	}
+	if s.MassDeleteMinFiles <= 0 {
+		s.MassDeleteMinFiles = contract.MassDeleteMinFiles
+	}
+	if s.MassDeletePercent <= 0 {
+		s.MassDeletePercent = contract.MassDeletePercent
+	}
+	return s
+}
+
+// needGuard applies the client-side threshold (state.md §9, D-85): the file and symlink deletes of
+// this batch outside .git (a delete paired with a put of the same content is a move, CR-35) plus
+// this device's deletes within massDeleteWindowMs, against max(massDeleteMinFiles,
+// massDeletePercent of trackedFiles).
+func (e *engine) needGuard(changes []change) bool {
+	n := e.guardDeletes(changes, putIDs(changes))
+	if n == 0 {
+		return false
+	}
+	if e.forceGuard {
+		return true
+	}
+	now := e.s.id.now().UnixMilli()
+	var sum int64
+	kept := e.meta.DeleteMarks[:0]
+	for _, m := range e.meta.DeleteMarks {
+		if m.At > now-contract.MassDeleteWindowMs {
+			kept = append(kept, m)
+			sum += m.Count
+		}
+	}
+	e.meta.DeleteMarks = kept
+	// trackedFiles as the router counts it: every file and symlink entry, .git included (state.md §1).
+	var tracked int64
+	for _, r := range e.recs {
+		if r.remote() && r.Kind != contract.EntryDir {
+			tracked++
+		}
+	}
+	s := e.settings()
+	threshold := max(s.MassDeleteMinFiles, (s.MassDeletePercent*tracked+99)/100)
+	return n+sum > threshold
+}
+
+// putIDs are the content ids the puts among changes upload.
+func putIDs(changes []change) map[string]bool {
+	puts := map[string]bool{}
+	for _, c := range changes {
+		if c.op == contract.OpPut {
+			puts[c.contentID()] = true
+		}
+	}
+	return puts
+}
+
+// guardDeletes counts the file and symlink deletes among changes outside .git that count toward
+// the guard (state.md §9): a delete of content that puts uploads is a move (CR-35), and the files
+// below a recursive delete count one by one. The records must still hold the deleted paths.
+func (e *engine) guardDeletes(changes []change, puts map[string]bool) int64 {
+	var n int64
+	for _, c := range changes {
+		if c.op != contract.OpDelete || c.counted == 0 {
+			continue
+		}
+		if !c.recursive {
+			if r := e.recs[c.path]; r != nil && puts[r.ContentID] {
+				continue
+			}
+			n += c.counted
+			continue
+		}
+		for q, r := range e.recs {
+			if isUnder(q, c.path) && r.Kind != contract.EntryDir && !inGit(q) && !puts[r.ContentID] {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+type commitGroup struct {
+	changes []change
+	guard   bool
+}
+
+// plan orders changes into commits: during a Flush with first paths, their changes before the
+// rest (CR-7); each part phases in order; within a commit deletes deepest first, then directories
+// shallow first, then puts. Guarded deletes go in commits of their own so the rest of the batch is
+// not held.
+func (e *engine) plan(ready []change, guard bool) []commitGroup {
+	var guarded []string
+	for _, c := range ready {
+		if guard && c.op == contract.OpDelete && c.counted > 0 {
+			guarded = append(guarded, c.path)
+		}
+	}
+	var first, rest []change
+	for _, c := range ready {
+		switch {
+		case c.op != contract.OpDelete && underAny(c.path, guarded),
+			c.op == contract.OpDelete && c.counted == 0 && aboveAny(c.path, guarded):
+			// Puts under a guarded delete, and directory deletes above one, wait for the decision.
+			e.pending = append(e.pending, c)
+		case e.flushFirst(c.path):
+			first = append(first, c)
+		default:
+			rest = append(rest, c)
+		}
+	}
+	return append(phaseGroups(first, guard), phaseGroups(rest, guard)...)
+}
+
+// cleanFirstPaths turns Flush's first paths into namespace paths; "" (the whole space) and
+// paths outside the space are dropped.
+func cleanFirstPaths(first []string) []string {
+	var out []string
+	for _, p := range first {
+		p = path.Clean(p)
+		if p == "." || p == ".." || strings.HasPrefix(p, "../") || validRel(p) != nil {
+			continue
+		}
+		out = append(out, nfc(p))
+	}
+	return out
+}
+
+// flushFirst reports whether a change at p goes in the first commits of a Flush: at or under a
+// first path, or an ancestor of one (its mkdir or kind change must not wait). A first path inside
+// a .git directory takes the whole .git directory along, so objects still precede refs (§12.3).
+func (e *engine) flushFirst(p string) bool {
+	if len(e.first) == 0 {
+		return false
+	}
+	ci := e.s.id.caseInsensitive(e.ns)
+	if ci {
+		p = fold(p)
+	}
+	gp, _, inGitDir := gitDirOf(p)
+	for _, f := range e.first {
+		if ci {
+			f = fold(f)
+		}
+		if isUnder(p, f) || isUnder(f, p) {
+			return true
+		}
+		if g, _, ok := gitDirOf(f); ok && inGitDir && g == gp {
+			return true
+		}
+	}
+	return false
+}
+
+// phaseGroups cuts one ordered part of a plan into commits, phase by phase.
+func phaseGroups(list []change, guard bool) []commitGroup {
+	byPhase := make([][]change, phaseCount)
+	for _, c := range list {
+		byPhase[c.phase] = append(byPhase[c.phase], c)
+	}
+	var groups []commitGroup
+	for _, list := range byPhase {
+		if len(list) == 0 {
+			continue
+		}
+		var held, free []change
+		for _, c := range list {
+			if guard && c.op == contract.OpDelete && c.counted > 0 {
+				held = append(held, c)
+			} else {
+				free = append(free, c)
+			}
+		}
+		for _, part := range []struct {
+			list  []change
+			guard bool
+		}{{held, true}, {free, false}} {
+			sortChanges(part.list)
+			for _, b := range splitBatches(part.list) {
+				groups = append(groups, commitGroup{changes: b, guard: part.guard})
+			}
+		}
+	}
+	return groups
+}
+
+func underAny(p string, roots []string) bool {
+	for _, r := range roots {
+		if isUnder(p, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// aboveAny reports whether one of paths is strictly below p.
+func aboveAny(p string, paths []string) bool {
+	for _, q := range paths {
+		if q != p && isUnder(q, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func sortChanges(list []change) {
+	rank := func(c change) int {
+		switch c.op {
+		case contract.OpDelete:
+			return 0
+		case contract.OpMkdir:
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := list[i], list[j]
+		if rank(a) != rank(b) {
+			return rank(a) < rank(b)
+		}
+		da, db := strings.Count(a.path, "/"), strings.Count(b.path, "/")
+		switch {
+		case a.op == contract.OpDelete && da != db:
+			return da > db
+		case a.op == contract.OpMkdir && da != db:
+			return da < db
+		}
+		return a.path < b.path
+	})
+}
+
+// commitOverheadBytes covers the request fields besides the changes.
+const commitOverheadBytes = 4096
+
+// splitBatches cuts the ordered changes into commits under commitMaxChanges, commitBodyMaxBytes and
+// commitMaxAffectedEntries.
+func splitBatches(list []change) [][]change {
+	var out [][]change
+	var cur []change
+	size, affected := commitOverheadBytes, 0
+	for _, c := range list {
+		b, _ := contract.Marshal(c.contract())
+		n, a := len(b)+1, c.affectedEntries()
+		if len(cur) > 0 && (len(cur) == contract.CommitMaxChanges || size+n > contract.CommitBodyMaxBytes ||
+			affected+a > contract.CommitMaxAffectedEntries) {
+			out = append(out, cur)
+			cur, size, affected = nil, commitOverheadBytes, 0
+		}
+		cur = append(cur, c)
+		size += n
+		affected += a
+	}
+	if len(cur) > 0 {
+		out = append(out, cur)
+	}
+	return out
+}
+
+// commitBatch uploads the missing blobs and commits one batch, handling the errors that name a
+// path and re-sending the rest under a new idempotency key (CR-39).
+func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, kind stepKind) error {
+	for round := 0; len(batch) > 0; round++ {
+		if round == maxCommitRounds {
+			e.pending = append(e.pending, batch...)
+			return contract.NewError(contract.CodeInternal, "sync: a commit kept failing after its errors were handled")
+		}
+		var err error
+		if batch, err = e.uploadBlobs(ctx, batch); err != nil {
+			e.pending = append(e.pending, batch...)
+			return err
+		}
+		if len(batch) == 0 {
+			return nil
+		}
+		if e.leaseLostPending(batch) {
+			e.pending = append(e.pending, batch...)
+			return errLeaseLostPending
+		}
+		res, err := e.commit(ctx, batch, guard)
+		if err == nil {
+			e.committed(batch, res)
+			return nil
+		}
+		if contract.IsCode(err, contract.CodeTooLarge) && len(batch) > 1 {
+			half := len(batch) / 2
+			if err := e.commitBatch(ctx, batch[:half], guard, kind); err != nil {
+				e.pending = append(e.pending, batch[half:]...)
+				return err
+			}
+			batch = batch[half:]
+			continue
+		}
+		next, ferr := e.commitFailed(ctx, batch, err, kind)
+		if ferr != nil {
+			e.pending = append(e.pending, next...)
+			return ferr
+		}
+		batch = next
+	}
+	return nil
+}
+
+func (e *engine) commit(ctx context.Context, batch []change, guard bool) (contract.CommitResult, error) {
+	changes := make([]contract.Change, len(batch))
+	for i, c := range batch {
+		changes[i] = c.contract()
+	}
+	auto := true
+	opts := &contract.CommitOptions{AutoParents: &auto}
+	if guard {
+		opts.ClientGuard = contract.Some(contract.ClientGuard{Reason: "batch_threshold"})
+	}
+	req := contract.CommitRequest{IdempotencyKey: contract.NewULID(e.s.id.now()), Changes: changes, Options: opts}
+	cctx, cancel := context.WithTimeout(ctx, opTimeout)
+	defer cancel()
+	return e.s.deps.Storage.Commit(cctx, e.ns, req)
+}
+
+// committed records a successful commit: new versions, the local stats they were made from, and
+// this device's deletes for the guard window (the moves of the upload round left out, as
+// needGuard leaves them out).
+func (e *engine) committed(batch []change, res contract.CommitResult) {
+	counted := e.guardDeletes(batch, e.movePuts)
+	self := e.deviceID()
+	for i, c := range batch {
+		var en *contract.Entry
+		if i < len(res.Results) {
+			en = res.Results[i].Entry
+		}
+		switch c.op {
+		case contract.OpDelete:
+			if c.recursive {
+				e.delTree(c.path)
+			} else {
+				e.delRec(c.path)
+			}
+		default:
+			r := &record{Local: c.st}
+			if c.name != c.path {
+				r.LocalName = c.name
+			}
+			if en != nil {
+				r.setRemote(en)
+				r.NSO = r.NSO || c.override
+			} else {
+				r.Kind, r.Version, r.ContentID, r.Exec, r.Target, r.Writer = c.kind, res.Seq, c.contentID(), c.st.exec(), c.target, self
+				r.Size, r.NSO = c.digest.Size, c.override
+				if c.kind == contract.EntryDir {
+					r.ContentID, r.Size, r.Exec = "", 0, false
+				}
+			}
+			e.setRec(c.path, r)
+		}
+		delete(e.meta.ConflictOf, c.path)
+		delete(e.refused, c.path)
+		if isRuleFile(c.path) {
+			if _, ok := e.meta.OwnRules[c.path]; ok {
+				delete(e.meta.OwnRules, c.path)
+				e.dropReview(c.path)
+			}
+			e.rulesChanged()
+		}
+	}
+	e.meta.LastCommit = max(e.meta.LastCommit, res.Seq)
+	if counted > 0 {
+		e.meta.DeleteMarks = append(e.meta.DeleteMarks, deleteMark{At: e.s.id.now().UnixMilli(), Count: counted})
+	}
+	e.metaDirty = true
+	e.noteHead(res.Seq)
+}
+
+// commitFailed handles a commit error that names paths and returns the changes to send again.
+func (e *engine) commitFailed(ctx context.Context, batch []change, err error, kind stepKind) ([]change, error) {
+	d := errDetails(err)
+	p := detailString(d, "path")
+	idx := func(p string) int {
+		for i, c := range batch {
+			if c.path == p {
+				return i
+			}
+		}
+		return -1
+	}
+	without := func(drop func(c change) bool) []change {
+		var out []change
+		for _, c := range batch {
+			if !drop(c) {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	switch contract.CodeOf(err) {
+	case contract.CodeConflict:
+		items := conflictItems(err)
+		if len(items) == 0 {
+			if i := idx(p); i >= 0 {
+				e.pullForced = true
+				e.retryLater(p)
+				return without(func(c change) bool { return c.path == p }), nil
+			}
+			return batch, err
+		}
+		handled := map[string]bool{}
+		var retry []change
+		for _, ci := range items {
+			i := idx(ci.Path)
+			if i < 0 {
+				continue
+			}
+			handled[ci.Path] = true
+			if c, ok := e.resolveConflict(ctx, batch[i], ci.Current); ok {
+				retry = append(retry, c)
+			}
+		}
+		if len(handled) == 0 {
+			return batch, err
+		}
+		return append(without(func(c change) bool { return handled[c.path] }), retry...), nil
+	case contract.CodeLocked:
+		var l contract.Lock
+		decodeDetail(d["lock"], &l)
+		if l.Path == "" {
+			l.Path = p
+		}
+		e.block(l)
+		rest := without(func(c change) bool {
+			blocked := e.blockedBy(c.path, c.recursive) != nil || c.path == p
+			switch {
+			case blocked && kind == stepFlush && c.op == contract.OpPut && !inGit(c.path):
+				e.flushConflictCopy(c)
+			case blocked:
+				e.pending = append(e.pending, c)
+			}
+			return blocked
+		})
+		return rest, nil
+	case contract.CodeMassDeleteGuard:
+		var conf contract.GuardConfirmation
+		decodeDetail(d, &conf)
+		e.holdGuard(conf, batch)
+		return nil, nil
+	case contract.CodeCaseConflict:
+		if i := idx(p); i >= 0 {
+			if _, err := e.conflictCopyLocal(p); err != nil {
+				e.log.Warn("case conflict copy", "path", p, "err", err)
+			}
+			return without(func(c change) bool { return c.path == p }), nil
+		}
+		if st, _ := e.lstatPath(p); p != "" && st.Kind != kindNone {
+			if _, err := e.conflictCopyLocal(p); err == nil {
+				return without(func(c change) bool { return isUnder(c.path, p) }), nil
+			}
+		}
+		return batch, err
+	case contract.CodeParentNotDir, contract.CodeParentMissing, contract.CodeDirNotEmpty:
+		blocking := detailString(d, "blockingPath")
+		e.pullForced = true
+		dropped := without(func(c change) bool {
+			hit := c.path == p || (blocking != "" && isUnder(c.path, blocking))
+			if hit && c.op == contract.OpDelete {
+				e.restoreTree(c.path)
+			} else if hit {
+				e.retryLater(c.path)
+			}
+			return hit
+		})
+		if len(dropped) == len(batch) {
+			return batch, err
+		}
+		return dropped, nil
+	case contract.CodeNotFound:
+		if i := idx(p); i >= 0 && batch[i].op == contract.OpDelete {
+			e.delTree(p)
+			return without(func(c change) bool { return c.path == p }), nil
+		}
+		return batch, err
+	case contract.CodeNeverSyncedPath, contract.CodeInvalidPath, contract.CodeProtectedPath:
+		i := idx(p)
+		if i < 0 {
+			return batch, err
+		}
+		rule := string(contract.CodeOf(err))
+		e.refused[p] = refusal{st: batch[i].st, rule: rule}
+		e.warnRefused(p, rule)
+		return without(func(c change) bool { return c.path == p }), nil
+	case contract.CodeIdempotencyMismatch, contract.CodeIdempotencyExpired, contract.CodeBlobMissing:
+		return batch, nil
+	case contract.CodeNotGitAuthority:
+		i := idx(p)
+		if i < 0 {
+			return batch, err
+		}
+		e.gitLoser(ctx, batch[i])
+		return without(func(c change) bool { return c.path == p }), nil
+	}
+	return batch, err
+}
+
+// resolveConflict handles one failed base (state.md §4.2, §8): an intended result that is already
+// current is done (CR-39); a path deleted remotely is put again with base absent; .git files try
+// the authority overwrite (objects are the same object either way) and lose like a non-authority
+// when that fails too; otherwise the local version becomes a conflict copy and the remote one is
+// materialized.
+func (e *engine) resolveConflict(ctx context.Context, c change, current *contract.Entry) (change, bool) {
+	switch c.op {
+	case contract.OpPut:
+		if current != nil && current.Kind == c.kind && (current.ContentID == c.contentID() || gitObject(c.path)) {
+			e.adoptEntry(c, current)
+			return change{}, false
+		}
+		if current == nil {
+			c.base = contract.BaseAbsent()
+			return c, true
+		}
+		if inGit(c.path) && !c.base.Any {
+			c.base = contract.BaseAny()
+			return c, true
+		}
+	case contract.OpMkdir:
+		if current != nil && current.Kind == contract.EntryDir {
+			e.adoptEntry(c, current)
+			return change{}, false
+		}
+		if current == nil {
+			c.base = contract.BaseAbsent()
+			return c, true
+		}
+	case contract.OpDelete:
+		if current == nil {
+			e.delTree(c.path)
+			return change{}, false
+		}
+		if gitMeta(c.path) && !c.base.Any {
+			c.base = contract.BaseAny()
+			return c, true
+		}
+		e.restoreTree(c.path)
+		return change{}, false
+	}
+	if inGit(c.path) {
+		e.gitLoser(ctx, c)
+		return change{}, false
+	}
+	if _, err := e.conflictCopyLocal(c.path); err != nil {
+		e.log.Warn("conflict copy", "path", c.path, "err", err)
+		e.retryLater(c.path)
+		return change{}, false
+	}
+	e.refetch[c.path] = false
+	return change{}, false
+}
+
+// adoptEntry records that the router already holds this change's result.
+func (e *engine) adoptEntry(c change, en *contract.Entry) {
+	r := &record{Local: c.st}
+	if c.name != c.path {
+		r.LocalName = c.name
+	}
+	r.setRemote(en)
+	e.setRec(c.path, r)
+	delete(e.meta.ConflictOf, c.path)
+	e.metaDirty = true
+}
+
+// restoreTree marks p and the observed paths below it that are missing locally for download from
+// the index (a delete the router did not take).
+func (e *engine) restoreTree(p string) {
+	for q, r := range e.recs {
+		if !isUnder(q, p) || !r.observed() {
+			continue
+		}
+		if st, err := e.lstatPath(q); err == nil && st.Kind != kindNone {
+			continue
+		}
+		c := *r
+		c.Local, c.LocalName = localStat{}, ""
+		e.setRec(q, &c)
+		e.refetch[q] = false
+	}
+}
+
+// retryLater queues a path for another scan on the next git-lock retry tick.
+func (e *engine) retryLater(p string) {
+	e.urgentLater[p] = true
+	if e.deferAt.IsZero() || e.deferAt.After(e.clock().Now().Add(contract.GitLockRetryMs*1e6)) {
+		e.deferAt = e.clock().Now().Add(contract.GitLockRetryMs * 1e6)
+	}
+}
+
+// uploadBlobs uploads the chunks the router lacks. A file that changed since it was hashed
+// (digest_mismatch) leaves the batch and is scanned again.
+func (e *engine) uploadBlobs(ctx context.Context, batch []change) ([]change, error) {
+	for attempt := 0; attempt < 3; attempt++ {
+		var hashes []string
+		srcs := map[string]contract.BlobSource{}
+		owners := map[string][]string{}
+		for _, c := range batch {
+			if c.op != contract.OpPut || c.kind != contract.EntryFile {
+				continue
+			}
+			var off int64
+			for _, ch := range c.digest.Chunks {
+				owners[ch.SHA256] = append(owners[ch.SHA256], c.path)
+				if _, ok := srcs[ch.SHA256]; !ok {
+					srcs[ch.SHA256] = contract.BlobSource{SHA256: ch.SHA256, Size: ch.Size, Open: e.chunkOpener(c.name, off, ch.Size)}
+					hashes = append(hashes, ch.SHA256)
+				}
+				off += ch.Size
+			}
+		}
+		if len(hashes) == 0 {
+			return batch, nil
+		}
+		cctx, cancel := context.WithTimeout(ctx, opTimeout)
+		missing, err := e.s.deps.Storage.MissingBlobs(cctx, hashes)
+		if err == nil && len(missing) > 0 {
+			list := make([]contract.BlobSource, 0, len(missing))
+			for _, h := range missing {
+				list = append(list, srcs[h])
+			}
+			err = e.s.deps.Storage.PutBlobs(cctx, list)
+		}
+		cancel()
+		if err == nil {
+			return batch, nil
+		}
+		if !contract.IsCode(err, contract.CodeDigestMismatch) {
+			return batch, err
+		}
+		bad := map[string]bool{}
+		for _, p := range owners[detailString(errDetails(err), "sha256")] {
+			bad[p] = true
+		}
+		if len(bad) == 0 {
+			return batch, err
+		}
+		var rest []change
+		for _, c := range batch {
+			if bad[c.path] {
+				e.notify([]string{c.name}, false)
+				continue
+			}
+			rest = append(rest, c)
+		}
+		batch = rest
+	}
+	return batch, contract.NewError(contract.CodeDigestMismatch, "sync: files kept changing during upload")
+}
+
+// chunkOpener opens bytes [off, off+size) of a local file without following symlinks.
+func (e *engine) chunkOpener(name string, off, size int64) func() (io.ReadCloser, error) {
+	fs := e.fs
+	return func() (io.ReadCloser, error) {
+		f, _, err := fs.openFile(name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := f.Seek(off, io.SeekStart); err != nil {
+			f.Close()
+			return nil, err
+		}
+		return struct {
+			io.Reader
+			io.Closer
+		}{io.LimitReader(f, size), f}, nil
+	}
+}

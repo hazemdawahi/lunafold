@@ -1,0 +1,16 @@
+{
+  "seq": 120,
+  "eventKey": "err:01m9zm55j0swfeqb5jt23nky9z",
+  "type": "session.error",
+  "ts": 1797431405000,
+  "contentHash": "1a10491295de6559fb4c0782893b321b3897425c24a4e9aac41b90bebb2228f2",
+  "data": {
+    "error": {
+      "code": "resume_failed",
+      "message": "claude could not resume the session after 3 attempts",
+      "retryable": false
+    }
+  },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 5
+}

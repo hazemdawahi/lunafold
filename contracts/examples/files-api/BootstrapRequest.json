@@ -1,0 +1,5 @@
+{
+  "laptop": { "name": "Studio MacBook", "appVersion": "0.1.0", "os": "darwin", "arch": "arm64" },
+  "space": { "name": "Projects", "caseInsensitive": true },
+  "machine": { "provider": "fly", "name": "cloud" }
+}

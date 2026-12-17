@@ -1,0 +1,17 @@
+{
+  "neverSynced": [
+    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
+    "id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", ".npmrc", ".pypirc", ".netrc", ".git-credentials",
+    ".aws/", ".ssh/", ".gnupg/", ".docker/config.json", "credentials.json", "service-account*.json",
+    ".dev.vars", ".envrc", "*.tfvars", "*.tfstate", "*.tfstate.backup", ".terraform/", ".kube/", "kubeconfig*",
+    "*.ppk", "*.p8", "*.mobileprovision", ".pgpass", ".my.cnf", ".yarnrc.yml", ".cargo/credentials*",
+    ".gem/credentials", ".htpasswd", ".vercel/", ".netlify/", "firebase-adminsdk*.json", "local.settings.json",
+    "secrets.yml", "secrets.yaml", "secrets.json", ".git/hooks/"
+  ],
+  "neverSyncedExceptions": [".env.example", ".env.sample", ".env.template"],
+  "protected": [".git/**", ".claude/**", ".mcp.json", ".envrc", ".vscode/**", ".idea/**", ".devcontainer/**", ".husky/**"],
+  "protectedExceptions": [
+    ".git/objects/**", ".git/refs/**", ".git/packed-refs", ".git/HEAD", ".git/index", ".git/logs/**",
+    ".git/ORIG_HEAD", ".git/FETCH_HEAD", ".git/MERGE_HEAD", ".claude/agent-memory/**"
+  ]
+}

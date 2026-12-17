@@ -1,0 +1,618 @@
+package contract
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+// WebSocket message type names (stream.md §3–§7).
+const (
+	TypePing                       = "ping"
+	TypePong                       = "pong"
+	TypeAck                        = "ack"
+	TypeError                      = "error"
+	TypeHello                      = "hello"
+	TypeWelcome                    = "welcome"
+	TypePresenceSleeping           = "presence.sleeping"
+	TypePresenceAwake              = "presence.awake"
+	TypeDeviceStatus               = "device.status"
+	TypeSettingsChanged            = "settings.changed"
+	TypeSyncHead                   = "sync.head"
+	TypeLeaseRequest               = "lease.request"
+	TypeLeaseGranted               = "lease.granted"
+	TypeLeaseRenew                 = "lease.renew"
+	TypeLeaseRevoke                = "lease.revoke"
+	TypeLeaseRelease               = "lease.release"
+	TypeLeaseLost                  = "lease.lost"
+	TypeLeaseRevokeCancel          = "lease.revoke_cancel"
+	TypeSessionRegister            = "session.register"
+	TypeSessionState               = "session.state"
+	TypeSessionEvents              = "session.events"
+	TypeSessionEphemeral           = "session.ephemeral"
+	TypeSessionCreate              = "session.create"
+	TypeSessionCreateFailed        = "session.create_failed"
+	TypeSessionPrompt              = "session.prompt"
+	TypeSessionCancel              = "session.cancel"
+	TypeSessionPermissionResponse  = "session.permission_response"
+	TypeSessionElicitationResponse = "session.elicitation_response"
+	TypeSessionUploadRequest       = "session.upload_request"
+	TypeDeviceDrain                = "device.drain"
+	TypeGuardResolved              = "guard.resolved"
+	TypeLockChanged                = "lock.changed"
+	TypeSubscribe                  = "subscribe"
+	TypeUnsubscribe                = "unsubscribe"
+	TypeSessionSubscribe           = "session.subscribe"
+	TypeSessionUnsubscribe         = "session.unsubscribe"
+	TypeSessionsChanged            = "sessions.changed"
+	TypeStatusChanged              = "status.changed"
+	TypeFilesChanged               = "files.changed"
+	TypeFilesConflict              = "files.conflict"
+	TypeSessionChanged             = "session.changed"
+)
+
+// Message is implemented by the pointer of every *Msg type.
+type Message interface {
+	MsgType() string
+}
+
+type stamper interface {
+	stamp(typ, id string, ts int64)
+}
+
+func (e *Envelope) stamp(typ, id string, ts int64) {
+	e.V, e.Type, e.ID, e.TS = ProtocolVersion, typ, id, ts
+}
+
+func (h *Header) stamp(typ, _ string, ts int64) { h.V, h.Type, h.TS = ProtocolVersion, typ, ts }
+
+// Stamp sets v and type, and id and ts where the frame has them (id is dropped from frames that
+// never carry one; ping and pong have neither).
+func Stamp(m Message, id string, ts int64) {
+	if s, ok := m.(stamper); ok {
+		s.stamp(m.MsgType(), id, ts)
+	}
+}
+
+// EncodeMessage stamps m and encodes it with Marshal.
+func EncodeMessage(m Message, id string, ts int64) ([]byte, error) {
+	Stamp(m, id, ts)
+	return Marshal(m)
+}
+
+// Channel is a WebSocket endpoint; message names repeat across channels with different shapes.
+type Channel int
+
+const (
+	// DeviceChannel is /v1/ws/device (both directions).
+	DeviceChannel Channel = iota + 1
+	// ViewerChannel is /v1/ws/view (both directions).
+	ViewerChannel
+)
+
+// UnknownMsg is returned by DecodeMessage for a type the reader does not know; answer it with an
+// ack without result when it has an id (stream.md §2).
+type UnknownMsg struct {
+	Envelope
+}
+
+// MsgType returns the received type.
+func (m *UnknownMsg) MsgType() string { return m.Type }
+
+func (m *UnknownMsg) stamp(_, id string, ts int64) { m.V, m.ID, m.TS = ProtocolVersion, id, ts }
+
+var common = map[string]func() Message{
+	TypePing:  func() Message { return new(PingMsg) },
+	TypePong:  func() Message { return new(PongMsg) },
+	TypeAck:   func() Message { return new(AckMsg) },
+	TypeError: func() Message { return new(ErrorMsg) },
+}
+
+var channelMessages = map[Channel]map[string]func() Message{
+	DeviceChannel: {
+		TypeHello:                      func() Message { return new(DeviceHelloMsg) },
+		TypeWelcome:                    func() Message { return new(DeviceWelcomeMsg) },
+		TypePresenceSleeping:           func() Message { return new(PresenceSleepingMsg) },
+		TypePresenceAwake:              func() Message { return new(PresenceAwakeMsg) },
+		TypeDeviceStatus:               func() Message { return new(DeviceStatusMsg) },
+		TypeSettingsChanged:            func() Message { return new(SettingsChangedMsg) },
+		TypeSyncHead:                   func() Message { return new(SyncHeadMsg) },
+		TypeLeaseRequest:               func() Message { return new(LeaseRequestMsg) },
+		TypeLeaseGranted:               func() Message { return new(LeaseGrantedMsg) },
+		TypeLeaseRenew:                 func() Message { return new(LeaseRenewMsg) },
+		TypeLeaseRevoke:                func() Message { return new(LeaseRevokeMsg) },
+		TypeLeaseRelease:               func() Message { return new(LeaseReleaseMsg) },
+		TypeLeaseLost:                  func() Message { return new(LeaseLostMsg) },
+		TypeLeaseRevokeCancel:          func() Message { return new(LeaseRevokeCancelMsg) },
+		TypeSessionRegister:            func() Message { return new(SessionRegisterMsg) },
+		TypeSessionState:               func() Message { return new(SessionStateMsg) },
+		TypeSessionEvents:              func() Message { return new(SessionEventsMsg) },
+		TypeSessionEphemeral:           func() Message { return new(SessionEphemeralMsg) },
+		TypeSessionCreate:              func() Message { return new(SessionCreateMsg) },
+		TypeSessionCreateFailed:        func() Message { return new(SessionCreateFailedMsg) },
+		TypeSessionPrompt:              func() Message { return new(SessionPromptMsg) },
+		TypeSessionCancel:              func() Message { return new(SessionCancelMsg) },
+		TypeSessionPermissionResponse:  func() Message { return new(SessionPermissionResponseMsg) },
+		TypeSessionElicitationResponse: func() Message { return new(SessionElicitationResponseMsg) },
+		TypeSessionUploadRequest:       func() Message { return new(SessionUploadRequestMsg) },
+		TypeDeviceDrain:                func() Message { return new(DeviceDrainMsg) },
+		TypeGuardResolved:              func() Message { return new(GuardResolvedMsg) },
+		TypeLockChanged:                func() Message { return new(LockChangedMsg) },
+	},
+	ViewerChannel: {
+		TypeHello:              func() Message { return new(ViewerHelloMsg) },
+		TypeWelcome:            func() Message { return new(ViewerWelcomeMsg) },
+		TypeSubscribe:          func() Message { return new(SubscribeMsg) },
+		TypeUnsubscribe:        func() Message { return new(UnsubscribeMsg) },
+		TypeSessionSubscribe:   func() Message { return new(SessionSubscribeMsg) },
+		TypeSessionUnsubscribe: func() Message { return new(SessionUnsubscribeMsg) },
+		TypeSessionsChanged:    func() Message { return new(SessionsChangedMsg) },
+		TypeStatusChanged:      func() Message { return new(StatusChangedMsg) },
+		TypeFilesChanged:       func() Message { return new(FilesChangedMsg) },
+		TypeFilesConflict:      func() Message { return new(FilesConflictMsg) },
+		TypeSessionChanged:     func() Message { return new(SessionChangedMsg) },
+		TypeSessionEvents:      func() Message { return new(SessionEventsViewerMsg) },
+		TypeSessionEphemeral:   func() Message { return new(SessionEphemeralViewerMsg) },
+	},
+}
+
+// NewMessage returns an empty message of the given type on ch, or nil.
+func NewMessage(ch Channel, typ string) Message {
+	if f, ok := common[typ]; ok {
+		return f()
+	}
+	if f, ok := channelMessages[ch][typ]; ok {
+		return f()
+	}
+	return nil
+}
+
+// DecodeMessage decodes one frame received on ch. Unknown fields are ignored; an unknown type
+// yields *UnknownMsg. A frame that is not a JSON object or has another protocol version fails with
+// invalid_message or unsupported_version.
+func DecodeMessage(ch Channel, data []byte) (Message, error) {
+	var head struct {
+		V    int    `json:"v"`
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return nil, NewError(CodeInvalidMessage, err.Error())
+	}
+	if head.V != ProtocolVersion {
+		return nil, Errorf(CodeUnsupportedVersion, "protocol version %d", head.V)
+	}
+	m := NewMessage(ch, head.Type)
+	if m == nil {
+		m = new(UnknownMsg)
+	}
+	if err := json.Unmarshal(data, m); err != nil {
+		return nil, NewError(CodeInvalidMessage, fmt.Sprintf("%s: %v", head.Type, err))
+	}
+	return m, nil
+}
+
+// PingMsg is the application heartbeat (no id, no ts).
+type PingMsg struct {
+	V    int    `json:"v"`
+	Type string `json:"type"`
+}
+
+// PongMsg answers PingMsg.
+type PongMsg struct {
+	V    int    `json:"v"`
+	Type string `json:"type"`
+}
+
+func (p *PingMsg) stamp(typ, _ string, _ int64) { p.V, p.Type = ProtocolVersion, typ }
+func (p *PongMsg) stamp(typ, _ string, _ int64) { p.V, p.Type = ProtocolVersion, typ }
+
+// AckMsg acknowledges a message with an id; Result depends on the acked type.
+type AckMsg struct {
+	Header
+	ReplyTo string          `json:"replyTo"`
+	Result  json.RawMessage `json:"result,omitzero"`
+}
+
+// ErrorMsg rejects a message (ReplyTo set) or reports a connection-level error.
+type ErrorMsg struct {
+	Header
+	ReplyTo      string         `json:"replyTo,omitempty"`
+	Code         ErrorCode      `json:"code"`
+	Message      string         `json:"message"`
+	Retryable    bool           `json:"retryable"`
+	RetryAfterMs *int64         `json:"retryAfterMs,omitzero"`
+	Details      map[string]any `json:"details,omitzero"`
+}
+
+// Err converts the frame to an *Error.
+func (m *ErrorMsg) Err() *Error {
+	return ErrorFromBody(ErrorBody{Code: m.Code, Message: m.Message, Retryable: m.Retryable,
+		RetryAfterMs: m.RetryAfterMs, Details: m.Details}, 0)
+}
+
+// DeviceHelloMsg opens a device connection (stream.md §4.1). PathMode is null from laptops.
+type DeviceHelloMsg struct {
+	Envelope
+	// InstanceID is a new ULID per daemon/runner process start (stream.md §5.1).
+	InstanceID   string            `json:"instanceId"`
+	Role         DeviceKind        `json:"role"`
+	AppVersion   string            `json:"appVersion"`
+	OS           OS                `json:"os"`
+	Arch         Arch              `json:"arch"`
+	Agents       []AgentAuthStatus `json:"agents"`
+	Paths        PathProfile       `json:"paths"`
+	PathMode     *PathMode         `json:"pathMode"`
+	Capabilities []Capability      `json:"capabilities"`
+	Held         []HeldLease       `json:"held"`
+	Heads        SeqMap            `json:"heads"`
+}
+
+// DeviceWelcomeMsg answers DeviceHelloMsg.
+type DeviceWelcomeMsg struct {
+	Header
+	ReplyTo       string       `json:"replyTo"`
+	DeviceID      string       `json:"deviceId"`
+	DeviceName    string       `json:"deviceName"`
+	Kind          DeviceKind   `json:"kind"`
+	DeploymentID  string       `json:"deploymentId"`
+	ServerTime    int64        `json:"serverTime"`
+	Protocol      int          `json:"protocol"`
+	RouterVersion string       `json:"routerVersion"`
+	Settings      Settings     `json:"settings"`
+	Caps          Caps         `json:"caps"`
+	Spaces        []Space      `json:"spaces"`
+	Leases        []Lease      `json:"leases"`
+	Heads         SeqMap       `json:"heads"`
+	LaptopPaths   *PathProfile `json:"laptopPaths"`
+}
+
+// PresenceSleepingMsg announces sleep, shutdown or a user pause.
+type PresenceSleepingMsg struct {
+	Envelope
+	Reason        string `json:"reason"` // system_sleep, shutdown, user
+	FlushBudgetMs int64  `json:"flushBudgetMs"`
+}
+
+// PresenceAwakeMsg announces the device is awake again.
+type PresenceAwakeMsg struct {
+	Envelope
+}
+
+// DeviceStatusMsg reports the device runtime status.
+type DeviceStatusMsg struct {
+	Header
+	Status DeviceRuntimeStatus `json:"status"`
+}
+
+// SettingsChangedMsg pushes new settings and caps.
+type SettingsChangedMsg struct {
+	Header
+	Settings Settings `json:"settings"`
+	Caps     Caps     `json:"caps"`
+}
+
+// SyncHeadMsg is the head hint of a namespace.
+type SyncHeadMsg struct {
+	Header
+	Namespace string `json:"namespace"`
+	Seq       int64  `json:"seq"`
+}
+
+// LeaseRequestMsg asks for a lease (TUI or local start).
+type LeaseRequestMsg struct {
+	Envelope
+	SessionID string     `json:"sessionId"`
+	Kind      RunnerKind `json:"kind"`
+	Reason    string     `json:"reason"` // tui_prompt, tui_started, local_new, local_resume
+}
+
+// LeaseGrantedMsg grants a lease (stream.md §5).
+type LeaseGrantedMsg struct {
+	Envelope
+	Lease        Lease          `json:"lease"`
+	Reason       GrantReason    `json:"reason"`
+	ResumeFrom   *ResumeFrom    `json:"resumeFrom"`
+	Continuation *Continuation  `json:"continuation"`
+	Session      SessionSummary `json:"session"`
+}
+
+// LeaseRenewMsg renews every lease the device holds.
+type LeaseRenewMsg struct {
+	Envelope
+	Leases []HeldLease `json:"leases"`
+}
+
+// LeaseRevokeMsg asks the holder to release; DeadlineMs is null for turn_end.
+type LeaseRevokeMsg struct {
+	Envelope
+	SessionID  string       `json:"sessionId"`
+	Epoch      int64        `json:"epoch"`
+	Reason     RevokeReason `json:"reason"`
+	When       string       `json:"when"` // now, turn_end
+	DeadlineMs *int64       `json:"deadlineMs"`
+}
+
+// LeaseReleaseMsg releases a lease after the flush (handoff.md §2.1).
+type LeaseReleaseMsg struct {
+	Envelope
+	SessionID    string       `json:"sessionId"`
+	Epoch        int64        `json:"epoch"`
+	Continuation Continuation `json:"continuation"`
+	ResumeFrom   ResumeFrom   `json:"resumeFrom"`
+}
+
+// LeaseLostMsg tells a device its lease is gone.
+type LeaseLostMsg struct {
+	Header
+	SessionID string `json:"sessionId"`
+	Epoch     int64  `json:"epoch"`
+	Reason    string `json:"reason"` // expired, superseded, device_revoked
+}
+
+// LeaseRevokeCancelMsg withdraws a pending lease.revoke {when: turn_end}; acked (stream.md §7.2).
+type LeaseRevokeCancelMsg struct {
+	Envelope
+	SessionID string `json:"sessionId"`
+	Epoch     int64  `json:"epoch"`
+}
+
+// SessionRegisterMsg registers or updates a session.
+type SessionRegisterMsg struct {
+	Envelope
+	Session SessionRegistration `json:"session"`
+}
+
+// SessionStateMsg reports the holder's state.
+type SessionStateMsg struct {
+	Envelope
+	SessionID string           `json:"sessionId"`
+	Epoch     int64            `json:"epoch"`
+	State     HolderState      `json:"state"`
+	TurnID    *string          `json:"turnId"`
+	Snapshot  *SessionSnapshot `json:"snapshot"`
+}
+
+// SessionEventsMsg carries canonical events from the holder (at most EventsPageMax).
+type SessionEventsMsg struct {
+	Envelope
+	SessionID string                `json:"sessionId"`
+	Epoch     int64                 `json:"epoch"`
+	Events    []CanonicalEventInput `json:"events"`
+}
+
+// SessionEphemeralMsg carries live updates from the holder.
+type SessionEphemeralMsg struct {
+	Header
+	SessionID string           `json:"sessionId"`
+	Epoch     int64            `json:"epoch"`
+	Events    []EphemeralEvent `json:"events"`
+}
+
+// SessionCreateMsg asks a device to start a new session; Lease.SessionID is the RequestID until
+// session.register.
+type SessionCreateMsg struct {
+	Envelope
+	RequestID   string        `json:"requestId"`
+	Agent       string        `json:"agent"`
+	SpaceID     string        `json:"spaceId"`
+	Cwd         string        `json:"cwd"`
+	AgentModeID *string       `json:"agentModeId"`
+	Lease       Lease         `json:"lease"`
+	Prompt      *QueuedPrompt `json:"prompt"`
+}
+
+// SessionCreateFailedMsg reports a failed session.create.
+type SessionCreateFailedMsg struct {
+	Envelope
+	RequestID string    `json:"requestId"`
+	Error     ErrorBody `json:"error"`
+}
+
+// SessionPromptMsg delivers a queued prompt to the holder.
+type SessionPromptMsg struct {
+	Envelope
+	SessionID string       `json:"sessionId"`
+	Epoch     int64        `json:"epoch"`
+	Prompt    QueuedPrompt `json:"prompt"`
+}
+
+// SessionCancelMsg cancels the running turn.
+type SessionCancelMsg struct {
+	Envelope
+	SessionID string `json:"sessionId"`
+	Epoch     int64  `json:"epoch"`
+	Reason    string `json:"reason"` // owner, bring_back, mode_change
+}
+
+// SessionPermissionResponseMsg relays a permission answer.
+type SessionPermissionResponseMsg struct {
+	Envelope
+	SessionID string                      `json:"sessionId"`
+	Epoch     int64                       `json:"epoch"`
+	RequestID string                      `json:"requestId"`
+	Outcome   AcpRequestPermissionOutcome `json:"outcome"`
+}
+
+// SessionElicitationResponseMsg relays an elicitation answer.
+type SessionElicitationResponseMsg struct {
+	Envelope
+	SessionID string                       `json:"sessionId"`
+	Epoch     int64                        `json:"epoch"`
+	RequestID string                       `json:"requestId"`
+	Response  AcpCreateElicitationResponse `json:"response"`
+}
+
+// SessionUploadRequestMsg asks the laptop to upload a session's state.
+type SessionUploadRequestMsg struct {
+	Envelope
+	SessionID string `json:"sessionId"`
+	Scope     string `json:"scope"` // resume, full
+}
+
+// DeviceDrainMsg asks the machine to drain before a resize, stop or update.
+type DeviceDrainMsg struct {
+	Envelope
+	Reason     string `json:"reason"` // resize, stop, update
+	DeadlineMs int64  `json:"deadlineMs"`
+}
+
+// GuardResolvedMsg reports a resolved guard; Seq is set exactly when confirmed. Acked and re-sent
+// until acked (stream.md §7.8).
+type GuardResolvedMsg struct {
+	Envelope
+	ConfirmationID string `json:"confirmationId"`
+	Namespace      string `json:"namespace"`
+	Decision       string `json:"decision"` // confirmed, rejected, expired, failed
+	Seq            *int64 `json:"seq"`
+}
+
+// LockChangedMsg reports a lock change; Lock is null when released.
+type LockChangedMsg struct {
+	Header
+	Namespace string `json:"namespace"`
+	Path      string `json:"path"`
+	Lock      *Lock  `json:"lock"`
+}
+
+// ViewerHelloMsg opens a viewer connection.
+type ViewerHelloMsg struct {
+	Envelope
+	AppVersion string   `json:"appVersion"`
+	Topics     []string `json:"topics,omitzero"`
+}
+
+// ViewerWelcomeMsg answers ViewerHelloMsg.
+type ViewerWelcomeMsg struct {
+	Header
+	ReplyTo       string `json:"replyTo"`
+	ServerTime    int64  `json:"serverTime"`
+	Protocol      int    `json:"protocol"`
+	RouterVersion string `json:"routerVersion"`
+	DeploymentID  string `json:"deploymentId"`
+	WebSessionID  string `json:"webSessionId"`
+	Caps          Caps   `json:"caps"`
+}
+
+// SubscribeMsg adds topics.
+type SubscribeMsg struct {
+	Envelope
+	Topics []string `json:"topics"`
+}
+
+// UnsubscribeMsg removes topics.
+type UnsubscribeMsg struct {
+	Envelope
+	Topics []string `json:"topics"`
+}
+
+// SessionSubscribeMsg subscribes to a session's events after SinceSeq.
+type SessionSubscribeMsg struct {
+	Envelope
+	SessionID string `json:"sessionId"`
+	SinceSeq  int64  `json:"sinceSeq"`
+}
+
+// SessionUnsubscribeMsg ends a session subscription.
+type SessionUnsubscribeMsg struct {
+	Envelope
+	SessionID string `json:"sessionId"`
+}
+
+// SessionsChangedMsg pushes changed and removed sessions.
+type SessionsChangedMsg struct {
+	Header
+	Sessions []SessionSummary `json:"sessions"`
+	Removed  []string         `json:"removed"`
+	// Snapshot is set only on the snapshot pages after subscribe; Done on the last page.
+	Snapshot *ReplayInfo `json:"snapshot,omitempty"`
+}
+
+// StatusChangedMsg pushes the deployment status.
+type StatusChangedMsg struct {
+	Header
+	Status DeploymentStatus `json:"status"`
+}
+
+// FilesChangedMsg pushes a namespace head.
+type FilesChangedMsg struct {
+	Header
+	Namespace string `json:"namespace"`
+	Seq       int64  `json:"seq"`
+}
+
+// FilesConflictMsg reports a new conflict copy.
+type FilesConflictMsg struct {
+	Header
+	Namespace    string `json:"namespace"`
+	Path         string `json:"path"`
+	OriginalPath string `json:"originalPath"`
+	DeviceName   string `json:"deviceName"`
+	At           int64  `json:"at"`
+}
+
+// SessionChangedMsg pushes a subscribed session's detail.
+type SessionChangedMsg struct {
+	Header
+	Session SessionDetail `json:"session"`
+}
+
+// SessionEventsViewerMsg pushes canonical events to a viewer.
+type SessionEventsViewerMsg struct {
+	Header
+	SessionID string           `json:"sessionId"`
+	Events    []CanonicalEvent `json:"events"`
+	Replay    *ReplayInfo      `json:"replay"`
+}
+
+// SessionEphemeralViewerMsg pushes live updates to a viewer.
+type SessionEphemeralViewerMsg struct {
+	Header
+	SessionID string           `json:"sessionId"`
+	AfterSeq  int64            `json:"afterSeq"`
+	Events    []EphemeralEvent `json:"events"`
+}
+
+func (*PingMsg) MsgType() string                       { return TypePing }
+func (*PongMsg) MsgType() string                       { return TypePong }
+func (*AckMsg) MsgType() string                        { return TypeAck }
+func (*ErrorMsg) MsgType() string                      { return TypeError }
+func (*DeviceHelloMsg) MsgType() string                { return TypeHello }
+func (*DeviceWelcomeMsg) MsgType() string              { return TypeWelcome }
+func (*PresenceSleepingMsg) MsgType() string           { return TypePresenceSleeping }
+func (*PresenceAwakeMsg) MsgType() string              { return TypePresenceAwake }
+func (*DeviceStatusMsg) MsgType() string               { return TypeDeviceStatus }
+func (*SettingsChangedMsg) MsgType() string            { return TypeSettingsChanged }
+func (*SyncHeadMsg) MsgType() string                   { return TypeSyncHead }
+func (*LeaseRequestMsg) MsgType() string               { return TypeLeaseRequest }
+func (*LeaseGrantedMsg) MsgType() string               { return TypeLeaseGranted }
+func (*LeaseRenewMsg) MsgType() string                 { return TypeLeaseRenew }
+func (*LeaseRevokeMsg) MsgType() string                { return TypeLeaseRevoke }
+func (*LeaseReleaseMsg) MsgType() string               { return TypeLeaseRelease }
+func (*LeaseLostMsg) MsgType() string                  { return TypeLeaseLost }
+func (*LeaseRevokeCancelMsg) MsgType() string          { return TypeLeaseRevokeCancel }
+func (*SessionRegisterMsg) MsgType() string            { return TypeSessionRegister }
+func (*SessionStateMsg) MsgType() string               { return TypeSessionState }
+func (*SessionEventsMsg) MsgType() string              { return TypeSessionEvents }
+func (*SessionEphemeralMsg) MsgType() string           { return TypeSessionEphemeral }
+func (*SessionCreateMsg) MsgType() string              { return TypeSessionCreate }
+func (*SessionCreateFailedMsg) MsgType() string        { return TypeSessionCreateFailed }
+func (*SessionPromptMsg) MsgType() string              { return TypeSessionPrompt }
+func (*SessionCancelMsg) MsgType() string              { return TypeSessionCancel }
+func (*SessionPermissionResponseMsg) MsgType() string  { return TypeSessionPermissionResponse }
+func (*SessionElicitationResponseMsg) MsgType() string { return TypeSessionElicitationResponse }
+func (*SessionUploadRequestMsg) MsgType() string       { return TypeSessionUploadRequest }
+func (*DeviceDrainMsg) MsgType() string                { return TypeDeviceDrain }
+func (*GuardResolvedMsg) MsgType() string              { return TypeGuardResolved }
+func (*LockChangedMsg) MsgType() string                { return TypeLockChanged }
+func (*ViewerHelloMsg) MsgType() string                { return TypeHello }
+func (*ViewerWelcomeMsg) MsgType() string              { return TypeWelcome }
+func (*SubscribeMsg) MsgType() string                  { return TypeSubscribe }
+func (*UnsubscribeMsg) MsgType() string                { return TypeUnsubscribe }
+func (*SessionSubscribeMsg) MsgType() string           { return TypeSessionSubscribe }
+func (*SessionUnsubscribeMsg) MsgType() string         { return TypeSessionUnsubscribe }
+func (*SessionsChangedMsg) MsgType() string            { return TypeSessionsChanged }
+func (*StatusChangedMsg) MsgType() string              { return TypeStatusChanged }
+func (*FilesChangedMsg) MsgType() string               { return TypeFilesChanged }
+func (*FilesConflictMsg) MsgType() string              { return TypeFilesConflict }
+func (*SessionChangedMsg) MsgType() string             { return TypeSessionChanged }
+func (*SessionEventsViewerMsg) MsgType() string        { return TypeSessionEvents }
+func (*SessionEphemeralViewerMsg) MsgType() string     { return TypeSessionEphemeral }

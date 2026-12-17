@@ -1,0 +1,189 @@
+import type { DeploymentStatus, Device, MachineStatus } from "../../src/contract.ts";
+import { requireStepUp } from "./auth.ts";
+import { later } from "./clock.ts";
+import { sessionCounts } from "./sessions.ts";
+import type { State, WebSessionRec } from "./state.ts";
+import { fail, noContent, ok, type ApiReq, type Out } from "./util.ts";
+import type { Viewers } from "./viewer.ts";
+
+// Status, mode, settings, machine, devices, guards and spaces of the mock router (files-api.md §6, §8.8, §12–§14).
+
+const MODES = ["auto", "laptop", "cloud"];
+/** config.md §6 ranges as [min, max, 0 allowed as "no limit"]; `mode` and `machineSize` have their own routes. */
+const SETTING_RANGES: Record<string, [number, number, boolean]> = {
+  sessionRecentDays: [1, 365, false],
+  massDeleteMinFiles: [1, 100000, false],
+  massDeletePercent: [1, 100, false],
+  historyRetentionDays: [1, 365, false],
+  webdavLockTimeoutDefaultS: [1, 3600, false],
+  storageBudgetBytes: [1073741824, 1099511627776, false],
+  awaitingInputMaxS: [60, 86400, false],
+  turnMaxDurationS: [300, 86400, false],
+  machineDailyRunMaxS: [600, 86400, true],
+  apiSpendDailyMaxUsd: [1, 10000, true],
+};
+
+function settingAllowed(key: string, v: unknown): boolean {
+  if (key === "pathMode") return v === "mirror" || v === "rewrite";
+  if (key === "machineRegion") return v === null || typeof v === "string";
+  const r = SETTING_RANGES[key];
+  if (!r || typeof v !== "number" || !Number.isInteger(v)) return false;
+  return (v === 0 && r[2]) || (v >= r[0] && v <= r[1]);
+}
+
+export function currentStatus(st: State): DeploymentStatus {
+  st.status.serverTime = Date.now();
+  st.status.sessions = sessionCounts(st);
+  st.status.guards = st.guards.filter((g) => g.state === "pending");
+  st.status.devices = st.devices;
+  for (const sp of st.status.spaces) sp.headSeq = st.ns.get(sp.spaceId)?.seq ?? sp.headSeq;
+  return st.status;
+}
+
+const push = (st: State, viewers: Viewers) => viewers.statusChanged(currentStatus(st));
+
+/** `409 machine_busy {sessions}` (files-api.md §3.2) while turns run on the machine, unless forced. */
+function refuseIfBusy(st: State, force: unknown): void {
+  const busy = [...st.sessions.values()].filter((s) => s.where === "cloud" && (s.state === "running" || s.state === "awaiting_permission"));
+  if (busy.length && force !== true) fail(409, "machine_busy", { sessions: busy.map((s) => s.sessionId) });
+}
+
+/** Walks the machine through states (modes.md §8), pushing `status.changed` at each step. */
+function walk(st: State, viewers: Viewers, steps: Array<[number, Partial<MachineStatus>]>): void {
+  let at = 0;
+  for (const [ms, patch] of steps) {
+    at += ms;
+    later(at, () => {
+      Object.assign(st.status.machine, patch);
+      push(st, viewers);
+    });
+  }
+}
+
+export function statusRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, viewers: Viewers): Out | null {
+  const body = (r.body ?? {}) as Record<string, unknown>;
+  const m = st.status.machine;
+  const key = `${r.method} ${r.path}`;
+  switch (key) {
+    case "GET /v1/status":
+      return ok(currentStatus(st));
+    case "GET /v1/mode":
+      return ok({ mode: st.status.mode, changedAt: st.modeChangedAt });
+    case "PUT /v1/mode": {
+      if (!MODES.includes(String(body.mode))) fail(422, "invalid_request", { field: "mode" });
+      st.status.mode = body.mode as DeploymentStatus["mode"];
+      st.status.settings.mode = st.status.mode;
+      st.modeChangedAt = Date.now();
+      push(st, viewers);
+      return ok({ mode: st.status.mode, changedAt: st.modeChangedAt });
+    }
+    case "GET /v1/settings":
+      return ok(st.status.settings);
+    case "PATCH /v1/settings": {
+      requireStepUp(ws);
+      const cur = st.status.settings as unknown as Record<string, unknown>;
+      for (const [k, v] of Object.entries(body)) if (!settingAllowed(k, v)) fail(422, "invalid_request", { field: k });
+      Object.assign(cur, body);
+      push(st, viewers);
+      return ok(st.status.settings);
+    }
+    case "GET /v1/machine":
+      return ok(m);
+    case "GET /v1/machine/sizes":
+      return ok(st.sizes);
+    case "POST /v1/machine/start": {
+      if (m.provider === "none" || m.state === "not_configured") fail(409, "machine_not_configured");
+      if (m.provider === "own") fail(409, "machine_always_on");
+      if (m.state === "stopped" || m.state === "failed") {
+        Object.assign(m, { state: "starting", lastError: null, retry: null });
+        push(st, viewers);
+        walk(st, viewers, [[1500, { state: "ready", startedAt: Date.now() + 1500 }]]);
+      }
+      return ok(structuredClone(m), 202);
+    }
+    case "POST /v1/machine/stop": {
+      if (m.provider === "own") fail(409, "machine_always_on");
+      refuseIfBusy(st, body.force);
+      if (m.state === "ready" || m.state === "starting") {
+        Object.assign(m, { state: "draining" });
+        push(st, viewers);
+        walk(st, viewers, [
+          [600, { state: "stopping" }],
+          [600, { state: "stopped", startedAt: null }],
+        ]);
+      }
+      return ok(structuredClone(m), 202);
+    }
+    case "POST /v1/machine/resize": {
+      const size = st.sizes.sizes.find((z) => z.id === body.size);
+      if (!size || !size.available) fail(422, "invalid_request", { field: "size" });
+      refuseIfBusy(st, body.force);
+      st.sizes.current = size!.id;
+      st.status.settings.machineSize = size!.id;
+      if (m.state === "ready") {
+        Object.assign(m, { state: "draining", size });
+        push(st, viewers);
+        walk(st, viewers, [
+          [500, { state: "stopping" }],
+          [500, { state: "starting" }],
+          [900, { state: "ready", startedAt: Date.now() + 1900 }],
+        ]);
+      } else {
+        Object.assign(m, { size });
+        push(st, viewers);
+      }
+      return ok(structuredClone(m), 202);
+    }
+    case "GET /v1/devices":
+      return ok({ devices: st.devices });
+    case "GET /v1/guards": {
+      const which = r.query.get("state") ?? "pending";
+      if (which !== "pending" && which !== "all") fail(422, "invalid_request", { field: "state" });
+      return ok({ guards: which === "all" ? st.guards : st.guards.filter((g) => g.state === "pending") });
+    }
+    case "GET /v1/spaces":
+      return ok({ spaces: currentStatus(st).spaces });
+  }
+  let match = /^\/v1\/devices\/([^/]+)$/.exec(r.path);
+  if (match) {
+    const id = decodeURIComponent(match[1]!);
+    const d = st.devices.find((x) => x.deviceId === id);
+    if (!d) fail(404, "not_found");
+    if (r.method === "PATCH") {
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      if (!name || [...name].length > 32 || /[/\\]/.test(name)) fail(422, "invalid_request", { field: "name" });
+      d!.name = name;
+      push(st, viewers);
+      return ok(d);
+    }
+    if (r.method === "DELETE") {
+      requireStepUp(ws);
+      st.devices = st.devices.filter((x) => x !== d) as Device[];
+      push(st, viewers);
+      return noContent();
+    }
+  }
+  match = /^\/v1\/guards\/([^/]+)\/(confirm|reject)$/.exec(r.path);
+  if (match && r.method === "POST") {
+    const g = st.guards.find((x) => x.confirmationId === decodeURIComponent(match![1]!));
+    if (!g) fail(404, "not_found");
+    if (match[2] === "reject") {
+      if (g!.state === "pending") g!.state = "rejected";
+      push(st, viewers);
+      return ok({ guard: g });
+    }
+    requireStepUp(ws);
+    if (g!.state !== "pending") fail(409, "already_resolved");
+    if (g!.expiresAt < Date.now()) fail(410, "expired");
+    const ns = st.ns.get(g!.namespace);
+    const seq = ns ? ++ns.seq : 1;
+    g!.state = "confirmed";
+    g!.resolvedSeq = seq;
+    const dir = g!.samplePaths[0]?.split("/").slice(0, -1).join("/") ?? "";
+    const previous = { path: dir, kind: "dir", version: 30, size: 0, mtimeMs: 1_797_300_000_000, exec: false, etag: null, deviceId: g!.principal.id, deviceName: g!.principal.name, committedAt: 1_797_300_000_000, conflictOf: null };
+    if (ns) viewers.filesChanged(ns.id, seq);
+    push(st, viewers);
+    return ok({ guard: g, result: { seq, committedAt: Date.now(), results: [{ op: "delete", path: dir, entry: null, previous, affected: g!.deleteCount }], conflictCopy: null } });
+  }
+  return null;
+}

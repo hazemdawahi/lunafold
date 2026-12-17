@@ -1,0 +1,16 @@
+{
+  "seq": 109,
+  "eventKey": "handoff:4",
+  "type": "handoff",
+  "ts": 1797431345000,
+  "contentHash": "ab3186b79e79f266600f6f59ac79d7192e34b9279e7d4129be8b73e489a8774f",
+  "data": {
+    "from": { "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", "where": "laptop" },
+    "to": { "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d", "where": "cloud" },
+    "epoch": 4,
+    "reason": "handoff",
+    "continued": true
+  },
+  "deviceId": "router",
+  "epoch": 4
+}

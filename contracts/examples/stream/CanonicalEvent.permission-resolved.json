@@ -1,0 +1,15 @@
+{
+  "seq": 114,
+  "eventKey": "perm:per_01m9zm4j1023cc1e44xz2renc6:resolved",
+  "type": "permission.resolved",
+  "ts": 1797431362000,
+  "contentHash": "86eb61d454a86a7705422c4508930848b7b2a78b51d5e414ea20faa352a602d5",
+  "data": {
+    "requestId": "per_01m9zm4j1023cc1e44xz2renc6",
+    "outcome": { "outcome": "selected", "optionId": "allow_once" },
+    "by": "viewer",
+    "principal": { "kind": "web_session", "id": "wss_01m840t5e8v7egcs3fjs3mmhp5" }
+  },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 4
+}

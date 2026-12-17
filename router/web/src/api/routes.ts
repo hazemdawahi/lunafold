@@ -1,0 +1,173 @@
+import type {
+  AdminTokenRequest,
+  AnswerResponse,
+  AppPasswordsResponse,
+  BlobPutResponse,
+  BlobsMissingResponse,
+  BringBackUnchangedResponse,
+  CancelResponse,
+  CommitRequest,
+  CommitResult,
+  ConflictsPage,
+  CreateAppPasswordRequest,
+  CreateAppPasswordResponse,
+  CreateLockRequest,
+  CreateSessionRequest,
+  DeletedPage,
+  DeploymentStatus,
+  Device,
+  DevicesResponse,
+  ElicitationAnswer,
+  EntriesPage,
+  Entry,
+  EventsPage,
+  GuardConfirmResponse,
+  GuardRejectResponse,
+  GuardsResponse,
+  HistoryPage,
+  Lock,
+  LocksResponse,
+  LoginOptionsResponse,
+  MachineSizesResponse,
+  MachineStatus,
+  MeResponse,
+  Mode,
+  ModeResponse,
+  Passkey,
+  PasskeysResponse,
+  PromptContentBlock,
+  PromptResponse,
+  PurgeResponse,
+  RegisterOptionsResponse,
+  RegisterVerifyRequest,
+  RegisterVerifyResponse,
+  RestoreRequest,
+  ResumeSessionResponse,
+  SessionActionResponse,
+  SessionDetail,
+  SessionRequest,
+  SessionsPage,
+  SessionSummary,
+  Settings,
+  SettingsPatch,
+  SetupCodeResponse,
+  SizeId,
+  SpacesResponse,
+  UpdateSessionRequest,
+  WebSessionResponse,
+  WebSessionsResponse,
+  AuthenticationResponseJSON,
+} from "../contract.ts";
+import { http, send, seg, url, type Query } from "./http.ts";
+
+const ns = (n: string) => `/v1/ns/${seg(n)}`;
+const sess = (id: string) => `/v1/sessions/${seg(id)}`;
+
+// Auth (files-api.md §15, auth.md §2–§5)
+export const authApi = {
+  me: () => http.get<MeResponse>("/v1/auth/me", undefined, { retries: 1 }),
+  registerOptions: (setupCode?: string) =>
+    http.post<RegisterOptionsResponse>("/v1/auth/register/options", setupCode ? { setupCode } : {}),
+  registerVerify: (req: RegisterVerifyRequest) => http.post<RegisterVerifyResponse>("/v1/auth/register/verify", req),
+  loginOptions: (stepUp: boolean) => http.post<LoginOptionsResponse>("/v1/auth/login/options", stepUp ? { stepUp: true } : {}),
+  loginVerify: (ceremonyId: string, response: AuthenticationResponseJSON) =>
+    http.post<WebSessionResponse>("/v1/auth/login/verify", { ceremonyId, response }),
+  logout: () => http.post<void>("/v1/auth/logout", {}),
+  passkeys: () => http.get<PasskeysResponse>("/v1/passkeys"),
+  renamePasskey: (id: string, name: string) => http.patch<Passkey>(`/v1/passkeys/${seg(id)}`, { name }),
+  deletePasskey: (id: string, force: boolean) => http.del<void>(`/v1/passkeys/${seg(id)}`, { force }),
+  createSetupCode: () => http.post<SetupCodeResponse>("/v1/setup-codes", {}),
+  webSessions: () => http.get<WebSessionsResponse>("/v1/web-sessions"),
+  deleteWebSession: (id: string) => http.del<void>(`/v1/web-sessions/${seg(id)}`),
+  appPasswords: () => http.get<AppPasswordsResponse>("/v1/app-passwords"),
+  createAppPassword: (req: CreateAppPasswordRequest) => http.post<CreateAppPasswordResponse>("/v1/app-passwords", req),
+  deleteAppPassword: (id: string) => http.del<void>(`/v1/app-passwords/${seg(id)}`),
+  /** Web read (files-api.md §15): purpose, device and expiry; never the user code or the token. */
+  adminTokenRequest: (id: string) => http.get<AdminTokenRequest>(`/v1/admin-token-requests/${seg(id)}`),
+  approveAdminToken: (id: string, userCode: string) =>
+    http.post<AdminTokenRequest>(`/v1/admin-token-requests/${seg(id)}/approve`, { userCode }),
+  denyAdminToken: (id: string) => http.post<AdminTokenRequest>(`/v1/admin-token-requests/${seg(id)}/deny`, {}),
+};
+
+// Status, mode, settings, machine, devices (files-api.md §12–§14)
+export const statusApi = {
+  status: () => http.get<DeploymentStatus>("/v1/status"),
+  setMode: (mode: Mode) => http.put<ModeResponse>("/v1/mode", { mode }),
+  settings: () => http.get<Settings>("/v1/settings"),
+  patchSettings: (patch: SettingsPatch) => http.patch<Settings>("/v1/settings", patch),
+  machine: () => http.get<MachineStatus>("/v1/machine"),
+  machineSizes: () => http.get<MachineSizesResponse>("/v1/machine/sizes"),
+  startMachine: () => http.post<MachineStatus>("/v1/machine/start", {}),
+  stopMachine: (force: boolean) => http.post<MachineStatus>("/v1/machine/stop", force ? { force: true } : {}),
+  resizeMachine: (size: SizeId, force: boolean) =>
+    http.post<MachineStatus>("/v1/machine/resize", force ? { size, force: true } : { size }),
+  devices: () => http.get<DevicesResponse>("/v1/devices"),
+  renameDevice: (id: string, name: string) => http.patch<Device>(`/v1/devices/${seg(id)}`, { name }),
+  deleteDevice: (id: string) => http.del<void>(`/v1/devices/${seg(id)}`),
+  guards: (state: "pending" | "all" = "pending") => http.get<GuardsResponse>("/v1/guards", { state }),
+  confirmGuard: (id: string) => http.post<GuardConfirmResponse>(`/v1/guards/${seg(id)}/confirm`, {}),
+  rejectGuard: (id: string) => http.post<GuardRejectResponse>(`/v1/guards/${seg(id)}/reject`, {}),
+  spaces: () => http.get<SpacesResponse>("/v1/spaces"),
+};
+
+// Sessions (files-api.md §10)
+export const sessionsApi = {
+  list: (q: { spaceId?: string; archived?: boolean; cursor?: string | null; limit?: number } = {}) =>
+    http.get<SessionsPage>("/v1/sessions", q as Query),
+  get: (id: string) => http.get<SessionDetail>(sess(id)),
+  patch: (id: string, req: UpdateSessionRequest) => http.patch<SessionSummary>(sess(id), req),
+  create: (req: CreateSessionRequest) => http.post<SessionRequest>("/v1/sessions", req, { retries: 3 }),
+  request: (requestId: string) => http.get<SessionRequest>(`/v1/session-requests/${seg(requestId)}`),
+  cancelRequest: (requestId: string) => http.del<SessionRequest>(`/v1/session-requests/${seg(requestId)}`),
+  events: (id: string, q: { afterSeq?: number; beforeSeq?: number; limit?: number }) => http.get<EventsPage>(`${sess(id)}/events`, q),
+  resume: (id: string) => http.post<ResumeSessionResponse>(`${sess(id)}/resume`, {}),
+  prompt: (id: string, idempotencyKey: string, content: PromptContentBlock[]) =>
+    http.post<PromptResponse>(`${sess(id)}/prompt`, { idempotencyKey, content }, { retries: 3 }),
+  deleteQueued: (id: string, promptId: string) => http.del<void>(`${sess(id)}/queue/${seg(promptId)}`),
+  cancel: (id: string) => http.post<CancelResponse>(`${sess(id)}/cancel`, {}),
+  bringBack: (id: string) => http.post<SessionActionResponse | BringBackUnchangedResponse>(`${sess(id)}/bring-back`, {}),
+  retry: (id: string) => http.post<SessionActionResponse>(`${sess(id)}/retry`, {}),
+  answerPermission: (id: string, requestId: string, optionId: string) =>
+    http.post<AnswerResponse>(`${sess(id)}/permissions/${seg(requestId)}`, { outcome: { outcome: "selected", optionId } }),
+  answerElicitation: (id: string, requestId: string, response: ElicitationAnswer) =>
+    http.post<AnswerResponse>(`${sess(id)}/elicitations/${seg(requestId)}`, { response }),
+  purge: (id: string) => http.del<void>(sess(id), { purge: true }),
+};
+
+// Files (files-api.md §5, §7–§9)
+export const filesApi = {
+  entries: (n: string, path: string, cursor?: string | null, limit?: number) =>
+    http.get<EntriesPage>(`${ns(n)}/entries`, { path, cursor: cursor ?? undefined, limit }),
+  entry: (n: string, path: string, atSeq?: number) => http.get<Entry>(`${ns(n)}/entry`, { path, atSeq }),
+  commit: (n: string, req: CommitRequest) => http.post<CommitResult>(`${ns(n)}/commit`, req, { retries: 3 }),
+  history: (n: string, path: string, beforeSeq?: number | null) =>
+    http.get<HistoryPage>(`${ns(n)}/history`, { path, beforeSeq: beforeSeq ?? undefined }),
+  restore: (n: string, req: RestoreRequest) => http.post<CommitResult>(`${ns(n)}/restore`, req, { retries: 3 }),
+  deleted: (n: string, prefix: string, cursor?: string | null) =>
+    http.get<DeletedPage>(`${ns(n)}/deleted`, { prefix, cursor: cursor ?? undefined }),
+  purge: (n: string, paths: string[], idempotencyKey: string) =>
+    http.post<PurgeResponse>(`${ns(n)}/purge`, { paths, idempotencyKey }, { retries: 2 }),
+  conflicts: (n: string, cursor?: string | null) => http.get<ConflictsPage>(`${ns(n)}/conflicts`, { cursor: cursor ?? undefined }),
+  locks: (n: string, prefix = "") => http.get<LocksResponse>(`${ns(n)}/locks`, { prefix }),
+  createLock: (n: string, req: CreateLockRequest) => http.post<Lock>(`${ns(n)}/locks`, req),
+  refreshLock: (n: string, lockId: string, timeoutS?: number) =>
+    http.post<Lock>(`${ns(n)}/locks/${seg(lockId)}/refresh`, timeoutS ? { timeoutS } : {}),
+  releaseLock: (n: string, lockId: string, force = false, keepalive = false) =>
+    http.del<void>(`${ns(n)}/locks/${seg(lockId)}`, { force }, { keepalive }),
+  blobsMissing: (sha256s: string[]) => http.post<BlobsMissingResponse>("/v1/blobs/missing", { sha256s }, { retries: 3 }),
+  putBlob: async (sha256: string, bytes: Blob | Uint8Array, signal?: AbortSignal): Promise<BlobPutResponse> => {
+    const res = await send("PUT", `/v1/blobs/${seg(sha256)}`, { rawBody: bytes, contentType: "application/octet-stream", signal, retries: 3 });
+    return (await res.json()) as BlobPutResponse;
+  },
+  /** URL of a file's bytes (`attachment` unless an inline type is asked for, files-api.md §9.1). */
+  fileUrl: (n: string, path: string, opts: { inline?: boolean; atSeq?: number } = {}) =>
+    url(`${ns(n)}/file`, { path, atSeq: opts.atSeq, disposition: opts.inline ? "inline" : "attachment" }),
+  zipUrl: (n: string, path: string, name: string) => url(`${ns(n)}/zip`, { path, name }),
+  /** Reads a file; returns the bytes and the ETag (the editor's base, files-api.md §11.2). */
+  readFile: async (n: string, path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; etag: string | null; contentType: string }> => {
+    const res = await send("GET", `${ns(n)}/file`, { query: { path, disposition: "attachment" }, signal, retries: 2 });
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return { bytes, etag: res.headers.get("ETag"), contentType: res.headers.get("Content-Type") ?? "application/octet-stream" };
+  },
+  blobUrl: (sha256: string, sessionId: string) => url(`/v1/blobs/${seg(sha256)}`, { sessionId }),
+};

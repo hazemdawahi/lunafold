@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "type": "session.ephemeral",
+  "ts": 1797431346100,
+  "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "epoch": 4,
+  "events": [
+    {
+      "n": 1,
+      "ts": 1797431346000,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "The debounce timer resets" },
+        "messageId": "msg_01Hx3kP7vQwB2nR9tL5yZ8cD"
+      }
+    },
+    {
+      "n": 2,
+      "ts": 1797431346050,
+      "update": { "sessionUpdate": "usage_update", "used": 53210, "size": 200000 }
+    }
+  ]
+}

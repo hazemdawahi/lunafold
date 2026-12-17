@@ -1,0 +1,638 @@
+package contract
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"strconv"
+	"time"
+)
+
+// Seams between A1 (sync), A2 (agent state, Claude adapter) and A3 (runtime), architecture.md §5.
+//
+// Rules for every interface below unless its doc says otherwise:
+//   - Methods that block take a context first and return ctx.Err() (wrapped) when it ends first.
+//   - Errors are *Error carrying a files-api.md §3.2 code: router errors verbatim, local failures
+//     with the closest code, else CodeInternal. Use CodeOf / IsCode to branch on them.
+//   - Implementations are safe for concurrent use by multiple goroutines.
+//   - Callbacks (Watch, Subscribe, Handle, …) run on the implementation's goroutine, one at a time
+//     per registration; they must not block (hand work off) and must not call back into the same
+//     component synchronously.
+
+// ---------------------------------------------------------------------------------------------
+// Storage (A1 implements; A1, A2 and A3 use), architecture.md §5.2
+// ---------------------------------------------------------------------------------------------
+
+// ByteRange selects Length bytes from Offset; Length <= 0 means to the end of the blob.
+type ByteRange struct {
+	Offset int64
+	Length int64
+}
+
+// BlobSource is a blob to upload; Open may be called more than once (retries).
+type BlobSource struct {
+	SHA256 string
+	Size   int64
+	Open   func() (io.ReadCloser, error)
+}
+
+// IndexOptions are the query of GET /v1/ns/{ns}/index.
+type IndexOptions struct {
+	Prefix string
+	Cursor string
+	Limit  int // 0 = router default
+}
+
+// ChangesOptions are the query of GET /v1/ns/{ns}/changes.
+type ChangesOptions struct {
+	Limit   int // 0 = router default
+	Compact bool
+}
+
+// HistoryOptions are the query of GET /v1/ns/{ns}/history.
+type HistoryOptions struct {
+	Path      string
+	BeforeSeq int64 // 0 = latest
+	Limit     int   // ≤ HistoryPageMax; 0 = router default
+}
+
+// DeletedOptions are the query of GET /v1/ns/{ns}/deleted.
+type DeletedOptions struct {
+	Prefix string
+	Cursor string
+	Limit  int
+}
+
+// Storage is the device's HTTP client for files and blobs. It adds the device token, retries
+// retryable errors after retryAfterMs (or with backoff, at most until ctx ends) and resends the same
+// idempotencyKey on every retry of a commit or restore. Non-retryable router errors are returned as
+// *Error unchanged.
+type Storage interface {
+	// MissingBlobs returns the subset of hashes the router lacks, in request order; it splits the
+	// query into calls of at most BlobMissingQueryMax (Free: FreeBlobMissingQueryMax).
+	MissingBlobs(ctx context.Context, hashes []string) ([]string, error)
+	// PutBlobs uploads blobs with single PUTs or batches, UploadConcurrency at a time. It returns
+	// after every blob is stored; digest_mismatch means the source changed while reading.
+	PutBlobs(ctx context.Context, blobs []BlobSource) error
+	// GetBlob streams a blob or a range of it; whole-blob reads are verified against the hash
+	// (digest_mismatch on Close or the final Read). The caller closes the reader.
+	GetBlob(ctx context.Context, sha256 string, r *ByteRange) (io.ReadCloser, error)
+	// Index reads one page of the full index (entries with chunks), files-api.md §7.1.
+	Index(ctx context.Context, ns string, opts IndexOptions) (IndexPage, error)
+	// Changes reads the change feed after since; feed_expired means the caller re-reads the index.
+	Changes(ctx context.Context, ns string, since int64, opts ChangesOptions) (ChangesPage, error)
+	// Commit applies a commit (state.md §4); conflict, locked, mass_delete_guard, stale_epoch, …
+	// come back as *Error with their details.
+	Commit(ctx context.Context, ns string, req CommitRequest) (CommitResult, error)
+	// Locks lists the locks under prefix ("" = all); token is set only for this device's locks.
+	Locks(ctx context.Context, ns, prefix string) ([]Lock, error)
+	AcquireLock(ctx context.Context, ns string, req CreateLockRequest) (Lock, error)
+	RefreshLock(ctx context.Context, ns, lockID string, req RefreshLockRequest) (Lock, error)
+	// ReleaseLock deletes a lock; force needs an owner principal (not a device).
+	ReleaseLock(ctx context.Context, ns, lockID string, force bool) error
+	History(ctx context.Context, ns string, opts HistoryOptions) (HistoryPage, error)
+	Restore(ctx context.Context, ns string, req RestoreRequest) (CommitResult, error)
+	Deleted(ctx context.Context, ns string, opts DeletedOptions) (DeletedPage, error)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Syncer (A1 implements; A3 uses), architecture.md §5.3
+// ---------------------------------------------------------------------------------------------
+
+// Syncer keeps the space folders and the space namespaces in sync (state.md §3–§12).
+type Syncer interface {
+	// Start scans, watches, pulls and uploads; it returns once the first scan is queued and keeps
+	// working until Stop. Calling Start twice fails with invalid_state.
+	Start(ctx context.Context, spaces []LocalSpace, profile PathProfile) error
+	// Stop stops watching; pending work stays queued on disk for the next Start.
+	Stop(ctx context.Context) error
+	// OnHead is the sync.head hint: pull now. Never blocks.
+	OnHead(ns string, seq int64)
+	// Flush commits every pending local change of ns now (no debounce) and returns this device's
+	// last committed seq, or its applied seq when it never committed (handoff.md §2.1 R4–R5).
+	// Changes at or under the first paths (namespace-relative: the cut turn's paths) go out in the
+	// first commits, the rest after them in the usual phase order (CR-7). A put blocked by another
+	// principal's lock becomes a conflict copy (outside .git) and is listed by PendingPaths.
+	Flush(ctx context.Context, ns string, first ...string) (seq int64, err error)
+	// PendingPaths are the namespace-relative paths whose latest local change is not committed at
+	// that path: still pending (a lock-blocked .git put, a refused path) or committed as a conflict
+	// copy by the latest Flush. Sorted; a path leaves the list once it is committed at its path.
+	// Feeds continuation.pendingPaths (handoff.md §2.1, §11 rule 8).
+	PendingPaths(ns string) []string
+	// WaitApplied returns once the local tree reflects at least seq (handoff.md §2.2 A2).
+	WaitApplied(ctx context.Context, ns string, seq int64) error
+	AppliedSeq(ns string) int64
+	// DownloadedBytes is the running total of blob bytes downloaded for ns since Start. The new
+	// holder counts growth of AppliedSeq or DownloadedBytes as progress (handoffSyncStallMs).
+	DownloadedBytes(ns string) int64
+	// Status is the per-namespace state for device.status and the control socket.
+	Status() []NamespaceSyncStatus
+	// Warnings are the current sync warnings of every space (invalid_name, unsafe_path,
+	// settings_contains_secret, lease_lost_edits, …) for device.status warnings.
+	Warnings() []Warning
+	// Guards are the local guards (root_missing, batch_threshold and router-held confirmations)
+	// for device.status sync.guards and DaemonStatus.
+	Guards() []LocalGuard
+	// OnGuardResolved restores local files unless the decision is confirmed (state.md §9).
+	OnGuardResolved(msg GuardResolvedMsg)
+	// OnLockChanged refreshes the lock view (state.md §11).
+	OnLockChanged(msg LockChangedMsg)
+	// Pause stops uploading and applying ns (reason: "user" for the owner's pause through
+	// `lunafold sync pause` or the tray, "protected_review", or a session PausedReason); local
+	// changes stay queued. Resume undoes it. Neither blocks.
+	Pause(ns, reason string)
+	Resume(ns string)
+	// Rescan runs a full scan of ns now (after a wake, `lunafold sync rescan`).
+	Rescan(ctx context.Context, ns string) error
+	// Apply pulls ns to the router head now and returns the applied seq. A new holder calls it
+	// until resumeFrom is reached and reports sync_timeout when the applied seq and the download
+	// byte count make no progress for HandoffSyncStallMs (handoff.md §2.2 A2).
+	Apply(ctx context.Context, ns string) (appliedSeq int64, err error)
+	// OnLeaseLost is called when a session lease is lost involuntarily (expiry, self-fence,
+	// superseded): local edits under cwd (space-relative) made after lastAck are committed as
+	// conflict copies with warning lease_lost_edits {spaceId, cwd, paths} (state.md §8.2; inside
+	// .git the §12.3 rules apply instead).
+	OnLeaseLost(spaceID, cwd string, lastAck time.Time)
+}
+
+// ---------------------------------------------------------------------------------------------
+// AgentStateSync (A2 implements; A3 uses), architecture.md §5.4
+// ---------------------------------------------------------------------------------------------
+
+// FlushResult feeds ResumeFrom: AgentSeq is the seq of this device's last commit in the agent
+// namespace (persisted across restarts), else its applied seq; Transcript is the transcript entry it
+// committed (nil when the session has no transcript yet).
+type FlushResult struct {
+	AgentSeq   int64
+	Transcript *TranscriptRef
+}
+
+// Upload scopes of session.upload_request.
+const (
+	UploadResume = "resume"
+	UploadFull   = "full"
+)
+
+// AgentStateSync syncs the agent namespace (agt_<kind>) by class rules (state.md §13).
+type AgentStateSync interface {
+	// Start returns at once; a background loop finds, tails and uploads sessions until ctx ends.
+	// Calling Start twice, or with a dependency missing from both AgentDeps and the arguments,
+	// fails with invalid_state.
+	Start(ctx context.Context, adapter AgentAdapter, tok Tokenizer, leases LeaseOracle, events EventSink) error
+	// Stopped is closed once the loop of Start ended (its ctx ended and the pass in flight
+	// finished and saved its state); nil before Start. The runtime waits for it before exiting.
+	Stopped() <-chan struct{}
+	// Registrations are what A3 sends as session.register (stream.md §7.5).
+	Registrations(ctx context.Context) ([]SessionRegistration, error)
+	// SyncConfig pulls and materializes the config and shared classes (machine at start); the
+	// laptop uploads them (state.md §13.1, §14).
+	SyncConfig(ctx context.Context) error
+	// FlushSession tails to the last complete line, sends the remaining canonical events and
+	// commits the resume set with epochs[sessionID] = epoch (handoff.md §2.1 R4–R5).
+	FlushSession(ctx context.Context, sessionID string, epoch int64) (FlushResult, error)
+	// PrepareSession waits for from.AgentSeq and the transcript version, then commits a strictly
+	// appended local tail when lastHolder, else materializes; divergent files go to a conflict
+	// branch (handoff.md §2.2 A2–A3, state.md §13.3–§13.4). sync_timeout after HandoffSyncStallMs
+	// without progress.
+	PrepareSession(ctx context.Context, sessionID string, epoch int64, from ResumeFrom, lastHolder bool) error
+	// Apply pulls the agent namespace to the router head now, materializes the config and shared
+	// classes and returns the applied seq (machine start, handoffs).
+	Apply(ctx context.Context) (appliedSeq int64, err error)
+	// Upload answers session.upload_request (scope UploadResume or UploadFull). A session this
+	// device may not write (not its lease, not its registration) fails with not_lease_holder.
+	Upload(ctx context.Context, sessionID, scope string) error
+	// OnStaleEpoch moves local changes to a conflict branch, then re-materializes (state.md §13.4).
+	OnStaleEpoch(ctx context.Context, sessionID string, currentEpoch int64) error
+	// OnHead is the sync.head hint for the agent namespace. Never blocks.
+	OnHead(ns string, seq int64)
+	// Status is the agent namespace state for device.status.
+	Status() []NamespaceSyncStatus
+	// Warnings are the current agent-state warnings (session_large, conflict_branch, …) for
+	// device.status warnings.
+	Warnings() []Warning
+}
+
+// ---------------------------------------------------------------------------------------------
+// AgentAdapter (A2 implements; A3 and AgentStateSync use), agents.md §1
+// ---------------------------------------------------------------------------------------------
+
+// AgentCaps are an agent's capabilities (Claude: all true).
+type AgentCaps struct {
+	ACPResume           bool
+	ACPLoad             bool
+	ACPList             bool
+	ElicitationForm     bool
+	TUIHooks            bool
+	BuiltInContinuation bool
+}
+
+// AgentCredential is the one credential passed to a machine agent (agents.md §2.2). Never log it.
+type AgentCredential struct {
+	Kind  AuthKind // AuthSubscription (CLAUDE_CODE_OAUTH_TOKEN) or AuthAPIKey (ANTHROPIC_API_KEY)
+	Value string
+}
+
+// SpawnOptions start one adapter process. Credential is nil on the laptop (the agent inherits the
+// user's login). The user the agent runs as (luna on the machine, agents.md §2.2) is fixed when
+// the adapter is constructed, not per spawn.
+type SpawnOptions struct {
+	Cwd        string
+	Credential *AgentCredential
+	LogDir     string
+	// Executable is the absolute path of the agent CLI (CLAUDE_CODE_EXECUTABLE, agents.md §2.1).
+	Executable string
+	// Home, ConfigDir and TmpDir are the HOME, CLAUDE_CONFIG_DIR and CLAUDE_CODE_TMPDIR values;
+	// empty means "do not set" (agents.md §2.2).
+	Home      string
+	ConfigDir string
+	TmpDir    string
+	// LogName is the stderr log file name inside LogDir. The runtime passes agent-<sessionId>.log
+	// (agent-<requestId>.log while a session.create has no session id yet); empty means
+	// agent-<ULID>.log.
+	LogName string
+	// ExtraEnv are additional KEY=VALUE pairs (ContinuationEnv, tests); never credentials.
+	ExtraEnv []string
+}
+
+// LocalSession is a session found on this device's disk (agents.md §3.1).
+type LocalSession struct {
+	SessionID      string
+	CwdAbs         string
+	TranscriptPath string
+	CreatedAt      int64
+	UpdatedAt      int64
+	Title          string
+	StateBytes     int64
+}
+
+// SessionFiles are a session's device paths, found by scanning (never by computing enc).
+type SessionFiles struct {
+	Transcript     string
+	SessionDir     string
+	FileHistoryDir string
+	UploadsDir     string
+	ScratchpadDir  string
+}
+
+// State file sets (state.md §13.2).
+const (
+	StateSetResume = "resume"
+	StateSetLazy   = "lazy"
+)
+
+// StateFile maps a logical agent-namespace path to a device path (state.md §13.2).
+type StateFile struct {
+	LogicalPath string
+	DevicePath  string
+	Class       SyncClass
+	Tokenize    bool
+	Set         string // StateSetResume or StateSetLazy
+}
+
+// TailCheckpoint is where a transcript tail stopped. State is adapter-owned (block ordinals per
+// message id, …); callers persist the checkpoint as is.
+type TailCheckpoint struct {
+	Offset   int64
+	TailHash string
+	State    json.RawMessage
+}
+
+// TailResult is one Tail step. Rewritten means the file shrank or its tail changed: the events
+// were recomputed from the whole file and the caller compares keys with EventSink.KnownKeys.
+type TailResult struct {
+	Events     []CanonicalEventInput
+	Checkpoint TailCheckpoint
+	Rewritten  bool
+}
+
+// HookInstaller edits the agent's user settings without clobbering them (agents.md §4.2).
+type HookInstaller interface {
+	// Install adds or replaces Lunafold's hook groups pointing at executable, which must be an
+	// absolute path whose base name is lunafold.
+	Install(ctx context.Context, executable string) error
+	// Uninstall removes only Lunafold's hook groups.
+	Uninstall(ctx context.Context) error
+	// Check reports the doctor checks of agents.md §4.6 (hooks part).
+	Check(ctx context.Context) ([]DoctorCheck, error)
+}
+
+// AgentAdapter is everything agent-specific; nothing outside it may assume Claude.
+type AgentAdapter interface {
+	Kind() string
+	Capabilities() AgentCaps
+	// Spawn starts one adapter process in its own process group (agents.md §2.1–§2.3).
+	Spawn(ctx context.Context, opts SpawnOptions) (AgentProcess, error)
+	// ClientCapabilities is the ACP clientCapabilities JSON to advertise (agents.md §2.4).
+	ClientCapabilities() json.RawMessage
+	ListLocal(ctx context.Context) ([]LocalSession, error)
+	// Locate finds a session's files; not_found when the transcript is missing.
+	Locate(ctx context.Context, sessionID string) (SessionFiles, error)
+	StateMap(ctx context.Context, sessionID string) ([]StateFile, error)
+	SharedAndConfigMap(ctx context.Context, spaces []LocalSpace) ([]StateFile, error)
+	// Sanitize removes secrets before upload (state.md §14); it never fails open: an unparsable
+	// file is an error.
+	Sanitize(logicalPath string, data []byte) ([]byte, []Redaction, error)
+	ProjectDirName(cwdAbs string) string
+	// Tail reads complete lines after cp from r (size bytes long) and maps them to events
+	// (agents.md §3.3). Pure: no I/O besides r.
+	Tail(r io.ReaderAt, size int64, cp TailCheckpoint) (TailResult, error)
+	TurnState(ctx context.Context, sessionID string) (TurnState, error)
+	// Title is the display title or "" (agents.md §3.5).
+	Title(ctx context.Context, sessionID string) (string, error)
+	AuthStatus(ctx context.Context) (AgentAuthStatus, error)
+	// ContinuationEnv are KEY=value pairs set on every agent start (agents.md §3.7).
+	ContinuationEnv() []string
+	// ContinuationPrompt is the handoff.md §11 prompt for sessionID, including the stopped
+	// subagents read from the session's transcript tail (§11 rule 9); without a readable
+	// transcript that sentence is left out.
+	ContinuationPrompt(ctx context.Context, sessionID string, c Continuation) string
+	// TUIResumeArgv is the terminal command that resumes a session, prompt optional.
+	TUIResumeArgv(sessionID, prompt string) []string
+	// Hooks returns nil when the agent has no TUI hooks.
+	Hooks() HookInstaller
+}
+
+// ToolSetup is implemented by adapters that install the laptop's tools on the machine (agents.md
+// §5): the runner calls SetupTools once per start, in the background after the first
+// AgentStateSync.SyncConfig (machine.md §1.5), never while LUNAFOLD_ACP_AGENT_COMMAND is set, and
+// adds the returned warnings (tool_install_failed, machine_setup_failed) to device.status.
+// Laptops never call it.
+type ToolSetup interface {
+	SetupTools(ctx context.Context) []Warning
+}
+
+// AgentProcess is a running adapter process.
+type AgentProcess interface {
+	// Stdin and Stdout carry newline-delimited JSON-RPC (no line limit). Read Stdout continuously.
+	Stdin() io.WriteCloser
+	Stdout() io.ReadCloser
+	Pid() int
+	// Wait waits for exit; it may be called from one goroutine only.
+	Wait() error
+	// Signal signals the whole process group.
+	Signal(sig os.Signal) error
+	// Kill sends SIGKILL to the process group.
+	Kill() error
+}
+
+// ---------------------------------------------------------------------------------------------
+// ACP client (A3 implements over AgentProcess), agents.md §2.4
+// ---------------------------------------------------------------------------------------------
+
+// JSON-RPC error codes used with ACP.
+const (
+	ACPMethodNotFound   = -32601
+	ACPInvalidParams    = -32602
+	ACPInternalError    = -32603
+	ACPResourceNotFound = -32002 // session/resume of an unknown session
+)
+
+// ACPError is a JSON-RPC error returned by the agent.
+type ACPError struct {
+	Code    int
+	Message string
+	Data    json.RawMessage
+}
+
+func (e *ACPError) Error() string { return "acp error " + strconv.Itoa(e.Code) + ": " + e.Message }
+
+// ACPClient is the hand-written ACP client (no SDK). Requests are matched to responses by id; the
+// client keeps reading while requests are in flight and dispatches agent requests and
+// notifications to its ACPHandler. Agent errors are *ACPError; a dead process is agent_crashed.
+type ACPClient interface {
+	Initialize(ctx context.Context, params AcpInitializeParams) (json.RawMessage, error)
+	// NewSession is session/new {cwd, mcpServers: []}; the session id is the transcript stem.
+	NewSession(ctx context.Context, cwd string) (sessionID string, result json.RawMessage, err error)
+	// ResumeSession is session/resume; *ACPError with ACPResourceNotFound when unknown.
+	ResumeSession(ctx context.Context, sessionID, cwd string) (json.RawMessage, error)
+	// Prompt runs one turn and returns the ACP stopReason. It returns when the turn ends; updates
+	// arrive on the handler meanwhile.
+	Prompt(ctx context.Context, sessionID string, content []AcpContentBlock) (stopReason string, err error)
+	// Cancel sends session/cancel (a notification); the running Prompt then ends with cancelled.
+	Cancel(sessionID string) error
+	SetMode(ctx context.Context, sessionID, modeID string) error
+	CloseSession(ctx context.Context, sessionID string) error
+	// Close answers open agent requests cancelled and closes stdin.
+	Close() error
+}
+
+// ACPHandler serves the agent side of ACP. fs/* and terminal/* are answered "method not found" by
+// the client itself.
+type ACPHandler interface {
+	// SessionUpdate receives session/update notifications in order. Must not block.
+	SessionUpdate(sessionID string, update AcpSessionUpdate)
+	// RequestPermission blocks until a viewer, the terminal or a cancellation decides.
+	RequestPermission(ctx context.Context, sessionID string, toolCall AcpToolCallUpdate, options []AcpPermissionOption) (AcpRequestPermissionOutcome, error)
+	// CreateElicitation answers elicitation/create (form mode); params are the raw request params.
+	CreateElicitation(ctx context.Context, params json.RawMessage) (AcpCreateElicitationResponse, error)
+}
+
+// ---------------------------------------------------------------------------------------------
+// LeaseOracle (A3 implements; A2 uses), architecture.md §5.6
+// ---------------------------------------------------------------------------------------------
+
+// LeaseChangeKind (modes.md §5.5).
+type LeaseChangeKind string
+
+const (
+	LeaseChangeGranted  LeaseChangeKind = "granted"
+	LeaseChangeReleased LeaseChangeKind = "released"
+	LeaseChangeLost     LeaseChangeKind = "lost"
+	// LeaseChangeFenced: self-fenced, or suspended after a wake until welcome confirms the lease.
+	LeaseChangeFenced LeaseChangeKind = "fenced"
+	// LeaseChangeResumed: a suspended lease was confirmed again.
+	LeaseChangeResumed LeaseChangeKind = "resumed"
+)
+
+// LeaseChange is one lease transition on this device.
+type LeaseChange struct {
+	SessionID string
+	Epoch     int64
+	Kind      LeaseChangeKind
+	At        time.Time
+}
+
+// LeaseOracle answers "may this device write session state now?".
+type LeaseOracle interface {
+	// Held is ok only while the lease is granted or active here and not self-fenced.
+	Held(sessionID string) (epoch int64, ok bool)
+	// LastHolder is ok when this device released or lost the lease at epoch and has seen no higher
+	// grant; the router has the final word (stale_epoch).
+	LastHolder(sessionID string) (epoch int64, ok bool)
+	// Registrar is true while the session has never been leased (epoch 0) and this device's
+	// session.register created it: fencing rule (c) of modes.md §5.3 lets it upload with epoch 0.
+	Registrar(sessionID string) bool
+	// Watch calls fn for every change until cancel is called.
+	Watch(fn func(LeaseChange)) (cancel func())
+}
+
+// ---------------------------------------------------------------------------------------------
+// EventSink (A3 implements; A2 and the ACP client use), architecture.md §5.7
+// ---------------------------------------------------------------------------------------------
+
+// EventSink sends session events and state to the router.
+type EventSink interface {
+	// Canonical sends session.events in order, at most EventsPageMax per message, and returns one
+	// seq per event after the ack. stale_epoch and not_lease_holder are returned as *Error.
+	Canonical(ctx context.Context, sessionID string, epoch int64, events []CanonicalEventInput) ([]int64, error)
+	// Ephemeral never blocks: events are coalesced every EphemeralFlushIntervalMs and dropped
+	// while offline.
+	Ephemeral(sessionID string, epoch int64, events []EphemeralEvent)
+	// State sends session.state.
+	State(ctx context.Context, msg SessionStateMsg) error
+	// KnownKeys returns what the router already has (GET /v1/sessions/{id}/event-keys, all
+	// pages), so a new holder's tailer skips identical events and re-emits changed ones.
+	KnownKeys(ctx context.Context, sessionID string) (map[string]EventKeyInfo, error)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tokenizer (A2 implements and uses), architecture.md §5.8
+// ---------------------------------------------------------------------------------------------
+
+// Tokenizer converts device paths to path tokens and back (state.md §15). Pure and lossless:
+// DetokenizeFile(TokenizeFile(x)) == x on one device.
+type Tokenizer interface {
+	Profile() PathProfile
+	// TokenizeFile handles JSONL and JSON line by line, other text by string transform; binary
+	// files are returned untouched.
+	TokenizeFile(logicalPath string, data []byte) ([]byte, error)
+	DetokenizeFile(logicalPath string, data []byte) ([]byte, error)
+	TokenizeString(s string) string
+	DetokenizeString(s string) string
+}
+
+// ---------------------------------------------------------------------------------------------
+// Runtime seams inside A3 (router client, power events, Keychain, clock)
+// ---------------------------------------------------------------------------------------------
+
+// ConnState is the router connection state.
+type ConnState string
+
+const (
+	ConnConnecting   ConnState = "connecting"
+	ConnReady        ConnState = "ready" // welcome received
+	ConnDisconnected ConnState = "disconnected"
+)
+
+// MessageHandler handles a router→device message. For messages with an id the client sends an
+// ack with result (nil = no result) or an error frame when err is non-nil.
+type MessageHandler func(ctx context.Context, msg Message) (result any, err error)
+
+// RouterClient is the device WebSocket client of /v1/ws/device (stream.md). It reconnects with
+// backoff (ReconnectBaseMs × ReconnectFactor up to ReconnectMaxMs), sends hello and the heartbeat,
+// and never has more than WsMaxInFlight unacked requests in flight.
+type RouterClient interface {
+	// Call stamps msg with a new id, sends it and waits for the ack (AckTimeoutMs, then
+	// unavailable). It returns the ack result (nil when none); an error frame becomes *Error.
+	Call(ctx context.Context, msg Message) (json.RawMessage, error)
+	// Send stamps and sends a message that gets no ack; it fails with unavailable while offline.
+	Send(msg Message) error
+	// Handle registers the handler of a router→device message type (one per type).
+	Handle(msgType string, h MessageHandler)
+	// Welcome returns the latest welcome of the current connection.
+	Welcome() (DeviceWelcomeMsg, bool)
+	State() ConnState
+	// OnState calls fn on every state change until cancel is called.
+	OnState(fn func(ConnState)) (cancel func())
+}
+
+// CallResult calls msg and decodes the ack result into R.
+func CallResult[R any](ctx context.Context, c RouterClient, msg Message) (R, error) {
+	var r R
+	raw, err := c.Call(ctx, msg)
+	if err != nil {
+		return r, err
+	}
+	if RawIsNull(raw) {
+		return r, NewError(CodeInvalidMessage, msg.MsgType()+": ack without result")
+	}
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return r, NewError(CodeInvalidMessage, msg.MsgType()+": "+err.Error())
+	}
+	return r, nil
+}
+
+// PowerEventKind is a system power transition.
+type PowerEventKind string
+
+const (
+	// PowerWillSleep: the system asks to sleep. Every subscriber must call Allow once it has
+	// flushed (or SleepFlushBudgetMs passed); sleep proceeds after all allowed or the budget ends.
+	PowerWillSleep PowerEventKind = "will_sleep"
+	// PowerDidWake: the system woke fully (display on or user activity); leases are suspended
+	// until confirmed (modes.md §5.5) and the laptop claims presence again.
+	PowerDidWake PowerEventKind = "did_wake"
+	// PowerDarkWake: a maintenance (dark) wake: leases are suspended as for PowerDidWake, the
+	// device may sync, but it does not send presence.awake (modes.md §2, CR-36).
+	PowerDarkWake PowerEventKind = "dark_wake"
+	// PowerWillShutdown: the system or user is shutting down; Allow as for PowerWillSleep.
+	PowerWillShutdown PowerEventKind = "will_shutdown"
+)
+
+// PowerEvent is one power transition. Allow is nil for PowerDidWake and safe to call twice.
+type PowerEvent struct {
+	Kind  PowerEventKind
+	At    time.Time
+	Allow func()
+}
+
+// PowerEvents delivers power transitions (IOKit on macOS; nothing on the machine).
+type PowerEvents interface {
+	Subscribe(fn func(PowerEvent)) (cancel func())
+}
+
+// ErrSecretNotFound is returned by SecretStore.Get for a missing item.
+var ErrSecretNotFound = errors.New("contract: secret not found")
+
+// SecretStore keeps device secrets: the macOS Keychain under service KeychainService on the laptop
+// (config.md §2), the environment on the machine. Values are never logged.
+type SecretStore interface {
+	Get(ctx context.Context, account KeychainAccount) (string, error)
+	Set(ctx context.Context, account KeychainAccount, value string) error
+	// Delete is a no-op for a missing item.
+	Delete(ctx context.Context, account KeychainAccount) error
+}
+
+// Clock is time for code that tests drive with a fake.
+type Clock interface {
+	Now() time.Time
+	NewTimer(d time.Duration) Timer
+	NewTicker(d time.Duration) Ticker
+}
+
+// Timer is a time.Timer.
+type Timer interface {
+	C() <-chan time.Time
+	Stop() bool
+	Reset(d time.Duration) bool
+}
+
+// Ticker is a time.Ticker.
+type Ticker interface {
+	C() <-chan time.Time
+	Stop()
+	Reset(d time.Duration)
+}
+
+// SystemClock is the real Clock.
+var SystemClock Clock = systemClock{}
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time                   { return time.Now() }
+func (systemClock) NewTimer(d time.Duration) Timer   { return sysTimer{time.NewTimer(d)} }
+func (systemClock) NewTicker(d time.Duration) Ticker { return sysTicker{time.NewTicker(d)} }
+
+type sysTimer struct{ t *time.Timer }
+
+func (t sysTimer) C() <-chan time.Time        { return t.t.C }
+func (t sysTimer) Stop() bool                 { return t.t.Stop() }
+func (t sysTimer) Reset(d time.Duration) bool { return t.t.Reset(d) }
+
+type sysTicker struct{ t *time.Ticker }
+
+func (t sysTicker) C() <-chan time.Time   { return t.t.C }
+func (t sysTicker) Stop()                 { t.t.Stop() }
+func (t sysTicker) Reset(d time.Duration) { t.t.Reset(d) }

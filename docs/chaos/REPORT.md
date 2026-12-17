@@ -1,0 +1,337 @@
+# Lunafold chaos tests: final report
+
+Agent id: final. Date: 2026-12-17. Ports 18900-19399. Scratch
+`/private/tmp/claude-501/s/853416228596/scratchpad/chaos/final/` (runner `run_target.py`, logs in `logs/`). Nothing is
+committed.
+
+Status: DONE. `make test` passes on every target; `make chaos` passed twice in a row (59 of 59 tests, 950 s and
+1005 s).
+
+The chaos work ran in four areas, each by a chaos agent and then an independent checker: power
+([chaos-power.md](chaos-power.md)), network ([chaos-network.md](chaos-network.md)), files
+([chaos-files.md](chaos-files.md)) and sessions ([chaos-sessions.md](chaos-sessions.md)). Those reports keep the
+detail (every run, every can-it-fail break and the failure it caused); this one is the summary for the owner.
+
+## Plan (status kept current)
+
+1. Wire the suite in: Makefile target `chaos`, a `chaos` job in `.github/workflows/ci.yml`, README.md's development
+   section. Status: done (actionlint: 0 errors in ci.yml, release.yml, image.yml).
+2. Fold the four reports' "Contract changes" into contracts/ (DECISIONS.md D-99 to D-106); `make contracts` green.
+   Status: done; `make contracts` passes.
+3. `make test` green on every target; `make chaos` green two runs in a row; fix failures at their root, with tests.
+   Status: done. `make test` passed before and after the chaos runs (245.7 s, then 240.1 s: contracts 375, router
+   362, web 208 and Playwright 130 with 4 skipped, providers 165, setup 187 tests, every Go package with `-race`, the
+   image and deploy tests, E2E 34 passed and 2 skipped). The second `make chaos` run failed in P6 on a test-helper race
+   (see "Flakes"); after its fix `make chaos` passed twice in a row (chaos4, chaos5).
+4. This report, plus a "Chaos tests" section and the known gaps in docs/integration/REPORT.md. Status: done.
+
+## How every scenario works
+
+Each scenario runs on the real binaries (the `lunafold` daemon and runner built from `app/`, the router under
+`wrangler dev`, the local machine provider, the fake ACP agent), through the E2E harness in `e2e/src`. It:
+
+1. waits for a **proven point**: an observable sign that the operation is in flight (a turn started and not ended, an
+   upload with chunks stored and no entry committed, a temp file growing with the target absent, a lease `revoking`
+   with its turn still running);
+2. injects the fault: the test hooks (`/v1/test/power` sleep and wake, `/v1/test/network`), SIGSTOP/SIGCONT or
+   SIGKILL of a process group (found by PID, never by name) and a restart on the same HOME, a second runner process
+   for the machine, the TCP fault proxy `e2e/chaos/lib/proxy.ts` (drop, reset, half-open, stall, slow, refuse), or the
+   local provider refusing or crashing starts;
+3. asserts from the router's, daemon's or runner's state, events or logs that the fault landed at that point;
+4. after recovery checks the invariants: every acknowledged or agent-made write survives (final tree, conflict copy
+   or history; sha256 on the laptop, the machine and the router, never a partial file); the phone's transcript has
+   every turn once and in order; one device per epoch and no event of an epoch accepted after its `lease_lost`; files
+   and agent state converge; conflict copies, conflict branches, guards and warnings appear exactly where the
+   contracts put them.
+
+Each scenario's mechanism was also broken once on purpose (in a scratch copy of `app/` or the router, never the
+shared tree) and the scenario seen failing for the right reason, except the few listed under "Not covered"; the area
+reports give each break and its failure message.
+
+## The chaos list of docs/PLAN.md, scenario by scenario
+
+### Agent 1: the laptop closes mid-task, mid-sync, mid-handoff; mode switches (`e2e/chaos/power.test.ts`)
+
+| # | Fault and point | What it proves |
+|---|---|---|
+| P1 | Auto, clean sleep (power hook) during a turn | the laptop cuts the turn and releases (`turn.ended {handoff}`), the machine continues it, and Auto brings the session back on wake; every file once on three sides, nothing written after the cut |
+| P4 | Laptop mode, clean sleep mid-turn | `paused(laptop_away)`, the machine is never granted; the laptop continues the cut turn on wake |
+| P2 | Auto, laptop frozen (SIGSTOP of daemon and agent) mid-turn past `leaseTtlMs`, then SIGCONT | lease expiry, `turn.ended {lease_lost}`, the machine continues; the woken laptop fences itself and never finishes the turn; its late edits become conflict copies (state.md §8.2) with `lease_lost_edits`, never current files |
+| P3 | Auto, SIGKILL mid-turn, restart on the same HOME before the lease expires | the new instance's `hello` ends the old lease at once (asserted before its `expiresAt`), the laptop gets it back with a continuation, the local transcript tail is committed (A3) |
+| P5 | Laptop mode, SIGKILL mid-turn, restart after `wsCloseGraceMs` | `paused(laptop_away)` while dead; the restarted laptop ends its old lease and continues; the cut turn's prompt shows once |
+| P6 | Mid-sync upload: many files and a big one; SIGKILL once some of the big file's chunks are stored | the kill lands with the big file partly stored and nothing committed; the router never lists a partial file (absent or complete at every poll); the restart finishes the upload; equal hashes on three sides |
+| P7 | Mid-sync download: the phone uploads a big file and many small ones; SIGKILL while the laptop downloads | no partial file at the final path at any poll; the stale temp file is removed; the restarted laptop catches up without a new commit |
+| P8a | Mid-handoff: SIGKILL during the release flush of a cut turn, once some chunks of a big file are stored and the laptop still holds the lease | the next holder starts from what was committed, the restarted laptop finishes the upload; nothing partial or lost |
+| P8b | Mid-handoff back: the machine's runner SIGKILLed while it hands the session back at turn end | lease expiry, the laptop continues; the killed runner's unsynced transcript tail is no part of the session |
+| P9 | Mode switches during a running turn, while the laptop sleeps, and rapidly, from the phone and the CLI | every switch cuts and continues the turn on the new side; the session ends in the last mode on its side; the ticks at each cut equal the converged ticks (no second runner kept writing) |
+
+### Agent 2: network drops, stream reconnects, expired tokens, machine fails to start (`e2e/chaos/network.test.ts`)
+
+| # | Fault and point | What it proves |
+|---|---|---|
+| N1 | Laptop network off 5 s (test hook) mid-turn | only delay: same lease and epoch, no handoff, no machine start, events buffered and sent once |
+| N2 | Laptop network off longer than `leaseTtlMs` mid-turn (Auto) | self-fence before the router's expiry; the machine continues; the cut turn's last write never happens anywhere; back online the laptop holds no lease of that epoch and the next prompt returns the session |
+| N3 | RST on the laptop's links while the router's acks are held | the laptop re-sends the unacked events and the router dedupes them (stream.md §8.5): no event stored twice |
+| N4 | The laptop's links go half-open (no FIN, no RST) mid-turn | the daemon notices by `ackTimeoutMs` or the `offlineAfterMs` watchdog and reconnects before the self-fence; same lease; the agent-state loop is not stuck on a dead HTTP connection (bug B1) |
+| N5 | The phone's viewer socket reset, stalled 5 s, half-open; a prompt POST whose answer is cut | the viewer re-subscribes from its last contiguous seq (no gap, no duplicate); the stalled socket carries on; the retried prompt (same `idempotencyKey`) is one prompt and one turn |
+| N6 | RST on the machine's links mid-turn (Cloud) | an event the machine made after the reset arrives through a new link; same lease; no handoff |
+| N7 | The laptop's link breaks mid-upload (24 MB) and mid-download (12 MB) | no partial version on the router, no partial file on the laptop (polled every 100 ms), equal hashes |
+| N8 | The runner crashes while booting; then the provider refuses every start | retry after `machineStartRetryDelaysMs`, the prompt runs once; after the last retry `failed`, `paused(machine_start_failed)` with the reason on the phone; the owner's retry runs the prompt once |
+| N9 | App password deleted mid-PUT (holding a LOCK); web logout mid-stream; device token rotated while connected; admin token rotated | the PUT is whole or absent, then `401`; the viewer is closed `4401` and resumes from its cursor after signing in; the old device token works until the new one is used; the old admin token is refused at once |
+| N10 | RST on the machine's links while its lease is `revoking` at turn end (return to the laptop) | the turn ends once on the machine under its epoch; the return comes at the turn end, not by the idle release |
+
+Expired tokens: the router has no test switch for its token and session lifetimes, so N9 drives the same fail-closed
+paths (`401`, close `4401`) by revocation and rotation; expiry by time is not run (see "Not covered").
+
+### Agent 3, first half: conflicts, mass deletes, big files (`e2e/chaos/files.test.ts`)
+
+| # | Fault and point | What it proves |
+|---|---|---|
+| C1 | Text and binary files: laptop offline with an unsynced edit, machine frozen with one, the phone saves over WebDAV and the files API | the first committed version stays at the path, each later writer's version becomes a conflict copy with `conflictOf`; the page's stale save gets `409 conflict`; every version on three sides |
+| C2 | Edit against delete, both ways | the edit survives at its path, the delete stays in history |
+| C3 | Rename (WebDAV MOVE) against edit, both ways | the moved bytes and the edit both survive |
+| C4 | Case-only renames on the case-insensitive laptop while the phone edits the old spelling (macOS only) | at most one entry per fold, nothing lost |
+| C5 | A folder against a file at one path, both ways | the later writer's side becomes a conflict copy; every file kept |
+| D0 | The laptop renames a folder of 51 files and back | moves are not deletes (CR-35): no guard, and the moves leave nothing in the delete window (bug 3) |
+| D1 | The agent on the laptop deletes 51 files | client guard: held for confirmation, the turn ends normally, reject restores all 51 |
+| D2 | The laptop deletes 50 (at the threshold) | applied without a guard; history restores them |
+| D3 | One more delete inside `massDeleteWindowMs` | held by the window sum; confirm applies it |
+| D4 | The web page deletes 51, then 50 | `409 mass_delete_guard` (`server_threshold`), confirm with step-up applies; 50 applied |
+| D5 | WebDAV deletes a folder of 51; then 50 single files | `403`, held, reject keeps them; 50 single DELETEs `204` |
+| D6 | The agent on the machine deletes 51, then 50 | held and rejected (restored); 50 applied and restored from history |
+| B1 | Sizes at the chunk caps (0, 1 MiB ±1, 4 MiB ±1, 8 MiB+1) from the laptop and over WebDAV | same bytes and contentId (state.md §2.3) on every side |
+| B2 | `webdavPutMaxBytes`: at the cap, one byte over (declared and chunked) | stored at the cap; `413` and nothing stored over it |
+| B3 | A file of `maxFileBytes` + 1 (sparse) | skipped with `invalid_name {rule: maxFileBytes}`, nothing uploaded |
+| B4 | A 200 MiB file rewritten while it uploads (daemon frozen mid-upload) | the router never holds a mix: every version's chunks read back match; history is exactly the new version when the old one could not have finished |
+| B5 | Daemon SIGKILLed mid-upload (chunks stored, nothing committed), restarted | the file lands once, whole |
+| B6 | Runner SIGKILLed mid-download (temp file growing), machine started again | no partial file at the path; the restarted machine catches up without a new commit (bug 2) |
+| B7 | A WebDAV PUT body cut mid-stream (first chunk stored), then sent again | nothing from the cut PUT; the retry lands on both devices |
+| B8 | 1,100 small files and 10 × 1 MiB at once (over the batch and commit caps) | all committed and materialized on the machine |
+
+### Agent 3, second half: two sides running one session; compaction across a handoff; phone edits against the agent (`e2e/chaos/sessions.test.ts`)
+
+| # | Fault and point | What it proves |
+|---|---|---|
+| S1a | Auto: the laptop frozen mid-turn past its lease while the machine continues and edits a shared file; thawed agents first, then the daemon | the woken laptop stops; its late new file and its late edit of the shared file are each one conflict copy, the machine's version stays current, `lease_lost_edits` lists them; one device per epoch; the next laptop turn reads the machine's version |
+| S1b | The machine frozen mid-turn; owner "bring back now"; thawed after the laptop took over | the revoke deadline ends the lease, the laptop continues; the thawed runner's late writes land only as conflict copies |
+| S1c | A second runner process with the same machine identity while the first runs a turn | the newest connection wins (`4409`, `duplicate_instance`); the new runner continues; the old process stops at once, waits `reconnectMaxMs`, never gets a write accepted, and later serves the next turn |
+| S2a | Compact on the laptop, sleep with a prompt queued, resume on the machine; compact there, back to the laptop | the resumed agent's context (`fake:context`) equals the other side's: boundary, summary, every record after it, nothing before, same text |
+| S2b | A compaction cut by sleep (boundary without summary) | the release commits only the prefix before the boundary (CR-8); the machine continues from it; the laptop's abandoned compaction becomes a conflict branch |
+| S3a | The agent writes `doc.md` on the laptop while its upload is held; the phone PUTs over WebDAV | the phone's PUT commits; the agent's version becomes a conflict copy; the agent's next turn reads the phone's text |
+| S3b | The phone PUTs with a stale implied base just after the agent's write committed | `201` with the phone's conflict copy; the agent's version stays |
+| S3c | The phone LOCKs `doc.md`, the agent writes it, the phone saves with the lock and UNLOCKs | the laptop's commit waits (`423`), then loses the CAS: conflict copy |
+| S3d | GET, the agent's write commits, PUT `If-Match` the old etag | `412`, no copy, nothing overwritten |
+| S3e | The page's editor saves with a stale `base {etag}`, and while the agent's write is held | `409 conflict` with the current version to merge; the held write becomes a conflict copy |
+
+### Fix, rerun, keep tests in CI, plus a security review
+
+- Fixes: the 20 product bugs below, each at its root with a unit or component test that fails without it.
+- Rerun: see "Runs and timings".
+- CI: `make chaos` and the `chaos` job in `.github/workflows/ci.yml` (see "How to run").
+- Security review: see "Security review of the chaos fixes".
+
+## Bugs found and fixed
+
+Twenty product bugs, each fixed in the component where it lives, with a unit or component test that fails without
+the fix (seen by the agent that fixed it and, for most, again by the checker; the area reports name the failure
+messages). None is a retry, a sleep or a longer timeout.
+
+| # | Component | Bug (found by) | Root cause and fix | Test |
+|---|---|---|---|---|
+| 1 | router `control/sessions/sessions.ts` | An idle session the machine held never went back to the laptop in Auto (P1, P9) | `evaluate()` returned early for a session needing no runner; it now revokes an active, unrevoked machine lease `now` with `return_to_laptop` once the home laptop is present (handoff.md §5) | `router/test/chaos-power.test.ts` (2) |
+| 2 | router `control/machine.ts`, `app.ts` | A runner frozen past `offlineAfterMs`, then heard again on its open socket, stayed `stopped`/`starting` for good; sessions hung in `handoff` (S1b→S1c) | only a `hello` moved the machine back to `ready`, and a thawed runner sends none on the socket it never lost; `tick` now treats the runner seen again on its welcomed socket as a `hello` (`runnerSeen`) | `router/test/chaos-sessions.test.ts` |
+| 3 | A3 `runtime/leases` | After SIGKILL the restarted daemon was not the last holder of its own leases; the cut turn's tail went to a conflict branch (P5, P3) | only released epochs were persisted; `leases.json` now keeps the held leases too, loaded as last held | `TestLeasesHeldAtACrashMakeTheNextProcessTheLastHolder` |
+| 4 | A3 `runtime/engine` | A laptop back after a crash stayed behind the router until someone committed again (P7) | `welcome.heads` was ignored; `OnWelcome` routes every entry through the `sync.head` path | `TestWelcomeHeadsHintEveryNamespace` |
+| 5 | A3 `runtime/events` | After a crash the cut turn's prompt showed twice on the phone (P5) | the delivered prompts that fill `promptId` lived in memory only; the sink keeps them in `<stateDir>/prompts.json` | `TestPromptIDSurvivesARestart` |
+| 6 | A3 `runtime/engine`, `leases` | A machine thawed past `revokeDeadlineMs` flushed its late edits as the holder's when it read the revoke (S1b) | the R4 space flush trusted a lease the router had already ended; `Confirm` renews once when the last `ok` is old or the lease suspended, and an unconfirmed lease flushes nothing as the holder's | `TestConfirmRenewsWhenTheLastAckIsOld`, `TestRevokeReadAfterTheDeadlineCommitsNoSpaceEdits` |
+| 7 | A3 `runtime/wsclient` | A stale wake token cut the `4409` wait short: a replaced runner came back 31 ms later and took the session back (S1c) | the buffered `wake` token outlived the attempt that served it; `Run` drains it before each attempt | `TestReplacedAfterAManualReconnectStillWaits` |
+| 8 | A3 `runtime/wsclient` (checker) | A wake during or just before the `4409` wait still shortened it (S1c check) | `Engine.Wake(true)` calls `SetOnline(true)` while connected; the `4409` wait is now not wakeable | `TestReplacedWaitIgnoresWakes` |
+| 9 | A3 `runtime/wsclient`, `node`, `engine`, `leases` | A process closed with `4409` kept driving its sessions and committing edits until its next welcome (S1c) | `4409` was handled like any disconnect (leases suspended); `OnReplaced` → `Engine.OnReplaced` → `leases.Manager.LoseAll()` loses every lease at once | `TestReplacedCallsOnReplaced`, `TestReplacedLosesEveryLeaseAtOnce` |
+| 10 | A1 `sync` | A laptop woken from SIGSTOP committed its late edits normally before its overdue fence ran (P2) | after SIGCONT the debounce and the fence timer race; `commitBatch` now asks the lease oracle to fence every overdue lease first (`CheckDeadlines`) and holds paths under a loss not yet handled | `TestCommitWaitsForAnOverdueFence` |
+| 11 | A1 `sync` | A download temp file of a killed process stayed in the space for good (P7) | nothing removed `.lunafold-tmp-*` left between write and rename; a scan removes one older than the syncer's start | `TestScanRemovesTempFilesOfAnEarlierProcess` |
+| 12 | A1 `sync` | An HTTP call to the router waited forever on a half-open keep-alive connection, holding the agent-state loop (N4) | the client had no bound and the callers' contexts live as long as the daemon; a stall watch abandons an attempt with no progress for `offlineAfterMs` and retries it | `TestStorageAbandonsASilentRequestAndRetries`, `TestStorageAbandonsASilentResponseBody`, `TestStorageKeepsAProgressingResponse` |
+| 13 | A1 `sync` (checker) | On HTTP/2 (devices to Cloudflare's edge) bug 12's retry went back onto the same dead connection | a cancelled HTTP/2 request leaves its connection open; the watch now closes the connection it saw in `GotConn` | `TestStorageDropsTheConnectionOfAStalledRequest` |
+| 14 | A1 `sync` | A folder deleted while the watcher runs was put back, and the mass-delete guard never tripped (D1-D3, D6) | a partial scan saw the folder's own record but not those below it, so `diff` sent a plain delete (`409 dir_not_empty`, then a full restore); a folder missing from its listed parent now marks its whole recorded subtree seen | `TestSyncFolderDeletesSeenByTheWatcher` |
+| 15 | A1 `sync` | A restarted machine did not catch up with commits it missed until another commit landed (B6) | the runner starts its syncer after the first welcome, so the welcome's head hint was dropped; `engine.init` takes the head from the latest welcome | `TestSyncPullsTheWelcomeHeadsAtStart` |
+| 16 | A1 `sync` (checker) | After renaming a folder of 51 files and back, 50 deletes were held for confirmation (D0, D2) | `committed` counted a move's deletes into the guard window although `needGuard` left them out; one `guardDeletes` count serves both (the Go fake pairs moves too) | `TestSyncMovesStayOutOfTheDeleteWindow` |
+| 17 | A1 `sync` | One lease loss reported twice made a conflict copy of the conflict copy (S1a; also P2) | the second `leaseLost` scan found the first one's copy not yet committed; puts carrying `conflictOf` are skipped | `TestSyncLeaseLostTwiceCopiesOnce` |
+| 18 | A2 `agentstate` | A suspended lease made A2 branch the holder's own unuploaded transcript tail, then upload it again (S3) | `Held` and `LastHolder` are both false while suspended; A2 now waits while the oracle reports the session suspended | `TestASuspendedLeaseNeitherUploadsNorBranches` |
+| 19 | A2 `agentstate` | A conflict branch made while the socket was down was named `device-<UTC>` (S1c) | the device name came only from the current welcome; A2 keeps the last one | `TestABranchMadeWhileTheSocketIsDownKeepsTheDeviceName` |
+| 20 | A2 `agentstate` | After a handoff back, the page showed two prompts twice (S2a, about 1 run in 3) | between the grant and `PrepareSession` A2 drove the session from a stale local copy and retracted the previous holder's last turns; a granted session now waits until it is prepared for that epoch | `TestAGrantedSessionWaitsForItsPreparation` |
+
+Test-side additions (additive, test-only): fake agent commands `fake:rm`, `fake:read`, `fake:ls`, `fake:context` and a
+delay for `fake:compact` (agents.md §6, `app/cmd/fake-acp-agent/inspect_test.go`); harness options
+`laptopRouterUrl`, `runnerRouterUrl`, `routerVars` (`e2e/src/stack.ts`), `refuseStart`, `crashNextStarts`
+(`e2e/src/provider-server.ts`), `lastFrameAt` (`e2e/src/viewer.ts`), stream bodies in `DavClient.request`
+(`e2e/src/webdav.ts`), and `LUNAFOLD_E2E_ROUTER_SRC` (`e2e/src/router.ts`: run a scratch copy of the router, for
+can-it-fail checks). No production default and no timer was changed; no test switch was added to the binaries.
+
+## Contract changes (folded)
+
+Folded into contracts/ so they describe the code as it is: stream.md (§4.3 `4409`, §5 `welcome.heads`, §8.3
+`acp.update` prompts kept across a restart), state.md (§5.4 stale temp files, §6 head hints, §8.2 losses reported
+twice and the fence before a commit, §13.4 branch names), handoff.md (§2.1 R4 confirm before the space flush, §2.2 A3
+held leases persisted, the wait until A2-A3), modes.md (§2 Instances `4409`, §4 the auto return of an idle session,
+§5.5 the fence before a commit and the suspended agent-state sync, §8 the runner seen again), architecture.md (§5.6
+optional `CheckDeadlines` and `Suspended`), files-api.md (§1 stalled device requests), agents.md (§6 fake agent
+commands), contracts/README.md (§6.9), and DECISIONS.md §13 (D-99 to D-106). chaos-files proposed none (its fixes
+follow state.md §9 and §6 as written). `make contracts` passes.
+
+Proposals not folded, because the code does not do them (open items below): the router matching a `promptId`-less
+transcript copy to the oldest viewer prompt with the same text (chaos-power), and `device.status` on every warning
+change (chaos-power).
+
+## Security review of the chaos fixes
+
+The integration phase reviewed the components (docs/integration/security-*.md). This review covers what the chaos
+phase changed, read against architecture.md §2 (trust boundaries) and machine.md §1.2 (the agent runs as `luna`, the
+runner as root):
+
+- **New state files** (`leases.json` with the held leases, `prompts.json` with delivered prompt texts): written 0600
+  through a temp file and rename in the state directory (0700). On the machine that is `/data/state`, root-owned, so
+  the agent cannot plant a lease or a prompt id; on the laptop the agent already runs as the owner. `prompts.json`
+  holds prompt text the transcript already holds, at most 8 per session (`maxPendingPrompts`, `events/sink.go`).
+- **Stale temp removal** (bug 11): `unlinkat` on the directory handle the scan already holds (a symlink is removed,
+  never followed), non-directories only, names starting `.lunafold-tmp-` only, last modified before the syncer
+  started. A user file with that reserved prefix (never synced, state.md §10.2) would be removed; recorded, not
+  changed.
+- **Stall watch** (bugs 12, 13): it only cancels and retries the device's own requests and closes the connection it
+  saw; retries keep the body and `idempotencyKey`, so a retried commit cannot apply twice. A network attacker who can
+  stall a connection could already stall it.
+- **Router** (bugs 1, 2): the idle return acts only for the home laptop's own presence (device-token sockets); the
+  machine is marked `ready` only from its own welcomed, device-token socket. No new route, no new principal.
+- **Fences** (bugs 6, 9, 10, 17, 18, 20): each makes a device commit less, never more; the router's epoch checks
+  (`stale_epoch`) are unchanged.
+- **Test-only code**: the fake agent's new commands (`fake:read`, `fake:ls`, `fake:rm` refuse paths outside the
+  working directory) are in a binary no release ships; `LUNAFOLD_E2E_ROUTER_SRC` and the other harness options exist
+  only in `e2e/`. No switch was added to the binaries, so `lunafold version --json` reports the same test hooks.
+
+No finding needs a change.
+
+## Runs and timings
+
+This phase, on this Mac (Apple silicon, macOS 27), with `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1` (logs `logs/<run>.log` in
+the scratch directory):
+
+| Run | How | Result | Total | power | network | files | sessions |
+|---|---|---|---|---|---|---|---|
+| pre1 | `npm run test:chaos`, base 19000, state `e2e/.chaos/fi`, beside a `make test` run for its first 4 minutes | 5 files, 59 tests passed | 999 s | | | | |
+| chaos1 | `make chaos`, base 18900, state `e2e/.state` | 5 files, 59 tests passed | 998 s | 314 s | 315 s | 177 s | 189 s |
+| chaos2 | `make chaos`, the same | 58 passed, P6 failed (a test helper race, fixed below) | 961 s | | | | |
+| p6p8a-final-1 | P6 and P8a alone (`-t "P6\|P8a"`), base 19000, on the final code | 2 passed; 4 and 7 of 16 chunks stored at the kills | 20 s | | | | |
+| chaos4 | `make chaos`, base 18900, state `e2e/.state`, on the final code | 5 files, 59 tests passed; P6 and P8a killed at 4 of 16 chunks | 950 s | 282 s | 301 s | 172 s | 191 s |
+| chaos5 | `make chaos`, the same, right after chaos4 | 5 files, 59 tests passed; P6 and P8a killed at 4 of 16 chunks | 1005 s | 314 s | 319 s | 178 s | 190 s |
+
+Per-file times run from the end of the previous file (the first includes `tsc` and the vitest start) and include
+each file's stack starts; the proxy unit test (`chaos/lib/proxy.test.ts`, 9 tests) takes under a second. Most of the
+time is the contracts' own timers, held on purpose: `leaseTtlMs` (P2, P8b, N2, S1a: about 60 s each),
+`revokeDeadlineMs` (S1b), `machineStartRetryDelaysMs` (N8: 5 + 15 + 45 s), `offlineAfterMs` and `ackTimeoutMs` (N4,
+N5's half-open). The area agents' and checkers' green runs took 285-322 s (power), 301-319 s (network), 178-190 s
+(files) and 175-180 s (sessions) per file, each with at least three green runs in a row.
+
+## Flakes
+
+One in this phase, in the test, fixed:
+
+- **chaos2, P6** failed at its proven point with `ENOENT ... router/state/v3/r2/lunafold-dev/blobs/.<id>.tmp`. The
+  helper that counted the router's stored blobs (`r2ObjectCount`, power-world.ts) walked the local R2 directory while
+  miniflare wrote a blob to a temp file and renamed it, so `stat` found the temp file gone. That count was also a weak
+  proof (chaos-power check: any three blobs, small files included, met it), and P8a used it the same way. Fix
+  (`e2e/chaos/power.test.ts`): P6 and P8a wait until some of the 16 chunks of the big file itself are stored, through
+  the router's own `POST /v1/blobs/missing` with the laptop's token (a device's query asks the bucket), and assert
+  after the kill that not all of them are stored and nothing is committed; each logs the count at its kill. Made to
+  kill only once every chunk was stored, P6 failed with `the kill landed before every chunk of the big file was stored:
+  expected 16 to be less than 16`. `r2ObjectCount` is gone. P6 and P8a passed in every run since (p6p8a-final-1,
+  chaos4, chaos5), killed at 4 to 7 of 16 chunks.
+
+No other failure in this phase's runs: chaos4 and chaos5 passed 59 of 59 in a row.
+
+In the area runs, every intermittent failure had a cause that was fixed:
+
+- product races, fixed: S2a showed two prompts twice in about 1 run in 3 (bug 20); P2 once made a conflict copy of a
+  conflict copy (bug 17);
+- test races, fixed: P2 listed a folder while the woken laptop renamed a file in it (`localUnder` reads it again);
+  S1a/S1b read the `lease_lost_edits` warning once instead of waiting for the device's status report; N1 read the
+  daemon log before the tailer's records came; N3's held acks raced its own check (restructured);
+- one unexplained failure outside the chaos files: `engine.TestLeaseLostStopsSession` ("turn not cancelled") failed
+  once in a full parallel `go test -race ./...` during the sessions work, then passed 5 times alone and in later full
+  runs, including this phase's `make test` (chaos-sessions.md "Flakes").
+
+Timing variance seen, within the waits: N2's return to the laptop took 5.8-24 s (its wait is 60 s).
+
+## Not covered, and why
+
+Open bugs (found, not fixed; nothing is lost in either):
+
+- **A viewer prompt shows twice when its holder dies before sending the transcript copy and another device sends it.**
+  The next holder did not deliver the prompt, so its copy has `promptId: null` (IM-20) and the phone shows the
+  `turn.started` prompt and the copy. Same-device restarts are fixed (bug 5). chaos-power proposed a router rule:
+  store a `promptId`-less user message with the `promptId` of the session's oldest viewer prompt whose copy has not
+  arrived and whose text is the same. P8b waits for the copy before its kill, so no scenario hits it.
+- **Device warnings reach the phone late**: `device.status` goes out on lease changes and every 60 s, not when a
+  warning appears (P2 and S1a wait up to 90 s and 30 s for `lease_lost_edits`). Proposed: a `device.status` whenever
+  the warnings change, at most one per `deviceStatusMinIntervalMs`.
+
+Not driven, with the reason:
+
+- **Timer-driven expiries**: token and session lifetimes (`adminTokenTtlMs`, `tokenRotationOverlapMs`, web sessions),
+  `stepUpMaxAgeMs`, and a machine never ready or slower than `machineStartTimeoutMs` (about 7 minutes of retries): the
+  router has no test switch for its timers. N9 and N8 drive the same fail-closed and pause paths by revocation,
+  rotation, crashes and refusals.
+- **A machine out of space** (`insufficient_storage`, `paused(space_too_large)`): A1 compares with the real free bytes
+  of the volume; it needs a free-space switch under `LUNAFOLD_TEST_HOOKS=1`, which was not added.
+- **Lease timers are the production ones** (`leaseTtlMs` 60 s, `revokeDeadlineMs` 30 s): the scenarios hold their
+  faults past them, which is most of the suite's time.
+- **Fault points not hit**: the release between the state upload and `lease.release` (R5-R6); the machine starting;
+  the machine holding a lease before its first turn; a runner frozen (rather than killed) mid-handoff; the laptop
+  dropping its network while it releases or acquires, and the machine while it acquires; a mode switch at a proven
+  handoff step (P9's rapid switches only overlap handoffs); SIGSTOP in Laptop mode; a clean sleep or a freeze in the
+  middle of a sync (P6, P7 use SIGKILL); a download cut on the laptop and an upload cut from the machine; a freeze in
+  the middle of the release flush; a device commit in flight at the router when the phone's PUT lands (unit level
+  only); three `4409`s in a row ending in a stop (unit level only).
+- **Size caps at full size**: `maxFileBytes` at and just under the cap (5 GiB per run), and the Paid
+  `webdavPutMaxBytes` (100 MB): B3 tests one byte over with a sparse file, B2 the Free cap set through the documented
+  router var.
+- **Residual windows, analysed but not provoked**: a freeze between bug 10's fence check and the commit it guards; an
+  agent write after `Syncer.OnLeaseLost`'s scan and before the agent exits (committed as an ordinary commit; no fake
+  agent command writes after a cancel); a `sync.head` that arrives between the first welcome and the runner's
+  `Syncer.Start` (dropped until the next commit); a half-open runner socket when a provider stop resolves (bug 2's
+  rule keeps the machine `ready` until `offlineAfterMs` passes).
+- **Can-it-fail not shown** for S1b against bug 6 (with `Confirm` skipped the thawed runner still read `lease.lost`
+  before its release flush, so the copies came anyway; bug 6 rests on its engine unit test; S1b did fail before that
+  fix), B1, B2 and B8 (their assertions are direct: contentIds, `413`s, the final tree), B5 (no break found that loses
+  the upload), S3b and S3d (router-side `conflict_copy` and `If-Match`, not broken), and D0 on its own (its mechanism,
+  moves kept out of the delete window, made D2 fail).
+- **Elsewhere**: terminal (TUI) sessions, the page's editor UI (S3e makes the same API calls), more than one laptop,
+  real sleep and IOKit, the real Claude Code.
+- **Linux**: the suite ran only on macOS. C4 needs a case-insensitive laptop filesystem and is skipped elsewhere; the
+  CI job on ubuntu-24.04 has never run.
+
+Observations recorded by the area agents (no rule broken; owner's call): a recursive WebDAV DELETE of a folder another
+principal wrote within `webdavSeenTtlMs` is always held as `recent_other_writer` (folders get no `seen` record), so a
+Finder delete of a recently synced folder needs the web page; an offline laptop reports `idle` with no pending upload
+while an edit waits; the syncer's logs are discarded in production (`sync.Options.Logger` defaults to a discard
+handler), so bugs 14 and 15 left no trace in `daemon.log`; state.md §9 does not say what a guard's `deleteCount` is
+(the router gives the window sum for `server_threshold` and the commit's own deletes for the other reasons, while the
+Go fake `fakes.Storage` gives the window sum for a client guard too).
+
+## How to run
+
+```sh
+make chaos                       # npm ci when needed, the web page build, then npm run test:chaos in e2e/
+cd e2e && npm run test:chaos     # the same without the Makefile
+cd e2e && npx vitest run --config vitest.chaos.config.ts chaos/power.test.ts    # one file
+cd e2e && npx vitest run --config vitest.chaos.config.ts chaos/network.test.ts -t "setup: the phone|N3:"  # one scenario
+```
+
+- Files run one after another (`fileParallelism: false`); each starts its own stacks.
+- Ports: `LUNAFOLD_E2E_PORT_BASE` (default 18900): a stack uses base to base+29, the fault proxies base+30 to base+32,
+  the proxy's unit test base+50 and base+51. Two runs at once need bases at least 52 apart and separate
+  `LUNAFOLD_E2E_STATE_DIR`s.
+- `LUNAFOLD_E2E_STATE_DIR` (default `e2e/.state`): run directories (failed runs are kept for their logs, the newest
+  five in all), and binaries built from the current source. Keep it short: the daemon's socket path must fit 103 bytes
+  on macOS.
+- `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1` (CI sets it): fail instead of skip when the binaries miss a test hook;
+  `LUNAFOLD_E2E_KEEP=1` keeps passing runs; `LUNAFOLD_E2E_BIN_DIR` runs prebuilt binaries and `LUNAFOLD_E2E_ROUTER_SRC`
+  a copy of the router (both for can-it-fail checks).
+- Needs what `make e2e` needs (Go, Node, `openssl`); no Docker, no account, no real `claude`.

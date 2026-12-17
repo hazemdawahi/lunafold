@@ -1,0 +1,15 @@
+{
+  "idempotencyKey": "01m9zm4rdc8kqxw7m2v5t3h9ja",
+  "changes": [
+    {
+      "op": "put",
+      "path": "docs/hello.txt",
+      "base": { "version": 41 },
+      "kind": "file",
+      "size": 12,
+      "crc32": "af083b2d",
+      "contentId": "975a5942c66d362ee6e0203f053b726fb268a9fb800ab9f236a1467a0a2a0075",
+      "mtimeMs": 1797431400000
+    }
+  ]
+}

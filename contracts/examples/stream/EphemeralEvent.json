@@ -1,0 +1,9 @@
+{
+  "n": 1,
+  "ts": 1797431346000,
+  "update": {
+    "sessionUpdate": "agent_message_chunk",
+    "content": { "type": "text", "text": "The debounce timer resets" },
+    "messageId": "msg_01Hx3kP7vQwB2nR9tL5yZ8cD"
+  }
+}

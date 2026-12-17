@@ -1,0 +1,27 @@
+{
+  "name": "@lunafold/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lunafold end-to-end harness: router under wrangler dev, local machine provider, laptop daemon and cloud runner with the fake ACP agent (contracts/README.md §6.9)",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && vitest run",
+    "test:chaos": "tsc -p tsconfig.json && vitest run --config vitest.chaos.config.ts"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "dependencies": {
+    "saxes": "6.0.0",
+    "ws": "8.23.3"
+  },
+  "devDependencies": {
+    "@simplewebauthn/server": "14.2.1",
+    "@types/node": "22.20.8",
+    "@types/ws": "8.18.2",
+    "playwright-core": "1.66.0",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

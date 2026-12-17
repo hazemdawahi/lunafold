@@ -1,0 +1,662 @@
+// Auth routes (files-api.md §15, auth.md §2–§7, §11): bootstrap, recovery, codes, passkeys, web sessions, app
+// passwords, admin-token requests.
+import {
+  generateAuthenticationOptions,
+  generateRegistrationOptions,
+  verifyAuthenticationResponse,
+  verifyRegistrationResponse,
+} from "@simplewebauthn/server";
+import { DEFAULTS, type AdminTokenRequest, type AppPassword, type Passkey } from "../../../contracts/ts/src/index.ts";
+import { FilesError } from "../../../contracts/ts/src/files-service.ts";
+import { base64url, fromBase64url, newAppPassword, newSecret, newUserCode, normalizeAppPassword, randomBytes, sha256Hex, timingSafeEqualString } from "../lib/crypto.ts";
+import { newId } from "../lib/ids.ts";
+import { clearSessionCookieHeader } from "../lib/http.ts";
+import { isRecord } from "../lib/json.ts";
+import type { App } from "./app.ts";
+import { webSessionView } from "./auth.ts";
+import {
+  bodyOf,
+  DISPLAY_NAME,
+  forbid,
+  invalid,
+  isAdmin,
+  isDevice,
+  isWeb,
+  notFound,
+  optBool,
+  optStr,
+  queryBool,
+  reply,
+  requireStepUp,
+  route,
+  str,
+  type Req,
+  type Route,
+} from "./http.ts";
+
+interface StoredPasskey extends Passkey {
+  credentialId: string;
+  publicKey: string;
+  counter: number;
+}
+
+interface Ceremony {
+  type: "register" | "login";
+  challenge: string;
+  createdAt: number;
+  setupCodeHash?: string;
+  sessionHash?: string;
+}
+
+interface StoredAppPassword extends AppPassword {}
+
+const SUPPORTED_ALGS = [-8, -7, -257];
+const codeInvalid = () => new FilesError("code_invalid", "the code is unknown, used or expired");
+
+// -- shared helpers --------------------------------------------------------------------------
+
+export function passkeys(app: App): StoredPasskey[] {
+  return app.db
+    .all<{ data: string }>("SELECT data FROM passkey")
+    .map((r) => JSON.parse(r.data) as StoredPasskey)
+    .sort((a, b) => a.createdAt - b.createdAt);
+}
+
+const passkeyView = (p: StoredPasskey): Passkey => ({
+  passkeyId: p.passkeyId,
+  name: p.name,
+  createdAt: p.createdAt,
+  lastUsedAt: p.lastUsedAt,
+  backedUp: p.backedUp,
+  deviceType: p.deviceType,
+  transports: p.transports,
+});
+
+export function appPasswords(app: App): StoredAppPassword[] {
+  return app.db
+    .all<{ data: string }>("SELECT data FROM apppw")
+    .map((r) => JSON.parse(r.data) as StoredAppPassword)
+    .sort((a, b) => a.createdAt - b.createdAt);
+}
+
+/**
+ * Looks up a one-time code (setup or enrollment) by hash; `code_invalid` (counted, auth.md §10) when unusable. A valid
+ * code always passes; only failing attempts above `codeFailuresMax` get `429 rate_limited`.
+ */
+async function takeCode(req: Req, code: string, kind: "setup" | "enroll"): Promise<{ hash: string; data: Record<string, unknown> }> {
+  const { app, at } = req;
+  const hash = await sha256Hex(code);
+  const row = app.db.one<{ kind: string; expires_at: number; data: string }>("SELECT kind, expires_at, data FROM code WHERE hash = ?", hash);
+  if (row === null || row.kind !== kind || row.expires_at <= at) throw app.rate.fail("code", req.call.auth.ip, at, codeInvalid());
+  return { hash, data: JSON.parse(row.data) as Record<string, unknown> };
+}
+
+function storeCeremony(app: App, c: Ceremony): string {
+  const id = newId("cer_", c.createdAt);
+  app.db.tx(() => {
+    app.db.run("DELETE FROM ceremony WHERE created_at <= ?", c.createdAt - DEFAULTS.webauthnChallengeTtlMs);
+    const open = app.db.one<{ n: number }>("SELECT count(*) AS n FROM ceremony")!.n;
+    if (open >= DEFAULTS.webauthnOpenCeremoniesMax) {
+      // auth.md §10: open ceremonies are capped, oldest dropped.
+      app.db.run(
+        "DELETE FROM ceremony WHERE id IN (SELECT id FROM ceremony ORDER BY created_at, id LIMIT ?)",
+        open - DEFAULTS.webauthnOpenCeremoniesMax + 1,
+      );
+    }
+    app.db.run("INSERT INTO ceremony (id, created_at, data) VALUES (?, ?, ?)", id, c.createdAt, JSON.stringify(c));
+  });
+  return id;
+}
+
+/** Single use: the ceremony is deleted whether verification succeeds or not. */
+function takeCeremony(app: App, id: string, type: Ceremony["type"], at: number): Ceremony | null {
+  const row = app.db.one<{ data: string }>("SELECT data FROM ceremony WHERE id = ?", id);
+  if (row === null) return null;
+  app.db.run("DELETE FROM ceremony WHERE id = ?", id);
+  const c = JSON.parse(row.data) as Ceremony;
+  if (c.type !== type || at - c.createdAt > DEFAULTS.webauthnChallengeTtlMs) return null;
+  return c;
+}
+
+function currentSession(req: Req) {
+  const p = req.principal;
+  if (!isWeb(p)) throw new FilesError("unauthorized", "a web session is required", { reason: "missing" });
+  const s = req.app.auth.webSessionById(p.id);
+  if (s === null) throw new FilesError("unauthorized", "the web session ended", { reason: "revoked" });
+  return s;
+}
+
+// -- bootstrap and recovery (auth.md §6) ----------------------------------------------------------
+
+async function bootstrap(req: Req) {
+  const { app, at } = req;
+  const secret = app.env.LUNAFOLD_BOOTSTRAP_SHA256 ?? "";
+  if (!/^[0-9a-f]{64}$/.test(secret)) throw new FilesError("bootstrap_disabled", "no bootstrap token is configured");
+  const token = req.bootstrapToken;
+  if (token === undefined) throw new FilesError("unauthorized", "a bootstrap token is required", { reason: "missing" });
+  // auth.md §10: the token is checked first; only failing attempts count (and get 429 above codeFailuresMax).
+  const hash = await sha256Hex(token);
+  if (!timingSafeEqualString(hash, secret)) throw app.rate.fail("code", req.call.auth.ip, at, codeInvalid());
+  const b = bodyOf(req);
+  const recover = optBool(b, "recover") === true;
+  const laptop = isRecord(b["laptop"]) ? b["laptop"] : null;
+  if (laptop === null) throw invalid("laptop", "required");
+  const laptopInfo = {
+    name: str(laptop, "name", { min: 1, max: DEFAULTS.deviceNameMaxChars }),
+    appVersion: str(laptop, "appVersion", { max: 64 }),
+    os: str(laptop, "os", { max: 16 }),
+    arch: str(laptop, "arch", { max: 16 }),
+  };
+  const used = app.db.getMeta<string[]>("bootstrap_used") ?? [];
+  const dep = app.deployment();
+  if (!recover) {
+    if (dep !== null) throw new FilesError("already_bootstrapped", "this deployment is already set up");
+  } else {
+    if (dep === null) throw new FilesError("invalid_state", "nothing to recover: the deployment is not set up", { state: "not_bootstrapped" });
+    if (used.includes(hash)) throw app.rate.fail("code", req.call.auth.ip, at, codeInvalid());
+    return recoverDeployment(req, hash, used, laptopInfo);
+  }
+  const space = isRecord(b["space"]) ? b["space"] : null;
+  const machine = isRecord(b["machine"]) ? b["machine"] : null;
+  if (space === null) throw invalid("space", "required");
+  if (machine === null) throw invalid("machine", "required");
+  const spaceName = str(space, "name", DISPLAY_NAME);
+  const caseInsensitive = space["caseInsensitive"] === undefined ? true : optBool(space, "caseInsensitive")!;
+  const provider = str(machine, "provider", { pattern: /^(fly|own|none)$/ });
+  const machineName = provider === "none" ? "" : str(machine, "name", { min: 1, max: DEFAULTS.deviceNameMaxChars });
+
+  const deploymentId = newId("dep_", at);
+  let created!: ReturnType<App["devices"]["create"]>;
+  let spaceView!: ReturnType<App["files"]["createSpace"]>;
+  let machineDevice: ReturnType<App["devices"]["create"]> | null = null;
+  app.db.tx(() => {
+    app.db.setMeta("deployment", { deploymentId, createdAt: at });
+    app.db.setMeta("owner_user_id", base64url(randomBytes(32)));
+    app.db.setMeta("bootstrap_used", [...used, hash]);
+    spaceView = app.files.createSpace({ name: spaceName, caseInsensitive }, at);
+    created = app.devices.create("laptop", laptopInfo.name, at, { ...laptopInfo, primary: true });
+    if (provider === "fly") machineDevice = app.devices.create("machine", machineName, at);
+  });
+  const laptopToken = await app.auth.issueDeviceToken(created.deviceId, at);
+  const admin = await app.auth.issueAdminToken(created.deviceId, at);
+  let machineOut: unknown = null;
+  if (machineDevice !== null) {
+    const md: ReturnType<App["devices"]["create"]> = machineDevice;
+    machineOut = { device: app.deviceView(md), token: await app.auth.issueDeviceToken(md.deviceId, at) };
+  } else if (provider === "own") {
+    machineOut = await mintEnrollmentCode(app, machineName, at);
+  }
+  app.warnings.security("bootstrap", { deviceId: created.deviceId }, at);
+  app.statusChanged();
+  return reply(201, {
+    deploymentId,
+    laptop: { device: app.deviceView(created), token: laptopToken },
+    admin: { token: admin.token },
+    machine: machineOut,
+    space: spaceView,
+  });
+}
+
+async function recoverDeployment(req: Req, hash: string, used: string[], laptopInfo: { name: string; appVersion: string; os: string; arch: string }) {
+  const { app, at } = req;
+  const dep = app.deployment()!;
+  let laptop = app.devices.primaryLaptop();
+  app.db.tx(() => {
+    app.db.setMeta("bootstrap_used", [...used, hash]);
+    // SEC-5: every admin token, web session, app password and device token goes. Pending setup and enrollment codes and
+    // open WebAuthn ceremonies are unredeemed grants of a passkey or a device token, so they go too.
+    app.db.run("DELETE FROM cred");
+    app.db.run("DELETE FROM websess");
+    for (const pw of appPasswords(app)) app.files.dropPrincipalState("app_password", pw.appPasswordId);
+    app.db.run("DELETE FROM apppw");
+    app.db.run("DELETE FROM atr");
+    app.db.run("DELETE FROM code");
+    app.db.run("DELETE FROM ceremony");
+    if (laptop === null) laptop = app.devices.create("laptop", laptopInfo.name, at, { ...laptopInfo, primary: true });
+    else app.devices.save({ ...laptop, ...laptopInfo, primary: true });
+  });
+  app.hub.closeAll(4401, "unauthorized");
+  const device = app.devices.get(laptop!.deviceId)!;
+  const token = await app.auth.issueDeviceToken(device.deviceId, at);
+  const admin = await app.auth.issueAdminToken(device.deviceId, at, undefined, { recovery: true });
+  app.warnings.security("recovery", { deviceId: device.deviceId }, at);
+  app.statusChanged();
+  return reply(201, {
+    deploymentId: dep.deploymentId,
+    laptop: { device: app.deviceView(device), token },
+    admin: { token: admin.token },
+    machine: null,
+    space: app.files.firstSpace(),
+  });
+}
+
+async function mintEnrollmentCode(app: App, name: string, at: number) {
+  const code = newSecret("lfe_");
+  const expiresAt = at + DEFAULTS.enrollmentCodeTtlMs;
+  app.db.run("INSERT INTO code (hash, kind, expires_at, data) VALUES (?, 'enroll', ?, ?)", await sha256Hex(code), expiresAt, JSON.stringify({ name }));
+  return { enrollmentCode: code, expiresAt };
+}
+
+// -- setup codes, admin token rotation --------------------------------------------------------------
+
+async function setupCode(req: Req) {
+  const { app, at } = req;
+  if (isAdmin(req.principal)) {
+    if (passkeys(app).length > 0) forbid("admin tokens mint setup codes only while no passkey exists (auth.md §4.2)");
+  } else {
+    requireStepUp(req);
+  }
+  const code = newSecret("lfs_");
+  const expiresAt = at + DEFAULTS.setupCodeTtlMs;
+  app.db.run("INSERT INTO code (hash, kind, expires_at, data) VALUES (?, 'setup', ?, '{}')", await sha256Hex(code), expiresAt);
+  app.warnings.security("setup_code_created", {}, at);
+  return reply(201, { code, url: `${app.origin}/setup#code=${code}`, expiresAt });
+}
+
+async function rotateAdminToken(req: Req) {
+  const p = req.principal;
+  if (!isAdmin(p)) forbid("admin token required");
+  const next = await req.app.auth.issueAdminToken(p.issuer, req.at, p.expiresAt, { recovery: p.recovery === true });
+  req.app.auth.revokeAdminToken(p.credHash);
+  req.app.warnings.security("admin_token_rotated", { deviceId: p.issuer }, req.at);
+  return reply(200, { token: next.token });
+}
+
+// -- passkeys (auth.md §2) --------------------------------------------------------------------
+
+async function registerOptions(req: Req) {
+  const { app, at } = req;
+  const b = bodyOf(req);
+  const setup = optStr(b, "setupCode", { max: 200 });
+  const ceremony: Ceremony = { type: "register", challenge: "", createdAt: at };
+  if (setup !== undefined) {
+    ceremony.setupCodeHash = (await takeCode(req, setup, "setup")).hash;
+  } else {
+    const s = currentSession(req);
+    requireStepUp(req);
+    ceremony.sessionHash = s.hash;
+  }
+  const userId = app.db.getMeta<string>("owner_user_id");
+  if (userId === null) throw new FilesError("invalid_state", "the deployment is not set up", { state: "not_bootstrapped" });
+  const options = await generateRegistrationOptions({
+    rpName: "Lunafold",
+    rpID: app.rpId,
+    userName: "owner",
+    userDisplayName: "Lunafold owner",
+    userID: fromBase64url(userId) as Uint8Array<ArrayBuffer>,
+    attestationType: "none",
+    authenticatorSelection: { residentKey: "required", userVerification: "required" },
+    supportedAlgorithmIDs: SUPPORTED_ALGS,
+    excludeCredentials: passkeys(app).map((p) => ({ id: p.credentialId, transports: p.transports as never })),
+    timeout: DEFAULTS.webauthnTimeoutMs,
+  });
+  ceremony.challenge = options.challenge;
+  return reply(200, { ceremonyId: storeCeremony(app, ceremony), optionsJSON: options });
+}
+
+async function registerVerify(req: Req) {
+  const { app, at } = req;
+  const b = bodyOf(req);
+  const ceremonyId = str(b, "ceremonyId", { max: 64 });
+  const name = optStr(b, "name", DISPLAY_NAME);
+  if (!isRecord(b["response"])) throw invalid("response", "required");
+  const c = takeCeremony(app, ceremonyId, "register", at);
+  if (c === null) throw invalid("ceremonyId", "unknown_or_expired");
+  if (c.sessionHash !== undefined) {
+    const s = currentSession(req);
+    if (s.hash !== c.sessionHash) forbid("the ceremony belongs to another web session");
+    requireStepUp(req);
+  }
+  let verification;
+  try {
+    verification = await verifyRegistrationResponse({
+      response: b["response"] as never,
+      expectedChallenge: c.challenge,
+      expectedOrigin: app.origin,
+      expectedRPID: app.rpId,
+      requireUserVerification: true,
+      supportedAlgorithmIDs: SUPPORTED_ALGS,
+    });
+  } catch {
+    throw invalid("response", "verification_failed");
+  }
+  if (!verification.verified || verification.registrationInfo === undefined) throw invalid("response", "verification_failed");
+  const info = verification.registrationInfo;
+  const existing = passkeys(app);
+  const passkey: StoredPasskey = {
+    passkeyId: newId("psk_", at),
+    name: name ?? `Passkey ${existing.length + 1}`,
+    createdAt: at,
+    lastUsedAt: null,
+    backedUp: info.credentialBackedUp,
+    deviceType: info.credentialDeviceType,
+    transports: (info.credential.transports ?? []) as string[],
+    credentialId: info.credential.id,
+    publicKey: base64url(info.credential.publicKey),
+    counter: info.credential.counter,
+  };
+  app.db.tx(() => {
+    if (c.setupCodeHash !== undefined) {
+      // The setup code is consumed atomically with the passkey insert (auth.md §2).
+      const n = app.db.run("DELETE FROM code WHERE hash = ? AND kind = 'setup' AND expires_at > ?", c.setupCodeHash, at);
+      if (n === 0) throw codeInvalid();
+    }
+    app.db.run("INSERT INTO passkey (id, cred_id, data) VALUES (?, ?, ?)", passkey.passkeyId, passkey.credentialId, JSON.stringify(passkey));
+  });
+  app.warnings.security("passkey_registered", { passkeyId: passkey.passkeyId, name: passkey.name }, at);
+  if (c.setupCodeHash === undefined) {
+    const s = currentSession(req);
+    return reply(201, { passkey: passkeyView(passkey), webSession: webSessionView(s.session, s.session.webSessionId) });
+  }
+  const created = await app.auth.createWebSession(passkey.passkeyId, req.call.auth.userAgent, at);
+  req.cookies.push(created.cookie);
+  return reply(201, { passkey: passkeyView(passkey), webSession: webSessionView(created.session, created.session.webSessionId) });
+}
+
+async function loginOptions(req: Req) {
+  const { app, at } = req;
+  const b = bodyOf(req);
+  const stepUp = b["stepUp"] === true;
+  const ceremony: Ceremony = { type: "login", challenge: "", createdAt: at };
+  if (stepUp) ceremony.sessionHash = currentSession(req).hash;
+  const options = await generateAuthenticationOptions({ rpID: app.rpId, userVerification: "required", timeout: DEFAULTS.webauthnTimeoutMs });
+  ceremony.challenge = options.challenge;
+  return reply(200, { ceremonyId: storeCeremony(app, ceremony), optionsJSON: options });
+}
+
+async function loginVerify(req: Req) {
+  const { app, at } = req;
+  const ip = req.call.auth.ip;
+  const b = bodyOf(req);
+  const ceremonyId = str(b, "ceremonyId", { max: 64 });
+  const response = b["response"];
+  if (!isRecord(response) || typeof response["id"] !== "string") throw invalid("response", "required");
+  const failed = () => app.rate.fail("login", ip, at, new FilesError("unauthorized", "passkey sign-in failed"));
+  const c = takeCeremony(app, ceremonyId, "login", at);
+  if (c === null) throw failed();
+  const row = app.db.one<{ data: string }>("SELECT data FROM passkey WHERE cred_id = ?", response["id"]);
+  if (row === null) throw failed();
+  const passkey = JSON.parse(row.data) as StoredPasskey;
+  let result;
+  try {
+    result = await verifyAuthenticationResponse({
+      response: response as never,
+      expectedChallenge: c.challenge,
+      expectedOrigin: app.origin,
+      expectedRPID: app.rpId,
+      credential: {
+        id: passkey.credentialId,
+        publicKey: fromBase64url(passkey.publicKey) as Uint8Array<ArrayBuffer>,
+        counter: passkey.counter,
+        transports: passkey.transports as never,
+      },
+      requireUserVerification: true,
+    });
+  } catch {
+    throw failed();
+  }
+  if (!result.verified) throw failed();
+  passkey.counter = result.authenticationInfo.newCounter;
+  passkey.lastUsedAt = at;
+  app.db.run("UPDATE passkey SET data = ? WHERE id = ?", JSON.stringify(passkey), passkey.passkeyId);
+  if (c.sessionHash !== undefined) {
+    const s = currentSession(req);
+    if (s.hash !== c.sessionHash) forbid("the step-up ceremony belongs to another web session");
+    s.session.stepUpAt = at;
+    app.auth.saveWebSession(s.hash, s.session);
+    return reply(200, { webSession: webSessionView(s.session, s.session.webSessionId) });
+  }
+  const created = await app.auth.createWebSession(passkey.passkeyId, req.call.auth.userAgent, at);
+  req.cookies.push(created.cookie);
+  return reply(200, { webSession: webSessionView(created.session, created.session.webSessionId) });
+}
+
+function logout(req: Req) {
+  const s = currentSession(req);
+  req.app.db.run("DELETE FROM websess WHERE hash = ?", s.hash);
+  req.app.hub.closeViewer(s.session.webSessionId, 4401, "unauthorized");
+  req.cookies.push(clearSessionCookieHeader());
+  return reply(204);
+}
+
+function me(req: Req) {
+  const s = currentSession(req);
+  return reply(200, { webSession: webSessionView(s.session, s.session.webSessionId), passkeyId: s.session.passkeyId });
+}
+
+function listPasskeys(req: Req) {
+  return reply(200, { passkeys: passkeys(req.app).map(passkeyView) });
+}
+
+function renamePasskey(req: Req) {
+  const name = str(bodyOf(req), "name", DISPLAY_NAME);
+  const p = passkeys(req.app).find((x) => x.passkeyId === req.params["id"]) ?? notFound("no such passkey");
+  p.name = name;
+  req.app.db.run("UPDATE passkey SET data = ? WHERE id = ?", JSON.stringify(p), p.passkeyId);
+  return reply(200, passkeyView(p));
+}
+
+function deletePasskey(req: Req) {
+  const { app, at } = req;
+  // auth.md §4.2, §6: a web session with a fresh step-up, or the admin token a recovery minted (until it expires).
+  if (isAdmin(req.principal) && req.principal.recovery !== true) forbid("only a web session or a recovery admin token deletes passkeys", { required: ["web"] });
+  requireStepUp(req);
+  const all = passkeys(app);
+  const p = all.find((x) => x.passkeyId === req.params["id"]) ?? notFound("no such passkey");
+  if (all.length === 1 && !queryBool(req.query, "force")) {
+    throw new FilesError("invalid_state", "deleting the last passkey needs force=1", { state: "last_passkey" });
+  }
+  const sessions = app.auth.webSessions().filter((s) => s.session.passkeyId === p.passkeyId);
+  app.db.tx(() => {
+    app.db.run("DELETE FROM passkey WHERE id = ?", p.passkeyId);
+    for (const s of sessions) app.db.run("DELETE FROM websess WHERE hash = ?", s.hash);
+  });
+  for (const s of sessions) app.hub.closeViewer(s.session.webSessionId, 4401, "unauthorized");
+  app.warnings.security("passkey_deleted", { passkeyId: p.passkeyId }, at);
+  return reply(204);
+}
+
+// -- web sessions (auth.md §5) ----------------------------------------------------------------
+
+function listWebSessions(req: Req) {
+  const currentId = isWeb(req.principal) ? req.principal.id : null;
+  const list = req.app.auth
+    .webSessions()
+    .map((s) => s.session)
+    .sort((a, b) => b.lastUsedAt - a.lastUsedAt)
+    .map((s) => webSessionView(s, currentId));
+  return reply(200, { webSessions: list });
+}
+
+function deleteWebSession(req: Req) {
+  const { app, at } = req;
+  const p = req.principal;
+  if (!isWeb(p)) forbid("only a web session revokes web sessions");
+  const target = app.auth.webSessionById(req.params["id"]!) ?? notFound("no such web session");
+  if (target.session.webSessionId !== p.id) {
+    requireStepUp(req);
+    app.warnings.security("web_session_revoked", { webSessionId: target.session.webSessionId }, at);
+  } else {
+    req.cookies.push(clearSessionCookieHeader());
+  }
+  app.db.run("DELETE FROM websess WHERE hash = ?", target.hash);
+  app.hub.closeViewer(target.session.webSessionId, 4401, "unauthorized");
+  return reply(204);
+}
+
+// -- app passwords (auth.md §7) ---------------------------------------------------------------
+
+function listAppPasswords(req: Req) {
+  return reply(200, { appPasswords: appPasswords(req.app) });
+}
+
+async function createAppPassword(req: Req) {
+  const { app, at } = req;
+  requireStepUp(req);
+  const b = bodyOf(req);
+  const name = str(b, "name", DISPLAY_NAME);
+  const readOnly = optBool(b, "readOnly") ?? false;
+  const rawSpaces = b["spaces"];
+  let spaces: string[] | null = null;
+  if (rawSpaces !== null && rawSpaces !== undefined) {
+    if (!Array.isArray(rawSpaces) || rawSpaces.some((s) => typeof s !== "string")) throw invalid("spaces", "type");
+    const known = new Set(app.files.spaces().map((s) => s.spaceId));
+    for (const s of rawSpaces as string[]) if (!known.has(s)) throw invalid("spaces", "unknown_space");
+    spaces = [...new Set(rawSpaces as string[])];
+  }
+  const password = newAppPassword();
+  const normalized = normalizeAppPassword(password)!;
+  const ap: StoredAppPassword = {
+    appPasswordId: newId("apw_", at),
+    name,
+    hint: password.slice(-4),
+    spaces,
+    readOnly,
+    createdAt: at,
+    lastUsedAt: null,
+  };
+  app.db.run("INSERT INTO apppw (id, hash, data) VALUES (?, ?, ?)", ap.appPasswordId, await sha256Hex(normalized), JSON.stringify(ap));
+  app.warnings.security("app_password_created", { appPasswordId: ap.appPasswordId, name }, at);
+  return reply(201, { appPassword: ap, password });
+}
+
+function deleteAppPassword(req: Req) {
+  const { app } = req;
+  const id = req.params["id"]!;
+  const row = app.db.one("SELECT id FROM apppw WHERE id = ?", id) ?? notFound("no such app password");
+  void row;
+  app.db.tx(() => {
+    app.db.run("DELETE FROM apppw WHERE id = ?", id);
+    app.files.dropPrincipalState("app_password", id);
+  });
+  return reply(204);
+}
+
+// -- admin-token requests (auth.md §4.1) ------------------------------------------------------------
+
+/** The stored row always has the user code; only the requesting laptop ever sees it (files-api.md §15). */
+type AtrRow = AdminTokenRequest & { userCode: string };
+
+function loadAtr(app: App, id: string): AtrRow | null {
+  const row = app.db.one<{ data: string }>("SELECT data FROM atr WHERE id = ?", id);
+  return row === null ? null : (JSON.parse(row.data) as AtrRow);
+}
+
+function saveAtr(app: App, r: AtrRow): void {
+  app.db.run("INSERT INTO atr (id, device_id, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data", r.requestId, r.deviceId, JSON.stringify(r));
+}
+
+function expireAtr(r: AtrRow, at: number): AtrRow {
+  if ((r.state === "pending" || r.state === "approved") && at >= r.expiresAt) r.state = "expired";
+  return r;
+}
+
+/** What a web session sees: never the user code (the owner types it) and never a token. */
+function webAtrView(r: AtrRow): AdminTokenRequest {
+  const { userCode: _code, token: _token, tokenExpiresAt: _expires, ...rest } = r;
+  return rest;
+}
+
+function createAtr(req: Req) {
+  const { app, at } = req;
+  const p = req.principal;
+  if (!isDevice(p) || p.deviceKind !== "laptop") forbid("only a laptop requests admin tokens");
+  const purpose = str(bodyOf(req), "purpose", { min: 1, max: 80 });
+  const open = app.db
+    .all<{ data: string }>("SELECT data FROM atr WHERE device_id = ?", p.id)
+    .map((r) => expireAtr(JSON.parse(r.data) as AtrRow, at))
+    .filter((r) => r.state === "pending" || r.state === "approved");
+  if (open.length >= 3) {
+    const soonest = Math.min(...open.map((r) => r.expiresAt));
+    throw new FilesError("rate_limited", "at most 3 open admin-token requests per device", { retryAfterMs: Math.max(1000, soonest - at) });
+  }
+  const requestId = newId("atr_", at);
+  const r: AtrRow = {
+    requestId,
+    deviceId: p.id,
+    purpose,
+    userCode: newUserCode(),
+    verifyUrl: `${app.origin}/approve#${requestId}`,
+    state: "pending",
+    createdAt: at,
+    expiresAt: at + DEFAULTS.setupCodeTtlMs,
+  };
+  saveAtr(app, r);
+  return reply(201, r);
+}
+
+async function getAtr(req: Req) {
+  const { app, at } = req;
+  const p = req.principal;
+  const r = loadAtr(app, req.params["id"]!);
+  if (r !== null && isWeb(p)) {
+    // The approve screen's read (auth.md §4.1, SHOULD): read only, so an approved request stays approved.
+    const state = r.state;
+    if (expireAtr(r, at).state !== state) saveAtr(app, r);
+    return reply(200, webAtrView(r));
+  }
+  if (r === null || !isDevice(p) || r.deviceId !== p.id) notFound("no such admin-token request");
+  expireAtr(r, at);
+  if (r.state === "approved") {
+    // The token exists only in this one response (SEC-5): minted now, stored as a hash.
+    const minted = await app.auth.issueAdminToken(r.deviceId, at);
+    r.state = "delivered";
+    saveAtr(app, r);
+    app.warnings.security("admin_token_issued", { deviceId: r.deviceId, requestId: r.requestId }, at);
+    return reply(200, { ...r, token: minted.token, tokenExpiresAt: minted.expiresAt });
+  }
+  saveAtr(app, r);
+  return reply(200, r);
+}
+
+function decideAtr(approve: boolean) {
+  return (req: Req) => {
+    const { app, at } = req;
+    if (approve) requireStepUp(req);
+    const r = loadAtr(app, req.params["id"]!) ?? notFound("no such admin-token request");
+    expireAtr(r, at);
+    if (r.state === "expired") {
+      saveAtr(app, r);
+      throw new FilesError("expired", "the request expired");
+    }
+    if (r.state !== "pending") throw new FilesError("already_resolved", "the request was already answered", { resolvedBy: r.state });
+    if (approve) {
+      const code = str(bodyOf(req), "userCode", { max: 32 }).toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (!timingSafeEqualString(code, r.userCode.replace("-", ""))) throw app.rate.fail("code", req.call.auth.ip, at, codeInvalid());
+      r.state = "approved";
+      app.warnings.security("admin_token_approved", { deviceId: r.deviceId, requestId: r.requestId }, at);
+    } else {
+      r.state = "denied";
+    }
+    saveAtr(app, r);
+    return reply(200, webAtrView(r));
+  };
+}
+
+export function authRoutes(): Route[] {
+  return [
+    route("POST", "/v1/bootstrap", ["bootstrap"], bootstrap),
+    route("POST", "/v1/setup-codes", ["web", "admin"], setupCode),
+    route("POST", "/v1/admin/rotate-token", ["admin"], rotateAdminToken),
+    route("POST", "/v1/auth/register/options", ["none"], registerOptions),
+    route("POST", "/v1/auth/register/verify", ["none"], registerVerify),
+    route("POST", "/v1/auth/login/options", ["none"], loginOptions),
+    route("POST", "/v1/auth/login/verify", ["none"], loginVerify),
+    route("POST", "/v1/auth/logout", ["web"], logout),
+    route("GET", "/v1/auth/me", ["web"], me),
+    route("GET", "/v1/passkeys", ["web", "admin"], listPasskeys),
+    route("PATCH", "/v1/passkeys/{id}", ["web", "admin"], renamePasskey),
+    route("DELETE", "/v1/passkeys/{id}", ["web", "admin"], deletePasskey),
+    route("GET", "/v1/web-sessions", ["web", "admin"], listWebSessions),
+    route("DELETE", "/v1/web-sessions/{id}", ["web"], deleteWebSession),
+    route("GET", "/v1/app-passwords", ["web", "admin"], listAppPasswords),
+    route("POST", "/v1/app-passwords", ["web", "admin"], createAppPassword),
+    route("DELETE", "/v1/app-passwords/{id}", ["web", "admin"], deleteAppPassword),
+    route("POST", "/v1/admin-token-requests", ["laptop"], createAtr),
+    route("GET", "/v1/admin-token-requests/{id}", ["laptop", "web"], getAtr),
+    route("POST", "/v1/admin-token-requests/{id}/approve", ["web"], decideAtr(true)),
+    route("POST", "/v1/admin-token-requests/{id}/deny", ["web"], decideAtr(false)),
+  ];
+}
+
+export { mintEnrollmentCode, takeCode };

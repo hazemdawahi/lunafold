@@ -1,0 +1,284 @@
+// Package cli implements the `lunafold` commands (README §6.3 A3, config.md §3).
+package cli
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+)
+
+// Env is everything a command touches; main fills it from the process and tests from fakes.
+type Env struct {
+	Args    []string
+	Stdin   io.Reader
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Environ []string
+	// Home is the user's home directory (~/.lunafold lives there).
+	Home    string
+	Version string
+	// Executable is this binary's absolute path (hooks point at it).
+	Executable string
+	Components node.Components
+	Review     func(contract.Syncer) control.ReviewBackend
+	// Secrets is the login Keychain (fakes in tests).
+	Secrets contract.SecretStore
+	// ReadSecret reads one secret line without echo when stdin is a terminal.
+	ReadSecret func(prompt string) (string, error)
+	// Interactive reports whether stdin is a terminal (questions are asked only then).
+	Interactive bool
+	// Command runs a program and returns its stdout (`fly tokens create`, doctor probes).
+	Command func(ctx context.Context, name string, args ...string) (string, error)
+	// RunInput runs a program with stdin and the given output (`ssh` for an own machine).
+	RunInput   func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) error
+	HTTPClient *http.Client
+	// FlyAPI is the Fly Machines API origin (tests: an httptest server).
+	FlyAPI string
+	// StartPower starts the OS power source for the daemon (power.StartIOKit).
+	StartPower func(h *power.Hub, budget time.Duration, log *slog.Logger) error
+	Now        func() time.Time
+
+	in *bufio.Reader // stdin lines, shared by every prompt of one command
+}
+
+// exit codes
+const (
+	exitOK    = 0
+	exitError = 1
+	exitUsage = 2
+)
+
+type command struct {
+	usage string
+	run   func(ctx context.Context, e *Env, args []string) error
+}
+
+func commands() map[string]command {
+	return map[string]command{
+		"daemon":     {"daemon [stop]", runDaemon},
+		"runner":     {"runner [health]", runRunner},
+		"status":     {"status [--watch] [--json]", runStatus},
+		"mode":       {"mode [auto|laptop|cloud]", runMode},
+		"sessions":   {"sessions [--json]", runSessions},
+		"hooks":      {"hooks install|uninstall", runHooks},
+		"hook":       {"hook <Event>", runHook},
+		"doctor":     {"doctor [--json]", runDoctor},
+		"keychain":   {"keychain set device-token", runKeychain},
+		"agent":      {"agent auth set (--app <fly app> --machine <machine id> [--mint] | --ssh <[user@]host> [--dir <dir>]) [--now]", runAgent},
+		"review":     {"review [accept|reject <namespace> <path>]", runReview},
+		"spaces":     {"spaces allow-secret <space> <pattern> [--yes]", runSpaces},
+		"bring-back": {"bring-back <sessionId>", runBringBack},
+		"claude":     {"claude [claude args]", runClaude},
+		"tray":       {"tray", runTray},
+		"sync":       {"sync flush|pause|resume|rescan [id] | sync reject <confirmationId>", runSync},
+		"devices":    {"devices [revoke <deviceId>]", runDevices},
+		"setup":      {"setup [setup options]", runSetup},
+		"version":    {"version [--json]", runVersion},
+	}
+}
+
+// testHookSwitches are the harness switches this binary honours under LUNAFOLD_TEST_HOOKS=1
+// (docs/integration/harness.md N1-N5).
+var testHookSwitches = []string{"power", "network", "secrets_dir", "ca_file", "no_power_source", "local_runner"}
+
+// runVersion is `lunafold version [--json]`; it reads no config, secret or network.
+func runVersion(_ context.Context, e *Env, args []string) error {
+	switch {
+	case len(args) == 0:
+		e.printf("lunafold %s\n", e.Version)
+		return nil
+	case len(args) == 1 && args[0] == "--json":
+		hooks := []string{}
+		if e.getenv(control.TestHooksEnv) == "1" {
+			hooks = testHookSwitches
+		}
+		return e.printJSON(struct {
+			Version   string   `json:"version"`
+			TestHooks []string `json:"testHooks"`
+		}{e.Version, hooks})
+	}
+	return usageError{"expected --json"}
+}
+
+// usageError is a wrong command line (exit 2).
+type usageError struct{ msg string }
+
+func (u usageError) Error() string { return u.msg }
+
+// Run executes one command line and returns the exit code.
+func Run(ctx context.Context, e Env) int {
+	if e.Now == nil {
+		e.Now = time.Now
+	}
+	cmds := commands()
+	if len(e.Args) == 0 || e.Args[0] == "help" || e.Args[0] == "--help" || e.Args[0] == "-h" {
+		e.usage(cmds)
+		if len(e.Args) == 0 {
+			return exitUsage
+		}
+		return exitOK
+	}
+	// `lunafold hook` must never fail a Claude Code hook (fail-open, agents.md §4.3).
+	if e.Args[0] == "hook" {
+		return runHookCommand(ctx, &e, e.Args[1:])
+	}
+	c, ok := cmds[e.Args[0]]
+	if !ok {
+		fmt.Fprintf(e.Stderr, "lunafold: unknown command %q\n", e.Args[0])
+		e.usage(cmds)
+		return exitUsage
+	}
+	err := c.run(ctx, &e, e.Args[1:])
+	var ue usageError
+	var es exitStatus
+	switch {
+	case err == nil:
+		return exitOK
+	case errors.As(err, &es):
+		return int(es)
+	case errors.As(err, &ue):
+		fmt.Fprintf(e.Stderr, "lunafold: %s\nusage: lunafold %s\n", ue.msg, c.usage)
+		return exitUsage
+	case errors.Is(err, errSilent):
+		return exitError
+	}
+	fmt.Fprintf(e.Stderr, "lunafold: %s\n", message(err))
+	return exitError
+}
+
+// errSilent ends a command with exit 1 after it printed its own report.
+var errSilent = errors.New("failed")
+
+func message(err error) string {
+	if errors.Is(err, control.ErrDaemonDown) {
+		return "the daemon is not running (start it with `lunafold daemon`, or log out and in to restart the launch agent)"
+	}
+	var ce *contract.Error
+	if errors.As(err, &ce) {
+		return fmt.Sprintf("%s (%s)", ce.Message, ce.Code)
+	}
+	return err.Error()
+}
+
+func (e *Env) usage(cmds map[string]command) {
+	fmt.Fprintln(e.Stderr, "usage: lunafold <command>")
+	for _, name := range []string{"daemon", "runner", "status", "mode", "sessions", "hooks", "hook", "doctor", "keychain", "agent",
+		"review", "spaces", "bring-back", "devices", "setup", "version"} {
+		fmt.Fprintf(e.Stderr, "  lunafold %s\n", cmds[name].usage)
+	}
+}
+
+func (e *Env) printf(format string, a ...any) { fmt.Fprintf(e.Stdout, format, a...) }
+
+func (e *Env) printJSON(v any) error {
+	raw, err := contract.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(e.Stdout, "%s\n", raw)
+	return err
+}
+
+func (e *Env) paths() config.Paths { return config.PathsIn(e.Home + "/.lunafold") }
+
+func (e *Env) client() *control.Client { return control.NewClient(e.paths().Socket) }
+
+func (e *Env) getenv(key string) string {
+	for _, kv := range e.Environ {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+			return v
+		}
+	}
+	return ""
+}
+
+// loadConfig reads ~/.lunafold/config.json.
+func (e *Env) loadConfig() (contract.LaptopConfig, error) {
+	p := e.paths().ConfigFile
+	if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+		return contract.LaptopConfig{}, errors.New("lunafold is not set up on this laptop: run npx lunafold init")
+	}
+	cfg, _, err := config.Load(p)
+	return cfg, err
+}
+
+// api is a router client authenticated with the laptop's Keychain device token.
+func (e *Env) api(ctx context.Context) (*routerapi.Client, contract.LaptopConfig, error) {
+	cfg, err := e.loadConfig()
+	if err != nil {
+		return nil, cfg, err
+	}
+	if _, err := e.Secrets.Get(ctx, contract.KeychainDeviceToken); err != nil {
+		return nil, cfg, errors.New("no device token in the Keychain: run `lunafold keychain set device-token`")
+	}
+	ua := contract.UserAgent(e.Version, hostOS(), hostArch(), contract.DeviceLaptop)
+	return &routerapi.Client{BaseURL: cfg.RouterURL, UserAgent: ua, HTTP: e.HTTPClient, Token: func(ctx context.Context) (string, error) {
+		return e.Secrets.Get(ctx, contract.KeychainDeviceToken)
+	}}, cfg, nil
+}
+
+// adapter builds the agent adapter from config.json (hooks, doctor without a daemon).
+func (e *Env) adapter(cfg contract.LaptopConfig) (contract.AgentAdapter, error) {
+	if e.Components.Adapter == nil {
+		return nil, errors.New("this build has no agent adapter")
+	}
+	exe, _ := cfg.Agents.Claude.Executable.Get()
+	dir, _ := cfg.Agents.Claude.ConfigDir.Get()
+	return e.Components.Adapter(contract.DeviceLaptop, exe, dir)
+}
+
+// flags splits --name and --name=value flags from positional arguments.
+func flags(args []string, withValue ...string) (map[string]string, []string, error) {
+	out, pos := map[string]string{}, []string{}
+	takes := map[string]bool{}
+	for _, f := range withValue {
+		takes[f] = true
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "--") {
+			pos = append(pos, a)
+			continue
+		}
+		name, val, has := strings.Cut(strings.TrimPrefix(a, "--"), "=")
+		if takes[name] && !has {
+			if i+1 >= len(args) {
+				return nil, nil, usageError{"--" + name + " needs a value"}
+			}
+			i++
+			val = args[i]
+		}
+		out[name] = val
+	}
+	return out, pos, nil
+}
+
+func onlyFlags(got map[string]string, allowed ...string) error {
+	for k := range got {
+		ok := false
+		for _, a := range allowed {
+			ok = ok || a == k
+		}
+		if !ok {
+			return usageError{"unknown flag --" + k}
+		}
+	}
+	return nil
+}
+
+func decodeJSON(data []byte, v any) error { return json.Unmarshal(data, v) }

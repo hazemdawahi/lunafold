@@ -1,0 +1,101 @@
+// `~/.lunafold/setup-state.json`: non-secret progress of `npx lunafold init` (config.md §1). Fields are private to C2.
+// No token, key or password ever enters this file.
+import type { Plan } from "./contract.ts";
+import { SetupError } from "./errors.ts";
+import type { Fs } from "./io/types.ts";
+
+export type MachineChoice = "fly" | "own" | "none";
+export type Storage = "r2" | "s3";
+export type CredentialKind = "oauth" | "api_key";
+
+export interface SetupState {
+  version: 1;
+  /** setup version of the last run that changed something. */
+  setupVersion?: string;
+  folder?: { path: string; name: string; caseInsensitive: boolean };
+  deviceName?: string;
+  cloudflare?: {
+    plan: Plan;
+    accountId: string;
+    accountName: string;
+    storage: Storage;
+    spendLimitsConfirmedAt?: number;
+  };
+  bucket?: { name: string; privateCheckedAt?: number };
+  router?: {
+    workerName: string;
+    host: string;
+    customDomain: boolean;
+    zoneId?: string;
+    alwaysUseHttps?: "api" | "owner";
+    deployedVersion?: string;
+    /** sha256 of the generated wrangler.json; a change means redeploy. */
+    deployedConfigSha256?: string;
+    deployedAt?: number;
+    flyTokenSetAt?: number;
+    s3SecretsSetAt?: number;
+  };
+  machine?: { provider: MachineChoice; name: string };
+  fly?: {
+    plan: Plan;
+    orgSlug: string;
+    region: string;
+    /** Stored before `createApp` so a retry after a crash reuses the name. */
+    app?: string;
+    volumeId?: string;
+    machineId?: string;
+    image?: string;
+    deployTokenExpiresAt?: number;
+    spendAlertConfirmedAt?: number;
+  };
+  own?: { mode: "ssh" | "oneliner"; host?: string; image?: string };
+  credential?: { kind: CredentialKind; setAt: number };
+  binary?: { version: string; sha256: string; source: "release" | "dev"; installedAt: number };
+  bootstrap?: {
+    deploymentId: string;
+    laptopDeviceId: string;
+    machineDeviceId: string | null;
+    spaceId: string;
+    spaceName: string;
+    at: number;
+  };
+  /** When a passkey setup link of the current tokens was last shown (a re-run may ask whether it was used). */
+  passkeyLinkShownAt?: number;
+  /** Completion times of the post-bootstrap steps. */
+  done: {
+    keychain?: number;
+    machineSecrets?: number;
+    config?: number;
+    hooks?: number;
+    launchd?: number;
+    passkey?: number;
+    appPassword?: number;
+  };
+}
+
+export const emptyState = (): SetupState => ({ version: 1, done: {} });
+
+export async function loadState(fs: Fs, path: string): Promise<SetupState> {
+  const text = await fs.readText(path);
+  if (text === null) return emptyState();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new SetupError(
+      "state_invalid",
+      `${path} is not valid JSON.`,
+      "Fix or delete the file; deleting it makes setup start over (cloud resources are found again by name).",
+    );
+  }
+  if (typeof parsed !== "object" || parsed === null || (parsed as { version?: unknown }).version !== 1) {
+    throw new SetupError("state_invalid", `${path} has an unknown format.`, "Delete the file to start over.");
+  }
+  const state = parsed as SetupState;
+  state.done ??= {};
+  return state;
+}
+
+export async function saveState(fs: Fs, path: string, state: SetupState): Promise<void> {
+  await fs.writeFileAtomic(path, `${JSON.stringify(state, null, 2)}\n`, 0o600);
+}

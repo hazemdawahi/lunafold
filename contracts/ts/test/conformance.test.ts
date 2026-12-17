@@ -1,0 +1,284 @@
+// Schema conformance: every schema compiles in strict mode, every valid example
+// validates against its def, every invalid example fails, and every top-level
+// document def of every schema file has at least one valid example.
+//
+// Example files live in contracts/examples/<schema-file-stem>/ and are named
+// <DefName>[.<label>].json or invalid-<DefName>[.<label>].json; they are
+// validated against <$id of the stem>#/$defs/<DefName>.
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+import {
+  ACP_SCHEMA_FILE,
+  isNeverSynced,
+  isProtected,
+  PATH_RULES,
+  capsFor,
+  DEFAULTS,
+  ERROR_CODES,
+  EVENT_TYPES,
+  FREE_PLAN_DEFAULTS,
+  MESSAGE_TYPES,
+  SCHEMA_BASE,
+  WARNING_CODES,
+} from "../src/index.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const contractsDir = join(here, "..", "..");
+const schemaDir = join(contractsDir, "schema");
+const examplesDir = join(contractsDir, "examples");
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+type SchemaFile = { stem: string; id: string; schema: { [key: string]: any } };
+
+const readJson = (path: string): any => JSON.parse(readFileSync(path, "utf8"));
+
+const schemaFiles: SchemaFile[] = readdirSync(schemaDir)
+  .filter((f) => f.endsWith(".json"))
+  .sort()
+  .map((f) => {
+    const schema = readJson(join(schemaDir, f));
+    return { stem: f.slice(0, -".json".length), id: schema.$id, schema };
+  });
+
+// Keywords and formats used by the vendored ACP schema that are not part of
+// JSON Schema 2020-12 or ajv-formats. They are annotations here.
+const ACP_ANNOTATION_KEYWORDS = [
+  "discriminator",
+  "x-method",
+  "x-side",
+  "x-deserialize-default-on-error",
+  "x-deserialize-default-on-null",
+  "x-deserialize-skip-invalid-items",
+  "x-docs-ignore",
+];
+const UNSIGNED_MAX: Record<string, number> = {
+  uint16: 0xffff,
+  uint32: 0xffffffff,
+  uint64: Number.MAX_VALUE,
+};
+
+function makeAjv() {
+  const ajv = new Ajv2020({
+    strict: true,
+    strictTypes: false,
+    strictTuples: false,
+    strictRequired: false,
+    allowUnionTypes: true,
+    allErrors: true,
+  });
+  addFormats(ajv);
+  for (const [name, max] of Object.entries(UNSIGNED_MAX)) {
+    ajv.addFormat(name, {
+      type: "number",
+      validate: (n: number) => Number.isInteger(n) && n >= 0 && n <= max,
+    });
+  }
+  for (const keyword of ACP_ANNOTATION_KEYWORDS) ajv.addKeyword({ keyword });
+  ajv.addSchema(readJson(join(schemaDir, ACP_SCHEMA_FILE)), SCHEMA_BASE + ACP_SCHEMA_FILE);
+  for (const file of schemaFiles) ajv.addSchema(file.schema);
+  return ajv;
+}
+
+const ajv = makeAjv();
+
+const rootDefs = (file: SchemaFile): string[] =>
+  (file.schema.anyOf ?? []).map((s: { $ref: string }) => s.$ref.replace("#/$defs/", ""));
+
+type Example = { stem: string; file: string; def: string; valid: boolean; data: Json };
+const EXAMPLE_NAME = /^(invalid-)?([A-Z][A-Za-z0-9]*)(?:\.([a-z0-9][a-z0-9-]*))?\.json$/;
+
+const exampleStems = readdirSync(examplesDir).filter((d) => statSync(join(examplesDir, d)).isDirectory());
+const examples: Example[] = exampleStems.flatMap((stem) =>
+  readdirSync(join(examplesDir, stem))
+    .filter((f) => f.endsWith(".json"))
+    .sort()
+    .map((file) => {
+      const m = EXAMPLE_NAME.exec(file);
+      if (!m) throw new Error(`bad example file name: ${stem}/${file}`);
+      return { stem, file, def: m[2]!, valid: !m[1], data: readJson(join(examplesDir, stem, file)) };
+    }),
+);
+
+const idOf = (stem: string) => schemaFiles.find((f) => f.stem === stem)?.id;
+const validatorFor = (ex: Pick<Example, "stem" | "def">) => {
+  const id = idOf(ex.stem);
+  if (!id) throw new Error(`no schema file for example directory ${ex.stem}`);
+  const v = ajv.getSchema(`${id}#/$defs/${ex.def}`);
+  if (!v) throw new Error(`no def ${ex.def} in ${ex.stem}.json`);
+  return v;
+};
+
+describe("schemas", () => {
+  it.each(schemaFiles.map((f) => [f.stem, f] as const))("%s.json has the placeholder $id and compiles every def", (_stem, file) => {
+    expect(file.id).toBe(`${SCHEMA_BASE}${file.stem}.json`);
+    expect(file.schema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
+    expect(ajv.getSchema(file.id)).toBeTypeOf("function");
+    for (const def of Object.keys(file.schema.$defs ?? {})) {
+      expect(ajv.getSchema(`${file.id}#/$defs/${def}`), def).toBeTypeOf("function");
+    }
+  });
+
+  it("the vendored ACP schema is registered under its versioned file name", () => {
+    expect(ajv.getSchema(`${SCHEMA_BASE}${ACP_SCHEMA_FILE}#/$defs/SessionUpdate`)).toBeTypeOf("function");
+  });
+});
+
+describe("examples", () => {
+  const valid = examples.filter((e) => e.valid);
+  const invalid = examples.filter((e) => !e.valid);
+
+  it.each(valid.map((e) => [`${e.stem}/${e.file}`, e] as const))("%s is valid", (_name, ex) => {
+    const validate = validatorFor(ex);
+    const ok = validate(ex.data);
+    expect(validate.errors ?? [], JSON.stringify(validate.errors, null, 2)).toEqual([]);
+    expect(ok).toBe(true);
+  });
+
+  it.each(invalid.map((e) => [`${e.stem}/${e.file}`, e] as const))("%s is rejected", (_name, ex) => {
+    const validate = validatorFor(ex);
+    expect(validate(ex.data)).toBe(false);
+    if (process.env.LF_SHOW_INVALID) console.log(ex.file, JSON.stringify(validate.errors));
+  });
+
+  it.each(schemaFiles.map((f) => [f.stem, f] as const))("every top-level def of %s.json has a valid example", (stem, file) => {
+    const covered = new Set(valid.filter((e) => e.stem === stem).map((e) => e.def));
+    expect(rootDefs(file).filter((d) => !covered.has(d))).toEqual([]);
+  });
+
+  it("every example directory names a schema file", () => {
+    expect(exampleStems.filter((s) => !idOf(s))).toEqual([]);
+  });
+});
+
+describe("names", () => {
+  const stream = schemaFiles.find((f) => f.stem === "stream")!.schema;
+  const typeConst = (def: string): string | undefined => stream.$defs[def]?.properties?.type?.const;
+
+  it("MESSAGE_TYPES matches the type const of every *Msg def in stream.json", () => {
+    const msgDefs = Object.keys(stream.$defs).filter((d) => d.endsWith("Msg"));
+    expect(Object.keys(MESSAGE_TYPES).sort()).toEqual(msgDefs.sort());
+    for (const def of msgDefs) expect(MESSAGE_TYPES[def as keyof typeof MESSAGE_TYPES], def).toBe(typeConst(def));
+  });
+
+  it("every *Msg def is a top-level document of stream.json", () => {
+    const roots = new Set(rootDefs(schemaFiles.find((f) => f.stem === "stream")!));
+    expect(Object.keys(MESSAGE_TYPES).filter((d) => !roots.has(d))).toEqual([]);
+  });
+
+  it("TS constants list exactly the schema enums", () => {
+    const common = schemaFiles.find((f) => f.stem === "common")!.schema;
+    expect(Object.keys(ERROR_CODES).sort()).toEqual([...common.$defs.ErrorCode.enum].sort());
+    expect([...WARNING_CODES].sort()).toEqual([...common.$defs.WarningCode.enum].sort());
+    expect([...EVENT_TYPES].sort()).toEqual([...stream.$defs.EventType.enum].sort());
+    const config = schemaFiles.find((f) => f.stem === "config")!.schema;
+    expect(Object.keys(capsFor("free")).sort()).toEqual(Object.keys(config.$defs.Caps.properties).sort());
+    expect(Object.keys(DEFAULTS)).toEqual(expect.arrayContaining(Object.keys(capsFor("paid")).filter((k) => k !== "plan")));
+  });
+
+  it("DEFAULTS and FREE_PLAN_DEFAULTS match the config.md §9 table", () => {
+    const md = readFileSync(join(contractsDir, "config.md"), "utf8");
+    const section = md.split("\n## 9.")[1]!.split("\n## ")[0]!;
+    const want: Record<string, unknown> = {};
+    const free: Record<string, number> = {};
+    for (const line of section.split("\n")) {
+      const cols = line.split("|").map((c) => c.trim());
+      if (cols.length < 6 || !cols[2]!.startsWith("`")) continue;
+      const name = cols[2]!.replaceAll("`", "");
+      const value = cols[3]!;
+      if (value === "—") want[name] = null;
+      else if (value.startsWith("[")) want[name] = JSON.parse(value);
+      else want[name] = /^-?\d+$/.test(value) ? Number(value) : value;
+      if (cols[4] !== "") free[name] = Number(cols[4]);
+    }
+    expect(Object.keys(want).length).toBeGreaterThan(100);
+    expect(DEFAULTS).toEqual(want);
+    expect(FREE_PLAN_DEFAULTS).toEqual(free);
+  });
+});
+
+// contentHash = SHA-256 of the UTF-8 bytes of `data` as the emitter serialized it (stream.md §8.2);
+// the examples use the compact JSON.stringify form.
+describe("event content hashes", () => {
+  const events: { file: string; event: { contentHash: string; data: unknown } }[] = [];
+  const collect = (file: string, node: Json): void => {
+    if (Array.isArray(node)) node.forEach((n) => collect(file, n));
+    else if (node && typeof node === "object") {
+      if (typeof node.eventKey === "string" && typeof node.contentHash === "string" && "data" in node) {
+        events.push({ file, event: node as { contentHash: string; data: unknown } });
+      }
+      Object.values(node).forEach((n) => collect(file, n));
+    }
+  };
+  for (const ex of examples.filter((e) => e.valid)) collect(`${ex.stem}/${ex.file}`, ex.data);
+
+  it("there are events to check", () => expect(events.length).toBeGreaterThan(10));
+  it.each(events.map((e, i) => [`${e.file}#${i}`, e.event] as const))("%s", (_name, event) => {
+    const digest = createHash("sha256").update(JSON.stringify(event.data), "utf8").digest("hex");
+    expect(event.contentHash).toBe(digest);
+  });
+});
+
+// enc (state.md §16): a reference implementation checks the normative vectors in
+// examples/state/EncVectors.json, so the vectors stay self-consistent.
+describe("enc vectors", () => {
+  const name = (input: string): string => {
+    let out = "";
+    for (let i = 0; i < input.length; i++) out += /[A-Za-z0-9]/.test(input[i]!) ? input[i] : "-";
+    return out;
+  };
+  const enc = (input: string): string => {
+    const n = name(input);
+    if (n.length <= 200) return n;
+    let h = 0;
+    for (let i = 0; i < input.length; i++) h = (Math.imul(h, 31) + input.charCodeAt(i)) | 0;
+    return `${n.slice(0, 200)}-${Math.abs(h).toString(36)}`;
+  };
+  const fallback = (input: string): string =>
+    `${name(input).slice(0, 126)}-${createHash("sha256").update(input, "utf8").digest("hex").slice(0, 16)}`;
+  const vectors: { name: string; input: string; output: string; linuxFallback?: string }[] = readJson(
+    join(examplesDir, "state", "EncVectors.json"),
+  ).vectors;
+
+  it("covers the required cases", () =>
+    expect(vectors.map((v) => v.name).sort()).toEqual(
+      ["e-acute-nfc", "e-acute-nfd", "emoji-non-bmp", "hash-min-int32", "long-ascii-250", "short"].sort(),
+    ));
+  it.each(vectors.map((v) => [v.name, v] as const))("%s", (_n, v) => {
+    expect(enc(v.input)).toBe(v.output);
+    if (v.output.length > 143) expect(fallback(v.input)).toBe(v.linuxFallback);
+    else expect(v.linuxFallback).toBeUndefined();
+  });
+});
+
+// state.md §10.3 and §10.4: the constants equal the normative example; the same cases run in Go.
+describe("path rules", () => {
+  it("PATH_RULES equals examples/state/PathRules.json", () =>
+    expect(PATH_RULES).toEqual(readJson(join(examplesDir, "state", "PathRules.json"))));
+  it.each([
+    [".env", true, false],
+    ["app/.env.local", true, false],
+    [".env.example", false, false],
+    ["sub/.aws/config", true, false],
+    ["x/.git/hooks/pre-commit", true, true],
+    ["notes/task-sk.md", false, false],
+    [".git/config", false, true],
+    ["lib/.git/objects/ab/cdef", false, false],
+    [".git/HEAD", false, false],
+    [".claude/settings.json", false, true],
+    [".claude/memory/notes.md", false, true],
+    ["pkg/.claude/agents/x/memory/m.md", false, true],
+    [".claude/skills/memory/SKILL.md", false, true],
+    [".claude/agent-memory/reviewer/MEMORY.md", false, false],
+    [".mcp.json", false, true],
+    ["src/.vscode/tasks.json", false, true],
+    ["CLAUDE.md", false, false],
+  ] as const)("%s", (path, neverSynced, prot) => {
+    expect(isNeverSynced(path)).toBe(neverSynced);
+    expect(isProtected(path)).toBe(prot);
+  });
+});

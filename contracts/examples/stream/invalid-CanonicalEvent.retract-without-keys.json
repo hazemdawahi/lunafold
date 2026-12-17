@@ -1,0 +1,10 @@
+{
+  "seq": 118,
+  "eventKey": "retract:01m9zm56h8wy8eb36fp69aq5pb",
+  "type": "retract",
+  "ts": 1797431405000,
+  "contentHash": "37ba22d3e577979dd748f3102e8372b00432de9946d478b28271692d6184b452",
+  "data": { "eventKeys": [], "reason": "transcript_rewritten" },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 4
+}

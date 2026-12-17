@@ -1,0 +1,105 @@
+// In-memory file system: setup never touches real paths in the end-to-end tests.
+import { dirname, join } from "node:path";
+import type { FileStat, Fs } from "../../src/io/types.ts";
+
+export interface FakeFile {
+  data: Uint8Array;
+  mode: number;
+}
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+export class FakeFs implements Fs {
+  files = new Map<string, FakeFile>();
+  dirs = new Map<string, number>([["/", 0o755]]);
+  writes: string[] = [];
+  private seq = 0;
+
+  isDir(path: string): boolean {
+    if (this.dirs.has(path)) return true;
+    const prefix = path.endsWith("/") ? path : `${path}/`;
+    for (const k of this.files.keys()) if (k.startsWith(prefix)) return true;
+    for (const k of this.dirs.keys()) if (k.startsWith(prefix)) return true;
+    return false;
+  }
+
+  mkdirSync(path: string, mode = 0o755): void {
+    let p = path;
+    while (p !== "/" && !this.dirs.has(p)) {
+      this.dirs.set(p, p === path ? mode : 0o755);
+      p = dirname(p);
+    }
+    this.dirs.set(path, mode);
+  }
+
+  writeSync(path: string, data: string | Uint8Array, mode = 0o644): void {
+    this.mkdirSync(dirname(path), this.dirs.get(dirname(path)) ?? 0o755);
+    this.files.set(path, { data: typeof data === "string" ? enc.encode(data) : data, mode });
+  }
+
+  text(path: string): string | null {
+    const f = this.files.get(path);
+    return f === undefined ? null : dec.decode(f.data);
+  }
+
+  /** Every file's content as text, for "no secret on disk" checks. */
+  /** Every file's path and text; files under `skipDir` (the package itself) left out. */
+  allText(skipDir?: string): string {
+    return [...this.files.entries()]
+      .filter(([k]) => skipDir === undefined || !k.startsWith(`${skipDir}/`))
+      .map(([k, f]) => `${k}\n${dec.decode(f.data)}`)
+      .join("\n");
+  }
+
+  async readText(path: string) {
+    return this.text(path);
+  }
+  async readBytes(path: string) {
+    return this.files.get(path)?.data ?? null;
+  }
+  async writeFileAtomic(path: string, data: string | Uint8Array, mode: number) {
+    if (!this.isDir(dirname(path))) throw Object.assign(new Error(`ENOENT: ${dirname(path)}`), { code: "ENOENT" });
+    this.writes.push(path);
+    this.files.set(path, { data: typeof data === "string" ? enc.encode(data) : new Uint8Array(data), mode });
+  }
+  async createExclusive(path: string, data: string, mode: number) {
+    if (this.files.has(path)) return false;
+    await this.writeFileAtomic(path, data, mode);
+    return true;
+  }
+  async mkdir(path: string, mode: number) {
+    this.mkdirSync(path, mode);
+  }
+  async remove(path: string) {
+    const prefix = `${path}/`;
+    for (const k of [...this.files.keys()]) if (k === path || k.startsWith(prefix)) this.files.delete(k);
+    for (const k of [...this.dirs.keys()]) if (k === path || k.startsWith(prefix)) this.dirs.delete(k);
+  }
+  async stat(path: string): Promise<FileStat | null> {
+    const f = this.files.get(path);
+    if (f) return { isFile: true, isDirectory: false, mode: f.mode, size: f.data.byteLength };
+    if (this.isDir(path)) return { isFile: false, isDirectory: true, mode: this.dirs.get(path) ?? 0o755, size: 0 };
+    return null;
+  }
+  async readdir(path: string) {
+    const prefix = path.endsWith("/") ? path : `${path}/`;
+    const names = new Set<string>();
+    for (const k of [...this.files.keys(), ...this.dirs.keys()]) {
+      if (k.startsWith(prefix) && k.length > prefix.length) names.add(k.slice(prefix.length).split("/")[0] as string);
+    }
+    return [...names];
+  }
+  async mkdtemp(prefix: string) {
+    const dir = `${prefix}${String(++this.seq).padStart(6, "0")}`;
+    this.mkdirSync(dir, 0o700);
+    return dir;
+  }
+  async copyDir(src: string, dst: string) {
+    const prefix = `${src}/`;
+    for (const [k, f] of [...this.files.entries()]) {
+      if (k.startsWith(prefix)) this.writeSync(join(dst, k.slice(prefix.length)), f.data, f.mode);
+    }
+    this.mkdirSync(dst);
+  }
+}

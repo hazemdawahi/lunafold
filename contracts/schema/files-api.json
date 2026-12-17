@@ -1,0 +1,602 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/files-api.json",
+  "title": "Lunafold HTTP API bodies (files-api.md; names in files-api.md §16)",
+  "anyOf": [
+    { "$ref": "#/$defs/SpacesResponse" }, { "$ref": "#/$defs/Space" }, { "$ref": "#/$defs/CreateSpaceRequest" }, { "$ref": "#/$defs/UpdateSpaceRequest" },
+    { "$ref": "#/$defs/BlobsMissingRequest" }, { "$ref": "#/$defs/BlobsMissingResponse" }, { "$ref": "#/$defs/BlobPutResponse" },
+    { "$ref": "#/$defs/BlobBatchManifest" }, { "$ref": "#/$defs/BlobBatchResponse" },
+    { "$ref": "#/$defs/IndexPage" }, { "$ref": "#/$defs/EntriesPage" }, { "$ref": "#/$defs/LocksResponse" },
+    { "$ref": "#/$defs/CreateLockRequest" }, { "$ref": "#/$defs/RefreshLockRequest" }, { "$ref": "#/$defs/ConflictsPage" },
+    { "$ref": "#/$defs/GuardsResponse" }, { "$ref": "#/$defs/GuardConfirmResponse" }, { "$ref": "#/$defs/GuardRejectResponse" },
+    { "$ref": "#/$defs/SessionsPage" }, { "$ref": "#/$defs/UpdateSessionRequest" }, { "$ref": "#/$defs/CreateSessionRequest" },
+    { "$ref": "#/$defs/SessionRequest" }, { "$ref": "#/$defs/EventsPage" }, { "$ref": "#/$defs/EventKeysPage" },
+    { "$ref": "#/$defs/ResumeSessionResponse" }, { "$ref": "#/$defs/PromptRequest" }, { "$ref": "#/$defs/PromptResponse" },
+    { "$ref": "#/$defs/CancelResponse" }, { "$ref": "#/$defs/SessionActionResponse" }, { "$ref": "#/$defs/BringBackUnchangedResponse" },
+    { "$ref": "#/$defs/PermissionAnswerRequest" }, { "$ref": "#/$defs/ElicitationAnswerRequest" }, { "$ref": "#/$defs/AnswerResponse" },
+    { "$ref": "#/$defs/Device" }, { "$ref": "#/$defs/DevicesResponse" }, { "$ref": "#/$defs/CreateDeviceRequest" },
+    { "$ref": "#/$defs/DeviceTokenResponse" }, { "$ref": "#/$defs/UpdateDeviceRequest" }, { "$ref": "#/$defs/TokenResponse" },
+    { "$ref": "#/$defs/CreateEnrollmentCodeRequest" }, { "$ref": "#/$defs/EnrollmentCodeResponse" }, { "$ref": "#/$defs/EnrollRequest" },
+    { "$ref": "#/$defs/EnrollResponse" }, { "$ref": "#/$defs/MachineStatus" }, { "$ref": "#/$defs/MachineSizesResponse" },
+    { "$ref": "#/$defs/MachineStopRequest" }, { "$ref": "#/$defs/MachineResizeRequest" }, { "$ref": "#/$defs/ModeResponse" },
+    { "$ref": "#/$defs/SetModeRequest" }, { "$ref": "#/$defs/DeploymentStatus" }, { "$ref": "#/$defs/HealthResponse" },
+    { "$ref": "#/$defs/BootstrapRequest" }, { "$ref": "#/$defs/BootstrapResponse" }, { "$ref": "#/$defs/SetupCodeResponse" },
+    { "$ref": "#/$defs/AdminTokenResponse" }, { "$ref": "#/$defs/RegisterOptionsRequest" }, { "$ref": "#/$defs/RegisterOptionsResponse" },
+    { "$ref": "#/$defs/RegisterVerifyRequest" }, { "$ref": "#/$defs/RegisterVerifyResponse" }, { "$ref": "#/$defs/LoginOptionsResponse" },
+    { "$ref": "#/$defs/LoginVerifyRequest" }, { "$ref": "#/$defs/WebSessionResponse" }, { "$ref": "#/$defs/MeResponse" },
+    { "$ref": "#/$defs/PasskeysResponse" }, { "$ref": "#/$defs/UpdatePasskeyRequest" }, { "$ref": "#/$defs/WebSessionsResponse" },
+    { "$ref": "#/$defs/AppPasswordsResponse" }, { "$ref": "#/$defs/CreateAppPasswordRequest" }, { "$ref": "#/$defs/CreateAppPasswordResponse" },
+    { "$ref": "#/$defs/BlobBatchGetRequest" }, { "$ref": "#/$defs/PurgeRequest" }, { "$ref": "#/$defs/PurgeResponse" },
+    { "$ref": "#/$defs/LoginOptionsRequest" }, { "$ref": "#/$defs/AdminTokenRequestCreateRequest" }, { "$ref": "#/$defs/AdminTokenRequest" },
+    { "$ref": "#/$defs/AdminTokenRequestApproveRequest" }
+  ],
+  "$defs": {
+    "Cursor": { "type": ["string", "null"], "description": "opaque; null at the end" },
+
+    "Space": {
+      "type": "object",
+      "required": ["spaceId", "name", "davName", "caseInsensitive", "createdAt", "headSeq", "trackedFiles", "totalBytes"],
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "name": { "$ref": "common.json#/$defs/DisplayName" },
+        "davName": { "$ref": "#/$defs/DavName" },
+        "caseInsensitive": { "type": "boolean" },
+        "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "headSeq": { "$ref": "common.json#/$defs/Seq" },
+        "trackedFiles": { "$ref": "common.json#/$defs/Count" },
+        "totalBytes": { "$ref": "common.json#/$defs/Bytes" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DavName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$" },
+    "SpacesResponse": { "type": "object", "required": ["spaces"], "properties": { "spaces": { "type": "array", "items": { "$ref": "#/$defs/Space" } } }, "unevaluatedProperties": false },
+    "CreateSpaceRequest": {
+      "type": "object", "required": ["name"],
+      "properties": { "name": { "$ref": "common.json#/$defs/DisplayName" }, "davName": { "$ref": "#/$defs/DavName" }, "caseInsensitive": { "type": "boolean", "default": true } },
+      "unevaluatedProperties": false
+    },
+    "UpdateSpaceRequest": {
+      "type": "object",
+      "properties": { "name": { "$ref": "common.json#/$defs/DisplayName" }, "davName": { "$ref": "#/$defs/DavName" } },
+      "unevaluatedProperties": false
+    },
+
+    "BlobsMissingRequest": {
+      "type": "object", "required": ["sha256s"],
+      "properties": { "sha256s": { "type": "array", "minItems": 1, "maxItems": 1000, "items": { "$ref": "common.json#/$defs/Sha256" } } },
+      "unevaluatedProperties": false
+    },
+    "BlobBatchGetRequest": {
+      "description": "POST /v1/blobs/batch-get (files-api.md §5); at most blobBatchMaxCount hashes",
+      "type": "object", "required": ["sha256s"],
+      "properties": { "sha256s": { "type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/Sha256" } } },
+      "unevaluatedProperties": false
+    },
+    "PurgeRequest": {
+      "type": "object", "required": ["paths", "idempotencyKey"],
+      "properties": {
+        "paths": { "type": "array", "minItems": 1, "maxItems": 1000, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/RelPath" } },
+        "idempotencyKey": { "$ref": "common.json#/$defs/IdempotencyKey" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PurgeResponse": {
+      "type": "object", "required": ["purgedVersions", "seq"],
+      "properties": { "purgedVersions": { "$ref": "common.json#/$defs/Count" }, "seq": { "type": ["integer", "null"], "minimum": 1 } },
+      "unevaluatedProperties": false
+    },
+    "LoginOptionsRequest": {
+      "type": "object",
+      "properties": { "stepUp": { "const": true } },
+      "unevaluatedProperties": false
+    },
+    "AdminTokenRequestCreateRequest": {
+      "type": "object", "required": ["purpose"],
+      "properties": { "purpose": { "type": "string", "minLength": 1, "maxLength": 80 } },
+      "unevaluatedProperties": false
+    },
+    "AdminTokenRequestApproveRequest": {
+      "type": "object", "required": ["userCode"],
+      "properties": { "userCode": { "type": "string", "pattern": "^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$" } },
+      "unevaluatedProperties": false
+    },
+    "AdminTokenRequest": {
+      "description": "device-authorization style admin token request (auth.md §4.1)",
+      "type": "object",
+      "required": ["requestId", "deviceId", "purpose", "verifyUrl", "state", "createdAt", "expiresAt"],
+      "properties": {
+        "requestId": { "type": "string", "pattern": "^atr_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "userCode": { "description": "only for the requesting laptop; a web read never carries it (the owner types it)", "type": "string", "pattern": "^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$" },
+        "verifyUrl": { "type": "string", "pattern": "^https://[^/?#]+/approve#atr_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+        "state": { "enum": ["pending", "approved", "delivered", "denied", "expired"] },
+        "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "token": { "$ref": "auth.json#/$defs/AdminToken" },
+        "tokenExpiresAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "dependentRequired": { "token": ["tokenExpiresAt"], "tokenExpiresAt": ["token"] },
+      "allOf": [
+        { "if": { "properties": { "state": { "const": "delivered" } }, "required": ["state"] }, "else": { "properties": { "token": false, "tokenExpiresAt": false } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "BlobsMissingResponse": {
+      "type": "object", "required": ["missing"],
+      "properties": { "missing": { "type": "array", "items": { "$ref": "common.json#/$defs/Sha256" } } },
+      "unevaluatedProperties": false
+    },
+    "BlobPutResponse": {
+      "type": "object", "required": ["sha256", "size", "existed"],
+      "properties": { "sha256": { "$ref": "common.json#/$defs/Sha256" }, "size": { "type": "integer", "minimum": 1, "maximum": 4194304 }, "existed": { "type": "boolean" } },
+      "unevaluatedProperties": false
+    },
+    "BlobBatchItem": {
+      "type": "object", "required": ["sha256", "size"],
+      "properties": { "sha256": { "$ref": "common.json#/$defs/Sha256" }, "size": { "type": "integer", "minimum": 1, "maximum": 1048576 } },
+      "unevaluatedProperties": false
+    },
+    "BlobBatchManifest": {
+      "description": "JSON manifest inside an application/vnd.lunafold.blob-batch body (files-api.md §5)",
+      "type": "object", "required": ["items"],
+      "properties": { "items": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/BlobBatchItem" } } },
+      "unevaluatedProperties": false
+    },
+    "BlobBatchResult": {
+      "type": "object", "required": ["sha256", "status"],
+      "properties": { "sha256": { "$ref": "common.json#/$defs/Sha256" }, "status": { "enum": ["stored", "existed", "digest_mismatch"] } },
+      "unevaluatedProperties": false
+    },
+    "BlobBatchResponse": {
+      "type": "object", "required": ["results"],
+      "properties": { "results": { "type": "array", "items": { "$ref": "#/$defs/BlobBatchResult" } } },
+      "unevaluatedProperties": false
+    },
+
+    "IndexPage": {
+      "type": "object", "required": ["asOfSeq", "entries", "nextCursor"],
+      "properties": {
+        "asOfSeq": { "$ref": "common.json#/$defs/Seq" },
+        "entries": { "type": "array", "items": { "$ref": "state.json#/$defs/EntryWithChunks" } },
+        "nextCursor": { "$ref": "#/$defs/Cursor" }
+      },
+      "unevaluatedProperties": false
+    },
+    "EntriesPage": {
+      "type": "object", "required": ["dir", "entries", "locks", "nextCursor"],
+      "properties": {
+        "dir": { "$ref": "state.json#/$defs/Entry" },
+        "entries": { "type": "array", "items": { "$ref": "state.json#/$defs/Entry" } },
+        "locks": { "type": "array", "items": { "$ref": "state.json#/$defs/Lock" } },
+        "nextCursor": { "$ref": "#/$defs/Cursor" }
+      },
+      "unevaluatedProperties": false
+    },
+    "LocksResponse": { "type": "object", "required": ["locks"], "properties": { "locks": { "type": "array", "items": { "$ref": "state.json#/$defs/Lock" } } }, "unevaluatedProperties": false },
+    "CreateLockRequest": {
+      "type": "object", "required": ["path", "reason"],
+      "properties": {
+        "path": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "depth": { "$ref": "state.json#/$defs/LockDepth" },
+        "scope": { "$ref": "state.json#/$defs/LockScope" },
+        "reason": { "enum": ["open_in_app", "uploading", "agent_writing", "user", "editing"] },
+        "informational": { "type": "boolean" },
+        "timeoutS": { "type": "integer", "minimum": 1, "maximum": 3600 }
+      },
+      "if": { "properties": { "reason": { "const": "editing" } }, "required": ["reason"] },
+      "then": { "properties": { "informational": { "const": true } } },
+      "unevaluatedProperties": false
+    },
+    "RefreshLockRequest": {
+      "type": "object",
+      "properties": { "timeoutS": { "type": "integer", "minimum": 1, "maximum": 3600 } },
+      "unevaluatedProperties": false
+    },
+    "ConflictsPage": {
+      "type": "object", "required": ["items", "nextCursor"],
+      "properties": { "items": { "type": "array", "items": { "$ref": "state.json#/$defs/Entry" } }, "nextCursor": { "$ref": "#/$defs/Cursor" } },
+      "unevaluatedProperties": false
+    },
+    "GuardsResponse": { "type": "object", "required": ["guards"], "properties": { "guards": { "type": "array", "items": { "$ref": "state.json#/$defs/GuardConfirmation" } } }, "unevaluatedProperties": false },
+    "GuardConfirmResponse": {
+      "type": "object", "required": ["guard", "result"],
+      "properties": { "guard": { "$ref": "state.json#/$defs/GuardConfirmation" }, "result": { "$ref": "state.json#/$defs/CommitResult" } },
+      "unevaluatedProperties": false
+    },
+    "GuardRejectResponse": { "type": "object", "required": ["guard"], "properties": { "guard": { "$ref": "state.json#/$defs/GuardConfirmation" } }, "unevaluatedProperties": false },
+
+    "SessionsPage": {
+      "type": "object", "required": ["sessions", "nextCursor"],
+      "properties": { "sessions": { "type": "array", "items": { "$ref": "stream.json#/$defs/SessionSummary" } }, "nextCursor": { "$ref": "#/$defs/Cursor" } },
+      "unevaluatedProperties": false
+    },
+    "UpdateSessionRequest": {
+      "type": "object",
+      "properties": {
+        "title": { "anyOf": [ { "type": "string", "minLength": 1, "maxLength": 200 }, { "type": "null" } ] },
+        "archived": { "type": "boolean" },
+        "pinned": { "type": "boolean" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CreateSessionRequest": {
+      "type": "object", "required": ["idempotencyKey", "agent", "spaceId", "cwd", "prompt"],
+      "properties": {
+        "idempotencyKey": { "$ref": "common.json#/$defs/IdempotencyKey" },
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "cwd": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "prompt": { "anyOf": [ { "type": "array", "minItems": 1, "items": { "$ref": "stream.json#/$defs/PromptContentBlock" } }, { "type": "null" } ] },
+        "agentModeId": { "type": "string", "minLength": 1 }
+      },
+      "unevaluatedProperties": false
+    },
+    "SessionRequest": {
+      "type": "object", "required": ["requestId", "state", "pausedReason", "sessionId", "error", "createdAt", "updatedAt"],
+      "properties": {
+        "requestId": { "$ref": "common.json#/$defs/SessionRequestId" },
+        "state": { "enum": ["pending", "starting", "created", "failed", "cancelled"] },
+        "pausedReason": { "anyOf": [ { "$ref": "stream.json#/$defs/PausedReason" }, { "type": "null" } ] },
+        "sessionId": { "anyOf": [ { "$ref": "common.json#/$defs/SessionId" }, { "type": "null" } ] },
+        "error": { "anyOf": [ { "$ref": "common.json#/$defs/ErrorBody" }, { "type": "null" } ] },
+        "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "updatedAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "allOf": [
+        { "if": { "properties": { "state": { "const": "created" } }, "required": ["state"] }, "then": { "properties": { "sessionId": { "$ref": "common.json#/$defs/SessionId" } } } },
+        { "if": { "properties": { "state": { "const": "failed" } }, "required": ["state"] }, "then": { "properties": { "error": { "$ref": "common.json#/$defs/ErrorBody" } } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "EventsPage": {
+      "type": "object", "required": ["events", "firstSeq", "lastSeq", "hasMoreBefore", "hasMoreAfter"],
+      "properties": {
+        "events": { "type": "array", "items": { "$ref": "stream.json#/$defs/CanonicalEvent" } },
+        "firstSeq": { "$ref": "common.json#/$defs/Seq" },
+        "lastSeq": { "$ref": "common.json#/$defs/Seq" },
+        "hasMoreBefore": { "type": "boolean" },
+        "hasMoreAfter": { "type": "boolean" }
+      },
+      "unevaluatedProperties": false
+    },
+    "EventKeyInfo": {
+      "type": "object", "required": ["eventKey", "seq", "contentHash", "retracted"],
+      "properties": {
+        "eventKey": { "$ref": "stream.json#/$defs/EventKey" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "contentHash": { "$ref": "common.json#/$defs/Sha256" },
+        "retracted": { "type": "boolean" }
+      },
+      "unevaluatedProperties": false
+    },
+    "EventKeysPage": {
+      "type": "object", "required": ["keys", "nextCursor"],
+      "properties": { "keys": { "type": "array", "items": { "$ref": "#/$defs/EventKeyInfo" } }, "nextCursor": { "$ref": "#/$defs/Cursor" } },
+      "unevaluatedProperties": false
+    },
+    "ResumeSessionResponse": {
+      "type": "object", "required": ["session", "uploadRequested"],
+      "properties": { "session": { "$ref": "stream.json#/$defs/SessionSummary" }, "uploadRequested": { "type": "boolean" } },
+      "unevaluatedProperties": false
+    },
+    "PromptRequest": {
+      "type": "object", "required": ["idempotencyKey", "content"],
+      "properties": {
+        "idempotencyKey": { "$ref": "common.json#/$defs/IdempotencyKey" },
+        "content": { "type": "array", "minItems": 1, "items": { "$ref": "stream.json#/$defs/PromptContentBlock" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "PromptResponse": {
+      "type": "object", "required": ["prompt", "position"],
+      "properties": { "prompt": { "$ref": "stream.json#/$defs/QueuedPrompt" }, "position": { "type": "integer", "minimum": 0 } },
+      "unevaluatedProperties": false
+    },
+    "CancelResponse": { "type": "object", "required": ["sent"], "properties": { "sent": { "type": "boolean" } }, "unevaluatedProperties": false },
+    "SessionActionResponse": {
+      "description": "202 answer of bring-back and retry",
+      "type": "object", "required": ["session"],
+      "properties": { "session": { "$ref": "stream.json#/$defs/SessionSummary" } },
+      "unevaluatedProperties": false
+    },
+    "BringBackUnchangedResponse": { "type": "object", "required": ["changed"], "properties": { "changed": { "const": false } }, "unevaluatedProperties": false },
+    "SelectedOutcome": {
+      "type": "object", "required": ["outcome", "optionId"],
+      "properties": { "outcome": { "const": "selected" }, "optionId": { "type": "string", "minLength": 1 } },
+      "unevaluatedProperties": false
+    },
+    "PermissionAnswerRequest": { "type": "object", "required": ["outcome"], "properties": { "outcome": { "$ref": "#/$defs/SelectedOutcome" } }, "unevaluatedProperties": false },
+    "ElicitationAnswer": {
+      "oneOf": [
+        { "type": "object", "required": ["action", "content"], "properties": { "action": { "const": "accept" }, "content": { "type": "object" } }, "additionalProperties": false },
+        { "type": "object", "required": ["action"], "properties": { "action": { "const": "decline" } }, "additionalProperties": false },
+        { "type": "object", "required": ["action"], "properties": { "action": { "const": "cancel" } }, "additionalProperties": false }
+      ]
+    },
+    "ElicitationAnswerRequest": { "type": "object", "required": ["response"], "properties": { "response": { "$ref": "#/$defs/ElicitationAnswer" } }, "unevaluatedProperties": false },
+    "AnswerResponse": { "type": "object", "required": ["resolved"], "properties": { "resolved": { "const": true } }, "unevaluatedProperties": false },
+
+    "Presence": { "enum": ["online", "sleeping", "offline"] },
+    "Device": {
+      "type": "object",
+      "required": ["deviceId", "kind", "name", "primary", "createdAt", "lastSeenAt", "presence", "appVersion", "os", "arch", "agents", "claudeCodeVersion", "revokedAt"],
+      "properties": {
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
+        "kind": { "$ref": "common.json#/$defs/DeviceKind" },
+        "name": { "$ref": "common.json#/$defs/DeviceName" },
+        "primary": { "type": "boolean" },
+        "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "lastSeenAt": { "type": ["integer", "null"], "minimum": 0 },
+        "presence": { "$ref": "#/$defs/Presence" },
+        "appVersion": { "anyOf": [ { "$ref": "common.json#/$defs/Semver" }, { "type": "null" } ] },
+        "os": { "anyOf": [ { "$ref": "common.json#/$defs/Os" }, { "type": "null" } ] },
+        "arch": { "anyOf": [ { "$ref": "common.json#/$defs/Arch" }, { "type": "null" } ] },
+        "agents": { "type": "array", "items": { "$ref": "agents.json#/$defs/AgentAuthStatus" } },
+        "claudeCodeVersion": { "anyOf": [ { "$ref": "common.json#/$defs/Semver" }, { "type": "null" } ] },
+        "revokedAt": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "unevaluatedProperties": false
+    },
+    "DevicesResponse": { "type": "object", "required": ["devices"], "properties": { "devices": { "type": "array", "items": { "$ref": "#/$defs/Device" } } }, "unevaluatedProperties": false },
+    "CreateDeviceRequest": {
+      "type": "object", "required": ["kind", "name"],
+      "properties": { "kind": { "$ref": "common.json#/$defs/DeviceKind" }, "name": { "$ref": "common.json#/$defs/DeviceName" } },
+      "unevaluatedProperties": false
+    },
+    "DeviceTokenResponse": {
+      "type": "object", "required": ["device", "token"],
+      "properties": { "device": { "$ref": "#/$defs/Device" }, "token": { "$ref": "auth.json#/$defs/DeviceToken" } },
+      "unevaluatedProperties": false
+    },
+    "UpdateDeviceRequest": { "type": "object", "properties": { "name": { "$ref": "common.json#/$defs/DeviceName" } }, "unevaluatedProperties": false },
+    "TokenResponse": { "type": "object", "required": ["token"], "properties": { "token": { "$ref": "auth.json#/$defs/DeviceToken" } }, "unevaluatedProperties": false },
+    "AdminTokenResponse": { "type": "object", "required": ["token"], "properties": { "token": { "$ref": "auth.json#/$defs/AdminToken" } }, "unevaluatedProperties": false },
+    "CreateEnrollmentCodeRequest": {
+      "type": "object", "required": ["kind", "name"],
+      "properties": { "kind": { "const": "machine" }, "name": { "$ref": "common.json#/$defs/DeviceName" } },
+      "unevaluatedProperties": false
+    },
+    "EnrollmentCodeResponse": {
+      "type": "object", "required": ["code", "expiresAt"],
+      "properties": { "code": { "$ref": "auth.json#/$defs/EnrollmentCode" }, "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" } },
+      "unevaluatedProperties": false
+    },
+    "EnrollRequest": {
+      "type": "object", "required": ["code", "appVersion", "os", "arch"],
+      "properties": {
+        "code": { "$ref": "auth.json#/$defs/EnrollmentCode" },
+        "appVersion": { "$ref": "common.json#/$defs/Semver" },
+        "os": { "$ref": "common.json#/$defs/Os" },
+        "arch": { "$ref": "common.json#/$defs/Arch" }
+      },
+      "unevaluatedProperties": false
+    },
+    "EnrollResponse": {
+      "type": "object", "required": ["deploymentId", "device", "token"],
+      "properties": { "deploymentId": { "$ref": "common.json#/$defs/DeploymentId" }, "device": { "$ref": "#/$defs/Device" }, "token": { "$ref": "auth.json#/$defs/DeviceToken" } },
+      "unevaluatedProperties": false
+    },
+
+    "MachineState": { "enum": ["not_configured", "stopped", "starting", "ready", "draining", "stopping", "failed", "offline"] },
+    "MachineRetry": {
+      "type": "object", "required": ["attempt", "nextAt"],
+      "properties": { "attempt": { "type": "integer", "minimum": 1 }, "nextAt": { "$ref": "common.json#/$defs/TimestampMs" } },
+      "unevaluatedProperties": false
+    },
+    "MachineStatus": {
+      "type": "object",
+      "required": ["provider", "state", "size", "region", "deviceId", "image", "claudeCodeVersion", "startedAt", "lastError", "retry", "alwaysOn"],
+      "properties": {
+        "provider": { "enum": ["fly", "own", "local", "none"] },
+        "state": { "$ref": "#/$defs/MachineState" },
+        "size": { "anyOf": [ { "$ref": "machine.json#/$defs/SizeOption" }, { "type": "null" } ] },
+        "region": { "type": ["string", "null"] },
+        "deviceId": { "anyOf": [ { "$ref": "common.json#/$defs/DeviceId" }, { "type": "null" } ] },
+        "image": { "type": ["string", "null"] },
+        "claudeCodeVersion": { "anyOf": [ { "$ref": "common.json#/$defs/Semver" }, { "type": "null" } ] },
+        "startedAt": { "type": ["integer", "null"], "minimum": 0 },
+        "lastError": { "anyOf": [ { "$ref": "common.json#/$defs/ErrorBody" }, { "type": "null" } ] },
+        "retry": { "anyOf": [ { "$ref": "#/$defs/MachineRetry" }, { "type": "null" } ] },
+        "alwaysOn": { "type": "boolean" },
+        "usageToday": { "$ref": "#/$defs/MachineUsage" }
+      },
+      "unevaluatedProperties": false
+    },
+    "MachineSizesResponse": {
+      "type": "object", "required": ["sizes", "current"],
+      "properties": { "sizes": { "type": "array", "items": { "$ref": "machine.json#/$defs/SizeOption" } }, "current": { "$ref": "machine.json#/$defs/SizeId" } },
+      "unevaluatedProperties": false
+    },
+    "MachineStopRequest": { "type": "object", "properties": { "force": { "type": "boolean" } }, "unevaluatedProperties": false },
+    "MachineResizeRequest": {
+      "type": "object", "required": ["size"],
+      "properties": { "size": { "$ref": "machine.json#/$defs/SizeId" }, "force": { "type": "boolean" } },
+      "unevaluatedProperties": false
+    },
+
+    "ModeResponse": {
+      "type": "object", "required": ["mode", "changedAt"],
+      "properties": { "mode": { "$ref": "config.json#/$defs/Mode" }, "changedAt": { "$ref": "common.json#/$defs/TimestampMs" } },
+      "unevaluatedProperties": false
+    },
+    "SetModeRequest": { "type": "object", "required": ["mode"], "properties": { "mode": { "$ref": "config.json#/$defs/Mode" } }, "unevaluatedProperties": false },
+    "NamespaceHead": {
+      "type": "object", "required": ["namespace", "headSeq", "trackedFiles", "totalBytes"],
+      "properties": {
+        "namespace": { "$ref": "common.json#/$defs/NamespaceId" },
+        "headSeq": { "$ref": "common.json#/$defs/Seq" },
+        "trackedFiles": { "$ref": "common.json#/$defs/Count" },
+        "totalBytes": { "$ref": "common.json#/$defs/Bytes" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SyncOverview": {
+      "type": "object", "required": ["namespaces"],
+      "properties": { "namespaces": { "type": "array", "items": { "$ref": "#/$defs/NamespaceHead" } } },
+      "unevaluatedProperties": false
+    },
+    "SessionCounts": {
+      "type": "object", "required": ["total", "running", "awaitingPermission", "paused", "error"],
+      "properties": {
+        "total": { "$ref": "common.json#/$defs/Count" },
+        "running": { "$ref": "common.json#/$defs/Count" },
+        "awaitingPermission": { "$ref": "common.json#/$defs/Count" },
+        "paused": { "$ref": "common.json#/$defs/Count" },
+        "error": { "$ref": "common.json#/$defs/Count" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DeploymentStatus": {
+      "type": "object",
+      "required": ["deploymentId", "routerVersion", "protocol", "serverTime", "mode", "settings", "caps", "devices", "machine", "spaces", "sync", "guards", "sessions", "warnings"],
+      "properties": {
+        "deploymentId": { "$ref": "common.json#/$defs/DeploymentId" },
+        "routerVersion": { "$ref": "common.json#/$defs/Semver" },
+        "protocol": { "const": 1 },
+        "serverTime": { "$ref": "common.json#/$defs/TimestampMs" },
+        "mode": { "$ref": "config.json#/$defs/Mode" },
+        "settings": { "$ref": "config.json#/$defs/Settings" },
+        "caps": { "$ref": "config.json#/$defs/Caps" },
+        "devices": { "type": "array", "items": { "$ref": "#/$defs/Device" } },
+        "machine": { "$ref": "#/$defs/MachineStatus" },
+        "spaces": { "type": "array", "items": { "$ref": "#/$defs/Space" } },
+        "sync": { "$ref": "#/$defs/SyncOverview" },
+        "guards": { "type": "array", "items": { "$ref": "state.json#/$defs/GuardConfirmation" } },
+        "sessions": { "$ref": "#/$defs/SessionCounts" },
+        "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "HealthResponse": {
+      "description": "version and durableObject only for authenticated callers (files-api.md §14.2)",
+      "type": "object", "required": ["ok"],
+      "properties": { "ok": { "const": true }, "version": { "$ref": "common.json#/$defs/Semver" }, "durableObject": { "const": "ok" } },
+      "dependentRequired": { "version": ["durableObject"], "durableObject": ["version"] },
+      "unevaluatedProperties": false
+    },
+    "MachineUsage": {
+      "description": "UTC-day usage counted against machineDailyRunMaxS and apiSpendDailyMaxUsd (modes.md §11)",
+      "type": "object", "required": ["day", "runS", "apiCostUsd"],
+      "properties": {
+        "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "runS": { "type": "integer", "minimum": 0 },
+        "apiCostUsd": { "type": "number", "minimum": 0 }
+      },
+      "unevaluatedProperties": false
+    },
+
+    "BootstrapLaptop": {
+      "type": "object", "required": ["name", "appVersion", "os", "arch"],
+      "properties": {
+        "name": { "$ref": "common.json#/$defs/DeviceName" },
+        "appVersion": { "$ref": "common.json#/$defs/Semver" },
+        "os": { "$ref": "common.json#/$defs/Os" },
+        "arch": { "$ref": "common.json#/$defs/Arch" }
+      },
+      "unevaluatedProperties": false
+    },
+    "BootstrapSpace": {
+      "type": "object", "required": ["name", "caseInsensitive"],
+      "properties": { "name": { "$ref": "common.json#/$defs/DisplayName" }, "caseInsensitive": { "type": "boolean" } },
+      "unevaluatedProperties": false
+    },
+    "BootstrapMachine": {
+      "type": "object", "required": ["provider", "name"],
+      "properties": { "provider": { "enum": ["fly", "own", "none"] }, "name": { "$ref": "common.json#/$defs/DeviceName" } },
+      "unevaluatedProperties": false
+    },
+    "BootstrapRequest": {
+      "description": "POST /v1/bootstrap; with recover: true only laptop is read (auth.md §6)",
+      "type": "object", "required": ["laptop"],
+      "properties": {
+        "laptop": { "$ref": "#/$defs/BootstrapLaptop" },
+        "space": { "$ref": "#/$defs/BootstrapSpace" },
+        "machine": { "$ref": "#/$defs/BootstrapMachine" },
+        "recover": { "type": "boolean" }
+      },
+      "if": { "properties": { "recover": { "const": true } }, "required": ["recover"] },
+      "else": { "required": ["space", "machine"] },
+      "unevaluatedProperties": false
+    },
+    "MachineEnrollment": {
+      "type": "object", "required": ["enrollmentCode", "expiresAt"],
+      "properties": { "enrollmentCode": { "$ref": "auth.json#/$defs/EnrollmentCode" }, "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" } },
+      "unevaluatedProperties": false
+    },
+    "BootstrapResponse": {
+      "type": "object", "required": ["deploymentId", "laptop", "admin", "machine", "space"],
+      "properties": {
+        "deploymentId": { "$ref": "common.json#/$defs/DeploymentId" },
+        "laptop": { "$ref": "#/$defs/DeviceTokenResponse" },
+        "admin": { "$ref": "#/$defs/AdminTokenResponse" },
+        "machine": { "anyOf": [ { "$ref": "#/$defs/DeviceTokenResponse" }, { "$ref": "#/$defs/MachineEnrollment" }, { "type": "null" } ] },
+        "space": { "$ref": "#/$defs/Space" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SetupCodeResponse": {
+      "type": "object", "required": ["code", "url", "expiresAt"],
+      "properties": {
+        "code": { "$ref": "auth.json#/$defs/SetupCode" },
+        "url": { "type": "string", "pattern": "^https://[^/#?]+/setup#code=lfs_[A-Za-z0-9_-]{43}$" },
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "RegisterOptionsRequest": { "type": "object", "properties": { "setupCode": { "$ref": "auth.json#/$defs/SetupCode" } }, "unevaluatedProperties": false },
+    "RegisterOptionsResponse": {
+      "type": "object", "required": ["ceremonyId", "optionsJSON"],
+      "properties": { "ceremonyId": { "$ref": "common.json#/$defs/CeremonyId" }, "optionsJSON": { "$ref": "auth.json#/$defs/PublicKeyCredentialCreationOptionsJSON" } },
+      "unevaluatedProperties": false
+    },
+    "RegisterVerifyRequest": {
+      "type": "object", "required": ["ceremonyId", "response"],
+      "properties": {
+        "ceremonyId": { "$ref": "common.json#/$defs/CeremonyId" },
+        "response": { "$ref": "auth.json#/$defs/RegistrationResponseJSON" },
+        "name": { "$ref": "common.json#/$defs/DisplayName" }
+      },
+      "unevaluatedProperties": false
+    },
+    "RegisterVerifyResponse": {
+      "type": "object", "required": ["passkey", "webSession"],
+      "properties": { "passkey": { "$ref": "auth.json#/$defs/Passkey" }, "webSession": { "$ref": "auth.json#/$defs/WebSession" } },
+      "unevaluatedProperties": false
+    },
+    "LoginOptionsResponse": {
+      "type": "object", "required": ["ceremonyId", "optionsJSON"],
+      "properties": { "ceremonyId": { "$ref": "common.json#/$defs/CeremonyId" }, "optionsJSON": { "$ref": "auth.json#/$defs/PublicKeyCredentialRequestOptionsJSON" } },
+      "unevaluatedProperties": false
+    },
+    "LoginVerifyRequest": {
+      "type": "object", "required": ["ceremonyId", "response"],
+      "properties": { "ceremonyId": { "$ref": "common.json#/$defs/CeremonyId" }, "response": { "$ref": "auth.json#/$defs/AuthenticationResponseJSON" } },
+      "unevaluatedProperties": false
+    },
+    "WebSessionResponse": { "type": "object", "required": ["webSession"], "properties": { "webSession": { "$ref": "auth.json#/$defs/WebSession" } }, "unevaluatedProperties": false },
+    "MeResponse": {
+      "type": "object", "required": ["webSession", "passkeyId"],
+      "properties": { "webSession": { "$ref": "auth.json#/$defs/WebSession" }, "passkeyId": { "$ref": "common.json#/$defs/PasskeyId" } },
+      "unevaluatedProperties": false
+    },
+    "PasskeysResponse": { "type": "object", "required": ["passkeys"], "properties": { "passkeys": { "type": "array", "items": { "$ref": "auth.json#/$defs/Passkey" } } }, "unevaluatedProperties": false },
+    "UpdatePasskeyRequest": { "type": "object", "required": ["name"], "properties": { "name": { "$ref": "common.json#/$defs/DisplayName" } }, "unevaluatedProperties": false },
+    "WebSessionsResponse": { "type": "object", "required": ["webSessions"], "properties": { "webSessions": { "type": "array", "items": { "$ref": "auth.json#/$defs/WebSession" } } }, "unevaluatedProperties": false },
+    "AppPasswordsResponse": { "type": "object", "required": ["appPasswords"], "properties": { "appPasswords": { "type": "array", "items": { "$ref": "auth.json#/$defs/AppPassword" } } }, "unevaluatedProperties": false },
+    "CreateAppPasswordRequest": {
+      "type": "object", "required": ["name", "spaces"],
+      "properties": {
+        "name": { "$ref": "common.json#/$defs/DisplayName" },
+        "spaces": { "anyOf": [ { "type": "array", "minItems": 1, "items": { "$ref": "common.json#/$defs/SpaceId" } }, { "type": "null" } ] },
+        "readOnly": { "type": "boolean" }
+      },
+      "unevaluatedProperties": false
+    },
+    "CreateAppPasswordResponse": {
+      "type": "object", "required": ["appPassword", "password"],
+      "properties": { "appPassword": { "$ref": "auth.json#/$defs/AppPassword" }, "password": { "$ref": "auth.json#/$defs/AppPasswordSecret" } },
+      "unevaluatedProperties": false
+    }
+  }
+}

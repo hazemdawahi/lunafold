@@ -1,0 +1,720 @@
+// Everything the DO `Control` holds, wired together: storage, auth, files, sessions, machine, sockets.
+import {
+  DEFAULTS,
+  FREE_PLAN_DEFAULTS,
+  PROTOCOL_VERSION,
+  type AppPassword,
+  type Caps,
+  type CommitRequest,
+  type CommitResult,
+  type DeploymentStatus,
+  type Device,
+  type GuardConfirmation,
+  type JsonObject,
+  type Lock,
+  type Mode,
+  type Plan,
+  type PurgeResponse,
+  type Settings,
+  type SettingsPatch,
+  type SizeId,
+  type Warning,
+} from "../../../contracts/ts/src/index.ts";
+import { FilesError, type FilesPrincipal } from "../../../contracts/ts/src/files-service.ts";
+import type { MachineProvider } from "../../../contracts/ts/src/machine-provider.ts";
+import type { Env } from "../env.ts";
+import { capsOf } from "../lib/caps.ts";
+import { DAY_MS, nextUtcMidnight, now, utcDay } from "../lib/clock.ts";
+import { sha256Hex } from "../lib/crypto.ts";
+import { retryAfterOf, toFilesError } from "../lib/http.ts";
+import { canonicalJson } from "../lib/json.ts";
+import { blobStore, type BlobStore } from "../lib/store.ts";
+import { Auth } from "./auth.ts";
+import { Db, RowQuota } from "./db.ts";
+import { Devices, type StoredDevice } from "./devices.ts";
+import { filesCall, type FilesCall } from "./files-rpc.ts";
+import { evaluateCommit, type CommitEnv, type Committed } from "./files/commit.ts";
+import { FilesEngine } from "./files/engine.ts";
+import { Guards } from "./files/guards.ts";
+import type { HistoryOp, LogItem } from "./files/log.ts";
+import { inSubtree } from "./files/tree.ts";
+import { checkAllowed, matchRoute, type Req, type Route } from "./http.ts";
+import { Hub } from "./hub.ts";
+import { idemLookup, idemStore } from "./idem.ts";
+import { Machine, type MachineHost } from "./machine.ts";
+import { Maintenance } from "./maintenance.ts";
+import { providerFor } from "./provider.ts";
+import { RateLimiter } from "./ratelimit.ts";
+import { authRoutes } from "./routes-auth.ts";
+import { filesRoutes } from "./routes-files.ts";
+import { miscRoutes } from "./routes-misc.ts";
+import { sessionRoutes } from "./routes-sessions.ts";
+import { Sessions, type SessionsHost } from "./sessions/sessions.ts";
+import { SettingsStore } from "./settings.ts";
+import type { ApiCall, ApiReply, BlobWrite, Principal, Result, Uploader } from "./types.ts";
+import { Warnings } from "./warnings.ts";
+import * as ws from "./ws.ts";
+
+/** Set by the release build: `wrangler deploy --dry-run --define LUNAFOLD_ROUTER_VERSION:'"<version>"'` (config.md §4). */
+declare const LUNAFOLD_ROUTER_VERSION: string | undefined;
+export const ROUTER_VERSION = typeof LUNAFOLD_ROUTER_VERSION === "string" ? LUNAFOLD_ROUTER_VERSION : "0.0.0-dev";
+
+type CommitPrincipal = FilesPrincipal & { deviceKind?: "laptop" | "machine"; stepUpAt?: number };
+type AppPasswordPrincipal = Extract<FilesPrincipal, { kind: "app_password" }>;
+
+export class App implements SessionsHost, MachineHost {
+  readonly db: Db;
+  readonly origin: string;
+  readonly rpId: string;
+  readonly plan: Plan;
+  readonly caps: Caps;
+  readonly version = ROUTER_VERSION;
+  readonly settingsStore: SettingsStore;
+  readonly warnings: Warnings;
+  readonly rate: RateLimiter;
+  readonly auth: Auth;
+  readonly devices: Devices;
+  readonly files: FilesEngine;
+  readonly guards: Guards;
+  readonly hub: Hub;
+  readonly machine: Machine;
+  readonly sessions: Sessions;
+  readonly quota: RowQuota;
+  readonly maintenance: Maintenance;
+  private readonly routes: Route[];
+  private readonly commitEnv: CommitEnv;
+  private statusDirty = false;
+  private alarmAt: number | null = null;
+  private presenceSeen = new Map<string, string>();
+
+  constructor(
+    readonly ctx: DurableObjectState,
+    readonly env: Env,
+  ) {
+    this.db = new Db(ctx.storage);
+    this.origin = env.LUNAFOLD_ORIGIN;
+    this.rpId = env.LUNAFOLD_RP_ID;
+    this.plan = env.LUNAFOLD_PLAN === "free" ? "free" : "paid";
+    this.caps = capsOf(env);
+    this.settingsStore = new SettingsStore(this.db, env.FLY_REGION ?? null);
+    this.warnings = new Warnings(this.db, () => this.statusChanged());
+    this.rate = new RateLimiter(this.db, this.warnings);
+    this.auth = new Auth(this.db, this.rate, this.origin);
+    this.devices = new Devices(this.db);
+    this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock));
+    this.guards = new Guards(
+      this.db,
+      () => this.store(),
+      (row) => this.guardResolved(row.guard, row.principal),
+      (p) => this.waitUntil(p),
+    );
+    this.hub = new Hub(ctx, this.db, now);
+    this.machine = new Machine(this);
+    this.sessions = new Sessions(this);
+    this.quota = new RowQuota(this.db, this.plan === "free" ? FREE_PLAN_DEFAULTS.doRowsWrittenPerDay : null);
+    this.maintenance = new Maintenance(this);
+    this.routes = [...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes()];
+    this.commitEnv = {
+      engine: this.files,
+      db: this.db,
+      quota: this.quota,
+      settings: () => this.settings(),
+      fence: (sid) => {
+        const s = this.sessions.get(sid);
+        if (s === null) return { epoch: 0, holderDeviceId: null, lastHolderDeviceId: null };
+        const l = s.lease;
+        return {
+          epoch: s.epoch,
+          // A granted (not yet acked) lease admits no session-state writes (modes.md §5.3 rule a).
+          holderDeviceId: l === null ? null : l.status === "granted" ? "" : l.holderDeviceId,
+          lastHolderDeviceId: s.epoch === 0 ? (s.registeredByDeviceId ?? "") : (s.lastHolderDeviceId ?? ""),
+        };
+      },
+      gitAuthority: (spaceId, root) => this.gitAuthority(spaceId, root),
+      storageFull: () => this.storageFull(),
+      pendingGuard: (ns, hash, at) => this.guards.pendingFor(ns, hash, at) as unknown as JsonObject | null,
+      guardWindow: (ns, principal, since) => this.guards.window(ns, principal, since),
+      committed: (ev) => this.onCommitted(ev),
+    };
+  }
+
+  async init(): Promise<void> {
+    this.db.migrate();
+    this.alarmAt = await this.ctx.storage.getAlarm();
+  }
+
+  // -- plumbing -------------------------------------------------------------------------------
+
+  store(): BlobStore {
+    return blobStore(this.env);
+  }
+
+  /** Runs `fn` in one SQLite transaction; in-memory caches are dropped when it fails. */
+  run<T>(fn: () => T): T {
+    try {
+      return this.db.tx(fn);
+    } catch (err) {
+      this.resetCaches();
+      throw err;
+    }
+  }
+
+  resetCaches(): void {
+    this.sessions.reset();
+    this.devices.reset();
+    this.settingsStore.reset();
+    this.machine.reset();
+    this.files.locks.reset();
+  }
+
+  statusChanged(): void {
+    this.statusDirty = true;
+  }
+
+  waitUntil(p: Promise<unknown>): void {
+    this.ctx.waitUntil(p.catch((err: unknown) => console.error("background task failed", err)));
+  }
+
+  deployment(): { deploymentId: string; createdAt: number } | null {
+    return this.db.getMeta<{ deploymentId: string; createdAt: number }>("deployment");
+  }
+
+  deviceView(d: StoredDevice): Device {
+    const presence = d.revokedAt !== null ? "offline" : this.hub.presence(d.deviceId, d.kind, d.awake, d.closedAt, now());
+    return this.devices.view(d, presence);
+  }
+
+  // -- settings and mode (config.md §6, modes.md §9) -----------------------------------------------
+
+  settings(): Settings {
+    return this.settingsStore.get();
+  }
+
+  private settingsChanged(): void {
+    this.hub.toDevices({ type: "settings.changed", settings: this.settings(), caps: this.caps });
+  }
+
+  updateSettings(patch: SettingsPatch, at: number): Settings {
+    const s = this.settingsStore.update(patch);
+    this.settingsChanged();
+    this.sessions.evaluateAll(at);
+    this.statusChanged();
+    return s;
+  }
+
+  updateMachineSize(size: SizeId): void {
+    this.settingsStore.update({ machineSize: size });
+    this.settingsChanged();
+  }
+
+  modeView(): { mode: Mode; changedAt: number } {
+    return { mode: this.settings().mode, changedAt: this.db.getMeta<number>("mode_changed_at") ?? this.deployment()?.createdAt ?? 0 };
+  }
+
+  changeMode(mode: Mode, at: number): { mode: Mode; changedAt: number } {
+    if (this.settings().mode === mode) return this.modeView();
+    this.settingsStore.update({ mode });
+    this.db.setMeta("mode_changed_at", at);
+    this.settingsChanged();
+    this.sessions.onModeChange(at);
+    this.sessions.evaluateAll(at);
+    this.statusChanged();
+    return this.modeView();
+  }
+
+  // -- machine host ---------------------------------------------------------------------------------
+
+  provider(): MachineProvider | null {
+    return providerFor(this.env);
+  }
+
+  machineDevice(): StoredDevice | null {
+    return this.devices.machine();
+  }
+
+  runnerOnline(at: number): boolean {
+    const m = this.devices.machine();
+    return m !== null && this.hub.online(m.deviceId, m.closedAt, at);
+  }
+
+  runnerSeen(at: number): boolean {
+    const m = this.devices.machine();
+    return m !== null && this.hub.online(m.deviceId, null, at);
+  }
+
+  wanted(at: number): boolean {
+    return this.sessions.machineWanted(at);
+  }
+
+  grantInFlight(): boolean {
+    return this.sessions.machineLeases().some((s) => s.lease?.status === "granted");
+  }
+
+  busySessions(): string[] {
+    return this.sessions
+      .machineLeases()
+      .filter((s) => this.sessions.busy(s))
+      .map((s) => s.sessionId);
+  }
+
+  leaseCount(): number {
+    return this.sessions.machineLeases().length;
+  }
+
+  drainRunner(reason: "resize" | "stop", deadlineMs: number): void {
+    const m = this.devices.machine();
+    if (m !== null) this.hub.push(m.deviceId, { type: "device.drain", reason, deadlineMs });
+  }
+
+  expireRunnerLeases(reason: "resize" | "shutdown", at: number): void {
+    for (const s of this.sessions.machineLeases()) {
+      if (s.lease?.status === "granted") this.sessions.withdrawGrant(s, at, true);
+      else this.sessions.expire(s, at, "superseded", reason);
+    }
+  }
+
+  imageMismatch(expected: string, actual: string | null, at: number): void {
+    this.warnings.raise("security_event", "The machine runs another image than the one setup recorded", { event: "machine_image_mismatch", expected, actual }, at, {
+      key: "machine_image_mismatch",
+    });
+  }
+
+  /** An asynchronous provider result arrived: re-evaluate sessions, notify viewers, reschedule. */
+  changed(): void {
+    const at = now();
+    try {
+      this.run(() => {
+        this.sessions.evaluateAll(at);
+        this.statusChanged();
+      });
+    } catch (err) {
+      console.error("re-evaluation failed", err);
+    }
+    this.waitUntil(this.afterEntry(at));
+  }
+
+  // -- files ----------------------------------------------------------------------------------------
+
+  /** state.md §12 item 3: the device whose lease of a session in that worktree was granted last, else the primary laptop. */
+  gitAuthority(spaceId: string, root: string): string | null {
+    for (const r of this.db.all<{ cwd: string; device: string }>("SELECT cwd, device FROM lease_cwd WHERE space = ? ORDER BY at DESC", spaceId)) {
+      if (root === "" || inSubtree(root, r.cwd)) {
+        const d = this.devices.get(r.device);
+        if (d !== null && d.revokedAt === null) return d.deviceId;
+      }
+    }
+    return this.devices.primaryLaptop()?.deviceId ?? null;
+  }
+
+  async commit(p: CommitPrincipal, ns: string, req: CommitRequest, route: string, opts: { hash?: string; historyOp?: HistoryOp; skipGuards?: boolean } = {}): Promise<CommitResult> {
+    const hash = opts.hash ?? (await sha256Hex(canonicalJson(req)));
+    const at = now();
+    const call = { p, ns, req, route, hash, at, ...(opts.historyOp !== undefined ? { historyOp: opts.historyOp } : {}), ...(opts.skipGuards === true ? { skipGuards: true } : {}) };
+    const out = evaluateCommit(this.commitEnv, call);
+    if (out.kind === "done") return out.result;
+    const guard = await this.guards.hold(out.draft);
+    this.statusChanged();
+    throw new FilesError("mass_delete_guard", "this commit needs the owner's confirmation", guard as unknown as JsonObject);
+  }
+
+  /** files-api.md §8.8: applies the held commit; failures (except `locked`) mark the guard failed. */
+  async confirmGuard(id: string, at: number): Promise<{ guard: GuardConfirmation; result: CommitResult }> {
+    const row = this.guards.get(id, at);
+    if (row === null) throw new FilesError("not_found", "no such guard confirmation");
+    if (row.guard.state === "expired") throw new FilesError("expired", "the confirmation expired");
+    if (row.guard.state !== "pending") throw new FilesError("already_resolved", "the guard was already resolved", { resolvedBy: row.guard.state });
+    const req = await this.guards.request(id);
+    let result: CommitResult;
+    try {
+      const out = evaluateCommit(this.commitEnv, { p: row.principal, ns: row.guard.namespace, req, route: row.route, hash: row.hash, at, confirmed: true });
+      if (out.kind !== "done") throw new FilesError("internal", "a confirmed commit was held again");
+      result = out.result;
+    } catch (err) {
+      const e = toFilesError(err);
+      if (e.code !== "locked") {
+        await this.guards.resolve(id, "failed", null);
+        this.statusChanged();
+      }
+      throw e;
+    }
+    const guard = await this.guards.resolve(id, "confirmed", result.seq);
+    this.statusChanged();
+    return { guard, result };
+  }
+
+  private guardResolved(guard: GuardConfirmation, principal: FilesPrincipal): void {
+    if (principal.kind === "device") {
+      this.hub.push(principal.id, { type: "guard.resolved", confirmationId: guard.confirmationId, namespace: guard.namespace, decision: guard.state, seq: guard.resolvedSeq });
+    }
+    this.statusChanged();
+  }
+
+  /**
+   * files-api.md §8.9: one delete commit of what is current, then every history item of those subtrees goes; their blobs
+   * are queued for GC without grace. `internal` skips the access check (session purge of the agent namespace).
+   */
+  async purge(p: FilesPrincipal, ns: string, roots: string[], key: string, hash: string, internal = false): Promise<PurgeResponse> {
+    const at = now();
+    const n = internal ? this.files.nsRow(ns) : this.files.access(p, ns, true);
+    if (n === null) throw new FilesError("not_found", "no such namespace");
+    const scope = { principalKind: p.kind, principalId: p.id, route: `POST /v1/ns/${ns}/purge`, key };
+    const hit = idemLookup(this.db, scope, hash, at);
+    if (hit !== null) return hit.body as PurgeResponse;
+    this.quota.check(at);
+    let hook: () => void = () => undefined;
+    let seq: number | null = null;
+    const out = this.run(() => {
+      const current = new Map<string, NonNullable<ReturnType<FilesEngine["tree"]["get"]>>>();
+      for (const root of roots) for (const e of this.files.subtree(n, root, Infinity, () => undefined as never)) current.set(e.path, e);
+      const purged = this.files.log.purgePaths(ns, roots);
+      if (current.size > 0) {
+        seq = n.head_seq + 1;
+        hook = this.files.tree.write(ns, new Map([...current.keys()].map((k) => [k, null])));
+        const files = [...current.values()].filter((e) => e.kind !== "dir");
+        this.db.run(
+          "UPDATE ns SET head_seq = ?, tracked_files = tracked_files - ?, total_bytes = total_bytes - ? WHERE id = ?",
+          seq,
+          files.length,
+          files.reduce((s, e) => s + e.size, 0),
+          ns,
+        );
+        const items: LogItem[] = [...current.keys()].map((path) => ({ p: path, o: "delete", e: null, m: null, h: "delete", v: null }));
+        this.files.log.append(ns, { seq, at, writer: p.id, writerName: p.name, message: "purge", items });
+        this.files.locks.afterCommit(ns, roots, new Map(), [], at);
+        for (const root of roots) this.files.props.dropSubtree(ns, root);
+      }
+      const shas = new Set<string>();
+      for (const e of [...purged.entries, ...current.values()]) for (const c of e.chunks ?? []) shas.add(c.sha256);
+      for (const sha of shas) this.db.run("INSERT INTO gc_queue (sha, at) VALUES (?, ?) ON CONFLICT (sha) DO NOTHING", sha, at);
+      const result: PurgeResponse = { purgedVersions: purged.versions, seq };
+      idemStore(this.db, scope, hash, 200, result, at);
+      return result;
+    });
+    hook();
+    if (seq !== null) this.onCommitted({ ns, seq, at, principal: p, result: { seq, committedAt: at, results: [], conflictCopy: null }, conflicts: [] });
+    return out;
+  }
+
+  private onCommitted(ev: Committed): void {
+    this.hub.toDevices({ type: "sync.head", namespace: ev.ns, seq: ev.seq });
+    this.hub.toViewers(`files:${ev.ns}`, { type: "files.changed", namespace: ev.ns, seq: ev.seq });
+    for (const c of ev.conflicts) this.hub.toViewers("status", { type: "files.conflict", namespace: ev.ns, path: c.path, originalPath: c.originalPath, deviceName: c.deviceName, at: c.at });
+    this.statusChanged();
+  }
+
+  /** SHOULD `lock.changed` (stream.md §5) to devices. */
+  private lockChanged(ns: string, path: string, lock: Lock | null): void {
+    this.hub.toDevices({ type: "lock.changed", namespace: ns, path, lock });
+  }
+
+  // -- storage and upload budgets (files-api.md §3.3) ----------------------------------------------------
+
+  storageBytes(): number {
+    return this.db.getMeta<number>("storage_bytes") ?? 0;
+  }
+
+  storageFull(): boolean {
+    return this.storageBytes() >= this.settings().storageBudgetBytes;
+  }
+
+  checkUploadBudget(p: Principal, length: number, at: number): Uploader {
+    if (p.kind === "admin") throw new FilesError("forbidden", "admin tokens do not upload blobs", { required: ["laptop", "machine", "web"] });
+    if (p.kind === "app_password" && p.readOnly) throw new FilesError("read_only", "this app password is read-only");
+    const laptop = p.kind === "device" && p.deviceKind === "laptop";
+    if (!laptop && this.storageFull()) throw new FilesError("insufficient_storage", "the storage budget is used up", { limitName: "storageBudgetBytes" });
+    const daily = this.dailyKey(p, at);
+    if (daily !== null) {
+      const used = this.db.one<{ bytes: number }>("SELECT bytes FROM upl WHERE k = ?", daily.key)?.bytes ?? 0;
+      if (used + length > daily.limit) {
+        throw new FilesError("upload_budget_exceeded", "today's upload budget is used up", { limitName: daily.limitName, limit: daily.limit, resetAt: nextUtcMidnight(at) });
+      }
+    }
+    return { kind: p.kind, id: p.id, laptop };
+  }
+
+  private dailyKey(p: { kind: string; id: string }, at: number): { key: string; limit: number; limitName: string } | null {
+    if (p.kind === "app_password") return { key: `${utcDay(at)}\napp_password\n${p.id}`, limit: DEFAULTS.appPasswordDailyUploadBytes, limitName: "appPasswordDailyUploadBytes" };
+    if (p.kind === "web_session") return { key: `${utcDay(at)}\nweb`, limit: DEFAULTS.webDailyUploadBytes, limitName: "webDailyUploadBytes" };
+    return null;
+  }
+
+  /** The Worker stored blobs for `up`: storage estimate, daily upload bytes, touches (state.md §2.2). */
+  blobsStored(up: Uploader, writes: BlobWrite[], at: number): void {
+    this.run(() => {
+      const fresh = writes.filter((w) => !w.existed).reduce((s, w) => s + w.size, 0);
+      if (fresh > 0) {
+        this.db.setMeta("storage_bytes", this.storageBytes() + fresh);
+        const daily = this.dailyKey(up, at);
+        if (daily !== null) this.db.run("INSERT INTO upl (k, bytes) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET bytes = bytes + excluded.bytes", daily.key, fresh);
+      }
+      this.touchBlobs(
+        writes.filter((w) => w.existed).map((w) => ({ sha256: w.sha256, uploaded: w.uploadedAt ?? 0 })),
+        at,
+      );
+      this.storageWarning(at);
+    });
+  }
+
+  touchBlobs(present: { sha256: string; uploaded: number }[], at: number): void {
+    const stale = (DEFAULTS.gcGraceDays - 1) * DAY_MS;
+    for (const b of present) {
+      const touched = this.db.one<{ at: number }>("SELECT at FROM blob_touch WHERE sha = ?", b.sha256)?.at ?? 0;
+      if (at - Math.max(b.uploaded, touched) > stale) this.db.run("INSERT INTO blob_touch (sha, at) VALUES (?, ?) ON CONFLICT (sha) DO UPDATE SET at = excluded.at", b.sha256, at);
+    }
+  }
+
+  blobsDeleted(bytes: number): void {
+    this.db.setMeta("storage_bytes", Math.max(0, this.storageBytes() - bytes));
+    this.storageWarning(now());
+  }
+
+  private storageWarning(at: number): void {
+    const budget = this.settings().storageBudgetBytes;
+    const used = this.storageBytes();
+    const percent = Math.floor((used * 100) / budget);
+    if (percent >= DEFAULTS.storageWarnPercent) {
+      this.warnings.raise("storage_over_budget", "Stored files are near the storage budget", { limitName: "storageBudgetBytes", percent }, at, { key: "storage_over_budget" });
+    } else this.warnings.clear("storage_over_budget", "storage_over_budget");
+  }
+
+  /** files-api.md §3.2: the DO's own database above 50 % and again above 80 % of 10 GB (1 GB on Free). */
+  private doStorageWarning(at: number): void {
+    const limit = (this.plan === "free" ? 1 : 10) * 1_000_000_000;
+    const percent = Math.floor((this.db.databaseSize * 100) / limit);
+    const band = percent >= 80 ? 80 : percent >= 50 ? 50 : 0;
+    const shown = this.db.getMeta<number>("do_storage_band");
+    if (band === 0) {
+      if (shown !== null) {
+        this.db.deleteMeta("do_storage_band");
+        this.warnings.clear("storage_over_budget", "doStorage");
+      }
+      return;
+    }
+    if (shown !== band) {
+      this.db.setMeta("do_storage_band", band);
+      this.warnings.raise("storage_over_budget", "The router's database is filling up", { limitName: "doStorage", percent }, at, { key: "doStorage", ttlMs: 30 * DAY_MS });
+    }
+  }
+
+  // -- status (files-api.md §14.1) -------------------------------------------------------------------
+
+  status(at: number): DeploymentStatus {
+    const settings = this.settings();
+    const counts = { total: 0, running: 0, awaitingPermission: 0, paused: 0, error: 0 };
+    for (const s of this.sessions.sessions()) {
+      const d = this.sessions.derive(s, at);
+      counts.total += 1;
+      if (d.state === "running") counts.running += 1;
+      else if (d.state === "awaiting_permission") counts.awaitingPermission += 1;
+      else if (d.state === "paused") counts.paused += 1;
+      else if (d.state === "error") counts.error += 1;
+    }
+    const warnings: Warning[] = [...this.warnings.list(at)];
+    for (const d of this.devices.active()) {
+      for (const w of d.runtime?.warnings ?? []) warnings.push({ ...w, deviceId: d.deviceId });
+    }
+    if (this.plan === "free" && this.quota.percent(at) >= 80) {
+      warnings.push({ code: "free_plan_quota", message: "The Free plan's daily database write quota is almost used", details: { percent: this.quota.percent(at), quota: "doRowsWrittenPerDay" }, deviceId: null });
+    }
+    return {
+      deploymentId: this.deployment()?.deploymentId ?? "",
+      routerVersion: this.version,
+      protocol: PROTOCOL_VERSION,
+      serverTime: at,
+      mode: settings.mode,
+      settings,
+      caps: this.caps,
+      devices: this.devices.active().map((d) => this.deviceView(d)),
+      machine: this.machine.view(at),
+      spaces: this.files.spaces(),
+      sync: { namespaces: this.files.namespaces().map((n) => ({ namespace: n.id, headSeq: n.head_seq, trackedFiles: n.tracked_files, totalBytes: n.total_bytes })) },
+      guards: this.guards.list("pending", at),
+      sessions: counts,
+      warnings,
+    };
+  }
+
+  // -- entry points ---------------------------------------------------------------------------------
+
+  /** One RPC entry: errors travel as an ErrorBody (custom error fields do not survive RPC); then flush and reschedule. */
+  async rpc<T>(fn: (at: number) => T | Promise<T>): Promise<Result<T>> {
+    const at = now();
+    let out: Result<T>;
+    try {
+      out = { ok: true, value: await fn(at) };
+    } catch (err) {
+      this.resetCaches();
+      out = { ok: false, error: toFilesError(err).toBody() };
+    }
+    await this.afterEntry(at);
+    return out;
+  }
+
+  filesRpc(call: FilesCall): Promise<Result<unknown>> {
+    return this.rpc((at) => filesCall(this, call, at));
+  }
+
+  /**
+   * auth.md §7 and §10: B3 hashes the normalized password; unknown ones count as failures per client IP. The password is
+   * checked first: a valid one always passes, only failing attempts above the limit get `429 rate_limited`.
+   */
+  verifyAppPassword(hash: string | null, ip: string | null): Promise<Result<AppPasswordPrincipal | null>> {
+    return this.rpc((at) => {
+      const out = this.run((): { principal: AppPasswordPrincipal } | { error: FilesError } => {
+        const row = hash === null ? null : this.db.one<{ data: string }>("SELECT data FROM apppw WHERE hash = ?", hash);
+        if (row === null) return { error: this.rate.fail("app_password", ip, at, new FilesError("unauthorized", "unknown app password")) };
+        const ap = JSON.parse(row.data) as AppPassword;
+        // lastUsedAt is coarse (one write per appPasswordTouchIntervalMs) to spare DO row writes.
+        if (ap.lastUsedAt === null || at - ap.lastUsedAt >= DEFAULTS.appPasswordTouchIntervalMs) {
+          ap.lastUsedAt = at;
+          this.db.run("UPDATE apppw SET data = ? WHERE id = ?", JSON.stringify(ap), ap.appPasswordId);
+        }
+        return { principal: { kind: "app_password", id: ap.appPasswordId, name: ap.name, spaces: ap.spaces, readOnly: ap.readOnly } };
+      });
+      if ("principal" in out) return out.principal;
+      if (out.error.code === "rate_limited") throw out.error;
+      return null;
+    });
+  }
+
+  /** SEC-23 (webdav.md §1): an app password sent over plain http is revoked and `app_password_exposed` raised. */
+  revokeExposedAppPassword(id: string): Promise<Result<null>> {
+    return this.rpc((at) =>
+      this.run(() => {
+        const row = this.db.one<{ data: string }>("SELECT data FROM apppw WHERE id = ?", id);
+        if (row === null) return null;
+        const ap = JSON.parse(row.data) as AppPassword;
+        this.db.run("DELETE FROM apppw WHERE id = ?", id);
+        this.files.dropPrincipalState("app_password", id);
+        this.warnings.raise("app_password_exposed", "An app password was sent over plain http and was revoked", { appPasswordId: id, name: ap.name }, at, {
+          key: `app_password_exposed:${id}`,
+        });
+        this.warnings.security("app_password_exposed", { appPasswordId: id }, at);
+        this.statusChanged();
+        return null;
+      }),
+    );
+  }
+
+  /** The Worker stored blobs (PUT, batch, WebDAV ingest) or probed existing ones (missing). */
+  blobsReported(up: Uploader | null, writes: BlobWrite[]): Promise<Result<null>> {
+    return this.rpc((at) => {
+      if (up !== null) this.blobsStored(up, writes, at);
+      else this.run(() => this.touchBlobs(writes.map((w) => ({ sha256: w.sha256, uploaded: w.uploadedAt ?? 0 })), at));
+      return null;
+    });
+  }
+
+  async api(call: ApiCall): Promise<ApiReply> {
+    const at = now();
+    const cookies: string[] = [];
+    let out: ApiReply;
+    try {
+      const m = matchRoute(this.routes, call.method, call.path);
+      if (m === null) throw new FilesError("not_found", "no such route");
+      if ("allow" in m) throw new FilesError("method_not_allowed", "method not allowed here", { allow: m.allow });
+      const lenient = m.route.allow.includes("none") || m.route.allow.includes("bootstrap");
+      const resolved = await this.auth.resolve(call.auth, at, !lenient);
+      if (resolved.setCookie !== undefined) cookies.push(resolved.setCookie);
+      checkAllowed(m.route.allow, resolved.principal);
+      if (call.method !== "GET" && call.method !== "HEAD") this.quota.check(at);
+      const req: Req = { app: this, call, at, principal: resolved.principal, params: m.params, query: call.query, cookies };
+      if (resolved.bootstrapToken !== undefined) req.bootstrapToken = resolved.bootstrapToken;
+      out = await m.route.handler(req);
+    } catch (err) {
+      this.resetCaches();
+      out = errorReply(err);
+    }
+    if (cookies.length > 0) out = { ...out, headers: [...(out.headers ?? []), ...cookies.map((c): [string, string] => ["Set-Cookie", c])] };
+    await this.afterEntry(at);
+    return out;
+  }
+
+  async upgrade(request: Request): Promise<Response> {
+    const at = now();
+    const res = await ws.upgrade(this, request, at);
+    await this.afterEntry(at);
+    return res;
+  }
+
+  async wsMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    const at = now();
+    ws.onMessage(this, socket, data, at);
+    await this.afterEntry(at);
+  }
+
+  async wsClose(socket: WebSocket, code: number): Promise<void> {
+    const at = now();
+    try {
+      socket.close(code === 1005 || code === 1006 ? 1000 : code, "closed");
+    } catch {
+      // already closed
+    }
+    ws.onClose(this, socket, at);
+    await this.afterEntry(at);
+  }
+
+  async alarm(): Promise<void> {
+    const at = now();
+    this.alarmAt = null;
+    try {
+      this.run(() => {
+        const before = this.machine.state(at);
+        this.sessions.tick(at);
+        this.machine.tick(at);
+        this.doStorageWarning(at);
+        if (this.machine.state(at) !== before) this.statusChanged();
+        for (const d of this.devices.active()) {
+          const p = this.hub.presence(d.deviceId, d.kind, d.awake, d.closedAt, at);
+          if (this.presenceSeen.get(d.deviceId) !== p) {
+            this.presenceSeen.set(d.deviceId, p);
+            this.statusChanged();
+          }
+        }
+      });
+      await this.maintenance.run(at);
+    } catch (err) {
+      console.error("alarm failed", err);
+    }
+    await this.afterEntry(at);
+  }
+
+  private flush(at: number): void {
+    if (this.sessions.flush(at)) this.statusDirty = true;
+    if (this.statusDirty) {
+      this.statusDirty = false;
+      if (this.hub.hasViewers("status")) this.hub.toViewers("status", { type: "status.changed", status: this.status(at) });
+    }
+    this.quota.record(at);
+  }
+
+  private async afterEntry(at: number): Promise<void> {
+    try {
+      this.flush(at);
+    } catch (err) {
+      console.error("flush failed", err);
+      this.resetCaches();
+    }
+    const times = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at)].filter((t): t is number => t !== null);
+    if (times.length === 0) return;
+    const next = Math.max(Math.min(...times), at + 100);
+    if (this.alarmAt !== null && Math.abs(this.alarmAt - next) < 500) return;
+    if (this.alarmAt !== null && this.alarmAt > now() && this.alarmAt <= next) return;
+    await this.ctx.storage.setAlarm(next);
+    this.alarmAt = next;
+  }
+}
+
+/** files-api.md §3.1 error body; `Retry-After` (seconds) on 429/503, `Allow` on 405. */
+export function errorReply(err: unknown): ApiReply {
+  const e = toFilesError(err);
+  const body = e.toBody();
+  const headers: [string, string][] = [];
+  const retry = retryAfterOf(e);
+  if (retry !== undefined) {
+    body.retryAfterMs = retry;
+    if (e.status === 429 || e.status === 503) headers.push(["Retry-After", String(Math.max(1, Math.ceil(retry / 1000)))]);
+  }
+  if (e.code === "method_not_allowed" && Array.isArray(e.details?.["allow"])) headers.push(["Allow", (e.details["allow"] as string[]).join(", ")]);
+  return { status: e.status, body: { error: body }, headers };
+}

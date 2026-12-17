@@ -1,0 +1,11 @@
+{
+  "protocolVersion": 1,
+  "clientInfo": { "name": "lunafold", "title": "Lunafold", "version": "0.1.0" },
+  "clientCapabilities": {
+    "fs": { "readTextFile": false, "writeTextFile": false },
+    "terminal": false,
+    "auth": { "terminal": false },
+    "elicitation": { "form": {} },
+    "session": { "compaction": {}, "notices": {} }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "type": "settings.changed",
+  "ts": 1797431405000,
+  "settings": {
+    "mode": "cloud",
+    "pathMode": "mirror",
+    "sessionRecentDays": 14,
+    "massDeleteMinFiles": 50,
+    "massDeletePercent": 20,
+    "historyRetentionDays": 60,
+    "webdavLockTimeoutDefaultS": 600,
+    "storageBudgetBytes": 214748364800,
+    "awaitingInputMaxS": 1800,
+    "turnMaxDurationS": 14400,
+    "machineDailyRunMaxS": 0,
+    "apiSpendDailyMaxUsd": 10,
+    "machineSize": "small",
+    "machineRegion": "ams"
+  },
+  "caps": {
+    "plan": "free",
+    "webdavPutMaxBytes": 8388608,
+    "downloadMaxChunkReads": 900,
+    "zipMaxChunkReads": 900,
+    "blobBatchMaxCount": 256,
+    "blobMissingQueryMax": 900,
+    "workerCpuMs": 10
+  }
+}

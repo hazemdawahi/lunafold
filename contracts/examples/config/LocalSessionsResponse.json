@@ -1,0 +1,34 @@
+{
+  "sessions": [
+    {
+      "sessionId": "0b9d6c1e-2f3a-4b5c-8d7e-6f5a4b3c2d1e",
+      "agent": "claude",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "cwd": "lunafold/app",
+      "title": "Add the WebDAV lock tests",
+      "state": "idle",
+      "pausedReason": null,
+      "errorReason": null,
+      "where": "laptop",
+      "kind": "tui",
+      "runnerDeviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "lease": null,
+      "epoch": 2,
+      "lastHolderDeviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "attached": null,
+      "queueLength": 0,
+      "pendingInputs": 0,
+      "lastSeq": 40,
+      "stateSync": "partial",
+      "stateBytes": 20480,
+      "pinned": false,
+      "archived": false,
+      "createdAt": 1797428000000,
+      "updatedAt": 1797431405000,
+      "lastActivityAt": 1797428000000,
+      "createdFrom": null,
+      "usage": null,
+      "agentModeId": null
+    }
+  ]
+}

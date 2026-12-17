@@ -1,0 +1,9 @@
+{
+  "generatedAt": 1797431405000,
+  "items": [
+    { "file": "settings.json", "keyPath": "/env/ANTHROPIC_API_KEY", "reason": "credential_var" },
+    { "file": "settings.json", "keyPath": "/hooks/PreToolUse/0", "reason": "lunafold_hook" },
+    { "file": "claude.json", "keyPath": "/oauthAccount", "reason": "dropped_key" },
+    { "file": "claude.json", "keyPath": "/mcpServers/github/env/GITHUB_TOKEN", "reason": "secret_name" }
+  ]
+}

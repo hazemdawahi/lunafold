@@ -1,0 +1,46 @@
+{
+  "idempotencyKey": "01m9zm4rdc8kqxw7m2v5t3h9ja",
+  "changes": [
+    { "op": "mkdir", "path": "docs/drafts", "base": { "absent": true }, "mtimeMs": 1797431401000 },
+    {
+      "op": "put",
+      "path": "docs/hello.txt",
+      "base": { "version": 41 },
+      "kind": "file",
+      "size": 12,
+      "chunks": [
+        { "sha256": "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447", "size": 12 }
+      ],
+      "crc32": "af083b2d",
+      "contentId": "975a5942c66d362ee6e0203f053b726fb268a9fb800ab9f236a1467a0a2a0075",
+      "mtimeMs": 1797431400000
+    },
+    {
+      "op": "put",
+      "path": "config.yaml",
+      "base": { "absent": true },
+      "kind": "symlink",
+      "size": 21,
+      "contentId": "a47d385dbf9cfc30054f73e6f65aec3245d0ef3b3f1a06cfacec11eea003572e",
+      "target": "../shared/config.yaml",
+      "mtimeMs": 1797430000000
+    },
+    {
+      "op": "move",
+      "from": "notes/old.md",
+      "to": "docs/drafts/old.md",
+      "base": { "version": 30 },
+      "toBase": { "absent": true }
+    },
+    {
+      "op": "copy",
+      "from": "README.md",
+      "to": "docs/README.md",
+      "base": { "etag": "\"62f0c724870209c6550985e921e668ef9fa4732a13ef0e2718d2032753539f6f\"" },
+      "toBase": { "absent": true }
+    },
+    { "op": "delete", "path": "tmp", "base": { "any": true }, "recursive": true }
+  ],
+  "options": { "autoParents": false, "onConflict": "fail" },
+  "message": "Reorganize docs"
+}

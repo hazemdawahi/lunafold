@@ -1,0 +1,233 @@
+// Test client: requests through the real Worker entry (exports.default), the real bootstrap, passkey and token
+// flows, and WebSocket peers speaking stream.md. No auth bypass exists anywhere.
+import { env, exports } from "cloudflare:workers";
+import { expect } from "vitest";
+import { SoftAuthenticator } from "./authenticator.ts";
+
+export const ORIGIN = env.LUNAFOLD_ORIGIN;
+export const BOOTSTRAP_TOKEN = "lfb_" + "test-bootstrap-token-".padEnd(43, "0");
+
+export interface Who {
+  token?: string;
+  cookie?: string;
+  /** Send `Lunafold-Request: 1` on cookie writes (default true). */
+  csrf?: boolean;
+  /** Origin header; default ORIGIN for cookie requests, none otherwise; null = none. */
+  origin?: string | null;
+  ip?: string;
+  basic?: string;
+}
+
+export async function call(method: string, path: string, who: Who = {}, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  const h = new Headers(headers);
+  if (who.token !== undefined) h.set("Authorization", `Bearer ${who.token}`);
+  if (who.basic !== undefined) h.set("Authorization", `Basic ${btoa(who.basic)}`);
+  if (who.cookie !== undefined) {
+    h.set("Cookie", who.cookie);
+    if (method !== "GET" && method !== "HEAD" && who.csrf !== false) h.set("Lunafold-Request", "1");
+  }
+  const origin = who.origin === undefined ? (who.cookie !== undefined ? ORIGIN : null) : who.origin;
+  if (origin !== null) h.set("Origin", origin);
+  h.set("CF-Connecting-IP", who.ip ?? "192.0.2.10");
+  let b: BodyInit | undefined;
+  if (body instanceof Uint8Array) {
+    b = body;
+    h.set("Content-Length", String(body.byteLength));
+  } else if (body !== undefined) {
+    const text = JSON.stringify(body);
+    b = text;
+    if (!h.has("Content-Type")) h.set("Content-Type", "application/json");
+    h.set("Content-Length", String(new TextEncoder().encode(text).byteLength));
+  }
+  return exports.default.fetch(new Request(ORIGIN + path, { method, headers: h, ...(b !== undefined ? { body: b } : {}) }));
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Json = any;
+
+export async function ok(res: Response | Promise<Response>, status = 200): Promise<Json> {
+  const r = await res;
+  const text = await r.text();
+  if (r.status !== status) throw new Error(`expected ${status}, got ${r.status}: ${text}`);
+  return text === "" ? null : JSON.parse(text);
+}
+
+export async function fails(res: Response | Promise<Response>, status: number, code: string): Promise<Json> {
+  const r = await res;
+  const text = await r.text();
+  if (r.status !== status) throw new Error(`expected ${status} ${code}, got ${r.status}: ${text}`);
+  const body = JSON.parse(text);
+  expect(body.error.code).toBe(code);
+  return body.error;
+}
+
+export function cookieOf(res: Response): string | null {
+  for (const [k, v] of res.headers) {
+    if (k.toLowerCase() === "set-cookie") {
+      const pair = v.split(";")[0]!;
+      if (!pair.endsWith("=")) return pair;
+    }
+  }
+  return null;
+}
+
+export interface Deployment {
+  deploymentId: string;
+  laptop: { device: Json; token: string };
+  admin: { token: string };
+  machine: Json;
+  space: Json;
+}
+
+export async function bootstrap(provider: "fly" | "own" | "none" = "fly"): Promise<Deployment> {
+  return ok(
+    call(
+      "POST",
+      "/v1/bootstrap",
+      { token: BOOTSTRAP_TOKEN },
+      { laptop: { name: "Test MacBook", appVersion: "0.1.0", os: "darwin", arch: "arm64" }, space: { name: "Files" }, machine: { provider, name: "cloud" } },
+    ),
+    201,
+  );
+}
+
+export interface Web {
+  cookie: string;
+  auth: SoftAuthenticator;
+}
+
+/** Registers a passkey with a setup code minted by the admin token (auth.md §6) and returns the web session. */
+export async function webLogin(adminToken: string): Promise<Web> {
+  const sc = await ok(call("POST", "/v1/setup-codes", { token: adminToken }, {}), 201);
+  const opts = await ok(call("POST", "/v1/auth/register/options", {}, { setupCode: sc.code }));
+  const auth = new SoftAuthenticator(ORIGIN, env.LUNAFOLD_RP_ID);
+  const response = await auth.register(opts.optionsJSON);
+  const res = await call("POST", "/v1/auth/register/verify", {}, { ceremonyId: opts.ceremonyId, response, name: "Test key" });
+  const cookie = cookieOf(res);
+  await ok(res, 201);
+  if (cookie === null) throw new Error("no session cookie");
+  return { cookie, auth };
+}
+
+/** Passkey step-up (auth.md §4.4) of an existing web session. */
+export async function stepUp(web: Web): Promise<void> {
+  const o = await ok(call("POST", "/v1/auth/login/options", { cookie: web.cookie }, { stepUp: true }));
+  const response = await web.auth.assert(o.optionsJSON);
+  const res = await call("POST", "/v1/auth/login/verify", { cookie: web.cookie }, { ceremonyId: o.ceremonyId, response });
+  const c = cookieOf(res);
+  await ok(res);
+  if (c !== null) web.cookie = c;
+}
+
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let instanceCounter = 0;
+/** A 26-character instance id (stream.md hello). */
+export function instanceId(): string {
+  instanceCounter += 1;
+  return ("INSTANCE" + String(instanceCounter)).padEnd(26, "0");
+}
+
+let msgCounter = 0;
+
+/** A WebSocket peer that records every frame and close. */
+export class Peer {
+  readonly messages: Json[] = [];
+  closed: { code: number; reason: string } | null = null;
+
+  constructor(readonly ws: WebSocket) {
+    ws.addEventListener("message", (e) => {
+      this.messages.push(typeof e.data === "string" ? JSON.parse(e.data) : e.data);
+    });
+    ws.addEventListener("close", (e) => {
+      this.closed = { code: e.code, reason: e.reason };
+    });
+  }
+
+  send(msg: Record<string, unknown>): string {
+    msgCounter += 1;
+    const id = (msg["id"] as string | undefined) ?? `m${msgCounter}`;
+    this.ws.send(JSON.stringify({ v: 1, ts: Date.now(), id, ...msg }));
+    return id;
+  }
+
+  async wait<T = Json>(pred: (m: Json) => boolean, what = "message", timeoutMs = 3000): Promise<T> {
+    const start = Date.now();
+    for (;;) {
+      const i = this.messages.findIndex(pred);
+      if (i >= 0) return this.messages.splice(i, 1)[0] as T;
+      if (this.closed !== null) throw new Error(`socket closed (${this.closed.code} ${this.closed.reason}) while waiting for ${what}`);
+      if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}; got ${JSON.stringify(this.messages.map((m) => m.type))}`);
+      await sleep(5);
+    }
+  }
+
+  next<T = Json>(type: string, timeoutMs?: number): Promise<T> {
+    return this.wait((m) => m.type === type, type, timeoutMs);
+  }
+
+  reply<T = Json>(id: string, timeoutMs?: number): Promise<T> {
+    return this.wait((m) => m.replyTo === id, `reply to ${id}`, timeoutMs);
+  }
+
+  /** Sends and waits for the ack (or error) frame. */
+  async request<T = Json>(msg: Record<string, unknown>): Promise<T> {
+    return this.reply<T>(this.send(msg));
+  }
+
+  async waitClosed(timeoutMs = 3000): Promise<{ code: number; reason: string }> {
+    const start = Date.now();
+    while (this.closed === null) {
+      if (Date.now() - start > timeoutMs) throw new Error("socket not closed");
+      await sleep(5);
+    }
+    return this.closed;
+  }
+
+  close(): void {
+    try {
+      this.ws.close(1000, "done");
+    } catch {
+      // already closed
+    }
+  }
+}
+
+export async function upgrade(path: string, who: Who, protocol = "lunafold.v1"): Promise<Response> {
+  const h = new Headers({ Upgrade: "websocket", "Sec-WebSocket-Protocol": protocol });
+  if (who.token !== undefined) h.set("Authorization", `Bearer ${who.token}`);
+  if (who.cookie !== undefined) h.set("Cookie", who.cookie);
+  const origin = who.origin === undefined ? (who.cookie !== undefined ? ORIGIN : null) : who.origin;
+  if (origin !== null) h.set("Origin", origin);
+  return exports.default.fetch(new Request(ORIGIN + path, { headers: h }));
+}
+
+export async function connect(path: "/v1/ws/device" | "/v1/ws/view", who: Who): Promise<Peer> {
+  const res = await upgrade(path, who);
+  if (res.status !== 101 || res.webSocket === null) throw new Error(`upgrade failed: ${res.status} ${await res.text()}`);
+  res.webSocket.accept();
+  return new Peer(res.webSocket);
+}
+
+/** A device socket after hello/welcome. */
+export async function device(token: string, role: "laptop" | "machine", extra: Record<string, unknown> = {}): Promise<{ peer: Peer; welcome: Json; instanceId: string }> {
+  const peer = await connect("/v1/ws/device", { token });
+  const id = instanceId();
+  const welcome = await peer.request({ type: "hello", role, instanceId: id, appVersion: "0.1.0", os: "darwin", arch: "arm64", agents: [{ agent: "claude", auth: "subscription", version: "2.1.0" }], ...extra });
+  expect(welcome.type).toBe("welcome");
+  return { peer, welcome, instanceId: id };
+}
+
+/** A viewer socket after hello/welcome. */
+export async function viewer(cookie: string, topics: string[] = []): Promise<{ peer: Peer; welcome: Json }> {
+  const peer = await connect("/v1/ws/view", { cookie });
+  const welcome = await peer.request({ type: "hello", ...(topics.length > 0 ? { topics } : {}) });
+  expect(welcome.type).toBe("welcome");
+  return { peer, welcome };
+}
+
+export function ulidLike(seed: number): string {
+  return ("01J" + String(seed)).padEnd(26, "0").slice(0, 26).toUpperCase();
+}
+
+export const key = (n: number) => `test${String(n).padStart(12, "0")}xyz`;

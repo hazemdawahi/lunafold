@@ -1,0 +1,22 @@
+{
+  "//": "Type-checks fixture.ts with the e2e package's TypeScript and types (machine/test/run.sh): e2e/node_modules/.bin/tsc -p machine/test/router",
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "dom"],
+    "types": ["node"],
+    "typeRoots": ["../../../e2e/node_modules/@types"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "exactOptionalPropertyTypes": true,
+    "skipLibCheck": true
+  },
+  "files": ["fixture.ts"]
+}

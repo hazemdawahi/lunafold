@@ -1,0 +1,18 @@
+{
+  "lockId": "lck_01m9zm43c8zyz0d1254wr8h181",
+  "token": "urn:uuid:0b6e4d2a-8c1f-4a7e-b3d5-9e2f6c0a1d87",
+  "namespace": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "path": "docs/budget.xlsx",
+  "depth": 0,
+  "scope": "exclusive",
+  "kind": "webdav",
+  "reason": "webdav",
+  "informational": false,
+  "holder": { "kind": "app_password", "id": "apw_01m68df0e8wmmej243f9qjr5mt", "name": "Files app" },
+  "owner": null,
+  "timeoutS": 600,
+  "createdAt": 1797431405000,
+  "expiresAt": 1797432005000,
+  "lockNull": true,
+  "baseEtag": "\"62f0c724870209c6550985e921e668ef9fa4732a13ef0e2718d2032753539f6f\""
+}

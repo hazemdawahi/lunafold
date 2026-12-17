@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "session.elicitation_response",
+  "id": "r-000044",
+  "ts": 1797431390000,
+  "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "epoch": 4,
+  "requestId": "eli_01m9zm4k083khznb8rysdtkv9m",
+  "response": { "action": "accept", "content": { "branch": "main" } }
+}

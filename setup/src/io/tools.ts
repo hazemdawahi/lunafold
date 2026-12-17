@@ -1,0 +1,205 @@
+// Thin wrappers over local commands. Secrets go to children only on stdin.
+import { join } from "node:path";
+import { DEFAULTS } from "../contract.ts";
+import { ApiError, SetupError } from "../errors.ts";
+import { backoffMs } from "../lib/retry.ts";
+import type { FetchFn } from "./http.ts";
+import type {
+  Browser,
+  ClaudeCli,
+  Clock,
+  Downloader,
+  Exec,
+  ExecResult,
+  FlyCtl,
+  Gh,
+  GoBuilder,
+  Launchd,
+  LunafoldCli,
+  Ssh,
+} from "./types.ts";
+
+const tail = (r: ExecResult) => `${r.stderr}\n${r.stdout}`.trim().split("\n").slice(-8).join("\n");
+
+export function lunafoldCli(exec: Exec): LunafoldCli {
+  return {
+    async keychainSetDeviceToken(bin, token) {
+      const r = await exec.run(bin, ["keychain", "set", "device-token"], { stdin: token });
+      if (r.code !== 0) {
+        throw new SetupError("keychain_failed", `lunafold keychain set device-token failed (exit ${r.code}).\n${tail(r)}`);
+      }
+    },
+    async hooksInstall(bin) {
+      const r = await exec.run(bin, ["hooks", "install"]);
+      if (r.code !== 0) throw new SetupError("hooks_failed", `lunafold hooks install failed (exit ${r.code}).\n${tail(r)}`);
+    },
+    async hooksUninstall(bin) {
+      const r = await exec.run(bin, ["hooks", "uninstall"]);
+      if (r.code !== 0) throw new SetupError("hooks_failed", `lunafold hooks uninstall failed (exit ${r.code}).\n${tail(r)}`);
+    },
+    async doctor(bin) {
+      const r = await exec.run(bin, ["doctor"], { inherit: true });
+      return r.code === 0;
+    },
+  };
+}
+
+export function launchd(exec: Exec, uid: number, clock: Clock): Launchd {
+  const domain = `gui/${uid}`;
+  const isLoaded = async (label: string) => (await exec.run("/bin/launchctl", ["print", `${domain}/${label}`])).code === 0;
+  return {
+    isLoaded,
+    async bootout(label) {
+      if (!(await isLoaded(label))) return;
+      const r = await exec.run("/bin/launchctl", ["bootout", `${domain}/${label}`]);
+      if (r.code !== 0 && (await isLoaded(label))) {
+        throw new SetupError("launchd_failed", `launchctl bootout failed (exit ${r.code}).\n${tail(r)}`);
+      }
+    },
+    async bootstrap(plistPath) {
+      // Right after a bootout launchd can still be tearing the old job down ("5: Input/output error").
+      for (let n = 1; ; n++) {
+        const r = await exec.run("/bin/launchctl", ["bootstrap", domain, plistPath]);
+        if (r.code === 0) return;
+        if (n >= 3) throw new SetupError("launchd_failed", `launchctl bootstrap failed (exit ${r.code}).\n${tail(r)}`);
+        await clock.sleep(backoffMs(n));
+      }
+    },
+  };
+}
+
+/** An SSH destination: `[user@]host` or an ~/.ssh/config alias; never an option. */
+export function validateSshHost(host: string): string | null {
+  if (!/^[A-Za-z0-9._@:%[\]-]+$/.test(host) || host.startsWith("-")) return "use [user@]host or an SSH config alias";
+  return null;
+}
+
+export function ssh(exec: Exec): Ssh {
+  return {
+    async runScript(host, script) {
+      const err = validateSshHost(host);
+      if (err) throw new SetupError("usage", `Invalid SSH host "${host}": ${err}.`);
+      return exec.run("ssh", ["-T", "--", host, "sh -s"], { stdin: script, inherit: true });
+    },
+  };
+}
+
+export function gh(exec: Exec): Gh {
+  return {
+    available: async () => (await exec.which("gh")) !== null,
+    authenticated: async () => (await exec.run("gh", ["auth", "status"])).code === 0,
+    async attestationVerify(file, repo) {
+      const r = await exec.run("gh", ["attestation", "verify", file, "--repo", repo]);
+      return { ok: r.code === 0, output: tail(r) };
+    },
+  };
+}
+
+export function claudeCli(exec: Exec): ClaudeCli {
+  return {
+    available: async () => (await exec.which("claude")) !== null,
+    async setupToken() {
+      const r = await exec.run("claude", ["setup-token"], { inherit: true });
+      if (r.code !== 0) throw new SetupError("claude_setup_token_failed", `claude setup-token failed (exit ${r.code}).`);
+    },
+  };
+}
+
+export function flyctl(exec: Exec): FlyCtl {
+  const bin = async () => (await exec.which("fly")) ?? (await exec.which("flyctl"));
+  return {
+    available: async () => (await bin()) !== null,
+    async createOrgToken(org, name, expiryHours) {
+      const b = await bin();
+      if (b === null) throw new SetupError("flyctl_missing", "flyctl is not installed.");
+      const r = await exec.run(b, ["tokens", "create", "org", "--org", org, "--name", name, "--expiry", `${expiryHours}h`, "--json"]);
+      let token: unknown = null;
+      try {
+        token = (JSON.parse(r.stdout) as { token?: unknown }).token;
+      } catch {
+        token = null;
+      }
+      if (r.code !== 0 || typeof token !== "string") {
+        throw new SetupError("flyctl_failed", `fly tokens create org failed (exit ${r.code}).\n${r.stderr.trim().split("\n").slice(-6).join("\n")}`);
+      }
+      return token;
+    },
+  };
+}
+
+export function goBuilder(exec: Exec, env: Record<string, string>): GoBuilder {
+  return {
+    async buildLaptopBinary(repoRoot, out) {
+      const r = await exec.run("go", ["build", "-o", out, "./cmd/lunafold"], {
+        cwd: join(repoRoot, "app"),
+        env: { ...env, CGO_ENABLED: "1" },
+      });
+      if (r.code !== 0) throw new SetupError("dev_build_failed", `go build failed (exit ${r.code}).\n${tail(r)}`);
+    },
+  };
+}
+
+export function browser(exec: Exec): Browser {
+  return {
+    async open(url) {
+      await exec.run("/usr/bin/open", [url]);
+    },
+  };
+}
+
+/** Streams a download, stopping at `maxBytes` and when no data arrives for `setupHttpTimeoutMs`. */
+export function downloader(fetchFn: FetchFn): Downloader {
+  return {
+    async download(url, maxBytes) {
+      const tooLarge = () => new SetupError("download_too_large", `${url} is larger than ${maxBytes} bytes.`);
+      const network = (e: unknown) => new ApiError("download", 0, null, `GET ${url}: ${(e as Error).message}`, true);
+      const ctrl = new AbortController();
+      let timer = setTimeout(() => ctrl.abort(new Error("no data received")), DEFAULTS.setupHttpTimeoutMs);
+      const kick = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => ctrl.abort(new Error("no data received")), DEFAULTS.setupHttpTimeoutMs);
+      };
+      try {
+        let res: Response;
+        try {
+          res = await fetchFn(url, { redirect: "follow", signal: ctrl.signal });
+        } catch (e) {
+          throw network(e);
+        }
+        if (res.status !== 200) {
+          await res.body?.cancel().catch(() => undefined);
+          throw new ApiError("download", res.status, null, `GET ${url}: HTTP ${res.status}`, res.status >= 500 || res.status === 429);
+        }
+        if (Number(res.headers.get("content-length") ?? "0") > maxBytes) {
+          await res.body?.cancel().catch(() => undefined);
+          throw tooLarge();
+        }
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        const reader = res.body?.getReader();
+        while (reader !== undefined) {
+          const next = await reader.read().catch((e: unknown) => {
+            throw network(e);
+          });
+          if (next.done) break;
+          kick();
+          total += next.value.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            throw tooLarge();
+          }
+          chunks.push(next.value);
+        }
+        const body = new Uint8Array(total);
+        let offset = 0;
+        for (const c of chunks) {
+          body.set(c, offset);
+          offset += c.byteLength;
+        }
+        return body;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}

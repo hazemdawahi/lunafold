@@ -1,0 +1,557 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/events"
+)
+
+// session.prompt is acked after session/prompt was written; the same promptId never runs twice.
+func TestPromptDeliveryAckAndDedupe(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:echo hello world")
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	ts := lastOf[*contract.TurnStartedData](t, h, sidA, contract.EventTurnStarted)
+	if ts.PromptID == nil || *ts.PromptID != "prm_1" || ts.Source != "viewer" || promptText(ts.Prompt) != "fake:echo hello world" {
+		t.Fatalf("turn.started %+v", ts)
+	}
+	te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded)
+	if te.TurnID != ts.TurnID || te.StopReason != contract.TurnEndEndTurn || te.Error != nil {
+		t.Fatalf("turn.ended %+v", te)
+	}
+	h.waitState(sidA, contract.HolderIdle)
+	d, err := h.prompt(sidA, 2, "prm_1", "fake:echo again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	if n := len(h.eventsOf(sidA, contract.EventTurnStarted)); n != 1 || h.received(0, "session/prompt") != 1 {
+		t.Fatalf("duplicate promptId ran again (%d turns)", n)
+	}
+	// Another epoch: acked without effect.
+	if res, err := h.deliver(&contract.SessionPromptMsg{SessionID: sidA, Epoch: 1, Prompt: contract.QueuedPrompt{PromptID: "prm_9"}}); err != nil || res != nil {
+		t.Fatalf("other epoch: %v %v", res, err)
+	}
+	// Unknown session: acked without effect.
+	if res, err := h.deliver(&contract.SessionPromptMsg{SessionID: sidB, Epoch: 1, Prompt: contract.QueuedPrompt{PromptID: "prm_8"}}); err != nil || res != nil {
+		t.Fatalf("unknown session: %v %v", res, err)
+	}
+}
+
+// IM-20: the tailer sends the prompt's transcript copy after the turn ended; it still carries the
+// promptId, so the page shows the prompt once.
+func TestPromptCopyAfterTheTurnKeepsItsPromptID(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:echo hello world")
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	h.waitState(sidA, contract.HolderIdle)
+	u, _ := json.Marshal(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "fake:echo hello world"}})
+	copyEv, _ := contract.NewEvent("msg:u1:0", 1, &contract.AcpUpdateData{Update: u, Source: "transcript"})
+	if _, err := h.sink.Canonical(context.Background(), sidA, 2, []contract.CanonicalEventInput{copyEv}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range h.events(sidA) {
+		if ev.EventKey != "msg:u1:0" {
+			continue
+		}
+		var d contract.AcpUpdateData
+		if err := json.Unmarshal(ev.Data, &d); err != nil || d.PromptID == nil || *d.PromptID != "prm_1" {
+			t.Fatalf("transcript copy promptId %v (%v)", d.PromptID, err)
+		}
+		return
+	}
+	t.Fatal("the transcript copy was not sent")
+}
+
+func TestPromptWhileTurnRunningRefused(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 600000")
+	if _, err := h.prompt(sidA, 2, "prm_2", "second"); !contract.IsCode(err, contract.CodeInvalidState) {
+		t.Fatalf("second prompt: %v", err)
+	}
+	h.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 2, Reason: "owner"})
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	if te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded); te.StopReason != contract.TurnEndCancelled {
+		t.Fatalf("turn.ended %+v", te)
+	}
+	if h.received(0, "session/cancel") != 1 {
+		t.Fatal("no session/cancel")
+	}
+	h.waitState(sidA, contract.HolderIdle)
+	if len(h.releases(sidA)) != 0 {
+		t.Fatal("cancel released the lease")
+	}
+	h.mustPrompt(sidA, 2, "prm_2", "fake:echo ok")
+	h.waitFor("second turn", func([]contract.Message) bool { return len(h.eventsOf(sidA, contract.EventTurnEnded)) == 2 })
+}
+
+// session.state sends are ordered: one held up before the router applies it (suspended lease,
+// reconnect, slow ack) never lands after a newer state, or the router would keep "running" for
+// an idle session and hold its queued prompts back.
+func TestSessionStateSendsStayInOrder(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	var mu sync.Mutex
+	var applied []contract.HolderState
+	newer := make(chan struct{}, 1)
+	h.on(contract.TypeSessionState, func(m contract.Message) (any, error) {
+		st := m.(*contract.SessionStateMsg).State
+		if st == contract.HolderRunning {
+			select {
+			case <-newer: // a later state overtook this one
+			case <-time.After(300 * time.Millisecond):
+			}
+		} else {
+			select {
+			case newer <- struct{}{}:
+			default:
+			}
+		}
+		mu.Lock()
+		applied = append(applied, st)
+		mu.Unlock()
+		return nil, nil
+	})
+	h.mustPrompt(sidA, 2, "prm_1", "fake:echo hi")
+	deadline := time.Now().Add(waitMax)
+	for {
+		mu.Lock()
+		got := slices.Clone(applied)
+		mu.Unlock()
+		if len(got) >= 2 && got[len(got)-1] == contract.HolderIdle && slices.Contains(got, contract.HolderRunning) {
+			if slices.Index(got, contract.HolderRunning) > slices.Index(got, contract.HolderIdle) {
+				t.Fatalf("states applied out of order: %v", got)
+			}
+			return
+		}
+		if len(got) >= 2 && got[len(got)-1] == contract.HolderRunning {
+			t.Fatalf("router left with %v", got)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("states applied: %v", got)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Permission relay (stream.md §10): requested → answered → the agent gets the outcome; answers
+// are idempotent on requestId and unknown ids are refused.
+func TestPermissionRelay(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:permission")
+	h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+	req := lastOf[*contract.PermissionRequestedData](t, h, sidA, contract.EventPermissionRequested)
+	if !strings.HasPrefix(req.RequestID, contract.IDPrefixPermissionRequest) || req.Source != "acp" || len(req.Options) != 3 {
+		t.Fatalf("permission.requested %+v", req)
+	}
+	h.waitState(sidA, contract.HolderAwaitingPermission)
+	outcome := contract.AcpRequestPermissionOutcome(`{"outcome":"selected","optionId":"allow-once"}`)
+	h.mustAck(&contract.SessionPermissionResponseMsg{SessionID: sidA, Epoch: 2, RequestID: req.RequestID, Outcome: outcome})
+	h.mustAck(&contract.SessionPermissionResponseMsg{SessionID: sidA, Epoch: 2, RequestID: req.RequestID, Outcome: outcome})
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	if ans := h.acpAgent(0).Answers(); len(ans) != 1 || !bytes.Contains(ans[0], []byte(`"optionId":"allow-once"`)) {
+		t.Fatalf("agent answers %s", ans)
+	}
+	if _, err := h.deliver(&contract.SessionPermissionResponseMsg{SessionID: sidA, Epoch: 2, RequestID: "per_unknown", Outcome: outcome}); !contract.IsCode(err, contract.CodeUnknownRequest) {
+		t.Fatalf("unknown request: %v", err)
+	}
+}
+
+func TestElicitationRelay(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", `fake:elicit {"type":"object","properties":{"name":{"type":"string"}}}`)
+	h.waitEvent(sidA, contract.EventElicitationRequested, nil)
+	req := lastOf[*contract.ElicitationRequestedData](t, h, sidA, contract.EventElicitationRequested)
+	if !strings.HasPrefix(req.RequestID, contract.IDPrefixElicitationRequest) || !bytes.Contains(req.RequestedSchema, []byte("name")) {
+		t.Fatalf("elicitation.requested %+v", req)
+	}
+	resp := contract.AcpCreateElicitationResponse(`{"action":"accept","content":{"name":"Ada"}}`)
+	h.mustAck(&contract.SessionElicitationResponseMsg{SessionID: sidA, Epoch: 2, RequestID: req.RequestID, Response: resp})
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	if ans := h.acpAgent(0).Answers(); len(ans) != 1 || !bytes.Contains(ans[0], []byte(`"Ada"`)) {
+		t.Fatalf("agent answers %s", ans)
+	}
+}
+
+// awaitingInputMaxS: the input and the turn are cancelled and the lease released with
+// continuation input_timeout (modes.md §11).
+func TestInputTimeoutReleases(t *testing.T) {
+	h := newHarness(t, func(d *Deps) {
+		d.Settings = func() contract.Settings { return contract.Settings{AwaitingInputMaxS: 60} }
+	})
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:permission")
+	h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+	settle()
+	h.advance(59*time.Second, time.Second)
+	if len(h.releases(sidA)) != 0 {
+		t.Fatal("released before awaitingInputMaxS")
+	}
+	h.advanceUntil("release", 500*time.Millisecond, 5*time.Second, func() bool { return len(h.releases(sidA)) > 0 })
+	c := h.releases(sidA)[0].Continuation
+	if !c.Needed || c.Reason != contract.ContinuationInputTimeout || c.TurnState != contract.TurnAwaitingPermission || c.TurnID == nil {
+		t.Fatalf("continuation %+v", c)
+	}
+	res := lastOf[*contract.PermissionResolvedData](t, h, sidA, contract.EventPermissionResolved)
+	if res.By != contract.ResolvedByRunner {
+		t.Fatalf("resolved by %s", res.By)
+	}
+	if te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded); te.StopReason != contract.TurnEndCancelled {
+		t.Fatalf("turn.ended %+v", te)
+	}
+}
+
+// CR-18: a credential rejected inside a turn ends the turn with agent_auth_failed, reports
+// AgentAuthStatus ok:false and releases with the continuation; no session.error.
+func TestAuthFailureInsideTurn(t *testing.T) {
+	h := newHarness(t)
+	method := "claude.ai"
+	h.adapter.Auth = contract.AgentAuthStatus{Agent: "claude", OK: true, Method: &method}
+	h.script = func(p *fakes.Process) {
+		serveScripted(p, basic(func(s *scripted, m rpcIn) {
+			s.fail(m.ID, -32000, "Authentication required")
+		}))
+	}
+	cont := contract.Continuation{Needed: true, Reason: contract.ContinuationModeChange, TurnState: contract.TurnMidTurn}
+	h.grant(sidA, 2, withContinuation(cont))
+	h.advanceUntil("continuation turn", 500*time.Millisecond, 10*time.Second, func() bool { return len(h.releases(sidA)) > 0 })
+	te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded)
+	if te.StopReason != contract.TurnEndError || te.Error == nil || te.Error.Code != contract.CodeAgentAuthFailed {
+		t.Fatalf("turn.ended %+v", te)
+	}
+	if len(h.eventsOf(sidA, contract.EventSessionError)) != 0 {
+		t.Fatal("session.error emitted for an auth failure")
+	}
+	if c := h.releases(sidA)[0].Continuation; !c.Needed || c.Reason != contract.ContinuationModeChange {
+		t.Fatalf("release continuation %+v", c)
+	}
+	st := h.e.AgentAuth(context.Background())
+	if len(st) != 1 || st[0].OK || !slices.Contains(st[0].Warnings, contract.WarnAgentAuthFailed) {
+		t.Fatalf("auth status %+v", st)
+	}
+	// device.status goes out at once, at most every deviceStatusMinIntervalMs.
+	h.advanceUntil("device.status", 500*time.Millisecond, 6*time.Second, func() bool {
+		return slices.ContainsFunc(h.r.Sent(), func(m contract.Message) bool {
+			d, ok := m.(*contract.DeviceStatusMsg)
+			return ok && len(d.Status.Agents) == 1 && !d.Status.Agents[0].OK
+		})
+	})
+	h.e.ClearAuthFailure()
+	if st := h.e.AgentAuth(context.Background()); !st[0].OK {
+		t.Fatal("auth failure not cleared")
+	}
+}
+
+// CR-24: an agent crash mid-turn restarts the agent and continues with agent_restarted.
+func TestCrashRestartsAndContinues(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:crash")
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded)
+	if te.StopReason != contract.TurnEndError || te.Error == nil || te.Error.Code != contract.CodeAgentCrashed {
+		t.Fatalf("turn.ended %+v", te)
+	}
+	h.waitFor("restart", func([]contract.Message) bool { return h.spawns() == 2 && h.received(1, "session/resume") == 1 })
+	h.advanceUntil("continuation", 500*time.Millisecond, 10*time.Second, func() bool {
+		return len(h.eventsOf(sidA, contract.EventTurnStarted)) == 2
+	})
+	if ts := lastOf[*contract.TurnStartedData](t, h, sidA, contract.EventTurnStarted); ts.Source != "continuation" {
+		t.Fatalf("turn.started %+v", ts)
+	}
+	h.waitFor("continuation end", func([]contract.Message) bool { return len(h.eventsOf(sidA, contract.EventTurnEnded)) == 2 })
+	if len(h.releases(sidA)) != 0 {
+		t.Fatal("released after one crash")
+	}
+}
+
+// Once the engine stopped, a turn that ends with an auth failure or an agent crash is not
+// handled: nothing is restarted, reported or released after shutdown.
+func TestTurnEndAfterStopIsIgnored(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	h.stop()
+	s := h.e.session(sidA)
+	if s == nil {
+		t.Fatal("no session")
+	}
+	s.endTurn(&turn{id: "trn_auth", done: make(chan struct{})}, "", &contract.ACPError{Code: acpAuthRequired, Message: "Authentication required"})
+	s.endTurn(&turn{id: "trn_crash", done: make(chan struct{})}, "", contract.NewError(contract.CodeAgentCrashed, "exit status 1"))
+	time.Sleep(200 * time.Millisecond)
+	if n := h.spawns(); n != 1 || len(h.releases(sidA)) != 0 {
+		t.Fatalf("turn end handled after the engine stopped (%d agents); sent: %s", n, h.summary())
+	}
+}
+
+// A crash restart that is still starting the agent when the engine stops gives up quietly.
+func TestCrashRestartAfterStopGivesUp(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	h.mu.Lock()
+	h.script = func(p *fakes.Process) { serveScripted(p, func(*scripted, rpcIn) {}) } // never answers initialize
+	h.mu.Unlock()
+	h.mustPrompt(sidA, 2, "prm_1", "fake:crash")
+	h.waitFor("restart", func([]contract.Message) bool { return h.spawns() == 2 })
+	h.stop()
+	time.Sleep(200 * time.Millisecond)
+	if len(h.releases(sidA)) != 0 {
+		t.Fatalf("released after the engine stopped; sent: %s", h.summary())
+	}
+}
+
+// modes.md §11: cloud turns longer than turnMaxDurationS are cancelled with a notice.
+func TestTurnTimeLimitOnMachine(t *testing.T) {
+	h := newHarness(t, func(d *Deps) {
+		d.Role = contract.DeviceMachine
+		d.Settings = func() contract.Settings { return contract.Settings{TurnMaxDurationS: 100} }
+	})
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 600000")
+	settle()
+	h.advance(99*time.Second, time.Second)
+	if len(h.eventsOf(sidA, contract.EventTurnEnded)) != 0 {
+		t.Fatal("turn ended before the limit")
+	}
+	h.advanceUntil("limit", 500*time.Millisecond, 5*time.Second, func() bool { return len(h.eventsOf(sidA, contract.EventTurnEnded)) > 0 })
+	if te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded); te.StopReason != contract.TurnEndCancelled {
+		t.Fatalf("turn.ended %+v", te)
+	}
+	notices := slices.DeleteFunc(h.eventsOf(sidA, contract.EventACPUpdate), func(e contract.CanonicalEventInput) bool {
+		return !bytes.Contains(e.Data, []byte("Turn time limit reached"))
+	})
+	if len(notices) != 1 {
+		t.Fatalf("notice events: %s", h.summary())
+	}
+	// The ACP notice shape: severity (info|warning|error|other) and title.
+	var notice map[string]any
+	if err := json.Unmarshal(decode[*contract.AcpUpdateData](t, notices[0]).Update, &notice); err != nil {
+		t.Fatal(err)
+	}
+	if notice["sessionUpdate"] != "notice" || notice["severity"] != "warning" || notice["title"] != "Turn time limit reached" || len(notice) != 3 {
+		t.Fatalf("notice %v", notice)
+	}
+}
+
+// agents.md §2.4: the turn-end usage_update and current_mode_update become canonical events and
+// update the snapshot.
+func TestUsageAndModeUpdates(t *testing.T) {
+	h := newHarness(t)
+	h.script = func(p *fakes.Process) {
+		serveScripted(p, basic(func(s *scripted, m rpcIn) {
+			s.update(sidA, map[string]any{"sessionUpdate": "usage_update", "used": 1000, "size": 200000, "cost": map[string]any{"amount": 0.5, "currency": "USD"}})
+			s.update(sidA, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+			s.reply(m.ID, map[string]any{"stopReason": "end_turn"})
+		}))
+	}
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "go")
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	ts := lastOf[*contract.TurnStartedData](t, h, sidA, contract.EventTurnStarted)
+	h.waitFor("mode event", func([]contract.Message) bool { return len(h.eventsOf(sidA, contract.EventACPUpdate)) == 2 })
+	keys := map[string]bool{}
+	for _, ev := range h.eventsOf(sidA, contract.EventACPUpdate) {
+		keys[strings.SplitN(ev.EventKey, ":", 2)[0]] = true
+		if d := decode[*contract.AcpUpdateData](t, ev); d.Source != "runner" {
+			t.Fatalf("source %s", d.Source)
+		}
+		if strings.HasPrefix(ev.EventKey, "usage:") && ev.EventKey != contract.UsageEventKey(ts.TurnID) {
+			t.Fatalf("usage key %s", ev.EventKey)
+		}
+	}
+	if !keys["usage"] || !keys["mode"] {
+		t.Fatalf("keys %v", keys)
+	}
+	h.waitState(sidA, contract.HolderIdle)
+	st := h.states(sidA)
+	snap := st[len(st)-1].Snapshot
+	u, ok := snap.Usage.Get()
+	if !ok || u.Used != 1000 || u.Size != 200000 || u.CostUsd == nil || *u.CostUsd != 0.5 {
+		t.Fatalf("usage snapshot %+v", snap.Usage)
+	}
+	modes, ok := snap.AgentModes.Get()
+	if !ok || !bytes.Contains(modes, []byte(`"currentModeId":"plan"`)) {
+		t.Fatalf("modes snapshot %s", modes)
+	}
+}
+
+// CR-3: a prompt delivered in an earlier epoch that already reached the transcript is announced
+// and continued instead of being sent again.
+func TestRequeuedPromptAlreadyRan(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 3)
+	h.adapter.setTurn(sidA, contract.TurnMidTurn)
+	prev := int64(2)
+	res, err := h.deliver(&contract.SessionPromptMsg{SessionID: sidA, Epoch: 3, Prompt: contract.QueuedPrompt{PromptID: "prm_1",
+		Content: []contract.PromptContentBlock{contract.TextBlock("fix the bug")}, DeliveredEpoch: &prev}})
+	if err != nil || res == nil {
+		t.Fatalf("prompt: %v %v", res, err)
+	}
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	starts := h.eventsOf(sidA, contract.EventTurnStarted)
+	if len(starts) != 1 {
+		t.Fatalf("turn.started events: %d", len(starts))
+	}
+	if ts := decode[*contract.TurnStartedData](t, starts[0]); ts.PromptID == nil || *ts.PromptID != "prm_1" {
+		t.Fatalf("turn.started %+v", ts)
+	}
+	if h.received(0, "session/prompt") != 1 {
+		t.Fatal("continuation not sent")
+	}
+}
+
+type fakeKeys struct {
+	mu   sync.Mutex
+	keys map[string]contract.EventKeyInfo
+	err  error
+}
+
+func (f *fakeKeys) EventKeys(context.Context, string, string) (map[string]contract.EventKeyInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.keys), f.err
+}
+
+func userEvent(t *testing.T, uuid, text string) contract.CanonicalEventInput {
+	t.Helper()
+	u, _ := json.Marshal(map[string]any{"sessionUpdate": "user_message_chunk", "messageId": uuid, "content": map[string]any{"type": "text", "text": text}})
+	ev, err := contract.NewEvent("msg:"+uuid+":0", 1, &contract.AcpUpdateData{Update: u, Source: "transcript"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ev
+}
+
+// CR-3 (handoff.md §11 rule 7) on an ended turn: a user record with the prompt's text after the
+// router's last turn.started means it ran: turn.started {promptId} and turn.ended, nothing sent.
+// The same text known to the router before its last turn.started does not count; without the
+// router's keys the prompt runs.
+func TestRequeuedPromptTranscriptCheck(t *testing.T) {
+	prev := int64(2)
+	requeued := func(id string) *contract.SessionPromptMsg {
+		return &contract.SessionPromptMsg{SessionID: sidA, Epoch: 3, Prompt: contract.QueuedPrompt{PromptID: id,
+			Content: []contract.PromptContentBlock{contract.TextBlock("fix the bug")}, DeliveredEpoch: &prev}}
+	}
+	start := func(seq int64) contract.EventKeyInfo { return contract.EventKeyInfo{Seq: seq} }
+	for _, tc := range []struct {
+		name string
+		keys map[string]contract.EventKeyInfo
+		err  error
+		ran  bool
+	}{
+		{"after the last turn.started", map[string]contract.EventKeyInfo{"msg:u0:0": {Seq: 3}, "turn:trn_x:start": start(5)}, nil, true},
+		{"uploaded after the last turn.started", map[string]contract.EventKeyInfo{"msg:u0:0": {Seq: 3}, "turn:trn_x:start": start(5), "msg:u1:0": {Seq: 6}}, nil, true},
+		{"only before the last turn.started", map[string]contract.EventKeyInfo{"msg:u0:0": {Seq: 3}, "msg:u1:0": {Seq: 4}, "turn:trn_x:start": start(5)}, nil, false},
+		{"router keys unavailable", nil, contract.NewError(contract.CodeUnavailable, "offline"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			keys := &fakeKeys{keys: tc.keys, err: tc.err}
+			h := newHarness(t, func(d *Deps) {
+				d.Events = events.New(events.Config{Router: d.Router, Leases: d.Leases, Clock: d.Clock, Keys: keys})
+			})
+			h.adapter.setTurn(sidA, contract.TurnIdle)
+			h.adapter.setTranscript(t, sidA, userEvent(t, "u0", "fix the bug"), userEvent(t, "u1", "fix the bug"))
+			h.ready(sidA, 3)
+			if res, err := h.deliver(requeued("prm_1")); err != nil || res == nil {
+				t.Fatalf("prompt: %v %v", res, err)
+			}
+			h.waitEvent(sidA, contract.EventTurnEnded, nil)
+			ts := lastOf[*contract.TurnStartedData](t, h, sidA, contract.EventTurnStarted)
+			te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded)
+			if ts.PromptID == nil || *ts.PromptID != "prm_1" || te.TurnID != ts.TurnID || te.StopReason != contract.TurnEndEndTurn {
+				t.Fatalf("turn.started %+v turn.ended %+v", ts, te)
+			}
+			if sent := h.received(0, "session/prompt"); (sent == 0) != tc.ran {
+				t.Fatalf("session/prompt sent %d times, already ran %v", sent, tc.ran)
+			}
+			h.waitState(sidA, contract.HolderIdle)
+		})
+	}
+}
+
+// CR-18: once a turn ran to its end the granted continuation is done; a later auth failure
+// releases without it (the router re-queues the failed prompt).
+func TestAuthFailureAfterContinuationReleasesWithoutIt(t *testing.T) {
+	h := newHarness(t)
+	var prompts atomic.Int32
+	h.script = func(p *fakes.Process) {
+		serveScripted(p, basic(func(s *scripted, m rpcIn) {
+			if prompts.Add(1) == 1 {
+				s.reply(m.ID, map[string]any{"stopReason": "end_turn"})
+				return
+			}
+			s.fail(m.ID, -32000, "Authentication required")
+		}))
+	}
+	h.grant(sidA, 2, withContinuation(contract.Continuation{Needed: true, Reason: contract.ContinuationModeChange, TurnState: contract.TurnMidTurn}))
+	h.advanceUntil("continuation turn", 500*time.Millisecond, 10*time.Second, func() bool { return len(h.eventsOf(sidA, contract.EventTurnEnded)) == 1 })
+	h.waitState(sidA, contract.HolderIdle)
+	h.mustPrompt(sidA, 2, "prm_1", "go")
+	rel := h.waitRelease(sidA)
+	if rel.Continuation.Needed || rel.Continuation.Reason != contract.ContinuationNone {
+		t.Fatalf("release continuation %+v", rel.Continuation)
+	}
+	if te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded); te.Error == nil || te.Error.Code != contract.CodeAgentAuthFailed {
+		t.Fatalf("turn.ended %+v", te)
+	}
+}
+
+// agents.md §2.4: image blocks offloaded to blobs are sent with base64 data.
+func TestImagePromptInlined(t *testing.T) {
+	store := fakes.NewStorage(devID, "laptop", time.Now)
+	png := []byte("\x89PNG fake image")
+	sha := contract.SHA256Hex(png)
+	if err := store.PutBlobs(context.Background(), []contract.BlobSource{{SHA256: sha, Size: int64(len(png)), Open: func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(png)), nil
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan json.RawMessage, 1)
+	h := newHarness(t, func(d *Deps) { d.Storage = store })
+	h.script = func(p *fakes.Process) {
+		serveScripted(p, basic(func(s *scripted, m rpcIn) {
+			got <- m.Params
+			s.reply(m.ID, map[string]any{"stopReason": "end_turn"})
+		}))
+	}
+	h.ready(sidA, 2)
+	d, err := h.deliver(&contract.SessionPromptMsg{SessionID: sidA, Epoch: 2, Prompt: contract.QueuedPrompt{PromptID: "prm_1",
+		Content: []contract.PromptContentBlock{contract.TextBlock("look"), contract.ImageBlobBlock(sha, "image/png")}}})
+	if err != nil || d == nil {
+		t.Fatal(err)
+	}
+	var params struct {
+		Prompt []map[string]string `json:"prompt"`
+	}
+	select {
+	case raw := <-got:
+		if err := json.Unmarshal(raw, &params); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(waitMax):
+		t.Fatal("no session/prompt")
+	}
+	if len(params.Prompt) != 2 || params.Prompt[1]["type"] != "image" || params.Prompt[1]["mimeType"] != "image/png" ||
+		params.Prompt[1]["data"] == "" || params.Prompt[1]["uri"] != "" {
+		t.Fatalf("prompt blocks %+v", params.Prompt)
+	}
+}

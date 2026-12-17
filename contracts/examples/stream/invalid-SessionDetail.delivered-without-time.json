@@ -1,0 +1,58 @@
+{
+  "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "agent": "claude",
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "lunafold",
+  "title": "Fix the sync debounce",
+  "state": "running",
+  "pausedReason": null,
+  "errorReason": null,
+  "where": "cloud",
+  "kind": "acp",
+  "runnerDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "lease": {
+    "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+    "holderDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "epoch": 4,
+    "kind": "acp",
+    "status": "active",
+    "grantedAt": 1797431345000,
+    "expiresAt": 1797431405000
+  },
+  "epoch": 4,
+  "lastHolderDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "attached": null,
+  "queueLength": 1,
+  "pendingInputs": 0,
+  "lastSeq": 113,
+  "stateSync": "full",
+  "stateBytes": 482113,
+  "pinned": false,
+  "archived": false,
+  "createdAt": 1797420000000,
+  "updatedAt": 1797431350000,
+  "lastActivityAt": 1797431350000,
+  "createdFrom": null,
+  "usage": null,
+  "agentModeId": "default",
+  "queue": [
+    {
+      "promptId": "prm_01m9zm4px8tmqbts1j6mqrm9tg",
+      "content": [{ "type": "text", "text": "Then run the linter" }],
+      "from": { "kind": "web_session", "id": "wss_01m840t5e8v7egcs3fjs3mmhp5" },
+      "queuedAt": 1797431353000,
+      "state": "delivering",
+      "deliveredEpoch": 4
+    }
+  ],
+  "permissions": [],
+  "elicitations": [],
+  "currentTurn": {
+    "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+    "startedAt": 1797431345000,
+    "promptId": "prm_01m9zm4d4rancj3y4msgagehn7"
+  },
+  "agentModes": null,
+  "availableCommands": [],
+  "configOptions": null
+}

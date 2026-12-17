@@ -1,0 +1,286 @@
+# Auth and security
+
+Implemented by: B1 (all checks, storage of hashes, rate limits), B2 (passkey ceremonies in the page, CSRF header), B3
+(Basic auth through B1's lookup), A3 (device tokens, Keychain), C2 (bootstrap, setup codes, app password in step 7),
+C1 (machine secrets). Routes and bodies are in files-api.md §15; limits are config.md §9 names.
+
+## 1. Principals
+
+| Kind | Credential | Where accepted | Stored by the router as |
+|---|---|---|---|
+| `laptop`, `machine` (devices) | device token `lfd_…` in `Authorization: Bearer` | `/v1/*`, `/v1/ws/device` | SHA-256 hex of the full token string |
+| `admin` | admin token `lfa_…` in `Authorization: Bearer`, short-lived and never stored at rest (§4) | `/v1/*` (not WebSockets) | SHA-256 hex, with `expiresAt` and the issuing laptop |
+| `web` (owner in a browser) | web session cookie `__Host-lf_session` | `/v1/*` (except device-only routes), `/v1/ws/view` | SHA-256 hex of the cookie value |
+| `app_password` | HTTP Basic, password `lfp-…` | `/dav/*` only | SHA-256 hex of the normalized password |
+| `bootstrap` | bootstrap token `lfb_…` in `Authorization: Bearer` | `POST /v1/bootstrap` only | Worker secret `LUNAFOLD_BOOTSTRAP_SHA256` |
+| `code` | setup code `lfs_…` or enrollment code `lfe_…` in a JSON body | registration options/verify, `POST /v1/enroll` | SHA-256 hex, single use |
+
+**Owner** = `web` or `admin`. There is exactly one owner per deployment; Lunafold has no sign-up and no other users.
+
+Secret formats (all random bytes from a CSPRNG: `crypto.getRandomValues` in TS, `crypto/rand` in Go):
+
+| Secret | Format | Entropy |
+|---|---|---|
+| device, admin, bootstrap tokens; setup, enrollment codes; web session cookie value | prefix (`lfd_`, `lfa_`, `lfb_`, `lfs_`, `lfe_`; cookie: none) + 43 characters base64url without padding (32 bytes) | 256 bits |
+| app password | `lfp-` + 7 groups of 4 characters from `0123456789abcdefghjkmnpqrstvwxyz` (Crockford base32, lowercase) joined by `-`, e.g. `lfp-7k2m-9xq4-…` | 140 bits |
+
+App password normalization before hashing: drop a leading `lfp-` (case-insensitive), lowercase, remove every
+character that is not `[a-z0-9]`, map `i`/`l` → `1` and `o` → `0`; the result must be 28 characters of the alphabet, else
+the attempt fails. Hash = SHA-256 of the 28-character string. Lookup is by hash (no constant-time compare needed;
+NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash).
+
+## 2. Passkeys (WebAuthn, @simplewebauthn/server 14.2.1)
+
+- RP ID = `LUNAFOLD_RP_ID` = the full router host (e.g. `lunafold.<subdomain>.workers.dev`; never `workers.dev`, a public
+  suffix). Expected origin = `LUNAFOLD_ORIGIN`. Changing the host (custom domain) requires registering passkeys again;
+  setup says so (DESIGN §16.4).
+- One owner user: `rpName "Lunafold"`, `userName "owner"`, `userDisplayName "Lunafold owner"`, `userID` = 32 random bytes
+  created at bootstrap and kept in the DO.
+- **Registration** (`/v1/auth/register/options` then `/verify`): allowed with a valid setup code (§3) or an existing web
+  session with a step-up (adding another passkey, §4.4). Options: `attestationType: "none"`, `authenticatorSelection: {residentKey:
+  "required", userVerification: "required"}`, `supportedAlgorithmIDs: [-8, -7, -257]` (explicit: the library default
+  depends on runtime ML-DSA detection), `excludeCredentials` = existing passkeys, `timeout: webauthnTimeoutMs`. The
+  challenge is stored in the DO under `ceremonyId` (`cer_<ulid>`) for `webauthnChallengeTtlMs`, single use. Verify with
+  `requireUserVerification: true`; the setup code is consumed atomically with the passkey insert. Success creates a web
+  session (§5) and returns `Set-Cookie`.
+- **Sign-in** (`/v1/auth/login/options` then `/verify`): `generateAuthenticationOptions({rpID, userVerification:
+  "required"})` with no `allowCredentials` (discoverable credentials); verify against the stored credential whose id
+  equals `response.id`, with `requireUserVerification: true`; persist `newCounter` and `lastUsedAt`. Failures count
+  toward `loginFailuresMax` (§10).
+- `Passkey` = `{ "passkeyId": "psk_…", "name": string (1–64, default "Passkey <n>"), "createdAt", "lastUsedAt":
+  int|null, "backedUp": bool, "deviceType": "singleDevice"|"multiDevice", "transports": [string] }`. Stored additionally:
+  credential id and public key (base64url), counter.
+- The installed iOS Home Screen web app may not share Safari's cookies: the page always offers passkey sign-in when
+  `GET /v1/auth/me` returns `401`.
+- B1's first test runs the four SimpleWebAuthn functions inside workerd (vitest plugin); support is inferred from code,
+  not yet executed (cloudflare.md §4).
+
+## 3. Setup codes and enrollment codes
+
+- **Setup code** (passkey registration, setup step 5): minted by `POST /v1/setup-codes` (an admin token only while the
+  deployment has no passkey, §4.2; or a signed-in owner with a step-up); valid `setupCodeTtlMs`, single use; shown as
+  the URL `https://<host>/setup#code=<code>` and a QR code in the terminal. The code sits in the URL fragment so it
+  never reaches server logs; the page reads it, removes the fragment with `history.replaceState` before any request,
+  and sends it in the JSON body.
+- **Takeover check** (SEC-16): the CLI that minted a setup code polls `GET /v1/passkeys` until a new passkey appears,
+  then shows its name, creation time and the user agent of its first web session and asks "Is this you?"; "no" runs
+  recovery (§6), which deletes every passkey the owner does not re-confirm. Every passkey registration raises
+  `security_event`.
+- **Enrollment code** (own machine, the copy-paste one-liner): minted by `POST /v1/enrollment-codes` (admin); valid
+  `enrollmentCodeTtlMs`, single use; the runner exchanges it once with `POST /v1/enroll` for its device token and stores
+  the token in `LUNAFOLD_DATA` (mode 0600). The one-liner therefore contains no long-lived secret.
+- **Runner credential order**: the stored token in `LUNAFOLD_DATA`, then `LUNAFOLD_MACHINE_TOKEN`, then
+  `LUNAFOLD_ENROLL_CODE`; a `401` moves on to the next. After a recovery (§6) revoked the stored token, the new
+  env token or code therefore wins without clearing the volume.
+- Wrong or used codes → `401 code_invalid` (no distinction); attempts count toward `codeFailuresMax` (§10). A code
+  that is not a string → `422 invalid_request`.
+
+## 4. Device and admin tokens
+
+- Device tokens are created at bootstrap (laptop, machine) or by `POST /v1/devices` (admin). Shown once; the router keeps
+  only hashes.
+- Laptop: device token in the macOS Keychain (config.md §2; readable by any process of the user, SEC-4). Machine:
+  `LUNAFOLD_MACHINE_TOKEN` as a Fly app secret, or in the own machine's env file (mode 0600), or obtained through
+  enrollment; the runner keeps it root-only (machine.md §1.2, SEC-8).
+- A device token authorizes only its device id; `hello.role` must equal the device kind (`4403` otherwise).
+- **Admin tokens are short-lived and never stored at rest** (SEC-5): every admin token expires `adminTokenTtlMs` after
+  it was issued, cannot open WebSockets, and is used by the CLI and setup only. Bootstrap returns one, which the setup run
+  keeps in memory and drops at exit. Later CLI owner commands get one through the device-authorization flow (§4.1).
+  `POST /v1/admin/rotate-token` (SHOULD) returns a new token with the same expiry and revokes the old one at once.
+  Revoking a laptop device revokes the admin tokens issued to it. Admin tokens are not listed or revoked one by one
+  (they live at most `adminTokenTtlMs`).
+
+### 4.1 Admin tokens for the CLI (device authorization)
+
+1. The CLI calls `POST /v1/admin-token-requests {purpose}` with the laptop's device token → `{requestId, userCode,
+   verifyUrl, expiresAt}` (files-api.md §15) and prints the code and the URL (`https://<host>/approve#atr_…`; the id
+   is in the fragment).
+2. The owner opens the URL on a signed-in web page, which may read the request (purpose, device, expiry; never the
+   code, SHOULD), types the code the CLI shows, and approves with a fresh step-up (§4.4):
+   `POST /v1/admin-token-requests/{id}/approve {userCode}`; or denies (no step-up).
+3. The CLI polls `GET /v1/admin-token-requests/{id}` every `cliPollIntervalMs`; the first read after approval returns the token once
+   (`state: delivered`). Requests expire after `setupCodeTtlMs`; at most 3 open requests per device.
+
+### 4.2 What an admin token may do
+
+Devices (create, enrollment codes, rename, revoke, rotate a machine's token), app passwords (create, delete), setup codes
+**only while the deployment has no passkey** (first setup, or after recovery), sessions (list, read, act), mode, machine
+control, status. Never: passkey deletion (except the admin token minted by a recovery, §6), web-session revocation,
+settings changes, files (§12).
+
+### 4.3 Bring-back from the laptop
+
+The PTY wrapper (agents.md §4.5) calls `POST /v1/sessions/{id}/bring-back` with the laptop's **device token**: a laptop
+device may bring back the sessions whose home laptop it is (SEC-5); it needs no admin token.
+
+### 4.4 Step-up (SEC-6)
+
+A **step-up** is a passkey assertion with user verification on the same web session: the page runs sign-in with
+`LoginOptionsRequest {stepUp: true}` and the router records `WebSession.stepUpAt` instead of creating a session. These
+web actions need `now − stepUpAt ≤ stepUpMaxAgeMs`, else `403 step_up_required`: adding a passkey with an existing
+session, deleting a passkey, revoking another web session, creating an app password, minting a setup code, changing
+settings, deleting a device, confirming a mass-delete guard, purging (files-api.md §8.9), writing protected
+paths (state.md §10.4) and approving an admin-token request. Answering an `allow_*` permission option of a session
+running on a laptop needs `now − stepUpAt ≤ stepUpApproveMaxAgeMs`. Every such action, and every passkey, app
+password, admin token and device token created, approved or rotated, raises status warning `security_event` (shown on
+the web page and as a laptop notification through the daemon).
+
+## 5. Web sessions and cookies
+
+- Created by registration or sign-in. Cookie:
+  `Set-Cookie: __Host-lf_session=<secret>; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=<seconds until expiresAt>`.
+- Expiry (SEC-6, D-82): idle `webSessionTtlDays` (7) and absolute `webSessionMaxAgeDays` (30):
+  `expiresAt = min(lastUsedAt + webSessionTtlDays, createdAt + webSessionMaxAgeDays)`; `lastUsedAt` is written at most
+  once per `webSessionTouchIntervalMs`, and the cookie is re-sent with a fresh `Max-Age` when it is.
+- `WebSession` = `{ "webSessionId": "wss_…", "createdAt", "lastUsedAt", "expiresAt", "passkeyId", "userAgent": string
+  (≤ 200 chars), "current": bool, "stepUpAt"?: int }`.
+- Logout deletes the record and sends the cookie with `Max-Age=0`. Deleting a passkey revokes the web sessions created
+  with it. Expired or revoked → `401 unauthorized` (WebSocket: close `4401`).
+
+## 6. Bootstrap and recovery
+
+- C2 generates a bootstrap token locally, stores its SHA-256 as the Worker secret `LUNAFOLD_BOOTSTRAP_SHA256` at deploy,
+  then calls `POST /v1/bootstrap` with it (files-api.md §15). The DO verifies the token's hash equals the secret,
+  creates the deployment (`dep_…`), the owner `userID`, the first space, the laptop device, the admin token, and the
+  machine device (token for Fly, enrollment code for own machines, none for `none`), records the hash as used, and
+  returns the secrets once. A second call → `409 already_bootstrapped`. A missing, empty or non-64-hex
+  `LUNAFOLD_BOOTSTRAP_SHA256` → `403 bootstrap_disabled`; the hash comparison is constant-time (SEC-25).
+- **Recovery** (owner lost every passkey, or suspects a takeover): the root of trust is the owner's Cloudflare account.
+  `npx lunafold init --recover` generates a new bootstrap token, sets the new hash as the Worker secret, and calls
+  `POST /v1/bootstrap {recover: true}`. The DO accepts it only if the hash equals the current secret and was never used
+  before; it then revokes every admin token, web session, app password and device token (SEC-5), deletes every
+outstanding enrollment code, setup code and open WebAuthn ceremony (sec-router F6), mints a new admin
+  token (in memory) and a new laptop token, and returns them. Setup re-tokens the machine: Fly: `GET /v1/devices`, the
+  unrevoked `machine` device, `POST /v1/devices/{id}/rotate-token` with the admin token, the result as the Fly secret
+  `LUNAFOLD_MACHINE_TOKEN` (`POST /v1/devices {kind: "machine"}` only when no machine device exists; while one exists
+  it answers `409 already_exists`); own machine: a new enrollment code and one-liner. The router marks this admin
+  token as a recovery token: until it expires it may also `DELETE /v1/passkeys/{id}` (`force=1` for the last one).
+  The CLI lists the passkeys (name, created, last used) and deletes every one the owner does not re-confirm,
+  and prints how to revoke Fly tokens (`fly tokens list`, `fly tokens revoke <id>`, research fly.md). Spaces, history
+  and sessions stay; with no passkey left, the admin token may mint a setup code (§4.2).
+
+## 7. App passwords (WebDAV)
+
+- Created by the owner (web page, setup step 7) with `POST /v1/app-passwords`; one per
+  device or app; the password is shown exactly once.
+- `AppPassword` = `{ "appPasswordId": "apw_…", "name": string (1–64, e.g. "iPhone Owlfiles"), "hint": string (last 4
+  characters), "spaces": [spaceId] | null (null = all), "readOnly": bool, "createdAt", "lastUsedAt": int|null }`.
+- Scope: files only, via `/dav/*` (webdav.md), never protected paths (state.md §10.4, SEC-1). No sessions, modes,
+  machine control, settings, or `/v1` routes. Creating one needs a step-up (§4.4). Deleting one deletes its locks,
+  lock-null records and `seen` records in the same transaction (SEC-15).
+- Every request carries Basic credentials. B3 normalizes the password (strip `lfp-`, lowercase, Crockford `i`/`l` →
+  `1`, `o` → `0`), hashes it (SHA-256 hex) and asks B1, which looks it up on every request: no cache, so revocation
+  is immediate. `lastUsedAt` is written at most once per `appPasswordTouchIntervalMs`.
+- HTTPS only (SEC-23): every `http:` request gets `403` (never a `401` challenge); a valid app password sent over
+  `http:` is revoked at once with status warning `app_password_exposed` (webdav.md §1). Setup turns on "Always Use
+  HTTPS" for a custom-domain zone (whether a zone without it passes plain HTTP to the Worker is not verified).
+
+## 8. Origin and CSRF
+
+- Cookie-authenticated requests: `Origin` must equal `LUNAFOLD_ORIGIN` on every non-GET/HEAD request and on the
+  `/v1/ws/view` upgrade (`403 origin_mismatch`); on GET it is checked when present. Every cookie-authenticated non-GET
+  must also carry `Lunafold-Request: 1` (`403 csrf_required`): a custom header forces a CORS preflight that the router
+  never approves.
+- Bearer-token requests need no `Origin`; one that is present must match.
+- `/dav/*`: cookies are ignored; a request with an `Origin` header other than `LUNAFOLD_ORIGIN` → `403` (browsers with
+  cached Basic credentials cannot be used for cross-site writes; non-simple methods need a preflight that never
+  succeeds).
+- The router never sends `Access-Control-Allow-*` headers and answers preflights `403`.
+
+## 9. Security headers and user content (DESIGN §16.6)
+
+- App shell (assets `_headers`) and every Worker response:
+  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`
+  (`'unsafe-inline'` for styles only, needed by CodeMirror 6's injected styles),
+  `Strict-Transport-Security: max-age=31536000`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`,
+  `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
+- **User content never runs on the page's origin**: file bytes are served only by `/v1/ns/{ns}/file`, `/v1/ns/{ns}/zip`,
+  `/v1/blobs/{sha256}` and `/dav/*`, always with `Content-Security-Policy: sandbox` (no `allow-scripts`, no
+  `allow-same-origin`) and `X-Content-Type-Options: nosniff`, as `attachment` except the safe inline types of
+  files-api.md §9.1. The page renders agent markdown with raw HTML disabled and never as an HTML string (parsed
+  tokens become elements, or a sanitizer runs on any HTML it builds), shows images (SVG
+  included) only through `<img>` with blob URLs, and renders spreadsheets as text cells (SheetJS). A separate raw-content
+  origin is COULD.
+- **Inline types** (SEC-18): inline only for the listed image, audio, video and PDF types and for text types; text types
+  always go out as `text/plain; charset=utf-8` (never `text/html`, `image/svg+xml`, `application/xml`,
+  `text/javascript`), with `sandbox` CSP and nosniff.
+- **PDF preview** (IM-26): only `GET /v1/ns/{ns}/file?disposition=inline` for `application/pdf` sends
+  `frame-ancestors 'self'` (in its `sandbox` CSP) and no `X-Frame-Options`, so the page can show it in an `<iframe>`;
+  every other response stays unframeable.
+- **Blob URLs**: the page creates them only for images, audio, video and PDF with an explicit type, and never navigates
+  to or opens a blob URL of HTML, SVG, XML or an unknown type (blob documents run in the page's origin).
+- **Links** in rendered markdown: only `https:`, `http:`, `mailto:` and in-app routes; external links get
+  `rel="noopener noreferrer"`.
+- **Remote strings** (file names, titles, device and app-password names, user agents, lock `owner` XML, dead
+  properties, permission and elicitation text, tool titles) are rendered as text with `unicode-bidi: isolate`; bidi
+  controls (U+202A–U+202E, U+2066–U+2069) and zero-width characters are shown escaped.
+- **`Content-Disposition` ASCII fallback** (`filename="…"`): every byte outside 0x20–0x7E and `"`, `\`, `;`, `%`
+  become `_` (bidi and zero-width characters included); the real name goes in `filename*=UTF-8''…`.
+- **Permission and elicitation requests** come from the agent: the page shows the tool name and the raw input verbatim,
+  shows URL elicitations as text with the host highlighted and never opens them automatically, and warns when a form
+  asks for a password or token.
+- **SheetJS** (SEC-19): B2 pins `https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz` (or a newer CDN release) with its
+  integrity in the lockfile; CI fails when `xlsx` resolves from the npm registry (whose `xlsx` 0.18.5 is affected by
+  CVE-2023-30533 and CVE-2024-22363). Parsing runs in a dedicated Web Worker with the caps `sheetInputMaxBytes`,
+  `sheetDecompressedMaxBytes`, `sheetZipEntriesMax`, `sheetRowsMax`, `sheetColumnsMax` and the timeout
+  `sheetParseTimeoutMs` (config.md §9); cells render as text.
+
+## 10. Rate limits
+
+- Counters live in the DO, keyed by (kind, client IP from `CF-Connecting-IP`; IPv6 addresses by their /64), window
+  `rateWindowMs`: app-password failures (`appPasswordFailuresMax`), passkey sign-in failures (`loginFailuresMax`), code
+  failures (`codeFailuresMax`). A presented credential is checked first: valid credentials always pass, and above the
+  limit only failing attempts of that kind from that IP get `429 rate_limited` with `Retry-After` until the window ends
+  (a neighbour behind the same address cannot lock the owner out). Only failures write rows. Failures of all IPs above
+  `authFailuresWarnPerWindow` per window raise status warning `auth_failures_high` (SEC-17).
+- Unauthenticated surface (SEC-17): `GET /v1/health` answers only `{ok}` without credentials; open WebAuthn
+  ceremonies are capped at `webauthnOpenCeremoniesMax` per deployment, oldest dropped.
+- Device WebSocket message rate: stream.md §8.8. Fly API calls: at most `flyActionRateLimitPerS` per action.
+
+## 11. Rotation and revocation
+
+| Secret | Rotate | Revoke | Effect |
+|---|---|---|---|
+| Device token | `POST /v1/devices/{id}/rotate-token` by that device, or by an admin token for a machine device (never a web session, SEC-3): a pending token; the daemon stores it in the Keychain, then reconnects; the runner rotates its own token once after enrollment or first start and keeps it only in `/data/state` (SHOULD, SEC-8); an admin rotation of a machine token is setup's recovery path (§6), which writes the Fly secret; the laptop CLI does not rotate machine tokens in v1 | `DELETE /v1/devices/{id}` (deletes its locks too, CR-25) | the old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; `security_event`; revoked → socket closed `4401` |
+| Admin token | `POST /v1/admin/rotate-token` (SHOULD; same expiry) | expiry (`adminTokenTtlMs`), revoking its laptop device, recovery (§6) | immediate |
+| Web session | idle and absolute expiry (§5) | logout, `DELETE /v1/web-sessions/{id}` (step-up for other sessions), passkey deletion | immediate |
+| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`) | its web sessions revoked |
+| App password | create a new one | `DELETE /v1/app-passwords/{id}` (its locks, lock-null and seen records go too); exposure over `http:` (§7) | immediate |
+| Agent credential (DESIGN §16.12) | `lunafold agent auth set` on the laptop writes the provider secret directly (Fly API with a short-lived token the owner pastes or the CLI mints with `fly tokens create deploy -a <app> --expiry 1h`, never stored; or SSH to the own machine's env file) and updates the machine with `min_secrets_version` at a safe point | same | never passes through the router or storage; the phone cannot change it |
+| Fly deploy token (`FLY_API_TOKEN`, Worker secret) | setup re-mints it with expiry `flyTokenExpiryHours` (machine.md §3, SEC-12) and re-sets the Worker secret | `fly tokens revoke <id>` or the Fly dashboard | — |
+
+## 12. Scope matrix
+
+| Capability | laptop | machine | web | admin | app password |
+|---|---|---|---|---|---|
+| Space files: read, commit, locks, history, restore, zip | yes | yes | yes (protected paths: step-up + `allowProtected`) | no (the laptop uses its device token) | `/dav` only (its spaces, `readOnly`, never protected paths) |
+| Space files: purge (files-api.md §8.9) | no | no | yes (step-up) | no | no |
+| Agent namespace: read | yes | yes | no | no | no |
+| Agent namespace: write `session`/`shared` classes | yes (fenced) | yes (fenced) | no | no | no |
+| Agent namespace: write `config` class | yes | no | no | no | no |
+| Full index listing, event keys | yes | yes | no | no | no |
+| Sessions: list, read, events | yes | yes | yes | yes | no |
+| Sessions: new, prompt, cancel, answers, retry, PATCH | no | no | yes (laptop `allow_*` answers: step-up) | yes | no |
+| Sessions: bring back | its own home sessions (§4.3) | no | yes | yes | no |
+| Mode: change | yes | no | yes | yes | no |
+| Settings: change; passkeys: delete; web sessions: revoke | no | no | yes (step-up) | no (SEC-5); passkeys: delete with a recovery admin token (§6) | no |
+| Passkeys, web sessions, app passwords: list | no | no | yes | yes | no |
+| App passwords: create (step-up for web), delete | no | no | yes | yes | no |
+| Setup codes: mint | no | no | yes (step-up) | only while no passkey exists | no |
+| Admin-token requests: create, poll | yes (its own) | no | read only, no code or token (SHOULD) | no | no |
+| Admin-token requests: approve, deny | no | no | yes (approve: step-up) | no | no |
+| Devices: create, enrollment codes | no | no | no | yes | no |
+| Devices: rename, revoke | no | no | yes (revoke: step-up) | yes | no |
+| Own token rotation | yes | yes | — | yes (same expiry) | — |
+| A machine device's token rotation | no | no | no (SEC-3) | yes | no |
+| Machine: start, stop, resize | no | no | yes | yes | no |
+| Status, settings, devices, machine: read | yes | yes | yes | yes | no |
+| Guard: confirm | no | no | yes | yes | no |
+| Guard: reject | the writing device | the writing device | yes | yes | no |
+| `/v1/ws/device` | yes | yes | no | no | no |
+| `/v1/ws/view` | no | no | yes | no | no |
+
+Device socket messages (stream.md §5) are checked against the sender: `presence.*` from both kinds (`shutdown` reason
+from machines only); `lease.request` with `tui_*` reasons from laptops only; `session.upload_request` is sent only to
+laptops; session-scoped messages require the lease (modes.md §5.3).

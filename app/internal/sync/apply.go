@@ -1,0 +1,1009 @@
+package sync
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"path/filepath"
+	"sort"
+	"strings"
+	gosync "sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// ioWriter is io.Writer, for the write callbacks of localFS.writeFile.
+type ioWriter = io.Writer
+
+// gitRetry is how often deferred .git changes are tried again (gitLockRetryMs).
+const gitRetry = contract.GitLockRetryMs * time.Millisecond
+
+// applyItem is one remote change to make local.
+type applyItem struct {
+	seq    int64
+	path   string
+	op     contract.CommitOp // put, mkdir or delete
+	entry  *contract.Entry
+	writer string
+	// force: the losing side of a .git conflict, or an accepted review: overwrite without conflict
+	// copies or review.
+	force bool
+	// block: from the feed; while it waits it holds AppliedSeq below its seq.
+	block bool
+	// refetch: re-materialize even when the record has this version.
+	refetch bool
+	// initial: from the initial materialization.
+	initial bool
+}
+
+func (it applyItem) isDir() bool { return it.entry != nil && it.entry.Kind == contract.EntryDir }
+
+func (e *engine) pullDue() bool { return e.pullForced || e.headSeq() > e.feedPos }
+
+// pull reads the change feed from the last position and applies it page by page; feed_expired
+// re-lists the index (state.md §6).
+func (e *engine) pull(ctx context.Context) error {
+	if !e.s.id.known() {
+		return errNoWelcome
+	}
+	e.pullForced = false
+	for {
+		cctx, cancel := context.WithTimeout(ctx, opTimeout)
+		page, err := e.s.deps.Storage.Changes(cctx, e.ns, e.feedPos, contract.ChangesOptions{Limit: contract.PageMax})
+		cancel()
+		if contract.IsCode(err, contract.CodeFeedExpired) {
+			e.log.Info("change feed expired; listing the index again", "since", e.feedPos)
+			return e.relist(ctx, false)
+		}
+		if err != nil {
+			return err
+		}
+		e.noteHead(page.Head)
+		var items []applyItem
+		last := e.feedPos
+		for _, rec := range page.Changes {
+			for _, it := range rec.Items {
+				items = append(items, applyItem{seq: rec.Seq, path: it.Path, op: it.Op, entry: it.Entry, writer: rec.DeviceID, block: true})
+			}
+			last = max(last, rec.Seq)
+		}
+		if err := e.applyItems(ctx, items); err != nil {
+			return err
+		}
+		e.feedPos = last
+		if !page.HasMore && len(page.Changes) == 0 {
+			e.feedPos = max(e.feedPos, page.Head)
+		}
+		e.advanceApplied()
+		e.persist()
+		e.publish()
+		if !page.HasMore {
+			return nil
+		}
+	}
+}
+
+// advanceApplied moves AppliedSeq to the feed position, held below any waiting feed item.
+func (e *engine) advanceApplied() {
+	target := e.feedPos
+	for _, it := range e.deferred {
+		if it.block && it.seq-1 < target {
+			target = it.seq - 1
+		}
+	}
+	e.setApplied(target)
+}
+
+// materialize is the initial materialization (or the one after the tree identity changed): the
+// index is applied without inferring deletes, local files that differ become conflict copies.
+func (e *engine) materialize(ctx context.Context) error {
+	if !e.s.id.known() {
+		return errNoWelcome
+	}
+	if err := e.relist(ctx, true); err != nil {
+		return err
+	}
+	id, err := e.fs.identity()
+	if err != nil {
+		return err
+	}
+	e.meta.Tree, e.meta.Materialized = &id, true
+	e.metaDirty, e.fullDue = true, true
+	e.persist()
+	return nil
+}
+
+// relist applies the full index: initially, or after feed_expired (then paths the index no longer
+// has are deleted locally the same way the feed would).
+func (e *engine) relist(ctx context.Context, initial bool) error {
+	entries, asOf, err := e.listIndex(ctx)
+	if err != nil {
+		return err
+	}
+	if initial && !e.laptop() {
+		if err := e.checkSpace(entries); err != nil {
+			return err
+		}
+	}
+	seen := make(map[string]bool, len(entries))
+	var items []applyItem
+	for i := range entries {
+		en := &entries[i]
+		if en.Path == "" {
+			continue
+		}
+		seen[en.Path] = true
+		if r := e.recs[en.Path]; !initial && r != nil && r.Version == en.Version {
+			continue
+		}
+		op := contract.OpPut
+		if en.Kind == contract.EntryDir {
+			op = contract.OpMkdir
+		}
+		items = append(items, applyItem{seq: en.Version, path: en.Path, op: op, entry: en, writer: en.DeviceID, initial: initial})
+	}
+	if !initial {
+		for p, r := range e.recs {
+			if r.remote() && !seen[p] {
+				items = append(items, applyItem{seq: asOf, path: p, op: contract.OpDelete})
+			}
+		}
+	}
+	if err := e.applyItems(ctx, items); err != nil {
+		return err
+	}
+	e.feedPos = max(e.feedPos, asOf)
+	e.noteHead(asOf)
+	e.advanceApplied()
+	return nil
+}
+
+// listIndex reads every index page; asOf is the first page's (later pages are at least as new,
+// and the feed replay from asOf skips what is already applied).
+func (e *engine) listIndex(ctx context.Context) ([]contract.Entry, int64, error) {
+	var out []contract.Entry
+	asOf := int64(-1)
+	cursor := ""
+	for {
+		cctx, cancel := context.WithTimeout(ctx, opTimeout)
+		page, err := e.s.deps.Storage.Index(cctx, e.ns, contract.IndexOptions{Cursor: cursor, Limit: contract.PageMax})
+		cancel()
+		if err != nil {
+			return nil, 0, err
+		}
+		if asOf < 0 {
+			asOf = page.AsOfSeq
+		}
+		out = append(out, page.Entries...)
+		if page.NextCursor == nil || *page.NextCursor == "" || len(page.Entries) == 0 {
+			break
+		}
+		cursor = *page.NextCursor
+	}
+	return out, max(asOf, 0), nil
+}
+
+// indexEntry reads one path's current entry (nil when absent).
+func (e *engine) indexEntry(ctx context.Context, p string) (*contract.Entry, error) {
+	cctx, cancel := context.WithTimeout(ctx, opTimeout)
+	defer cancel()
+	page, err := e.s.deps.Storage.Index(cctx, e.ns, contract.IndexOptions{Prefix: p, Limit: 1})
+	if err != nil {
+		return nil, err
+	}
+	if len(page.Entries) > 0 && page.Entries[0].Path == p {
+		return &page.Entries[0], nil
+	}
+	return nil, nil
+}
+
+// diskFree reads the free space of a root's filesystem (a variable so tests can shrink the disk).
+var diskFree = (*localFS).freeBytes
+
+// checkSpace keeps a machine from materializing a space larger than machineSpaceMaxPercent of the
+// free space (machine.md §1.3, CR-15): the space is paused with space_too_large.
+func (e *engine) checkSpace(entries []contract.Entry) error {
+	var total int64
+	for _, en := range entries {
+		if en.Kind == contract.EntryFile {
+			total += en.Size
+		}
+	}
+	free, err := diskFree(e.fs)
+	if err != nil || total == 0 || total*100 <= free*contract.MachineSpaceMaxPercent {
+		return nil
+	}
+	e.setPaused(string(contract.PausedSpaceTooLarge))
+	return contract.NewError(contract.CodeInsufficientStorage, "sync: the space is too large for this machine").
+		WithDetails(map[string]any{"namespace": e.ns, "pausedReason": string(contract.PausedSpaceTooLarge),
+			"spaceBytes": total, "freeBytes": free, "limitName": "machineSpaceMaxPercent", "spaceId": e.ns})
+}
+
+// fetchPaths materializes the current remote version of paths queued in refetch (conflict copies
+// made, deletes the router did not take, rejected guards, lease-lost edits).
+func (e *engine) fetchPaths(ctx context.Context) error {
+	paths := make([]string, 0, len(e.refetch))
+	for p := range e.refetch {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	entries := map[string]*contract.Entry{}
+	if len(paths) > 32 {
+		all, _, err := e.listIndex(ctx)
+		if err != nil {
+			return err
+		}
+		for i := range all {
+			entries[all[i].Path] = &all[i]
+		}
+	} else {
+		for _, p := range paths {
+			en, err := e.indexEntry(ctx, p)
+			if err != nil {
+				return err
+			}
+			entries[p] = en
+		}
+	}
+	var items []applyItem
+	for _, p := range paths {
+		en := entries[p]
+		if en == nil {
+			if r := e.recs[p]; r != nil && !r.observed() {
+				e.delRec(p)
+			}
+			e.clearWarn(contract.WarnUnsafePath, p)
+			continue
+		}
+		op := contract.OpPut
+		if en.Kind == contract.EntryDir {
+			op = contract.OpMkdir
+		}
+		force := e.refetch[p]
+		if force && e.reviewable(ctx, p, en.DeviceID) {
+			// Lost to the git authority, but a machine's protected .git file (config, info/**)
+			// still waits for review; the git-authority rule covers only the others (§10.4).
+			force = false
+		}
+		items = append(items, applyItem{seq: en.Version, path: p, op: op, entry: en, writer: en.DeviceID, force: force, refetch: true})
+	}
+	clear(e.refetch)
+	return e.applyItems(ctx, items)
+}
+
+// reviewable reports whether a change by writer to p waits for review here: a laptop holds a
+// machine's change to a protected path (state.md §10.4).
+func (e *engine) reviewable(ctx context.Context, p, writer string) bool {
+	return e.laptop() && contract.IsProtectedIn(p, e.foldRules()) && e.s.devices.machine(ctx, writer, e.deviceID())
+}
+
+// retryDeferred tries waiting items again every gitLockRetryMs.
+func (e *engine) retryDeferred(ctx context.Context) error {
+	now := e.clock().Now()
+	if e.deferAt.IsZero() || now.Before(e.deferAt) {
+		return nil
+	}
+	e.deferAt = time.Time{}
+	for p := range e.urgentLater {
+		e.urgent[p] = true
+	}
+	clear(e.urgentLater)
+	if len(e.deferred) == 0 {
+		return nil
+	}
+	items := make([]applyItem, 0, len(e.deferred))
+	for _, it := range e.deferred {
+		items = append(items, it)
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].seq < items[j].seq })
+	clear(e.deferred)
+	err := e.applyItems(ctx, items)
+	e.advanceApplied()
+	return err
+}
+
+func (e *engine) deferItem(it applyItem) {
+	e.deferred[it.path] = it
+	if e.deferAt.IsZero() {
+		e.deferAt = e.clock().Now().Add(gitRetry)
+	}
+}
+
+// applyItems applies remote changes: the last change per path, in .git phase order.
+func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	last := map[string]int{}
+	for i, it := range items {
+		last[it.path] = i
+	}
+	phases := make([][]applyItem, applyPhases)
+	for i, it := range items {
+		if last[it.path] != i || it.path == "" {
+			continue
+		}
+		if rule := pathRule(it.path); rule != "" {
+			if it.op == contract.OpDelete {
+				e.clearWarn(contract.WarnUnsafePath, it.path)
+			} else {
+				e.warn(contract.WarnUnsafePath, it.path, "the remote path is not a valid namespace path; it was not materialized",
+					map[string]any{"path": it.path, "rule": rule})
+			}
+			continue
+		}
+		if old, ok := e.deferred[it.path]; ok {
+			if old.seq > it.seq {
+				continue
+			}
+			delete(e.deferred, it.path)
+			// A newer remote version still replaces the losing .git file gitLoser kept, unless
+			// it is a change that waits for review itself.
+			it.force = it.force || (old.force && inGit(it.path) && !e.reviewable(ctx, it.path, it.writer))
+		}
+		ph := gitApplyPhase(it.path)
+		phases[ph] = append(phases[ph], it)
+	}
+	for ph, list := range phases {
+		if err := e.applyPhase(ctx, ph, list); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// applyPhase applies one phase: deletes deepest first, directories shallow first, then files and
+// symlinks downloaded uploadConcurrency at a time; .git object deletes last. A .git with an
+// index.lock waits (state.md §12.2).
+func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) error {
+	locked := map[string]bool{}
+	var deletes, gitDeletes, dirs, files []applyItem
+	for _, it := range list {
+		if g, inner, ok := gitDirOf(it.path); ok && inner != "" {
+			l, seen := locked[g]
+			if !seen {
+				l = e.indexLocked(g)
+				locked[g] = l
+				if l {
+					e.noteGitWait(g)
+				} else {
+					e.gitUnlocked(g)
+				}
+			}
+			if l {
+				e.deferItem(it)
+				continue
+			}
+		}
+		switch {
+		case it.op == contract.OpDelete && inGit(it.path):
+			gitDeletes = append(gitDeletes, it)
+		case it.op == contract.OpDelete:
+			deletes = append(deletes, it)
+		case it.isDir():
+			dirs = append(dirs, it)
+		default:
+			files = append(files, it)
+		}
+	}
+	depth := func(p string) int { return strings.Count(p, "/") }
+	deepFirst := func(l []applyItem) {
+		sort.Slice(l, func(i, j int) bool {
+			if depth(l[i].path) != depth(l[j].path) {
+				return depth(l[i].path) > depth(l[j].path)
+			}
+			return l[i].path < l[j].path
+		})
+	}
+	deepFirst(deletes)
+	deepFirst(gitDeletes)
+	sort.Slice(dirs, func(i, j int) bool {
+		if depth(dirs[i].path) != depth(dirs[j].path) {
+			return depth(dirs[i].path) < depth(dirs[j].path)
+		}
+		return dirs[i].path < dirs[j].path
+	})
+	for _, it := range deletes {
+		if err := e.applyDelete(ctx, it); err != nil {
+			return err
+		}
+	}
+	for _, it := range dirs {
+		if err := e.applyDir(ctx, it); err != nil {
+			return err
+		}
+	}
+	var jobs []*dlJob
+	for _, it := range files {
+		j, err := e.prepare(ctx, it)
+		if err != nil {
+			return err
+		}
+		if j != nil {
+			jobs = append(jobs, j)
+		}
+	}
+	jobs, err := e.preload(ctx, phase, jobs)
+	if err != nil {
+		return err
+	}
+	e.runJobs(ctx, jobs)
+	if err := e.finishJobs(ctx, jobs); err != nil {
+		return err
+	}
+	for _, it := range gitDeletes {
+		if err := e.applyDelete(ctx, it); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// precheck handles what needs no local write: already applied, excluded by the local rules
+// (recorded, not materialized), or held for `lunafold review` (protected paths a machine changed
+// on a laptop, state.md §10.4).
+func (e *engine) precheck(ctx context.Context, it applyItem) bool {
+	r := e.recs[it.path]
+	if r != nil && r.Version >= it.seq && !it.refetch {
+		return true
+	}
+	if en := it.entry; en != nil {
+		if d := e.downRules.decide(it.path, en.Kind == contract.EntryDir); d.excluded && !e.rules.overrideEntry(d, en.NeverSyncOverride) {
+			nr := &record{}
+			nr.setRemote(en)
+			e.setRec(it.path, nr)
+			return true
+		}
+	}
+	if it.entry != nil && e.needsReview(ctx, it, it.entry.Kind) {
+		e.addReview(it, reviewProtected)
+		return true
+	}
+	if e.laptop() && !it.force && isRuleFile(it.path) && it.writer != e.deviceID() && !e.firstRule(it) {
+		e.keepOwnRule(it.path)
+	}
+	return false
+}
+
+// firstRule: at the initial materialization a laptop takes a rule file it does not have locally as
+// its own, like a clone; later changes by others wait for review before they govern uploads.
+func (e *engine) firstRule(it applyItem) bool {
+	if !it.initial {
+		return false
+	}
+	st, err := e.lstatPath(it.path)
+	return err == nil && st.Kind == kindNone
+}
+
+// needsReview: on a laptop, a machine's change to a protected file or symlink waits for `lunafold
+// review` (state.md §10.4). Directories carry no content and apply directly.
+func (e *engine) needsReview(ctx context.Context, it applyItem, kind contract.EntryKind) bool {
+	return !it.force && kind != contract.EntryDir && e.reviewable(ctx, it.path, it.writer)
+}
+
+// recordEntry stores a remote entry together with the local stat that now matches it.
+func (e *engine) recordEntry(p string, en *contract.Entry, st localStat, name string) {
+	r := &record{Local: st}
+	r.setRemote(en)
+	if name != p {
+		r.LocalName = name
+	}
+	e.setRec(p, r)
+}
+
+// afterApply runs after a remote change reached the disk.
+func (e *engine) afterApply(it applyItem) {
+	if isRuleFile(it.path) {
+		e.rulesChanged()
+		if own, kept := e.meta.OwnRules[it.path]; kept && e.laptop() && !it.force && it.writer != e.deviceID() {
+			data, err := e.fs.readFile(e.localPath(it.path), maxRuleBytes)
+			if err == nil && !own.Absent && own.Data == string(data) {
+				delete(e.meta.OwnRules, it.path)
+				e.metaDirty = true
+			} else {
+				e.addReview(it, reviewRules)
+			}
+		}
+	}
+	e.clearWarn(contract.WarnUnsafePath, it.path)
+}
+
+// retryUnsafe queues the remote versions skipped as unsafe for another try (full scans): the local
+// tree may have been fixed since; a path that is still unsafe is warned about again.
+func (e *engine) retryUnsafe() {
+	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
+		if _, queued := e.refetch[p]; !queued && pathRule(p) == "" {
+			e.refetch[p] = false
+		}
+	}
+}
+
+func (e *engine) unsafePath(p string, err error) bool {
+	var up *unsafePathError
+	if !errors.As(err, &up) {
+		return false
+	}
+	e.warn(contract.WarnUnsafePath, p, "a parent of this path is a symlink locally; the change was skipped", map[string]any{"path": p})
+	return true
+}
+
+// applyDelete removes a path the remote deleted, unless it changed locally: then it is kept and
+// committed again with base absent (state.md §8.1).
+func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
+	r := e.recs[it.path]
+	if r == nil || (r.Version >= it.seq && !it.refetch) {
+		return nil
+	}
+	if !r.observed() {
+		e.delRec(it.path)
+		return nil
+	}
+	if e.needsReview(ctx, it, r.Kind) {
+		e.addReview(it, reviewProtected)
+		return nil
+	}
+	cur, err := e.lstatPath(it.path)
+	if err != nil {
+		if e.unsafePath(it.path, err) {
+			return nil
+		}
+		e.deferItem(it)
+		return nil
+	}
+	if cur.Kind == kindNone {
+		e.delRec(it.path)
+		return nil
+	}
+	if !unchanged(cur, r.Local) {
+		if gitMeta(it.path) && !it.force {
+			return nil
+		}
+		e.delRec(it.path)
+		e.markDirty(it.path)
+		return nil
+	}
+	if e.laptop() && !it.force && isRuleFile(it.path) && it.writer != e.deviceID() {
+		e.keepOwnRule(it.path)
+	}
+	name := e.localPath(it.path)
+	if r.Kind == contract.EntryDir {
+		if err := e.removeDir(name); err != nil {
+			e.delRec(it.path)
+			e.markDirty(it.path)
+			return nil
+		}
+	} else if err := e.fs.remove(name, false); err != nil {
+		e.deferItem(it)
+		return nil
+	}
+	e.delRec(it.path)
+	e.afterApply(it)
+	return nil
+}
+
+// disposable names are system junk a remote directory delete may remove with the directory.
+func disposable(name string) bool {
+	return name == ".DS_Store" || name == "Thumbs.db" || name == "desktop.ini" || strings.HasPrefix(name, "._") ||
+		strings.HasPrefix(name, tmpPrefix)
+}
+
+// removeDir removes an empty directory; one holding only system junk (.DS_Store, …) is emptied
+// first. Anything else keeps it (it is then synced again).
+func (e *engine) removeDir(name string) error {
+	err := e.fs.remove(name, true)
+	if err == nil || !errors.Is(err, unix.ENOTEMPTY) && !errors.Is(err, unix.EEXIST) {
+		return err
+	}
+	fd, oerr := e.fs.openDir(name, false)
+	if oerr != nil {
+		return err
+	}
+	names, rerr := readDirNames(fd)
+	unix.Close(fd)
+	if rerr != nil {
+		return err
+	}
+	for _, n := range names {
+		if !disposable(n) {
+			return err
+		}
+	}
+	for _, n := range names {
+		if e.fs.remove(joinPath(name, n), false) != nil {
+			return err
+		}
+	}
+	return e.fs.remove(name, true)
+}
+
+// applyDir creates a directory the remote has.
+func (e *engine) applyDir(ctx context.Context, it applyItem) error {
+	if e.precheck(ctx, it) {
+		return nil
+	}
+	r := e.recs[it.path]
+	name := e.localPath(it.path)
+	cur, err := e.lstatPath(it.path)
+	if err != nil {
+		if e.unsafePath(it.path, err) {
+			return nil
+		}
+		e.deferItem(it)
+		return nil
+	}
+	if cur.Kind != kindDir {
+		if cur.Kind != kindNone {
+			switch {
+			case r != nil && r.observed() && unchanged(cur, r.Local):
+				if err := e.fs.remove(name, false); err != nil {
+					e.deferItem(it)
+					return nil
+				}
+			case inGit(it.path) && !it.force:
+				return nil
+			case inGit(it.path):
+				// gitLoser kept the losing version; no conflict copies inside .git (state.md §12.3).
+				if err := e.fs.remove(name, false); err != nil {
+					e.deferItem(it)
+					return nil
+				}
+			default:
+				if _, err := e.conflictCopyLocal(it.path); err != nil {
+					e.deferItem(it)
+					return nil
+				}
+			}
+		}
+		st, err := e.fs.mkdir(name)
+		if err != nil {
+			if !e.unsafePath(it.path, err) {
+				e.deferItem(it)
+			}
+			return nil
+		}
+		cur = st
+	}
+	e.recordEntry(it.path, it.entry, cur, name)
+	e.afterApply(it)
+	return nil
+}
+
+// dlJob is one file or symlink to write.
+type dlJob struct {
+	it     applyItem
+	name   string
+	expect localStat // the local stat to find right before the rename; kindNone = absent
+	data   []byte    // content read ahead (.git refs and index, .git files)
+	st     localStat
+	err    error
+}
+
+// prepare decides how a remote file or symlink reaches the disk (state.md §8.1): replace an
+// unchanged local path, adopt an equal one, else make the local version a conflict copy first.
+func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
+	en := it.entry
+	if en == nil || e.precheck(ctx, it) {
+		return nil, nil
+	}
+	p := it.path
+	r := e.recs[p]
+	name := e.localPath(p)
+	cur, err := e.lstatPath(p)
+	if err != nil {
+		if !e.unsafePath(p, err) {
+			e.deferItem(it)
+		}
+		return nil, nil
+	}
+	job := &dlJob{it: it, name: name, expect: cur}
+	if r != nil && r.observed() && unchanged(cur, r.Local) {
+		if it.refetch && r.Version == en.Version && r.ContentID == en.ContentID {
+			return nil, nil
+		}
+		if cur.Kind == kindDir {
+			if err := e.removeDir(name); err != nil {
+				if _, err := e.conflictCopyLocal(p); err != nil {
+					e.deferItem(it)
+					return nil, nil
+				}
+			}
+			job.expect = localStat{}
+		}
+		return job, nil
+	}
+	if cur.Kind == kindNone {
+		job.expect = localStat{}
+		return job, nil
+	}
+	same, localID := e.localMatches(name, cur, en)
+	if same {
+		e.recordEntry(p, en, cur, name)
+		e.afterApply(it)
+		return nil, nil
+	}
+	if r != nil && r.observed() && r.Kind == contract.EntryFile && localID != "" && localID == r.ContentID && cur.Kind == kindFile {
+		return job, nil // only touched locally
+	}
+	if gitObject(p) && cur.Kind == kindFile && en.Kind == contract.EntryFile {
+		e.recordEntry(p, en, cur, name) // the same object in other bytes (state.md §12.3)
+		e.afterApply(it)
+		return nil, nil
+	}
+	if inGit(p) {
+		if !it.force {
+			return nil, nil
+		}
+		return job, nil
+	}
+	if _, err := e.conflictCopyLocal(p); err != nil {
+		e.log.Warn("conflict copy before applying", "path", p, "err", err)
+		e.deferItem(it)
+		return nil, nil
+	}
+	job.expect = localStat{}
+	return job, nil
+}
+
+// localMatches reports whether the local path already holds en's content; localID is the local
+// file's content id when it was hashed.
+func (e *engine) localMatches(name string, cur localStat, en *contract.Entry) (bool, string) {
+	switch {
+	case cur.Kind == kindSymlink && en.Kind == contract.EntrySymlink:
+		t, err := e.fs.readlink(name)
+		return err == nil && t == en.Target, ""
+	case cur.Kind == kindFile && en.Kind == contract.EntryFile:
+		d, _, err := e.hashFile(name)
+		if err != nil {
+			return false, ""
+		}
+		return d.ContentID == en.ContentID && cur.exec() == en.Exec, d.ContentID
+	case cur.Kind == kindDir && en.Kind == contract.EntryDir:
+		return true, ""
+	}
+	return false, ""
+}
+
+// preload reads ahead the content of .git refs, packed-refs and index (deferred until the objects
+// they name exist locally, state.md §12.2) and of .git files (materialized only when their gitdir
+// is inside a synced space, §12.1).
+func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) ([]*dlJob, error) {
+	out := jobs[:0]
+	for _, j := range jobs {
+		g, inner, inside := gitDirOf(j.it.path)
+		gitFile := baseOf(j.it.path) == ".git" && j.it.entry.Kind == contract.EntryFile
+		needObjects := inside && (phase == applyRefs || phase == applyIndex) && j.it.entry.Kind == contract.EntryFile
+		if !gitFile && !needObjects {
+			out = append(out, j)
+			continue
+		}
+		var buf bytes.Buffer
+		if err := e.writeChunks(ctx, &buf, j.it.entry.Chunks); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			e.deferItem(j.it)
+			continue
+		}
+		j.data = buf.Bytes()
+		if gitFile && !e.gitdirInside(j.it.path, j.data) {
+			e.warn(contract.WarnGitdirOutsideSpace, j.it.path, "the .git file points outside the synced spaces; it was skipped",
+				map[string]any{"path": j.it.path})
+			nr := &record{}
+			nr.setRemote(j.it.entry)
+			e.setRec(j.it.path, nr)
+			continue
+		}
+		if needObjects {
+			if !e.gitHasObjects(g, namedObjects(inner, j.data)) {
+				since, ok := e.gitWait["objects\x00"+j.it.path]
+				if !ok {
+					e.gitWait["objects\x00"+j.it.path] = e.clock().Now()
+				}
+				if !ok || e.clock().Now().Sub(since) < contract.GitLockMaxWaitMs*time.Millisecond {
+					e.deferItem(j.it)
+					continue
+				}
+			}
+			delete(e.gitWait, "objects\x00"+j.it.path)
+		}
+		out = append(out, j)
+	}
+	return out, nil
+}
+
+// gitdirInside reports whether a .git file's `gitdir:` resolves inside a synced space here.
+func (e *engine) gitdirInside(p string, data []byte) bool {
+	line, _, _ := strings.Cut(string(data), "\n")
+	dir, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
+	if !ok {
+		return false
+	}
+	dir = strings.TrimSpace(dir)
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(e.fs.root, filepath.FromSlash(e.localPath(parentOf(p))), dir)
+	}
+	dir = filepath.Clean(dir)
+	roots := []string{e.fs.root}
+	if e.s.deps.Spaces != nil {
+		for _, sp := range e.s.deps.Spaces() {
+			if real, err := filepath.EvalSymlinks(sp.Path); err == nil {
+				roots = append(roots, real)
+			}
+		}
+	}
+	for _, r := range e.s.otherRoots() {
+		roots = append(roots, r)
+	}
+	for _, r := range roots {
+		if dir == r || strings.HasPrefix(dir, r+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// runJobs writes files uploadConcurrency at a time.
+func (e *engine) runJobs(ctx context.Context, jobs []*dlJob) {
+	sem := make(chan struct{}, e.s.opts.UploadConcurrency)
+	var wg gosync.WaitGroup
+	for _, j := range jobs {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			j.st, j.err = e.download(ctx, j)
+		}()
+	}
+	wg.Wait()
+}
+
+// downloadWriter wraps the temp file a download writes into (a variable so tests can fill the disk).
+var downloadWriter = func(w io.Writer) io.Writer { return w }
+
+// download writes a remote file through a temp file and a rename after re-checking the local
+// path (state.md §5.4, §8.1).
+func (e *engine) download(ctx context.Context, j *dlJob) (localStat, error) {
+	en := j.it.entry
+	check := func(cur localStat) error {
+		if j.expect.Kind == kindNone {
+			if cur.Kind != kindNone {
+				return errLocalChanged
+			}
+			return nil
+		}
+		if !unchanged(cur, j.expect) {
+			return errLocalChanged
+		}
+		return nil
+	}
+	if en.Kind == contract.EntrySymlink {
+		return e.fs.writeSymlink(j.name, en.Target, check)
+	}
+	return e.fs.writeFile(j.name, en.Exec, en.MtimeMs, func(w io.Writer) error {
+		w = downloadWriter(w)
+		if j.data != nil {
+			_, err := w.Write(j.data)
+			return err
+		}
+		return e.writeChunks(ctx, w, en.Chunks)
+	}, check)
+}
+
+// writeChunks streams a file's chunks; GetBlob verifies each whole-blob read.
+func (e *engine) writeChunks(ctx context.Context, w io.Writer, chunks []contract.Chunk) error {
+	for _, c := range chunks {
+		cctx, cancel := context.WithTimeout(ctx, opTimeout)
+		rc, err := e.s.deps.Storage.GetBlob(cctx, c.SHA256, nil)
+		if err != nil {
+			cancel()
+			return err
+		}
+		n, err := io.Copy(w, rc)
+		cerr := rc.Close()
+		cancel()
+		e.downloaded.Add(n)
+		switch {
+		case err != nil:
+			return err
+		case cerr != nil:
+			return cerr
+		case n != c.Size:
+			return contract.NewError(contract.CodeDigestMismatch, "blob "+c.SHA256+" has the wrong size").
+				WithDetails(map[string]any{"sha256": c.SHA256})
+		}
+	}
+	return nil
+}
+
+// noSpace reports a local write that failed because the disk (or the user's quota) is full.
+func noSpace(err error) bool { return errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT) }
+
+// noSpaceError is insufficient_storage for this space; on a machine it names machineSpaceMaxPercent,
+// so the runner pauses the session with space_too_large (B1-21) instead of waiting for the stall timer.
+func (e *engine) noSpaceError() error {
+	details := map[string]any{"spaceId": e.ns}
+	if !e.laptop() {
+		details["limitName"] = "machineSpaceMaxPercent"
+	}
+	return contract.NewError(contract.CodeInsufficientStorage, "sync: no space left on the disk for "+e.ns).WithDetails(details)
+}
+
+// pruneNoSpace forgets full-disk failures of paths that no longer wait to be written.
+func (e *engine) pruneNoSpace() {
+	for p := range e.noSpace {
+		if _, waiting := e.deferred[p]; !waiting {
+			delete(e.noSpace, p)
+		}
+	}
+}
+
+// finishJobs records written files. A path that changed during the download is decided again
+// once (conflict copy, then write); other failures wait for the next retry. A full disk fails the
+// apply with insufficient_storage once every job is recorded.
+func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
+	full := false
+	defer e.pruneNoSpace()
+	for _, j := range jobs {
+		if errors.Is(j.err, errLocalChanged) {
+			j2, err := e.prepare(ctx, j.it)
+			if err != nil {
+				return err
+			}
+			if j2 == nil {
+				continue
+			}
+			j2.data = j.data
+			j2.st, j2.err = e.download(ctx, j2)
+			j = j2
+		}
+		if j.err == nil || !noSpace(j.err) {
+			delete(e.noSpace, j.it.path)
+		}
+		switch {
+		case j.err == nil:
+			e.recordEntry(j.it.path, j.it.entry, j.st, j.name)
+			e.afterApply(j.it)
+		case e.unsafePath(j.it.path, j.err):
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case contract.IsCode(j.err, contract.CodeUnavailable), contract.IsCode(j.err, contract.CodeRateLimited):
+			e.deferItem(j.it)
+			return j.err
+		case noSpace(j.err):
+			e.log.Warn("the disk is full", "path", j.it.path, "err", j.err)
+			e.noSpace[j.it.path] = true
+			e.deferItem(j.it)
+			full = true
+		default:
+			e.log.Warn("applying a remote change", "path", j.it.path, "err", j.err)
+			e.deferItem(j.it)
+		}
+	}
+	if full {
+		return e.noSpaceError()
+	}
+	return nil
+}
+
+// keepOwnRule saves a laptop's own copy of a rule file before another principal's version
+// replaces it; uploads keep using it until `lunafold review` accepts the change (state.md §10.1).
+func (e *engine) keepOwnRule(p string) {
+	if _, ok := e.meta.OwnRules[p]; ok {
+		return
+	}
+	if e.meta.OwnRules == nil {
+		e.meta.OwnRules = map[string]ownRule{}
+	}
+	data, err := e.fs.readFile(e.localPath(p), maxRuleBytes)
+	if err != nil {
+		e.meta.OwnRules[p] = ownRule{Absent: true}
+	} else {
+		e.meta.OwnRules[p] = ownRule{Data: string(data)}
+	}
+	e.metaDirty = true
+}

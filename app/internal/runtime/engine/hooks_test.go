@@ -1,0 +1,452 @@
+package engine
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// tuiLeases answers lease.request with an active lease of the requested kind at epoch.
+func (h *harness) tuiLeases(epoch int64) {
+	h.on(contract.TypeLeaseRequest, func(m contract.Message) (any, error) {
+		req := m.(*contract.LeaseRequestMsg)
+		l := h.lease(req.SessionID, epoch, req.Kind)
+		l.Status = contract.LeaseActive
+		return contract.LeaseRequestResult{Lease: l}, nil
+	})
+}
+
+func (h *harness) nextEvent(id string) WrapperEvent {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), waitMax)
+	defer cancel()
+	ev, err := h.e.Wrappers().Next(ctx, id)
+	if err != nil {
+		h.t.Fatalf("wrapper event: %v", err)
+	}
+	return ev
+}
+
+func (h *harness) wrapper(child int64, sid string) string {
+	h.t.Helper()
+	w := h.e.Wrappers()
+	reg, err := w.Register(context.Background(), contract.WrapperHello{PID: 100, Cwd: h.root, Argv: []string{"claude"}})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if err := w.Report(reg.WrapperID, contract.WrapperStateReport{ChildPID: child, State: "started"}); err != nil {
+		h.t.Fatal(err)
+	}
+	if !w.MatchChild(child, sid) {
+		h.t.Fatal("wrapper child not matched")
+	}
+	if ev := h.nextEvent(reg.WrapperID); ev.Name != contract.WrapperEventSession || ev.Data.(contract.WrapperSessionEvent).SessionID != sid {
+		h.t.Fatalf("first event %+v", ev)
+	}
+	return reg.WrapperID
+}
+
+// A terminal lease request on the holding device stops its ACP agent (handoff.md §10).
+func TestRequestLeaseTUIStopsACPAgent(t *testing.T) {
+	h := newHarness(t)
+	h.tuiLeases(3)
+	h.ready(sidA, 2)
+	l, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt")
+	if err != nil || l.Epoch != 3 || l.Kind != contract.RunnerTUI {
+		t.Fatalf("RequestLease: %+v %v", l, err)
+	}
+	req := testrouterLast[*contract.LeaseRequestMsg](h)
+	if req.Reason != "tui_prompt" || req.Kind != contract.RunnerTUI {
+		t.Fatalf("lease.request %+v", req)
+	}
+	h.waitGone(sidA)
+	select {
+	case <-waitDone(h.proc(0)):
+	case <-time.After(waitMax):
+		t.Fatal("ACP agent still running")
+	}
+	if ep, ok := h.leases.Held(sidA); !ok || ep != 3 {
+		t.Fatalf("held %d %v", ep, ok)
+	}
+	if _, err := h.prompt(sidA, 3, "prm_1", "hi"); !contract.IsCode(err, contract.CodeOpenInTerminal) {
+		t.Fatalf("prompt to a terminal session: %v", err)
+	}
+	if !h.e.tuiBusy(sidA) {
+		t.Fatal("tui_prompt did not mark the terminal turn")
+	}
+	h.adapter.setTurn(sidA, contract.TurnIdle)
+	if h.e.tuiBusy(sidA) {
+		t.Fatal("idle transcript did not end the terminal turn")
+	}
+}
+
+func TestRequestLeaseRefused(t *testing.T) {
+	h := newHarness(t)
+	h.on(contract.TypeLeaseRequest, func(contract.Message) (any, error) {
+		return nil, contract.NewError(contract.CodeLeaseHeld, "held elsewhere")
+	})
+	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_started"); !contract.IsCode(err, contract.CodeLeaseHeld) {
+		t.Fatalf("err %v", err)
+	}
+	if _, ok := h.leases.Held(sidA); ok {
+		t.Fatal("lease recorded after a refusal")
+	}
+}
+
+func testrouterLast[T contract.Message](h *harness) T {
+	var zero T
+	for _, m := range slices.Backward(h.r.Sent()) {
+		if v, ok := m.(T); ok {
+			return v
+		}
+	}
+	h.t.Fatalf("no %T sent", zero)
+	return zero
+}
+
+// PermissionRelay: a terminal prompt is relayed with source tui_hook; the first answer wins.
+func TestAskAnsweredByViewer(t *testing.T) {
+	h := newHarness(t)
+	h.tuiLeases(4)
+	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt"); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		out contract.AcpRequestPermissionOutcome
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, err := h.e.Ask(context.Background(), sidA, 4, contract.AcpToolCallUpdate(`{"toolCallId":"t1","title":"rm -rf build"}`), []contract.AcpPermissionOption{
+			contract.AcpPermissionOption(`{"optionId":"allow-once","name":"Allow","kind":"allow_once"}`)})
+		done <- result{out, err}
+	}()
+	h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+	req := lastOf[*contract.PermissionRequestedData](t, h, sidA, contract.EventPermissionRequested)
+	if req.Source != "tui_hook" {
+		t.Fatalf("source %s", req.Source)
+	}
+	outcome := contract.AcpRequestPermissionOutcome(`{"outcome":"selected","optionId":"allow-once"}`)
+	if _, err := h.deliver(&contract.SessionPermissionResponseMsg{SessionID: sidA, Epoch: 3, RequestID: req.RequestID, Outcome: outcome}); !contract.IsCode(err, contract.CodeUnknownRequest) {
+		t.Fatalf("answer for another epoch: %v", err)
+	}
+	h.mustAck(&contract.SessionPermissionResponseMsg{SessionID: sidA, Epoch: 4, RequestID: req.RequestID, Outcome: outcome})
+	select {
+	case r := <-done:
+		if r.err != nil || string(r.out) != string(outcome) {
+			t.Fatalf("Ask: %s %v", r.out, r.err)
+		}
+	case <-time.After(waitMax):
+		t.Fatal("Ask did not return")
+	}
+	h.mustAck(&contract.SessionPermissionResponseMsg{SessionID: sidA, Epoch: 4, RequestID: req.RequestID, Outcome: outcome})
+}
+
+func TestAskResolvedInTerminalAndLost(t *testing.T) {
+	h := newHarness(t)
+	h.tuiLeases(4)
+	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt"); err != nil {
+		t.Fatal(err)
+	}
+	ask := func() chan error {
+		ch := make(chan error, 1)
+		go func() {
+			_, err := h.e.Ask(context.Background(), sidA, 4, contract.AcpToolCallUpdate(`{"toolCallId":"t1"}`), nil)
+			ch <- err
+		}()
+		return ch
+	}
+	first := ask()
+	h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+	if err := h.e.Resolve(sidA, "", "terminal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-first; err == nil {
+		t.Fatal("Ask returned an answer after the terminal decided")
+	}
+	res := lastOf[*contract.PermissionResolvedData](t, h, sidA, contract.EventPermissionResolved)
+	if res.By != contract.ResolvedByTerminal {
+		t.Fatalf("resolved %+v", res)
+	}
+	if err := h.e.Resolve(sidA, "", "terminal"); !contract.IsCode(err, contract.CodeUnknownRequest) {
+		t.Fatalf("second Resolve: %v", err)
+	}
+	second := ask()
+	h.waitFor("second request", func([]contract.Message) bool { return len(h.eventsOf(sidA, contract.EventPermissionRequested)) == 2 })
+	h.mustAck(&contract.LeaseLostMsg{SessionID: sidA, Epoch: 4, Reason: "expired"})
+	select {
+	case err := <-second:
+		if !contract.IsCode(err, contract.CodeNotLeaseHolder) {
+			t.Fatalf("Ask after loss: %v", err)
+		}
+	case <-time.After(waitMax):
+		t.Fatal("Ask kept waiting after the lease was lost")
+	}
+	if _, err := h.e.Ask(context.Background(), sidA, 4, nil, nil); !contract.IsCode(err, contract.CodeNotLeaseHolder) {
+		t.Fatalf("Ask without lease: %v", err)
+	}
+}
+
+// A wrapped busy terminal is interrupted on revoke now and released mid_turn; its wrapper then
+// shows lease_lost.
+func TestRevokeWrappedTUI(t *testing.T) {
+	h := newHarness(t)
+	h.tuiLeases(3)
+	wid := h.wrapper(200, sidA)
+	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt"); err != nil {
+		t.Fatal(err)
+	}
+	h.adapter.setTurn(sidA, contract.TurnMidTurn)
+	deadline := int64(30000)
+	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 3, Reason: contract.RevokeModeChange, When: "now", DeadlineMs: &deadline})
+	if ev := h.nextEvent(wid); ev.Name != contract.WrapperEventInterrupt {
+		t.Fatalf("event %+v", ev)
+	}
+	h.adapter.setTurn(sidA, contract.TurnIdle)
+	h.advanceUntil("release", 250*time.Millisecond, 15*time.Second, func() bool { return len(h.releases(sidA)) == 1 })
+	c := h.releases(sidA)[0].Continuation
+	if !c.Needed || c.TurnState != contract.TurnMidTurn || c.Reason != contract.ContinuationModeChange {
+		t.Fatalf("continuation %+v", c)
+	}
+	ev := h.nextEvent(wid)
+	lost, ok := ev.Data.(contract.WrapperLeaseLostEvent)
+	if ev.Name != contract.WrapperEventLeaseLost || !ok || lost.SessionID != sidA || lost.Holder != contract.DeviceMachine {
+		t.Fatalf("event %+v", ev)
+	}
+}
+
+// A lost lease of a busy wrapped terminal interrupts its turn before showing lease_lost.
+func TestLeaseLostInterruptsWrappedTUI(t *testing.T) {
+	h := newHarness(t)
+	h.tuiLeases(3)
+	wid := h.wrapper(200, sidA)
+	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt"); err != nil {
+		t.Fatal(err)
+	}
+	h.adapter.setTurn(sidA, contract.TurnMidTurn)
+	h.mustAck(&contract.LeaseLostMsg{SessionID: sidA, Epoch: 3, Reason: "expired"})
+	if ev := h.nextEvent(wid); ev.Name != contract.WrapperEventInterrupt {
+		t.Fatalf("first event %+v", ev)
+	}
+	if ev := h.nextEvent(wid); ev.Name != contract.WrapperEventLeaseLost {
+		t.Fatalf("second event %+v", ev)
+	}
+}
+
+func TestRevokeUnwrappedTUI(t *testing.T) {
+	h := newHarness(t)
+	h.tuiLeases(3)
+	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt"); err != nil {
+		t.Fatal(err)
+	}
+	h.adapter.setTurn(sidA, contract.TurnMidTurn)
+	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 3, Reason: contract.RevokeBringBack, When: "now"})
+	c := h.waitRelease(sidA).Continuation
+	if !c.Needed || c.TurnState != contract.TurnUnknown {
+		t.Fatalf("continuation %+v", c)
+	}
+	// An idle terminal: revoke turn_end releases at once without continuation.
+	h.tuiLeases(5)
+	if _, err := h.e.RequestLease(context.Background(), sidB, contract.RunnerTUI, "tui_started"); err != nil {
+		t.Fatal(err)
+	}
+	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidB, Epoch: 5, Reason: contract.RevokeOwner, When: "turn_end"})
+	c = h.waitRelease(sidB).Continuation
+	if c.Needed || c.TurnState != contract.TurnIdle {
+		t.Fatalf("continuation %+v", c)
+	}
+}
+
+// A tui grant: the wrapper's stale child is stopped before materializing, then restarted with
+// the continuation prompt; the first session.state consumes the continuation.
+func TestTUIGrantRestartsWrapper(t *testing.T) {
+	h := newHarness(t)
+	wid := h.wrapper(300, sidA)
+	h.setResumable(sidA)
+	m := h.grantMsg(sidA, 4, withContinuation(contract.Continuation{Needed: true, Reason: contract.ContinuationReturnToLaptop, TurnState: contract.TurnMidTurn}))
+	m.Lease.Kind = contract.RunnerTUI
+	h.mustAck(m)
+	ev := h.nextEvent(wid)
+	if stop, ok := ev.Data.(contract.WrapperStopEvent); ev.Name != contract.WrapperEventStop || !ok || stop.Reason != "stale" {
+		t.Fatalf("event %+v", ev)
+	}
+	settle()
+	if len(h.agentCalls("PrepareSession")) != 0 {
+		t.Fatal("materialized before the wrapped child stopped")
+	}
+	if err := h.e.Wrappers().Report(wid, contract.WrapperStateReport{ChildPID: 300, State: "exited"}); err != nil {
+		t.Fatal(err)
+	}
+	ev = h.nextEvent(wid)
+	rs, ok := ev.Data.(contract.WrapperRestartEvent)
+	if ev.Name != contract.WrapperEventRestart || !ok || !slices.Equal(rs.Args, []string{"-r", sidA}) || rs.Prompt == nil || *rs.Prompt != "Continue." {
+		t.Fatalf("event %+v", ev)
+	}
+	if got := h.adapter.promptedFor(); !slices.Equal(got, []string{sidA}) {
+		t.Fatalf("ContinuationPrompt session ids %v", got)
+	}
+	if len(h.agentCalls("PrepareSession")) != 1 {
+		t.Fatal("not materialized")
+	}
+	h.waitState(sidA, contract.HolderIdle)
+	if h.spawns() != 0 {
+		t.Fatal("an ACP agent was started for a tui grant")
+	}
+}
+
+func TestTUIGrantWithoutWrapperReleases(t *testing.T) {
+	h := newHarness(t)
+	cont := contract.Continuation{Needed: true, Reason: contract.ContinuationReturnToLaptop, TurnState: contract.TurnMidTurn}
+	m := h.grantMsg(sidA, 4, withContinuation(cont))
+	m.Lease.Kind = contract.RunnerTUI
+	h.mustAck(m)
+	rel := h.waitRelease(sidA)
+	if !rel.Continuation.Needed || rel.Continuation.Reason != contract.ContinuationReturnToLaptop {
+		t.Fatalf("release %+v", rel.Continuation)
+	}
+	if len(h.eventsOf(sidA, contract.EventSessionError)) != 1 {
+		t.Fatal("no session.error")
+	}
+	if code := lastOf[*contract.SessionErrorData](t, h, sidA, contract.EventSessionError).Error.Code; code != contract.CodeAgentStartFailed {
+		t.Fatalf("session.error code %s is not an ErrorReason", code)
+	}
+}
+
+// CR-5: an ACP grant first stops a wrapped terminal child that has the session open.
+func TestACPGrantStopsWrappedChild(t *testing.T) {
+	h := newHarness(t)
+	wid := h.wrapper(400, sidA)
+	h.grant(sidA, 2)
+	ev := h.nextEvent(wid)
+	if stop, ok := ev.Data.(contract.WrapperStopEvent); ev.Name != contract.WrapperEventStop || !ok || stop.Reason != "kind_switch" {
+		t.Fatalf("event %+v", ev)
+	}
+	// The wrapper never reports: acquiring goes on after agentExitWaitMs.
+	h.advanceUntil("acquired", 500*time.Millisecond, 15*time.Second, func() bool { return len(h.states(sidA)) > 0 })
+	if h.spawns() != 1 {
+		t.Fatal("agent not started")
+	}
+}
+
+func TestWrapperRegistry(t *testing.T) {
+	h := newHarness(t)
+	w := h.e.Wrappers()
+	ctx := context.Background()
+	if _, err := w.Register(ctx, contract.WrapperHello{PID: 0, Cwd: h.root}); !contract.IsCode(err, contract.CodeBadRequest) {
+		t.Fatalf("pid 0: %v", err)
+	}
+	if _, err := w.Register(ctx, contract.WrapperHello{PID: 5, Cwd: "relative"}); !contract.IsCode(err, contract.CodeBadRequest) {
+		t.Fatalf("relative cwd: %v", err)
+	}
+	sid := sidB
+	resume := contract.WrapperHello{PID: 5, Cwd: h.root, Argv: []string{"claude", "-r", sid}, SessionID: &sid}
+	for _, code := range []contract.ErrorCode{contract.CodeLeaseHeld, contract.CodeModeForbids} {
+		h.on(contract.TypeLeaseRequest, func(contract.Message) (any, error) { return nil, contract.NewError(code, "no") })
+		if _, err := w.Register(ctx, resume); !contract.IsCode(err, code) {
+			t.Fatalf("%s: %v", code, err)
+		}
+	}
+	h.on(contract.TypeLeaseRequest, func(contract.Message) (any, error) {
+		return nil, contract.NewError(contract.CodeSessionNotFound, "new")
+	})
+	if _, err := w.Register(ctx, resume); err != nil {
+		t.Fatalf("unknown session: %v", err)
+	}
+	h.tuiLeases(4)
+	reg, err := w.Register(ctx, resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reqs []*contract.LeaseRequestMsg
+	for _, m := range h.r.Sent() {
+		if lr, ok := m.(*contract.LeaseRequestMsg); ok {
+			reqs = append(reqs, lr)
+		}
+	}
+	if len(reqs) != 4 || reqs[3].SessionID != sid || reqs[3].Kind != contract.RunnerTUI || reqs[3].Reason != "local_resume" {
+		t.Fatalf("lease requests %+v", reqs)
+	}
+	if l, ok := h.e.d.Leases.Lease(sid); !ok || l.Epoch != 4 {
+		t.Fatalf("lease %+v", l)
+	}
+	if err := w.Report("wrp_missing", contract.WrapperStateReport{State: "started", ChildPID: 9}); !contract.IsCode(err, contract.CodeNotFound) {
+		t.Fatalf("unknown wrapper: %v", err)
+	}
+	if err := w.Report(reg.WrapperID, contract.WrapperStateReport{State: "paused"}); !contract.IsCode(err, contract.CodeBadRequest) {
+		t.Fatalf("bad state: %v", err)
+	}
+	if a := w.attachment(sid, nil); a != nil {
+		t.Fatal("attached before the child started")
+	}
+	if err := w.Report(reg.WrapperID, contract.WrapperStateReport{State: "started", ChildPID: 77}); err != nil {
+		t.Fatal(err)
+	}
+	if a := w.attachment(sid, nil); a == nil || !a.Wrapped || a.PID == nil || *a.PID != 77 {
+		t.Fatalf("attachment %+v", a)
+	}
+	for i := 0; i < maxWrapperQueue+10; i++ {
+		w.Banner("hello", "info")
+	}
+	w.mu.Lock()
+	n := len(w.byID[reg.WrapperID].queue)
+	w.mu.Unlock()
+	if n != maxWrapperQueue {
+		t.Fatalf("queue length %d", n)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	got := make(chan error, 1)
+	go func() {
+		for {
+			if _, err := w.Next(ctx, reg.WrapperID); err != nil {
+				got <- err
+				return
+			}
+		}
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if err := w.Unregister(reg.WrapperID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-got:
+		if !contract.IsCode(err, contract.CodeNotFound) {
+			t.Fatalf("Next after unregister: %v", err)
+		}
+	case <-time.After(waitMax):
+		t.Fatal("Next kept waiting")
+	}
+	cancel()
+	if err := w.Unregister(reg.WrapperID); !contract.IsCode(err, contract.CodeNotFound) {
+		t.Fatalf("second unregister: %v", err)
+	}
+	if _, err := w.Next(context.Background(), reg.WrapperID); !contract.IsCode(err, contract.CodeNotFound) {
+		t.Fatalf("Next unknown: %v", err)
+	}
+}
+
+// ReleaseLease gives an idle terminal lease back without continuation.
+func TestReleaseLeaseFromTerminal(t *testing.T) {
+	h := newHarness(t)
+	h.tuiLeases(6)
+	l, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_started")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.ReleaseLease(context.Background(), sidA, l.Epoch+1); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	if len(h.releases(sidA)) != 0 {
+		t.Fatal("released another epoch")
+	}
+	if err := h.e.ReleaseLease(context.Background(), sidA, l.Epoch); err != nil {
+		t.Fatal(err)
+	}
+	c := h.waitRelease(sidA).Continuation
+	if c.Needed || c.Reason != contract.ContinuationNone {
+		t.Fatalf("continuation %+v", c)
+	}
+}

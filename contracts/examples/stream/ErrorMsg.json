@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "error",
+  "ts": 1797431405000,
+  "replyTo": "m-000044",
+  "code": "stale_epoch",
+  "message": "epoch 3 is older than the current epoch 4",
+  "retryable": false,
+  "details": { "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73", "currentEpoch": 4 }
+}

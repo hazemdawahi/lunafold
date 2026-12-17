@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "session.permission_response",
+  "id": "r-000043",
+  "ts": 1797431362000,
+  "sessionId": "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+  "epoch": 4,
+  "requestId": "per_01m9zm4j1023cc1e44xz2renc6",
+  "outcome": { "outcome": "selected", "optionId": "allow_once" }
+}

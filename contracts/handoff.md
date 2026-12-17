@@ -1,0 +1,297 @@
+# Handoff sequences
+
+Implemented by: A3 (release/acquire on devices, continuation, TUI wrapper), A2 (flush, materialize, resume, turn state),
+A1 (sync to `resumeFrom`), B1 (decisions, grants, expiry, machine start), C1 (provider start). States, leases and the
+desired-runner function are in modes.md; messages in stream.md. "Laptop" = the session's home laptop (modes.md §2);
+"machine" = the cloud machine's runner. Timers are config.md §9 names.
+
+## 1. Common rules
+
+- The router decides; devices act only on `lease.granted`, `lease.revoke`, `session.create`, `device.drain`, or their own
+  lease requests and releases. A device never runs a session without a lease it believes valid (modes.md §5.5).
+- Every step can be repeated safely (§12). Any device may disappear at any step; the lease TTL and fencing make that safe.
+- A turn is never cut automatically except for: laptop sleep, lease expiry, mode change, "bring back now", machine
+  drain. Auto-mode returns to the laptop happen at turn end.
+
+## 2. Common procedures
+
+### 2.1 Release (holder H, session S, epoch E)
+
+| Step | Action | Limit |
+|---|---|---|
+| R1 | Stop taking work for S (do not start queued prompts; the router keeps them) | — |
+| R2 | If the release cuts a running turn: ACP → `session/cancel`, answer every open permission/elicitation `cancelled`, wait for the `session/prompt` result (`stopReason: cancelled`); TUI → §10. Record Continuation `{needed: true, reason, turnState: mid_turn \| awaiting_permission, turnId, cutAt: now, fromDeviceId: H}`; emit `turn.ended {stopReason: handoff}` | `acpCancelWaitMs` |
+| R3 | ACP: close the adapter's stdin, wait for the adapter and its `claude` child to exit, then kill the process group (SIGTERM, SIGKILL after 2 s) | `agentExitWaitMs` |
+| R4 | Final flush, no debounce, in this order (CR-7). Before (1), a holder whose latest `ok` renew is older than `leaseRenewIntervalMs`, or whose lease is suspended, renews once; unless the router confirms the same epoch it flushes no space change as the holder (it skips (1): `spaceComplete: false`), and a renew answered `ok: false` loses the lease, so the space edits made after the last acknowledged renew go through `Syncer.OnLeaseLost` (state.md §8.2; a device stalled past `revokeDeadlineMs` reads the revoke after the router has ended the lease). (1) the session's space: first the paths the cut turn touched (tool calls of the turn; Go: `Syncer.Flush(ctx, space, touched...)`), then every other pending change of the space; (2) S's resume set (state.md §13.3) with `epochs[S] = E`, plus changed lazy files of S up to `sessionLazyWarnBytes` in total (CR-9); (3) tail the transcript to its last complete line and send the remaining canonical events (wait for acks). The transcript cut never splits a compaction: between a `compact_boundary` record and its `isCompactSummary` record the flush waits up to 5 s for the summary, else commits only the prefix before the boundary (CR-8). A space change blocked by another principal's lock becomes a conflict copy listed in `continuation.pendingPaths` (CR-16); inside `.git` it stays pending instead (state.md §12.3) and is listed the same way (`Syncer.PendingPaths`) | rest of the budget |
+| R5 | Build ResumeFrom: `agentSeq` = the `seq` of H's last commit in the agent namespace (else H's applied seq); `spaceSeqs[space]` = same per space; `transcript` = the committed entry of `sessions/S/transcript.jsonl` (`version`, `size`, `contentId`) or null. After a successful resume-set flush H sends `session.register` with the `stateSync` it now has, before R6: a router still holding `metadata` would otherwise wait for an upload request a sleeping laptop may never answer (modes.md §4) | — |
+| R6 | Send `lease.release {sessionId: S, epoch: E, continuation, resumeFrom}`; resend until acked | — |
+
+No turn cut: Continuation = `{needed: false, reason: <cause>, turnState: idle, turnId: null, cutAt: null, fromDeviceId: H}`.
+Budget: `sleepFlushBudgetMs` for sleep, `revokeDeadlineMs` for `lease.revoke {when: now}`, none for turn-end and idle
+releases. When the budget ends before R6, H stops; the lease then expires (§4) and the next holder starts from what H
+had committed.
+
+Budget split (CR-40): R2 and R3 run in parallel with the space part of R4 and together get at most half the budget;
+H sends R6 no later than 2 s before the budget ends, with `continuation.spaceComplete: false` when the space flush did
+not finish. `pendingPaths` is the first 100 of: the cut turn's touched paths not yet committed (only when the flush did
+not finish) plus `Syncer.PendingPaths(space)` (the flush's conflict copies and lock-blocked paths), so it can be set while
+`spaceComplete` is absent. The new holder tells the agent
+about those paths in the continuation prompt (§11) and treats them as possibly stale. Fencing covers session state
+only: space files are never epoch-fenced; a holder that lost its lease involuntarily turns later edits into conflict
+copies (state.md §8.2).
+
+### 2.2 Acquire (new holder N, grant with epoch E′, ResumeFrom R, Continuation C)
+
+| Step | Action | On failure |
+|---|---|---|
+| A1 | Ack `lease.granted` at once; start renewing | — |
+| A2 | Pull the change feed until the agent namespace is applied to ≥ `R.agentSeq` and each space to ≥ `R.spaceSeqs[space]`, and the stored transcript entry has `version ≥ R.transcript.version`. Small files come through `POST /v1/blobs/batch-get` (files-api.md §5). A3–A6 may start once the agent namespace and the session cwd's subtree reached `R` (the rest of the space keeps syncing, CR-15). A space larger than `machineSpaceMaxPercent` of the machine volume is not materialized: the machine sends `session.error {code: insufficient_storage, details: {limitName: machineSpaceMaxPercent, spaceId}}` and releases with the granted continuation; the router pauses the session (`space_too_large`, modes.md §3.2) | no progress (applied seq and downloaded bytes unchanged) for `handoffSyncStallMs` → `session.error {code: sync_timeout}`, release |
+| A3 | If N was the last holder and its local session files strictly extend the stored ones (stored version = the version N last uploaded, local file = stored content + more complete lines), commit them now under E′ (nothing lost). Otherwise materialize the stored state (state.md §13.3); local divergent files go to a conflict branch (state.md §13.4). A device persists the leases it holds (session, epoch) whenever they change, so a process restarted on the same state directory is the last holder of the leases the earlier process held when it died | — |
+| A4 | Machine: make sure the required Claude Code version is installed (machine.md §1.7) and a credential exists (agents.md §3.6) | `session.error {install_failed}` / `paused(agent_auth_missing)` via status |
+| A5 | ACP: start the adapter (agents.md §2), `initialize`, then `session/resume {sessionId: S, cwd: <S's cwd on N>, mcpServers: []}`. `-32002` → pull again, re-materialize, retry after `resumeRetryDelayMs`, at most `resumeRetryCount` times. TUI (wrapper attached on a laptop): send the wrapper `restart` (§10) | `session.error {session_not_found \| resume_failed \| agent_start_failed}`, release |
+| A6 | Continuation per §11; then send the first `session.state` (`running` if a continuation turn started, else `idle`) | — |
+
+Until A2–A3 are done for the granted epoch, the device's background agent-state sync neither commits the session's
+state nor sends its events, unless nothing of the session is stored yet (a session it created): its local copy may
+still lag the previous holder's release flush, and driving the session from it would retract the events of turns it
+has not materialized yet.
+
+### 2.3 What each side must have synced
+
+- Before R6 the releasing side has committed: the transcript up to its last complete line, `tool-results/`,
+  `file-history/`, `mcp-tasks/` of S, all changed project files of the space, and every canonical event of the session
+  up to the transcript end (acked). Lazy files (subagents, workflows, uploads, scratchpad) follow later under the same
+  epoch only while H still is the last holder; otherwise they go to a conflict branch.
+- Before A5 the acquiring side has applied R in full. Lazy files that arrive later are materialized when they arrive.
+
+## 3. Laptop → cloud: graceful sleep
+
+Trigger: macOS will-sleep (IOKit `kIOMessageSystemWillSleep`; A3 replies with `IOAllowPowerChange` when done or when the
+budget ends), `lunafold daemon stop`, logout or shutdown.
+
+```mermaid
+sequenceDiagram
+  participant L as Laptop daemon
+  participant R as Router (DO)
+  participant P as Provider (Fly)
+  participant M as Machine runner
+  L->>R: presence.sleeping {reason, flushBudgetMs}
+  R->>R: awake=false; any laptop lease busy or prompt queued and mode != laptop?
+  R->>P: start() (if machine stopped)
+  R-->>L: ack
+  L->>L: §2.1 R1–R5 for every held lease (turns cut, continuation.needed=true)
+  L->>R: lease.release {epoch, continuation, resumeFrom}
+  R-->>L: ack (pendingContinuation stored; session state=handoff)
+  L->>L: allow sleep
+  M->>R: hello (machine ready)
+  R->>M: lease.granted {epoch+1, reason: handoff, resumeFrom, continuation}
+  R->>R: canonical event handoff:<epoch+1>
+  M-->>R: ack
+  M->>M: §2.2 A2–A6 (sync, materialize, session/resume, continue)
+  M->>R: session.state running + session.events …
+```
+
+- Mode `laptop`: the laptop still releases; sessions that need a runner become `paused(laptop_away)` and return when it
+  wakes (§9).
+- Idle sessions: released with `needed: false`; nothing moves; the machine is not started for them.
+- Release before acknowledgement of `presence.sleeping` is allowed; the router handles both orders.
+
+## 4. Laptop → cloud: ungraceful (lease expiry)
+
+Trigger: the laptop stops talking (lid closed without a will-sleep, crash, network loss, flush budget exceeded).
+
+```mermaid
+sequenceDiagram
+  participant L as Laptop
+  participant R as Router (DO)
+  participant M as Machine
+  Note over L,R: T0 = last lease.renew received
+  L--xR: silence
+  R->>R: T0+offlineAfterMs (or close+wsCloseGraceMs): laptop offline → pre-start machine if a laptop lease is busy
+  L->>L: (if still running) self-fence at renewSentAt+leaseTtlMs−selfFenceMarginMs
+  R->>R: T0+leaseTtlMs: expire lease; turn.ended {lease_lost}; open inputs cancelled; continuation {needed, lease_expired}
+  M->>R: hello (ready)
+  R->>M: lease.granted {epoch+1, resumeFrom = current heads, continuation}
+  M->>M: §2.2
+```
+
+- Loss bound: transcript lines and project changes the laptop had not uploaded (at most about
+  `transcriptSyncDebounceMs` / `fileSyncDebounceMs` of work before the silence, plus anything in flight). When the laptop
+  returns, its divergent session files go to a conflict branch (state.md §13.4) and project files resolve by CAS with
+  conflict copies (state.md §8).
+
+## 5. Cloud → laptop at turn end (auto return)
+
+Trigger: mode `auto`, the home laptop becomes present (`hello` or `presence.awake`) while the machine holds a lease.
+
+```mermaid
+sequenceDiagram
+  participant L as Laptop
+  participant R as Router
+  participant M as Machine
+  L->>R: hello / presence.awake
+  R->>M: lease.revoke {when: turn_end, reason: return_to_laptop} (busy) or {when: now} (idle)
+  M-->>R: ack
+  M->>M: turn finishes normally; §2.1 (no cut)
+  M->>R: lease.release {continuation.needed=false, resumeFrom}
+  R->>L: lease.granted {reason: return_to_laptop, kind: tui if a wrapper is attached else acp}
+  L-->>R: ack
+  L->>L: §2.2 (sync, materialize; wrapper restarts `claude -r <id>`)
+  L->>R: session.state idle
+  R->>L: session.prompt (if queued) — else the laptop releases after leaseIdleReleaseMs
+```
+
+The return grant is made even when the session needs no runner, so the laptop materializes the session and `where`
+becomes `laptop`. Prompts queued during the cloud turn are delivered to the laptop after the return.
+
+## 6. Bring back now
+
+`POST /v1/sessions/{id}/bring-back` (owner). Preconditions: mode ≠ `cloud` (`409 mode_forbids`), the home laptop is present
+(`409 laptop_not_present`), the machine holds the lease (otherwise `200` with `{changed: false}`).
+
+```mermaid
+sequenceDiagram
+  participant O as Owner (web page)
+  participant R as Router
+  participant M as Machine
+  participant L as Laptop
+  O->>R: POST /v1/sessions/{id}/bring-back
+  R->>M: lease.revoke {when: now, reason: bring_back}
+  R-->>O: 202 {session}
+  M->>M: §2.1 (cancel turn → continuation.needed=true)
+  M->>R: lease.release
+  R->>L: lease.granted {reason: bring_back, continuation}
+  L->>L: §2.2 + §11 (continues the turn)
+```
+
+## 7. Mode switches
+
+All six transitions follow modes.md §9. The two that cut turns:
+
+```mermaid
+sequenceDiagram
+  participant O as Owner
+  participant R as Router
+  participant L as Laptop
+  participant M as Machine
+  O->>R: PUT /v1/mode {mode: cloud}
+  R->>L: settings.changed; lease.revoke {when: now, reason: mode_change}
+  R->>M: (start machine if needed)
+  L->>L: §2.1 (cut → continuation.needed=true); TUI guard now blocks terminal prompts
+  L->>R: lease.release
+  R->>M: lease.granted {reason: mode_change, continuation}
+  M->>M: §2.2 + §11
+```
+
+`PUT /v1/mode {mode: laptop}` while the machine runs a turn is the mirror image (revoke `now` on the machine, grant to the
+laptop, or `paused(laptop_away)` if it is away). `cloud → auto` with the laptop present behaves like §5;
+`laptop → auto` with the laptop away starts the machine for paused sessions (§3 from the grant on).
+
+## 8. Machine start failure
+
+```mermaid
+sequenceDiagram
+  participant R as Router
+  participant P as Provider
+  R->>P: start()
+  P-->>R: error or no runner hello within machineStartTimeoutMs
+  R->>R: wait machineStartRetryDelaysMs[0]; start() … up to 3 retries
+  R->>R: all failed → machine.state=failed; sessions needing it → paused(machine_start_failed); status shows provider error code
+  Note over R: owner retry (POST /v1/machine/start or /v1/sessions/{id}/retry) resets the retries
+```
+
+- While retrying, if the desired runner changes (laptop becomes present in `auto`), sessions go to the laptop and the
+  retries stop when no session wants the machine.
+- Failure codes come from machine.md §3.4 (`machine_insufficient_capacity`, `provider_auth_failed`, …); they are kept in
+  `machine.lastError` and shown in status.
+
+## 9. Reconnects and the laptop waking during a handoff
+
+| Situation when the laptop wakes (auto mode) | Router action |
+|---|---|
+| Laptop released, no grant made yet (machine still starting) | grant back to the laptop (epoch+1, same `pendingContinuation`); the machine, once up and unused, exits by idle exit |
+| Grant to the machine sent but not acked, or acked without a first `session.state` (still syncing) | revoke the machine `now` (nothing runs yet), grant to the laptop with the same continuation |
+| Machine reported a state (running or idle) | return at turn end (§5) |
+| Laptop never released (ungraceful) and the lease has not expired yet | the laptop's lease is still valid: it reconnects, `welcome.leases` lists it, the laptop keeps running (no handoff) |
+| Lease expired, no grant yet | grant to the laptop (epoch+1); A3 rule of §2.2 uploads its unsynced tail |
+
+Reconnect rules for every device: after any reconnect it sends `hello.held`; the router answers with the authoritative
+`welcome.leases`; the device stops driving every session not listed (cancel, answer inputs `cancelled`, mark local state
+fenced) and keeps the listed ones; then the router re-sends unacked pushes (stream.md §4.1). A device that was asleep
+suspends its leases until that confirmation (modes.md §5.5).
+
+## 10. TUI vs ACP
+
+| Aspect | ACP session (daemon or machine runs the agent) | TUI session (user's terminal `claude` on the laptop) |
+|---|---|---|
+| Turn state | ACP: `session/prompt` in flight → `running`; open permission/elicitation → `awaiting_permission`; result → `idle` | hooks: `UserPromptSubmit` → `running`; `PermissionRequest` → `awaiting_permission`; `Stop`/`StopFailure`/`Interrupt` → `idle`; wait for the final assistant record in the transcript before declaring idle (agents.md §3.4) |
+| Cut a turn | `session/cancel` | wrapped: the wrapper sends the TUI an interrupt (ESC) and waits up to `acpCancelWaitMs` for `Interrupt`/`Stop`; unwrapped: cannot be interrupted, the guard denies further tool calls (agents.md §4.4) and the daemon releases with `turnState: mid_turn` |
+| Sleep | process stopped (R3) | the terminal process freezes with the laptop; on wake it is stale |
+| After the session moved away | — | wrapped: banner `lease_lost`; unwrapped: hook guard blocks prompts and tools with "exit and run `lunafold claude --resume <id>`" |
+| Coming back | daemon resumes over ACP | wrapped: wrapper gets `restart {args: ["-r", "<id>"], prompt: <continuation or null>}` and runs `claude -r <id> ["<prompt>"]`; unwrapped: user runs `lunafold claude --resume <id>` |
+| Phone prompts | delivered (modes.md §7) | `409 open_in_terminal` (wrapper `prompt_injection` is COULD) |
+| Lease requests | grants from the router | `lease.request` from hooks (`tui_prompt`, `tui_started`) and the wrapper (`local_resume`) |
+
+A `lease.request` from the device that already holds the lease returns that lease with the requested `kind`; the device
+switches internally (stops its ACP agent for S before the TUI starts).
+
+## 11. Continuation rules
+
+1. A continuation is **needed** when a turn was cut: release with a cut turn, revoke `now` while busy, lease expiry while
+   the last reported state was `running` or `awaiting_permission`. `turnState: unknown` (no hooks, no report) → the new
+   holder decides from the transcript tail (agents.md §3.4): ended turn → not needed.
+2. ACP holders start every agent with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` (and `CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS=1`).
+   After `session/resume` returns, if the agent starts producing a turn without a prompt within `continuationDetectMs`
+   (a `session/update` with `agent_message_chunk`, `agent_thought_chunk` or `tool_call`), that is the continuation: the
+   runner emits `turn.started {source: continuation, prompt: null}`. Otherwise it sends the Lunafold continuation prompt
+   with `session/prompt` and emits `turn.started {source: continuation, prompt}`.
+3. TUI wrapper: always the Lunafold continuation prompt as the `claude -r <id> "<prompt>"` argument (the variable is
+   documented for SDK mode only).
+4. **Lunafold continuation prompt** (exact text; `<from>`/`<to>` = `your laptop` or `the cloud machine`; the second
+   sentence only when `turnState = awaiting_permission`):
+   `Lunafold moved this session from <from> to <to> while you were working, and your last turn was interrupted. A permission request you made was cancelled; ask again if you still need it. Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly.`
+5. A continuation is used at most once: the first `session.state` of the new epoch consumes it (modes.md §5.2). If the
+   new holder fails before that, the next grant carries it again.
+6. Prompts queued meanwhile are delivered after the continuation turn ends.
+7. **Re-queued prompts** (CR-3): before running a prompt whose `promptId` was delivered in an earlier epoch
+   (`deliveredEpoch` < current), the holder checks the transcript: if a `user` record with the same text follows the
+   last `turn.started` known to the router (the highest seq of a non-retracted `turn:*:start` key in `GET
+   /v1/sessions/{id}/event-keys`; when the keys or the transcript cannot be read, the prompt runs), the prompt already ran; the holder emits `turn.started {promptId}` for it
+   (so the router drops it) and treats the rest as a continuation instead of sending the prompt again.
+8. **Partial space** (CR-7, CR-40): when `spaceComplete` is false the Lunafold continuation prompt gets the sentence
+   `These files may not have their latest changes from <from>: <pendingPaths, comma-separated>.`; conflict copies and
+   lock-blocked paths of the release flush come in `pendingPaths` too and are listed the same way, also when
+   `spaceComplete` is absent.
+9. **Stopped subagents** (CR-9): the prompt names the subagents (Agent/Task tool calls without a result in the cut turn,
+   from the transcript tail) as `Subagents that were stopped: <descriptions>.` (Go: `AgentAdapter.ContinuationPrompt(ctx,
+   sessionID, c)` reads them from that session's transcript.)
+10. **TUI cut** (CR-8): a wrapped TUI release waits for `Stop` or `Interrupt` and a quiet transcript
+    (`transcriptSyncDebounceMs`, at most 5 s) before R4; an unwrapped TUI cut mid-turn always reports `turnState:
+    unknown`.
+11. **Retracting un-materialized events** (CR-28): the new holder compares the router's event keys
+    (`GET /v1/sessions/{id}/event-keys`) with the keys computed from the transcript it materialized; transcript-derived
+    keys that transcript does not produce (events whose records never reached the bucket; any epoch, as `EventKeyInfo`
+    carries none) are retracted with `retract` events of at most 1000 keys each, under the new epoch and before the
+    continuation turn; if the materialized transcript diverges, the old tail goes to a conflict branch and the
+    device reports warning `conflict_branch`.
+
+## 12. Idempotency and retry of every step
+
+| Step | Retry by | Dedupe |
+|---|---|---|
+| `presence.sleeping` / `presence.awake` | device on reconnect | state assignment |
+| `lease.granted` | router after reconnect until acked | ack of an old epoch → `error stale_epoch`, device drops the grant |
+| `lease.revoke` | router after reconnect until acked | device keeps one release in progress per (session, epoch) |
+| `lease.release` | device until acked | (`sessionId`, `epoch`); a stale epoch is acked with `{stale: true}` |
+| `lease.renew` | device every `leaseRenewIntervalMs` | — |
+| commits (flush, conflict branch) | device with backoff | `idempotencyKey` (state.md §4) |
+| `session.events` | device from its on-disk queue | `eventKey` + `contentHash` (stream.md §8.5) |
+| `session.create` | router after reconnect | device stores `requestId` (and the chosen `sessionId` once known) in its state dir **before** calling `session/new` and before `session.register`, so a crash in between cannot create a second session (CR-37); a repeat re-sends `session.register {requestId}` |
+| `guard.resolved`, `lease.revoke_cancel` | router outbox after reconnect (modes.md §7) | `confirmationId` / (`sessionId`, `epoch`) |
+| commit after `422 idempotency_expired` | device | rebuild from current entries, drop changes already current, new key (CR-39) |
+| `session.prompt` | router (`promptDeliveryAckTimeoutMs`, reconnect) | `promptId` and `turn.started.promptId` |
+| permission / elicitation answers | router after reconnect | `requestId`; first answer wins |
+| `provider.start()` | router, `machineStartRetryDelaysMs` | starting a started machine is a no-op (machine.md §3) |
+| `session/resume` | holder on `-32002` | at most `resumeRetryCount` |
+| continuation | next holder | consumed once per epoch (§11) |
+| `device.drain` | router after reconnect | device keeps one drain in progress |

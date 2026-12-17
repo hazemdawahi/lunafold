@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "teapot",
+    "message": "codes outside the catalog are not allowed",
+    "retryable": false
+  }
+}

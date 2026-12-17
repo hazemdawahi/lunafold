@@ -1,0 +1,63 @@
+{
+  "head": 43,
+  "changes": [
+    {
+      "seq": 43,
+      "committedAt": 1797431405000,
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "Studio MacBook",
+      "message": "Reorganize docs",
+      "items": [
+        {
+          "path": "docs/hello.txt",
+          "op": "put",
+          "entry": {
+            "path": "docs/hello.txt",
+            "kind": "file",
+            "version": 43,
+            "size": 12,
+            "mtimeMs": 1797431400000,
+            "exec": false,
+            "chunks": [
+              { "sha256": "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447", "size": 12 }
+            ],
+            "crc32": "af083b2d",
+            "contentId": "975a5942c66d362ee6e0203f053b726fb268a9fb800ab9f236a1467a0a2a0075",
+            "etag": "\"975a5942c66d362ee6e0203f053b726fb268a9fb800ab9f236a1467a0a2a0075\"",
+            "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+            "deviceName": "Studio MacBook",
+            "committedAt": 1797431405000,
+            "conflictOf": null
+          },
+          "movedFrom": null
+        },
+        { "path": "notes/old.md", "op": "delete", "entry": null, "movedFrom": null },
+        {
+          "path": "docs/drafts/old.md",
+          "op": "put",
+          "entry": {
+            "path": "docs/drafts/old.md",
+            "kind": "file",
+            "version": 43,
+            "size": 36,
+            "mtimeMs": 1797300000000,
+            "exec": false,
+            "chunks": [
+              { "sha256": "1042e56e696831c5622736907d9a77371290950a6941f35bcf29871af8aa81c0", "size": 36 }
+            ],
+            "crc32": "8dabd2fd",
+            "contentId": "62f0c724870209c6550985e921e668ef9fa4732a13ef0e2718d2032753539f6f",
+            "etag": "\"62f0c724870209c6550985e921e668ef9fa4732a13ef0e2718d2032753539f6f\"",
+            "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+            "deviceName": "Studio MacBook",
+            "committedAt": 1797431405000,
+            "conflictOf": null
+          },
+          "movedFrom": "notes/old.md"
+        }
+      ]
+    }
+  ],
+  "nextSince": 43,
+  "hasMore": false
+}

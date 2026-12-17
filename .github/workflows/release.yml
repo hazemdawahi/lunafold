@@ -1,0 +1,292 @@
+# Release for tag v<version> (architecture.md §4.2, SEC-13): the four `lunafold` binaries with SHA256SUMS and
+# build attestations, release-digests.json (archive SHA-256s and the machine image digest), the GitHub Release, and
+# the npm package `lunafold` (setup CLI + prebuilt router bundle and web assets) through trusted publishing with
+# provenance. The machine image is built, pushed and attested by the reusable image.yml (C1), which this workflow
+# calls once for the tag (image.yml has no tag trigger of its own); its digest output is pinned in
+# release-digests.json. In this file, code that runs with `id-token: write` is limited to the attest action and npm.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  REPOSITORY: hazemdawahi/lunafold
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::tag $TAG is not v<semver>"
+            exit 1
+          fi
+          # The package job sets setup/package.json's version to it (architecture.md §4.2).
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  binaries:
+    name: Binary ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # Darwin builds use cgo (IOKit power events, tray) and are built on macOS runners.
+          - { goos: darwin, goarch: arm64, runner: macos-26, cgo: "1", tags: lunafold_tray }
+          - { goos: darwin, goarch: amd64, runner: macos-26-intel, cgo: "1", tags: lunafold_tray }
+          - { goos: linux, goarch: amd64, runner: ubuntu-24.04, cgo: "0", tags: "" }
+          - { goos: linux, goarch: arm64, runner: ubuntu-24.04, cgo: "0", tags: "" }
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ARCHIVE: lunafold-${{ needs.version.outputs.version }}-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache: false
+      - name: Build
+        working-directory: app
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: ${{ matrix.cgo }}
+          TAGS: ${{ matrix.tags }}
+          GOFLAGS: -mod=readonly
+          # Without it cgo objects target the runner's macOS version.
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          go build -trimpath -tags "$TAGS" -ldflags "-s -w -X main.version=$VERSION" -o "$RUNNER_TEMP/out/lunafold" ./cmd/lunafold
+          go version -m "$RUNNER_TEMP/out/lunafold"
+      - name: Archive (ustar, one file `lunafold`)
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            COPYFILE_DISABLE=1 tar --format ustar --no-mac-metadata --uid 0 --gid 0 --uname root --gname root \
+              -czf "$RUNNER_TEMP/dist/$ARCHIVE" -C "$RUNNER_TEMP/out" lunafold
+          else
+            tar --format=ustar --owner=0 --group=0 --numeric-owner \
+              -czf "$RUNNER_TEMP/dist/$ARCHIVE" -C "$RUNNER_TEMP/out" lunafold
+          fi
+          tar -tzvf "$RUNNER_TEMP/dist/$ARCHIVE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ runner.temp }}/dist/${{ env.ARCHIVE }}
+          if-no-files-found: error
+          retention-days: 7
+
+  image:
+    name: Machine image
+    needs: version
+    # image.yml builds, tests and pushes ghcr.io/hazemdawahi/lunafold-machine:<version>, attests the index and
+    # verifies the attestation; its `digest` output is the index digest. These are the permissions it asks for.
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/image.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  digests:
+    name: SHA256SUMS, attestations, release-digests.json
+    needs: [version, binaries, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+      - name: SHA256SUMS
+        working-directory: dist
+        run: |
+          count="$(find . -maxdepth 1 -name 'lunafold-*.tar.gz' | wc -l)"
+          if [ "$count" -ne 4 ]; then
+            echo "::error::expected 4 archives, found $count"
+            exit 1
+          fi
+          sha256sum lunafold-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/lunafold-*.tar.gz
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: release-digests.json
+        run: |
+          node setup/scripts/write-release-digests.mjs --version "$VERSION" --dist dist --image-digest "$DIGEST" \
+            --out dist/release-digests.json
+          cat dist/release-digests.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            dist/lunafold-*.tar.gz
+            dist/SHA256SUMS
+            dist/release-digests.json
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: npm package (build, test, pack)
+    needs: [version, digests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Web page (router/web)
+        working-directory: router/web
+        run: |
+          npm ci
+          npm run build
+      - name: Router bundle (router)
+        working-directory: router
+        run: |
+          npm ci
+          ./node_modules/.bin/wrangler deploy --dry-run --outdir dist --define "LUNAFOLD_ROUTER_VERSION:\"$VERSION\""
+          grep -qF "\"$VERSION\"" dist/index.js || { echo "::error::dist/index.js does not carry version $VERSION"; exit 1; }
+      - name: Setup CLI (setup)
+        working-directory: setup
+        run: |
+          npm ci --ignore-scripts
+          npm pkg set version="$VERSION"
+          npm test
+          npm run build
+          npm run package-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/release
+      - name: Pack
+        working-directory: setup
+        run: |
+          cp "$RUNNER_TEMP/release/release-digests.json" release-digests.json
+          npm shrinkwrap
+          mkdir -p "$RUNNER_TEMP/pack"
+          npm pack --pack-destination "$RUNNER_TEMP/pack"
+          tarball="$RUNNER_TEMP/pack/lunafold-$VERSION.tgz"
+          tar -tzf "$tarball" | sort > "$RUNNER_TEMP/contents.txt"
+          cat "$RUNNER_TEMP/contents.txt"
+          for f in package/package.json package/npm-shrinkwrap.json package/dist/cli.js package/release-digests.json \
+            package/assets/router/worker.js package/assets/router/web/index.html package/assets/router/web/_headers \
+            package/assets/deploy/install.sh; do
+            grep -qx "$f" "$RUNNER_TEMP/contents.txt" || { echo "::error::$f missing from the package"; exit 1; }
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/pack/lunafold-${{ needs.version.outputs.version }}.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: GitHub Release
+    needs: [version, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=()
+          case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$TAG" --repo "$REPOSITORY" --verify-tag "${prerelease[@]}" --title "Lunafold $VERSION" \
+            --notes "Set up with \`npx lunafold@$VERSION init\`. Archives are attested: \`gh attestation verify <archive> --repo $REPOSITORY\`." \
+            dist/lunafold-*.tar.gz dist/SHA256SUMS dist/release-digests.json
+
+  publish:
+    name: npm publish
+    needs: [version, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/pack
+      - name: Publish (trusted publishing, provenance)
+        working-directory: ${{ runner.temp }}/pack
+        run: |
+          npm_version="$(npm --version)"
+          # Trusted publishing needs npm 11.5.1 or later.
+          node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$npm_version" \
+            || { echo "::error::npm $npm_version is older than 11.5.1"; exit 1; }
+          dist_tag=latest
+          case "$VERSION" in *-*) dist_tag=next ;; esac
+          npm publish "./lunafold-$VERSION.tgz" --access public --provenance --tag "$dist_tag"

@@ -1,0 +1,126 @@
+// The router's HTTP API as setup uses it (files-api.md §1, §3.1, §12–§15).
+import type { BootstrapResponse, DeviceTokenResponse } from "../contract.ts";
+import { TOKEN_PREFIXES } from "../contract.ts";
+import { ApiError } from "../errors.ts";
+import { asObject, asString, type FetchFn, isRetryableStatus, request, retryAfterMs } from "./http.ts";
+import type { RouterClient } from "./types.ts";
+
+function invalid(what: string): ApiError {
+  return new ApiError("router", 200, "invalid_response", `Router answered ${what} in an unexpected shape`, false);
+}
+
+function checkDeviceToken(v: unknown, what: string): DeviceTokenResponse {
+  const o = asObject(v);
+  const device = asObject(o.device);
+  const token = asString(o.token);
+  if (token === null || !token.startsWith(TOKEN_PREFIXES.device) || asString(device.deviceId) === null) {
+    throw invalid(what);
+  }
+  return o as unknown as DeviceTokenResponse;
+}
+
+export function checkBootstrapResponse(v: unknown): BootstrapResponse {
+  const o = asObject(v);
+  const admin = asString(asObject(o.admin).token);
+  const space = asObject(o.space);
+  if (asString(o.deploymentId) === null || admin === null || !admin.startsWith(TOKEN_PREFIXES.admin)) {
+    throw invalid("POST /v1/bootstrap");
+  }
+  if (asString(space.spaceId) === null) throw invalid("POST /v1/bootstrap");
+  checkDeviceToken(o.laptop, "POST /v1/bootstrap");
+  if (o.machine !== null && o.machine !== undefined) {
+    const m = asObject(o.machine);
+    if ("enrollmentCode" in m) {
+      const code = asString(m.enrollmentCode);
+      if (code === null || !code.startsWith(TOKEN_PREFIXES.enrollmentCode)) throw invalid("POST /v1/bootstrap");
+    } else {
+      checkDeviceToken(m, "POST /v1/bootstrap");
+    }
+  }
+  return o as unknown as BootstrapResponse;
+}
+
+export function routerClient(fetchFn: FetchFn, routerUrl: string, userAgent: string): RouterClient {
+  async function call(method: string, path: string, bearer: string | null, body?: unknown): Promise<unknown> {
+    const headers: Record<string, string> = { "user-agent": userAgent };
+    if (bearer !== null) headers.authorization = `Bearer ${bearer}`;
+    const opts: { headers: Record<string, string>; body?: unknown } = { headers };
+    if (body !== undefined) opts.body = body;
+    const res = await request(fetchFn, "router", method, `${routerUrl}${path}`, opts);
+    if (res.status >= 200 && res.status < 300) return res.json;
+    const err = asObject(asObject(res.json).error);
+    const code = asString(err.code);
+    const retryable = typeof err.retryable === "boolean" ? err.retryable : isRetryableStatus(res.status);
+    const hinted = typeof err.retryAfterMs === "number" ? err.retryAfterMs : retryAfterMs(res.headers);
+    const message = asString(err.message) ?? `HTTP ${res.status}`;
+    throw new ApiError("router", res.status, code, `Router ${method} ${path}: ${message}`, retryable, hinted);
+  }
+
+  return {
+    async health() {
+      try {
+        const r = asObject(await call("GET", "/v1/health", null));
+        return r.ok === true;
+      } catch {
+        return false;
+      }
+    },
+    async version(admin) {
+      return asString(asObject(await call("GET", "/v1/health", admin)).version);
+    },
+    async bootstrap(token, req) {
+      return checkBootstrapResponse(await call("POST", "/v1/bootstrap", token, req));
+    },
+    async createSetupCode(admin) {
+      const r = asObject(await call("POST", "/v1/setup-codes", admin, {}));
+      if (asString(r.code) === null || asString(r.url) === null || typeof r.expiresAt !== "number") {
+        throw invalid("POST /v1/setup-codes");
+      }
+      return { code: r.code as string, url: r.url as string, expiresAt: r.expiresAt };
+    },
+    async listPasskeys(admin) {
+      const r = asObject(await call("GET", "/v1/passkeys", admin));
+      if (!Array.isArray(r.passkeys)) throw invalid("GET /v1/passkeys");
+      return r.passkeys as never;
+    },
+    async deletePasskey(admin, passkeyId, force) {
+      await call("DELETE", `/v1/passkeys/${encodeURIComponent(passkeyId)}?force=${force ? 1 : 0}`, admin);
+    },
+    async listWebSessions(admin) {
+      const r = asObject(await call("GET", "/v1/web-sessions", admin));
+      if (!Array.isArray(r.webSessions)) throw invalid("GET /v1/web-sessions");
+      return r.webSessions as never;
+    },
+    async createAppPassword(admin, req) {
+      const r = asObject(await call("POST", "/v1/app-passwords", admin, req));
+      const password = asString(r.password);
+      if (password === null || !password.startsWith(TOKEN_PREFIXES.appPassword)) throw invalid("POST /v1/app-passwords");
+      return r as never;
+    },
+    async listDevices(admin) {
+      const r = asObject(await call("GET", "/v1/devices", admin));
+      if (!Array.isArray(r.devices)) throw invalid("GET /v1/devices");
+      return r.devices as never;
+    },
+    async createDevice(admin, req) {
+      return checkDeviceToken(await call("POST", "/v1/devices", admin, req), "POST /v1/devices");
+    },
+    async rotateDeviceToken(admin, deviceId) {
+      const r = asObject(await call("POST", `/v1/devices/${encodeURIComponent(deviceId)}/rotate-token`, admin));
+      const token = asString(r.token);
+      if (token === null || !token.startsWith(TOKEN_PREFIXES.device)) throw invalid("POST /v1/devices/{id}/rotate-token");
+      return token;
+    },
+    async createEnrollmentCode(admin, req) {
+      const r = asObject(await call("POST", "/v1/enrollment-codes", admin, req));
+      const code = asString(r.code);
+      if (code === null || !code.startsWith(TOKEN_PREFIXES.enrollmentCode) || typeof r.expiresAt !== "number") {
+        throw invalid("POST /v1/enrollment-codes");
+      }
+      return { code, expiresAt: r.expiresAt };
+    },
+    async stopMachine(admin) {
+      await call("POST", "/v1/machine/stop", admin, {});
+    },
+  };
+}

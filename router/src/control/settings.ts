@@ -1,0 +1,92 @@
+// Deployment settings (config.md §6), stored in the DO and changed with PATCH /v1/settings.
+import { DEFAULTS, type Settings, type SettingsPatch } from "../../../contracts/ts/src/index.ts";
+import { FilesError } from "../../../contracts/ts/src/files-service.ts";
+import { isRecord } from "../lib/json.ts";
+import type { Db } from "./db.ts";
+
+export function defaultSettings(region: string | null): Settings {
+  return {
+    mode: "auto",
+    pathMode: "mirror",
+    sessionRecentDays: DEFAULTS.sessionRecentDays,
+    massDeleteMinFiles: DEFAULTS.massDeleteMinFiles,
+    massDeletePercent: DEFAULTS.massDeletePercent,
+    historyRetentionDays: DEFAULTS.historyRetentionDays,
+    webdavLockTimeoutDefaultS: DEFAULTS.webdavLockTimeoutDefaultS,
+    storageBudgetBytes: DEFAULTS.storageBudgetBytes,
+    awaitingInputMaxS: DEFAULTS.awaitingInputMaxS,
+    turnMaxDurationS: DEFAULTS.turnMaxDurationS,
+    machineDailyRunMaxS: DEFAULTS.machineDailyRunMaxS,
+    apiSpendDailyMaxUsd: DEFAULTS.apiSpendDailyMaxUsd,
+    machineSize: "small",
+    machineRegion: region,
+  };
+}
+
+type IntRule = { min: number; max: number; zeroAllowed?: boolean };
+const INT_RULES: Record<string, IntRule> = {
+  sessionRecentDays: { min: 1, max: 365 },
+  massDeleteMinFiles: { min: 1, max: 100000 },
+  massDeletePercent: { min: 1, max: 100 },
+  historyRetentionDays: { min: 1, max: 365 },
+  webdavLockTimeoutDefaultS: { min: 1, max: DEFAULTS.webdavLockTimeoutMaxS },
+  storageBudgetBytes: { min: 1073741824, max: 1099511627776 },
+  awaitingInputMaxS: { min: 60, max: 86400 },
+  turnMaxDurationS: { min: 300, max: 86400 },
+  machineDailyRunMaxS: { min: 600, max: 86400, zeroAllowed: true },
+  apiSpendDailyMaxUsd: { min: 1, max: 10000, zeroAllowed: true },
+};
+
+const invalid = (field: string, reason: string) => new FilesError("invalid_request", `invalid setting ${field}: ${reason}`, { field, reason });
+
+/** Validates a SettingsPatch; unknown fields are ignored (files-api.md §1), `mode`/`machineSize` are refused. */
+export function parseSettingsPatch(body: unknown): SettingsPatch {
+  if (!isRecord(body)) throw invalid("body", "not_an_object");
+  const patch: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(body)) {
+    if (field === "mode" || field === "machineSize") throw invalid(field, "not_patchable");
+    if (field === "pathMode") {
+      if (value !== "mirror" && value !== "rewrite") throw invalid(field, "enum");
+      patch[field] = value;
+    } else if (field === "machineRegion") {
+      if (value !== null && (typeof value !== "string" || !/^[a-z0-9-]{1,32}$/.test(value))) throw invalid(field, "format");
+      patch[field] = value;
+    } else if (field in INT_RULES) {
+      const rule = INT_RULES[field]!;
+      if (typeof value !== "number" || !Number.isSafeInteger(value)) throw invalid(field, "integer");
+      const ok = (value >= rule.min && value <= rule.max) || (rule.zeroAllowed === true && value === 0);
+      if (!ok) throw invalid(field, "range");
+      patch[field] = value;
+    }
+  }
+  return patch as SettingsPatch;
+}
+
+export class SettingsStore {
+  private cached: Settings | null = null;
+
+  constructor(
+    private readonly db: Db,
+    private readonly region: string | null,
+  ) {}
+
+  get(): Settings {
+    if (this.cached === null) {
+      const stored = this.db.getMeta<Partial<Settings>>("settings");
+      this.cached = { ...defaultSettings(this.region), ...(stored ?? {}) };
+    }
+    return structuredClone(this.cached);
+  }
+
+  update(patch: Partial<Settings>): Settings {
+    const next = { ...this.get(), ...patch };
+    this.db.setMeta("settings", next);
+    this.cached = next;
+    return structuredClone(next);
+  }
+
+  /** Forgets the cache (after a rolled-back transaction). */
+  reset(): void {
+    this.cached = null;
+  }
+}

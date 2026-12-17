@@ -1,0 +1,18 @@
+{
+  "guards": [
+    {
+      "confirmationId": "cnf_01m9zm3fv8q9wxf149zqpz9r1a",
+      "namespace": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "principal": { "kind": "device", "id": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", "name": "Studio MacBook" },
+      "reason": "server_threshold",
+      "deleteCount": 412,
+      "trackedCount": 1200,
+      "threshold": 360,
+      "samplePaths": ["photos/2024/img_0001.jpg", "photos/2024/img_0002.jpg"],
+      "state": "pending",
+      "createdAt": 1797431405000,
+      "expiresAt": 1798036205000,
+      "resolvedSeq": null
+    }
+  ]
+}

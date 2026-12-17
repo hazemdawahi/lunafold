@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/agents.json",
+  "title": "Lunafold agent records: auth status, tool manifest, ACP initialize params (agents.md)",
+  "anyOf": [
+    { "$ref": "#/$defs/AgentAuthStatus" },
+    { "$ref": "#/$defs/ToolingManifest" },
+    { "$ref": "#/$defs/AcpInitializeParams" }
+  ],
+  "$defs": {
+    "AuthKind": { "enum": ["subscription", "api_key", "cloud_provider", "other", "none"] },
+    "AgentAuthStatus": {
+      "description": "agents.md §3.6",
+      "type": "object",
+      "required": ["agent", "kind", "method", "ok", "cliVersion", "adapterVersion", "credentialSetAt", "loginExpiresAt", "warnings", "checkedAt"],
+      "properties": {
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "kind": { "$ref": "#/$defs/AuthKind" },
+        "method": { "type": ["string", "null"], "description": "claude auth status authMethod: none, claude.ai, oauth_token, api_key, api_key_helper, third_party" },
+        "ok": { "type": "boolean" },
+        "cliVersion": { "anyOf": [ { "$ref": "common.json#/$defs/Semver" }, { "type": "null" } ] },
+        "adapterVersion": { "anyOf": [ { "$ref": "common.json#/$defs/Semver" }, { "type": "null" } ] },
+        "credentialSetAt": { "type": ["integer", "null"], "minimum": 0 },
+        "loginExpiresAt": { "type": ["integer", "null"], "minimum": 0 },
+        "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/WarningCode" } },
+        "checkedAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "NpmPackage": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$" },
+        "version": { "$ref": "common.json#/$defs/Semver" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ToolingManifest": {
+      "description": "agent namespace tooling/manifest.json (agents.md §5)",
+      "type": "object",
+      "required": ["generatedAt", "claudeCodeVersion", "node", "npmGlobals"],
+      "properties": {
+        "generatedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "claudeCodeVersion": { "anyOf": [ { "$ref": "common.json#/$defs/Semver" }, { "type": "null" } ] },
+        "node": {
+          "type": "object", "required": ["version"],
+          "properties": { "version": { "$ref": "common.json#/$defs/Semver" } },
+          "unevaluatedProperties": false
+        },
+        "npmGlobals": { "type": "array", "items": { "$ref": "#/$defs/NpmPackage" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "AcpInitializeParams": {
+      "description": "the ACP initialize params Lunafold sends (agents.md §2.4)",
+      "allOf": [ { "$ref": "vendor/acp-schema-v1.39.0.json#/$defs/InitializeRequest" } ],
+      "type": "object",
+      "required": ["protocolVersion", "clientInfo", "clientCapabilities"],
+      "properties": {
+        "protocolVersion": { "const": 1 },
+        "clientInfo": {
+          "type": "object", "required": ["name", "title", "version"],
+          "properties": { "name": { "const": "lunafold" }, "title": { "const": "Lunafold" }, "version": { "$ref": "common.json#/$defs/Semver" } },
+          "unevaluatedProperties": false
+        },
+        "clientCapabilities": {
+          "type": "object",
+          "required": ["fs", "terminal", "auth", "elicitation", "session"],
+          "properties": {
+            "fs": { "const": { "readTextFile": false, "writeTextFile": false } },
+            "terminal": { "const": false },
+            "auth": { "const": { "terminal": false } },
+            "elicitation": { "const": { "form": {} } },
+            "session": { "const": { "compaction": {}, "notices": {} } }
+          },
+          "unevaluatedProperties": false
+        }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

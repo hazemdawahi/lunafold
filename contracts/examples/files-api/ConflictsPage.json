@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "path": "docs/plan (conflict from Studio MacBook 2026-12-16 143005).md",
+      "kind": "file",
+      "version": 44,
+      "size": 21,
+      "mtimeMs": 1797431403000,
+      "exec": false,
+      "crc32": "ea52522b",
+      "contentId": "6d5e5b1ae205872cf0f6124cde8f81a76d71a1fddc28c1db7ff7a77086251e37",
+      "etag": "\"6d5e5b1ae205872cf0f6124cde8f81a76d71a1fddc28c1db7ff7a77086251e37\"",
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "Studio MacBook",
+      "committedAt": 1797431405000,
+      "conflictOf": { "path": "docs/plan.md", "deviceName": "Studio MacBook", "at": 1797431405000 }
+    }
+  ],
+  "nextCursor": null
+}

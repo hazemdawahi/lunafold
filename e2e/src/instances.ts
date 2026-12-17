@@ -1,0 +1,236 @@
+// The two device instances, both the real `lunafold` binary with the fake ACP agent, on this machine:
+// - the laptop: `lunafold daemon` with its own HOME, config.json (config.md §1), space folder, Claude config and temp
+//   dirs, the device token in a test secret store (never the login Keychain) and the control socket;
+// - the runner: `lunafold runner` with another HOME and LUNAFOLD_DATA, rewrite path mode, started by the local
+//   provider with the environment of machine.md §1.4 (LUNAFOLD_PROVIDER=local).
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Binaries } from "./binaries.ts";
+import { ControlClient, type DaemonStatus } from "./control.ts";
+import { MAX_SOCKET_PATH } from "./paths.ts";
+import type { BootstrapResult } from "./phone.ts";
+import { ManagedProcess, type SpawnSpec } from "./proc.ts";
+import { instancePath, type Stubs } from "./stubs.ts";
+import { waitFor } from "./wait.ts";
+
+/** agents.claude.acpAdapter (config.md §1): the exact pinned spec the daemon requires. */
+const ACP_ADAPTER_SPEC = "@agentclientprotocol/claude-agent-acp@0.118.1";
+
+export interface LaptopOptions {
+  dir: string;
+  logFile: string;
+  binaries: Binaries;
+  stubs: Stubs;
+  routerUrl: string;
+  caFile: string;
+  boot: BootstrapResult;
+  deviceName: string;
+}
+
+export class Laptop {
+  readonly o: LaptopOptions;
+  readonly home: string;
+  readonly spacePath: string;
+  readonly claudeConfigDir: string;
+  readonly tmpDir: string;
+  readonly secretsDir: string;
+  readonly socketPath: string;
+  readonly control: ControlClient;
+  daemon: ManagedProcess | null = null;
+
+  constructor(o: LaptopOptions) {
+    this.o = o;
+    this.home = join(o.dir, "h");
+    this.spacePath = join(o.dir, "space");
+    this.claudeConfigDir = join(this.home, ".claude");
+    this.tmpDir = join(o.dir, "t");
+    this.secretsDir = join(o.dir, "k");
+    this.socketPath = join(this.home, ".lunafold", "run", "daemon.sock");
+    if (Buffer.byteLength(this.socketPath) > MAX_SOCKET_PATH) {
+      throw new Error(`control socket path is ${Buffer.byteLength(this.socketPath)} bytes (macOS max ${MAX_SOCKET_PATH}): use a shorter LUNAFOLD_E2E_STATE_DIR`);
+    }
+    for (const d of [this.home, this.spacePath, this.claudeConfigDir, this.tmpDir]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    mkdirSync(this.secretsDir, { recursive: true, mode: 0o700 });
+    this.control = new ControlClient(this.socketPath);
+  }
+
+  /** The daemon's whole environment: nothing from the harness's own environment leaks in. */
+  env(): Record<string, string> {
+    return {
+      HOME: this.home,
+      PATH: instancePath(this.o.stubs),
+      TMPDIR: this.tmpDir,
+      CLAUDE_CONFIG_DIR: this.claudeConfigDir,
+      CLAUDE_CODE_TMPDIR: this.tmpDir,
+      LUNAFOLD_TEST_HOOKS: "1",
+      LUNAFOLD_TEST_SECRETS_DIR: this.secretsDir,
+      LUNAFOLD_TEST_CA_FILE: this.o.caFile,
+      LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([this.o.binaries.fakeAgent]),
+    };
+  }
+
+  /** ~/.lunafold/config.json as `npx lunafold init` writes it (config.md §1). */
+  writeConfig(): void {
+    const b = this.o.boot;
+    const config = {
+      version: 1,
+      routerUrl: this.o.routerUrl,
+      deploymentId: b.deploymentId,
+      deviceId: b.laptop.device.deviceId,
+      deviceName: this.o.deviceName,
+      spaces: [{ spaceId: b.space.spaceId, path: this.spacePath, name: b.space.name }],
+      agents: {
+        claude: { enabled: true, executable: this.o.stubs.claude, configDir: this.claudeConfigDir, acpAdapter: ACP_ADAPTER_SPEC },
+      },
+      plan: "paid",
+      logLevel: "debug",
+    };
+    const dir = join(this.home, ".lunafold");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  }
+
+  /** `lunafold keychain set device-token` with the token on stdin, as setup does (config.md §2), into the test store. */
+  async storeToken(token: string): Promise<void> {
+    const r = await runOnce(this.o.binaries.lunafold, ["keychain", "set", "device-token"], this.env(), `${token}\n`, this.o.dir);
+    if (r.code !== 0) throw new Error(`lunafold keychain set failed (${r.code}): ${r.stderr}`);
+    if (!existsSync(join(this.secretsDir, "device-token"))) {
+      throw new Error("lunafold keychain set did not write the test secret store: the binary lacks LUNAFOLD_TEST_SECRETS_DIR (need N1)");
+    }
+  }
+
+  /** The laptop's current device token from its test secret store (the daemon keeps a rotated token there). */
+  deviceToken(): string {
+    return readFileSync(join(this.secretsDir, "device-token"), "utf8").trim();
+  }
+
+  async start(): Promise<void> {
+    this.daemon = new ManagedProcess("daemon", {
+      command: this.o.binaries.lunafold,
+      args: ["daemon"],
+      env: this.env(),
+      cwd: this.home,
+      logFile: this.o.logFile,
+    });
+    await this.waitConnected();
+  }
+
+  async waitConnected(timeoutMs = 60_000): Promise<DaemonStatus> {
+    return waitFor(
+      "the laptop daemon connected to the router",
+      async (seen) => {
+        if (this.daemon !== null && !this.daemon.running) throw new Error(`the laptop daemon exited (${JSON.stringify(this.daemon.exit)}); see ${this.o.logFile}`);
+        try {
+          const s = await this.control.status();
+          seen.value = s.router;
+          return s.router.connected ? s : undefined;
+        } catch (err) {
+          seen.value = String(err);
+          return undefined;
+        }
+      },
+      { timeoutMs, intervalMs: 250 },
+    );
+  }
+
+  /** Graceful stop (POST /v1/shutdown: flush and release), then SIGTERM/SIGKILL if it hangs. */
+  async stop(): Promise<void> {
+    const d = this.daemon;
+    if (d === null) return;
+    if (d.running) {
+      try {
+        await this.control.shutdown();
+      } catch {
+        // fall through to signals
+      }
+      // sleepFlushBudgetMs (20 s) plus the exit
+      if ((await d.waitFor(30_000)) === null) d.note("no exit after POST /v1/shutdown");
+    }
+    await d.stop({ graceMs: 10_000 });
+  }
+}
+
+export interface RunnerOptions {
+  dir: string;
+  logFile: string;
+  binaries: Binaries;
+  stubs: Stubs;
+  routerUrl: string;
+  caFile: string;
+  /** LUNAFOLD_MACHINE_TOKEN (machine.md §5); the runner rotates it and keeps the new one in LUNAFOLD_DATA/state. */
+  machineToken: string;
+  /** LUNAFOLD_IDLE_EXIT seconds (idleExitS = 600 like Fly by default). */
+  idleExitS?: number;
+}
+
+export class Runner {
+  readonly o: RunnerOptions;
+  readonly home: string;
+  readonly data: string;
+  readonly tmpDir: string;
+
+  constructor(o: RunnerOptions) {
+    this.o = o;
+    this.home = join(o.dir, "h");
+    this.data = join(o.dir, "d");
+    this.tmpDir = join(o.dir, "t");
+    for (const d of [this.home, this.data, this.tmpDir]) mkdirSync(d, { recursive: true, mode: 0o700 });
+  }
+
+  /** The space root on the machine in rewrite mode for LUNAFOLD_PROVIDER=local (A3: $LUNAFOLD_DATA/work/<davName>). */
+  spaceRoot(davName: string): string {
+    return join(this.data, "work", davName);
+  }
+
+  get claudeConfigDir(): string {
+    return join(this.home, ".claude");
+  }
+
+  /** machine.md §1.4 for a local process (start n of the provider). */
+  spec(start: number): SpawnSpec {
+    const env: Record<string, string> = {
+      HOME: this.home,
+      PATH: instancePath(this.o.stubs),
+      TMPDIR: this.tmpDir,
+      CLAUDE_CODE_TMPDIR: this.tmpDir,
+      LUNAFOLD_ROUTER_URL: this.o.routerUrl,
+      LUNAFOLD_MACHINE_TOKEN: this.o.machineToken,
+      // machine.md §5: one fake agent credential. The fake ACP agent never calls a model.
+      ANTHROPIC_API_KEY: "lunafold-e2e-fake-api-key",
+      LUNAFOLD_PROVIDER: "local",
+      LUNAFOLD_IDLE_EXIT: String(this.o.idleExitS ?? 600),
+      LUNAFOLD_DATA: this.data,
+      LUNAFOLD_PATH_MODE: "rewrite",
+      LUNAFOLD_LOG_LEVEL: "debug",
+      LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([this.o.binaries.fakeAgent]),
+      LUNAFOLD_TEST_HOOKS: "1",
+      LUNAFOLD_TEST_CA_FILE: this.o.caFile,
+      LUNAFOLD_E2E_RUNNER_START: String(start),
+    };
+    return { command: this.o.binaries.lunafold, args: ["runner"], env, cwd: this.home, logFile: this.o.logFile };
+  }
+}
+
+async function runOnce(
+  command: string,
+  args: string[],
+  env: Record<string, string>,
+  input: string,
+  cwd: string,
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { env, cwd, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    child.stdout.on("data", (c: Buffer) => (stdout += c.toString("utf8")));
+    child.stderr.on("data", (c: Buffer) => (stderr += c.toString("utf8")));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
+    child.stdin.end(input);
+  });
+}

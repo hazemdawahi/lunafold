@@ -1,0 +1,18 @@
+{
+  "provider": "fly",
+  "state": "failed",
+  "size": null,
+  "region": "iad",
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "image": "ghcr.io/hazemdawahi/lunafold-machine:0.1.0",
+  "claudeCodeVersion": null,
+  "startedAt": null,
+  "lastError": {
+    "code": "machine_insufficient_capacity",
+    "message": "no capacity for this size in iad",
+    "retryable": true,
+    "details": { "region": "iad" }
+  },
+  "retry": { "attempt": 2, "nextAt": 1797431420000 },
+  "alwaysOn": false
+}

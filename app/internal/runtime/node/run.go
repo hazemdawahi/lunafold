@@ -1,0 +1,343 @@
+package node
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+const (
+	// helloAuthTimeout bounds the agent auth check that goes into hello.agents.
+	helloAuthTimeout = 5 * time.Second
+	// devicesRefresh is how long the device-name cache (guard texts, banners) is trusted.
+	devicesRefresh = time.Minute
+	// syncStopTimeout bounds Syncer.Stop at shutdown.
+	syncStopTimeout = 10 * time.Second
+)
+
+// Run serves until ctx ends (nil) or the router stops this device for good (*wsclient.StopError).
+func (n *Node) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, run := range []func(context.Context){n.Leases.Run, n.Events.Run, n.Engine.Run} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			run(ctx)
+		}()
+	}
+	err := n.WS.Run(ctx)
+	cancel()
+	wg.Wait()
+	n.stopSync()
+	if c, ok := n.Hooks.(interface{ Close() error }); ok {
+		_ = c.Close()
+	}
+	return err
+}
+
+// StartSync starts A1's Syncer and A2's AgentStateSync (laptop: at start; machine: after the first
+// welcome). Both keep working until Run returns.
+func (n *Node) StartSync(ctx context.Context) error {
+	n.mu.Lock()
+	if n.syncing {
+		n.mu.Unlock()
+		return nil
+	}
+	n.syncing = true
+	actx, stop := context.WithCancel(ctx)
+	n.agentStop = stop
+	n.mu.Unlock()
+	if err := n.Syncer.Start(ctx, n.syncSpaces(), n.Profile()); err != nil {
+		return wrap("file sync", err)
+	}
+	// Start returns at once (its loop runs until actx ends).
+	if err := n.Agent.Start(actx, n.Adapter, n.Tokenizer, n.Leases, n.Events); err != nil {
+		n.log.Error("agent state sync did not start", "code", string(contract.CodeOf(err)))
+	}
+	return nil
+}
+
+// syncSpaces are the spaces A1 materializes.
+func (n *Node) syncSpaces() []contract.LocalSpace {
+	if n.cfg.SyncSpaces != nil {
+		return n.cfg.SyncSpaces()
+	}
+	return n.cfg.Spaces()
+}
+
+// stopSync stops A1 and ends A2's loop, waiting until its last pass saved its state.
+func (n *Node) stopSync() {
+	n.mu.Lock()
+	on, stopAgent := n.syncing, n.agentStop
+	n.syncing, n.agentStop = false, nil
+	n.mu.Unlock()
+	if !on {
+		return
+	}
+	if stopAgent != nil {
+		stopAgent()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), syncStopTimeout)
+	defer cancel()
+	if err := n.Syncer.Stop(ctx); err != nil {
+		n.log.Warn("file sync did not stop cleanly", "code", string(contract.CodeOf(err)))
+	}
+	if done := n.Agent.Stopped(); done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			n.log.Warn("agent state sync did not stop in time")
+		}
+	}
+}
+
+// Welcomed is closed after the first accepted welcome.
+func (n *Node) Welcomed() <-chan struct{} { return n.welcomed }
+
+// hello builds the hello of each connection (stream.md §5).
+func (n *Node) hello(ctx context.Context) (*contract.DeviceHelloMsg, error) {
+	actx, cancel := context.WithTimeout(ctx, helloAuthTimeout)
+	agents := n.Engine.AgentAuth(actx)
+	cancel()
+	caps := append([]contract.Capability{}, n.cfg.Capabilities...)
+	return &contract.DeviceHelloMsg{InstanceID: n.instance, Role: n.cfg.Role, AppVersion: n.cfg.Version, OS: hostOS(), Arch: hostArch(),
+		Agents: agents, Paths: n.Profile(), PathMode: n.PathMode(), Capabilities: caps, Held: n.Leases.HeldForHello(), Heads: n.heads()}, nil
+}
+
+// heads are the applied seqs of every namespace this device syncs.
+func (n *Node) heads() contract.SeqMap {
+	out := contract.SeqMap{}
+	for _, ns := range n.Syncer.Status() {
+		out[ns.Namespace] = ns.AppliedSeq
+	}
+	for _, ns := range n.Agent.Status() {
+		out[ns.Namespace] = ns.AppliedSeq
+	}
+	return out
+}
+
+func (n *Node) onWelcome(ctx context.Context, w contract.DeviceWelcomeMsg) {
+	if n.cfg.AcceptWelcome != nil && !n.cfg.AcceptWelcome(w) {
+		n.log.Info("welcome not accepted; reconnecting")
+		n.WS.Reconnect()
+		return
+	}
+	n.mu.Lock()
+	n.deviceID = w.DeviceID
+	n.settings, n.caps, n.hasSet = w.Settings, w.Caps, true
+	n.mu.Unlock()
+	n.Redactor.SetSpaces(n.cfg.Spaces())
+	n.Engine.OnWelcome(ctx, w)
+	if n.cfg.OnSettings != nil {
+		n.cfg.OnSettings(w.Settings, w.Caps)
+	}
+	n.welcOnce.Do(func() { close(n.welcomed) })
+	go n.refreshDevices(context.WithoutCancel(ctx))
+}
+
+func (n *Node) onSettingsChanged(_ context.Context, msg contract.Message) (any, error) {
+	m, ok := msg.(*contract.SettingsChangedMsg)
+	if !ok {
+		return nil, contract.NewError(contract.CodeInvalidMessage, "unexpected message shape")
+	}
+	n.mu.Lock()
+	n.settings, n.caps, n.hasSet = m.Settings, m.Caps, true
+	n.mu.Unlock()
+	if n.cfg.OnSettings != nil {
+		n.cfg.OnSettings(m.Settings, m.Caps)
+	}
+	return nil, nil
+}
+
+// Settings are the deployment settings from the last welcome or settings.changed.
+func (n *Node) Settings() contract.Settings {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.settings
+}
+
+// Caps are the plan caps from the last welcome or settings.changed.
+func (n *Node) Caps() contract.Caps {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.caps
+}
+
+// Profile is this device's current path profile.
+func (n *Node) Profile() contract.PathProfile {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.profile
+}
+
+// SetProfile replaces the path profile (machine mirror paths); the next hello carries it.
+func (n *Node) SetProfile(p contract.PathProfile) error {
+	if err := n.Tokenizer.SetProfile(p); err != nil {
+		return err
+	}
+	n.mu.Lock()
+	n.profile = p
+	n.mu.Unlock()
+	return nil
+}
+
+// PathMode is the machine's path mode in hello (nil on laptops).
+func (n *Node) PathMode() *contract.PathMode {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.pathMode
+}
+
+// SetPathMode replaces the machine's path mode; the next hello carries it.
+func (n *Node) SetPathMode(m *contract.PathMode) {
+	n.mu.Lock()
+	n.pathMode = m
+	n.mu.Unlock()
+}
+
+// RestartSync restarts A1's Syncer with the current spaces and profile (machine paths changed).
+func (n *Node) RestartSync(ctx context.Context) error {
+	n.mu.Lock()
+	on := n.syncing
+	n.mu.Unlock()
+	if !on {
+		return nil
+	}
+	sctx, cancel := context.WithTimeout(ctx, syncStopTimeout)
+	if err := n.Syncer.Stop(sctx); err != nil {
+		n.log.Warn("file sync did not stop cleanly", "code", string(contract.CodeOf(err)))
+	}
+	cancel()
+	if err := n.Syncer.Start(ctx, n.syncSpaces(), n.Profile()); err != nil {
+		return wrap("file sync", err)
+	}
+	return nil
+}
+
+// DeviceID is the id from the last welcome, else the configured one.
+func (n *Node) DeviceID() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.deviceID
+}
+
+// DeviceName is a device's display name for guard texts ("" when unknown).
+func (n *Node) DeviceName(id string) string {
+	n.mu.Lock()
+	d, ok := n.names[id]
+	stale := n.clockNow().Sub(n.namesAt) > devicesRefresh
+	n.mu.Unlock()
+	if stale {
+		go n.refreshDevices(context.Background())
+	}
+	if !ok {
+		return ""
+	}
+	return d.Name
+}
+
+func (n *Node) clockNow() time.Time { return n.cfg.Clock.Now() }
+
+func (n *Node) refreshDevices(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	devs, err := n.API.Devices(ctx)
+	if err != nil {
+		n.log.Info("device list unavailable", "code", string(contract.CodeOf(err)))
+		return
+	}
+	m := make(map[string]contract.Device, len(devs))
+	for _, d := range devs {
+		m[d.DeviceID] = d
+	}
+	n.mu.Lock()
+	n.names, n.namesAt = m, n.clockNow()
+	n.mu.Unlock()
+}
+
+// Devices returns the cached device list, refreshing it when stale.
+func (n *Node) Devices(ctx context.Context) []contract.Device {
+	n.mu.Lock()
+	stale := n.names == nil || n.clockNow().Sub(n.namesAt) > devicesRefresh
+	n.mu.Unlock()
+	if stale {
+		n.refreshDevices(ctx)
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := make([]contract.Device, 0, len(n.names))
+	for _, d := range n.names {
+		out = append(out, d)
+	}
+	return out
+}
+
+// holderOf names the device that now holds a session (wrapper lease_lost banner).
+func (n *Node) holderOf(ctx context.Context, sid string) (contract.DeviceKind, string) {
+	sessions, err := n.API.ListSessions(ctx)
+	if err != nil {
+		return "", ""
+	}
+	for _, s := range sessions {
+		if s.SessionID != sid || s.RunnerDeviceID == nil {
+			continue
+		}
+		for _, d := range n.Devices(ctx) {
+			if d.DeviceID == *s.RunnerDeviceID {
+				return d.Kind, d.Name
+			}
+		}
+	}
+	return "", ""
+}
+
+// registration is this device's registration of a session (A2's hook handler).
+func (n *Node) registration(ctx context.Context, sid string) (*contract.SessionRegistration, error) {
+	regs, err := n.Agent.Registrations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range regs {
+		if r.SessionID == sid {
+			return &r, nil
+		}
+	}
+	return nil, nil
+}
+
+// onTUIAuthFailed marks the agent's auth as failed after a terminal turn failed (CR-18).
+func (n *Node) onTUIAuthFailed(string) { n.Engine.MarkAuthFailed() }
+
+// Status is GET /v1/status of the control socket (config.md §3).
+func (n *Node) Status() contract.DaemonStatus {
+	ws := n.WS.Status()
+	st := contract.DaemonStatus{Version: n.cfg.Version, DeviceID: n.DeviceID(), Awake: n.Engine.Awake(),
+		Router: contract.DaemonRouterStatus{Connected: n.WS.State() == contract.ConnReady, LastError: ws.LastError},
+		Spaces: n.Engine.SpaceStatus(), Leases: n.Leases.Status(), Guards: n.Engine.Guards()}
+	if f := n.cfg.Components.LastSyncAt; f != nil {
+		at := f(n.Syncer)
+		for i := range st.Spaces {
+			if v, ok := at[st.Spaces[i].SpaceID]; ok {
+				st.Spaces[i].LastSyncAt = &v
+			}
+		}
+	}
+	if ws.LastConnectedAt != nil {
+		ms := ws.LastConnectedAt.UnixMilli()
+		st.Router.LastConnectedAt = &ms
+	}
+	n.mu.Lock()
+	if n.hasSet {
+		m := n.settings.Mode
+		st.Mode = &m
+	}
+	n.mu.Unlock()
+	if st.Leases == nil {
+		st.Leases = []contract.DaemonLease{}
+	}
+	return st
+}

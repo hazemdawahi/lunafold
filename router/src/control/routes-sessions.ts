@@ -1,0 +1,441 @@
+// Session routes (files-api.md §10; modes.md §6–§7; handoff.md §6; stream.md §10).
+import {
+  DEFAULTS,
+  type AcpPermissionOption,
+  type PausedReason,
+  type PromptContentBlock,
+  type QueuedPrompt,
+  type SessionRequest,
+} from "../../../contracts/ts/src/index.ts";
+import { FilesError, validatePath } from "../../../contracts/ts/src/files-service.ts";
+import { sha256Hex } from "../lib/crypto.ts";
+import { newId } from "../lib/ids.ts";
+import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
+import { AGENT_NS } from "./files/engine.ts";
+import { bodyOf, forbid, idemKey, invalid, isDevice, optBool, pageLimit, queryBool, queryInt, reply, requireStepUp, route, type Req, type Route } from "./http.ts";
+import { idemLookup, idemStore } from "./idem.ts";
+import { detailOf, newSessionRec, summaryOf, type SessionRec } from "./sessions/model.ts";
+import type { Sessions } from "./sessions/sessions.ts";
+
+const BLOB_URI = /^lunafold-blob:[0-9a-f]{64}$/;
+/** modes.md §3.3: the pauses an owner retry clears; every other pause clears on its own. */
+const RETRYABLE = new Set<PausedReason>(["machine_start_failed", "input_timeout", "agent_auth_failed", "space_too_large", "state_unavailable"]);
+
+function sessionsOf(req: Req): Sessions {
+  return req.app.sessions;
+}
+
+function load(req: Req): SessionRec {
+  const s = sessionsOf(req).require(req.params["id"]!);
+  s.derived = sessionsOf(req).derive(s, req.at);
+  return s;
+}
+
+function from(req: Req): QueuedPrompt["from"] {
+  const p = req.principal!;
+  return { kind: p.kind === "web_session" ? "web_session" : p.kind === "admin" ? "admin" : "device", id: p.id };
+}
+
+/** Idempotent 2xx replies keyed by (principal, route, key) (files-api.md §1). */
+async function idempotent(req: Req, route: string, body: Record<string, unknown>, run: () => { status: number; body: unknown }) {
+  const key = idemKey(body);
+  const p = req.principal!;
+  const scope = { principalKind: p.kind, principalId: p.id, route, key };
+  const hash = await sha256Hex(canonicalJson(body));
+  const hit = idemLookup(req.app.db, scope, hash, req.at);
+  if (hit !== null) return reply(hit.status, hit.body);
+  const out = run();
+  idemStore(req.app.db, scope, hash, out.status, out.body, req.at);
+  return reply(out.status, out.body);
+}
+
+/** Prompt content: `text` blocks (MUST) and offloaded `image` blocks (COULD), ≤ promptMaxBytes serialized. */
+export function parsePromptContent(v: unknown, field = "content"): PromptContentBlock[] {
+  if (!Array.isArray(v) || v.length < 1 || v.length > 100) throw invalid(field, "count");
+  const out: PromptContentBlock[] = [];
+  for (const b of v) {
+    if (!isRecord(b)) throw invalid(field, "type");
+    if (b["type"] === "text" && typeof b["text"] === "string") out.push({ type: "text", text: b["text"] } as PromptContentBlock);
+    else if (b["type"] === "image" && typeof b["mimeType"] === "string" && /^image\/[a-z0-9.+-]+$/.test(b["mimeType"]) && b["data"] === "" && typeof b["uri"] === "string" && BLOB_URI.test(b["uri"])) {
+      out.push({ type: "image", mimeType: b["mimeType"], data: "", uri: b["uri"] } as PromptContentBlock);
+    } else throw invalid(field, "block");
+  }
+  const size = utf8Bytes(JSON.stringify(out));
+  if (size > DEFAULTS.promptMaxBytes) throw new FilesError("too_large", "the prompt is too large", { limitName: "promptMaxBytes", limit: DEFAULTS.promptMaxBytes, actual: size });
+  return out;
+}
+
+// -- list, read, update, delete ---------------------------------------------------------------------
+
+function list(req: Req) {
+  const ss = sessionsOf(req);
+  const spaceId = req.query["spaceId"];
+  const archived = queryBool(req.query, "archived");
+  const limit = pageLimit(req.query);
+  const cursor = req.query["cursor"] ?? "";
+  const all = ss
+    .sessions()
+    .filter((s) => (spaceId === undefined || spaceId === "" || s.spaceId === spaceId) && s.archived === archived)
+    .sort((a, b) => b.lastActivityAt - a.lastActivityAt || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0));
+  let start = 0;
+  if (cursor !== "") {
+    const dot = cursor.indexOf(".");
+    const t = Number(cursor.slice(0, dot));
+    const id = cursor.slice(dot + 1);
+    if (dot < 0 || !Number.isSafeInteger(t)) throw invalid("cursor", "format");
+    start = all.findIndex((s) => s.lastActivityAt < t || (s.lastActivityAt === t && s.sessionId > id));
+    if (start < 0) start = all.length;
+  }
+  const page = all.slice(start, start + limit);
+  for (const s of page) s.derived = ss.derive(s, req.at);
+  const last = page[page.length - 1];
+  return reply(200, { sessions: page.map(summaryOf), nextCursor: start + limit < all.length && last !== undefined ? `${last.lastActivityAt}.${last.sessionId}` : null });
+}
+
+function get(req: Req) {
+  return reply(200, detailOf(load(req)));
+}
+
+function patch(req: Req) {
+  const s = load(req);
+  const b = bodyOf(req);
+  if ("title" in b) {
+    const t = b["title"];
+    if (t !== null && (typeof t !== "string" || Array.from(t).length < 1 || Array.from(t).length > 200)) throw invalid("title", "length");
+    s.customTitle = t as string | null;
+  }
+  const archived = optBool(b, "archived");
+  const pinned = optBool(b, "pinned");
+  if (archived !== undefined) s.archived = archived;
+  if (pinned !== undefined) s.pinned = pinned;
+  sessionsOf(req).touch(s, req.at);
+  return reply(200, summaryOf(s));
+}
+
+async function remove(req: Req) {
+  if (!queryBool(req.query, "purge")) throw new FilesError("method_not_allowed", "sessions are deleted only with purge=1", { allow: ["GET", "PATCH"] });
+  requireStepUp(req);
+  const s = load(req);
+  if (s.lease !== null) throw new FilesError("invalid_state", "the session holds a lease; wait until it is idle", { state: s.derived?.state ?? "idle" });
+  const id = s.sessionId;
+  if (req.app.files.nsRow(AGENT_NS) !== null) {
+    await req.app.purge({ kind: "web_session", id: req.principal!.id, name: req.principal!.name }, AGENT_NS, [`sessions/${id}`], `purge-session-${id}`.slice(0, 128), `session:${id}`, true);
+  }
+  sessionsOf(req).remove(id);
+  req.app.warnings.security("session_purged", { sessionId: id }, req.at);
+  req.app.statusChanged();
+  return reply(204);
+}
+
+// -- new sessions (files-api.md §10.3) -------------------------------------------------------------------
+
+export function requestView(ss: Sessions, s: SessionRec, at: number): SessionRequest {
+  const r = s.request!;
+  const d = r.state === "pending" ? ss.derive(s, at) : null;
+  return {
+    requestId: s.sessionId,
+    state: r.state,
+    pausedReason: d?.state === "paused" ? d.pausedReason : null,
+    sessionId: r.sessionId,
+    error: r.error,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+  };
+}
+
+async function create(req: Req) {
+  const b = bodyOf(req);
+  const ss = sessionsOf(req);
+  const agent = b["agent"];
+  if (agent !== "claude") throw invalid("agent", "enum");
+  const spaceId = b["spaceId"];
+  const space = typeof spaceId === "string" ? req.app.files.nsRow(spaceId) : null;
+  if (space === null || space.kind !== "space") throw invalid("spaceId", "unknown");
+  const cwd = b["cwd"];
+  if (typeof cwd !== "string") throw invalid("cwd", "type");
+  validatePath(cwd, true);
+  if (cwd !== "" && req.app.files.tree.get(space.id, cwd)?.kind !== "dir") throw invalid("cwd", "not_a_directory");
+  const content = b["prompt"] === null || b["prompt"] === undefined ? null : parsePromptContent(b["prompt"], "prompt");
+  const agentModeId = b["agentModeId"];
+  if (agentModeId !== undefined && (typeof agentModeId !== "string" || agentModeId.length < 1 || agentModeId.length > 64)) throw invalid("agentModeId", "format");
+  return idempotent(req, "POST /v1/sessions", b, () => {
+    const at = req.at;
+    const requestId = newId("req_", at);
+    const prompt: QueuedPrompt | null = content === null ? null : { promptId: newId("prm_", at), content, from: from(req), queuedAt: at, state: "queued" };
+    const s = newSessionRec(requestId, at, {
+      agent: "claude",
+      spaceId: space.id,
+      cwd,
+      homeLaptopId: req.app.devices.primaryLaptop()?.deviceId ?? null,
+      request: { requestId, state: "pending", prompt, agentModeId: (agentModeId as string | undefined) ?? null, error: null, sessionId: null, createdAt: at, updatedAt: at },
+    });
+    ss.touch(s, at);
+    ss.evaluate(s, at);
+    return { status: 202, body: requestView(ss, s, at) };
+  });
+}
+
+function loadRequest(req: Req): SessionRec {
+  const s = sessionsOf(req).get(req.params["requestId"]!);
+  if (s === null || s.request === null) throw new FilesError("not_found", "no such session request");
+  return s;
+}
+
+function getRequest(req: Req) {
+  return reply(200, requestView(sessionsOf(req), loadRequest(req), req.at));
+}
+
+function cancelRequest(req: Req) {
+  const s = loadRequest(req);
+  const r = s.request!;
+  if (r.state !== "pending") throw new FilesError("invalid_state", "only a pending request can be cancelled", { state: r.state });
+  r.state = "cancelled";
+  r.updatedAt = req.at;
+  sessionsOf(req).touch(s, req.at);
+  return reply(200, requestView(sessionsOf(req), s, req.at));
+}
+
+// -- events (files-api.md §10.4) -----------------------------------------------------------------------
+
+function events(req: Req) {
+  const s = load(req);
+  const afterSeq = queryInt(req.query, "afterSeq", { min: 0 });
+  const beforeSeq = queryInt(req.query, "beforeSeq", { min: 1 });
+  if (afterSeq !== undefined && beforeSeq !== undefined) throw invalid("afterSeq", "exclusive");
+  return reply(200, sessionsOf(req).events.page(s, afterSeq, beforeSeq, pageLimit(req.query, DEFAULTS.eventsPageMax)));
+}
+
+function eventKeys(req: Req) {
+  const s = load(req);
+  if (s.lease === null || s.lease.holderDeviceId !== req.principal!.id) forbid("only the lease holder reads event keys");
+  const prefix = req.query["prefix"] ?? "";
+  return reply(200, sessionsOf(req).events.keys(s.sessionId, prefix, req.query["cursor"] || null, pageLimit(req.query)));
+}
+
+// -- resume, prompt, queue ---------------------------------------------------------------------------
+
+function resume(req: Req) {
+  const ss = sessionsOf(req);
+  const s = load(req);
+  s.pinned = true;
+  let uploadRequested = false;
+  if (s.stateSync === "metadata") {
+    const owner = s.registeredByDeviceId ?? s.homeLaptopId;
+    if (owner === null || !ss.connected(owner)) throw new FilesError("state_unavailable", "the laptop that has this session is offline");
+    ss.push(owner, { type: "session.upload_request", sessionId: s.sessionId, scope: "resume" });
+    uploadRequested = true;
+  }
+  ss.touch(s, req.at);
+  return reply(200, { session: summaryOf(s), uploadRequested });
+}
+
+/** CR-6: a terminal attachment blocks web prompts while that laptop is present and holds or should hold the session. */
+function attachedBlocks(req: Req, s: SessionRec, at: number): boolean {
+  const ss = sessionsOf(req);
+  const a = s.attached;
+  if (a === null) return false;
+  const device = req.app.devices.get(a.deviceId);
+  if (device === null || !ss.present(device, at)) return false;
+  const holds = s.lease?.holderDeviceId === a.deviceId;
+  const desired = ss.desired(s, at);
+  // open_in_stale_terminal: the attached laptop would be the runner if its terminal were wrapped.
+  const isDesired = (desired.kind === "device" && desired.device.deviceId === a.deviceId) || (desired.kind === "paused" && desired.reason === "open_in_stale_terminal");
+  if (!holds && !isDesired) return false;
+  return !(a.wrapped && device.capabilities.includes("prompt_injection"));
+}
+
+async function prompt(req: Req) {
+  const ss = sessionsOf(req);
+  const s = load(req);
+  const b = bodyOf(req);
+  const content = parsePromptContent(b["content"]);
+  return idempotent(req, `POST /v1/sessions/${s.sessionId}/prompt`, b, () => {
+    if (attachedBlocks(req, s, req.at)) throw new FilesError("open_in_terminal", "the session is open in a terminal on the laptop");
+    if (s.queue.length >= DEFAULTS.promptQueueMax) throw new FilesError("queue_full", "the prompt queue is full", { limit: DEFAULTS.promptQueueMax });
+    const entry: QueuedPrompt = { promptId: newId("prm_", req.at), content, from: from(req), queuedAt: req.at, state: "queued" };
+    s.queue.push(entry);
+    if (s.stickyPause === "input_timeout") s.stickyPause = null;
+    s.lastActivityAt = Math.max(s.lastActivityAt, req.at);
+    ss.touch(s, req.at);
+    ss.evaluate(s, req.at);
+    const position = s.queue.findIndex((q) => q.promptId === entry.promptId);
+    return { status: 202, body: { prompt: entry, position: Math.max(0, position) } };
+  });
+}
+
+function deleteQueued(req: Req) {
+  const s = load(req);
+  const i = s.queue.findIndex((q) => q.promptId === req.params["promptId"]);
+  if (i < 0) throw new FilesError("not_found", "no such queued prompt");
+  if (s.queue[i]!.state === "delivering") throw new FilesError("invalid_state", "the prompt is being delivered", { state: "delivering" });
+  s.queue.splice(i, 1);
+  sessionsOf(req).touch(s, req.at);
+  return reply(204);
+}
+
+// -- cancel, bring back, retry (files-api.md §10.7) ----------------------------------------------------------
+
+function cancel(req: Req) {
+  const ss = sessionsOf(req);
+  const s = load(req);
+  const l = s.lease;
+  if (l === null || !ss.busy(s)) return reply(202, { sent: false });
+  if (l.kind === "tui" && s.attached !== null && !s.attached.wrapped) throw new FilesError("open_in_terminal", "the turn runs in an unwrapped terminal");
+  ss.push(l.holderDeviceId, { type: "session.cancel", sessionId: s.sessionId, epoch: l.epoch, reason: "owner" });
+  return reply(202, { sent: true });
+}
+
+function bringBack(req: Req) {
+  const ss = sessionsOf(req);
+  const s = load(req);
+  const p = req.principal;
+  const home = ss.homeLaptop(s);
+  if (isDevice(p) && home?.deviceId !== p.id) forbid("only the session's home laptop brings it back");
+  const mode = req.app.settings().mode;
+  if (mode === "cloud") throw new FilesError("mode_forbids", "the deployment runs everything in the cloud", { mode });
+  if (!ss.present(home, req.at)) throw new FilesError("laptop_not_present", "the home laptop is not present");
+  const holder = s.lease === null ? null : req.app.devices.get(s.lease.holderDeviceId);
+  if (holder?.kind !== "machine") return reply(200, { changed: false });
+  ss.revoke(s, "bring_back", "now", req.at);
+  ss.evaluate(s, req.at);
+  s.derived = ss.derive(s, req.at);
+  return reply(202, { session: summaryOf(s) });
+}
+
+function retry(req: Req) {
+  const ss = sessionsOf(req);
+  const s = load(req);
+  const { state, pausedReason } = ss.derive(s, req.at);
+  const eligible = state === "error" || (state === "paused" && pausedReason !== null && RETRYABLE.has(pausedReason));
+  if (!eligible) throw new FilesError("invalid_state", "only an errored session or one paused for a retryable reason can be retried", { state });
+  s.errorReason = null;
+  s.errorMessage = null;
+  s.stickyPause = null;
+  // state_unavailable: evaluate() sends session.upload_request again.
+  s.uploadRequested = false;
+  s.nextGrantReason = "retry";
+  req.app.machine.retryFailed(req.at);
+  ss.touch(s, req.at);
+  ss.evaluate(s, req.at);
+  s.derived = ss.derive(s, req.at);
+  return reply(202, { session: summaryOf(s) });
+}
+
+// -- answers (files-api.md §10.8, stream.md §10) -----------------------------------------------------------
+
+function inputGone(ss: Sessions, s: SessionRec, key: string, id: string): never {
+  if (s.closedInputs.includes(id)) throw new FilesError("input_closed", "the request was closed by a lease change");
+  const resolved = ss.events.keys(s.sessionId, key, null, 1).keys[0];
+  if (resolved?.eventKey === key) throw new FilesError("already_resolved", "the request was already answered");
+  throw new FilesError("not_found", "no such request");
+}
+
+function answerPermission(req: Req) {
+  const ss = sessionsOf(req);
+  const s = load(req);
+  const id = req.params["requestId"]!;
+  const b = bodyOf(req);
+  const o = b["outcome"];
+  if (!isRecord(o) || o["outcome"] !== "selected" || typeof o["optionId"] !== "string") throw invalid("outcome", "format");
+  const pending = s.permissions.find((p) => p.requestId === id);
+  if (pending === undefined) inputGone(ss, s, `perm:${id}:resolved`, id);
+  const option = (pending.options as AcpPermissionOption[]).find((x) => x.optionId === o["optionId"]);
+  if (option === undefined) throw invalid("outcome.optionId", "unknown_option");
+  const holder = s.lease === null ? null : req.app.devices.get(s.lease.holderDeviceId);
+  if (option.kind.startsWith("allow_") && holder?.kind === "laptop") requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
+  const outcome = { outcome: "selected", optionId: option.optionId };
+  const p = req.principal!;
+  ss.emit(s, "permission.resolved", `perm:${id}:resolved`, { requestId: id, outcome, by: "viewer", principal: { kind: p.kind, id: p.id } }, req.at);
+  if (s.lease !== null) ss.push(s.lease.holderDeviceId, { type: "session.permission_response", sessionId: s.sessionId, epoch: s.lease.epoch, requestId: id, outcome });
+  ss.touch(s, req.at);
+  return reply(200, { resolved: true });
+}
+
+function answerElicitation(req: Req) {
+  const ss = sessionsOf(req);
+  const s = load(req);
+  const id = req.params["requestId"]!;
+  const r = bodyOf(req)["response"];
+  if (!isRecord(r) || (r["action"] !== "accept" && r["action"] !== "decline" && r["action"] !== "cancel")) throw invalid("response.action", "enum");
+  const pending = s.elicitations.find((p) => p.requestId === id);
+  if (pending === undefined) inputGone(ss, s, `elic:${id}:resolved`, id);
+  let response: Record<string, unknown> = { action: r["action"] };
+  if (r["action"] === "accept") {
+    if (!isRecord(r["content"])) throw invalid("response.content", "type");
+    validateElicitation(pending.requestedSchema as unknown, r["content"]);
+    response = { action: "accept", content: r["content"] };
+  }
+  const p = req.principal!;
+  ss.emit(s, "elicitation.resolved", `elic:${id}:resolved`, { requestId: id, response, by: "viewer", principal: { kind: p.kind, id: p.id } }, req.at);
+  if (s.lease !== null) ss.push(s.lease.holderDeviceId, { type: "session.elicitation_response", sessionId: s.sessionId, epoch: s.lease.epoch, requestId: id, response });
+  ss.touch(s, req.at);
+  return reply(200, { resolved: true });
+}
+
+/** Required properties, primitive types, enum/oneOf values and multi-select arrays of an ACP form schema. */
+export function validateElicitation(schema: unknown, content: Record<string, unknown>): void {
+  const props = isRecord(schema) && isRecord(schema["properties"]) ? schema["properties"] : {};
+  const required = isRecord(schema) && Array.isArray(schema["required"]) ? (schema["required"] as unknown[]) : [];
+  for (const name of required) if (typeof name === "string" && !(name in content)) throw invalid(`response.content.${name}`, "required");
+  for (const [name, value] of Object.entries(content)) {
+    const field = `response.content.${name}`;
+    const ps = props[name];
+    if (!isRecord(ps)) throw invalid(field, "unknown");
+    const allowed = allowedValues(ps);
+    switch (ps["type"]) {
+      case "string":
+        if (typeof value !== "string") throw invalid(field, "type");
+        if (allowed !== null && !allowed.includes(value)) throw invalid(field, "enum");
+        if (typeof ps["maxLength"] === "number" && value.length > ps["maxLength"]) throw invalid(field, "length");
+        if (typeof ps["minLength"] === "number" && value.length < ps["minLength"]) throw invalid(field, "length");
+        break;
+      case "number":
+      case "integer":
+        if (typeof value !== "number" || !Number.isFinite(value) || (ps["type"] === "integer" && !Number.isInteger(value))) throw invalid(field, "type");
+        if ((typeof ps["minimum"] === "number" && value < ps["minimum"]) || (typeof ps["maximum"] === "number" && value > ps["maximum"])) throw invalid(field, "range");
+        break;
+      case "boolean":
+        if (typeof value !== "boolean") throw invalid(field, "type");
+        break;
+      case "array": {
+        if (!Array.isArray(value)) throw invalid(field, "type");
+        const items = isRecord(ps["items"]) ? allowedValues(ps["items"]) : null;
+        if (items !== null && value.some((v) => typeof v !== "string" || !items.includes(v))) throw invalid(field, "enum");
+        break;
+      }
+      default:
+        throw invalid(field, "type");
+    }
+  }
+}
+
+function allowedValues(ps: Record<string, unknown>): string[] | null {
+  if (Array.isArray(ps["enum"])) return ps["enum"].filter((v): v is string => typeof v === "string");
+  const list = Array.isArray(ps["oneOf"]) ? ps["oneOf"] : Array.isArray(ps["anyOf"]) ? ps["anyOf"] : null;
+  if (list === null) return null;
+  return list.filter(isRecord).map((x) => x["const"]).filter((v): v is string => typeof v === "string");
+}
+
+export function sessionRoutes(): Route[] {
+  const owner = ["web", "admin"] as const;
+  const readers = ["web", "admin", "laptop", "machine"] as const;
+  return [
+    route("GET", "/v1/sessions", [...readers], list),
+    route("POST", "/v1/sessions", [...owner], create),
+    route("GET", "/v1/sessions/{id}", [...readers], get),
+    route("PATCH", "/v1/sessions/{id}", [...owner], patch),
+    route("DELETE", "/v1/sessions/{id}", ["web"], remove),
+    route("GET", "/v1/session-requests/{requestId}", [...owner], getRequest),
+    route("DELETE", "/v1/session-requests/{requestId}", [...owner], cancelRequest),
+    route("GET", "/v1/sessions/{id}/events", [...readers], events),
+    route("GET", "/v1/sessions/{id}/event-keys", ["laptop", "machine"], eventKeys),
+    route("POST", "/v1/sessions/{id}/resume", [...owner], resume),
+    route("POST", "/v1/sessions/{id}/prompt", [...owner], prompt),
+    route("DELETE", "/v1/sessions/{id}/queue/{promptId}", [...owner], deleteQueued),
+    route("POST", "/v1/sessions/{id}/cancel", [...owner], cancel),
+    route("POST", "/v1/sessions/{id}/bring-back", [...owner, "laptop"], bringBack),
+    route("POST", "/v1/sessions/{id}/retry", [...owner], retry),
+    route("POST", "/v1/sessions/{id}/permissions/{requestId}", [...owner], answerPermission),
+    route("POST", "/v1/sessions/{id}/elicitations/{requestId}", [...owner], answerElicitation),
+  ];
+}

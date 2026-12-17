@@ -1,0 +1,42 @@
+{
+  "name": "lunafold",
+  "version": "0.1.0",
+  "description": "Set up Lunafold: sync a folder and Claude Code's state to your own Cloudflare account and cloud machine",
+  "homepage": "https://github.com/hazemdawahi/lunafold",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hazemdawahi/lunafold.git",
+    "directory": "setup"
+  },
+  "type": "module",
+  "bin": {
+    "lunafold": "dist/cli.js"
+  },
+  "files": [
+    "dist/",
+    "assets/",
+    "release-digests.json",
+    "npm-shrinkwrap.json"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/cli.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && vitest run",
+    "package-assets": "node scripts/package-assets.mjs"
+  },
+  "dependencies": {
+    "uqr": "0.1.3",
+    "wrangler": "4.175.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

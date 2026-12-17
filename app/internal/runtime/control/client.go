@@ -1,0 +1,243 @@
+package control
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// Client talks to the daemon over its control socket.
+type Client struct {
+	Socket string
+	HTTP   *http.Client
+}
+
+// NewClient returns a client for the socket at path.
+func NewClient(path string) *Client {
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", path)
+		},
+		DisableCompression: true,
+	}
+	return &Client{Socket: path, HTTP: &http.Client{Transport: tr}}
+}
+
+// ErrDaemonDown reports that nothing listens on the socket.
+var ErrDaemonDown = errors.New("the Lunafold daemon is not running")
+
+// Do sends one request; out (when non-nil) receives the JSON reply. Non-2xx replies become
+// *contract.Error; a missing socket becomes ErrDaemonDown.
+func (c *Client) Do(ctx context.Context, method, path string, body, out any) error {
+	var rd io.Reader
+	if raw, ok := body.(json.RawMessage); ok {
+		rd = bytes.NewReader(raw)
+	} else if body != nil {
+		raw, err := contract.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://lunafold"+path, rd)
+	if err != nil {
+		return err
+	}
+	if rd != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		if isDown(err) {
+			return ErrDaemonDown
+		}
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		return decodeError(res)
+	}
+	if out == nil {
+		_, _ = io.Copy(io.Discard, res.Body)
+		return nil
+	}
+	return json.NewDecoder(res.Body).Decode(out)
+}
+
+func isDown(err error) bool {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return true
+	}
+	s := err.Error()
+	return strings.Contains(s, "connect: no such file or directory") || strings.Contains(s, "connect: connection refused")
+}
+
+func decodeError(res *http.Response) error {
+	data, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	var body contract.ErrorResponse
+	if json.Unmarshal(data, &body) == nil && body.Error.Code != "" {
+		return contract.ErrorFromBody(body.Error, res.StatusCode)
+	}
+	return contract.Errorf(contract.CodeInternal, "daemon answered %d", res.StatusCode)
+}
+
+// Stream reads a text/event-stream response; fn gets each event's name and data until it returns
+// an error, the stream ends (nil) or ctx ends.
+func (c *Client) Stream(ctx context.Context, path string, fn func(event string, data []byte) error) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://lunafold"+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		if isDown(err) {
+			return ErrDaemonDown
+		}
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		return decodeError(res)
+	}
+	return readSSE(res.Body, fn)
+}
+
+func readSSE(r io.Reader, fn func(string, []byte) error) error {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), 32<<20)
+	var name string
+	var data []byte
+	for sc.Scan() {
+		line := sc.Text()
+		switch {
+		case line == "":
+			if name != "" || len(data) > 0 {
+				if name == "" {
+					name = "message"
+				}
+				if err := fn(name, data); err != nil {
+					return err
+				}
+			}
+			name, data = "", nil
+		case strings.HasPrefix(line, ":"):
+		case strings.HasPrefix(line, "event:"):
+			name = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		case strings.HasPrefix(line, "data:"):
+			d := strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ")
+			if len(data) > 0 {
+				data = append(data, '\n')
+			}
+			data = append(data, d...)
+		}
+	}
+	return sc.Err()
+}
+
+// Status is GET /v1/status.
+func (c *Client) Status(ctx context.Context) (contract.DaemonStatus, error) {
+	var st contract.DaemonStatus
+	err := c.Do(ctx, http.MethodGet, "/v1/status", nil, &st)
+	return st, err
+}
+
+// SetMode is PUT /v1/mode.
+func (c *Client) SetMode(ctx context.Context, mode contract.Mode) (contract.ModeResponse, error) {
+	var res contract.ModeResponse
+	err := c.Do(ctx, http.MethodPut, "/v1/mode", contract.SetModeRequest{Mode: mode}, &res)
+	return res, err
+}
+
+// Sessions is GET /v1/sessions.
+func (c *Client) Sessions(ctx context.Context) ([]contract.SessionSummary, error) {
+	var res contract.LocalSessionsResponse
+	err := c.Do(ctx, http.MethodGet, "/v1/sessions", nil, &res)
+	return res.Sessions, err
+}
+
+// Hook is POST /v1/hooks/{event} with the raw hook input.
+func (c *Client) Hook(ctx context.Context, event string, input []byte) (contract.HookReply, error) {
+	var res contract.HookReply
+	err := c.Do(ctx, http.MethodPost, "/v1/hooks/"+event, json.RawMessage(input), &res)
+	return res, err
+}
+
+// Flush is POST /v1/sync/flush.
+func (c *Client) Flush(ctx context.Context, namespace *string) (map[string]int64, error) {
+	var res contract.FlushResponse
+	err := c.Do(ctx, http.MethodPost, "/v1/sync/flush", contract.FlushRequest{Namespace: namespace}, &res)
+	return res.Heads, err
+}
+
+// SyncControl is POST /v1/sync/{pause,resume,rescan}.
+func (c *Client) SyncControl(ctx context.Context, action string, spaceID *string) error {
+	return c.Do(ctx, http.MethodPost, "/v1/sync/"+action, contract.SpaceScopeRequest{SpaceID: spaceID}, nil)
+}
+
+// RejectGuard is POST /v1/sync/reject.
+func (c *Client) RejectGuard(ctx context.Context, confirmationID string) (contract.GuardConfirmation, error) {
+	var res contract.GuardRejectResponse
+	err := c.Do(ctx, http.MethodPost, "/v1/sync/reject", contract.GuardRejectRequest{ConfirmationID: confirmationID}, &res)
+	return res.Guard, err
+}
+
+// Doctor is POST /v1/doctor.
+func (c *Client) Doctor(ctx context.Context) ([]contract.DoctorCheck, error) {
+	var res contract.DoctorResponse
+	err := c.Do(ctx, http.MethodPost, "/v1/doctor", nil, &res)
+	return res.Checks, err
+}
+
+// Shutdown is POST /v1/shutdown.
+func (c *Client) Shutdown(ctx context.Context) error {
+	return c.Do(ctx, http.MethodPost, "/v1/shutdown", nil, nil)
+}
+
+// RegisterWrapper is POST /v1/wrapper.
+func (c *Client) RegisterWrapper(ctx context.Context, h contract.WrapperHello) (string, error) {
+	var res contract.WrapperRegistered
+	err := c.Do(ctx, http.MethodPost, "/v1/wrapper", h, &res)
+	return res.WrapperID, err
+}
+
+// WrapperState is POST /v1/wrapper/{id}/state.
+func (c *Client) WrapperState(ctx context.Context, id string, r contract.WrapperStateReport) error {
+	return c.Do(ctx, http.MethodPost, "/v1/wrapper/"+id+"/state", r, nil)
+}
+
+// UnregisterWrapper is DELETE /v1/wrapper/{id}.
+func (c *Client) UnregisterWrapper(ctx context.Context, id string) error {
+	return c.Do(ctx, http.MethodDelete, "/v1/wrapper/"+id, nil, nil)
+}
+
+// TestPower and TestNetwork drive the test-only routes (LUNAFOLD_TEST_HOOKS=1).
+func (c *Client) TestPower(ctx context.Context, kind contract.PowerEventKind) error {
+	return c.Do(ctx, http.MethodPost, "/v1/test/power", map[string]any{"event": kind}, nil)
+}
+
+func (c *Client) TestNetwork(ctx context.Context, online bool) error {
+	return c.Do(ctx, http.MethodPost, "/v1/test/network", map[string]any{"online": online}, nil)
+}
+
+// Reviews is GET /v1/review.
+func (c *Client) Reviews(ctx context.Context) ([]ReviewItem, error) {
+	var out ReviewList
+	err := c.Do(ctx, http.MethodGet, "/v1/review", nil, &out)
+	return out.Items, err
+}
+
+// Decide is POST /v1/review.
+func (c *Client) Decide(ctx context.Context, d ReviewDecision) error {
+	return c.Do(ctx, http.MethodPost, "/v1/review", d, nil)
+}

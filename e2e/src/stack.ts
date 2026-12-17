@@ -1,0 +1,229 @@
+// One harness run: TLS, the local provider server, the router under wrangler dev, the owner set up through the real
+// flows (bootstrap, setup code, passkey, step-up, app password), and optionally the laptop daemon and the runner
+// with the real binaries. Everything runs on 127.0.0.1 in a fresh run directory and is torn down by stop(), also
+// after a failed start.
+import { writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import type { Binaries } from "./binaries.ts";
+import { Laptop, Runner } from "./instances.ts";
+import { harnessEnv, newRunDir, port, type HarnessEnv } from "./paths.ts";
+import { newBootstrapToken, Phone, type BootstrapResult, type Device, type Space } from "./phone.ts";
+import { liveProcesses, type SpawnSpec } from "./proc.ts";
+import { LocalProviderServer } from "./provider-server.ts";
+import { startRouter, type RouterInstance } from "./router.ts";
+import { writeStubs, type Stubs } from "./stubs.ts";
+import { makeCertificates, trustCa, type Certificates } from "./tls.ts";
+import { Viewer } from "./viewer.ts";
+import { DavClient } from "./webdav.ts";
+
+export const ROUTER_HOST = "localhost";
+export const LAPTOP_NAME = "e2e-laptop";
+export const MACHINE_NAME = "e2e-machine";
+export const SPACE_NAME = "Demo";
+
+export interface StackOptions {
+  env?: HarnessEnv;
+  /** Port slots (offsets from the base); the defaults are the main run's. */
+  slots?: { router: number; inspector: number; provider: number };
+  /** Start the laptop daemon and serve the runner with these binaries. */
+  binaries?: Binaries | null;
+  /** The provider's process when no binaries are given (stand-in tests); none = no provider (LUNAFOLD_MACHINE_PROVIDER=none). */
+  runner?: ((start: number, stack: Stack) => SpawnSpec) | null;
+  idleExitS?: number;
+  /** Provider stop wait (machineStopTimeoutS by default). */
+  providerStopTimeoutMs?: number;
+  /**
+   * Router URL the laptop's config.json names, and the runner's LUNAFOLD_ROUTER_URL (default: the router's own URL).
+   * The chaos suite points them at a TCP fault proxy (`https://localhost:<proxy port>`) in front of the router.
+   */
+  laptopRouterUrl?: string;
+  runnerRouterUrl?: string;
+  /** Extra router vars, e.g. the documented LUNAFOLD_WEBDAV_PUT_MAX_BYTES override (config.md §4). */
+  routerVars?: Record<string, string>;
+}
+
+export class Stack {
+  readonly env: HarnessEnv;
+  readonly runId: string;
+  readonly runDir: string;
+  readonly logsDir: string;
+  certs!: Certificates;
+  router!: RouterInstance;
+  phone!: Phone;
+  /** The used bootstrap token (a second bootstrap must answer 409). */
+  bootstrapToken!: string;
+  boot!: BootstrapResult;
+  space!: Space;
+  appPassword!: { appPasswordId: string; password: string };
+  dav!: DavClient;
+  provider: LocalProviderServer | null = null;
+  stubs: Stubs | null = null;
+  laptop: Laptop | null = null;
+  runner: Runner | null = null;
+  readonly viewers: Viewer[] = [];
+  private failed = false;
+  private stopped = false;
+
+  constructor(env: HarnessEnv) {
+    this.env = env;
+    const { id, dir } = newRunDir(env.stateDir);
+    this.runId = id;
+    this.runDir = dir;
+    this.logsDir = join(dir, "logs");
+  }
+
+  /** Space namespace id (files-api.md: `spc_…` is the namespace of a space). */
+  get spaceNs(): string {
+    return this.space.spaceId;
+  }
+
+  /** The machine device and its token: machine.md §5 bootstraps with `machine.provider: "fly"` for the local runner. */
+  get machine(): { device: Device; token: string } {
+    const m = this.boot.machine;
+    if (m === null || !("token" in m)) throw new Error("bootstrap returned no machine device token");
+    return m;
+  }
+
+  markFailed(): void {
+    this.failed = true;
+  }
+
+  /** A viewer socket of the phone's web session, torn down with the stack. */
+  async viewer(topics: string[] = ["sessions", "status"]): Promise<Viewer> {
+    const cookie = this.phone.sessionCookie;
+    if (cookie === null) throw new Error("the phone has no web session");
+    const v = new Viewer(this.router.url, this.router.origin, cookie, this.certs.caPem);
+    this.viewers.push(v);
+    await v.connect();
+    if (topics.length > 0) await v.subscribe(topics);
+    return v;
+  }
+
+  /** Tears everything down; keeps the run directory when a test failed or LUNAFOLD_E2E_KEEP=1. */
+  async stop(): Promise<void> {
+    if (this.stopped) return;
+    this.stopped = true;
+    const errors: unknown[] = [];
+    const attempt = async (f: () => Promise<void>): Promise<void> => {
+      try {
+        await f();
+      } catch (err) {
+        errors.push(err);
+      }
+    };
+    for (const v of this.viewers) await attempt(() => v.close());
+    if (this.laptop !== null) await attempt(() => (this.laptop as Laptop).stop());
+    if (this.provider !== null) await attempt(() => (this.provider as LocalProviderServer).close());
+    if (this.router !== undefined) await attempt(() => this.router.stop());
+    const left = liveProcesses();
+    for (const p of left) await attempt(async () => void (await p.stop({ graceMs: 2_000, group: true })));
+    if (left.length > 0) errors.push(new Error(`processes left after teardown: ${left.map((p) => p.name).join(", ")}`));
+    if (errors.length > 0) this.failed = true;
+    if (!this.failed && !this.env.keep) rmSync(this.runDir, { recursive: true, force: true });
+    else console.error(`[e2e] run ${this.runId} kept for inspection: ${this.runDir}`);
+    if (errors.length > 0) throw new AggregateError(errors, "e2e teardown failed");
+  }
+}
+
+export async function startStack(o: StackOptions = {}): Promise<Stack> {
+  const env = o.env ?? harnessEnv();
+  const slots = o.slots ?? { router: 0, inspector: 1, provider: 2 };
+  const s = new Stack(env);
+  try {
+    s.certs = makeCertificates(join(s.runDir, "tls"));
+    trustCa(s.certs.caPem);
+    const routerPort = env.portBase + slots.router;
+    const routerUrl = `https://${ROUTER_HOST}:${routerPort}`;
+
+    const b = o.binaries ?? null;
+    if (b !== null) {
+      s.stubs = writeStubs(join(s.runDir, "stubs"));
+    }
+    const runnerSpec = o.runner ?? null;
+    if (b !== null || runnerSpec !== null) {
+      s.provider = new LocalProviderServer({
+        port: env.portBase + slots.provider,
+        stopTimeoutMs: o.providerStopTimeoutMs,
+        runner: (n) => {
+          if (runnerSpec !== null) return runnerSpec(n, s);
+          if (s.runner === null) throw new Error("the runner instance is not set up yet");
+          return s.runner.spec(n);
+        },
+      });
+      await s.provider.listen();
+    }
+
+    const bootstrap = newBootstrapToken();
+    s.bootstrapToken = bootstrap.token;
+    s.router = await startRouter({
+      dir: join(s.runDir, "router"),
+      logFile: join(s.logsDir, "router.log"),
+      port: routerPort,
+      inspectorPort: env.portBase + slots.inspector,
+      host: ROUTER_HOST,
+      keyPath: s.certs.keyPath,
+      certPath: s.certs.certPath,
+      bootstrapSha256: bootstrap.sha256,
+      vars: {
+        ...(s.provider === null ? { LUNAFOLD_MACHINE_PROVIDER: "none" } : { LUNAFOLD_MACHINE_PROVIDER: "local", LOCAL_PROVIDER_URL: s.provider.url }),
+        ...o.routerVars,
+      },
+    });
+    if (s.router.url !== routerUrl) throw new Error(`router URL ${s.router.url} differs from ${routerUrl}`);
+
+    // Owner setup through the real flows (auth.md §6, §3, §2, §4.4, §7).
+    s.phone = new Phone(s.router.url, s.router.origin);
+    s.boot = await s.phone.bootstrap(bootstrap.token, {
+      laptop: { name: LAPTOP_NAME, appVersion: b?.version.match(/^\d+\.\d+\.\d+/) ? b.version : "0.0.0", os: process.platform === "darwin" ? "darwin" : "linux", arch: process.arch === "arm64" ? "arm64" : "amd64" },
+      space: { name: SPACE_NAME, caseInsensitive: process.platform === "darwin" },
+      // machine.md §5: "fly" returns a machine device token; LUNAFOLD_MACHINE_PROVIDER=local decides the lifecycle.
+      machine: { provider: "fly", name: MACHINE_NAME },
+    });
+    s.space = s.boot.space;
+    const setup = await s.phone.mintSetupCode(s.boot.admin.token);
+    await s.phone.registerPasskey(setup.code, "E2E phone");
+    s.appPassword = await s.phone.createAppPassword("E2E phone WebDAV");
+    s.dav = new DavClient(s.router.url, s.space.davName, s.appPassword.password);
+
+    if (b !== null && s.stubs !== null) {
+      s.runner = new Runner({
+        dir: join(s.runDir, "m"),
+        logFile: join(s.logsDir, "runner.log"),
+        binaries: b,
+        stubs: s.stubs,
+        routerUrl: o.runnerRouterUrl ?? s.router.url,
+        caFile: s.certs.caCertPath,
+        machineToken: s.machine.token,
+        ...(o.idleExitS === undefined ? {} : { idleExitS: o.idleExitS }),
+      });
+      s.laptop = new Laptop({
+        dir: join(s.runDir, "l"),
+        logFile: join(s.logsDir, "daemon.log"),
+        binaries: b,
+        stubs: s.stubs,
+        routerUrl: o.laptopRouterUrl ?? s.router.url,
+        caFile: s.certs.caCertPath,
+        boot: s.boot,
+        deviceName: LAPTOP_NAME,
+      });
+      s.laptop.writeConfig();
+      await s.laptop.storeToken(s.boot.laptop.token);
+      await s.laptop.start();
+    }
+    writeFileSync(
+      join(s.runDir, "run.json"),
+      `${JSON.stringify({ runId: s.runId, router: s.router.url, provider: s.provider?.url ?? null, portBase: env.portBase, slots, laptop: s.laptop?.home ?? null, runner: s.runner?.home ?? null }, null, 2)}\n`,
+    );
+    return s;
+  } catch (err) {
+    s.markFailed();
+    try {
+      await s.stop();
+    } catch (teardown) {
+      console.error("[e2e] teardown after a failed start also failed:", teardown);
+    }
+    throw err;
+  }
+}
+
+export { port };

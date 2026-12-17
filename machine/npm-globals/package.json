@@ -1,0 +1,10 @@
+{
+  "name": "lunafold-machine-npm-globals",
+  "version": "0.0.0",
+  "private": true,
+  "description": "npm packages the document skills expect preinstalled (contracts/machine.md §1.1), at /opt/lunafold/npm-globals and resolvable through /usr/local/lib/node: npm ci --omit=dev --ignore-scripts",
+  "dependencies": {
+    "docx": "9.17.0",
+    "pptxgenjs": "4.0.1"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "type": "sessions.changed",
+  "ts": 1797431405000,
+  "sessions": [],
+  "removed": [],
+  "snapshot": { "done": true }
+}

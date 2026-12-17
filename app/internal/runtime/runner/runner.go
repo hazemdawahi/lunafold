@@ -1,0 +1,470 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
+)
+
+// Options configure the runner; tests replace the probes and timings.
+type Options struct {
+	Env        Env
+	Version    string
+	Components node.Components
+	Clock      contract.Clock
+	// Logger defaults to JSON lines on stderr at LUNAFOLD_LOG_LEVEL (machine.md §1.8).
+	Logger     *slog.Logger
+	HTTPClient *http.Client
+	// ClaudeImageVersion is the image's `claude --version`; InstallClaude the npm install.
+	ClaudeImageVersion func(ctx context.Context) (string, error)
+	InstallClaude      func(ctx context.Context, version, prefix string) error
+	// Chown gives new mirror directories to luna (default: when running as root).
+	Chown *bool
+	// Lchown sets owners (default os.Lchown); FlyDir is Fly's machine API directory (default /.fly).
+	Lchown func(path string, uid, gid int) error
+	FlyDir string
+	// PathRoot prefixes every directory the runner creates for the layout (tests only; default /).
+	PathRoot string
+	// StopBudget defaults to machineStopTimeoutS − 5 s; HealthEvery to runnerHealthIntervalMs;
+	// IdleCheck to 1 s.
+	StopBudget  time.Duration
+	HealthEvery time.Duration
+	IdleCheck   time.Duration
+	Timing      engine.Timing
+	TuneWS      func(*wsclient.Config)
+}
+
+// ErrStopped wraps a terminal stop by the router (revoked token, another instance): the process
+// exits non-zero and the provider restarts it.
+var ErrStopped = errors.New("runner: the router stopped this machine")
+
+type runner struct {
+	o        Options
+	env      Env
+	log      *slog.Logger
+	clock    contract.Clock
+	data     string
+	n        *node.Node
+	tok      *tokens
+	versions *claudeVersions
+	health   *healthFile
+	rebuild  chan struct{}
+	bg       sync.WaitGroup // tool setup
+	tools    sync.Once
+
+	base      base
+	mu        sync.Mutex
+	mode      *contract.PathMode // nil until known (first start: provisional rewrite)
+	layout    layout
+	changed   bool // the layout changed since sync started
+	syncedUp  bool
+	cur       *node.Node // the node whose welcomes count (nil while it is replaced)
+	built     agentPaths // the agent paths the current node's adapter was built with
+	toolWarns []contract.Warning
+}
+
+// agentPaths are the paths the agent adapter and agent state are built for.
+type agentPaths struct{ home, configDir, tmpRoot string }
+
+func agentPathsOf(p contract.PathProfile) agentPaths {
+	return agentPaths{home: p.Home, configDir: p.ClaudeConfigDir, tmpRoot: p.TmpRoot}
+}
+
+// Run is `lunafold runner`: it returns nil after SIGTERM/SIGINT (ctx) or an acked idle exit.
+func Run(ctx context.Context, o Options) error {
+	r := &runner{o: o, env: o.Env, data: o.Env.Data, clock: o.Clock, log: o.Logger, rebuild: make(chan struct{}, 1)}
+	if r.clock == nil {
+		r.clock = contract.SystemClock
+	}
+	if r.log == nil {
+		r.log = slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: o.Env.LogLevel}))
+	}
+	if err := setNotDumpable(); err != nil {
+		r.log.Warn("could not mark the runner not dumpable", "error", err.Error())
+	}
+	if err := r.makeDataDirs(); err != nil {
+		return err
+	}
+	if err := r.lockFly(); err != nil {
+		return err
+	}
+	attrs := []any{"version", o.Version, "provider", r.env.Provider, "idleExitS", int64(r.env.IdleExit / time.Second)}
+	for k, v := range r.env.Fly {
+		attrs = append(attrs, k, v)
+	}
+	if r.env.TestAgentCommand != nil {
+		attrs = append(attrs, "testAgentCommand", true)
+	}
+	r.log.Info("runner starting", attrs...)
+	if r.env.Credential == nil {
+		r.log.Error("no agent credential: set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY")
+	}
+	api := &routerapi.Client{BaseURL: r.env.RouterURL, UserAgent: contract.UserAgent(o.Version, contract.OSLinux, hostArch(), contract.DeviceMachine), HTTP: o.HTTPClient}
+	tok := newTokens(secrets.FileStore{Dir: r.stateDir()}, r.env, func(ctx context.Context, code string) (string, error) {
+		res, err := api.Enroll(ctx, contract.EnrollRequest{Code: code, AppVersion: o.Version, OS: contract.OSLinux, Arch: hostArch()})
+		if err != nil {
+			return "", err
+		}
+		if err := secrets.ValidateDeviceToken(res.Token); err != nil {
+			return "", err
+		}
+		return res.Token, nil
+	}, r.log)
+	if err := tok.resolve(ctx); err != nil {
+		return err
+	}
+	r.tok = tok
+	if err := r.initLayout(); err != nil {
+		return err
+	}
+	r.health = &healthFile{path: filepath.Join(r.stateDir(), "health.json"), version: o.Version, clock: r.clock, probe: r.probe}
+	if err := r.build(tok); err != nil {
+		return err
+	}
+	return r.serve(ctx)
+}
+
+func (r *runner) stateDir() string { return filepath.Join(r.data, "state") }
+
+// makeDataDirs recreates the /data layout of machine.md §1.2 at every start, modes and (as root)
+// owners included, before anything reads /data. A symlink in the layout is an error.
+func (r *runner) makeDataDirs() error {
+	chown := r.owner()
+	for _, d := range []struct {
+		path     string
+		mode     os.FileMode
+		uid, gid int
+	}{{r.data, 0o755, 0, 0}, {r.stateDir(), 0o700, 0, 0}, {filepath.Join(r.data, "cache"), 0o700, 0, 0},
+		{filepath.Join(r.data, "cache", "npm"), 0o700, 0, 0}, {filepath.Join(r.data, "claude"), 0o755, 0, 0},
+		{filepath.Join(r.data, "logs"), 0o700, 0, 0}, {filepath.Join(r.data, "logs", "agents"), 0o700, 0, 0},
+		{filepath.Join(r.data, "npm-global"), 0o755, LunaUID, LunaGID}} {
+		mkdir := os.Mkdir
+		if d.path == r.data {
+			mkdir = os.MkdirAll
+		}
+		if err := mkdir(d.path, d.mode); err != nil && !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("runner: %w", err)
+		}
+		st, err := os.Lstat(d.path)
+		if err != nil {
+			return fmt.Errorf("runner: %w", err)
+		}
+		if !st.IsDir() {
+			return fmt.Errorf("runner: %s must be a directory, not a symlink or a file", d.path)
+		}
+		if chown != nil {
+			if err := chown(d.path, d.uid, d.gid); err != nil {
+				return fmt.Errorf("runner: chown %s: %w", d.path, err)
+			}
+		}
+		if err := os.Chmod(d.path, d.mode); err != nil {
+			return fmt.Errorf("runner: %w", err)
+		}
+	}
+	return nil
+}
+
+// lockFly makes Fly's machine API directory root:root 0700 so luna cannot call the machine API
+// (machine.md §1.2).
+func (r *runner) lockFly() error {
+	dir := r.o.FlyDir
+	if dir == "" {
+		dir = "/.fly"
+	}
+	st, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !st.IsDir()) {
+		return nil
+	}
+	if chown := r.owner(); err == nil && chown != nil {
+		err = chown(dir, 0, 0)
+	}
+	if err == nil {
+		err = os.Chmod(dir, 0o700)
+	}
+	if err == nil {
+		return nil
+	}
+	if r.chown() && r.env.Provider == "fly" {
+		return fmt.Errorf("runner: cannot lock %s: %w", dir, err)
+	}
+	r.log.Warn("machine API directory not locked", "error", logsafe.Err(err))
+	return nil
+}
+
+// initLayout restores the paths of the last welcome (IM-11) or starts with the rewrite profile.
+func (r *runner) initLayout() error {
+	ws, ok, err := loadWelcome(filepath.Join(r.stateDir(), "welcome.json"))
+	if err != nil {
+		return err
+	}
+	r.mode = r.env.PathMode
+	if r.mode == nil && ok && ws.PathMode != "" {
+		m := ws.PathMode
+		r.mode = &m
+	}
+	mode := contract.PathModeRewrite
+	if r.mode != nil {
+		mode = *r.mode
+	}
+	r.base = machineBase()
+	if r.env.Provider == "local" {
+		r.base = localBase(r.env.Home, r.data, os.Getuid(), r.env.TmpDir)
+		if err := os.MkdirAll(r.base.Tmp, 0o700); err != nil {
+			return fmt.Errorf("runner: %w", err)
+		}
+	}
+	r.layout = computeLayout(mode, ws.LaptopPaths, ws.Spaces, r.base)
+	return nil
+}
+
+// newVersions aligns the agents' Claude Code (machine.md §1.7); never with the test agent (§1.4).
+func (r *runner) newVersions() *claudeVersions {
+	image := r.o.ClaudeImageVersion
+	if image == nil {
+		image = imageClaudeVersion
+	}
+	install := r.o.InstallClaude
+	if install == nil {
+		install = npmInstall(r.data)
+	}
+	return &claudeVersions{dir: filepath.Join(r.data, "claude"), image: image, install: install, primary: r.primaryVersion,
+		timeout: time.Duration(contract.ClaudeInstallTimeoutMs) * time.Millisecond, log: r.log.With("component", "claude"),
+		skip: r.env.TestAgentCommand != nil}
+}
+
+// build makes the node for the current layout; the adapter and agent state get the agent's paths.
+func (r *runner) build(tok *tokens) error {
+	o := r.o
+	r.versions = r.newVersions()
+	secretValues := []string{}
+	for _, s := range []string{tok.cur, r.env.MachineToken} {
+		if s != "" {
+			secretValues = append(secretValues, s)
+		}
+	}
+	if r.env.Credential != nil {
+		secretValues = append(secretValues, r.env.Credential.Value)
+	}
+	mode := r.currentMode()
+	l := r.layoutNow()
+	agentHome := "" // the image's agent user
+	if r.env.Provider == "local" {
+		agentHome = l.Profile.Home // the local runner has no /home/luna (machine.md §5)
+	}
+	var n *node.Node
+	var err error
+	n, err = node.New(node.Config{Role: contract.DeviceMachine, Version: o.Version, RouterURL: r.env.RouterURL, Components: o.Components, AgentHome: agentHome,
+		Owner: r.fileOwner(),
+		Token: tok.get, OnUnauthorized: tok.onUnauthorized, Secrets: secretValues, StateDir: r.stateDir(),
+		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
+		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP}, Spaces: r.spaces, Spawn: r.spawn,
+		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
+		SpaceCheck: func(id string) error { return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
+		Clock: r.clock, Logger: r.log, HTTPClient: o.HTTPClient, Timing: o.Timing, TuneWS: o.TuneWS})
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.n, r.cur, r.built = n, n, agentPathsOf(l.Profile)
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *runner) node() *node.Node {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.n
+}
+
+func (r *runner) probe() (bool, int) {
+	n := r.node()
+	return n.WS.State() == contract.ConnReady, n.Leases.Count()
+}
+
+// spaceTooLarge reports a space A1 does not materialize because it exceeds machineSpaceMaxPercent
+// of the trees' filesystem (machine.md §1.3): the engine sends session.error and releases.
+func spaceTooLarge(n *node.Node, spaceID string) error {
+	for _, st := range n.Syncer.Status() {
+		if st.Namespace == spaceID && st.LastError != nil && st.LastError.Code == contract.CodeInsufficientStorage {
+			return engine.SpaceTooLarge(spaceID)
+		}
+	}
+	return nil
+}
+
+func (r *runner) currentMode() contract.PathMode {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.mode == nil {
+		return contract.PathModeRewrite
+	}
+	return *r.mode
+}
+
+func (r *runner) spaces() []contract.LocalSpace {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]contract.LocalSpace(nil), r.layout.Spaces...)
+}
+
+func (r *runner) warnings() []contract.Warning {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append(append([]contract.Warning(nil), r.layout.Warnings...), r.toolWarns...)
+}
+
+func (r *runner) agentWarnings() []contract.WarningCode {
+	return append(append([]contract.WarningCode(nil), r.env.CredentialWarns...), r.versions.warnings()...)
+}
+
+// spawn completes an agent's options on the machine (agents.md §2.2): HOME, the mirror temp dir,
+// the one credential and the aligned Claude Code; never CLAUDE_CONFIG_DIR.
+func (r *runner) spawn(o contract.SpawnOptions) (contract.SpawnOptions, error) {
+	r.mu.Lock()
+	home := r.layout.Profile.Home
+	r.mu.Unlock()
+	o.Home, o.ConfigDir, o.TmpDir = home, "", r.base.Tmp
+	if r.currentMode() == contract.PathModeMirror {
+		o.TmpDir = mirrorTmpDir
+	}
+	o.Credential = r.env.Credential
+	o.Executable = r.versions.executable()
+	return o, nil
+}
+
+// primaryVersion reads the primary laptop's Device.claudeCodeVersion (machine.md §1.7).
+func (r *runner) primaryVersion(ctx context.Context) (string, error) {
+	for _, d := range r.n.Devices(ctx) {
+		if d.Kind == contract.DeviceLaptop && d.Primary && d.ClaudeCodeVersion != nil {
+			return *d.ClaudeCodeVersion, nil
+		}
+	}
+	return "", nil
+}
+
+// acceptWelcome persists the welcome's paths; a changed layout is applied and the socket
+// reconnects once before anything pushed on it runs (stream.md §5, IM-11). New agent paths
+// before set-up replace the node (serve); after it they apply at the next start.
+func (r *runner) acceptWelcome(n *node.Node, w contract.DeviceWelcomeMsg) bool {
+	if err := saveWelcome(filepath.Join(r.stateDir(), "welcome.json"), welcomeState{LaptopPaths: w.LaptopPaths, Spaces: w.Spaces, PathMode: w.Settings.PathMode}); err != nil {
+		r.log.Warn("welcome.json not saved", "error", logsafe.Err(err))
+		r.log.Debug("welcome.json not saved", "error", err.Error())
+	}
+	r.mu.Lock()
+	if n != r.cur {
+		r.mu.Unlock()
+		return false
+	}
+	sentMode := contract.PathModeRewrite
+	if r.mode != nil {
+		sentMode = *r.mode
+	} else {
+		// First start: the deployment's setting applies before anything is materialized.
+		m := w.Settings.PathMode
+		if m != contract.PathModeRewrite {
+			m = contract.PathModeMirror
+		}
+		r.mode = &m
+	}
+	mode := *r.mode
+	next := computeLayout(mode, w.LaptopPaths, w.Spaces, r.base)
+	if r.syncedUp {
+		// Agents may run with the current HOME and config dir.
+		next.Profile.Home, next.Profile.ClaudeConfigDir, next.Profile.TmpRoot = r.built.home, r.built.configDir, r.built.tmpRoot
+	}
+	same := next.equal(r.layout) && mode == sentMode
+	r.layout.Warnings = next.Warnings
+	if same {
+		restart := r.changed && r.syncedUp
+		r.changed = false
+		r.mu.Unlock()
+		if restart {
+			go r.restartSync()
+		}
+		return true
+	}
+	r.layout, r.changed = next, true
+	rebuild := agentPathsOf(next.Profile) != r.built
+	if rebuild {
+		r.cur = nil
+	}
+	r.mu.Unlock()
+	if rebuild {
+		r.log.Info("agent paths changed; rebuilding the runtime", "pathMode", string(mode), "spaces", len(next.Spaces))
+		select {
+		case r.rebuild <- struct{}{}:
+		default:
+		}
+		return false
+	}
+	if err := n.SetProfile(next.Profile); err != nil {
+		r.log.Error("path profile rejected", "code", string(contract.CodeOf(err)))
+	}
+	n.SetPathMode(&mode)
+	r.log.Info("machine paths changed; reconnecting", "pathMode", string(mode), "spaces", len(next.Spaces))
+	return false
+}
+
+func (r *runner) restartSync() {
+	if err := makeDirs(r.layoutNow(), r.pathRoot(), r.owner()); err != nil {
+		r.log.Error("mirror paths not created", "error", logsafe.Err(err))
+		r.log.Debug("mirror paths not created", "error", err.Error())
+	}
+	if err := r.n.RestartSync(context.Background()); err != nil {
+		r.log.Error("file sync did not restart", "code", string(contract.CodeOf(err)))
+	}
+}
+
+func (r *runner) layoutNow() layout {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.layout
+}
+
+func (r *runner) pathRoot() string {
+	if r.o.PathRoot != "" {
+		return r.o.PathRoot
+	}
+	return "/"
+}
+
+func (r *runner) chown() bool {
+	if r.o.Chown != nil {
+		return *r.o.Chown
+	}
+	return os.Geteuid() == 0
+}
+
+// fileOwner owns what A1 and A2 materialize: the agent user when the runner runs as root
+// (machine.md §1.2), nil otherwise.
+func (r *runner) fileOwner() *contract.FileOwner {
+	if !r.chown() {
+		return nil
+	}
+	return &contract.FileOwner{UID: LunaUID, GID: LunaGID}
+}
+
+// owner sets owners when the runner runs as root; nil otherwise.
+func (r *runner) owner() func(path string, uid, gid int) error {
+	if !r.chown() {
+		return nil
+	}
+	if r.o.Lchown != nil {
+		return r.o.Lchown
+	}
+	return os.Lchown
+}

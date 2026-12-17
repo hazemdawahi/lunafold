@@ -1,0 +1,13 @@
+{
+  "provider": "none",
+  "state": "not_configured",
+  "size": null,
+  "region": null,
+  "deviceId": null,
+  "image": null,
+  "claudeCodeVersion": null,
+  "startedAt": null,
+  "lastError": null,
+  "retry": null,
+  "alwaysOn": false
+}

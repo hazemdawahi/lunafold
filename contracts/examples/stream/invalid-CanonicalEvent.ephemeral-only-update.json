@@ -1,0 +1,19 @@
+{
+  "seq": 119,
+  "eventKey": "msg:msg_01Hx3kP7vQwB2nR9tL5yZ8cD:1",
+  "type": "acp.update",
+  "ts": 1797431405000,
+  "contentHash": "35a2a4535524ecb7b0dabf36144c5476f557d1a8404be04727230a33827c64ee",
+  "data": {
+    "update": {
+      "sessionUpdate": "available_commands_update",
+      "availableCommands": [{ "name": "review", "description": "Review the current changes" }]
+    },
+    "source": "runner",
+    "promptId": null,
+    "recordUuid": null,
+    "truncated": null
+  },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 4
+}

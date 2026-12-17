@@ -1,0 +1,301 @@
+package agentstate
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// Materialization (state.md §13.3, §15.4): stored session state is written to this device with a
+// temp file and rename (files 0600, dirs 0700), only while no local process has the session open,
+// keeping exactly one <sid>.jsonl.
+
+// tokenizedPath reports whether a logical path is stored tokenized (state.md §13.2).
+func tokenizedPath(lp string) bool {
+	switch {
+	case strings.HasPrefix(lp, "sessions/"):
+		parts := strings.SplitN(lp, "/", 3)
+		if len(parts) < 3 {
+			return false
+		}
+		rest := parts[2]
+		switch {
+		case rest == "transcript.jsonl":
+			return true
+		case strings.HasPrefix(rest, "dir/subagents/"):
+			return strings.HasSuffix(rest, ".jsonl") || strings.HasSuffix(rest, ".meta.json")
+		case strings.HasPrefix(rest, "dir/workflows/"):
+			return strings.HasSuffix(rest, ".json")
+		}
+		return false
+	case lp == "config/settings.json", lp == "config/claude.json", lp == "config/plugins/installed_plugins.json",
+		lp == "config/plugins/known_marketplaces.json", lp == "history/history.jsonl":
+		return true
+	}
+	return false
+}
+
+func (s *Sync) openLocally(sid string) (bool, []int) {
+	if oc, ok := s.adapter.(OpenChecker); ok {
+		return oc.SessionOpen(sid)
+	}
+	return false, nil
+}
+
+func openErr(sid string, pids []int) error {
+	return contract.Errorf(contract.CodeOpenInTerminal, "session %s is open in a local process", sid).WithDetails(
+		map[string]any{"sessionId": sid, "pids": pids, "pausedReason": string(contract.PausedOpenInStaleTerminal)})
+}
+
+// materializeSession writes the stored state of sid here.
+func (s *Sync) materializeSession(ctx context.Context, sid string) error {
+	if open, pids := s.openLocally(sid); open {
+		return openErr(sid, pids)
+	}
+	placer, ok := s.adapter.(Placer)
+	if !ok {
+		return contract.NewError(contract.CodeNotSupported, "agent state: the adapter cannot place files")
+	}
+	lp := transcriptLP(sid)
+	te, ok := s.remote[lp]
+	if !ok {
+		return contract.Errorf(contract.CodeNotFound, "no stored transcript for session %s", sid)
+	}
+	logical, err := s.downloadReusing(ctx, te, s.mirrorPath(sid), s.session(sid).Transcript.Chunks)
+	if err != nil {
+		return err
+	}
+	device, err := s.tok.DetokenizeFile(lp, logical)
+	if err != nil {
+		return err
+	}
+	cwd := placer.TranscriptCwd(device)
+	if _, _, inSpace := SpaceOf(s.tok.Profile().Spaces, cwd); !inSpace {
+		return contract.Errorf(contract.CodeInvalidState, "session %s: its cwd %q is not in a space on this device", sid, cwd)
+	}
+	target, ok := placer.SessionDevicePath(sid, cwd, "transcript.jsonl")
+	if !ok {
+		return contract.Errorf(contract.CodeInvalidState, "session %s: no transcript path for cwd %q", sid, cwd)
+	}
+	if err := s.displaceCopies(sid, target); err != nil {
+		return err
+	}
+	r := s.session(sid)
+	if err := s.writeTranscript(sid, target, device); err != nil {
+		return materializeErr(target, err)
+	}
+	if err := s.setMirror(sid, logical); err != nil {
+		return contract.Errorf(contract.CodeInternal, "mirror: %v", err)
+	}
+	t := &r.Transcript
+	t.LocalPath, t.LocalSize, t.LocalTailHash = target, int64(len(device)), bytesTailHash(device)
+	t.RemoteVersion, t.RemoteCID = te.Version, te.ContentID
+	r.Branched = contract.ContentID(t.Chunks)
+	r.Cwd = cwd
+	prefix := "sessions/" + sid + "/"
+	for p, e := range s.remote {
+		if !strings.HasPrefix(p, prefix) || p == lp || (e.Kind != contract.EntryFile && e.Kind != contract.EntrySymlink) {
+			continue
+		}
+		dp, ok := placer.SessionDevicePath(sid, cwd, strings.TrimPrefix(p, prefix))
+		if !ok {
+			continue
+		}
+		if err := s.materializeFile(ctx, e, dp); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeTranscript appends only the new lines when the local file is the previously materialized
+// content (state.md §15.4), else replaces it through a temp file and a rename. The file appended
+// to is opened without following symlinks and has no other hard links (§5.4).
+func (s *Sync) writeTranscript(sid, target string, device []byte) error {
+	t := s.session(sid).Transcript
+	if t.LocalPath == target && t.LocalSize > 0 && int64(len(device)) > t.LocalSize {
+		if f, err := s.devOpenRW(target); err == nil {
+			st, serr := f.Stat()
+			h, herr := tailHash(f, t.LocalSize)
+			same := serr == nil && herr == nil && st.Size() == t.LocalSize && h == t.LocalTailHash &&
+				bytesTailHash(device[:t.LocalSize]) == t.LocalTailHash
+			if same {
+				_, err = f.WriteAt(device[t.LocalSize:], t.LocalSize)
+				if err == nil {
+					err = f.Sync()
+				}
+				if cerr := f.Close(); err == nil {
+					err = cerr
+				}
+				return err
+			}
+			f.Close()
+		}
+	}
+	if cur, err := s.devReadFile(target); err == nil && bytes.Equal(cur, device) {
+		return nil
+	}
+	return s.devWrite(target, device, false)
+}
+
+// displaceCopies moves every other <sid>.jsonl to <StateDir>/displaced/ (exactly one copy stays).
+func (s *Sync) displaceCopies(sid, keep string) error {
+	tc, ok := s.adapter.(TranscriptCopier)
+	if !ok {
+		return nil
+	}
+	copies, err := tc.TranscriptCopies(sid)
+	if err != nil {
+		return err
+	}
+	for _, p := range copies {
+		if p == keep {
+			continue
+		}
+		dir := s.displacedDir()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return contract.Errorf(contract.CodeInternal, "displace: %v", err)
+		}
+		name := sid + "-" + s.clock.Now().UTC().Format("20060102T150405Z") + "-" + filepath.Base(filepath.Dir(p)) + ".jsonl"
+		if err := s.devMoveOut(p, filepath.Join(dir, name)); err != nil {
+			return contract.Errorf(contract.CodeInternal, "displace %s: %v", p, err)
+		}
+	}
+	return nil
+}
+
+// materializeFile writes one stored file or symlink at dp unless the local copy already has it.
+func (s *Sync) materializeFile(ctx context.Context, e contract.Entry, dp string) error {
+	if rec := s.st.Files[e.Path]; rec != nil && rec.ContentID == e.ContentID && rec.DevicePath == dp {
+		if info, err := s.devLstat(dp); err == nil && info.Size() == rec.LocalSize && info.ModTime().UnixNano() == rec.LocalMtime {
+			return nil
+		}
+	}
+	data, err := s.download(ctx, e)
+	if err != nil {
+		return err
+	}
+	if e.Kind == contract.EntrySymlink {
+		if err := s.devSymlink(dp, s.tok.DetokenizeString(string(data))); err != nil {
+			return materializeErr(dp, err)
+		}
+	} else {
+		if tokenizedPath(e.Path) || IsToolResult(e.Path) {
+			if data, err = s.tok.DetokenizeFile(e.Path, data); err != nil {
+				return err
+			}
+		}
+		if cur, err := s.devReadFile(dp); err != nil || !bytes.Equal(cur, data) {
+			if err := s.devWrite(dp, data, e.Exec); err != nil {
+				return materializeErr(dp, err)
+			}
+		}
+	}
+	info, err := s.devLstat(dp)
+	if err != nil {
+		return materializeErr(dp, err)
+	}
+	s.st.Files[e.Path] = &fileRec{DevicePath: dp, Version: e.Version, ContentID: e.ContentID, LocalSize: info.Size(),
+		LocalMtime: info.ModTime().UnixNano()}
+	return nil
+}
+
+// materializeErr is nil for a refused device path (skipped with warning unsafe_path).
+func materializeErr(dp string, err error) error {
+	if unsafePath(err) {
+		return nil
+	}
+	return contract.Errorf(contract.CodeInternal, "materialize %s: %v", dp, err)
+}
+
+// sessionNeedsMaterialize: a stored file of sid differs from what this device last synced.
+func (s *Sync) sessionNeedsMaterialize(sid string) bool {
+	r := s.st.Sessions[sid]
+	prefix := "sessions/" + sid + "/"
+	for p, e := range s.remote {
+		if !strings.HasPrefix(p, prefix) || (e.Kind != contract.EntryFile && e.Kind != contract.EntrySymlink) {
+			continue
+		}
+		if p == prefix+"transcript.jsonl" {
+			if r == nil || r.Transcript.RemoteCID != e.ContentID {
+				return true
+			}
+			continue
+		}
+		if rec := s.st.Files[p]; rec == nil || rec.ContentID != e.ContentID {
+			return true
+		}
+	}
+	return false
+}
+
+// materializeRecent materializes stored sessions active within sessionRecentDays that this device
+// does not hold, when no local process has them open.
+func (s *Sync) materializeRecent(ctx context.Context, locals []contract.LocalSession) error {
+	if _, ok := s.adapter.(Placer); !ok {
+		return nil
+	}
+	cutoff := s.clock.Now().Add(-contract.SessionRecentDays * 24 * time.Hour).UnixMilli()
+	var errs []error
+	pending := int64(0)
+	for p, e := range s.remote {
+		sid, rest, ok := strings.Cut(strings.TrimPrefix(p, "sessions/"), "/")
+		if !strings.HasPrefix(p, "sessions/") || !ok || rest != "transcript.jsonl" || e.MtimeMs < cutoff {
+			continue
+		}
+		if _, held := s.leases.Held(sid); held || !s.sessionNeedsMaterialize(sid) {
+			continue
+		}
+		if r := s.st.Sessions[sid]; r != nil && r.Transcript.LocalPath != "" && !r.Fenced {
+			if _, writer := s.writerEpoch(sid); writer && s.localAhead(sid) {
+				continue // this device's local lines are uploaded first
+			}
+		}
+		if open, _ := s.openLocally(sid); open {
+			pending++
+			continue
+		}
+		if err := s.materializeSession(ctx, sid); err != nil && !contract.IsCode(err, contract.CodeInvalidState) {
+			errs = append(errs, err)
+		}
+	}
+	s.setPending(s.pendingUp, pending)
+	if len(errs) > 0 {
+		return errs[0]
+	}
+	return nil
+}
+
+// localAhead: the local transcript has lines this device has not mirrored yet.
+func (s *Sync) localAhead(sid string) bool {
+	t := s.session(sid).Transcript
+	info, err := s.devLstat(t.LocalPath)
+	if err != nil {
+		return false
+	}
+	if info.Size() != t.LocalSize {
+		return true
+	}
+	f, err := s.devOpen(t.LocalPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h, err := tailHash(f, t.LocalSize)
+	return err == nil && h != t.LocalTailHash
+}
+
+// placeShared places a shared- or config-class path ("" when it has no device path here).
+func (s *Sync) placeShared(lp string) string {
+	if p, ok := s.adapter.(Placer); ok {
+		if dp, ok := p.SharedDevicePath(lp, s.spaces()); ok {
+			return dp
+		}
+	}
+	return ""
+}

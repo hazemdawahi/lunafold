@@ -1,0 +1,277 @@
+# Integration: E2E harness (`e2e/`)
+
+Owner: integration agent `harness`. Paths: `e2e/` and this report. Ports: 18900–18949 (a run uses base+0 … base+29).
+Status (2026-12-17, end of phase 1): the harness, the router tests, the local provider server and both MUST scenarios
+are written. The scenarios wait for the needs below. Section "What passes now" has the current results.
+
+## How to run
+
+```sh
+make e2e                       # installs e2e/ and router/ npm deps, builds the web page, then: cd e2e && npm test
+cd e2e && npm ci && npm test   # the same once router/node_modules and router/web/dist exist
+```
+
+`npm test` = `tsc -p tsconfig.json && vitest run`. A run needs:
+- Node ≥ 22.19 (CI: 22.22.1);
+- Go (app/go.mod);
+- `openssl` on PATH;
+- `router/node_modules` (wrangler 4.175.0);
+- `router/web/dist` (the router's assets).
+
+The harness builds `lunafold` (`go build -tags lunafold_wire ./cmd/lunafold`; no file carries that tag any more, N6, so it changes nothing) and `fake-acp-agent` from `app/` into `e2e/.state/bin/`.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `LUNAFOLD_E2E_PORT_BASE` | 18900 | Ports base+0 to base+29: router 0, router inspector 1, provider 2; the unit test provider 20, a spare router 21/22 |
+| `LUNAFOLD_E2E_STATE_DIR` | `e2e/.state` | Run directories and built binaries. Keep it short: the daemon socket path must fit in 103 bytes on macOS |
+| `LUNAFOLD_E2E_BIN_DIR` | — | Use prebuilt `lunafold` and `fake-acp-agent` instead of building them |
+| `LUNAFOLD_E2E_GO_TAGS` | `lunafold_wire` | Build tags for `lunafold` |
+| `LUNAFOLD_E2E_KEEP=1` | off | Keep run directories after a passing run. Failed runs are always kept; only the newest 5 run directories stay |
+| `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1` | off | The scenarios fail instead of skipping when the binaries miss a need. CI sets it |
+| `LUNAFOLD_E2E_PAGE=1` | off | Run `test/demo-page.test.ts`: the demo loop with the phone on the real page (needs `router/web/dist` and Playwright's Chromium); writes `docs/integration/demo/demo-loop-phone.webm` (phase 3, e2e.md) |
+
+Each run gets a fresh directory `e2e/.state/<runId>/` with these files:
+- `run.json`: ports and paths;
+- `logs/`: `router.log`, `daemon.log`, `runner.log`, `standin-runner.log`;
+- `tls/`: the run's CA and server certificate;
+- `router/`: the derived `wrangler.json`, `.dev.vars`, the source snapshot `src/` and `assets/`, `state/` (`--persist-to`), the wrangler home and cache;
+- `l/`: the laptop (`h` HOME, `space`, `t` temp, `k` secrets);
+- `m/`: the machine (`h` HOME, `d` LUNAFOLD_DATA, `t` temp);
+- `stubs/`: the stand-ins and `stub-calls.log`.
+
+A failed test keeps its run directory and prints its path (`[e2e] run … kept`).
+
+## Design
+
+The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dependencies are pinned exactly: ws 8.23.3, saxes 6.0.0, and @simplewebauthn/server 14.2.1 (dev, same version as the router). `contracts/ts` and `providers/src` are imported by relative path.
+
+| File | Role |
+|---|---|
+| `src/proc.ts` | Child processes. Each is detached in its own process group, with its log appended to a file. `stop()` sends SIGTERM, waits, then SIGKILLs the group. A process-exit hook SIGKILLs anything still alive |
+| `src/tls.ts` | Per-run CA and a `localhost` server certificate (openssl). `trustCa` adds the CA to Node's default CA list (`tls.setDefaultCACertificates`) |
+| `src/router.ts` | The router under `wrangler dev` in local mode (see below) |
+| `src/provider-server.ts` | The local machine provider of machine.md §5 |
+| `src/webauthn.ts`, `src/cbor.ts` | Software WebAuthn authenticator: ES256, "none" attestation, UP and UV, discoverable credentials. Checked against @simplewebauthn/server 14.2.1 |
+| `src/phone.ts` | The owner's phone: bootstrap, setup code, passkey registration and sign-in, step-up, app passwords, enrollment codes, and every HTTP route the web page uses (status, devices, mode, machine, sessions, prompts, events, file tree and download) |
+| `src/viewer.ts` | Viewer socket `/v1/ws/view`: cookie and Origin, `lunafold.v1`, hello/welcome, subscriptions, `session.subscribe` replay and live events, 25 s ping |
+| `src/webdav.ts` | WebDAV client: PROPFIND (multistatus parsed with saxes), GET, PUT with `If-Match`/`If-None-Match`/`If`, LOCK, UNLOCK, MOVE, DELETE, MKCOL |
+| `src/control.ts` | The laptop daemon's control API over its Unix socket, including `POST /v1/test/power` and `POST /v1/test/network` |
+| `src/device-probe.ts` | A device-socket hello with a device token (checks machine tokens without a runner) |
+| `src/stubs.ts` | Stand-in `claude` and `npm` on the instances' PATH, each call logged |
+| `src/instances.ts` | The laptop (`lunafold daemon`) and the runner (`lunafold runner`, started by the provider) |
+| `src/binaries.ts`, `src/use-stack.ts` | Builds and probes the binaries, gates the scenarios, and runs one stack per test file |
+| `src/stack.ts` | One run: certificates, provider, router, owner setup, laptop and runner, teardown |
+| `src/scenario.ts`, `src/wait.ts` | Named steps that say what they depend on; file trees and hashes per side; transcript comparison; polling with the last seen value in timeout errors |
+
+**Router.** `wrangler dev` runs from a derived config in the run directory:
+- the config is `router/wrangler.json` with absolute `main` and assets paths, plus vars:
+  - `LUNAFOLD_ORIGIN=https://localhost:<port>`;
+  - `LUNAFOLD_RP_ID=localhost`;
+  - `LUNAFOLD_MACHINE_PROVIDER=local`;
+  - `LOCAL_PROVIDER_URL=http://127.0.0.1:<port+2>` (with no provider: `none`);
+- `.dev.vars` (mode 0600) holds `LUNAFOLD_BOOTSTRAP_SHA256` of a fresh `lfb_` token;
+- flags: `--ip 127.0.0.1 --port --inspector-ip 127.0.0.1 --inspector-port --local-protocol https --https-key-path --https-cert-path --persist-to <run>/router/state`;
+- environment: HOME, XDG_CONFIG_HOME, the miniflare cache and the wrangler logs all point into the run directory; `CLOUDFLARE_CF_FETCH_ENABLED=false` and `WRANGLER_SEND_METRICS=false`. Nothing remote is called.
+
+The harness waits for `GET /v1/health` before going on. Both a Worker and a Durable Object under wrangler dev can reach the provider at `http://127.0.0.1` (checked with throwaway workers, awaited and in `ctx.waitUntil`).
+
+The Worker is built from a snapshot taken at start (`snapshotRouter`), never from the live tree:
+- `router/src`, `contracts/ts/src` and `providers/src` with their tsconfig.json files, keeping the repository layout, are copied to `<run>/router/src/`;
+- `router/node_modules` is symlinked in;
+- `router/web/dist` is copied to `<run>/router/assets`.
+
+Reason: wrangler dev has no option to stop watching, and every change in a watched file reloads the Worker. A reload restarts the runtime and drops the Durable Object's pending provider calls. This was seen today: phase 2 edits in `router/` made machine starts vanish mid-run.
+
+**Owner setup, all through the real flows with no bypass:**
+1. `POST /v1/bootstrap` with the bootstrap token (laptop, space `Demo`, `machine.provider: "fly"`).
+2. `POST /v1/setup-codes` with the admin token.
+3. Passkey registration through the software authenticator, which sets the web session cookie.
+4. Step-up, then `POST /v1/app-passwords`, which gives the WebDAV password.
+
+**Laptop instance.** The real `lunafold daemon` in the foreground with only this environment:
+- `HOME=<run>/l/h`, so `~/.lunafold`, `config.json` and the control socket are all in the run;
+- `PATH` = stubs, then `/usr/bin:/bin:/usr/sbin:/sbin`;
+- `TMPDIR` and `CLAUDE_CODE_TMPDIR` = `<run>/l/t`;
+- `CLAUDE_CONFIG_DIR=<run>/l/h/.claude`;
+- `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_SECRETS_DIR=<run>/l/k`, `LUNAFOLD_TEST_CA_FILE`;
+- `LUNAFOLD_ACP_AGENT_COMMAND=["<fake-acp-agent>"]`.
+
+The harness writes `config.json` as setup would (config.md §1, executable = the stand-in `claude`). It stores the device token with `lunafold keychain set device-token`, giving the token on stdin, and then checks that the token landed in the test store. That check fails, naming N1, if the binary went elsewhere.
+
+**Runner instance.** The local provider spawns `lunafold runner` with the environment of machine.md §5:
+- `LUNAFOLD_ROUTER_URL`;
+- `LUNAFOLD_MACHINE_TOKEN` from the bootstrap with `machine.provider: "fly"`;
+- `LUNAFOLD_PROVIDER=local`;
+- `LUNAFOLD_IDLE_EXIT=600`;
+- `LUNAFOLD_DATA=<run>/m/d` and `HOME=<run>/m/h`;
+- `LUNAFOLD_PATH_MODE=rewrite`;
+- `LUNAFOLD_ACP_AGENT_COMMAND`;
+- one fake agent credential (`ANTHROPIC_API_KEY=lunafold-e2e-fake-api-key`);
+- `PATH`.
+
+The harness adds `TMPDIR`, `CLAUDE_CODE_TMPDIR`, `LUNAFOLD_LOG_LEVEL=debug`, `LUNAFOLD_TEST_HOOKS=1` and `LUNAFOLD_TEST_CA_FILE`. The space root on the machine is `<run>/m/d/work/Demo`.
+
+**Local provider server (machine.md §5), checked against `providers/src/local.ts`:**
+- Routes: `GET /status`, `POST /start`, `POST /stop` and `POST /resize {"size"}`, each answering ProviderStatus.
+- States:
+  - `starting` until the process has lived 500 ms, then `started`;
+  - `stopped` before the first start and after exit 0;
+  - `failed` with `lastExit {exitCode, oomKilled: false, at}` after a non-zero exit (a signal counts as 128+n).
+- Stop sends SIGTERM and waits `machineStopTimeoutS` (30 s) before SIGKILL. A start while stopping runs once the old process is gone.
+- Resize only when `stopped` or `failed` (otherwise `409 invalid_state`). `size` reports the chosen SizeOption from `flySizeOptions(1, "paid")`.
+- Errors use the files-api envelope with a §3.4 code. Every response sends `connection: close`, because undici reused pooled connections to a replaced server.
+
+## Decisions
+
+1. **HTTPS.** WebDAV refuses plain http (webdav.md §1, SEC-23), and `__Host-` cookies and WebAuthn need a secure origin, so the router runs with `wrangler dev --local-protocol https` and a certificate from a per-run CA (2-day validity; SAN `localhost`, `127.0.0.1`, `::1`).
+   - The origin is `https://localhost:<port>` because WebAuthn RP IDs cannot be IP addresses. The listener stays on 127.0.0.1.
+   - Node clients trust the CA per worker thread with `tls.setDefaultCACertificates` (fetch/undici, https) and `ca` for `ws`.
+   - Nothing is added to any system trust store.
+2. **Go trust.** Go on macOS ignores `SSL_CERT_FILE`/`SSL_CERT_DIR` (crypto/x509 reads them only on non-darwin Unix) and verifies through the platform verifier. The binaries therefore need an explicit switch, N2.
+3. **Secrets, config and test switches (A3).**
+   - Config and state follow `os.UserHomeDir()` (`$HOME/.lunafold`), so a temp HOME isolates them.
+   - The daemon's secrets are the login Keychain (`cmd/lunafold/main.go`: `secrets.NewKeychain()`, go-keyring → `/usr/bin/security`; on Linux the Secret Service). That would touch the owner's Keychain, so it needs N1. Until N1 exists, the scenarios never start the daemon (gate below).
+   - launchd: only `setup/` writes LaunchAgents. `lunafold daemon` runs in the foreground and nothing in `app/` calls `launchctl`.
+   - The menu bar item is a separate command (`lunafold tray`, built only with `lunafold_tray`).
+   - IOKit power events would follow the real machine's sleep, so they need N3.
+   - Existing switches: `LUNAFOLD_TEST_HOOKS=1` enables `POST /v1/test/power {"event": "will_sleep"|"will_shutdown"|"did_wake"|"dark_wake"}` and `POST /v1/test/network {"online": bool}` on the control socket.
+   - The gate: `LUNAFOLD_TEST_HOOKS=1 lunafold version --json` (N5) lists the switches a binary honours. The scenarios start binaries only when all six are present; otherwise they skip, naming the missing needs, or fail with `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1`.
+4. **Runner as a local process.**
+   - `LUNAFOLD_PROVIDER=local` (machine.md §1.3) runs as the test user: rewrite HOME = `$HOME`, space roots `<LUNAFOLD_DATA>/work/<davName>`, the runner's own uid, no chown, no switch to `luna`.
+   - `PR_SET_DUMPABLE` is a no-op off Linux.
+   - The runner keeps its rotated device token in `<LUNAFOLD_DATA>/state/device-token`.
+5. **npm never runs.**
+   - The instances' PATH has a stand-in `npm` that always exits 1 and logs the call.
+   - The stand-in `claude` answers only `--version` (`2.1.347`, the same on both sides, so the runner's version alignment never needs to install) and `auth status`.
+   - machine.md §1.4/§1.7 (IM-16) says the runner skips Claude alignment and tool setup while `LUNAFOLD_ACP_AGENT_COMMAND` is set. The code does not yet (N4).
+   - The scenarios assert that no `npm install` call was made.
+6. **Bootstrap.** Per machine.md §5 (revised 2026-12-17 06:53), the harness bootstraps with `machine.provider: "fly"`. The router then only creates the machine device and token (`router/src/control/routes-auth.ts`: no Fly call), and `LUNAFOLD_MACHINE_PROVIDER=local` decides the lifecycle. The own-machine path (`POST /v1/enrollment-codes` then `POST /v1/enroll`) is covered by router.test.ts.
+7. **The real claude never runs.** Sessions use `app/cmd/fake-acp-agent`. No test reads or writes `~/.claude`, `~/.lunafold`, `~/Library/LaunchAgents` or the login Keychain.
+8. **Router snapshot.** Each run builds the Worker from a copy of the router sources taken at start (Design, Router), so concurrent edits to `router/` cannot reload it mid-run.
+9. **Teardown.** Teardown happens also on failure. Order: viewers, then the daemon (`POST /v1/shutdown`, then SIGTERM/SIGKILL), then the provider (runner SIGTERM), then wrangler (process group), then anything still alive. Leftovers fail the run. Each test file starts its own stack; files run one at a time on the same ports.
+
+## What passes now
+
+`npm test` on 2026-12-17 07:23, about 20 s: 23 passed, 1 failed (R2). Both scenario files fail to load while `app/` is mid-edit (B0). In the table, ✓ means pass and ✗ fail.
+
+| File | Result |
+|---|---|
+| `test/unit/webauthn.test.ts` (3) | ✓ CBOR round trip; registration and two sign-ins verified by @simplewebauthn/server 14.2.1 with UV required; excluded credential, foreign RP ID and insecure origin refused |
+| `test/unit/provider-server.test.ts` (7) | ✓ Driven by the real `LocalProvider` with a stand-in process: environment and SIGTERM stop; idle exit gives `stopped`/0; crash gives `failed` and `machine_crashed`; a failed machine starts again; SIGKILL after the stop timeout gives `failed`/137; start while stopping; resize only when stopped, SizeOption reported, error envelope, 405 with `allow`, 404 |
+| `test/unit/binaries.test.ts` (3) | ✓ `version --json` probe and the missing-needs list |
+| `test/unit/instances.test.ts` (2) | ✓ The runner's environment is exactly machine.md §5 plus the test switches. The daemon's environment holds only run directories, and its `config.json` matches config.md §1 |
+| `test/unit/router-snapshot.test.ts` (1) | ✓ The Worker is built from the copy; node_modules and assets are in place |
+| `test/router.test.ts` (8) | ✓ 7, ✗ 1. Passing: bootstrap (and 409 on a second); passkey, and setup codes closed to admin; sign-in, `step_up_required`, `csrf_required`, `origin_mismatch`, logout; viewer socket (welcome, `status.changed`, `sessions.changed`, 403 bad Origin, 401 bad cookie); **machine start and stop through the router, `LocalProvider` and this provider server**; machine-token hello, enrollment code used once (401 `code_invalid` on reuse, old token revoked); WebDAV (OPTIONS `DAV: 1, 2`, 401 Basic, PROPFIND, MKCOL, PUT `If-None-Match`/`If-Match` 201/412/204, LOCK token, 423 without it, `If: (<token>)`, UNLOCK, MOVE, `files.changed` on the viewer, tree and download through the phone). Failing: WebDAV GET (R2) |
+| `test/demo-loop.test.ts`, `test/webdav-edit.test.ts` | When `app/` builds (checked at 07:21), they skip with "waits for: N5 …; N1 …; N2 …; N3 …; N4 …". At 07:23 `go build` failed again mid-edit (`cmd/lunafold/main.go:34: unknown field Guards in struct literal of type cli.Env`), so both files fail to load |
+
+## Scenarios
+
+Each step runs through `step(name, dependsOn, fn)`. A failure names the step and what it depends on.
+
+**Demo loop** (`test/demo-loop.test.ts`, timeout 240 s):
+
+| # | Step | Depends on |
+|---|---|---|
+| 1 | The laptop is online and present; mode `auto` | N1, N2, N3, N5; router presence |
+| 2 | The phone starts a session (`fake:write notes/a.md`, `fake:echo hello from the laptop`); request `created`; the session is idle on the laptop; the viewer sees the answer live | router session.create; daemon ACP with the fake agent |
+| 3 | The phone prompts a long turn (write `before-sleep.md`, `sleep 120000`, write `never.md`); it runs on the laptop | router prompt queue; daemon |
+| 4 | `will_sleep` mid-turn, then network off | test hooks; handoff.md §3 R1–R6 |
+| 5 | The router starts the machine (provider got `POST /start`); the machine is online; the session ran its continuation on the machine (`where: cloud`); `handoff` laptop→cloud with `continued: true`; `turn.started {source: continuation}` from the machine; `before-sleep.md` is on the machine and `never.md` is nowhere | R1, provider server, N2, N4, materialization, continuation |
+| 6 | The phone prompts on the cloud (`cloud.md`, `hello from the cloud`) and sees it live | prompt delivery to the machine; runner; viewer |
+| 7 | `did_wake`, network on, reconnect; `cloud.md` reaches the laptop | daemon reconnect and sync |
+| 8 | The phone prompts again; it runs on the laptop; the last `handoff` is cloud→laptop | return to laptop (handoff.md §5), agent state |
+| 9 | Laptop folder, machine folder and router hold the same 4 files | A1 on both; router index |
+| 10 | Router events = viewer events; prompts ran on laptop, laptop, machine, laptop; the machine's normalized transcript is a prefix of the laptop's and holds the cloud turn | A2 tailer and state sync |
+| 11 | No `npm install`; `claude` only asked `--version`/`auth status` | N4, stand-ins |
+
+**WebDAV edit** (`test/webdav-edit.test.ts`):
+
+| # | Step | Depends on |
+|---|---|---|
+| 1 | `POST /v1/machine/start` → 202; the machine device online | R1, N2, N4 |
+| 2 | A file the laptop writes reaches the machine | A1 on both |
+| 3 | WebDAV PUT `If-None-Match: *` → 201; it lands on both | router WebDAV; A1 |
+| 4 | WebDAV GET of the laptop's file, then PUT `If-Match` → the edit lands on both | R2; A1 |
+| 5 | MOVE → both devices drop the old name and have the new one | router MOVE; A1 moves |
+| 6 | Laptop, machine and router hold the same files; no `npm install` | A1; N4 |
+
+## Needs from components
+
+Each need has an owner and a test that shows it. N1–N5 are what the scenario gate checks (`lunafold version --json`).
+
+**B0 (app-core, app-runtime): `app/` builds.** The scenarios build `lunafold` themselves, so any compile error fails both files at load time. At 07:04 the build failed on the contract change (`ContinuationPrompt(ctx, sessionID, c)`, `Syncer.Flush(ctx, space, touched...)`). At 07:21 it built. At 07:23 it failed mid-edit (`cmd/lunafold/main.go:34: unknown field Guards`).
+
+Test: `make app`.
+
+**N1 (app-runtime): test secret store.** When `LUNAFOLD_TEST_HOOKS=1`:
+- `cli.Env.Secrets` (cmd/lunafold/main.go) is `secrets.FileStore{Dir: $LUNAFOLD_TEST_SECRETS_DIR}` for every command (`daemon`, `keychain set`, the CLI's `api()`). It is never `secrets.NewKeychain()`.
+- The directory must be absolute. If it is unset or relative, the command exits 2 with an error before any secret access.
+- Without `LUNAFOLD_TEST_HOOKS=1` the variable is ignored and a warning is logged.
+- `testHooks` reports `secrets_dir`.
+
+Test: a Go test with a Keychain fake that fails when called. With both variables set, `lunafold keychain set device-token` writes `<dir>/device-token` (0600) and `daemon` reads it there. With the hooks on and the directory unset, the exit is non-zero.
+
+**N2 (app-runtime): test CA.** When `LUNAFOLD_TEST_HOOKS=1` and `LUNAFOLD_TEST_CA_FILE=<absolute PEM path>`:
+- `cli.Env.HTTPClient` is an `http.Client` whose transport is `http.DefaultTransport` cloned with `TLSClientConfig.RootCAs` = `x509.SystemCertPool()` (an empty pool on error) plus every certificate in the file.
+- It reaches routerapi, the wsclient upgrade and the A1/A2 components through `node.Config.HTTPClient`, for `daemon`, `runner` and every CLI command.
+- An unreadable file, or one with no certificate, exits non-zero before connecting.
+- Without the hooks the variable is ignored and a warning is logged.
+- `testHooks` reports `ca_file`.
+
+Test: an httptest TLS server signed by a test CA. It is reached with the variable set and refused (`x509: certificate signed by unknown authority`) without it.
+
+**N3 (app-runtime): no IOKit under test hooks.**
+- With `LUNAFOLD_TEST_HOOKS=1`, `lunafold daemon` does not call `StartPower` (`power.StartIOKit`), so only `POST /v1/test/power` drives sleep and wake. The real Mac's sleep neither moves the test laptop nor is held by it.
+- `testHooks` reports `no_power_source`.
+
+Test: a daemon option test showing `StartPower` is not called when `TestHooks` is true.
+
+**N4 (app-runtime; machine for the contract row): local runner without installs or the owner's temp root.**
+- (a) machine.md §1.4/§1.7 IM-16: while `LUNAFOLD_ACP_AGENT_COMMAND` is set, the runner skips `claudeVersions.Prepare` (no `npm install`, no `npm --version`) and never starts the tool setup (agents.md §5). Today `runner.go` only logs `testAgentCommand` and wires `Prepare: r.versions.Prepare` unconditionally.
+- (b) With `LUNAFOLD_PROVIDER=local`, the rewrite Claude temp root is decided as follows. Today `internal/runtime/runner/paths.go:90` hard-codes `/tmp/claude-<uid>`, which on a developer Mac is the owner's own Claude Code temp root (for example `/private/tmp/claude-501`).
+  - It is `$CLAUDE_CODE_TMPDIR/claude-<uid>` when the runner's environment sets an absolute `CLAUDE_CODE_TMPDIR`, else `<LUNAFOLD_DATA>/tmp/claude-<uid>`.
+  - It covers `PathProfile.tmpRoot`, the `@@LF_TMP@@` target and where lazy temp files are materialized.
+  - Agents get `CLAUDE_CODE_TMPDIR` set to its parent.
+  - The machine.md §1.3 `local` bullet gains this sentence.
+- `testHooks` reports `local_runner` once (a) and (b) are in.
+
+Test: runner tests with an `InstallClaude` fake that fails when called while the primary laptop reports another version, and a layout test for the local temp root.
+
+**N5 (app-runtime): `lunafold version --json`.**
+- It prints one line `{"version": "<semver>", "testHooks": [...]}`.
+- With `LUNAFOLD_TEST_HOOKS=1` in its environment, `testHooks` lists the switches this binary honours, out of `power`, `network`, `secrets_dir`, `ca_file`, `no_power_source`, `local_runner`. Without the hooks it lists none.
+- It reads no config, Keychain or network.
+- `lunafold version` without the flag is unchanged.
+
+Test: CLI test for both cases. The harness side is `test/unit/binaries.test.ts`.
+
+**N6 (app-runtime, not blocking E2E): release wiring.** Release binaries need A1/A2 wired. Remove `cmd/lunafold/wire_stub.go` and the `lunafold_wire` tag once they build, or build releases with the tag. The harness passes the tag by default (`LUNAFOLD_E2E_GO_TAGS`).
+
+**N7 (app-runtime, SHOULD): full network loss.**
+- `POST /v1/test/network {"online": false}` today only calls `Node.WS.SetOnline(false)` (daemon/backend.go). It should also fail the daemon's HTTP calls to the router (routerapi and A1/A2 transfers) with a network error until `online: true`, so a "network loss" in the demo loop is complete.
+
+Test: a daemon test showing that a sync upload during offline fails and is retried after online.
+
+**R1 (router): provider factory. DONE** (router phase 2, `router/src/control/provider.ts` at 07:13). It calls `setProviderFactory(createProvider)` at module load and passes `localProviderUrl` (also part of the cache key). Verified by router.test.ts "starts and stops the machine through the local provider": `POST /v1/machine/start` → `POST /start` → the stand-in runs; `POST /v1/machine/stop {force: true}` → `POST /stop` → `stopped`.
+
+Note for the router: `start()` only calls the provider from `stopped` or `failed`. After a machine device socket has connected, a start answers 202 without a provider call, which is why the test runs before the enrollment test.
+
+**R2 (router): WebDAV GET hangs the Worker.** Every WebDAV GET of a non-empty file:
+- makes workerd log "The Workers runtime canceled this request because it detected that your Worker's code had hung and would never generate a response";
+- restarts the runtime, which drops every open connection (clients see `other side closed`).
+
+`GET /v1/ns/{ns}/file` and WebDAV HEAD of the same file work. The only difference in the body path is `router/src/webdav/get.ts:70` `withLength`. It pipes `openRead`'s body, which is already a `FixedLengthStream` of the same length fed in `waitUntil` (`router/src/worker/bytes.ts:103`), into a second `FixedLengthStream` through an unawaited `pipeTo(...).catch(() => undefined)`. Fix: return `result.body` as is when its length already matches (it always does for openRead), or hold the pipe with `waitUntil`.
+
+Test: router.test.ts "streams a file to a WebDAV GET and keeps serving" under workerd (fails today), plus a router test of the same path.
+
+machine, web, setup: no needs, apart from the machine.md sentence in N4(b).
+
+## Notes
+
+- CI runs the e2e job on ubuntu-24.04. There the daemon uses fsnotify and no IOKit; N1 still applies because go-keyring would use the Secret Service. The harness only uses portable `openssl`, `/bin/sh` and Node APIs.
+- A runner run as a local process on macOS reports `os: linux` in its User-Agent (machine role). Harmless for E2E.
+- Kept run directories contain only the run's own test tokens and keys, never real ones.
+- Left for phase 3:
+  - run both scenarios once B0, N1–N5 and R2 are in;
+  - tune the step timeouts (the default run must stay under 5 minutes; the demo loop is budgeted at about 1 minute when passing);
+  - fix what the logs show.

@@ -1,0 +1,88 @@
+// `npx lunafold@<version> init` (DESIGN §12, architecture.md §3.5): every step is idempotent and records its
+// progress in setup-state.json, so a re-run picks up where a run stopped.
+import type { Ctx } from "../context.ts";
+import { removeStaleTempDirs } from "../lib/temp.ts";
+import { appPassword, passkey } from "./passkey.ts";
+import { bootstrapOrRecover, recoverDeployment } from "./bootstrap.ts";
+import { bucket } from "./bucket.ts";
+import { cloudflareSignIn, spendingLimits } from "./cloudflare.ts";
+import { installBinary } from "./binary.ts";
+import { alwaysUseHttps, checkRouterVersion, deployRouter, waitForRouter } from "./deploy.ts";
+import { doctor, summary, wranglerLogout } from "./finish.ts";
+import { flyResources, flySecrets } from "./fly.ts";
+import { chooseFolder } from "./folder.ts";
+import { hooks, keychain, launchAgent, writeConfig } from "./laptop.ts";
+import { agentCredential, machineChoice } from "./machine-choice.ts";
+import { ownMachine } from "./own-machine.ts";
+import { acquireLock, checkPlatform, preflight } from "./preflight.ts";
+import { routerHost } from "./router-host.ts";
+
+export async function runInit(ctx: Ctx): Promise<void> {
+  const { io } = ctx;
+  if (ctx.dryRun) io.out.warn("Dry run: every step is printed, nothing is changed or contacted.");
+  if (ctx.opts.recover) io.out.warn("Recovery: new tokens for this deployment; every earlier device token, web session and app password stops working.");
+  checkPlatform(ctx);
+  await io.fs.mkdir(ctx.paths.dir, 0o700);
+  const unlock = ctx.dryRun ? null : await acquireLock(ctx);
+  let finished = false;
+  try {
+    io.out.step("Checking this Mac");
+    await preflight(ctx);
+    const binaryBefore = ctx.state.binary?.sha256;
+
+    io.out.step("1. Folder");
+    await chooseFolder(ctx);
+
+    io.out.step("2. Cloudflare");
+    await cloudflareSignIn(ctx);
+    await spendingLimits(ctx);
+    await routerHost(ctx);
+    await bucket(ctx);
+
+    io.out.step("3. Cloud machine");
+    await machineChoice(ctx);
+    await agentCredential(ctx);
+    await flyResources(ctx);
+
+    io.out.step("Laptop app");
+    await installBinary(ctx);
+    const binaryChanged = ctx.state.binary?.sha256 !== binaryBefore;
+
+    io.out.step("Router");
+    await deployRouter(ctx);
+    await alwaysUseHttps(ctx);
+    await waitForRouter(ctx);
+    await bootstrapOrRecover(ctx);
+    await checkRouterVersion(ctx);
+
+    const afterBootstrap = async (restart: boolean) => {
+      await keychain(ctx);
+      await flySecrets(ctx);
+      await ownMachine(ctx);
+      await writeConfig(ctx);
+      await hooks(ctx);
+      await launchAgent(ctx, { binaryChanged: binaryChanged || restart });
+    };
+    io.out.step("This Mac and the machine");
+    await afterBootstrap(false);
+
+    await passkey(ctx, async () => {
+      await recoverDeployment(ctx);
+      await afterBootstrap(true);
+    });
+    io.out.step("7. App password (optional)");
+    await appPassword(ctx);
+
+    await wranglerLogout(ctx);
+    finished = true;
+    await doctor(ctx);
+    summary(ctx);
+  } finally {
+    // A failed run still offers the logout of a login it made (SEC-14).
+    if (!finished) await wranglerLogout(ctx).catch(() => undefined);
+    if (!ctx.dryRun) {
+      await removeStaleTempDirs(io.fs, io.sys.tmpdir).catch(() => []);
+      await unlock?.();
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "ceremonyId": "cer_01m9zm50nr1avr1fbabceqxvvg",
+  "optionsJSON": {
+    "rp": { "name": "Lunafold", "id": "lunafold.example.com" },
+    "user": { "id": "ZGVwXzAxbTFrZDMzeThoa2h5ZTdxcmNkZWpxd2tz", "name": "owner", "displayName": "Lunafold owner" },
+    "challenge": "Q2hhbGxlbmdlRVhBTVBMRWNoYWxsZW5nZUVYQU1QTEU",
+    "pubKeyCredParams": [
+      { "alg": -7, "type": "public-key" },
+      { "alg": -257, "type": "public-key" }
+    ],
+    "timeout": 120000,
+    "excludeCredentials": [],
+    "authenticatorSelection": { "residentKey": "required", "userVerification": "required" },
+    "attestation": "none"
+  }
+}

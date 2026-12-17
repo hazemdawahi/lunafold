@@ -1,0 +1,476 @@
+# Configuration, local control socket, Worker config, and the defaults table
+
+Protocol v1. Owner: contracts phase. Implemented by: A3 (laptop config, control socket, Keychain), A1/A2 (read their
+values), B1 (Worker config, settings), C1 (machine env), C2 (writes everything at setup). Every timer, threshold, cap and
+limit used anywhere in Lunafold is defined in **§9 Defaults** and nowhere else; other files refer to these names.
+
+## 1. Laptop config file `~/.lunafold/config.json`
+
+- Directory `~/.lunafold/` mode 0700; file mode 0600; UTF-8 JSON; written atomically (temp file + rename) by `npx lunafold
+  init` (C2) and by `lunafold` CLI subcommands (A3). Readers ignore unknown fields; a writer that rewrites the file keeps
+  the unknown fields it read (a newer version may have written them).
+- Holds **no secrets**. Secrets live in the macOS Keychain (§2).
+
+| Field | Type | Req | Allowed values / format | Notes |
+|---|---|---|---|---|
+| `version` | integer | yes | `1` | File format version. |
+| `routerUrl` | string | yes | `https://<host>` (no trailing `/`) | The router origin (workers.dev or custom domain). |
+| `deploymentId` | string | yes | `dep_<ulid>` | From `POST /v1/bootstrap`. |
+| `deviceId` | string | yes | `dev_<ulid>` | This laptop's device id. |
+| `deviceName` | string | yes | 1–32 chars `[A-Za-z0-9 _-]` | Used in conflict-copy names. |
+| `spaces` | array of LocalSpace | yes | 1+ entries (v1 creates one) | |
+| `spaces[].spaceId` | string | yes | `spc_<ulid>` | |
+| `spaces[].path` | string | yes | absolute path, as typed by the user (not resolved) | The device also records `realpath` at runtime. |
+| `spaces[].name` | string | yes | 1–64 chars | Display name; equals the router's `Space.name`. |
+| `spaces[].neverSyncOverrides` | array of string | no | ≤ 100 gitignore patterns | Paths on the never-synced list (state.md §10.3) this laptop uploads anyway, as puts with `neverSyncOverride: true`. Changed only by `lunafold spaces allow-secret <space> <pattern>`, which lists the matching files and asks to confirm (SEC-7). Never a router setting. |
+| `agents` | object | yes | keys: agent kinds (`claude`) | |
+| `agents.claude.enabled` | boolean | yes | | |
+| `agents.claude.executable` | string \| null | no | absolute path | Override for the `claude` CLI; default: first `claude` on `PATH`. Exported to the ACP adapter as `CLAUDE_CODE_EXECUTABLE`. |
+| `agents.claude.configDir` | string \| null | no | absolute path | Mirrors `CLAUDE_CONFIG_DIR` if the user sets it; default `~/.claude`. |
+| `agents.claude.acpAdapter` | string | yes | `@agentclientprotocol/claude-agent-acp@0.118.1` | Exact pinned npm spec (see agents.md §2). |
+| `plan` | string | yes | `free` \| `paid` | Cloudflare Workers plan; selects plan caps (§9). |
+| `logLevel` | string | no | `debug` \| `info` \| `warn` \| `error`; default `info` | |
+| `hooks.installed` | boolean | no | | Set by `lunafold hooks install`. |
+| `remoteSessionModes` | array of string | no | agent mode ids; default `DEFAULT_REMOTE_SESSION_MODES` = `["default", "acceptEdits", "plan"]` | Modes this laptop accepts for sessions created or prompted from the web; other modes → `session.error {mode_not_allowed}` (SEC-6). Changed only on the laptop. |
+| `overrides` | object | no | keys = defaults names from §9 marked "laptop-overridable" | Local overrides; unknown keys ignored with a warning. |
+
+Other files in `~/.lunafold/` (all 0600 unless noted):
+
+| Path | Owner | Content |
+|---|---|---|
+| `run/daemon.sock` (dir `run/` 0700) | A3 | Control socket (§3). |
+| `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
+| `logs/daemon.log` | A3 | JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept. |
+| `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. |
+| `setup-state.json` | C2 | Non-secret progress of `npx lunafold init` for idempotent re-runs (setup.md not needed: fields are private to C2). |
+| `machine-setup.sh` | owner | Optional script run on the cloud machine at first boot (agents.md §5, machine.md §1.7). |
+| `machine.env` | C2 | Own-machine mode only, on the remote host, mode 0600 (machine.md §6). Never on the laptop. |
+
+## 2. Keychain items (macOS, laptop)
+
+Generic passwords, service `lunafold`, read and written by A3 through zalando/go-keyring, which runs
+`/usr/bin/security`. macOS trusts the application that created an item, here `/usr/bin/security`, so **any process
+of the user can read these items without a prompt** (SEC-4; verified in go-keyring v0.2.9 and `man security`). The
+laptop's same-user boundary is not a security boundary (any such process can also drive the control socket, §3).
+Therefore the Keychain holds only the laptop's device token: admin tokens live only in memory (auth.md §4) and Fly
+tokens are never stored on the laptop (machine.md §3). C2 never touches the Keychain itself: it runs
+`lunafold keychain set device-token` with the secret on stdin (never as an argument). Restricting the item to the
+code-signed `lunafold` binary (Security framework trusted-application list) is an open question: it needs a stable code
+signature (DECISIONS.md open questions).
+
+| Account | Content | Written by | Read by |
+|---|---|---|---|
+| `device-token` | this laptop's device token `lfd_…` | C2 (bootstrap, through `lunafold keychain set`), A3 (rotation) | A3 daemon and CLI |
+
+## 3. Local daemon control socket
+
+- Transport: HTTP/1.1 over the Unix socket `~/.lunafold/run/daemon.sock` (0600, dir 0700). The daemon checks the peer uid
+  (`getpeereid`/`SO_PEERCRED`) equals its own uid, else closes the connection. No other auth.
+- JSON bodies (`Content-Type: application/json`, at most `controlBodyMaxBytes`, else `413 too_large`), errors use the
+  router error body (files-api.md §3) with codes from the same catalog. Paths start with `/v1`. Readers ignore unknown
+  fields.
+- Callers: the CLI (`lunafold …`), `lunafold hook <Event>` (Claude Code hooks), the PTY wrapper (`lunafold claude`), the
+  tray. All are the same binary.
+
+| Method and path | Caller | Request | Response | Semantics |
+|---|---|---|---|---|
+| `GET /v1/status` | CLI, tray | — | `DaemonStatus` (below) | Snapshot. |
+| `GET /v1/events` | tray, CLI `status --watch` | — | `text/event-stream`; events `status` (data = DaemonStatus) | Pushed on change, at most every `deviceStatusMinIntervalMs`. |
+| `PUT /v1/mode` | CLI, tray | `{ "mode": "auto"\|"laptop"\|"cloud" }` | `ModeResponse` `{ "mode", "changedAt" }` (the router's answer, files-api.md §14) | Forwards `PUT /v1/mode` to the router with the device token. |
+| `GET /v1/sessions` | CLI | — | `{ "sessions": [SessionSummary] }` (stream.md §7.1) | Router view merged with local attachment info. |
+| `POST /v1/hooks/{Event}` | `lunafold hook <Event>` | the raw hook input JSON Claude Code wrote to the hook's stdin | `HookReply` (below) | `Event` is the Claude hook event name (agents.md §4). |
+| `POST /v1/wrapper` | `lunafold claude` | `WrapperHello` (below) | `{ "wrapperId": "wrp_<ulid>" }` | Registers a PTY wrapper. With a `sessionId` (`--resume`), the daemon first asks the router for the lease (`lease.request {local_resume}`): `409 lease_held` and `409 mode_forbids` come back as the error body (the wrapper then offers bring-back, agents.md §4.5); `404 session_not_found` registers the wrapper anyway (a session the router does not know yet). |
+| `GET /v1/wrapper/{wrapperId}/events` | wrapper | — | `text/event-stream` of WrapperEvent (below) | Long-lived; the wrapper reconnects on EOF. |
+| `POST /v1/wrapper/{wrapperId}/state` | wrapper | `{ "sessionId": string\|null, "childPid": int, "state": "started"\|"exited", "exitCode": int\|null }` | `204` | Child `claude` lifecycle. |
+| `DELETE /v1/wrapper/{wrapperId}` | wrapper | — | `204` | Wrapper exiting. |
+| `POST /v1/sync/flush` | CLI, A3 internal tests | `{ "namespace": string\|null }` | `{ "heads": { "<ns>": seq } }` | Uploads everything pending, returns the reached commit seqs. |
+| `POST /v1/sync/pause`, `POST /v1/sync/resume` | CLI, tray | `{ "spaceId": string\|null }` | `204` | Pause or resume syncing (all spaces when null). |
+| `POST /v1/sync/rescan` | CLI | `{ "spaceId": string\|null }` | `204` | Full rescan now. |
+| `POST /v1/sync/reject` (SHOULD) | CLI `lunafold sync reject <confirmationId>` | `GuardRejectRequest { "confirmationId" }` | `GuardRejectResponse { "guard" }` (files-api.md §8.8) | Rejects a guard held for this laptop's own commit (`POST /v1/guards/{id}/reject` with the device token); the syncer then restores the paths. |
+| `GET /v1/review` | CLI `lunafold review` | — | `ReviewList { "items": [ReviewItem] }` | Remote changes held for review on this laptop (state.md §10.1, §10.4). `ReviewItem` = `{ "namespace", "path", "kind": "protected"\|"rules", "writer": string (device id or name of the writing principal), "seq": int, "deleted": bool }`. |
+| `POST /v1/review` | CLI `lunafold review accept\|reject <namespace> <path>` | `ReviewDecision { "namespace", "path", "accept": bool }` | `204` | `accept` applies the held change; otherwise this laptop's version is committed over it. `404 not_found` when nothing is held for the path. |
+| `POST /v1/doctor` | CLI `lunafold doctor` | — | `{ "checks": [ { "id": string, "ok": bool, "severity": "info"\|"warn"\|"error", "message": string, "fix": string\|null } ] }` | See agents.md §4.6 for hook checks. `lunafold doctor` exits 1 when a check with `ok: false` has severity `error`, else 0 (setup reads the exit status). |
+| `POST /v1/test/power`, `POST /v1/test/network` | E2E tests only | `{ "event": "will_sleep"\|"will_shutdown"\|"did_wake"\|"dark_wake" }` / `{ "online": bool }` | `204` | Simulated power and network events. Served only when the daemon runs with `LUNAFOLD_TEST_HOOKS=1` (never set by setup); otherwise `404 not_found`. |
+| `POST /v1/shutdown` | CLI `lunafold daemon stop` | — | `202` | Graceful: flush, release leases (`continue` per handoff.md §3), exit 0. |
+
+Test hooks (the E2E harness only; setup never sets them): with `LUNAFOLD_TEST_HOOKS=1` the binary keeps its secrets
+in files under the absolute directory `LUNAFOLD_TEST_SECRETS_DIR` instead of the login Keychain (the runner reads no
+secret store and may run without it; its store then refuses every access), trusts the PEM certificates in
+`LUNAFOLD_TEST_CA_FILE` besides the system roots, serves the test routes above, uses no IOKit power source, and lets
+`POST /v1/test/network {online: false}` fail every router HTTP call; `lunafold version --json` lists `testHooks` only
+then. Without `LUNAFOLD_TEST_HOOKS=1` the other two variables are ignored with a warning.
+
+`DaemonStatus`: `{ "version": string, "deviceId": string, "router": { "connected": bool, "lastConnectedAt": int\|null,
+"lastError": ErrorBody\|null }, "mode": "auto"\|"laptop"\|"cloud"\|null, "awake": bool, "spaces": [ { "spaceId", "path",
+"state": SyncState, "pendingUploads": int, "pendingDownloads": int, "lastSyncAt": int\|null } ], "leases": [ { "sessionId",
+"epoch": int, "expiresAt": int } ], "guards": [LocalGuard] }` where `SyncState` = `idle`\|`syncing`\|`paused`\|
+`paused_root_missing`\|`guard_pending`\|`error` and `LocalGuard` = `{ "spaceId", "reason": "root_missing"\|"batch_threshold"\|
+GuardReason, "deleteCount": int, "confirmationId": string\|null }`: `root_missing` and `batch_threshold` are held on this
+laptop (`confirmationId` null); a guard the router holds for this laptop's commit carries the router's `GuardReason`
+(`server_threshold`, `client_batch_threshold`, `mass_change`, `recent_other_writer`, state.md §9) and its
+`confirmationId`.
+
+`HookReply`: `{ "exitCode": 0\|2, "stdout": string\|null, "stderr": string\|null }`. `lunafold hook` writes `stdout`
+verbatim (must be one JSON object or empty), writes `stderr`, and exits with `exitCode`. If the daemon is unreachable or
+does not answer within the event's budget (agents.md §4.3), `lunafold hook` exits 0 with no output (**fail-open**).
+
+`WrapperHello`: `{ "pid": int, "tty": string\|null, "cwd": string (absolute), "argv": [string], "sessionId": string\|null }`
+(`sessionId` known when started with `--resume <id>`).
+
+`WrapperEvent` (SSE `event:` name → `data:` JSON):
+
+| Event | Data | Wrapper action |
+|---|---|---|
+| `session` | `{ "sessionId": string }` | The daemon matched the child's session (from SessionStart hook). |
+| `lease_lost` | `{ "sessionId", "holder": "laptop"\|"machine", "holderName": string, "reason": string }` | Show banner; if a turn is running, send interrupt (Esc then SIGINT after 2 s) to the child; do not kill the child. |
+| `restart` | `{ "sessionId", "args": [string], "prompt": string\|null }` | Terminate the child (SIGTERM, wait `agentExitWaitMs`, SIGKILL) and start `claude` with `args` (always `--resume <id>`), passing `prompt` as the trailing positional argument when non-null (`claude -r <id> "<prompt>"`, CC cli-reference). |
+| `interrupt` | `{ "sessionId" }` | Interrupt the running turn (graceful sleep, bring-back to cloud). |
+| `stop` | `WrapperStopEvent { "sessionId", "reason": "kind_switch"\|"lease_lost"\|"stale" }` | End the child (SIGTERM to its process group, SIGKILL after `agentExitWaitMs`), print the guard text, keep the terminal; a later `restart` starts it again (CR-5, agents.md §4.4). |
+| `banner` | `{ "text": string, "level": "info"\|"warn" }` | Print above the TUI (between child output frames). |
+| `inject_prompt` | `{ "sessionId", "promptId", "text": string }` | COULD: type the prompt into an idle TUI, then POST state. |
+
+## 4. Worker bindings, vars and secrets (router, B1)
+
+Names are exact. B1 reads them; C2 writes them; B3 and B2 never read env directly (B3 gets plan caps through
+`FilesService`, B2 through `GET /v1/status`).
+
+| Name | Kind | Type / values | Req | Meaning |
+|---|---|---|---|---|
+| `CONTROL` | Durable Object namespace binding | class `Control`, SQLite-backed | yes | The single DO; always addressed as `env.CONTROL.getByName("control")`. |
+| `BUCKET` | R2 bucket binding | | when `LUNAFOLD_STORAGE=r2` | Blob storage. |
+| `ASSETS` | static assets binding | | yes | The web page build (B2). |
+| `LUNAFOLD_PLAN` | var | `free` \| `paid` | yes | Selects plan caps (§9). |
+| `LUNAFOLD_ORIGIN` | var | `https://<host>` | yes | Expected `Origin`; WebAuthn `expectedOrigin`. |
+| `LUNAFOLD_RP_ID` | var | the router host name | yes | WebAuthn RP ID (auth.md §2). |
+| `LUNAFOLD_STORAGE` | var | `r2` \| `s3` | yes | |
+| `LUNAFOLD_MACHINE_PROVIDER` | var | `fly` \| `own` \| `local` \| `none` | yes | `local`: E2E tests only (machine.md §5). The machine lifecycle takes the provider kind from this var only; the bootstrap body's `machine.provider` decides only which machine device, token or enrollment code bootstrap creates. |
+| `LUNAFOLD_MACHINE_IMAGE` | var | image reference with digest, `<repository>:<version>@sha256:<64 hex>` | if provider `fly` or `own` | The expected machine image (SEC-12, machine.md §1.1): `image.reference` of `release-digests.json` (dev mode: the `--image` value). At every runner `hello` the router compares it with `ProviderStatus.image` by digest (`sameImage`, contracts/ts/src/machine-provider.ts); a mismatch raises status warning `security_event {event: "machine_image_mismatch", expected, actual}`. Unset, or a provider that reports no image (an own machine), → no comparison. |
+| `LUNAFOLD_ZONE_BODY_LIMIT_BYTES` | var | integer string | no | Zone request-body limit when on a Business/Enterprise custom domain; default `100000000`. |
+| `LUNAFOLD_WEBDAV_PUT_MAX_BYTES` | var | integer string | no | Overrides `webdavPutMaxBytes`; must be ≤ the zone body limit. |
+| `FLY_APP_NAME` | var | Fly app name | if provider `fly` | |
+| `FLY_MACHINE_ID` | var | Fly machine id | if provider `fly` | |
+| `FLY_REGION` | var | region code | if provider `fly` | Informational. |
+| `FLY_PLAN` | var | `free` \| `paid` | if provider `fly` | Asked at setup; `free` makes `medium`/`large` unavailable (machine.md §3.5). Unset → `paid`. |
+| `LOCAL_PROVIDER_URL` | var | `http://127.0.0.1:<port>` | if provider `local` | E2E only (machine.md §5); the router passes it to `createProvider` as `ProviderConfig.localProviderUrl`. |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION` | vars | | if storage `s3` | aws4fetch target (`region` `auto` for R2's S3 API). |
+| `LUNAFOLD_BOOTSTRAP_SHA256` | secret | 64 lowercase hex | yes | SHA-256 of the one-time bootstrap token (auth.md §6). |
+| `FLY_API_TOKEN` | secret | `FlyV1 fm2_…` app-scoped deploy token | if provider `fly` | Sent verbatim as `Authorization`. |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | secrets | | if storage `s3` | |
+
+Wrangler config template (C2 generates `wrangler.json` from it; `<…>` are filled in; Paid-only keys are omitted on Free):
+
+```jsonc
+{
+  "name": "<workerName>",                       // default "lunafold"; ≤ 63 chars [a-z0-9-]
+  "main": "worker.js",                          // prebuilt bundle shipped in the npm package
+  "no_bundle": true,
+  "find_additional_modules": false,             // with no_bundle, never upload the files next to main as modules
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat"],     // node:zlib crc32 for WebDAV ingest (webdav.md §8)
+  "account_id": "<accountId>",
+  "workers_dev": true,
+  "preview_urls": false,
+  "routes": [],                                  // custom domain: [{ "pattern": "<host>", "custom_domain": true }]
+  "durable_objects": { "bindings": [{ "name": "CONTROL", "class_name": "Control" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Control"] }],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "<bucketName>" }],
+  "assets": {
+    "directory": "./web",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/v1/*", "/dav", "/dav/*", "/share-target"]
+  },
+  "vars": {
+    "LUNAFOLD_PLAN": "<free|paid>",
+    "LUNAFOLD_ORIGIN": "https://<host>",
+    "LUNAFOLD_RP_ID": "<host>",
+    "LUNAFOLD_STORAGE": "r2",
+    "LUNAFOLD_MACHINE_PROVIDER": "<fly|own|none>",
+    "FLY_APP_NAME": "<app>", "FLY_MACHINE_ID": "<machineId>", "FLY_REGION": "<region>", "FLY_PLAN": "<free|paid>",
+    "LUNAFOLD_MACHINE_IMAGE": "<repository>:<version>@sha256:<digest>"   // fly and own
+  },
+  "secrets": { "required": ["LUNAFOLD_BOOTSTRAP_SHA256"] },   // + "FLY_API_TOKEN" when provider is fly
+  "limits": { "cpu_ms": 60000, "subrequests": 50000 },        // Paid only (§9 workerCpuMs, workerSubrequests)
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }   // SEC-24: no URLs or headers in Workers Logs
+}
+```
+
+Deploy: `wrangler deploy --config <file> --secrets-file <temp JSON>`; upgrades add
+`--durable-objects-code-update-mode immediate`. `_headers` in the assets directory sets the app-shell security headers
+(auth.md §9); Worker responses set the same headers in code.
+
+- **Bundle and version**: the release job builds `worker.js` in `router/` with `wrangler deploy --dry-run --outdir dist
+  --define LUNAFOLD_ROUTER_VERSION:'"<version>"'` (the one semver of architecture.md §4.2); the router reports that
+  global as `routerVersion` and `HealthResponse.version`, and `0.0.0-dev` when it is not defined (tests, `wrangler dev`).
+- **Development config**: `router/wrangler.json` (development and tests only) differs from the template on purpose:
+  `main: "src/index.ts"` with wrangler's bundling, `assets.directory: "./web/dist"` (B2's build output), no
+  `account_id`, local bucket name, vars for `localhost`.
+
+- **Secrets file** (SEC-25): it lives in a fresh mode-0700 `mkdtemp` directory outside the repo, mode 0600, is deleted
+  in `finally`, and setup removes stale `lunafold-secrets-*` directories at start. B1 logs per the logging rule of
+  machine.md §1.8.
+- **Cloudflare credential** (SEC-14): setup runs wrangler with `CLOUDFLARE_AUTH_USE_KEYRING=true` (the pinned wrangler
+  4.175.0 has it, cloudflare.md §5, and accepts only `true`/`false`; with it, wrangler moves an existing plaintext login
+  into its encrypted store, so setup tells the owner to run `npx wrangler auth keyring enable` for their own wrangler)
+  or with a scoped API token held only in memory; on macOS the store's key is in the login keychain, readable without a
+  prompt by any program running as the owner (security-supply S-4), so at the end setup asks whether to stay signed
+  in, for a login it made (default: `wrangler logout`) and for one that existed before (default: stay), and says who
+  can read it; the credential never enters
+  `setup-state.json`. Setup asserts that the bucket has no public access (no r2.dev URL, no custom domain) and, in `s3`
+  storage mode, uses an R2 API token limited to object read and write on that one bucket.
+- **Spending limits** (SEC-10, SEC-11): setup tells the owner to set the Cloudflare Workers/Durable Objects spending
+  limits and a Fly spending alert, prints the dashboard links and asks for a confirmation (whether either can be set
+  through an API is not verified).
+- **HTTPS** (SEC-23): with a custom domain, setup turns on the zone's "Always Use HTTPS".
+
+## 5. Cloud machine environment
+
+Defined in machine.md §1.4 (names, types, required, secret or not). Summary of names: `LUNAFOLD_ROUTER_URL`,
+`LUNAFOLD_MACHINE_TOKEN` (secret) or `LUNAFOLD_ENROLL_CODE`, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` (secret,
+exactly one), `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PROVIDER`, `LUNAFOLD_IDLE_EXIT`, `LUNAFOLD_DATA`,
+`LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`, and for tests only `LUNAFOLD_ACP_AGENT_COMMAND` (IM-16).
+
+## 6. Deployment settings (router, owner-editable)
+
+Stored in the DO; read with `GET /v1/settings`, changed with `PATCH /v1/settings` (files-api.md §14). Sent to devices in
+`welcome` and `settings.changed` (stream.md §6).
+
+| Field | Type | Default | Allowed |
+|---|---|---|---|
+| `mode` | string | `auto` | `auto` \| `laptop` \| `cloud` (changed through `PUT /v1/mode`, not PATCH) |
+| `pathMode` | string | `mirror` | `mirror` \| `rewrite` (applies at the next machine start) |
+| `sessionRecentDays` | integer | §9 | 1–365 |
+| `massDeleteMinFiles` | integer | §9 | 1–100000 |
+| `massDeletePercent` | integer | §9 | 1–100 |
+| `historyRetentionDays` | integer | §9 | 1–365 |
+| `webdavLockTimeoutDefaultS` | integer | §9 | 1–`webdavLockTimeoutMaxS` |
+| `storageBudgetBytes` | integer | §9 | 1073741824–1099511627776; bucket budget (files-api.md §3.3) |
+| `awaitingInputMaxS` | integer | §9 | 60–86400; an unanswered permission/elicitation is cancelled after this (modes.md §11) |
+| `turnMaxDurationS` | integer | §9 | 300–86400; a cloud turn running longer is cancelled (modes.md §11) |
+| `machineDailyRunMaxS` | integer | §9 | 0 (no limit) or 600–86400; machine run time per UTC day (modes.md §11) |
+| `apiSpendDailyMaxUsd` | integer | §9 | 0 (no limit) or 1–10000; reported API cost per UTC day, only for `api_key` billing (modes.md §11) |
+| `machineSize` | string | `small` | a `SizeOption.id` (machine.md §2) (changed through `POST /v1/machine/resize`) |
+| `machineRegion` | string \| null | the Worker var `FLY_REGION`, else null | Fly region code (informational; setup sets it through `FLY_REGION`, an admin token cannot PATCH settings); null without a Fly machine |
+
+## 7. Setup outputs (C2 writes, everyone else reads)
+
+| Output | Where | Notes |
+|---|---|---|
+| R2 bucket `lunafold-<rand6>` | Cloudflare account | `<rand6>` = 6 chars `[a-z0-9]`. |
+| Worker `<workerName>` + DO `Control` + assets | Cloudflare | URL `https://<workerName>.<subdomain>.workers.dev` or custom domain. |
+| Worker secrets/vars | Cloudflare | §4. |
+| Bootstrap result | router | `deploymentId`, laptop device + token, machine device + token or enrollment code, admin token, the first space. |
+| Fly app `lunafold-<rand6>`, machine `lunafold-runner`, volume `lunafold_data` (`flyVolumeSizeGb`) | Fly | machine.md §3; machine created with `skip_launch: true`. |
+| Fly app secrets | Fly | `LUNAFOLD_MACHINE_TOKEN`, exactly one agent credential, `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. |
+| Own machine: container `lunafold-machine` | owner's Linux host | machine.md §6. |
+| `~/.lunafold/config.json` | laptop | §1. |
+| Keychain items | laptop | §2. |
+| launchd agent `~/Library/LaunchAgents/com.github.hazemdawahi.lunafold.plist` | laptop | Label `com.github.hazemdawahi.lunafold`; runs `lunafold daemon`; `KeepAlive` true; logs to `~/.lunafold/logs/`; `EnvironmentVariables`: `PATH` = `~/.lunafold/bin` followed by the owner's `PATH` at setup time (the daemon finds `claude` and `node` through it), and `CLAUDE_CONFIG_DIR` when the owner has it set. |
+| Claude Code hooks | `~/.claude/settings.json` | agents.md §4.2. |
+| Passkey registration link + QR | terminal | `https://<host>/setup#code=<setupCode>` (auth.md §3). |
+| App password (optional step 7) | terminal (shown once) | WebDAV URL `https://<host>/dav/`, username `lunafold`, suggested apps (webdav.md §11). |
+
+## 8. Naming of plan caps
+
+`plan` = `free` or `paid` (Cloudflare Workers plan). Rows in §9 with a value in the "Free" column use that value when
+`LUNAFOLD_PLAN=free`. The router reports the effective caps as `Caps` in `GET /v1/status` and `welcome`:
+`{ "plan": "free"|"paid", "webdavPutMaxBytes": int, "downloadMaxChunkReads": int, "zipMaxChunkReads": int,
+"blobBatchMaxCount": int, "blobMissingQueryMax": int, "workerCpuMs": int }`.
+
+## 9. Defaults (the one table)
+
+"Kind": **L** = Lunafold default (code constant), **S** = owner setting (§6), **O** = laptop-overridable (§1
+`overrides`), **P** = platform limit (fact, not configurable; source cited). Units are in the name suffix: `Ms`
+milliseconds, `S` seconds, `Days`, `Hours`, `Bytes`, `Gb` (decimal GB for Fly volumes). Where "Free" is empty, the value is
+the same on both plans.
+
+| Group | Name | Value | Free | Kind | Used by | Source / note |
+|---|---|---|---|---|---|---|
+| presence | `deviceHeartbeatIntervalMs` | 10000 | | L | A3 | DESIGN §15 |
+| presence | `viewerHeartbeatIntervalMs` | 25000 | | L | B2 | auto-response, costs nothing |
+| presence | `offlineAfterMs` | 30000 | | L | B1 | DESIGN §15 |
+| presence | `wsCloseGraceMs` | 20000 | | L | B1 | DESIGN §15 |
+| presence | `presenceCheckIntervalMs` | 10000 | | L | B1 | minimum spacing of DO alarms; the alarm is set to the earliest stored deadline (stream.md §2.6), never later than this while any lease exists or any session needs a runner |
+| presence | `deviceStatusMinIntervalMs` | 5000 | | L | A3 | min gap between `device.status` messages |
+| websocket | `wsMessageMaxBytes` | 1048576 | | L | all | DESIGN §8 (platform max 33554432) |
+| websocket | `wsMaxInFlight` | 8 | | L | A3 | unacked device→router messages |
+| websocket | `ackTimeoutMs` | 15000 | | L | A3, B1 | no ack → resend after reconnect |
+| websocket | `reconnectBaseMs` | 1000 | | L | A3, B2 | full-jitter backoff |
+| websocket | `reconnectFactor` | 2 | | L | A3, B2 | |
+| websocket | `reconnectMaxMs` | 30000 | | L | A3, B2 | |
+| websocket | `reconnectResetAfterMs` | 60000 | | L | A3, B2 | a connection that lived this long resets the backoff |
+| websocket | `viewerSocketsMax` | 32 | | L | B1 | per deployment; oldest closed with 4409 |
+| websocket | `viewerMaxSessionSubscriptions` | 64 | | L | B1 | `session.subscribe` per viewer socket; more → `rate_limited` |
+| websocket | `sessionsChangedPageMax` | 200 | | L | B1 | summaries per `sessions.changed` message; more are split |
+| websocket | `closeReasonMaxBytes` | 123 | | P | B1 | Cloudflare WebSockets |
+| lease | `leaseTtlMs` | 60000 | | L | B1, A3 | DESIGN §15 |
+| lease | `leaseRenewIntervalMs` | 20000 | | L | A3 | explicit `lease.renew` (D-11) |
+| lease | `selfFenceMarginMs` | 15000 | | L | A3 | self-fence at `leaseTtlMs − selfFenceMarginMs` = 45000 after the last acknowledged renew was sent |
+| lease | `leaseGrantAckTimeoutMs` | 10000 | | L | B1 | grant not acked → re-evaluate |
+| lease | `leaseIdleReleaseMs` | 30000 | | L | A3 | holder releases an idle session with an empty queue |
+| lease | `revokeDeadlineMs` | 30000 | | L | B1 | after `lease.revoke`, the DO waits this long, then treats the lease as expired (modes.md §5.6) |
+| handoff | `sleepFlushBudgetMs` | 20000 | | L | A3 | DESIGN §15 |
+| handoff | `acpCancelWaitMs` | 5000 | | L | A3 | wait for `stopReason: cancelled` |
+| handoff | `agentExitWaitMs` | 5000 | | L | A3 | then SIGKILL the process group (acp.md #1011) |
+| handoff | `continuationDetectMs` | 5000 | | L | A3 | wait for a built-in continuation before sending Lunafold's prompt |
+| handoff | `resumeRetryCount` | 3 | | L | A3 | ACP `-32002` → sync, retry |
+| handoff | `resumeRetryDelayMs` | 2000 | | L | A3 | |
+| handoff | `handoffSyncStallMs` | 60000 | | L | A1, A2, A3 | new holder: no download progress towards `resumeFrom` for this long → `sync_timeout` (handoff.md §2.2); also the longest wait for `.git/index.lock` during a handoff flush |
+| machine | `machineStartTimeoutMs` | 90000 | | L | B1 | start → runner `hello` |
+| machine | `machineStartRetryDelaysMs` | [5000, 15000, 45000] | | L | B1 | then `paused(machine_start_failed)` |
+| machine | `idleExitS` | 600 | | L | C1, A3 | own machine: 0 (no idle exit) |
+| machine | `machineStopTimeoutS` | 30 | | L | C1 | Fly `stop_config` SIGTERM timeout (max 300) |
+| machine | `flyRestartMaxRetries` | 3 | | L | C1 | restart policy `on-failure` |
+| machine | `flyWaitTimeoutS` | 60 | | P | C1 | Fly `wait` max |
+| machine | `flyActionRateLimitPerS` | 1 | | P | C1 | Fly: 1 req/s per action per machine (burst 3) |
+| machine | `flyVolumeSizeGb` | 10 | | L | C2 | DESIGN §16.13 |
+| machine | `flyFreeVolumeMaxGb` | 5 | | P | C2 | Fly Free plan volume limit (research fly.md §1.8); applies when `FLY_PLAN` is `free` |
+| machine | `runnerHealthIntervalMs` | 10000 | | L | A3 | health file refresh |
+| machine | `claudeInstallTimeoutMs` | 300000 | | L | A3 | installing the laptop's Claude Code version on the machine |
+| machine | `claudeVersionsKept` | 3 | | L | A3 | runtime-installed Claude Code versions kept under `/data/claude` |
+| machine | `machineBlobCacheMaxPercent` | 60 | | L | A3 | blob cache share of the `/data` volume (LRU eviction) |
+| machine | `machineSpaceMaxPercent` | 40 | | L | A1, A3 | a space whose size exceeds this share of the free space of the filesystem holding the trees (the rootfs on Fly) is not materialized: its sessions get `paused(space_too_large)` (machine.md §1.3) |
+| machine | `flyTokenExpiryHours` | 8760 | | L | C2 | explicit expiry of the Fly token stored in the Worker (machine.md §3) |
+| machine | `logMaxBytes` | 10485760 | | L | A3 | log file rotation size (daemon and runner) |
+| machine | `logFilesKept` | 5 | | L | A3 | rotated files kept per log |
+| machine | `localProviderPollMs` | 1000 | | L | C1 | the local provider follows `starting`/`stopping` with `GET /status` at this interval, within the operation's deadline (machine.md §5) |
+| sync | `fileSyncDebounceMs` | 2000 | | O | A1 | DESIGN §15 |
+| sync | `transcriptSyncDebounceMs` | 1000 | | O | A2 | immediate at turn end and before a handoff |
+| sync | `fullRescanIntervalS` | 3600 | | O | A1 | catches missed FS events |
+| sync | `massDeleteMinFiles` | 50 | | S | A1, B1 | DESIGN §15 |
+| sync | `massDeletePercent` | 30 | | S | A1, B1 | threshold = max(`massDeleteMinFiles`, ceil(`massDeletePercent` % of tracked files)) |
+| sync | `massDeleteWindowMs` | 600000 | | L | B1 | sliding window of the server guard per (namespace, principal) (state.md §9) |
+| sync | `massChangeWindowMs` | 600000 | | L | B1 | sliding window of the overwrite guard for web, app-password and machine writers (state.md §9) |
+| sync | `guardConfirmationTtlDays` | 7 | | L | B1 | |
+| sync | `uploadConcurrency` | 4 | | O | A1, B2 | parallel blob PUTs; devices also use it for parallel blob downloads |
+| sync | `gitLockRetryMs` | 2000 | | L | A1 | re-check `index.lock` |
+| sync | `gitLockMaxWaitMs` | 600000 | | L | A1 | then report `git_locked` |
+| sync | `sessionRecentDays` | 14 | | S | A2 | DESIGN §16.7 |
+| sync | `sessionLazyWarnBytes` | 524288000 | | L | A2 | warn before uploading a session's lazy set above this |
+| storage | `maxFileBytes` | 5368709120 | | L | A1, B1, B2 | DESIGN §15 |
+| storage | `chunkMaxBytes` | 4194304 | | L | all writers, B1 | also the blob size cap |
+| storage | `singleChunkMaxBytes` | 1048576 | | L | all writers | files ≤ this are one chunk; larger files use fixed `workerChunkBytes` chunks (state.md §2.3, D-76) |
+| storage | `workerChunkBytes` | 4194304 | | L | all writers | fixed-size chunking (the only chunking profile) |
+| storage | `commitMaxChanges` | 1000 | | L | B1 | per commit |
+| storage | `commitMaxAffectedEntries` | 10000 | | L | B1 | incl. recursive move/copy/delete/restore |
+| storage | `commitBodyMaxBytes` | 8388608 | | L | B1 | |
+| storage | `jsonBodyMaxBytes` | 1048576 | | L | B1 | every other JSON request body (files-api.md §1); above → `413 too_large` |
+| storage | `idempotencyTtlMs` | 86400000 | | L | B1 | |
+| storage | `blobMissingQueryMax` | 1000 | 900 | L | B1 | hashes per `POST /v1/blobs/missing` (one R2 `head` each; Free subrequests 1000) |
+| storage | `blobBatchMaxBytes` | 8388608 | | L | A1, B1 | |
+| storage | `blobBatchMaxCount` | 256 | | L | A1, B1 | |
+| storage | `blobBatchItemMaxBytes` | 1048576 | | L | A1, B1 | |
+| storage | `blobRecheckAfterMs` | 259200000 | | L | A1, B2 | re-run the missing check if an upload is older than this when committing |
+| storage | `pageMax` | 1000 | | L | B1 | index, entries, changes pages |
+| storage | `historyPageMax` | 100 | | L | B1 | |
+| storage | `historyRetentionDays` | 30 | | S | B1 | DESIGN §15 |
+| storage | `gcGraceDays` | 7 | | L | B1 | DESIGN §15 |
+| storage | `gcIntervalHours` | 24 | | L | B1 | |
+| storage | `indexCheckpointIntervalHours` | 24 | | L | B1 | DR checkpoint to the bucket |
+| storage | `pathMaxBytes` | 1024 | | L | all | UTF-8 bytes of a relative path |
+| storage | `segmentMaxBytes` | 255 | | L | all | UTF-8 bytes of one name |
+| storage | `deviceNameMaxChars` | 32 | | L | all | conflict-copy names |
+| storage | `storageBudgetBytes` | 107374182400 | | S | B1 | estimated bucket bytes; above → `507 insufficient_storage` for non-laptop adds (files-api.md §3.3) |
+| storage | `storageWarnPercent` | 80 | | L | B1 | status warning `storage_over_budget` at this share of `storageBudgetBytes` |
+| storage | `appPasswordDailyUploadBytes` | 5368709120 | | L | B1, B3 | new blob bytes per app password per UTC day → `429 upload_budget_exceeded` |
+| storage | `webDailyUploadBytes` | 10737418240 | | L | B1, B2 | new blob bytes from web sessions per UTC day → `429 upload_budget_exceeded` |
+| storage | `historyMaxVersionsPerPath` | 500 | | L | B1 | versions of one path beyond the newest this many are not listed or restorable and do not keep blobs alive, before `historyRetentionDays` (files-api.md §3.3) |
+| storage | `sessionEventsMaxBytes` | 268435456 | | L | B1 | stored canonical event bytes per session; above → oldest events purged first (`events_purged`) |
+| locks | `fileLockDefaultTtlS` | 600 | | L | A1, B1 | advisory locks |
+| locks | `fileLockMaxTtlS` | 3600 | | L | B1 | |
+| locks | `locksPerPrincipalMax` | 500 | | L | B1, B3 | live locks per principal; more → `429 rate_limited` |
+| locks | `editingLockTtlS` | 120 | | L | B2 | informational |
+| locks | `editingLockRefreshS` | 60 | | L | B2 | |
+| locks | `webdavLockTimeoutDefaultS` | 600 | | S | B3 | DESIGN §15 |
+| locks | `webdavLockTimeoutMaxS` | 3600 | | L | B3 | `Infinite` is clamped to this |
+| locks | `webdavLockInfinityMaxEntries` | 1000 | | L | B3 | `LOCK` Depth: infinity on a collection with more entries (or on a space root) → 403 |
+| locks | `webdavLockBlockMaxS` | 900 | | L | B1, B3 | a WebDAV lock blocks device commits at most this long per (app password, path, UTC day); refreshes and re-locks do not restart it (state.md §11.3) |
+| web | `editorMaxBytes` | 2097152 | | L | B2 | larger or non-UTF-8 files are read-only |
+| web | `downloadPrefetchChunks` | 4 | | L | B1 | ≤ 6 connections waiting for headers (platform) |
+| web | `downloadMaxChunkReads` | 45000 | 900 | L | B1 | chunk reads per download request; Free subrequests 1000 |
+| web | `zipMaxChunkReads` | 45000 | 900 | L | B1 | per zip request |
+| web | `zipMaxEntries` | 10000 | | L | B1 | |
+| web | `shareMaxFiles` | 20 | | L | B2 | files per share-target drop |
+| web | `shareMaxBytes` | 104857600 | | L | B2 | bytes per share-target drop |
+| web | `shareHoldMs` | 600000 | | L | B2 | an unconfirmed share-target drop is discarded after this |
+| web | `sheetInputMaxBytes` | 20971520 | | L | B2 | spreadsheet file size the SheetJS worker parses (auth.md §9) |
+| web | `sheetDecompressedMaxBytes` | 209715200 | | L | B2 | total decompressed bytes of a spreadsheet's zip entries |
+| web | `sheetZipEntriesMax` | 10000 | | L | B2 | zip entries in one spreadsheet |
+| web | `sheetParseTimeoutMs` | 20000 | | L | B2 | the SheetJS worker is terminated after this |
+| web | `sheetRowsMax` | 2000 | | L | B2 | rows rendered per sheet |
+| web | `sheetColumnsMax` | 200 | | L | B2 | columns rendered per sheet |
+| webdav | `webdavPutMaxBytes` | 100000000 | 8388608 | L | B3 | DESIGN §16.1; Paid value = zone body limit (workers.dev/Free/Pro: 100 MB) |
+| webdav | `webdavXmlBodyMaxBytes` | 65536 | | L | B3 | |
+| webdav | `webdavXmlDepthMax` | 64 | | L | B3 | element nesting of an XML request body; deeper → `400` |
+| webdav | `webdavIfConditionsMax` | 64 | | L | B3 | conditions (lock tokens and ETags) in one `If` header; more → `400` (each can cost a lookup) |
+| webdav | `webdavDeadPropsMax` | 32 | | L | B1, B3 | per resource |
+| webdav | `webdavDeadPropValueMaxBytes` | 4096 | | L | B1, B3 | |
+| webdav | `webdavDeadPropsTotalMaxBytes` | 16384 | | L | B1, B3 | per resource |
+| webdav | `webdavDeadPropsSpaceMaxBytes` | 16777216 | | L | B1, B3 | dead-property bytes per space; more → `507` for the property (SEC-10) |
+| webdav | `webdavSeenTtlMs` | 86400000 | | L | B1, B3 | implied-base record lifetime |
+| webdav | `webdavPropfindMaxEntries` | 10000 | | L | B3 | Depth-1 members; above → 403 `too_many_entries` |
+| webdav | `webdavQuotaAvailableBytes` | 1099511627776 | | L | B3 | reported `quota-available-bytes` |
+| events | `eventPayloadMaxBytes` | 262144 | | L | A2, A3, B1 | DESIGN §15; serialized `data` |
+| events | `eventTextPreviewBytes` | 65536 | | L | A2 | text kept inline before offloading |
+| events | `ephemeralEventTtlMs` | 3600000 | | L | B1 | in-memory ring only |
+| events | `ephemeralFlushIntervalMs` | 100 | | L | A3 | runner coalesces chunks |
+| events | `ephemeralBufferMaxEvents` | 2000 | | L | B1 | per session ring |
+| events | `eventsPageMax` | 200 | | L | B1 | HTTP pages and WS replay pages |
+| events | `replayPageMaxBytes` | 524288 | | L | B1 | |
+| events | `replayMaxEvents` | 2000 | | L | B1 | most events one `session.subscribe` replays over WS; more → `replay_too_large` (stream.md §6) |
+| events | `sessionEventRetentionDays` | 90 | | L | B1 | after last activity |
+| prompts | `promptQueueMax` | 20 | | L | B1 | per session |
+| prompts | `promptMaxBytes` | 65536 | | L | B1, B2 | serialized `content` |
+| prompts | `promptDeliveryAckTimeoutMs` | 10000 | | L | B1 | |
+| auth | `setupCodeTtlMs` | 600000 | | L | B1 | DESIGN §15 |
+| auth | `enrollmentCodeTtlMs` | 3600000 | | L | B1 | own-machine one-liner |
+| auth | `webauthnChallengeTtlMs` | 300000 | | L | B1 | |
+| auth | `webauthnTimeoutMs` | 120000 | | L | B1, B2 | |
+| auth | `webSessionTtlDays` | 7 | | L | B1 | sliding idle expiry (DESIGN §15 says 30; D-82) |
+| auth | `webSessionMaxAgeDays` | 30 | | L | B1 | absolute web session lifetime |
+| auth | `webSessionTouchIntervalMs` | 3600000 | | L | B1 | at most one expiry write per hour |
+| auth | `stepUpMaxAgeMs` | 300000 | | L | B1, B2 | a step-up passkey assertion authorizes sensitive actions this long (auth.md §4.4) |
+| auth | `tokenRotationOverlapMs` | 604800000 | | L | B1 | old device token stays valid until the new one is first used, at most this long |
+| auth | `adminTokenTtlMs` | 3600000 | | L | B1 | admin token lifetime, also for the bootstrap admin token; rotation keeps the expiry (auth.md §4) |
+| auth | `stepUpApproveMaxAgeMs` | 900000 | | L | B1, B2 | answering an `allow_*` permission option of a session running on a laptop needs a step-up this recent (auth.md §4.4) |
+| auth | `webauthnOpenCeremoniesMax` | 1000 | | L | B1 | open challenges per deployment; oldest dropped |
+| auth | `authFailuresWarnPerWindow` | 200 | | L | B1 | failed auth attempts per `rateWindowMs` (all IPs) → status warning `auth_failures_high` |
+| auth | `appPasswordFailuresMax` | 10 | | L | B1, B3 | per IP per window |
+| auth | `loginFailuresMax` | 20 | | L | B1 | passkey sign-in, per IP per window |
+| auth | `codeFailuresMax` | 10 | | L | B1 | setup/enrollment/bootstrap code attempts, per IP per window |
+| auth | `rateWindowMs` | 900000 | | L | B1 | the window for the three rows above |
+| auth | `appPasswordTouchIntervalMs` | 3600000 | | L | B1 | an app password's `lastUsedAt` is written at most once per this interval; nothing caches app passwords, so a revocation takes effect at once (auth.md §7) |
+| auth | `cliPollIntervalMs` | 2000 | | L | A3, C2 | the CLI and setup poll for an owner's approval at this interval: admin-token requests (auth.md §4.1), a new passkey after a setup link (auth.md §3) |
+| auth | `agentTokenWarnAfterDays` | 335 | | L | B1, B2 | setup-token lasts one year |
+| limits | `awaitingInputMaxS` | 3600 | | S | B1, A3 | then `paused(input_timeout)` (modes.md §11) |
+| limits | `turnMaxDurationS` | 14400 | | S | A3 | cloud turns only |
+| limits | `machineDailyRunMaxS` | 43200 | | S | B1 | then `paused(budget_exceeded)` |
+| limits | `apiSpendDailyMaxUsd` | 25 | | S | B1, A3 | then `paused(budget_exceeded)` |
+| agents | `hookFastPathMs` | 1000 | | L | A2, A3 | UserPromptSubmit and PreToolUse answer budget |
+| agents | `hookPermissionTimeoutS` | 3600 | | L | A2 | `timeout` written into the PermissionRequest hook |
+| agents | `hookSessionEndBudgetMs` | 500 | | L | A2 | fire-and-forget |
+| agents | `claudeCodeMinVersion` | 2.1.327 | | P | A2, C1 | `CLAUDE_CODE_EXECUTABLE` floor (acp.md §2) |
+| agents | `acpProtocolVersion` | 1 | | L | A3 | `CLAUDE_AGENT_ACP_PROTOCOL=v1` |
+| agents | `claudeAgentAcpVersion` | 0.118.1 | | L | A2, C1 | exact pin |
+| laptop | `controlBodyMaxBytes` | 16777216 | | L | A3 | control socket request body (§3); larger → `413 too_large` (hooks fail open) |
+| laptop | `wrapperBringBackPollMs` | 1000 | | L | A3 | after a bring-back, `lunafold claude` polls the session's lease at this interval |
+| laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine |
+| setup | `setupRouterHealthWaitMs` | 300000 | | L | C2 | after a deploy, setup waits this long for `GET /v1/health` |
+| setup | `setupHttpAttempts` | 5 | | L | C2 | attempts per HTTP call, with the `reconnect*` backoff between them |
+| setup | `setupHttpTimeoutMs` | 60000 | | L | C2 | per HTTP request; for downloads, the longest time without data |
+| setup | `setupArchiveMaxBytes` | 209715200 | | L | C2 | release archive download cap |
+| setup | `setupFlyAppNameAttempts` | 5 | | L | C2 | random `lunafold-<rand6>` Fly app names tried before giving up |
+| platform | `workerRequestBodyMaxBytes` | 100000000 | | P | B1, B3 | workers.dev, Free/Pro zones (Business 200 MB, Enterprise ≤ 5 GB) |
+| platform | `workerCpuMs` | 60000 | 10 | P/L | B1 | Free: 10 ms fixed; Paid: set by `limits.cpu_ms` |
+| platform | `workerSubrequests` | 50000 | 1000 | P/L | B1 | Free internal-service limit 1000; Paid set by `limits.subrequests` |
+| platform | `workerConcurrentFetches` | 6 | | P | B1 | connections waiting for headers |
+| platform | `doRowsWrittenPerDay` | — | 100000 | P | B1 | Free daily quota (Paid: 50 M/month included) |
+| platform | `doRequestsPerDay` | — | 100000 | P | B1 | Free daily quota |
+| platform | `r2WritesPerKeyPerS` | 1 | | P | B1 | error 10058 |
+| platform | `r2KeyMaxBytes` | 1024 | | P | B1 | |
+| platform | `doSqlRowMaxBytes` | 8388608 | | P | B1 | |
+| platform | `wsReceiveMaxBytes` | 33554432 | | P | B1 | |
+| platform | `doAutoResponseMaxChars` | 2048 | | P | B1 | |
+| platform | `doTagsPerSocket` | 10 | | P | B1 | ≤ 256 chars each |
+| platform | `doAttachmentMaxBytes` | 16384 | | P | B1 | `serializeAttachment` |
+| platform | `windowsWebdavFileMaxBytes` | 50000000 | | P | docs | Windows WebClient default |

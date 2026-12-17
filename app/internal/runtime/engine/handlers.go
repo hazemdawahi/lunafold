@@ -1,0 +1,400 @@
+package engine
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+func handle[T contract.Message](e *Engine, t string, fn func(ctx context.Context, m T) (any, error)) {
+	e.d.Router.Handle(t, func(ctx context.Context, msg contract.Message) (any, error) {
+		m, ok := msg.(T)
+		if !ok {
+			return nil, contract.NewError(contract.CodeInvalidMessage, "unexpected message shape")
+		}
+		return fn(ctx, m)
+	})
+}
+
+// register installs the router→device handlers (stream.md §5).
+func (e *Engine) register() {
+	handle(e, contract.TypeLeaseGranted, e.onGranted)
+	handle(e, contract.TypeLeaseRevoke, e.onRevoke)
+	handle(e, contract.TypeLeaseRevokeCancel, e.onRevokeCancel)
+	handle(e, contract.TypeLeaseLost, e.onLost)
+	handle(e, contract.TypeSessionPrompt, e.onPrompt)
+	handle(e, contract.TypeSessionCancel, e.onCancel)
+	handle(e, contract.TypeSessionPermissionResponse, e.onPermissionResponse)
+	handle(e, contract.TypeSessionElicitationResponse, e.onElicitationResponse)
+	handle(e, contract.TypeSessionCreate, e.onCreate)
+	handle(e, contract.TypeSessionUploadRequest, e.onUploadRequest)
+	handle(e, contract.TypeDeviceDrain, e.onDrain)
+	handle(e, contract.TypeGuardResolved, func(_ context.Context, m *contract.GuardResolvedMsg) (any, error) {
+		if e.d.Syncer != nil {
+			e.d.Syncer.OnGuardResolved(*m)
+		}
+		return nil, nil
+	})
+	handle(e, contract.TypeLockChanged, func(_ context.Context, m *contract.LockChangedMsg) (any, error) {
+		if e.d.Syncer != nil {
+			e.d.Syncer.OnLockChanged(*m)
+		}
+		return nil, nil
+	})
+	handle(e, contract.TypeSyncHead, func(_ context.Context, m *contract.SyncHeadMsg) (any, error) {
+		e.onHead(m.Namespace, m.Seq)
+		return nil, nil
+	})
+}
+
+func (e *Engine) onHead(ns string, seq int64) {
+	if e.d.Adapter != nil && ns == contract.AgentNamespace(e.d.Adapter.Kind()) {
+		if e.d.Agent != nil {
+			e.d.Agent.OnHead(ns, seq)
+		}
+		return
+	}
+	if e.d.Syncer != nil {
+		e.d.Syncer.OnHead(ns, seq)
+	}
+}
+
+// onGranted is A1: ack at once (before syncing), then acquire in the background.
+func (e *Engine) onGranted(_ context.Context, m *contract.LeaseGrantedMsg) (any, error) {
+	l := m.Lease
+	if s := e.session(l.SessionID); s != nil && s.currentEpoch() >= l.Epoch {
+		return nil, nil // re-sent grant or an older one
+	}
+	lastEpoch, wasLast := e.d.Leases.LastHolder(l.SessionID)
+	if !e.d.Leases.Grant(l) {
+		return nil, nil
+	}
+	if l.Kind == contract.RunnerTUI {
+		e.onTUIGrant(m, wasLast && lastEpoch > 0)
+		return nil, nil
+	}
+	root, ok := e.spaceRoot(m.Session.SpaceID)
+	if !ok {
+		go e.refuseGrant(l, m, contract.Errorf(contract.CodeSessionNotFound, "space %s is not on this device", m.Session.SpaceID))
+		return nil, nil
+	}
+	s := e.newSession(l.SessionID, l.Epoch, m.Session.SpaceID, m.Session.Cwd, cwdAbs(root, m.Session.Cwd))
+	s.lastHolder = wasLast && lastEpoch > 0
+	if m.ResumeFrom != nil {
+		s.resumeFrom = *m.ResumeFrom
+	}
+	s.grantCont = m.Continuation
+	e.mu.Lock()
+	if old := e.sessions[l.SessionID]; old != nil {
+		go old.stopDriving(false)
+	}
+	e.sessions[l.SessionID] = s
+	e.mu.Unlock()
+	e.kickStatus()
+	go s.acquire(s.resumeFrom, m.Continuation)
+	return nil, nil
+}
+
+// refuseGrant reports a grant this device cannot run and releases it with what it was granted.
+func (e *Engine) refuseGrant(l contract.Lease, m *contract.LeaseGrantedMsg, err error) {
+	ctx := context.WithoutCancel(e.runCtx())
+	e.sessionError(ctx, l.SessionID, l.Epoch, err)
+	me := e.deviceID()
+	cont := contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle, FromDeviceID: &me}
+	if m.Continuation != nil {
+		cont = *m.Continuation
+	}
+	rf := e.appliedFrom("")
+	if m.ResumeFrom != nil {
+		rf = *m.ResumeFrom
+	}
+	e.sendRelease(l.SessionID, l.Epoch, cont, rf, e.now(), 0)
+	e.d.Leases.Released(l.SessionID, l.Epoch)
+}
+
+func revokeContinuation(r contract.RevokeReason) contract.ContinuationReason {
+	switch string(r) {
+	case "mode_change":
+		return contract.ContinuationModeChange
+	case "bring_back":
+		return contract.ContinuationBringBack
+	case "return_to_laptop":
+		return contract.ContinuationReturnToLaptop
+	case "resize":
+		return contract.ContinuationResize
+	case "stop":
+		return contract.ContinuationShutdown
+	}
+	return contract.ContinuationOwner
+}
+
+// onRevoke acks at once; now cuts the turn within deadlineMs, turn_end waits for it (§5.6).
+func (e *Engine) onRevoke(_ context.Context, m *contract.LeaseRevokeMsg) (any, error) {
+	l, held := e.d.Leases.Lease(m.SessionID)
+	if !held || l.Epoch != m.Epoch {
+		return nil, nil // CR-29: another epoch, no effect
+	}
+	e.d.Leases.MarkRevoking(m.SessionID, m.Epoch)
+	reason := revokeContinuation(m.Reason)
+	s := e.session(m.SessionID)
+	if s == nil {
+		go e.revokeBare(l, m, reason)
+		return nil, nil
+	}
+	if m.When == "now" {
+		go s.release(reason, e.revokeBudget(m), true)
+		return nil, nil
+	}
+	s.mu.Lock()
+	s.revokeEnd = &reason
+	idle := s.turn == nil && s.phase == phaseReady && s.detect == nil
+	s.mu.Unlock()
+	if idle {
+		go s.release(reason, 0, false)
+	}
+	return nil, nil
+}
+
+// revokeBare releases a lease with no ACP session here: a terminal (TUI) lease or one left after
+// a restart.
+func (e *Engine) revokeBare(l contract.Lease, m *contract.LeaseRevokeMsg, reason contract.ContinuationReason) {
+	if l.Kind == contract.RunnerTUI {
+		if m.When == "now" {
+			e.releaseTUI(l, reason, e.revokeBudget(m))
+			return
+		}
+		if e.waitTUITurn(l) {
+			e.releaseTUI(l, reason, 0)
+		}
+		return
+	}
+	budget := time.Duration(0)
+	if m.When == "now" {
+		budget = e.revokeBudget(m)
+	}
+	me := e.deviceID()
+	e.releaseBare(l, contract.Continuation{Needed: false, Reason: reason, TurnState: contract.TurnIdle, FromDeviceID: &me}, "", budget)
+}
+
+func (e *Engine) revokeBudget(m *contract.LeaseRevokeMsg) time.Duration {
+	if m.DeadlineMs != nil && *m.DeadlineMs > 0 {
+		return time.Duration(*m.DeadlineMs) * time.Millisecond
+	}
+	return e.d.Timing.RevokeDeadline
+}
+
+func (e *Engine) onRevokeCancel(_ context.Context, m *contract.LeaseRevokeCancelMsg) (any, error) {
+	e.d.Leases.ClearRevoking(m.SessionID, m.Epoch)
+	s := e.session(m.SessionID)
+	if s == nil || s.currentEpoch() != m.Epoch {
+		return nil, nil
+	}
+	s.mu.Lock()
+	had := s.revokeEnd != nil && s.phase == phaseReady
+	s.revokeEnd = nil
+	idle := s.turn == nil
+	s.mu.Unlock()
+	if had && idle {
+		s.armIdle()
+	}
+	return nil, nil
+}
+
+func (e *Engine) onLost(_ context.Context, m *contract.LeaseLostMsg) (any, error) {
+	e.d.Leases.Lost(m.SessionID, m.Epoch)
+	return nil, nil
+}
+
+// OnConnError handles a router error frame that answers no request of this device. A late
+// lease.granted ack gets error stale_epoch {sessionId, currentEpoch, holderDeviceId}: the device
+// drops that grant (modes.md §5.4, handoff.md §12).
+func (e *Engine) OnConnError(err *contract.Error) {
+	if err == nil || err.Code != contract.CodeStaleEpoch {
+		return
+	}
+	sid, _ := err.Details["sessionId"].(string)
+	cur, ok := currentEpoch(err)
+	if sid == "" || !ok {
+		return
+	}
+	l, held := e.d.Leases.Lease(sid)
+	if !held || l.Epoch > cur {
+		return
+	}
+	if holder, _ := err.Details["holderDeviceId"].(string); l.Epoch == cur && holder != "" && holder == e.deviceID() {
+		return // the router holds this very lease for this device: the error was about an older grant
+	}
+	e.log.Warn("grant refused as stale; dropping it", "sessionId", sid, "epoch", l.Epoch, "currentEpoch", cur)
+	e.d.Leases.Lost(sid, l.Epoch)
+}
+
+// onLeaseChange reacts to lease transitions: loss and self-fence stop the session.
+func (e *Engine) onLeaseChange(c contract.LeaseChange) {
+	switch c.Kind {
+	case contract.LeaseChangeLost:
+		lastAck := e.d.Leases.LastAck(c.SessionID)
+		if s := e.session(c.SessionID); s != nil && s.currentEpoch() == c.Epoch {
+			s.stopDriving(false)
+			if e.d.Syncer != nil && s.spaceID != "" {
+				e.d.Syncer.OnLeaseLost(s.spaceID, s.cwdRel, lastAck)
+			}
+		}
+		if e.wrappers.attached(c.SessionID) && e.tuiBusy(c.SessionID) {
+			e.wrappers.interrupt(c.SessionID) // config.md §3 lease_lost: interrupt a running turn
+		}
+		e.forgetTUI(c.SessionID)
+		e.wrappers.onLeaseLost(c.SessionID, "lease_lost")
+		e.kickStatus()
+	case contract.LeaseChangeFenced:
+		if e.d.Leases.Fenced(c.SessionID) {
+			if s := e.session(c.SessionID); s != nil && s.currentEpoch() == c.Epoch {
+				s.stopDriving(true)
+				if e.d.Syncer != nil && s.spaceID != "" {
+					e.d.Syncer.OnLeaseLost(s.spaceID, s.cwdRel, e.d.Leases.LastAck(c.SessionID))
+				}
+			}
+			e.wrappers.onLeaseLost(c.SessionID, "self_fence")
+		}
+		e.kickStatus()
+	default:
+		e.kickStatus()
+	}
+}
+
+// onPrompt acks after session/prompt was written; another epoch is acked with no effect.
+func (e *Engine) onPrompt(_ context.Context, m *contract.SessionPromptMsg) (any, error) {
+	s := e.session(m.SessionID)
+	if s == nil || s.currentEpoch() != m.Epoch {
+		if l, ok := e.d.Leases.Lease(m.SessionID); ok && l.Epoch == m.Epoch && l.Kind == contract.RunnerTUI {
+			return nil, contract.NewError(contract.CodeOpenInTerminal, "the session is open in a terminal")
+		}
+		return nil, nil
+	}
+	source := "viewer"
+	d, err := s.deliver(m.Prompt, source)
+	if err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+func (e *Engine) onCancel(_ context.Context, m *contract.SessionCancelMsg) (any, error) {
+	if s := e.session(m.SessionID); s != nil && s.currentEpoch() == m.Epoch {
+		s.cancelTurn()
+		return nil, nil
+	}
+	if l, ok := e.d.Leases.Lease(m.SessionID); ok && l.Epoch == m.Epoch && l.Kind == contract.RunnerTUI {
+		e.wrappers.interrupt(m.SessionID)
+	}
+	return nil, nil
+}
+
+func (e *Engine) answer(sid string, epoch int64, requestID string, answer []byte) (any, error) {
+	e.mu.Lock()
+	done := e.answered[requestID]
+	e.mu.Unlock()
+	if done {
+		return nil, nil // idempotent on requestId
+	}
+	if s := e.session(sid); s != nil && s.currentEpoch() == epoch && s.answerInput(requestID, answer) {
+		e.mu.Lock()
+		e.answered[requestID] = true
+		e.mu.Unlock()
+		return nil, nil
+	}
+	if e.answerHook(sid, epoch, requestID, answer) {
+		e.mu.Lock()
+		e.answered[requestID] = true
+		e.mu.Unlock()
+		return nil, nil
+	}
+	return nil, contract.NewError(contract.CodeUnknownRequest, "no open request "+requestID)
+}
+
+func (e *Engine) onPermissionResponse(_ context.Context, m *contract.SessionPermissionResponseMsg) (any, error) {
+	return e.answer(m.SessionID, m.Epoch, m.RequestID, m.Outcome)
+}
+
+func (e *Engine) onElicitationResponse(_ context.Context, m *contract.SessionElicitationResponseMsg) (any, error) {
+	return e.answer(m.SessionID, m.Epoch, m.RequestID, m.Response)
+}
+
+func (e *Engine) onUploadRequest(_ context.Context, m *contract.SessionUploadRequestMsg) (any, error) {
+	if e.d.Agent == nil {
+		return nil, contract.NewError(contract.CodeNotSupported, "no agent state sync")
+	}
+	if m.Scope != "resume" && m.Scope != "full" {
+		return nil, contract.NewError(contract.CodeInvalidMessage, "scope must be resume or full")
+	}
+	go func() {
+		ctx := context.WithoutCancel(e.runCtx())
+		if err := e.d.Agent.Upload(ctx, m.SessionID, m.Scope); err != nil {
+			e.log.Warn("upload request failed", "sessionId", m.SessionID, "code", string(contract.CodeOf(err)))
+			return
+		}
+		e.kickRegistrations()
+	}()
+	return nil, nil
+}
+
+// onDrain finishes turns (until half the deadline), then releases every lease (machine.md).
+func (e *Engine) onDrain(_ context.Context, m *contract.DeviceDrainMsg) (any, error) {
+	e.mu.Lock()
+	if e.draining {
+		e.mu.Unlock()
+		return nil, nil
+	}
+	e.draining = true
+	e.mu.Unlock()
+	reason := contract.ContinuationShutdown
+	if m.Reason == "resize" {
+		reason = contract.ContinuationResize
+	}
+	deadline := time.Duration(m.DeadlineMs) * time.Millisecond
+	if deadline <= 0 {
+		deadline = e.d.Timing.RevokeDeadline
+	}
+	go func() {
+		defer func() {
+			e.mu.Lock()
+			e.draining = false
+			e.mu.Unlock()
+		}()
+		e.waitTurns(deadline / 2)
+		e.releaseAll(reason, deadline/2)
+	}()
+	return nil, nil
+}
+
+// waitTurns waits until no turn runs or d passed.
+func (e *Engine) waitTurns(d time.Duration) {
+	end := e.now().Add(d)
+	for e.now().Before(end) {
+		busy := false
+		e.mu.Lock()
+		for _, s := range e.sessions {
+			s.mu.Lock()
+			if s.turn != nil {
+				busy = true
+			}
+			s.mu.Unlock()
+		}
+		e.mu.Unlock()
+		if !busy {
+			return
+		}
+		if e.sleep(e.runCtx(), 200*time.Millisecond) != nil {
+			return
+		}
+	}
+}
+
+// modeAllowed checks remoteSessionModes (SEC-6); nil list = no check (machine).
+func (e *Engine) modeAllowed(mode *string) bool {
+	if mode == nil || e.d.RemoteModes == nil {
+		return true
+	}
+	return slices.Contains(e.d.RemoteModes, *mode)
+}

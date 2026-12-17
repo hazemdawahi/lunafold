@@ -1,0 +1,336 @@
+package imagetest
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Log lines of the real runner (app/internal/runtime/runner) the tests wait for: its first line (after the /data
+// layout and the /.fly lock), the line once the router welcomed it and its set-up ran, an acknowledged idle exit, and
+// the start of its SIGTERM drain.
+const (
+	logStarting = "runner starting"
+	logReady    = "runner ready"
+	logIdleExit = "idle exit acknowledged"
+	logStopping = "runner stopping"
+)
+
+// The entrypoint runs the runner as root under tini and not dumpable; it enrolls, and the agent it starts for a
+// session runs as luna in the space root with an allowlisted environment and cannot read the device token, the state
+// and log directories or the runner's environment (machine.md §1.2, §1.5, agents.md §2.2).
+func TestRunnerRootAgentLuna(t *testing.T) {
+	name := startRunner(t, runOpts{router: true})
+	r := testRouter(t)
+	waitLog(t, name, logReady, 90*time.Second)
+
+	if got := strings.TrimSpace(mustDocker(t, "exec", name, "ps", "-o", "args=", "-p", "1")); got != "/usr/bin/tini -s -g -- lunafold runner" {
+		t.Errorf("PID 1: %q", got)
+	}
+	if ps := strings.Fields(mustDocker(t, "exec", name, "ps", "-o", "user=,args=", "-C", "lunafold")); !slices.Equal(ps, []string{"root", "lunafold", "runner"}) {
+		t.Errorf("runner process: %q", ps)
+	}
+	// Root in the container has no CAP_SYS_PTRACE, so it reads the environment of a dumpable root process but not the
+	// runner's (PR_SET_DUMPABLE 0).
+	out := mustDocker(t, "exec", name, "sh", "-c", `sleep 60 & d=$!
+cat /proc/$d/environ > /dev/null && echo "dumpable process: readable" || echo "dumpable process: denied"
+cat /proc/$(pgrep -xo lunafold)/environ > /dev/null 2>&1 && echo "runner: readable" || echo "runner: denied"
+kill $d`)
+	if !strings.Contains(out, "dumpable process: readable") || !strings.Contains(out, "runner: denied") {
+		t.Errorf("runner environment from root:\n%s", out)
+	}
+
+	sid := startSession(t, r, "fake:write agent-as-luna/notes.md written by the agent\nfake:echo done")
+	rep := agentReport(t, name)
+	if rep.UID != 1000 || rep.GID != 1000 || len(rep.Groups) != 0 {
+		t.Errorf("agent uid %d gid %d groups %v, want 1000 1000 []", rep.UID, rep.GID, rep.Groups)
+	}
+	if want := "/work/" + r.DavName; rep.Cwd != want || rep.Home != "/home/luna" {
+		t.Errorf("agent cwd %q home %q, want %q and /home/luna (rewrite mode)", rep.Cwd, rep.Home, want)
+	}
+	if !strings.HasPrefix(rep.Path, "/opt/lunafold/venv/bin:") || !strings.HasSuffix(rep.Path, ":/data/npm-global/bin") {
+		t.Errorf("agent PATH %q", rep.Path)
+	}
+	for _, n := range rep.EnvNames {
+		if strings.HasPrefix(n, "LUNAFOLD_") || strings.HasPrefix(n, "FLY_") {
+			t.Errorf("agent environment has %s", n)
+		}
+	}
+	if !slices.Contains(rep.EnvNames, "CLAUDE_CODE_OAUTH_TOKEN") || slices.Contains(rep.EnvNames, "ANTHROPIC_API_KEY") {
+		t.Errorf("agent credentials %v, want exactly CLAUDE_CODE_OAUTH_TOKEN", rep.EnvNames)
+	}
+	for what, got := range map[string]string{
+		"device token": rep.DeviceToken, "health file": rep.HealthFile, "/data/state": rep.StateDir, "/data/logs": rep.LogsDir,
+		"runner environ": rep.ParentEnviron, "PID 1 environ": rep.InitEnviron,
+	} {
+		if got != "denied" {
+			t.Errorf("agent access to %s: %q, want denied", what, got)
+		}
+	}
+	for _, dir := range []string{"/home/luna", "/private/tmp", "/data/npm-global"} {
+		if rep.Writable[dir] != "ok" {
+			t.Errorf("agent cannot write %s: %q", dir, rep.Writable[dir])
+		}
+	}
+	for _, dir := range []string{"/work", "/Users", "/data", "/data/claude", "/opt/lunafold", "/opt/lunafold/venv", "/usr/local/bin", "/usr/local/lib/node", "/etc/claude-code"} {
+		if rep.Writable[dir] != "denied" {
+			t.Errorf("agent write to %s: %q, want denied", dir, rep.Writable[dir])
+		}
+	}
+
+	if s := waitTurnDone(t, r, sid); s.Where != "cloud" {
+		t.Errorf("session ran %q, want cloud", s.Where)
+	}
+	waitRouterFile(t, r, "agent-as-luna/notes.md")
+	space := "/work/" + r.DavName
+	if got := strings.TrimSpace(mustDocker(t, "exec", name, "stat", "-c", "%n %U %a", "/work", space, space+"/agent-as-luna/notes.md")); got !=
+		"/work root 755\n"+space+" luna 755\n"+space+"/agent-as-luna/notes.md luna 644" {
+		t.Errorf("space on the machine:\n%s", got)
+	}
+
+	// Enrolled: the token lives only in /data/state, root's 0600.
+	if got := strings.TrimSpace(mustDocker(t, "exec", name, "stat", "-c", "%U %a", "/data/state/device-token")); got != "root 600" {
+		t.Errorf("device token file: %q, want root 600", got)
+	}
+	if out, err := docker("exec", "-u", "1000:1000", name, "cat", "/data/state/device-token"); err == nil {
+		t.Errorf("luna read the device token (%d bytes)", len(out))
+	}
+	token := strings.TrimSpace(mustDocker(t, "exec", name, "cat", "/data/state/device-token"))
+	if !strings.HasPrefix(token, "lfd_") {
+		t.Errorf("the device token file does not hold a device token")
+	}
+	logs := mustDocker(t, "logs", name) + mustDocker(t, "exec", name, "sh", "-c", "cat /data/logs/agents/*.log")
+	for what, secret := range map[string]string{"the device token": token, "the OAuth token": fakeOAuth, "the API key": fakeAPIKey, "an enrollment code": "lfe_"} {
+		if strings.Contains(logs, secret) {
+			t.Errorf("%s appears in the logs", what)
+		}
+	}
+}
+
+// Mirror mode (the default, machine.md §1.3): the agent's HOME and space root are the primary laptop's paths under
+// /Users, made for luna in root's /Users, and Claude's temp root is under /private/tmp.
+func TestPathModeMirror(t *testing.T) {
+	testImage(t)
+	r := testRouter(t)
+	const home, space = "/Users/alice", "/Users/alice/Demo"
+	if err := r.Call("laptopHello", map[string]any{"home": home, "spacePath": space}, nil); err != nil {
+		t.Fatal(err)
+	}
+	name := startRunner(t, runOpts{router: true, env: map[string]string{"LUNAFOLD_PATH_MODE": "mirror"}})
+	waitLog(t, name, logReady, 90*time.Second)
+	sid := startSession(t, r, "fake:write mirror/notes.md written in mirror mode\nfake:echo done")
+	rep := agentReport(t, name)
+	if rep.Cwd != space || rep.Home != home || rep.TmpDir != "/private/tmp" {
+		t.Errorf("agent cwd %q home %q CLAUDE_CODE_TMPDIR %q, want %q, %q and /private/tmp", rep.Cwd, rep.Home, rep.TmpDir, space, home)
+	}
+	waitTurnDone(t, r, sid)
+	waitRouterFile(t, r, "mirror/notes.md")
+	got := strings.TrimSpace(mustDocker(t, "exec", name, "stat", "-c", "%n %U %a", "/Users", home, home+"/.claude", space, space+"/mirror/notes.md"))
+	want := "/Users root 755\n/Users/alice luna 755\n/Users/alice/.claude luna 755\n/Users/alice/Demo luna 755\n/Users/alice/Demo/mirror/notes.md luna 644"
+	if got != want {
+		t.Errorf("mirror paths:\n%s\nwant\n%s", got, want)
+	}
+	if out, err := docker("exec", name, "test", "-e", "/work/"+r.DavName); err == nil {
+		t.Errorf("mirror mode also made the rewrite space root /work/%s %s", r.DavName, out)
+	}
+}
+
+// What the root runner materializes from the router belongs to luna (machine.md §1.2), so the agent can use and change
+// it: a second machine (fresh rootfs and /data, as a Fly machine after a stop) materializes the space files and the
+// session transcript the first one wrote; its agent writes into the materialized directory, and Claude can read and
+// extend the materialized transcript under its own ~/.claude.
+func TestMaterializedFilesBelongToLuna(t *testing.T) {
+	first := startRunner(t, runOpts{router: true})
+	r := testRouter(t)
+	waitLog(t, first, logReady, 90*time.Second)
+	firstSession := startSession(t, r, "fake:write materialized/first.md written on the first machine\nfake:echo done")
+	waitTurnDone(t, r, firstSession)
+	waitRouterFile(t, r, "materialized/first.md")
+	mustDocker(t, "stop", "-t", "30", first)
+
+	second := startRunner(t, runOpts{router: true})
+	waitLog(t, second, logReady, 90*time.Second)
+	space := "/work/" + r.DavName
+	projects := "/home/luna/.claude/projects"
+	transcript := projects + "/" + strings.ReplaceAll(space, "/", "-") + "/" + firstSession + ".jsonl"
+	poll(t, "the first session's transcript on the second machine", 60*time.Second, func() (bool, error) {
+		_, err := docker("exec", second, "test", "-f", transcript)
+		return err == nil, nil
+	})
+	sid := startSession(t, r, "fake:write materialized/second.md written on the second machine\nfake:echo done")
+	waitTurnDone(t, r, sid)
+	got := strings.TrimSpace(mustDocker(t, "exec", second, "stat", "-c", "%n %U", space+"/materialized", space+"/materialized/first.md",
+		projects, transcript))
+	want := space + "/materialized luna\n" + space + "/materialized/first.md luna\n" + projects + " luna\n" + transcript + " luna"
+	if got != want {
+		t.Errorf("materialized entries:\n%s\nwant\n%s", got, want)
+	}
+	if out, err := docker("exec", second, "test", "-f", space+"/materialized/second.md"); err != nil {
+		t.Errorf("the agent could not write into the materialized directory %s", out)
+	}
+}
+
+// Fly mounts an empty volume at /data: the runner lays it out again before it reads anything (machine.md §1.2).
+func TestEmptyDataVolume(t *testing.T) {
+	name := startRunner(t, runOpts{dockerArgs: []string{"--tmpfs", "/data:rw,mode=1777"}})
+	waitLog(t, name, logStarting, 30*time.Second)
+	out := mustDocker(t, "exec", name, "stat", "-c", "%n %U %a", "/data", "/data/state", "/data/cache", "/data/cache/npm",
+		"/data/claude", "/data/logs", "/data/logs/agents", "/data/npm-global")
+	want := "/data root 755\n/data/state root 700\n/data/cache root 700\n/data/cache/npm root 700\n/data/claude root 755\n" +
+		"/data/logs root 700\n/data/logs/agents root 700\n/data/npm-global luna 755"
+	if strings.TrimSpace(out) != want {
+		t.Errorf("layout on an empty volume:\n%s\nwant\n%s", out, want)
+	}
+	r := parseProbe(t, mustDocker(t, "exec", "-u", "1000:1000", name, probeTool))
+	if r.DeviceToken != "denied" || r.HealthFile != "denied" || r.Writable["/data/npm-global"] != "ok" || r.Writable["/data"] != "denied" {
+		t.Errorf("luna on an empty volume: token %q health %q npm-global %q data %q", r.DeviceToken, r.HealthFile, r.Writable["/data/npm-global"], r.Writable["/data"])
+	}
+}
+
+// Fly's init serves /.fly/api to every process; the runner makes /.fly root-only before it connects or starts an
+// agent (machine.md §1.2). The socket is emulated with the probe tool's fly-api-server.
+func TestFlyAPIIsRootOnly(t *testing.T) {
+	serve := probeTool + ` fly-api-server /.fly/api & i=0; while [ ! -S /.fly/api ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; `
+
+	control := startRunner(t, runOpts{script: serve + "exec sleep 600"})
+	waitSocket(t, control)
+	if r := parseProbe(t, mustDocker(t, "exec", "-u", "1000:1000", control, probeTool)); r.FlyAPI != "ok" {
+		t.Fatalf("control: without the runner, uid 1000 reaches the emulated socket: %q", r.FlyAPI)
+	}
+
+	name := startRunner(t, runOpts{script: serve + "exec /usr/bin/tini -s -g -- lunafold runner"})
+	waitLog(t, name, logStarting, 30*time.Second)
+	if r := parseProbe(t, mustDocker(t, "exec", "-u", "1000:1000", name, probeTool)); r.FlyAPI != "denied" {
+		t.Errorf("luna reaches /.fly/api: %q, want denied", r.FlyAPI)
+	}
+	if root := parseProbe(t, mustDocker(t, "exec", name, probeTool)); root.FlyAPI != "ok" {
+		t.Errorf("root cannot reach /.fly/api after the lockdown: %q", root.FlyAPI)
+	}
+	if got := strings.TrimSpace(mustDocker(t, "exec", name, "stat", "-c", "%U %a", "/.fly")); got != "root 700" {
+		t.Errorf("/.fly is %q, want root 700", got)
+	}
+}
+
+func waitSocket(t *testing.T, name string) {
+	t.Helper()
+	for i := 0; i < 50; i++ {
+		if _, err := docker("exec", name, "test", "-S", "/.fly/api"); err == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("the emulated /.fly/api socket did not appear")
+}
+
+// `lunafold runner health` (machine.md §1.8) reads the runner's health file: healthy while connected to the router.
+func TestHealthCommand(t *testing.T) {
+	name := startRunner(t, runOpts{router: true})
+	waitLog(t, name, logReady, 90*time.Second)
+	poll(t, "health of a connected runner", 30*time.Second, func() (bool, error) {
+		_, err := docker("exec", name, "lunafold", "runner", "health")
+		return err == nil, nil
+	})
+
+	offline := startRunner(t, runOpts{})
+	waitLog(t, offline, logStarting, 30*time.Second)
+	if out, err := docker("exec", offline, "lunafold", "runner", "health"); exitCode(err) != 1 {
+		t.Errorf("health without the router: exit %d %s, want 1", exitCode(err), out)
+	}
+
+	script := `
+write() { printf '{"ts":%s,"state":"ready","routerConnected":true,"leases":0,"version":"0.0.0"}' "$1" > /data/state/health.json; }
+lunafold runner health && echo "missing: 0" || echo "missing: $?"
+write 1000; lunafold runner health && echo "stale: 0" || echo "stale: $?"
+write "$(date +%s%3N)"; lunafold runner health && echo "fresh: 0" || echo "fresh: $?"
+`
+	out, err := sh(t, "root", script)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"missing: 1", "stale: 1", "fresh: 0"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("health command: want %q in\n%s", want, out)
+		}
+	}
+}
+
+// The image's HEALTHCHECK runs `lunafold runner health`: healthy with a router connection, unhealthy without.
+func TestDockerHealthcheck(t *testing.T) {
+	// A zero start period would mean "use the image's" (machine.md §1.8: 90 s), so 1 s.
+	fast := []string{"--health-interval=1s", "--health-start-period=1s", "--health-retries=2"}
+	for _, c := range []struct {
+		router bool
+		want   string
+	}{{true, "healthy"}, {false, "unhealthy"}} {
+		name := startRunner(t, runOpts{router: c.router, dockerArgs: fast})
+		var got string
+		for i := 0; i < 120 && got != c.want; i++ {
+			time.Sleep(500 * time.Millisecond)
+			got = inspect(t, name, "{{.State.Health.Status}}")
+		}
+		if got != c.want {
+			t.Errorf("router %v: health %q, want %q", c.router, got, c.want)
+		}
+	}
+}
+
+// With LUNAFOLD_IDLE_EXIT the runner asks the router to sleep once idle and exits 0 on its ack (machine.md §1.6); on
+// Fly the machine then stops.
+func TestIdleExit(t *testing.T) {
+	name := startRunner(t, runOpts{router: true, env: map[string]string{"LUNAFOLD_IDLE_EXIT": "2"}})
+	ready := waitLog(t, name, logReady, 90*time.Second)
+	code, _ := waitExit(t, name, 90*time.Second)
+	if code != 0 {
+		t.Errorf("idle exit code %d, want 0", code)
+	}
+	acked := waitLog(t, name, logIdleExit, time.Second)
+	// The runner's own log times: the idle count starts once it is ready.
+	from, err1 := time.Parse(time.RFC3339Nano, fmt.Sprint(ready["time"]))
+	to, err2 := time.Parse(time.RFC3339Nano, fmt.Sprint(acked["time"]))
+	if err1 != nil || err2 != nil {
+		t.Fatalf("log times: %v %v", err1, err2)
+	}
+	if idle := to.Sub(from); idle < 2*time.Second {
+		t.Errorf("idle exit acknowledged %s after the runner was ready, before LUNAFOLD_IDLE_EXIT", idle)
+	}
+}
+
+// docker stop (and Fly's stop) sends SIGTERM through tini; the runner drains and exits 0 well within the grace period.
+func TestStopSignal(t *testing.T) {
+	name := startRunner(t, runOpts{router: true})
+	waitLog(t, name, logReady, 90*time.Second)
+	start := time.Now()
+	mustDocker(t, "stop", "-t", "30", name)
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("stop took %s", took)
+	}
+	if code := inspect(t, name, "{{.State.ExitCode}}"); code != "0" {
+		t.Errorf("exit code after SIGTERM %s, want 0", code)
+	}
+	if l := waitLog(t, name, logStopping, time.Second); fmt.Sprint(l["reason"]) != "shutdown" {
+		t.Errorf("stop reason %v, want shutdown", l["reason"])
+	}
+}
+
+// The runner refuses to start without the settings it needs or with invalid ones (machine.md §1.4).
+func TestRunnerNeedsItsEnvironment(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		env  map[string]string
+	}{
+		{"no router URL", map[string]string{"LUNAFOLD_ROUTER_URL": ""}},
+		{"no provider", map[string]string{"LUNAFOLD_PROVIDER": ""}},
+		{"no idle exit", map[string]string{"LUNAFOLD_IDLE_EXIT": ""}},
+		{"no device token or enrollment code", map[string]string{"LUNAFOLD_MACHINE_TOKEN": ""}},
+		{"a machine token that is no device token", map[string]string{"LUNAFOLD_MACHINE_TOKEN": "not-a-device-token"}},
+		{"a plain http router", map[string]string{"LUNAFOLD_ROUTER_URL": "http://router.invalid"}},
+	} {
+		name := startRunner(t, runOpts{env: c.env})
+		if code, _ := waitExit(t, name, 30*time.Second); code != 1 {
+			logs, _ := docker("logs", name)
+			t.Errorf("%s: exit %d, want 1\n%s", c.what, code, logs)
+		}
+	}
+}

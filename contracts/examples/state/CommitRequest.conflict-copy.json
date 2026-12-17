@@ -1,0 +1,25 @@
+{
+  "idempotencyKey": "01m9zm4tq2c7x1v0k8s3a6dpwn",
+  "changes": [
+    {
+      "op": "put",
+      "path": "docs/plan.md",
+      "base": { "version": 41 },
+      "kind": "file",
+      "size": 21,
+      "chunks": [
+        { "sha256": "112e63bcfb3f2c0ddc93bd51950639bf61acb3848c59aae643f6d3c55c30ec33", "size": 21 }
+      ],
+      "crc32": "ea52522b",
+      "contentId": "6d5e5b1ae205872cf0f6124cde8f81a76d71a1fddc28c1db7ff7a77086251e37",
+      "exec": false,
+      "mtimeMs": 1797431403000
+    }
+  ],
+  "options": {
+    "autoParents": true,
+    "lockTokens": ["urn:uuid:7d3f9a2e-4b1c-4e8a-9f6d-2c5b8e1a0f34"],
+    "clientGuard": null,
+    "onConflict": "conflict_copy"
+  }
+}

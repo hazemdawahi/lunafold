@@ -1,0 +1,24 @@
+{
+  "seq": 113,
+  "eventKey": "perm:per_01m9zm4j1023cc1e44xz2renc6",
+  "type": "permission.requested",
+  "ts": 1797431350000,
+  "contentHash": "85cb2f4b461179959f2797db92764a66cf0c4fea23ae18cec72e07c4e884d2e1",
+  "data": {
+    "requestId": "per_01m9zm4j1023cc1e44xz2renc6",
+    "toolCall": {
+      "toolCallId": "toolu_01B7cD9eF1gH3jK5mN7pQ9rS",
+      "title": "Run go test ./...",
+      "kind": "execute",
+      "status": "pending"
+    },
+    "options": [
+      { "optionId": "allow_once", "name": "Allow", "kind": "allow_once" },
+      { "optionId": "allow_always", "name": "Always allow", "kind": "allow_always" },
+      { "optionId": "reject_once", "name": "Reject", "kind": "reject_once" }
+    ],
+    "source": "acp"
+  },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 4
+}
