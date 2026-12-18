@@ -283,8 +283,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 ### 6.8 C2 setup
 
 - MUST `npx lunafold@<exact version> init` steps 1–7 (PLAN; DESIGN §12) producing every output of config.md §7,
-  idempotent on re-run; npm publishing with trusted publishing and provenance, `release-digests.json` from the release
-  job (architecture.md §4.2).
+  idempotent on re-run; npm publishing with trusted publishing and provenance (the first version by hand with 2FA,
+  D-108), `release-digests.json` from the release job (architecture.md §4.2).
 - MUST Cloudflare: bucket (not public, scoped R2 token), Worker deploy with vars and secrets from a 0700 temp file
   deleted in `finally`, invocation logs off, wrangler keyring or logout, spending-limit step, "Always Use HTTPS" with a
   custom domain (config.md §4), workers.dev URL, plan question.

@@ -44,7 +44,8 @@
   characters (such as right-to-left overrides) shown visibly in file names and permission prompts.
 - **Supply chain.** Release archives are checked against SHA-256 digests shipped inside the npm package and against
   GitHub artifact attestations. The machine image is deployed by digest. npm releases use trusted publishing with
-  provenance. Workflows pin Actions by commit SHA, and builds use lockfiles.
+  provenance, except the first, published by hand with two-factor authentication. Workflows pin Actions by commit
+  SHA, and builds use lockfiles.
 - **Limits.** Agents run with your user's rights and Claude Code's permission modes; Lunafold adds no sandbox.
   `CLAUDE.md` and memory files stay writable from the phone and the cloud machine, so text placed there can steer
   later agent turns. Transcripts can contain secrets an agent displayed
