@@ -604,3 +604,25 @@ Inputs: the owner's test runbook, which found that nothing installed the adapter
   scripts; setup itself runs from npm (`npx`), so npm and the registry work when it runs, and re-running it is safe.
   Cost: a download of about 12 MB (3 s on the owner's network) and 80 MB on disk. Source: agents.md §2.1; machine.md
   §1.7; config.md §1, §7.
+
+## 19. The return into a wrapped terminal (2026-12-18)
+
+Inputs: the pre-release fix list: the automatic return into a `lunafold claude` terminal (3e65ed8) and a terminal
+closed while the Mac was offline.
+
+- **D-115 A terminal the session comes back to is told so; a return to a closed terminal is no error.** While a
+  `tui` grant brings a session back into its wrapped terminal, the wrapper's `stop` has the reason `return` and the
+  terminal shows `Lunafold: this session continued on <device>; continuing here with its work.`; the hooks of the
+  stale `claude` it restarts block prompts and deny tools with that text and keep the return's lease. The stale text
+  stays for terminals nothing restarts, also after a return that fails after its `stop` (`stop {reason: stale}`). A
+  `tui` grant that finds no wrapper within 5 s is no longer `agent_start_failed`: the laptop registers the session
+  without the terminal and releases with the granted continuation, so the next grant is `acp` and the daemon runs
+  it. **Deviation:** agents.md §4.4, handoff.md §2.2 A5 and modes.md §3.2 before this decision (`stop {reason:
+  stale}` on every return; `agent_start_failed` for a `tui` grant without a wrapper,
+  docs/integration/decisions-device.md A3 #20). Why: every automatic return showed, for about a second, advice to
+  exit and resume that was wrong, since the wrapper restarts `claude` by itself; and a terminal closed while the Mac
+  was awake but offline put the session in error until a retry, because the router grants the return at the hello,
+  before the laptop's registration says the terminal closed, and only the laptop knows. Cost: one more stop reason
+  and guard text (a wrapper older than this decision shows the elsewhere text for `return` until it restarts); a
+  return to a closed terminal holds the lease up to 5 s before handing it on. Source: agents.md §4.4; handoff.md
+  §2.2 A5, §10; modes.md §3.2; config.md §3.

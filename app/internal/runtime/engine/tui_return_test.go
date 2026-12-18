@@ -192,7 +192,7 @@ func TestTUIGrantWaitsForTheWrapper(t *testing.T) {
 	}
 }
 
-// The terminal closes while its session comes back (the stale text printed on stop says to exit):
+// The terminal closes while its session comes back (Ctrl-C between the stop and the restart):
 // the return registers the session without the terminal and releases with the granted continuation,
 // with no error and no state, so the router grants it again (as acp) and the cut turn continues.
 func TestTerminalClosedDuringTheReturnKeepsTheContinuation(t *testing.T) {
@@ -239,5 +239,101 @@ func TestTerminalClosedDuringTheReturnKeepsTheContinuation(t *testing.T) {
 	}
 	if unattached < 0 || unattached > release {
 		t.Fatalf("registration without the terminal at %d, release at %d", unattached, release)
+	}
+}
+
+// The terminal closes (SIGHUP: its wrapper unregisters) while the laptop is awake but offline and the
+// session is on the machine: the registration without the terminal cannot reach the router, which at
+// the reconnect grants the session back to the terminal it remembers (handoff.md §5) before that
+// registration arrives. The laptop runs it like a return to no terminal: it registers the session
+// without the terminal and releases with the granted continuation, with no session.error and no
+// state, so the router grants it again as acp and the cut turn continues in this daemon.
+func TestReturnToATerminalClosedWhileOffline(t *testing.T) {
+	pid := int64(300)
+	h := newHarness(t, func(d *Deps) {
+		d.Agent.(*fakes.AgentState).Regs = []contract.SessionRegistration{{SessionID: sidA, Agent: "claude", SpaceID: spaceID, Cwd: "proj",
+			UpdatedAt: t0.UnixMilli(), Kind: contract.RunnerTUI, StateSync: contract.StateSyncFull,
+			Attached: &contract.RegistrationAttached{Kind: "tui", Wrapped: true, PID: &pid}}}
+	})
+	wid := h.wrapper(300, sidA)
+	h.waitFor("the wrapped registration", func([]contract.Message) bool {
+		regs := h.registrationsOf(sidA)
+		return len(regs) > 0 && regs[len(regs)-1].Attached != nil && regs[len(regs)-1].Attached.Wrapped
+	})
+	h.r.SetState(contract.ConnConnecting)
+	h.e.OnDisconnect()
+	if err := h.e.Wrappers().Unregister(wid); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	if regs := h.registrationsOf(sidA); regs[len(regs)-1].Attached == nil {
+		t.Fatal("registered without the terminal while offline")
+	}
+	h.r.SetState(contract.ConnReady)
+	h.e.OnWelcome(context.Background(), contract.DeviceWelcomeMsg{ServerTime: h.clk.Now().UnixMilli(), Leases: []contract.Lease{}})
+	h.setResumable(sidA)
+	cut := contract.Continuation{Needed: true, Reason: contract.ContinuationReturnToLaptop, TurnState: contract.TurnMidTurn}
+	m := h.grantMsg(sidA, 4, withContinuation(cut))
+	m.Lease.Kind = contract.RunnerTUI
+	h.mustAck(m)
+	h.advanceUntil("released", 250*time.Millisecond, 2*wrapperWait, func() bool { return len(h.releases(sidA)) > 0 })
+	settle()
+	if errs := h.eventsOf(sidA, contract.EventSessionError); len(errs) != 0 {
+		t.Fatalf("session.error %+v", lastOf[*contract.SessionErrorData](t, h, sidA, contract.EventSessionError).Error)
+	}
+	rels := h.releases(sidA)
+	if len(rels) != 1 || rels[0].Epoch != 4 || !rels[0].Continuation.Needed || rels[0].Continuation.Reason != contract.ContinuationReturnToLaptop {
+		t.Fatalf("releases %+v", rels)
+	}
+	if n := len(h.states(sidA)); n != 0 {
+		t.Fatalf("%d session.state", n)
+	}
+	release, unattached := -1, -1
+	for i, msg := range h.r.Sent() {
+		switch v := msg.(type) {
+		case *contract.SessionRegisterMsg:
+			if v.Session.SessionID == sidA && v.Session.Attached == nil && unattached < 0 {
+				unattached = i
+			}
+		case *contract.LeaseReleaseMsg:
+			if v.SessionID == sidA && release < 0 {
+				release = i
+			}
+		}
+	}
+	if unattached < 0 || unattached > release {
+		t.Fatalf("registration without the terminal at %d, release at %d", unattached, release)
+	}
+}
+
+// A return that fails after its stop restarts nothing: the terminal then gets the stale stop, whose
+// text says to exit and resume (agents.md §4.4).
+func TestFailedReturnSendsTheStaleStop(t *testing.T) {
+	h := newHarness(t, func(d *Deps) {
+		d.Agent.(*fakes.AgentState).Err["PrepareSession"] = contract.NewError(contract.CodeInternal, "materialize failed")
+	})
+	wid := h.wrapper(300, sidA)
+	m := h.grantMsg(sidA, 4)
+	m.Lease.Kind = contract.RunnerTUI
+	h.mustAck(m)
+	if ev := h.nextEvent(wid); ev.Name != contract.WrapperEventStop || ev.Data.(contract.WrapperStopEvent).Reason != "return" {
+		t.Fatalf("event %+v", ev)
+	}
+	if err := h.e.Wrappers().Report(wid, contract.WrapperStateReport{ChildPID: 300, State: "exited"}); err != nil {
+		t.Fatal(err)
+	}
+	if ev := h.nextEvent(wid); ev.Name != contract.WrapperEventStop || ev.Data.(contract.WrapperStopEvent).Reason != "stale" {
+		t.Fatalf("event %+v", ev)
+	}
+	if rel := h.waitRelease(sidA); rel.Epoch != 4 {
+		t.Fatalf("release %+v", rel)
+	}
+	settle()
+	w := h.e.Wrappers()
+	w.mu.Lock()
+	left := append([]WrapperEvent(nil), w.byID[wid].queue...)
+	w.mu.Unlock()
+	if len(left) != 0 {
+		t.Fatalf("events after the failed return %+v", left)
 	}
 }

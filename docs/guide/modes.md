@@ -25,8 +25,9 @@ The mode never changes by itself.
 `lunafold claude` runs Claude Code so that a handoff can interrupt a running turn cleanly. When a session open in
 `lunafold claude` comes back to the Mac (from the cloud machine after the Mac woke, a mode change or "bring back", or
 in laptop mode after the Mac slept), Lunafold restarts Claude Code in that terminal with `--resume`, and a turn that
-was cut off is continued. Meanwhile the terminal says its copy is out of date: wait a moment, Claude Code comes back by
-itself (if you exit instead, the session continues in Lunafold's daemon). Prompts from the web page or your phone that
+was cut off is continued. Meanwhile the terminal says "this session continued on the cloud machine; continuing here
+with its work": wait a moment, Claude Code comes back by itself (if you exit instead, the session continues in
+Lunafold's daemon). Prompts from the web page or your phone that
 are still waiting when the session comes back
 run in Lunafold's daemon instead, and the terminal tells you how to continue there. A session that no terminal has open
 continues in the daemon, and once you close the terminal, new prompts from the web page or your phone run there too.

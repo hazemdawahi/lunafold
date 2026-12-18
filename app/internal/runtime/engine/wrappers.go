@@ -80,7 +80,10 @@ func (w *Wrappers) setReturning(sid string, on bool) {
 	}
 }
 
-func (w *Wrappers) returning(sid string) bool {
+// Returning reports whether a tui grant is bringing sid back to its wrappers now: their claude is
+// restarted with the session's latest work, so the hooks of the stale one give the returning text
+// (agents.md §4.4).
+func (w *Wrappers) Returning(sid string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.returns[sid] > 0
@@ -359,6 +362,12 @@ func (w *Wrappers) stopChildren(sid, reason string) {
 			return
 		}
 	}
+}
+
+// stale tells the wrappers of sid that the claude a return stopped is not restarted after all: the
+// terminal shows the stale text (agents.md §4.4).
+func (w *Wrappers) stale(sid string) {
+	w.push(sid, WrapperEvent{Name: contract.WrapperEventStop, Data: contract.WrapperStopEvent{SessionID: sid, Reason: "stale"}})
 }
 
 // restart starts `claude -r <id> ["<prompt>"]` in every wrapper attached to sid.

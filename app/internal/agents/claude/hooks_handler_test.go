@@ -106,13 +106,19 @@ func newHookRig(t *testing.T) *hookRig {
 
 func (r *hookRig) call(t *testing.T, event string, extra map[string]any) contract.HookReply {
 	t.Helper()
+	return r.callFrom(t, context.Background(), event, extra)
+}
+
+// callFrom calls the hook with ctx, which may carry the hook caller (WithHookCaller).
+func (r *hookRig) callFrom(t *testing.T, ctx context.Context, event string, extra map[string]any) contract.HookReply {
+	t.Helper()
 	in := map[string]any{"session_id": testSID, "transcript_path": r.transcript, "cwd": r.e.space,
 		"hook_event_name": event, "permission_mode": "default"}
 	for k, v := range extra {
 		in[k] = v
 	}
 	raw, _ := json.Marshal(in)
-	reply, err := r.h.Handle(context.Background(), event, raw)
+	reply, err := r.h.Handle(ctx, event, raw)
 	if err != nil {
 		t.Fatalf("%s: %v", event, err)
 	}
@@ -257,6 +263,52 @@ func TestHookGuards(t *testing.T) {
 		if out := stdout(r.call(t, "PreToolUse", map[string]any{"tool_name": "Read", "tool_use_id": "toolu_2",
 			"tool_input": map[string]any{"file_path": "/x"}})); out != deniedJSON(stale) {
 			t.Fatalf("PreToolUse %q", out)
+		}
+		_ = r.h.Close()
+		if len(r.req.Released) == 0 {
+			t.Fatal("stale grant not released")
+		}
+	})
+
+	// The session comes back into this TUI's wrapper (a tui grant, epoch 3), which restarts claude by
+	// itself: the stale claude's prompt and tool are refused with the returning text, and the
+	// return's lease is kept. An unwrapped TUI is not restarted: it still gets the stale text.
+	returnRig := func(t *testing.T) *hookRig {
+		r := newHookRig(t)
+		r.call(t, "SessionStart", map[string]any{"source": "startup"})
+		r.oracle.Lose(testSID) // the machine took the session at epoch 2
+		r.req.Err = held
+		if out := stdout(r.call(t, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})); out != blockedJSON(elsewhere) {
+			t.Fatalf("%q", out)
+		}
+		r.req.Err = nil
+		r.req.Grant.Epoch = 3
+		r.h.d.Returning = func(sid string) bool { return sid == testSID }
+		r.h.d.Wrapped = func(pid int64) bool { return pid == 4242 }
+		return r
+	}
+	t.Run("stale wrapped terminal while its session comes back", func(t *testing.T) {
+		r := returnRig(t)
+		wrapped := WithHookCaller(context.Background(), HookCaller{PID: 4242})
+		want := "Lunafold: this session continued on the cloud machine; continuing here with its work."
+		if out := stdout(r.callFrom(t, wrapped, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})); out != blockedJSON(want) {
+			t.Fatalf("%q", out)
+		}
+		if out := stdout(r.callFrom(t, wrapped, "PreToolUse", map[string]any{"tool_name": "Read", "tool_use_id": "toolu_4",
+			"tool_input": map[string]any{"file_path": "/x"}})); out != deniedJSON(want) {
+			t.Fatalf("PreToolUse %q", out)
+		}
+		_ = r.h.Close()
+		if len(r.req.Released) != 0 {
+			t.Fatalf("the return's lease was released: %v", r.req.Released)
+		}
+	})
+	t.Run("stale unwrapped terminal while the session comes back", func(t *testing.T) {
+		r := returnRig(t)
+		unwrapped := WithHookCaller(context.Background(), HookCaller{PID: 4343})
+		stale := GuardStale("the cloud machine", testSID)
+		if out := stdout(r.callFrom(t, unwrapped, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})); out != blockedJSON(stale) {
+			t.Fatalf("%q", out)
 		}
 		_ = r.h.Close()
 		if len(r.req.Released) == 0 {

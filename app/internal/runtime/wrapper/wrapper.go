@@ -89,6 +89,12 @@ func staleText(device, sid string) string {
 	return fmt.Sprintf(`Lunafold: this session continued on %s while this terminal was open, so this copy is out of date. Exit, then run "lunafold claude --resume %s".`, device, sid)
 }
 
+// returningText replaces the stale text while the session comes back into this terminal: a restart
+// with the session's latest work follows by itself (stop reason "return").
+func returningText(device string) string {
+	return fmt.Sprintf(`Lunafold: this session continued on %s; continuing here with its work.`, device)
+}
+
 // exitCode ends Run before claude starts.
 type exitCode int
 

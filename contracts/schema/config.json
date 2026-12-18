@@ -234,12 +234,12 @@
     },
     "WrapperEventName": { "enum": ["session", "lease_lost", "restart", "interrupt", "banner", "inject_prompt", "stop"] },
     "WrapperStopEvent": {
-      "description": "daemon → wrapper: exit the TUI (after an interrupt if a turn runs) because the session's lease moved; the wrapper does not restart it (agents.md §4.5)",
+      "description": "daemon → wrapper: end the TUI's child (after an interrupt if a turn runs) because the session's lease moved, print the guard text and keep the terminal; a later restart starts it again. With reason return the session comes back into this terminal and a restart follows (config.md §3, agents.md §4.4, §4.5)",
       "type": "object",
       "required": ["sessionId", "reason"],
       "properties": {
         "sessionId": { "$ref": "common.json#/$defs/SessionId" },
-        "reason": { "enum": ["kind_switch", "lease_lost", "stale"] }
+        "reason": { "enum": ["kind_switch", "lease_lost", "stale", "return"] }
       },
       "unevaluatedProperties": false
     },

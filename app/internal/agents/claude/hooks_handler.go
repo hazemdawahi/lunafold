@@ -30,6 +30,9 @@ type HookDeps struct {
 	DeviceName func(deviceID string) string
 	// Wrapped reports whether a claude pid is the child of a `lunafold claude` wrapper.
 	Wrapped func(pid int64) bool
+	// Returning reports whether a lease granted to the wrappers of a session is bringing it back into
+	// them now: they restart their claude by themselves (A3). nil: never.
+	Returning func(sessionID string) bool
 	// OnAuthFailed is called when a terminal turn failed authenticating (CR-18).
 	OnAuthFailed func(sessionID string)
 	Clock        contract.Clock
@@ -248,8 +251,10 @@ func (h *HookHandler) userPromptSubmit(ctx context.Context, in *hookInput) contr
 	if err != nil {
 		return contract.HookReply{} // late or failed: fail open
 	}
-	if guard, stale := h.takeLease(s, in.SessionID, lease); stale {
-		h.release(in.SessionID, lease.Epoch)
+	if guard, stale, returning := h.takeLease(ctx, s, in.SessionID, lease); stale {
+		if !returning {
+			h.release(in.SessionID, lease.Epoch)
+		}
 		return promptBlocked(guard)
 	}
 	h.startTurn(in, lease.Epoch)
@@ -268,7 +273,8 @@ func (h *HookHandler) preToolUse(ctx context.Context, in *hookInput) contract.Ho
 		other := s.otherHolder
 		h.mu.Unlock()
 		if stale {
-			return toolDenied(GuardStale(h.deviceName(other), in.SessionID))
+			guard, _ := h.staleGuard(ctx, h.deviceName(other), in.SessionID)
+			return toolDenied(guard)
 		}
 		return contract.HookReply{}
 	}
@@ -280,24 +286,42 @@ func (h *HookHandler) preToolUse(ctx context.Context, in *hookInput) contract.Ho
 	if err != nil {
 		return contract.HookReply{}
 	}
-	if guard, stale := h.takeLease(s, in.SessionID, lease); stale {
-		h.release(in.SessionID, lease.Epoch)
+	if guard, stale, returning := h.takeLease(ctx, s, in.SessionID, lease); stale {
+		if !returning {
+			h.release(in.SessionID, lease.Epoch)
+		}
 		return toolDenied(guard)
 	}
 	return contract.HookReply{}
 }
 
 // takeLease records a grant; a stale TUI (the lease was elsewhere since it attached) gets the
-// stale guard instead.
-func (h *HookHandler) takeLease(s *hookSession, sessionID string, lease contract.Lease) (string, bool) {
+// stale guard instead. returning: the lease is the one bringing the session back into this wrapped
+// TUI, which its wrapper restarts by itself, so it is kept.
+func (h *HookHandler) takeLease(ctx context.Context, s *hookSession, sessionID string, lease contract.Lease) (guard string, stale, returning bool) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if s.staleAt(lease.Epoch) {
-		return GuardStale(h.deviceName(s.otherHolder), sessionID), true
+	if !s.staleAt(lease.Epoch) {
+		s.ours[lease.Epoch] = true
+		s.attachEpoch = lease.Epoch
+		h.mu.Unlock()
+		return "", false, false
 	}
-	s.ours[lease.Epoch] = true
-	s.attachEpoch = lease.Epoch
-	return "", false
+	other := s.otherHolder
+	h.mu.Unlock()
+	guard, returning = h.staleGuard(ctx, h.deviceName(other), sessionID)
+	return guard, true, returning
+}
+
+// staleGuard is the guard of a stale TUI: GuardStale, or GuardReturning (true) while the session
+// comes back into this TUI's wrapper, which restarts it with the session's latest work (agents.md
+// §4.4); the stale text's advice to exit and resume would be wrong then.
+func (h *HookHandler) staleGuard(ctx context.Context, device, sessionID string) (string, bool) {
+	if h.d.Returning != nil && h.d.Returning(sessionID) && h.d.Wrapped != nil {
+		if c, ok := ctx.Value(hookCallerKey{}).(HookCaller); ok && c.PID > 0 && h.d.Wrapped(c.PID) {
+			return GuardReturning(device), true
+		}
+	}
+	return GuardStale(device, sessionID), false
 }
 
 // staleAt: a grant at epoch e finds the TUI stale when it attached while the lease was elsewhere

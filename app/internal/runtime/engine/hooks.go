@@ -99,7 +99,7 @@ func (e *Engine) terminalClosed(sid string) {
 	if _, held := e.d.Leases.Held(sid); !ok || !held || l.Kind != contract.RunnerTUI || l.Status != contract.LeaseActive {
 		return
 	}
-	if e.session(sid) != nil || e.wrappers.returning(sid) || e.wrappers.attached(sid) || e.tuiBusy(sid) {
+	if e.session(sid) != nil || e.wrappers.Returning(sid) || e.wrappers.attached(sid) || e.tuiBusy(sid) {
 		return
 	}
 	e.registerSession(context.WithoutCancel(e.runCtx()), sid)
@@ -329,30 +329,37 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 			}
 			release()
 		}
+		// No terminal has the session here: register it so first (the router then grants no tui), then release
+		// with the granted continuation (no state was sent in this epoch). Its next grant is acp: this daemon
+		// runs it like a session no terminal has open (modes.md §5.7).
+		noTerminal := func() {
+			e.registerSession(ctx, l.SessionID)
+			release()
+		}
 		if !e.waitWrapper(ctx, l.SessionID) {
 			if held, ok := e.d.Leases.Held(l.SessionID); !ok || held != l.Epoch {
 				return // released meanwhile (sleep, revoke, shutdown)
 			}
-			// session.error codes are ErrorReasons (modes.md §3.2): the terminal agent cannot start here.
-			fail(contract.NewError(contract.CodeAgentStartFailed, "no terminal wrapper is attached to this session"))
+			// The terminal is gone, e.g. closed while this laptop was offline: the router could not know it
+			// when it granted the return at this laptop's hello, before the registration that says so.
+			noTerminal()
 			return
 		}
 		if err := e.syncTo(ctx, from); err != nil {
 			fail(err)
 			return
 		}
-		e.wrappers.stopChildren(l.SessionID, "stale")
+		// A restart follows, so the terminal says the session continues there (agents.md §4.4).
+		e.wrappers.stopChildren(l.SessionID, "return")
 		if e.d.Agent != nil {
 			if err := e.d.Agent.PrepareSession(ctx, l.SessionID, l.Epoch, from, lastHolder); err != nil {
+				e.wrappers.stale(l.SessionID) // no restart follows after all
 				fail(err)
 				return
 			}
 		}
 		if !e.wrappers.attached(l.SessionID) {
-			// The terminal closed meanwhile (its stale text says to exit): the router learns that no terminal has
-			// the session, and the granted continuation goes to its next grant (no state was sent in this epoch).
-			e.registerSession(ctx, l.SessionID)
-			release()
+			noTerminal() // the terminal closed meanwhile
 			return
 		}
 		var prompt *string
