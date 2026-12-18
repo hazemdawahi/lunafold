@@ -5,60 +5,126 @@
   </picture>
 </p>
 
-<p align="center"><b>Link a folder to your own cloud or server. Switch any time.</b></p>
+## Work locally. Continue anywhere. Never lose your context.
 
-Lunafold lets Claude Code keep working when you close your laptop.
+Lunafold lets you move Claude Code between your Mac and your own cloud without losing your files, session history or
+context.
 
-You work in a folder on your Mac as usual. Lunafold links that folder to a cloud machine you own, on Fly.io or your
-own Linux server. Close the lid in the middle of a task, and the same Claude session moves to the cloud machine and
-keeps working there. Open the lid, and once Claude finishes its current reply, the session moves back to your Mac.
+Work locally as usual. Close your laptop and Claude keeps working in the cloud. Continue from your phone while you're
+away. Open your laptop again and pick up where you left off.
 
-Your files, your `CLAUDE.md` files and Claude's context move with it, so Claude picks up the task with its full
-history. While the Mac sleeps, you can follow it on your phone, answer it and approve what it wants to do. Need more
-power for a project? Pick a bigger cloud machine from your phone, up to 4 CPUs and 8 GB of memory on Fly.io.
+Need more CPU or RAM? Switch to a more powerful cloud machine, get the work done and continue locally.
+
+Same workspace. Different machines.
+
+**Open source. Self-hosted. Your infrastructure.**
 
 <!-- Demo video (docs/PLAN.md "Launch"): put its https://github.com/user-attachments/assets/<id> link on its own line
 here, and under it:
 <p align="center"><sub><a href="https://github.com/user-attachments/assets/<id>">Watch the demo</a>: close the lid and the cloud machine takes over; open it and the session comes back to the Mac.</sub></p>
 -->
 
-> [!NOTE]
-> **Pre-release:** not yet published or run with the real Claude Code.
+## Why Lunafold?
 
-## What syncs
+I prefer working locally, but I don't always want to be tied to my laptop.
 
-- **Both ways:** the folder, including uncommitted work and its `CLAUDE.md` files, and Claude's context: the sessions
-  started in the folder, memory, to-dos and plans.
-- **Mac to cloud machine only:** `~/.claude/CLAUDE.md`, settings (secrets removed), skills, slash commands, agents,
-  plugins and MCP config.
+When I'm away or traveling, I want to continue working from my phone. When I get back, I want everything I worked on
+to already be on my Mac.
 
-Logins never sync. Secret files such as `.env` and keys, and files that `.gitignore` skips, stay out unless you allow
-them. Old versions are kept for 30 days, and conflicts become copies instead of overwrites.
+Sometimes a project also needs more computing power than my laptop has available. I want to use a more powerful
+machine without manually transferring files, pushing commits or restarting conversations.
 
-## Modes
+Lunafold is designed to make local and cloud development feel like one continuous workspace.
 
-- **Auto** (default): your Mac while it's awake, the cloud machine while the Mac sleeps.
-- **Laptop:** always your Mac. Sessions wait while the Mac sleeps.
-- **Cloud:** always the cloud machine.
+## How it works
 
-Switch from your phone or with `lunafold mode auto|laptop|cloud`.
+1. Link a local project folder to your own cloud machine or Linux server.
+2. Work with Claude Code on your Mac as usual.
+3. Close your laptop or manually switch to the cloud.
+4. Continue working from your phone while your Mac is asleep.
+5. Open your Mac and resume locally once Claude finishes its current reply.
 
-On Fly.io you can switch the cloud machine to a bigger or smaller size any time, from your phone or with
-`lunafold machine size small|medium|large`:
+Your files, uncommitted changes and Claude's conversation history move with you.
 
-| Size | CPUs | Memory | While it runs |
-|---|---|---|---|
-| Small (default) | 2 shared | 4 GB | $0.035 an hour |
-| Medium | 2 dedicated | 4 GB | $0.092 an hour |
-| Large | 4 dedicated | 8 GB | $0.18 an hour |
+## Three ways to work
 
-If Claude is working, Lunafold asks first; then the machine restarts at the new size and Claude carries on. Prices
-are Fly's US East prices. On your own Linux server, Claude can use the whole server.
+| Mode | Behavior |
+| --- | --- |
+| Auto (default) | Use your Mac while it's awake and the cloud while it sleeps. |
+| Laptop | Always run locally. Sessions wait when your Mac sleeps. |
+| Cloud | Always run on your cloud machine, even when your Mac is awake. |
 
-## Your phone
+Switch modes from your phone or terminal:
 
-A passkey-protected web page in your Cloudflare account: watch sessions live, approve tool calls, start new sessions
-and edit files. WebDAV file apps can open and save the files too.
+```sh
+lunafold mode auto
+lunafold mode laptop
+lunafold mode cloud
+```
+
+## More power when you need it
+
+Your laptop doesn't have to be your computing limit.
+
+Switch to a more powerful cloud machine whenever a project requires more CPU or memory. When you're done, switch back
+to your Mac with your work synchronized.
+
+On Fly.io, you can resize your machine directly from your phone, or with `lunafold machine size small|medium|large`.
+
+| Size | CPUs | Memory | Estimated hourly cost |
+| --- | --- | --- | --- |
+| Small (default) | 2 shared | 4 GB | $0.035 |
+| Medium | 2 dedicated | 4 GB | $0.092 |
+| Large | 4 dedicated | 8 GB | $0.18 |
+
+If Claude is working, Lunafold asks for confirmation before resizing. The machine restarts at the new size and Claude
+resumes its session.
+
+You can also connect your own Linux server and use its available computing resources.
+
+## Your workspace goes with you
+
+Lunafold synchronizes more than your source code.
+
+**Both directions:**
+
+- Project files and uncommitted changes
+- Project-level `CLAUDE.md` files
+- Claude conversation history
+- Memory
+- To-dos and plans
+
+**From Mac to cloud:**
+
+- Global `CLAUDE.md`
+- Settings, with secrets removed
+- Skills and slash commands
+- Agents and plugins
+- MCP configuration
+
+Logins never sync. Secret files, keys, `.env` files and files excluded by `.gitignore` stay local unless explicitly
+allowed.
+
+Previous file versions are retained for 30 days. Synchronization conflicts create copies instead of silently
+overwriting your work.
+
+## Your phone is another way to work
+
+You don't need to carry your laptop everywhere.
+
+Lunafold provides a passkey-protected web interface running in your own Cloudflare account.
+
+From your phone, you can:
+
+- Follow Claude sessions live.
+- Send messages and continue conversations.
+- Approve or reject tool calls.
+- Start new sessions.
+- Edit project files.
+- Switch between local and cloud execution.
+- Resize your cloud machine.
+
+Files are also accessible through WebDAV-compatible applications.
 
 <p align="center">
   <picture>
@@ -73,31 +139,72 @@ and edit files. WebDAV file apps can open and save the files too.
 </p>
 <p align="center"><sub>The phone page, shown with sample data.</sub></p>
 
+## Your infrastructure. Your rules.
+
+There is no central Lunafold service, mandatory account or subscription.
+
+Everything runs in your own accounts:
+
+- Your Mac for local execution.
+- Your Fly.io machine or Linux server for cloud execution.
+- Your Cloudflare account for file synchronization and the mobile interface.
+- Your Claude subscription or API key for AI usage.
+
+No GitHub repository is required.
+
 ## Costs
 
-Everything runs in your own accounts; there is no Lunafold service and no sign-up.
+Lunafold is free and open source. You only pay for the infrastructure and Claude usage you consume.
 
-- **Cloudflare** holds the files: free up to about 10,000 files and 10 GB.
-- **Fly.io** runs the cloud machine from about $0.035 an hour and stops it after 10 idle minutes. Its disk costs under
-  $2 a month. Your own Linux server with Docker costs nothing extra.
-- **Claude** usage goes on your own subscription or API key. Check that using your subscription on your own cloud
-  machine fits Anthropic's terms for your plan; an API key avoids the question. By default, cloud sessions pause for
-  the day after 12 machine hours or $25 of API spend.
+| Service | Estimated cost |
+| --- | --- |
+| Lunafold | Free |
+| Cloudflare | Free tier available |
+| Fly.io compute | From $0.035/hour |
+| Fly.io disk | Under $2/month for the described configuration |
+| Your own Linux server | No additional Lunafold fees |
+| Claude | Your existing eligible subscription or API usage |
 
-## Setup
+Fly.io machines stop after 10 idle minutes.
 
-You need a Mac with Node.js 22.19+ and Claude Code 2.1.327+, a Cloudflare account with R2, and a Fly.io account with
-a card or a Linux server with Docker. In the folder, run:
+By default, cloud sessions pause for the day after 12 machine hours or $25 of API spending.
+
+Infrastructure prices may vary by region and usage. Check Anthropic's terms before using your Claude subscription on a
+cloud machine.
+
+## Getting started
+
+Requirements:
+
+- A Mac with macOS 13 or later (Apple silicon or Intel); Linux and Windows laptops come later
+- Node.js 22.19+
+- Claude Code 2.1.327+
+- Cloudflare account with R2
+- Fly.io account with a card, or a Linux server with Docker
+
+Once a release is available, initialize Lunafold inside your project folder:
 
 ```sh
 npx lunafold@<version> init
 ```
 
-Setup signs you in to Cloudflare, takes a Fly token or sets up your server, connects Claude and has you create a
-passkey on your phone. At the end it offers to put the `lunafold` command on your `PATH` with one line in your shell
-profile (`~/.zprofile` for zsh); open a new terminal to use it. No version is published yet.
+The setup connects your infrastructure, configures Claude and creates a passkey for mobile access.
 
-License: Apache 2.0. Open source and free to self-host.
+Setup adds `~/.lunafold/bin` to your `PATH` with one marked line in your shell profile; open a new terminal to use the
+`lunafold` command.
+
+## Project status
+
+Lunafold is currently in pre-release. A public package has not yet been published, and real Claude Code integration
+still needs validation.
+
+## License
+
+Apache 2.0. Open source and free to self-host.
+
+---
+
+<p align="center"><b>Work locally. Continue anywhere. Never lose your context.</b></p>
 
 <br>
 
