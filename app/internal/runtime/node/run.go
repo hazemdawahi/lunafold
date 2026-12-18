@@ -278,21 +278,23 @@ func (n *Node) Devices(ctx context.Context) []contract.Device {
 
 // holderOf names the device that now holds a session (wrapper lease_lost banner).
 func (n *Node) holderOf(ctx context.Context, sid string) (contract.DeviceKind, string) {
-	sessions, err := n.API.ListSessions(ctx)
-	if err != nil {
-		return "", ""
-	}
-	for _, s := range sessions {
-		if s.SessionID != sid || s.RunnerDeviceID == nil {
-			continue
-		}
-		for _, d := range n.Devices(ctx) {
-			if d.DeviceID == *s.RunnerDeviceID {
-				return d.Kind, d.Name
+	if sessions, err := n.API.ListSessions(ctx); err == nil {
+		for _, s := range sessions {
+			if s.SessionID != sid || s.RunnerDeviceID == nil || *s.RunnerDeviceID == n.DeviceID() {
+				continue
+			}
+			for _, d := range n.Devices(ctx) {
+				if d.DeviceID == *s.RunnerDeviceID {
+					return d.Kind, d.Name
+				}
 			}
 		}
 	}
-	return "", ""
+	// No other device runs it now: the cloud machine takes it, but none does in laptop mode (D-128).
+	if n.Settings().Mode == contract.ModeLaptop {
+		return "", ""
+	}
+	return contract.DeviceMachine, "the cloud machine"
 }
 
 // registration is this device's registration of a session (A2's hook handler).

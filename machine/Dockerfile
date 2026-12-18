@@ -50,11 +50,12 @@ RUN python3 -m venv /opt/lunafold/venv \
  && /opt/lunafold/venv/bin/pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: \
       -r /opt/lunafold/requirements.txt
 
-# Every npm install uses a committed lockfile and npm ci, ignores npm user and global config, and runs no install
-# scripts (SEC-13). npm refuses /dev/null for both --userconfig and --globalconfig ("double-loading config"), so the
-# global one is an empty root-owned file that root processes on the machine can use too.
+# Every npm install uses a committed lockfile and npm ci, ignores npm user and global config, makes no request for
+# npm's own version (as every npm on the machine, machine.md §1.2) and runs no install scripts (SEC-13). npm refuses
+# /dev/null for both --userconfig and --globalconfig ("double-loading config"), so the global one is an empty
+# root-owned file that root processes on the machine can use too.
 RUN install -d -m 0755 /opt/lunafold && install -m 0444 /dev/null /opt/lunafold/empty.npmrc
-ARG NPM_CI="npm ci --omit=dev --no-audit --no-fund --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc --ignore-scripts"
+ARG NPM_CI="npm ci --omit=dev --no-audit --no-fund --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc --ignore-scripts"
 
 # No Anthropic software in the image (DECISIONS.md D-110): only the lockfiles from which the runner installs Claude
 # Code 2.1.347 (the version paired with the adapter's SDK) and the ACP adapter onto /data at the machine's first

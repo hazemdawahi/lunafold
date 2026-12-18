@@ -75,10 +75,13 @@ integration: docs/integration/decisions-machine.md.
   `--no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc` (Go:
   `contract.MachineNpmConfigArgs()`; npm refuses one file for both, "double-loading config"), so files `luna` controls
   (`~/.npmrc`) cannot steer it and npm makes no request for its own version; root's npm uses the root-owned cache
-  `<LUNAFOLD_DATA>/cache/npm`. Of the runner's environment, npm gets `PATH` (as `luna` also `LANG` when set, agents.md §5) and those of the proxy and CA variables
-  `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (each in either case) and `NODE_EXTRA_CA_CERTS` that are set (Go:
-  `contract.NpmPassthrough`, the list setup's npm gets on the laptop, agents.md §2.1). Residual risk, stated: the agent can read its own Claude credential
-  (it is in its environment).
+  `<LUNAFOLD_DATA>/cache/npm`. Of the runner's environment, npm gets `PATH` (as `luna` also `LANG` when set,
+  agents.md §5) and those of the proxy and CA variables `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (each in either case)
+  and `NODE_EXTRA_CA_CERTS` that are set (Go: `contract.NpmPassthrough`, the list setup's npm gets on the laptop,
+  agents.md §2.1); the owner's `machine-setup.sh` gets them too (agents.md §5). Residual risks, stated: the agent can
+  read its own Claude credential (it is in its environment); proxy credentials in `HTTPS_PROXY` or `HTTP_PROXY`
+  (`http://user:password@host`) reach `machine-setup.sh` and whatever it leaves running as `luna`, and any process of
+  `luna`, agents included, can read them from that process's `/proc/<pid>/environ`, as from npm's calls as `luna`.
 - `PATH`: the image `PATH` holds only root-owned directories (`/opt/lunafold/venv/bin:/usr/local/sbin:/usr/local/bin:
   /usr/sbin:/usr/bin:/sbin:/bin`), and the runner never adds a `luna`-writable one to its own. Agents (and the tool
   setup as `luna`) get that `PATH` plus `:<LUNAFOLD_DATA>/npm-global/bin` at the end.

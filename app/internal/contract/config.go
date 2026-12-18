@@ -270,10 +270,12 @@ type WrapperSessionEvent struct {
 	SessionID string `json:"sessionId"`
 }
 
-// WrapperLeaseLostEvent is the "lease_lost" event data.
+// WrapperLeaseLostEvent is the "lease_lost" event data. Holder and HolderName name the device that
+// took the session; Holder is absent and HolderName "" when no device did (laptop mode, D-128), and
+// the banner names none.
 type WrapperLeaseLostEvent struct {
 	SessionID  string     `json:"sessionId"`
-	Holder     DeviceKind `json:"holder"`
+	Holder     DeviceKind `json:"holder,omitempty"`
 	HolderName string     `json:"holderName"`
 	Reason     string     `json:"reason"`
 }

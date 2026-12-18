@@ -85,6 +85,14 @@ func elsewhereText(device, sid string) string {
 	return fmt.Sprintf(`Lunafold: this session is running on %s. Exit, then run "lunafold claude --resume %s" to continue here (it asks to bring the session back).`, device, sid)
 }
 
+// leaseLostText is the lease_lost banner; device "": no device took the session (laptop mode, D-128).
+func leaseLostText(device string) string {
+	if device == "" {
+		return "Lunafold: this terminal no longer runs this session."
+	}
+	return "Lunafold: this session moved to " + device + "; this terminal no longer runs it."
+}
+
 // staleText names device; "" when no other device ran the session since this terminal had it.
 func staleText(device, sid string) string {
 	if device == "" {

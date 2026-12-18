@@ -20,9 +20,11 @@ background for at most 15 minutes, with its output in `/data/logs/machine-setup.
 line giving its start time and the script's SHA-256; once the log is over 10 MB it becomes `machine-setup.log.1` at the
 next run); if it still runs at the time limit or when the machine stops, it and what it started get a stop signal and
 are killed at most 4 seconds later if still running (a program it starts in a process group of its own, with
-`setsid`, is not stopped). A failure shows as a warning on the web page's status screen. A Fly machine starts from a fresh copy of its image every time (your own
-machine at every image update), so what the script installed is gone and it installs it again: write it so it is safe
-to run again, for example `command -v rg >/dev/null || …`. A session that starts as soon as the machine is up may
+`setsid`, is not stopped). Behind a proxy it gets the cloud machine's `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and
+`NODE_EXTRA_CA_CERTS`, as npm there does. A failure shows as a warning on the web page's status screen. A Fly machine
+starts from a fresh copy of its image every time (your own machine at every image update), so what the script
+installed is gone and it installs it again: write it so it is safe to run again, for example
+`command -v rg >/dev/null || …`. A session that starts as soon as the machine is up may
 run before the script has finished. Your global npm packages stay on the machine's volume and are installed only when
 missing.
 

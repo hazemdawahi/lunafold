@@ -53,6 +53,10 @@ export const tilde = (home: string, path: string): string => (path.startsWith(`$
 export const hasPathLine = (text: string): boolean =>
   text.split("\n").some((l) => !l.trimStart().startsWith("#") && /\b(?:PATH|path)\+?=.*\/\.lunafold\/bin\b/.test(l));
 
+/** Setup's marked line, commented out by the owner: the owner's choice, so setup adds no other line. */
+export const pathLineCommentedOut = (text: string): boolean =>
+  text.split("\n").some((l) => l.trimStart().startsWith("#") && l.trimEnd().endsWith(PATH_MARKER) && l.includes("/.lunafold/bin"));
+
 /** The profile with setup's line at the end. */
 export const withPathLine = (text: string | null): string =>
   `${text ?? ""}${text && !text.endsWith("\n") ? "\n" : ""}${PATH_LINE}\n`;
@@ -66,6 +70,17 @@ export const withoutPathLine = (text: string): string =>
 
 /**
  * Writes a profile in place, through a symlink (dotfile managers link profiles): it keeps its owner, mode and hard
- * links, and one this user may not write fails (EACCES) instead of being replaced. A new one gets 0644.
+ * links, and one this user may not write fails (EACCES) instead of being replaced. A new one gets 0644. The text is
+ * Latin-1 from readProfile, so every byte goes back as it was.
  */
-export const writeProfile = (fs: Fs, path: string, text: string): Promise<void> => fs.writeInPlace(path, text, 0o644);
+export const writeProfile = (fs: Fs, path: string, text: string): Promise<void> =>
+  fs.writeInPlace(path, Buffer.from(text, "latin1"), 0o644);
+
+/**
+ * A profile as Latin-1 text, one character per byte: a profile that is not UTF-8 (a 0xE9 byte) keeps its bytes when
+ * setup adds or removes its line, which is ASCII. null when it does not exist.
+ */
+export const readProfile = async (fs: Fs, path: string): Promise<string | null> => {
+  const bytes = await fs.readBytes(path);
+  return bytes === null ? null : Buffer.from(bytes).toString("latin1");
+};

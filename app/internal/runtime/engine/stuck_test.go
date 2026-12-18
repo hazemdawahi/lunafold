@@ -523,3 +523,242 @@ func TestTurnEndRevokeDuringTheReplacementWaits(t *testing.T) {
 		t.Fatalf("%d turn.ended, %d prompts to the new agent", n, l.count("session/prompt"))
 	}
 }
+
+// A lease.revoke {turn_end} that comes while the turn.ended of a turn that ended cancelled after
+// its agent ended is on its way (the router has yet to ack it) waits for the replacement's
+// decision too, then releases idle (agents.md §2.3).
+func TestTurnEndRevokeWhileTheCancelledTurnEndsWaits(t *testing.T) {
+	h, p := stuckHarness(t, false)
+	gate := make(chan struct{})
+	openGate := sync.OnceFunc(func() { close(gate) })
+	defer openGate()
+	l := laterAgents(h, gate)
+	held, hold := make(chan struct{}), make(chan struct{})
+	heldOnce := sync.OnceFunc(func() { close(held) })
+	openHold := sync.OnceFunc(func() { close(hold) })
+	defer openHold()
+	h.on(contract.TypeSessionEvents, func(m contract.Message) (any, error) {
+		for _, ev := range m.(*contract.SessionEventsMsg).Events {
+			if ev.Type == contract.EventTurnEnded {
+				heldOnce()
+				<-hold
+			}
+		}
+		return nil, nil
+	})
+	h.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 2, Reason: "owner"})
+	agentEnded(t, h, p)
+	select {
+	case <-held:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("no turn.ended; sent: %s", h.summary())
+	}
+	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeModeChange, When: "turn_end"})
+	openHold()
+	h.waitFor("the new agent", func([]contract.Message) bool { return h.spawns() == 2 })
+	h.advance(2*time.Second, 500*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	if rel := h.releases(sidA); len(rel) != 0 {
+		t.Fatalf("released before the replacement's decision: %+v", rel[0].Continuation)
+	}
+	openGate() // the new agent answers initialize, then resumes
+	h.waitFor("the new agent resumed", func([]contract.Message) bool { return l.count("session/resume") == 1 })
+	h.advanceUntil("lease.release", 500*time.Millisecond, 30*time.Second, func() bool { return len(h.releases(sidA)) > 0 })
+	c := h.releases(sidA)[0].Continuation
+	if c.Needed || c.Reason != contract.ContinuationModeChange || c.TurnState != contract.TurnIdle {
+		t.Fatalf("lease.release continuation %+v, want needed false, mode_change, idle", c)
+	}
+}
+
+// A built-in continuation whose transcript shows its end when its agent exits ended by itself: it
+// ends end_turn and is not continued; the session goes idle and the next prompt starts an agent.
+func TestBuiltInContinuationThatEndedBeforeItsAgentExitedIsNotContinued(t *testing.T) {
+	h := newHarness(t)
+	l := laterAgents(h, nil)
+	h.grant(sidA, 3, withContinuation(contract.Continuation{Needed: true, Reason: contract.ContinuationSleep, TurnState: contract.TurnMidTurn}))
+	h.waitFor("resume", func([]contract.Message) bool {
+		s := h.e.session(sidA)
+		if s == nil || l.count("session/resume") != 1 {
+			return false
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.detect != nil
+	})
+	l.agent().update(sidA, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "continuing"}})
+	h.waitEvent(sidA, contract.EventTurnStarted, nil)
+	ts := lastOf[*contract.TurnStartedData](t, h, sidA, contract.EventTurnStarted)
+	settle()                                   // watchBuiltIn took the agent
+	h.adapter.setTurn(sidA, contract.TurnIdle) // the transcript shows the turn's end
+	h.proc(0).Exit(errors.New("crashed"))
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	if te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded); te.TurnID != ts.TurnID || te.StopReason != contract.TurnEndEndTurn || te.Error != nil {
+		t.Fatalf("turn.ended %+v (error %+v), want end_turn for %s", te, te.Error, ts.TurnID)
+	}
+	h.waitState(sidA, contract.HolderIdle)
+	h.advance(2*h.e.d.Timing.ContinuationDetect, 500*time.Millisecond)
+	settle()
+	if n, prompted := len(h.eventsOf(sidA, contract.EventTurnEnded)), h.adapter.promptedFor(); n != 1 || len(prompted) != 0 || h.spawns() != 1 || len(h.releases(sidA)) != 0 {
+		t.Fatalf("%d turn.ended, continuation prompts %v, %d spawns, %d releases; sent: %s", n, prompted, h.spawns(), len(h.releases(sidA)), h.summary())
+	}
+	h.mustPrompt(sidA, 3, "prm_1", "x")
+	h.waitFor("the next turn", func([]contract.Message) bool { return len(h.eventsOf(sidA, contract.EventTurnEnded)) == 2 })
+	if te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded); te.StopReason != contract.TurnEndEndTurn || h.spawns() != 2 {
+		t.Fatalf("next turn.ended %+v, %d spawns", te, h.spawns())
+	}
+}
+
+// The continuation a new agent starts by itself after a cancelled turn gets turn.started before
+// its session/cancel goes out: while that write is stuck (the agent stopped reading), a handoff
+// cuts a turn the router knows.
+func TestTheNewAgentsContinuationStartsBeforeItsCancel(t *testing.T) {
+	h := newHarness(t, func(d *Deps) { d.Timing.AgentExitWait = 30 * time.Second })
+	var mu sync.Mutex
+	var second *scripted
+	h.script = func(p *fakes.Process) { // spawn holds h.mu
+		if len(h.procs) == 1 {
+			// The first turn runs until session/cancel, which the agent reads, then it crashes.
+			serveScripted(p, func(s *scripted, m rpcIn) {
+				if m.Method == "session/cancel" {
+					p.Exit(errors.New("crashed"))
+					return
+				}
+				basic(func(*scripted, rpcIn) {})(s, m)
+			})
+			return
+		}
+		// The next one answers initialize and session/resume, then reads nothing more.
+		s := &scripted{p: p}
+		mu.Lock()
+		second = s
+		mu.Unlock()
+		t.Cleanup(func() { p.Exit(nil) }) // ends the write that got stuck before the harness stops
+		go func() {
+			r := bufio.NewReader(p.AgentIn())
+			for {
+				line, err := r.ReadBytes('\n')
+				if err != nil {
+					p.Exit(nil)
+					return
+				}
+				var m rpcIn
+				if json.Unmarshal(line, &m) != nil {
+					continue
+				}
+				switch m.Method {
+				case "initialize":
+					s.reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}})
+				case "session/resume":
+					s.reply(m.ID, map[string]any{})
+					return
+				}
+			}
+		}()
+	}
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "x")
+	h.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 2, Reason: "owner"})
+	s := h.e.session(sidA)
+	h.advanceUntil("the new agent resumed", 500*time.Millisecond, 60*time.Second, func() bool {
+		mu.Lock()
+		a := second
+		mu.Unlock()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return a != nil && s.detect != nil
+	})
+	mu.Lock()
+	a := second
+	mu.Unlock()
+	a.update(sidA, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "continuing"}})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		evs := h.eventsOf(sidA, contract.EventTurnStarted)
+		if ts := decode[*contract.TurnStartedData](t, evs[len(evs)-1]); ts.Source == "continuation" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no turn.started for the continuation while its session/cancel is stuck; sent: %s", h.summary())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	ms := int64(30000)
+	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeModeChange, When: "now", DeadlineMs: &ms})
+	h.advanceUntil("lease.release", 500*time.Millisecond, 60*time.Second, func() bool { return len(h.releases(sidA)) > 0 })
+	ts := lastOf[*contract.TurnStartedData](t, h, sidA, contract.EventTurnStarted)
+	if c := h.releases(sidA)[0].Continuation; !c.Needed || c.TurnID == nil || *c.TurnID != ts.TurnID {
+		t.Fatalf("lease.release continuation %+v, want needed for %s", c, ts.TurnID)
+	}
+}
+
+// An adapter that continues the cancelled turn on every resume and crashes on every session/cancel
+// is replaced maxCrashRestarts times in a row, no more: the session then goes idle with no agent,
+// and a handoff passes {needed: false}, as the owner cancelled (agents.md §2.3).
+func TestReplacementsStopAfterMaxCrashRestarts(t *testing.T) {
+	h, p := stuckHarness(t, false)
+	var mu sync.Mutex
+	var resumed []*scripted
+	endTurn := basic(func(s *scripted, m rpcIn) { s.reply(m.ID, map[string]any{"stopReason": "end_turn"}) })
+	h.mu.Lock()
+	h.script = func(np *fakes.Process) { // spawn holds h.mu
+		serveScripted(np, func(s *scripted, m rpcIn) {
+			if m.Method == "session/cancel" {
+				np.Exit(errors.New("crashed"))
+				return
+			}
+			endTurn(s, m)
+			if m.Method == "session/resume" {
+				mu.Lock()
+				resumed = append(resumed, s)
+				mu.Unlock()
+			}
+		})
+	}
+	h.mu.Unlock()
+	h.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 2, Reason: "owner"})
+	agentEnded(t, h, p)
+	s := h.e.session(sidA)
+	for i := 0; i < maxCrashRestarts; i++ {
+		h.waitFor("a new agent resumed", func([]contract.Message) bool {
+			mu.Lock()
+			n := len(resumed)
+			mu.Unlock()
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return n == i+1 && s.detect != nil
+		})
+		mu.Lock()
+		a := resumed[i]
+		mu.Unlock()
+		a.update(sidA, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "continuing"}})
+		h.advanceUntil("the continuation ended", 500*time.Millisecond, 30*time.Minute, func() bool {
+			return len(h.eventsOf(sidA, contract.EventTurnEnded)) == i+2
+		})
+	}
+	h.advanceUntil("idle", 500*time.Millisecond, 60*time.Second, func() bool {
+		st := h.states(sidA)
+		return len(st) > 0 && st[len(st)-1].State == contract.HolderIdle
+	})
+	h.advance(2*h.e.d.Timing.ContinuationDetect, 500*time.Millisecond)
+	settle()
+	if n, prompted := h.spawns(), h.adapter.promptedFor(); n != maxCrashRestarts+1 || len(prompted) != 0 || len(h.releases(sidA)) != 0 {
+		t.Fatalf("%d spawns, continuation prompts %v, %d releases; sent: %s", n, prompted, len(h.releases(sidA)), h.summary())
+	}
+	for _, ev := range h.eventsOf(sidA, contract.EventTurnEnded) {
+		if te := decode[*contract.TurnEndedData](t, ev); te.StopReason != contract.TurnEndCancelled || te.Error != nil {
+			t.Fatalf("turn.ended %+v (error %+v), want cancelled", te, te.Error)
+		}
+	}
+	s.mu.Lock()
+	ap := s.agent
+	s.mu.Unlock()
+	if ap != nil {
+		t.Fatal("an agent is left")
+	}
+	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeModeChange, When: "turn_end"})
+	h.advanceUntil("lease.release", 500*time.Millisecond, 30*time.Second, func() bool { return len(h.releases(sidA)) > 0 })
+	c := h.releases(sidA)[0].Continuation
+	if c.Needed || c.Reason != contract.ContinuationModeChange || c.TurnState != contract.TurnIdle {
+		t.Fatalf("lease.release continuation %+v, want needed false, mode_change, idle", c)
+	}
+}

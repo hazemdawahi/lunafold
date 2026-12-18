@@ -217,6 +217,7 @@ func mapStop(stop string) contract.TurnEndReason {
 
 // endTurn finishes a turn that ended by itself (not cut by a release or fence).
 func (s *session) endTurn(t *turn, stop string, err error) {
+	crashed := err != nil && contract.IsCode(err, contract.CodeAgentCrashed) && !isAuthFailure(err)
 	s.mu.Lock()
 	if s.turn == t {
 		s.turn = nil
@@ -225,6 +226,20 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 	epoch := s.epoch
 	usage := s.lastUsage
 	ph := s.phase
+	cancelled := t.cancelled.Load()
+	// The agent crashed or stopped reading once session/cancel was on its way for this turn (its
+	// write got stuck, or the agent crashed after reading it, agents.md §2.3): the turn ends
+	// cancelled, as the cancel asked, and a new agent replaces it without a continuation, at most
+	// maxCrashRestarts times in a row; then the session goes idle with no agent. Decided here, as
+	// s.turn is cleared, so a lease.revoke {turn_end} from now on waits for replaceAgent (onRevoke).
+	cancelCrash := crashed && cancelled && ph == phaseReady && !t.cut.Load() && s.ctx.Err() == nil
+	replace := false
+	if cancelCrash {
+		s.restarts++
+		s.grantCont = nil
+		replace = s.restarts <= maxCrashRestarts
+		s.replacing = replace
+	}
 	s.mu.Unlock()
 	defer close(t.done)
 	if t.cut.Load() || ph == phaseDone || ph == phaseFenced || s.ctx.Err() != nil {
@@ -235,16 +250,12 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 		s.authFailed(t, err)
 		return
 	}
-	replace := false
-	if err != nil && contract.IsCode(err, contract.CodeAgentCrashed) && ph == phaseReady {
-		if !t.cancelled.Load() {
+	if crashed && ph == phaseReady {
+		if !cancelled {
 			s.crashed(t)
 			return
 		}
-		// The agent crashed or stopped reading once session/cancel was on its way for this turn (its
-		// write got stuck, or the agent crashed after reading it, agents.md §2.3): the turn ends
-		// cancelled, as the cancel asked, and a new agent replaces it without a continuation.
-		stop, err, replace = string(contract.TurnEndCancelled), nil, true
+		stop, err = string(contract.TurnEndCancelled), nil
 	}
 	var evs []contract.CanonicalEventInput
 	if usage != nil {
@@ -264,13 +275,16 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 	_ = s.e.emit(ctx, s.id, epoch, evs...)
 	s.e.d.Events.DropEphemeral(s.id)
 	if replace {
-		s.mu.Lock()
-		s.restarts = 0
-		s.grantCont = nil
-		s.replacing = true // a lease.revoke {turn_end} waits for replaceAgent's decision (onRevoke)
-		s.mu.Unlock()
 		go s.replaceAgent(epoch)
 		return
+	}
+	if cancelCrash {
+		// maxCrashRestarts replacements in a row: no more; the next prompt starts an agent.
+		s.e.log.Warn("the agent keeps ending once cancelled: not replaced", "sessionId", s.id)
+		s.dropAgent()
+		s.mu.Lock()
+		revoke = s.revokeEnd
+		s.mu.Unlock()
 	}
 	s.setState(contract.HolderIdle)
 	s.mu.Lock()
@@ -289,8 +303,8 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 // (endTurn) and starts a new one, with no continuation prompt. The new agent resumes with
 // CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1, so it may continue the cancelled turn by itself (handoff.md
 // §11 rule 2): a turn it starts within continuationDetectMs is reported as a continuation, gets
-// session/cancel at once and is watched to its end. Then the session reports idle as a turn's end
-// does.
+// session/cancel once its turn.started is out and is watched to its end. Then the session reports
+// idle as a turn's end does.
 func (s *session) replaceAgent(epoch int64) {
 	me := s.e.deviceID()
 	if !s.restartAgent(epoch, contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle, FromDeviceID: &me}) {
@@ -314,8 +328,8 @@ func (s *session) replaceAgent(epoch int64) {
 		return // a release or a new turn took over meanwhile
 	}
 	if t != nil {
-		s.cancelTurn()
-		s.runBuiltIn(epoch, t)
+		t.cancelled.Store(true) // it ends cancelled even when its agent ends before session/cancel goes out
+		s.runBuiltIn(epoch, t, true)
 		return
 	}
 	s.setState(contract.HolderIdle)
@@ -332,17 +346,7 @@ func (s *session) replaceAgent(epoch int64) {
 // the session over meanwhile (a session.error after their lease.release would hold the router's
 // next grant), and releases with cont; false then, and when the engine stopped.
 func (s *session) restartAgent(epoch int64, cont contract.Continuation) bool {
-	s.mu.Lock()
-	dead := s.agent
-	s.mu.Unlock()
-	if dead != nil {
-		s.stopAgent(dead)
-		s.mu.Lock()
-		if s.agent == dead {
-			s.agent = nil
-		}
-		s.mu.Unlock()
-	}
+	s.dropAgent()
 	_, err := s.ensureAgent(s.ctx)
 	if err == nil {
 		return true
@@ -358,6 +362,22 @@ func (s *session) restartAgent(epoch int64, cont contract.Continuation) bool {
 	}
 	s.releaseWith(cont, 0, false)
 	return false
+}
+
+// dropAgent stops the session's agent, if any, and forgets it: the next ensureAgent starts one.
+func (s *session) dropAgent() {
+	s.mu.Lock()
+	dead := s.agent
+	s.mu.Unlock()
+	if dead == nil {
+		return
+	}
+	s.stopAgent(dead)
+	s.mu.Lock()
+	if s.agent == dead {
+		s.agent = nil
+	}
+	s.mu.Unlock()
 }
 
 // authFailed handles a credential rejected inside a turn (modes.md §7 CR-18).
@@ -659,7 +679,7 @@ func (s *session) continueAfter(c contract.Continuation) {
 	epoch := s.epoch
 	s.mu.Unlock()
 	if detected {
-		s.runBuiltIn(epoch, t)
+		s.runBuiltIn(epoch, t, false)
 		return
 	}
 	text := s.e.d.Adapter.ContinuationPrompt(s.ctx, s.id, c)
@@ -695,17 +715,30 @@ func (s *session) continuationLocked() *turn {
 	return t
 }
 
-// runBuiltIn reports a continuation the agent started by itself and watches it to its end.
-func (s *session) runBuiltIn(epoch int64, t *turn) {
+// runBuiltIn reports a continuation the agent started by itself and watches it to its end; with
+// cancel it sends session/cancel once turn.started is out, so a cut names a turn the router knows.
+func (s *session) runBuiltIn(epoch int64, t *turn, cancel bool) {
 	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnStartEventKey(t.id), &contract.TurnStartedData{TurnID: t.id, Source: "continuation", Prompt: nil}))
 	s.setState(contract.HolderRunning)
 	s.sendState()
+	if cancel {
+		s.cancelTurn()
+	}
 	s.watchBuiltIn(t)
+}
+
+// builtInStop is the stop reason of a built-in continuation whose transcript shows its end.
+func builtInStop(t *turn) string {
+	if t.cancelled.Load() {
+		return string(contract.TurnEndCancelled)
+	}
+	return string(contract.TurnEndEndTurn)
 }
 
 // watchBuiltIn ends a built-in continuation turn once updates are quiet and the transcript
 // shows the turn ended (agents.md §3.4): cancelled when session/cancel went to it. When its agent
-// ends first (a crash, or endStuck ended it), the turn ends at once as one whose agent crashed
+// ends first (a crash, or endStuck ended it), the turn ends at once: as above when the transcript
+// already shows its end (the next prompt starts an agent), else as one whose agent crashed
 // (endTurn): cancelled with a new agent when it was cancelled, else restarted and continued (CR-24).
 func (s *session) watchBuiltIn(t *turn) {
 	s.mu.Lock()
@@ -725,9 +758,15 @@ func (s *session) watchBuiltIn(t *turn) {
 			return
 		case <-gone:
 			tick.Stop()
-			if !t.cut.Load() {
-				s.endTurn(t, "", contract.NewError(contract.CodeAgentCrashed, "the agent process ended during the turn"))
+			if t.cut.Load() {
+				return
 			}
+			if ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id); err == nil && ts == contract.TurnIdle {
+				s.dropAgent() // the turn ended before its agent did: nothing to continue or replace
+				s.endTurn(t, builtInStop(t), nil)
+				return
+			}
+			s.endTurn(t, "", contract.NewError(contract.CodeAgentCrashed, "the agent process ended during the turn"))
 			return
 		case <-tick.C():
 		}
@@ -742,11 +781,7 @@ func (s *session) watchBuiltIn(t *turn) {
 			continue
 		}
 		if ts, err := s.e.d.Adapter.TurnState(s.ctx, s.id); err == nil && ts == contract.TurnIdle {
-			stop := contract.TurnEndEndTurn
-			if t.cancelled.Load() {
-				stop = contract.TurnEndCancelled
-			}
-			s.endTurn(t, string(stop), nil)
+			s.endTurn(t, builtInStop(t), nil)
 			return
 		}
 	}

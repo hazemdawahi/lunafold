@@ -190,8 +190,8 @@ npx lunafold@<version> init
 
 The setup connects your infrastructure, configures Claude and creates a passkey for mobile access.
 
-Setup adds `~/.lunafold/bin` to your `PATH` with one marked line in your shell profile; open a new terminal to use the
-`lunafold` command.
+Setup adds `~/.lunafold/bin` to your `PATH` with one marked line in your shell profile, which uninstall removes (pass
+`--no-modify-path` to skip it). Open a new terminal to use the `lunafold` command.
 
 ## Project status
 

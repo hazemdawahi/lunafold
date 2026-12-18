@@ -254,10 +254,13 @@
     "WrapperSessionEvent": { "type": "object", "required": ["sessionId"], "properties": { "sessionId": { "$ref": "common.json#/$defs/SessionId" } }, "unevaluatedProperties": false },
     "WrapperLeaseLostEvent": {
       "type": "object",
-      "required": ["sessionId", "holder", "holderName", "reason"],
+      "required": ["sessionId", "holderName", "reason"],
       "properties": {
         "sessionId": { "$ref": "common.json#/$defs/SessionId" },
-        "holder": { "$ref": "common.json#/$defs/DeviceKind" },
+        "holder": {
+          "$ref": "common.json#/$defs/DeviceKind",
+          "description": "The kind of the device that took the session, named by holderName; absent (holderName empty) when no device did (laptop mode), and the banner names none (D-128)"
+        },
         "holderName": { "type": "string" },
         "reason": { "type": "string" }
       },

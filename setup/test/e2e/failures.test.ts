@@ -635,6 +635,17 @@ describe("uninstall", () => {
     expect([...w.fs.files.keys()].some((k) => k.startsWith(`${HOME}/.lunafold`))).toBe(false);
   });
 
+  it("runs on a Mac older than macOS 13, which init refuses, so that Mac can still remove Lunafold", async () => {
+    const w = freshFlyAnswers(new World());
+    await w.init();
+    w.osRelease = "21.6.0";
+    w.prompt.on(/^Remove /, true);
+    await w.uninstall();
+    expect(w.loaded.size).toBe(0);
+    expect(w.fs.files.has(`${HOME}/.lunafold/bin/lunafold`)).toBe(false);
+    await expect(w.init()).rejects.toMatchObject({ code: "unsupported_platform" });
+  });
+
   it("own machine: the teardown stops the container with its grace period, never docker rm -f", async () => {
     const w = new World();
     w.prompt.on(/Where should sessions continue/, "own").on(/How should setup install/, "oneliner");

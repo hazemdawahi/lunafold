@@ -3,7 +3,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { nodeFs } from "../../src/io/fs.ts";
-import { PATH_LINE, hasPathLine, loginProfile, onPath, profiles, tilde, withPathLine, withoutPathLine, writeProfile } from "../../src/lib/shell-path.ts";
+import {
+  PATH_LINE,
+  hasPathLine,
+  loginProfile,
+  onPath,
+  pathLineCommentedOut,
+  profiles,
+  readProfile,
+  tilde,
+  withPathLine,
+  withoutPathLine,
+  writeProfile,
+} from "../../src/lib/shell-path.ts";
 
 // The `lunafold` command on PATH: one marked line in the login shell's profile. Every profile here lives under a
 // scratch HOME, never the real one.
@@ -38,6 +50,26 @@ describe("the PATH line", () => {
     expect(hasPathLine('[ -x ~/.lunafold/bin/lunafold ] && echo "lunafold is installed"\n')).toBe(false);
     expect(hasPathLine("export MANPATH=~/.lunafold/bin:$MANPATH\n")).toBe(false);
     expect(hasPathLine("export PATH=~/.lunafold/binaries:$PATH\n")).toBe(false);
+  });
+
+  it("sees setup's marked line the owner commented out", () => {
+    expect(pathLineCommentedOut(`export A=1\n# ${PATH_LINE}\n`)).toBe(true);
+    expect(pathLineCommentedOut(`  #${PATH_LINE}\n`)).toBe(true);
+    expect(pathLineCommentedOut(`export A=1\n${PATH_LINE}\n`)).toBe(false);
+    expect(pathLineCommentedOut('# export PATH="$HOME/.lunafold/bin:$PATH"\n')).toBe(false);
+  });
+
+  it("keeps every other byte of a profile that is not UTF-8 when it adds and removes the line", async () => {
+    const home = scratchHome();
+    const fs = nodeFs();
+    const profile = join(home, ".zprofile");
+    // Latin-1 "café": 0xE9 alone is not UTF-8.
+    const before = Buffer.concat([Buffer.from("export NAME=caf"), Buffer.from([0xe9]), Buffer.from("\nexport B=1")]);
+    writeFileSync(profile, before);
+    await writeProfile(fs, profile, withPathLine(await readProfile(fs, profile)));
+    expect(readFileSync(profile)).toEqual(Buffer.concat([before, Buffer.from(`\n${PATH_LINE}\n`)]));
+    await writeProfile(fs, profile, withoutPathLine((await readProfile(fs, profile)) ?? ""));
+    expect(readFileSync(profile)).toEqual(Buffer.concat([before, Buffer.from("\n")]));
   });
 
   it("knows when the directory is on PATH already", () => {

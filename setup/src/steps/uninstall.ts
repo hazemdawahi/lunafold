@@ -3,13 +3,13 @@
 import { LAUNCHD_LABEL, OWN_CONTAINER_NAME, OWN_VOLUME_NAME } from "../constants.ts";
 import { KEYCHAIN } from "../constants-keychain.ts";
 import type { Ctx } from "../context.ts";
-import { PATH_MARKER, profiles, tilde, withoutPathLine, writeProfile } from "../lib/shell-path.ts";
+import { PATH_MARKER, profiles, readProfile, tilde, withoutPathLine, writeProfile } from "../lib/shell-path.ts";
 import { loadState } from "../state.ts";
 import { checkPlatform } from "./preflight.ts";
 
 export async function runUninstall(ctx: Ctx): Promise<void> {
   const { io, paths, opts } = ctx;
-  checkPlatform(ctx);
+  checkPlatform(ctx, { anyMacOS: true });
   const state = await loadState(io.fs, paths.state).catch(() => null);
   io.out.step("Remove Lunafold from this Mac");
   const what = opts.purge ? "the daemon, the hooks, the binary and all of ~/.lunafold" : "the daemon, the hooks, the binary and Claude's ACP adapter";
@@ -40,7 +40,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
     const shown = tilde(io.sys.home, profile);
     // A profile setup cannot read or write only gets a hint: the Keychain and cloud lines below must still print.
     try {
-      const text = await io.fs.readText(profile);
+      const text = await readProfile(io.fs, profile);
       if (text === null) continue;
       const rest = withoutPathLine(text);
       if (rest === text) continue;

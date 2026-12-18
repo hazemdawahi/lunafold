@@ -273,7 +273,10 @@ None blocks a MUST path; each has a fallback.
     can keep other processes of the same user from reading the device token was not verified; until then any process
     of the user can read it (config.md §2).
 23. Fly token attenuation (SEC-12): the caveat set that limits a deploy token to one app's machines and secrets was not
-    verified against Fly's docs; attenuation stays SHOULD, the expiry is MUST (machine.md §3.1).
+    verified against Fly's docs; attenuation stays SHOULD, the expiry is MUST (machine.md §3.1). The owner's answer
+    (2026-12-18): for v0.1.0 the owner accepts the Worker's Fly deploy token as the machine's admin token. It can
+    manage the whole Lunafold app on Fly and also reaches the Fly organization's WireGuard network and remote builders
+    (docs/guide/security.md); narrowing it (attenuation) stays planned (SHOULD).
 24. Spend limits: no Cloudflare or Fly API to set a spending cap was verified; setup only points to the dashboards
     (config.md §4). `usage_update.cost` as the source of `apiSpendDailyMaxUsd` is unverified for claude-agent-acp
     0.118.1 (modes.md §11).
@@ -809,7 +812,8 @@ with their reviews.
   then prints `Lunafold: continuing this session here.` and the device-less stale text. **Deviation:** D-115's
   "continued on <device>" text. Why: in laptop mode after a sleep no other device ran the session, and the text
   named the cloud machine. Cost: the sleep's `lease_lost` banner still names the cloud machine in laptop mode (its
-  holder is a required device kind). Source: agents.md §4.4; config.md §3.
+  holder is a required device kind). Source: agents.md §4.4; config.md §3. **Amended by D-128:** that banner names no
+  device either.
 
 ## 23. A cancel the adapter did not take (2026-12-18)
 
@@ -825,3 +829,46 @@ Inputs: the review of D-117 (a stuck `session/cancel` ended the turn as a crash 
   the owner or the limit asked the turn to stop; continuing it would undo the cancel. Cost: a crash that happens to
   follow a cancel is not continued, and the session goes idle only after the detection window. Source: agents.md
   §2.3.
+
+## 24. Before the first release (2026-12-18)
+
+Inputs: the owner's answers before v0.1.0.
+
+- **D-126 Setup adds the PATH line without asking.** Unless `~/.lunafold/bin` is on `PATH` or the login shell's
+  profile already puts it there, setup appends its line, marked `# added by lunafold setup`, to that profile and
+  prints one line naming the file and that uninstall removes it; `init --no-modify-path` leaves the profile alone
+  and prints the line to add, and `setup-state.json` keeps that choice for later runs. A marked line the owner
+  commented out is the owner's choice: setup adds nothing. Setup reads and writes the profile byte for byte
+  (Latin-1), so a profile that is not UTF-8 keeps its bytes. A shell setup does not write, or a profile it cannot
+  read or write, still gets the line to add by hand. **Deviation:** setup asked first (default yes). Why: the owner
+  asked for one question less. Cost: the profile changes without a question; the line is marked,
+  `setup-state.json` records the profile, and uninstall removes the line. Source: docs/guide/setup.md;
+  setup/src/steps/finish.ts.
+- **D-127 v0.1.0 supports Mac laptops only.** Setup's preflight refuses a laptop that is not a Mac with Apple
+  silicon or an Intel chip, or that runs a macOS older than 13 (Darwin 22; release.yml builds for
+  `MACOSX_DEPLOYMENT_TARGET` 13.0) (`unsupported_platform`). Linux and Windows laptops follow in a later design. The
+  cloud machine is unchanged: Fly.io or the owner's Linux server with Docker. Why: the owner's release decision.
+  Cost: owners with a Linux or Windows laptop cannot use Lunafold yet. Source: README.md;
+  setup/src/steps/preflight.ts.
+
+## 25. Lease follow-ups before the first release (2026-12-18)
+
+Inputs: the gaps the return's follow-ups left (D-120 to D-123): the sleep's banner in laptop mode and a plain `claude`
+that exits while online.
+
+- **D-128 A banner names only a device that took the session; a plain `claude`'s exit gives its lease back.**
+  (1) The wrapper's `lease_lost` event names the device the router says runs the session, other than this laptop;
+  else the cloud machine, which takes sessions in auto mode; in laptop mode `holder` is absent and `holderName` is
+  `""`, and the banner reads `Lunafold: this terminal no longer runs this session.` (2) After the `SessionEnd` of an
+  unwrapped `claude` (not a wrapper's child), once its process is gone (at most 5 s) and no other process has the
+  session open, the laptop gives back the lease of the epoch it held, as at the close of the last wrapper: the
+  session registered without the terminal first, then the final flush (R4, transcript included) and `lease.release
+  {continuation: {needed: false}}`. A lease a wrapper, an ACP agent or a running terminal turn still has stays, so
+  does the epoch a `tui` grant brings back (D-121); a suspended lease goes back once confirmed (D-120).
+  **Deviation:** config.md §3 before this decision (`holder` required, so the banner named the cloud machine when no
+  device ran the session) and agents.md §4.1 (`SessionEnd` only detached). Why: in laptop mode after a sleep the
+  banner named a machine that never ran the session; and a plain `claude` closed while online kept its `tui_started`
+  lease, so phone prompts waited for a terminal that was gone. Cost: `holder` is optional (a wrapper older than this
+  decision shows the cloud machine for a banner without one); the lease of a plain `claude` goes back up to 5 s
+  after its exit, and a `claude` that takes longer to exit keeps it, as before. Source: config.md §3; agents.md §4.1,
+  §4.4; modes.md §5.7; handoff.md §10.

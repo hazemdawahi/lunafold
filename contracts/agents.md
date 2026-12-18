@@ -135,11 +135,16 @@ limit), whether that write got stuck or the adapter crashed after reading it, or
 adapter ended, ends `cancelled` instead, as the cancel asked (the turn limit's notice included, D-124): a new adapter
 replaces the old one, with no continuation prompt. It resumes with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` and may
 continue the turn by itself: a turn it starts within `continuationDetectMs` is reported as a continuation
-(`turn.started {source: continuation, prompt: null}`, handoff.md §11 rule 2), gets `session/cancel` at once and ends
-`cancelled` once the transcript shows its end (§3.4), or at once when its adapter ends first, and then another new
-adapter replaces that one in the same way. Then the session goes idle; a `lease.revoke {turn_end}` that comes meanwhile
-waits for this. Any other crash during a turn restarts the adapter and continues the turn (CR-24), a built-in
-continuation's too: it ends `agent_crashed` as soon as its adapter ends.
+(`turn.started {source: continuation, prompt: null}`, handoff.md §11 rule 2), gets `session/cancel` right after that
+`turn.started` and ends `cancelled` once the transcript shows its end (§3.4), or at once when its adapter ends first,
+and then another new adapter replaces that one in the same way. Replacements count as crash restarts do: after 3 in a
+row with no turn that ends otherwise, the runner replaces no more, the session goes idle with no adapter (the next
+prompt starts one), and a handoff then hands on `{needed: false}`, as the owner cancelled. Then the session goes idle;
+a `lease.revoke {turn_end}` that comes meanwhile, from the cancelled turn's end on (while its `turn.ended` waits for
+the router's ack too), waits for this. Any other crash during a turn restarts the adapter and continues the turn
+(CR-24), a built-in continuation's too: it ends `agent_crashed` as soon as its adapter ends, unless the transcript
+already shows the turn's end: then it ended by itself (`end_turn`, or `cancelled` when cancelled), and the session
+goes idle with no adapter.
 
 ### 2.4 ACP client contract (hand-written Go JSON-RPC client, DESIGN §16.11)
 
@@ -291,7 +296,7 @@ subagents sentence (handoff.md §11 rule 9).
 | `Stop` | turn ended (`end_turn`) after the transcript catches up (§3.4) | exit 0 |
 | `StopFailure` | `turn.ended {stopReason: error, error}` | exit 0 |
 | `Interrupt` | `turn.ended {stopReason: interrupted}` | exit 0 |
-| `SessionEnd` | detach | fire-and-forget |
+| `SessionEnd` | detach; an unwrapped `claude` then gives the lease back as at a terminal's close once its process is gone and no other process has the session open (modes.md §5.7, D-128) | fire-and-forget |
 | `Notification` (matcher `permission_prompt`, COULD) | state `awaiting_permission` | exit 0 |
 
 `UserPromptSubmit` fires with `source` `user`, `sdk`, `system`, `loop_wakeup`, `schedule_wakeup` or `poll_event`
@@ -339,6 +344,9 @@ guard against stale writers is syncer fencing (state.md §13.4).
     `stop` carries `holderName: ""`, D-123): `Lunafold: continuing this session here.`
   - stale, in that case: `Lunafold: this terminal no longer runs this session. Exit, then run "lunafold claude --resume <id>".`
   - cloud mode: `Lunafold is in cloud mode, so sessions run on the cloud machine. Use the web page, or run "lunafold mode auto".`
+  - wrapper banner at `lease_lost`: `Lunafold: this session moved to <device>; this terminal no longer runs it.`; when no
+    device took the session (laptop mode, the event has no `holder`, D-128): `Lunafold: this terminal no longer runs this
+    session.`, and the texts after it name no device unless a `stop` names one.
 - The stale text is for a TUI that nothing restarts (DECISIONS.md D-115). While a `tui` grant brings the session back into its wrapped TUIs
   (handoff.md §2.2 A5), their wrappers restart `claude` by themselves, so the returning text replaces it: in the
   wrapper's `stop {reason: return}` and in the hooks of a stale `claude` that a wrapper of that session runs, which
@@ -389,10 +397,11 @@ The runner runs the tool setup once per start, in the background after the first
 agent software install attempt (machine.md §1.5, §1.7: `claude` is on `PATH` once installed): it never delays `hello`
 or grants, and it is skipped while `LUNAFOLD_ACP_AGENT_COMMAND` is set. Its npm calls and
 `machine-setup.sh` get only `PATH` (the runner's, then `<LUNAFOLD_DATA>/npm-global/bin`), `HOME=/home/luna`, `LANG`
-when set, and for npm `npm_config_prefix`, `npm_config_cache=/home/luna/.npm` and the runner's proxy and CA variables
-`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (each in either case) and `NODE_EXTRA_CA_CERTS` when set: no agent credential, no
-`LUNAFOLD_*` or `FLY_*` (sec-device F6). Go: an adapter that does tool setup implements the optional
-`contract.ToolSetup`; the runner calls `SetupTools` once per start and adds the returned warnings to `device.status`.
+when set, the runner's proxy and CA variables `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (each in either case) and
+`NODE_EXTRA_CA_CERTS` when set (Go: `contract.NpmPassthrough`), and for npm also `npm_config_prefix` and
+`npm_config_cache=/home/luna/.npm`: no agent credential, no `LUNAFOLD_*` or `FLY_*` (sec-device F6). Go: an adapter
+that does tool setup implements the optional `contract.ToolSetup`; the runner calls `SetupTools` once per start and
+adds the returned warnings to `device.status`.
 
 ## 6. Fake ACP agent (`app/cmd/fake-acp-agent`, A2)
 

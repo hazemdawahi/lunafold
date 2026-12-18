@@ -305,7 +305,11 @@ router grants it again at once (new epoch).
 
 A holder whose session is `idle` with no queued prompt delivered to it and no pending continuation releases the lease
 after `leaseIdleReleaseMs` (`continuation: {needed: false, reason: none, turnState: idle}`). Terminals do not hold leases
-while idle; a terminal prompt requests one (§6).
+while idle; a terminal prompt requests one (§6). A terminal's lease goes back when its terminal closes and no wrapper
+has the session open, no terminal turn runs and no `tui` grant is bringing it back: at the close of the last wrapper,
+and after an unwrapped `claude`'s `SessionEnd` once its process is gone and no other process has the session open
+(D-128). The session is registered without the terminal first, then released as above after the final flush
+(handoff.md §10); a lease suspended at that moment goes back once confirmed (§5.5, D-120).
 
 ## 6. Device lease requests (`lease.request`)
 

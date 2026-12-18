@@ -161,11 +161,12 @@ func TestSetupToolsOnTheMachine(t *testing.T) {
 	if len(lines) != 2 || lines[0] != prefixArgs+"@scope/tool@1.2.3" || lines[1] != prefixArgs+"fails@1.0.0" {
 		t.Fatalf("npm calls = %q", lines)
 	}
-	// the agent user's environment: PATH with the npm globals, the agent's HOME, LANG; no credential
-	// and nothing else of the root runner's but, for npm, its proxy and CA variables that are set
+	// the agent user's environment: PATH with the npm globals, the agent's HOME, LANG and the root
+	// runner's proxy and CA variables that are set, for npm and machine-setup.sh alike; no credential
+	// and nothing else of the root runner's
 	setupEnv := map[string]string{"PATH": runnerPath + ":" + filepath.Join(prefix, "bin"), "HOME": "/home/luna",
-		"LANG": "C.UTF-8", "npm_config_prefix": "", "npm_config_cache": "", "HTTPS_PROXY": "", "no_proxy": "", "NODE_EXTRA_CA_CERTS": "",
-		"npm_config_registry": ""}
+		"LANG": "C.UTF-8", "npm_config_prefix": "", "npm_config_cache": "", "HTTPS_PROXY": "http://proxy.test:3128", "no_proxy": "localhost",
+		"NODE_EXTRA_CA_CERTS": "/etc/ssl/proxy-ca.pem", "HTTP_PROXY": "", "npm_config_registry": ""}
 	npmEnv := map[string]string{"PATH": setupEnv["PATH"], "HOME": "/home/luna", "LANG": "C.UTF-8",
 		"npm_config_prefix": prefix, "npm_config_cache": "/home/luna/.npm", "HTTPS_PROXY": "http://proxy.test:3128",
 		"no_proxy": "localhost", "NODE_EXTRA_CA_CERTS": "/etc/ssl/proxy-ca.pem", "npm_config_registry": ""}

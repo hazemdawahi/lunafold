@@ -1,16 +1,33 @@
 import type { Ctx } from "../context.ts";
 import { persist, routerUrl } from "../context.ts";
-import { PATH_EXPORT, PATH_LINE, hasPathLine, loginProfile, onPath, tilde, withPathLine, writeProfile } from "../lib/shell-path.ts";
+import {
+  PATH_EXPORT,
+  PATH_LINE,
+  PATH_MARKER,
+  hasPathLine,
+  loginProfile,
+  onPath,
+  pathLineCommentedOut,
+  readProfile,
+  tilde,
+  withPathLine,
+  writeProfile,
+} from "../lib/shell-path.ts";
 import { wranglerFor } from "./common.ts";
 
 /**
- * The `lunafold` command on PATH: unless ~/.lunafold/bin is on PATH already, asks (default yes) and adds one marked
- * line to the login shell's profile (lib/shell-path.ts), which uninstall removes. A no, or a shell setup does not
- * write, gets the line to add by hand. A profile setup cannot read or write (EACCES, a directory) gets the same: it
- * must not fail a run that set everything up.
+ * The `lunafold` command on PATH: unless ~/.lunafold/bin is on PATH already, adds one marked line to the login
+ * shell's profile (lib/shell-path.ts) without asking (D-126), which uninstall removes. `--no-modify-path` (kept in
+ * setup-state.json for later runs), or a shell setup does not write, gets the line to add by hand. A profile setup
+ * cannot read or write (EACCES, a directory) gets the same: it must not fail a run that set everything up. A marked
+ * line the owner commented out is the owner's choice: setup adds nothing.
  */
 export async function commandOnPath(ctx: Ctx): Promise<void> {
-  const { io, paths, state } = ctx;
+  const { io, opts, paths, state } = ctx;
+  if (!opts.modifyPath && state.noModifyPath !== true) {
+    state.noModifyPath = true;
+    await persist(ctx);
+  }
   if (onPath(io.sys.env.PATH, paths.binDir)) return;
   io.out.step("The lunafold command");
   const byHand = (where: string) => io.out.info(`To use the \`lunafold\` command, add this line to ${where}:\n  ${PATH_EXPORT}`);
@@ -22,7 +39,7 @@ export async function commandOnPath(ctx: Ctx): Promise<void> {
       io.out.info("To use the `lunafold` command, add ~/.lunafold/bin to your PATH in your shell's startup file (setup writes it for zsh and bash).");
       return;
     }
-    text = await io.fs.readText(profile);
+    text = await readProfile(io.fs, profile);
   } catch (e) {
     io.out.warn(`Could not read your shell profile: ${(e as Error).message}`);
     return byHand(profile === null ? "your shell profile" : tilde(io.sys.home, profile));
@@ -32,8 +49,14 @@ export async function commandOnPath(ctx: Ctx): Promise<void> {
     io.out.info(`${shown} puts ~/.lunafold/bin on your PATH: open a new terminal to use the \`lunafold\` command.`);
     return;
   }
-  if (!(await io.prompt.confirm(`Add ~/.lunafold/bin to your PATH in ${shown}, so the \`lunafold\` command works in new terminals?`, true))) {
-    return byHand(shown);
+  if (text !== null && pathLineCommentedOut(text)) {
+    io.out.info(`${shown} has setup's PATH line commented out, so setup leaves it as it is.`);
+    return;
+  }
+  if (state.noModifyPath === true) return byHand(shown);
+  if (ctx.dryRun) {
+    io.out.info(`Would add this line to ${shown}:\n  ${PATH_LINE}`);
+    return;
   }
   try {
     await writeProfile(io.fs, profile, withPathLine(text));
@@ -43,7 +66,9 @@ export async function commandOnPath(ctx: Ctx): Promise<void> {
   }
   state.pathLine = { profile, created: text === null };
   await persist(ctx);
-  io.out.success(`Added this line to ${shown}:\n  ${PATH_LINE}\nNew terminals find the \`lunafold\` command; this one does not, so open a new one.`);
+  io.out.success(
+    `Added ~/.lunafold/bin to your PATH in ${shown} with a line marked "${PATH_MARKER}" (uninstall removes it): open a new terminal to use the \`lunafold\` command.`,
+  );
 }
 
 /**

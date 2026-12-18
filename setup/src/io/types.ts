@@ -65,7 +65,7 @@ export interface Fs {
    * Writes the file itself, through a symlink, so it keeps its owner, mode and hard links; a file this user may not
    * write fails (EACCES). A missing file is created with `mode`.
    */
-  writeInPlace(path: string, data: string, mode: number): Promise<void>;
+  writeInPlace(path: string, data: string | Uint8Array, mode: number): Promise<void>;
   readdir(path: string): Promise<string[]>;
   /** A fresh directory `<prefix>XXXXXX`, mode 0700. */
   mkdtemp(prefix: string): Promise<string>;
@@ -290,6 +290,8 @@ export interface SystemInfo {
   tmpdir: string;
   uid: number;
   platform: string;
+  /** os.release(): on a Mac the Darwin version, 22 for macOS 13. */
+  osRelease: string;
   /** `arm64` or `amd64` (Go naming). */
   arch: string;
   hostname: string;

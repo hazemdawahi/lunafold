@@ -10,6 +10,8 @@ export interface Options {
   recover: boolean;
   /** init --adapter: only Claude's ACP adapter (agents.md §2.1), `lunafold doctor`'s fix when it is missing. */
   adapter: boolean;
+  /** False with init --no-modify-path: setup prints the PATH line instead of adding it to the shell profile (D-126). */
+  modifyPath: boolean;
   folder?: string;
   spaceName?: string;
   deviceName?: string;
@@ -57,6 +59,7 @@ Options:
   --own-one-liner        print a command to paste on your Linux machine instead
   --dev <repo>           build the laptop binary from a Lunafold checkout
   --image <ref>          machine image <repository>:<version>@sha256:<digest> (dev mode)
+  --no-modify-path       leave your shell profile alone; setup prints the PATH line to add instead
 `;
 
 const oneOf = <T extends string>(flag: string, value: string | undefined, allowed: readonly T[]): T | undefined => {
@@ -78,6 +81,7 @@ export function parseOptions(argv: readonly string[]): Options {
         "dry-run": { type: "boolean" },
         recover: { type: "boolean" },
         adapter: { type: "boolean" },
+        "no-modify-path": { type: "boolean" },
         folder: { type: "string" },
         "space-name": { type: "string" },
         "device-name": { type: "string" },
@@ -127,6 +131,9 @@ export function parseOptions(argv: readonly string[]): Options {
   if (v.adapter && (v.recover || cmd === "uninstall")) {
     throw new SetupError("usage", "--adapter goes with init alone: `npx lunafold@<version> init --adapter`.");
   }
+  if (v["no-modify-path"] && (v.adapter || cmd === "uninstall")) {
+    throw new SetupError("usage", "--no-modify-path goes with init without --adapter: `npx lunafold@<version> init --no-modify-path`.");
+  }
   if (v["own-host"] !== undefined && v["own-one-liner"]) {
     throw new SetupError("usage", "Use either --own-host or --own-one-liner.");
   }
@@ -142,6 +149,7 @@ export function parseOptions(argv: readonly string[]): Options {
     dryRun: v["dry-run"] ?? false,
     recover: v.recover ?? false,
     adapter: v.adapter ?? false,
+    modifyPath: !(v["no-modify-path"] ?? false),
     ownOneLiner: v["own-one-liner"] ?? false,
     purge: v.purge ?? false,
   };

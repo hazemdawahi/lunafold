@@ -6,7 +6,8 @@ describe("command line", () => {
     expect(parseOptions([]).command).toBe("help");
     expect(parseOptions(["--help"]).command).toBe("help");
     expect(parseOptions(["-v"]).command).toBe("version");
-    expect(parseOptions(["init"])).toEqual({ command: "init", dryRun: false, recover: false, adapter: false, ownOneLiner: false, purge: false });
+    expect(parseOptions(["init"])).toEqual({ command: "init", dryRun: false, recover: false, adapter: false, modifyPath: true, ownOneLiner: false, purge: false });
+    expect(parseOptions(["init", "--no-modify-path"])).toMatchObject({ command: "init", modifyPath: false });
     expect(parseOptions(["uninstall", "--purge"])).toMatchObject({ command: "uninstall", purge: true });
   });
 
@@ -39,6 +40,7 @@ describe("command line", () => {
       dryRun: true,
       recover: false,
       adapter: false,
+      modifyPath: true,
       ownOneLiner: false,
       purge: false,
       folder: "/Users/o/notes",
@@ -67,6 +69,8 @@ describe("command line", () => {
     [["init", "--domain", "localhost"]],
     [["init", "--region", "iad1"]],
     [["init", "--machine", "aws"]],
+    [["uninstall", "--no-modify-path"]],
+    [["init", "--adapter", "--no-modify-path"]],
     [["init", "--own-host", "a", "--own-one-liner"]],
     [["init", "--own-host", "a", "--machine", "fly"]],
     [["init", "--image", "x"]],

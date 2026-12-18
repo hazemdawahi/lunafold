@@ -1273,7 +1273,8 @@ export interface WrapperSessionEvent {
 }
 export interface WrapperLeaseLostEvent {
   sessionId: SessionId;
-  holder: DeviceKind;
+  /** Absent (holderName "") when no device took the session (laptop mode, D-128). */
+  holder?: DeviceKind;
   holderName: string;
   reason: string;
 }

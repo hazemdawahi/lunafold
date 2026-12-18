@@ -50,7 +50,7 @@ their change: `TestRootMissingGuardOnTheSeam` (needs `Guards()`) and the seam co
 
 | # | Status | Test |
 |---|---|---|
-| 1 tool setup | done. npm gets `contract.MachineNpmConfigArgs()`. The environment of npm and of `machine-setup.sh` is only `PATH=<runner PATH>:<ToolDataDir>/npm-global/bin`, `HOME=<AgentHome>` and `LANG` when set, plus for npm `npm_config_prefix` and `npm_config_cache=<AgentHome>/.npm`. New option `claude.Options.AgentHome` (default `/home/luna`) | `TestSetupToolsOnTheMachine` (argv; env of both; no `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `LUNAFOLD_*`, `FLY_*`, `HOME=/root`) |
+| 1 tool setup | done. npm gets `contract.MachineNpmConfigArgs()`. The environment of npm and of `machine-setup.sh` is only `PATH=<runner PATH>:<ToolDataDir>/npm-global/bin`, `HOME=<AgentHome>`, `LANG` when set and the proxy and CA variables `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (each in either case) and `NODE_EXTRA_CA_CERTS` when set (`contract.NpmPassthrough`), plus for npm `npm_config_prefix` and `npm_config_cache=<AgentHome>/.npm`. New option `claude.Options.AgentHome` (default `/home/luna`) | `TestSetupToolsOnTheMachine` (argv; env of both; no `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `LUNAFOLD_*`, `FLY_*`, `HOME=/root`) |
 | 2 agents' PATH | done (machine role only) | `TestAgentEnvMachine` (`/usr/bin:/data/npm-global/bin`), `TestAgentEnvLaptop` unchanged |
 
 ### security-device.md
