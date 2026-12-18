@@ -384,6 +384,30 @@ func (h *harness) advanceUntil(what string, step, max time.Duration, cond func()
 	}
 }
 
+// advanceWithin moves the fake clock in steps until cond holds, which must happen from `from` to
+// `to` after start. At `to` it stops the clock and waits in real time: advanceUntil moves on after
+// about 2 ms, so on a slow machine an event due at `to` could be seen only steps later.
+func (h *harness) advanceWithin(what string, start time.Time, step, from, to time.Duration, cond func() bool) {
+	h.t.Helper()
+	for {
+		for i := 0; i < 20; i++ {
+			if cond() {
+				if d := h.clk.Now().Sub(start); d < from {
+					h.t.Fatalf("%s after %v, before %v", what, d, from)
+				}
+				return
+			}
+			time.Sleep(100 * time.Microsecond)
+		}
+		d := h.clk.Now().Sub(start)
+		if d >= to {
+			break
+		}
+		h.clk.Advance(min(step, to-d))
+	}
+	h.waitFor(what+" by "+to.String(), func([]contract.Message) bool { return cond() })
+}
+
 // advance moves the fake clock by total in steps, letting goroutines run between steps.
 func (h *harness) advance(total, step time.Duration) {
 	for d := time.Duration(0); d < total; d += step {

@@ -129,11 +129,8 @@ func TestSleepReleaseBudgetSplitPartialSpace(t *testing.T) {
 	if len(h.releases(sidA)) != 0 {
 		t.Fatal("released before the space flush deadline")
 	}
-	h.advanceUntil("release", 500*time.Millisecond, 20*time.Second, func() bool { return len(h.releases(sidA)) > 0 })
-	at := h.clk.Now().Sub(start)
-	if at < 18*time.Second || at > 19*time.Second {
-		t.Fatalf("release sent at %v, want budget-2s", at)
-	}
+	// The release is due at budget-2s.
+	h.advanceWithin("release", start, 500*time.Millisecond, 18*time.Second, 19*time.Second, func() bool { return len(h.releases(sidA)) > 0 })
 	rel := h.releases(sidA)[0]
 	c := rel.Continuation
 	if !c.Needed || c.Reason != contract.ContinuationSleep || c.SpaceComplete == nil || *c.SpaceComplete ||
@@ -289,10 +286,7 @@ func TestRevokeCancelKeepsLeaseThenIdleRelease(t *testing.T) {
 		t.Fatal("released after revoke_cancel")
 	}
 	ended := h.clk.Now()
-	h.advanceUntil("idle release", 500*time.Millisecond, 40*time.Second, func() bool { return len(h.releases(sidA)) > 0 })
-	if d := h.clk.Now().Sub(ended); d < 30*time.Second || d > 31*time.Second {
-		t.Fatalf("idle release after %v", d)
-	}
+	h.advanceWithin("idle release", ended, 500*time.Millisecond, 30*time.Second, 31*time.Second, func() bool { return len(h.releases(sidA)) > 0 })
 	c := h.releases(sidA)[0].Continuation
 	if c.Needed || c.Reason != contract.ContinuationNone || c.TurnState != contract.TurnIdle {
 		t.Fatalf("idle continuation %+v", c)
