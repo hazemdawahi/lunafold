@@ -2,8 +2,11 @@ package leases
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -315,57 +318,609 @@ func TestNoFenceOnADeadlineAnOkRenewReplaced(t *testing.T) {
 	}
 }
 
-// A1 commits space changes once CheckDeadlines returned, trusting that every overdue lease is fenced and that its
-// watchers ran Syncer.OnLeaseLost (architecture.md §5.6). A self-fence Run found first and is still announcing counts
-// too: CheckDeadlines returns only after its watchers ran.
-func TestCheckDeadlinesWaitsForAFenceBeingAnnounced(t *testing.T) {
-	r := newRig(t, "")
-	inWatcher, proceed := make(chan struct{}), make(chan struct{})
-	var inOnce, proceedOnce sync.Once
-	r.m.Watch(func(c contract.LeaseChange) {
-		if c.Kind == contract.LeaseChangeFenced {
-			inOnce.Do(func() { close(inWatcher) })
-			<-proceed
+// A1 commits space changes once CheckDeadlines returned, trusting that every overdue lease is fenced and that its loss
+// hooks queued Syncer.OnLeaseLost (architecture.md §5.6). A self-fence Run's deadline goroutine found first counts too:
+// CheckDeadlines returns only after its hooks ran. It does not wait for its watchers, which stop the session and can
+// block on the agent (an ACP cancel write) or the router (HolderOf, up to 5 s): every space commit would wait with them.
+func TestCheckDeadlinesWaitsForTheLossHooksNotTheWatchers(t *testing.T) {
+	for _, slow := range []string{"hook", "watcher"} {
+		t.Run(slow, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t, "")
+				inSlow, proceed := make(chan struct{}), make(chan struct{})
+				if slow == "hook" {
+					r.m.OnLoss(func(Loss) {
+						close(inSlow)
+						<-proceed
+					})
+				} else {
+					r.m.Watch(func(c contract.LeaseChange) {
+						if c.Kind == contract.LeaseChangeFenced {
+							close(inSlow)
+							<-proceed
+						}
+					})
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan struct{})
+				go func() {
+					r.m.Run(ctx)
+					close(done)
+				}()
+				r.m.Grant(lease("s1", 1)) // kicks a renew (acked without result)
+				synctest.Wait()
+				r.advance(45 * time.Second)
+				<-inSlow // a goroutine of Run fenced s1 and tells its hooks or its watchers
+				checked := make(chan struct{})
+				go func() {
+					r.m.CheckDeadlines()
+					close(checked)
+				}()
+				synctest.Wait()
+				select {
+				case <-checked:
+					if slow == "hook" {
+						t.Error("CheckDeadlines returned before the loss hooks of the self-fence ran")
+					}
+				default:
+					if slow == "watcher" {
+						t.Error("CheckDeadlines waits for the watchers of a self-fence another goroutine tells")
+					}
+				}
+				close(proceed)
+				<-checked
+				cancel()
+				<-done
+			})
+		})
+	}
+}
+
+// The loss hooks of a self-fence another goroutine tells count however its lease ends meanwhile: a lease.lost or a
+// welcome without it removes the lease, a newer grant replaces it. CheckDeadlines returns only after they ran, so A1
+// commits no edit made after the last ack before Syncer.OnLeaseLost is queued (modes.md §5.5, state.md §8.2).
+func TestCheckDeadlinesWaitsForTheHooksOfAFenceWhoseLeaseEnded(t *testing.T) {
+	for _, how := range []string{"lost", "regranted"} {
+		t.Run(how, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t, "")
+				r.m.Grant(lease("s1", 1))
+				inHook, proceed := make(chan struct{}), make(chan struct{})
+				var hookedMu sync.Mutex
+				var hooked []Loss
+				r.m.OnLoss(func(l Loss) {
+					hookedMu.Lock()
+					hooked = append(hooked, l)
+					hookedMu.Unlock()
+					if l.Kind == contract.LeaseChangeFenced {
+						close(inHook)
+						<-proceed
+					}
+				})
+				r.advance(45 * time.Second)
+				fenced := make(chan struct{})
+				go func() {
+					r.m.fenceDue(false) // as Run's deadline goroutine does
+					close(fenced)
+				}()
+				<-inHook
+				if how == "lost" {
+					r.m.Lost("s1", 1) // lease.lost, or a welcome without the lease, lands meanwhile
+				} else {
+					r.m.Grant(lease("s1", 2))
+				}
+				checked := make(chan struct{})
+				go func() {
+					r.m.CheckDeadlines()
+					close(checked)
+				}()
+				synctest.Wait()
+				select {
+				case <-checked:
+					t.Error("CheckDeadlines returned while the loss hooks of the self-fence of s1 epoch 1 still ran")
+				default:
+				}
+				close(proceed)
+				<-checked
+				<-fenced
+				want := []Loss{{SessionID: "s1", Epoch: 1, Kind: contract.LeaseChangeFenced, LastAck: t0}}
+				if how == "lost" {
+					want = append(want, Loss{SessionID: "s1", Epoch: 1, Kind: contract.LeaseChangeLost, LastAck: t0})
+				}
+				hookedMu.Lock()
+				defer hookedMu.Unlock()
+				if len(hooked) != len(want) {
+					t.Fatalf("loss hooks heard %+v, want %+v", hooked, want)
+				}
+				for i := range want {
+					if hooked[i].SessionID != want[i].SessionID || hooked[i].Epoch != want[i].Epoch || hooked[i].Kind != want[i].Kind || !hooked[i].LastAck.Equal(want[i].LastAck) {
+						t.Fatalf("loss hooks heard %+v, want %+v", hooked, want)
+					}
+				}
+			})
+		})
+	}
+}
+
+// One renew acks every lease it covers, so when the renews stop (network down, sleep, SIGSTOP) their fenceAt passes in
+// the same check: a batch of self-fences. The loss hooks of all of them run before any watcher, so a CheckDeadlines on
+// another goroutine (before every space commit) waits for no watcher of the batch, not even for those of its first
+// session, which can wait on the agent's ACP pipe or on the router (architecture.md §5.6).
+func TestCheckDeadlinesWaitsForNoWatcherOfABatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, "")
+		r.m.Grant(lease("a", 1))
+		r.m.Grant(lease("b", 1))
+		var hookedMu sync.Mutex
+		hooked := map[string]bool{}
+		r.m.OnLoss(func(l Loss) {
+			hookedMu.Lock()
+			hooked[l.SessionID] = true
+			hookedMu.Unlock()
+		})
+		inA, proceed := make(chan struct{}), make(chan struct{})
+		r.m.Watch(func(c contract.LeaseChange) {
+			if c.Kind == contract.LeaseChangeFenced && c.SessionID == "a" {
+				close(inA)
+				<-proceed
+			}
+		})
+		r.advance(45 * time.Second)
+		fenced := make(chan struct{})
+		go func() {
+			r.m.fenceDue(false) // as Run's deadline goroutine does
+			close(fenced)
+		}()
+		<-inA
+		checked := make(chan struct{})
+		go func() {
+			r.m.CheckDeadlines()
+			close(checked)
+		}()
+		synctest.Wait()
+		select {
+		case <-checked:
+			hookedMu.Lock()
+			hookedB := hooked["b"]
+			hookedMu.Unlock()
+			if !r.m.Fenced("b") || !hookedB {
+				t.Errorf("CheckDeadlines returned with b fenced %v, its loss hooks run %v", r.m.Fenced("b"), hookedB)
+			}
+		default:
+			t.Error("CheckDeadlines waits for the fence watcher of a, the first of the batch")
+		}
+		close(proceed)
+		<-checked
+		<-fenced
+	})
+}
+
+// A watcher may call CheckDeadlines: every loss hook of the batch it hears of has returned before any watcher runs, so
+// it waits for none of its own batch, however many leases fence together.
+func TestAWatcherMayCallCheckDeadlines(t *testing.T) {
+	for _, sids := range [][]string{{"a"}, {"a", "b"}, {"a", "b", "c"}} {
+		r := newRig(t, "")
+		for _, sid := range sids {
+			r.m.Grant(lease(sid, 1))
+		}
+		r.m.Watch(func(c contract.LeaseChange) {
+			if c.Kind == contract.LeaseChangeFenced && c.SessionID == "a" {
+				r.m.CheckDeadlines()
+			}
+		})
+		r.advance(45 * time.Second)
+		done := make(chan struct{})
+		go func() {
+			r.m.fenceDue(false)
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%d leases fenced together: a fence watcher calling CheckDeadlines waits for itself", len(sids))
+		}
+	}
+}
+
+// A batch of losses (another instance's hello ended every lease, CR-4; a renew answered ok:false for several; a welcome
+// without them) is recorded in one hold of the lock: while the watchers of the first one run (stopping its session can
+// wait on the agent), the others are no longer held, and a CheckDeadlines returns with their loss hooks run, so A1
+// commits none of their edits made after the last ack as the holder's (state.md §8.2).
+func TestALossBatchIsRecordedAtOnce(t *testing.T) {
+	for _, how := range []string{"replaced", "renew", "welcome"} {
+		t.Run(how, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t, "")
+				r.m.Grant(lease("a", 1))
+				r.m.Grant(lease("b", 1))
+				r.router.SetRespond(func(msg contract.Message) (any, error) {
+					var out contract.LeaseRenewResult
+					for _, h := range msg.(*contract.LeaseRenewMsg).Leases {
+						out.Leases = append(out.Leases, contract.LeaseRenewal{SessionID: h.SessionID, Epoch: h.Epoch, OK: false})
+					}
+					return out, nil
+				})
+				var hookedMu sync.Mutex
+				hooked := map[string]bool{}
+				r.m.OnLoss(func(l Loss) {
+					hookedMu.Lock()
+					hooked[l.SessionID] = true
+					hookedMu.Unlock()
+				})
+				inA, proceed := make(chan struct{}), make(chan struct{})
+				r.m.Watch(func(c contract.LeaseChange) {
+					if c.Kind == contract.LeaseChangeLost && c.SessionID == "a" {
+						close(inA)
+						<-proceed
+					}
+				})
+				lost := make(chan struct{})
+				go func() {
+					defer close(lost)
+					switch how {
+					case "replaced":
+						r.m.LoseAll()
+					case "renew":
+						r.m.renewOnce(context.Background())
+					default:
+						r.m.Reconcile(nil, t0.UnixMilli())
+					}
+				}()
+				<-inA
+				checked := make(chan struct{})
+				go func() {
+					r.m.CheckDeadlines()
+					close(checked)
+				}()
+				synctest.Wait()
+				select {
+				case <-checked:
+				default:
+					t.Error("CheckDeadlines waits for the watchers of a's loss")
+				}
+				_, held := r.m.Held("b")
+				hookedMu.Lock()
+				hookedB := hooked["b"]
+				hookedMu.Unlock()
+				if held || !hookedB {
+					t.Errorf("while the watchers of a's loss run: Held(b) = %v, b's loss hooks ran %v", held, hookedB)
+				}
+				close(proceed)
+				<-checked
+				<-lost
+			})
+		})
+	}
+}
+
+// A hook or watcher that panics while a batch of self-fences is told (the panic leaves through Run, or a caller that
+// recovers it goes on) leaves no lease of the batch fenced but unannounced, which would go on driving, and holds no
+// later CheckDeadlines, on which every space commit would wait for good.
+func TestAPanicWhileFencingLeavesNoFenceUnannounced(t *testing.T) {
+	for _, in := range []string{"hook", "watcher"} {
+		t.Run(in, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t, "")
+				r.m.Grant(lease("a", 1))
+				r.m.Grant(lease("b", 1))
+				if in == "hook" {
+					r.m.OnLoss(func(l Loss) {
+						if l.SessionID == "a" {
+							panic("failed")
+						}
+					})
+				} else {
+					r.m.Watch(func(c contract.LeaseChange) {
+						if c.Kind == contract.LeaseChangeFenced && c.SessionID == "a" {
+							panic("failed")
+						}
+					})
+				}
+				r.advance(45 * time.Second)
+				func() {
+					defer func() {
+						if p := recover(); p != "failed" {
+							t.Errorf("recovered %v, want the %s's panic", p, in)
+						}
+					}()
+					r.m.fenceDue(false)
+				}()
+				heard := map[string]bool{}
+				r.chMu.Lock()
+				for _, c := range r.changes {
+					if c.Kind == contract.LeaseChangeFenced {
+						heard[c.SessionID] = true
+					}
+				}
+				r.chMu.Unlock()
+				if !r.m.Fenced("a") || !r.m.Fenced("b") || !heard["a"] || !heard["b"] {
+					t.Errorf("fenced a %v, b %v; the watchers heard of a %v, b %v", r.m.Fenced("a"), r.m.Fenced("b"), heard["a"], heard["b"])
+				}
+				checked := make(chan struct{})
+				go func() {
+					r.m.CheckDeadlines()
+					close(checked)
+				}()
+				synctest.Wait()
+				select {
+				case <-checked:
+				default:
+					t.Fatal("CheckDeadlines waits for good for the fence the panic interrupted")
+				}
+			})
+		})
+	}
+}
+
+// A resumed watcher that panics (the panic leaves through Run or OnWelcome, or a caller that recovers it goes on) leaves
+// no fence or loss decided with it untold: their loss hooks ran, the watchers heard of them, and no later
+// CheckDeadlines waits for them for good, on which every space commit would wait.
+func TestAPanicOfAResumedWatcherLeavesNoLossUntold(t *testing.T) {
+	for _, how := range []string{"welcome", "renew"} {
+		t.Run(how, func(t *testing.T) {
+			r := newRig(t, "")
+			r.m.Grant(lease("f", 1)) // the welcome puts its fenceAt 5 s ago
+			r.m.Grant(lease("l", 1)) // missing from the welcome, or answered ok:false
+			r.m.Grant(lease("s", 1)) // confirmed: resumed
+			r.m.SuspendAll()
+			var hooked []string
+			r.m.OnLoss(func(l Loss) { hooked = append(hooked, string(l.Kind)+" "+l.SessionID) })
+			r.m.Watch(func(c contract.LeaseChange) {
+				if c.Kind == contract.LeaseChangeResumed {
+					panic("resumed watcher failed")
+				}
+			})
+			r.router.SetRespond(func(msg contract.Message) (any, error) {
+				var out contract.LeaseRenewResult
+				for _, h := range msg.(*contract.LeaseRenewMsg).Leases {
+					out.Leases = append(out.Leases, contract.LeaseRenewal{SessionID: h.SessionID, Epoch: h.Epoch, OK: h.SessionID != "l"})
+				}
+				return out, nil
+			})
+			r.chMu.Lock()
+			before := len(r.changes)
+			r.chMu.Unlock()
+			want := "fenced f, lost l"
+			func() {
+				defer func() {
+					if p := recover(); p != "resumed watcher failed" {
+						t.Errorf("recovered %v, want the resumed watcher's panic", p)
+					}
+				}()
+				if how == "renew" {
+					want = "lost l"
+					r.m.renewOnce(context.Background())
+					return
+				}
+				server := t0.UnixMilli()
+				r.m.Reconcile([]contract.Lease{
+					{SessionID: "f", Epoch: 1, ExpiresAt: server + 10_000, Status: contract.LeaseActive},
+					{SessionID: "s", Epoch: 1, ExpiresAt: server + 60_000, Status: contract.LeaseActive},
+				}, server)
+			}()
+			var heard []string
+			r.chMu.Lock()
+			for _, c := range r.changes[before:] {
+				if c.Kind == contract.LeaseChangeFenced || c.Kind == contract.LeaseChangeLost {
+					heard = append(heard, string(c.Kind)+" "+c.SessionID)
+				}
+			}
+			r.chMu.Unlock()
+			if got := strings.Join(hooked, ", "); got != want {
+				t.Errorf("loss hooks heard %q, want %q", got, want)
+			}
+			if got := strings.Join(heard, ", "); got != want {
+				t.Errorf("watchers heard %q, want %q", got, want)
+			}
+			if _, held := r.m.Held("l"); held {
+				t.Error("l still held")
+			}
+			checked := make(chan struct{})
+			go func() {
+				r.m.CheckDeadlines()
+				close(checked)
+			}()
+			select {
+			case <-checked:
+			case <-time.After(5 * time.Second):
+				t.Fatal("CheckDeadlines waits for good for a loss the panic left untold")
+			}
+		})
+	}
+}
+
+// A loss hook or watcher that panics skips none registered after it: the hook that queues Syncer.OnLeaseLost and the
+// watcher that stops the session still hear of the loss, and the panic goes on after them.
+func TestAPanicSkipsNoLaterHookOrWatcher(t *testing.T) {
+	for _, in := range []string{"hook", "watcher"} {
+		t.Run(in, func(t *testing.T) {
+			r := newRig(t, "")
+			r.m.Grant(lease("a", 1))
+			if in == "hook" {
+				r.m.OnLoss(func(Loss) { panic("failed") })
+			} else {
+				r.m.Watch(func(c contract.LeaseChange) {
+					if c.Kind == contract.LeaseChangeFenced {
+						panic("failed")
+					}
+				})
+			}
+			hooked, heard := false, false
+			r.m.OnLoss(func(Loss) { hooked = true })
+			r.m.Watch(func(c contract.LeaseChange) {
+				if c.Kind == contract.LeaseChangeFenced {
+					heard = true
+				}
+			})
+			func() {
+				defer func() {
+					if p := recover(); p != "failed" {
+						t.Errorf("recovered %v, want the %s's panic", p, in)
+					}
+				}()
+				r.m.Fence("a")
+			}()
+			if !hooked || !heard {
+				t.Errorf("after the %s's panic: the later hook ran %v, the later watcher heard %v", in, hooked, heard)
+			}
+		})
+	}
+}
+
+// A panic on Run's goroutine leaves Run at once also while its deadline goroutine is in a slow fence watcher (the
+// engine's cancels the ACP turn and asks the router who holds the session, up to 5 s): Run does not wait for that
+// goroutine then; it ends by itself once its check returns.
+func TestRunLetsAPanicOutWhileAFenceWatcherBlocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := fakes.NewClock(t0)
+		router := testrouter.New()
+		router.SetRespond(func(msg contract.Message) (any, error) {
+			var out contract.LeaseRenewResult
+			for _, h := range msg.(*contract.LeaseRenewMsg).Leases {
+				out.Leases = append(out.Leases, contract.LeaseRenewal{SessionID: h.SessionID, Epoch: h.Epoch, OK: h.SessionID != "p"})
+			}
+			return out, nil
+		})
+		m := New(Config{Router: router, Clock: clock, RenewEvery: time.Hour, Mono: func() time.Duration { return clock.Now().Sub(t0) }})
+		inFence, proceed := make(chan struct{}), make(chan struct{})
+		m.Watch(func(c contract.LeaseChange) {
+			switch {
+			case c.Kind == contract.LeaseChangeFenced && c.SessionID == "f":
+				close(inFence)
+				<-proceed
+			case c.Kind == contract.LeaseChangeLost && c.SessionID == "p":
+				panic("watcher failed")
+			}
+		})
+		out := make(chan any, 1)
+		go func() {
+			defer func() { out <- recover() }()
+			m.Run(context.Background())
+		}()
+		m.Grant(lease("f", 1)) // kicks a renew: ok
+		synctest.Wait()
+		clock.Advance(45 * time.Second) // f's fenceAt: the deadline goroutine fences it, and its watcher blocks
+		<-inFence
+		m.Grant(lease("p", 1)) // kicks a renew: ok:false for p, whose loss watcher panics on Run's goroutine
+		synctest.Wait()
+		select {
+		case p := <-out:
+			if p != "watcher failed" {
+				t.Errorf("Run ended with %v, want the watcher's panic", p)
+			}
+		default:
+			t.Error("Run holds the panic until the deadline goroutine's fence watcher returns")
+		}
+		close(proceed)
+	})
+}
+
+// ackless is a router that never answers: a call waits for its context, as a renew whose ack does not come.
+type ackless struct{ *testrouter.Router }
+
+func (ackless) Call(ctx context.Context, _ contract.Message) (json.RawMessage, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A panic in a watcher on the deadline goroutine leaves through Run, as before the checks had a goroutine of their own,
+// not through a goroutine nothing recovers (the process would end with no caller to see it): at once, also while Run
+// waits for a renew's ack, and with the value and the stack where it began.
+func TestRunRaisesAPanicOfItsDeadlineGoroutine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := fakes.NewClock(t0)
+		m := New(Config{Router: ackless{testrouter.New()}, Clock: clock, RenewEvery: time.Hour, Mono: func() time.Duration { return clock.Now().Sub(t0) }})
+		m.Watch(func(c contract.LeaseChange) {
+			if c.Kind == contract.LeaseChangeFenced {
+				panic("watcher failed")
+			}
+		})
+		out := make(chan any, 1)
+		go func() {
+			defer func() { out <- recover() }()
+			m.Run(context.Background())
+		}()
+		m.Grant(lease("s1", 1)) // kicks a renew, which waits for its ack
+		synctest.Wait()
+		clock.Advance(45 * time.Second) // s1's fenceAt: its watcher panics on the deadline goroutine
+		synctest.Wait()
+		select {
+		case p := <-out:
+			cp, ok := p.(checkPanic)
+			if !ok || cp.value != "watcher failed" {
+				t.Fatalf("Run ended with %v, want the watcher's panic", p)
+			}
+			if s := cp.Error(); !strings.Contains(s, "watcher failed") || !strings.Contains(s, "leases.(*Manager).fenceDue") {
+				t.Fatalf("the panic's text lacks its value or its stack:\n%s", s)
+			}
+		default:
+			t.Fatal("Run did not end with the panic of its deadline goroutine")
 		}
 	})
-	letGo := func() { proceedOnce.Do(func() { close(proceed) }) }
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		r.m.Run(ctx)
-		close(done)
-	}()
-	defer func() {
-		letGo()
-		cancel()
-		<-done
-	}()
-	r.m.Grant(lease("s1", 1)) // kicks a renew (acked without result)
-	if !r.router.WaitFor(2*time.Second, func(ms []contract.Message) bool { return len(ms) >= 1 }) {
-		t.Fatal("no renew after grant")
-	}
-	r.advance(45 * time.Second)
-	select {
-	case <-inWatcher:
-	case <-time.After(2 * time.Second):
-		t.Fatal("not fenced at fenceAt")
-	}
-	checked := make(chan struct{})
-	go func() {
-		r.m.CheckDeadlines()
-		close(checked)
-	}()
-	select {
-	case <-checked:
-		t.Fatal("CheckDeadlines returned before the watchers heard of the self-fence")
-	case <-time.After(100 * time.Millisecond):
-	}
-	letGo()
-	select {
-	case <-checked:
-	case <-time.After(2 * time.Second):
-		t.Fatal("CheckDeadlines still waits after the watchers ran")
-	}
+}
+
+// A panic of a deadline check while Run's goroutine is held in a loss watcher (stopping a session waits on its agent's
+// ACP pipe): the checks go on meanwhile, so a lease whose fenceAt passes then fences at once (modes.md §5.5), and Run
+// raises the panic once its goroutine is back.
+func TestDeadlineChecksGoOnAfterTheirPanicWhileRunIsHeld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := fakes.NewClock(t0)
+		router := testrouter.New()
+		router.SetRespond(func(msg contract.Message) (any, error) {
+			var out contract.LeaseRenewResult
+			for _, h := range msg.(*contract.LeaseRenewMsg).Leases {
+				if h.SessionID == "f" {
+					continue // no answer for f: its fenceAt stays 45 s, the grant's
+				}
+				out.Leases = append(out.Leases, contract.LeaseRenewal{SessionID: h.SessionID, Epoch: h.Epoch, OK: h.SessionID != "p"})
+			}
+			return out, nil
+		})
+		m := New(Config{Router: router, Clock: clock, RenewEvery: time.Hour, Mono: func() time.Duration { return clock.Now().Sub(t0) }})
+		inLost, proceed := make(chan struct{}), make(chan struct{})
+		m.Watch(func(c contract.LeaseChange) {
+			switch {
+			case c.Kind == contract.LeaseChangeLost && c.SessionID == "p":
+				close(inLost)
+				<-proceed // Run's goroutine waits on the agent
+			case c.Kind == contract.LeaseChangeFenced && c.SessionID == "f":
+				panic("fence watcher failed")
+			}
+		})
+		out := make(chan any, 1)
+		go func() {
+			defer func() { out <- recover() }()
+			m.Run(context.Background())
+		}()
+		m.Grant(lease("f", 1))
+		synctest.Wait()
+		clock.Advance(30 * time.Second)
+		m.Grant(lease("g", 1)) // fenceAt 75 s
+		m.Grant(lease("p", 1)) // the renew answers ok:false for p, whose loss watcher holds Run's goroutine
+		<-inLost
+		clock.Advance(15 * time.Second) // f's fenceAt: its fence watcher panics on the deadline goroutine
+		synctest.Wait()
+		clock.Advance(30 * time.Second) // g's fenceAt
+		synctest.Wait()
+		if !m.Fenced("g") {
+			t.Error("g not fenced at its fenceAt: the deadline checks ended with the panic while Run's goroutine was held")
+		}
+		select {
+		case p := <-out:
+			t.Fatalf("Run ended with %v while its goroutine was held in a watcher", p)
+		default:
+		}
+		close(proceed)
+		synctest.Wait()
+		select {
+		case p := <-out:
+			if cp, ok := p.(checkPanic); !ok || cp.value != "fence watcher failed" {
+				t.Errorf("Run ended with %v, want the fence watcher's panic", p)
+			}
+		default:
+			t.Error("Run did not raise the panic of its deadline goroutine once its own goroutine was back")
+		}
+	})
 }
 
 // A panic on Run's goroutine, here in a watcher of the loss a renew's ok:false reports, leaves Run at once, as before
@@ -479,6 +1034,58 @@ func TestSuspendReconcile(t *testing.T) {
 		if kinds[i] != want[i] {
 			t.Fatalf("changes %v", kinds)
 		}
+	}
+}
+
+// A welcome that lists a lease with at most the fence margin left (expiresAt − serverTime) confirms nothing: the
+// fenceAt it gives has passed, so the lease self-fences at once (the engine then releases it, IM-10), instead of
+// driving and sending what it buffered while suspended until the next deadline check (modes.md §5.5).
+func TestReconcileFencesALeasePastItsFenceAt(t *testing.T) {
+	r := newRig(t, "")
+	r.m.Grant(lease("s1", 1))
+	r.m.Grant(lease("s2", 1))
+	r.m.SuspendAll()
+	var hooked []Loss
+	r.m.OnLoss(func(l Loss) { hooked = append(hooked, l) })
+	server := t0.UnixMilli()
+	res := r.m.Reconcile([]contract.Lease{
+		{SessionID: "s1", Epoch: 1, ExpiresAt: server + 10_000, Status: contract.LeaseActive}, // fenceAt 5 s ago
+		{SessionID: "s2", Epoch: 1, ExpiresAt: server + 16_000, Status: contract.LeaseActive}, // fenceAt in 1 s
+	}, server)
+	if _, held := r.m.Held("s1"); held || !r.m.Fenced("s1") {
+		t.Fatalf("s1 held %v, fenced %v after a welcome that puts its fenceAt 5 s ago", held, r.m.Fenced("s1"))
+	}
+	if len(res.Confirmed) != 1 || res.Confirmed[0].SessionID != "s2" || len(res.FencedListed) != 1 || res.FencedListed[0].SessionID != "s1" {
+		t.Fatalf("reconcile %+v", res)
+	}
+	if _, held := r.m.Held("s2"); !held {
+		t.Fatal("s2 not resumed")
+	}
+	if len(hooked) != 1 || hooked[0].SessionID != "s1" || hooked[0].Kind != contract.LeaseChangeFenced {
+		t.Fatalf("loss hooks heard %+v", hooked)
+	}
+	r.chMu.Lock()
+	defer r.chMu.Unlock()
+	last := r.changes[len(r.changes)-1]
+	for _, c := range r.changes {
+		if c.SessionID == "s1" && c.Kind == contract.LeaseChangeResumed {
+			t.Fatalf("s1 resumed: %+v", r.changes)
+		}
+	}
+	if last.SessionID != "s1" || last.Kind != contract.LeaseChangeFenced {
+		t.Fatalf("changes %+v, want s1 fenced last", r.changes)
+	}
+}
+
+// With exactly the fence margin left, the fenceAt the welcome gives is now: the lease fences, as a check at its fenceAt
+// does (modes.md §5.5: at most selfFenceMarginMs after serverTime).
+func TestReconcileFencesALeaseAtItsFenceAt(t *testing.T) {
+	r := newRig(t, "")
+	r.m.Grant(lease("s1", 1))
+	server := t0.UnixMilli()
+	res := r.m.Reconcile([]contract.Lease{{SessionID: "s1", Epoch: 1, ExpiresAt: server + contract.SelfFenceMarginMs, Status: contract.LeaseActive}}, server)
+	if !r.m.Fenced("s1") || len(res.FencedListed) != 1 || len(res.Confirmed) != 0 {
+		t.Fatalf("fenced %v, reconcile %+v, with expiresAt selfFenceMarginMs after serverTime", r.m.Fenced("s1"), res)
 	}
 }
 
@@ -625,6 +1232,48 @@ func TestConfirmRenewsWhenTheLastAckIsOld(t *testing.T) {
 	k := r.kinds()
 	if _, held := r.m.Held("s1"); held || len(k) == 0 || k[len(k)-1] != contract.LeaseChangeLost {
 		t.Fatalf("the lease was not lost: %v", k)
+	}
+}
+
+// stepAfterRead is a fake clock that moves by step right after its next read, as when timed sets the wall clock back
+// after a wake: Confirm reads the time at its start, and the renew it then sends reads it step later.
+type stepAfterRead struct {
+	*fakes.Clock
+	mu   sync.Mutex
+	step time.Duration
+}
+
+func (c *stepAfterRead) Now() time.Time {
+	now := c.Clock.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.step != 0 {
+		c.Clock.Advance(c.step)
+		c.step = 0
+	}
+	return now
+}
+
+// The wall clock set back while Confirm renews (timed corrects it after a wake, when Confirm is used most) must not
+// make the ok renew Confirm sent count as older than Confirm: R4 would skip the space flush of a lease the router has
+// just renewed (handoff.md §2.1 R4). Confirm compares the monotonic readings of its start and the renew's send.
+func TestConfirmAfterTheWallClockSteppedBack(t *testing.T) {
+	clock := &stepAfterRead{Clock: fakes.NewClock(t0)}
+	var mono time.Duration // one goroutine: no Run
+	router := testrouter.New()
+	router.SetRespond(func(msg contract.Message) (any, error) { return renewOK(msg), nil })
+	m := New(Config{Router: router, Clock: clock, Mono: func() time.Duration { return mono }})
+	m.Grant(lease("s1", 1))
+	clock.Advance(30 * time.Second)
+	mono += 30 * time.Second // the last ack is 30 s old: Confirm renews
+	clock.mu.Lock()
+	clock.step = -2 * time.Second
+	clock.mu.Unlock()
+	if !m.Confirm(context.Background(), "s1", 1) {
+		t.Fatalf("Confirm = false after the ok of the renew it sent, whose wall time (%v after the grant) the clock put 2 s before Confirm began", m.LastAck("s1").Sub(t0))
+	}
+	if n := len(testrouter.OfType[*contract.LeaseRenewMsg](router)); n != 1 {
+		t.Fatalf("%d renews, want 1", n)
 	}
 }
 

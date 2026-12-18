@@ -262,7 +262,9 @@ router grants it again at once (new epoch).
   paused VM) wakes with its uploads long due, and its late edits must become conflict copies (state.md §8.2).
 - After `did-wake` or any reconnect, a device treats all its leases as suspended until `welcome.leases` (or an `ok` renew
   sent after the wake or reconnect; one sent before answers for a time before it) confirms them; leases missing from
-  `welcome.leases` are lost (handoff.md §9). **Suspended** (CR-21): the device sends no
+  `welcome.leases` are lost (handoff.md §9). A listed lease whose `expiresAt` is at most `selfFenceMarginMs` after
+  the welcome's `serverTime` has reached its `fenceAt`: the welcome does not confirm it, the device self-fences it at
+  once and releases it (IM-10). **Suspended** (CR-21): the device sends no
   session-state commit, `session.events`, `session.state` or ephemeral events for that session and starts no new turn;
   output of a running agent is buffered locally; agent-state sync neither commits nor branches the session's
   transcript while suspended. Confirmed (same epoch) → the buffer is sent in order; lost → the

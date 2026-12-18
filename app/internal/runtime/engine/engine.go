@@ -145,7 +145,19 @@ func New(d Deps) *Engine {
 	e.wrappers = newWrappers(e)
 	e.register()
 	d.Leases.Watch(e.onLeaseChange)
+	d.Leases.OnLoss(e.onLeaseLoss)
 	return e
+}
+
+// onLeaseLoss queues the conflict copies of a self-fence or an involuntary loss (state.md §8.2)
+// before the lease manager's watchers hear of it: CheckDeadlines, which A1 calls before a space
+// commit, waits for this hook but not for onLeaseChange, which stops the session and can wait on
+// the agent. The lease may be gone already (a lease.lost that raced the fence): the session of
+// that epoch is what counts.
+func (e *Engine) onLeaseLoss(l leases.Loss) {
+	if s := e.session(l.SessionID); s != nil && s.currentEpoch() == l.Epoch && e.d.Syncer != nil && s.spaceID != "" {
+		e.d.Syncer.OnLeaseLost(s.spaceID, s.cwdRel, l.LastAck)
+	}
 }
 
 func (e *Engine) deviceID() string {

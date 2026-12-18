@@ -6,10 +6,12 @@ package leases
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -45,14 +47,15 @@ type entry struct {
 	// by a clock that keeps running during system sleep (modes.md §5.5).
 	fenceWall time.Time
 	fenceMono time.Duration
+	// sentMono is the Mono reading at the send of the latest ok renew or grant ack (lastAck is its
+	// wall reading, which can step back with the clock).
+	sentMono  time.Duration
 	routerExp int64 // expiresAt from the router (renew result or welcome), 0 unknown
 	suspended bool
 	// suspendedAt is Manager.suspends when this lease was last suspended. A renew sent before then
 	// answers for a time before the disconnect or the sleep, so its ok does not confirm the lease.
 	suspendedAt uint64
 	fenced      bool
-	// announced is closed once the watchers have heard of the self-fence (nil while not fenced).
-	announced chan struct{}
 }
 
 // Manager tracks leases held by this device.
@@ -65,9 +68,13 @@ type Manager struct {
 	registrar map[string]bool
 	lastAck   map[string]time.Time
 	watchers  map[int]func(contract.LeaseChange)
+	hooks     map[int]func(Loss)
 	nextW     int
 	kick      chan struct{}
 	suspends  uint64 // SuspendAll calls so far (entry.suspendedAt)
+	// losing holds the self-fences and losses whose loss hooks have not all returned yet, whether
+	// their lease is still here or not (CheckDeadlines waits for them).
+	losing map[*loss]struct{}
 }
 
 var _ contract.LeaseOracle = (*Manager)(nil)
@@ -105,7 +112,8 @@ func New(cfg Config) *Manager {
 	if cfg.CheckEvery <= 0 {
 		cfg.CheckEvery = time.Second
 	}
-	m := &Manager{cfg: cfg, leases: map[string]*entry{}, last: map[string]int64{}, registrar: map[string]bool{}, lastAck: map[string]time.Time{}, watchers: map[int]func(contract.LeaseChange){}, kick: make(chan struct{}, 1)}
+	m := &Manager{cfg: cfg, leases: map[string]*entry{}, last: map[string]int64{}, registrar: map[string]bool{}, lastAck: map[string]time.Time{}, watchers: map[int]func(contract.LeaseChange){},
+		hooks: map[int]func(Loss){}, kick: make(chan struct{}, 1), losing: map[*loss]struct{}{}}
 	m.load()
 	return m
 }
@@ -189,6 +197,97 @@ func (m *Manager) Watch(fn func(contract.LeaseChange)) (cancel func()) {
 	}
 }
 
+// Loss is a self-fence or an involuntary loss (lease.lost, a renew's ok:false, a welcome without
+// the lease, LoseAll) as the loss hooks hear of it. A release is none.
+type Loss struct {
+	SessionID string
+	Epoch     int64
+	Kind      contract.LeaseChangeKind // LeaseChangeFenced or LeaseChangeLost
+	// LastAck is the wall time of the lease's last ok renew or grant ack (Syncer.OnLeaseLost).
+	LastAck time.Time
+}
+
+// OnLoss calls fn for every self-fence and every involuntary loss before any watcher hears of it
+// or of the others decided with it (in one check, renew, welcome or LoseAll), until cancel is
+// called. CheckDeadlines returns only once fn has returned for every one in progress, so fn must
+// neither block nor call CheckDeadlines, also not through a watcher of a fence or loss fn causes
+// (it runs within fn): fn is where Syncer.OnLeaseLost is queued, which a space commit must not
+// overtake (modes.md §5.5), while a watcher stopping the session can wait on the agent.
+func (m *Manager) OnLoss(fn func(Loss)) (cancel func()) {
+	m.mu.Lock()
+	id := m.nextW
+	m.nextW++
+	m.hooks[id] = fn
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		delete(m.hooks, id)
+		m.mu.Unlock()
+	}
+}
+
+// loss is a self-fence or loss whose hooks have not all returned yet.
+type loss struct {
+	Loss
+	done chan struct{} // closed once they have
+}
+
+// lossLocked records a self-fence or loss whose hooks are about to run; m.mu is held.
+func (m *Manager) lossLocked(sid string, epoch int64, kind contract.LeaseChangeKind) *loss {
+	l := &loss{Loss: Loss{SessionID: sid, Epoch: epoch, Kind: kind, LastAck: m.lastAck[sid]}, done: make(chan struct{})}
+	m.losing[l] = struct{}{}
+	return l
+}
+
+// tell runs the loss hooks of each loss of ls, a batch decided in one hold of m.mu, then tells the
+// watchers of changes and of the changes of ls, in that order. Each loss leaves m.losing once its
+// own hooks have returned, before any watcher runs: CheckDeadlines waits for no watcher, and the
+// later losses of a batch for none of an earlier one (stopping a session can wait on its agent or
+// the router). A hook or watcher that panics skips none of the others: the panic goes on after.
+func (m *Manager) tell(ls []*loss, changes []contract.LeaseChange) {
+	if len(ls) == 0 {
+		m.emit(changes)
+		return
+	}
+	m.mu.Lock()
+	hooks := make([]func(Loss), 0, len(m.hooks))
+	for _, id := range slices.Sorted(maps.Keys(m.hooks)) {
+		hooks = append(hooks, m.hooks[id])
+	}
+	m.mu.Unlock()
+	all := make([]contract.LeaseChange, 0, len(changes)+len(ls))
+	all = append(all, changes...)
+	for _, l := range ls {
+		all = append(all, m.change(l.SessionID, l.Epoch, l.Kind))
+	}
+	defer m.emit(all)
+	each(ls, func(l *loss) {
+		defer func() {
+			m.mu.Lock()
+			delete(m.losing, l)
+			m.mu.Unlock()
+			close(l.done)
+		}()
+		// Logged before the change stops the session.
+		if l.Kind == contract.LeaseChangeFenced {
+			m.cfg.Logger.Warn("lease self-fenced", "sessionId", l.SessionID, "epoch", l.Epoch)
+		} else {
+			m.cfg.Logger.Info("lease lost", "sessionId", l.SessionID, "epoch", l.Epoch)
+		}
+		each(hooks, func(fn func(Loss)) { fn(l.Loss) })
+	})
+}
+
+// each calls fn with each x of xs in order; a panic in one call goes on once the rest have run.
+func each[T any](xs []T, fn func(T)) {
+	if len(xs) == 0 {
+		return
+	}
+	defer each(xs[1:], fn)
+	fn(xs[0])
+}
+
+// emit tells the watchers of changes, in order. A watcher that panics skips none of the others.
 func (m *Manager) emit(changes []contract.LeaseChange) {
 	if len(changes) == 0 {
 		return
@@ -204,11 +303,9 @@ func (m *Manager) emit(changes []contract.LeaseChange) {
 		fns = append(fns, m.watchers[id])
 	}
 	m.mu.Unlock()
-	for _, ch := range changes {
-		for _, fn := range fns {
-			fn(ch)
-		}
-	}
+	each(changes, func(ch contract.LeaseChange) {
+		each(fns, func(fn func(contract.LeaseChange)) { fn(ch) })
+	})
 }
 
 func (m *Manager) change(sid string, epoch int64, kind contract.LeaseChangeKind) contract.LeaseChange {
@@ -296,6 +393,7 @@ func (m *Manager) setFenceLocked(e *entry, sentWall time.Time, sentMono time.Dur
 	sentWall = sentWall.Round(0) // the wall reading (entry.fenceWall)
 	e.fenceWall = sentWall.Add(d)
 	e.fenceMono = sentMono + d
+	e.sentMono = sentMono
 	m.lastAck[e.lease.SessionID] = sentWall
 }
 
@@ -369,16 +467,26 @@ func (m *Manager) end(sid string, epoch int64, kind contract.LeaseChangeKind) bo
 		m.mu.Unlock()
 		return false
 	}
-	delete(m.leases, sid)
-	m.last[sid] = e.lease.Epoch
+	l := m.endLocked(sid, e, kind)
 	m.saveLocked()
 	m.mu.Unlock()
-	if kind == contract.LeaseChangeLost {
-		// Logged before the change stops the session, as at a self-fence.
-		m.cfg.Logger.Info("lease lost", "sessionId", sid, "epoch", e.lease.Epoch)
+	if l == nil {
+		m.emit([]contract.LeaseChange{m.change(sid, e.lease.Epoch, kind)})
+		return true
 	}
-	m.emit([]contract.LeaseChange{m.change(sid, e.lease.Epoch, kind)})
+	m.tell([]*loss{l}, nil)
 	return true
+}
+
+// endLocked removes e, the lease of sid, and records its epoch as the last holder's; m.mu is held
+// and the caller saves. An involuntary loss (kind lost) is returned for tell; a release is none.
+func (m *Manager) endLocked(sid string, e *entry, kind contract.LeaseChangeKind) *loss {
+	delete(m.leases, sid)
+	m.last[sid] = e.lease.Epoch
+	if kind != contract.LeaseChangeLost {
+		return nil
+	}
+	return m.lossLocked(sid, e.lease.Epoch, kind)
 }
 
 // Released records an acked lease.release.
@@ -391,18 +499,19 @@ func (m *Manager) Lost(sid string, epoch int64) bool {
 	return m.end(sid, epoch, contract.LeaseChangeLost)
 }
 
-// LoseAll loses every lease this process holds (another instance's hello ended them, CR-4).
+// LoseAll loses every lease this process holds (another instance's hello ended them, CR-4), all in
+// one hold of m.mu: none is held any more, and CheckDeadlines waits for the loss hooks of each.
 func (m *Manager) LoseAll() {
+	var lost []*loss
 	m.mu.Lock()
-	held := make(map[string]int64, len(m.leases))
 	for sid, e := range m.leases {
-		held[sid] = e.lease.Epoch
+		lost = append(lost, m.endLocked(sid, e, contract.LeaseChangeLost))
+	}
+	if len(lost) > 0 {
+		m.saveLocked()
 	}
 	m.mu.Unlock()
-	sids := slices.Sorted(maps.Keys(held))
-	for _, sid := range sids {
-		m.Lost(sid, held[sid])
-	}
+	m.tell(bySession(lost), nil)
 }
 
 // Fence self-fences sid now, whatever its deadline.
@@ -413,31 +522,22 @@ func (m *Manager) Fence(sid string) bool {
 		m.mu.Unlock()
 		return false
 	}
-	f := markFencedLocked(sid, e)
+	f := m.markFencedLocked(sid, e)
 	m.mu.Unlock()
-	m.announce(f)
+	m.tell([]*loss{f}, nil)
 	return true
 }
 
-// fence is a self-fence the watchers have not heard of yet.
-type fence struct {
-	sid   string
-	epoch int64
-	done  chan struct{}
-}
-
-// markFencedLocked marks e fenced; m.mu is held. announce tells the watchers.
-func markFencedLocked(sid string, e *entry) fence {
+// markFencedLocked marks e fenced; m.mu is held. tell runs the loss hooks and tells the watchers.
+func (m *Manager) markFencedLocked(sid string, e *entry) *loss {
 	e.fenced = true
-	e.announced = make(chan struct{})
-	return fence{sid: sid, epoch: e.lease.Epoch, done: e.announced}
+	return m.lossLocked(sid, e.lease.Epoch, contract.LeaseChangeFenced)
 }
 
-// announce logs a self-fence, then tells the watchers (the change stops the session).
-func (m *Manager) announce(f fence) {
-	m.cfg.Logger.Warn("lease self-fenced", "sessionId", f.sid, "epoch", f.epoch)
-	m.emit([]contract.LeaseChange{m.change(f.sid, f.epoch, contract.LeaseChangeFenced)})
-	close(f.done)
+// bySession sorts losses into the order they are told in.
+func bySession(fs []*loss) []*loss {
+	slices.SortFunc(fs, func(a, b *loss) int { return strings.Compare(a.SessionID, b.SessionID) })
+	return fs
 }
 
 // Fenced reports whether sid is held but self-fenced.
@@ -502,7 +602,8 @@ type Reconciled struct {
 	Confirmed []contract.Lease
 	// Lost leases were not listed: the device stops driving them.
 	Lost []contract.Lease
-	// FencedListed were self-fenced here but are still listed: release them at once (IM-10).
+	// FencedListed were self-fenced here, before the welcome or by it (the fenceAt its expiresAt
+	// gives had passed), but are still listed: release them at once (IM-10).
 	FencedListed []contract.Lease
 	// Unknown leases are listed but unknown locally (process restart).
 	Unknown []contract.Lease
@@ -518,11 +619,13 @@ func (m *Manager) Reconcile(listed []contract.Lease, serverTime int64) Reconcile
 	}
 	var out Reconciled
 	var changes []contract.LeaseChange
+	var fenced, lost []*loss
 	m.mu.Lock()
 	for sid, e := range m.leases {
 		l, ok := byID[sid]
 		if !ok || l.Epoch != e.lease.Epoch {
 			out.Lost = append(out.Lost, e.lease)
+			lost = append(lost, m.endLocked(sid, e, contract.LeaseChangeLost))
 			continue
 		}
 		delete(byID, sid)
@@ -532,9 +635,16 @@ func (m *Manager) Reconcile(listed []contract.Lease, serverTime int64) Reconcile
 		}
 		if l.ExpiresAt > 0 && serverTime > 0 {
 			left := time.Duration(l.ExpiresAt-serverTime)*time.Millisecond - m.cfg.Margin
+			e.routerExp = l.ExpiresAt
+			if left <= 0 {
+				// Its fenceAt has passed: the welcome confirms nothing, the lease self-fences now
+				// instead of driving until the next check (modes.md §5.5).
+				fenced = append(fenced, m.markFencedLocked(sid, e))
+				out.FencedListed = append(out.FencedListed, e.lease)
+				continue
+			}
 			e.fenceWall = now.Round(0).Add(left)
 			e.fenceMono = mono + left
-			e.routerExp = l.ExpiresAt
 		}
 		if l.Status == contract.LeaseRevoking {
 			e.lease.Status = contract.LeaseRevoking
@@ -548,11 +658,13 @@ func (m *Manager) Reconcile(listed []contract.Lease, serverTime int64) Reconcile
 	for _, l := range byID {
 		out.Unknown = append(out.Unknown, l)
 	}
-	m.mu.Unlock()
-	m.emit(changes)
-	for _, l := range out.Lost {
-		m.Lost(l.SessionID, l.Epoch)
+	if len(lost) > 0 {
+		m.saveLocked()
 	}
+	m.mu.Unlock()
+	// The loss hooks of the fences and losses first; then the watchers hear of the resumed leases,
+	// the fences and the losses.
+	m.tell(append(bySession(fenced), bySession(lost)...), changes)
 	m.poke()
 	return out
 }
@@ -592,40 +704,69 @@ func (m *Manager) Confirm(ctx context.Context, sid string, epoch int64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, ok = m.leases[sid]
-	return ok && e.lease.Epoch == epoch && !e.fenced && !e.suspended && !m.lastAck[sid].Before(now)
+	// By the monotonic clock: a wall clock set back since Confirm began (timed after a wake) would
+	// put the wall reading of the ok renew Confirm sent before Confirm.
+	return ok && e.lease.Epoch == epoch && !e.fenced && !e.suspended && e.sentMono >= mono
+}
+
+// checkPanic is a panic of Run's deadline goroutine, raised again on Run's; its text keeps the
+// stack where it began.
+type checkPanic struct {
+	value any
+	stack []byte
+}
+
+func (p checkPanic) Error() string {
+	return fmt.Sprintf("%v [lease deadline check]\n\n%s", p.value, p.stack)
 }
 
 // Run renews every RenewEvery while any lease is held and checks fencing deadlines every
 // CheckEvery until ctx ends. The checks run on a goroutine of their own: a renew waits for its ack
 // up to ackTimeoutMs, as long as the fence margin, and a fenceAt that passes meanwhile fences at
-// once (modes.md §5.5), not when the renew returns.
+// once (modes.md §5.5), not when the renew returns. Run returns once that goroutine has ended. A
+// panic on Run's goroutine (in a hook or watcher a renew runs) leaves Run at once; that goroutine
+// then ends once its check returns. A panic of a check leaves Run as a checkPanic once Run's
+// goroutine is back in its loop (a renew waiting for its ack ends at once), and the checks go on
+// until then: Run's goroutine can be held meanwhile in a watcher that waits on an agent.
 func (m *Manager) Run(ctx context.Context) {
+	// The checks end when Run returns or ctx ends, not when a panic of theirs cancels the renews.
+	checks, endChecks := context.WithCancel(ctx)
+	defer endChecks()
 	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	renew := m.cfg.Clock.NewTicker(m.cfg.RenewEvery)
 	defer renew.Stop()
 	check := m.cfg.Clock.NewTicker(m.cfg.CheckEvery)
 	defer check.Stop()
 	checking := make(chan struct{})
+	failed := make(chan checkPanic, 1)
 	go func() {
 		defer close(checking)
 		for {
 			select {
-			case <-ctx.Done():
+			case <-checks.Done():
 				return
 			case <-check.C():
-				m.fenceDue(false)
+				m.checkOnce(failed, cancel)
 			}
 		}
 	}()
-	// The deadline goroutine ends before Run returns. A panic here (a watcher renewOnce runs) ends
-	// it too, so the panic leaves Run at once instead of waiting for ctx to end.
-	defer func() {
-		cancel()
-		<-checking
-	}()
 	for {
 		select {
+		case p := <-failed:
+			panic(p)
 		case <-ctx.Done():
+			select {
+			case p := <-failed: // a check's panic cancelled ctx
+				panic(p)
+			default:
+			}
+			<-checking
+			select {
+			case p := <-failed:
+				panic(p)
+			default:
+			}
 			return
 		case <-renew.C():
 			m.renewOnce(ctx)
@@ -635,35 +776,55 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
+// checkOnce is a check of Run's deadline goroutine. A panic in a hook or watcher it runs goes to
+// failed (the first one), for Run's goroutine to raise, and cancel ends a renew that one waits for.
+func (m *Manager) checkOnce(failed chan<- checkPanic, cancel context.CancelFunc) {
+	defer func() {
+		if p := recover(); p != nil {
+			select {
+			case failed <- checkPanic{value: p, stack: debug.Stack()}:
+			default:
+			}
+			cancel()
+		}
+	}()
+	m.fenceDue(false)
+}
+
 // CheckDeadlines fences every lease whose fenceAt passed by the wall or the monotonic clock. It
-// returns once the watchers have heard of every self-fence, those another goroutine (Run's
-// deadline check) is still announcing included: A1 commits space changes only then
-// (architecture.md §5.6). Neither a watcher nor a goroutine a fence watcher waits for may call
-// it: it would wait for itself.
+// returns once the loss hooks have run for those and for every self-fence and loss another
+// goroutine is telling (Run's deadline check, a renew's ok:false, lease.lost, a welcome,
+// LoseAll), whether its lease is still held or not: Syncer.OnLeaseLost is queued for each then,
+// and A1 commits space changes only after that (architecture.md §5.6, modes.md §5.5). The
+// watchers of the fences it makes run before it returns; it waits for no watcher another
+// goroutine runs, since every loss hook of a batch returns before any of its watchers runs. So a
+// watcher may call it; a loss hook must not, also not through a watcher of a loss the hook
+// causes: it would wait for itself.
 func (m *Manager) CheckDeadlines() { m.fenceDue(true) }
 
 // fenceDue fences the leases past their deadline. A lease is found due and marked fenced in one
 // hold of the lock, so an ok renew applied on another goroutine (Run's renews, Confirm) either
 // moved its fenceAt before or finds it fenced and leaves it so: no lease is fenced on a deadline an
-// applied ok renew had replaced. wait: also wait for the announcements of earlier self-fences.
+// applied ok renew had replaced. wait: also wait for the loss hooks other goroutines run.
 func (m *Manager) fenceDue(wait bool) {
 	now, mono := m.cfg.Clock.Now(), m.cfg.Mono()
-	var due []fence
 	var heard []chan struct{}
+	var due []*loss
 	m.mu.Lock()
+	if wait {
+		for l := range m.losing {
+			heard = append(heard, l.done)
+		}
+	}
 	for sid, e := range m.leases {
-		switch {
-		case !e.fenced && (!now.Before(e.fenceWall) || mono >= e.fenceMono):
-			due = append(due, markFencedLocked(sid, e))
-		case e.fenced && wait && e.announced != nil:
-			heard = append(heard, e.announced)
+		// Either clock fences (modes.md §5.5: fence if either says the deadline passed), so a wall
+		// clock set forward past fenceAt fences at once.
+		if !e.fenced && (!now.Before(e.fenceWall) || mono >= e.fenceMono) {
+			due = append(due, m.markFencedLocked(sid, e))
 		}
 	}
 	m.mu.Unlock()
-	slices.SortFunc(due, func(a, b fence) int { return strings.Compare(a.sid, b.sid) })
-	for _, f := range due {
-		m.announce(f)
-	}
+	m.tell(bySession(due), nil)
 	for _, ch := range heard {
 		<-ch
 	}
@@ -694,7 +855,7 @@ func (m *Manager) renewOnce(ctx context.Context) {
 		return
 	}
 	var changes []contract.LeaseChange
-	var lost []contract.LeaseRenewal
+	var lost []*loss
 	m.mu.Lock()
 	for _, r := range res.Leases {
 		e, ok := m.leases[r.SessionID]
@@ -702,7 +863,7 @@ func (m *Manager) renewOnce(ctx context.Context) {
 			continue
 		}
 		if !r.OK {
-			lost = append(lost, r)
+			lost = append(lost, m.endLocked(r.SessionID, e, contract.LeaseChangeLost))
 			continue
 		}
 		m.setFenceLocked(e, sentWall, sentMono)
@@ -716,11 +877,11 @@ func (m *Manager) renewOnce(ctx context.Context) {
 			changes = append(changes, m.change(r.SessionID, r.Epoch, contract.LeaseChangeResumed))
 		}
 	}
-	m.mu.Unlock()
-	m.emit(changes)
-	for _, r := range lost {
-		m.Lost(r.SessionID, r.Epoch)
+	if len(lost) > 0 {
+		m.saveLocked()
 	}
+	m.mu.Unlock()
+	m.tell(bySession(lost), changes)
 }
 
 // Status lists held leases for DaemonStatus.
