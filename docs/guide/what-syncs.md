@@ -9,9 +9,19 @@ Your folder and Claude Code's state sync live to a bucket in your Cloudflare acc
 | Instructions and memory | `CLAUDE.md` files, project and agent memory |
 | To-dos and plans | Claude Code's task lists and plans |
 | Your Claude Code setup | copied from the Mac to the cloud machine: settings (secrets removed), skills, slash commands, agents, output styles, rules, plugins, MCP server configuration |
-| Your tools | the list of your global npm packages and your own `~/.lunafold/machine-setup.sh`, installed and run on the cloud machine |
+| Your tools | the list of your global npm packages, installed on the cloud machine, and your own `~/.lunafold/machine-setup.sh`, run there at every start ([below](#your-setup-script)) |
 
 Paths are rewritten per machine ([how it works](how-it-works.md)).
+
+## Your setup script
+
+`~/.lunafold/machine-setup.sh` runs on the cloud machine at every start of the machine, as its user `luna`, in the
+background for at most 15 minutes, with its output in `/data/logs/machine-setup.log` there; a failure shows as a
+warning on the web page's status screen. A Fly machine starts from a fresh copy of its image every time (your own
+machine at every image update), so what the script installed is gone and it installs it again: write it so it is safe
+to run again, for example `command -v rg >/dev/null || …`. A session that starts as soon as the machine is up may
+run before the script has finished. Your global npm packages stay on the machine's volume and are installed only when
+missing.
 
 ## Never synced
 

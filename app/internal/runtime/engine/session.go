@@ -148,12 +148,13 @@ func (e *Engine) spawnAgent(ctx context.Context, logID, cwd string, h *acpHandle
 		return nil, contract.Errorf(contract.CodeAgentStartFailed, "spawn: %v", err)
 	}
 	ap := &agentProc{proc: proc, exited: make(chan struct{})}
-	ap.acp = acp.New(proc.Stdin(), proc.Stdout(), h, e.log)
+	ap.acp = acp.New(proc.Stdin(), proc.Stdout(), h, e.log, acp.WithWriteTimeout(e.d.Timing.AgentExitWait))
 	go func() {
 		_ = proc.Wait()
 		close(ap.exited)
 		onExit(ap)
 	}()
+	go e.endStuck(logID, ap)
 	ictx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	if _, err := ap.acp.Initialize(ictx, contract.NewAcpInitializeParams(e.d.Version)); err != nil {
@@ -241,19 +242,37 @@ func (s *session) ensureAgent(ctx context.Context) (*agentProc, error) {
 func (s *session) stopAgent(ap *agentProc) {
 	ap.stopping.Store(true)
 	_ = ap.acp.Close()
-	if s.waitExit(ap, s.e.d.Timing.AgentExitWait) {
+	if s.e.waitExit(ap, s.e.d.Timing.AgentExitWait) {
 		return
 	}
+	s.e.killAgent(ap)
+}
+
+// killAgent sends SIGTERM to the agent's process group, SIGKILL after the kill grace.
+func (e *Engine) killAgent(ap *agentProc) {
 	_ = ap.proc.Signal(syscall.SIGTERM)
-	if s.waitExit(ap, s.e.d.Timing.KillGrace) {
+	if e.waitExit(ap, e.d.Timing.KillGrace) {
 		return
 	}
 	_ = ap.proc.Kill()
-	s.waitExit(ap, s.e.d.Timing.KillGrace)
+	e.waitExit(ap, e.d.Timing.KillGrace)
 }
 
-func (s *session) waitExit(ap *agentProc, d time.Duration) bool {
-	t := s.e.d.Clock.NewTimer(d)
+// endStuck ends an agent that stopped reading its stdin (a write to it made no progress for
+// agentExitWaitMs, agents.md §2.3) as stopAgent does once agentExitWaitMs passed, so no caller of
+// its client waits for it. Unless a stop is under way, its exit counts as a crash (onAgentExit).
+func (e *Engine) endStuck(logID string, ap *agentProc) {
+	select {
+	case <-ap.exited:
+		return
+	case <-ap.acp.Stuck():
+	}
+	e.log.Warn("agent stopped reading its input; ending it", "sessionId", logID)
+	e.killAgent(ap)
+}
+
+func (e *Engine) waitExit(ap *agentProc, d time.Duration) bool {
+	t := e.d.Clock.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-ap.exited:

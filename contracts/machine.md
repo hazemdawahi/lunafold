@@ -92,7 +92,7 @@ integration: docs/integration/decisions-machine.md.
 | Path | Owner, mode | Content |
 |---|---|---|
 | `/data/` | root 0755 | |
-| `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json`, `machine-setup.<sha256>.done` markers |
+| `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json` |
 | `/data/cache/` | root 0700 | `blobs/<sha256>` local blob cache (LRU, at most `machineBlobCacheMaxPercent` of the volume), so a cold start re-materializes without re-downloading; `npm/claude-code/`, `npm/acp/` root's npm caches of the agent software installs, emptied after each install that succeeded (§1.7) |
 | `/data/claude/` | root 0755 | `<version>/`: Claude Code, the pinned version and laptop versions (§1.7; the newest `claudeVersionsKept`, the laptop's and the pinned one kept); `.lock`; readable and executable by `luna` |
 | `/data/acp/` | root 0755 | `<claudeAgentAcpVersion>/`: the ACP adapter (§1.7); `.lock`; readable by `luna` |

@@ -20,7 +20,10 @@ export default defineConfig({
     // localhost, not 127.0.0.1: WebAuthn needs a domain as the relying party id.
     baseURL: `http://localhost:${PORT}`,
     serviceWorkers: "block",
+    // A failed test leaves its trace and a screenshot in test-results/, which CI uploads (ci.yml, web job). No
+    // video: recording every test to keep the failed ones costs too much, and the trace has the page's frames.
     trace: "retain-on-failure",
+    screenshot: "only-on-failure",
   },
   projects: [
     { name: "chromium-phone", use: { ...devices["Pixel 7"] } },

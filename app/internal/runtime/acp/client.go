@@ -12,9 +12,15 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
+
+// writeChunk is the most one write to the agent's stdin hands it at once (a pipe buffer): a frame
+// is stuck when one chunk does not go through within the write timeout, so a large prompt an agent
+// takes in steadily is never cut.
+const writeChunk = 64 << 10
 
 const (
 	methodInitialize        = "initialize"
@@ -69,7 +75,12 @@ type Client struct {
 	handler contract.ACPHandler
 	log     *slog.Logger
 
-	writeMu sync.Mutex
+	// wsem lets one frame at a time reach the agent's stdin. Each frame is written on a goroutine
+	// of its own, so its caller, and those waiting for wsem, give up once it is stuck.
+	wsem         chan struct{}
+	writeTimeout time.Duration
+	stuck        chan struct{} // closed when a write made no progress for writeTimeout
+	stuckOnce    sync.Once
 
 	mu       sync.Mutex
 	nextID   int64
@@ -78,11 +89,25 @@ type Client struct {
 	prompts  map[string]*runningPrompt
 	closed   bool
 	dead     error // set when stdout ends
+	broken   error // set when stuck
 	done     chan struct{}
 	inflight sync.WaitGroup
 }
 
 var _ contract.ACPClient = (*Client)(nil)
+
+// Option configures a Client.
+type Option func(*Client)
+
+// WithWriteTimeout bounds every write to the agent's stdin (default agentExitWaitMs): a chunk of a
+// frame that does not go through within d makes the client stuck (Stuck).
+func WithWriteTimeout(d time.Duration) Option {
+	return func(c *Client) {
+		if d > 0 {
+			c.writeTimeout = d
+		}
+	}
+}
 
 // runningPrompt is a session/prompt written to the agent that has not returned yet (key: session id).
 type runningPrompt struct {
@@ -90,18 +115,27 @@ type runningPrompt struct {
 }
 
 // New starts reading out; h serves the agent's requests and notifications.
-func New(in io.WriteCloser, out io.Reader, h contract.ACPHandler, log *slog.Logger) *Client {
+func New(in io.WriteCloser, out io.Reader, h contract.ACPHandler, log *slog.Logger, opts ...Option) *Client {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
 	c := &Client{in: in, handler: h, log: log, pending: map[int64]chan response{}, open: map[string]*openRequest{},
-		prompts: map[string]*runningPrompt{}, done: make(chan struct{})}
+		prompts: map[string]*runningPrompt{}, done: make(chan struct{}), wsem: make(chan struct{}, 1),
+		stuck: make(chan struct{}), writeTimeout: contract.AgentExitWaitMs * time.Millisecond}
+	for _, o := range opts {
+		o(c)
+	}
 	go c.read(out)
 	return c
 }
 
 // Done is closed when the agent's stdout ended; Err tells why.
 func (c *Client) Done() <-chan struct{} { return c.done }
+
+// Stuck is closed when a write to the agent's stdin made no progress for the write timeout: the
+// agent stopped reading it (agents.md §2.3). Pending calls have failed and every later one fails
+// at once with agent_crashed; the owner of the process ends it, which Close cannot.
+func (c *Client) Stuck() <-chan struct{} { return c.stuck }
 
 // Err is agent_crashed (or nil while running).
 func (c *Client) Err() error {
@@ -210,7 +244,7 @@ func (c *Client) serveRequest(m message) {
 	ctx, cancel := context.WithCancel(context.Background())
 	key := string(id)
 	c.mu.Lock()
-	if c.closed || c.dead != nil {
+	if c.closed || c.dead != nil || c.broken != nil {
 		c.mu.Unlock()
 		cancel()
 		c.answerCancelled(id, m.Method)
@@ -285,18 +319,86 @@ func (c *Client) writeError(id json.RawMessage, code int, msg string) {
 	_ = c.write(message{JSONRPC: "2.0", ID: &id, Error: &rpcError{Code: code, Message: msg}})
 }
 
+// write sends one frame. Its caller waits while this frame, or one before it, makes progress, and
+// no longer than the write timeout without: then the client is stuck and the write fails.
 func (c *Client) write(m message) error {
 	data, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	if _, err := c.in.Write(data); err != nil {
-		return contract.NewError(contract.CodeAgentCrashed, "write to agent failed: "+err.Error())
+	select {
+	case c.wsem <- struct{}{}:
+	case <-c.stuck:
+		return c.stuckErr()
+	}
+	if c.isStuck() { // the frame before this one got stuck
+		<-c.wsem
+		return c.stuckErr()
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer func() { <-c.wsem }()
+		done <- c.writeChunks(data)
+	}()
+	select {
+	case err := <-done:
+		if err != nil && c.isStuck() {
+			return c.stuckErr() // markStuck closed stdin under the write
+		}
+		if err != nil {
+			return contract.NewError(contract.CodeAgentCrashed, "write to agent failed: "+err.Error())
+		}
+		return nil
+	case <-c.stuck:
+		return c.stuckErr()
+	}
+}
+
+// writeChunks writes data a chunk at a time; a chunk still blocked after the write timeout makes
+// the client stuck.
+func (c *Client) writeChunks(data []byte) error {
+	for len(data) > 0 {
+		n := min(len(data), writeChunk)
+		t := time.AfterFunc(c.writeTimeout, c.markStuck)
+		_, err := c.in.Write(data[:n])
+		t.Stop()
+		if err != nil {
+			return err
+		}
+		data = data[n:]
 	}
 	return nil
+}
+
+// markStuck gives up on an agent that stopped reading its stdin: pending calls fail, its open
+// requests end, and stdin is closed, which ends the blocked write on a pipe.
+func (c *Client) markStuck() {
+	c.stuckOnce.Do(func() {
+		err := contract.Errorf(contract.CodeAgentCrashed, "the agent stopped reading its input (a write did not finish within %v)", c.writeTimeout)
+		c.mu.Lock()
+		c.broken = err
+		pend := c.pending
+		c.pending = map[int64]chan response{}
+		opens := c.open
+		c.open = map[string]*openRequest{}
+		c.mu.Unlock()
+		close(c.stuck)
+		c.log.Warn("acp: the agent stopped reading its input", "waitedMs", c.writeTimeout.Milliseconds())
+		for _, ch := range pend {
+			ch <- response{err: err}
+		}
+		for _, o := range opens {
+			o.cancel()
+		}
+		_ = c.in.Close()
+	})
+}
+
+func (c *Client) stuckErr() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.broken
 }
 
 // call sends a request and waits for the response.
@@ -466,7 +568,8 @@ func (c *Client) CloseSession(ctx context.Context, sessionID string) error {
 	return err
 }
 
-// Close answers open agent requests cancelled and closes the agent's stdin.
+// Close answers open agent requests cancelled and closes the agent's stdin. A frame being written
+// goes out whole first; one that is stuck is not waited for (stdin is closed already).
 func (c *Client) Close() error {
 	c.cancelOpen("")
 	c.mu.Lock()
@@ -476,7 +579,23 @@ func (c *Client) Close() error {
 	}
 	c.closed = true
 	c.mu.Unlock()
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	if c.isStuck() {
+		return nil
+	}
+	select {
+	case <-c.stuck:
+		return nil
+	case c.wsem <- struct{}{}:
+		defer func() { <-c.wsem }()
+	}
 	return c.in.Close()
+}
+
+func (c *Client) isStuck() bool {
+	select {
+	case <-c.stuck:
+		return true
+	default:
+		return false
+	}
 }
