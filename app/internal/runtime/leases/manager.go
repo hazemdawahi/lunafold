@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,12 +38,18 @@ type Config struct {
 
 // entry is one lease this device believes it holds.
 type entry struct {
-	lease     contract.Lease
+	lease contract.Lease
+	// fenceWall is a wall reading only (as lastAck): time.Now() also carries a monotonic reading,
+	// which Before and Sub use alone when both times have one, and on a Mac that clock (Go's, like
+	// Mono) stops while it sleeps, so a deadline kept with it would pass by time awake only, not
+	// by a clock that keeps running during system sleep (modes.md §5.5).
 	fenceWall time.Time
 	fenceMono time.Duration
 	routerExp int64 // expiresAt from the router (renew result or welcome), 0 unknown
 	suspended bool
 	fenced    bool
+	// announced is closed once the watchers have heard of the self-fence (nil while not fenced).
+	announced chan struct{}
 }
 
 // Manager tracks leases held by this device.
@@ -282,6 +289,7 @@ func (m *Manager) SeenEpoch(sid string, epoch int64) {
 
 func (m *Manager) setFenceLocked(e *entry, sentWall time.Time, sentMono time.Duration) {
 	d := m.cfg.TTL - m.cfg.Margin
+	sentWall = sentWall.Round(0) // the wall reading (entry.fenceWall)
 	e.fenceWall = sentWall.Add(d)
 	e.fenceMono = sentMono + d
 	m.lastAck[e.lease.SessionID] = sentWall
@@ -393,7 +401,7 @@ func (m *Manager) LoseAll() {
 	}
 }
 
-// Fence self-fences sid now (also used when the deadline check fires).
+// Fence self-fences sid now, whatever its deadline.
 func (m *Manager) Fence(sid string) bool {
 	m.mu.Lock()
 	e, ok := m.leases[sid]
@@ -401,12 +409,31 @@ func (m *Manager) Fence(sid string) bool {
 		m.mu.Unlock()
 		return false
 	}
-	e.fenced = true
-	epoch := e.lease.Epoch
+	f := markFencedLocked(sid, e)
 	m.mu.Unlock()
-	m.cfg.Logger.Warn("lease self-fenced", "sessionId", sid, "epoch", epoch)
-	m.emit([]contract.LeaseChange{m.change(sid, epoch, contract.LeaseChangeFenced)})
+	m.announce(f)
 	return true
+}
+
+// fence is a self-fence the watchers have not heard of yet.
+type fence struct {
+	sid   string
+	epoch int64
+	done  chan struct{}
+}
+
+// markFencedLocked marks e fenced; m.mu is held. announce tells the watchers.
+func markFencedLocked(sid string, e *entry) fence {
+	e.fenced = true
+	e.announced = make(chan struct{})
+	return fence{sid: sid, epoch: e.lease.Epoch, done: e.announced}
+}
+
+// announce logs a self-fence, then tells the watchers (the change stops the session).
+func (m *Manager) announce(f fence) {
+	m.cfg.Logger.Warn("lease self-fenced", "sessionId", f.sid, "epoch", f.epoch)
+	m.emit([]contract.LeaseChange{m.change(f.sid, f.epoch, contract.LeaseChangeFenced)})
+	close(f.done)
 }
 
 // Fenced reports whether sid is held but self-fenced.
@@ -495,7 +522,7 @@ func (m *Manager) Reconcile(listed []contract.Lease, serverTime int64) Reconcile
 		}
 		if l.ExpiresAt > 0 && serverTime > 0 {
 			left := time.Duration(l.ExpiresAt-serverTime)*time.Millisecond - m.cfg.Margin
-			e.fenceWall = now.Add(left)
+			e.fenceWall = now.Round(0).Add(left)
 			e.fenceMono = mono + left
 			e.routerExp = l.ExpiresAt
 		}
@@ -558,18 +585,38 @@ func (m *Manager) Confirm(ctx context.Context, sid string, epoch int64) bool {
 	return ok && e.lease.Epoch == epoch && !e.fenced && !e.suspended && !m.lastAck[sid].Before(now)
 }
 
-// Run renews every RenewEvery while any lease is held and checks fencing deadlines.
+// Run renews every RenewEvery while any lease is held and checks fencing deadlines every
+// CheckEvery until ctx ends. The checks run on a goroutine of their own: a renew waits for its ack
+// up to ackTimeoutMs, as long as the fence margin, and a fenceAt that passes meanwhile fences at
+// once (modes.md §5.5), not when the renew returns.
 func (m *Manager) Run(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
 	renew := m.cfg.Clock.NewTicker(m.cfg.RenewEvery)
 	defer renew.Stop()
 	check := m.cfg.Clock.NewTicker(m.cfg.CheckEvery)
 	defer check.Stop()
+	checking := make(chan struct{})
+	go func() {
+		defer close(checking)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-check.C():
+				m.fenceDue(false)
+			}
+		}
+	}()
+	// The deadline goroutine ends before Run returns. A panic here (a watcher renewOnce runs) ends
+	// it too, so the panic leaves Run at once instead of waiting for ctx to end.
+	defer func() {
+		cancel()
+		<-checking
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-check.C():
-			m.CheckDeadlines()
 		case <-renew.C():
 			m.renewOnce(ctx)
 		case <-m.kick:
@@ -578,28 +625,42 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
-// CheckDeadlines fences every lease whose fenceAt passed by the wall or the monotonic clock.
-func (m *Manager) CheckDeadlines() {
+// CheckDeadlines fences every lease whose fenceAt passed by the wall or the monotonic clock. It
+// returns once the watchers have heard of every self-fence, those another goroutine (Run's
+// deadline check) is still announcing included: A1 commits space changes only then
+// (architecture.md §5.6). Neither a watcher nor a goroutine a fence watcher waits for may call
+// it: it would wait for itself.
+func (m *Manager) CheckDeadlines() { m.fenceDue(true) }
+
+// fenceDue fences the leases past their deadline. A lease is found due and marked fenced in one
+// hold of the lock, so an ok renew applied on another goroutine (Run's renews, Confirm) either
+// moved its fenceAt before or finds it fenced and leaves it so: no lease is fenced on a deadline an
+// applied ok renew had replaced. wait: also wait for the announcements of earlier self-fences.
+func (m *Manager) fenceDue(wait bool) {
 	now, mono := m.cfg.Clock.Now(), m.cfg.Mono()
+	var due []fence
+	var heard []chan struct{}
 	m.mu.Lock()
-	var due []string
 	for sid, e := range m.leases {
-		if e.fenced {
-			continue
-		}
-		if !now.Before(e.fenceWall) || mono >= e.fenceMono {
-			due = append(due, sid)
+		switch {
+		case !e.fenced && (!now.Before(e.fenceWall) || mono >= e.fenceMono):
+			due = append(due, markFencedLocked(sid, e))
+		case e.fenced && wait && e.announced != nil:
+			heard = append(heard, e.announced)
 		}
 	}
 	m.mu.Unlock()
-	slices.Sort(due)
-	for _, sid := range due {
-		m.Fence(sid)
+	slices.SortFunc(due, func(a, b fence) int { return strings.Compare(a.sid, b.sid) })
+	for _, f := range due {
+		m.announce(f)
+	}
+	for _, ch := range heard {
+		<-ch
 	}
 }
 
 func (m *Manager) renewOnce(ctx context.Context) {
-	m.CheckDeadlines()
+	m.fenceDue(false)
 	if m.cfg.Router == nil || m.cfg.Router.State() != contract.ConnReady {
 		return
 	}
