@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -296,6 +297,42 @@ func TestHookDepsWiring(t *testing.T) {
 	st := n.Engine.AgentAuth(context.Background())
 	if len(st) != 1 || st[0].OK {
 		t.Fatalf("auth after terminal auth failure: %+v", st)
+	}
+	// agents.md §4.4: the hooks see the lease a tui grant is bringing back to its terminal (they
+	// neither release nor keep it), and only that one.
+	if d.Returning == nil || d.Returning("ses_1", 3) {
+		t.Fatal("returning check not wired")
+	}
+	run(t, n)
+	waitWelcomed(t, n)
+	now := time.Now().UnixMilli()
+	if err := p.router.Push(&contract.LeaseGrantedMsg{Lease: contract.Lease{SessionID: "ses_1", HolderDeviceID: "dev_01test", Epoch: 3,
+		Kind: contract.RunnerTUI, Status: contract.LeaseGranted, GrantedAt: now, ExpiresAt: now + 60_000}, Reason: contract.GrantReturnToLaptop,
+		Session: contract.SessionSummary{SessionID: "ses_1", Agent: "claude", SpaceID: "spc_1", Cwd: "proj"}}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for !d.Returning("ses_1", 3) {
+		if time.Now().After(deadline) {
+			t.Fatal("the hooks do not see the tui grant bringing ses_1 back")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if d.Returning("ses_1", 4) || d.Returning("ses_2", 3) {
+		t.Fatal("returning for a lease the grant does not bring back")
+	}
+	// A terminal with the session open (a wrapper registering again, no lease asked) ends the return.
+	sid := "ses_1"
+	if _, err := n.Engine.Wrappers().Register(context.Background(), contract.WrapperHello{PID: int64(os.Getpid()), Cwd: "/Users/sam/proj",
+		Argv: []string{"claude"}, SessionID: &sid, Stopped: "stale"}); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for d.Returning("ses_1", 3) {
+		if time.Now().After(deadline) {
+			t.Fatal("the return did not end")
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 }
 

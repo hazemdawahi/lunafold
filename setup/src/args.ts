@@ -8,6 +8,8 @@ export interface Options {
   command: "init" | "uninstall" | "help" | "version";
   dryRun: boolean;
   recover: boolean;
+  /** init --adapter: only Claude's ACP adapter (agents.md §2.1), `lunafold doctor`'s fix when it is missing. */
+  adapter: boolean;
   folder?: string;
   spaceName?: string;
   deviceName?: string;
@@ -35,6 +37,7 @@ export interface Options {
 export const USAGE = `Usage:
   npx lunafold@<version> init [options]     set up Lunafold (re-running is safe)
   npx lunafold@<version> init --recover     take the deployment back (lost passkeys, suspected takeover)
+  npx lunafold@<version> init --adapter     install or repair only Claude's ACP adapter on this Mac
   npx lunafold@<version> uninstall [--purge] remove Lunafold from this Mac
 
 Options:
@@ -74,6 +77,7 @@ export function parseOptions(argv: readonly string[]): Options {
       options: {
         "dry-run": { type: "boolean" },
         recover: { type: "boolean" },
+        adapter: { type: "boolean" },
         folder: { type: "string" },
         "space-name": { type: "string" },
         "device-name": { type: "string" },
@@ -120,6 +124,9 @@ export function parseOptions(argv: readonly string[]): Options {
   if (v.region !== undefined && !/^[a-z]{3}$/.test(v.region)) {
     throw new SetupError("usage", "--region must be a three-letter Fly region code.");
   }
+  if (v.adapter && (v.recover || cmd === "uninstall")) {
+    throw new SetupError("usage", "--adapter goes with init alone: `npx lunafold@<version> init --adapter`.");
+  }
   if (v["own-host"] !== undefined && v["own-one-liner"]) {
     throw new SetupError("usage", "Use either --own-host or --own-one-liner.");
   }
@@ -134,6 +141,7 @@ export function parseOptions(argv: readonly string[]): Options {
     command: cmd,
     dryRun: v["dry-run"] ?? false,
     recover: v.recover ?? false,
+    adapter: v.adapter ?? false,
     ownOneLiner: v["own-one-liner"] ?? false,
     purge: v.purge ?? false,
   };

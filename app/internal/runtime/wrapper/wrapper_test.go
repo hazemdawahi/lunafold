@@ -98,6 +98,7 @@ type fakeDaemon struct {
 	gone      []string
 	streamErr error // returned once by Stream
 	events    chan [2]string
+	drop      chan error // ends the open Stream with that error
 }
 
 func (d *fakeDaemon) RegisterWrapper(_ context.Context, h contract.WrapperHello) (string, error) {
@@ -137,6 +138,8 @@ func (d *fakeDaemon) Stream(ctx context.Context, _ string, fn func(string, []byt
 		select {
 		case ev := <-d.events:
 			_ = fn(ev[0], []byte(ev[1]))
+		case err := <-d.drop:
+			return err
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -175,7 +178,7 @@ func newRig(t *testing.T, args ...string) *rig {
 	}
 	inR, inW := io.Pipe()
 	t.Cleanup(func() { _ = inW.Close() })
-	g := &rig{d: &fakeDaemon{events: make(chan [2]string, 16)}, out: &syncBuffer{}, err: &syncBuffer{}, in: inW}
+	g := &rig{d: &fakeDaemon{events: make(chan [2]string, 16), drop: make(chan error, 1)}, out: &syncBuffer{}, err: &syncBuffer{}, in: inW}
 	g.o = Options{Args: args, Claude: script, Daemon: g.d, DeviceID: "dev_laptop", DeviceName: "Mac", In: inR, Out: g.out, Err: g.err,
 		Cwd: dir, PID: os.Getpid(), Env: append(os.Environ(), fakeEnv+"=1"), ExitWait: 5 * time.Second,
 		InterruptGrace: 100 * time.Millisecond, ComeBackWait: 5 * time.Second, ComeBackPoll: 10 * time.Millisecond, RetryEvery: 10 * time.Millisecond}
@@ -365,6 +368,31 @@ func TestStaleStopWithoutRestartPrintsTheStaleText(t *testing.T) {
 	}
 }
 
+// In laptop mode after a sleep no other device ran the session: the return's stop says so
+// (holderName ""), and the texts name no device instead of the cloud machine of the sleep's
+// lease_lost; a later stop without a name keeps that (agents.md §4.4).
+func TestReturnNamesNoDeviceWhenNoneRanTheSession(t *testing.T) {
+	g := newRig(t, "--resume", "ses_13")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := g.run(ctx)
+	waitText(t, g.out, "READY", 1)
+	g.d.send(contract.WrapperEventLeaseLost, contract.WrapperLeaseLostEvent{SessionID: "ses_13", Holder: contract.DeviceMachine, HolderName: "the cloud machine", Reason: "sleep"})
+	waitText(t, g.out, "moved to the cloud machine", 1)
+	none := ""
+	g.d.send(contract.WrapperEventStop, contract.WrapperStopEvent{SessionID: "ses_13", Reason: "return", HolderName: &none})
+	g.d.send(contract.WrapperEventStop, contract.WrapperStopEvent{SessionID: "ses_13", Reason: "stale"})
+	waitText(t, g.err, "no longer runs this session", 1)
+	want := "\r\nLunafold: continuing this session here.\r\n" +
+		"\r\nLunafold: this terminal no longer runs this session. Exit, then run \"lunafold claude --resume ses_13\".\r\n"
+	if got := g.err.String(); got != want {
+		t.Fatalf("terminal text %q, want %q", got, want)
+	}
+	cancel()
+	if code := exitOf(t, done); code != 130 {
+		t.Fatalf("exit %d", code)
+	}
+}
+
 // Closing the terminal window sends the wrapper SIGHUP: it ends claude and unregisters, so the daemon
 // no longer takes the session as open in a terminal (agents.md §4.5).
 func TestHangupEndsClaudeAndUnregisters(t *testing.T) {
@@ -421,6 +449,51 @@ func TestDaemonRestartRegistersAgain(t *testing.T) {
 	}
 	if g.d.gone[0] != "wrp_2" {
 		t.Fatalf("unregistered %v", g.d.gone)
+	}
+}
+
+// The daemon restarts between a return's stop and its restart (agents.md §4.4): the wrapper registers
+// again with the session it has open and the stop's reason, and reports no child, so the new daemon
+// asks no lease and finishes the return: here the stale text, then a later restart.
+func TestDaemonRestartDuringAReturnRegistersTheStoppedSession(t *testing.T) {
+	g := newRig(t, "--resume", "ses_12")
+	n := 0
+	g.d.register = func(contract.WrapperHello) (string, error) { n++; return fmt.Sprintf("wrp_%d", n), nil }
+	done := g.run(context.Background())
+	waitText(t, g.out, "READY", 1)
+	g.d.send(contract.WrapperEventStop, contract.WrapperStopEvent{SessionID: "ses_12", Reason: "return"})
+	waitText(t, g.err, "continuing here with its work", 1)
+	g.d.drop <- contract.NewError(contract.CodeNotFound, "unknown wrapper")
+	waitFor(t, "a second registration", func() bool {
+		g.d.mu.Lock()
+		defer g.d.mu.Unlock()
+		return len(g.d.hellos) == 2
+	})
+	g.d.mu.Lock()
+	h := g.d.hellos[1]
+	g.d.mu.Unlock()
+	if h.SessionID == nil || *h.SessionID != "ses_12" || h.Stopped != "return" {
+		t.Fatalf("second hello %+v", h)
+	}
+	g.d.send(contract.WrapperEventStop, contract.WrapperStopEvent{SessionID: "ses_12", Reason: "stale"})
+	waitText(t, g.err, "so this copy is out of date", 1)
+	want := "\r\n" + returningText(cloudMachine) + "\r\n\r\n" + staleText(cloudMachine, "ses_12") + "\r\n"
+	if got := g.err.String(); got != want {
+		t.Fatalf("terminal text %q, want %q", got, want)
+	}
+	if st := g.d.states(); len(st) != 2 {
+		t.Fatalf("states %+v", st)
+	}
+	g.d.send(contract.WrapperEventRestart, contract.WrapperRestartEvent{SessionID: "ses_12", Args: []string{"-r", "ses_12"}})
+	waitText(t, g.out, "READY", 2)
+	g.type_(t, "q")
+	if code := exitOf(t, done); code != 3 {
+		t.Fatalf("exit %d", code)
+	}
+	g.d.mu.Lock()
+	defer g.d.mu.Unlock()
+	if len(g.d.reports) != 4 || g.d.reports[2].State != "started" || g.d.ids[2] != "wrp_2" {
+		t.Fatalf("reports %+v for %v", g.d.reports, g.d.ids)
 	}
 }
 

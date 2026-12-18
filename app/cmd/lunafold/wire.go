@@ -61,17 +61,26 @@ func agentAdapter(o node.AdapterOptions) (contract.AgentAdapter, error) {
 }
 
 func newHookHandler(d node.HookDeps) (node.HookHandler, error) {
-	ad, ok := d.Adapter.(*claude.Adapter)
-	if !ok {
-		return nil, contract.NewError(contract.CodeInvalidState, "hooks need the Claude adapter")
+	deps, err := hookDeps(d)
+	if err != nil {
+		return nil, err
 	}
-	h, err := claude.NewHookHandler(claude.HookDeps{Adapter: ad, Leases: d.Leases, Oracle: d.Oracle, Events: d.Events,
-		Permissions: d.Permissions, Router: d.Router, Registration: d.Registration, Profile: d.Profile, DeviceName: d.DeviceName,
-		Wrapped: d.Wrapped, Returning: d.Returning, OnAuthFailed: d.OnAuthFailed, Clock: d.Clock})
+	h, err := claude.NewHookHandler(deps)
 	if err != nil {
 		return nil, err
 	}
 	return hookHandler{h}, nil
+}
+
+// hookDeps passes the runtime's hook deps on to A2's handler.
+func hookDeps(d node.HookDeps) (claude.HookDeps, error) {
+	ad, ok := d.Adapter.(*claude.Adapter)
+	if !ok {
+		return claude.HookDeps{}, contract.NewError(contract.CodeInvalidState, "hooks need the Claude adapter")
+	}
+	return claude.HookDeps{Adapter: ad, Leases: d.Leases, Oracle: d.Oracle, Events: d.Events,
+		Permissions: d.Permissions, Router: d.Router, Registration: d.Registration, Profile: d.Profile, DeviceName: d.DeviceName,
+		Wrapped: d.Wrapped, Returning: d.Returning, OnAuthFailed: d.OnAuthFailed, Clock: d.Clock}, nil
 }
 
 // hookHandler passes the terminal claude's pid to A2's handler.

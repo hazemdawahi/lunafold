@@ -84,7 +84,7 @@ type HookDeps struct {
 	Profile      func() contract.PathProfile
 	DeviceName   func(deviceID string) string
 	Wrapped      func(pid int64) bool
-	Returning    func(sessionID string) bool
+	Returning    func(sessionID string, epoch int64) bool
 	OnAuthFailed func(sessionID string)
 	Clock        contract.Clock
 }

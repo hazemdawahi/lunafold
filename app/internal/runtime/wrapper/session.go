@@ -22,8 +22,11 @@ type session struct {
 	mu     sync.Mutex
 	id     string
 	sid    string
-	holder string // the device named by the last lease_lost
+	holder *string // the device the last lease_lost or return's stop named ("": none ran it); nil: none named
 	cur    *child
+	// stopped is the reason of the stop that ended claude ("" while it runs, or until a restart):
+	// a registration again sends it, so its daemon asks no lease and finishes a return (reregister).
+	stopped string
 
 	outMu sync.Mutex // child output and banners
 }
@@ -212,6 +215,14 @@ func (s *session) follow(ctx context.Context) {
 
 func (s *session) reregister(ctx context.Context) {
 	hello := contract.WrapperHello{PID: int64(s.o.PID), Cwd: s.o.Cwd, Argv: append([]string{"claude"}, s.o.Args...)}
+	s.mu.Lock()
+	if s.stopped != "" && s.sid != "" {
+		// A stop ended claude: the terminal still has the session open, and the new daemon restarts it
+		// or gives it the stale text when that stop was a return's (config.md §3 WrapperHello).
+		sid := s.sid
+		hello.SessionID, hello.Stopped = &sid, s.stopped
+	}
+	s.mu.Unlock()
 	id, err := s.o.Daemon.RegisterWrapper(ctx, hello)
 	if err != nil {
 		return
@@ -247,7 +258,7 @@ func (s *session) handle(ctx context.Context, name contract.WrapperEventName, da
 				holder = cloudMachine
 			}
 			s.mu.Lock()
-			s.holder = holder
+			s.holder = &holder
 			s.mu.Unlock()
 			s.banner("Lunafold: this session moved to " + holder + "; this terminal no longer runs it.")
 		}
@@ -278,14 +289,22 @@ func (s *session) stop(ev contract.WrapperStopEvent) {
 	}
 	s.tty.restore() // Ctrl-C now ends the wrapper
 	s.mu.Lock()
-	sid, holder := s.sid, s.holder
-	s.mu.Unlock()
 	if ev.SessionID != "" {
-		sid = ev.SessionID
+		s.sid = ev.SessionID
 	}
-	if holder == "" {
-		holder = cloudMachine
+	s.stopped = ev.Reason
+	if s.stopped == "" {
+		s.stopped = "lease_lost"
 	}
+	if ev.HolderName != nil { // who ran the session since this terminal had it ("": nobody else)
+		name := *ev.HolderName
+		s.holder = &name
+	}
+	sid, holder := s.sid, cloudMachine
+	if s.holder != nil {
+		holder = *s.holder
+	}
+	s.mu.Unlock()
 	switch ev.Reason {
 	case "return":
 		say(s.o.Err, returningText(holder))
@@ -298,6 +317,9 @@ func (s *session) stop(ev contract.WrapperStopEvent) {
 		}
 		say(s.o.Err, elsewhereText(here, sid))
 	default:
+		if holder == "" {
+			holder = cloudMachine
+		}
 		say(s.o.Err, elsewhereText(holder, sid))
 	}
 }
@@ -314,11 +336,12 @@ func (s *session) restart(ev contract.WrapperRestartEvent) {
 	if ev.Prompt != nil {
 		args = append(args, *ev.Prompt)
 	}
+	s.mu.Lock()
 	if ev.SessionID != "" {
-		s.mu.Lock()
 		s.sid = ev.SessionID
-		s.mu.Unlock()
 	}
+	s.stopped = ""
+	s.mu.Unlock()
 	s.tty.raw()
 	if err := s.start(args); err != nil {
 		s.tty.restore()

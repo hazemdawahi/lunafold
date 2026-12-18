@@ -26,7 +26,7 @@ The harness builds `lunafold` (`go build -tags lunafold_wire ./cmd/lunafold`; no
 | `LUNAFOLD_E2E_STATE_DIR` | `e2e/.state` | Run directories and built binaries. Keep it short: the daemon socket path must fit in 103 bytes on macOS |
 | `LUNAFOLD_E2E_BIN_DIR` | — | Use prebuilt `lunafold` and `fake-acp-agent` instead of building them |
 | `LUNAFOLD_E2E_GO_TAGS` | `lunafold_wire` | Build tags for `lunafold` |
-| `LUNAFOLD_E2E_KEEP=1` | off | Keep run directories after a passing run. Failed runs are always kept; only the newest 5 run directories stay |
+| `LUNAFOLD_E2E_KEEP=1` | off | Keep run directories after a passing run. Failed runs are always kept; only the newest 5 run directories stay (none is pruned under `CI=true`: the CI job uploads every failed run's logs at its end) |
 | `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1` | off | The scenarios fail instead of skipping when the binaries miss a need. CI sets it |
 | `LUNAFOLD_E2E_PAGE=1` | off | Run `test/demo-page.test.ts`: the demo loop with the phone on the real page (needs `router/web/dist` and Playwright's Chromium); writes `docs/integration/demo/demo-loop-phone.webm` (phase 3, e2e.md) |
 

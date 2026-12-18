@@ -115,8 +115,8 @@ func TestDoctorChecks(t *testing.T) {
 		if (c.ID == "node_version" || c.ID == "claude_agent_acp") && (c.OK || c.Severity != "error" || c.Fix == nil) {
 			t.Fatalf("%s should fail with a fix: %+v", c.ID, c)
 		}
-		// Setup installs the adapter (D-111), so the fix is to run it again.
-		if c.ID == "claude_agent_acp" && *c.Fix != `Re-run setup ("lunafold setup"): it installs the adapter with npm from registry.npmjs.org.` {
+		// Setup installs the adapter (D-111), so the fix is its adapter step alone.
+		if c.ID == "claude_agent_acp" && *c.Fix != `Run "lunafold setup --adapter": it installs only the adapter, with npm from registry.npmjs.org, without the rest of setup.` {
 			t.Fatalf("claude_agent_acp fix = %q", *c.Fix)
 		}
 	}

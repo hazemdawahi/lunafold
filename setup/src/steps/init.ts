@@ -1,6 +1,7 @@
 // `npx lunafold@<version> init` (DESIGN §12, architecture.md §3.5): every step is idempotent and records its
 // progress in setup-state.json, so a re-run picks up where a run stopped.
 import type { Ctx } from "../context.ts";
+import { SetupError } from "../errors.ts";
 import { removeStaleTempDirs } from "../lib/temp.ts";
 import { appPassword, passkey } from "./passkey.ts";
 import { bootstrapOrRecover, recoverDeployment } from "./bootstrap.ts";
@@ -83,6 +84,30 @@ export async function runInit(ctx: Ctx): Promise<void> {
   } finally {
     // A failed run still offers the logout of a login it made (SEC-14).
     if (!finished) await wranglerLogout(ctx).catch(() => undefined);
+    if (!ctx.dryRun) {
+      await removeStaleTempDirs(io.fs, io.sys.tmpdir).catch(() => []);
+      await unlock?.();
+    }
+  }
+}
+
+/**
+ * `init --adapter` (`lunafold setup --adapter`, doctor's fix, agents.md §2.1): only Claude's ACP adapter (npm and its
+ * registry), under the setup lock; no question, no other step, nothing else installed or restarted. The daemon needs no
+ * restart: it looks for the adapter at each session start, and doctor reads its version from disk.
+ */
+export async function runAdapter(ctx: Ctx): Promise<void> {
+  const { io } = ctx;
+  if (ctx.dryRun) io.out.warn("Dry run: every step is printed, nothing is changed or contacted.");
+  checkPlatform(ctx);
+  await io.fs.mkdir(ctx.paths.dir, 0o700);
+  const unlock = ctx.dryRun ? null : await acquireLock(ctx);
+  try {
+    await preflight(ctx);
+    if (!(await acpAdapter(ctx, ctx.state.binary?.sha256))) {
+      throw new SetupError("adapter_not_installed", "Claude's ACP adapter is not installed.", "Fix what the warning above names, then run `lunafold setup --adapter` again.");
+    }
+  } finally {
     if (!ctx.dryRun) {
       await removeStaleTempDirs(io.fs, io.sys.tmpdir).catch(() => []);
       await unlock?.();

@@ -10,7 +10,7 @@ import type { Io } from "./io/types.ts";
 import { parseReleaseDigests } from "./lib/release.ts";
 import { liveTempDirs } from "./lib/temp.ts";
 import { loadState } from "./state.ts";
-import { runInit } from "./steps/init.ts";
+import { runAdapter, runInit } from "./steps/init.ts";
 import { runUninstall } from "./steps/uninstall.ts";
 
 /** dist/cli.js (published) or src/main.ts (checkout): the package root is one level up. */
@@ -86,7 +86,7 @@ export async function main(argv: readonly string[], deps: Partial<MainDeps> = {}
       state: await loadState(io.fs, paths.state),
       dryRun: opts.dryRun,
     };
-    if (opts.command === "init") await runInit(ctx);
+    if (opts.command === "init") await (opts.adapter ? runAdapter(ctx) : runInit(ctx));
     else await runUninstall(ctx);
     return 0;
   } catch (e) {

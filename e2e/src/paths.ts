@@ -15,6 +15,7 @@ export const REPO_ROOT = resolve(E2E_ROOT, "..");
  * - LUNAFOLD_E2E_GO_TAGS (default `lunafold_wire`): build tags for `lunafold` (harmless once the tag is removed).
  * - LUNAFOLD_E2E_KEEP=1: keep run directories after a passing run (failed runs are always kept).
  * - LUNAFOLD_E2E_REQUIRE_SCENARIOS=1: scenarios fail instead of skipping when the binaries miss a need.
+ * - CI=true (GitHub Actions): no run directory is pruned (newRunDir), so the CI job uploads every failed run's logs.
  */
 export interface HarnessEnv {
   portBase: number;
@@ -59,9 +60,11 @@ export function port(base: number, slot: keyof typeof PORTS): number {
  * A fresh run directory `<state>/<id>`. Ids are short because the daemon's control socket lives at
  * `<run>/l/h/.lunafold/run/daemon.sock` and macOS caps socket paths at 103 bytes.
  */
-export function newRunDir(stateDir: string): { id: string; dir: string } {
+export function newRunDir(stateDir: string, env: NodeJS.ProcessEnv = process.env): { id: string; dir: string } {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  pruneRuns(stateDir, 5);
+  // Under CI (GitHub Actions sets CI=true) the job uploads the failed runs' logs once every test is done: none may go
+  // before. Each job starts with an empty state directory, and passing runs remove their own.
+  if (env.CI !== "true") pruneRuns(stateDir, 5);
   const id = `${Date.now().toString(36)}${randomBytes(2).toString("hex")}`;
   const dir = join(stateDir, id);
   mkdirSync(dir, { mode: 0o700 });

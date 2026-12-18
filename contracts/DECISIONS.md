@@ -625,7 +625,8 @@ closed while the Mac was offline.
   before the laptop's registration says the terminal closed, and only the laptop knows. Cost: one more stop reason
   and guard text (a wrapper older than this decision shows the elsewhere text for `return` until it restarts); a
   return to a closed terminal holds the lease up to 5 s before handing it on. Source: agents.md §4.4; handoff.md
-  §2.2 A5, §10; modes.md §3.2; config.md §3.
+  §2.2 A5, §10; modes.md §3.2; config.md §3. **Amended by D-121 and D-123:** the return owns only its epoch's lease;
+  a return names no device when no other device ran the session.
 
 ## 20. Old ACP adapter versions on the laptop (2026-12-18)
 
@@ -665,3 +666,42 @@ Inputs: fix batch 3 (a write to an adapter that stopped reading; the owner's too
   not cover own machines' restarts or things the script starts. Cost: the script must be safe to run again; it costs
   machine time at every start (at most 15 min, in the background), and a session right after a start may run before
   it finished. Source: agents.md §5; machine.md §1.2; config.md §1; docs/guide/what-syncs.md.
+
+## 22. The adapter's repair and the return's follow-ups (2026-12-18)
+
+Inputs: the follow-ups of setup's adapter install (D-111, D-116) and of the return into a wrapped terminal (D-115),
+with their reviews.
+
+- **D-119 Doctor's fix for the ACP adapter is `lunafold setup --adapter`.** It runs setup's adapter step alone
+  (`init --adapter`), under setup's lock, with no question and no other step, and exits 1 while the adapter is not
+  installed; a daemon of the same version needs no restart, since it looks for the adapter at each session start.
+  Setup fsyncs every file and folder of the new tree before the renames. **Deviation:** agents.md §2.1 before this
+  decision (doctor's fix re-ran the whole setup; only the parent folder was fsynced, after the renames). Why: the whole
+  wizard walks every step and may ask questions to repair one folder; and npm's files were not on disk when the rename
+  made the tree current, so a crash could leave a tree of empty files in place. Cost: one more setup option; 1 to 7 s
+  of fsyncs per install. Source: agents.md §2.1; docs/guide/setup.md.
+- **D-120 A terminal lease confirmed after a loss goes back when no terminal has the session.** When the welcome or a
+  renew confirms a suspended `tui` lease (after a network loss or a wake) and no wrapper has the session open and no
+  terminal turn is known (an idle plain `claude` included, as in modes.md §5.7), the laptop gives the lease back as at
+  a close while held: once the socket is ready it registers the session without the terminal, then releases with
+  `continuation {needed: false}`. **Deviation:** modes.md §5.5 before this decision (a resumed lease only updated the
+  status). Why: a terminal closed while its lease was suspended kept the lease, so the router never sent phone
+  prompts to the daemon. Cost: a turn typed into a plain `claude` while offline is not known, so its lease goes back
+  as idle; its next tool call asks for a lease again. Source: modes.md §5.5, §5.7.
+- **D-121 The return owns its lease per epoch.** Hooks neither release nor keep the lease of the epoch a `tui` grant
+  brings back, whichever `claude` runs them; a lease of another epoch is the hooks' as usual. **Deviation:** D-115
+  ("keep the return's lease", per session). Why: a hook of the `claude` the return had just stopped released the
+  return's lease, and a hook that got a fresh epoch after a failed return kept it. Cost: none. Source: agents.md §4.4.
+- **D-122 A wrapper that registers again while stopped names its session and the stop.** `WrapperHello.stopped`
+  carries the reason of the `stop` that ended its `claude`; the daemon asks no lease for it. After `return` (a daemon
+  restart cut a return short) a `tui` grant restarts the terminal; when none has come and none runs 5 s after the
+  router connection is ready (35 s after the registration while offline), the daemon sends `stop {reason: stale}`,
+  and a later grant still restarts it. **Deviation:** config.md §3 before this decision (a wrapper registered again
+  without its session). Why: a daemon restart between a return's `stop` and its `restart` left the terminal at the
+  returning line for good. Cost: one optional field. Source: config.md §3; agents.md §4.4.
+- **D-123 A return names no device when none ran the session.** `WrapperStopEvent.holderName` is `""` in a return's
+  `stop` and in its failure's stale `stop` when the grant's `session.lastHolderDeviceId` is this device; the wrapper
+  then prints `Lunafold: continuing this session here.` and the device-less stale text. **Deviation:** D-115's
+  "continued on <device>" text. Why: in laptop mode after a sleep no other device ran the session, and the text
+  named the cloud machine. Cost: the sleep's `lease_lost` banner still names the cloud machine in laptop mode (its
+  holder is a required device kind). Source: agents.md §4.4; config.md §3.

@@ -30,19 +30,23 @@ type wrapper struct {
 	notify  chan struct{} // has room for one pending signal
 	exited  chan struct{} // closed when the current child reported "exited"
 	gone    chan struct{} // closed on DELETE
+	// rejoining: registered again with its claude stopped by a return's stop (the daemon restarted
+	// before the restart), and no stop, restart or started child came since (rejoin).
+	rejoining bool
 }
 
 // Wrappers tracks the `lunafold claude` PTY wrappers attached through the control socket
 // (agents.md §4.4–§4.5).
 type Wrappers struct {
-	e       *Engine
-	mu      sync.Mutex
-	byID    map[string]*wrapper
-	returns map[string]int // sessions a tui grant is bringing back to their wrappers (onTUIGrant)
+	e    *Engine
+	mu   sync.Mutex
+	byID map[string]*wrapper
+	// returns are the leases (session, epoch) a tui grant is bringing back to their wrappers (onTUIGrant).
+	returns map[string]map[int64]int
 }
 
 func newWrappers(e *Engine) *Wrappers {
-	return &Wrappers{e: e, byID: map[string]*wrapper{}, returns: map[string]int{}}
+	return &Wrappers{e: e, byID: map[string]*wrapper{}, returns: map[string]map[int64]int{}}
 }
 
 // processAlive reports whether pid still runs (EPERM: it runs as another user).
@@ -68,36 +72,55 @@ func (w *Wrappers) prune() {
 	}
 }
 
-// setReturning marks sid while a tui grant brings it back to its wrappers: a terminal that closes
-// meanwhile is handled by that grant, not by terminalClosed.
-func (w *Wrappers) setReturning(sid string, on bool) {
+// setReturning marks the lease of sid at epoch while a tui grant brings sid back to its wrappers: a
+// terminal that closes meanwhile is handled by that grant, not by terminalClosed.
+func (w *Wrappers) setReturning(sid string, epoch int64, on bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if on {
-		w.returns[sid]++
-	} else if w.returns[sid]--; w.returns[sid] <= 0 {
+		if w.returns[sid] == nil {
+			w.returns[sid] = map[int64]int{}
+		}
+		w.returns[sid][epoch]++
+		return
+	}
+	if w.returns[sid][epoch]--; w.returns[sid][epoch] <= 0 {
+		delete(w.returns[sid], epoch)
+	}
+	if len(w.returns[sid]) == 0 {
 		delete(w.returns, sid)
 	}
 }
 
-// Returning reports whether a tui grant is bringing sid back to its wrappers now: their claude is
-// restarted with the session's latest work, so the hooks of the stale one give the returning text
-// (agents.md §4.4).
-func (w *Wrappers) Returning(sid string) bool {
+// returning reports whether a tui grant is bringing sid back to its wrappers now, at any epoch.
+func (w *Wrappers) returning(sid string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.returns[sid] > 0
+	return len(w.returns[sid]) > 0
+}
+
+// Returning reports whether the lease of sid at epoch is the one a tui grant is bringing back to
+// the session's wrappers now: that grant owns it (it restarts their claude with the session's
+// latest work, or gives the lease back), so the hooks of a stale claude neither release nor keep
+// it, and a wrapped one gives the returning text (agents.md §4.4). A lease of another epoch (one
+// the hooks got after a failed return gave its lease back) is not the return's.
+func (w *Wrappers) Returning(sid string, epoch int64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.returns[sid][epoch] > 0
 }
 
 // Register handles POST /v1/wrapper. With a sessionId (`lunafold claude --resume <id>`) it first
 // asks for the terminal lease (local_resume, agents.md §4.5): lease_held and mode_forbids go back to
 // the wrapper, which offers bring-back. A session the router does not know yet is let through: its
-// SessionStart hook registers it.
+// SessionStart hook registers it. A wrapper registering again with its claude stopped (stopped, after
+// a daemon restart) asks no lease: it still has the session open, and after a return's stop rejoin
+// brings it to a correct state.
 func (w *Wrappers) Register(ctx context.Context, h contract.WrapperHello) (contract.WrapperRegistered, error) {
 	if h.PID <= 0 || !filepath.IsAbs(h.Cwd) {
 		return contract.WrapperRegistered{}, contract.NewError(contract.CodeBadRequest, "pid must be positive and cwd absolute")
 	}
-	if h.SessionID != nil && *h.SessionID != "" {
+	if h.SessionID != nil && *h.SessionID != "" && h.Stopped == "" {
 		_, err := w.e.RequestLease(ctx, *h.SessionID, contract.RunnerTUI, "local_resume")
 		if err != nil && !contract.IsCode(err, contract.CodeSessionNotFound) {
 			return contract.WrapperRegistered{}, err
@@ -109,10 +132,45 @@ func (w *Wrappers) Register(ctx context.Context, h contract.WrapperHello) (contr
 	if h.SessionID != nil {
 		wr.sid = *h.SessionID
 	}
+	wr.rejoining = h.Stopped == "return" && wr.sid != ""
 	w.mu.Lock()
 	w.byID[wr.id] = wr
 	w.mu.Unlock()
+	if wr.rejoining {
+		go w.rejoin(wr.id, wr.sid)
+	}
 	return contract.WrapperRegistered{WrapperID: wr.id}, nil
+}
+
+// rejoin brings a terminal whose return a daemon restart cut short (registered again with its claude
+// stopped by stop "return") to a correct state (agents.md §4.4): a tui grant that brings the session
+// here restarts it (onTUIGrant finds the wrapper); when none came once the router could send one (it
+// sends the grants of a welcome and of a registration at once) the terminal gets the stale text.
+// Offline it waits readyWait for the connection, then wrapperWait; a tui grant that comes after the
+// stale stop still restarts the terminal.
+func (w *Wrappers) rejoin(id, sid string) {
+	ctx := w.e.runCtx()
+	if !w.e.waitReady(ctx, readyWait) && ctx.Err() != nil {
+		return
+	}
+	if w.e.sleep(ctx, wrapperWait) != nil {
+		return
+	}
+	for w.returning(sid) { // that grant restarts the terminal or sends the stale text itself
+		if w.e.sleep(ctx, 250*time.Millisecond) != nil {
+			return
+		}
+	}
+	w.mu.Lock()
+	wr, ok := w.byID[id]
+	stale := ok && wr.rejoining
+	if stale {
+		w.enqueueLocked(wr, WrapperEvent{Name: contract.WrapperEventStop, Data: contract.WrapperStopEvent{SessionID: sid, Reason: "stale"}})
+	}
+	w.mu.Unlock()
+	if stale {
+		w.e.kickRegistrations() // the router learns no terminal runs the session (web prompts, grants)
+	}
 }
 
 func (w *Wrappers) get(id string) (*wrapper, error) {
@@ -165,7 +223,7 @@ func (w *Wrappers) Report(id string, r contract.WrapperStateReport) error {
 			w.mu.Unlock()
 			return contract.NewError(contract.CodeBadRequest, "childPid must be positive")
 		}
-		wr.child, wr.running = r.ChildPID, true
+		wr.child, wr.running, wr.rejoining = r.ChildPID, true, false
 		wr.exited = make(chan struct{})
 	} else if wr.running {
 		wr.running = false
@@ -280,6 +338,9 @@ func (w *Wrappers) Banner(text, level string) {
 }
 
 func (w *Wrappers) enqueueLocked(wr *wrapper, ev WrapperEvent) {
+	if ev.Name == contract.WrapperEventStop || ev.Name == contract.WrapperEventRestart {
+		wr.rejoining = false
+	}
 	if len(wr.queue) >= maxWrapperQueue {
 		wr.queue = wr.queue[1:]
 	}
@@ -338,13 +399,13 @@ func (w *Wrappers) onLeaseLost(sid, reason string) {
 }
 
 // stopChildren ends the claude child of every wrapper that has sid open and waits up to
-// agentExitWaitMs for them (agents.md §4.4 CR-5).
-func (w *Wrappers) stopChildren(sid, reason string) {
+// agentExitWaitMs for them (agents.md §4.4 CR-5). holder is the stop's holderName (nil: none).
+func (w *Wrappers) stopChildren(sid, reason string, holder *string) {
 	w.mu.Lock()
 	var waits []chan struct{}
 	for _, wr := range w.byID {
 		if wr.sid == sid && wr.running {
-			w.enqueueLocked(wr, WrapperEvent{Name: contract.WrapperEventStop, Data: contract.WrapperStopEvent{SessionID: sid, Reason: reason}})
+			w.enqueueLocked(wr, WrapperEvent{Name: contract.WrapperEventStop, Data: contract.WrapperStopEvent{SessionID: sid, Reason: reason, HolderName: holder}})
 			waits = append(waits, wr.exited)
 		}
 	}
@@ -365,9 +426,9 @@ func (w *Wrappers) stopChildren(sid, reason string) {
 }
 
 // stale tells the wrappers of sid that the claude a return stopped is not restarted after all: the
-// terminal shows the stale text (agents.md §4.4).
-func (w *Wrappers) stale(sid string) {
-	w.push(sid, WrapperEvent{Name: contract.WrapperEventStop, Data: contract.WrapperStopEvent{SessionID: sid, Reason: "stale"}})
+// terminal shows the stale text (agents.md §4.4), naming holder as the return's stop did.
+func (w *Wrappers) stale(sid string, holder *string) {
+	w.push(sid, WrapperEvent{Name: contract.WrapperEventStop, Data: contract.WrapperStopEvent{SessionID: sid, Reason: "stale", HolderName: holder}})
 }
 
 // restart starts `claude -r <id> ["<prompt>"]` in every wrapper attached to sid.

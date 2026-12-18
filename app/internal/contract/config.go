@@ -224,6 +224,9 @@ type WrapperHello struct {
 	Cwd       string   `json:"cwd"`
 	Argv      []string `json:"argv"`
 	SessionID *string  `json:"sessionId"`
+	// Stopped is set by a wrapper that registers again (its daemon restarted) while a stop ended its
+	// claude: that stop's reason. The daemon asks no lease for it (config.md §3).
+	Stopped string `json:"stopped,omitempty"`
 }
 
 // WrapperRegistered answers WrapperHello.
@@ -257,6 +260,9 @@ const (
 type WrapperStopEvent struct {
 	SessionID string `json:"sessionId"`
 	Reason    string `json:"reason"` // kind_switch, lease_lost, stale, return (a restart follows)
+	// HolderName names the device that ran the session since this terminal had it, for the return's
+	// texts: "" when none did (they name no device); nil: the one the last lease_lost named.
+	HolderName *string `json:"holderName,omitempty"`
 }
 
 // WrapperSessionEvent is the "session" event data.

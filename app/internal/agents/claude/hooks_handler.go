@@ -30,9 +30,10 @@ type HookDeps struct {
 	DeviceName func(deviceID string) string
 	// Wrapped reports whether a claude pid is the child of a `lunafold claude` wrapper.
 	Wrapped func(pid int64) bool
-	// Returning reports whether a lease granted to the wrappers of a session is bringing it back into
-	// them now: they restart their claude by themselves (A3). nil: never.
-	Returning func(sessionID string) bool
+	// Returning reports whether the lease of a session at an epoch is the one a tui grant is bringing
+	// back into the session's wrappers now: A3 owns it (the wrappers restart their claude), so the
+	// hooks neither release nor keep it. nil: never.
+	Returning func(sessionID string, epoch int64) bool
 	// OnAuthFailed is called when a terminal turn failed authenticating (CR-18).
 	OnAuthFailed func(sessionID string)
 	Clock        contract.Clock
@@ -273,7 +274,7 @@ func (h *HookHandler) preToolUse(ctx context.Context, in *hookInput) contract.Ho
 		other := s.otherHolder
 		h.mu.Unlock()
 		if stale {
-			guard, _ := h.staleGuard(ctx, h.deviceName(other), in.SessionID)
+			guard, _ := h.staleGuard(ctx, h.deviceName(other), in.SessionID, e)
 			return toolDenied(guard)
 		}
 		return contract.HookReply{}
@@ -296,8 +297,8 @@ func (h *HookHandler) preToolUse(ctx context.Context, in *hookInput) contract.Ho
 }
 
 // takeLease records a grant; a stale TUI (the lease was elsewhere since it attached) gets the
-// stale guard instead. returning: the lease is the one bringing the session back into this wrapped
-// TUI, which its wrapper restarts by itself, so it is kept.
+// stale guard instead. returning: the lease is the one a return is bringing back into the session's
+// wrappers, which A3 owns, so the caller must not release it.
 func (h *HookHandler) takeLease(ctx context.Context, s *hookSession, sessionID string, lease contract.Lease) (guard string, stale, returning bool) {
 	h.mu.Lock()
 	if !s.staleAt(lease.Epoch) {
@@ -308,20 +309,27 @@ func (h *HookHandler) takeLease(ctx context.Context, s *hookSession, sessionID s
 	}
 	other := s.otherHolder
 	h.mu.Unlock()
-	guard, returning = h.staleGuard(ctx, h.deviceName(other), sessionID)
+	guard, returning = h.staleGuard(ctx, h.deviceName(other), sessionID, lease.Epoch)
 	return guard, true, returning
 }
 
-// staleGuard is the guard of a stale TUI: GuardStale, or GuardReturning (true) while the session
-// comes back into this TUI's wrapper, which restarts it with the session's latest work (agents.md
-// §4.4); the stale text's advice to exit and resume would be wrong then.
-func (h *HookHandler) staleGuard(ctx context.Context, device, sessionID string) (string, bool) {
-	if h.d.Returning != nil && h.d.Returning(sessionID) && h.d.Wrapped != nil {
-		if c, ok := ctx.Value(hookCallerKey{}).(HookCaller); ok && c.PID > 0 && h.d.Wrapped(c.PID) {
-			return GuardReturning(device), true
-		}
+// staleGuard is the guard of a stale TUI whose session's lease is at epoch. returning: that lease is
+// the one a tui grant is bringing back into the session's wrappers now (agents.md §4.4); A3 owns it,
+// whoever calls (a claude the return just stopped is no wrapper's child any more), and restarts their
+// claude with the session's latest work. Only the text depends on the caller: GuardReturning in a
+// wrapped TUI then, since the stale text's advice to exit and resume would be wrong; else GuardStale.
+func (h *HookHandler) staleGuard(ctx context.Context, device, sessionID string, epoch int64) (guard string, returning bool) {
+	returning = h.d.Returning != nil && h.d.Returning(sessionID, epoch)
+	if returning && h.wrapped(ctx) {
+		return GuardReturning(device), true
 	}
-	return GuardStale(device, sessionID), false
+	return GuardStale(device, sessionID), returning
+}
+
+// wrapped reports whether the hook's claude is the child of a `lunafold claude` wrapper.
+func (h *HookHandler) wrapped(ctx context.Context) bool {
+	c, ok := ctx.Value(hookCallerKey{}).(HookCaller)
+	return ok && c.PID > 0 && h.d.Wrapped != nil && h.d.Wrapped(c.PID)
 }
 
 // staleAt: a grant at epoch e finds the TUI stale when it attached while the lease was elsewhere

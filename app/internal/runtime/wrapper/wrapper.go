@@ -85,13 +85,21 @@ func elsewhereText(device, sid string) string {
 	return fmt.Sprintf(`Lunafold: this session is running on %s. Exit, then run "lunafold claude --resume %s" to continue here (it asks to bring the session back).`, device, sid)
 }
 
+// staleText names device; "" when no other device ran the session since this terminal had it.
 func staleText(device, sid string) string {
+	if device == "" {
+		return fmt.Sprintf(`Lunafold: this terminal no longer runs this session. Exit, then run "lunafold claude --resume %s".`, sid)
+	}
 	return fmt.Sprintf(`Lunafold: this session continued on %s while this terminal was open, so this copy is out of date. Exit, then run "lunafold claude --resume %s".`, device, sid)
 }
 
 // returningText replaces the stale text while the session comes back into this terminal: a restart
-// with the session's latest work follows by itself (stop reason "return").
+// with the session's latest work follows by itself (stop reason "return"). device "": no other
+// device ran the session since this terminal had it (laptop mode after a sleep).
 func returningText(device string) string {
+	if device == "" {
+		return "Lunafold: continuing this session here."
+	}
 	return fmt.Sprintf(`Lunafold: this session continued on %s; continuing here with its work.`, device)
 }
 

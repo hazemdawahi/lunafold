@@ -15,6 +15,11 @@ export const STUB_CLAUDE_VERSION = "2.1.347";
  */
 export const FAKE_TUI_ENV = "LUNAFOLD_E2E_FAKE_TUI";
 export const FAKE_TUI_PIDS = "fake-tui.pids";
+/**
+ * Set to a file path next to FAKE_TUI_ENV: the stand-in TUI then ignores SIGTERM, so stopping it takes the wrapper's
+ * agentExitWaitMs until its SIGKILL, and it adds a line to that file at each SIGTERM.
+ */
+export const FAKE_TUI_SLOW_STOP_ENV = "LUNAFOLD_E2E_FAKE_TUI_SLOW_STOP";
 
 export interface StubCall {
   at: number;
@@ -66,6 +71,10 @@ export function writeStubs(dir: string): Stubs {
       `  "$${FAKE_TUI_ENV}" hook SessionStart < "$TMPDIR/fake-tui-$$.json"`,
       '  rm -f "$TMPDIR/fake-tui-$$.json"',
       '  echo "lunafold e2e: fake claude TUI on session $sid"',
+      `  if [ -n "$${FAKE_TUI_SLOW_STOP_ENV}" ]; then`,
+      `    trap 'echo term >> "$${FAKE_TUI_SLOW_STOP_ENV}"' TERM`,
+      "    while :; do sleep 1 & wait $!; done",
+      "  fi",
       "  exec sleep 600",
       "fi",
       'echo "lunafold e2e: the claude stand-in refuses: $*" >&2',

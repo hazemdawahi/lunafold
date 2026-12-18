@@ -6,7 +6,7 @@ describe("command line", () => {
     expect(parseOptions([]).command).toBe("help");
     expect(parseOptions(["--help"]).command).toBe("help");
     expect(parseOptions(["-v"]).command).toBe("version");
-    expect(parseOptions(["init"])).toEqual({ command: "init", dryRun: false, recover: false, ownOneLiner: false, purge: false });
+    expect(parseOptions(["init"])).toEqual({ command: "init", dryRun: false, recover: false, adapter: false, ownOneLiner: false, purge: false });
     expect(parseOptions(["uninstall", "--purge"])).toMatchObject({ command: "uninstall", purge: true });
   });
 
@@ -38,6 +38,7 @@ describe("command line", () => {
       command: "init",
       dryRun: true,
       recover: false,
+      adapter: false,
       ownOneLiner: false,
       purge: false,
       folder: "/Users/o/notes",

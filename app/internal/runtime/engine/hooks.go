@@ -93,13 +93,14 @@ func (e *Engine) ReleaseLease(ctx context.Context, sid string, epoch int64) erro
 // and no terminal turn runs: terminals hold no lease while idle (modes.md §5.7), and prompts queued
 // next reach only an acp holder (§7), so a lease kept here would hold them back. The session is
 // registered first, so the router knows no terminal has it before it grants it again. While a tui
-// grant is bringing the session back, that grant handles the closed terminal (onTUIGrant).
+// grant is bringing the session back, that grant handles the closed terminal (onTUIGrant). A lease
+// suspended when its terminal closed (offline) is checked again once confirmed (onLeaseChange).
 func (e *Engine) terminalClosed(sid string) {
 	l, ok := e.d.Leases.Lease(sid)
 	if _, held := e.d.Leases.Held(sid); !ok || !held || l.Kind != contract.RunnerTUI || l.Status != contract.LeaseActive {
 		return
 	}
-	if e.session(sid) != nil || e.wrappers.Returning(sid) || e.wrappers.attached(sid) || e.tuiBusy(sid) {
+	if e.session(sid) != nil || e.wrappers.returning(sid) || e.wrappers.attached(sid) || e.tuiBusy(sid) {
 		return
 	}
 	e.registerSession(context.WithoutCancel(e.runCtx()), sid)
@@ -109,6 +110,21 @@ func (e *Engine) terminalClosed(sid string) {
 // wrapperWait is how long a tui grant waits for a wrapper to have the session: after a daemon
 // restart the wrappers register again within about a second (they retry every second).
 const wrapperWait = 5 * time.Second
+
+// readyWait bounds how long a check that needs the router waits for its connection.
+const readyWait = 30 * time.Second
+
+// waitReady reports whether the router connection is ready, waiting up to max for it: a welcome is
+// handled before its socket is ready (wsclient), and a call sent before fails.
+func (e *Engine) waitReady(ctx context.Context, max time.Duration) bool {
+	end := e.now().Add(max)
+	for e.d.Router.State() != contract.ConnReady {
+		if !e.now().Before(end) || e.sleep(ctx, 50*time.Millisecond) != nil {
+			return false
+		}
+	}
+	return true
+}
 
 // waitWrapper reports whether a wrapper has sid open, waiting up to wrapperWait for one.
 func (e *Engine) waitWrapper(ctx context.Context, sid string) bool {
@@ -292,6 +308,17 @@ func (e *Engine) answerHook(sid string, epoch int64, requestID string, answer []
 	return true
 }
 
+// heldMeanwhile is the holderName of a return's stops (agents.md §4.4): "" when this device held the
+// session last, so no other device ran it since (laptop mode after a sleep) and the texts name none;
+// nil when another did, so the wrapper names the device of its last lease_lost.
+func heldMeanwhile(m *contract.LeaseGrantedMsg, me string) *string {
+	if p := m.Session.LastHolderDeviceID; p != nil && *p == me {
+		none := ""
+		return &none
+	}
+	return nil
+}
+
 // onTUIGrant handles a tui-kind grant (a wrapper is attached here): sync, stop the wrapper's
 // stale child, materialize, then restart it with the continuation prompt (handoff.md §10,
 // §11 rule 3; agents.md §4.4 CR-5).
@@ -304,10 +331,10 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 	e.mu.Lock()
 	e.tuiTurns[l.SessionID] = false
 	e.mu.Unlock()
-	e.wrappers.setReturning(l.SessionID, true)
+	e.wrappers.setReturning(l.SessionID, l.Epoch, true)
 	go func() {
 		defer func() {
-			e.wrappers.setReturning(l.SessionID, false)
+			e.wrappers.setReturning(l.SessionID, l.Epoch, false)
 			e.terminalClosed(l.SessionID) // the terminal closed just before its restart
 		}()
 		ctx := context.WithoutCancel(e.runCtx())
@@ -350,10 +377,11 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 			return
 		}
 		// A restart follows, so the terminal says the session continues there (agents.md §4.4).
-		e.wrappers.stopChildren(l.SessionID, "return")
+		holder := heldMeanwhile(m, me)
+		e.wrappers.stopChildren(l.SessionID, "return", holder)
 		if e.d.Agent != nil {
 			if err := e.d.Agent.PrepareSession(ctx, l.SessionID, l.Epoch, from, lastHolder); err != nil {
-				e.wrappers.stale(l.SessionID) // no restart follows after all
+				e.wrappers.stale(l.SessionID, holder) // no restart follows after all
 				fail(err)
 				return
 			}

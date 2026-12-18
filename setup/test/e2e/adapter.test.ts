@@ -1,8 +1,10 @@
 // Claude's ACP adapter on the Mac (agents.md §2.1, D-111): setup installs it from the machine's lockfile with npm ci.
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { parseOptions } from "../../src/args.ts";
 import { DEFAULTS } from "../../src/contract.ts";
 import { INSTALL_HINTS } from "../../src/lib/adapter.ts";
+import { runAdapter } from "../../src/steps/init.ts";
 import { ACP_DIR, ACP_LOCK, ACP_MANIFEST, HOME, PKG, TMP, World } from "../helpers/world.ts";
 
 const V = DEFAULTS.claudeAgentAcpVersion;
@@ -84,9 +86,11 @@ describe("Claude's ACP adapter", () => {
     expect(w.fs.text(`${ACP_DIR}/.lunafold-install`)).toBe(key(newLock));
     expect(w.fs.text(`${ACP_DIR}/package-lock.json`)).toBe(newLock);
     expect(w.fs.files.has(`${ACP_DIR}/node_modules/stale.js`)).toBe(false);
-    // The swap is on disk (the folder's fsync) before the old tree is deleted.
+    // Every file and folder of the new tree is on disk before the renames, and the swap (the folder's fsync) before the
+    // old tree is deleted.
     const old = `${ROOT}/.${DEFAULTS.claudeAgentAcpVersion}.old.partial`;
-    expect(w.fs.ops.filter((o) => o.includes(ROOT)).slice(-4)).toEqual([
+    expect(w.fs.ops.filter((o) => o.includes(ROOT)).slice(-5)).toEqual([
+      `syncTree ${STAGING}`,
       `rename ${ACP_DIR} ${old}`,
       `rename ${STAGING} ${ACP_DIR}`,
       `syncDir ${ROOT}`,
@@ -232,6 +236,31 @@ describe("Claude's ACP adapter", () => {
     expect(leftovers(w)).toEqual([]);
   });
 
+  it("the tree npm wrote is fsynced, marker included, before it takes the version's name; a failed fsync keeps the tree that was there", async () => {
+    const w = none(new World());
+    await w.init();
+    const old = `${ROOT}/.${V}.old.partial`;
+    expect(w.fs.ops.filter((o) => o.includes(ROOT)).slice(-4)).toEqual([`syncTree ${STAGING}`, `rename ${STAGING} ${ACP_DIR}`, `syncDir ${ROOT}`, `remove ${old}`]);
+    expect(w.fs.synced.get(STAGING)).toEqual(
+      expect.arrayContaining([
+        `${STAGING}/.lunafold-install`,
+        `${STAGING}/package-lock.json`,
+        `${STAGING}/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js`,
+      ]),
+    );
+
+    const w2 = none(new World());
+    w2.fs.writeSync(`${ACP_DIR}/.lunafold-install`, "lockfile sha256:old\n");
+    w2.fs.writeSync(ENTRY, "old adapter");
+    w2.fs.fault("syncTree", STAGING, "EIO");
+    await w2.init();
+    expect(w2.output()).toContain(`! Claude's ACP adapter was not installed: EIO: syncTree '${STAGING}'\n`);
+    expect(w2.fs.ops.filter((o) => o.startsWith("rename") && o.includes(ROOT))).toEqual([]);
+    expect(w2.fs.text(ENTRY)).toBe("old adapter");
+    expect(w2.fs.text(`${ACP_DIR}/.lunafold-install`)).toBe("lockfile sha256:old\n");
+    expect(leftovers(w2)).toEqual([]);
+  });
+
   it("a failure once the new tree is in place: reported as installed, and the tree it replaced goes at the next run", async () => {
     const w = none(new World());
     w.fs.writeSync(`${ACP_DIR}/.lunafold-install`, "lockfile sha256:old\n");
@@ -300,7 +329,7 @@ describe("Claude's ACP adapter", () => {
     expect(w.output()).toContain(`[dry run] would remove ${ROOT}/.0.114.0.partial`);
     expect(w.output()).toContain("[dry run] would remove Claude's ACP adapter 0.115.0 from ~/.lunafold/agents/claude-agent-acp");
     expect(w.output()).toContain(
-      `[dry run] would run \`npm ci --omit=dev --no-audit --no-fund --no-update-notifier --userconfig /dev/null --globalconfig <empty file> --ignore-scripts --omit=optional --prefix ${STAGING}\` with the lockfile in ${PKG}/assets/acp, check the adapter, write .lunafold-install and rename ${STAGING} to ${ACP_DIR}`,
+      `[dry run] would run \`npm ci --omit=dev --no-audit --no-fund --no-update-notifier --userconfig /dev/null --globalconfig <empty file> --ignore-scripts --omit=optional --prefix ${STAGING}\` with the lockfile in ${PKG}/assets/acp, check the adapter, write .lunafold-install, fsync the tree and rename ${STAGING} to ${ACP_DIR}`,
     );
   });
 
@@ -318,5 +347,66 @@ describe("Claude's ACP adapter", () => {
     );
     await w.uninstall(["--purge"]);
     expect(w.fs.isDir(`${HOME}/.lunafold`)).toBe(false);
+  });
+});
+
+describe("init --adapter (lunafold setup --adapter, doctor's fix)", () => {
+  const adapterOnly = async (w: World, ...args: string[]) => runAdapter(await w.ctx(["--adapter", ...args]));
+
+  it("installs only the adapter: no question, no other step, nothing else written, the lock released; a re-run keeps it", async () => {
+    const w = new World();
+    await adapterOnly(w);
+    expect(w.npmRuns).toHaveLength(1);
+    expect(w.fs.text(`${ACP_DIR}/.lunafold-install`)).toBe(key(ACP_LOCK));
+    expect(w.fs.files.has(ENTRY)).toBe(true);
+    expect(w.out.filter((l) => l.startsWith("== "))).toEqual(["== Claude's ACP adapter"]);
+    expect(w.prompt.asked).toEqual([]);
+    expect(w.launchdBootstraps).toBe(0);
+    expect(w.fs.writes.filter((p) => !p.startsWith(`${ROOT}/`) && !p.startsWith(`${TMP}/`))).toEqual([`${HOME}/.lunafold/setup.lock`]);
+    expect(w.fs.files.has(`${HOME}/.lunafold/setup.lock`)).toBe(false);
+    expect(w.fs.files.has(STATE)).toBe(false);
+    expect(leftovers(w)).toEqual([]);
+
+    const lines = w.out.length;
+    await adapterOnly(w);
+    expect(w.npmRuns).toHaveLength(1);
+    expect(w.out.slice(lines)).toContain(`Claude's ACP adapter ${V} is installed in ~/.lunafold/agents/claude-agent-acp/${V}.`);
+  });
+
+  it("after a full setup: repairs a damaged tree and keeps the record of the versions the daemon may run", async () => {
+    const w = none(new World());
+    await w.init();
+    const record = w.state().adapterVersionsInUse;
+    expect(record).toEqual(inUse(w, V));
+    await w.fs.remove(ENTRY);
+    const bootstraps = w.launchdBootstraps;
+    await adapterOnly(w);
+    expect(w.npmRuns).toHaveLength(2);
+    expect(w.fs.files.has(ENTRY)).toBe(true);
+    expect(w.state().adapterVersionsInUse).toEqual(record);
+    expect(w.launchdBootstraps).toBe(bootstraps);
+  });
+
+  it("an install that fails stops with exit 1 and the fix; the dry run changes nothing", async () => {
+    const w = new World();
+    w.npmFails = 1;
+    await expect(adapterOnly(w)).rejects.toMatchObject({
+      code: "adapter_not_installed",
+      hint: "Fix what the warning above names, then run `lunafold setup --adapter` again.",
+    });
+    expect(w.output()).toContain("! Claude's ACP adapter was not installed: npm ci failed (exit 1).");
+    expect(w.fs.files.has(`${HOME}/.lunafold/setup.lock`)).toBe(false);
+    expect(leftovers(w)).toEqual([]);
+
+    const dry = new World();
+    await adapterOnly(dry, "--dry-run");
+    expect(dry.fs.writes).toEqual([]);
+    expect(dry.npmRuns).toEqual([]);
+  });
+
+  it("goes with init alone", () => {
+    expect(() => parseOptions(["init", "--adapter", "--recover"])).toThrow("--adapter goes with init alone");
+    expect(() => parseOptions(["uninstall", "--adapter"])).toThrow("--adapter goes with init alone");
+    expect(parseOptions(["init", "--adapter"])).toMatchObject({ command: "init", adapter: true, recover: false });
   });
 });

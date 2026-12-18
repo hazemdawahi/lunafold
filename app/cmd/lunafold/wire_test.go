@@ -125,6 +125,34 @@ func TestComponentsAreWired(t *testing.T) {
 	}
 }
 
+// agents.md §4.4: A2's hooks get the runtime's wrapped and returning checks (a hook neither releases
+// nor keeps the lease a return owns); a non-Claude adapter gets no hooks.
+func TestHookDepsCarryTheTerminalChecks(t *testing.T) {
+	ad, err := components().AgentAdapter(node.AdapterOptions{Role: contract.DeviceLaptop, ConfigDir: t.TempDir(), Home: t.TempDir(), TmpRoot: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type call struct {
+		sid   string
+		epoch int64
+	}
+	var calls []call
+	d, err := hookDeps(node.HookDeps{Adapter: ad, Wrapped: func(pid int64) bool { return pid == 7 },
+		Returning: func(sid string, epoch int64) bool { calls = append(calls, call{sid, epoch}); return epoch == 3 }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Returning == nil || !d.Returning("ses_1", 3) || d.Returning("ses_1", 4) || len(calls) != 2 || calls[0] != (call{"ses_1", 3}) {
+		t.Fatalf("returning check not passed on: %v", calls)
+	}
+	if d.Wrapped == nil || !d.Wrapped(7) || d.Wrapped(8) {
+		t.Fatal("wrapped check not passed on")
+	}
+	if _, err := hookDeps(node.HookDeps{Adapter: fakes.NewAdapter()}); !contract.IsCode(err, contract.CodeInvalidState) {
+		t.Fatalf("non-Claude adapter: %v", err)
+	}
+}
+
 // agents.md §2.2: the adapter works in the agent's HOME, config dir and temp root (on the machine
 // the agent user's, decided by the runner); a refused option gives no adapter.
 func TestAgentAdapterGetsTheAgentPaths(t *testing.T) {

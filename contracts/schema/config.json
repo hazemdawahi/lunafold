@@ -216,7 +216,11 @@
         "tty": { "type": ["string", "null"] },
         "cwd": { "$ref": "common.json#/$defs/AbsPath" },
         "argv": { "type": "array", "items": { "type": "string" } },
-        "sessionId": { "anyOf": [ { "$ref": "common.json#/$defs/SessionId" }, { "type": "null" } ] }
+        "sessionId": { "anyOf": [ { "$ref": "common.json#/$defs/SessionId" }, { "type": "null" } ] },
+        "stopped": {
+          "description": "A wrapper that registers again (its daemon restarted) while a stop ended its claude: that stop's reason, with sessionId the session it has open. The daemon asks no lease for it; after return it restarts the terminal when a tui grant brings the session here, else it sends stop {reason: stale} (config.md §3, agents.md §4.4)",
+          "enum": ["kind_switch", "lease_lost", "stale", "return"]
+        }
       },
       "unevaluatedProperties": false
     },
@@ -239,7 +243,11 @@
       "required": ["sessionId", "reason"],
       "properties": {
         "sessionId": { "$ref": "common.json#/$defs/SessionId" },
-        "reason": { "enum": ["kind_switch", "lease_lost", "stale", "return"] }
+        "reason": { "enum": ["kind_switch", "lease_lost", "stale", "return"] },
+        "holderName": {
+          "description": "With reasons return and stale: the device that ran the session since this terminal had it, named by the guard text; empty when none did (laptop mode after a sleep), and the text names no device. Absent: the device the last lease_lost named (agents.md §4.4)",
+          "type": "string"
+        }
       },
       "unevaluatedProperties": false
     },
