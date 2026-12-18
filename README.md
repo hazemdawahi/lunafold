@@ -60,3 +60,10 @@ In about 5 minutes you sign in to Cloudflare and Fly, connect Claude, and create
 is published yet.
 
 License: Apache 2.0. Open source and free to self-host.
+
+<br>
+
+<p align="center">
+  <a href="https://github.com/hazemdawahi/lunafold"><img src="https://img.shields.io/github/stars/hazemdawahi/lunafold?style=for-the-badge&logo=github&logoColor=white&label=Star&labelColor=6b4bd8&color=f2c14e" alt="Star Lunafold on GitHub"></a>
+</p>
+<p align="center"><sub>Found Lunafold useful? A star helps others find it.</sub></p>
