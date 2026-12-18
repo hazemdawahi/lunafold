@@ -72,9 +72,12 @@ integration: docs/integration/decisions-machine.md.
   through a descriptor of the link itself checked to be that lone link. Never by path, since `luna` controls the tree;
   entries that exist already keep their owner.
 - npm: every npm call on the machine, as root (§1.7) or as `luna` (tool setup, agents.md §5), passes
-  `--userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc` (Go: `contract.MachineNpmConfigArgs()`; npm refuses
-  one file for both, "double-loading config"), so files `luna` controls (`~/.npmrc`) cannot steer it; root's npm uses
-  the root-owned cache `<LUNAFOLD_DATA>/cache/npm`. Residual risk, stated: the agent can read its own Claude credential
+  `--no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc` (Go:
+  `contract.MachineNpmConfigArgs()`; npm refuses one file for both, "double-loading config"), so files `luna` controls
+  (`~/.npmrc`) cannot steer it and npm makes no request for its own version; root's npm uses the root-owned cache
+  `<LUNAFOLD_DATA>/cache/npm`. Of the runner's environment, npm gets `PATH` (as `luna` also `LANG` when set, agents.md §5) and those of the proxy and CA variables
+  `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (each in either case) and `NODE_EXTRA_CA_CERTS` that are set (Go:
+  `contract.NpmPassthrough`, the list setup's npm gets on the laptop, agents.md §2.1). Residual risk, stated: the agent can read its own Claude credential
   (it is in its environment).
 - `PATH`: the image `PATH` holds only root-owned directories (`/opt/lunafold/venv/bin:/usr/local/sbin:/usr/local/bin:
   /usr/sbin:/usr/bin:/sbin:/bin`), and the runner never adds a `luna`-writable one to its own. Agents (and the tool
@@ -97,7 +100,7 @@ integration: docs/integration/decisions-machine.md.
 | `/data/claude/` | root 0755 | `<version>/`: Claude Code, the pinned version and laptop versions (§1.7; the newest `claudeVersionsKept`, the laptop's and the pinned one kept); `.lock`; readable and executable by `luna` |
 | `/data/acp/` | root 0755 | `<claudeAgentAcpVersion>/`: the ACP adapter (§1.7); `.lock`; readable by `luna` |
 | `/data/npm-global/` | luna 0755 | npm globals from the tool manifest (agents.md §5) |
-| `/data/logs/` | root 0700 | runner and agent logs (JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept); `agents/` (root 0700) agent stderr; `machine-setup.log` |
+| `/data/logs/` | root 0700 | runner and agent logs (JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept); `agents/` (root 0700) agent stderr; `machine-setup.log` and the one before it, `machine-setup.log.1` (agents.md §5) |
 
 ### 1.3 Path modes
 
@@ -225,8 +228,8 @@ lock and emptied after each install that succeeded) and never a secret. Each ins
 - **Before an agent starts** (handoff step A4, and a new session on the machine): the adapter must be installed. The
   runner then reads the primary laptop's `Device.claudeCodeVersion` (agents.md §3.8). None, or the pinned version →
   the pinned tree. Another version → a complete `/data/claude/<version>/`, or `npm install --prefix <tree>
-  --registry=https://registry.npmjs.org/ --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc
-  @anthropic-ai/claude-code@<version>` (install scripts allowed for `@anthropic-ai/claude-code` only, with
+  --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig
+  /opt/lunafold/empty.npmrc @anthropic-ai/claude-code@<version>` (install scripts allowed for `@anthropic-ai/claude-code` only, with
   `--allow-scripts=@anthropic-ai/claude-code` on npm ≥ 12; atomic and locked as above). Failure → the pinned version
   if ≥ `claudeCodeMinVersion`, with warning `claude_version_skew`; else, or when the adapter or the pinned version
   cannot be installed either, `session.error {install_failed}` (`session.create_failed` with `install_failed` for a

@@ -1,5 +1,7 @@
 package contract
 
+import "strings"
+
 // Types of contracts/schema/machine.json (machine.md).
 
 // ProviderKind (machine.json ProviderKind).
@@ -75,11 +77,30 @@ type LocalProviderResizeRequest struct {
 // MachineEmptyNpmrc is the empty root-owned (0444) npm config file the image ships (machine.md §1.2).
 const MachineEmptyNpmrc = "/opt/lunafold/empty.npmrc"
 
-// MachineNpmConfigArgs are the config flags of every npm call on the machine, as root (Claude Code versions,
-// machine.md §1.7) or as luna (tool setup, agents.md §5), so no file luna controls steers npm. npm refuses one
-// file for both (`double-loading config`), hence the image's empty file as the global config.
+// MachineNpmConfigArgs are the config flags of every npm call on the machine, as root (agent software and Claude
+// Code versions, machine.md §1.7) or as luna (tool setup, agents.md §5): no registry request for npm's own version,
+// and no file luna controls steers npm. npm refuses one file for both (`double-loading config`), hence the image's
+// empty file as the global config.
 func MachineNpmConfigArgs() []string {
-	return []string{"--userconfig", "/dev/null", "--globalconfig", MachineEmptyNpmrc}
+	return []string{"--no-update-notifier", "--userconfig", "/dev/null", "--globalconfig", MachineEmptyNpmrc}
+}
+
+// NpmPassthrough are the variables every npm Lunafold runs gets from its own environment when set: a proxy and its
+// certificate authority, none of npm's own settings (setup's NPM_PASSTHROUGH on the laptop, agents.md §2.1).
+var NpmPassthrough = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS"}
+
+// NpmPassthroughEnv returns the NpmPassthrough variables set (not empty) in environ, as NAME=value.
+func NpmPassthroughEnv(environ []string) []string {
+	var out []string
+	for _, name := range NpmPassthrough {
+		for _, kv := range environ {
+			if v, ok := strings.CutPrefix(kv, name+"="); ok && v != "" {
+				out = append(out, kv)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // RunnerHealth is the machine runner's health file (machine.md §1.8).

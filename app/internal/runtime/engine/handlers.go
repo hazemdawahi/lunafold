@@ -149,7 +149,7 @@ func (e *Engine) onRevoke(_ context.Context, m *contract.LeaseRevokeMsg) (any, e
 	}
 	s.mu.Lock()
 	s.revokeEnd = &reason
-	idle := s.turn == nil && s.phase == phaseReady && s.detect == nil
+	idle := s.turn == nil && s.phase == phaseReady && s.detect == nil && !s.replacing
 	s.mu.Unlock()
 	if idle {
 		go s.release(reason, 0, false)

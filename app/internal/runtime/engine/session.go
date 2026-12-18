@@ -55,6 +55,7 @@ type session struct {
 	lastUsage  json.RawMessage
 	restarts   int
 	detect     chan struct{}
+	replacing  bool // replaceAgent has yet to decide between a built-in continuation and idle
 	lastUpdate time.Time
 	resumeFrom contract.ResumeFrom
 	lastHolder bool
@@ -79,6 +80,8 @@ type turn struct {
 	done     chan struct{}
 	cut      atomic.Bool
 	timedOut atomic.Bool
+	// cancelled: session/cancel went to the agent for this turn (session.cancel or the turn limit).
+	cancelled atomic.Bool
 }
 
 type input struct {

@@ -136,7 +136,7 @@ Agent state lives in its own namespace (not inside the project tree), using the 
   hasTrustDialogAccepted) with path keys rewritten.
 - **Tool setup** (plan: "your tool setup copied to the cloud machine"): user config above + a record of the laptop's
   global npm packages / Python tools the agent uses + an optional user script `~/.lunafold/machine-setup.sh` run on the
-  cloud machine at first boot (cached). Contracts phase: define the minimal useful version.
+  cloud machine at every start (agents.md §5). Contracts phase: define the minimal useful version.
 - `~/.claude/history.jsonl` (prompt history): COULD (merge by timestamp, filtered to the space).
 - **Never synced** (enforced by every writer; the router rejects what it can detect): Keychain items,
   `~/.claude/.credentials.json`, `~/.claude.json` fields `oauthAccount`, `primaryApiKey`, `customApiKeyResponses` and

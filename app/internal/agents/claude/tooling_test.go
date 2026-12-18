@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -26,7 +28,8 @@ func fakeTools(t *testing.T, root string) (binDir, npmLog string) {
 	scripts := map[string]string{
 		"node":   "#!/bin/sh\necho v22.19.0\n",
 		"claude": "#!/bin/sh\necho '2.1.400 (Claude Code)'\n",
-		"npm": "#!/bin/sh\ncase \"$1\" in\nroot) echo '" + root + "' ;;\nls) echo '" + ls + "'; exit 1 ;;\n" +
+		"npm": "#!/bin/sh\ncase \"$1\" in\nroot|ls) echo \"$*\" >> '" + filepath.Join(binDir, "npm-read.log") + "' ;;\nesac\n" +
+			"case \"$1\" in\nroot) echo '" + root + "' ;;\nls) echo '" + ls + "'; exit 1 ;;\n" +
 			"install) echo \"$*\" >> '" + npmLog + "'\n  env > '" + filepath.Join(binDir, "npm-env.txt") + "'\n  for last; do :; done\n  case \"$last\" in fails@*) echo 'npm ERR! 404' >&2; exit 1 ;; esac\n" +
 			"  name=\"${last%@*}\"; mkdir -p \"$npm_config_prefix/lib/node_modules/$name\"\n" +
 			"  echo \"{\\\"version\\\":\\\"${last##*@}\\\"}\" > \"$npm_config_prefix/lib/node_modules/$name/package.json\" ;;\nesac\n",
@@ -59,6 +62,9 @@ func TestBuildManifestAndGenerate(t *testing.T) {
 	if !slices.Equal(m.NpmGlobals, want) || !slices.Equal(linked, []string{"linked-tool"}) || m.Node.Version != "22.19.0" ||
 		m.ClaudeCodeVersion != "2.1.400" || m.GeneratedAt != testStart.UnixMilli() {
 		t.Fatalf("manifest = %+v, linked %v", m, linked)
+	}
+	if calls, _ := os.ReadFile(filepath.Join(binDir, "npm-read.log")); string(calls) != "root -g --no-update-notifier\nls -g --depth=0 --json --no-update-notifier\n" {
+		t.Fatalf("npm calls %q, want no update check", calls)
 	}
 
 	if _, ok, _ := e.a.Generate(context.Background(), ManifestPath); ok {
@@ -126,7 +132,9 @@ func TestSetupToolsOnTheMachine(t *testing.T) {
 	binDir, npmLog := fakeTools(t, t.TempDir())
 	runnerPath := binDir + ":/usr/bin:/bin"
 	e := newEnv(t, contract.DeviceMachine, []string{"PATH=" + runnerPath, "HOME=/root", "LANG=C.UTF-8",
-		"ANTHROPIC_API_KEY=sk-ant-api03-fake", "CLAUDE_CODE_OAUTH_TOKEN=fake-oauth", "LUNAFOLD_RUNNER=1", "FLY_APP_NAME=fake"})
+		"ANTHROPIC_API_KEY=sk-ant-api03-fake", "CLAUDE_CODE_OAUTH_TOKEN=fake-oauth", "LUNAFOLD_RUNNER=1", "FLY_APP_NAME=fake",
+		"HTTPS_PROXY=http://proxy.test:3128", "no_proxy=localhost", "NODE_EXTRA_CA_CERTS=/etc/ssl/proxy-ca.pem", "HTTP_PROXY=",
+		"npm_config_registry=https://evil.test/"})
 	e.a.opts.ToolDataDir = filepath.Join(e.home, "data")
 	prefix := filepath.Join(e.a.opts.ToolDataDir, "npm-global")
 	writeFile(t, filepath.Join(prefix, "lib", "node_modules", "typescript", "package.json"), `{"version":"5.6.3"}`)
@@ -149,16 +157,18 @@ func TestSetupToolsOnTheMachine(t *testing.T) {
 	}
 	log, _ := os.ReadFile(npmLog)
 	lines := strings.Split(strings.TrimSpace(string(log)), "\n")
-	prefixArgs := "install -g --ignore-scripts --registry=https://registry.npmjs.org/ --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc "
+	prefixArgs := "install -g --ignore-scripts --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc "
 	if len(lines) != 2 || lines[0] != prefixArgs+"@scope/tool@1.2.3" || lines[1] != prefixArgs+"fails@1.0.0" {
 		t.Fatalf("npm calls = %q", lines)
 	}
 	// the agent user's environment: PATH with the npm globals, the agent's HOME, LANG; no credential
-	// and nothing else of the root runner's
+	// and nothing else of the root runner's but, for npm, its proxy and CA variables that are set
 	setupEnv := map[string]string{"PATH": runnerPath + ":" + filepath.Join(prefix, "bin"), "HOME": "/home/luna",
-		"LANG": "C.UTF-8", "npm_config_prefix": "", "npm_config_cache": ""}
+		"LANG": "C.UTF-8", "npm_config_prefix": "", "npm_config_cache": "", "HTTPS_PROXY": "", "no_proxy": "", "NODE_EXTRA_CA_CERTS": "",
+		"npm_config_registry": ""}
 	npmEnv := map[string]string{"PATH": setupEnv["PATH"], "HOME": "/home/luna", "LANG": "C.UTF-8",
-		"npm_config_prefix": prefix, "npm_config_cache": "/home/luna/.npm"}
+		"npm_config_prefix": prefix, "npm_config_cache": "/home/luna/.npm", "HTTPS_PROXY": "http://proxy.test:3128",
+		"no_proxy": "localhost", "NODE_EXTRA_CA_CERTS": "/etc/ssl/proxy-ca.pem", "npm_config_registry": ""}
 	for file, want := range map[string]map[string]string{filepath.Join(binDir, "npm-env.txt"): npmEnv,
 		filepath.Join(e.a.opts.ToolDataDir, "setup-env.txt"): setupEnv} {
 		data, err := os.ReadFile(file)
@@ -185,23 +195,15 @@ func TestSetupToolsOnTheMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// within one start, once per content: a second pass installs only what is still missing and skips
-	// the script
 	ranTimes := func() int {
 		ran, _ := os.ReadFile(filepath.Join(e.a.opts.ToolDataDir, "ran.txt"))
 		return strings.Count(string(ran), "ran\n")
 	}
-	e.a.SetupTools(context.Background())
-	if n := ranTimes(); n != 1 {
-		t.Fatalf("machine-setup.sh ran %d times in one start for the same content", n)
-	}
-	if log, _ := os.ReadFile(npmLog); strings.Count(string(log), "@scope/tool") != 1 {
-		t.Fatal("an installed global was installed again")
-	}
 
-	// a restart: the root filesystem starts from the image again (what the script installed outside
-	// the volume is gone), the volume stays, here with the success marker an older runner left on it;
-	// the script runs again, once, and the globals on the volume are not installed again
+	// a restart (the runner calls SetupTools once per start): the root filesystem starts from the
+	// image again (what the script installed outside the volume is gone), the volume stays, here with
+	// the success marker an older runner left on it; the script runs again, and the globals on the
+	// volume are not installed again
 	script, err := os.ReadFile(filepath.Join(e.a.opts.LunafoldDir, "machine-setup.sh"))
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +214,6 @@ func TestSetupToolsOnTheMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted.SetupTools(context.Background())
 	restarted.SetupTools(context.Background())
 	if n := ranTimes(); n != 2 {
 		t.Fatalf("machine-setup.sh ran %d times in two starts, want 2", n)
@@ -225,5 +226,109 @@ func TestSetupToolsOnTheMachine(t *testing.T) {
 	ws = restarted.SetupTools(context.Background())
 	if len(ws) == 0 || ws[len(ws)-1].Code != contract.WarnMachineSetupFailed {
 		t.Fatalf("failing script warnings = %+v", ws)
+	}
+}
+
+// setupEnv is a machine adapter with a data dir and machine-setup.sh holding script.
+func setupEnv(t *testing.T, script string) *testEnv {
+	t.Helper()
+	binDir, _ := fakeTools(t, t.TempDir())
+	e := newEnv(t, contract.DeviceMachine, []string{"PATH=" + binDir + ":/usr/bin:/bin"})
+	e.a.opts.ToolDataDir = filepath.Join(e.home, "data")
+	writeFile(t, filepath.Join(e.a.opts.LunafoldDir, "machine-setup.sh"), script)
+	return e
+}
+
+// agents.md §5: each run of machine-setup.sh starts its part of the log with a line naming the start
+// time and the script's SHA-256, and a log over logMaxBytes becomes machine-setup.log.1 (replacing
+// the one before) when the script next starts, so the log stays bounded with a run at every start.
+func TestMachineSetupLog(t *testing.T) {
+	script := "echo run output\n"
+	e := setupEnv(t, script)
+	sum := sha256.Sum256([]byte(script))
+	run := "=== machine-setup.sh start 2026-12-01T10:00:00Z sha256:" + hex.EncodeToString(sum[:]) + "\nrun output\n"
+	logPath := filepath.Join(e.a.opts.ToolDataDir, "logs", "machine-setup.log")
+	defer func(max int64) { machineSetupLogMax = max }(machineSetupLogMax)
+	machineSetupLogMax = int64(len(run))
+	for i, want := range []struct{ log, old string }{{run, ""}, {run + run, ""}, {run, run + run}, {run + run, run + run}, {run, run + run}} {
+		if ws := e.a.SetupTools(context.Background()); len(ws) != 0 {
+			t.Fatalf("run %d: %+v", i+1, ws)
+		}
+		log, _ := os.ReadFile(logPath)
+		old, _ := os.ReadFile(logPath + ".1")
+		if string(log) != want.log || string(old) != want.old {
+			t.Fatalf("run %d: machine-setup.log %q, .1 %q; want %q, %q", i+1, log, old, want.log, want.old)
+		}
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(logPath)); len(entries) != 2 {
+		t.Fatalf("log files %v, want machine-setup.log and .1", entries)
+	}
+}
+
+// A run whose output ends without a newline: the next run's header still starts a line of its own.
+func TestMachineSetupLogHeaderStartsALine(t *testing.T) {
+	script := "printf 'no newline'\n"
+	e := setupEnv(t, script)
+	sum := sha256.Sum256([]byte(script))
+	header := "=== machine-setup.sh start 2026-12-01T10:00:00Z sha256:" + hex.EncodeToString(sum[:]) + "\n"
+	for i := 0; i < 2; i++ {
+		if ws := e.a.SetupTools(context.Background()); len(ws) != 0 {
+			t.Fatalf("run %d: %+v", i+1, ws)
+		}
+	}
+	log, _ := os.ReadFile(filepath.Join(e.a.opts.ToolDataDir, "logs", "machine-setup.log"))
+	if want := header + "no newline\n" + header + "no newline"; string(log) != want {
+		t.Fatalf("machine-setup.log %q, want %q", log, want)
+	}
+}
+
+// The 15-min limit or the runner's stop ends machine-setup.sh's whole process group, not only its
+// shell: SIGTERM, then SIGKILL after the grace for what ignores SIGTERM.
+func TestMachineSetupStopEndsItsProcessGroup(t *testing.T) {
+	e := setupEnv(t, "sleep 300 &\necho $! > child.pid\n(trap '' TERM; exec sleep 301) &\necho $! > deaf.pid\nwait\n")
+	defer func(g time.Duration) { machineSetupKillGrace = g }(machineSetupKillGrace)
+	machineSetupKillGrace = 300 * time.Millisecond
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan []contract.Warning, 1)
+	go func() { done <- e.a.SetupTools(ctx) }()
+	var pids []int
+	for _, f := range []string{"child.pid", "deaf.pid"} {
+		path := filepath.Join(e.a.opts.ToolDataDir, f)
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			b, _ := os.ReadFile(path)
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
+				pids = append(pids, pid)
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("machine-setup.sh wrote no %s", f)
+			}
+		}
+	}
+	time.Sleep(100 * time.Millisecond) // the TERM-deaf child has its trap
+	stop()
+	select {
+	case ws := <-done:
+		if len(ws) != 1 || ws[0].Code != contract.WarnMachineSetupFailed {
+			t.Fatalf("warnings %+v", ws)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("SetupTools still runs 10s after the stop")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for _, pid := range pids {
+		for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	var alive []int
+	for _, pid := range pids {
+		if syscall.Kill(pid, 0) == nil {
+			alive = append(alive, pid)
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+	if len(alive) > 0 {
+		t.Fatalf("processes %v the script started still ran 5s after the stop", alive)
 	}
 }

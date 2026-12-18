@@ -319,7 +319,7 @@ the same on both plans.
 | lease | `revokeDeadlineMs` | 30000 | | L | B1 | after `lease.revoke`, the DO waits this long, then treats the lease as expired (modes.md §5.6) |
 | handoff | `sleepFlushBudgetMs` | 20000 | | L | A3 | DESIGN §15 |
 | handoff | `acpCancelWaitMs` | 5000 | | L | A3 | wait for `stopReason: cancelled` |
-| handoff | `agentExitWaitMs` | 5000 | | L | A3 | then SIGKILL the process group (acp.md #1011); also the longest a write to the adapter's stdin may make no progress (agents.md §2.3) |
+| handoff | `agentExitWaitMs` | 5000 | | L | A3 | then SIGKILL the process group (acp.md #1011); also the longest one piece (at most 64 KiB) of a write to the adapter's stdin may take, so a reader slower than about 13 KB/s counts as stuck (agents.md §2.3) |
 | handoff | `continuationDetectMs` | 5000 | | L | A3 | wait for a built-in continuation before sending Lunafold's prompt |
 | handoff | `resumeRetryCount` | 3 | | L | A3 | ACP `-32002` → sync, retry |
 | handoff | `resumeRetryDelayMs` | 2000 | | L | A3 | |

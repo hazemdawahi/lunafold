@@ -199,7 +199,7 @@ func npmCache(dataDir, pkg string) string { return filepath.Join(dataDir, "cache
 // update check (setup's on the laptop has the same flags), run as root like npmInstallCmd; omitOptional for the
 // adapter, whose optional packages are the Agent SDK's own claude binaries.
 func npmCICmd(ctx context.Context, prefix, cache string, omitOptional bool) *exec.Cmd {
-	args := append([]string{"ci", "--omit=dev", "--no-audit", "--no-fund", "--no-update-notifier"}, contract.MachineNpmConfigArgs()...)
+	args := append([]string{"ci", "--omit=dev", "--no-audit", "--no-fund"}, contract.MachineNpmConfigArgs()...)
 	args = append(args, "--ignore-scripts")
 	if omitOptional {
 		args = append(args, "--omit=optional")

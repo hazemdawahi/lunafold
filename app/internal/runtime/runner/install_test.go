@@ -228,11 +228,12 @@ func TestInstallWaitHasItsOwnBudget(t *testing.T) {
 
 // machine.md §1.7: the lockfile install is the image build's former command without npm's update check, run as root
 // with root's npm cache for the package and no npm config luna controls, no install scripts, and no secret in its
-// environment.
+// environment but the runner's proxy and CA variables.
 func TestNpmCICommand(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-FAKE-for-tests")
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-api03-FAKE-for-tests")
 	t.Setenv("LUNAFOLD_MACHINE_TOKEN", "lfd_FAKE-for-tests")
+	proxy := setNpmProxyEnv(t)
 	ctx := context.Background()
 	shared := "ci --omit=dev --no-audit --no-fund --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc --ignore-scripts"
 	for _, c := range []struct {
@@ -247,7 +248,7 @@ func TestNpmCICommand(t *testing.T) {
 		if cmd.Args[0] != "npm" || strings.Join(cmd.Args[1:], " ") != c.want {
 			t.Errorf("omit optional %v: %q, want npm %s", c.omitOptional, cmd.Args, c.want)
 		}
-		if want := []string{"PATH=" + os.Getenv("PATH"), "HOME=/root", "npm_config_cache=/data/cache/npm/" + c.pkg}; !slices.Equal(cmd.Env, want) {
+		if want := append([]string{"PATH=" + os.Getenv("PATH"), "HOME=/root", "npm_config_cache=/data/cache/npm/" + c.pkg}, proxy...); !slices.Equal(cmd.Env, want) {
 			t.Errorf("env %q", cmd.Env)
 		}
 	}

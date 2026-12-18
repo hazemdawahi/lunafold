@@ -308,9 +308,11 @@ func npmInstallCmd(ctx context.Context, version, prefix, cache string, allowScri
 	return cmd
 }
 
-// npmEnv is the environment of root's npm: no secret, no LUNAFOLD_* variable, root's npm cache on the volume.
+// npmEnv is the environment of root's npm: no secret, no LUNAFOLD_* variable, root's npm cache on the volume, and
+// the runner's proxy and CA variables when set (contract.NpmPassthrough).
 func npmEnv(cache string) []string {
-	return []string{"PATH=" + os.Getenv("PATH"), "HOME=/root", "npm_config_cache=" + cache}
+	return append([]string{"PATH=" + os.Getenv("PATH"), "HOME=/root", "npm_config_cache=" + cache},
+		contract.NpmPassthroughEnv(os.Environ())...)
 }
 
 // rootEnv is the environment of tools the runner runs as root: never the device token or the
@@ -319,10 +321,15 @@ func rootEnv() []string {
 	return []string{"PATH=" + os.Getenv("PATH"), "HOME=/root", "DISABLE_AUTOUPDATER=1"}
 }
 
+// npmVersionCmd is root's `npm --version`, with the flags and the environment of root's other npm calls.
+func npmVersionCmd(ctx context.Context) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "npm", append([]string{"--version"}, contract.MachineNpmConfigArgs()...)...)
+	cmd.Env = append(rootEnv(), contract.NpmPassthroughEnv(os.Environ())...)
+	return cmd
+}
+
 func npmMajor(ctx context.Context) int {
-	cmd := exec.CommandContext(ctx, "npm", "--version")
-	cmd.Env = rootEnv()
-	out, err := cmd.Output()
+	out, err := npmVersionCmd(ctx).Output()
 	if err != nil {
 		return 0
 	}

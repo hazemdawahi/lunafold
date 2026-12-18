@@ -26,16 +26,41 @@ func TestNpmInstallCommand(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-FAKE-for-tests")
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-api03-FAKE-for-tests")
 	t.Setenv("LUNAFOLD_MACHINE_TOKEN", "lfd_FAKE-for-tests")
+	proxy := setNpmProxyEnv(t)
 	cmd := npmInstallCmd(context.Background(), "2.1.400", "/data/claude/2.1.400", npmCache("/data", "claude-code"), true)
 	args := strings.Join(cmd.Args, " ")
-	if !strings.Contains(args, "--userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc") || strings.Contains(args, "--globalconfig /dev/null") ||
+	if !strings.Contains(args, "--no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc") || strings.Contains(args, "--globalconfig /dev/null") ||
 		!strings.HasSuffix(args, "@anthropic-ai/claude-code@2.1.400 --allow-scripts=@anthropic-ai/claude-code") {
 		t.Fatalf("args %q", args)
 	}
-	want := []string{"PATH=" + os.Getenv("PATH"), "HOME=/root", "npm_config_cache=/data/cache/npm/claude-code"}
+	want := append([]string{"PATH=" + os.Getenv("PATH"), "HOME=/root", "npm_config_cache=/data/cache/npm/claude-code"}, proxy...)
 	if !slices.Equal(cmd.Env, want) {
 		t.Fatalf("env %q", cmd.Env)
 	}
+	// npm --version (which npm major, for --allow-scripts) as root's other npm calls
+	cmd = npmVersionCmd(context.Background())
+	if got := strings.Join(cmd.Args, " "); got != "npm --version --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc" {
+		t.Fatalf("npm --version args %q", got)
+	}
+	if want := append([]string{"PATH=" + os.Getenv("PATH"), "HOME=/root", "DISABLE_AUTOUPDATER=1"}, proxy...); !slices.Equal(cmd.Env, want) {
+		t.Fatalf("npm --version env %q", cmd.Env)
+	}
+}
+
+// setNpmProxyEnv sets the runner's proxy and CA variables, two of them empty, and returns those npm gets.
+func setNpmProxyEnv(t *testing.T) []string {
+	t.Helper()
+	set := map[string]string{"HTTPS_PROXY": "http://proxy.test:3128", "https_proxy": "", "HTTP_PROXY": "", "http_proxy": "http://proxy.test:3128",
+		"NO_PROXY": "localhost,.internal", "no_proxy": "localhost", "NODE_EXTRA_CA_CERTS": "/etc/ssl/proxy-ca.pem"}
+	var want []string
+	for _, name := range contract.NpmPassthrough {
+		t.Setenv(name, set[name])
+		if set[name] != "" {
+			want = append(want, name+"="+set[name])
+		}
+	}
+	t.Setenv("npm_config_registry", "https://evil.test/")
+	return want
 }
 
 type chownCall struct {
