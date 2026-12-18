@@ -361,6 +361,10 @@ func (m *Manager) end(sid string, epoch int64, kind contract.LeaseChangeKind) bo
 	m.last[sid] = e.lease.Epoch
 	m.saveLocked()
 	m.mu.Unlock()
+	if kind == contract.LeaseChangeLost {
+		// Logged before the change stops the session, as at a self-fence.
+		m.cfg.Logger.Info("lease lost", "sessionId", sid, "epoch", e.lease.Epoch)
+	}
 	m.emit([]contract.LeaseChange{m.change(sid, e.lease.Epoch, kind)})
 	return true
 }
