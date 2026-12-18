@@ -105,12 +105,17 @@ app/go.mod) is ignored.
   Inputs used were read from each action.yml at that SHA (`go-version-file`, `cache-dependency-path`, `cache`,
   `node-version`, `path`, `key`, `persist-credentials`; upload-artifact's `name`, `path`, `include-hidden-files`,
   `if-no-files-found`, `retention-days`).
-- Artifacts, only when a job fails, kept 7 days: `web-test-results` (router/web/test-results: the Playwright trace and
-  screenshot of each failed test, playwright.config.ts `trace: retain-on-failure`, `screenshot: only-on-failure`; no
-  video) and `e2e-logs` (the logs and run.json of the run directories e2e keeps for failed tests; hidden files
-  included, since they lie under `e2e/.state`).
+- Artifacts, only when a job fails, times out or is cancelled, kept 7 days: `web-test-results` (router/web/test-results:
+  the Playwright trace and screenshot of each failed test, playwright.config.ts `trace: retain-on-failure`,
+  `screenshot: only-on-failure`; no video), `e2e-logs` and `chaos-logs` (the logs and run.json of the run directories
+  the harness keeps for failed tests; hidden files included, since they lie under `e2e/.state`). The upload steps run
+  `if: failure() || cancelled()`: `timeout-minutes` cancels the job, and after that `failure()` is false and
+  `cancelled()` true, so `failure()` alone missed a timed-out job. A run cancelled by a newer push
+  (`cancel-in-progress`) uploads too. Under CI (`CI=true`) the harness prunes no run directory (e2e/src/paths.ts;
+  locally it keeps the newest 5), so a later test's run cannot delete a failed run's logs before the upload.
 - Lint: actionlint 1.7.12 (`rhysd/actionlint@sha256:b1934ee5…9315667`, which runs its bundled shellcheck 0.11.0 on
-  every `run:` script): no findings. Never run on GitHub.
+  every `run:` script): no findings (again after the upload conditions and the chaos upload, 2026-12-18, run offline
+  from the local image). Never run on GitHub.
 
 ## Results
 

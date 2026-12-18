@@ -14,8 +14,9 @@ import (
 const nodeMinVersion = "22.19.0"
 
 // adapterFix is doctor's fix for a missing adapter: setup installs it on the laptop (agents.md §2.1, D-111), and
-// `lunafold setup` runs this version's setup again.
-const adapterFix = "Re-run setup (\"lunafold setup\"): it installs the adapter with npm from registry.npmjs.org."
+// `lunafold setup --adapter` runs only that step of this version's setup (`init --adapter`); the daemon looks for the
+// adapter at each session start, so a daemon of this version needs no restart.
+const adapterFix = "Run \"lunafold setup --adapter\": it installs only the adapter, with npm from registry.npmjs.org, without the rest of setup."
 
 // DoctorChecks are the agent part of `lunafold doctor` that the adapter can answer (agents.md
 // §4.6): the hook checks (laptop), claude found at claudeCodeMinVersion or later, claude-agent-acp

@@ -35,13 +35,14 @@ export const acpManifestDir = (ctx: Ctx): string =>
 
 /**
  * Claude's ACP adapter (agents.md §2.1, D-111), which runs the sessions started from the phone and those that come back
- * from the cloud machine: npm ci of the machine's lockfile into `.<version>.partial`, checked, marked last and renamed
- * into the folder the daemon starts it from. A tree whose marker holds this lockfile's key is kept; any other is
- * replaced once the new one is complete. Versions no daemon may run any more go, and so do leftovers. Without the
- * lockfile, npm or the registry, or when a file cannot be read or written, setup warns and goes on. `binaryBefore`: the
- * SHA-256 of the binary this run found, before it installed one.
+ * from the cloud machine: npm ci of the machine's lockfile into `.<version>.partial`, checked, marked last, fsynced
+ * (every file and folder) and renamed into the folder the daemon starts it from. A tree whose marker holds this
+ * lockfile's key is kept; any other is replaced once the new one is complete. Versions no daemon may run any more go,
+ * and so do leftovers. Without the lockfile, npm or the registry, or when a file cannot be read or written, setup warns
+ * and goes on. `binaryBefore`: the SHA-256 of the binary this run found, before it installed one. True when this
+ * version's tree is in place (or a dry run would put it there).
  */
-export async function acpAdapter(ctx: Ctx, binaryBefore: string | undefined): Promise<void> {
+export async function acpAdapter(ctx: Ctx, binaryBefore: string | undefined): Promise<boolean> {
   const { io, paths, state } = ctx;
   const root = join(paths.agentsDir, "claude-agent-acp");
   const staging = join(root, `.${ACP_VERSION}.partial`);
@@ -60,10 +61,11 @@ export async function acpAdapter(ctx: Ctx, binaryBefore: string | undefined): Pr
   }
   await removeUnusedAdapters(ctx, root, inUse);
   try {
-    await installAdapter(ctx, root, staging, without);
+    return await installAdapter(ctx, root, staging, without);
   } catch (e) {
     await io.fs.remove(staging).catch(() => undefined);
     io.out.warn(`Claude's ACP adapter was not installed: ${(e as Error).message}\n${without} ${hint(e)}, then re-run setup: finished steps are skipped.`);
+    return false;
   }
 }
 
@@ -103,8 +105,8 @@ async function removeUnusedAdapters(ctx: Ctx, root: string, inUse: string[] | un
   }
 }
 
-/** Installs the adapter into `<root>/<version>` unless a complete tree of this lockfile is there. */
-async function installAdapter(ctx: Ctx, root: string, staging: string, without: string): Promise<void> {
+/** Installs the adapter into `<root>/<version>` unless a complete tree of this lockfile is there; false when it warned. */
+async function installAdapter(ctx: Ctx, root: string, staging: string, without: string): Promise<boolean> {
   const { io } = ctx;
   const dir = join(root, ACP_VERSION);
   const old = join(root, `.${ACP_VERSION}.old.partial`);
@@ -120,25 +122,25 @@ async function installAdapter(ctx: Ctx, root: string, staging: string, without: 
   if (manifest === null || lock === null) {
     const fix = ctx.opts.dev !== undefined ? "Pass the root of a Lunafold checkout to --dev" : "Published packages include it; in a checkout run `npm run package-assets`";
     io.out.warn(`${src} has no lockfile of Claude's ACP adapter, so setup does not install it. ${without}\n${fix}, then re-run setup.`);
-    return;
+    return false;
   }
   const key = lockfileKey(lock);
   if ((await treeKey(io.fs, dir)) === key && (await adapterProblem(io.fs, dir)) === null) {
     io.out.info(`Claude's ACP adapter ${ACP_VERSION} is installed in ${shown}.`);
-    return;
+    return true;
   }
   io.out.info(
     `Installing Claude's ACP adapter ${ACP_VERSION} with npm into ${shown} (${ACP_SIZE}). It runs the sessions you start from your phone, and those that come back from the cloud machine, on this Mac with your own Claude Code.`,
   );
   if ((await io.npm.which()) === null) {
     io.out.warn(`npm is not on your PATH, so Claude's ACP adapter is not installed. ${without}\nInstall Node.js 22.19 or later (it comes with npm), then re-run setup.`);
-    return;
+    return false;
   }
   if (ctx.dryRun) {
     io.out.info(
-      `[dry run] would run \`npm ${npmCiArgs(staging, "<empty file>").join(" ")}\` with the lockfile in ${src}, check the adapter, write ${INSTALL_MARKER} and rename ${staging} to ${dir}`,
+      `[dry run] would run \`npm ${npmCiArgs(staging, "<empty file>").join(" ")}\` with the lockfile in ${src}, check the adapter, write ${INSTALL_MARKER}, fsync the tree and rename ${staging} to ${dir}`,
     );
-    return;
+    return true;
   }
   await io.fs.mkdir(root, 0o755);
   // This version's leftovers (the others' cannot block the install).
@@ -173,6 +175,9 @@ async function installAdapter(ctx: Ctx, root: string, staging: string, without: 
   const problem = await adapterProblem(io.fs, staging);
   if (problem !== null) throw new Error(`npm ci finished, but ${problem}.`);
   await io.fs.writeFileAtomic(join(staging, INSTALL_MARKER), `${key}\n`, 0o644);
+  // What npm wrote is on disk before the tree takes the version's name: a crash or a power loss after the renames
+  // cannot leave the daemon a tree of empty or partial files.
+  await io.fs.syncTree(staging);
   if ((await io.fs.stat(dir)) !== null) await io.fs.rename(dir, old);
   await io.fs.rename(staging, dir);
   io.out.success(`Installed Claude's ACP adapter ${ACP_VERSION} in ${shown} (npm ci from the pinned lockfile).`);
@@ -185,6 +190,7 @@ async function installAdapter(ctx: Ctx, root: string, staging: string, without: 
       `The replaced tree of Claude's ACP adapter, ${tilde(io.sys.home, old)}, was not removed: ${(e as Error).message}\n${hint(e)}, then re-run setup: finished steps are skipped.`,
     );
   }
+  return true;
 }
 
 export async function keychain(ctx: Ctx): Promise<void> {

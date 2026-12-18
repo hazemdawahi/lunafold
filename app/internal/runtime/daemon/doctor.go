@@ -18,8 +18,10 @@ const nodeMinVersion = "22.19.0"
 // doctorStepTimeout bounds each external probe.
 const doctorStepTimeout = 10 * time.Second
 
-// adapterFix: setup installs the pinned adapter on the laptop (agents.md §2.1, D-111); `lunafold setup` runs it again.
-const adapterFix = "re-run setup (lunafold setup): it installs @agentclientprotocol/claude-agent-acp@" + contract.ClaudeAgentAcpVersion + " with npm"
+// adapterFix: setup installs the pinned adapter on the laptop (agents.md §2.1, D-111); `lunafold setup --adapter`
+// (`init --adapter`) runs only that step. A daemon of this version needs no restart: it looks for the adapter at each
+// session start.
+const adapterFix = "run lunafold setup --adapter: it installs only @agentclientprotocol/claude-agent-acp@" + contract.ClaudeAgentAcpVersion + " with npm, without the rest of setup"
 
 // DoctorProbes run external programs for `lunafold doctor`; tests replace them.
 type DoctorProbes struct {

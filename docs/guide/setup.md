@@ -79,6 +79,8 @@ is done.
 
 - `npx lunafold@<version> init --recover` takes the deployment back after lost passkeys or a suspected takeover.
   Every earlier device token, web session and app password stops working.
+- `lunafold setup --adapter` (`npx lunafold@<version> init --adapter`) installs or repairs only Claude's ACP adapter on
+  the Mac, the fix `lunafold doctor` names when it is missing: no question, no other step.
 - `npx lunafold@<version> uninstall [--purge]` removes Lunafold from the Mac: the daemon, the hooks, the app and
   Claude's ACP adapter, and the line setup added to your shell profile (a profile setup created for it goes too). The
   rest of `~/.lunafold` (your settings, the daemon's state and logs) stays unless you pass `--purge`.

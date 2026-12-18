@@ -271,8 +271,9 @@ func TestHookGuards(t *testing.T) {
 	})
 
 	// The session comes back into this TUI's wrapper (a tui grant, epoch 3), which restarts claude by
-	// itself: the stale claude's prompt and tool are refused with the returning text, and the
-	// return's lease is kept. An unwrapped TUI is not restarted: it still gets the stale text.
+	// itself: the stale claude's prompt and tool are refused with the returning text. The return owns
+	// its lease: no hook releases it, whoever calls. An unwrapped TUI is not restarted: it still gets
+	// the stale text.
 	returnRig := func(t *testing.T) *hookRig {
 		r := newHookRig(t)
 		r.call(t, "SessionStart", map[string]any{"source": "startup"})
@@ -283,7 +284,7 @@ func TestHookGuards(t *testing.T) {
 		}
 		r.req.Err = nil
 		r.req.Grant.Epoch = 3
-		r.h.d.Returning = func(sid string) bool { return sid == testSID }
+		r.h.d.Returning = func(sid string, epoch int64) bool { return sid == testSID && epoch == 3 }
 		r.h.d.Wrapped = func(pid int64) bool { return pid == 4242 }
 		return r
 	}
@@ -310,9 +311,42 @@ func TestHookGuards(t *testing.T) {
 		if out := stdout(r.callFrom(t, unwrapped, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})); out != blockedJSON(stale) {
 			t.Fatalf("%q", out)
 		}
+		if out := stdout(r.callFrom(t, unwrapped, "PreToolUse", map[string]any{"tool_name": "Read", "tool_use_id": "toolu_5",
+			"tool_input": map[string]any{"file_path": "/x"}})); out != deniedJSON(stale) {
+			t.Fatalf("PreToolUse %q", out)
+		}
 		_ = r.h.Close()
-		if len(r.req.Released) == 0 {
-			t.Fatal("stale grant not released")
+		if len(r.req.Released) != 0 {
+			t.Fatalf("the return's lease was released: %v", r.req.Released)
+		}
+	})
+	// The wrapper already reported the exit of the claude the return stopped, so that claude is no
+	// wrapper's child any more when its last hook asks: it gets the stale text, and the return's
+	// lease stays with the return.
+	t.Run("hook of a claude the return just stopped", func(t *testing.T) {
+		r := returnRig(t)
+		r.h.d.Wrapped = func(int64) bool { return false }
+		stopped := WithHookCaller(context.Background(), HookCaller{PID: 4242})
+		if out := stdout(r.callFrom(t, stopped, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})); out != blockedJSON(GuardStale("the cloud machine", testSID)) {
+			t.Fatalf("%q", out)
+		}
+		_ = r.h.Close()
+		if len(r.req.Released) != 0 {
+			t.Fatalf("the return's lease was released: %v", r.req.Released)
+		}
+	})
+	// A return that failed gave its lease (epoch 3) back; a hook that gets a new epoch before the
+	// return is over does not get the return's lease: a stale claude gives it back.
+	t.Run("new epoch after a failed return", func(t *testing.T) {
+		r := returnRig(t)
+		r.req.Grant.Epoch = 4
+		wrapped := WithHookCaller(context.Background(), HookCaller{PID: 4242})
+		if out := stdout(r.callFrom(t, wrapped, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})); out != blockedJSON(GuardStale("the cloud machine", testSID)) {
+			t.Fatalf("%q", out)
+		}
+		_ = r.h.Close()
+		if len(r.req.Released) != 1 {
+			t.Fatalf("released %v, want the new epoch", r.req.Released)
 		}
 	})
 

@@ -74,6 +74,11 @@ export interface Fs {
   rename(from: string, to: string): Promise<void>;
   /** fsync(2) of a directory: the renames into and out of it are on disk. */
   syncDir(path: string): Promise<void>;
+  /**
+   * fsync(2) of every regular file and every folder of the tree at `path`, each folder after what it holds and `path`
+   * last: what was written in it is on disk before it is renamed. Symlinks are not followed.
+   */
+  syncTree(path: string): Promise<void>;
 }
 
 // ---- Cloudflare ---------------------------------------------------------------------------------------------------

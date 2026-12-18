@@ -63,7 +63,7 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 		return
 	}
 	// One local writer (CR-5): a wrapped terminal with the session open ends its child first.
-	e.wrappers.stopChildren(s.id, "kind_switch")
+	e.wrappers.stopChildren(s.id, "kind_switch", nil)
 	s.mu.Lock()
 	epoch, last := s.epoch, s.lastHolder
 	s.mu.Unlock()

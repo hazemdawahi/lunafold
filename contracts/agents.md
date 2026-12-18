@@ -50,10 +50,17 @@ adapter may assume Claude.
     copy it ships as `assets/acp/` (dev mode: the checkout's `machine/acp/`), with the owner's `npm`, under setup's
     lock, within `claudeInstallTimeoutMs`; npm's environment is only `PATH`, `HOME`, a temporary cache and those of the
     proxy and CA variables `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (each in either case) and `NODE_EXTRA_CA_CERTS` the
-    owner set. After the renames setup fsyncs the folder, then deletes the old tree; when that fails, the install still
-    counts and the old tree stays as a leftover. Without the lockfile, npm or the registry, or when a file cannot be
-    read or written, it warns with a hint for the cause (network, permissions, disk space, or the error itself) and goes
-    on, and doctor's fix is to run setup again. npm output without an error code counts as network (npm 10.9 prints only
+    owner set. Before the renames setup fsyncs every regular file and every folder of the new tree, marker included,
+    each folder after what it holds and the tree last (8 at a time; 1.2 to 7.4 s for the 80 MB adapter tree of 9,731
+    files and 844 folders on a busy Apple-silicon Mac), so a crash or a power loss after them cannot leave a tree of empty
+    or partial files; a failed fsync counts as a failed install. After the renames setup fsyncs the folder, then
+    deletes the old tree; when that fails, the install still counts and the old tree stays as a leftover. Without the
+    lockfile, npm or the registry, or when a file cannot be read or written, it warns with a hint for the cause
+    (network, permissions, disk space, or the error itself) and goes on. Doctor's fix is `lunafold setup --adapter`
+    (`init --adapter`, D-119): this step alone, under setup's lock, with no question and no other step, which exits 1 while
+    the adapter is not installed. The daemon needs no restart: it looks for the adapter at each session start, and
+    doctor reads its version from disk (a daemon still running an older binary, after a setup that stopped before
+    restarting it, looks for its own adapter version until it restarts). npm output without an error code counts as network (npm 10.9 prints only
     "Exit handler never called!" when it cannot reach the registry), and as npm's debug log goes with the temporary
     cache, the warning adds the last request that log says failed. A failed install keeps the tree that was there.
     Other versions go once no daemon may run them (D-116), since a daemon starts its own version and node loads the adapter's
@@ -312,12 +319,19 @@ guard against stale writers is syncer fencing (state.md §13.4).
   - elsewhere: `Lunafold: this session is running on <device>. Exit, then run "lunafold claude --resume <id>" to continue here (it asks to bring the session back).`
   - stale: `Lunafold: this session continued on <device> while this terminal was open, so this copy is out of date. Exit, then run "lunafold claude --resume <id>".`
   - returning: `Lunafold: this session continued on <device>; continuing here with its work.`
+  - returning, when no other device ran the session since this terminal had it (laptop mode after a sleep; the wrapper's
+    `stop` carries `holderName: ""`, D-123): `Lunafold: continuing this session here.`
+  - stale, in that case: `Lunafold: this terminal no longer runs this session. Exit, then run "lunafold claude --resume <id>".`
   - cloud mode: `Lunafold is in cloud mode, so sessions run on the cloud machine. Use the web page, or run "lunafold mode auto".`
 - The stale text is for a TUI that nothing restarts (DECISIONS.md D-115). While a `tui` grant brings the session back into its wrapped TUIs
   (handoff.md §2.2 A5), their wrappers restart `claude` by themselves, so the returning text replaces it: in the
   wrapper's `stop {reason: return}` and in the hooks of a stale `claude` that a wrapper of that session runs, which
-  block prompts and deny tools with it and keep the lease of the return (no release). A return that fails after
-  its `stop` restarts nothing and sends `stop {reason: stale}`.
+  block prompts and deny tools with it. The return owns its lease (that epoch, D-121): no hook releases it, whichever
+  `claude` runs the hook (an unwrapped one, or one the return just stopped, gets the stale text); a lease of another
+  epoch a hook gets (after a failed return gave its lease back) is the hook's as usual. A return that fails after
+  its `stop` restarts nothing and sends `stop {reason: stale}`. A daemon restart between that `stop` and the `restart`
+  leaves the terminal to the new daemon: the wrapper registers again with `stopped: "return"` (config.md §3, D-122), and a
+  `tui` grant that brings the session here restarts it, else the daemon sends `stop {reason: stale}`.
 - `lease.lost` for a wrapped TUI → wrapper `lease_lost` event (banner, interrupt). Unwrapped: the guards above.
 - **One local writer** (CR-5): before a handoff step A3 (handoff.md) adopts or materializes a session, a wrapped TUI that
   has it open gets WrapperEvent `stop {sessionId, reason}` (end the child, keep the terminal; reasons `kind_switch`,

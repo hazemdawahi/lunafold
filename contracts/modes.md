@@ -268,7 +268,9 @@ router grants it again at once (new epoch).
   transcript while suspended. Confirmed (same epoch) → the buffer is sent in order; lost → the
   buffer is dropped (the transcript stays on disk and becomes a conflict branch if it diverges, state.md §13.4), the turn
   is cancelled as at self-fence, and space edits made after the last acknowledged renew go through
-  `Syncer.OnLeaseLost` (state.md §8.2).
+  `Syncer.OnLeaseLost` (state.md §8.2). A confirmed `tui` lease whose terminal closed while it was suspended (no
+  wrapper has the session open, no known terminal turn) is given back then as at a close while held (§5.7, D-120): once the
+  socket is ready, the session is registered without the terminal, then released (`continuation {needed: false}`).
 - A lease listed in `hello.held` that the device has already self-fenced is released at once with `continuation
   {needed: true, reason: self_fence}` when a turn was cut (IM-10).
 - **Device deletion** (CR-24): `DELETE /v1/devices/{id}` applies the expiry actions above to every lease of the device.

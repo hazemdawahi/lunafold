@@ -80,7 +80,7 @@ signature (DECISIONS.md open questions).
 | `PUT /v1/mode` | CLI, tray | `{ "mode": "auto"\|"laptop"\|"cloud" }` | `ModeResponse` `{ "mode", "changedAt" }` (the router's answer, files-api.md §14) | Forwards `PUT /v1/mode` to the router with the device token. |
 | `GET /v1/sessions` | CLI | — | `{ "sessions": [SessionSummary] }` (stream.md §7.1) | Router view merged with local attachment info. |
 | `POST /v1/hooks/{Event}` | `lunafold hook <Event>` | the raw hook input JSON Claude Code wrote to the hook's stdin | `HookReply` (below) | `Event` is the Claude hook event name (agents.md §4). |
-| `POST /v1/wrapper` | `lunafold claude` | `WrapperHello` (below) | `{ "wrapperId": "wrp_<ulid>" }` | Registers a PTY wrapper. With a `sessionId` (`--resume`), the daemon first asks the router for the lease (`lease.request {local_resume}`): `409 lease_held` and `409 mode_forbids` come back as the error body (the wrapper then offers bring-back, agents.md §4.5); `404 session_not_found` registers the wrapper anyway (a session the router does not know yet). |
+| `POST /v1/wrapper` | `lunafold claude` | `WrapperHello` (below) | `{ "wrapperId": "wrp_<ulid>" }` | Registers a PTY wrapper. With a `sessionId` (`--resume`), the daemon first asks the router for the lease (`lease.request {local_resume}`): `409 lease_held` and `409 mode_forbids` come back as the error body (the wrapper then offers bring-back, agents.md §4.5); `404 session_not_found` registers the wrapper anyway (a session the router does not know yet). With `stopped` (a wrapper registering again) it asks no lease. |
 | `GET /v1/wrapper/{wrapperId}/events` | wrapper | — | `text/event-stream` of WrapperEvent (below) | Long-lived; the wrapper reconnects on EOF. |
 | `POST /v1/wrapper/{wrapperId}/state` | wrapper | `{ "sessionId": string\|null, "childPid": int, "state": "started"\|"exited", "exitCode": int\|null }` | `204` | Child `claude` lifecycle. |
 | `DELETE /v1/wrapper/{wrapperId}` | wrapper | — | `204` | Wrapper exiting. |
@@ -115,8 +115,14 @@ laptop (`confirmationId` null); a guard the router holds for this laptop's commi
 verbatim (must be one JSON object or empty), writes `stderr`, and exits with `exitCode`. If the daemon is unreachable or
 does not answer within the event's budget (agents.md §4.3), `lunafold hook` exits 0 with no output (**fail-open**).
 
-`WrapperHello`: `{ "pid": int, "tty": string\|null, "cwd": string (absolute), "argv": [string], "sessionId": string\|null }`
-(`sessionId` known when started with `--resume <id>`).
+`WrapperHello`: `{ "pid": int, "tty": string\|null, "cwd": string (absolute), "argv": [string], "sessionId": string\|null, "stopped"?: "kind_switch"\|"lease_lost"\|"stale"\|"return" }`
+(`sessionId` known when started with `--resume <id>`). A wrapper whose event stream answers `404` (its daemon
+restarted) registers again; while a `stop` has ended its `claude` it sends the session it has open as `sessionId` and
+that stop's reason as `stopped`. The daemon asks no lease for it and takes the terminal as having the session open.
+After `return` (the daemon restarted between a return's `stop` and its `restart`) a `tui` grant that brings the
+session here restarts it; when none has come and none is running 5 s after the router connection is ready (offline:
+35 s after the registration, 30 s waiting for the connection, then those 5 s), the daemon sends it `stop {reason:
+stale}`; a `tui` grant that comes later still restarts it (agents.md §4.4, DECISIONS.md D-122).
 
 `WrapperEvent` (SSE `event:` name → `data:` JSON):
 
@@ -126,7 +132,7 @@ does not answer within the event's budget (agents.md §4.3), `lunafold hook` exi
 | `lease_lost` | `{ "sessionId", "holder": "laptop"\|"machine", "holderName": string, "reason": string }` | Show banner; if a turn is running, send interrupt (Esc then SIGINT after 2 s) to the child; do not kill the child. |
 | `restart` | `{ "sessionId", "args": [string], "prompt": string\|null }` | Terminate the child (SIGTERM, wait `agentExitWaitMs`, SIGKILL) and start `claude` with `args` (always `--resume <id>`), passing `prompt` as the trailing positional argument when non-null (`claude -r <id> "<prompt>"`, CC cli-reference). |
 | `interrupt` | `{ "sessionId" }` | Interrupt the running turn (graceful sleep, bring-back to cloud). |
-| `stop` | `WrapperStopEvent { "sessionId", "reason": "kind_switch"\|"lease_lost"\|"stale"\|"return" }` | End the child (SIGTERM to its process group, SIGKILL after `agentExitWaitMs`), print the guard text, keep the terminal; a later `restart` starts it again (CR-5, agents.md §4.4). `return`: the session comes back into this terminal and a `restart` follows, so the text is the returning one, not one that says to exit. |
+| `stop` | `WrapperStopEvent { "sessionId", "reason": "kind_switch"\|"lease_lost"\|"stale"\|"return", "holderName"?: string }` | End the child (SIGTERM to its process group, SIGKILL after `agentExitWaitMs`), print the guard text, keep the terminal; a later `restart` starts it again (CR-5, agents.md §4.4). `return`: the session comes back into this terminal and a `restart` follows, so the text is the returning one, not one that says to exit. `holderName` (`return`, `stale`): the device the text names; `""` when no other device ran the session since this terminal had it (laptop mode after a sleep), and the text names none; absent: the device the last `lease_lost` named. |
 | `banner` | `{ "text": string, "level": "info"\|"warn" }` | Print above the TUI (between child output frames). |
 | `inject_prompt` | `{ "sessionId", "promptId", "text": string }` | COULD: type the prompt into an idle TUI, then POST state. |
 

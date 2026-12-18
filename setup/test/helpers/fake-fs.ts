@@ -14,8 +14,10 @@ export class FakeFs implements Fs {
   files = new Map<string, FakeFile>();
   dirs = new Map<string, number>([["/", 0o755]]);
   writes: string[] = [];
-  /** Renames, removals and directory syncs in order: `rename <from> <to>`, `remove <path>`, `syncDir <path>`. */
+  /** Renames, removals and syncs in order: `rename <from> <to>`, `remove <path>`, `syncDir <path>`, `syncTree <path>`. */
   ops: string[] = [];
+  /** syncTree's path → the files under it when it was synced. */
+  synced = new Map<string, string[]>();
   /** `<method> <path>` → the errno code that method fails with on that path and everything under it (`fault`). */
   faults = new Map<string, string>();
   private seq = 0;
@@ -159,5 +161,11 @@ export class FakeFs implements Fs {
     this.check("syncDir", path);
     if (!this.isDir(path)) throw Object.assign(new Error(`ENOENT: open '${path}'`), { code: "ENOENT" });
     this.ops.push(`syncDir ${path}`);
+  }
+  async syncTree(path: string) {
+    this.check("syncTree", path);
+    if (!this.isDir(path)) throw Object.assign(new Error(`ENOENT: scandir '${path}'`), { code: "ENOENT" });
+    this.synced.set(path, [...this.files.keys()].filter((k) => k.startsWith(`${path}/`)).sort());
+    this.ops.push(`syncTree ${path}`);
   }
 }

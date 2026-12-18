@@ -39,8 +39,8 @@ func TestDoctorReportsEveryProblem(t *testing.T) {
 	if got["keychain"].Fix == nil || *got["keychain"].Fix != "lunafold keychain set device-token" {
 		t.Errorf("keychain fix %+v", got["keychain"])
 	}
-	// Setup installs the pinned adapter (D-111): running it again is the fix.
-	if f := got["adapter"].Fix; f == nil || *f != "re-run setup (lunafold setup): it installs @agentclientprotocol/claude-agent-acp@"+contract.ClaudeAgentAcpVersion+" with npm" {
+	// Setup installs the pinned adapter (D-111): its adapter step alone is the fix.
+	if f := got["adapter"].Fix; f == nil || *f != "run lunafold setup --adapter: it installs only @agentclientprotocol/claude-agent-acp@"+contract.ClaudeAgentAcpVersion+" with npm, without the rest of setup" {
 		t.Errorf("adapter fix %+v", got["adapter"])
 	}
 	for _, c := range got {

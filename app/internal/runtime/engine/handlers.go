@@ -258,6 +258,17 @@ func (e *Engine) onLeaseChange(c contract.LeaseChange) {
 			e.wrappers.onLeaseLost(c.SessionID, "self_fence")
 		}
 		e.kickStatus()
+	case contract.LeaseChangeResumed:
+		// A terminal that closed while its lease was suspended (a network loss without sleep) could not give
+		// the lease back then (terminalClosed needs it held): with no terminal left it does so now, as at a
+		// close while held. A welcome confirms leases before its socket is ready, so the check waits for
+		// that: its registration must reach the router before the release.
+		go func() {
+			if e.waitReady(e.runCtx(), readyWait) {
+				e.terminalClosed(c.SessionID)
+			}
+		}()
+		e.kickStatus()
 	default:
 		e.kickStatus()
 	}

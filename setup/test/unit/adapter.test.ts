@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../src/contract.ts";
-import { nodeFs } from "../../src/io/fs.ts";
+import { nodeFs, syncBatches } from "../../src/io/fs.ts";
 import { npmCli } from "../../src/io/tools.ts";
 import {
   ACP_PACKAGE_DIR,
@@ -156,6 +157,35 @@ describe("ACP adapter install (agents.md §2.1)", () => {
       await fs.rename(join(dir, "a"), join(dir, "b"));
       await expect(fs.syncDir(dir)).resolves.toBeUndefined();
       await expect(fs.syncDir(join(dir, "missing"))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("nodeFs.syncTree fsyncs every file, then each folder after what it holds, the tree's root last; symlinks are left to their folder", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lunafold-test-"));
+    try {
+      const t = join(dir, "t");
+      mkdirSync(join(t, "node_modules", "a", "dist"), { recursive: true });
+      mkdirSync(join(t, "node_modules", ".bin"), { recursive: true });
+      writeFileSync(join(t, "package.json"), "{}");
+      writeFileSync(join(t, "node_modules", "a", "package.json"), "{}");
+      writeFileSync(join(t, "node_modules", "a", "dist", "index.js"), "", { mode: 0o444 });
+      symlinkSync("../a/dist/index.js", join(t, "node_modules", ".bin", "a"));
+      symlinkSync(join(dir, "missing"), join(t, "dangling"));
+      const entries = await readdir(t, { recursive: true, withFileTypes: true });
+      const sorted = syncBatches(t, entries).map((b) => [...b].sort());
+      expect(sorted).toEqual([
+        [join(t, "node_modules", "a", "dist", "index.js"), join(t, "node_modules", "a", "package.json"), join(t, "package.json")],
+        [join(t, "node_modules", "a", "dist")],
+        [join(t, "node_modules", ".bin"), join(t, "node_modules", "a")],
+        [join(t, "node_modules")],
+        [t],
+      ]);
+      const fs = nodeFs();
+      await expect(fs.syncTree(t)).resolves.toBeUndefined();
+      await expect(fs.syncTree(join(dir, "missing"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(syncBatches(join(dir, "empty"), [])).toEqual([[], [join(dir, "empty")]]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

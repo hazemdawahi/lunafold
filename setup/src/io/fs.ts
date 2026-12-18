@@ -1,9 +1,49 @@
 import { randomBytes } from "node:crypto";
+import type { Dirent } from "node:fs";
 import { type FileHandle, chmod, cp, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { FileStat, Fs } from "./types.ts";
 
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
+
+/** fsync(2) of a file or a folder. libuv's fsync is F_FULLFSYNC on macOS: through the drive's cache. */
+async function syncPath(path: string): Promise<void> {
+  const fh = await open(path, "r");
+  try {
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+}
+
+/**
+ * The fsyncs syncTree keeps going at once (libuv runs 4, the others wait their turn): the fastest of 1, 4, 8 and 16 on
+ * a 105 MB node_modules tree of 3,041 files and 349 folders on this project's Apple-silicon Mac. The adapter's tree is
+ * 80 MB of 9,731 files and 844 folders: 1.2 to 7.4 s at 8 while other tests ran.
+ */
+const SYNC_PARALLEL = 8;
+
+/**
+ * The batches syncTree fsyncs `root`'s tree in, one after another: every regular file, then the folders by depth,
+ * deepest first, so that each folder comes after what it holds, and `root` last. Symlinks and other entries are only
+ * their folder's.
+ */
+export function syncBatches(root: string, entries: readonly Pick<Dirent, "parentPath" | "name" | "isFile" | "isDirectory">[]): string[][] {
+  const files: string[] = [];
+  const byDepth = new Map<number, string[]>();
+  for (const e of entries) {
+    const path = join(e.parentPath, e.name);
+    if (e.isFile()) files.push(path);
+    else if (e.isDirectory()) {
+      const depth = path.split("/").length;
+      const level = byDepth.get(depth);
+      if (level === undefined) byDepth.set(depth, [path]);
+      else level.push(path);
+    }
+  }
+  const folders = [...byDepth.entries()].sort(([a], [b]) => b - a).map(([, paths]) => paths);
+  return [files, ...folders, [root]];
+}
 
 export function nodeFs(): Fs {
   return {
@@ -110,12 +150,15 @@ export function nodeFs(): Fs {
       await rename(from, to);
     },
     async syncDir(path) {
-      // libuv's fsync is F_FULLFSYNC on macOS: through the drive's cache.
-      const fh = await open(path, "r");
-      try {
-        await fh.sync();
-      } finally {
-        await fh.close();
+      await syncPath(path);
+    },
+    async syncTree(path) {
+      for (const batch of syncBatches(path, await readdir(path, { recursive: true, withFileTypes: true }))) {
+        let next = 0;
+        const worker = async () => {
+          while (next < batch.length) await syncPath(batch[next++] as string);
+        };
+        await Promise.all(Array.from({ length: Math.min(SYNC_PARALLEL, batch.length) }, worker));
       }
     },
   };

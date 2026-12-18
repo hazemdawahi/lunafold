@@ -76,6 +76,9 @@ export function dryRunIo(real: Io): Io {
       async syncDir() {
         // Nothing was renamed.
       },
+      async syncTree() {
+        // Nothing was written.
+      },
     },
     wrangler: () => ({
       whoami: async () => ({ loggedIn: true, email: "you@example.com", accounts: [{ id: DRY_ACCOUNT, name: "Your account" }] }),

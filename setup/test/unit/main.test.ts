@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { USAGE } from "../../src/args.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
 import { main, report } from "../../src/main.ts";
-import { World } from "../helpers/world.ts";
+import { ACP_LOCK, ACP_MANIFEST, World } from "../helpers/world.ts";
 
 const temps: string[] = [];
 afterEach(() => {
@@ -47,6 +47,20 @@ describe("main", () => {
     expect((await run(["--help"], w, root)).code).toBe(0);
     expect((await run(["--version"], w, root)).code).toBe(0);
     expect(out.mock.calls.map((c) => c[0])).toEqual([USAGE, "1.2.3\n"]);
+  });
+
+  it("init --adapter runs only the adapter step; exit 1 when it is not installed", async () => {
+    const w = new World();
+    const root = packageRoot(w, JSON.stringify(w.digests));
+    expect(await run(["init", "--adapter"], w, root)).toEqual({
+      code: 1,
+      errors: "\nSetup stopped: Claude's ACP adapter is not installed.\nFix what the warning above names, then run `lunafold setup --adapter` again.\n",
+    });
+    w.fs.writeSync(join(root, "assets/acp/package.json"), ACP_MANIFEST);
+    w.fs.writeSync(join(root, "assets/acp/package-lock.json"), ACP_LOCK);
+    expect(await run(["init", "--adapter"], w, root)).toEqual({ code: 0, errors: "" });
+    expect(w.npmRuns).toHaveLength(1);
+    expect(w.out.filter((l) => l.startsWith("== "))).toEqual(["== Claude's ACP adapter", "== Claude's ACP adapter"]);
   });
 
   it("init --dry-run with the published digests runs the whole flow and writes nothing", async () => {

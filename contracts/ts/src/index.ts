@@ -1248,6 +1248,8 @@ export interface WrapperHello {
   cwd: AbsPath;
   argv: string[];
   sessionId: SessionId | null;
+  /** Registered again (the daemon restarted) while a stop ended its claude: that stop's reason; no lease is asked. */
+  stopped?: "kind_switch" | "lease_lost" | "stale" | "return";
 }
 export interface WrapperRegistered {
   wrapperId: WrapperId;
@@ -1263,6 +1265,8 @@ export type WrapperEventName = "session" | "lease_lost" | "restart" | "interrupt
 export interface WrapperStopEvent {
   sessionId: SessionId;
   reason: "kind_switch" | "lease_lost" | "stale" | "return";
+  /** The device that ran the session since this terminal had it; "" when none did (the text names no device). */
+  holderName?: string;
 }
 export interface WrapperSessionEvent {
   sessionId: SessionId;
