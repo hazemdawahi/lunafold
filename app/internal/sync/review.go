@@ -31,7 +31,11 @@ func (e *engine) addReview(it applyItem, kind string) {
 	if e.meta.Reviews == nil {
 		e.meta.Reviews = map[string]reviewItem{}
 	}
-	e.meta.Reviews[it.path] = reviewItem{Path: it.path, Kind: kind, Entry: it.entry, Writer: it.writer, Seq: it.seq}
+	ri := reviewItem{Path: it.path, Kind: kind, Entry: it.entry, Writer: it.writer, Seq: it.seq}
+	if old, ok := e.meta.Reviews[it.path]; ok && old.Kind == reviewProtected && kind == reviewProtected {
+		ri.Restore = old.Restore // a failed restore's version: the next reject still puts it back
+	}
+	e.meta.Reviews[it.path] = ri
 	e.metaDirty = true
 	e.reviewWarning()
 }
@@ -181,7 +185,8 @@ func (e *engine) rejectReview(ctx context.Context, p string) error {
 		// The laptop deleted its copy: its version is none.
 	case rec.remote() && (held == nil || rec.Version < held.Version):
 		restore = rec
-	case held == nil && r.Restore != nil:
+	case r.Restore != nil:
+		// A newer held version is deleted first, then this one restored.
 		restore = r.Restore
 	}
 	var kind contract.EntryKind

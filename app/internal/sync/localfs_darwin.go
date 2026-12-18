@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	gosync "sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -33,13 +34,53 @@ func volumeFolds(path string) (fold, ok bool) {
 	return v == 0, true
 }
 
-// mountFolds keeps each mounted volume's answer (mount point and fsid → folds): getfsstat does not
-// wait on a network volume's server, its pathconf may, so it is asked once per mount.
+// mountFolds keeps each mounted volume's answer (mount point and fsid → *mountProbe): getfsstat
+// does not wait on a network volume's server, its pathconf may, so it is asked once per mount, off
+// the engine goroutine.
 var mountFolds gosync.Map
 
 type mountKey struct {
 	on   string
 	fsid unix.Fsid
+}
+
+// mountProbe is one mount's answer: fold is set when done is closed.
+type mountProbe struct {
+	done chan struct{}
+	fold bool
+}
+
+// mountWait is how long the round that finds a mount waits for its answer; askMount asks it.
+var (
+	mountWait = 50 * time.Millisecond
+	askMount  = volumeFolds
+)
+
+// mountFold reports whether the mount at key folds names. A mount that does not say, or has not
+// answered yet (a network volume whose server is gone), counts as folding; no round waits on it
+// past the first mountWait.
+func mountFold(key mountKey) bool {
+	v, loaded := mountFolds.LoadOrStore(key, &mountProbe{done: make(chan struct{})})
+	p := v.(*mountProbe)
+	if !loaded {
+		go func() {
+			f, ok := askMount(key.on)
+			p.fold = f || !ok
+			close(p.done)
+		}()
+		t := time.NewTimer(mountWait)
+		defer t.Stop()
+		select {
+		case <-p.done:
+		case <-t.C:
+		}
+	}
+	select {
+	case <-p.done:
+		return p.fold
+	default:
+		return true
+	}
 }
 
 // mountsBelow lists the volumes mounted below dir, a real path (getfsstat).
@@ -60,13 +101,8 @@ func mountsBelow(dir string) []volume {
 			continue
 		}
 		key := mountKey{on, buf[i].Fsid}
-		fold, known := mountFolds.Load(key)
-		if !known {
-			f, ok := volumeFolds(on)
-			fold = f || !ok
-			mountFolds.Store(key, fold)
-		}
-		out = append(out, volume{dir: rel, fold: fold.(bool), kind: unix.ByteSliceToString(buf[i].Fstypename[:])})
+		out = append(out, volume{dir: rel, kind: unix.ByteSliceToString(buf[i].Fstypename[:]),
+			probe: func() bool { return mountFold(key) }})
 	}
 	return out
 }

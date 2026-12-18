@@ -462,6 +462,7 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 // (recorded, not materialized), or held for `lunafold review` (protected paths a machine changed
 // on a laptop, state.md §10.4).
 func (e *engine) precheck(ctx context.Context, it applyItem) bool {
+	defer e.dropStale(it)
 	r := e.recs[it.path]
 	if r != nil && r.Version >= it.seq && !it.refetch {
 		return true
@@ -543,9 +544,7 @@ func (e *engine) recordEntry(p string, en *contract.Entry, st localStat, name st
 // afterApply runs after a remote change reached the disk. A held change older than the version
 // applied (an edit by the owner's web session) is stale: its review is dropped.
 func (e *engine) afterApply(it applyItem) {
-	if r, ok := e.meta.Reviews[it.path]; ok && r.Kind == reviewProtected && r.Seq < it.seq {
-		e.dropReview(it.path)
-	}
+	e.dropStale(it)
 	if isRuleFile(it.path) {
 		e.rulesChanged()
 		if own, kept := e.meta.OwnRules[it.path]; kept && e.laptop() && !it.force && it.writer != e.deviceID() {
@@ -559,6 +558,15 @@ func (e *engine) afterApply(it applyItem) {
 		}
 	}
 	e.clearWarn(contract.WarnUnsafePath, it.path)
+}
+
+// dropStale drops a held change older than the remote put or delete being applied or skipped:
+// accept would write the stale version, reject fails on its base. A newer change held for review
+// took its place already; this laptop's own commits (a reject's delete) do not make it stale.
+func (e *engine) dropStale(it applyItem) {
+	if r, ok := e.meta.Reviews[it.path]; ok && r.Kind == reviewProtected && r.Seq < it.seq && it.writer != e.deviceID() {
+		e.dropReview(it.path)
+	}
 }
 
 // retryUnsafe queues the remote versions skipped as unsafe for another try (full scans): the local
@@ -583,6 +591,7 @@ func (e *engine) unsafePath(p string, err error) bool {
 // applyDelete removes a path the remote deleted, unless it changed locally: then it is kept and
 // committed again with base absent (state.md §8.1).
 func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
+	defer e.dropStale(it)
 	r := e.recs[it.path]
 	if r == nil || (r.Version >= it.seq && !it.refetch) {
 		return nil
@@ -683,6 +692,18 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 		}
 		e.deferItem(it)
 		return nil
+	}
+	if cur.Kind == kindDir && e.diskFold() != contract.FoldNone {
+		// The disk may hold the folder under a name the space keeps apart ("ios" for "ioſ"): that
+		// folder is another path's, refused like a file there (D-113).
+		if _, _, _, collision, err := e.diskName(it.path); err != nil || collision {
+			if err != nil {
+				e.deferItem(it)
+			} else {
+				e.warn(contract.WarnUnsafePath, it.path, keepMessages["name_collision"], map[string]any{"path": it.path, "rule": "name_collision"})
+			}
+			return nil
+		}
 	}
 	if cur.Kind != kindDir {
 		if cur.Kind != kindNone {
