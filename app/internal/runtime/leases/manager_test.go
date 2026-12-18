@@ -38,12 +38,13 @@ func newRig(t *testing.T, dir string) *rig {
 	return r
 }
 
-// advance moves wall and monotonic time together (awake).
+// advance moves wall and monotonic time together (awake). Mono waits until both moved, so a check that finds a
+// deadline passed by the new monotonic time reads the new wall time after it (the time of its change).
 func (r *rig) advance(d time.Duration) {
 	r.monoMu.Lock()
-	r.mono += d
-	r.monoMu.Unlock()
+	defer r.monoMu.Unlock()
 	r.clock.Advance(d)
+	r.mono += d
 }
 
 func (r *rig) kinds() []contract.LeaseChangeKind {
@@ -190,6 +191,245 @@ func TestRunLoopRenewsEvery20s(t *testing.T) {
 	if _, ok := r.m.Held("s1"); !ok {
 		t.Fatal("lease fenced although renewed")
 	}
+}
+
+// renewOK answers every lease of a lease.renew ok.
+func renewOK(msg contract.Message) contract.LeaseRenewResult {
+	var out contract.LeaseRenewResult
+	for _, h := range msg.(*contract.LeaseRenewMsg).Leases {
+		out.Leases = append(out.Leases, contract.LeaseRenewal{SessionID: h.SessionID, Epoch: h.Epoch, OK: true})
+	}
+	return out
+}
+
+// A renew waits for its ack up to ackTimeoutMs, as long as the whole fence margin, and the deadline check must not wait
+// behind it (modes.md §5.5: at fenceAt the device stops driving the session at once). The router holds the renew sent at
+// 20 s while the clock reaches fenceAt (45 s after the grant's renew): the lease is fenced at that check, before the
+// router answers, and the ok that comes later does not unfence it.
+func TestFenceWhileARenewWaitsForItsAck(t *testing.T) {
+	r := newRig(t, "")
+	release := make(chan struct{})
+	var callsMu sync.Mutex
+	calls := 0
+	r.router.SetRespond(func(msg contract.Message) (any, error) {
+		callsMu.Lock()
+		calls++
+		held := calls > 1
+		callsMu.Unlock()
+		if held {
+			<-release // the router answers when the test lets it
+		}
+		return renewOK(msg), nil
+	})
+	// The fenced change itself: Fenced turns true when the lease is marked, before its watchers hear of it.
+	fenced := make(chan contract.LeaseChange, 1)
+	r.m.Watch(func(c contract.LeaseChange) {
+		if c.Kind == contract.LeaseChangeFenced {
+			select {
+			case fenced <- c:
+			default:
+			}
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		r.m.Run(ctx)
+		close(done)
+	}()
+	var answerOnce sync.Once
+	answer := func() { answerOnce.Do(func() { close(release) }) }
+	defer func() {
+		answer()
+		cancel()
+		<-done
+	}()
+	renews := func(n int) bool {
+		return r.router.WaitFor(2*time.Second, func(ms []contract.Message) bool { return len(ms) >= n })
+	}
+	r.m.Grant(lease("s1", 1)) // kicks a renew, answered at once: fenceAt is 45 s
+	if !renews(1) {
+		t.Fatal("no renew after grant")
+	}
+	r.advance(20 * time.Second)
+	if !renews(2) {
+		t.Fatal("no renew at 20 s")
+	}
+	r.advance(25 * time.Second) // fenceAt; the renew sent at 20 s still waits for its ack
+	select {
+	case c := <-fenced:
+		if c.SessionID != "s1" || !c.At.Equal(t0.Add(45*time.Second)) {
+			t.Fatalf("fenced change %+v, want s1 at 45 s", c)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("not fenced at fenceAt: the deadline check waited for the renew's ack")
+	}
+	answer()
+	cancel()
+	<-done
+	if _, ok := r.m.Held("s1"); ok || !r.m.Fenced("s1") {
+		t.Fatal("the late ok renew unfenced the lease")
+	}
+	if got := r.m.LastAck("s1"); !got.Equal(t0) {
+		t.Fatalf("the late ok renew was applied to the fenced lease: last ack %v", got)
+	}
+}
+
+// An ok renew that lands while CheckDeadlines fences the leases it found due is applied before the check (the lease is
+// not due) or after it (a late ok never unfences): no lease is fenced on a deadline an applied ok renew had replaced.
+// Here the ok to the renew sent at 30 s lands while the check at 45 s fences a, before it comes to b.
+func TestNoFenceOnADeadlineAnOkRenewReplaced(t *testing.T) {
+	r := newRig(t, "")
+	r.m.Grant(lease("a", 1))
+	r.m.Grant(lease("b", 1))
+	release := make(chan struct{})
+	r.router.SetRespond(func(msg contract.Message) (any, error) {
+		<-release
+		return renewOK(msg), nil
+	})
+	r.advance(30 * time.Second)
+	renewed := make(chan struct{})
+	go func() {
+		r.m.renewOnce(context.Background())
+		close(renewed)
+	}()
+	if !r.router.WaitFor(2*time.Second, func(ms []contract.Message) bool { return len(ms) == 1 }) {
+		t.Fatal("no renew")
+	}
+	var once sync.Once
+	r.m.Watch(func(c contract.LeaseChange) {
+		if c.Kind == contract.LeaseChangeFenced && c.SessionID == "a" {
+			once.Do(func() {
+				close(release)
+				<-renewed // the ok is applied before the check goes on
+			})
+		}
+	})
+	r.advance(15 * time.Second)
+	r.m.CheckDeadlines()
+	if !r.m.Fenced("a") {
+		t.Fatal("a not fenced at its deadline")
+	}
+	if ack := r.m.LastAck("b"); r.m.Fenced("b") && ack.After(t0) {
+		t.Fatalf("b fenced at 45 s on a replaced deadline: the ok renew sent at %v had moved it to %v", ack.Sub(t0), ack.Sub(t0)+45*time.Second)
+	}
+}
+
+// A1 commits space changes once CheckDeadlines returned, trusting that every overdue lease is fenced and that its
+// watchers ran Syncer.OnLeaseLost (architecture.md §5.6). A self-fence Run found first and is still announcing counts
+// too: CheckDeadlines returns only after its watchers ran.
+func TestCheckDeadlinesWaitsForAFenceBeingAnnounced(t *testing.T) {
+	r := newRig(t, "")
+	inWatcher, proceed := make(chan struct{}), make(chan struct{})
+	var inOnce, proceedOnce sync.Once
+	r.m.Watch(func(c contract.LeaseChange) {
+		if c.Kind == contract.LeaseChangeFenced {
+			inOnce.Do(func() { close(inWatcher) })
+			<-proceed
+		}
+	})
+	letGo := func() { proceedOnce.Do(func() { close(proceed) }) }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		r.m.Run(ctx)
+		close(done)
+	}()
+	defer func() {
+		letGo()
+		cancel()
+		<-done
+	}()
+	r.m.Grant(lease("s1", 1)) // kicks a renew (acked without result)
+	if !r.router.WaitFor(2*time.Second, func(ms []contract.Message) bool { return len(ms) >= 1 }) {
+		t.Fatal("no renew after grant")
+	}
+	r.advance(45 * time.Second)
+	select {
+	case <-inWatcher:
+	case <-time.After(2 * time.Second):
+		t.Fatal("not fenced at fenceAt")
+	}
+	checked := make(chan struct{})
+	go func() {
+		r.m.CheckDeadlines()
+		close(checked)
+	}()
+	select {
+	case <-checked:
+		t.Fatal("CheckDeadlines returned before the watchers heard of the self-fence")
+	case <-time.After(100 * time.Millisecond):
+	}
+	letGo()
+	select {
+	case <-checked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("CheckDeadlines still waits after the watchers ran")
+	}
+}
+
+// A panic on Run's goroutine, here in a watcher of the loss a renew's ok:false reports, leaves Run at once, as before
+// the deadline checks had a goroutine of their own: held until ctx ends, the process would stop renewing while it
+// neither crashes nor gets restarted.
+func TestRunLetsAPanicOutAtOnce(t *testing.T) {
+	r := newRig(t, "")
+	r.router.SetRespond(func(msg contract.Message) (any, error) {
+		var out contract.LeaseRenewResult
+		for _, h := range msg.(*contract.LeaseRenewMsg).Leases {
+			out.Leases = append(out.Leases, contract.LeaseRenewal{SessionID: h.SessionID, Epoch: h.Epoch, OK: false})
+		}
+		return out, nil
+	})
+	r.m.Watch(func(c contract.LeaseChange) {
+		if c.Kind == contract.LeaseChangeLost {
+			panic("watcher failed")
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := make(chan any, 1)
+	go func() {
+		defer func() { out <- recover() }()
+		r.m.Run(ctx)
+	}()
+	r.m.Grant(lease("s1", 1)) // kicks a renew; the router answers ok:false, and the loss's watcher panics
+	select {
+	case p := <-out:
+		if p != "watcher failed" {
+			t.Fatalf("Run ended with %v, want the watcher's panic", p)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run holds the panic until ctx ends")
+	}
+}
+
+// time.Now() also carries a monotonic reading, which Before and Sub use alone when both times have one, and on a Mac
+// that clock stops while it sleeps (Go's monotonic clock there is mach_absolute_time). The fence deadline and the last
+// ack keep wall readings only, so a Mac that slept past fenceAt fences at wake (modes.md §5.5: a clock that keeps
+// running during system sleep). fakes.Clock times carry no monotonic reading, so this uses the system clock.
+func TestDeadlinesKeepWallReadingsOnly(t *testing.T) {
+	router := testrouter.New()
+	router.SetRespond(func(msg contract.Message) (any, error) { return renewOK(msg), nil })
+	m := New(Config{Router: router, Clock: contract.SystemClock})
+	wallOnly := func(after string) {
+		t.Helper()
+		m.mu.Lock()
+		fence, ack := m.leases["s1"].fenceWall, m.lastAck["s1"]
+		m.mu.Unlock()
+		if fence != fence.Round(0) || ack != ack.Round(0) { // == compares the monotonic readings too
+			t.Fatalf("after the %s: fenceAt %v, last ack %v carry a monotonic reading (m=)", after, fence, ack)
+		}
+	}
+	m.Grant(lease("s1", 1))
+	wallOnly("grant")
+	m.renewOnce(context.Background())
+	if n := len(testrouter.OfType[*contract.LeaseRenewMsg](router)); n != 1 {
+		t.Fatalf("%d renews, want 1", n)
+	}
+	wallOnly("ok renew")
+	server := time.Now().UnixMilli()
+	m.Reconcile([]contract.Lease{{SessionID: "s1", Epoch: 1, ExpiresAt: server + 60_000, Status: contract.LeaseActive}}, server)
+	wallOnly("welcome")
 }
 
 func TestSuspendReconcile(t *testing.T) {
