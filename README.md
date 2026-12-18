@@ -43,6 +43,17 @@ them. Old versions are kept for 30 days, and conflicts become copies instead of 
 
 Switch from your phone or with `lunafold mode auto|laptop|cloud`.
 
+On Fly.io you can switch the cloud machine to a bigger or smaller size any time from your phone:
+
+| Size | CPUs | Memory | While it runs |
+|---|---|---|---|
+| Small (default) | 2 shared | 4 GB | $0.035 an hour |
+| Medium | 2 dedicated | 4 GB | $0.092 an hour |
+| Large | 4 dedicated | 8 GB | $0.18 an hour |
+
+If Claude is working, your phone asks first; then the machine restarts at the new size and Claude carries on. Prices
+are Fly's US East prices. On your own Linux server, Claude can use the whole server.
+
 ## Your phone
 
 A passkey-protected web page in your Cloudflare account: watch sessions live, approve tool calls, start new sessions
