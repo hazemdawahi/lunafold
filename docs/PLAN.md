@@ -9,7 +9,7 @@ app passwords, in-browser editing, open in app, setup step 7, and new safety, ch
 
 **Logo:** purple folder with a golden crescent moon and a small star, next to the "Lunafold" wordmark.
 
-**License:** open source and free to self-host; an optional paid hosted version later.
+**License:** Apache 2.0, open source and free to self-host; an optional paid hosted version later.
 
 ## What it does
 
