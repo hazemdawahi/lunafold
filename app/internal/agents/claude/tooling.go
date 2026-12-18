@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,12 +64,12 @@ func (a *Adapter) BuildManifest(ctx context.Context) (ToolManifest, []string, er
 	if out, err := a.toolOutput(ctx, "node", "--version"); err == nil {
 		m.Node.Version = strings.TrimPrefix(strings.TrimSpace(out), "v")
 	}
-	rootOut, err := a.toolOutput(ctx, "npm", "root", "-g")
+	rootOut, err := a.toolOutput(ctx, "npm", "root", "-g", "--no-update-notifier")
 	if err != nil {
 		return m, nil, contract.Errorf(contract.CodeUnavailable, "npm root -g: %v", err)
 	}
 	root := strings.TrimSpace(rootOut)
-	out, lsErr := a.toolOutput(ctx, "npm", "ls", "-g", "--depth=0", "--json")
+	out, lsErr := a.toolOutput(ctx, "npm", "ls", "-g", "--depth=0", "--json", "--no-update-notifier")
 	var ls struct {
 		Dependencies map[string]struct {
 			Version string `json:"version"`
@@ -174,13 +175,14 @@ func (a *Adapter) npmPath(path string) string {
 }
 
 // toolEnv is the environment of tool setup as the agent user: none of the root runner's variables
-// but PATH and LANG, no credential (agents.md §2.2, machine.md §1.2); npm also gets the prefix and
-// a cache in the agent's home.
+// but PATH and LANG, no credential (agents.md §2.2, machine.md §1.2); npm also gets the prefix, a
+// cache in the agent's home and the runner's proxy and CA variables when set (contract.NpmPassthrough).
 func (a *Adapter) toolEnv(npm bool) []string {
 	runner := a.opts.Environ()
 	env := []string{"PATH=" + a.npmPath(lookupEnv(runner, "PATH")), "HOME=" + a.opts.AgentHome}
 	if npm {
 		env = append(env, "npm_config_prefix="+a.npmPrefix(), "npm_config_cache="+filepath.Join(a.opts.AgentHome, ".npm"))
+		env = append(env, contract.NpmPassthroughEnv(runner)...)
 	}
 	if lang := lookupEnv(runner, "LANG"); lang != "" {
 		env = append(env, "LANG="+lang)
@@ -226,21 +228,22 @@ func installedVersion(prefix, name string) string {
 	return p.Version
 }
 
-// runMachineSetup runs <LunafoldDir>/machine-setup.sh as the agent user in the data dir, logging to
-// <data>/logs/machine-setup.log. It runs at every start: what it installed outside the data volume
-// (the agent's home, anything else on the root filesystem) is gone after a restart, so no marker on
-// the volume may skip it (agents.md §5). Within one start it runs again only for new content.
+// machineSetupLogMax: a machine-setup.log larger than this (logMaxBytes) becomes machine-setup.log.1,
+// replacing the one before, when the script next starts.
+var machineSetupLogMax int64 = contract.LogMaxBytes
+
+// machineSetupKillGrace is how long the script's process group has between SIGTERM and SIGKILL.
+var machineSetupKillGrace = 2 * time.Second
+
+// runMachineSetup runs <LunafoldDir>/machine-setup.sh as the agent user in the data dir, in a
+// process group of its own, logging to <data>/logs/machine-setup.log. The runner calls SetupTools
+// once per start, so the script runs at every start: what it installed outside the data volume (the
+// agent's home, anything else on the root filesystem) is gone after a restart, so no marker on the
+// volume may skip it (agents.md §5).
 func (a *Adapter) runMachineSetup(ctx context.Context) *contract.Warning {
 	script := filepath.Join(a.opts.LunafoldDir, "machine-setup.sh")
 	data, err := os.ReadFile(script)
 	if err != nil {
-		return nil
-	}
-	sum := sha256.Sum256(data)
-	a.mu.Lock()
-	ran := a.setupRan == sum
-	a.mu.Unlock()
-	if ran {
 		return nil
 	}
 	failed := func(msg string) *contract.Warning {
@@ -250,11 +253,19 @@ func (a *Adapter) runMachineSetup(ctx context.Context) *contract.Warning {
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
 		return failed("machine-setup.sh could not start: " + err.Error())
 	}
-	logf, err := os.OpenFile(filepath.Join(logDir, "machine-setup.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logPath := filepath.Join(logDir, "machine-setup.log")
+	if st, err := os.Stat(logPath); err == nil && st.Size() > machineSetupLogMax {
+		_ = os.Rename(logPath, logPath+".1")
+	}
+	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return failed("machine-setup.sh could not start: " + err.Error())
 	}
 	defer logf.Close()
+	if endsMidLine(logf) {
+		fmt.Fprintln(logf) // the run before ended its output without a newline
+	}
+	fmt.Fprintf(logf, "=== machine-setup.sh start %s sha256:%x\n", a.opts.Clock.Now().UTC().Format(time.RFC3339), sha256.Sum256(data))
 	shell := "/bin/bash"
 	if _, err := os.Stat(shell); err != nil {
 		shell = "/bin/sh"
@@ -264,20 +275,48 @@ func (a *Adapter) runMachineSetup(ctx context.Context) *contract.Warning {
 	cmd := exec.CommandContext(rctx, shell, script)
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = a.opts.ToolDataDir, a.toolEnv(false), logf, logf
 	a.asAgentUser(cmd)
-	if err := cmd.Run(); err != nil {
+	// On the limit or the runner's stop the whole group gets SIGTERM, not only the shell SIGKILL, and
+	// what is left of it SIGKILL after the grace (the shell itself through WaitDelay).
+	cmd.SysProcAttr.Setpgid = true
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = machineSetupKillGrace
+	err = cmd.Run()
+	if rctx.Err() != nil && cmd.Process != nil {
+		killGroup(cmd.Process.Pid, machineSetupKillGrace)
+	}
+	if err != nil {
 		return failed("machine-setup.sh failed: " + err.Error())
 	}
-	a.mu.Lock()
-	a.setupRan = sum
-	a.mu.Unlock()
 	return nil
 }
 
-// asAgentUser runs cmd as the agent user (luna) when the runner is root.
+// killGroup waits up to grace for the process group pgid, sent SIGTERM, to end, then SIGKILLs what
+// is left. Its ID cannot be reused while the group has a member.
+func killGroup(pgid int, grace time.Duration) {
+	for deadline := time.Now().Add(grace); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if syscall.Kill(-pgid, 0) != nil {
+			return
+		}
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+}
+
+// endsMidLine reports whether f is not empty and does not end with a newline.
+func endsMidLine(f *os.File) bool {
+	st, err := f.Stat()
+	if err != nil || st.Size() == 0 {
+		return false
+	}
+	b := make([]byte, 1)
+	_, err = f.ReadAt(b, st.Size()-1)
+	return err == nil && b[0] != '\n'
+}
+
+// asAgentUser runs cmd as the agent user (luna) when the runner is root; cmd.SysProcAttr is set.
 func (a *Adapter) asAgentUser(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
 	if os.Getuid() == 0 {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(a.opts.AgentUID),
-			Gid: uint32(a.opts.AgentGID)}}
+		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(a.opts.AgentUID), Gid: uint32(a.opts.AgentGID)}
 	}
 }
 

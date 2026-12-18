@@ -71,7 +71,9 @@ adapter may assume Claude.
     removals, then the version folders the record does not name, each renamed to `.<version>.partial` first. Uninstall
     removes `~/.lunafold/agents/`.
   - Machine: the image carries only the lockfile (`/opt/lunafold/acp/`, D-110); the runner installs it from its first
-    start on into `<LUNAFOLD_DATA>/acp/0.118.1/`, under the volume's install lock (machine.md §1.7).
+    start on into `<LUNAFOLD_DATA>/acp/0.118.1/`, under the volume's install lock (machine.md §1.7). Every npm on the
+    machine gets the same proxy and CA variables from the runner's environment, those set (Go:
+    `contract.NpmPassthrough`, setup's `NPM_PASSTHROUGH`).
 - The Claude CLI is never the SDK's bundled one: `CLAUDE_CODE_EXECUTABLE` always points at the installed `claude`
   (laptop: `agents.claude.executable` or the first `claude` on `PATH`, resolved with `realpath`; machine: machine.md §1.7).
   Its version must be ≥ `claudeCodeMinVersion` (adapter requirement) or the runner refuses to start it
@@ -119,11 +121,25 @@ passes `SpawnOptions.LogName`: `agent-<requestId>.log` for a `session.create` be
 One adapter process per running session. Start → `initialize` → `session/new` or `session/resume` → prompts. Stop:
 `session/cancel` if a turn runs, answer open requests `cancelled`, close stdin, wait `agentExitWaitMs`, then SIGTERM and
 SIGKILL the process group (orphaned `claude` children, adapter issue #1011). The runner reads stdout continuously even
-with no viewer (adapter issue #1269) and keeps no line-length limit (transcript-sized lines exist). No write to the
-adapter's stdin (a request, `session/cancel`, an answer) waits longer than `agentExitWaitMs` for a piece of at most
-64 KiB to go through: an adapter that stops reading its stdin (the pipe is full) counts as crashed, so its calls fail
-with `agent_crashed`, `session/cancel` and the stop wait for it no longer, and its process group gets SIGTERM, then
-SIGKILL after 2 s, as at the end of a stop (DECISIONS.md D-117).
+with no viewer (adapter issue #1269) and keeps no line-length limit (transcript-sized lines exist). Writes to the
+adapter's stdin (requests, `session/cancel`, answers) go out one frame at a time, each in pieces of at most 64 KiB,
+and each piece must go through within `agentExitWaitMs`: when one does not (the adapter stopped reading and the pipe
+is full, or it reads less than 64 KiB per `agentExitWaitMs`, about 13 KB/s at the default, although it reads), the
+adapter counts as crashed, so its calls fail with `agent_crashed`, `session/cancel` and the stop wait for it no
+longer, and its process group gets SIGTERM, then SIGKILL after 2 s, as at the end of a stop (DECISIONS.md D-117). A
+write waits without a
+bound of its own for the frame before it while that frame's pieces go through, so a `session/cancel` behind a large
+prompt (an inlined image of up to 32 MiB) waits as long as the adapter keeps reading that prompt. A turn that ends
+`agent_crashed` once the runner began to send `session/cancel` for it (the owner's `session.cancel` or the turn
+limit), whether that write got stuck or the adapter crashed after reading it, or once the owner cancelled it after its
+adapter ended, ends `cancelled` instead, as the cancel asked (the turn limit's notice included, D-124): a new adapter
+replaces the old one, with no continuation prompt. It resumes with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` and may
+continue the turn by itself: a turn it starts within `continuationDetectMs` is reported as a continuation
+(`turn.started {source: continuation, prompt: null}`, handoff.md §11 rule 2), gets `session/cancel` at once and ends
+`cancelled` once the transcript shows its end (§3.4), or at once when its adapter ends first, and then another new
+adapter replaces that one in the same way. Then the session goes idle; a `lease.revoke {turn_end}` that comes meanwhile
+waits for this. Any other crash during a turn restarts the adapter and continues the turn (CR-24), a built-in
+continuation's too: it ends `agent_crashed` as soon as its adapter ends.
 
 ### 2.4 ACP client contract (hand-written Go JSON-RPC client, DESIGN §16.11)
 
@@ -365,15 +381,16 @@ Hooks installed and pointing at the current binary; `disableAllHooks` set (error
 | Level | What | How |
 |---|---|---|
 | MUST | Claude Code version alignment (§3.8) and the synced user config (`config` class) | runner |
-| SHOULD | `tooling/manifest.json` from the laptop: `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version}]}` (`npm ls -g --depth=0 --json`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator; a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
-| SHOULD | `tooling/machine-setup.sh` (the owner's `~/.lunafold/machine-setup.sh`) | runs at every runner start (D-118), after the npm globals (within one start once per content SHA-256), as user `luna`, cwd `/data`, timeout 15 min, log `/data/logs/machine-setup.log`. What it installs outside `/data/npm-global` is gone after a restart: `luna` can write nothing else on the volume, and the root filesystem (`/home/luna` included) starts from the image at every start of a Fly machine and at every image update of an own machine (machine.md §1.3, §6). So the script must be safe to run again (check before installing), and no marker skips it (older runners' `/data/state/machine-setup.<sha256>.done` files are ignored); failure → warning `machine_setup_failed`, the runner continues |
+| SHOULD | `tooling/manifest.json` from the laptop: `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version}]}` (`npm ls -g --depth=0 --json --no-update-notifier`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator; a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
+| SHOULD | `tooling/machine-setup.sh` (the owner's `~/.lunafold/machine-setup.sh`) | runs once at every runner start (D-118), after the npm globals, as user `luna`, cwd `/data`, in a process group of its own, timeout 15 min (at the timeout or the runner's stop the group gets SIGTERM, then what is left of it SIGKILL after 2 s, or after 4 s when the shell itself ignores SIGTERM; a process that leaves the group, with `setsid` or `set -m`, is not stopped), log `/data/logs/machine-setup.log` (each run starts with a line `=== machine-setup.sh start <UTC time, RFC 3339> sha256:<hex of the script>`; a log over `logMaxBytes` becomes `machine-setup.log.1`, replacing the one before, when the script next starts). What it installs outside `/data/npm-global` is gone after a restart: `luna` can write nothing else on the volume, and the root filesystem (`/home/luna` included) starts from the image at every start of a Fly machine and at every image update of an own machine (machine.md §1.3, §6). So the script must be safe to run again (check before installing), and no marker skips it (older runners' `/data/state/machine-setup.<sha256>.done` files are ignored); failure → warning `machine_setup_failed`, the runner continues |
 | COULD | Python tools (`pipx`/`uv tool` lists) | same pattern |
 
 The runner runs the tool setup once per start, in the background after the first config sync and the start's first
 agent software install attempt (machine.md §1.5, §1.7: `claude` is on `PATH` once installed): it never delays `hello`
 or grants, and it is skipped while `LUNAFOLD_ACP_AGENT_COMMAND` is set. Its npm calls and
 `machine-setup.sh` get only `PATH` (the runner's, then `<LUNAFOLD_DATA>/npm-global/bin`), `HOME=/home/luna`, `LANG`
-when set, and for npm `npm_config_prefix` and `npm_config_cache=/home/luna/.npm`: no agent credential, no
+when set, and for npm `npm_config_prefix`, `npm_config_cache=/home/luna/.npm` and the runner's proxy and CA variables
+`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (each in either case) and `NODE_EXTRA_CA_CERTS` when set: no agent credential, no
 `LUNAFOLD_*` or `FLY_*` (sec-device F6). Go: an adapter that does tool setup implements the optional
 `contract.ToolSetup`; the runner calls `SetupTools` once per start and adds the returned warnings to `device.status`.
 

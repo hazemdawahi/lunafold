@@ -705,3 +705,18 @@ with their reviews.
   "continued on <device>" text. Why: in laptop mode after a sleep no other device ran the session, and the text
   named the cloud machine. Cost: the sleep's `lease_lost` banner still names the cloud machine in laptop mode (its
   holder is a required device kind). Source: agents.md §4.4; config.md §3.
+
+## 23. A cancel the adapter did not take (2026-12-18)
+
+Inputs: the review of D-117 (a stuck `session/cancel` ended the turn as a crash and continued it).
+
+- **D-124 A turn whose cancel the adapter did not take ends cancelled.** When a turn ends `agent_crashed` once
+  `session/cancel` was on its way to the adapter for it (the owner's `session.cancel` or the turn limit), because the
+  adapter stopped reading and the cancel's write hit the `agentExitWaitMs` bound or because it crashed after reading
+  it, the turn ends `cancelled` (with the turn limit's notice) and a new adapter replaces the old one with no
+  continuation prompt. A turn the new adapter starts by itself within `continuationDetectMs`
+  (`CLAUDE_CODE_RESUME_INTERRUPTED_TURN`) is reported as a continuation, cancelled at once and ends `cancelled`.
+  **Deviation:** CR-24 (a crash during a turn restarts the agent and continues the turn with `agent_restarted`). Why:
+  the owner or the limit asked the turn to stop; continuing it would undo the cancel. Cost: a crash that happens to
+  follow a cancel is not continued, and the session goes idle only after the detection window. Source: agents.md
+  §2.3.

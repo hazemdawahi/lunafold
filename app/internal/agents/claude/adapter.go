@@ -5,7 +5,6 @@ package claude
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -72,7 +71,6 @@ type Adapter struct {
 	cwdScan     map[string]cwdScan
 	manifest    []byte // last generated tooling/manifest.json
 	manifestAt  time.Time
-	setupRan    [sha256.Size]byte // the machine-setup.sh content that succeeded in this start
 }
 
 var (

@@ -306,8 +306,8 @@ func TestBinaryVersionIsTheImageVersion(t *testing.T) {
 	}
 }
 
-// The runner's tool setup installs the laptop's npm globals as luna with this environment and these flags
-// (agents.md §5; app/internal/agents/claude/tooling.go): the image's npm puts them into /data/npm-global, whose bin
+// The runner's tool setup installs the laptop's npm globals as luna with this environment (less the proxy and CA
+// variables: no network here) and these flags (agents.md §5; app/internal/agents/claude/tooling.go): the image's npm puts them into /data/npm-global, whose bin
 // directory ends the agents' PATH, and ignores the npm config files luna controls (~/.npmrc, and the prefix's own
 // etc/npmrc, npm's default global config). Both hostile files say bin-links=false; the control install without the
 // pinned config files shows they would apply. A local tarball, no network.
@@ -324,7 +324,7 @@ printf 'bin-links=false\n' | tee /home/luna/.npmrc > /data/npm-global/etc/npmrc
 agent_path="$PATH:/data/npm-global/bin"
 install() {
   env -i PATH="$agent_path" HOME=/home/luna npm_config_prefix="$1" npm_config_cache=/home/luna/.npm \
-    npm install -g --ignore-scripts --offline --registry=https://registry.npmjs.org/ "${@:2}" /tmp/lf-image-tool-1.0.0.tgz > /dev/null 2>&1
+    npm install -g --ignore-scripts --offline --registry=https://registry.npmjs.org/ --no-update-notifier "${@:2}" /tmp/lf-image-tool-1.0.0.tgz > /dev/null 2>&1
 }
 install /data/npm-global --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc
 echo "bin: $(readlink -f /data/npm-global/bin/lf-image-tool || echo missing)"
