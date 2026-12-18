@@ -16,10 +16,11 @@ import type {
   GoBuilder,
   Launchd,
   LunafoldCli,
+  Npm,
   Ssh,
 } from "./types.ts";
 
-const tail = (r: ExecResult) => `${r.stderr}\n${r.stdout}`.trim().split("\n").slice(-8).join("\n");
+export const tail = (r: ExecResult) => `${r.stderr}\n${r.stdout}`.trim().split("\n").slice(-8).join("\n");
 
 export function lunafoldCli(exec: Exec): LunafoldCli {
   return {
@@ -124,6 +125,13 @@ export function flyctl(exec: Exec): FlyCtl {
       }
       return token;
     },
+  };
+}
+
+export function npmCli(exec: Exec): Npm {
+  return {
+    which: () => exec.which("npm"),
+    run: (args, opts) => exec.run("npm", args, opts),
   };
 }
 

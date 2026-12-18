@@ -11,7 +11,7 @@ import { alwaysUseHttps, checkRouterVersion, deployRouter, waitForRouter } from 
 import { commandOnPath, doctor, summary, wranglerLogout } from "./finish.ts";
 import { flyFirstStart, flyResources, flySecrets } from "./fly.ts";
 import { chooseFolder } from "./folder.ts";
-import { hooks, keychain, launchAgent, writeConfig } from "./laptop.ts";
+import { acpAdapter, hooks, keychain, launchAgent, writeConfig } from "./laptop.ts";
 import { agentCredential, machineChoice } from "./machine-choice.ts";
 import { ownMachine } from "./own-machine.ts";
 import { acquireLock, checkPlatform, preflight } from "./preflight.ts";
@@ -47,6 +47,7 @@ export async function runInit(ctx: Ctx): Promise<void> {
     io.out.step("Laptop app");
     await installBinary(ctx);
     const binaryChanged = ctx.state.binary?.sha256 !== binaryBefore;
+    await acpAdapter(ctx);
 
     io.out.step("Router");
     await deployRouter(ctx);

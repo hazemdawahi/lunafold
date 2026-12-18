@@ -50,7 +50,8 @@
 - **Supply chain.** Release archives are checked against SHA-256 digests shipped inside the npm package and against
   GitHub artifact attestations. The machine image is deployed by digest. It contains no Anthropic software: the machine
   installs Claude Code and Claude's ACP adapter from npm when it first starts, from lockfiles in the image, so each
-  package is checked against its recorded hash and no install script runs except Claude Code's own setup step. npm
+  package is checked against its recorded hash and no install script runs except Claude Code's own setup step. Setup
+  installs the ACP adapter on the Mac from the same lockfile, the same way. npm
   releases use trusted publishing with provenance, except the first, published by hand with two-factor authentication.
   Workflows pin Actions by commit SHA, and builds use lockfiles.
 - **Limits.** Agents run with your user's rights and Claude Code's permission modes; Lunafold adds no sandbox.

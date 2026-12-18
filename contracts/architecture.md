@@ -208,7 +208,8 @@ step.
   `schemaVersion` or `version` differs from its own.
 - npm package `lunafold@<version>`: `dist/cli.js` (setup, with `providers/` bundled), `assets/router/worker.js` and
   `assets/router/web/` (the prebuilt router bundle and web assets), `assets/deploy/install.sh` (machine.md §6),
-  `release-digests.json`, `npm-shrinkwrap.json`, and the repository's `README.md` and `LICENSE` as they are at the tag
+  `assets/acp/package.json` and `assets/acp/package-lock.json` (`machine/acp/`, the ACP adapter's lockfile; agents.md
+  §2.1), `release-digests.json`, `npm-shrinkwrap.json`, and the repository's `README.md` and `LICENSE` as they are at the tag
   (copied in when packing); the release job checks that each is in the packed tarball.
 - The `lunafold` CLI commands setup calls (C2 ↔ A3): `lunafold version` (prints `lunafold <version>`), `lunafold
   keychain set device-token` (the token on stdin), `lunafold hooks install|uninstall`, `lunafold doctor` (exit 1 when a

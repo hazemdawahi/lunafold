@@ -70,6 +70,8 @@ export interface Fs {
   /** A fresh directory `<prefix>XXXXXX`, mode 0700. */
   mkdtemp(prefix: string): Promise<string>;
   copyDir(src: string, dst: string): Promise<void>;
+  /** rename(2): atomic; fails when `to` is a directory that is not empty. */
+  rename(from: string, to: string): Promise<void>;
 }
 
 // ---- Cloudflare ---------------------------------------------------------------------------------------------------
@@ -219,6 +221,13 @@ export interface ClaudeCli {
   /** `claude setup-token`, attached to the terminal (the owner finishes in the browser). */
   setupToken(): Promise<void>;
 }
+/** The owner's npm, for the ACP adapter's lockfile install (agents.md §2.1). */
+export interface Npm {
+  /** Absolute path of `npm` on PATH, or null. */
+  which(): Promise<string | null>;
+  /** Runs npm with exactly `env` as its environment. */
+  run(args: readonly string[], opts: { env: Record<string, string>; cwd: string; timeoutMs: number }): Promise<ExecResult>;
+}
 export interface GoBuilder {
   /** Builds `./cmd/lunafold` in `<repoRoot>/app` into `out` (dev mode). */
   buildLaptopBinary(repoRoot: string, out: string): Promise<void>;
@@ -295,6 +304,7 @@ export interface Io {
   ssh: Ssh;
   gh: Gh;
   claude: ClaudeCli;
+  npm: Npm;
   go: GoBuilder;
   downloader: Downloader;
   prompt: Prompter;

@@ -42,6 +42,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
 | `logs/daemon.log` | A3 | JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept. |
 | `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. |
+| `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
 | `setup-state.json` | C2 | Non-secret progress of `npx lunafold init` for idempotent re-runs (setup.md not needed: fields are private to C2). |
 | `machine-setup.sh` | owner | Optional script run on the cloud machine at first boot (agents.md §5, machine.md §1.7). |
 | `machine.env` | C2 | Own-machine mode only, on the remote host, mode 0600 (machine.md §6). Never on the laptop. |
@@ -264,6 +265,7 @@ Stored in the DO; read with `GET /v1/settings`, changed with `PATCH /v1/settings
 | Fly app secrets | Fly | `LUNAFOLD_MACHINE_TOKEN`, exactly one agent credential, `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. |
 | Own machine: container `lunafold-machine` | owner's Linux host | machine.md §6. |
 | `~/.lunafold/config.json` | laptop | §1. |
+| ACP adapter `~/.lunafold/agents/claude-agent-acp/<claudeAgentAcpVersion>/` | laptop | agents.md §2.1 (D-111); about 80 MB. |
 | Keychain items | laptop | §2. |
 | launchd agent `~/Library/LaunchAgents/com.github.hazemdawahi.lunafold.plist` | laptop | Label `com.github.hazemdawahi.lunafold`; runs `lunafold daemon`; `KeepAlive` true; logs to `~/.lunafold/logs/`; `EnvironmentVariables`: `PATH` = `~/.lunafold/bin` followed by the owner's `PATH` at setup time (the daemon finds `claude` and `node` through it), and `CLAUDE_CONFIG_DIR` when the owner has it set. |
 | Claude Code hooks | `~/.claude/settings.json` | agents.md §4.2. |

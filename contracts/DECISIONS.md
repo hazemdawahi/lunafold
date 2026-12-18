@@ -584,3 +584,23 @@ Inputs: the owner's decision that the published machine image carries no Anthrop
   about 11 minutes of it (idle exit); a machine that has not yet reached npm fails sessions with `install_failed`
   until it does. The image shrinks from 1.94 GB to 1.51 GB (0.66 to 0.48 GB compressed, linux/arm64). Source: owner
   decision; machine.md §1.1, §1.7, §3.3; agents.md §2.1.
+
+## 17. The ACP adapter on the laptop (2026-12-18)
+
+Inputs: the owner's test runbook, which found that nothing installed the adapter on the Mac.
+
+- **D-111 Setup installs the ACP adapter on the laptop from the machine's lockfile.** Every setup run installs it,
+  before the router step, into `~/.lunafold/agents/claude-agent-acp/<claudeAgentAcpVersion>/`, where the daemon starts
+  it, from `machine/acp/` (shipped in the npm package as `assets/acp/`; dev mode reads the checkout's) with the
+  runner's `npm ci` flags, into a temporary folder that is checked, marked last with the lockfile's SHA-256 and renamed
+  into place. A tree whose marker matches is kept; another is replaced once the new one is complete, so a failed
+  install keeps the old one. Without the lockfile, npm or the registry, setup warns and goes on; doctor's fix is to run
+  setup again. Uninstall removes `~/.lunafold/agents/` (`--purge` all of `~/.lunafold`); older versions stay until
+  then. `--omit=optional` leaves out the Agent SDK's own `claude`: the daemon always passes the owner's Claude Code in
+  `CLAUDE_CODE_EXECUTABLE`, which the adapter runs. **Deviation:** agents.md §2.1 before this decision (`lunafold`
+  would run `npm install` of the package spec); no code installed it, so sessions started from the phone and those
+  back from the machine failed on the Mac ("Claude failed to start."), and doctor's fix ("Run lunafold setup") did not
+  help. Why: one lockfile gives both sides the same tree, checked against its integrity hashes with no install
+  scripts; setup itself runs from npm (`npx`), so npm and the registry work when it runs, and re-running it is safe.
+  Cost: a download of about 12 MB (3 s on the owner's network) and 80 MB on disk. Source: agents.md §2.1; machine.md
+  §1.7; config.md §1, §7.

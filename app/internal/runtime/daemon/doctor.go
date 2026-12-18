@@ -18,6 +18,9 @@ const nodeMinVersion = "22.19.0"
 // doctorStepTimeout bounds each external probe.
 const doctorStepTimeout = 10 * time.Second
 
+// adapterFix: setup installs the pinned adapter on the laptop (agents.md §2.1, D-111); `lunafold setup` runs it again.
+const adapterFix = "re-run setup (lunafold setup): it installs @agentclientprotocol/claude-agent-acp@" + contract.ClaudeAgentAcpVersion + " with npm"
+
 // DoctorProbes run external programs for `lunafold doctor`; tests replace them.
 type DoctorProbes struct {
 	// Command runs name with args and returns its stdout (node --version).
@@ -146,9 +149,9 @@ func agentChecks(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 	if err == nil {
 		switch {
 		case st.AdapterVersion == nil:
-			add("adapter", false, "error", "the ACP adapter is not installed", "lunafold setup installs @agentclientprotocol/claude-agent-acp@"+contract.ClaudeAgentAcpVersion)
+			add("adapter", false, "error", "the ACP adapter is not installed", adapterFix)
 		case firstField(*st.AdapterVersion) != contract.ClaudeAgentAcpVersion:
-			add("adapter", false, "warn", "the ACP adapter is "+*st.AdapterVersion+", not the pinned "+contract.ClaudeAgentAcpVersion, "reinstall Lunafold")
+			add("adapter", false, "warn", "the ACP adapter is "+*st.AdapterVersion+", not the pinned "+contract.ClaudeAgentAcpVersion, adapterFix)
 		default:
 			add("adapter", true, "info", "ACP adapter "+contract.ClaudeAgentAcpVersion, "")
 		}

@@ -12,7 +12,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   checkPlatform(ctx);
   const state = await loadState(io.fs, paths.state).catch(() => null);
   io.out.step("Remove Lunafold from this Mac");
-  const what = opts.purge ? "the daemon, the hooks, the binary and all of ~/.lunafold" : "the daemon, the hooks and the binary";
+  const what = opts.purge ? "the daemon, the hooks, the binary and all of ~/.lunafold" : "the daemon, the hooks, the binary and Claude's ACP adapter";
   if (!(await io.prompt.confirm(`Remove ${what}? Your folder and the cloud copy stay.`, false))) return;
 
   await io.launchd.bootout(LAUNCHD_LABEL);
@@ -28,8 +28,13 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
     }
   }
   await io.fs.remove(paths.binDir);
+  await io.fs.remove(paths.agentsDir);
   if (opts.purge) await io.fs.remove(paths.dir);
-  io.out.success(opts.purge ? "Removed ~/.lunafold." : "Removed ~/.lunafold/bin (config.json and setup-state.json stay; --purge removes them).");
+  io.out.success(
+    opts.purge
+      ? "Removed ~/.lunafold."
+      : "Removed ~/.lunafold/bin and ~/.lunafold/agents (Claude's ACP adapter). The rest of ~/.lunafold stays: config.json, setup-state.json, the daemon's state and logs; --purge removes them.",
+  );
   const pathLine = state?.pathLine;
   for (const profile of new Set([...(pathLine ? [pathLine.profile] : []), ...profiles(io.sys.home, io.sys.env)])) {
     const shown = tilde(io.sys.home, profile);

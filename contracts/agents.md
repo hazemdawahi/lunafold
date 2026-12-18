@@ -38,11 +38,20 @@ adapter may assume Claude.
   → `dist/index.js`, Node ≥ 22 (Lunafold requires Node ≥ 22.19 everywhere). Its tree (the adapter,
   `@agentclientprotocol/sdk` 2.15.0, `@anthropic-ai/claude-agent-sdk` 0.3.347, `diff` 9.0.0, `zod` 4.6.7) declares no
   install scripts (`npm view`, 2026-12-16).
-- Laptop: `lunafold` installs it into `~/.lunafold/agents/claude-agent-acp/0.118.1/` with
-  `npm install --prefix <dir> --omit=optional --ignore-scripts @agentclientprotocol/claude-agent-acp@0.118.1`
-  (`--omit=optional` skips the SDK's own ~313 MB `claude` binary). Machine: the image carries only the committed
-  lockfile (`machine/acp/`, DECISIONS.md D-110); the runner installs it from its first start on with `npm ci
-  --ignore-scripts --omit=optional` into `<LUNAFOLD_DATA>/acp/0.118.1/` (machine.md §1.7).
+- Both sides install it from one committed lockfile, `machine/acp/` (`package.json` and `package-lock.json`: the
+  pinned version and every package's integrity hash), with the same `npm ci --omit=dev --no-audit --no-fund
+  --userconfig /dev/null --globalconfig <empty file> --ignore-scripts --omit=optional --prefix <tree>`
+  (`--omit=optional` skips the SDK's own ~313 MB `claude` binaries), into a temporary folder that gets the marker
+  `.lunafold-install` (`lockfile sha256:<hex>`) last and is then renamed into place. A tree whose marker matches the
+  lockfile is kept; any other is replaced.
+  - Laptop (DECISIONS.md D-111): setup (`npx lunafold@<version> init`, which `lunafold setup` runs) installs it in
+    every run, before the router step, into `~/.lunafold/agents/claude-agent-acp/0.118.1/` (about 80 MB), from the
+    copy it ships as `assets/acp/` (dev mode: the checkout's `machine/acp/`), with the owner's `npm`, under setup's
+    lock, within `claudeInstallTimeoutMs`; npm's environment is only `PATH`, `HOME` and a temporary cache. Without the
+    lockfile, npm or the registry, it warns and goes on, and doctor's fix is to run setup again. A failed install keeps
+    the tree that was there. Uninstall removes `~/.lunafold/agents/`; other versions stay until then.
+  - Machine: the image carries only the lockfile (`/opt/lunafold/acp/`, D-110); the runner installs it from its first
+    start on into `<LUNAFOLD_DATA>/acp/0.118.1/`, under the volume's install lock (machine.md §1.7).
 - The Claude CLI is never the SDK's bundled one: `CLAUDE_CODE_EXECUTABLE` always points at the installed `claude`
   (laptop: `agents.claude.executable` or the first `claude` on `PATH`, resolved with `realpath`; machine: machine.md §1.7).
   Its version must be ≥ `claudeCodeMinVersion` (adapter requirement) or the runner refuses to start it

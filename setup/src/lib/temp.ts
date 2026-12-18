@@ -8,6 +8,7 @@ export const TEMP_PREFIXES = {
   deploy: "lunafold-deploy-",
   wrangler: "lunafold-wrangler-",
   download: "lunafold-download-",
+  npm: "lunafold-npm-",
 } as const;
 
 const live = new Set<string>();

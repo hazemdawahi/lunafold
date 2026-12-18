@@ -13,6 +13,10 @@ import (
 // nodeMinVersion is the Node.js floor of the doctor check (agents.md §4.6: "Node ≥ 22.19").
 const nodeMinVersion = "22.19.0"
 
+// adapterFix is doctor's fix for a missing adapter: setup installs it on the laptop (agents.md §2.1, D-111), and
+// `lunafold setup` runs this version's setup again.
+const adapterFix = "Re-run setup (\"lunafold setup\"): it installs the adapter with npm from registry.npmjs.org."
+
 // DoctorChecks are the agent part of `lunafold doctor` that the adapter can answer (agents.md
 // §4.6): the hook checks (laptop), claude found at claudeCodeMinVersion or later, claude-agent-acp
 // installed at the pin, Node.js at 22.19 or later, and the npm globals left out of the tool
@@ -48,7 +52,7 @@ func (a *Adapter) DoctorChecks(ctx context.Context) []contract.DoctorCheck {
 		check("claude_agent_acp", true, "info", "claude-agent-acp "+p.Version+".", "")
 	} else {
 		check("claude_agent_acp", false, "error", "claude-agent-acp "+contract.ClaudeAgentAcpVersion+" is not installed at "+
-			a.opts.AdapterPrefix+".", "Run \"lunafold setup\" to install it.")
+			a.opts.AdapterPrefix+".", adapterFix)
 	}
 	if out, err := a.toolOutput(ctx, "node", "--version"); err != nil {
 		check("node_version", false, "error", "Node.js was not found.", "Install Node.js "+nodeMinVersion+" or later.")

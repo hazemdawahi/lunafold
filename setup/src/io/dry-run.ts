@@ -70,6 +70,9 @@ export function dryRunIo(real: Io): Io {
       async copyDir(src, dst) {
         would(`copy ${src} to ${dst}`);
       },
+      async rename(from, to) {
+        would(`rename ${from} to ${to}`);
+      },
     },
     wrangler: () => ({
       whoami: async () => ({ loggedIn: true, email: "you@example.com", accounts: [{ id: DRY_ACCOUNT, name: "Your account" }] }),
@@ -225,6 +228,10 @@ export function dryRunIo(real: Io): Io {
     ssh: { runScript: async (h, s) => (would(`run the install script on ${h} over SSH (${s.split("\n").length} lines on stdin)`), { code: 0, stdout: "", stderr: "" }) },
     gh: { available: async () => false, authenticated: async () => false, attestationVerify: async () => ({ ok: true, output: "" }) },
     claude: { available: async () => false, setupToken: async () => would("run `claude setup-token`") },
+    npm: {
+      which: () => real.npm.which(),
+      run: async (args) => (would(`run \`npm ${args.join(" ")}\``), { code: 0, stdout: "", stderr: "" }),
+    },
     go: { buildLaptopBinary: async (r) => would(`go build ./cmd/lunafold in ${r}/app`) },
     downloader: { download: async (u) => (would(`download ${u}`), new Uint8Array()) },
     prompt: dryPrompter(out),
