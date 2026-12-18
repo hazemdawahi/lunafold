@@ -82,18 +82,27 @@ func (e *engine) ensureRoot() error {
 
 // volume is a filesystem mounted below the space root: its mount point relative to the root,
 // whether it folds names (true when it does not say), and its type ("apfs", "hfs", …; "" off macOS).
+// probe, when set, answers fold instead (macOS: asked once per mount, off the engine goroutine).
 type volume struct {
-	dir  string
-	fold bool
-	kind string
+	dir   string
+	fold  bool
+	kind  string
+	probe func() bool
 }
 
 // checkVolumes widens the path rules' fold to the volumes mounted below the root: an HFS+ or exFAT
 // volume mounted at a folder of the space opens names the root's fold keeps apart, so the whole
-// space then folds like the widest of them (D-125). Mounts come and go: every step looks again.
+// space then folds like the widest of them (D-125). Mounts come and go: every step looks again. A
+// volume in a folder both directions' rules ignore is not asked: nothing syncs there.
 func (e *engine) checkVolumes() {
 	fold, wide, at := false, false, ""
 	for _, v := range e.volumes(e.fs.root) {
+		if v.probe != nil {
+			if e.rules != nil && e.upRules.decide(v.dir, true).excluded && e.downRules.decide(v.dir, true).excluded {
+				continue
+			}
+			v.fold = v.probe()
+		}
 		if v.fold {
 			fold, wide, at = true, wide || v.kind != "apfs", v.dir
 		}
@@ -290,8 +299,11 @@ func (v *ruleView) frame(dir string) (f *frame, excluded bool) {
 }
 
 // childFrame adds dir's rule files to parent. names, when known, lists dir's entries so absent rule
-// files are not read.
+// files are not read; else heldNames looks them up.
 func (v *ruleView) childFrame(parent *frame, dir string, names map[string]bool) *frame {
+	if names == nil {
+		names = v.e.heldNames(dir, gitignoreName, lunafoldignoreName, ".git")
+	}
 	read := func(name string) []byte {
 		first := name
 		if i := strings.IndexByte(name, '/'); i >= 0 {
@@ -318,6 +330,26 @@ func (v *ruleView) decide(p string, isDir bool) decision {
 		return decision{excluded: true, reason: "parent"}
 	}
 	return v.e.rules.decide(f, p, isDir)
+}
+
+// heldNames reports which of names the local folder of dir holds byte for byte. A disk that folds
+// names opens ".gitignore" for a ".GITIGNORE", which is not a rule file (state.md §10.1).
+func (e *engine) heldNames(dir string, names ...string) map[string]bool {
+	held := map[string]bool{}
+	if e.fs == nil {
+		return held
+	}
+	fd, err := e.fs.openDir(e.localPath(dir), false)
+	if err != nil {
+		return held
+	}
+	defer unix.Close(fd)
+	for _, n := range names {
+		if st, err := statAt(fd, n); err == nil && st.Kind != kindNone {
+			held[n], _, _ = findName(fd, n)
+		}
+	}
+	return held
 }
 
 // ruleData reads a rule file: a laptop's own copy for uploads when one is kept, else the disk.

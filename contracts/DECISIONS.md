@@ -669,19 +669,25 @@ Inputs: a probe on macOS 27.0.1 (APFS, case-insensitive Data volume) that create
   of the path or deleted its copy. A held entry of another kind than the one put back (a machine's folder over the
   laptop's file) is deleted first, recursively and in a commit of its own, once the history shows the version to
   restore; the commits get no conflict copies or retries, and a reject the router refuses keeps the review, held as a
-  delete with the version still to restore when the restore failed after the delete (state.md §10.4). A held change
-  older than a version applied at its path since (a stepped-up web edit) is dropped: reject could never commit over it,
+  delete with the version still to restore when the restore failed after the delete (state.md §10.4); a newer held
+  change keeps that version, and the next reject deletes the change, then restores. A held change older than a version
+  applied or skipped at its path since (a stepped-up web edit or delete) is dropped: reject could never commit over it,
   and accept would write it over the newer version. A laptop's own copy of a rule file governs its uploads under every
   name the disk opens the folder by: a scan that reaches `ios/` as `ioſ/`, or as `IOS/` in a case-sensitive space,
   reads the laptop's own `ios/.gitignore` (state.md §10.1). A remote file or folder under a folder the disk holds under
   a name the space keeps apart (`ioſ/.gitignore`, or `IOS/.gitignore` in a case-sensitive space, where the disk has
   `ios/`) is not materialized (`unsafe_path`, rule `name_collision`, as D-113 for the path itself): written there, a
   machine's rule file would be the laptop's own `ios/.gitignore`, read and uploaded by its scans unreviewed (state.md
-  §8.1). A scan of a case-insensitive space on a case-sensitive disk renames no case variant that stays local
+  §8.1). Nor is a remote folder the disk holds under such a name (`ioſ/` where the disk has `ios/`) recorded: its
+  delete would remove `ios/`. A rule file counts only under its exact name: a scan reads `.gitignore` only where the
+  folder holds that name, not a machine's `.GITIGNORE` the disk opens for it (state.md §10.1). A scan of a
+  case-insensitive space on a case-sensitive disk renames no case variant that stays local
   into a conflict copy (state.md §5.3). A volume that folds names mounted at a folder of the space widens the fold of
   the whole space to the widest of the root's disk and those volumes (macOS: `getfsstat`, then the volume's `pathconf`
-  and type, once per mount; Linux: `vfat`, `msdos`, `exfat`, `hfsplus`, `cifs` and `smb3` mounts in
-  `/proc/self/mountinfo`), checked every round. Off macOS a device detects the fold with a temp file
+  and type, `pathconf` once per mount and off the engine goroutine: a mount that has not answered within 50 ms counts
+  as folding until it does, and one in a folder the rules of both directions ignore is not asked; Linux: `vfat`,
+  `msdos`, `exfat`, `hfsplus`, `cifs` and `smb3` mounts in `/proc/self/mountinfo`), checked every round.
+  Off macOS a device detects the fold with a temp file
   (`.lunafold-tmp-…`) made in the root and looked up with its ASCII letters' case swapped (ext4 and f2fs fold per
   folder, and a root that is a mount point is not on its parent's volume: measured on a case-sensitive APFS image
   mounted in a folding folder, the root's name in its parent said "folds", the temp file did not). The keyed ignore
@@ -697,9 +703,18 @@ Inputs: a probe on macOS 27.0.1 (APFS, case-insensitive Data volume) that create
   capitals) cost 20% more than under the same file lowercased; a re-review then found that a machine's `ioſ/.gitignore`
   (`IOS/.gitignore` in a case-sensitive space) landed as the laptop's `ios/.gitignore` and uploaded a file the laptop
   ignores, that a restore failing after the delete left the path with no review, and that a held version older than a
-  web edit kept the review forever (reject refused) or replaced the newer version (accept). Cost (this Mac, GOMAXPROCS=4, medians of 3 interleaved
-  runs): that rescan 265 → 233 ms (221 ms with the file lowercased); names with capitals keep the keyed pass (266 ms,
-  +21%); a second laptop joining with 2,000 differing files in one folder spends 0.80 s of CPU naming its conflict
+  web edit kept the review forever (reject refused) or replaced the newer version (accept); an adversarial check of
+  that repair found that a machine's `newdir/.GITIGNORE` re-included, for incremental scans, a file the laptop's
+  `.gitignore` ignores (on main too), that a newer delete left the held change, that a newer held change lost the
+  version to restore (the next reject deleted the shared `.claude/settings.json`), and that a machine's `ioſ/` was
+  recorded as the laptop's `ios/`, so its delete removed it; a second re-review found that each mount's first
+  `pathconf` ran on the engine goroutine. It also found that a folder renamed while a machine's edit of its rule file
+  was held let that edit govern uploads. The fix for that was withdrawn. It matched a rule file's own copy by base name
+  and content, so unrelated rule files matched: an owner's `web/.gitignore` with the held version's content was read
+  as the own copy and let a file it ignores upload, and reject rewrote or deleted it. Cost (this Mac, GOMAXPROCS=4,
+  medians of 3 interleaved runs): that rescan 265 → 233 ms (221 ms with the file lowercased); names with capitals keep
+  the keyed pass (266 ms, +21%); a second laptop joining with 2,000 differing files in one folder spends 0.80 s of CPU
+  naming its conflict
   copies instead of 1.31 s (each folder is read up to the name, still quadratic in one folder); on a disk that folds
   names every remote file or folder applied walks its parent folders, so a second laptop joining a space of 2,000
   files takes 8.9 s instead of 8.4 s with them in one folder and 9.2 s instead of 8.6 s with each in a folder of its
@@ -707,11 +722,17 @@ Inputs: a probe on macOS 27.0.1 (APFS, case-insensitive Data volume) that create
   files keep matching on the disk's key (D-114), as git does on macOS (`core.ignorecase`), and the alias rules need it;
   after an upgrade, synced paths that only the key excludes (`Build/` under `build/`) stop syncing from the Mac and stay
   in the space, as after a rule edit, without a warning. Residual risk: a mount the root's real path does not prefix
-  (another spelling of the path), Linux FUSE mounts and folders casefolded below the root are not seen; a folder
-  renamed (`ios` to `iOS` or `ios2`) while a machine's edit of its rule file is held is governed by the machine's
-  version until the owner reviews it (so on main before D-112); a mount below the root that gives no `pathconf` answer
-  counts as folding (a false positive for NFS or FUSE), and the first `pathconf` of each mount runs on the engine
-  goroutine. Source: state.md §5.3, §10.1, §10.4; files-api.md §8.4.
+  (another spelling of the path), Linux FUSE mounts and folders casefolded below the root are not seen; a mount below
+  the root that gives no `pathconf` answer, or none within 50 ms, counts as folding (a false positive for NFS or FUSE).
+  A laptop's own copy of a rule file stays under the rule file's path. When the owner renames a folder (`ios` to
+  `ios2`, or to `iOS`) while a machine's edit of its rule file is held, the rule file under the new name holds the
+  machine's version and governs that folder's uploads: a file only the own copy ignores is uploaded. A rename or a
+  delete of the folder usually commits as one recursive delete of it. That keeps the own copy and the review under the
+  old path. A commit of the rule file's own delete would end them. After a rename to another name or a delete, a rule
+  file the owner writes at the old path is read as the old own copy until it is committed, so a file it ignores that
+  the same round uploads reaches the space. An edit of the rule file while the review waits does the same. After such
+  a rename or delete, reject writes the own copy at the old path and makes the folder again. Source: state.md §5.3,
+  §10.1, §10.4; files-api.md §8.4.
 
 ## 19. The return into a wrapped terminal (2026-12-18)
 

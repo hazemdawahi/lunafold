@@ -223,7 +223,9 @@ name) and mapping `ı` to `i`; so on exFAT U+F029 `mcp` U+F029 `json` is `.mcp.j
 redaction match the never-synced list as spelled, on fold(path) and on the APFS key (`IsNeverSyncedHere`). The router
 keeps fold(path); a laptop holds the changes that leaves unchecked (§10.4). A volume that folds names mounted at a
 folder of the space counts as the local disk for the whole space: a device applies these rules, and the ignore files'
-key (§10.1), as on the widest of the root's disk and those volumes (D-125).
+key (§10.1), as on the widest of the root's disk and those volumes (D-125). macOS asks each mount once, off the sync
+loop: one that has not answered within 50 ms (a network volume whose server is gone) counts as folding until it
+does, and one in a folder the rules of both directions ignore is not asked.
 
 ### 5.4 Parents and safe materialization (SEC-9)
 
@@ -331,7 +333,8 @@ for a secret (§10.3), or a folder holding such an entry other than a built-in d
 would delete the other path everywhere or take the entry out of the rule that keeps it local (D-113). Nor does it write a
 remote file or folder into a folder its disk holds under such a name (`ioſ/.gitignore`, or `IOS/.gitignore` in a
 case-sensitive space, where the disk has `ios/`; rule `name_collision`): it would become an entry of that other folder,
-a rule file there the laptop's own (§10.1, D-125). The remote change
+a rule file there the laptop's own (§10.1, D-125). Nor does it take such a folder for a remote folder (`ioſ/` where
+the disk has `ios/`; rule `name_collision`): the remote delete would remove `ios/` (D-125). The remote change
 is then not materialized: the device reports `unsafe_path {path, rule}`, AppliedSeq moves past it, and full rescans try
 it again. A name the local disk refuses for good (EILSEQ, ENAMETOOLONG) is handled the same way, rule `disk_refused`.
 
@@ -428,7 +431,11 @@ laptop evaluates the rule files (`.gitignore`, `.lunafoldignore`, `.git/info/exc
 itself: a rule-file change from another principal applies to downloads at once and to uploads only after
 `lunafold review` accepts it (same queue as §10.4, SEC-7). On a disk that folds names that own copy also governs the
 folder under every name the disk opens it by (`ioſ/` or, in a case-sensitive space, `IOS/` for `ios/`), and a rule file
-another principal writes under such a name is not materialized (§8.1, D-125).
+another principal writes under such a name is not materialized (§8.1, D-125). A rule file counts only under its exact
+name: a `.GITIGNORE`, which such a disk opens for `.gitignore`, governs nothing (D-125). The own copy stays under the
+rule file's path. Residual risk (D-125): it does not follow a folder the owner renames, recases or deletes while the
+change waits. Uploads from the folder under its new name follow the other principal's version. After a rename to
+another name or a delete, a rule file written again at the old path is read as the old own copy until it is committed.
 
 On a disk that folds names (§5.3) a device also matches the ignore files on the disk's key: a path is excluded when its
 key matches a pattern's key, because the disk opens it as a path the pattern excludes (`Secrets/`, and on APFS
@@ -492,8 +499,9 @@ version the laptop last applied (files-api.md §8.4), as when the laptop keeps i
 deletes the held version when the laptop had no version of the path (it may hold the path under another name of the
 space) or deleted its copy. A held entry of another kind than the one put back (a machine's folder over the laptop's
 file) is deleted first; a reject the router refuses stays pending, and when the restore fails after that delete the
-review stays, held as a delete, and the next reject restores. A held change older than a version applied at its path
-since (a stepped-up web edit) is dropped from the queue (D-125). Accept is refused (`409 conflict`, rule
+review stays, held as a delete, and the next reject restores (a newer held change keeps that version to restore: the
+reject deletes the change, then restores). A held change older than a version applied or skipped at its path since (a
+stepped-up web edit or delete) is dropped from the queue (D-125). Accept is refused (`409 conflict`, rule
 `name_collision`) when the disk holds the path under another name of the space, which the write would overwrite. Changes
 from laptops, and stepped-up web sessions' changes to paths the router protects (owner actions), apply normally on every
 device. The git-authority rule (§12.3) applies to the non-protected `.git` files only. Residual risk, documented in
