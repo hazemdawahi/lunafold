@@ -49,6 +49,9 @@ export function dryRunIo(real: Io): Io {
       async writeFileAtomic(path, _data, mode) {
         would(`write ${path} (mode ${mode.toString(8)})`);
       },
+      async writeInPlace(path) {
+        would(`write ${path}`);
+      },
       async createExclusive(path) {
         would(`create ${path}`);
         return true;

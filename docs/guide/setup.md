@@ -48,8 +48,10 @@ npx lunafold@<version> init
 7. **Optional: an app password** for a WebDAV file app. Setup shows the address, the user name `lunafold` and the
    password (once).
 
-At the end, setup signs out of the Wrangler login it made, unless you choose to stay signed in, and runs
-`lunafold doctor`.
+At the end, unless `~/.lunafold/bin` is on your `PATH` already, setup offers to put the `lunafold` command there: it
+adds one line, marked `# added by lunafold setup`, to your shell profile (`~/.zprofile` for zsh, or the one in
+`$ZDOTDIR`; for bash the profile a login shell reads). Then it signs out of the Wrangler login it made, unless you
+choose to stay signed in, and runs `lunafold doctor`.
 
 ## Run it again
 
@@ -72,4 +74,5 @@ is done.
 
 - `npx lunafold@<version> init --recover` takes the deployment back after lost passkeys or a suspected takeover.
   Every earlier device token, web session and app password stops working.
-- `npx lunafold@<version> uninstall [--purge]` removes Lunafold from the Mac.
+- `npx lunafold@<version> uninstall [--purge]` removes Lunafold from the Mac, including the line setup added to your
+  shell profile (a profile setup created for it goes too).

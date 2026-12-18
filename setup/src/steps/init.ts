@@ -8,7 +8,7 @@ import { bucket } from "./bucket.ts";
 import { cloudflareSignIn, spendingLimits } from "./cloudflare.ts";
 import { installBinary } from "./binary.ts";
 import { alwaysUseHttps, checkRouterVersion, deployRouter, waitForRouter } from "./deploy.ts";
-import { doctor, summary, wranglerLogout } from "./finish.ts";
+import { commandOnPath, doctor, summary, wranglerLogout } from "./finish.ts";
 import { flyResources, flySecrets } from "./fly.ts";
 import { chooseFolder } from "./folder.ts";
 import { hooks, keychain, launchAgent, writeConfig } from "./laptop.ts";
@@ -73,6 +73,7 @@ export async function runInit(ctx: Ctx): Promise<void> {
     io.out.step("7. App password (optional)");
     await appPassword(ctx);
 
+    await commandOnPath(ctx);
     await wranglerLogout(ctx);
     finished = true;
     await doctor(ctx);

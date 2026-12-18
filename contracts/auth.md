@@ -85,7 +85,8 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
 - A device token authorizes only its device id; `hello.role` must equal the device kind (`4403` otherwise).
 - **Admin tokens are short-lived and never stored at rest** (SEC-5): every admin token expires `adminTokenTtlMs` after
   it was issued, cannot open WebSockets, and is used by the CLI and setup only. Bootstrap returns one, which the setup run
-  keeps in memory and drops at exit. Later CLI owner commands get one through the device-authorization flow (§4.1).
+  keeps in memory and drops at exit. Later CLI owner commands (`lunafold devices revoke`, `lunafold machine start`,
+  `stop` and `size <size>`, files-api.md §13) get one through the device-authorization flow (§4.1).
   `POST /v1/admin/rotate-token` (SHOULD) returns a new token with the same expiry and revokes the old one at once.
   Revoking a laptop device revokes the admin tokens issued to it. Admin tokens are not listed or revoked one by one
   (they live at most `adminTokenTtlMs`).

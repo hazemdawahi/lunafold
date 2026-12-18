@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmod, cp, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { type FileHandle, chmod, cp, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { FileStat, Fs } from "./types.ts";
 
@@ -68,6 +68,26 @@ export function nodeFs(): Fs {
       } catch (e) {
         if (missing(e) || (e as NodeJS.ErrnoException).code === "ENOTDIR") return null;
         throw e;
+      }
+    },
+    async writeInPlace(path, data, mode) {
+      let fh: FileHandle;
+      let created = false;
+      try {
+        fh = await open(path, "r+");
+      } catch (e) {
+        if (!missing(e)) throw e;
+        fh = await open(path, "wx", mode);
+        created = true;
+      }
+      try {
+        // Written before the truncate: a failed write leaves the new text over the old, never an emptied file.
+        await fh.writeFile(data);
+        await fh.truncate(Buffer.byteLength(data));
+        if (created) await fh.chmod(mode);
+        await fh.sync();
+      } finally {
+        await fh.close();
       }
     },
     async readdir(path) {

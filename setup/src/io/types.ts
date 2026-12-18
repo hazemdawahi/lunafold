@@ -61,6 +61,11 @@ export interface Fs {
   remove(path: string): Promise<void>;
   /** Follows symlinks; null when missing. */
   stat(path: string): Promise<FileStat | null>;
+  /**
+   * Writes the file itself, through a symlink, so it keeps its owner, mode and hard links; a file this user may not
+   * write fails (EACCES). A missing file is created with `mode`.
+   */
+  writeInPlace(path: string, data: string, mode: number): Promise<void>;
   readdir(path: string): Promise<string[]>;
   /** A fresh directory `<prefix>XXXXXX`, mode 0700. */
   mkdtemp(prefix: string): Promise<string>;

@@ -71,7 +71,7 @@ func (r *rig) env(stdin string, args ...string) (Env, *bytes.Buffer, *bytes.Buff
 	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
 	return Env{Args: args, Stdin: strings.NewReader(stdin), Stdout: out, Stderr: errOut, Home: r.home, Version: "0.1.0",
 		Executable: "/usr/local/bin/lunafold", Environ: []string{"LUNAFOLD_TEST_HOOKS=1"}, Secrets: r.secrets, Command: r.command,
-		RunInput: r.runInput, FlyAPI: r.flyAPI, Components: node.Components{
+		RunInput: r.runInput, FlyAPI: r.flyAPI, adminPoll: 5 * time.Millisecond, Components: node.Components{
 			Storage: func(node.StorageOptions) (contract.Storage, error) {
 				return fakes.NewStorage("dev_01test", "Mac", nil), nil
 			},

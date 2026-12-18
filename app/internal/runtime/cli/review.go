@@ -250,7 +250,7 @@ func runDevices(ctx context.Context, e *Env, args []string) error {
 
 // adminToken runs the device-authorization flow; the token lives only in this process's memory.
 func (e *Env) adminToken(ctx context.Context, api *routerapi.Client, purpose string) (string, error) {
-	flow := routerapi.AdminFlow{API: api, Show: func(r contract.AdminTokenRequest) {
+	flow := routerapi.AdminFlow{API: api, PollInterval: e.adminPoll, Show: func(r contract.AdminTokenRequest) {
 		fmt.Fprintf(e.Stderr, "Approve this request on a signed-in Lunafold page:\n  %s\n  code: %s\n", r.VerifyURL, r.UserCode)
 	}}
 	tok, err := flow.Run(ctx, purpose)

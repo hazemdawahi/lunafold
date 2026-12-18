@@ -220,7 +220,7 @@ Agent state lives in its own namespace (not inside the project tree), using the 
 - **cloud → laptop**: trigger = laptop back in auto mode → at the next turn end (never interrupt a running turn
   automatically); "bring back now" from the owner → cancel + continue on the laptop; mode → laptop → immediate cancel.
   The cloud flushes and releases; the laptop syncs in; the wrapped TUI restarts with `--resume` (a stale unwrapped TUI
-  is told by the hook to run `/resume`); ACP sessions resume in the daemon.
+  is told by the hook to exit and run `lunafold claude --resume <id>`, §16.9); ACP sessions resume in the daemon.
 - Machine start failure: retry with backoff (5 s, 15 s, 45 s), then paused(machine_start_failed) with a retry button.
 - Scale to zero: the runner exits after 10 min with no leases and no pending work → the Fly machine stops.
 - A phone prompt to an idle session: the DO picks the runner by mode, grants the lease, delivers the prompt.

@@ -554,6 +554,17 @@ int|null, "lastError": ErrorBody|null, "retry": { "attempt": int, "nextAt": int 
 | `POST /v1/machine/stop` | `{ "force"?: bool }` | `202 MachineStatus` (drains first, modes.md §8); `409 machine_busy` when turns run and not `force`; `409 machine_always_on` (own machine) |
 | `POST /v1/machine/resize` | `{ "size": string, "force"?: bool }` | `202 MachineStatus`; `409 machine_busy`; `422 invalid_request` (unknown or unavailable size); `501 not_supported` (own machine) |
 
+The laptop CLI has the status screen's machine card (A3). `lunafold machine [status] [--json]` and
+`lunafold machine size [--json]` (every size with CPUs, memory, the router's prices, which include the region factor,
+and why a size is unavailable) read with the laptop's device token. `lunafold machine start`, `stop [--yes]` and
+`size small|medium|large [--yes]` are owner actions: each gets an admin token through the device-authorization flow
+(auth.md §4.1), held in memory for that one command. Like the page, the CLI asks before it repeats a stop or a resize
+with `force` after `409 machine_busy`; `--yes` answers yes, and without a terminal it forces only with `--yes`. It asks
+for no approval when the device-token reads settle the command: no machine, an always-on machine (start, stop), the
+machine already in that state or size, a size the list marks unavailable, or an empty size list (own and local
+machines, whose resize the router refuses: `501 not_supported` for an own machine, `422 invalid_request` for a local
+one).
+
 Setup, which cannot wait for turns during an update, sends `stop` without `force` and on `409 machine_busy` stops the
 Fly machine through the provider; the runner's SIGTERM handling turns running turns into continuations (machine.md
 §1.5).

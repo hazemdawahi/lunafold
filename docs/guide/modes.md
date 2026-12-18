@@ -22,14 +22,21 @@ The mode never changes by itself.
 
 ## Claude Code in a terminal
 
-`lunafold claude` runs Claude Code so that a handoff can stop and restart it cleanly. Plain `claude` works too:
-Lunafold follows it through hooks. A terminal whose session moved elsewhere tells you to resume with
+`lunafold claude` runs Claude Code so that a handoff can interrupt a running turn cleanly. Plain `claude` works too:
+Lunafold follows it through hooks. A session that comes back from the cloud machine continues in Lunafold's daemon,
+not in your terminal: `lunafold claude` stops its copy of Claude Code, and a plain `claude` still open on that session
+keeps the session paused until you close it. To continue in a terminal, or when a terminal says its session moved
+elsewhere, run
 `lunafold claude --resume <sessionId>`.
 
 ## Other commands on the Mac
 
 - `lunafold status`: connection, mode, sync and held deletes
 - `lunafold sessions`: lists your sessions
+- `lunafold machine`: the cloud machine's state. `lunafold machine size` lists the sizes with their prices;
+  `lunafold machine size small|medium|large`, `lunafold machine start` and `lunafold machine stop` do what the
+  Status screen's machine card does, once you approve the request on the web page. If Claude is working, a resize or
+  stop asks first (`--yes` answers yes in scripts).
 - `lunafold review`: accept or reject the cloud machine's changes to protected files ([safety](security.md#safety))
 - `lunafold doctor`: checks the install (config, Keychain, daemon, router, hooks, Node.js, Claude Code and its
   sign-in, the ACP adapter)
