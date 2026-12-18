@@ -254,13 +254,15 @@ func (s *session) handle(ctx context.Context, name contract.WrapperEventName, da
 		var ev contract.WrapperLeaseLostEvent
 		if json.Unmarshal(data, &ev) == nil {
 			holder := ev.HolderName
-			if holder == "" {
+			if ev.Holder == "" { // no device took the session (laptop mode, D-128)
+				holder = ""
+			} else if holder == "" {
 				holder = cloudMachine
 			}
 			s.mu.Lock()
 			s.holder = &holder
 			s.mu.Unlock()
-			s.banner("Lunafold: this session moved to " + holder + "; this terminal no longer runs it.")
+			s.banner(leaseLostText(holder))
 		}
 	case contract.WrapperEventInterrupt:
 		if c := s.current(); c != nil {
@@ -317,10 +319,11 @@ func (s *session) stop(ev contract.WrapperStopEvent) {
 		}
 		say(s.o.Err, elsewhereText(here, sid))
 	default:
-		if holder == "" {
-			holder = cloudMachine
+		if holder == "" { // no device took the session (D-128): name none
+			say(s.o.Err, staleText("", sid))
+		} else {
+			say(s.o.Err, elsewhereText(holder, sid))
 		}
-		say(s.o.Err, elsewhereText(holder, sid))
 	}
 }
 

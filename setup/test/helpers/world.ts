@@ -176,6 +176,8 @@ export class World {
   browserOpened: string[] = [];
   alivePids = new Set<number>();
   env: Record<string, string | undefined> = { PATH: "/opt/homebrew/bin:/usr/bin:/bin" };
+  /** os.release(): Darwin 25 is macOS 26. */
+  osRelease = "25.2.0";
   /**
    * The fake npm: present on PATH; `npmFails` runs exit 1 with `npmError`'s output and debug log (offline: npm 10.9.4
    * without the registry), or when "timeout", after setup's timeout with none.
@@ -376,6 +378,7 @@ export class World {
         tmpdir: TMP,
         uid: 501,
         platform: "darwin",
+        osRelease: w.osRelease,
         arch: "arm64",
         hostname: "Owners-MacBook-Pro.local",
         cwd: FOLDER,

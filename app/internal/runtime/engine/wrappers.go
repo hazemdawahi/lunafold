@@ -382,7 +382,8 @@ func (w *Wrappers) interrupt(sid string) int {
 	return w.push(sid, WrapperEvent{Name: contract.WrapperEventInterrupt, Data: contract.WrapperInterruptEvent{SessionID: sid}})
 }
 
-// onLeaseLost shows the lease_lost banner in wrapped TUIs of sid.
+// onLeaseLost shows the lease_lost banner in wrapped TUIs of sid: it names the device HolderOf
+// names, none (no holder) when HolderOf names none (D-128), the cloud machine without HolderOf.
 func (w *Wrappers) onLeaseLost(sid, reason string) {
 	if !w.attached(sid) {
 		return
@@ -390,10 +391,11 @@ func (w *Wrappers) onLeaseLost(sid, reason string) {
 	holder, name := contract.DeviceMachine, "the cloud machine"
 	if f := w.e.d.HolderOf; f != nil {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(w.e.runCtx()), 5*time.Second)
-		if k, n := f(ctx, sid); k != "" {
-			holder, name = k, n
-		}
+		holder, name = f(ctx, sid)
 		cancel()
+		if holder == "" {
+			name = ""
+		}
 	}
 	w.push(sid, WrapperEvent{Name: contract.WrapperEventLeaseLost, Data: contract.WrapperLeaseLostEvent{SessionID: sid, Holder: holder, HolderName: name, Reason: reason}})
 }

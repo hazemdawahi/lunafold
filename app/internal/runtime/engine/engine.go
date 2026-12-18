@@ -91,7 +91,8 @@ type Deps struct {
 	SetOnline func(bool)
 	// Storage fetches image prompt blocks offloaded to blobs (agents.md §2.4); nil: sent as is.
 	Storage contract.Storage
-	// HolderOf names the device now holding a session (wrapper lease_lost banner); nil: unknown.
+	// HolderOf names the device that took a session (wrapper lease_lost banner): kind "" when none
+	// did (laptop mode, D-128); nil: the banner names the cloud machine.
 	HolderOf func(ctx context.Context, sessionID string) (contract.DeviceKind, string)
 	// Warnings are this device's own warnings for device.status (mirror_unavailable, …); nil: none.
 	Warnings func() []contract.Warning
@@ -122,6 +123,7 @@ type Engine struct {
 	sentWarn  string // warningsKey of the last device.status sent
 	regSent   map[string]string
 	tuiTurns  map[string]bool
+	tuiClosed map[string]int64      // the epoch whose terminal lease terminalClosed gave back last, by session
 	hookIns   map[string]*hookInput // terminal permission prompts relayed to viewers
 }
 
@@ -139,7 +141,7 @@ func New(d Deps) *Engine {
 	}
 	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, creating: map[string]bool{}, ctx: context.Background(), awake: true,
 		answered: map[string]bool{}, startedAt: d.Clock.Now(), kickReg: make(chan struct{}, 1), kickStat: make(chan struct{}, 1),
-		regSent: map[string]string{}, tuiTurns: map[string]bool{}, hookIns: map[string]*hookInput{}}
+		regSent: map[string]string{}, tuiTurns: map[string]bool{}, tuiClosed: map[string]int64{}, hookIns: map[string]*hookInput{}}
 	e.wrappers = newWrappers(e)
 	e.register()
 	d.Leases.Watch(e.onLeaseChange)

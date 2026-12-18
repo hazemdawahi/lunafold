@@ -136,11 +136,18 @@ func TestHookDepsCarryTheTerminalChecks(t *testing.T) {
 		sid   string
 		epoch int64
 	}
-	var calls []call
+	var calls, closes []call
 	d, err := hookDeps(node.HookDeps{Adapter: ad, Wrapped: func(pid int64) bool { return pid == 7 },
-		Returning: func(sid string, epoch int64) bool { calls = append(calls, call{sid, epoch}); return epoch == 3 }})
+		Returning: func(sid string, epoch int64) bool { calls = append(calls, call{sid, epoch}); return epoch == 3 },
+		Closed:    func(sid string, epoch int64) { closes = append(closes, call{sid, epoch}) }})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if d.Closed != nil {
+		d.Closed("ses_1", 5)
+	}
+	if len(closes) != 1 || closes[0] != (call{"ses_1", 5}) {
+		t.Fatalf("terminal exit not passed on: %v", closes)
 	}
 	if d.Returning == nil || !d.Returning("ses_1", 3) || d.Returning("ses_1", 4) || len(calls) != 2 || calls[0] != (call{"ses_1", 3}) {
 		t.Fatalf("returning check not passed on: %v", calls)

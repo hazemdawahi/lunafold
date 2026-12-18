@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
-import { homedir, hostname, tmpdir } from "node:os";
+import { homedir, hostname, release, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { userAgent } from "../contract.ts";
 import { cloudflareApi } from "./cloudflare-api.ts";
@@ -56,6 +56,7 @@ export function realIo(version: string): Io {
       tmpdir: tmpdir(),
       uid,
       platform: process.platform,
+      osRelease: release(),
       arch,
       hostname: hostname(),
       cwd: process.cwd(),

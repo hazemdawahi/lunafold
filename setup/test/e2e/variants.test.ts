@@ -329,23 +329,25 @@ describe("other options", () => {
 
 describe("the lunafold command on PATH", () => {
   const line = 'export PATH="$HOME/.lunafold/bin:$PATH" # added by lunafold setup';
-  const zshQuestion = "Add ~/.lunafold/bin to your PATH in ~/.zprofile, so the `lunafold` command works in new terminals?";
-  const askedPath = (w: World) => w.prompt.asked.filter((q) => q.includes("to your PATH"));
+  const askedPath = (w: World) => w.prompt.asked.filter((q) => q.includes("PATH"));
 
-  it("zsh: asks, adds one marked line to ~/.zprofile and says a new terminal has it; uninstall removes just that line", async () => {
+  // D-126: no question; one line names the file and how to undo it.
+  it("zsh: adds one marked line to ~/.zprofile without asking and names the file and the undo; uninstall removes just that line", async () => {
     const w = freshFlyAnswers(new World());
     w.env.SHELL = "/bin/zsh";
     w.fs.writeSync(`${HOME}/.zprofile`, 'eval "$(/opt/homebrew/bin/brew shellenv)"\n', 0o600);
     await w.init();
-    expect(askedPath(w)).toEqual([zshQuestion]);
+    expect(askedPath(w)).toEqual([]);
     expect(w.fs.text(`${HOME}/.zprofile`)).toBe(`eval "$(/opt/homebrew/bin/brew shellenv)"\n${line}\n`);
     expect(w.fs.files.get(`${HOME}/.zprofile`)?.mode).toBe(0o600);
     expect(w.fs.files.has(`${HOME}/.zshrc`)).toBe(false);
-    expect(w.output()).toContain(`Added this line to ~/.zprofile:\n  ${line}\nNew terminals find the \`lunafold\` command`);
+    expect(w.out).toContain(
+      'ok Added ~/.lunafold/bin to your PATH in ~/.zprofile with a line marked "# added by lunafold setup" (uninstall removes it): open a new terminal to use the `lunafold` command.',
+    );
     // A re-run in the same terminal (its PATH predates the line) adds nothing and asks nothing.
     const before = w.out.length;
     await w.init();
-    expect(askedPath(w)).toEqual([zshQuestion]);
+    expect(askedPath(w)).toEqual([]);
     expect(w.fs.text(`${HOME}/.zprofile`)).toBe(`eval "$(/opt/homebrew/bin/brew shellenv)"\n${line}\n`);
     expect(w.out.slice(before).join("\n")).toContain("~/.zprofile puts ~/.lunafold/bin on your PATH: open a new terminal to use the `lunafold` command.");
     w.prompt.on(/^Remove /, true);
@@ -354,14 +356,44 @@ describe("the lunafold command on PATH", () => {
     expect(w.output()).toContain("Removed the PATH line setup added to ~/.zprofile.");
   });
 
-  it("no: the profile stays as it is and setup prints the line to add", async () => {
+  it("--no-modify-path: the profile stays as it is and setup prints the line to add", async () => {
     const w = freshFlyAnswers(new World());
     w.env.SHELL = "/bin/zsh";
-    w.prompt.on(/to your PATH/, false);
-    await w.init();
-    expect(askedPath(w)).toEqual([zshQuestion]);
+    await w.init(["--no-modify-path"]);
+    expect(askedPath(w)).toEqual([]);
     expect(w.fs.files.has(`${HOME}/.zprofile`)).toBe(false);
+    expect(w.state()?.pathLine).toBeUndefined();
     expect(w.output()).toContain('To use the `lunafold` command, add this line to ~/.zprofile:\n  export PATH="$HOME/.lunafold/bin:$PATH"');
+    // setup-state.json keeps the choice: a later plain init prints the line again and writes nothing.
+    expect(w.state()?.noModifyPath).toBe(true);
+    const before = w.out.length;
+    await w.init();
+    expect(w.fs.files.has(`${HOME}/.zprofile`)).toBe(false);
+    expect(w.out.slice(before).join("\n")).toContain('add this line to ~/.zprofile:\n  export PATH="$HOME/.lunafold/bin:$PATH"');
+  });
+
+  it("a marked line the owner commented out is the owner's choice: setup adds nothing", async () => {
+    const w = freshFlyAnswers(new World());
+    w.env.SHELL = "/bin/zsh";
+    w.fs.writeSync(`${HOME}/.zprofile`, `# ${line}\n`);
+    await w.init();
+    expect(w.fs.text(`${HOME}/.zprofile`)).toBe(`# ${line}\n`);
+    expect(w.output()).toContain("~/.zprofile has setup's PATH line commented out");
+  });
+
+  it("init --dry-run says what it would add, not that it added it", async () => {
+    const w = freshFlyAnswers(new World());
+    w.env.SHELL = "/bin/zsh";
+    await w.init(["--dry-run"]);
+    expect(w.fs.files.has(`${HOME}/.zprofile`)).toBe(false);
+    expect(w.output()).not.toContain("Added ~/.lunafold/bin");
+    expect(w.output()).toContain(`Would add this line to ~/.zprofile:\n  ${line}`);
+  });
+
+  it("refuses a Mac older than macOS 13 (Darwin 22)", async () => {
+    const w = freshFlyAnswers(new World());
+    w.osRelease = "21.6.0";
+    await expect(w.init()).rejects.toMatchObject({ code: "unsupported_platform", message: expect.stringContaining("macOS 13") });
   });
 
   it("asks nothing when ~/.lunafold/bin is on PATH already", async () => {
@@ -402,8 +434,9 @@ describe("the lunafold command on PATH", () => {
     w.env.ZDOTDIR = `${HOME}/.config/zsh`;
     w.fs.writeSync(`${HOME}/.config/zsh/.zshrc`, "setopt autocd\n");
     await w.init();
-    expect(askedPath(w)).toEqual(["Add ~/.lunafold/bin to your PATH in ~/.config/zsh/.zprofile, so the `lunafold` command works in new terminals?"]);
+    expect(askedPath(w)).toEqual([]);
     expect(w.fs.text(`${HOME}/.config/zsh/.zprofile`)).toBe(`${line}\n`);
+    expect(w.output()).toContain("Added ~/.lunafold/bin to your PATH in ~/.config/zsh/.zprofile with a line marked");
     expect(w.fs.files.has(`${HOME}/.zprofile`)).toBe(false);
     await w.init();
     expect(w.output()).toContain("~/.config/zsh/.zprofile puts ~/.lunafold/bin on your PATH");
@@ -427,10 +460,11 @@ describe("the lunafold command on PATH", () => {
   it("a profile setup cannot read fails neither a finished run nor uninstall's cleanup list", async () => {
     const w = freshFlyAnswers(new World());
     w.env.SHELL = "/bin/zsh";
-    const readText = w.fs.readText.bind(w.fs);
-    w.fs.readText = async (p: string) => {
+    // Profiles are read as bytes (lib/shell-path.ts readProfile).
+    const readBytes = w.fs.readBytes.bind(w.fs);
+    w.fs.readBytes = async (p: string) => {
       if (p === `${HOME}/.zprofile`) throw Object.assign(new Error(`EACCES: permission denied, open '${p}'`), { code: "EACCES" });
-      return readText(p);
+      return readBytes(p);
     };
     await w.init();
     await w.init();

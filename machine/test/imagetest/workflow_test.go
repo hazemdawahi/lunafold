@@ -126,6 +126,22 @@ func TestIndexDescriptionIsTheImages(t *testing.T) {
 	}
 }
 
+// The image build's npm ci passes the flags every npm on the machine passes (machine.md §1.2, Go:
+// contract.MachineNpmConfigArgs): no npm config file is read and npm makes no request for its own version.
+func TestImageNpmCiFlags(t *testing.T) {
+	dockerfile, err := os.ReadFile(filepath.Join(machineDir, "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	arg := regexp.MustCompile(`(?m)^ARG NPM_CI="([^"]+)"$`).FindSubmatch(dockerfile)
+	if arg == nil {
+		t.Fatal("machine/Dockerfile has no NPM_CI argument")
+	}
+	if want := " --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc "; !strings.Contains(string(arg[1]), want) {
+		t.Errorf("machine/Dockerfile's NPM_CI is %q, want it to hold %q", arg[1], want)
+	}
+}
+
 // The release smoke test of image.yml, run as GitHub runs it (bash -eo pipefail) against local images: `docker pull`
 // is skipped and the pushed reference is mapped to a local image. It passes for the test image and fails for an image
 // whose binary does not report the version the image is released as.

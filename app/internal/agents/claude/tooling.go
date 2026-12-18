@@ -174,16 +174,17 @@ func (a *Adapter) npmPath(path string) string {
 	return path + ":" + bin
 }
 
-// toolEnv is the environment of tool setup as the agent user: none of the root runner's variables
-// but PATH and LANG, no credential (agents.md §2.2, machine.md §1.2); npm also gets the prefix, a
-// cache in the agent's home and the runner's proxy and CA variables when set (contract.NpmPassthrough).
+// toolEnv is the environment of tool setup as the agent user, npm and machine-setup.sh alike: none
+// of the root runner's variables but PATH, LANG and its proxy and CA variables when set
+// (contract.NpmPassthrough), no credential (agents.md §2.2, §5, machine.md §1.2); npm also gets the
+// prefix and a cache in the agent's home.
 func (a *Adapter) toolEnv(npm bool) []string {
 	runner := a.opts.Environ()
 	env := []string{"PATH=" + a.npmPath(lookupEnv(runner, "PATH")), "HOME=" + a.opts.AgentHome}
 	if npm {
 		env = append(env, "npm_config_prefix="+a.npmPrefix(), "npm_config_cache="+filepath.Join(a.opts.AgentHome, ".npm"))
-		env = append(env, contract.NpmPassthroughEnv(runner)...)
 	}
+	env = append(env, contract.NpmPassthroughEnv(runner)...)
 	if lang := lookupEnv(runner, "LANG"); lang != "" {
 		env = append(env, "LANG="+lang)
 	}

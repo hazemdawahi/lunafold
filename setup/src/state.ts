@@ -72,6 +72,8 @@ export interface SetupState {
   passkeyLinkShownAt?: number;
   /** The shell profile setup added its PATH line to, and whether setup created it (uninstall then deletes it). */
   pathLine?: { profile: string; created: boolean };
+  /** init --no-modify-path ran: later runs leave the shell profile alone too and print the PATH line (D-126). */
+  noModifyPath?: true;
   /** Completion times of the post-bootstrap steps. */
   done: {
     keychain?: number;

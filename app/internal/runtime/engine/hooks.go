@@ -94,7 +94,8 @@ func (e *Engine) ReleaseLease(ctx context.Context, sid string, epoch int64) erro
 // next reach only an acp holder (§7), so a lease kept here would hold them back. The session is
 // registered first, so the router knows no terminal has it before it grants it again. While a tui
 // grant is bringing the session back, that grant handles the closed terminal (onTUIGrant). A lease
-// suspended when its terminal closed (offline) is checked again once confirmed (onLeaseChange).
+// suspended when its terminal closed (offline) is checked again once confirmed (onLeaseChange). It
+// gives back each epoch once: a wrapper's close and its claude's SessionEnd hook can both get here.
 func (e *Engine) terminalClosed(sid string) {
 	l, ok := e.d.Leases.Lease(sid)
 	if _, held := e.d.Leases.Held(sid); !ok || !held || l.Kind != contract.RunnerTUI || l.Status != contract.LeaseActive {
@@ -103,8 +104,27 @@ func (e *Engine) terminalClosed(sid string) {
 	if e.session(sid) != nil || e.wrappers.returning(sid) || e.wrappers.attached(sid) || e.tuiBusy(sid) {
 		return
 	}
+	e.mu.Lock()
+	ep, again := e.tuiClosed[sid]
+	again = again && ep == l.Epoch
+	e.tuiClosed[sid] = l.Epoch
+	e.mu.Unlock()
+	if again {
+		return
+	}
 	e.registerSession(context.WithoutCancel(e.runCtx()), sid)
 	e.releaseTUI(l, contract.ContinuationNone, 0)
+}
+
+// TerminalExited gives back the terminal lease of sid at epoch after an unwrapped claude that had the
+// session exited while online and no process has it open any more (its SessionEnd hook, D-128), as
+// at a wrapped terminal's close: a lease of another epoch, or one a wrapper, an ACP agent, a terminal
+// turn or a return still has, stays; a suspended one goes back once confirmed (onLeaseChange).
+func (e *Engine) TerminalExited(sid string, epoch int64) {
+	if l, ok := e.d.Leases.Lease(sid); !ok || l.Epoch != epoch {
+		return
+	}
+	e.terminalClosed(sid)
 }
 
 // wrapperWait is how long a tui grant waits for a wrapper to have the session: after a daemon

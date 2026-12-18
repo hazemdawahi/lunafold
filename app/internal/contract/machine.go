@@ -85,8 +85,9 @@ func MachineNpmConfigArgs() []string {
 	return []string{"--no-update-notifier", "--userconfig", "/dev/null", "--globalconfig", MachineEmptyNpmrc}
 }
 
-// NpmPassthrough are the variables every npm Lunafold runs gets from its own environment when set: a proxy and its
-// certificate authority, none of npm's own settings (setup's NPM_PASSTHROUGH on the laptop, agents.md §2.1).
+// NpmPassthrough are the variables every npm Lunafold runs, and the owner's machine-setup.sh, get from its own
+// environment when set: a proxy and its certificate authority, none of npm's own settings (setup's NPM_PASSTHROUGH
+// on the laptop, agents.md §2.1, §5).
 var NpmPassthrough = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS"}
 
 // NpmPassthroughEnv returns the NpmPassthrough variables set (not empty) in environ, as NAME=value.

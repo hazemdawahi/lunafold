@@ -4,7 +4,7 @@ Setup runs on your Mac, takes about 5 minutes and creates everything in your own
 
 ## What you need
 
-- A Mac (Apple silicon or Intel) with Node.js 22.19 or later and Claude Code 2.1.327 or later.
+- A Mac with macOS 13 or later (Apple silicon or Intel), Node.js 22.19 or later and Claude Code 2.1.327 or later.
 - A Cloudflare account with R2 enabled. In the dashboard, open Storage & databases → R2; the checkout may ask for a
   payment method.
 - For the cloud machine, a Fly.io account or your own Linux machine with Docker. You can also run without a cloud
@@ -53,10 +53,12 @@ npx lunafold@<version> init
 7. **Optional: an app password** for a WebDAV file app. Setup shows the address, the user name `lunafold` and the
    password (once).
 
-At the end, unless `~/.lunafold/bin` is on your `PATH` already, setup offers to put the `lunafold` command there: it
-adds one line, marked `# added by lunafold setup`, to your shell profile (`~/.zprofile` for zsh, or the one in
-`$ZDOTDIR`; for bash the profile a login shell reads). Then it signs out of the Wrangler login it made, unless you
-choose to stay signed in, and runs `lunafold doctor`.
+At the end, unless `~/.lunafold/bin` is on your `PATH` already, setup puts the `lunafold` command there without
+asking: it adds one line, marked `# added by lunafold setup`, to your shell profile (`~/.zprofile` for zsh, or the
+one in `$ZDOTDIR`; for bash the profile a login shell reads) and names the file; uninstall removes the line. With
+`--no-modify-path` it leaves the profile alone and prints the line to add; `~/.lunafold/setup-state.json` keeps that
+choice, so later runs do the same. If you comment out setup's line, setup leaves it so and adds no other. Then it
+signs out of the Wrangler login it made, unless you choose to stay signed in, and runs `lunafold doctor`.
 
 ## Run it again
 
@@ -72,6 +74,7 @@ is done.
 - `--domain <host>`: serve Lunafold on a custom domain of a zone in your account
 - `--region <code>`: the Fly region (default: the nearest)
 - `--storage s3`: use R2 through its S3 API ([storage](hosting.md#storage))
+- `--no-modify-path`: leave your shell profile alone; setup prints the line that puts `lunafold` on your `PATH`
 
 `npx lunafold@<version> --help` lists them all.
 

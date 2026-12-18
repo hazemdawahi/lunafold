@@ -85,6 +85,8 @@ type HookDeps struct {
 	DeviceName   func(deviceID string) string
 	Wrapped      func(pid int64) bool
 	Returning    func(sessionID string, epoch int64) bool
+	// Closed gives back the terminal lease of a session at epoch after an unwrapped claude exited (D-128).
+	Closed       func(sessionID string, epoch int64)
 	OnAuthFailed func(sessionID string)
 	Clock        contract.Clock
 }
@@ -273,8 +275,8 @@ func New(cfg Config) (*Node, error) {
 	if cfg.Components.Hooks != nil {
 		if n.Hooks, err = cfg.Components.Hooks(HookDeps{Adapter: n.Adapter, Leases: n.Engine, Oracle: n.Leases, Events: n.Events,
 			Permissions: n.Engine, Router: n.WS, Registration: n.registration, Profile: n.Profile, DeviceName: n.DeviceName,
-			Wrapped: n.Engine.Wrappers().IsChild, Returning: n.Engine.Wrappers().Returning, OnAuthFailed: n.onTUIAuthFailed,
-			Clock: cfg.Clock}); err != nil {
+			Wrapped: n.Engine.Wrappers().IsChild, Returning: n.Engine.Wrappers().Returning, Closed: n.Engine.TerminalExited,
+			OnAuthFailed: n.onTUIAuthFailed, Clock: cfg.Clock}); err != nil {
 			return nil, wrap("hook handler", err)
 		}
 	}

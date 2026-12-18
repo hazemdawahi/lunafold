@@ -3,12 +3,21 @@ import { SetupError } from "../errors.ts";
 import { removeStaleTempDirs } from "../lib/temp.ts";
 import { laptopArch } from "./common.ts";
 
-export function checkPlatform(ctx: Ctx): void {
+/** `anyMacOS`: uninstall runs on any macOS, so a Mac that cannot update can still remove Lunafold. */
+export function checkPlatform(ctx: Ctx, { anyMacOS = false }: { anyMacOS?: boolean } = {}): void {
   if (ctx.io.sys.platform !== "darwin") {
     throw new SetupError(
       "unsupported_platform",
       "`npx lunafold init` sets up a Mac laptop.",
       "Run it on your Mac; a Linux machine joins as the own cloud machine (choose it during setup).",
+    );
+  }
+  // release.yml builds the laptop binary for macOS 13 (MACOSX_DEPLOYMENT_TARGET 13.0), which is Darwin 22.
+  if (!anyMacOS && !(Number.parseInt(ctx.io.sys.osRelease, 10) >= 22)) {
+    throw new SetupError(
+      "unsupported_platform",
+      `Lunafold needs macOS 13 (Ventura) or later; this Mac runs an older macOS (Darwin ${ctx.io.sys.osRelease}).`,
+      "Update macOS (Software Update), then run setup again.",
     );
   }
   laptopArch(ctx);

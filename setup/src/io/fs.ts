@@ -123,7 +123,7 @@ export function nodeFs(): Fs {
       try {
         // Written before the truncate: a failed write leaves the new text over the old, never an emptied file.
         await fh.writeFile(data);
-        await fh.truncate(Buffer.byteLength(data));
+        await fh.truncate(typeof data === "string" ? Buffer.byteLength(data) : data.byteLength);
         if (created) await fh.chmod(mode);
         await fh.sync();
       } finally {

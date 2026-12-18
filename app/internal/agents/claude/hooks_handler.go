@@ -34,6 +34,11 @@ type HookDeps struct {
 	// back into the session's wrappers now: A3 owns it (the wrappers restart their claude), so the
 	// hooks neither release nor keep it. nil: never.
 	Returning func(sessionID string, epoch int64) bool
+	// Closed gives back this device's terminal lease of a session at epoch after an unwrapped claude
+	// that had it exited and no process has it open any more, as at a wrapped terminal's close: A3
+	// flushes the session first and keeps a lease a wrapper, an ACP agent, a terminal turn or a
+	// return still has (D-128). nil: never.
+	Closed func(sessionID string, epoch int64)
 	// OnAuthFailed is called when a terminal turn failed authenticating (CR-18).
 	OnAuthFailed func(sessionID string)
 	Clock        contract.Clock
@@ -64,6 +69,11 @@ type HookHandler struct {
 	// quiet and quietMax bound the wait for the transcript after Stop (agents.md §3.4).
 	quiet, quietMax time.Duration
 	pollEvery       time.Duration
+	// exitMax bounds the wait for an exiting claude's process after its SessionEnd (closed); exits
+	// ends those waits, which run off the session's hook queue, at Close.
+	exitMax   time.Duration
+	exits     context.Context
+	stopExits context.CancelFunc
 
 	mu       sync.Mutex
 	sessions map[string]*hookSession
@@ -107,17 +117,20 @@ func NewHookHandler(deps HookDeps) (*HookHandler, error) {
 		deps.Clock = contract.SystemClock
 	}
 	base, stop := context.WithCancel(context.Background())
-	h := &HookHandler{d: deps, base: base, stop: stop, sessions: map[string]*hookSession{},
+	exits, stopExits := context.WithCancel(base)
+	h := &HookHandler{d: deps, base: base, stop: stop, exits: exits, stopExits: stopExits, sessions: map[string]*hookSession{},
 		queues: map[string]*taskQueue{}, quiet: contract.TranscriptSyncDebounceMs * time.Millisecond,
-		quietMax: turnEndWaitMax, pollEvery: 100 * time.Millisecond}
+		quietMax: turnEndWaitMax, pollEvery: 100 * time.Millisecond, exitMax: 5 * time.Second}
 	h.unwatch = deps.Oracle.Watch(h.onLease)
 	return h, nil
 }
 
 // Close finishes the queued work (turn ends wait for the transcript, at most turnEndWaitMax each),
-// then stops the transcript watchers of pending permission prompts.
+// then stops the transcript watchers of pending permission prompts. It does not wait for an exiting
+// claude's process: the lease it had stays (closed).
 func (h *HookHandler) Close() error {
 	h.unwatch()
+	h.stopExits()
 	h.wg.Wait()
 	h.stop()
 	h.watchers.Wait()
@@ -176,7 +189,7 @@ func (h *HookHandler) Handle(ctx context.Context, event string, input json.RawMe
 	case "Interrupt":
 		h.endTurn(&in, contract.TurnEndInterrupted, nil)
 	case "SessionEnd":
-		h.sessionEnd(&in)
+		h.sessionEnd(ctx, &in)
 	case "Notification":
 		h.notification(ctx, &in)
 	}
@@ -483,18 +496,80 @@ func (h *HookHandler) registration(ctx context.Context, in *hookInput) *contract
 	return reg
 }
 
-func (h *HookHandler) sessionEnd(in *hookInput) {
+func (h *HookHandler) sessionEnd(ctx context.Context, in *hookInput) {
 	h.resolveAsk(in.SessionID)
 	h.d.Adapter.SetAttachment(in.SessionID, nil)
 	h.mu.Lock()
 	delete(h.sessions, in.SessionID)
 	h.mu.Unlock()
+	var pid int64
+	if c, ok := ctx.Value(hookCallerKey{}).(HookCaller); ok && c.PID > 0 {
+		pid = c.PID
+	}
+	wrapped := pid > 0 && h.d.Wrapped != nil && h.d.Wrapped(pid) // its wrapper gives the lease back at its close
 	inCopy := *in
 	h.enqueue(in.SessionID, func(ctx context.Context) {
 		if h.managed(ctx, &inCopy) {
 			h.register(ctx, &inCopy, nil)
+			if !wrapped {
+				h.closed(inCopy.SessionID, pid)
+			}
 		}
 	})
+}
+
+// closed gives the terminal lease back after an unwrapped claude exited (D-128): once its process
+// (pid; 0: unknown) is gone and no other process has the session open, A3 gives back the lease of
+// the epoch this device holds, as at a wrapped terminal's close (flush and transcript first). The
+// lease of the epoch a tui grant brings back stays the return's (D-121); a suspended lease is given
+// back when the router confirms it (D-120). The wait for the process runs off the session's hook
+// queue (later hook work, as of a claude reopened at once, does not wait for it) and ends at Close;
+// the lease goes back on the queue, after that work, if still no process has the session open.
+// Called from a queued task.
+func (h *HookHandler) closed(sid string, pid int64) {
+	if h.d.Closed == nil {
+		return
+	}
+	epoch, ok := h.d.Oracle.Held(sid)
+	if !ok || h.d.Returning != nil && h.d.Returning(sid, epoch) {
+		return
+	}
+	h.wg.Add(1) // the queued task calling closed keeps the count above zero
+	go func() {
+		defer h.wg.Done()
+		if !h.unopened(h.exits, sid, pid, h.exitMax) {
+			return
+		}
+		h.enqueue(sid, func(ctx context.Context) {
+			if h.exits.Err() == nil && h.unopened(ctx, sid, pid, 0) {
+				h.d.Closed(sid, epoch)
+			}
+		})
+	}()
+}
+
+// unopened waits up to wait for pid (0: unknown) to be gone with no other process having sid open:
+// false once another process has it open, after wait, or when ctx ends.
+func (h *HookHandler) unopened(ctx context.Context, sid string, pid int64, wait time.Duration) bool {
+	for start := time.Now(); ; {
+		_, pids := h.d.Adapter.SessionOpen(sid)
+		if len(pids) == 0 {
+			return true
+		}
+		for _, p := range pids {
+			if pid > 0 && int64(p) != pid {
+				return false // another terminal has the session open: the lease stays
+			}
+		}
+		if time.Since(start) >= wait {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(h.pollEvery):
+		}
+	}
 }
 
 func (h *HookHandler) notification(ctx context.Context, in *hookInput) {
