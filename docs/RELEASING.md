@@ -8,8 +8,8 @@ package that exists, so the first version is published by hand.
 
 ## First release: 0.1.0
 
-1. Update the text that says nothing is published or run for real yet: in README.md the "Pre-release" note and "No
-   version is published yet.", in docs/guide/setup.md "No release is published yet.", and in
+1. Update the text that says nothing is published or run for real yet: in README.md the "Project status" section and
+   "Once a release is available", in docs/guide/setup.md "No release is published yet.", and in
    docs/guide/development.md the "Pre-release." status and its "Not yet" item.
 2. CI is green on the commit to tag, and its message has no `[skip ci]` (release.yml would not start).
 3. Tag it and push the tag: `git tag v0.1.0 <commit>`, then `git push origin v0.1.0`.
