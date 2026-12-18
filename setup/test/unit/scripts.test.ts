@@ -54,10 +54,11 @@ describe("release.yml", () => {
     expect(yml).toContain(`grep -qF "\\"$VERSION\\"" dist/index.js`);
   });
 
-  it("sets the package version from the tag and checks install.sh is packed (architecture.md §4.2)", () => {
+  it("sets the package version from the tag and checks install.sh and the ACP adapter's lockfile are packed (architecture.md §4.2)", () => {
     expect(yml).toMatch(/npm ci --ignore-scripts\n\s+npm pkg set version="\$VERSION"\n\s+npm test/);
     expect(yml).not.toContain("setup/package.json has version");
     expect(yml).toMatch(/package\/assets\/router\/web\/_headers \\\n\s+package\/assets\/deploy\/install\.sh; do/);
+    expect(yml).toMatch(/ package\/assets\/acp\/package\.json package\/assets\/acp\/package-lock\.json \\\n/);
   });
 
   // npm sets up trusted publishing only for a package that exists, so the owner publishes the first version by hand
@@ -163,6 +164,9 @@ describe("release.yml", () => {
 
 describe("package-assets.mjs (placeholder builds)", () => {
   const installSh = readFileSync(resolve(setupRoot, "../deploy/install.sh"), "utf8");
+  const acp = Object.fromEntries(
+    ["package.json", "package-lock.json"].map((f) => [f, readFileSync(resolve(setupRoot, "../machine/acp", f), "utf8")]),
+  ) as Record<"package.json" | "package-lock.json", string>;
   function builds() {
     const t = tempDir();
     put(join(t, "router/dist/index.js"), "export default {}; // router");
@@ -172,9 +176,21 @@ describe("package-assets.mjs (placeholder builds)", () => {
     put(join(t, "web/dist/_headers"), "/*\n  X-Frame-Options: DENY\n");
     put(join(t, "web/dist/assets/app-1a2b.js"), "console.log(1)");
     put(join(t, "deploy/install.sh"), installSh);
-    const args = ["--router-dist", join(t, "router/dist"), "--web-dist", join(t, "web/dist"), "--install-sh", join(t, "deploy/install.sh"), "--out", join(t, "out")];
+    for (const [f, text] of Object.entries(acp)) put(join(t, "acp", f), text);
+    const args = ["--router-dist", join(t, "router/dist"), "--web-dist", join(t, "web/dist"), "--install-sh", join(t, "deploy/install.sh"), "--acp", join(t, "acp"), "--out", join(t, "out")];
     return { t, args };
   }
+
+  it("copies the ACP adapter's lockfile next to the router assets (agents.md §2.1)", () => {
+    const { t, args } = builds();
+    const r = script("package-assets.mjs", args);
+    expect(r.status, r.stderr).toBe(0);
+    expect(readFileSync(join(t, "out/acp/package.json"), "utf8")).toBe(acp["package.json"]);
+    expect(readFileSync(join(t, "out/acp/package-lock.json"), "utf8")).toBe(acp["package-lock.json"]);
+    const byDefault = script("package-assets.mjs", args.filter((a, i) => a !== "--acp" && args[i - 1] !== "--acp"));
+    expect(byDefault.status, byDefault.stderr).toBe(0);
+    expect(readFileSync(join(t, "out/acp/package-lock.json"), "utf8")).toBe(acp["package-lock.json"]);
+  });
 
   it("copies the Worker module, the web build and install.sh, replacing an old copy", () => {
     const { t, args } = builds();
@@ -201,6 +217,8 @@ describe("package-assets.mjs (placeholder builds)", () => {
     ["a second module next to the entry", (t: string) => put(join(t, "router/dist/chunk.js"), "x"), /unexpected files next to index.js/],
     ["a web build without _headers", (t: string) => rmSync(join(t, "web/dist/_headers")), /_headers not found/],
     ["something else as install.sh", (t: string) => put(join(t, "deploy/install.sh"), "echo hi\n"), /is not install.sh/],
+    ["another lockfile as the ACP adapter's", (t: string) => put(join(t, "acp/package-lock.json"), '{"packages":{}}'), /is not the ACP adapter's lockfile/],
+    ["no ACP adapter package.json", (t: string) => rmSync(join(t, "acp/package.json")), /is not the ACP adapter's package.json/],
   ])("fails on %s", (_name, breakIt, message) => {
     const { t, args } = builds();
     breakIt(t);

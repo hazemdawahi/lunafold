@@ -10,7 +10,7 @@ import { nodeFs } from "./fs.ts";
 import { consoleOutput } from "./output.ts";
 import { ttyPrompter } from "./prompt.ts";
 import { routerClient } from "./router-client.ts";
-import { browser, claudeCli, downloader, flyctl, gh, goBuilder, launchd, lunafoldCli, ssh } from "./tools.ts";
+import { browser, claudeCli, downloader, flyctl, gh, goBuilder, launchd, lunafoldCli, npmCli, ssh } from "./tools.ts";
 import type { Io } from "./types.ts";
 import { wranglerCli } from "./wrangler.ts";
 
@@ -43,6 +43,7 @@ export function realIo(version: string): Io {
     ssh: ssh(exec),
     gh: gh(exec),
     claude: claudeCli(exec),
+    npm: npmCli(exec),
     go: goBuilder(exec, userEnv),
     downloader: downloader(fetchFn),
     prompt: ttyPrompter({ input: process.stdin, output: process.stdout }),

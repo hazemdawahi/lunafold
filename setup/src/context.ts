@@ -36,6 +36,8 @@ export interface Paths {
   lock: string;
   binDir: string;
   bin: string;
+  /** Agent software setup installs: `claude-agent-acp/<claudeAgentAcpVersion>/` (agents.md §2.1). */
+  agentsDir: string;
   logsDir: string;
   plist: string;
 }
@@ -67,6 +69,7 @@ export function pathsFor(home: string): Paths {
     lock: join(dir, "setup.lock"),
     binDir: join(dir, "bin"),
     bin: join(dir, "bin", "lunafold"),
+    agentsDir: join(dir, "agents"),
     logsDir: join(dir, "logs"),
     plist: join(home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`),
   };

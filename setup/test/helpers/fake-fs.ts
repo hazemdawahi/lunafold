@@ -110,4 +110,19 @@ export class FakeFs implements Fs {
     }
     this.mkdirSync(dst);
   }
+  /** rename(2): a file or a whole directory; fails onto a directory that is not empty. */
+  async rename(from: string, to: string) {
+    if (!this.files.has(from) && !this.isDir(from)) throw Object.assign(new Error(`ENOENT: rename '${from}'`), { code: "ENOENT" });
+    if ((await this.readdir(to)).length > 0) throw Object.assign(new Error(`ENOTEMPTY: rename '${from}' -> '${to}'`), { code: "ENOTEMPTY" });
+    if (!this.isDir(dirname(to))) throw Object.assign(new Error(`ENOENT: ${dirname(to)}`), { code: "ENOENT" });
+    const move = <V>(m: Map<string, V>) => {
+      for (const [k, v] of [...m.entries()]) {
+        if (k !== from && !k.startsWith(`${from}/`)) continue;
+        m.delete(k);
+        m.set(to + k.slice(from.length), v);
+      }
+    };
+    move(this.files);
+    move(this.dirs);
+  }
 }

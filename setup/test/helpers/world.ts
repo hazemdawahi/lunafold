@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { parseOptions } from "../../src/args.ts";
 import { type Ctx, pathsFor } from "../../src/context.ts";
+import { DEFAULTS } from "../../src/contract.ts";
 import { dryRunIo } from "../../src/io/dry-run.ts";
 import type { Choice, Io, Prompter, TextOptions } from "../../src/io/types.ts";
 import { archiveName, archiveUrl, imageReference, type ReleaseDigests } from "../../src/lib/release.ts";
@@ -21,6 +22,11 @@ export const FOLDER = `${HOME}/notes`;
 export const FLY_TOKEN = "FlyV1 fm2_orgtoken_for_tests";
 /** The repository's deploy/install.sh: the packaged copy in the fake package. */
 export const INSTALL_SH = readFileSync(new URL("../../../deploy/install.sh", import.meta.url), "utf8");
+/** The repository's machine/acp/ (the ACP adapter's package.json and lockfile): packaged as assets/acp/. */
+export const ACP_MANIFEST = readFileSync(new URL("../../../machine/acp/package.json", import.meta.url), "utf8");
+export const ACP_LOCK = readFileSync(new URL("../../../machine/acp/package-lock.json", import.meta.url), "utf8");
+/** Where setup installs the adapter (agents.md §2.1). */
+export const ACP_DIR = `${HOME}/.lunafold/agents/claude-agent-acp/${DEFAULTS.claudeAgentAcpVersion}`;
 export const CLAUDE_TOKEN ="sk-ant-oat01-test-token-not-real-0123456789";
 
 /** A tar.gz with the given files (ustar), like the release job's archives. */
@@ -136,6 +142,10 @@ export class World {
   browserOpened: string[] = [];
   alivePids = new Set<number>();
   env: Record<string, string | undefined> = { PATH: "/opt/homebrew/bin:/usr/bin:/bin" };
+  /** The fake npm: present on PATH; `npmFails` runs exit 1 as without the registry. */
+  npmOnPath = true;
+  npmFails = 0;
+  npmRuns: { args: string[]; env: Record<string, string>; cwd: string; timeoutMs: number }[] = [];
   goBuilds = 0;
   version = "1.2.3";
   digests!: ReleaseDigests;
@@ -160,6 +170,8 @@ export class World {
     this.fs.writeSync(`${PKG}/assets/router/web/index.html`, "<!doctype html>");
     this.fs.writeSync(`${PKG}/assets/router/web/_headers`, "/*\n  X-Frame-Options: DENY\n");
     this.fs.writeSync(`${PKG}/assets/deploy/install.sh`, INSTALL_SH);
+    this.fs.writeSync(`${PKG}/assets/acp/package.json`, ACP_MANIFEST);
+    this.fs.writeSync(`${PKG}/assets/acp/package-lock.json`, ACP_LOCK);
     const archives: Record<string, string> = {};
     for (const [os, arch] of [["darwin", "arm64"], ["darwin", "amd64"], ["linux", "amd64"], ["linux", "arm64"]] as const) {
       const name = archiveName(version, os, arch);
@@ -246,6 +258,31 @@ export class World {
         available: async () => w.claudeAvailable,
         setupToken: async () => {
           w.setupTokenRuns++;
+        },
+      },
+      npm: {
+        which: async () => (w.npmOnPath ? "/opt/homebrew/bin/npm" : null),
+        // `npm ci --prefix <p>`: installs what <p>/package-lock.json pins, the adapter's package and entry.
+        run: async (args, opts) => {
+          w.npmRuns.push({ args: [...args], ...opts });
+          if (w.npmFails > 0) {
+            w.npmFails--;
+            return {
+              code: 1,
+              stdout: "",
+              stderr:
+                "npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/ failed\n" +
+                `npm error A complete log of this run can be found in: ${opts.env.npm_config_cache}/_logs/debug-0.log`,
+            };
+          }
+          const prefix = args[args.indexOf("--prefix") + 1] ?? "";
+          const lock = JSON.parse(w.fs.text(`${prefix}/package-lock.json`) ?? "{}") as { packages?: Record<string, { version: string }> };
+          const pkg = "node_modules/@agentclientprotocol/claude-agent-acp";
+          const version = lock.packages?.[pkg]?.version;
+          if (args[0] !== "ci" || version === undefined) return { code: 1, stdout: "", stderr: "npm error `npm ci` needs a package-lock.json" };
+          w.fs.writeSync(`${prefix}/${pkg}/package.json`, JSON.stringify({ name: "@agentclientprotocol/claude-agent-acp", version }));
+          w.fs.writeSync(`${prefix}/${pkg}/dist/index.js`, "#!/usr/bin/env node\n");
+          return { code: 0, stdout: "added 108 packages in 9s", stderr: "" };
         },
       },
       go: {

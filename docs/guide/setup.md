@@ -39,6 +39,10 @@ npx lunafold@<version> init
    machine's secrets; it is not stored on the Mac. Setup then:
    - installs the `lunafold` app on the Mac, checked against the SHA-256 digests shipped in the npm package, and with
      `gh attestation verify` when `gh` is available
+   - installs Claude's ACP adapter with npm (about 80 MB, in `~/.lunafold/agents/`) from the lockfile the cloud machine
+     uses. Through it your Mac runs, with your own Claude Code, the sessions you start from your phone and those that
+     come back from the cloud machine. Without npm or a network connection setup warns and goes on; run setup again
+     to install it
    - deploys the router
    - keeps the Mac's device token in the Keychain
    - installs the Claude Code hooks and a launchd agent
@@ -74,5 +78,6 @@ is done.
 
 - `npx lunafold@<version> init --recover` takes the deployment back after lost passkeys or a suspected takeover.
   Every earlier device token, web session and app password stops working.
-- `npx lunafold@<version> uninstall [--purge]` removes Lunafold from the Mac, including the line setup added to your
-  shell profile (a profile setup created for it goes too).
+- `npx lunafold@<version> uninstall [--purge]` removes Lunafold from the Mac: the daemon, the hooks, the app and
+  Claude's ACP adapter, and the line setup added to your shell profile (a profile setup created for it goes too). The
+  rest of `~/.lunafold` (your settings, the daemon's state and logs) stays unless you pass `--purge`.

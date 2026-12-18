@@ -106,5 +106,8 @@ export function nodeFs(): Fs {
     async copyDir(src, dst) {
       await cp(src, dst, { recursive: true, errorOnExist: false, force: true });
     },
+    async rename(from, to) {
+      await rename(from, to);
+    },
   };
 }
