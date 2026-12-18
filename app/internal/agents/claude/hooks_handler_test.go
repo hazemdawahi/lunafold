@@ -501,10 +501,20 @@ func TestHookPermissionRelay(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("the relayed ask was not ended by the terminal's answer")
 		}
-		r.relay.mu.Lock()
-		defer r.relay.mu.Unlock()
-		if strings.Join(r.relay.resolved, ",") != "toolu_7:terminal" {
-			t.Fatalf("resolved %v", r.relay.resolved)
+		// finishAsk ends the hook first and tells the relay right after (the relay may wait for the
+		// router), so the record can come a moment after the reply.
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			r.relay.mu.Lock()
+			got := strings.Join(r.relay.resolved, ",")
+			r.relay.mu.Unlock()
+			if got == "toolu_7:terminal" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("resolved %q", got)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 	})
 
