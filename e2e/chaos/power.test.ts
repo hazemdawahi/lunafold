@@ -652,9 +652,23 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
         const all = new Set([...after.regular, ...after.conflicts.values()]);
         const extra = [...all].filter((n) => !atFreeze.regular.includes(n));
         expect(extra.length, `ticks the woken laptop wrote: ${extra.join(", ")}`).toBeLessThanOrEqual(1);
-        // The daemon's own log (config.md §3): the frozen lease was fenced by its own deadline on wake.
-        const log = readFileSync(join(w.laptop.home, ".lunafold", "logs", "daemon.log"), "utf8");
-        expect(log).toContain(`"msg":"lease self-fenced","component":"leases","sessionId":"${sid}"`);
+        // The daemon's own log (config.md §3): on wake the laptop learns of the loss by its own fence (§5.5) or from the
+        // lease.lost {expired} the router sent while it was frozen, whichever it reads first (as in S1b); both stop the
+        // agent, and the lease manager logs either before the session stops.
+        const how = await waitFor("the daemon logged how it lost the lease", () => {
+          for (const line of readFileSync(join(w.laptop.home, ".lunafold", "logs", "daemon.log"), "utf8").split("\n")) {
+            if (!line.includes(sid)) continue;
+            let r: { msg?: string; component?: string; sessionId?: string };
+            try {
+              r = JSON.parse(line) as typeof r;
+            } catch {
+              continue; // a line the daemon is still writing
+            }
+            if (r.component === "leases" && r.sessionId === sid && (r.msg === "lease self-fenced" || r.msg === "lease lost")) return r.msg;
+          }
+          return undefined;
+        }, { timeoutMs: 5_000 });
+        console.info(`[chaos] P2: the woken laptop logged "${how}"`);
       });
       await w.laptop.waitConnected();
       await laptopPresent(w);
