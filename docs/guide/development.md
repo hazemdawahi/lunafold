@@ -42,7 +42,7 @@ report is in [docs/build/](../build). How the parts fit together: [how it works]
 
 ## Status
 
-Pre-release.
+0.1.0, the first release, for Mac laptops.
 
 - **Done:** the contracts (protocol v1) and the eight components (sync, agent state and Claude adapter, runtime and
   CLI, router, web page, WebDAV, machine image and providers, setup), wired together. The end-to-end tests pass
@@ -54,8 +54,9 @@ Pre-release.
   [docs/chaos/REPORT.md](../chaos/REPORT.md)).
 - **CI:** [.github/workflows/ci.yml](../../.github/workflows/ci.yml) runs each `make test` target and `make chaos`
   on every push and pull request, with the `app` tests on both Linux and macOS.
-- **Not yet:** a release (npm package, Mac binaries, machine image), a first real deployment on Cloudflare, Fly.io and
-  an own host, and a run with the real Claude Code.
+- **Releases:** [docs/RELEASING.md](../RELEASING.md). Each release is tried on real Cloudflare, Fly.io and Claude Code
+  accounts before it is published.
+- **Not yet:** a real deployment on an own host.
 - **Planned** ([docs/PLAN.md](../PLAN.md) "Later"): Codex, Gemini CLI and OpenCode adapters; more hosting providers
   (Cloudflare Containers, Daytona, E2B, Modal, Hetzner, AWS); a connector for Claude and ChatGPT apps; team folders;
   an optional paid hosted version; native iOS and Android apps, so the folder appears in the Files app with no

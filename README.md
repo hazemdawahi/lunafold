@@ -182,10 +182,10 @@ Requirements:
 - Cloudflare account with R2
 - Fly.io account with a card, or a Linux server with Docker
 
-Once a release is available, initialize Lunafold inside your project folder:
+Initialize Lunafold inside your project folder:
 
 ```sh
-npx lunafold@<version> init
+npx lunafold@0.1.0 init
 ```
 
 The setup connects your infrastructure, configures Claude and creates a passkey for mobile access.
@@ -195,8 +195,8 @@ Setup adds `~/.lunafold/bin` to your `PATH` with one marked line in your shell p
 
 ## Project status
 
-Lunafold is currently in pre-release. A public package has not yet been published, and real Claude Code integration
-still needs validation.
+Lunafold 0.1.0 is the first release, for Mac laptops. Each release is tried on real Cloudflare, Fly.io and Claude Code
+accounts before it is published. Expect rough edges, and report what breaks in GitHub issues.
 
 ## License
 
