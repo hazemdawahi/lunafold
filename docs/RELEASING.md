@@ -15,11 +15,11 @@ package that exists, so the first version is published by hand.
 4. Wait for the release run (Actions → release) to finish, then go on to step 8 without a break: until the publish,
    anyone could take the npm name `lunafold`, and the release's `lunafold setup` runs `npx lunafold@0.1.0 init`. The
    run's npm publish job is skipped; its summary repeats steps 5 to 8, with the file's SHA-256.
-5. Make the machine image public (Fly cannot pull a private one; this cannot be undone): on GitHub, your package
-   `lunafold-machine` → Package settings → Danger Zone → Change visibility → Public.
-6. Download the package CI built: `gh release download v0.1.0 -R hazemdawahi/lunafold -p lunafold-0.1.0.tgz`. Check
+5. Download the package CI built: `gh release download v0.1.0 -R hazemdawahi/lunafold -p lunafold-0.1.0.tgz`. Check
    that it is the file the run built (a release asset can be replaced): the summary's
    `echo '<sha256>  lunafold-0.1.0.tgz' | shasum -a 256 -c` prints `lunafold-0.1.0.tgz: OK`.
+6. Make the machine image public (Fly cannot pull a private one; this cannot be undone): on GitHub, your package
+   `lunafold-machine` → Package settings → Danger Zone → Change visibility → Public.
 7. Test that file with your real accounts, as a published version can never be published again: in that folder,
    `npx --yes --package ./lunafold-0.1.0.tgz -- lunafold init`, then use Lunafold from the phone with the real Claude
    Code. If something fails, don't publish: delete the release and its tag

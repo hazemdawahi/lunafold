@@ -371,7 +371,9 @@ with a reason. Contract text cites the finding id where it changed.
 - **D-78 Protected paths.** Hooks, settings, MCP and editor config and the executable parts of `.git` (state.md §10.4
   lists them) change only from devices, or from a web session with `allowProtected` and a fresh step-up; app passwords
   get `403`. Laptops hold machine-made changes to them until `lunafold review`. Residual risk: `CLAUDE.md` and memory
-  files stay writable from the phone and the machine (prompt injection). Source: state.md §10.4 (SEC-1, SEC-7).
+  files stay writable from the phone and the machine (prompt injection), and after the change feed expires a relist
+  cannot tell who deleted a path, so a machine's delete of a protected path, even one already held, is applied without
+  review (found 2026-12-18, open). Source: state.md §10.4 (SEC-1, SEC-7).
 - **D-79 Admin tokens are short-lived and never stored.** The CLI gets one per command through the
   device-authorization flow (laptop device token, user code approved on the web with step-up), valid
   `adminTokenTtlMs`; bring-back uses the home laptop's device token. Source: auth.md §4 (SEC-5).
