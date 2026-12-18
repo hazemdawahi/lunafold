@@ -133,6 +133,9 @@ type testStorage struct {
 	putBytes  int64
 	onGetBlob func(sha string) error
 	onCommit  func(req contract.CommitRequest) error
+	onChanges func() // runs after each change feed page is read
+	// onCommitCtx runs before onCommit with the request's context (a request that waits on it).
+	onCommitCtx func(ctx context.Context, req contract.CommitRequest) error
 }
 
 func (s *testStorage) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
@@ -162,9 +165,14 @@ func (s *testStorage) Devices(ctx context.Context) ([]contract.Device, error) {
 
 func (s *testStorage) Commit(ctx context.Context, ns string, req contract.CommitRequest) (contract.CommitResult, error) {
 	s.mu.Lock()
-	hook := s.onCommit
+	hook, hookCtx := s.onCommit, s.onCommitCtx
 	s.commits = append(s.commits, req)
 	s.mu.Unlock()
+	if hookCtx != nil {
+		if err := hookCtx(ctx, req); err != nil {
+			return contract.CommitResult{}, err
+		}
+	}
 	if hook != nil {
 		if err := hook(req); err != nil {
 			return contract.CommitResult{}, err
@@ -186,6 +194,12 @@ func (s *testStorage) Commit(ctx context.Context, ns string, req contract.Commit
 
 func (s *testStorage) Changes(ctx context.Context, ns string, since int64, opts contract.ChangesOptions) (contract.ChangesPage, error) {
 	page, err := s.Storage.Changes(ctx, ns, since, opts)
+	s.mu.Lock()
+	hook := s.onChanges
+	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	for i, rec := range page.Changes {
 		items := slices.Clone(rec.Items)
 		for j, it := range items {
@@ -252,9 +266,12 @@ type deviceConfig struct {
 	caseSensitive bool
 	owner         *contract.FileOwner  // SyncDeps.Owner
 	leases        contract.LeaseOracle // SyncDeps.Leases
+	clock         contract.Clock       // SyncDeps.Clock (nil: the system clock)
 }
 
 func withOwner(o *contract.FileOwner) deviceOption { return func(c *deviceConfig) { c.owner = o } }
+
+func withClock(clk contract.Clock) deviceOption { return func(c *deviceConfig) { c.clock = clk } }
 
 func withLeases(o contract.LeaseOracle) deviceOption { return func(c *deviceConfig) { c.leases = o } }
 
@@ -333,7 +350,11 @@ func (d *device) start() {
 // begin starts the Syncer the way the runtime does: no Rescan, Flush or Apply follows.
 func (d *device) begin() {
 	d.t.Helper()
-	deps := contract.SyncDeps{Storage: d.st, Router: d.router, Clock: contract.SystemClock, Role: d.kind, StateDir: d.stateDir,
+	clock := d.cfg.clock
+	if clock == nil {
+		clock = contract.SystemClock
+	}
+	deps := contract.SyncDeps{Storage: d.st, Router: d.router, Clock: clock, Role: d.kind, StateDir: d.stateDir,
 		Owner:    d.cfg.owner,
 		Leases:   d.cfg.leases,
 		Settings: func() contract.Settings { return d.cfg.settings },

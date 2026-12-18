@@ -355,6 +355,47 @@ func TestStorageStopsAtContextDeadline(t *testing.T) {
 	}
 }
 
+// In the engine's retry round (retryWaitsKey), an operation the router keeps failing stops
+// waiting for its next attempt once a pull came due, and returns the router's error: the round
+// ends and the pull runs first. An attempt in progress runs to its end.
+func TestStorageRetryRoundStopsWaitingForAPull(t *testing.T) {
+	t.Run("between attempts", func(t *testing.T) {
+		s, stub := newStubStorage(t, StorageOptions{}, func(w http.ResponseWriter, r *http.Request, body []byte, n int) {
+			writeErrBody(w, 500, contract.CodeInternal, true, 0, nil)
+		})
+		s.sleep = func(ctx context.Context, d time.Duration) error { // a wait only its context ends
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		waits, pullDue := context.WithCancel(context.Background())
+		ctx, cancel := context.WithTimeout(withRetryWaits(context.Background(), waits), 5*time.Second)
+		defer cancel()
+		go func() {
+			for len(stub.Calls()) == 0 {
+				time.Sleep(time.Millisecond)
+			}
+			pullDue()
+		}()
+		start := time.Now()
+		_, err := s.Commit(ctx, "spc_A", mkdirCommit(testKey(), "a"))
+		if took := time.Since(start); !contract.IsCode(err, contract.CodeInternal) || len(stub.Calls()) != 1 || took > 2*time.Second {
+			t.Fatalf("Commit = %v after %v and %d attempts; want the router's error once the pull came due", err, took, len(stub.Calls()))
+		}
+	})
+	t.Run("an attempt in progress", func(t *testing.T) {
+		s, _ := newStubStorage(t, StorageOptions{}, func(w http.ResponseWriter, r *http.Request, body []byte, n int) {
+			time.Sleep(200 * time.Millisecond)
+			writeJSON(w, 200, contract.CommitResult{Seq: 7, CommittedAt: 1})
+		})
+		waits, pullDue := context.WithCancel(context.Background())
+		pullDue()
+		res, err := s.Commit(withRetryWaits(context.Background(), waits), "spc_A", mkdirCommit(testKey(), "a"))
+		if err != nil || res.Seq != 7 {
+			t.Fatalf("Commit = %+v, %v", res, err)
+		}
+	})
+}
+
 func TestStorageWaitsOnTheInjectedClock(t *testing.T) {
 	clock := fakes.NewClock(time.Unix(1700000000, 0))
 	s, stub := newStubStorage(t, StorageOptions{Clock: clock}, func(w http.ResponseWriter, r *http.Request, body []byte, n int) {

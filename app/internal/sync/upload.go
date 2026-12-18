@@ -468,7 +468,9 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 	for round := 0; len(batch) > 0; round++ {
 		if round == maxCommitRounds {
 			e.pending = append(e.pending, batch...)
-			return contract.NewError(contract.CodeInternal, "sync: a commit kept failing after its errors were handled")
+			err := contract.NewError(contract.CodeInternal, "sync: a commit kept failing after its errors were handled")
+			err.Retryable = false // no resend after the backoff: the next local change or rescan tries again
+			return err
 		}
 		var err error
 		if batch, err = e.uploadBlobs(ctx, batch); err != nil {
@@ -516,10 +518,34 @@ func (e *engine) commit(ctx context.Context, batch []change, guard bool) (contra
 	if guard {
 		opts.ClientGuard = contract.Some(contract.ClientGuard{Reason: "batch_threshold"})
 	}
-	req := contract.CommitRequest{IdempotencyKey: contract.NewULID(e.s.id.now()), Changes: changes, Options: opts}
+	req := contract.CommitRequest{Changes: changes, Options: opts}
+	// The same changes sent again before the pull read anything newer are the same logical commit:
+	// they keep the key (state.md §4.1), so a router that applied the lost attempt answers with its
+	// stored result. Once the pull moved on (it may have brought that commit, and a later one over
+	// the same paths), its stored result can be stale: the same changes are a new commit.
+	b, _ := contract.Marshal(req)
+	body := contract.SHA256Hex(b)
+	req.IdempotencyKey = contract.NewULID(e.s.id.now())
+	if e.unsure.body == body && e.unsure.feedPos == e.feedPos {
+		req.IdempotencyKey = e.unsure.key
+	}
 	cctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
-	return e.s.deps.Storage.Commit(cctx, e.ns, req)
+	res, err := e.s.deps.Storage.Commit(cctx, e.ns, req)
+	switch {
+	case e.retryable(err):
+		e.unsure = sentCommit{key: req.IdempotencyKey, body: body, feedPos: e.feedPos}
+	case e.unsure.body == body:
+		e.unsure = sentCommit{}
+	}
+	return res, err
+}
+
+// sentCommit is a commit request: its idempotency key, the hash of the rest of its body and the
+// feed position it was sent at.
+type sentCommit struct {
+	key, body string
+	feedPos   int64
 }
 
 // committed records a successful commit: new versions, the local stats they were made from, and

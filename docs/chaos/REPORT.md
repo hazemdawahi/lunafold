@@ -6,7 +6,11 @@ committed.
 
 Status: DONE. `make test` passes on every target; `make chaos` passed twice in a row (59 of 59 tests, 950 s and
 1005 s). After the first GitHub CI run, whose `chaos` job failed six tests of `files.test.ts` (see "First CI run"),
-`make chaos` passed again on the Mac (7 files, 62 tests and 1 expected failure, 896 s).
+`make chaos` passed again on the Mac (7 files, 62 tests and 1 expected failure, 896 s). The second CI run's `chaos`
+job failed S1b alone: the router dropped the `device.status` that carried the thawed machine's `lease_lost_edits`
+(bug 23, see "Second CI run"). After its fix and bug 22's (a failed upload round is tried again), `sessions.test.ts`
+passed 5 times in a row in an Ubuntu 24.04 copy of the runner, `files.test.ts` and `network.test.ts` once each there,
+and S1b 3 times in a row on the Mac.
 
 The chaos work ran in four areas, each by a chaos agent and then an independent checker: power
 ([chaos-power.md](chaos-power.md)), network ([chaos-network.md](chaos-network.md)), files
@@ -126,17 +130,19 @@ paths (`401`, close `4401`) by revocation and rotation; expiry by time is not ru
 
 ### Fix, rerun, keep tests in CI, plus a security review
 
-- Fixes: the 20 product bugs below, each at its root with a unit or component test that fails without it.
+- Fixes: the 23 product bugs below, each at its root with a unit or component test that fails without it.
 - Rerun: see "Runs and timings".
 - CI: `make chaos` and the `chaos` job in `.github/workflows/ci.yml` (see "How to run").
 - Security review: see "Security review of the chaos fixes".
 
 ## Bugs found and fixed
 
-Twenty-one product bugs, each fixed in the component where it lives, with a unit or component test that fails
+Twenty-three product bugs, each fixed in the component where it lives, with a unit or component test that fails
 without the fix (seen by the agent that fixed it and, for most, again by the checker; the area reports name the
-failure messages). None is a retry, a sleep or a longer timeout. Bug 21 came from the first GitHub CI run (see
-"First CI run").
+failure messages). None of bugs 1-21 is a retry, a sleep or a longer timeout; bug 22 adds the device's retry of a
+failed commit that handoff.md §12 and state.md §4.1 describe, and bug 23 a 1 s margin over the router's
+`device.status` gap. Bug 21 came from the first GitHub CI run, bug 23 from the second, and bug 22 was found while
+fixing bug 21 (see "First CI run" and "Second CI run").
 
 | # | Component | Bug (found by) | Root cause and fix | Test |
 |---|---|---|---|---|
@@ -161,6 +167,8 @@ failure messages). None is a retry, a sleep or a longer timeout. Bug 21 came fro
 | 19 | A2 `agentstate` | A conflict branch made while the socket was down was named `device-<UTC>` (S1c) | the device name came only from the current welcome; A2 keeps the last one | `TestABranchMadeWhileTheSocketIsDownKeepsTheDeviceName` |
 | 20 | A2 `agentstate` | After a handoff back, the page showed two prompts twice (S2a, about 1 run in 3) | between the grant and `PrepareSession` A2 drove the session from a stale local copy and retracted the previous holder's last turns; a granted session now waits until it is prepared for that epoch | `TestAGrantedSessionWaitsForItsPreparation` |
 | 21 | A1 `sync` | A restarted laptop committed a file it found at start only after another local write (B5 on CI and once on the Mac; B6 then saw two downloads at once) | the syncer starts before the router's welcome; when its first scan finished first, `upload()` parked the changes (`errNoWelcome`) after the scan had taken its triggers, and the welcome wakes no engine. Now no rescan runs while the welcome is missing, and one full scan runs once it comes (`welcomeScan`) | `TestSyncCommitsWhatItFoundBeforeTheWelcome` |
+| 22 | A1 `sync` | A failed upload round was not tried again until another local write or the hourly rescan (found while fixing bug 21: a commit answered `unavailable` stayed uncommitted) | a round takes its triggers (the watcher's paths, the due full scan) before it uploads, and a failed MissingBlobs, PutBlobs or Commit only listed the changes as pending, so the round after the backoff had nothing to scan. A failure a later round may get past (the catalog's `retryable` flag except `locked`, a timeout, or a Flush whose caller's budget ended: the runtime's budgets end with a cancel), in the scan or the upload, now gives the round's triggers back: the round after the `reconnect*` backoff scans again what the failed one scanned and the paths of the changes it left uncommitted, once the paths the watcher reported meanwhile passed their debounce; the socket's next `ready` ends the backoff (not `retryAfterMs`); a commit sent again unchanged keeps its `idempotencyKey` (state.md §4.1) until the pull reads further; the give-up error after `maxCommitRounds` is final; during a backoff, and while paused, the loop no longer wakes for nothing (it spun); a failed forced pull stays forced. After a second review: the failed round's paths wait the watcher's debounce again; a Flush or Rescan that fails before its scan leaves its full scan due; a failed upload backs off its retry, not the pulls; a running retry round gives way to Flush, Rescan, Apply, a review decision, a lease loss and a reconnect, and to `WaitApplied` for a seq its pull did not read; a `sync.head` ends the storage client's waits between the failed attempts of a retry's upload. After a third review: a round that fails after one of its commits went through (a new git repository, over `commitMaxChanges`) also gives back the paths of what it left uncommitted, as that commit made the new folders it walked known; the acquire's `WaitApplied`, repeated every second, no longer ends a retry round whose pull read its seq while a waiting remote change holds the applied seq back | `retry_sync_test.go`: `TestSyncRetriesWhatAPartlyCommittedRoundLeft`, `TestSyncRetryRoundOutlastsTheAcquiresWaits`, `TestSyncRetryRoundGivesWay`, `TestSyncPullsWhileARetryWaits`, `TestSyncPullsWhileARetryRoundRuns`, `TestSyncRetriesAFlushThatFailedBeforeItsScan`, `TestSyncRetryOfALateEditWaitsForTheDebounce`, `storage_test.go`: `TestStorageRetryRoundStopsWaitingForAPull`, and `TestSyncRetriesAFailedRound` (5 failures, as laptop and as machine), `TestSyncRetriesAFailedFlush`, `TestSyncRetriedCommitKeepsItsKey`, `TestSyncRetryBacksOff`, `TestSyncRetryGivesWay`, `TestSyncRetryAfterTheWelcome`, `TestSyncRetriesAFlushCutOffByItsBudget`, `TestSyncRetriesAFlushThatRanOutWhileScanning`, `TestSyncForgetsTheLostCommitsKeyOnceThePullMovedOn`, `TestSyncRetryWaitsForTheWatchersDebounce`, `TestSyncRetriesWhenTheRouterIsBack`, `TestSyncRetryScansWhatTheRoundScanned`, `TestSyncPausedSpaceSleeps`, `TestSyncRetriesAFailedForcedPull`, `TestSyncApplyCutOffByItsCaller`; `TestSyncDoesNotRetryFinalErrors` guards the final codes |
+| 23 | A3 `runtime/engine` | The thawed machine's `lease_lost_edits` reached the router only with the 60 s status tick, after S1b's 30 s wait (second CI run) | A1 raises the warning after the lease change kicked `device.status`, so it rode on the next one, sent exactly `deviceStatusMinIntervalMs` after the first; the router drops a status it reads sooner than that after the last one it took (`control/ws.ts`), and it had read the first a few ms late. A kick handled before the socket was ready, or a warning raised after the last kick, also waited for the tick. Two statuses are now at least 6 s apart (`statusGapMargin`), and every `deviceStatusMinIntervalMs` the engine sends one when the warnings differ from those last sent | `status_test.go`: `TestDeviceStatusKeepsAMarginOverTheRoutersGap`, `TestDeviceStatusSendsAWarningRaisedAfterTheLeaseLoss`, `TestDeviceStatusSendsAWarningWhoseKicksFoundNoSocket` |
 
 Test-side additions (additive, test-only): fake agent commands `fake:rm`, `fake:read`, `fake:ls`, `fake:context` and a
 delay for `fake:compact` (agents.md §6, `app/cmd/fake-acp-agent/inspect_test.go`); harness options
@@ -180,9 +188,12 @@ optional `CheckDeadlines` and `Suspended`), files-api.md (§1 stalled device req
 commands), contracts/README.md (§6.9), and DECISIONS.md §13 (D-99 to D-106). chaos-files proposed none (its fixes
 follow state.md §9 and §6 as written). `make contracts` passes.
 
-Proposals not folded, because the code does not do them (open items below): the router matching a `promptId`-less
-transcript copy to the oldest viewer prompt with the same text (chaos-power), and `device.status` on every warning
-change (chaos-power).
+Proposals not folded: the router matching a `promptId`-less transcript copy to the oldest viewer prompt with the same
+text (chaos-power; the code does not do it, see the open items below), and `device.status` on every warning change
+(chaos-power). Bug 23's fix now does the latter, within stream.md §5's "at most one per `deviceStatusMinIntervalMs`";
+no contract says when a device sends `device.status`, so none changed. The second CI run's fixes changed no contract
+rule: bug 22 does what handoff.md §12, state.md §4.1 and files-api.md §1 and §3 already say (config.md §9 now also
+names A1 among the users of `reconnect*`, and notes that its retry of a failed round has no jitter).
 
 ## Security review of the chaos fixes
 
@@ -225,6 +236,10 @@ the scratch directory):
 | chaos4 | `make chaos`, base 18900, state `e2e/.state`, on the final code | 5 files, 59 tests passed; P6 and P8a killed at 4 of 16 chunks | 950 s | 282 s | 301 s | 172 s | 191 s |
 | chaos5 | `make chaos`, the same, right after chaos4 | 5 files, 59 tests passed; P6 and P8a killed at 4 of 16 chunks | 1005 s | 314 s | 319 s | 178 s | 190 s |
 | ci-final | `make chaos` after the first CI run's fixes, base 18900, state `e2e/.chaos/fn`, beside Linux container runs (2 CPUs each) | 7 files (the 5 above plus `lib/files-world.test.ts` and `lib/recover.test.ts`): 62 passed, 1 expected failure (recover.test.ts's `it.fails`) | 896 s | | | | |
+| ci2-linux | after the second CI run's fixes, in an Ubuntu 24.04 copy of the runner (linux/arm64, 2 CPUs, uid 1001, dash, Go 1.27.5, Node 22.22.1), each file its own vitest run and state directory | `sessions.test.ts` 5 times in a row, 5 of 5 tests each; then `files.test.ts` 22 passed, C4 skipped (B3 3.7 s); then `network.test.ts` 12 of 12 | | | 300 s | 107 s | 174-186 s |
+| ci2-mac | S1b alone (`-t S1b`) 3 times in a row on the Mac, base 19300, beside ci2-linux | 3 passed | | | | | 41-47 s |
+| ci2-final | `make chaos` after the third review of bug 22's fix, base 24300, state `e2e/.state/fcc`, beside ci2-final-linux | 7 files: 62 passed, 1 expected failure | 848 s | | | | |
+| ci2-final-linux | the same code in the Ubuntu 24.04 copy of the runner (2 CPUs), each file its own vitest run | `sessions.test.ts` 3 times in a row, 5 of 5 tests each; `files.test.ts` 22 passed, C4 skipped; `network.test.ts` 12 of 12 | | | 308 s | 112 s | 180-182 s |
 
 Per-file times run from the end of the previous file (the first includes `tsc` and the vitest start) and include
 each file's stack starts; the proxy unit test (`chaos/lib/proxy.test.ts`, 9 tests) takes under a second. Most of the
@@ -267,9 +282,61 @@ proxy files on the Mac (36 passed). Then `make chaos` on the Mac (ci-final in "R
 with 1 CPU: each time 25 passed, 1 expected failure, C4 skipped; `files.test.ts` took 159 s and 165 s (B4 8.1 s and
 9.4 s, B5 5.4 s and 6.8 s, B6 25.1 s and 25.7 s).
 
+## Second CI run
+
+CI's `chaos` job on c075931 (run 50208712256, with the first run's fixes): 978 s, 60 passed, 1 failed, 1 expected
+failure, 1 skipped (C4). Only S1b failed, at its last step: "timed out after 30000 ms waiting for the machine's
+lease_lost_edits warning lists s1b/m-late.md; last seen: []". The steps before it passed and the conflict copies were
+in the router; S1c's tree print a minute later listed the warning, so it was on the machine and reached the router
+more than 30 s late. S1b passed in the first CI run and passes on the Mac.
+
+- **Cause: bug 23 (A3), not a regression.** The same drop happened on 46aec01, before the CI fixes (once in 12 Linux
+  runs of S1b), and bug 21's `welcomeScan` plays no part: the machine knows its identity from its first welcome on,
+  and no machine round waited for a welcome in the instrumented runs. The thawed machine kicks `device.status` as
+  soon as it learns that its lease is gone, but A1 raises `lease_lost_edits` only after the sync round the welcome
+  started, so the warning rides on the next status, which the device sent exactly 5000 ms after the first. The router
+  drops a `device.status` it reads less than 5000 ms after the last one it took (`router/src/control/ws.ts`; the
+  message has no ack), and it can read the first a few ms late. Nothing sent the warning again until the runner's
+  60 s status tick. Seen directly in an instrumented copy with 4 busy processes on the container's 2 CPUs: the first
+  status went out at +0.758 s, A1 raised the warning at +0.858 s, the next status went out at +5.760 s and the router
+  logged it as `sinceLast=4998 … DROPPED`; the warning came with the tick at +22.1 s. In 61 instrumented S1b runs the
+  router dropped it twice, and in 10 more the second status got through with 1-9 ms to spare. When S1b runs alone,
+  the runner's tick falls about 22 s after the thaw, inside the 30 s wait; in the whole file, as on CI, it can fall
+  anywhere.
+- **Fix** (`app/internal/runtime/engine/presence.go`, `engine.go`): two statuses are at least 6 s apart
+  (`statusGapMargin`, 1 s over `deviceStatusMinIntervalMs`), and every `deviceStatusMinIntervalMs` the status loop
+  sends one when the socket is ready and the warnings differ from those of the last status sent. That also covers a
+  warning raised after the last kick, and kicks handled before the socket was ready (`OnWelcome` runs first).
+- **Tests** (`app/internal/runtime/engine/status_test.go`, fake clock): without the fix the next status goes out 5 s
+  after the last one, and the warning does not reach the router within 7 s of fake time, neither after a lease loss
+  nor after kicks that found no ready socket. `runner.TestRunnerSetsUpToolsOnce` waited 5 s for a warning that comes
+  with the second status; each run already took 5.15-5.18 s without the fix, and the fix moves that status to 6 s,
+  so the test now waits 10 s.
+- **Side effect**: B3 waits up to 90 s for the laptop's `invalid_name` warning, which used to come with the 60 s tick
+  (B3 took 53.6-58.3 s in the earlier Linux container runs and 56.5 s on CI); it now takes 3.7 s.
+- **Also after the second run**: bug 22, and a data race in the unit test `TestWatcherReportsChanges` that failed the
+  `app (linux)` job (docs/integration/REPORT.md "Second GitHub CI run"). Bug 22 changes what S1b's thawed runner does
+  after a request that failed: after the backoff it scans again what the failed round scanned and what it left
+  uncommitted, but not before the failed round's paths (reported again when it failed) and those the watcher
+  reported meanwhile passed the watcher's debounce, so the agent's late edits keep at least the 2 s they had before
+  for `lease.lost` or the welcome to come first (the first version of the fix retried the failed round's own paths
+  after the 1 s backoff alone). A lease loss
+  now ends a running retry round and goes before it; otherwise the lease-loss path is unchanged: a commit held for a
+  loss not yet handled is not a failure to retry, and every retried commit still asks the lease oracle first
+  (`CheckDeadlines`).
+
+Runs after the fixes (ci2-linux and ci2-mac in "Runs and timings"): in the Ubuntu 24.04 copy of the runner,
+`sessions.test.ts` passed 5 times in a row; S1b's last step took 392-397 ms in three runs (the first status carried
+the warning) and 6180 and 6187 ms in two (the second did, 6 s later, and the router took it). Then `files.test.ts`
+and `network.test.ts` passed. On the Mac S1b passed 3 times in a row (534, 6133 and 461 ms). After the third review
+of bug 22's fix (ci2-final and ci2-final-linux): `make chaos` passed on the Mac (S1b's last step 560 ms), and in the
+Linux copy `sessions.test.ts` passed 3 times in a row (S1b's last step 5975, 5154 and 5988 ms), then
+`files.test.ts` and `network.test.ts`.
+
 ## Flakes
 
-After the first CI run: none in the runs above. Before it, one in the final phase, in the test, fixed:
+After the first CI run: none in the runs above; the second CI run's S1b failure was a product race (bug 23, "Second CI
+run"). Before the first CI run, one in the final phase, in the test, fixed:
 
 - **chaos2, P6** failed at its proven point with `ENOENT ... router/state/v3/r2/lunafold-dev/blobs/.<id>.tmp`. The
   helper that counted the router's stored blobs (`r2ObjectCount`, power-world.ts) walked the local R2 directory while
@@ -301,20 +368,16 @@ Timing variance seen, within the waits: N2's return to the laptop took 5.8-24 s 
 
 ## Not covered, and why
 
-Open bugs (found, not fixed; nothing is lost in either):
+Open bug (found, not fixed; nothing is lost):
 
 - **A viewer prompt shows twice when its holder dies before sending the transcript copy and another device sends it.**
   The next holder did not deliver the prompt, so its copy has `promptId: null` (IM-20) and the phone shows the
   `turn.started` prompt and the copy. Same-device restarts are fixed (bug 5). chaos-power proposed a router rule:
   store a `promptId`-less user message with the `promptId` of the session's oldest viewer prompt whose copy has not
   arrived and whose text is the same. P8b waits for the copy before its kill, so no scenario hits it.
-- **Device warnings reach the phone late**: `device.status` goes out on lease changes and every 60 s, not when a
-  warning appears (P2 and S1a wait up to 90 s and 30 s for `lease_lost_edits`). Proposed: a `device.status` whenever
-  the warnings change, at most one per `deviceStatusMinIntervalMs`.
-- **A failed upload round loses its trigger** (found while fixing bug 21): an upload round whose commit fails is not
-  tried again until another local write or the hourly rescan (a probe whose commit answered `unavailable`: nothing
-  committed within 15 s). In production the storage client retries inside its 2-minute operation timeout, so it
-  takes a router outage longer than that, or a final error. Bug 21's fix covers only the missing welcome.
+
+The two other open bugs listed after the first CI run are fixed: device warnings that reached the phone only with the
+60 s status tick (bug 23) and a failed upload round that lost its trigger (bug 22).
 
 Not driven, with the reason:
 
@@ -340,7 +403,14 @@ Not driven, with the reason:
   agent write after `Syncer.OnLeaseLost`'s scan and before the agent exits (committed as an ordinary commit; no fake
   agent command writes after a cancel); a `sync.head` that arrives between the first welcome and the runner's
   `Syncer.Start` (dropped until the next commit); a half-open runner socket when a provider stop resolves (bug 2's
-  rule keeps the machine `ready` until `offlineAfterMs` passes).
+  rule keeps the machine `ready` until `offlineAfterMs` passes); a `device.status` the router reads more than 1 s
+  late, so that the next one comes less than `deviceStatusMinIntervalMs` after it (bug 23's margin; `device.status`
+  has no ack): the router drops the next one, and a warning it carried waits for the next warning change or the 60 s
+  tick (the router keeping the newest status and storing it once the gap has passed was not done); bug 22's key
+  reuse lives in memory and ends once the pull reads further, so after a restart or a pull a resent commit gets a
+  new key (CR-39 covers it); a frozen runner's late space edits still commit at their paths when the loss notice
+  comes after the watcher's debounce and before the fence deadline (space files are not epoch-fenced, state.md §8.2;
+  bug 22's retry does not widen that window: a retried edit waits the watcher's debounce again from the failure).
 - **Can-it-fail not shown** for S1b against bug 6 (with `Confirm` skipped the thawed runner still read `lease.lost`
   before its release flush, so the copies came anyway; bug 6 rests on its engine unit test; S1b did fail before that
   fix), B1, B2 and B8 (their assertions are direct: contentIds, `413`s, the final tree), B5 (no break found that loses
@@ -348,9 +418,10 @@ Not driven, with the reason:
   moves kept out of the delete window, made D2 fail).
 - **Elsewhere**: terminal (TUI) sessions, the page's editor UI (S3e makes the same API calls), more than one laptop,
   real sleep and IOKit, the real Claude Code.
-- **Linux**: CI's `chaos` job ran once on ubuntu-24.04 (see "First CI run"); `files.test.ts` has since passed in an
-  Ubuntu 24.04 copy of the runner (linux/arm64, 2 CPUs and 1 CPU), and power, network and sessions passed on CI. C4
-  needs a case-insensitive laptop filesystem and is skipped elsewhere.
+- **Linux**: CI's `chaos` job ran twice on ubuntu-24.04 ("First CI run", "Second CI run"); power passed both times.
+  After the second run's fixes, `sessions.test.ts` (5 times in a row), `files.test.ts` and `network.test.ts` passed
+  in an Ubuntu 24.04 copy of the runner (linux/arm64, 2 CPUs). C4 needs a case-insensitive laptop filesystem and is
+  skipped elsewhere.
 
 Observations recorded by the area agents (no rule broken; owner's call): a recursive WebDAV DELETE of a folder another
 principal wrote within `webdavSeenTtlMs` is always held as `recent_other_writer` (folders get no `seen` record), so a

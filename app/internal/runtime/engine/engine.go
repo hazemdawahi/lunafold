@@ -118,6 +118,7 @@ type Engine struct {
 	kickReg   chan struct{}
 	kickStat  chan struct{}
 	lastStat  time.Time
+	sentWarn  string // warningsKey of the last device.status sent
 	regSent   map[string]string
 	tuiTurns  map[string]bool
 	hookIns   map[string]*hookInput // terminal permission prompts relayed to viewers

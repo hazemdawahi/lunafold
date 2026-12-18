@@ -212,7 +212,7 @@ func (s *Syncer) AcceptReview(ctx context.Context, ns, path string) error {
 	if e == nil {
 		return unknownNamespace(ns)
 	}
-	return e.call(ctx, func(ctx context.Context) error { return e.acceptReview(ctx, path) })
+	return e.callFirst(ctx, func(ctx context.Context) error { return e.acceptReview(ctx, path) })
 }
 
 // RejectReview keeps this laptop's version of path and commits it over the held change.
@@ -221,5 +221,5 @@ func (s *Syncer) RejectReview(ctx context.Context, ns, path string) error {
 	if e == nil {
 		return unknownNamespace(ns)
 	}
-	return e.call(ctx, func(ctx context.Context) error { return e.rejectReview(ctx, path) })
+	return e.callFirst(ctx, func(ctx context.Context) error { return e.rejectReview(ctx, path) })
 }

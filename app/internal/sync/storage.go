@@ -152,10 +152,41 @@ func (s *HTTPStorage) do(ctx context.Context, req request) (resp *http.Response,
 		if dl, ok := ctx.Deadline(); ok && time.Until(dl) < wait {
 			return nil, unknownBefore, e
 		}
-		if err := s.sleep(ctx, wait); err != nil {
+		if err := s.pause(ctx, wait); err != nil {
+			if errors.Is(err, errPullDue) {
+				return nil, unknownBefore, e
+			}
 			return nil, unknownBefore, fmt.Errorf("storage %s %s: %w", req.method, req.path, err)
 		}
 	}
+}
+
+// retryWaitsKey: in the context of the engine's retry round (engine.retryRound), a context the
+// engine ends when a head came to pull. An operation that keeps failing then stops retrying and
+// returns its last error, so the round ends and the pull runs before the next one.
+type retryWaitsKey struct{}
+
+func withRetryWaits(ctx, waits context.Context) context.Context {
+	return context.WithValue(ctx, retryWaitsKey{}, waits)
+}
+
+// errPullDue ends a wait between attempts (retryWaitsKey).
+var errPullDue = errors.New("storage: a pull is due")
+
+// pause waits d between attempts; in a retry round it also ends when a pull came due.
+func (s *HTTPStorage) pause(ctx context.Context, d time.Duration) error {
+	waits, _ := ctx.Value(retryWaitsKey{}).(context.Context)
+	if waits == nil {
+		return s.sleep(ctx, d)
+	}
+	pctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	defer context.AfterFunc(waits, func() { cancel(errPullDue) })()
+	err := s.sleep(pctx, d)
+	if errors.Is(context.Cause(pctx), errPullDue) {
+		return errPullDue
+	}
+	return err
 }
 
 // retryWait is the router's retryAfterMs when given, else full-jitter backoff on the

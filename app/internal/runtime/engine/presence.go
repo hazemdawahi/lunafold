@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -219,18 +220,52 @@ func (e *Engine) sendRegistration(ctx context.Context, r contract.SessionRegistr
 
 // ---- device.status and DaemonStatus ----
 
+// statusLoop sends device.status when kicked, every StatusEvery, and when the device's warnings
+// differ from those of the last device.status sent, checked every deviceStatusMinIntervalMs. A
+// warning can come with no kick of its own: A1 raises lease_lost_edits on its goroutine after the
+// lease change kicked, and the kicks of a welcome can find the socket not ready yet (it is ready
+// once OnWelcome returned).
 func (e *Engine) statusLoop(ctx context.Context) {
 	t := e.d.Clock.NewTicker(e.d.Timing.StatusEvery)
 	defer t.Stop()
+	check := e.d.Clock.NewTicker(time.Duration(contract.DeviceStatusMinIntervalMs) * time.Millisecond)
+	defer check.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C():
 		case <-e.kickStat:
+		case <-check.C():
+			if !e.warningsUnsent() {
+				continue
+			}
 		}
 		e.sendDeviceStatus(ctx)
 	}
+}
+
+// warningsUnsent reports whether the router is connected and the device's warnings differ from
+// those of the last device.status sent.
+func (e *Engine) warningsUnsent() bool {
+	if e.d.Router.State() != contract.ConnReady {
+		return false
+	}
+	key := warningsKey(e.deviceWarnings())
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return key != e.sentWarn
+}
+
+// warningsKey identifies a list of warnings whatever their order.
+func warningsKey(ws []contract.Warning) string {
+	keys := make([]string, 0, len(ws))
+	for _, w := range ws {
+		b, _ := json.Marshal(w)
+		keys = append(keys, string(b))
+	}
+	slices.Sort(keys)
+	return strings.Join(keys, "\n")
 }
 
 func (e *Engine) markAuthFailed() {
@@ -319,12 +354,17 @@ func (e *Engine) ClearAuthFailure() {
 	e.mu.Unlock()
 }
 
-// sendDeviceStatus sends device.status at most every deviceStatusMinIntervalMs.
+// statusGapMargin is kept over deviceStatusMinIntervalMs between two device.status: the router
+// drops one it reads sooner than that after the last one it took, and it can read that one late
+// (busy with the welcome it just sent), so two sent exactly that far apart lose the second.
+const statusGapMargin = time.Second
+
+// sendDeviceStatus sends device.status at most every deviceStatusMinIntervalMs plus the margin.
 func (e *Engine) sendDeviceStatus(ctx context.Context) {
 	if e.d.Router.State() != contract.ConnReady {
 		return
 	}
-	minGap := time.Duration(contract.DeviceStatusMinIntervalMs) * time.Millisecond
+	minGap := time.Duration(contract.DeviceStatusMinIntervalMs)*time.Millisecond + statusGapMargin
 	e.mu.Lock()
 	wait := e.lastStat.Add(minGap).Sub(e.now())
 	e.mu.Unlock()
@@ -338,6 +378,7 @@ func (e *Engine) sendDeviceStatus(ctx context.Context) {
 	if err := e.d.Router.Send(&contract.DeviceStatusMsg{Status: st}); err == nil {
 		e.mu.Lock()
 		e.lastStat = e.now()
+		e.sentWarn = warningsKey(st.Warnings)
 		e.mu.Unlock()
 	}
 }
