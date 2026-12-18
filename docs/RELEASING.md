@@ -8,9 +8,8 @@ package that exists, so the first version is published by hand.
 
 ## First release: 0.1.0
 
-1. Update the text that says nothing is published or run for real yet: in README.md the "Project status" section and
-   "Once a release is available", in docs/guide/setup.md "No release is published yet.", and in
-   docs/guide/development.md the "Pre-release." status and its "Not yet" item.
+1. README.md's setup command names the version to tag (`npx lunafold@0.1.0 init`). The pre-release text in README.md,
+   docs/guide/setup.md and docs/guide/development.md is already replaced.
 2. CI is green on the commit to tag, and its message has no `[skip ci]` (release.yml would not start).
 3. Tag it and push the tag: `git tag v0.1.0 <commit>`, then `git push origin v0.1.0`.
 4. Wait for the release run (Actions → release) to finish, then go on to step 8 without a break: until the publish,
@@ -42,7 +41,7 @@ package that exists, so the first version is published by hand.
    `hazemdawahi`, Repository `lunafold`, Workflow filename `release.yml`, Environment name `npm`, and under allowed
    actions tick `npm publish`. A setting expires when no publish succeeds with it within 2 days.
 2. Set the repository variable: `gh variable set NPM_TRUSTED_PUBLISHING --body true -R hazemdawahi/lunafold`.
-3. Within those 2 days, tag the new version as in steps 2 and 3 above. Its release run's npm publish job publishes the
+3. Within those 2 days, put the new version in README.md's setup command and tag it as in steps 2 and 3 above. Its release run's npm publish job publishes the
    package, with provenance; nothing is published by hand.
 4. After that publish, on npmjs.com, package `lunafold` → Settings → Publishing access → "Require two-factor
    authentication and disallow tokens" → Update Package Settings.
