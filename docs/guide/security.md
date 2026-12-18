@@ -36,8 +36,12 @@
   deletes, purging, writing protected files, and allowing a tool call in a session running on the laptop need a recent
   passkey check. Each one shows up as a security event.
 - **A private bucket.** Devices and browsers never get bucket credentials; every byte passes through the Worker.
-- **Narrow cloud access.** The Worker holds one app-scoped Fly token with an expiry. Setup's Fly org token and the Fly
-  token the CLI uses to update machine secrets are never stored.
+- **Cloud access.** On Fly.io, the Worker holds one Fly deploy token that expires after a year. It can manage your whole
+  Lunafold app on Fly, not just start and stop the machine, and it also reaches your Fly organization's WireGuard
+  network and remote builders; narrowing it is planned. Setup's Fly organization token and the Fly token the CLI uses
+  to update machine secrets are never stored. Setup does not revoke its organization token, though: one it creates
+  with flyctl (`lunafold-setup`) stays valid for a year. Keep it: the Worker's deploy token is made from it, and
+  whether revoking it also revokes that token is not documented.
 - **No inbound connections to the cloud machine.** The runner dials out to the router. Agents run as an unprivileged
   user (`luna`); the runner and its token are root-only.
 - **Hardened web page.** A content security policy, user files served as downloads or in sandboxed frames, and hidden

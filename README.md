@@ -43,7 +43,8 @@ them. Old versions are kept for 30 days, and conflicts become copies instead of 
 
 Switch from your phone or with `lunafold mode auto|laptop|cloud`.
 
-On Fly.io you can switch the cloud machine to a bigger or smaller size any time from your phone:
+On Fly.io you can switch the cloud machine to a bigger or smaller size any time, from your phone or with
+`lunafold machine size small|medium|large`:
 
 | Size | CPUs | Memory | While it runs |
 |---|---|---|---|
@@ -51,7 +52,7 @@ On Fly.io you can switch the cloud machine to a bigger or smaller size any time 
 | Medium | 2 dedicated | 4 GB | $0.092 an hour |
 | Large | 4 dedicated | 8 GB | $0.18 an hour |
 
-If Claude is working, your phone asks first; then the machine restarts at the new size and Claude carries on. Prices
+If Claude is working, Lunafold asks first; then the machine restarts at the new size and Claude carries on. Prices
 are Fly's US East prices. On your own Linux server, Claude can use the whole server.
 
 ## Your phone
@@ -93,8 +94,8 @@ npx lunafold@<version> init
 ```
 
 Setup signs you in to Cloudflare, takes a Fly token or sets up your server, connects Claude and has you create a
-passkey on your phone. Then add `~/.lunafold/bin` to your `PATH` to use the `lunafold` command. No version is
-published yet.
+passkey on your phone. At the end it offers to put the `lunafold` command on your `PATH` with one line in your shell
+profile (`~/.zprofile` for zsh); open a new terminal to use it. No version is published yet.
 
 License: Apache 2.0. Open source and free to self-host.
 

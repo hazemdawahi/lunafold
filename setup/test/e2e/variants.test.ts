@@ -326,3 +326,167 @@ describe("other options", () => {
     expect(w.cf.logouts).toBe(1);
   });
 });
+
+describe("the lunafold command on PATH", () => {
+  const line = 'export PATH="$HOME/.lunafold/bin:$PATH" # added by lunafold setup';
+  const zshQuestion = "Add ~/.lunafold/bin to your PATH in ~/.zprofile, so the `lunafold` command works in new terminals?";
+  const askedPath = (w: World) => w.prompt.asked.filter((q) => q.includes("to your PATH"));
+
+  it("zsh: asks, adds one marked line to ~/.zprofile and says a new terminal has it; uninstall removes just that line", async () => {
+    const w = freshFlyAnswers(new World());
+    w.env.SHELL = "/bin/zsh";
+    w.fs.writeSync(`${HOME}/.zprofile`, 'eval "$(/opt/homebrew/bin/brew shellenv)"\n', 0o600);
+    await w.init();
+    expect(askedPath(w)).toEqual([zshQuestion]);
+    expect(w.fs.text(`${HOME}/.zprofile`)).toBe(`eval "$(/opt/homebrew/bin/brew shellenv)"\n${line}\n`);
+    expect(w.fs.files.get(`${HOME}/.zprofile`)?.mode).toBe(0o600);
+    expect(w.fs.files.has(`${HOME}/.zshrc`)).toBe(false);
+    expect(w.output()).toContain(`Added this line to ~/.zprofile:\n  ${line}\nNew terminals find the \`lunafold\` command`);
+    // A re-run in the same terminal (its PATH predates the line) adds nothing and asks nothing.
+    const before = w.out.length;
+    await w.init();
+    expect(askedPath(w)).toEqual([zshQuestion]);
+    expect(w.fs.text(`${HOME}/.zprofile`)).toBe(`eval "$(/opt/homebrew/bin/brew shellenv)"\n${line}\n`);
+    expect(w.out.slice(before).join("\n")).toContain("~/.zprofile puts ~/.lunafold/bin on your PATH: open a new terminal to use the `lunafold` command.");
+    w.prompt.on(/^Remove /, true);
+    await w.uninstall();
+    expect(w.fs.text(`${HOME}/.zprofile`)).toBe('eval "$(/opt/homebrew/bin/brew shellenv)"\n');
+    expect(w.output()).toContain("Removed the PATH line setup added to ~/.zprofile.");
+  });
+
+  it("no: the profile stays as it is and setup prints the line to add", async () => {
+    const w = freshFlyAnswers(new World());
+    w.env.SHELL = "/bin/zsh";
+    w.prompt.on(/to your PATH/, false);
+    await w.init();
+    expect(askedPath(w)).toEqual([zshQuestion]);
+    expect(w.fs.files.has(`${HOME}/.zprofile`)).toBe(false);
+    expect(w.output()).toContain('To use the `lunafold` command, add this line to ~/.zprofile:\n  export PATH="$HOME/.lunafold/bin:$PATH"');
+  });
+
+  it("asks nothing when ~/.lunafold/bin is on PATH already", async () => {
+    const w = freshFlyAnswers(new World());
+    w.env.SHELL = "/bin/zsh";
+    w.env.PATH = `${HOME}/.lunafold/bin:/opt/homebrew/bin:/usr/bin:/bin`;
+    await w.init();
+    expect(askedPath(w)).toEqual([]);
+    expect(w.fs.files.has(`${HOME}/.zprofile`)).toBe(false);
+  });
+
+  it("bash: the profile a login bash reads (~/.profile when it is the only one), else a new ~/.bash_profile", async () => {
+    const w = freshFlyAnswers(new World());
+    w.env.SHELL = "/bin/bash";
+    w.fs.writeSync(`${HOME}/.profile`, "export EDITOR=vi\n");
+    await w.init();
+    expect(w.fs.text(`${HOME}/.profile`)).toBe(`export EDITOR=vi\n${line}\n`);
+    expect(w.fs.files.has(`${HOME}/.bash_profile`)).toBe(false);
+    const fresh = freshFlyAnswers(new World());
+    fresh.env.SHELL = "/bin/bash";
+    await fresh.init();
+    expect(fresh.fs.text(`${HOME}/.bash_profile`)).toBe(`${line}\n`);
+    expect(fresh.fs.files.get(`${HOME}/.bash_profile`)?.mode).toBe(0o644);
+    // Uninstall: the owner's profile keeps its lines; the one setup created goes, since an empty ~/.bash_profile
+    // would hide a later ~/.profile from a login bash.
+    for (const x of [w, fresh]) {
+      x.prompt.on(/^Remove /, true);
+      await x.uninstall();
+    }
+    expect(w.fs.text(`${HOME}/.profile`)).toBe("export EDITOR=vi\n");
+    expect(fresh.fs.files.has(`${HOME}/.bash_profile`)).toBe(false);
+    expect(fresh.output()).toContain("Removed ~/.bash_profile, which setup had created for its PATH line.");
+  });
+
+  it("zsh with $ZDOTDIR: the line goes to $ZDOTDIR/.zprofile, the one zsh reads", async () => {
+    const w = freshFlyAnswers(new World());
+    w.env.SHELL = "/bin/zsh";
+    w.env.ZDOTDIR = `${HOME}/.config/zsh`;
+    w.fs.writeSync(`${HOME}/.config/zsh/.zshrc`, "setopt autocd\n");
+    await w.init();
+    expect(askedPath(w)).toEqual(["Add ~/.lunafold/bin to your PATH in ~/.config/zsh/.zprofile, so the `lunafold` command works in new terminals?"]);
+    expect(w.fs.text(`${HOME}/.config/zsh/.zprofile`)).toBe(`${line}\n`);
+    expect(w.fs.files.has(`${HOME}/.zprofile`)).toBe(false);
+    await w.init();
+    expect(w.output()).toContain("~/.config/zsh/.zprofile puts ~/.lunafold/bin on your PATH");
+    w.prompt.on(/^Remove /, true);
+    await w.uninstall();
+    expect(w.fs.files.has(`${HOME}/.config/zsh/.zprofile`)).toBe(false);
+    expect(w.fs.text(`${HOME}/.config/zsh/.zshrc`)).toBe("setopt autocd\n");
+  });
+
+  it("a read-only profile stays as it is, and setup prints the line to add", async () => {
+    const w = freshFlyAnswers(new World());
+    w.env.SHELL = "/bin/zsh";
+    w.fs.writeSync(`${HOME}/.zprofile`, "export A=1\n", 0o444);
+    await w.init();
+    expect(w.fs.text(`${HOME}/.zprofile`)).toBe("export A=1\n");
+    expect(w.fs.files.get(`${HOME}/.zprofile`)?.mode).toBe(0o444);
+    expect(w.output()).toContain(`Could not write ~/.zprofile: EACCES: permission denied, open '${HOME}/.zprofile'`);
+    expect(w.output()).toContain('To use the `lunafold` command, add this line to ~/.zprofile:\n  export PATH="$HOME/.lunafold/bin:$PATH"');
+  });
+
+  it("a profile setup cannot read fails neither a finished run nor uninstall's cleanup list", async () => {
+    const w = freshFlyAnswers(new World());
+    w.env.SHELL = "/bin/zsh";
+    const readText = w.fs.readText.bind(w.fs);
+    w.fs.readText = async (p: string) => {
+      if (p === `${HOME}/.zprofile`) throw Object.assign(new Error(`EACCES: permission denied, open '${p}'`), { code: "EACCES" });
+      return readText(p);
+    };
+    await w.init();
+    await w.init();
+    expect(w.doctorRuns).toBe(2);
+    expect(askedPath(w)).toEqual([]);
+    expect(w.output()).toContain(`Could not read your shell profile: EACCES: permission denied, open '${HOME}/.zprofile'`);
+    expect(w.output()).toContain('To use the `lunafold` command, add this line to ~/.zprofile:\n  export PATH="$HOME/.lunafold/bin:$PATH"');
+    w.prompt.on(/^Remove /, true);
+    await w.uninstall();
+    expect(w.output()).toContain('Remove the line ending in "# added by lunafold setup" from ~/.zprofile by hand.');
+    expect(w.output()).toContain("security delete-generic-password");
+    expect(w.output()).toContain("fly apps destroy");
+  });
+
+  it("another login shell: no profile is touched, setup says what to add", async () => {
+    const w = freshFlyAnswers(new World());
+    w.env.SHELL = "/opt/homebrew/bin/fish";
+    await w.init();
+    expect(askedPath(w)).toEqual([]);
+    expect([...w.fs.files.keys()].filter((k) => k.startsWith(`${HOME}/.`) && !k.startsWith(`${HOME}/.lunafold/`))).toEqual([]);
+    expect(w.output()).toContain("To use the `lunafold` command, add ~/.lunafold/bin to your PATH in your shell's startup file");
+  });
+});
+
+// The status screen's hint for a machine without a device (router/web MachineCard.tsx, `lunafold machine`) names
+// `lunafold setup --recover`, which runs `init --recover`: a plain re-run leaves a machine setup set up alone.
+describe("a machine the router counts as not set up", () => {
+  it("own machine that never enrolled: a re-run prints no command; recovery prints one with a new code", async () => {
+    const w = new World();
+    w.prompt.on(/Where should sessions continue/, "own").on(/How should setup install/, "oneliner");
+    await w.init();
+    const d = w.router.deployments.get("lunafold");
+    const oneLiners = () => w.out.filter((l) => l.startsWith("f=$(mktemp)"));
+    await w.init();
+    expect(d?.enrollmentCodes).toHaveLength(1);
+    expect(oneLiners()).toHaveLength(1);
+    w.prompt.on(/Keep passkey/, true);
+    await w.init(["--recover"]);
+    expect(d?.enrollmentCodes).toHaveLength(2);
+    expect(oneLiners()).toHaveLength(2);
+    expect(oneLiners()[1]).toContain(`--enroll-code ${d?.enrollmentCodes[1]}`);
+  });
+
+  it("Fly machine whose device was revoked: a re-run leaves it without one; recovery gives it a new device token", async () => {
+    const w = freshFlyAnswers(new World());
+    await w.init();
+    const d = w.router.deployments.get("lunafold");
+    const machine = d?.devices.find((x) => x.kind === "machine");
+    if (machine === undefined) throw new Error("no machine device");
+    machine.revoked = true; // the Devices page's Revoke
+    await w.init();
+    expect(w.router.liveToken("lunafold", "machine")).toBeNull();
+    w.prompt.on(/Keep passkey/, true);
+    await w.init(["--recover"]);
+    expect(d?.devices.filter((x) => x.kind === "machine" && !x.revoked)).toHaveLength(1);
+    expect(w.router.liveToken("lunafold", "machine")).not.toBeNull();
+    expect(w.flyApp().app.secrets.LUNAFOLD_MACHINE_TOKEN).toBe(w.router.liveToken("lunafold", "machine"));
+  });
+});

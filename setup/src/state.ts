@@ -61,6 +61,8 @@ export interface SetupState {
   };
   /** When a passkey setup link of the current tokens was last shown (a re-run may ask whether it was used). */
   passkeyLinkShownAt?: number;
+  /** The shell profile setup added its PATH line to, and whether setup created it (uninstall then deletes it). */
+  pathLine?: { profile: string; created: boolean };
   /** Completion times of the post-bootstrap steps. */
   done: {
     keychain?: number;

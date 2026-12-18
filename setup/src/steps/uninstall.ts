@@ -3,6 +3,7 @@
 import { LAUNCHD_LABEL, OWN_CONTAINER_NAME, OWN_VOLUME_NAME } from "../constants.ts";
 import { KEYCHAIN } from "../constants-keychain.ts";
 import type { Ctx } from "../context.ts";
+import { PATH_MARKER, profiles, tilde, withoutPathLine, writeProfile } from "../lib/shell-path.ts";
 import { loadState } from "../state.ts";
 import { checkPlatform } from "./preflight.ts";
 
@@ -29,6 +30,27 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   await io.fs.remove(paths.binDir);
   if (opts.purge) await io.fs.remove(paths.dir);
   io.out.success(opts.purge ? "Removed ~/.lunafold." : "Removed ~/.lunafold/bin (config.json and setup-state.json stay; --purge removes them).");
+  const pathLine = state?.pathLine;
+  for (const profile of new Set([...(pathLine ? [pathLine.profile] : []), ...profiles(io.sys.home, io.sys.env)])) {
+    const shown = tilde(io.sys.home, profile);
+    // A profile setup cannot read or write only gets a hint: the Keychain and cloud lines below must still print.
+    try {
+      const text = await io.fs.readText(profile);
+      if (text === null) continue;
+      const rest = withoutPathLine(text);
+      if (rest === text) continue;
+      // A profile setup created holds nothing else: an empty ~/.bash_profile would hide ~/.profile from a login bash.
+      if (rest.trim() === "" && pathLine?.created === true && pathLine.profile === profile) {
+        await io.fs.remove(profile);
+        io.out.success(`Removed ${shown}, which setup had created for its PATH line.`);
+      } else {
+        await writeProfile(io.fs, profile, rest);
+        io.out.success(`Removed the PATH line setup added to ${shown}.`);
+      }
+    } catch (e) {
+      io.out.warn(`${(e as Error).message}\nRemove the line ending in "${PATH_MARKER}" from ${shown} by hand.`);
+    }
+  }
 
   const lines = [
     "Setup does not touch the Keychain. To delete this Mac's device token:",

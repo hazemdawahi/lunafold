@@ -133,16 +133,46 @@ func (c *Client) GetAdminTokenRequest(ctx context.Context, id string) (contract.
 	return out, err
 }
 
-// MachineAction is POST /v1/machine/{start|stop} (owner: needs an admin token client).
-func (c *Client) MachineAction(ctx context.Context, action string) (map[string]any, error) {
-	var out map[string]any
-	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/machine/" + url.PathEscape(action), Body: struct{}{}}, &out)
+// Machine is GET /v1/machine.
+func (c *Client) Machine(ctx context.Context) (contract.MachineStatus, error) {
+	var out contract.MachineStatus
+	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/machine", Retry: true}, &out)
 	return out, err
 }
 
-// Machine is GET /v1/machine.
-func (c *Client) Machine(ctx context.Context) (map[string]any, error) {
-	var out map[string]any
-	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/machine", Retry: true}, &out)
+// MachineSizes is GET /v1/machine/sizes.
+func (c *Client) MachineSizes(ctx context.Context) (contract.MachineSizesResponse, error) {
+	var out contract.MachineSizesResponse
+	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/machine/sizes", Retry: true}, &out)
+	return out, err
+}
+
+// StartMachine is POST /v1/machine/start (owner: needs an admin token client).
+func (c *Client) StartMachine(ctx context.Context) (contract.MachineStatus, error) {
+	var out contract.MachineStatus
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/machine/start", Body: struct{}{}}, &out)
+	return out, err
+}
+
+// StopMachine is POST /v1/machine/stop (owner); without force the router answers 409 machine_busy
+// while turns run on the machine.
+func (c *Client) StopMachine(ctx context.Context, force bool) (contract.MachineStatus, error) {
+	var out contract.MachineStatus
+	body := contract.MachineStopRequest{}
+	if force {
+		body.Force = &force
+	}
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/machine/stop", Body: body}, &out)
+	return out, err
+}
+
+// ResizeMachine is POST /v1/machine/resize (owner); machine_busy as for StopMachine.
+func (c *Client) ResizeMachine(ctx context.Context, size contract.SizeID, force bool) (contract.MachineStatus, error) {
+	var out contract.MachineStatus
+	body := contract.MachineResizeRequest{Size: size}
+	if force {
+		body.Force = &force
+	}
+	_, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/machine/resize", Body: body}, &out)
 	return out, err
 }

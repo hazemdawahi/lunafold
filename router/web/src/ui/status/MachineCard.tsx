@@ -112,8 +112,23 @@ export function MachineCard({ m }: { m: MachineStatus }) {
         Cloud machine <Pill kind={STATE_KIND[m.state] ?? ""}>{STATE_TEXT[m.state] ?? m.state}</Pill>
       </h2>
       {!configured ? (
+        // Setup cannot add a machine to a deployment set up without one (machine-choice.ts), and a plain re-run leaves
+        // a machine it set up alone: only recovery mints a machine device or an enrollment code (setup bootstrap.ts).
         <p class="muted small-text" style={{ margin: 0 }}>
-          No machine is set up. Run <code>lunafold machine setup</code> on your laptop to add one.
+          {m.provider === "none" ? (
+            "This deployment has no cloud machine, so sessions pause while your laptop sleeps."
+          ) : m.provider === "own" ? (
+            <>
+              Your Linux machine has not enrolled. Run the command setup printed on it. Once its code is used or expired, run{" "}
+              <code>lunafold setup --recover</code> on your laptop for a new one; every earlier device token, web session and
+              app password then stops working.
+            </>
+          ) : (
+            <>
+              The machine has no device token, so it cannot connect. Run <code>lunafold setup --recover</code> on your laptop
+              to give it one; every earlier device token, web session and app password then stops working.
+            </>
+          )}
         </p>
       ) : (
         <>

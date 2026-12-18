@@ -82,6 +82,14 @@ export class FakeFs implements Fs {
     if (this.isDir(path)) return { isFile: false, isDirectory: true, mode: this.dirs.get(path) ?? 0o755, size: 0 };
     return null;
   }
+  /** An existing file keeps its mode; one without the owner's write bit fails as for a user who is not root. */
+  async writeInPlace(path: string, data: string, mode: number) {
+    const f = this.files.get(path);
+    if (f === undefined) return this.writeFileAtomic(path, data, mode);
+    if ((f.mode & 0o200) === 0) throw Object.assign(new Error(`EACCES: permission denied, open '${path}'`), { code: "EACCES" });
+    this.writes.push(path);
+    f.data = enc.encode(data);
+  }
   async readdir(path: string) {
     const prefix = path.endsWith("/") ? path : `${path}/`;
     const names = new Set<string>();

@@ -54,6 +54,8 @@ type Env struct {
 	Now        func() time.Time
 
 	in *bufio.Reader // stdin lines, shared by every prompt of one command
+	// adminPoll, when set, replaces cliPollIntervalMs between admin-token polls (tests).
+	adminPoll time.Duration
 }
 
 // exit codes
@@ -74,6 +76,7 @@ func commands() map[string]command {
 		"runner":     {"runner [health]", runRunner},
 		"status":     {"status [--watch] [--json]", runStatus},
 		"mode":       {"mode [auto|laptop|cloud]", runMode},
+		"machine":    {"machine [status|start|stop|size [small|medium|large]] [--yes] [--json]", runMachine},
 		"sessions":   {"sessions [--json]", runSessions},
 		"hooks":      {"hooks install|uninstall", runHooks},
 		"hook":       {"hook <Event>", runHook},
@@ -177,7 +180,7 @@ func message(err error) string {
 
 func (e *Env) usage(cmds map[string]command) {
 	fmt.Fprintln(e.Stderr, "usage: lunafold <command>")
-	for _, name := range []string{"daemon", "runner", "status", "mode", "sessions", "hooks", "hook", "doctor", "keychain", "agent",
+	for _, name := range []string{"daemon", "runner", "status", "mode", "machine", "sessions", "hooks", "hook", "doctor", "keychain", "agent",
 		"review", "spaces", "bring-back", "devices", "setup", "version"} {
 		fmt.Fprintf(e.Stderr, "  lunafold %s\n", cmds[name].usage)
 	}
@@ -256,6 +259,10 @@ func flags(args []string, withValue ...string) (map[string]string, []string, err
 			continue
 		}
 		name, val, has := strings.Cut(strings.TrimPrefix(a, "--"), "=")
+		if !takes[name] && has {
+			// A switch is on when present, so --yes=false would mean yes: refuse a value.
+			return nil, nil, usageError{"--" + name + " takes no value"}
+		}
 		if takes[name] && !has {
 			if i+1 >= len(args) {
 				return nil, nil, usageError{"--" + name + " needs a value"}

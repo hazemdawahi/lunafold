@@ -264,7 +264,9 @@ None blocks a MUST path; each has a fallback.
     conformance test checks names, required and nullable fields, enums, defaults and round trips of the valid examples.
 20. Owner decision (SEC-2 item 6): PLAN.md promises "never synced: logins and secrets", but agent transcripts and
     `tool-results/` keep whatever a tool printed (D-29). README.md §7 now states this; the owner decides whether PLAN
-    changes its wording and whether agent state gets client-side encryption (claude-state.md implication 8).
+    changes its wording and whether agent state gets client-side encryption (claude-state.md implication 8). PLAN's
+    "each machine keeps its own, encrypted" and "stored as encrypted secrets" do not hold for an own machine either:
+    its `machine.env` keeps the agent credential and the machine token in plain text, mode 0600 (D-60, machine.md §6).
 21. Owner action (SEC-13): publish the first version, which takes the npm name `lunafold`, by hand under a 2FA account
     (npm forbids publishing only to reserve a name), then configure trusted publishing (D-108, docs/RELEASING.md).
 22. Keychain access control (SEC-4): whether a code-signed binary with a Keychain ACL (or the data-protection keychain)
