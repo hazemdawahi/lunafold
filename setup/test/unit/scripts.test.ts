@@ -60,11 +60,59 @@ describe("release.yml", () => {
     expect(yml).toMatch(/package\/assets\/router\/web\/_headers \\\n\s+package\/assets\/deploy\/install\.sh; do/);
   });
 
+  // npm sets up trusted publishing only for a package that exists, so the owner publishes the first version by hand
+  // from the tarball the release carries (docs/RELEASING.md).
+  const job = (name: string) => new RegExp(`^  ${name}:\\n((?: {4}.*\\n|\\n)*)`, "m").exec(yml)?.[1] ?? "";
+
+  it("attaches the packed npm package to the GitHub Release", () => {
+    const release = job("release");
+    expect(release).toMatch(/- uses: actions\/download-artifact@[0-9a-f]{40} # \S+\n {8}with:\n {10}name: npm-package\n {10}path: dist\n/);
+    expect(release).toMatch(/dist\/lunafold-\*\.tar\.gz dist\/SHA256SUMS dist\/release-digests\.json "dist\/lunafold-\$VERSION\.tgz"\n/);
+    expect(job("package")).toContain('tarball="$RUNNER_TEMP/pack/lunafold-$VERSION.tgz"');
+  });
+
+  it("publishes to npm only when NPM_TRUSTED_PUBLISHING is true, else the run's summary says how to by hand", () => {
+    expect(job("publish")).toMatch(/^ {4}if: vars\.NPM_TRUSTED_PUBLISHING == 'true'\n/m);
+    // Only once the GitHub Release exists (it carries the archives setup downloads).
+    expect(job("publish")).toMatch(/^ {4}needs: \[version, release\]\n/m);
+    const step = /- name: How to publish to npm by hand\n {8}if: vars\.NPM_TRUSTED_PUBLISHING != 'true'\n {8}run: \|\n((?: {10}.*\n)+)/.exec(job("release"));
+    expect(step).not.toBeNull();
+    const run = (step?.[1] ?? "").replace(/^ {10}/gm, "");
+    const bash = (script: string, cwd: string, env: Record<string, string>) =>
+      spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], { cwd, encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
+    for (const [version, tag] of [["0.1.0", "latest"], ["0.2.0-rc.1", "next"]] as const) {
+      const cwd = tempDir();
+      const tgz = `lunafold-${version}.tgz`;
+      put(join(cwd, "dist", tgz), `package ${version}\n`);
+      const summary = join(cwd, "summary.md");
+      const r = bash(run, cwd, { VERSION: version, REPOSITORY: "hazemdawahi/lunafold", GITHUB_STEP_SUMMARY: summary });
+      expect(r.status, r.stderr).toBe(0);
+      const text = readFileSync(summary, "utf8");
+      expect(text).toContain("NPM_TRUSTED_PUBLISHING is not `true`");
+      // In this order: download, check that it is the file the run built, test it, publish it.
+      const sha256 = createHash("sha256").update(`package ${version}\n`).digest("hex");
+      const check = `echo '${sha256}  ${tgz}' | shasum -a 256 -c`;
+      const at = [
+        `gh release download v${version} -R hazemdawahi/lunafold -p ${tgz}`,
+        check,
+        `npx --yes --package ./${tgz} -- lunafold init`,
+        `npm publish ./${tgz} --access public --tag ${tag}`,
+      ].map((line) => text.indexOf(`\n${line}\n`));
+      expect(at.every((i, n) => i > (at[n - 1] ?? 0)), text).toBe(true);
+      // Fly cannot pull a private image: before the test, the summary says to make the machine image public.
+      const image = text.indexOf("ghcr.io/hazemdawahi/lunafold-machine");
+      expect(image > (at[1] ?? 0) && image < (at[2] ?? 0), text).toBe(true);
+      expect(bash(check, join(cwd, "dist"), {}).stdout).toBe(`${tgz}: OK\n`);
+    }
+  });
+
+  // The files the pack step checks the tarball for.
+  const loop = /for f in ([^;]+); do\n\s+grep -qx "\$f"/.exec(yml)?.[1] ?? "";
+  const required = loop.split(/[\s\\]+/).filter((f) => f.startsWith("package/"));
+
   // npm packs npm-shrinkwrap.json only when `files` lists it (npm-packlist 9 and 10 have no rule for it).
   it("npm pack packs every file the pack step checks for, the shrinkwrap included", () => {
-    const loop = /for f in ([^;]+); do\n\s+grep -qx "\$f"/.exec(yml)?.[1] ?? "";
-    const required = loop.split(/[\s\\]+/).filter((f) => f.startsWith("package/"));
-    expect(required).toContain("package/npm-shrinkwrap.json");
+    for (const f of ["package/npm-shrinkwrap.json", "package/README.md", "package/LICENSE"]) expect(required).toContain(f);
     const dir = tempDir();
     const cache = tempDir();
     put(join(dir, "package.json"), readFileSync(join(setupRoot, "package.json"), "utf8"));
@@ -81,6 +129,35 @@ describe("release.yml", () => {
     const packed = (JSON.parse(r.stdout) as { files: { path: string }[] }[])[0]?.files.map((f) => `package/${f.path}`);
     for (const f of required) expect(packed).toContain(f);
     expect(packed).not.toContain("package/src/cli.ts");
+  }, 60_000);
+
+  // npm shows the package's README.md on its page. The pack step copies in the repository's README.md and LICENSE, so
+  // the package carries them as they are at the tag, and no copy in setup/ can go stale.
+  it("the pack step packs the repository's README.md and LICENSE", () => {
+    const step = /- name: Pack\n {8}working-directory: setup\n {8}run: \|\n((?: {10}.*\n)+)/.exec(job("package"));
+    expect(step).not.toBeNull();
+    const root = tempDir();
+    const dir = join(root, "setup");
+    const runnerTemp = join(root, "runner");
+    put(join(root, "README.md"), "# Lunafold at the tag\n");
+    put(join(root, "LICENSE"), "The license at the tag\n");
+    for (const f of ["README.md", "LICENSE"]) put(join(dir, f), "an old copy\n");
+    for (const f of ["package.json", "package-lock.json"]) put(join(dir, f), readFileSync(join(setupRoot, f), "utf8"));
+    // The rest comes from the steps before it (build, package-assets.mjs) or from the pack step itself.
+    const made = ["package.json", "npm-shrinkwrap.json", "release-digests.json", "README.md", "LICENSE"];
+    for (const f of required.map((p) => p.slice("package/".length)).filter((f) => !made.includes(f))) put(join(dir, f), "x\n");
+    put(join(runnerTemp, "release", "release-digests.json"), "{}\n");
+    const { version } = JSON.parse(readFileSync(join(setupRoot, "package.json"), "utf8")) as { version: string };
+    const r = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", (step?.[1] ?? "").replace(/^ {10}/gm, "")], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, VERSION: version, RUNNER_TEMP: runnerTemp, npm_config_cache: tempDir(), npm_config_update_notifier: "false", npm_config_loglevel: "error" },
+    });
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+    const tarball = join(runnerTemp, "pack", `lunafold-${version}.tgz`);
+    for (const f of ["README.md", "LICENSE"]) {
+      expect(spawnSync("tar", ["-xOzf", tarball, `package/${f}`], { encoding: "utf8" }).stdout).toBe(readFileSync(join(root, f), "utf8"));
+    }
   }, 60_000);
 });
 

@@ -199,21 +199,25 @@ step.
 - One workflow per tag `v<version>`: `release.yml` builds the archives and the router bundle, calls the reusable
   `image.yml` (build, test, push, attest; outputs `digest`, the index digest, and `reference`), writes
   `release-digests.json` with `setup/scripts/write-release-digests.mjs` (its only writer), creates the GitHub Release
-  and publishes npm. `release-digests.json`: `{"schemaVersion": 1, "version": "<version>", "repository":
+  and publishes npm when the repository variable `NPM_TRUSTED_PUBLISHING` is `true` (npm trusts the workflow only for
+  a package that exists, so the first version is published by hand from the release's `lunafold-<version>.tgz`;
+  docs/RELEASING.md). `release-digests.json`: `{"schemaVersion": 1, "version": "<version>", "repository":
   "hazemdawahi/lunafold", "archives": {"lunafold-<version>-<os>-<arch>.tar.gz": "<sha256 hex>", …the four archives},
   "image": {"repository": "ghcr.io/hazemdawahi/lunafold-machine", "tag": "<version>", "digest": "sha256:<hex>",
   "reference": "ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<hex>"}}`; setup refuses a file whose
   `schemaVersion` or `version` differs from its own.
 - npm package `lunafold@<version>`: `dist/cli.js` (setup, with `providers/` bundled), `assets/router/worker.js` and
   `assets/router/web/` (the prebuilt router bundle and web assets), `assets/deploy/install.sh` (machine.md §6),
-  `release-digests.json`, `npm-shrinkwrap.json`; the release job checks that each is in the packed tarball.
+  `release-digests.json`, `npm-shrinkwrap.json`, and the repository's `README.md` and `LICENSE` as they are at the tag
+  (copied in when packing); the release job checks that each is in the packed tarball.
 - The `lunafold` CLI commands setup calls (C2 ↔ A3): `lunafold version` (prints `lunafold <version>`), `lunafold
   keychain set device-token` (the token on stdin), `lunafold hooks install|uninstall`, `lunafold doctor` (exit 1 when a
   check with severity error fails, 2 on usage errors) and the launchd agent's `lunafold daemon`. `lunafold setup
   [args]` runs `npx --yes lunafold@<its own version> init [args]` (a dev build refuses, exit 2).
 - GitHub Release `v<version>` on `github.com/hazemdawahi/lunafold`: `lunafold-<version>-darwin-arm64.tar.gz`,
   `lunafold-<version>-darwin-amd64.tar.gz`, `lunafold-<version>-linux-amd64.tar.gz`,
-  `lunafold-<version>-linux-arm64.tar.gz` (each holds one file, `lunafold`) and `SHA256SUMS` (`sha256sum` format).
+  `lunafold-<version>-linux-arm64.tar.gz` (each holds one file, `lunafold`), `SHA256SUMS` (`sha256sum` format),
+  `release-digests.json` and `lunafold-<version>.tgz` (the npm package as the release job packed it).
   Darwin builds use cgo (IOKit power events, tray) and are built on macOS runners.
 - Setup downloads the darwin archive for the Mac's architecture, checks its SHA-256 against `release-digests.json`
   (written by the release job and shipped inside the npm package, so a replaced release asset cannot match; SEC-13),
@@ -222,9 +226,9 @@ step.
 - Image `ghcr.io/hazemdawahi/lunafold-machine:<version>` (machine.md §1.1), always deployed as
   `:<version>@sha256:<digest>` from `release-digests.json`; setup records it in the Worker var `LUNAFOLD_MACHINE_IMAGE`
   (config.md §4) for the router's image check (machine.md §1.1). Docs pin the exact version (`npx lunafold@<version> init`).
-- Supply chain (SEC-13): npm publishes with trusted publishing and provenance; release archives and the image carry
-  GitHub artifact attestations (`gh attestation verify`); workflows pin Actions by commit SHA; builds use lockfiles
-  (`npm ci`, `go.sum`, pip `--require-hashes`).
+- Supply chain (SEC-13): npm publishes with trusted publishing and provenance, except the first version (by hand,
+  with 2FA); release archives and the image carry GitHub artifact attestations (`gh attestation verify`); workflows
+  pin Actions by commit SHA; builds use lockfiles (`npm ci`, `go.sum`, pip `--require-hashes`).
 
 ## 5. Seams
 

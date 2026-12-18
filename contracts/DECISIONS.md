@@ -265,8 +265,8 @@ None blocks a MUST path; each has a fallback.
 20. Owner decision (SEC-2 item 6): PLAN.md promises "never synced: logins and secrets", but agent transcripts and
     `tool-results/` keep whatever a tool printed (D-29). README.md §7 now states this; the owner decides whether PLAN
     changes its wording and whether agent state gets client-side encryption (claude-state.md implication 8).
-21. Owner action (SEC-13): register the npm name `lunafold` (today `npm view lunafold` answers E404) under a 2FA account
-    before anyone else does, and configure trusted publishing.
+21. Owner action (SEC-13): publish the first version, which takes the npm name `lunafold`, by hand under a 2FA account
+    (npm forbids publishing only to reserve a name), then configure trusted publishing (D-108, docs/RELEASING.md).
 22. Keychain access control (SEC-4): whether a code-signed binary with a Keychain ACL (or the data-protection keychain)
     can keep other processes of the same user from reading the device token was not verified; until then any process
     of the user can read it (config.md §2).
@@ -553,3 +553,11 @@ GitHub CI run"). The CI fixes needed no contract change; the page's fix records 
   markers for one move (the first above the cut turn's late records) and the continuation prompt as the owner's
   message. The events already tell (`stopReason: handoff`, `source: continuation`, and handoff.md §2.1 puts the cut
   turn's records before the grant), so no new field. Source: stream.md §8.5, agents.md §3.3 (page-polish).
+
+## 15. Release path (2026-12-17)
+
+- **D-108 The first npm version is published by hand.** The GitHub Release also carries `lunafold-<version>.tgz`, the
+  npm package the release job packed; release.yml's `publish` job runs only when the repository variable
+  `NPM_TRUSTED_PUBLISHING` is `true`, otherwise the run's summary says how to publish that file by hand. Why: npm sets
+  up a trusted publisher only for a package that exists, so the owner publishes the first version with 2FA (without
+  provenance) and sets the variable once the publisher is configured. Source: architecture.md §4.2, docs/RELEASING.md.

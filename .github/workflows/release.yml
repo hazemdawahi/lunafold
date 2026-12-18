@@ -1,7 +1,9 @@
 # Release for tag v<version> (architecture.md §4.2, SEC-13): the four `lunafold` binaries with SHA256SUMS and
 # build attestations, release-digests.json (archive SHA-256s and the machine image digest), the GitHub Release, and
-# the npm package `lunafold` (setup CLI + prebuilt router bundle and web assets) through trusted publishing with
-# provenance. The machine image is built, pushed and attested by the reusable image.yml (C1), which this workflow
+# the npm package `lunafold` (setup CLI + prebuilt router bundle and web assets), attached to the release as
+# lunafold-<version>.tgz and published through trusted publishing with provenance once the repository variable
+# NPM_TRUSTED_PUBLISHING is `true` (until then the run's summary says how to publish it by hand; docs/RELEASING.md).
+# The machine image is built, pushed and attested by the reusable image.yml (C1), which this workflow
 # calls once for the tag (image.yml has no tag trigger of its own); its digest output is pinned in
 # release-digests.json. In this file, code that runs with `id-token: write` is limited to the attest action and npm.
 name: release
@@ -216,14 +218,17 @@ jobs:
         working-directory: setup
         run: |
           cp "$RUNNER_TEMP/release/release-digests.json" release-digests.json
+          # The repository's README.md (npm's package page) and LICENSE, as they are at the tag.
+          cp ../README.md ../LICENSE .
           npm shrinkwrap
           mkdir -p "$RUNNER_TEMP/pack"
           npm pack --pack-destination "$RUNNER_TEMP/pack"
           tarball="$RUNNER_TEMP/pack/lunafold-$VERSION.tgz"
           tar -tzf "$tarball" | sort > "$RUNNER_TEMP/contents.txt"
           cat "$RUNNER_TEMP/contents.txt"
-          for f in package/package.json package/npm-shrinkwrap.json package/dist/cli.js package/release-digests.json \
-            package/assets/router/worker.js package/assets/router/web/index.html package/assets/router/web/_headers \
+          for f in package/package.json package/README.md package/LICENSE package/npm-shrinkwrap.json \
+            package/dist/cli.js package/release-digests.json package/assets/router/worker.js \
+            package/assets/router/web/index.html package/assets/router/web/_headers \
             package/assets/deploy/install.sh; do
             grep -qx "$f" "$RUNNER_TEMP/contents.txt" || { echo "::error::$f missing from the package"; exit 1; }
           done
@@ -248,6 +253,10 @@ jobs:
         with:
           name: release-files
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: dist
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -257,11 +266,49 @@ jobs:
           case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
           gh release create "$TAG" --repo "$REPOSITORY" --verify-tag "${prerelease[@]}" --title "Lunafold $VERSION" \
             --notes "Set up with \`npx lunafold@$VERSION init\`. Archives are attested: \`gh attestation verify <archive> --repo $REPOSITORY\`." \
-            dist/lunafold-*.tar.gz dist/SHA256SUMS dist/release-digests.json
+            dist/lunafold-*.tar.gz dist/SHA256SUMS dist/release-digests.json "dist/lunafold-$VERSION.tgz"
+      - name: How to publish to npm by hand
+        if: vars.NPM_TRUSTED_PUBLISHING != 'true'
+        run: |
+          dist_tag=latest
+          case "$VERSION" in *-*) dist_tag=next ;; esac
+          tgz="lunafold-$VERSION.tgz"
+          sha256="$(shasum -a 256 "dist/$tgz" | cut -d ' ' -f 1)"
+          {
+            echo "## Publish lunafold@$VERSION to npm by hand"
+            echo
+            echo "The npm publish job was skipped: the repository variable NPM_TRUSTED_PUBLISHING is not \`true\`."
+            echo "Steps: docs/RELEASING.md. Download the package this run attached to the release and check that it is"
+            echo "the file this run built (a release asset can be replaced); the check prints \`$tgz: OK\`:"
+            echo
+            echo '```sh'
+            echo "gh release download v$VERSION -R $REPOSITORY -p $tgz"
+            echo "echo '$sha256  $tgz' | shasum -a 256 -c"
+            echo '```'
+            echo
+            echo "If the machine image \`ghcr.io/hazemdawahi/lunafold-machine\` is still private, make it public first, as Fly cannot pull"
+            echo "a private image: on GitHub, your package \`lunafold-machine\` → Package settings → Danger Zone → Change visibility → Public."
+            echo
+            echo "Then test the package with your real accounts:"
+            echo
+            echo '```sh'
+            echo "npx --yes --package ./$tgz -- lunafold init"
+            echo '```'
+            echo
+            echo "Only if that works, publish it, signed in to npm:"
+            echo
+            echo '```sh'
+            echo "npm publish ./$tgz --access public --tag $dist_tag"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     name: npm publish
     needs: [version, release]
+    # npm trusts this workflow only for a package that exists, so the first version is published by hand from the
+    # release's lunafold-<version>.tgz. Until the repository variable NPM_TRUSTED_PUBLISHING is `true` (set it once
+    # the trusted publisher is configured), this job is skipped and the release job's summary says how.
+    if: vars.NPM_TRUSTED_PUBLISHING == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: npm
