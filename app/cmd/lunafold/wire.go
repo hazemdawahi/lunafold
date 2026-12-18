@@ -67,7 +67,7 @@ func newHookHandler(d node.HookDeps) (node.HookHandler, error) {
 	}
 	h, err := claude.NewHookHandler(claude.HookDeps{Adapter: ad, Leases: d.Leases, Oracle: d.Oracle, Events: d.Events,
 		Permissions: d.Permissions, Router: d.Router, Registration: d.Registration, Profile: d.Profile, DeviceName: d.DeviceName,
-		Wrapped: d.Wrapped, OnAuthFailed: d.OnAuthFailed, Clock: d.Clock})
+		Wrapped: d.Wrapped, Returning: d.Returning, OnAuthFailed: d.OnAuthFailed, Clock: d.Clock})
 	if err != nil {
 		return nil, err
 	}

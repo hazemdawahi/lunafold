@@ -252,10 +252,11 @@ const (
 	WrapperEventStop         WrapperEventName = "stop"
 )
 
-// WrapperStopEvent is the "stop" event data: exit the TUI without restarting it.
+// WrapperStopEvent is the "stop" event data: end the TUI's child and keep the
+// terminal; a later restart starts it again (with reason return, one follows).
 type WrapperStopEvent struct {
 	SessionID string `json:"sessionId"`
-	Reason    string `json:"reason"` // kind_switch, lease_lost, stale
+	Reason    string `json:"reason"` // kind_switch, lease_lost, stale, return (a restart follows)
 }
 
 // WrapperSessionEvent is the "session" event data.

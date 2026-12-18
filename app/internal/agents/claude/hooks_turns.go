@@ -31,6 +31,12 @@ func GuardStale(device, sessionID string) string {
 		sessionID + "\"."
 }
 
+// GuardReturning replaces GuardStale while the session comes back into the wrapped terminal: the
+// wrapper restarts claude with the session's latest work by itself.
+func GuardReturning(device string) string {
+	return "Lunafold: this session continued on " + device + "; continuing here with its work."
+}
+
 // GuardCloudMode is the text in cloud mode.
 const GuardCloudMode = "Lunafold is in cloud mode, so sessions run on the cloud machine. Use the web page, or run \"lunafold mode auto\"."
 

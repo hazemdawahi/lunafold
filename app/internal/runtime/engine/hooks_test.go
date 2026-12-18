@@ -261,8 +261,9 @@ func TestRevokeUnwrappedTUI(t *testing.T) {
 	}
 }
 
-// A tui grant: the wrapper's stale child is stopped before materializing, then restarted with
-// the continuation prompt; the first session.state consumes the continuation.
+// A tui grant: the wrapper's stale child is stopped before materializing, with reason "return" (a
+// restart follows, agents.md §4.4), then restarted with the continuation prompt; the first
+// session.state consumes the continuation.
 func TestTUIGrantRestartsWrapper(t *testing.T) {
 	h := newHarness(t)
 	wid := h.wrapper(300, sidA)
@@ -271,7 +272,7 @@ func TestTUIGrantRestartsWrapper(t *testing.T) {
 	m.Lease.Kind = contract.RunnerTUI
 	h.mustAck(m)
 	ev := h.nextEvent(wid)
-	if stop, ok := ev.Data.(contract.WrapperStopEvent); ev.Name != contract.WrapperEventStop || !ok || stop.Reason != "stale" {
+	if stop, ok := ev.Data.(contract.WrapperStopEvent); ev.Name != contract.WrapperEventStop || !ok || stop.Reason != "return" {
 		t.Fatalf("event %+v", ev)
 	}
 	settle()
@@ -298,6 +299,9 @@ func TestTUIGrantRestartsWrapper(t *testing.T) {
 	}
 }
 
+// A tui grant with no wrapper to take it (the terminal is gone) is a return to no terminal: the
+// granted continuation is handed on with no session.error, so the router grants the session again
+// as acp and this daemon runs it (handoff.md §2.2 A5).
 func TestTUIGrantWithoutWrapperReleases(t *testing.T) {
 	h := newHarness(t)
 	cont := contract.Continuation{Needed: true, Reason: contract.ContinuationReturnToLaptop, TurnState: contract.TurnMidTurn}
@@ -312,11 +316,9 @@ func TestTUIGrantWithoutWrapperReleases(t *testing.T) {
 	if !rel.Continuation.Needed || rel.Continuation.Reason != contract.ContinuationReturnToLaptop {
 		t.Fatalf("release %+v", rel.Continuation)
 	}
-	if len(h.eventsOf(sidA, contract.EventSessionError)) != 1 {
-		t.Fatal("no session.error")
-	}
-	if code := lastOf[*contract.SessionErrorData](t, h, sidA, contract.EventSessionError).Error.Code; code != contract.CodeAgentStartFailed {
-		t.Fatalf("session.error code %s is not an ErrorReason", code)
+	settle()
+	if n, st := len(h.eventsOf(sidA, contract.EventSessionError)), len(h.states(sidA)); n != 0 || st != 0 {
+		t.Fatalf("%d session.error, %d session.state", n, st)
 	}
 }
 

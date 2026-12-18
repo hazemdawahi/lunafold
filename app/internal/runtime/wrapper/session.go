@@ -270,7 +270,8 @@ func (s *session) handle(ctx context.Context, name contract.WrapperEventName, da
 }
 
 // stop ends claude and keeps the terminal with the guard text (CR-5, agents.md §4.4); a later
-// restart starts claude again.
+// restart starts claude again. Reason "return" announces that restart (the session comes back
+// here), so its text says so instead of telling the user to exit.
 func (s *session) stop(ev contract.WrapperStopEvent) {
 	if c := s.current(); c != nil {
 		c.terminate(s.o.ExitWait)
@@ -286,6 +287,8 @@ func (s *session) stop(ev contract.WrapperStopEvent) {
 		holder = cloudMachine
 	}
 	switch ev.Reason {
+	case "return":
+		say(s.o.Err, returningText(holder))
 	case "stale":
 		say(s.o.Err, staleText(holder, sid))
 	case "kind_switch":

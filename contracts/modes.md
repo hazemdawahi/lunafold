@@ -85,7 +85,7 @@ one.
 | `resume_failed` | the agent could not resume the session after `resumeRetryCount` attempts (agents.md §3.2) | holder (`session.error`), then release |
 | `session_not_found` | the agent reports the session unknown (ACP `-32002`) after the retries | holder |
 | `sync_timeout` | the new holder made no download progress towards `resumeFrom` for `handoffSyncStallMs` (handoff.md §2.2) | holder |
-| `agent_start_failed` | the agent process failed to start or exited during initialize, or a `tui` grant found no wrapper registered for the session | holder |
+| `agent_start_failed` | the agent process failed to start or exited during initialize (a `tui` grant that finds no wrapper registered for the session is no error: handoff.md §2.2 A5) | holder |
 | `agent_crashed` | the agent process exited during a turn and restarting it failed | holder |
 | `install_failed` | the machine could not install the ACP adapter or a usable Claude Code version (machine.md §1.7) | machine |
 | `create_failed` | a web `session.create` failed (`session.create_failed`) | router |

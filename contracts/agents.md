@@ -294,13 +294,19 @@ guard against stale writers is syncer fencing (state.md §13.4).
 - Exact texts (`<id>` = session id, `<device>` = device name):
   - elsewhere: `Lunafold: this session is running on <device>. Exit, then run "lunafold claude --resume <id>" to continue here (it asks to bring the session back).`
   - stale: `Lunafold: this session continued on <device> while this terminal was open, so this copy is out of date. Exit, then run "lunafold claude --resume <id>".`
+  - returning: `Lunafold: this session continued on <device>; continuing here with its work.`
   - cloud mode: `Lunafold is in cloud mode, so sessions run on the cloud machine. Use the web page, or run "lunafold mode auto".`
+- The stale text is for a TUI that nothing restarts (DECISIONS.md D-115). While a `tui` grant brings the session back into its wrapped TUIs
+  (handoff.md §2.2 A5), their wrappers restart `claude` by themselves, so the returning text replaces it: in the
+  wrapper's `stop {reason: return}` and in the hooks of a stale `claude` that a wrapper of that session runs, which
+  block prompts and deny tools with it and keep the lease of the return (no release). A return that fails after
+  its `stop` restarts nothing and sends `stop {reason: stale}`.
 - `lease.lost` for a wrapped TUI → wrapper `lease_lost` event (banner, interrupt). Unwrapped: the guards above.
 - **One local writer** (CR-5): before a handoff step A3 (handoff.md) adopts or materializes a session, a wrapped TUI that
   has it open gets WrapperEvent `stop {sessionId, reason}` (end the child, keep the terminal; reasons `kind_switch`,
-  `lease_lost`, `stale`) and is waited for up to `agentExitWaitMs`; A5 later sends `restart`. With an unwrapped TUI open
-  (a live pid in `<cfg>/sessions/*.json`) the device releases with the granted continuation and the session is
-  `paused(open_in_stale_terminal)` until that pid exits. A kind switch on the holding device (`tui_*` while its ACP agent
+  `lease_lost`, `stale`, and `return` when A5 restarts it) and is waited for up to `agentExitWaitMs`; A5 later sends
+  `restart`. With an unwrapped TUI open (a live pid in `<cfg>/sessions/*.json`) the device releases with the granted
+  continuation and the session is `paused(open_in_stale_terminal)` until that pid exits. A kind switch on the holding device (`tui_*` while its ACP agent
   runs the session) is refused with `lease_held {holderKind}` while the session is `running`, `awaiting_permission` or has
   open inputs; when idle it is granted as a new epoch (modes.md §5.2).
 

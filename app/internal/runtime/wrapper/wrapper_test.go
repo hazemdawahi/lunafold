@@ -312,6 +312,59 @@ func TestStopKillsAfterExitWaitAndCancelEnds(t *testing.T) {
 	}
 }
 
+// The session comes back into this terminal (handoff.md §2.2 A5): the daemon stops claude with
+// reason "return" and restarts it with the session's latest work. The terminal gets one line that
+// says so, never the stale text, whose advice to exit would be wrong (agents.md §4.4).
+func TestAutomaticReturnPrintsOneLineAndRestarts(t *testing.T) {
+	g := newRig(t, "--resume", "ses_8")
+	done := g.run(context.Background())
+	waitText(t, g.out, "READY", 1)
+	g.d.send(contract.WrapperEventLeaseLost, contract.WrapperLeaseLostEvent{SessionID: "ses_8", Holder: contract.DeviceMachine, HolderName: "the cloud machine", Reason: "sleep"})
+	waitText(t, g.out, "moved to the cloud machine", 1)
+	g.d.send(contract.WrapperEventStop, contract.WrapperStopEvent{SessionID: "ses_8", Reason: "return"})
+	waitText(t, g.out, "SIG:terminated", 1)
+	prompt := "go on"
+	g.d.send(contract.WrapperEventRestart, contract.WrapperRestartEvent{SessionID: "ses_8", Args: []string{"-r", "ses_8"}, Prompt: &prompt})
+	waitText(t, g.out, "ARGS:-r ses_8 go on", 1)
+	waitText(t, g.out, "READY", 2)
+	g.type_(t, "q")
+	if code := exitOf(t, done); code != 3 {
+		t.Fatalf("exit %d", code)
+	}
+	want := "\r\nLunafold: this session continued on the cloud machine; continuing here with its work.\r\n"
+	if got := g.err.String(); got != want {
+		t.Fatalf("terminal text %q, want %q", got, want)
+	}
+	if st := g.d.states(); len(st) != 4 || st[2].State != "started" || st[3].State != "exited" {
+		t.Fatalf("states %+v", st)
+	}
+}
+
+// When no restart follows (the return failed after its stop), the stale text still tells the user
+// to exit and resume.
+func TestStaleStopWithoutRestartPrintsTheStaleText(t *testing.T) {
+	g := newRig(t, "--resume", "ses_10")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := g.run(ctx)
+	waitText(t, g.out, "READY", 1)
+	g.d.send(contract.WrapperEventStop, contract.WrapperStopEvent{SessionID: "ses_10", Reason: "return"})
+	g.d.send(contract.WrapperEventStop, contract.WrapperStopEvent{SessionID: "ses_10", Reason: "stale"})
+	want := "\r\nLunafold: this session continued on the cloud machine; continuing here with its work.\r\n" +
+		"\r\nLunafold: this session continued on the cloud machine while this terminal was open, so this copy is out of date. " +
+		"Exit, then run \"lunafold claude --resume ses_10\".\r\n"
+	waitText(t, g.err, "so this copy is out of date", 1)
+	if got := g.err.String(); got != want {
+		t.Fatalf("terminal text %q, want %q", got, want)
+	}
+	cancel()
+	if code := exitOf(t, done); code != 130 {
+		t.Fatalf("exit %d", code)
+	}
+	if st := g.d.states(); len(st) != 2 {
+		t.Fatalf("claude started again: %+v", st)
+	}
+}
+
 // Closing the terminal window sends the wrapper SIGHUP: it ends claude and unregisters, so the daemon
 // no longer takes the session as open in a terminal (agents.md §4.5).
 func TestHangupEndsClaudeAndUnregisters(t *testing.T) {

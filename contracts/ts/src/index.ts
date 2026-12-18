@@ -1259,10 +1259,10 @@ export interface WrapperStateReport {
   exitCode: number | null;
 }
 export type WrapperEventName = "session" | "lease_lost" | "restart" | "interrupt" | "banner" | "inject_prompt" | "stop";
-/** Exit the TUI without restarting it (agents.md §4.5). */
+/** End the TUI's child and keep the terminal; a later restart starts it again (with reason "return", one follows) (config.md §3, agents.md §4.4, §4.5). */
 export interface WrapperStopEvent {
   sessionId: SessionId;
-  reason: "kind_switch" | "lease_lost" | "stale";
+  reason: "kind_switch" | "lease_lost" | "stale" | "return";
 }
 export interface WrapperSessionEvent {
   sessionId: SessionId;

@@ -126,7 +126,7 @@ does not answer within the event's budget (agents.md §4.3), `lunafold hook` exi
 | `lease_lost` | `{ "sessionId", "holder": "laptop"\|"machine", "holderName": string, "reason": string }` | Show banner; if a turn is running, send interrupt (Esc then SIGINT after 2 s) to the child; do not kill the child. |
 | `restart` | `{ "sessionId", "args": [string], "prompt": string\|null }` | Terminate the child (SIGTERM, wait `agentExitWaitMs`, SIGKILL) and start `claude` with `args` (always `--resume <id>`), passing `prompt` as the trailing positional argument when non-null (`claude -r <id> "<prompt>"`, CC cli-reference). |
 | `interrupt` | `{ "sessionId" }` | Interrupt the running turn (graceful sleep, bring-back to cloud). |
-| `stop` | `WrapperStopEvent { "sessionId", "reason": "kind_switch"\|"lease_lost"\|"stale" }` | End the child (SIGTERM to its process group, SIGKILL after `agentExitWaitMs`), print the guard text, keep the terminal; a later `restart` starts it again (CR-5, agents.md §4.4). |
+| `stop` | `WrapperStopEvent { "sessionId", "reason": "kind_switch"\|"lease_lost"\|"stale"\|"return" }` | End the child (SIGTERM to its process group, SIGKILL after `agentExitWaitMs`), print the guard text, keep the terminal; a later `restart` starts it again (CR-5, agents.md §4.4). `return`: the session comes back into this terminal and a `restart` follows, so the text is the returning one, not one that says to exit. |
 | `banner` | `{ "text": string, "level": "info"\|"warn" }` | Print above the TUI (between child output frames). |
 | `inject_prompt` | `{ "sessionId", "promptId", "text": string }` | COULD: type the prompt into an idle TUI, then POST state. |
 

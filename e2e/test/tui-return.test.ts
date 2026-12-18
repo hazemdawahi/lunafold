@@ -3,9 +3,13 @@
 // wakes: the router grants it back as `tui` and the wrapper restarts `claude -r <id>`. Twice: the second time the
 // laptop's registration of the session is the one it sent before it slept, and the laptop wakes only after the machine
 // gave the idle session back (leaseIdleReleaseMs). Then once more through a mode switch while the laptop stays awake
-// (cloud, a phone prompt, the machine's idle release, auto). Last, the terminal window closes (SIGHUP to the wrapper)
-// and a phone prompt runs in the laptop's daemon (modes.md §5.7, §7). The stand-in claude plays the TUI (stubs.ts
-// FAKE_TUI_ENV): it registers itself as claude does, runs the SessionStart hook, then idles (it never runs SessionEnd).
+// (cloud, a phone prompt, the machine's idle release, auto). Each return prints the returning text, never the stale
+// text that says to exit (agents.md §4.4). Then the terminal window closes (SIGHUP to the wrapper) and a phone prompt
+// runs in the laptop's daemon (modes.md §5.7, §7). Last, round 4: a new terminal closes while the laptop is awake but
+// offline and the session is on the machine; at the reconnect the router grants it back to that terminal before the
+// laptop's registration says it closed, and the laptop hands it on with no error, so a phone prompt runs in its daemon
+// (handoff.md §2.2 A5). The stand-in claude plays the TUI (stubs.ts FAKE_TUI_ENV): it registers itself as claude does,
+// runs the SessionStart hook, then idles (it never runs SessionEnd).
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -41,7 +45,11 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude �
     const machineId = s.machine.device.deviceId;
     const wrapperLog = join(s.logsDir, "wrapper.log");
     const tuiStarts = (id: string) => stubs.calls().filter((c) => c.tool === "claude" && (c.args === `--resume ${id}` || c.args === `-r ${id}`));
-    const tuisReady = () => (existsSync(wrapperLog) ? readFileSync(wrapperLog, "utf8").split(TUI_READY).length - 1 : 0);
+    const logText = (log: string) => (existsSync(log) ? readFileSync(log, "utf8") : "");
+    const tuisReady = (log = wrapperLog) => logText(log).split(TUI_READY).length - 1;
+    /** agents.md §4.4: the line a return prints in the terminal; the stale text would tell the user to exit. */
+    const returningLines = () => (logText(wrapperLog).match(/Lunafold: this session continued on [^\r\n]+; continuing here with its work\./g) ?? []).length;
+    const staleShown = () => logText(wrapperLog).includes("so this copy is out of date");
     const heldInTerminal = async (id: string, seen: { value?: unknown }) => {
       const ss = await phone.session(id);
       seen.value = ss;
@@ -85,21 +93,28 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude �
         return ss.runnerDeviceId === null && ss.where === "cloud" && ss.lastHolderDeviceId === machineId ? true : undefined;
       }, { timeoutMs: HANDOFF_MS });
 
-    const wrapper = await step("the session is opened in `lunafold claude --resume` on the laptop", "agents.md §4.5 (local_resume, idle kind switch), §4.1 SessionStart hook", async () => {
+    /** `lunafold claude --resume <id>` in a new terminal, once the laptop holds the session as tui in it. */
+    const openTerminal = async (logFile: string) => {
       const p = new ManagedProcess("wrapper", {
         command: bin.lunafold,
         args: ["claude", "--resume", sessionId],
         env: { ...laptop.env(), [FAKE_TUI_ENV]: bin.lunafold },
         cwd: laptop.spacePath,
-        logFile: wrapperLog,
+        logFile,
       });
       await waitFor("the laptop holds the session as tui in a wrapped terminal", async (seen) => {
-        if (!p.running) throw new Error(`the wrapper exited (${JSON.stringify(p.exit)}); see ${wrapperLog}`);
-        return tuisReady() === 1 && (await heldInTerminal(sessionId, seen)) ? true : undefined;
+        if (!p.running) throw new Error(`the wrapper exited (${JSON.stringify(p.exit)}); see ${logFile}`);
+        return tuisReady(logFile) === 1 && (await heldInTerminal(sessionId, seen)) ? true : undefined;
       }, { timeoutMs: 60_000 });
+      return p;
+    };
+
+    const wrapper = await step("the session is opened in `lunafold claude --resume` on the laptop", "agents.md §4.5 (local_resume, idle kind switch), §4.1 SessionStart hook", async () => {
+      const p = await openTerminal(wrapperLog);
       expect(tuiStarts(sessionId).map((c) => c.args)).toEqual([`--resume ${sessionId}`]);
       return p;
     });
+    let second: ManagedProcess | null = null;
 
     try {
       for (const round of [1, 2]) {
@@ -143,6 +158,8 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude �
           await waitFor("the laptop holds the session as tui again", async (seen) => (tuisReady() === round + 1 && (await heldInTerminal(sessionId, seen)) ? true : undefined), {
             timeoutMs: 30_000,
           });
+          expect(staleShown(), "the terminal showed the stale text, which says to exit").toBe(false);
+          expect(returningLines(), "the terminal says once per return that the session continues there").toBe(round);
           const handoffs = eventsOf(await phone.allEvents(sessionId), "handoff");
           expect(handoffs.at(-1)?.data).toMatchObject({ from: { deviceId: machineId, where: "cloud" }, to: { deviceId: laptopId, where: "laptop" } });
           // The restarted TUI resumes the machine's transcript and files (§2.2 runs before the restart).
@@ -184,6 +201,8 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude �
         await waitFor("the laptop holds the session as tui again", async (seen) => (tuisReady() === 4 && (await heldInTerminal(sessionId, seen)) ? true : undefined), {
           timeoutMs: 30_000,
         });
+        expect(staleShown(), "the terminal showed the stale text, which says to exit").toBe(false);
+        expect(returningLines(), "the terminal says once per return that the session continues there").toBe(3);
         const lt = findTranscript(laptop.claudeConfigDir, sessionId);
         expect(lt !== null && readFileSync(lt, "utf8").includes("hello from the cloud 3"), "the laptop transcript has the cloud turn").toBe(true);
       });
@@ -200,8 +219,62 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude �
           return agentText(await phone.allEvents(sessionId)).includes("hello from the daemon") ? true : undefined;
         }, { timeoutMs: HANDOFF_MS });
       });
+
+      second = await step("round 4: the session is opened in a new `lunafold claude --resume`", "agents.md §4.5 (local_resume, idle kind switch)", () =>
+        openTerminal(join(s.logsDir, "wrapper-4.log")),
+      );
+      const terminal4 = second;
+
+      await step("round 4: the laptop goes to sleep, then loses the network; the turn of a phone prompt runs on the cloud machine", "handoff.md §3, router prompt (modes.md §7)", async () => {
+        await new Promise((r) => setTimeout(r, 3_000));
+        await laptop.control.power("will_sleep");
+        await laptop.control.network(false);
+        await promptWhenAccepted("fake:echo hello from the cloud 4");
+        await waitFor("the turn ran on the machine", async (seen) => {
+          const ss = await phone.session(sessionId);
+          seen.value = ss;
+          if (ss.state !== "idle" || ss.where !== "cloud" || ss.lastHolderDeviceId !== machineId) return undefined;
+          return agentText(await phone.allEvents(sessionId)).includes("hello from the cloud 4") ? true : undefined;
+        }, { timeoutMs: HANDOFF_MS });
+      });
+
+      await step("round 4: the machine gives the idle session back", "modes.md §5.7 (leaseIdleReleaseMs)", () => machineReleased());
+
+      await step("round 4: the laptop wakes, still offline, and the terminal window closes", "agents.md §4.5 (SIGHUP unregisters the wrapper)", async () => {
+        await laptop.control.power("did_wake");
+        terminal4.signal("SIGHUP");
+        expect(await terminal4.waitFor(15_000), "the wrapper exits on SIGHUP").not.toBeNull();
+      });
+
+      await step("round 4: online again, the return finds the terminal gone and hands the session on with no error", "handoff.md §5 (tui grant at hello), §2.2 A5 (no wrapper)", async () => {
+        const errors = eventsOf(await phone.allEvents(sessionId), "session.error").length;
+        await laptop.control.network(true);
+        await laptop.waitConnected();
+        // The router grants the session back to the terminal it remembers at the laptop's hello, before the laptop's
+        // registration says it closed; the laptop gives that tui lease back instead of failing it.
+        const back = await waitFor("the laptop took the session back and gave the terminal's lease back", async (seen) => {
+          const ss = await phone.session(sessionId);
+          seen.value = ss;
+          if (ss.state === "error") throw new Error(`the session is in error: ${JSON.stringify(ss)}`);
+          return ss.runnerDeviceId === null && ss.lastHolderDeviceId === laptopId ? ss : undefined;
+        }, { timeoutMs: HANDOFF_MS });
+        expect(back.kind, "the router granted the session back to the closed terminal (tui)").toBe("tui");
+        expect(back.attached, "the router knows no terminal has the session").toBeNull();
+        expect(eventsOf(await phone.allEvents(sessionId), "session.error").length, "session.error events").toBe(errors);
+      });
+
+      await step("round 4: a phone prompt runs in the laptop's daemon", "modes.md §5.7, §7", async () => {
+        await promptWhenAccepted("fake:echo hello from the daemon 4");
+        await waitFor("the turn ran in the laptop's daemon", async (seen) => {
+          const ss = await phone.session(sessionId);
+          seen.value = ss;
+          if (ss.state !== "idle" || ss.kind !== "acp" || ss.where !== "laptop" || ss.lastHolderDeviceId !== laptopId) return undefined;
+          return agentText(await phone.allEvents(sessionId)).includes("hello from the daemon 4") ? true : undefined;
+        }, { timeoutMs: HANDOFF_MS });
+      });
     } finally {
       await wrapper.stop({ graceMs: 2_000, group: true });
+      await second?.stop({ graceMs: 2_000, group: true });
       const pids = join(laptop.tmpDir, FAKE_TUI_PIDS);
       for (const pid of existsSync(pids) ? readFileSync(pids, "utf8").split("\n").filter((l) => l !== "") : []) {
         try {
