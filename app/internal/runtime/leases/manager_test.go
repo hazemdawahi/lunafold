@@ -627,3 +627,73 @@ func TestConfirmRenewsWhenTheLastAckIsOld(t *testing.T) {
 		t.Fatalf("the lease was not lost: %v", k)
 	}
 }
+
+// A renew sent before a suspension answers for a time before the disconnect or the sleep: its ok
+// does not confirm the lease; a renew sent after it (or welcome.leases) does (modes.md §5.5).
+// Engine TestSuspendedLeaseBuffersUntilConfirmed failed in CI on this: the grant's renew was
+// answered after the disconnect, and the turn.ended held back meanwhile went out.
+func TestRenewSentBeforeASuspensionDoesNotConfirmIt(t *testing.T) {
+	r := newRig(t, "")
+	first, second := make(chan struct{}), make(chan struct{})
+	var callsMu sync.Mutex
+	calls := 0
+	r.router.SetRespond(func(msg contract.Message) (any, error) {
+		callsMu.Lock()
+		calls++
+		n := calls
+		callsMu.Unlock()
+		switch n {
+		case 1:
+			<-first // the grant's renew, answered after the suspension
+		case 2:
+			<-second // the renew sent while suspended
+		}
+		return renewOK(msg), nil
+	})
+	resumed := make(chan struct{}, 4)
+	r.m.Watch(func(c contract.LeaseChange) {
+		if c.Kind == contract.LeaseChangeResumed {
+			resumed <- struct{}{}
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		r.m.Run(ctx)
+		close(done)
+	}()
+	var once1, once2 sync.Once
+	answer1 := func() { once1.Do(func() { close(first) }) }
+	answer2 := func() { once2.Do(func() { close(second) }) }
+	defer func() {
+		answer1()
+		answer2()
+		cancel()
+		<-done
+	}()
+	renews := func(n int) bool {
+		return r.router.WaitFor(2*time.Second, func(ms []contract.Message) bool { return len(ms) >= n })
+	}
+	r.m.Grant(lease("s1", 1)) // kicks a renew, which waits for its answer
+	if !renews(1) {
+		t.Fatal("no renew after grant")
+	}
+	r.m.SuspendAll() // the socket drops, or the Mac wakes, while it waits
+	r.m.RenewNow()   // Run sends this one once the first answer is applied
+	answer1()
+	if !renews(2) {
+		t.Fatal("no renew after the suspension")
+	}
+	if !r.m.Suspended("s1") {
+		t.Fatal("the ok of a renew sent before the suspension confirmed the lease")
+	}
+	answer2()
+	select {
+	case <-resumed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the ok of a renew sent while suspended did not confirm the lease")
+	}
+	if r.m.Suspended("s1") {
+		t.Fatal("still suspended after an ok renew sent while suspended")
+	}
+}

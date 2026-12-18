@@ -47,7 +47,10 @@ type entry struct {
 	fenceMono time.Duration
 	routerExp int64 // expiresAt from the router (renew result or welcome), 0 unknown
 	suspended bool
-	fenced    bool
+	// suspendedAt is Manager.suspends when this lease was last suspended. A renew sent before then
+	// answers for a time before the disconnect or the sleep, so its ok does not confirm the lease.
+	suspendedAt uint64
+	fenced      bool
 	// announced is closed once the watchers have heard of the self-fence (nil while not fenced).
 	announced chan struct{}
 }
@@ -64,6 +67,7 @@ type Manager struct {
 	watchers  map[int]func(contract.LeaseChange)
 	nextW     int
 	kick      chan struct{}
+	suspends  uint64 // SuspendAll calls so far (entry.suspendedAt)
 }
 
 var _ contract.LeaseOracle = (*Manager)(nil)
@@ -452,12 +456,18 @@ func (m *Manager) Suspended(sid string) bool {
 	return ok && e.suspended
 }
 
-// SuspendAll suspends every lease (did-wake, socket lost) until welcome or an ok renew confirms it.
+// SuspendAll suspends every lease (did-wake, socket lost) until welcome or an ok renew sent after
+// this call confirms it (modes.md §5.5).
 func (m *Manager) SuspendAll() {
 	m.mu.Lock()
+	m.suspends++
 	var changes []contract.LeaseChange
 	for sid, e := range m.leases {
-		if !e.suspended && !e.fenced {
+		if e.fenced {
+			continue
+		}
+		e.suspendedAt = m.suspends
+		if !e.suspended {
 			e.suspended = true
 			changes = append(changes, m.change(sid, e.lease.Epoch, contract.LeaseChangeFenced))
 		}
@@ -672,6 +682,7 @@ func (m *Manager) renewOnce(ctx context.Context) {
 		}
 		held = append(held, contract.HeldLease{SessionID: sid, Epoch: e.lease.Epoch})
 	}
+	sentAfter := m.suspends
 	m.mu.Unlock()
 	if len(held) == 0 {
 		return
@@ -698,7 +709,9 @@ func (m *Manager) renewOnce(ctx context.Context) {
 		if r.ExpiresAt != nil {
 			e.routerExp = *r.ExpiresAt
 		}
-		if e.suspended {
+		// Only a renew sent after the latest suspension confirms the lease: one sent before the
+		// socket dropped or the Mac slept answers for a time before that (modes.md §5.5).
+		if e.suspended && e.suspendedAt <= sentAfter {
 			e.suspended = false
 			changes = append(changes, m.change(r.SessionID, r.Epoch, contract.LeaseChangeResumed))
 		}
