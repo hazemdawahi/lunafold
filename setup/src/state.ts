@@ -53,6 +53,13 @@ export interface SetupState {
   own?: { mode: "ssh" | "oneliner"; host?: string; image?: string };
   credential?: { kind: CredentialKind; setAt: number };
   binary?: { version: string; sha256: string; source: "release" | "dev"; installedAt: number };
+  /**
+   * The ACP adapter versions a running daemon may use (agents.md §2.1): the one setup last started it with and those of
+   * the binaries installed since, which launchd may have started; `binary`: the SHA-256 of the last of them. Absent
+   * until setup starts the daemon, and dropped when a run finds another binary (a setup that keeps no such record
+   * installed it, and may have restarted the daemon with it).
+   */
+  adapterVersionsInUse?: { binary: string; versions: string[] };
   bootstrap?: {
     deploymentId: string;
     laptopDeviceId: string;

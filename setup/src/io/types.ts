@@ -72,6 +72,8 @@ export interface Fs {
   copyDir(src: string, dst: string): Promise<void>;
   /** rename(2): atomic; fails when `to` is a directory that is not empty. */
   rename(from: string, to: string): Promise<void>;
+  /** fsync(2) of a directory: the renames into and out of it are on disk. */
+  syncDir(path: string): Promise<void>;
 }
 
 // ---- Cloudflare ---------------------------------------------------------------------------------------------------

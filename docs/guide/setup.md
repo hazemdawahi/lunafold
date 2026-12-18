@@ -42,7 +42,8 @@ npx lunafold@<version> init
    - installs Claude's ACP adapter with npm (about 80 MB, in `~/.lunafold/agents/`) from the lockfile the cloud machine
      uses. Through it your Mac runs, with your own Claude Code, the sessions you start from your phone and those that
      come back from the cloud machine. Without npm or a network connection setup warns and goes on; run setup again
-     to install it
+     to install it. Behind a proxy, setup passes `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and `NODE_EXTRA_CA_CERTS` on
+     to npm, and none of your npm settings
    - deploys the router
    - keeps the Mac's device token in the Keychain
    - installs the Claude Code hooks and a launchd agent

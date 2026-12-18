@@ -109,5 +109,14 @@ export function nodeFs(): Fs {
     async rename(from, to) {
       await rename(from, to);
     },
+    async syncDir(path) {
+      // libuv's fsync is F_FULLFSYNC on macOS: through the drive's cache.
+      const fh = await open(path, "r");
+      try {
+        await fh.sync();
+      } finally {
+        await fh.close();
+      }
+    },
   };
 }

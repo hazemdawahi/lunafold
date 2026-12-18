@@ -603,7 +603,7 @@ Inputs: the owner's test runbook, which found that nothing installed the adapter
   help. Why: one lockfile gives both sides the same tree, checked against its integrity hashes with no install
   scripts; setup itself runs from npm (`npx`), so npm and the registry work when it runs, and re-running it is safe.
   Cost: a download of about 12 MB (3 s on the owner's network) and 80 MB on disk. Source: agents.md §2.1; machine.md
-  §1.7; config.md §1, §7.
+  §1.7; config.md §1, §7. **Superseded in part by D-116:** older versions go once no daemon may run them.
 
 ## 19. The return into a wrapped terminal (2026-12-18)
 
@@ -626,3 +626,19 @@ closed while the Mac was offline.
   and guard text (a wrapper older than this decision shows the elsewhere text for `return` until it restarts); a
   return to a closed terminal holds the lease up to 5 s before handing it on. Source: agents.md §4.4; handoff.md
   §2.2 A5, §10; modes.md §3.2; config.md §3.
+
+## 20. Old ACP adapter versions on the laptop (2026-12-18)
+
+Inputs: the review of setup's adapter install (D-111).
+
+- **D-116 Setup removes the ACP adapter versions no daemon may run.** setup-state.json records the adapter version
+  setup last started the daemon with and those of the binaries it installed since (launchd may have started one), with
+  the SHA-256 of the last of those binaries. Each setup run removes the leftovers (`.<name>.partial`) under
+  `~/.lunafold/agents/claude-agent-acp/`, then the version folders the record does not name, each renamed to
+  `.<version>.partial` first. Nothing goes before setup has started the daemon with a record, and a run that finds
+  another binary than the record's (from a setup that keeps none, which may have restarted the daemon with it) drops
+  the record until setup restarts the daemon. **Deviation:** D-111 ("older versions stay until then"). Why: every
+  release that moves `claudeAgentAcpVersion` left about 80 MB behind for good; a daemon starts its own version, node
+  loads the adapter's modules lazily and adapters run in their own process groups, so a tree goes only at a run after
+  the one that restarted the daemon with another. Cost: an old version stays until that run; a daemon started by hand
+  from another binary is not known to setup. Source: agents.md §2.1.

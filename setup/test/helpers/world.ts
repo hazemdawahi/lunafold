@@ -56,6 +56,40 @@ export function tarGz(files: Record<string, string | Uint8Array>): Uint8Array {
 
 const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
+/** What the fake npm prints when an install fails (`World.npmError`): npm 10's lines for each cause. */
+export const NPM_ERRORS = {
+  // npm 10.9.4 (the owner's) without the registry: a closed port, a DNS failure, a proxy that refuses or resets, a
+  // certificate it does not trust. No error code: the cause is only in its debug log (NPM_OFFLINE_LOG).
+  offline:
+    "npm error Exit handler never called!\nnpm error This is an error with npm itself. Please report this error at:\nnpm error   <https://github.com/npm/cli/issues>",
+  // The code line other npm versions print for a DNS failure.
+  ENOTFOUND: "npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/ failed",
+  EACCES:
+    "npm error code EACCES\nnpm error syscall mkdir\nnpm error path /Users/owner/.lunafold/agents/claude-agent-acp/.0.118.1.partial/node_modules\nnpm error errno -13",
+  ENOSPC:
+    "npm error code ENOSPC\nnpm error syscall write\nnpm error errno -28\nnpm error nospc There appears to be insufficient space on your system to finish.",
+  EINTEGRITY: "npm error code EINTEGRITY\nnpm error sha512-AAAA integrity checksum failed when using sha512: wanted sha512-AAAA but got sha512-BBBB.",
+} as const;
+/** Lines of npm 10.9.4's debug log (`<cache>/_logs/<time>-debug-0.log`) for `offline`: HTTPS_PROXY at a closed port. */
+export const NPM_OFFLINE_LOG = [
+  "0 verbose cli /opt/homebrew/bin/node /opt/homebrew/bin/npm",
+  "1 info using npm@10.9.4",
+  "7 verbose title npm ci",
+  "75 http cache http-errors@https://registry.npmjs.org/http-errors/-/http-errors-2.0.1.tgz 0ms (cache hit)",
+  "233 silly tarball no local data for @agentclientprotocol/claude-agent-acp@https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.118.1.tgz. Extracting by manifest.",
+  "237 http fetch GET https://registry.npmjs.org/zod-to-json-schema/-/zod-to-json-schema-3.25.2.tgz attempt 1 failed with ECONNREFUSED",
+  "238 http fetch GET https://registry.npmjs.org/zod/-/zod-4.6.7.tgz attempt 1 failed with ECONNREFUSED",
+  "253 http fetch GET https://registry.npmjs.org/content-type/-/content-type-2.1.0.tgz attempt 1 failed with ECONNREFUSED",
+  "257 verbose npm  v10.9.4",
+  "258 error Exit handler never called!",
+  "259 error This is an error with npm itself. Please report this error at:",
+  "260 error   <https://github.com/npm/cli/issues>",
+  "261 verbose exit 1",
+].join("\n");
+/** npm's update check (without --no-update-notifier): it ends npm's output. */
+export const NPM_UPDATE_NOTICE =
+  "npm notice\nnpm notice New major version of npm available! 10.9.4 -> 11.7.0\nnpm notice Changelog: https://github.com/npm/cli/releases/tag/v11.7.0\nnpm notice To update run: npm install -g npm@11.7.0\nnpm notice";
+
 type Answer = string | boolean | ((question: string) => string | boolean);
 interface Rule {
   match: RegExp;
@@ -142,9 +176,13 @@ export class World {
   browserOpened: string[] = [];
   alivePids = new Set<number>();
   env: Record<string, string | undefined> = { PATH: "/opt/homebrew/bin:/usr/bin:/bin" };
-  /** The fake npm: present on PATH; `npmFails` runs exit 1 as without the registry. */
+  /**
+   * The fake npm: present on PATH; `npmFails` runs exit 1 with `npmError`'s output and debug log (offline: npm 10.9.4
+   * without the registry), or when "timeout", after setup's timeout with none.
+   */
   npmOnPath = true;
   npmFails = 0;
+  npmError: keyof typeof NPM_ERRORS | "timeout" = "offline";
   npmRuns: { args: string[]; env: Record<string, string>; cwd: string; timeoutMs: number }[] = [];
   goBuilds = 0;
   version = "1.2.3";
@@ -265,14 +303,20 @@ export class World {
         // `npm ci --prefix <p>`: installs what <p>/package-lock.json pins, the adapter's package and entry.
         run: async (args, opts) => {
           w.npmRuns.push({ args: [...args], ...opts });
+          const notice = args.includes("--no-update-notifier") ? "" : `${NPM_UPDATE_NOTICE}\n`;
           if (w.npmFails > 0) {
             w.npmFails--;
+            if (w.npmError === "timeout") {
+              w.t += opts.timeoutMs; // killed by setup's timeout
+              return { code: 1, stdout: "", stderr: "" };
+            }
+            // Its debug log, in its cache, named last.
+            const log = `${opts.env.npm_config_cache}/_logs/2026-12-18T13_56_54_913Z-debug-0.log`;
+            w.fs.writeSync(log, w.npmError === "offline" ? NPM_OFFLINE_LOG : "0 verbose cli /opt/homebrew/bin/node /opt/homebrew/bin/npm\n1 info using npm@10.9.4");
             return {
               code: 1,
               stdout: "",
-              stderr:
-                "npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/ failed\n" +
-                `npm error A complete log of this run can be found in: ${opts.env.npm_config_cache}/_logs/debug-0.log`,
+              stderr: `${NPM_ERRORS[w.npmError]}\n${notice}npm error A complete log of this run can be found in: ${log}`,
             };
           }
           const prefix = args[args.indexOf("--prefix") + 1] ?? "";
@@ -282,7 +326,7 @@ export class World {
           if (args[0] !== "ci" || version === undefined) return { code: 1, stdout: "", stderr: "npm error `npm ci` needs a package-lock.json" };
           w.fs.writeSync(`${prefix}/${pkg}/package.json`, JSON.stringify({ name: "@agentclientprotocol/claude-agent-acp", version }));
           w.fs.writeSync(`${prefix}/${pkg}/dist/index.js`, "#!/usr/bin/env node\n");
-          return { code: 0, stdout: "added 108 packages in 9s", stderr: "" };
+          return { code: 0, stdout: "added 108 packages in 9s", stderr: notice.trimEnd() };
         },
       },
       go: {
