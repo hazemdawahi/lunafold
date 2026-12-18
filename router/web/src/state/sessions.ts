@@ -81,7 +81,7 @@ export const ERROR_TEXT: Record<ErrorReason, string> = {
   sync_timeout: "The files did not arrive in time for the handoff.",
   agent_start_failed: "Claude failed to start.",
   agent_crashed: "Claude crashed and could not restart.",
-  install_failed: "The cloud machine could not install your Claude Code version.",
+  install_failed: "The cloud machine could not install Claude Code or its ACP adapter from npm. Retry in a few minutes.",
   create_failed: "The new session could not be created.",
   internal: "Something went wrong.",
 };

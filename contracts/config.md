@@ -260,7 +260,7 @@ Stored in the DO; read with `GET /v1/settings`, changed with `PATCH /v1/settings
 | Worker `<workerName>` + DO `Control` + assets | Cloudflare | URL `https://<workerName>.<subdomain>.workers.dev` or custom domain. |
 | Worker secrets/vars | Cloudflare | §4. |
 | Bootstrap result | router | `deploymentId`, laptop device + token, machine device + token or enrollment code, admin token, the first space. |
-| Fly app `lunafold-<rand6>`, machine `lunafold-runner`, volume `lunafold_data` (`flyVolumeSizeGb`) | Fly | machine.md §3; machine created with `skip_launch: true`. |
+| Fly app `lunafold-<rand6>`, machine `lunafold-runner`, volume `lunafold_data` (`flyVolumeSizeGb`) | Fly | machine.md §3; machine created with `skip_launch: true`, then started once per deployed image after its secrets (D-110). |
 | Fly app secrets | Fly | `LUNAFOLD_MACHINE_TOKEN`, exactly one agent credential, `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. |
 | Own machine: container `lunafold-machine` | owner's Linux host | machine.md §6. |
 | `~/.lunafold/config.json` | laptop | §1. |
@@ -326,8 +326,8 @@ the same on both plans.
 | machine | `flyVolumeSizeGb` | 10 | | L | C2 | DESIGN §16.13 |
 | machine | `flyFreeVolumeMaxGb` | 5 | | P | C2 | Fly Free plan volume limit (research fly.md §1.8); applies when `FLY_PLAN` is `free` |
 | machine | `runnerHealthIntervalMs` | 10000 | | L | A3 | health file refresh |
-| machine | `claudeInstallTimeoutMs` | 300000 | | L | A3 | installing the laptop's Claude Code version on the machine |
-| machine | `claudeVersionsKept` | 3 | | L | A3 | runtime-installed Claude Code versions kept under `/data/claude` |
+| machine | `claudeInstallTimeoutMs` | 300000 | | L | A3 | each install of agent software on the machine (the ACP adapter, the pinned or the laptop's Claude Code version), and separately its wait for another install's lock (machine.md §1.7) |
+| machine | `claudeVersionsKept` | 3 | | L | A3 | newest Claude Code versions kept under `/data/claude`, plus the primary laptop's and the pinned one |
 | machine | `machineBlobCacheMaxPercent` | 60 | | L | A3 | blob cache share of the `/data` volume (LRU eviction) |
 | machine | `machineSpaceMaxPercent` | 40 | | L | A1, A3 | a space whose size exceeds this share of the free space of the filesystem holding the trees (the rootfs on Fly) is not materialized: its sessions get `paused(space_too_large)` (machine.md §1.3) |
 | machine | `flyTokenExpiryHours` | 8760 | | L | C2 | explicit expiry of the Fly token stored in the Worker (machine.md §3) |

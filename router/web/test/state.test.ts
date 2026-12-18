@@ -313,6 +313,13 @@ describe("sessions list (stream.md §6)", () => {
     expect(sessionTitle({ title: null, cwd: "", sessionId: "0123456789" })).toBe("Session 01234567");
   });
 
+  it("install_failed names what the machine installs from npm and that a retry can help (machine.md §1.7)", () => {
+    // The image holds no Claude Code: the machine installs it and the ACP adapter from npm, which can be down.
+    const text = errorText("install_failed", "neither Claude Code 2.1.400 nor the image's pinned 2.1.347 could be installed from npm");
+    expect(text).toMatch(/^The cloud machine could not install Claude Code or its ACP adapter from npm\. Retry/);
+    expect(canRetry({ state: "error", pausedReason: null })).toBe(true);
+  });
+
   it("offers Retry only for the paused reasons an owner retry clears (modes.md §3.3), and the text says so", () => {
     const retryable = ["machine_start_failed", "input_timeout", "agent_auth_failed", "space_too_large", "state_unavailable"];
     for (const reason of Object.keys(PAUSED_TEXT)) {

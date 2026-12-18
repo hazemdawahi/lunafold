@@ -563,3 +563,24 @@ GitHub CI run"). The CI fixes needed no contract change; the page's fix records 
   `NPM_TRUSTED_PUBLISHING` is `true`, otherwise the run's summary says how to publish that file by hand. Why: npm sets
   up a trusted publisher only for a package that exists, so the owner publishes the first version with 2FA (without
   provenance) and sets the variable once the publisher is configured. Source: architecture.md §4.2, docs/RELEASING.md.
+
+## 16. Machine image without Anthropic software (2026-12-17)
+
+Inputs: the owner's decision that the published machine image carries no Anthropic-licensed software.
+
+- **D-110 The machine installs Claude Code and the ACP adapter from npm.** The image carries neither Claude Code nor
+  the ACP adapter, whose tree holds the Claude Agent SDK (both "SEE LICENSE IN README.md", "© Anthropic PBC. All
+  rights reserved"), only their committed lockfiles. The runner installs both onto the volume from its first start on,
+  with the image build's former `npm ci` flags and the lockfiles' integrity hashes, atomically under a lock, and
+  retries while npm is unreachable; the laptop's Claude Code version is installed beside the pinned one as before
+  (machine.md §1.1, §1.7), and `/usr/local/bin/claude` links to the pinned one once installed, as the image's did. So
+  that setup's first start pays the install, setup starts a Fly machine once for each image it deploys, after its
+  secrets (machine.md §3.3; it had never started it); an own machine starts at install. **Deviation:** DESIGN §10 (the
+  image holds both, pinned) and machine.md §1.1 before this decision. Why: the owner decided that the published image
+  (ghcr.io, Apache-2.0) carries no Anthropic-licensed software; npm stays the source of the pinned packages, checked
+  as strictly as in the image build. Cost: a machine's first start downloads about 170 MB from npm (15–52 s on a
+  linux/arm64 test host), and as much again for the laptop's Claude Code version when it is not the pinned one, and
+  keeps about 600 MB on the volume (900 MB with the laptop's version); setup's first start of a Fly machine bills
+  about 11 minutes of it (idle exit); a machine that has not yet reached npm fails sessions with `install_failed`
+  until it does. The image shrinks from 1.94 GB to 1.51 GB (0.66 to 0.48 GB compressed, linux/arm64). Source: owner
+  decision; machine.md §1.1, §1.7, §3.3; agents.md §2.1.

@@ -57,6 +57,8 @@ export class FakeFly {
     { code: "lhr", name: "London, United Kingdom", priceMultiplier: 1.135 },
   ];
   calls: string[] = [];
+  /** What `start()` throws, when set. */
+  startError: ProviderError | null = null;
   private seq = 0;
 
   provider(config: FlyProviderConfig): SetupFly {
@@ -96,6 +98,7 @@ export class FakeFly {
       },
       async start() {
         log(`start ${machineId}`);
+        if (fake.startError !== null) throw fake.startError;
         bound("start the machine").m.state = "started";
       },
       async stop(opts = {}) {

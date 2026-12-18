@@ -35,7 +35,7 @@ type Options struct {
 	// TmpRoot is the Claude temp root <tmp>/claude-<uid> (default: computed for this OS and uid).
 	TmpRoot string
 	// AdapterPrefix is the npm prefix of claude-agent-acp (laptop default
-	// ~/.lunafold/agents/claude-agent-acp/<pin>, machine /opt/lunafold/acp).
+	// ~/.lunafold/agents/claude-agent-acp/<pin>, machine <ToolDataDir>/acp/<pin>, where the runner installs it).
 	AdapterPrefix string
 	// LunafoldDir is ~/.lunafold (machine-setup.sh, displaced transcripts).
 	LunafoldDir string
@@ -50,7 +50,7 @@ type Options struct {
 	// GenerateManifest makes the laptop generate tooling/manifest.json (agents.md §5); NewAdapter
 	// sets it on laptops.
 	GenerateManifest bool
-	// ToolDataDir is the machine's data volume for tool setup (default /data).
+	// ToolDataDir is the machine's data volume for tool setup and the adapter (default /data).
 	ToolDataDir string
 	// AgentHome is the agent user's home on the machine, HOME of tool setup (default /home/luna).
 	AgentHome string
@@ -145,7 +145,7 @@ func New(opts Options) (*Adapter, error) {
 	}
 	if opts.AdapterPrefix == "" {
 		if opts.Role == contract.DeviceMachine {
-			opts.AdapterPrefix = "/opt/lunafold/acp"
+			opts.AdapterPrefix = filepath.Join(opts.ToolDataDir, "acp", contract.ClaudeAgentAcpVersion)
 		} else {
 			opts.AdapterPrefix = filepath.Join(opts.LunafoldDir, "agents", "claude-agent-acp", contract.ClaudeAgentAcpVersion)
 		}

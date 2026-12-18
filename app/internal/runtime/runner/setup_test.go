@@ -26,13 +26,13 @@ func TestNpmInstallCommand(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-FAKE-for-tests")
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-api03-FAKE-for-tests")
 	t.Setenv("LUNAFOLD_MACHINE_TOKEN", "lfd_FAKE-for-tests")
-	cmd := npmInstallCmd(context.Background(), "2.1.400", "/data/claude/2.1.400", "/data", true)
+	cmd := npmInstallCmd(context.Background(), "2.1.400", "/data/claude/2.1.400", npmCache("/data", "claude-code"), true)
 	args := strings.Join(cmd.Args, " ")
 	if !strings.Contains(args, "--userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc") || strings.Contains(args, "--globalconfig /dev/null") ||
 		!strings.HasSuffix(args, "@anthropic-ai/claude-code@2.1.400 --allow-scripts=@anthropic-ai/claude-code") {
 		t.Fatalf("args %q", args)
 	}
-	want := []string{"PATH=" + os.Getenv("PATH"), "HOME=/root", "npm_config_cache=/data/cache/npm"}
+	want := []string{"PATH=" + os.Getenv("PATH"), "HOME=/root", "npm_config_cache=/data/cache/npm/claude-code"}
 	if !slices.Equal(cmd.Env, want) {
 		t.Fatalf("env %q", cmd.Env)
 	}
@@ -62,13 +62,13 @@ func TestDataLayoutIsResetAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for rel, want := range map[string]os.FileMode{".": 0o755, "state": 0o700, "cache": 0o700, "cache/npm": 0o700, "claude": 0o755,
-		"logs": 0o700, "logs/agents": 0o700, "npm-global": 0o755} {
+		"acp": 0o755, "logs": 0o700, "logs/agents": 0o700, "npm-global": 0o755} {
 		if st, err := os.Lstat(filepath.Join(data, rel)); err != nil || !st.IsDir() || st.Mode().Perm() != want {
 			t.Errorf("%s: %v %v", rel, st, err)
 		}
 	}
 	want := []chownCall{{data, 0, 0}}
-	for _, rel := range []string{"state", "cache", "cache/npm", "claude", "logs", "logs/agents"} {
+	for _, rel := range []string{"state", "cache", "cache/npm", "claude", "acp", "logs", "logs/agents"} {
 		want = append(want, chownCall{filepath.Join(data, rel), 0, 0})
 	}
 	want = append(want, chownCall{filepath.Join(data, "npm-global"), LunaUID, LunaGID})
@@ -189,14 +189,17 @@ func TestRunnerSetsUpToolsOnce(t *testing.T) {
 	}
 }
 
-// machine.md §1.7: no Claude Code alignment while the test agent replaces Claude.
+// machine.md §1.7: no Claude Code alignment and no adapter install while the test agent replaces Claude.
 func TestClaudeAlignmentSkippedForTestAgent(t *testing.T) {
 	r := &runner{data: t.TempDir(), log: slog.New(slog.DiscardHandler), env: Env{TestAgentCommand: []string{"/bin/fake-acp-agent"}},
 		o: Options{InstallClaude: func(context.Context, string, string) error {
 			t.Error("Claude Code installed under the test agent")
 			return nil
+		}, InstallLocked: func(context.Context, string, string) error {
+			t.Error("an image lockfile installed under the test agent")
+			return nil
 		}, ClaudeImageVersion: func(context.Context) (string, error) {
-			t.Error("claude --version run under the test agent")
+			t.Error("the pinned version read under the test agent")
 			return "", nil
 		}}}
 	v := r.newVersions()
@@ -325,8 +328,9 @@ func TestMirrorFirstStartBuildsTheAdapterForTheAgentHome(t *testing.T) {
 	g.run(t)
 	eventually(t, "ready", func() bool { return g.health(t).State == StateReady })
 	b := built()
+	// The adapter's own claude is the pinned one the runner installs on the volume (machine.md §1.7).
 	want := node.AdapterOptions{Role: contract.DeviceMachine, ConfigDir: "/Users/sam/.claude", Home: "/Users/sam",
-		TmpRoot: "/private/tmp/claude-1000", DataDir: g.data}
+		TmpRoot: "/private/tmp/claude-1000", DataDir: g.data, Executable: filepath.Join(g.data, "claude", "2.1.347", "node_modules", ".bin", "claude")}
 	if len(b) != 2 || b[0].Home != "/home/luna" || b[0].ConfigDir != "/home/luna/.claude" || b[1] != want {
 		t.Fatalf("adapters %+v", b)
 	}

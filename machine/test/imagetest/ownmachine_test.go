@@ -22,13 +22,14 @@ net.createServer((c) => {
 }).listen(Number(process.env.PORT), "0.0.0.0");`
 
 // installWrapper adds the test-only settings to machine.env right before install.sh starts the container: the runner
-// trusts the test router's CA and runs the fake ACP agent (machine.md §1.4: then it skips the Claude Code alignment
-// and the tool setup). install.sh itself accepts none of them.
+// trusts the test router's CA, runs the fake ACP agent (machine.md §1.4: then it skips the agent software install and
+// the tool setup) and finds the stand-in claude at the end of its PATH ($lunafold_test_path). install.sh itself
+// accepts none of them.
 const installWrapper = `docker() {
   case " $* " in
     *" compose "*" up "*)
       printf '%s\n' 'LUNAFOLD_TEST_HOOKS=1' 'LUNAFOLD_TEST_CA_FILE=/data/test/ca.pem' \
-        'LUNAFOLD_ACP_AGENT_COMMAND='"'"'["/data/test/fake-acp-agent"]'"'" >> "$dir/machine.env" ;;
+        'LUNAFOLD_ACP_AGENT_COMMAND='"'"'["/data/test/fake-acp-agent"]'"'" "PATH=$lunafold_test_path" >> "$dir/machine.env" ;;
   esac
   command docker "$@"
 }
@@ -80,11 +81,18 @@ func TestOwnMachineInstall(t *testing.T) {
 	mustDocker(t, "run", "-d", "--name", fwd, "--platform", platform(t), "-e", "T_HOST="+hostIP, "-e", "PORT="+u.Port(), "--entrypoint", "node", img, "-e", forwarder)
 	mustDocker(t, "network", "connect", "--alias", "host.docker.internal", network, fwd)
 
-	// The test-only files go into the volume compose mounts at /data: the router's CA and the fake ACP agent.
+	// The test-only files go into the volume compose mounts at /data: the router's CA, the fake ACP agent and the
+	// stand-in claude, on the image's PATH extended by /data/test/bin.
 	mustDocker(t, "volume", "create", "--label", "com.docker.compose.project="+name, "--label", "com.docker.compose.volume="+volume, volume)
 	mustDocker(t, "run", "--rm", "--name", containerName(t), "--platform", platform(t), "--network", "none", "-v", volume+":/data",
-		"-v", tools+":/tools:ro", "-v", r.CAFile+":/ca.pem:ro", "--entrypoint", "/bin/sh", img, "-c",
-		"install -d -m 0755 /data/test && install -m 0644 /ca.pem /data/test/ca.pem && install -m 0755 /tools/fake-acp-agent /data/test/fake-acp-agent")
+		"-v", tools+":/tools:ro", "-v", r.CAFile+":/ca.pem:ro", "-v", claudeStandIn(t)+":/claude:ro", "--entrypoint", "/bin/sh", img, "-c",
+		"install -d -m 0755 /data/test /data/test/bin && install -m 0644 /ca.pem /data/test/ca.pem && install -m 0755 /tools/fake-acp-agent /data/test/fake-acp-agent && install -m 0755 /claude /data/test/bin/claude")
+	testPath := ""
+	for _, kv := range strings.Split(inspectImage(t, img, "{{range .Config.Env}}{{println .}}{{end}}"), "\n") {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			testPath = v + ":/data/test/bin"
+		}
+	}
 
 	var code struct {
 		Code string `json:"code"`
@@ -92,7 +100,7 @@ func TestOwnMachineInstall(t *testing.T) {
 	if err := r.Call("enrollmentCode", nil, &code); err != nil {
 		t.Fatal(err)
 	}
-	stream := "LUNAFOLD_INSTALL_DEFER=1\n" + string(script) + installWrapper +
+	stream := "LUNAFOLD_INSTALL_DEFER=1\nlunafold_test_path='" + testPath + "'\n" + string(script) + installWrapper +
 		"lunafold_install --image '" + ref + "' --env-stdin --no-pull --dir '" + dir + "' --name " + name + " --volume " + volume + " <<'LUNAFOLD_ENV'\n" +
 		"LUNAFOLD_ROUTER_URL=" + r.ContainerURL + "\nLUNAFOLD_ENROLL_CODE=" + code.Code + "\nANTHROPIC_API_KEY=" + fakeAPIKey +
 		"\nLUNAFOLD_PATH_MODE=rewrite\nLUNAFOLD_ENV\n"
@@ -166,7 +174,7 @@ func TestOwnMachineInstall(t *testing.T) {
 	}
 
 	// Nothing was installed for the agent, and nothing could have been: the container reaches no registry.
-	if got := mustDocker(t, "exec", name, "sh", "-c", "find /data/npm-global /data/claude -mindepth 1; test ! -e /data/logs/machine-setup.log || echo /data/logs/machine-setup.log"); strings.TrimSpace(got) != "" {
+	if got := mustDocker(t, "exec", name, "sh", "-c", "find /data/npm-global /data/claude /data/acp -mindepth 1; test ! -e /data/logs/machine-setup.log || echo /data/logs/machine-setup.log"); strings.TrimSpace(got) != "" {
 		t.Errorf("installs on the machine:\n%s", got)
 	}
 	if out, err := docker("exec", name, "curl", "-sS", "-m", "5", "-o", "/dev/null", "https://registry.npmjs.org/"); err == nil {

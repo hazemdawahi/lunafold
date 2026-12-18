@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
@@ -144,6 +146,71 @@ func TestSessionCreateInterruptedEarlierAttempt(t *testing.T) {
 	}
 	if h.spawns() != 0 {
 		t.Fatal("agent started")
+	}
+}
+
+// machine.md §1.7: on the machine a new session also waits for its agent software (step A4) before the adapter
+// starts; when it cannot be installed the request fails with install_failed, stores nothing and keeps no lease.
+func TestSessionCreatePreparesTheAgent(t *testing.T) {
+	var prepared atomic.Int32
+	var spawnedFirst atomic.Bool
+	var h *harness
+	h = newHarness(t, func(d *Deps) {
+		d.Prepare = func(context.Context) error {
+			spawnedFirst.Store(h.spawns() != 0)
+			if prepared.Add(1) == 1 {
+				return contract.NewError(contract.CodeInstallFailed, "Claude Code 2.1.347 could not be installed")
+			}
+			return nil
+		}
+	})
+	h.mustAck(h.createMsg("req_5", "", ""))
+	h.waitFor("create_failed", func([]contract.Message) bool { return len(h.createFailures()) == 1 })
+	if f := h.createFailures()[0]; f.Error.Code != contract.CodeInstallFailed {
+		t.Fatalf("failure %+v", f)
+	}
+	if h.spawns() != 0 {
+		t.Fatal("agent started without its software")
+	}
+	// createFailed releases the lease once the router has the failure.
+	h.waitFor("lease released after a failed create", func([]contract.Message) bool {
+		_, ok := h.leases.Held("req_5")
+		return !ok
+	})
+	if _, err := os.Stat(filepath.Join(h.state, "creates", "req_5.json")); !os.IsNotExist(err) {
+		t.Fatalf("request stored before the agent could start: %v", err)
+	}
+	h.mustAck(h.createMsg("req_6", "", ""))
+	h.waitFor("session created", func([]contract.Message) bool { return h.spawns() == 1 && len(h.registrations()) == 1 })
+	if prepared.Load() != 2 || spawnedFirst.Load() {
+		t.Fatalf("prepare calls %d, agent spawned before prepare %v", prepared.Load(), spawnedFirst.Load())
+	}
+}
+
+// handoff.md §12: session.create sent again while the first is still being created (here: the machine installs
+// its agent software, which takes minutes) is acked and ignored; one agent, one session, one prompt.
+func TestSessionCreateRepeatWhileCreating(t *testing.T) {
+	release := make(chan struct{})
+	var prepared atomic.Int32
+	h := newHarness(t, func(d *Deps) {
+		d.Prepare = func(context.Context) error {
+			prepared.Add(1)
+			<-release
+			return nil
+		}
+	})
+	h.mustAck(h.createMsg("req_7", "", "hi"))
+	h.waitFor("the agent software being prepared", func([]contract.Message) bool { return prepared.Load() == 1 })
+	h.mustAck(h.createMsg("req_7", "", "hi"))
+	time.Sleep(200 * time.Millisecond)
+	if n := prepared.Load(); n != 1 {
+		t.Fatalf("the repeated create was created again (%d prepares)", n)
+	}
+	close(release)
+	h.waitFor("registered", func([]contract.Message) bool { return len(h.registrations()) == 1 })
+	time.Sleep(200 * time.Millisecond)
+	if n, r, f := h.spawns(), len(h.registrations()), len(h.createFailures()); n != 1 || r != 1 || f != 0 {
+		t.Fatalf("%d agents, %d registrations, %d failures; want one session", n, r, f)
 	}
 }
 
