@@ -7,35 +7,56 @@
 
 <p align="center"><b>Link a folder to your own cloud or server. Switch any time.</b></p>
 
-Claude Code works in it on your Mac or on your cloud machine. Close the laptop and the session keeps going there;
-open it and the session comes back.
+Claude Code works in it on your Mac or on your cloud machine. Your `CLAUDE.md` files and Claude's context sync with
+the folder, so the session picks up exactly where it was. Close the laptop and it keeps going there; open it and it
+comes back.
 
 <!-- Demo video goes here (docs/PLAN.md "Launch"). -->
 
-- **Your cloud or server.** A Fly.io machine that stops when idle, so you pay only while it runs, or any Linux
-  machine with Docker. Files sync through your own Cloudflare account. No Lunafold service, no sign-up.
-- **Easy switch.** Laptop, Cloud or Auto (the Mac while it's awake, the cloud while it sleeps), from your phone or
-  with `lunafold mode`.
-- **Your phone.** Watch, chat and approve on a passkey-protected web page; open the files in any WebDAV app.
-
 > [!NOTE]
-> **Pre-release:** not yet published or run with the real Claude Code ([status](docs/guide/development.md#status)).
+> **Pre-release:** not yet published or run with the real Claude Code.
+
+## What syncs
+
+Your folder and Claude Code's context: `CLAUDE.md` files, sessions, memory, to-dos, plans, settings, skills, slash
+commands, agents, plugins and MCP config.
+
+Logins, tokens and secret files such as `.env` and keys never sync. Changes keep 30 days of history, and conflicts
+become copies instead of overwrites.
+
+## Modes
+
+- **Auto** (default): your Mac while it's awake, the cloud machine while it sleeps.
+- **Laptop:** always your Mac; sessions pause while it sleeps.
+- **Cloud:** always the cloud machine, which you can resize on Fly.io.
+
+Switch from your phone or with `lunafold mode auto|laptop|cloud`.
+
+## Your phone
+
+A passkey-protected web page to watch and chat live, approve tool calls and edit files. Any WebDAV app can open and
+save the files too.
+
+## Costs
+
+Everything runs in your own accounts; there is no Lunafold service and no sign-up.
+
+- **Cloudflare** holds the files: free up to about 10,000 files and 10 GB.
+- **Fly.io** runs the cloud machine from about $0.035 an hour and stops it after 10 idle minutes, so you pay only
+  while it runs. Your own Linux machine with Docker costs nothing extra.
+- **Claude** usage goes on your own subscription or API key. By default, cloud sessions pause for the day after 12
+  machine hours or $25 of API spend.
 
 ## Setup
 
-You need a Mac with Node.js 22.19+ and Claude Code 2.1.327+, a Cloudflare account with R2, and for the cloud
-machine a Fly.io account or a Linux machine with Docker. In the folder, run:
+You need a Mac with Node.js 22.19+ and Claude Code 2.1.327+, a Cloudflare account with R2, and a Fly.io account or a
+Linux machine with Docker. In the folder, run:
 
 ```sh
 npx lunafold@<version> init
 ```
 
-No version is published yet ([setup guide](docs/guide/setup.md)).
+In about 5 minutes you sign in to Cloudflare and Fly, connect Claude, and create a passkey on your phone. No version
+is published yet.
 
-## More
-
-[Modes](docs/guide/modes.md) · [What syncs](docs/guide/what-syncs.md) · [Phone and file apps](docs/guide/access.md) ·
-[Hosting and costs](docs/guide/hosting.md) · [Safety and security](docs/guide/security.md) ·
-[How it works](docs/guide/how-it-works.md) · [Development](docs/guide/development.md)
-
-License: to be decided; the plan is open source and free to self-host ([docs/PLAN.md](docs/PLAN.md)).
+License: to be decided; the plan is open source and free to self-host.
