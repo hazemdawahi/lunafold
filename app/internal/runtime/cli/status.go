@@ -82,6 +82,10 @@ func printStatus(e *Env, st contract.DaemonStatus) {
 	}
 	for _, g := range st.Guards {
 		e.printf("guard %s: %s, %d deletes held\n", g.SpaceID, g.Reason, g.DeleteCount)
+		if g.ConfirmationID != nil {
+			id := *g.ConfirmationID
+			e.printf("  confirmation %s: `lunafold sync confirm %s` applies the held changes, `lunafold sync reject %s` drops them\n", id, id, id)
+		}
 	}
 }
 

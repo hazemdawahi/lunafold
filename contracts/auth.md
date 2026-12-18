@@ -86,7 +86,8 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
 - **Admin tokens are short-lived and never stored at rest** (SEC-5): every admin token expires `adminTokenTtlMs` after
   it was issued, cannot open WebSockets, and is used by the CLI and setup only. Bootstrap returns one, which the setup run
   keeps in memory and drops at exit. Later CLI owner commands (`lunafold devices revoke`, `lunafold machine start`,
-  `stop` and `size <size>`, files-api.md §13) get one through the device-authorization flow (§4.1).
+  `stop` and `size <size>`, files-api.md §13, and `lunafold sync confirm <confirmationId>`, files-api.md §8.8) get one
+  through the device-authorization flow (§4.1).
   `POST /v1/admin/rotate-token` (SHOULD) returns a new token with the same expiry and revokes the old one at once.
   Revoking a laptop device revokes the admin tokens issued to it. Admin tokens are not listed or revoked one by one
   (they live at most `adminTokenTtlMs`).
@@ -106,7 +107,7 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
 
 Devices (create, enrollment codes, rename, revoke, rotate a machine's token), app passwords (create, delete), setup codes
 **only while the deployment has no passkey** (first setup, or after recovery), sessions (list, read, act), mode, machine
-control, status. Never: passkey deletion (except the admin token minted by a recovery, §6), web-session revocation,
+control, status, guards (confirm, reject; §12). Never: passkey deletion (except the admin token minted by a recovery, §6), web-session revocation,
 settings changes, files (§12).
 
 ### 4.3 Bring-back from the laptop

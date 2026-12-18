@@ -191,6 +191,8 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
     s.attached = null;
     if (s.stickyPause === "open_in_stale_terminal") s.stickyPause = null;
   }
+  // The device reports what has the session open now: its remembered wrapper is either attached again or gone.
+  if (s.staleWrapper?.deviceId === d.deviceId) s.staleWrapper = null;
   ss.touch(s, at);
   ss.evaluate(s, at);
   return { sessionId, created };

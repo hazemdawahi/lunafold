@@ -11,9 +11,10 @@
 - **Per-file locks.** A file being edited in the browser, open in Office or LibreOffice, or locked by a WebDAV app is
   shown to every device. A WebDAV lock holds back device changes to a file for at most 15 minutes a day.
 - **Mass-delete guard.** A folder that suddenly vanishes or empties never syncs its deletes. When one device or app
-  deletes more than 50 files or 30% of the folder (whichever is more) within 10 minutes, the deletes wait for your
-  confirmation on the web page, with a passkey check. Until then the files stay everywhere. The same guard holds back
-  mass overwrites from the web page, WebDAV apps and the cloud machine.
+  deletes more than 50 files or 30% of the folder (whichever is more) within 10 minutes, the deletes wait until you
+  confirm them with a passkey check: on the web page, or with `lunafold sync confirm <id>` on the Mac, which asks you
+  to approve it on the web page the same way (`lunafold status` shows the id). Until then the files stay everywhere.
+  The same guard holds back mass overwrites from the web page, WebDAV apps and the cloud machine.
 - **One runner per session.** The router lets exactly one device at a time run a session and refuses the session's
   uploads from any other device, so two sides never run one session.
 - **Protected files.** Changes the cloud machine makes to files that make tools run code or change agent behaviour

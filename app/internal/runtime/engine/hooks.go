@@ -89,6 +89,38 @@ func (e *Engine) ReleaseLease(ctx context.Context, sid string, epoch int64) erro
 	}
 }
 
+// terminalClosed gives back the terminal lease of sid once the last wrapper that had it open is gone
+// and no terminal turn runs: terminals hold no lease while idle (modes.md §5.7), and prompts queued
+// next reach only an acp holder (§7), so a lease kept here would hold them back. The session is
+// registered first, so the router knows no terminal has it before it grants it again. While a tui
+// grant is bringing the session back, that grant handles the closed terminal (onTUIGrant).
+func (e *Engine) terminalClosed(sid string) {
+	l, ok := e.d.Leases.Lease(sid)
+	if _, held := e.d.Leases.Held(sid); !ok || !held || l.Kind != contract.RunnerTUI || l.Status != contract.LeaseActive {
+		return
+	}
+	if e.session(sid) != nil || e.wrappers.returning(sid) || e.wrappers.attached(sid) || e.tuiBusy(sid) {
+		return
+	}
+	e.registerSession(context.WithoutCancel(e.runCtx()), sid)
+	e.releaseTUI(l, contract.ContinuationNone, 0)
+}
+
+// wrapperWait is how long a tui grant waits for a wrapper to have the session: after a daemon
+// restart the wrappers register again within about a second (they retry every second).
+const wrapperWait = 5 * time.Second
+
+// waitWrapper reports whether a wrapper has sid open, waiting up to wrapperWait for one.
+func (e *Engine) waitWrapper(ctx context.Context, sid string) bool {
+	end := e.now().Add(wrapperWait)
+	for !e.wrappers.attached(sid) {
+		if !e.now().Before(end) || e.sleep(ctx, 250*time.Millisecond) != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (e *Engine) forgetTUI(sid string) {
 	e.mu.Lock()
 	delete(e.tuiTurns, sid)
@@ -272,12 +304,22 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 	e.mu.Lock()
 	e.tuiTurns[l.SessionID] = false
 	e.mu.Unlock()
+	e.wrappers.setReturning(l.SessionID, true)
 	go func() {
+		defer func() {
+			e.wrappers.setReturning(l.SessionID, false)
+			e.terminalClosed(l.SessionID) // the terminal closed just before its restart
+		}()
 		ctx := context.WithoutCancel(e.runCtx())
 		me := e.deviceID()
 		granted := contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle, FromDeviceID: &me}
 		if m.Continuation != nil {
 			granted = *m.Continuation
+		}
+		release := func() {
+			e.sendRelease(l.SessionID, l.Epoch, granted, from, e.now(), 0)
+			e.d.Leases.Released(l.SessionID, l.Epoch)
+			e.forgetTUI(l.SessionID)
 		}
 		fail := func(err error) {
 			if contract.IsCode(err, contract.CodeOpenInTerminal) { // CR-5: see session.acquire
@@ -285,11 +327,12 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 			} else {
 				e.sessionError(ctx, l.SessionID, l.Epoch, err)
 			}
-			e.sendRelease(l.SessionID, l.Epoch, granted, from, e.now(), 0)
-			e.d.Leases.Released(l.SessionID, l.Epoch)
-			e.forgetTUI(l.SessionID)
+			release()
 		}
-		if !e.wrappers.attached(l.SessionID) {
+		if !e.waitWrapper(ctx, l.SessionID) {
+			if held, ok := e.d.Leases.Held(l.SessionID); !ok || held != l.Epoch {
+				return // released meanwhile (sleep, revoke, shutdown)
+			}
 			// session.error codes are ErrorReasons (modes.md §3.2): the terminal agent cannot start here.
 			fail(contract.NewError(contract.CodeAgentStartFailed, "no terminal wrapper is attached to this session"))
 			return
@@ -304,6 +347,13 @@ func (e *Engine) onTUIGrant(m *contract.LeaseGrantedMsg, lastHolder bool) {
 				fail(err)
 				return
 			}
+		}
+		if !e.wrappers.attached(l.SessionID) {
+			// The terminal closed meanwhile (its stale text says to exit): the router learns that no terminal has
+			// the session, and the granted continuation goes to its next grant (no state was sent in this epoch).
+			e.registerSession(ctx, l.SessionID)
+			release()
+			return
 		}
 		var prompt *string
 		if granted.Needed {

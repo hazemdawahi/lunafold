@@ -22,16 +22,25 @@ The mode never changes by itself.
 
 ## Claude Code in a terminal
 
-`lunafold claude` runs Claude Code so that a handoff can interrupt a running turn cleanly. Plain `claude` works too:
-Lunafold follows it through hooks. A session that comes back from the cloud machine continues in Lunafold's daemon,
-not in your terminal: `lunafold claude` stops its copy of Claude Code, and a plain `claude` still open on that session
-keeps the session paused until you close it. To continue in a terminal, or when a terminal says its session moved
-elsewhere, run
-`lunafold claude --resume <sessionId>`.
+`lunafold claude` runs Claude Code so that a handoff can interrupt a running turn cleanly. When a session open in
+`lunafold claude` comes back to the Mac (from the cloud machine after the Mac woke, a mode change or "bring back", or
+in laptop mode after the Mac slept), Lunafold restarts Claude Code in that terminal with `--resume`, and a turn that
+was cut off is continued. Meanwhile the terminal says its copy is out of date: wait a moment, Claude Code comes back by
+itself (if you exit instead, the session continues in Lunafold's daemon). Prompts from the web page or your phone that
+are still waiting when the session comes back
+run in Lunafold's daemon instead, and the terminal tells you how to continue there. A session that no terminal has open
+continues in the daemon, and once you close the terminal, new prompts from the web page or your phone run there too.
+
+Plain `claude` works too: Lunafold follows it through hooks, but cannot restart it. A plain `claude` still open on a
+session that comes back keeps the session paused until you close it. To continue in a terminal, or when a terminal
+says its session moved elsewhere, run `lunafold claude --resume <sessionId>`.
 
 ## Other commands on the Mac
 
 - `lunafold status`: connection, mode, sync and held deletes
+- `lunafold sync confirm <id>`: applies deletes the mass-delete guard holds back, once you approve the request on the
+  web page; `lunafold sync reject <id>` drops them and the files come back. `lunafold status` shows the id
+  ([safety](security.md#safety))
 - `lunafold sessions`: lists your sessions
 - `lunafold machine`: the cloud machine's state. `lunafold machine size` lists the sizes with their prices;
   `lunafold machine size small|medium|large`, `lunafold machine start` and `lunafold machine stop` do what the

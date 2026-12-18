@@ -7,6 +7,15 @@ import { join } from "node:path";
 /** Reported by the stand-in claude on both instances, so the runner's version alignment has nothing to install. */
 export const STUB_CLAUDE_VERSION = "2.1.347";
 
+/**
+ * Set to the `lunafold` binary in the environment of `lunafold claude` only: the stand-in then plays the claude TUI.
+ * Like claude it writes `$CLAUDE_CONFIG_DIR/sessions/<pid>.json` (the live-session registry the daemon reads) and runs
+ * the SessionStart hook (the hook's parent is the TUI process, agents.md §4.1); it adds its pid to
+ * `$TMPDIR/fake-tui.pids` and idles until it is stopped.
+ */
+export const FAKE_TUI_ENV = "LUNAFOLD_E2E_FAKE_TUI";
+export const FAKE_TUI_PIDS = "fake-tui.pids";
+
 export interface StubCall {
   at: number;
   tool: "claude" | "npm";
@@ -42,6 +51,23 @@ export function writeStubs(dir: string): Stubs {
       '      printf \'{"loggedIn":true,"authMethod":"%s","apiProvider":"firstParty"}\\n\' "$m"; exit 0',
       "    fi ;;",
       "esac",
+      `if [ -n "$${FAKE_TUI_ENV}" ]; then`,
+      '  sid=""; prev=""',
+      '  for a in "$@"; do',
+      '    case "$prev" in -r|--resume) sid="$a" ;; esac',
+      '    case "$a" in --resume=*) sid="${a#--resume=}" ;; esac',
+      '    prev="$a"',
+      "  done",
+      `  echo "$$" >> "$TMPDIR/${FAKE_TUI_PIDS}"`,
+      '  mkdir -p "$CLAUDE_CONFIG_DIR/sessions"',
+      '  printf \'{"pid":%s,"sessionId":"%s","cwd":"%s","entrypoint":"cli"}\\n\' "$$" "$sid" "$PWD" > "$CLAUDE_CONFIG_DIR/sessions/$$.json"',
+      "  sleep 1",
+      '  printf \'{"session_id":"%s","cwd":"%s","source":"resume","hook_event_name":"SessionStart"}\\n\' "$sid" "$PWD" > "$TMPDIR/fake-tui-$$.json"',
+      `  "$${FAKE_TUI_ENV}" hook SessionStart < "$TMPDIR/fake-tui-$$.json"`,
+      '  rm -f "$TMPDIR/fake-tui-$$.json"',
+      '  echo "lunafold e2e: fake claude TUI on session $sid"',
+      "  exec sleep 600",
+      "fi",
       'echo "lunafold e2e: the claude stand-in refuses: $*" >&2',
       "exit 3",
       "",

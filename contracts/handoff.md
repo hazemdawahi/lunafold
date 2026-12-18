@@ -48,7 +48,7 @@ copies (state.md §8.2).
 | A2 | Pull the change feed until the agent namespace is applied to ≥ `R.agentSeq` and each space to ≥ `R.spaceSeqs[space]`, and the stored transcript entry has `version ≥ R.transcript.version`. Small files come through `POST /v1/blobs/batch-get` (files-api.md §5). A3–A6 may start once the agent namespace and the session cwd's subtree reached `R` (the rest of the space keeps syncing, CR-15). A space larger than `machineSpaceMaxPercent` of the machine volume is not materialized: the machine sends `session.error {code: insufficient_storage, details: {limitName: machineSpaceMaxPercent, spaceId}}` and releases with the granted continuation; the router pauses the session (`space_too_large`, modes.md §3.2) | no progress (applied seq and downloaded bytes unchanged) for `handoffSyncStallMs` → `session.error {code: sync_timeout}`, release |
 | A3 | If N was the last holder and its local session files strictly extend the stored ones (stored version = the version N last uploaded, local file = stored content + more complete lines), commit them now under E′ (nothing lost). Otherwise materialize the stored state (state.md §13.3); local divergent files go to a conflict branch (state.md §13.4). A device persists the leases it holds (session, epoch) whenever they change, so a process restarted on the same state directory is the last holder of the leases the earlier process held when it died | — |
 | A4 | Machine: make sure the ACP adapter and the required Claude Code version are installed (machine.md §1.7) and a credential exists (agents.md §3.6) | `session.error {install_failed}` / `paused(agent_auth_missing)` via status |
-| A5 | ACP: start the adapter (agents.md §2), `initialize`, then `session/resume {sessionId: S, cwd: <S's cwd on N>, mcpServers: []}`. `-32002` → pull again, re-materialize, retry after `resumeRetryDelayMs`, at most `resumeRetryCount` times. TUI (wrapper attached on a laptop): send the wrapper `restart` (§10) | `session.error {session_not_found \| resume_failed \| agent_start_failed}`, release |
+| A5 | ACP: start the adapter (agents.md §2), `initialize`, then `session/resume {sessionId: S, cwd: <S's cwd on N>, mcpServers: []}`. `-32002` → pull again, re-materialize, retry after `resumeRetryDelayMs`, at most `resumeRetryCount` times. TUI (wrapper attached on a laptop; one that registers within 5 s, as after a daemon restart, counts): send the wrapper `restart` (§10); a terminal that closed during A2–A4 gets none: N registers the session again and releases with the granted continuation (no error) | `session.error {session_not_found \| resume_failed \| agent_start_failed}`, release |
 | A6 | Continuation per §11; then send the first `session.state` (`running` if a continuation turn started, else `idle`) | — |
 
 Until A2–A3 are done for the granted epoch, the device's background agent-state sync neither commits the session's
@@ -123,6 +123,9 @@ sequenceDiagram
 ## 5. Cloud → laptop at turn end (auto return)
 
 Trigger: mode `auto`, the home laptop becomes present (`hello` or `presence.awake`) while the machine holds a lease.
+A session the machine ran last and already released (idle release, modes.md §5.7) while a `lunafold claude` wrapper on
+that laptop has it open goes back too, once the laptop is its desired runner (mode `auto` or `laptop`, modes.md §4):
+with no lease to revoke, the router grants it at once (`return_to_laptop`, `kind: tui`).
 
 ```mermaid
 sequenceDiagram
@@ -134,7 +137,7 @@ sequenceDiagram
   M-->>R: ack
   M->>M: turn finishes normally; §2.1 (no cut)
   M->>R: lease.release {continuation.needed=false, resumeFrom}
-  R->>L: lease.granted {reason: return_to_laptop, kind: tui if a wrapper is attached else acp}
+  R->>L: lease.granted {reason: return_to_laptop, kind: tui if a wrapper is attached and can take any queued prompt (modes.md §7) else acp}
   L-->>R: ack
   L->>L: §2.2 (sync, materialize; wrapper restarts `claude -r <id>`)
   L->>R: session.state idle
@@ -142,7 +145,11 @@ sequenceDiagram
 ```
 
 The return grant is made even when the session needs no runner, so the laptop materializes the session and `where`
-becomes `laptop`. Prompts queued during the cloud turn are delivered to the laptop after the return.
+becomes `laptop`. Prompts queued during the cloud turn are delivered to the laptop after the return. The grant to the
+machine cleared `session.attached` (modes.md §5.2 item 6), and the laptop does not send an unchanged registration
+again, so the router keeps a wrapped attachment it cleared for this choice (every grant to that laptop, also after a
+mode switch or bring back) until that laptop registers the session again or connects with another `hello.instanceId`
+(a restarted daemon: its wrappers register there again, or are gone); a `tui` grant makes it `session.attached` again.
 
 ## 6. Bring back now
 

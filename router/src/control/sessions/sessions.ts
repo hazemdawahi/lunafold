@@ -405,7 +405,18 @@ export class Sessions {
     s.holderState = null;
     s.holderInstanceId = active ? (opts.activeInstance ?? null) : null;
     if (active) s.lastHolderDeviceId = device.deviceId;
-    if (s.attached !== null && s.attached.deviceId !== device.deviceId) s.attached = null;
+    if (s.attached !== null && s.attached.deviceId !== device.deviceId) {
+      // The terminal is stale now (CR-6); a wrapper there can still take the session back (grantKind).
+      if (s.attached.wrapped) {
+        s.staleWrapper = { deviceId: s.attached.deviceId, pid: s.attached.pid, instanceId: this.host.devices.get(s.attached.deviceId)?.instanceId ?? null };
+      }
+      s.attached = null;
+    }
+    if (kind === "tui" && s.attached === null && s.staleWrapper != null && this.wrapperOn(s, device)) {
+      // The remembered wrapper takes the session back: it is the attached terminal again (web prompts: CR-6, §7).
+      s.attached = { deviceId: device.deviceId, kind: "tui", wrapped: true, since: at, pid: s.staleWrapper.pid };
+      s.staleWrapper = null;
+    }
     if (device.kind === "laptop") s.homeLaptopId = device.deviceId;
     s.nextGrantReason = null;
     s.resumeFrom ??= this.heads(s);
@@ -629,6 +640,8 @@ export class Sessions {
       // present (revoke now, return_to_laptop); the return grant is made although the session needs no runner.
       if (l !== null && l.status === "active" && l.revoke === null && holder?.kind === "machine" && this.host.settings().mode === "auto" && this.present(this.homeLaptop(s), at)) {
         this.revoke(s, "return_to_laptop", "now", at);
+      } else if (l === null) {
+        this.returnToTerminal(s, at);
       }
       return;
     }
@@ -659,7 +672,45 @@ export class Sessions {
     if (!this.host.hub.connected(device.deviceId)) return;
     const reason: GrantReason =
       s.nextGrantReason ?? (s.request !== null ? "new_session" : s.pendingContinuation?.needed === true ? "handoff" : s.queue.length > 0 ? "prompt" : "handoff");
-    this.grant(s, device, reason, at);
+    this.grant(s, device, reason, at, { kind: this.grantKind(s, device) });
+  }
+
+  /**
+   * handoff.md §5, §10 and A5: a session going to a laptop where a `lunafold claude` wrapper has it open is granted as
+   * `tui`, and the wrapper restarts `claude -r <id>` in that terminal; else `acp`. The wrapper is the attached one or,
+   * when a grant to another device cleared the attachment, the remembered `staleWrapper`: the laptop does not register
+   * an unchanged session again, so the grant must not depend on a registration racing the previous holder's release.
+   * Queued prompts reach a `tui` holder only through a wrapper with `prompt_injection` (modes.md §7), so without one a
+   * session with prompts waiting gets `acp`.
+   */
+  private grantKind(s: SessionRec, device: StoredDevice): RunnerKind {
+    if (s.request !== null || device.kind !== "laptop" || !this.wrapperOn(s, device)) return "acp";
+    return s.queue.length === 0 || device.capabilities.includes("prompt_injection") ? "tui" : "acp";
+  }
+
+  /**
+   * A `lunafold claude` wrapper on `device` has the session open: the attached terminal or, when a grant to another
+   * device cleared it, the remembered `staleWrapper` while the same daemon process (`hello.instanceId`) runs there.
+   */
+  private wrapperOn(s: SessionRec, device: StoredDevice): boolean {
+    const a = s.attached;
+    if (a !== null) return a.wrapped && a.deviceId === device.deviceId;
+    const w = s.staleWrapper;
+    return w != null && w.deviceId === device.deviceId && (w.instanceId ?? null) === device.instanceId;
+  }
+
+  /**
+   * handoff.md §5: a session the machine ran last and already released (idle release, modes.md §5.7) also goes back
+   * when a `lunafold claude` wrapper has it open on the laptop that is now its desired runner (present, mode `auto` or
+   * `laptop`), although it needs no runner: the `tui` grant restarts `claude -r <id>` in that terminal. A session no
+   * wrapper has open stays where it is until it needs a runner.
+   */
+  private returnToTerminal(s: SessionRec, at: number): void {
+    if (s.request !== null || (s.attached === null && s.staleWrapper == null)) return;
+    if (this.host.devices.get(s.lastHolderDeviceId ?? "")?.kind !== "machine") return;
+    const d = this.desired(s, at);
+    if (d.kind !== "device" || d.device.kind !== "laptop" || !this.wrapperOn(s, d.device) || !this.host.hub.connected(d.device.deviceId)) return;
+    this.grant(s, d.device, "return_to_laptop", at, { kind: "tui" });
   }
 
   evaluateAll(at: number): void {

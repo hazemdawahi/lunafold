@@ -119,6 +119,12 @@ type netError struct{ err error }
 func (e *netError) Error() string { return "router unreachable: " + e.err.Error() }
 func (e *netError) Unwrap() error { return e.err }
 
+// Unreachable reports whether err is a transport failure: the router did not answer.
+func Unreachable(err error) bool {
+	var ne *netError
+	return errors.As(err, &ne)
+}
+
 func (c *Client) once(ctx context.Context, req Request, out any) (int, time.Duration, error) {
 	var body io.Reader
 	if req.Body != nil {
