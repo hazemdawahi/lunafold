@@ -2,12 +2,14 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -238,6 +240,50 @@ func TestCheckHealth(t *testing.T) {
 	}
 	if err := CheckHealth(p, now); err == nil {
 		t.Fatal("garbage healthy")
+	}
+}
+
+// A health loop write that probed before set("draining") must not leave "ready" in the file once the runner drains
+// (TestRunnerServesAndStopsOnSIGTERM flaked on it): set writes at once, and every write takes the state it writes
+// under the lock it writes under.
+func TestHealthFileEndsWithLatestState(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "health.json")
+	inProbe, release := make(chan struct{}), make(chan struct{})
+	var probes atomic.Int32
+	h := &healthFile{path: p, version: "0.1.0", clock: fakeClock{time.UnixMilli(1_800_000_000_000)}, probe: func() (bool, int) {
+		if probes.Add(1) == 2 { // the health loop's write below
+			close(inProbe)
+			<-release
+		}
+		return true, 0
+	}}
+	state := func() string {
+		t.Helper()
+		var got Health
+		data, err := os.ReadFile(p)
+		if err == nil {
+			err = json.Unmarshal(data, &got)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.State
+	}
+	h.set(StateReady)
+	wrote := make(chan struct{})
+	go func() {
+		defer close(wrote)
+		h.write() // blocked in its probe until set("draining") has returned
+	}()
+	<-inProbe
+	h.set(StateDraining)
+	if got := state(); got != StateDraining {
+		t.Fatalf("after set: %q", got)
+	}
+	close(release)
+	<-wrote
+	if got := state(); got != StateDraining {
+		t.Fatalf("a write that probed before set(%q) left %q", StateDraining, got)
 	}
 }
 

@@ -195,10 +195,11 @@ func pinnedClaudeVersion(manifests string) func(context.Context) (string, error)
 // package's install lock and emptied after each install that succeeded, so it does not grow with every version.
 func npmCache(dataDir, pkg string) string { return filepath.Join(dataDir, "cache", "npm", pkg) }
 
-// npmCICmd is the lockfile install of machine.md §1.7 into prefix, the image build's former command, run as root
-// like npmInstallCmd; omitOptional for the adapter, whose optional packages are the Agent SDK's own claude binaries.
+// npmCICmd is the lockfile install of machine.md §1.7 into prefix, the image build's former command without npm's
+// update check (setup's on the laptop has the same flags), run as root like npmInstallCmd; omitOptional for the
+// adapter, whose optional packages are the Agent SDK's own claude binaries.
 func npmCICmd(ctx context.Context, prefix, cache string, omitOptional bool) *exec.Cmd {
-	args := append([]string{"ci", "--omit=dev", "--no-audit", "--no-fund"}, contract.MachineNpmConfigArgs()...)
+	args := append([]string{"ci", "--omit=dev", "--no-audit", "--no-fund", "--no-update-notifier"}, contract.MachineNpmConfigArgs()...)
 	args = append(args, "--ignore-scripts")
 	if omitOptional {
 		args = append(args, "--omit=optional")

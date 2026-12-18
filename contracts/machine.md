@@ -196,12 +196,13 @@ lock and emptied after each install that succeeded) and never a secret. Each ins
 `LUNAFOLD_ACP_AGENT_COMMAND` is set (§1.4).
 
 - **From the image's lockfiles** (§1.1): the runner copies `package.json` and the lockfile into the new tree and runs
-  `npm ci --omit=dev --no-audit --no-fund --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc
-  --ignore-scripts [--omit=optional] --prefix <tree>`, which checks every package against the lockfile's integrity
-  hash: the adapter with `--omit=optional` (it skips the Agent SDK's own `claude` binaries) into
-  `/data/acp/<claudeAgentAcpVersion>/` (entry `node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js`), and
-  the pinned Claude Code into `/data/claude/<version>/`, after which only the package's own `install.cjs` runs (it
-  links this architecture's native binary).
+  `npm ci --omit=dev --no-audit --no-fund --no-update-notifier --userconfig /dev/null --globalconfig
+  /opt/lunafold/empty.npmrc --ignore-scripts [--omit=optional] --prefix <tree>` (setup's install on the laptop uses the
+  same flags, agents.md §2.1), which checks every package against the lockfile's integrity hash: the adapter with
+  `--omit=optional` (it skips the Agent SDK's own `claude` binaries) into `/data/acp/<claudeAgentAcpVersion>/` (entry
+  `node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js`), and the pinned Claude Code into
+  `/data/claude/<version>/`, after which only the package's own `install.cjs` runs (it links this architecture's
+  native binary).
 - **Complete trees**: a Claude Code tree's `node_modules/.bin/claude` must be a file over 1 MB (when npm skips the
   native platform package, for a full disk, a failed download or an unsupported architecture, it still exits 0 and
   leaves the package's stub of about 1 KB); an adapter tree must hold its entry.

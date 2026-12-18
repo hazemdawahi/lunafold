@@ -47,7 +47,7 @@ export async function runInit(ctx: Ctx): Promise<void> {
     io.out.step("Laptop app");
     await installBinary(ctx);
     const binaryChanged = ctx.state.binary?.sha256 !== binaryBefore;
-    await acpAdapter(ctx);
+    await acpAdapter(ctx, binaryBefore);
 
     io.out.step("Router");
     await deployRouter(ctx);

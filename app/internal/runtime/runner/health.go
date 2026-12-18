@@ -32,14 +32,17 @@ type Health struct {
 // HealthInterval is runnerHealthIntervalMs.
 const HealthInterval = time.Duration(contract.RunnerHealthIntervalMs) * time.Millisecond
 
-// healthFile rewrites health.json; state changes are written at once.
+// healthFile rewrites health.json; state changes are written at once. A write takes the state under mu and holds mu
+// until the file is renamed, so a health loop write that probed before a state change still writes the new state: the
+// file always ends with the latest one. probe runs before mu (it takes the runner's, the socket's and the leases'
+// locks), so set never waits for another write's probe.
 type healthFile struct {
 	path    string
 	version string
 	clock   contract.Clock
 	probe   func() (connected bool, leases int)
 
-	mu    sync.Mutex
+	mu    sync.Mutex // state, and the file
 	state string
 }
 
@@ -51,11 +54,10 @@ func (h *healthFile) set(state string) {
 }
 
 func (h *healthFile) write() {
-	h.mu.Lock()
-	state := h.state
-	h.mu.Unlock()
 	connected, leases := h.probe()
-	data, _ := json.Marshal(Health{TS: h.clock.Now().UnixMilli(), State: state, RouterConnected: connected, Leases: leases, Version: h.version})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	data, _ := json.Marshal(Health{TS: h.clock.Now().UnixMilli(), State: h.state, RouterConnected: connected, Leases: leases, Version: h.version})
 	_ = config.WriteFileAtomic(h.path, data, 0o600)
 }
 

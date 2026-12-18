@@ -73,6 +73,9 @@ export function dryRunIo(real: Io): Io {
       async rename(from, to) {
         would(`rename ${from} to ${to}`);
       },
+      async syncDir() {
+        // Nothing was renamed.
+      },
     },
     wrangler: () => ({
       whoami: async () => ({ loggedIn: true, email: "you@example.com", accounts: [{ id: DRY_ACCOUNT, name: "Your account" }] }),

@@ -40,16 +40,29 @@ adapter may assume Claude.
   install scripts (`npm view`, 2026-12-16).
 - Both sides install it from one committed lockfile, `machine/acp/` (`package.json` and `package-lock.json`: the
   pinned version and every package's integrity hash), with the same `npm ci --omit=dev --no-audit --no-fund
-  --userconfig /dev/null --globalconfig <empty file> --ignore-scripts --omit=optional --prefix <tree>`
-  (`--omit=optional` skips the SDK's own ~313 MB `claude` binaries), into a temporary folder that gets the marker
+  --no-update-notifier --userconfig /dev/null --globalconfig <empty file> --ignore-scripts --omit=optional --prefix
+  <tree>` (`--omit=optional` skips the SDK's own ~313 MB `claude` binaries; `--no-update-notifier`: no registry request
+  for npm's own version, and no notice at the end of npm's output), into a temporary folder that gets the marker
   `.lunafold-install` (`lockfile sha256:<hex>`) last and is then renamed into place. A tree whose marker matches the
   lockfile is kept; any other is replaced.
   - Laptop (DECISIONS.md D-111): setup (`npx lunafold@<version> init`, which `lunafold setup` runs) installs it in
     every run, before the router step, into `~/.lunafold/agents/claude-agent-acp/0.118.1/` (about 80 MB), from the
     copy it ships as `assets/acp/` (dev mode: the checkout's `machine/acp/`), with the owner's `npm`, under setup's
-    lock, within `claudeInstallTimeoutMs`; npm's environment is only `PATH`, `HOME` and a temporary cache. Without the
-    lockfile, npm or the registry, it warns and goes on, and doctor's fix is to run setup again. A failed install keeps
-    the tree that was there. Uninstall removes `~/.lunafold/agents/`; other versions stay until then.
+    lock, within `claudeInstallTimeoutMs`; npm's environment is only `PATH`, `HOME`, a temporary cache and those of the
+    proxy and CA variables `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (each in either case) and `NODE_EXTRA_CA_CERTS` the
+    owner set. After the renames setup fsyncs the folder, then deletes the old tree; when that fails, the install still
+    counts and the old tree stays as a leftover. Without the lockfile, npm or the registry, or when a file cannot be
+    read or written, it warns with a hint for the cause (network, permissions, disk space, or the error itself) and goes
+    on, and doctor's fix is to run setup again. npm output without an error code counts as network (npm 10.9 prints only
+    "Exit handler never called!" when it cannot reach the registry), and as npm's debug log goes with the temporary
+    cache, the warning adds the last request that log says failed. A failed install keeps the tree that was there.
+    Other versions go once no daemon may run them (D-116), since a daemon starts its own version and node loads the adapter's
+    modules lazily: setup records the version it last started the daemon with and those of the binaries it installed
+    since (launchd may have started one), with the last binary's SHA-256. A run that finds another binary (from a setup
+    that keeps no such record, which may have restarted the daemon with it) drops the record, and no version goes until
+    setup restarts the daemon. Each run removes the leftovers (`.<name>.partial`) of interrupted runs and failed
+    removals, then the version folders the record does not name, each renamed to `.<version>.partial` first. Uninstall
+    removes `~/.lunafold/agents/`.
   - Machine: the image carries only the lockfile (`/opt/lunafold/acp/`, D-110); the runner installs it from its first
     start on into `<LUNAFOLD_DATA>/acp/0.118.1/`, under the volume's install lock (machine.md §1.7).
 - The Claude CLI is never the SDK's bundled one: `CLAUDE_CODE_EXECUTABLE` always points at the installed `claude`

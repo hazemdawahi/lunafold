@@ -14,7 +14,27 @@ export class FakeFs implements Fs {
   files = new Map<string, FakeFile>();
   dirs = new Map<string, number>([["/", 0o755]]);
   writes: string[] = [];
+  /** Renames, removals and directory syncs in order: `rename <from> <to>`, `remove <path>`, `syncDir <path>`. */
+  ops: string[] = [];
+  /** `<method> <path>` → the errno code that method fails with on that path and everything under it (`fault`). */
+  faults = new Map<string, string>();
   private seq = 0;
+
+  /** Makes `method` fail with `code` (EACCES, ENOSPC...) on `path` and everything under it. */
+  fault(method: keyof Fs, path: string, code: string): this {
+    this.faults.set(`${method} ${path}`, code);
+    return this;
+  }
+
+  private check(method: keyof Fs, path: string): void {
+    for (const [key, code] of this.faults) {
+      const at = key.indexOf(" ");
+      const p = key.slice(at + 1);
+      if (key.slice(0, at) === method && (path === p || path.startsWith(`${p}/`))) {
+        throw Object.assign(new Error(`${code}: ${method} '${path}'`), { code });
+      }
+    }
+  }
 
   isDir(path: string): boolean {
     if (this.dirs.has(path)) return true;
@@ -53,12 +73,15 @@ export class FakeFs implements Fs {
   }
 
   async readText(path: string) {
+    this.check("readText", path);
     return this.text(path);
   }
   async readBytes(path: string) {
+    this.check("readBytes", path);
     return this.files.get(path)?.data ?? null;
   }
   async writeFileAtomic(path: string, data: string | Uint8Array, mode: number) {
+    this.check("writeFileAtomic", path);
     if (!this.isDir(dirname(path))) throw Object.assign(new Error(`ENOENT: ${dirname(path)}`), { code: "ENOENT" });
     this.writes.push(path);
     this.files.set(path, { data: typeof data === "string" ? enc.encode(data) : new Uint8Array(data), mode });
@@ -69,14 +92,18 @@ export class FakeFs implements Fs {
     return true;
   }
   async mkdir(path: string, mode: number) {
+    this.check("mkdir", path);
     this.mkdirSync(path, mode);
   }
   async remove(path: string) {
+    this.check("remove", path);
+    this.ops.push(`remove ${path}`);
     const prefix = `${path}/`;
     for (const k of [...this.files.keys()]) if (k === path || k.startsWith(prefix)) this.files.delete(k);
     for (const k of [...this.dirs.keys()]) if (k === path || k.startsWith(prefix)) this.dirs.delete(k);
   }
   async stat(path: string): Promise<FileStat | null> {
+    this.check("stat", path);
     const f = this.files.get(path);
     if (f) return { isFile: true, isDirectory: false, mode: f.mode, size: f.data.byteLength };
     if (this.isDir(path)) return { isFile: false, isDirectory: true, mode: this.dirs.get(path) ?? 0o755, size: 0 };
@@ -91,6 +118,7 @@ export class FakeFs implements Fs {
     f.data = enc.encode(data);
   }
   async readdir(path: string) {
+    this.check("readdir", path);
     const prefix = path.endsWith("/") ? path : `${path}/`;
     const names = new Set<string>();
     for (const k of [...this.files.keys(), ...this.dirs.keys()]) {
@@ -112,6 +140,7 @@ export class FakeFs implements Fs {
   }
   /** rename(2): a file or a whole directory; fails onto a directory that is not empty. */
   async rename(from: string, to: string) {
+    this.check("rename", from);
     if (!this.files.has(from) && !this.isDir(from)) throw Object.assign(new Error(`ENOENT: rename '${from}'`), { code: "ENOENT" });
     if ((await this.readdir(to)).length > 0) throw Object.assign(new Error(`ENOTEMPTY: rename '${from}' -> '${to}'`), { code: "ENOTEMPTY" });
     if (!this.isDir(dirname(to))) throw Object.assign(new Error(`ENOENT: ${dirname(to)}`), { code: "ENOENT" });
@@ -124,5 +153,11 @@ export class FakeFs implements Fs {
     };
     move(this.files);
     move(this.dirs);
+    this.ops.push(`rename ${from} ${to}`);
+  }
+  async syncDir(path: string) {
+    this.check("syncDir", path);
+    if (!this.isDir(path)) throw Object.assign(new Error(`ENOENT: open '${path}'`), { code: "ENOENT" });
+    this.ops.push(`syncDir ${path}`);
   }
 }
