@@ -59,4 +59,4 @@ npx lunafold@<version> init
 In about 5 minutes you sign in to Cloudflare and Fly, connect Claude, and create a passkey on your phone. No version
 is published yet.
 
-License: to be decided; the plan is open source and free to self-host.
+License: Apache 2.0. Open source and free to self-host.
