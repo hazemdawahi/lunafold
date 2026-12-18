@@ -1,0 +1,75 @@
+# Setup
+
+Setup runs on your Mac, takes about 5 minutes and creates everything in your own accounts.
+
+## What you need
+
+- A Mac (Apple silicon or Intel) with Node.js 22.19 or later and Claude Code 2.1.327 or later.
+- A Cloudflare account with R2 enabled. In the dashboard, open Storage & databases → R2; the checkout may ask for a
+  payment method.
+- For the cloud machine, a Fly.io account or your own Linux machine with Docker. You can also run without a cloud
+  machine; sessions then pause while the Mac sleeps ([hosting choices](hosting.md#cloud-machine)).
+- For the cloud machine, a Claude subscription or an Anthropic API key. With a subscription, setup can run
+  `claude setup-token` for you.
+- Optional: the GitHub CLI (`gh`), signed in, so setup also verifies the release's GitHub attestation.
+
+## Run it
+
+In the folder you want to sync, run:
+
+```sh
+npx lunafold@<version> init
+```
+
+`<version>` is the exact version of a release. No release is published yet. To sync another folder, pass
+`--folder <path>`.
+
+## The steps
+
+1. **Pick your folder.**
+2. **Cloudflare.** Sign in through Wrangler (kept in the macOS keyring) or with a scoped token in
+   `CLOUDFLARE_API_TOKEN`. Choose Workers Free or Paid; on Paid, setup asks you to set spending limits in the
+   dashboard. Choose the address: your `workers.dev` subdomain or a custom domain. Setup creates a private R2 bucket.
+3. **Cloud machine.**
+   - Fly.io: paste an org token, or let setup create one with `fly` if it is installed and signed in. Setup creates
+     the app, an encrypted volume and the machine in the nearest region, and gives the router one app-scoped Fly
+     token with an expiry.
+   - Your own machine: setup installs the container over SSH, or prints a command to paste on the host.
+4. **Connect your agent.** A token from `claude setup-token` or an API key goes from memory straight into the cloud
+   machine's secrets; it is not stored on the Mac. Setup then:
+   - installs the `lunafold` app on the Mac, checked against the SHA-256 digests shipped in the npm package, and with
+     `gh attestation verify` when `gh` is available
+   - deploys the router
+   - keeps the Mac's device token in the Keychain
+   - installs the Claude Code hooks and a launchd agent
+5. **Set your passkey.** Setup prints a link and a QR code. Scan it with your phone and create a passkey (Face ID,
+   Touch ID or fingerprint). Setup then shows the new passkey and asks "Is this you?".
+6. **Add the page to your phone's Home Screen** and sign in there with the passkey ([access](access.md)).
+7. **Optional: an app password** for a WebDAV file app. Setup shows the address, the user name `lunafold` and the
+   password (once).
+
+At the end, setup signs out of the Wrangler login it made, unless you choose to stay signed in, and runs
+`lunafold doctor`.
+
+## Run it again
+
+Re-running `init` is safe. Each step is recorded, so a re-run continues where a run stopped and repeats nothing that
+is done.
+
+## Options
+
+- `--folder <path>`: the folder to sync (default: the current folder)
+- `--dry-run`: print every step, change nothing
+- `--machine fly|own|none`: the cloud machine
+- `--plan free|paid`: the Cloudflare Workers plan
+- `--domain <host>`: serve Lunafold on a custom domain of a zone in your account
+- `--region <code>`: the Fly region (default: the nearest)
+- `--storage s3`: use R2 through its S3 API ([storage](hosting.md#storage))
+
+`npx lunafold@<version> --help` lists them all.
+
+## Recover or uninstall
+
+- `npx lunafold@<version> init --recover` takes the deployment back after lost passkeys or a suspected takeover.
+  Every earlier device token, web session and app password stops working.
+- `npx lunafold@<version> uninstall [--purge]` removes Lunafold from the Mac.
