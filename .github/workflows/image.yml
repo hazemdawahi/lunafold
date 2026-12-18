@@ -138,7 +138,16 @@ jobs:
         run: |
           printf '%s\n' "$DIGEST" | grep -Eqx 'sha256:[0-9a-f]{64}'
           ref="$IMAGE@$DIGEST"
-          docker pull --quiet "$ref"
+          # ghcr.io can answer "manifest unknown" for a moment after a push: v0.1.0's first run pulled 0.4 s after the
+          # package's first push and failed. Try for a minute.
+          for try in 1 2 3 4 5 6 7; do
+            if docker pull --quiet "$ref"; then break; fi
+            if [ "$try" -eq 7 ]; then
+              echo "::error::cannot pull $ref"
+              exit 1
+            fi
+            sleep 10
+          done
           test "$(docker image inspect --format '{{.Architecture}}' "$ref")" = "$ARCH"
           test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$ref")" = "$VERSION"
           # The binary reports the image's version (machine.md §1.1: built with -X main.version=<version>).
@@ -225,7 +234,15 @@ jobs:
             --annotation "index:org.opencontainers.image.revision=$REVISION" \
             --tag "$IMAGE:$VERSION" \
             "$IMAGE@$amd64" "$IMAGE@$arm64"
-          docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' > index.json
+          # Read the index back for up to a minute after the push, as the build job's pull does.
+          for try in 1 2 3 4 5 6 7; do
+            if docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' > index.json; then break; fi
+            if [ "$try" -eq 7 ]; then
+              echo "::error::cannot read $IMAGE:$VERSION back"
+              exit 1
+            fi
+            sleep 10
+          done
           digest=$(jq -r .digest index.json)
           printf '%s\n' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}'
           # Exactly the two platform images pushed by the build jobs, nothing else.
@@ -250,7 +267,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REFERENCE: ${{ steps.index.outputs.reference }}
-        run: gh attestation verify "oci://$REFERENCE" --repo hazemdawahi/lunafold
+        run: |
+          # The attestation was pushed a moment ago: give the registry up to a minute, as above.
+          for try in 1 2 3 4 5 6 7; do
+            if gh attestation verify "oci://$REFERENCE" --repo hazemdawahi/lunafold; then exit 0; fi
+            if [ "$try" -eq 7 ]; then exit 1; fi
+            sleep 10
+          done
 
       - name: Check that the package is public
         env:
