@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -59,22 +60,86 @@ func gitDirOf(p string) (gitDir, inner string, ok bool) {
 type frame struct {
 	git      []pattern // .git/info/exclude files (lowest) then .gitignore files, shallow to deep
 	lunafold []pattern
+	// fold is the local disk's fold when it folds names (FoldAPFS, FoldWide; else FoldNone). gitKey
+	// and lunafoldKey then hold the same patterns compiled from their ignoreKey, matched against a
+	// path's ignoreKey as well (state.md §10.1). gitDiff and lunafoldDiff hold both forms of the lines
+	// that are not their own key (all lines of a folder that is not): every other line is the same
+	// pattern in both lists, so for a path that is its own key only these can change the answer.
+	fold                  contract.RuleFold
+	gitKey, lunafoldKey   []pattern
+	gitDiff, lunafoldDiff []pattern
 }
 
 func (f *frame) child(gitignore, lunafoldignore, exclude []byte, dir string) *frame {
 	if gitignore == nil && lunafoldignore == nil && exclude == nil {
 		return f
 	}
-	n := &frame{}
+	n := &frame{fold: f.fold}
+	keyed := func(data []byte) (ps, diff []pattern) {
+		if n.fold == contract.FoldNone || data == nil {
+			return nil, nil
+		}
+		return parseKeyed(data, dir, n.fold)
+	}
 	if exclude != nil {
 		n.git = append(n.git, parsePatterns(exclude, dir)...)
+		ps, diff := keyed(exclude)
+		n.gitKey, n.gitDiff = append(n.gitKey, ps...), append(n.gitDiff, diff...)
 	}
 	n.git = append(n.git, f.git...)
+	n.gitKey = append(n.gitKey, f.gitKey...)
+	n.gitDiff = append(n.gitDiff, f.gitDiff...)
 	if gitignore != nil {
 		n.git = append(n.git, parsePatterns(gitignore, dir)...)
+		ps, diff := keyed(gitignore)
+		n.gitKey, n.gitDiff = append(n.gitKey, ps...), append(n.gitDiff, diff...)
 	}
+	ps, diff := keyed(lunafoldignore)
 	n.lunafold = append(append([]pattern(nil), f.lunafold...), parsePatterns(lunafoldignore, dir)...)
+	n.lunafoldKey = append(append([]pattern(nil), f.lunafoldKey...), ps...)
+	n.lunafoldDiff = append(append([]pattern(nil), f.lunafoldDiff...), diff...)
 	return n
+}
+
+// keyed returns p's ignoreKey, and whether matching it against the keyed git and lunafold patterns
+// can decide otherwise than the spelled patterns did: always when p is not its own key, else only
+// when a line that is not its own key matches p.
+func (f *frame) keyed(p string, isDir bool) (k string, git, lunafold bool) {
+	if len(f.gitKey) == 0 && len(f.lunafoldKey) == 0 {
+		return "", false, false
+	}
+	if k = ignoreKey(p, f.fold); k != p {
+		return k, true, true
+	}
+	return k, lastMatch(f.gitDiff, p, isDir) != 0, lastMatch(f.lunafoldDiff, p, isDir) != 0
+}
+
+// ignoreKey is the spelling under which a disk of fold f compares ignore patterns and paths, segment
+// by segment: fold(segment), or the segment's disk key (in NFC) when it holds a code point the disk
+// opens as ASCII, ignores or ends a name at. So "Secrets" and "ſecrets" (long s) are "secrets" on
+// APFS, as git's core.ignorecase compares them, and "ſecrets" is the folder "secrets/" names there.
+func ignoreKey(p string, f contract.RuleFold) string {
+	if !contract.NeedsDiskKey(p, f) {
+		return fold(p)
+	}
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		if contract.NeedsDiskKey(s, f) {
+			segs[i] = nfc(contract.DiskKey(s, f))
+		} else {
+			segs[i] = fold(s)
+		}
+	}
+	return strings.Join(segs, "/")
+}
+
+// forceIncludedKey is forceIncluded for an ignoreKey.
+func forceIncludedKey(k string) bool {
+	switch baseOf(k) {
+	case "claude.md", "claude.local.md", ".mcp.json":
+		return true
+	}
+	return slices.Contains(strings.Split(k, "/"), ".claude")
 }
 
 // Decision is the result of the ignore rules for one path.
@@ -92,9 +157,9 @@ type rules struct {
 	overrides []pattern
 	// laptop is true on laptops: never-synced overrides apply only there.
 	laptop bool
-	// folded reports that the never-synced list matches case-insensitively: the space is
-	// caseInsensitive or the local filesystem folds case (".ENV" is ".env" there). nil = as spelled.
-	folded func() bool
+	// fold is how the never-synced list compares paths (engine.ruleFold: ".ENV" is ".env" in a
+	// caseInsensitive space, and "credentialſ.json" is "credentials.json" on APFS). nil = as spelled.
+	fold func() contract.RuleFold
 }
 
 func newRules(overrides []string, laptop bool) *rules {
@@ -135,25 +200,34 @@ func (r *rules) decide(f *frame, p string, isDir bool) decision {
 	if builtin {
 		d = decision{excluded: true, reason: "builtin"}
 	}
+	// On a disk that folds names a pattern also excludes the names the disk folds onto it (a
+	// folder "Secrets" or "ſecrets" is the "secrets/" a .gitignore names). Only the spelled
+	// patterns re-include.
+	k, gitKeyed, lunafoldKeyed := f.keyed(p, isDir)
 	gitDir, inner, inGit := gitDirOf(p)
-	if !inGit || p == gitDir {
-		if !builtin && lastMatch(f.git, p, isDir) > 0 {
+	if (!inGit || p == gitDir) && !builtin {
+		spelled := lastMatch(f.git, p, isDir) > 0
+		if spelled || gitKeyed && lastMatch(f.gitKey, k, isDir) > 0 {
 			d = decision{excluded: true, reason: "gitignore"}
-			if forceIncluded(p) {
+			if forceIncluded(p) || !spelled && forceIncludedKey(k) {
 				d = decision{}
 			}
 		}
 	}
-	switch lastMatch(f.lunafold, p, isDir) {
-	case 1:
+	switch m := lastMatch(f.lunafold, p, isDir); {
+	case m == 1, lunafoldKeyed && lastMatch(f.lunafoldKey, k, isDir) == 1:
 		d = decision{excluded: true, reason: "lunafoldignore"}
-	case -1:
+	case m == -1:
 		d = decision{}
 	}
 	if inGit && inner != "" && lastMatch(gitInternalPatterns, inner, isDir) > 0 {
 		return decision{excluded: true, reason: "git_internal"}
 	}
-	if contract.IsNeverSyncedIn(p, r.folded != nil && r.folded()) {
+	fold := contract.FoldNone
+	if r.fold != nil {
+		fold = r.fold()
+	}
+	if contract.IsNeverSyncedFold(p, fold) {
 		if r.laptop && r.overridden(p) {
 			d.override = true
 		} else {

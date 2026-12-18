@@ -459,7 +459,7 @@ seam.
   removes or creates and, for non-device principals, the parents `autoParents` creates; agent namespaces refuse
   never-synced names with no override. `.claude/agent-memory/**` is the only exception under `.claude/**` (the old
   `.claude/**/memory/**` un-protected skills and commands named `memory`). Source: state.md §4.2, §5.3, §10.3–§10.4,
-  webdav.md §1 (sec-router F1–F3, sec-device F3, B3-3, B3-10, A2-31).
+  webdav.md §1 (sec-router F1–F3, sec-device F3, B3-3, B3-10, A2-31). **Extended by D-112** (the disk's own fold).
 - **D-92 History cap bounds storage.** Versions beyond the newest `historyMaxVersionsPerPath` of a path are not
   listed, readable or restorable and do not keep blobs alive. Deviation: B1's listing-only cap (MUST M8). Source:
   config.md §9, files-api.md §3.3.
@@ -604,6 +604,111 @@ Inputs: the owner's test runbook, which found that nothing installed the adapter
   scripts; setup itself runs from npm (`npx`), so npm and the registry work when it runs, and re-running it is safe.
   Cost: a download of about 12 MB (3 s on the owner's network) and 80 MB on disk. Source: agents.md §2.1; machine.md
   §1.7; config.md §1, §7. **Superseded in part by D-116:** older versions go once no daemon may run them.
+
+## 18. Path rules on the disk's fold (2026-12-18)
+
+Inputs: a probe on macOS 27.0.1 (APFS, case-insensitive Data volume) that created each spelling and opened the others.
+
+- **D-112 Devices match the path rules on the disk's fold too.** On a filesystem that folds case, a device matches the
+  never-synced, protected and settings-secret rules on fold(path) (state.md §5.3) and on the disk's own key, and a path
+  matches when either does. The APFS key is the NFD of the Unicode full case folding of the path's NFD. Measured:
+  APFS opens `ſ` as `s`, `ﬁ` `ﬀ` `ﬂ` `ﬃ` `ﬄ` `ﬅ` `ﬆ` as their letters, `ß` and `ẞ` as `ss`, `ς` as `σ`, the Kelvin
+  sign as `k`, NFD spellings as NFC ones, and Cherokee and Unicode 16 letters by case; it keeps `İ` (it opens `i` with a
+  combining dot above), `ı`, `ĳ`, `œ`, fullwidth letters and all 405 default-ignorable code points it accepts apart from
+  the name without them. The key agrees with the disk on all 4,288 code points that have case or decomposition data.
+  Why: Go `strings.ToLower` keeps `ſ` and `ﬁ`, so a machine's `.mcp.jſon`, `.vſcode/tasks.json` or `.huſky/pre-commit`
+  reached a Mac's `.mcp.json`, `.vscode/tasks.json` and `.husky/pre-commit` without review, and its `credentialſ.json`
+  turned the Mac's `credentials.json` into a conflict copy the next flush uploaded (`.git/conﬁg` was already held:
+  `.git/**`). The router keeps fold(path). **Extended by D-114** (other folding disks, the ignore files, writers that
+  are not devices). Source: state.md §5.3, §10.3–§10.4; sec-device F3; DESIGN-crossos §2.8 (S4).
+- **D-113 A remote change never moves a local entry out of its rules.** A device on macOS asks the volume whether it
+  folds case (`pathconf` `_PC_CASE_SENSITIVE`); elsewhere it looks up a temp file made in the root with its ASCII
+  letters' case swapped, and only when the root takes no file swaps the case of the ASCII letters of the root's name
+  (Go's case of `ı` and `İ` is not APFS's, so a folder named `Yazılım` read as case-sensitive; D-125). A machine's
+  directory that would replace a laptop's file or symlink at a protected path waits for review (state.md §10.4). A
+  device makes no conflict copy of a local entry its disk holds under a name the space tells apart (`name_collision`),
+  or of one that stays local (`kept_local`): the change is not materialized, with `unsafe_path {path, rule}`; names the
+  disk refuses get `disk_refused` instead of waiting forever (state.md §8.1). Why: with D-112 alone, a machine's mkdir
+  at `.claude/settings.local.json` or `.mcp.jſon`, or its file at `.DOCKER`, `private-noteſ.txt` or `noteſ.txt`, made
+  the Mac rename its own file or folder, which then uploaded an API key, registry auth or ignored notes under the copy's
+  name, or committed the delete of `.mcp.json` or `notes.txt`. Until DESIGN-crossos §2.8 adds `not_materialized` (W4),
+  these use `unsafe_path`. **Extended by D-114** (review reject and accept, writers that are not devices) **and D-125**
+  (reject, volumes mounted in the space, fold detection off macOS, scans). Source: state.md §5.3, §8.1, §10.4;
+  DESIGN-crossos §2.8 (S4).
+- **D-114 Every local rule sees the name the disk opens, whoever wrote the change.** A device reads the volume's type
+  (`statfs`, macOS): a folding APFS volume keeps the APFS key (D-112); any other disk that folds names (HFS+, exFAT,
+  FAT, or a folding disk off macOS) gets the wide key, which also drops the code points HFS+ ignores, maps
+  U+F001–U+F029 to the ASCII characters exFAT and FAT store for them, ends a segment at U+F000 or U+F02A, and maps `ı`
+  to `i` (state.md §5.3). On a folding disk the ignore files match on the disk's key too, and only a pattern as spelled
+  re-includes (state.md §10.1). A laptop holds a change from a web session, app password or the router to a path only
+  its disk's key protects; reject commits only what the laptop's scans would upload, otherwise the version the laptop
+  last applied (D-125); accept is refused with `name_collision` where the disk holds the path under another name
+  (state.md §10.4). The key is computed only for a path with a code point whose key holds ASCII other than a base before
+  combining marks (`ß`, `ẞ`, `ſ`, `ﬀ`–`ﬆ`, `ŉ`, `ẚ`, the Kelvin sign, U+037E, U+1FEF; for the wide key also
+  U+F000–U+F02A, `ı` and the HFS+ ignorables; checked over all code points). A rescan of 10,000 unchanged files with
+  Cyrillic names costs what it did before D-112; an ignore file adds 6–21% for names with capitals (the keyed pass,
+  D-125), and `ß` in every name 70% (the key). Measured on macOS 27 disk images: HFS+ ignores exactly U+200C–U+200F,
+  U+202A–U+202E, U+206A–U+206F and U+FEFF (not U+200B, U+00AD, U+2060) and keeps `ſ`, `ß`, `ﬁ` and `ı` apart; exFAT
+  stores U+F001–U+F01F as 0x01–0x1F and U+F020–U+F029 as `"*:<>?\|`, space and `.`, and opens U+F029 `mcp` U+F029
+  `json`, and `.mcp.json` followed by U+F000 or U+F02A and any text, as `.mcp.json`; FAT32 stores the same mapping
+  without joining lookups, so a create added a second `.mcp.json` to the folder. Why: with D-112 and D-113 those disks
+  were matched with the APFS key; a machine's `Secrets/` or `ſecrets/` beside an ignored `secrets/` made the Mac upload
+  the ignored files under the alias; the router's fold(path) let a web session without step-up or an app password put
+  `.mcp.jſon` onto a Mac's `.mcp.json`; and reject committed whatever the path opened, past the upload rules
+  (`.claude/ſettings.local.json` committed the laptop's API key). The `kept_local` and `disk_refused` rules stay on
+  every OS: a Linux machine's conflict copy of a never-synced or ignored entry would upload it. Residual risk: FAT32's
+  second entry under one name; 8.3 short names (macOS 27 resolves none); `ı` → `i` is unmeasured and only widens the
+  rules; rule files (`isRuleFile`) still match as spelled. **Amended by D-125** (reject, own rule copies, costs).
+  Source: state.md §5.3, §10.1, §10.4; DESIGN-crossos §2.8 (S4).
+- **D-125 Reject puts back what the laptop had; the fold covers every name and volume of the space.** Reject commits
+  the laptop's version where its scans would upload it; otherwise it restores the remote version the laptop last
+  applied (`restore` of that seq, files-api.md §8.4), and deletes the held version only when the laptop had no version
+  of the path or deleted its copy. A held entry of another kind than the one put back (a machine's folder over the
+  laptop's file) is deleted first, recursively and in a commit of its own, once the history shows the version to
+  restore; the commits get no conflict copies or retries, and a reject the router refuses keeps the review, held as a
+  delete with the version still to restore when the restore failed after the delete (state.md §10.4). A held change
+  older than a version applied at its path since (a stepped-up web edit) is dropped: reject could never commit over it,
+  and accept would write it over the newer version. A laptop's own copy of a rule file governs its uploads under every
+  name the disk opens the folder by: a scan that reaches `ios/` as `ioſ/`, or as `IOS/` in a case-sensitive space,
+  reads the laptop's own `ios/.gitignore` (state.md §10.1). A remote file or folder under a folder the disk holds under
+  a name the space keeps apart (`ioſ/.gitignore`, or `IOS/.gitignore` in a case-sensitive space, where the disk has
+  `ios/`) is not materialized (`unsafe_path`, rule `name_collision`, as D-113 for the path itself): written there, a
+  machine's rule file would be the laptop's own `ios/.gitignore`, read and uploaded by its scans unreviewed (state.md
+  §8.1). A scan of a case-insensitive space on a case-sensitive disk renames no case variant that stays local
+  into a conflict copy (state.md §5.3). A volume that folds names mounted at a folder of the space widens the fold of
+  the whole space to the widest of the root's disk and those volumes (macOS: `getfsstat`, then the volume's `pathconf`
+  and type, once per mount; Linux: `vfat`, `msdos`, `exfat`, `hfsplus`, `cifs` and `smb3` mounts in
+  `/proc/self/mountinfo`), checked every round. Off macOS a device detects the fold with a temp file
+  (`.lunafold-tmp-…`) made in the root and looked up with its ASCII letters' case swapped (ext4 and f2fs fold per
+  folder, and a root that is a mount point is not on its parent's volume: measured on a case-sensitive APFS image
+  mounted in a folding folder, the root's name in its parent said "folds", the temp file did not). The keyed ignore
+  pass runs only for a path that is not its own key, or that a pattern line which is not its own key (or any line of a
+  rule file in a folder that is not) matches: the other lines are the same pattern either way. Why: an independent
+  review of D-112–D-114 found that reject left a machine's folder over `.husky/pre-commit` (against the TypeScript
+  router it made a conflict copy, which accepted the folder), and deleted the shared `.claude/settings.json` of every
+  device where the laptop's copy stays local for an API key; that a scan through `ioſ/Runner` read the machine's
+  edited `ios/.gitignore`, so a file the laptop's own copy ignores was uploaded; that the scan renamed an ignored case
+  variant into an uploaded conflict copy; that an HFS+ or exFAT volume at `sub/` let a machine's `sub/.mcp.j‌son`
+  (ZWNJ) or `sub/`U+F029`mcp`U+F029`json` reach `sub/.mcp.json` unreviewed (reproduced with an HFS+ image); and that
+  a full rescan of 20,000 unchanged lowercase files under GitHub's Node and macOS `.gitignore` (the macOS part has
+  capitals) cost 20% more than under the same file lowercased; a re-review then found that a machine's `ioſ/.gitignore`
+  (`IOS/.gitignore` in a case-sensitive space) landed as the laptop's `ios/.gitignore` and uploaded a file the laptop
+  ignores, that a restore failing after the delete left the path with no review, and that a held version older than a
+  web edit kept the review forever (reject refused) or replaced the newer version (accept). Cost (this Mac, GOMAXPROCS=4, medians of 3 interleaved
+  runs): that rescan 265 → 233 ms (221 ms with the file lowercased); names with capitals keep the keyed pass (266 ms,
+  +21%); a second laptop joining with 2,000 differing files in one folder spends 0.80 s of CPU naming its conflict
+  copies instead of 1.31 s (each folder is read up to the name, still quadratic in one folder); on a disk that folds
+  names every remote file or folder applied walks its parent folders, so a second laptop joining a space of 2,000
+  files takes 8.9 s instead of 8.4 s with them in one folder and 9.2 s instead of 8.6 s with each in a folder of its
+  own (test harness, medians of 3 runs). Not changed: the ignore
+  files keep matching on the disk's key (D-114), as git does on macOS (`core.ignorecase`), and the alias rules need it;
+  after an upgrade, synced paths that only the key excludes (`Build/` under `build/`) stop syncing from the Mac and stay
+  in the space, as after a rule edit, without a warning. Residual risk: a mount the root's real path does not prefix
+  (another spelling of the path), Linux FUSE mounts and folders casefolded below the root are not seen; a folder
+  renamed (`ios` to `iOS` or `ios2`) while a machine's edit of its rule file is held is governed by the machine's
+  version until the owner reviews it (so on main before D-112); a mount below the root that gives no `pathconf` answer
+  counts as folding (a false positive for NFS or FUSE), and the first `pathconf` of each mount runs on the engine
+  goroutine. Source: state.md §5.3, §10.1, §10.4; files-api.md §8.4.
 
 ## 19. The return into a wrapped terminal (2026-12-18)
 

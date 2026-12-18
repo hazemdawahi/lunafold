@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -248,6 +249,17 @@ func TestOffloadOverCapAndImages(t *testing.T) {
 	noStore := New(Config{Router: r})
 	if _, err := noStore.Canonical(context.Background(), "s", 1, []contract.CanonicalEventInput{ev}); !contract.IsCode(err, contract.CodeTooLarge) {
 		t.Fatalf("no storage: %v", err)
+	}
+}
+
+// S4: a Mac's disk opens ".ENV" and "credentialſ.json" as ".env" and "credentials.json", so tool
+// calls naming them are redacted there; on other systems they are other files.
+func TestNeverSyncedRedactionFoldsOnMac(t *testing.T) {
+	red := NewRedactor("/Users/me", []contract.LocalSpace{{SpaceID: "spc_1", Path: "/Users/me/work"}})
+	for _, p := range []string{"/Users/me/work/.ENV", "/Users/me/work/credential\U0000017f.json", "/Users/me/.SSH/config"} {
+		if got := red.NeverSynced(p); got != (runtime.GOOS == "darwin") {
+			t.Errorf("NeverSynced(%+q) = %v on %s", p, got, runtime.GOOS)
+		}
 	}
 }
 

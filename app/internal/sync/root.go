@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"unicode"
 
 	"golang.org/x/sys/unix"
 
@@ -53,6 +52,7 @@ func (e *engine) ensureRoot() error {
 		}
 		e.fs = fs
 		e.foldFS = detectFold(fs.root)
+		e.foldWide = e.foldFS && volumeType(fs.root) != "apfs"
 		e.upRules.reset()
 		e.downRules.reset()
 		e.fullDue = true
@@ -76,7 +76,36 @@ func (e *engine) ensureRoot() error {
 		e.rootIssue = ""
 		e.fullDue = true
 	}
+	e.checkVolumes()
 	return nil
+}
+
+// volume is a filesystem mounted below the space root: its mount point relative to the root,
+// whether it folds names (true when it does not say), and its type ("apfs", "hfs", …; "" off macOS).
+type volume struct {
+	dir  string
+	fold bool
+	kind string
+}
+
+// checkVolumes widens the path rules' fold to the volumes mounted below the root: an HFS+ or exFAT
+// volume mounted at a folder of the space opens names the root's fold keeps apart, so the whole
+// space then folds like the widest of them (D-125). Mounts come and go: every step looks again.
+func (e *engine) checkVolumes() {
+	fold, wide, at := false, false, ""
+	for _, v := range e.volumes(e.fs.root) {
+		if v.fold {
+			fold, wide, at = true, wide || v.kind != "apfs", v.dir
+		}
+	}
+	if fold == e.nestedFold && wide == e.nestedWide {
+		return
+	}
+	if fold {
+		e.log.Info("a volume mounted in the space folds names; the path rules fold like it", "mount", at, "wide", wide)
+	}
+	e.nestedFold, e.nestedWide = fold, wide
+	e.rulesChanged()
 }
 
 func (e *engine) closeRoot() {
@@ -106,16 +135,23 @@ func (e *engine) resetTree() {
 // skipWatch leaves built-in excluded directories (node_modules, …) out of inotify watches.
 func skipWatch(rel string) bool { return lastMatch(builtinPatterns, rel, true) > 0 }
 
-// detectFold reports whether the filesystem of root folds case: the root reached with its last
-// component's case swapped is the same directory.
+// detectFold reports whether the filesystem of root folds case. macOS answers for the volume
+// (volumeFolds). Elsewhere, or when the volume does not say, a temp file made in the root is looked
+// up with its ASCII letters' case swapped (probeFold): ext4 and f2fs fold per folder, and a root
+// that is a mount point is not on its parent's volume. When the root takes no file, the root reached
+// with the case of its last component's ASCII letters swapped is the same directory: every
+// filesystem that folds case folds ASCII, while Go's case of other letters is not the disk's (ı
+// becomes I, which APFS keeps apart from ı, so a folder named "Yazılım" swapped by Go is another
+// name there).
 func detectFold(root string) bool {
+	if fold, ok := volumeFolds(root); ok {
+		return fold
+	}
+	if fold, ok := probeFold(root); ok {
+		return fold
+	}
 	base := filepath.Base(root)
-	swapped := strings.Map(func(r rune) rune {
-		if unicode.IsUpper(r) {
-			return unicode.ToLower(r)
-		}
-		return unicode.ToUpper(r)
-	}, base)
+	swapped := strings.Map(swapASCII, base)
 	if swapped == base {
 		return runtime.GOOS == "darwin"
 	}
@@ -130,6 +166,42 @@ func detectFold(root string) bool {
 	return os.SameFile(a, b)
 }
 
+// swapASCII swaps the case of an ASCII letter.
+func swapASCII(r rune) rune {
+	switch {
+	case 'a' <= r && r <= 'z':
+		return r - 'a' + 'A'
+	case 'A' <= r && r <= 'Z':
+		return r - 'A' + 'a'
+	}
+	return r
+}
+
+// probeFold makes a temp file in dir (a name the scans skip and remove) and looks it up with its
+// ASCII letters' case swapped; ok is false when dir takes no file.
+func probeFold(dir string) (fold, ok bool) {
+	name := tempName()
+	p := filepath.Join(dir, name)
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return false, false
+	}
+	defer os.Remove(p)
+	a, err := f.Stat()
+	f.Close()
+	if err != nil {
+		return false, false
+	}
+	b, err := os.Lstat(filepath.Join(dir, strings.Map(swapASCII, name)))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, true
+	}
+	if err != nil {
+		return false, false
+	}
+	return os.SameFile(a, b), true
+}
+
 // refreshRules rebuilds the rule evaluator from the space's current neverSyncOverrides.
 func (e *engine) refreshRules() {
 	var overrides []string
@@ -141,15 +213,40 @@ func (e *engine) refreshRules() {
 		}
 	}
 	e.rules = newRules(overrides, e.laptop())
-	e.rules.folded = e.foldRules
+	e.rules.fold = e.ruleFold
 	e.upRules.reset()
 	e.downRules.reset()
 }
 
-// foldRules reports that the path rules (never synced, protected, settings files) match this
-// space's paths case-insensitively: the space is caseInsensitive, or the local filesystem folds
-// case so ".Claude/settings.json" is ".claude/settings.json" on disk (state.md §10.3–§10.4).
-func (e *engine) foldRules() bool { return e.foldFS || e.s.id.caseInsensitive(e.ns) }
+// ruleFold is how the path rules (never synced, protected, settings files) compare this space's
+// paths (state.md §5.3, §10.3–§10.4): when the local filesystem folds names, under the disk's fold
+// as well, so ".Claude/settings.json" and ".mcp.jſon" are ".claude/settings.json" and ".mcp.json"
+// on APFS (any other folding disk gets the wide key); else folded like the space when it is
+// caseInsensitive; else as spelled. A folding volume mounted below the root counts as the disk.
+func (e *engine) ruleFold() contract.RuleFold {
+	fold := e.foldFS || e.nestedFold
+	switch {
+	case fold && (e.foldFS && e.foldWide || e.nestedWide):
+		return contract.FoldWide
+	case fold:
+		return contract.FoldAPFS
+	case e.s.id.caseInsensitive(e.ns):
+		return contract.FoldSpace
+	}
+	return contract.FoldNone
+}
+
+// rootFrame is the frame above the space root: no patterns yet, and the fold under which the
+// ignore files' patterns also match when the local disk folds names (state.md §10.1).
+func (e *engine) rootFrame() *frame { return &frame{fold: e.diskFold()} }
+
+// diskFold is the local disk's fold when it folds names (FoldAPFS, FoldWide), else FoldNone.
+func (e *engine) diskFold() contract.RuleFold {
+	if rf := e.ruleFold(); rf == contract.FoldAPFS || rf == contract.FoldWide {
+		return rf
+	}
+	return contract.FoldNone
+}
 
 // ruleView evaluates the ignore rules for one direction: uploads (own=true: a laptop's own copies of
 // rule files others changed, state.md §10.1) or downloads (the rule files on disk).
@@ -178,7 +275,7 @@ func (v *ruleView) frame(dir string) (f *frame, excluded bool) {
 	if v.excl[dir] {
 		return nil, true
 	}
-	parent := &frame{}
+	parent := v.e.rootFrame()
 	if dir != "" {
 		pf, ex := v.frame(parentOf(dir))
 		if ex || v.e.rules.decide(pf, dir, true).excluded {
@@ -200,12 +297,16 @@ func (v *ruleView) childFrame(parent *frame, dir string, names map[string]bool) 
 		if i := strings.IndexByte(name, '/'); i >= 0 {
 			first = name[:i]
 		}
+		p := joinPath(dir, name)
 		if names != nil && !names[first] {
-			if _, own := v.e.meta.OwnRules[joinPath(dir, name)]; !own || !v.own {
+			if !v.own {
+				return nil
+			}
+			if _, own := v.e.ownRule(p); !own {
 				return nil
 			}
 		}
-		return v.e.ruleData(joinPath(dir, name), v.own)
+		return v.e.ruleData(p, v.own)
 	}
 	return parent.child(read(gitignoreName), read(lunafoldignoreName), read(gitExcludeRel), dir)
 }
@@ -222,7 +323,7 @@ func (v *ruleView) decide(p string, isDir bool) decision {
 // ruleData reads a rule file: a laptop's own copy for uploads when one is kept, else the disk.
 func (e *engine) ruleData(p string, own bool) []byte {
 	if own && e.laptop() {
-		if r, ok := e.meta.OwnRules[p]; ok {
+		if r, ok := e.ownRule(p); ok {
 			if r.Absent {
 				return nil
 			}
@@ -237,6 +338,36 @@ func (e *engine) ruleData(p string, own bool) []byte {
 		return nil
 	}
 	return b
+}
+
+// ownRule is the laptop's own copy of the rule file the disk opens at p (state.md §10.1), kept under
+// the path of the names the disk holds. On a disk that folds names a scan may reach a folder under
+// another name of the space (a machine's "ioſ" or, in a case-sensitive space, "IOS" for the
+// laptop's "ios" on APFS): its rule files are the same files, so they get the same own copies, and
+// the other principal's version on the disk never governs uploads through it (D-114).
+func (e *engine) ownRule(p string) (ownRule, bool) {
+	if len(e.meta.OwnRules) == 0 {
+		return ownRule{}, false
+	}
+	f := e.diskFold()
+	if f == contract.FoldNone {
+		r, ok := e.meta.OwnRules[p]
+		return r, ok
+	}
+	k, same := ignoreKey(p, f), false
+	for q := range e.meta.OwnRules {
+		if same = ignoreKey(q, f) == k; same {
+			break
+		}
+	}
+	if !same {
+		return ownRule{}, false
+	}
+	if dir, ok := e.diskPath(parentOf(p)); ok {
+		p = joinPath(dir, baseOf(p))
+	}
+	r, ok := e.meta.OwnRules[p]
+	return r, ok
 }
 
 // rulesChanged drops the cached rule frames after a rule file changed (locally or remotely).

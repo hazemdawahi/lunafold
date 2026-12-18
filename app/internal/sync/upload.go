@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -172,11 +173,8 @@ func (e *engine) filter(changes []change, kind stepKind) (ready, waiting []chang
 // secretsOK applies state.md §10.3: Claude settings files with secret-looking env entries are not
 // uploaded (settings_contains_secret); .mcp.json and .git/config hits are reported and synced.
 func (e *engine) secretsOK(c change) bool {
-	spelled := c.path
-	if e.foldRules() {
-		spelled = fold(spelled)
-	}
-	if isClaudeSettings(spelled) {
+	names := ruleNames(c.path, e.ruleFold())
+	if slices.ContainsFunc(names, isClaudeSettings) {
 		data, _ := e.fs.readFile(c.name, 4*maxRuleBytes)
 		keys := settingsSecretKeys(data)
 		e.clearPathWarns(contract.WarnSettingsContainsSecret, c.path)
@@ -188,7 +186,13 @@ func (e *engine) secretsOK(c change) bool {
 			return false
 		}
 	}
-	if scan := projectSecretScanner(spelled); scan != nil {
+	var scan func([]byte) []string
+	for _, n := range names {
+		if scan = projectSecretScanner(n); scan != nil {
+			break
+		}
+	}
+	if scan != nil {
 		data, _ := e.fs.readFile(c.name, 4*maxRuleBytes)
 		e.clearPathWarns(contract.WarnProjectFileSecret, c.path)
 		for _, k := range scan(data) {
@@ -776,7 +780,9 @@ func (e *engine) resolveConflict(ctx context.Context, c change, current *contrac
 	}
 	if _, err := e.conflictCopyLocal(c.path); err != nil {
 		e.log.Warn("conflict copy", "path", c.path, "err", err)
-		e.retryLater(c.path)
+		if !kept(err) {
+			e.retryLater(c.path)
+		}
 		return change{}, false
 	}
 	e.refetch[c.path] = false

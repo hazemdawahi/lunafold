@@ -56,6 +56,21 @@ func nfc(s string) string { return norm.NFC.String(s) }
 // fold is the case fold of state.md §5.3 (Go strings.ToLower).
 func fold(p string) string { return strings.ToLower(p) }
 
+// ruleNames are the spellings of p the path rules compare under f (state.md §5.3): p as spelled,
+// fold(p), or on a disk that folds names fold(p) and the disk's key, so ".claude/ſettings.json" is a
+// settings file on APFS.
+func ruleNames(p string, f contract.RuleFold) []string {
+	if f == contract.FoldNone {
+		return []string{p}
+	}
+	if contract.NeedsDiskKey(p, f) {
+		if k := contract.DiskKey(p, f); k != fold(p) {
+			return []string{fold(p), k}
+		}
+	}
+	return []string{fold(p)}
+}
+
 // parentOf is the parent path ("" for top-level entries).
 func parentOf(p string) string {
 	if i := strings.LastIndexByte(p, '/'); i >= 0 {

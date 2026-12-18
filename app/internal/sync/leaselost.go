@@ -55,7 +55,7 @@ func (e *engine) leaseLost(ctx context.Context, cwd string, lastAck time.Time) {
 	out := newScanOut(false)
 	pf, ex := e.upRules.frame(parentOf(root))
 	if root == "" {
-		pf, ex = &frame{}, false
+		pf, ex = e.rootFrame(), false
 	}
 	if ex || (root != "" && e.rules.decide(pf, root, true).excluded) {
 		return

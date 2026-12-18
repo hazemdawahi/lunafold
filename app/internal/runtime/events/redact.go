@@ -62,16 +62,16 @@ func (r *Redactor) NeverSynced(p string) bool {
 	defer r.mu.RUnlock()
 	for _, s := range r.spaces {
 		if rel, ok := under(s.root, clean); ok {
-			if !contract.IsNeverSynced(rel) {
+			if !contract.IsNeverSyncedHere(rel) {
 				return false
 			}
 			return !s.overrides.Match(strings.Split(rel, "/"), false)
 		}
 	}
 	if rel, ok := under(r.home, clean); ok {
-		return contract.IsNeverSynced(rel)
+		return contract.IsNeverSyncedHere(rel)
 	}
-	return contract.IsNeverSynced(strings.TrimPrefix(filepath.ToSlash(clean), "/"))
+	return contract.IsNeverSyncedHere(strings.TrimPrefix(filepath.ToSlash(clean), "/"))
 }
 
 func under(root, p string) (string, bool) {

@@ -370,7 +370,7 @@ func inputNamesNeverSynced(v any, key string) bool {
 // neverSyncedPath matches a logical or relative path against the never-synced list at any depth.
 func neverSyncedPath(p string) bool {
 	p = strings.Trim(strings.TrimSpace(p), "/")
-	return p != "" && contract.IsNeverSynced(p)
+	return p != "" && contract.IsNeverSyncedHere(p)
 }
 
 // redactNeverSynced replaces a tool call's input, output and content with neverSyncedText. Content

@@ -129,7 +129,7 @@ func scanNeverSynced(ctx context.Context, cwd string) map[string]bool {
 		if d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git") {
 			return fs.SkipDir
 		}
-		if !d.IsDir() && contract.IsNeverSynced(filepath.ToSlash(rel)) {
+		if !d.IsDir() && contract.IsNeverSyncedHere(filepath.ToSlash(rel)) {
 			out[BackupHash(p)] = true
 		}
 		return nil
@@ -162,7 +162,7 @@ func walkFiles(root string, skip map[string]bool, fn func(rel, p string)) {
 		if d.Type().IsRegular() || d.Type()&fs.ModeSymlink != 0 {
 			rel, err := filepath.Rel(root, p)
 			// the never-synced list keeps matching files out of every namespace (README §7, SEC-2)
-			if err == nil && !contract.IsNeverSynced(filepath.ToSlash(rel)) {
+			if err == nil && !contract.IsNeverSyncedHere(filepath.ToSlash(rel)) {
 				fn(filepath.ToSlash(rel), p)
 			}
 		}

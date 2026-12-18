@@ -101,6 +101,15 @@ func (e *engine) acceptReview(ctx context.Context, p string) error {
 		e.rulesChanged()
 		return nil
 	}
+	// A path the disk holds under another name the space keeps apart (".mcp.jſon" where .mcp.json
+	// is, on APFS) would overwrite that other path, or not be written at all: it stays held.
+	if _, local, _, collision, err := e.diskName(p); err != nil {
+		return err
+	} else if collision {
+		return contract.NewError(contract.CodeConflict, "this disk holds "+p+" as "+local+
+			", another path of the space; accepting would overwrite it, so reject the change instead").
+			WithDetails(map[string]any{"path": p, "localPath": local, "rule": "name_collision"})
+	}
 	it := applyItem{seq: r.Seq, path: p, op: contract.OpDelete, entry: r.Entry, writer: r.Writer, force: true, refetch: true}
 	if r.Entry != nil {
 		it.op = contract.OpPut
@@ -115,8 +124,14 @@ func (e *engine) acceptReview(ctx context.Context, p string) error {
 	return nil
 }
 
-// rejectReview keeps the laptop's version: it is committed again with the held version as base
-// (state.md §10.4); a rule file gets the laptop's own copy back.
+// rejectReview keeps the laptop's version (state.md §10.4); a rule file gets the laptop's own copy
+// back. The path becomes what the laptop's scans upload there (ownVersion). When the laptop keeps
+// its entry local, holds the path under another name or never had it, the path gets back the
+// remote version the laptop last applied (restore, files-api.md §8.4); when it deleted its copy, or
+// has no version at all, the held version is deleted. A held version of another kind (a machine's
+// folder over the laptop's file) is deleted first, in a commit of its own: a path changes kind only
+// through a delete. The commits carry the held version as base and get none of the upload's
+// conflict handling, so a reject the router refuses keeps the review and returns the error.
 func (e *engine) rejectReview(ctx context.Context, p string) error {
 	r, err := e.reviewItem(p)
 	if err != nil {
@@ -137,51 +152,180 @@ func (e *engine) rejectReview(ctx context.Context, p string) error {
 		e.markDirty(p)
 		return e.scanAndUpload(ctx, false, nil, stepRescan)
 	}
+	held := r.Entry
 	base := contract.BaseAbsent()
-	if r.Entry != nil {
-		base = contract.BaseVersion(r.Entry.Version)
+	if held != nil {
+		base = contract.BaseVersion(held.Version)
 	}
 	st, err := e.lstatPath(p)
 	if err != nil {
 		return err
 	}
-	var c change
+	own, override := false, false
+	if st.Kind != kindNone {
+		if own, override, err = e.ownVersion(p); err != nil {
+			return err
+		}
+	}
+	rec := e.recs[p]
+	var put *change
+	var restore *record
 	switch {
-	case st.Kind == kindNone:
-		if r.Entry == nil {
-			e.dropReview(p)
-			return nil
+	case own:
+		c, err := e.localVersion(p, st, override)
+		if err != nil {
+			return err
 		}
-		c = change{path: p, name: e.localPath(p), op: contract.OpDelete, kind: r.Entry.Kind, base: base, phase: phaseMain}
-	default:
-		it := &localItem{path: p, name: e.localPath(p), st: st}
-		switch st.Kind {
-		case kindFile:
-			d, hst, err := e.hashFile(it.name)
-			if err != nil {
-				return err
-			}
-			it.digest, it.st = &d, hst
-		case kindSymlink:
-			t, err := e.fs.readlink(it.name)
-			if err != nil {
-				return err
-			}
-			it.target = t
-		}
-		var ok bool
-		if c, ok = e.createChange(it, base); !ok {
-			return contract.NewError(contract.CodeInternal, "sync: cannot read "+p)
-		}
+		put = &c
+	case st.Kind == kindNone && rec.observed():
+		// The laptop deleted its copy: its version is none.
+	case rec.remote() && (held == nil || rec.Version < held.Version):
+		restore = rec
+	case held == nil && r.Restore != nil:
+		restore = r.Restore
+	}
+	var kind contract.EntryKind
+	switch {
+	case put != nil:
+		kind = put.kind
+	case restore != nil:
+		kind = restore.Kind
+	case held == nil:
+		e.dropReview(p)
+		return nil
 	}
 	if !e.s.id.known() {
 		return errNoWelcome
 	}
+	if restore != nil && held != nil && held.Kind != kind {
+		if err := e.restorable(ctx, p, restore); err != nil {
+			return err
+		}
+	}
 	e.dropReview(p)
-	if err := e.commitBatch(ctx, []change{c}, false, stepRescan); err != nil {
-		e.addReview(applyItem{seq: r.Seq, path: p, entry: r.Entry, writer: r.Writer}, reviewProtected)
+	deleted := false
+	if held != nil && held.Kind != kind {
+		del := change{path: p, name: e.localPath(p), op: contract.OpDelete, kind: held.Kind, base: base,
+			recursive: held.Kind == contract.EntryDir, phase: phasePre}
+		if err = e.commitExact(ctx, del); err == nil {
+			deleted, base = true, contract.BaseAbsent()
+		}
+	}
+	switch {
+	case err != nil:
+	case put != nil:
+		put.base = base
+		err = e.commitExact(ctx, *put)
+	case restore != nil:
+		err = e.restoreVersion(ctx, p, restore, base)
+	}
+	if err != nil {
+		// The path keeps its review; once the held version is deleted, the next reject restores.
+		again := r.Restore
+		if deleted {
+			held, again = nil, restore
+		}
+		e.addReview(applyItem{seq: r.Seq, path: p, entry: held, writer: r.Writer}, reviewProtected)
+		ri := e.meta.Reviews[p]
+		ri.Restore = again
+		e.meta.Reviews[p] = ri
+	}
+	return err
+}
+
+// localVersion is the change that commits the laptop's entry at p as the disk holds it.
+func (e *engine) localVersion(p string, st localStat, override bool) (change, error) {
+	it := &localItem{path: p, name: e.localPath(p), st: st, override: override}
+	switch st.Kind {
+	case kindFile:
+		d, hst, err := e.hashFile(it.name)
+		if err != nil {
+			return change{}, err
+		}
+		it.digest, it.st = &d, hst
+	case kindSymlink:
+		t, err := e.fs.readlink(it.name)
+		if err != nil {
+			return change{}, err
+		}
+		it.target = t
+	}
+	c, ok := e.createChange(it, nil)
+	if !ok {
+		return change{}, contract.NewError(contract.CodeInternal, "sync: cannot read "+p)
+	}
+	return c, nil
+}
+
+// commitExact commits one change as it is, its blobs first, without the conflict copies, retries
+// and adoptions of an upload round: a review decision reaches the router as decided, or fails.
+func (e *engine) commitExact(ctx context.Context, c change) error {
+	batch, err := e.uploadBlobs(ctx, []change{c})
+	if err != nil {
 		return err
 	}
+	if len(batch) == 0 {
+		return contract.NewError(contract.CodeConflict, "sync: "+c.path+" changed while it was read; try again").
+			WithDetails(map[string]any{"path": c.path})
+	}
+	if e.leaseLostPending(batch) {
+		return errLeaseLostPending
+	}
+	res, err := e.commit(ctx, batch, false)
+	if err != nil {
+		return err
+	}
+	e.committed(batch, res)
+	return nil
+}
+
+// restorable fails unless the router still holds version rec of p, which may have left the history
+// (state.md §7.2): a reject that deletes the held version before it restores checks this first.
+func (e *engine) restorable(ctx context.Context, p string, rec *record) error {
+	if rec.Kind == contract.EntryDir {
+		return nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, opTimeout)
+	defer cancel()
+	page, err := e.s.deps.Storage.History(cctx, e.ns, contract.HistoryOptions{Path: p, BeforeSeq: rec.Version + 1, Limit: 1})
+	if err != nil {
+		return err
+	}
+	if len(page.Versions) == 0 || page.Versions[0].Seq != rec.Version || page.Versions[0].Entry == nil {
+		return contract.NewError(contract.CodeNotFound, "the version of "+p+" this laptop last had is no longer in the history").
+			WithDetails(map[string]any{"path": p, "seq": rec.Version})
+	}
+	return nil
+}
+
+// restoreVersion puts back version rec of p over base (a folder is made again) and records it with
+// the local side as it was: the laptop's own entry there stays local. A version the laptop never
+// had on its disk is fetched.
+func (e *engine) restoreVersion(ctx context.Context, p string, rec *record, base *contract.Base) error {
+	if rec.Kind == contract.EntryDir {
+		return e.commitExact(ctx, change{path: p, name: e.localPath(p), op: contract.OpMkdir, kind: contract.EntryDir,
+			st: rec.Local, base: base, phase: phaseMain})
+	}
+	cctx, cancel := context.WithTimeout(ctx, opTimeout)
+	defer cancel()
+	res, err := e.s.deps.Storage.Restore(cctx, e.ns, contract.RestoreRequest{IdempotencyKey: contract.NewULID(e.s.id.now()),
+		Path: p, Seq: rec.Version, Base: base})
+	if err != nil {
+		return err
+	}
+	nr := *rec
+	if len(res.Results) > 0 && res.Results[0].Entry != nil {
+		nr.setRemote(res.Results[0].Entry)
+	} else {
+		nr.Version, nr.Writer = res.Seq, e.deviceID()
+	}
+	e.setRec(p, &nr)
+	if !nr.observed() {
+		e.refetch[p] = false
+	}
+	e.meta.LastCommit = max(e.meta.LastCommit, res.Seq)
+	e.metaDirty = true
+	e.noteHead(res.Seq)
 	return nil
 }
 

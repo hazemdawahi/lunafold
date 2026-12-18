@@ -3,6 +3,12 @@ package sync
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -29,8 +35,18 @@ func (e *engine) noteConflictCopy(copyPath, orig string) {
 }
 
 // conflictCopyLocal renames local path p to its conflict-copy name, so the remote version can take
-// p; the next scan commits the copy with base absent and conflictOf (state.md §8, §8.1).
+// p; the next scan commits the copy with base absent and conflictOf (state.md §8, §8.1). When
+// keepRule names a reason to leave the local entry as it is, it warns unsafe_path {path, rule} and
+// returns a keepLocalError: a remote change at p is then not materialized (full rescans retry it).
 func (e *engine) conflictCopyLocal(p string) (string, error) {
+	rule, err := e.keepRule(p)
+	if err != nil {
+		return "", err
+	}
+	if rule != "" {
+		e.warn(contract.WarnUnsafePath, p, keepMessages[rule], map[string]any{"path": p, "rule": rule})
+		return "", &keepLocalError{path: p, rule: rule}
+	}
 	at := e.s.id.now()
 	taken := func(q string) bool {
 		if e.recs[q] != nil {
@@ -50,6 +66,220 @@ func (e *engine) conflictCopyLocal(p string) (string, error) {
 		e.setRec(p, &c)
 	}
 	return cp, nil
+}
+
+// keepLocalError: conflictCopyLocal left the local entry at path as it is (keepRule).
+type keepLocalError struct{ path, rule string }
+
+func (e *keepLocalError) Error() string {
+	return "sync: the local entry at " + e.path + " stays as it is (" + e.rule + ")"
+}
+
+// kept reports a keepLocalError.
+func kept(err error) bool {
+	var k *keepLocalError
+	return errors.As(err, &k)
+}
+
+var keepMessages = map[string]string{
+	"name_collision": "the local disk holds this path under another name, which the space keeps apart from it; the remote change was not materialized",
+	"kept_local":     "the local entry at this path, or a file in it, stays on this device (never synced, ignored or holding a secret); the remote change was not materialized",
+}
+
+// keepRule names why the local entry at space path p must not become a conflict copy ("" = it may):
+//   - name_collision: the disk holds p, or a folder on the way, under a name the space tells apart
+//     from p's (state.md §5.3), a fold alias such as "notes.txt" for "noteſ.txt" on APFS or
+//     ".docker" for ".DOCKER" in a case-sensitive space. That entry belongs to another path:
+//     renaming it would delete that path everywhere, or take what is inside out of its rules.
+//   - kept_local: the entry, or something in the folder, stays on this device (keptLocal), and a
+//     conflict-copy name would take it out of the rule that keeps it local and upload it.
+func (e *engine) keepRule(p string) (string, error) {
+	space, local, kind, collision, err := e.diskName(p)
+	switch {
+	case err != nil || kind == kindNone:
+		return "", err
+	case collision:
+		return "name_collision", nil
+	case e.keptLocal(space, local, kind):
+		return "kept_local", nil
+	}
+	return "", nil
+}
+
+// diskName walks space path p on the local disk. kind is what the disk opens at p (kindNone:
+// nothing); space and local are the space and local spellings of the names it holds there.
+// collision reports that it holds p, or a folder on the way, under a name the space tells apart
+// from p's (state.md §5.3): a fold alias such as "notes.txt" for "noteſ.txt" on APFS or ".docker"
+// for ".DOCKER" in a case-sensitive space; local then ends in the disk's name when one is found.
+func (e *engine) diskName(p string) (space, local string, kind fileKind, collision bool, err error) {
+	return e.walkDisk(p, false)
+}
+
+// diskPath is the space spelling of the names the disk holds for p, past the names it holds under
+// another spelling ("ios/Runner" for "ioſ/Runner" on APFS); ok is false when p is not on the disk.
+func (e *engine) diskPath(p string) (string, bool) {
+	if p == "" {
+		return "", true
+	}
+	space, _, kind, _, err := e.walkDisk(p, true)
+	return space, err == nil && kind != kindNone
+}
+
+// walkDisk is diskName; through goes on past a collision with the name the disk holds.
+func (e *engine) walkDisk(p string, through bool) (space, local string, kind fileKind, collision bool, err error) {
+	ci := e.s.id.caseInsensitive(e.ns)
+	for _, seg := range strings.Split(p, "/") {
+		fd, err := e.fs.openDir(local, false)
+		if err != nil {
+			return "", "", kindNone, false, err
+		}
+		var exact bool
+		var names []string
+		st, err := statAt(fd, seg)
+		if err == nil && st.Kind != kindNone {
+			exact, names, err = findName(fd, seg)
+		}
+		if err != nil || st.Kind == kindNone {
+			unix.Close(fd)
+			return "", "", kindNone, false, err
+		}
+		held := ""
+		if exact {
+			held = seg
+		}
+		for _, n := range names {
+			if held != "" {
+				break
+			}
+			if c := nfc(n); c == seg {
+				held = n
+			}
+		}
+		if held == "" && ci {
+			fs := fold(seg)
+			for _, n := range names {
+				if fold(nfc(n)) == fs {
+					held = n
+					break
+				}
+			}
+		}
+		if held == "" {
+			held = seg
+			for _, n := range names {
+				if o, err := statAt(fd, n); err == nil && o.Ino == st.Ino && o.Dev == st.Dev {
+					held = n
+					break
+				}
+			}
+			collision = true
+			if !through {
+				unix.Close(fd)
+				return joinPath(space, nfc(held)), joinPath(local, held), st.Kind, true, nil
+			}
+		}
+		unix.Close(fd)
+		space, local, kind = joinPath(space, nfc(held)), joinPath(local, held), st.Kind
+	}
+	return space, local, kind, collision, nil
+}
+
+// findName reports whether directory fd holds name byte for byte, reading its listing only up to
+// that name: a conflict copy among thousands in one folder looks its path up without reading the
+// whole folder for every segment. When the name is not there, names is the whole listing.
+func findName(fd int, name string) (exact bool, names []string, err error) {
+	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false, nil, err
+	}
+	f := os.NewFile(uintptr(dfd), "dir")
+	defer f.Close()
+	for {
+		batch, err := f.Readdirnames(256)
+		if slices.Contains(batch, name) {
+			return true, nil, nil
+		}
+		names = append(names, batch...)
+		if errors.Is(err, io.EOF) {
+			return false, names, nil
+		}
+		if err != nil {
+			return false, nil, err
+		}
+	}
+}
+
+// ownVersion reports whether the local entry at p is this device's version of p, which its scans
+// upload: not when nothing is there, when the disk holds p under a name the space tells apart (the
+// entry is another path's) or when the entry stays on this device (never synced, ignored, a Claude
+// settings file with a secret-looking env entry). override: a never-synced path uploaded under this
+// laptop's override.
+func (e *engine) ownVersion(p string) (own, override bool, err error) {
+	space, local, kind, collision, err := e.diskName(p)
+	if err != nil || collision || kind == kindNone {
+		return false, false, err
+	}
+	d := e.upRules.decide(space, kind == kindDir)
+	if d.excluded || kind == kindFile && e.settingsSecret(space, local) {
+		return false, false, nil
+	}
+	return true, d.override, nil
+}
+
+// keptLocal reports whether the local entry at space path p (local name local) stays on this
+// device: a rule excludes it (under a conflict-copy name even a built-in default would not), it is
+// a Claude settings file with a secret-looking env entry (state.md §10.3), or it is a folder with
+// such a file inside, or with an entry the never-synced list or the ignore files exclude. Only the
+// built-in defaults, which match a name at any depth, still hold inside a renamed folder.
+func (e *engine) keptLocal(p, local string, kind fileKind) bool {
+	if e.upRules.decide(p, kind == kindDir).excluded {
+		return true
+	}
+	switch kind {
+	case kindFile:
+		return e.settingsSecret(p, local)
+	case kindDir:
+		return e.keptInside(p, local)
+	}
+	return false
+}
+
+func (e *engine) keptInside(dir, local string) bool {
+	fd, err := e.fs.openDir(local, false)
+	if err != nil {
+		return true
+	}
+	names, err := readDirNames(fd)
+	kinds := make([]fileKind, len(names))
+	for i, n := range names {
+		st, _ := statAt(fd, n)
+		kinds[i] = st.Kind
+	}
+	unix.Close(fd)
+	if err != nil {
+		return true
+	}
+	for i, n := range names {
+		p, l := joinPath(dir, nfc(n)), joinPath(local, n)
+		switch d := e.upRules.decide(p, kinds[i] == kindDir); {
+		case d.excluded && d.reason == "builtin":
+		case d.excluded:
+			return true
+		case kinds[i] == kindDir && e.keptInside(p, l), kinds[i] == kindFile && e.settingsSecret(p, l):
+			return true
+		}
+	}
+	return false
+}
+
+// settingsSecret reports a Claude settings file that secretsOK keeps local for a secret-looking env
+// entry (state.md §10.3).
+func (e *engine) settingsSecret(p, local string) bool {
+	if !slices.ContainsFunc(ruleNames(p, e.ruleFold()), isClaudeSettings) {
+		return false
+	}
+	data, _ := e.fs.readFile(local, 4*maxRuleBytes)
+	return len(settingsSecretKeys(data)) > 0
 }
 
 // errDetails returns an error's details (nil when none).
