@@ -319,7 +319,7 @@ Method table in agents.md §1.
 | `LastHolder(sessionId string) (epoch int64, ok bool)` | this device released or lost the lease at `epoch` and has seen no higher grant; the router has the final word (`409 stale_epoch`) | modes.md §5.3 |
 | `Registrar(sessionId string) bool` | this device registered the never-leased session (epoch 0 uploads, rule c) | modes.md §5.3 |
 | `Watch(fn func(LeaseChange)) (cancel func())` | `granted`, `released`, `lost`, `fenced`, `resumed` | modes.md §5.5 |
-| `CheckDeadlines()` (optional; A3's `leases.Manager` has it) | fences, before it returns, every lease whose fence deadline passed (its watchers run `Syncer.OnLeaseLost`); A1 calls it before each space commit | modes.md §5.5 |
+| `CheckDeadlines()` (optional; A3's `leases.Manager` has it) | fences every lease whose fence deadline passed and returns once `Syncer.OnLeaseLost` is queued for each, and for every self-fence and loss another goroutine is handling, whether the lease is still held or not (the manager's loss hook queues it; the hooks of all the losses decided together run before any watcher that stops a session, and it does not wait for the watchers another goroutine runs); A1 calls it before each space commit | modes.md §5.5 |
 | `Suspended(sessionId string) bool` (optional; `leases.Manager` has it) | true while the lease waits for `welcome.leases` or an `ok` renew after a wake or reconnect; A2 neither uploads nor branches the session meanwhile | modes.md §5.5 |
 
 ### 5.7 `EventSink` (A3 implements; A2 and the ACP client use)

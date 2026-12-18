@@ -104,6 +104,82 @@ func TestReplacedLosesEveryLeaseAtOnce(t *testing.T) {
 	}
 }
 
+// A1 commits a space change once CheckDeadlines returned (architecture.md §5.6), so by then
+// Syncer.OnLeaseLost must be queued for every self-fence and loss in progress, however slow their
+// watchers are: stopping the session waits on the agent's ACP pipe, the terminal's banner on the
+// router. The engine queues it from the lease manager's loss hook. Here a slow watcher holds the
+// self-fence of sidA, and then also the lease.lost that removes the lease meanwhile.
+func TestALossReachesTheSyncerBeforeSlowWatchers(t *testing.T) {
+	for _, how := range []string{"fenced", "fenced then lost"} {
+		t.Run(how, func(t *testing.T) {
+			var ls *lostSyncer
+			entered := make(chan contract.LeaseChangeKind, 2)
+			proceed := make(chan struct{})
+			var proceedOnce sync.Once
+			letGo := func() { proceedOnce.Do(func() { close(proceed) }) }
+			defer letGo()
+			slow := func(d *Deps) {
+				// Registered before the engine's watcher, so it runs first.
+				d.Leases.Watch(func(c contract.LeaseChange) {
+					if c.SessionID == sidA && (c.Kind == contract.LeaseChangeFenced || c.Kind == contract.LeaseChangeLost) {
+						entered <- c.Kind
+						<-proceed
+					}
+				})
+			}
+			h := newHarness(t, withLostSyncer(&ls), slow)
+			h.ready(sidA, 2)
+			wantEntered := func(kind contract.LeaseChangeKind) {
+				t.Helper()
+				select {
+				case k := <-entered:
+					if k != kind {
+						t.Fatalf("the slow watcher heard %s, want %s", k, kind)
+					}
+				case <-time.After(waitMax):
+					t.Fatalf("the slow watcher never heard of the %s change", kind)
+				}
+			}
+			go h.leases.Fence(sidA)
+			wantEntered(contract.LeaseChangeFenced)
+			if how == "fenced then lost" {
+				go h.leases.Lost(sidA, 2)
+				wantEntered(contract.LeaseChangeLost)
+			}
+			checked := make(chan struct{})
+			go func() {
+				h.leases.CheckDeadlines()
+				close(checked)
+			}()
+			select {
+			case <-checked:
+			case <-time.After(waitMax):
+				t.Fatal("CheckDeadlines waits for the watchers of the self-fence")
+			}
+			calls := ls.calls()
+			if len(calls) == 0 {
+				t.Fatal("CheckDeadlines returned before Syncer.OnLeaseLost was queued")
+			}
+			lastAck := h.leases.LastAck(sidA)
+			for _, c := range calls {
+				if c.SpaceID != spaceID || c.Cwd != "proj" || !c.LastAck.Equal(lastAck) {
+					t.Fatalf("OnLeaseLost calls %+v, want space %s, cwd proj, last ack %v", calls, spaceID, lastAck)
+				}
+			}
+			letGo()
+			if how == "fenced" {
+				select {
+				case <-waitDone(h.proc(0)):
+				case <-time.After(waitMax):
+					t.Fatal("agent still running after the self-fence")
+				}
+				return
+			}
+			h.waitGone(sidA)
+		})
+	}
+}
+
 // Self-fence while offline, then IM-10: the fenced lease listed in welcome is released with
 // continuation self_fence.
 func TestSelfFenceThenWelcomeReleases(t *testing.T) {

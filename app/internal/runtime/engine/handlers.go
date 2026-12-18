@@ -230,16 +230,13 @@ func (e *Engine) OnConnError(err *contract.Error) {
 	e.d.Leases.Lost(sid, l.Epoch)
 }
 
-// onLeaseChange reacts to lease transitions: loss and self-fence stop the session.
+// onLeaseChange reacts to lease transitions: loss and self-fence stop the session (onLeaseLoss
+// queued their conflict copies before).
 func (e *Engine) onLeaseChange(c contract.LeaseChange) {
 	switch c.Kind {
 	case contract.LeaseChangeLost:
-		lastAck := e.d.Leases.LastAck(c.SessionID)
 		if s := e.session(c.SessionID); s != nil && s.currentEpoch() == c.Epoch {
 			s.stopDriving(false)
-			if e.d.Syncer != nil && s.spaceID != "" {
-				e.d.Syncer.OnLeaseLost(s.spaceID, s.cwdRel, lastAck)
-			}
 		}
 		if e.wrappers.attached(c.SessionID) && e.tuiBusy(c.SessionID) {
 			e.wrappers.interrupt(c.SessionID) // config.md §3 lease_lost: interrupt a running turn
@@ -251,9 +248,6 @@ func (e *Engine) onLeaseChange(c contract.LeaseChange) {
 		if e.d.Leases.Fenced(c.SessionID) {
 			if s := e.session(c.SessionID); s != nil && s.currentEpoch() == c.Epoch {
 				s.stopDriving(true)
-				if e.d.Syncer != nil && s.spaceID != "" {
-					e.d.Syncer.OnLeaseLost(s.spaceID, s.cwdRel, e.d.Leases.LastAck(c.SessionID))
-				}
 			}
 			e.wrappers.onLeaseLost(c.SessionID, "self_fence")
 		}
