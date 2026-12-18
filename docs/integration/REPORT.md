@@ -22,7 +22,7 @@ run: a failed upload round was not tried again. See "Second GitHub CI run".
 
 ## First GitHub CI run (2026-12-17)
 
-The first push (commit 46aec01) ran `.github/workflows/ci.yml` on GitHub, run 50180244913. `contracts`, `router`,
+The first push (commit 62d91dc) ran `.github/workflows/ci.yml` on GitHub, run 50180244913. `contracts`, `router`,
 `providers`, `setup`, `e2e` and `app (macos)` passed; `app (linux)`, `machine`, `web` and `chaos` failed. Each failure
 was reproduced, fixed at its root with a test that fails without the fix, and checked on the Mac and in an Ubuntu
 24.04 copy of the runner: user `runner` (uid 1001) with passwordless sudo, dash as `/bin/sh`, Go 1.27.5, Node 22.22.1,
@@ -119,7 +119,7 @@ Checks after the fixes (2026-12-17):
 
 ## Second GitHub CI run (2026-12-17)
 
-The push of c075931 (the first run's fixes) ran run 50208712256. Two jobs failed, `app (linux)` and `chaos`. Each
+The push of 3d8b059 (the first run's fixes) ran run 50208712256. Two jobs failed, `app (linux)` and `chaos`. Each
 cause was found, fixed at its root with a test that fails without the fix, and checked on the Mac and in the Ubuntu
 24.04 runner copy (linux/arm64, uid 1001, dash, Go 1.27.5, Node 22.22.1, 2 CPUs). The third fix below closes the sync
 gap found while fixing the first run. The only contract change is in config.md §9: A1 is now listed among the users
@@ -466,7 +466,8 @@ no contract.
 
 ## Owner decisions
 
-- License: none chosen. There is no LICENSE file, and `setup/package.json` has no `license` field.
+- License: Apache-2.0, chosen by the owner. LICENSE is at the repo root and in setup/, and `setup/package.json` has
+  `"license": "Apache-2.0"`.
 - The first release version (README says `npx lunafold@<version> init`; `setup/package.json` is 0.1.0).
 - Brand: adopt the new mark, wordmark and app icon. The web page already uses them; web.md request 2 says how to
   revert.

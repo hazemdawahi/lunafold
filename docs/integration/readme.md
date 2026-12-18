@@ -82,9 +82,8 @@ page's icon if the owner adopts the new mark.
 
 ## Owner decisions
 
-1. License: nothing in PLAN, DESIGN or DECISIONS names one (PLAN only says "open source and free to self-host; an
-   optional paid hosted version later"). README says "License: to be decided" plus that intent. No LICENSE file exists,
-   and setup/package.json has no `license` field.
+1. License: decided. The owner chose Apache-2.0: LICENSE is at the repo root and in setup/, and setup/package.json
+   has `"license": "Apache-2.0"`.
 2. The first release version: README uses `npx lunafold@<version> init` and says no release is published yet; replace
    `<version>` with the exact version at release (setup/package.json is 0.1.0 today).
 3. The demo video: placeholder in README.md (HTML comment plus a "coming soon" line) until the owner records it.

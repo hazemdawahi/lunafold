@@ -10,7 +10,7 @@ target ran here at least once. Each target passed in at least one run, except `e
 Other agents were editing contracts and component code during these runs, so the latest run of `app`, `binaries`,
 `web` and `setup` failed on half-done edits (see "Results"). Left for the final step: "Notes for the final step" below.
 
-First GitHub run (run 50180244913, commit 46aec01): 6 of 10 jobs passed; `app (linux)`, `machine`, `web` and `chaos`
+First GitHub run (run 50180244913, commit 62d91dc): 6 of 10 jobs passed; `app (linux)`, `machine`, `web` and `chaos`
 failed. The causes, fixes and tests are in REPORT.md "First GitHub CI run". Each failing job's command then passed in
 an Ubuntu 24.04 copy of the runner (user `runner`, uid 1001, passwordless sudo, dash as `/bin/sh`, Go 1.27.5, Node
 22.22.1; linux/arm64 under Docker Desktop, where GitHub's runner is x86_64), so the next GitHub run is the real check.

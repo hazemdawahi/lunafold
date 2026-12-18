@@ -284,13 +284,13 @@ with 1 CPU: each time 25 passed, 1 expected failure, C4 skipped; `files.test.ts`
 
 ## Second CI run
 
-CI's `chaos` job on c075931 (run 50208712256, with the first run's fixes): 978 s, 60 passed, 1 failed, 1 expected
+CI's `chaos` job on 3d8b059 (run 50208712256, with the first run's fixes): 978 s, 60 passed, 1 failed, 1 expected
 failure, 1 skipped (C4). Only S1b failed, at its last step: "timed out after 30000 ms waiting for the machine's
 lease_lost_edits warning lists s1b/m-late.md; last seen: []". The steps before it passed and the conflict copies were
 in the router; S1c's tree print a minute later listed the warning, so it was on the machine and reached the router
 more than 30 s late. S1b passed in the first CI run and passes on the Mac.
 
-- **Cause: bug 23 (A3), not a regression.** The same drop happened on 46aec01, before the CI fixes (once in 12 Linux
+- **Cause: bug 23 (A3), not a regression.** The same drop happened on 62d91dc, before the CI fixes (once in 12 Linux
   runs of S1b), and bug 21's `welcomeScan` plays no part: the machine knows its identity from its first welcome on,
   and no machine round waited for a welcome in the instrumented runs. The thawed machine kicks `device.status` as
   soon as it learns that its lease is gone, but A1 raises `lease_lost_edits` only after the sync round the welcome
