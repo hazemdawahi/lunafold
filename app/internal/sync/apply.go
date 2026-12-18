@@ -45,12 +45,19 @@ func (it applyItem) isDir() bool { return it.entry != nil && it.entry.Kind == co
 func (e *engine) pullDue() bool { return e.pullForced || e.headSeq() > e.feedPos }
 
 // pull reads the change feed from the last position and applies it page by page; feed_expired
-// re-lists the index (state.md §6).
-func (e *engine) pull(ctx context.Context) error {
+// re-lists the index (state.md §6). A forced pull that fails stays forced for the next round.
+func (e *engine) pull(ctx context.Context) (err error) {
 	if !e.s.id.known() {
 		return errNoWelcome
 	}
-	e.pullForced = false
+	if e.pullForced {
+		e.pullForced = false
+		defer func() {
+			if err != nil {
+				e.pullForced = true
+			}
+		}()
+	}
 	for {
 		cctx, cancel := context.WithTimeout(ctx, opTimeout)
 		page, err := e.s.deps.Storage.Changes(cctx, e.ns, e.feedPos, contract.ChangesOptions{Limit: contract.PageMax})

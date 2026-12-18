@@ -132,7 +132,7 @@ func (s *Syncer) Start(ctx context.Context, spaces []contract.LocalSpace, profil
 		if cs == contract.ConnReady {
 			s.id.refresh()
 			for _, e := range s.engineList() {
-				e.signal()
+				e.postFirst(func(context.Context) { e.reconnected() })
 			}
 		}
 	})
@@ -222,8 +222,8 @@ func unknownNamespace(ns string) error {
 
 // OnHead is the sync.head hint: pull now. Never blocks.
 func (s *Syncer) OnHead(ns string, seq int64) {
-	if e := s.engine(ns); e != nil {
-		e.noteHead(seq)
+	if e := s.engine(ns); e != nil && e.noteHead(seq) {
+		e.pullWaits()
 	}
 }
 
@@ -235,13 +235,24 @@ func (s *Syncer) Flush(ctx context.Context, ns string, first ...string) (int64, 
 	if e == nil {
 		return 0, unknownNamespace(ns)
 	}
-	var seq int64
-	err := e.call(ctx, func(ctx context.Context) error {
-		var err error
-		seq, err = e.flush(ctx, first)
+	seq := make(chan int64, 1)
+	err := e.callFirst(ctx, func(ctx context.Context) error {
+		n, err := e.flush(ctx, first)
+		seq <- n
 		return err
 	})
-	return seq, err
+	return received(seq), err
+}
+
+// received is the value a call's function sent, or 0 when the call returned before it: the
+// caller's ctx ended while the function ran on (a variable shared with it would be a data race).
+func received(ch chan int64) int64 {
+	select {
+	case v := <-ch:
+		return v
+	default:
+		return 0
+	}
 }
 
 // WaitApplied returns once the local tree reflects at least seq.
@@ -304,7 +315,7 @@ func (s *Syncer) Rescan(ctx context.Context, ns string) error {
 	if e == nil {
 		return unknownNamespace(ns)
 	}
-	return e.call(ctx, func(ctx context.Context) error { return e.rescan(ctx) })
+	return e.callFirst(ctx, func(ctx context.Context) error { return e.rescan(ctx) })
 }
 
 // Apply pulls ns to the router head now and returns the applied seq.
@@ -313,13 +324,13 @@ func (s *Syncer) Apply(ctx context.Context, ns string) (int64, error) {
 	if e == nil {
 		return 0, unknownNamespace(ns)
 	}
-	var seq int64
-	err := e.call(ctx, func(ctx context.Context) error {
-		var err error
-		seq, err = e.applyNow(ctx)
+	seq := make(chan int64, 1)
+	err := e.callFirst(ctx, func(ctx context.Context) error {
+		n, err := e.applyNow(ctx)
+		seq <- n
 		return err
 	})
-	return seq, err
+	return received(seq), err
 }
 
 // OnLeaseLost turns local edits under cwd made after lastAck into conflict copies (state.md §8.2).
@@ -329,7 +340,7 @@ func (s *Syncer) OnLeaseLost(spaceID, cwd string, lastAck time.Time) {
 		e.mu.Lock()
 		e.lostPending[root]++
 		e.mu.Unlock()
-		e.post(func(ctx context.Context) {
+		e.postFirst(func(ctx context.Context) {
 			e.leaseLost(ctx, cwd, lastAck)
 			e.mu.Lock()
 			if e.lostPending[root]--; e.lostPending[root] <= 0 {

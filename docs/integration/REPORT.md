@@ -16,6 +16,10 @@ After the first GitHub CI run, its four failing jobs and three issues on the pho
 `make test` and `make chaos` pass again on the Mac, and each failing job's command passes in an Ubuntu 24.04 copy of
 the runner.
 
+The second CI run failed two jobs: `app (linux)`, on a data race in a sync unit test, and `chaos`, on S1b, a product
+race in how a device's warnings reach the router. Both are fixed, and so is a sync bug found while fixing the first
+run: a failed upload round was not tried again. See "Second GitHub CI run".
+
 ## First GitHub CI run (2026-12-17)
 
 The first push (commit 46aec01) ran `.github/workflows/ci.yml` on GitHub, run 50180244913. `contracts`, `router`,
@@ -112,6 +116,115 @@ Checks after the fixes (2026-12-17):
     failure, C4 skipped, both times.
 - Not checked: the `machine`, `web` and `chaos` jobs on x86_64 (Docker Desktop here runs arm64; `make app binaries`
   also passed under emulated amd64 while the race was fixed). The next GitHub run is the real check.
+
+## Second GitHub CI run (2026-12-17)
+
+The push of c075931 (the first run's fixes) ran run 50208712256. Two jobs failed, `app (linux)` and `chaos`. Each
+cause was found, fixed at its root with a test that fails without the fix, and checked on the Mac and in the Ubuntu
+24.04 runner copy (linux/arm64, uid 1001, dash, Go 1.27.5, Node 22.22.1, 2 CPUs). The third fix below closes the sync
+gap found while fixing the first run. The only contract change is in config.md §9: A1 is now listed among the users
+of `reconnect*`, with a note that its retry of a failed sync round waits that schedule without jitter.
+
+1. **`app (linux)`**: `sync.TestWatcherReportsChanges` failed with `WARNING: DATA RACE`: the watcher's callback
+   (`fsnotifyWatcher.loop`, `watch.go:109`) wrote the test's map of reported paths (`localfs_test.go:283`) while the
+   test read it without its lock (`:316`).
+   - Cause, the test: inotify goes on reporting `f.txt` (its write and close) after the create the test waited for.
+     The callback's blocking wake-up send could also hold the watcher's loop and hang `Close`.
+   - Fix (`app/internal/sync/localfs_test.go`): the wake-up send no longer blocks; the test closes the watcher first
+     (`Close` returns after the last callback; once, through `sync.Once`, also on the failure path), then reads the
+     map under the lock. It checks the same things, over every reported path.
+   - Proof: before the fix, 2 races in 200 `-race` runs in the Linux copy, with CI's stack (0 in 200 on the Mac,
+     FSEvents); after it, 200 of 200 on both.
+2. **`chaos`**: S1b failed at its last step, "timed out after 30000 ms waiting for the machine's lease_lost_edits
+   warning lists s1b/m-late.md; last seen: []" (60 passed, 1 expected failure, 1 skipped).
+   - Cause, a product race in A3, there before the CI fixes too (chaos bug 23; docs/chaos/REPORT.md "Second CI run"
+     has the evidence): the machine kicks `device.status` when it learns that its lease is lost, but A1 raises
+     `lease_lost_edits` later, so the warning rode on the next status, sent exactly `deviceStatusMinIntervalMs`
+     (5000 ms) after the first. The router drops a `device.status` it reads sooner than that after the last one it
+     took (`control/ws.ts`; the message has no ack), and it had read the first a few ms late. Nothing sent the
+     warning again until the runner's 60 s status tick, after the test's 30 s wait.
+   - Fix (`app/internal/runtime/engine/presence.go`, `engine.go`): two statuses are at least 6 s apart
+     (`statusGapMargin`), and every `deviceStatusMinIntervalMs` the engine sends one when the socket is ready and the
+     warnings differ from those of the last status sent (the chaos report's proposal, within stream.md §5's limit).
+   - Tests: `engine/status_test.go`, three tests (the gap; a warning raised after the lease loss; kicks that found no
+     ready socket), all three failing without the fix. `runner.TestRunnerSetsUpToolsOnce` waited 5 s for a warning
+     that comes with the second status; each run already took 5.15-5.18 s, the fix moves that status to 6 s, and the
+     test now waits 10 s.
+3. **A failed upload round was not tried again** (A1 sync, chaos bug 22).
+   - Cause: a round takes its triggers (the watcher's paths, the due full scan) before it uploads. A failed
+     MissingBlobs, PutBlobs or Commit only listed the changes as pending, and the round after the backoff found
+     nothing to scan, so they waited for another local write or the hourly rescan. The storage client retries for up
+     to 2 minutes with the same key, so it showed after a longer router outage, or after a flush whose caller's
+     deadline ran out (the sleep budget): a machine's last edits could sit unsynced while it stops when idle, and a
+     laptop's edits from just before sleep could miss the handoff. Also, a commit sent again got a new
+     `idempotencyKey` (state.md §4.1 keeps it), and during a backoff the loop woke for a debounce that had passed
+     (313 wakes in 400 ms).
+   - Fix (`app/internal/sync/engine.go`, `upload.go`, `apply.go`, `syncer.go`, `storage.go`, `review.go`): a round that
+     fails in its scan or its upload in a way a later round may get past gives back the triggers it took (`scanRound`):
+     the catalog's `retryable` flag except `locked`, a timeout, or a Flush or Rescan whose caller gave up while the
+     engine runs on (the runtime's release and sleep budgets end with a cancel, not a deadline). The round after the
+     `reconnect*` backoff (1, 2, 4 … 30 s, or `retryAfterMs`) scans again what the failed round scanned (everything
+     after a full round, the watcher's and the urgent paths otherwise) and the paths of the changes it left
+     uncommitted, and commits what is left: a round that commits in several requests (a new git repository, over
+     `commitMaxChanges`) can fail after one went through, which made the new folders it walked known, and a scan of
+     its own paths would not go into them again. The failed round's paths come back as the watcher reports them, so
+     that round also waits for their debounce, and for that of paths the watcher reported meanwhile, which it takes
+     along: an edit in the failed round or made right after a wake waits the
+     debounce a reported edit waits (time for a lease-loss notice to come first, state.md §8.2). A Flush or Rescan that
+     fails before its scan (in its pull, say) leaves its full scan due. A Flush, Rescan or hourly rescan meanwhile does
+     that round's work, and the socket's next `ready` ends the backoff (one of `retryAfterMs` runs on). A commit sent
+     again with the same changes keeps its key until the pull reads further (in memory; after a restart, or once the
+     pull moved on, CR-39 covers the new key). The give-up error after `maxCommitRounds` is final, so it is not resent
+     on every backoff. During a backoff, and while a space is paused, the loop sleeps. A forced pull that fails stays
+     forced. `Syncer.Flush` and `Apply` no longer share their result with the engine goroutine (a data race when the
+     caller gave up while the call ran on, found with `-race`).
+   - A batch the router keeps failing (a 5xx on one commit, a blob store down while the feed works) is retried
+     round after round, and each round can wait in the storage client, which sends a failing request again for up
+     to 2 minutes. The retry does not hold the engine: a failed upload backs off its retry, not the pulls (a
+     `sync.head` or `WaitApplied` during the backoff pulls at once when the failed round's pull worked); a running
+     retry round gives way to Flush, Rescan, Apply, a review decision, `OnLeaseLost` and a reconnect, which end it
+     and go first (it runs again right after, its backoff unchanged), and to a `WaitApplied` for a seq its pull did
+     not read (not for one a waiting remote change holds back, which the acquire asks for every second); a
+     `sync.head` ends the storage client's waits between the failed attempts of its upload (an attempt in
+     progress, a slow upload, runs on). So the release flush commits the cut turn's paths first within its budget,
+     and the acquire's pull does not wait for the retry. A round that is not a retry (no failure before it) still
+     runs to its end, as before the fix.
+   - Tests: `app/internal/sync/retry_sync_test.go` on a fake clock (`withClock` in `harness_test.go`):
+     `TestSyncRetriesAFailedRound` (Commit `unavailable`, 500 and timeout, a MissingBlobs and a PutBlobs network
+     error, each as laptop and as machine), `TestSyncRetriesAFailedFlush`, `TestSyncRetriedCommitKeepsItsKey`,
+     `TestSyncRetryBacksOff`, `TestSyncRetryGivesWay`, `TestSyncRetryAfterTheWelcome`: without the fix 17 cases time
+     out. `TestSyncDoesNotRetryFinalErrors` (`invalid_request`, `forbidden`, `insufficient_storage`, the used-up
+     commit rounds) and two cases of `TestSyncRetryGivesWay` pass either way and guard the edges. Taking out the key
+     reuse, the backoff wake or the final give-up error alone makes a test fail. After a review of the fix, each
+     failing without its part: `TestSyncRetriesAFlushCutOffByItsBudget` (the sleep and release budgets),
+     `TestSyncRetriesAFlushThatRanOutWhileScanning`, `TestSyncForgetsTheLostCommitsKeyOnceThePullMovedOn`,
+     `TestSyncRetryWaitsForTheWatchersDebounce`, `TestSyncRetriesWhenTheRouterIsBack`,
+     `TestSyncRetryScansWhatTheRoundScanned`, `TestSyncPausedSpaceSleeps`, `TestSyncRetriesAFailedForcedPull` and
+     `TestSyncApplyCutOffByItsCaller` (the last and the first report the data race under `-race` without its fix).
+     After a second review, each failing without its part: `TestSyncRetryRoundGivesWay` (the release flush, a
+     reconnect, a lease loss), `TestSyncPullsWhileARetryWaits` (a `sync.head`, `WaitApplied`),
+     `TestSyncPullsWhileARetryRoundRuns` (a `sync.head`, `WaitApplied`, a `sync.head` during the retry's pull),
+     `TestSyncRetriesAFlushThatFailedBeforeItsScan`, `TestSyncRetryOfALateEditWaitsForTheDebounce` and, in
+     `storage_test.go`, `TestStorageRetryRoundStopsWaitingForAPull`. After a third review, each failing without its
+     part: `TestSyncRetriesWhatAPartlyCommittedRoundLeft` (over `commitMaxChanges`, a new git repository; its rule
+     change case passes either way, as a rule change leaves a full scan due) and
+     `TestSyncRetryRoundOutlastsTheAcquiresWaits`.
+
+Checks after the fixes, on this tree:
+
+- Mac: `make app-fmt app-vet app-test` exit 0 (24 packages with `-race`); `make e2e` with
+  `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1` exit 0 (10 files passed and 1 skipped, the opt-in page run; 38 tests passed and
+  2 skipped); chaos S1b alone 3 times in a row, all passed.
+- Linux copy: chaos `sessions.test.ts` 5 times in a row (5 of 5 tests each), then `files.test.ts` (22 passed, C4
+  skipped) and `network.test.ts` (12 of 12); `go test -race ./...` in app/ (24 packages ok); the three new engine
+  tests and `TestRunnerSetsUpToolsOnce` 20 times each with `-race`.
+- Final check, after the third review's fixes: on the Mac `make test` exit 0 (contracts 375 TypeScript tests, app 24
+  packages with `-race`, router 362, web 220 and 132 browser tests with 4 skipped, providers 165, machine image and
+  deploy tests ok, setup 187, e2e 38 passed and 2 skipped), then `make chaos` exit 0 (7 files: 62 passed, 1 expected
+  failure). In the Linux copy (2 CPUs, uid 1001): `go test -race ./...` in app/ (24 packages ok, no data race),
+  `sessions.test.ts` 3 times in a row (5 of 5 each), `files.test.ts` (22 passed, C4 skipped) and `network.test.ts`
+  (12 of 12).
+- Not run: anything on x86_64. The next GitHub run is the real check.
 
 ## What works end to end, and how it was tested
 
@@ -302,7 +415,8 @@ New decisions in DECISIONS.md §12 "Integration":
 - D-98 test hooks.
 
 After the first CI run, DECISIONS.md §14: D-107, how the page shows a move (stream.md §8.5 viewer rule; agents.md §3.3
-names the tailer's interrupt marker notice, which viewers know by its title). The CI fixes changed no contract.
+names the tailer's interrupt marker notice, which viewers know by its title). The fixes after either CI run changed
+no contract.
 
 `make contracts` passes.
 
@@ -322,7 +436,8 @@ names the tailer's interrupt marker notice, which viewers know by its title). Th
    `ghcr.io/hazemdawahi/lunafold-machine` and the attestation checks (`--repo hazemdawahi/lunafold`) assume that repo.
 2. Watch the next CI run on GitHub. The first one failed `app (linux)`, `machine`, `web` and `chaos`; all four are
    fixed ("First GitHub CI run"), but the Linux checks here ran on arm64 and GitHub's runner is x86_64. The
-   `machine` job's switch to the containerd image store worked there (the pinned live reference resolved).
+   `machine` job's switch to the containerd image store worked there (the pinned live reference resolved). The second
+   run failed `app (linux)` and `chaos`; both are fixed ("Second GitHub CI run").
 3. npm:
    - register or confirm the name `lunafold`;
    - add the trusted publisher (GitHub Actions, `hazemdawahi/lunafold`, workflow `release.yml`, environment `npm`);
@@ -369,10 +484,11 @@ names the tailer's interrupt marker notice, which viewers know by its title). Th
 ## Chaos tests
 
 The chaos phase (docs/PLAN.md "Chaos test") came after this report: [docs/chaos/REPORT.md](../chaos/REPORT.md) has
-the scenarios, what each proves, the 20 bugs it found and fixed, run timings, flakes and its own gaps. The suite lives
-in `e2e/chaos/` on the same harness, runs with `make chaos` (not part of `make test`, about 17 minutes) and has its own
-CI job (`chaos`). Its contract changes are DECISIONS.md D-99 to D-106. That job's first run on GitHub failed six
-tests of `files.test.ts`; the causes and fixes are in "First GitHub CI run" above and in the chaos report.
+the scenarios, what each proves, the bugs it found and fixed (23, with those from the CI runs), run timings, flakes
+and its own gaps. The suite lives in `e2e/chaos/` on the same harness, runs with `make chaos` (not part of
+`make test`, about 17 minutes) and has its own CI job (`chaos`). Its contract changes are DECISIONS.md D-99 to D-106.
+That job's first run on GitHub failed six tests of `files.test.ts`, its second S1b; the causes and fixes are in
+"First GitHub CI run" and "Second GitHub CI run" above and in the chaos report.
 
 ## Known gaps and deferred items
 
@@ -388,14 +504,14 @@ tests of `files.test.ts`; the causes and fixes are in "First GitHub CI run" abov
 - **Covered since by the chaos suite** (docs/chaos/REPORT.md): crashes and power loss, frozen processes, involuntary
   lease loss, network drops and half-open links, failed machine starts, revoked and rotated credentials, conflicts,
   mass deletes, big files, two runners for one session, compaction across a handoff. Its open items: a viewer prompt
-  shows twice when its holder dies before sending the transcript copy and another device sends it; device warnings
-  reach the phone with the next `device.status` (up to 60 s); timer-driven expiries (tokens, step-up, machine start
-  timeout) and a machine out of space need test switches the binaries and the router do not have.
+  shows twice when its holder dies before sending the transcript copy and another device sends it; timer-driven
+  expiries (tokens, step-up, machine start timeout) and a machine out of space need test switches the binaries and
+  the router do not have.
 - **Never run**:
-  - CI on GitHub after the first run's fixes, and the release and image workflows;
+  - CI on GitHub after the second run's fixes, and the release and image workflows;
   - a real deployment (Cloudflare, Fly, own host);
   - the Linux checks on x86_64: the runner copies here are linux/arm64 (the app race was also checked under
-    emulated amd64). CI's first run did run E2E (passed) and the chaos suite on ubuntu-24.04.
+    emulated amd64). CI's two runs did run E2E (passed both times) and the chaos suite on ubuntu-24.04.
 - CI `web` job: the Linux WebKit races are fixed (bug 3, then the screenshot and expired-session tests after the first
   CI run); `npm run e2e` passed every full run on Linux since (ci.md "Notes for the final step").
 - Page, after D-107: the continuation's answer can show below the next prompt, because a turn's transcript records
@@ -405,8 +521,8 @@ tests of `files.test.ts`; the causes and fixes are in "First GitHub CI run" abov
   move still reads "Interrupted"; that needs a marker from app/. If the old holder's final flush misses the cut
   turn's records, the next holder sends them after the `handoff` event and that interrupt marker shows as the
   owner's.
-- A1 sync: an upload round whose commit fails is not tried again until another local write or the hourly rescan
-  (docs/chaos/REPORT.md, open bugs).
+- `device.status` has no ack: one the router reads more than 1 s late makes it drop the next, and a warning that one
+  carried waits for the next warning change or the 60 s status tick (docs/chaos/REPORT.md, residual windows).
 - `deploy/test`'s dash variants run as the test's uid:gid, which assumes container uids are host uids (not rootless
   Docker or userns-remap; nothing here uses them).
 - Test doubles: `fakes.Storage` does not model `not_git_authority`, `feed_expired`, protected paths or a fold index.
@@ -486,3 +602,13 @@ After the first CI run:
   `e2e/test/demo-page.test.ts`; `e2e/test/unit/phone-tree.test.ts` (new).
 - contracts: stream.md, agents.md, DECISIONS.md.
 - docs: this report, ci.md, e2e.md, `docs/integration/demo/demo-loop-phone.webm` (re-recorded), docs/chaos/REPORT.md.
+
+After the second CI run:
+
+- app: `app/internal/sync/engine.go`, `upload.go`, `apply.go`, `syncer.go`, `storage.go`, `review.go`,
+  `harness_test.go`, `localfs_test.go`, `storage_test.go`, `retry_sync_test.go` (new);
+  `app/internal/runtime/engine/engine.go`, `presence.go`, `status_test.go` (new);
+  `app/internal/runtime/runner/setup_test.go`.
+- contracts: config.md §9 lists A1 among the users of `reconnect*` (its request retries, files-api.md §1, with full
+  jitter; its retry of a failed sync round, without).
+- docs: this report, docs/chaos/REPORT.md.

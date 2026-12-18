@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sort"
 	gosync "sync"
 	"sync/atomic"
@@ -12,16 +13,22 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// opTimeout bounds one background router operation; the Storage client retries inside it, and an
-// operation that runs out is retried by the engine with a new idempotency key (CR-39 covers the
-// unknown outcome).
+// opTimeout bounds one background router operation; the Storage client retries inside it. A round
+// that failed with a retryable error, ran out of time or lost its caller scans again what it took
+// after the backoff (scanRound); a commit it sends again unchanged keeps its idempotency key, and
+// CR-39 covers one that changed.
 const opTimeout = 2 * time.Minute
 
 // rootPollInterval is how often a missing space root is looked for again.
 const rootPollInterval = 5 * time.Second
 
-// task is work run on the engine goroutine.
-type task struct{ fn func(ctx context.Context) }
+// task is work run on the engine goroutine. A first task (a call the runtime or the owner waits
+// on, a reconnect, a lease loss) ends a running retry round and goes before the next one
+// (retryRound).
+type task struct {
+	fn    func(ctx context.Context)
+	first bool
+}
 
 // engine syncs one space. One goroutine owns the local tree, the records and the meta; the other
 // methods only post work to it or read the status fields guarded by mu.
@@ -64,10 +71,20 @@ type engine struct {
 	retryAt     time.Time
 	deferAt     time.Time
 	backoff     time.Duration
-	pending     []change
+	// hinted: the backoff is the router's retryAfterMs, which a reconnect does not end.
+	hinted bool
+	// pullsOn: the failed round got past its pull, so its backoff holds its retry, not the pulls.
+	pullsOn bool
+	pending []change
 	// movePuts are the content ids the upload round being committed puts: its deletes of the same
 	// content are moves and stay out of the guard window (CR-35); nil outside upload.
 	movePuts map[string]bool
+	// unsure is the last commit a retryable failure left with an unknown outcome (the router may
+	// have applied it); a commit with the same changes reuses its idempotency key until the pull
+	// moves on.
+	unsure sentCommit
+	// runCtx is the context of the engine goroutine: it ends with Stop.
+	runCtx context.Context
 	// first are the paths a running Flush commits first (CR-7); nil otherwise.
 	first []string
 	// noSpace are the waiting remote versions whose last write failed on a full disk.
@@ -91,6 +108,13 @@ type engine struct {
 	paused     string
 	appliedCh  chan struct{}
 	st         statusData
+	// While a retry round runs (retryRound): retryCut ends it, retryWaits ends the Storage client's
+	// waits between the failed attempts of an operation in it. pulled: the running round got past
+	// its pull, which read the feed up to pulledTo.
+	retryCut   context.CancelCauseFunc
+	retryWaits context.CancelFunc
+	pulled     bool
+	pulledTo   int64
 }
 
 func newEngine(s *Syncer, ns, root string) *engine {
@@ -120,17 +144,35 @@ func (e *engine) signal() {
 }
 
 // post queues fn on the engine goroutine. Never blocks.
-func (e *engine) post(fn func(ctx context.Context)) {
+func (e *engine) post(fn func(ctx context.Context)) { e.enqueue(task{fn: fn}) }
+
+// postFirst is post for a task a retry round gives way to: it ends a running one.
+func (e *engine) postFirst(fn func(ctx context.Context)) { e.enqueue(task{fn: fn, first: true}) }
+
+func (e *engine) enqueue(t task) {
 	e.mu.Lock()
-	e.queue = append(e.queue, task{fn: fn})
+	e.queue = append(e.queue, t)
+	if t.first && e.retryCut != nil {
+		e.retryCut(errGiveWay)
+	}
 	e.mu.Unlock()
 	e.signal()
 }
 
 // call runs fn on the engine goroutine and waits for it; fn's context ends with ctx or Stop.
 func (e *engine) call(ctx context.Context, fn func(ctx context.Context) error) error {
+	return e.callAs(ctx, false, fn)
+}
+
+// callFirst is call for what the runtime and the owner wait on (Flush, Rescan, Apply, a review
+// decision): a retry round gives way to it.
+func (e *engine) callFirst(ctx context.Context, fn func(ctx context.Context) error) error {
+	return e.callAs(ctx, true, fn)
+}
+
+func (e *engine) callAs(ctx context.Context, first bool, fn func(ctx context.Context) error) error {
 	res := make(chan error, 1)
-	e.post(func(run context.Context) {
+	e.enqueue(task{first: first, fn: func(run context.Context) {
 		if err := ctx.Err(); err != nil {
 			res <- err
 			return
@@ -144,7 +186,7 @@ func (e *engine) call(ctx context.Context, fn func(ctx context.Context) error) e
 		e.persist()
 		e.publish()
 		res <- err
-	})
+	}})
 	select {
 	case err := <-res:
 		return err
@@ -171,6 +213,7 @@ func (e *engine) takeQueue() []task {
 // run is the engine goroutine.
 func (e *engine) run(ctx context.Context, ready chan<- struct{}) {
 	defer close(e.done)
+	e.runCtx = ctx
 	e.init()
 	close(ready)
 	timer := e.clock().NewTimer(time.Hour)
@@ -240,12 +283,98 @@ func (e *engine) shutdown() {
 	e.publish()
 }
 
-// work runs whatever background work is due.
+// work runs whatever background work is due: a round, or after a failed one its retry
+// (retryRound) once the backoff passed. A failed upload backs off its retry, not the pulls: while
+// it waits, a pull that came due (a sync.head, WaitApplied) runs at once, as when nothing failed.
 func (e *engine) work(ctx context.Context) {
-	if e.pausedReason() != "" || e.clock().Now().Before(e.retryAt) {
+	switch {
+	case e.pausedReason() != "":
+	case e.clock().Now().Before(e.retryTime()):
+		if e.pullsOn && e.pullDue() {
+			if err := e.step(ctx, stepPull); err != nil {
+				e.noteResult(err)
+			}
+		}
+	case e.backoff > 0:
+		e.retryRound(ctx)
+	default:
+		e.noteResult(e.step(ctx, stepBackground))
+	}
+}
+
+// errGiveWay is the cause that ends a retry round for a first task or a WaitApplied.
+var errGiveWay = errors.New("sync: the retry gives way")
+
+// retryRound is the background round after a failed one. It may fail again and again (a router
+// away, a 5xx on one commit) while the runtime and the owner wait on the engine, so it gives way:
+// a first task (Flush, Rescan, Apply, a review decision, a reconnect, a lease loss) ends it, and
+// so does a WaitApplied for a head it did not pull; it runs again right after, its triggers given
+// back (scanRound) and its backoff as it was. A sync.head ends the Storage client's waits between
+// failed attempts in its upload, which then fails as at opTimeout, and the pull runs in the
+// backoff (work). An attempt in progress (a slow upload) runs on for a sync.head.
+func (e *engine) retryRound(ctx context.Context) {
+	rctx, cut := context.WithCancelCause(ctx)
+	defer cut(nil)
+	waits, endWaits := context.WithCancel(context.Background())
+	defer endWaits()
+	e.mu.Lock()
+	if slices.ContainsFunc(e.queue, func(t task) bool { return t.first }) {
+		e.mu.Unlock()
+		return // queued after the loop took its tasks: it runs first
+	}
+	e.retryCut, e.retryWaits, e.pulled = cut, endWaits, false
+	e.mu.Unlock()
+	err := e.step(withRetryWaits(rctx, waits), stepBackground)
+	e.mu.Lock()
+	e.retryCut, e.retryWaits = nil, nil
+	e.mu.Unlock()
+	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(rctx), errGiveWay) {
 		return
 	}
-	e.noteResult(e.step(ctx, stepBackground))
+	e.noteResult(err)
+}
+
+func (e *engine) setPulled(v bool) {
+	e.mu.Lock()
+	e.pulled = v
+	e.mu.Unlock()
+}
+
+// pastPull marks the round past its pull. In a retry round, a head noted during the pull that the
+// pull did not reach ends the Storage client's waits, as a sync.head after it does (pullWaits).
+func (e *engine) pastPull() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.pulled, e.pulledTo = true, e.feedPos
+	if e.head > e.feedPos && e.retryWaits != nil {
+		e.retryWaits()
+	}
+}
+
+// pullWaits is the sync.head's part in a retry round past its pull: see retryRound.
+func (e *engine) pullWaits() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.pulled && e.retryWaits != nil {
+		e.retryWaits()
+	}
+}
+
+// retryTime is when the round after a failed one may run: once the backoff ended and, while the
+// watcher's paths wait for their debounce, with them. A late edit the watcher reports after a wake
+// keeps its debounce then, as when no round failed: time for a loss notice to come first (state.md
+// §8.2).
+func (e *engine) retryTime() time.Time {
+	at := e.retryAt
+	if e.backoff == 0 {
+		return at
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if (len(e.dirty) > 0 || e.dirtyAll) && e.debounceAt.After(at) {
+		at = e.debounceAt
+	}
+	return at
 }
 
 type stepKind int
@@ -254,10 +383,18 @@ const (
 	stepBackground stepKind = iota
 	stepFlush
 	stepRescan
+	stepPull // a pull during the backoff after a failed upload (work)
 )
 
-// step is one round: root check, initial materialization, pull, scan and upload.
+// step is one round: root check, initial materialization, pull, scan and upload; stepPull ends
+// after the pull. A Flush or Rescan makes the full scan due first, so one that fails before its
+// scan leaves it to the round after the backoff (changes the watcher did not report too).
 func (e *engine) step(ctx context.Context, kind stepKind) error {
+	explicit := kind == stepFlush || kind == stepRescan
+	if explicit {
+		e.fullDue = true
+	}
+	e.setPulled(false)
 	if err := e.ensureRoot(); err != nil {
 		return err
 	}
@@ -274,10 +411,14 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 			return err
 		}
 	}
-	if e.pullDue() || kind != stepBackground {
+	if e.pullDue() || explicit {
 		if err := e.pull(ctx); err != nil {
 			return err
 		}
+	}
+	e.pastPull()
+	if kind == stepPull {
+		return nil
 	}
 	if e.welcomeScan {
 		if !e.s.id.known() {
@@ -286,19 +427,65 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 		e.welcomeScan, e.fullDue = false, true
 	}
 	now := e.clock().Now()
-	full := kind != stepBackground || e.fullDue || !now.Before(e.rescanAt)
+	full := explicit || e.fullDue || !now.Before(e.rescanAt)
 	if full {
 		e.takeDirty(true)
 		e.fullDue = false
 		e.rescanAt = now.Add(e.s.opts.FullRescanInterval)
-		return e.scanAndUpload(ctx, true, nil, kind)
+		return e.scanRound(ctx, true, nil, kind)
 	}
 	if dirty := e.takeDirty(false); len(dirty) > 0 || len(e.urgent) > 0 {
-		if err := e.scanAndUpload(ctx, false, dirty, kind); err != nil {
+		if err := e.scanRound(ctx, false, dirty, kind); err != nil {
 			return err
 		}
 	}
 	return e.maintainLocks(ctx)
+}
+
+// scanRound is scanAndUpload for a round that took its triggers: a full scan due, or the watcher's
+// paths and the urgent paths. When it fails in a way a later round may get past (retryable: in the
+// scan or in the upload), it gives them back for the round after the backoff, which scans again
+// what this one scanned, no more, and the paths of the changes it left uncommitted (pending): a
+// round that commits in several requests (a new git repository, over commitMaxChanges) may fail
+// after one went through, which made the new folders it walked known, and a scan of its own paths
+// no longer goes into them (walk). Its paths come back as the watcher reports them (all of them
+// for a full scan), so that round also waits for their debounce, as for a change made now: a
+// lease loss notice has the same time to come first (state.md §8.2). A retry round that gave way
+// gets them back as they were and runs again at once.
+func (e *engine) scanRound(ctx context.Context, full bool, dirty []string, kind stepKind) error {
+	var urgent []string
+	if !full {
+		for p := range e.urgent {
+			urgent = append(urgent, p)
+		}
+	}
+	err := e.scanAndUpload(ctx, full, dirty, kind)
+	if err == nil || !e.retryable(err) {
+		return err
+	}
+	e.fullDue = e.fullDue || full
+	for _, p := range urgent {
+		e.urgent[p] = true
+	}
+	back := slices.Clone(dirty)
+	for _, c := range e.pending {
+		back = append(back, c.name)
+	}
+	now := e.clock().Now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	switch {
+	case errors.Is(context.Cause(ctx), errGiveWay):
+		for _, p := range back {
+			e.dirty[p] = true
+		}
+		if len(back) > 0 && e.debounceAt.IsZero() {
+			e.debounceAt = now
+		}
+	case full || len(back) > 0:
+		e.noteDirty(back, full, now)
+	}
+	return err
 }
 
 // takeDirty returns the watcher's paths once the debounce passed (all: regardless). A lost-events
@@ -327,6 +514,13 @@ func (e *engine) takeDirty(all bool) []string {
 func (e *engine) notify(rel []string, all bool) {
 	now := e.clock().Now()
 	e.mu.Lock()
+	e.noteDirty(rel, all, now)
+	e.mu.Unlock()
+	e.signal()
+}
+
+// noteDirty notes the watcher's paths (all: everything) at now; the caller holds mu.
+func (e *engine) noteDirty(rel []string, all bool, now time.Time) {
 	for _, p := range rel {
 		e.dirty[p] = true
 	}
@@ -338,8 +532,6 @@ func (e *engine) notify(rel []string, all bool) {
 	}
 	// Trailing debounce, but never later than ten debounce periods after the first event.
 	e.debounceAt = minTime(now.Add(e.s.opts.FileSyncDebounce), e.dirtySince.Add(10*e.s.opts.FileSyncDebounce))
-	e.mu.Unlock()
-	e.signal()
 }
 
 // markDirty queues space paths for a scan without debounce.
@@ -360,6 +552,12 @@ func minTime(a, b time.Time) time.Time {
 // nextWake is when the loop has timed work next.
 func (e *engine) nextWake() time.Time {
 	now := e.clock().Now()
+	if e.pausedReason() != "" {
+		return now.Add(time.Hour) // work waits for Resume, which wakes the loop as posted calls do
+	}
+	if at := e.retryTime(); at.After(now) {
+		return at // work waits for it: an earlier wake (a debounce that passed) would spin
+	}
 	next := now.Add(time.Hour)
 	consider := func(t time.Time) {
 		if !t.IsZero() && t.Before(next) {
@@ -367,9 +565,6 @@ func (e *engine) nextWake() time.Time {
 		}
 	}
 	consider(e.rescanAt)
-	if !e.retryAt.IsZero() && e.retryAt.After(now) {
-		consider(e.retryAt)
-	}
 	e.mu.Lock()
 	if len(e.dirty) > 0 || e.dirtyAll {
 		consider(e.debounceAt)
@@ -378,7 +573,7 @@ func (e *engine) nextWake() time.Time {
 	if len(e.deferred) > 0 || len(e.urgentLater) > 0 {
 		consider(e.deferAt)
 	}
-	if (len(e.urgent) > 0 || len(e.refetch) > 0) && !now.Before(e.retryAt) && e.pausedReason() == "" && e.rootIssue == "" {
+	if (len(e.urgent) > 0 || len(e.refetch) > 0) && e.rootIssue == "" {
 		consider(now)
 	}
 	if e.rootIssue == "missing" {
@@ -395,16 +590,34 @@ func (e *engine) nextWake() time.Time {
 
 func (e *engine) routerOffset() time.Duration { return e.s.id.now().Sub(e.clock().Now()) }
 
-// noteResult records the outcome of a background round: errors back off, success clears them.
+// retryable reports whether a failed round, or a router operation in it, may succeed when done
+// again unchanged: an error the catalog marks retryable (files-api.md §3.2; a network failure is
+// unavailable) other than locked, which waits for its lock, or a context that ended while the
+// engine runs on: an operation that ran out of time, or a Flush or Rescan whose caller gave up (the
+// runtime's release and sleep budgets end with a cancel). Stop is not retried.
+func (e *engine) retryable(err error) bool {
+	var ce *contract.Error
+	switch {
+	case errors.As(err, &ce):
+		return ce.Retryable && ce.Code != contract.CodeLocked
+	case errors.Is(err, context.DeadlineExceeded):
+		return true
+	}
+	return errors.Is(err, context.Canceled) && e.runCtx != nil && e.runCtx.Err() == nil
+}
+
+// noteResult records the outcome of a round: errors back off, success clears them.
 func (e *engine) noteResult(err error) {
 	switch {
 	case err == nil:
-		e.backoff = 0
+		e.backoff, e.hinted, e.pullsOn = 0, false, false
 		e.retryAt = time.Time{}
 		e.setLastError(nil)
 	case errors.Is(err, errRootMissing):
 		e.retryAt = e.clock().Now().Add(rootPollInterval)
-	case errors.Is(err, context.Canceled), errors.Is(err, errLeaseLostPending):
+		e.pullsOn = false
+	case errors.Is(err, context.Canceled) && !e.retryable(err), errors.Is(err, errLeaseLostPending):
+		// Stop; a lease loss being handled wakes the loop once its conflict copies are made.
 	default:
 		if e.backoff == 0 {
 			e.backoff = contract.ReconnectBaseMs * time.Millisecond
@@ -412,12 +625,24 @@ func (e *engine) noteResult(err error) {
 			e.backoff = min(e.backoff*contract.ReconnectFactor, contract.ReconnectMaxMs*time.Millisecond)
 		}
 		var ce *contract.Error
-		if errors.As(err, &ce) && ce.RetryAfterMs > 0 {
+		e.hinted = errors.As(err, &ce) && ce.RetryAfterMs > 0
+		if e.hinted {
 			e.backoff = max(e.backoff, time.Duration(ce.RetryAfterMs)*time.Millisecond)
 		}
 		e.retryAt = e.clock().Now().Add(e.backoff)
+		e.mu.Lock()
+		e.pullsOn = e.pulled
+		e.mu.Unlock()
 		e.setLastError(err)
 		e.log.Warn("sync round failed", "err", err, "retryIn", e.backoff)
+	}
+}
+
+// reconnected ends the backoff of a failed round once the router connection is ready again: the
+// router answers now. A backoff of the router's retryAfterMs runs on.
+func (e *engine) reconnected() {
+	if e.backoff > 0 && !e.hinted {
+		e.retryAt = time.Time{}
 	}
 }
 
@@ -493,8 +718,8 @@ func (e *engine) setApplied(seq int64) {
 	e.mu.Unlock()
 }
 
-// noteHead is the sync.head hint.
-func (e *engine) noteHead(seq int64) {
+// noteHead is the sync.head hint; it reports whether seq is a newer head.
+func (e *engine) noteHead(seq int64) bool {
 	e.mu.Lock()
 	more := seq > e.head
 	if more {
@@ -504,10 +729,19 @@ func (e *engine) noteHead(seq int64) {
 	if more {
 		e.signal()
 	}
+	return more
 }
 
 func (e *engine) waitApplied(ctx context.Context, seq int64) error {
 	e.noteHead(seq)
+	e.mu.Lock()
+	if e.pulled && e.pulledTo < seq && e.retryCut != nil {
+		// A retry round past a pull that did not read seq would upload before it pulls seq. One
+		// whose pull read it runs on: a remote change that waits (deferred) holds the applied seq
+		// below seq, and the acquire calls again every second.
+		e.retryCut(errGiveWay)
+	}
+	e.mu.Unlock()
 	for {
 		e.mu.Lock()
 		applied, ch, full := e.applied, e.appliedCh, e.st.noSpace
@@ -584,6 +818,7 @@ func (e *engine) applyNow(ctx context.Context) (int64, error) {
 	if err := e.checkActive(); err != nil {
 		return 0, err
 	}
+	e.setPulled(false)
 	if err := e.ensureRoot(); err != nil {
 		return 0, err
 	}
@@ -633,7 +868,7 @@ func (e *engine) followUp(ctx context.Context, kind stepKind) error {
 		}
 	}
 	if len(e.urgent) > 0 {
-		return e.scanAndUpload(ctx, false, nil, kind)
+		return e.scanRound(ctx, false, nil, kind)
 	}
 	return nil
 }

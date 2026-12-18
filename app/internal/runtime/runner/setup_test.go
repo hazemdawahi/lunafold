@@ -171,7 +171,9 @@ func TestRunnerSetsUpToolsOnce(t *testing.T) {
 		cancel, done := g.run(t)
 		eventually(t, "ready", func() bool { return g.health(t).State == StateReady })
 		if !testAgent {
-			if !g.router.WaitFor(5*time.Second, func(ms []contract.Message) bool { return hasWarning(ms, contract.WarnToolInstallFailed) }) {
+			// The warning can miss the device.status of the welcome and come with the next one, which the
+			// engine sends deviceStatusMinIntervalMs plus its 1 s margin later.
+			if !g.router.WaitFor(10*time.Second, func(ms []contract.Message) bool { return hasWarning(ms, contract.WarnToolInstallFailed) }) {
 				t.Fatal("tool_install_failed not in device.status")
 			}
 			for want := 2; want <= 3; want++ {

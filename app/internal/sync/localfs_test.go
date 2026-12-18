@@ -283,12 +283,17 @@ func TestWatcherReportsChanges(t *testing.T) {
 			seen[r] = true
 		}
 		mu.Unlock()
-		got <- struct{}{}
+		select { // a wake-up for the wait below; one already queued does as well
+		case got <- struct{}{}:
+		default:
+		}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w.Close()
+	var closeOnce gosync.Once
+	closeWatcher := func() { closeOnce.Do(func() { w.Close() }) }
+	defer closeWatcher()
 	time.Sleep(200 * time.Millisecond) // FSEvents starts delivering shortly after the stream starts
 	if err := os.MkdirAll(filepath.Join(fs.root, "d/e"), 0o755); err != nil {
 		t.Fatal(err)
@@ -313,6 +318,11 @@ func TestWatcherReportsChanges(t *testing.T) {
 			t.Fatalf("no event for d/e/f.txt; seen %v", seen)
 		}
 	}
+	// The watcher goes on reporting (f.txt's write, …): stop it first. Close returns after its last
+	// callback, so every path it reported is checked and none is added while seen is read.
+	closeWatcher()
+	mu.Lock()
+	defer mu.Unlock()
 	for r := range seen {
 		if strings.HasPrefix(r, "/") || strings.HasPrefix(r, "..") {
 			t.Fatalf("non-relative path %q", r)

@@ -295,9 +295,9 @@ the same on both plans.
 | websocket | `wsMessageMaxBytes` | 1048576 | | L | all | DESIGN §8 (platform max 33554432) |
 | websocket | `wsMaxInFlight` | 8 | | L | A3 | unacked device→router messages |
 | websocket | `ackTimeoutMs` | 15000 | | L | A3, B1 | no ack → resend after reconnect |
-| websocket | `reconnectBaseMs` | 1000 | | L | A3, B2 | full-jitter backoff |
-| websocket | `reconnectFactor` | 2 | | L | A3, B2 | |
-| websocket | `reconnectMaxMs` | 30000 | | L | A3, B2 | |
+| websocket | `reconnectBaseMs` | 1000 | | L | A1, A3, B2 | full-jitter backoff (A1's retry of a failed sync round: no jitter) |
+| websocket | `reconnectFactor` | 2 | | L | A1, A3, B2 | |
+| websocket | `reconnectMaxMs` | 30000 | | L | A1, A3, B2 | |
 | websocket | `reconnectResetAfterMs` | 60000 | | L | A3, B2 | a connection that lived this long resets the backoff |
 | websocket | `viewerSocketsMax` | 32 | | L | B1 | per deployment; oldest closed with 4409 |
 | websocket | `viewerMaxSessionSubscriptions` | 64 | | L | B1 | `session.subscribe` per viewer socket; more → `rate_limited` |
