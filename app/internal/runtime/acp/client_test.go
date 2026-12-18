@@ -309,7 +309,9 @@ func TestLinesOver24MB(t *testing.T) {
 	h := &handler{}
 	c, ra := newRaw(t, h)
 	big := strings.Repeat("x", 25<<20)
+	wrote := make(chan struct{})
 	go func() {
+		defer close(wrote)
 		_, _ = ra.toClient.Write([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"` + big + `"},"futureField":{"kept":true}}}}` + "\n"))
 	}()
 	done := make(chan json.RawMessage, 1)
@@ -325,6 +327,9 @@ func TestLinesOver24MB(t *testing.T) {
 		t.Fatalf("req %v", req)
 	}
 	go func() {
+		// The update line goes first: the client handles lines in order, so the update reaches the handler
+		// before the response is delivered. Without this the two writers race and the response can win.
+		<-wrote
 		_, _ = ra.toClient.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"blob":"` + big + `"}}` + "\n"))
 	}()
 	res := <-done
