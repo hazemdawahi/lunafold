@@ -220,7 +220,7 @@ jobs:
           done
           docker buildx imagetools create \
             --annotation "index:org.opencontainers.image.source=https://github.com/hazemdawahi/lunafold" \
-            --annotation "index:org.opencontainers.image.description=Lunafold cloud machine: lunafold runner, Claude Code, the ACP adapter and document tools" \
+            --annotation "index:org.opencontainers.image.description=Lunafold cloud machine: lunafold runner and document tools; it installs Claude Code and the ACP adapter from npm at its first start" \
             --annotation "index:org.opencontainers.image.version=$VERSION" \
             --annotation "index:org.opencontainers.image.revision=$REVISION" \
             --tag "$IMAGE:$VERSION" \

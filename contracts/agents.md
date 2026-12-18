@@ -40,8 +40,9 @@ adapter may assume Claude.
   install scripts (`npm view`, 2026-12-16).
 - Laptop: `lunafold` installs it into `~/.lunafold/agents/claude-agent-acp/0.118.1/` with
   `npm install --prefix <dir> --omit=optional --ignore-scripts @agentclientprotocol/claude-agent-acp@0.118.1`
-  (`--omit=optional` skips the SDK's own ~313 MB `claude` binary). Machine: baked into the image the same way
-  (machine.md §1.1).
+  (`--omit=optional` skips the SDK's own ~313 MB `claude` binary). Machine: the image carries only the committed
+  lockfile (`machine/acp/`, DECISIONS.md D-110); the runner installs it from its first start on with `npm ci
+  --ignore-scripts --omit=optional` into `<LUNAFOLD_DATA>/acp/0.118.1/` (machine.md §1.7).
 - The Claude CLI is never the SDK's bundled one: `CLAUDE_CODE_EXECUTABLE` always points at the installed `claude`
   (laptop: `agents.claude.executable` or the first `claude` on `PATH`, resolved with `realpath`; machine: machine.md §1.7).
   Its version must be ≥ `claudeCodeMinVersion` (adapter requirement) or the runner refuses to start it
@@ -225,7 +226,8 @@ subagents sentence (handoff.md §11 rule 9).
 
 - The laptop reports `cliVersion`; the machine reads the primary laptop's `Device.claudeCodeVersion` (files-api.md §12)
   before starting an agent and uses that exact version (machine.md §1.7). If it cannot be installed, the runner uses
-  the image's version when ≥ `claudeCodeMinVersion` and reports `claude_version_skew`; below that → `install_failed`.
+  the version the image's lockfile pins when ≥ `claudeCodeMinVersion` and reports `claude_version_skew`; below that,
+  or when the pinned version cannot be installed either → `install_failed`.
 
 ## 4. TUI integration (plain `claude` in a laptop terminal)
 
@@ -321,8 +323,9 @@ Hooks installed and pointing at the current binary; `disableAllHooks` set (error
 | SHOULD | `tooling/machine-setup.sh` (the owner's `~/.lunafold/machine-setup.sh`) | runs once per content SHA-256 as user `luna`, cwd `/data`, timeout 15 min, log `/data/logs/machine-setup.log`; success marker `/data/state/machine-setup.<sha256>.done`; failure → warning `machine_setup_failed`, the runner continues |
 | COULD | Python tools (`pipx`/`uv tool` lists) | same pattern |
 
-The runner runs the tool setup once per start, in the background after the first config sync (machine.md §1.5): it
-never delays `hello` or grants, and it is skipped while `LUNAFOLD_ACP_AGENT_COMMAND` is set. Its npm calls and
+The runner runs the tool setup once per start, in the background after the first config sync and the start's first
+agent software install attempt (machine.md §1.5, §1.7: `claude` is on `PATH` once installed): it never delays `hello`
+or grants, and it is skipped while `LUNAFOLD_ACP_AGENT_COMMAND` is set. Its npm calls and
 `machine-setup.sh` get only `PATH` (the runner's, then `<LUNAFOLD_DATA>/npm-global/bin`), `HOME=/home/luna`, `LANG`
 when set, and for npm `npm_config_prefix` and `npm_config_cache=/home/luna/.npm`: no agent credential, no
 `LUNAFOLD_*` or `FLY_*` (sec-device F6). Go: an adapter that does tool setup implements the optional

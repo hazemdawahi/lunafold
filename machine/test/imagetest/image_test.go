@@ -136,7 +136,7 @@ func TestImageConfig(t *testing.T) {
 func TestToolsForAgents(t *testing.T) {
 	script := `
 cd /tmp
-echo "claude: $(claude --version)"
+echo "claude: $(command -v claude || echo none)"
 echo "python: $(command -v python)"
 python - <<'EOF'
 import importlib.metadata as md, json
@@ -161,10 +161,7 @@ echo "node: $(node -e '
 require("docx"); require("pptxgenjs");
 const v = (p) => JSON.parse(require("fs").readFileSync(require("path").join("/usr/local/lib/node", p, "package.json"))).version;
 process.stdout.write(v("docx") + " " + v("pptxgenjs"))')"
-echo "acp: $(node -p 'require("/opt/lunafold/acp/node_modules/@agentclientprotocol/claude-agent-acp/package.json").version')"
 echo "settings: $(jq -c . /etc/claude-code/managed-settings.json)"
-echo "arch: $(dpkg --print-architecture)"
-echo "claude packages: $(ls /opt/lunafold/claude-code/node_modules/@anthropic-ai | tr '\n' ' ')"
 `
 	out, err := sh(t, "luna", script)
 	if err != nil {
@@ -176,12 +173,11 @@ echo "claude packages: $(ls /opt/lunafold/claude-code/node_modules/@anthropic-ai
 			got[k] = v
 		}
 	}
-	claude := pinnedNpm(t, "claude-code", "@anthropic-ai/claude-code")
+	// Claude Code is not in the image: the runner installs it at the first start (TestFirstStartInstallsAgentSoftware).
 	expect := map[string]string{
-		"claude": claude + " (Claude Code)",
+		"claude": "none",
 		"python": "/opt/lunafold/venv/bin/python",
 		"node":   pinnedNpm(t, "npm-globals", "docx") + " " + pinnedNpm(t, "npm-globals", "pptxgenjs"),
-		"acp":    pinnedNpm(t, "acp", "@agentclientprotocol/claude-agent-acp"),
 	}
 	for k, want := range expect {
 		if got[k] != want {
@@ -194,11 +190,6 @@ echo "claude packages: $(ls /opt/lunafold/claude-code/node_modules/@anthropic-ai
 		if !strings.Contains(got[k], want) {
 			t.Errorf("%s: %q does not mention %q", k, got[k], want)
 		}
-	}
-	// Only this architecture's glibc build: the musl one (300+ MB) is skipped because the lockfile records libc.
-	cpu := map[string]string{"amd64": "x64", "arm64": "arm64"}[got["arch"]]
-	if want := "claude-code claude-code-linux-" + cpu + " "; got["claude packages"] != want {
-		t.Errorf("Claude Code packages %q, want %q", got["claude packages"], want)
 	}
 	var settings map[string]any
 	if err := json.Unmarshal([]byte(got["settings"]), &settings); err != nil || settings["cleanupPeriodDays"] != float64(3650) {
@@ -237,7 +228,8 @@ echo "luna: $(getent passwd luna)"
 echo "group: $(getent group luna)"
 getent passwd node >/dev/null && echo "node: present" || echo "node: absent"
 stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/state /data/logs /data/cache /data/claude \
-  /data/npm-global /opt/lunafold /opt/lunafold/venv /opt/lunafold/empty.npmrc /etc/claude-code \
+  /data/acp /data/npm-global /opt/lunafold /opt/lunafold/venv /opt/lunafold/empty.npmrc /opt/lunafold/claude-code \
+  /opt/lunafold/claude-code/package-lock.json /opt/lunafold/acp /opt/lunafold/acp/package-lock.json /etc/claude-code \
   /etc/claude-code/managed-settings.json /usr/local/bin/lunafold
 `)
 	if err != nil {
@@ -257,10 +249,15 @@ stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/sta
 		"stat: /data/logs root root 700",
 		"stat: /data/cache root root 700",
 		"stat: /data/claude root root 755",
+		"stat: /data/acp root root 755",
 		"stat: /data/npm-global luna luna 755",
 		"stat: /opt/lunafold root root 755",
 		"stat: /opt/lunafold/venv root root 755",
 		"stat: /opt/lunafold/empty.npmrc root root 444",
+		"stat: /opt/lunafold/claude-code root root 755",
+		"stat: /opt/lunafold/claude-code/package-lock.json root root 644",
+		"stat: /opt/lunafold/acp root root 755",
+		"stat: /opt/lunafold/acp/package-lock.json root root 644",
 		"stat: /etc/claude-code root root 755",
 		"stat: /etc/claude-code/managed-settings.json root root 644",
 		"stat: /usr/local/bin/lunafold root root 755",

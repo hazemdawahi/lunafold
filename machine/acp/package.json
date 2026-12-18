@@ -2,7 +2,7 @@
   "name": "lunafold-machine-acp",
   "version": "0.0.0",
   "private": true,
-  "description": "ACP adapter baked into the machine image at /opt/lunafold/acp (contracts/machine.md §1.1): npm ci --omit=optional --ignore-scripts",
+  "description": "ACP adapter the runner installs from this lockfile at the machine's first start into <LUNAFOLD_DATA>/acp/<version> (contracts/machine.md §1.7): npm ci --omit=optional --ignore-scripts",
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "0.118.1"
   }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -105,6 +106,23 @@ func TestWorkflowsAgreeOnTheImageDigest(t *testing.T) {
 		if name := filepath.Base(path); name != "release.yml" && strings.Contains(code(workflowLines(t, name)), "write-release-digests") {
 			t.Errorf("%s writes release-digests.json; release.yml is its only writer", name)
 		}
+	}
+}
+
+// The published index carries the image's own description: the image holds no Claude Code (DECISIONS.md D-110).
+func TestIndexDescriptionIsTheImages(t *testing.T) {
+	dockerfile, err := os.ReadFile(filepath.Join(machineDir, "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	label := regexp.MustCompile(`org\.opencontainers\.image\.description="([^"]+)"`).FindSubmatch(dockerfile)
+	if label == nil {
+		t.Fatal("machine/Dockerfile has no org.opencontainers.image.description label")
+	}
+	annotation := regexp.MustCompile(`--annotation "index:org\.opencontainers\.image\.description=([^"]+)"`)
+	found := annotation.FindAllStringSubmatch(code(workflowLines(t, "image.yml")), -1)
+	if len(found) != 1 || found[0][1] != string(label[1]) {
+		t.Errorf("image.yml annotates the index description %q, want the Dockerfile's label %q", found, label[1])
 	}
 }
 

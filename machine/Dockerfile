@@ -51,26 +51,18 @@ RUN python3 -m venv /opt/lunafold/venv \
       -r /opt/lunafold/requirements.txt
 
 # Every npm install uses a committed lockfile and npm ci, ignores npm user and global config, and runs no install
-# scripts except Claude Code's own install.cjs, which links its native binary (SEC-13). npm refuses /dev/null for
-# both --userconfig and --globalconfig ("double-loading config"), so the global one is an empty root-owned file
-# that root processes on the machine can use too.
+# scripts (SEC-13). npm refuses /dev/null for both --userconfig and --globalconfig ("double-loading config"), so the
+# global one is an empty root-owned file that root processes on the machine can use too.
 RUN install -d -m 0755 /opt/lunafold && install -m 0444 /dev/null /opt/lunafold/empty.npmrc
 ARG NPM_CI="npm ci --omit=dev --no-audit --no-fund --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc --ignore-scripts"
 
-# Claude Code 2.1.347 (the version paired with the adapter's SDK), reachable as /usr/local/bin/claude.
+# No Anthropic software in the image (DECISIONS.md D-110): only the lockfiles from which the runner installs Claude
+# Code 2.1.347 (the version paired with the adapter's SDK) and the ACP adapter onto /data at the machine's first
+# start, with the same npm ci (machine.md §1.7).
 COPY machine/claude-code/package.json machine/claude-code/package-lock.json /opt/lunafold/claude-code/
-RUN $NPM_CI --prefix /opt/lunafold/claude-code \
- && cd /opt/lunafold/claude-code/node_modules/@anthropic-ai/claude-code \
- && node install.cjs \
- && test "$(stat -c %s bin/claude.exe)" -gt 1000000 \
- && ln -s /opt/lunafold/claude-code/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude \
- && rm -rf /root/.npm
-
-# ACP adapter without the SDK's bundled claude (agents.md §2.1).
 COPY machine/acp/package.json machine/acp/package-lock.json /opt/lunafold/acp/
-RUN $NPM_CI --omit=optional --prefix /opt/lunafold/acp \
- && test -f /opt/lunafold/acp/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js \
- && rm -rf /root/.npm
+RUN chmod 0755 /opt/lunafold/claude-code /opt/lunafold/acp \
+ && chmod 0644 /opt/lunafold/claude-code/* /opt/lunafold/acp/*
 
 # docx and pptxgenjs for the document skills; /usr/local/lib/node is one of Node's global folders, so require()
 # finds them from any directory without NODE_PATH (which the agent environment allowlist drops).
@@ -90,7 +82,7 @@ RUN chmod 0755 /etc/claude-code && chmod 0644 /etc/claude-code/managed-settings.
 RUN userdel --remove node \
  && groupadd --gid 1000 luna \
  && useradd --uid 1000 --gid 1000 --create-home --home-dir /home/luna --shell /bin/bash luna \
- && install -d -m 0755 /data /data/claude /private /work /Users \
+ && install -d -m 0755 /data /data/claude /data/acp /private /work /Users \
  && install -d -m 0700 /data/state /data/logs /data/cache \
  && install -d -m 1777 /private/tmp \
  && install -d -o luna -g luna -m 0755 /data/npm-global
@@ -107,7 +99,7 @@ ARG LUNAFOLD_VERSION=0.0.0-dev
 ARG LUNAFOLD_REVISION=unknown
 LABEL org.opencontainers.image.source="https://github.com/hazemdawahi/lunafold" \
       org.opencontainers.image.title="lunafold-machine" \
-      org.opencontainers.image.description="Lunafold cloud machine: lunafold runner, Claude Code, the ACP adapter and document tools" \
+      org.opencontainers.image.description="Lunafold cloud machine: lunafold runner and document tools; it installs Claude Code and the ACP adapter from npm at its first start" \
       org.opencontainers.image.version="${LUNAFOLD_VERSION}" \
       org.opencontainers.image.revision="${LUNAFOLD_REVISION}" \
       dev.lunafold.claude-code-version="2.1.347" \

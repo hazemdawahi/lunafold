@@ -9,7 +9,7 @@ import { cloudflareSignIn, spendingLimits } from "./cloudflare.ts";
 import { installBinary } from "./binary.ts";
 import { alwaysUseHttps, checkRouterVersion, deployRouter, waitForRouter } from "./deploy.ts";
 import { commandOnPath, doctor, summary, wranglerLogout } from "./finish.ts";
-import { flyResources, flySecrets } from "./fly.ts";
+import { flyFirstStart, flyResources, flySecrets } from "./fly.ts";
 import { chooseFolder } from "./folder.ts";
 import { hooks, keychain, launchAgent, writeConfig } from "./laptop.ts";
 import { agentCredential, machineChoice } from "./machine-choice.ts";
@@ -62,6 +62,7 @@ export async function runInit(ctx: Ctx): Promise<void> {
       await writeConfig(ctx);
       await hooks(ctx);
       await launchAgent(ctx, { binaryChanged: binaryChanged || restart });
+      await flyFirstStart(ctx);
     };
     io.out.step("This Mac and the machine");
     await afterBootstrap(false);

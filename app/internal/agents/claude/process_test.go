@@ -117,6 +117,24 @@ func TestAgentEnvMachine(t *testing.T) {
 	}
 }
 
+// agents.md §2.1, machine.md §1.7: the image carries no adapter; the runner installs it on the data volume at
+// <LUNAFOLD_DATA>/acp/<claudeAgentAcpVersion>, where the machine adapter looks for it. The laptop keeps its own.
+func TestAdapterPrefix(t *testing.T) {
+	home := t.TempDir()
+	for role, want := range map[contract.DeviceKind]string{
+		contract.DeviceMachine: filepath.Join("/vol", "acp", contract.ClaudeAgentAcpVersion),
+		contract.DeviceLaptop:  filepath.Join(home, ".lunafold", "agents", "claude-agent-acp", contract.ClaudeAgentAcpVersion),
+	} {
+		a, err := New(Options{Role: role, Home: home, Executable: "/vol/claude/2.1.347/node_modules/.bin/claude", ToolDataDir: "/vol"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.opts.AdapterPrefix != want {
+			t.Errorf("%s: adapter prefix %q, want %q", role, a.opts.AdapterPrefix, want)
+		}
+	}
+}
+
 func TestSpawnWithTestCommand(t *testing.T) {
 	script := `echo "$CLAUDE_AGENT_ACP_PROTOCOL $CLAUDE_CODE_EXECUTABLE $PWD"; cat; echo to-log >&2`
 	argv, _ := json.Marshal([]string{"/bin/sh", "-c", script})

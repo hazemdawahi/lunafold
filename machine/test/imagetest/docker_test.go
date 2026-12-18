@@ -144,10 +144,35 @@ type runOpts struct {
 	script     string // when set, /bin/sh -c script runs instead of the image entrypoint
 }
 
+// claudeStandIn writes a stand-in for the claude CLI, which the image does not carry (DECISIONS.md D-110): with the
+// fake ACP agent nothing installs Claude Code, yet the runner asks claude for its version and auth status (agents.md
+// §3.6). Like E2E's (e2e/src/stubs.ts) it answers only those, so the real Claude Code never runs.
+func claudeStandIn(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "claude")
+	script := strings.ReplaceAll(`#!/bin/sh
+# Lunafold image tests: stand-in for the claude CLI (never the real one).
+case "$1" in
+  --version|-v) echo "VERSION (Claude Code)"; exit 0 ;;
+  auth) if [ "$2" = status ]; then
+      if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then m=oauth_token; elif [ -n "$ANTHROPIC_API_KEY" ]; then m=api_key; else m=claude.ai; fi
+      printf '{"loggedIn":true,"authMethod":"%s","apiProvider":"firstParty"}\n' "$m"; exit 0
+    fi ;;
+esac
+echo "lunafold image test: the claude stand-in refuses: $*" >&2
+exit 3
+`, "VERSION", pinnedNpm(t, "claude-code", "@anthropic-ai/claude-code"))
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 // startRunner starts the image's entrypoint (the real runner) detached, with a Fly-like environment that holds both
 // agent credentials and Fly variables, so the tests can check what reaches the agent. The agent command is the probe,
-// which reports and then runs the fake ACP agent: with LUNAFOLD_ACP_AGENT_COMMAND set the runner skips the Claude
-// Code alignment and the tool setup (machine.md §1.4), so no test installs anything.
+// which reports and then runs the fake ACP agent: with LUNAFOLD_ACP_AGENT_COMMAND set the runner skips the agent
+// software install and the tool setup (machine.md §1.4), so no test installs anything, and the stand-in claude is
+// /usr/local/bin/claude.
 func startRunner(t *testing.T, o runOpts) string {
 	t.Helper()
 	img := testImage(t)
@@ -190,6 +215,9 @@ func startRunner(t *testing.T, o runOpts) string {
 		} else {
 			env[k] = v
 		}
+	}
+	if _, ok := env["LUNAFOLD_ACP_AGENT_COMMAND"]; ok {
+		args = append(args, "-v", claudeStandIn(t)+":/usr/local/bin/claude:ro")
 	}
 	keys := make([]string, 0, len(env))
 	for k := range env {

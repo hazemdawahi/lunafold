@@ -63,7 +63,10 @@ func (r *runner) serve(ctx context.Context) error {
 			return fmt.Errorf("%w: %v", ErrStopped, err)
 		}
 	}
-	r.setUp(runCtx)
+	r.setUp(runCtx, ctx)
+	if ctx.Err() != nil {
+		return r.stop(stopNode, nodeDone, "shutdown")
+	}
 	r.health.set(StateReady)
 	r.log.Info("runner ready")
 
@@ -99,8 +102,9 @@ func (r *runner) startNode(ctx context.Context) (stop context.CancelFunc, done c
 	return stop, done
 }
 
-// setUp is step 2: mirror paths, sync, the agent config and shared classes, the Claude version.
-func (r *runner) setUp(ctx context.Context) {
+// setUp is step 2: mirror paths, sync, the agent config and shared classes, the Claude version. SIGTERM (stop) ends
+// its wait for the agent software, and a runner that is stopping does not rotate its token.
+func (r *runner) setUp(ctx, stop context.Context) {
 	if err := makeDirs(r.layoutNow(), r.pathRoot(), r.owner()); err != nil {
 		r.log.Error("mirror paths not created", "error", logsafe.Err(err))
 		r.log.Debug("mirror paths not created", "error", err.Error())
@@ -116,25 +120,37 @@ func (r *runner) setUp(ctx context.Context) {
 	} else {
 		r.setUpTools(ctx)
 	}
-	if err := r.versions.Prepare(ctx); err != nil {
+	if err := r.versions.Prepare(stop); err != nil && stop.Err() == nil {
 		r.log.Warn("claude code version not aligned", "code", string(contract.CodeOf(err)))
+	}
+	if stop.Err() != nil {
+		return
 	}
 	r.rotateToken(ctx)
 	r.n.Engine.RefreshStatus()
 }
 
 // setUpTools runs the agent's tool setup (agents.md §5) once per process, in the background after
-// the first agent config sync so it never delays hello or grants; never with the test agent.
+// the first agent config sync so it never delays hello or grants; never with the test agent. It
+// waits for the start's first agent software install attempt, so machine-setup.sh finds claude.
 func (r *runner) setUpTools(ctx context.Context) {
 	ts, ok := r.n.Adapter.(contract.ToolSetup)
 	if !ok || r.env.TestAgentCommand != nil {
 		return
 	}
 	n := r.n
+	tried := r.installTried
 	r.tools.Do(func() {
 		r.bg.Add(1)
 		go func() {
 			defer r.bg.Done()
+			if tried != nil {
+				select {
+				case <-tried:
+				case <-ctx.Done():
+					return
+				}
+			}
 			warns := ts.SetupTools(ctx)
 			r.mu.Lock()
 			r.toolWarns = warns

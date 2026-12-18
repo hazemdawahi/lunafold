@@ -2,7 +2,7 @@
   "name": "lunafold-machine-claude-code",
   "version": "0.0.0",
   "private": true,
-  "description": "Claude Code baked into the machine image at /opt/lunafold/claude-code (contracts/machine.md §1.1): npm ci --ignore-scripts, then only @anthropic-ai/claude-code's own install.cjs",
+  "description": "Claude Code the runner installs from this lockfile at the machine's first start into <LUNAFOLD_DATA>/claude/<version> (contracts/machine.md §1.7): npm ci --ignore-scripts, then only @anthropic-ai/claude-code's own install.cjs",
   "dependencies": {
     "@anthropic-ai/claude-code": "2.1.347"
   }

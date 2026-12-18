@@ -87,7 +87,7 @@ one.
 | `sync_timeout` | the new holder made no download progress towards `resumeFrom` for `handoffSyncStallMs` (handoff.md §2.2) | holder |
 | `agent_start_failed` | the agent process failed to start or exited during initialize, or a `tui` grant found no wrapper registered for the session | holder |
 | `agent_crashed` | the agent process exited during a turn and restarting it failed | holder |
-| `install_failed` | the machine could not install the required Claude Code version (machine.md §1.7) | machine |
+| `install_failed` | the machine could not install the ACP adapter or a usable Claude Code version (machine.md §1.7) | machine |
 | `create_failed` | a web `session.create` failed (`session.create_failed`) | router |
 | `internal` | anything else | router or holder |
 

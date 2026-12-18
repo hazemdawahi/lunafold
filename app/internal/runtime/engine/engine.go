@@ -107,6 +107,7 @@ type Engine struct {
 
 	mu        sync.Mutex
 	sessions  map[string]*session
+	creating  map[string]bool // session.create request ids being created
 	ctx       context.Context
 	awake     bool
 	draining  bool
@@ -136,7 +137,7 @@ func New(d Deps) *Engine {
 	if d.Settings == nil {
 		d.Settings = func() contract.Settings { return contract.Settings{} }
 	}
-	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, ctx: context.Background(), awake: true,
+	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, creating: map[string]bool{}, ctx: context.Background(), awake: true,
 		answered: map[string]bool{}, startedAt: d.Clock.Now(), kickReg: make(chan struct{}, 1), kickStat: make(chan struct{}, 1),
 		regSent: map[string]string{}, tuiTurns: map[string]bool{}, hookIns: map[string]*hookInput{}}
 	e.wrappers = newWrappers(e)

@@ -29,9 +29,14 @@ type Options struct {
 	// Logger defaults to JSON lines on stderr at LUNAFOLD_LOG_LEVEL (machine.md §1.8).
 	Logger     *slog.Logger
 	HTTPClient *http.Client
-	// ClaudeImageVersion is the image's `claude --version`; InstallClaude the npm install.
+	// ClaudeImageVersion is the Claude Code version the image's lockfile pins; InstallClaude npm-installs another
+	// version into a prefix; InstallLocked installs one of the image's lockfiles (claude-code or acp below
+	// ManifestDir, default /opt/lunafold) into a prefix; InstallRetry are the start's waits between attempts.
 	ClaudeImageVersion func(ctx context.Context) (string, error)
 	InstallClaude      func(ctx context.Context, version, prefix string) error
+	InstallLocked      func(ctx context.Context, pkg, prefix string) error
+	ManifestDir        string
+	InstallRetry       []time.Duration
 	// Chown gives new mirror directories to luna (default: when running as root).
 	Chown *bool
 	// Lchown sets owners (default os.Lchown); FlyDir is Fly's machine API directory (default /.fly).
@@ -65,6 +70,8 @@ type runner struct {
 	rebuild  chan struct{}
 	bg       sync.WaitGroup // tool setup
 	tools    sync.Once
+	// installTried is closed after the start's first install attempt (nil with the test agent).
+	installTried chan struct{}
 
 	base      base
 	mu        sync.Mutex
@@ -135,7 +142,61 @@ func Run(ctx context.Context, o Options) error {
 	if err := r.build(tok); err != nil {
 		return err
 	}
+	defer r.installAtStart(ctx)()
 	return r.serve(ctx)
+}
+
+// installAtStart installs the agent software in the background from the start on (machine.md §1.5), never with the
+// test agent; tool setup waits for its first attempt (installTried), and once it succeeds claude is linked on PATH.
+// The returned func stops it and waits.
+func (r *runner) installAtStart(ctx context.Context) (stop func()) {
+	if r.env.TestAgentCommand != nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	delays := r.o.InstallRetry
+	if len(delays) == 0 {
+		delays = bootRetry
+	}
+	v := r.versions
+	tried := make(chan struct{})
+	r.installTried = tried
+	go func() {
+		defer close(done)
+		v.boot(ctx, delays, func() { close(tried) }, func() {
+			r.linkClaude(v.pinnedExecutable(ctx))
+			r.node().Engine.RefreshStatus()
+		})
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+// linkClaude makes /usr/local/bin/claude a symlink to the pinned claude on the volume once it is installed, so the
+// agents' hooks and scripts and machine-setup.sh find claude on PATH as when the image carried it (machine.md §1.7).
+// Only as root on a cloud or own machine, never for the local runner.
+func (r *runner) linkClaude(exe string) {
+	if exe == "" || r.env.Provider == "local" || !r.chown() {
+		return
+	}
+	link := filepath.Join(r.pathRoot(), "usr", "local", "bin", "claude")
+	if cur, err := os.Readlink(link); err == nil && cur == exe {
+		return
+	}
+	tmp := link + ".lunafold-new"
+	_ = os.Remove(tmp)
+	err := os.Symlink(exe, tmp)
+	if err == nil {
+		err = os.Rename(tmp, link)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		r.log.Warn("claude not linked on PATH", "error", logsafe.Err(err))
+		r.log.Debug("claude not linked on PATH", "error", err.Error())
+	}
 }
 
 func (r *runner) stateDir() string { return filepath.Join(r.data, "state") }
@@ -150,8 +211,8 @@ func (r *runner) makeDataDirs() error {
 		uid, gid int
 	}{{r.data, 0o755, 0, 0}, {r.stateDir(), 0o700, 0, 0}, {filepath.Join(r.data, "cache"), 0o700, 0, 0},
 		{filepath.Join(r.data, "cache", "npm"), 0o700, 0, 0}, {filepath.Join(r.data, "claude"), 0o755, 0, 0},
-		{filepath.Join(r.data, "logs"), 0o700, 0, 0}, {filepath.Join(r.data, "logs", "agents"), 0o700, 0, 0},
-		{filepath.Join(r.data, "npm-global"), 0o755, LunaUID, LunaGID}} {
+		{filepath.Join(r.data, "acp"), 0o755, 0, 0}, {filepath.Join(r.data, "logs"), 0o700, 0, 0},
+		{filepath.Join(r.data, "logs", "agents"), 0o700, 0, 0}, {filepath.Join(r.data, "npm-global"), 0o755, LunaUID, LunaGID}} {
 		mkdir := os.Mkdir
 		if d.path == r.data {
 			mkdir = os.MkdirAll
@@ -231,17 +292,27 @@ func (r *runner) initLayout() error {
 	return nil
 }
 
-// newVersions aligns the agents' Claude Code (machine.md §1.7); never with the test agent (§1.4).
+// newVersions installs the agent software and aligns the agents' Claude Code (machine.md §1.7); never with the test
+// agent (§1.4).
 func (r *runner) newVersions() *claudeVersions {
+	manifests := r.o.ManifestDir
+	if manifests == "" {
+		manifests = manifestDir
+	}
 	image := r.o.ClaudeImageVersion
 	if image == nil {
-		image = imageClaudeVersion
+		image = pinnedClaudeVersion(manifests)
 	}
 	install := r.o.InstallClaude
 	if install == nil {
 		install = npmInstall(r.data)
 	}
-	return &claudeVersions{dir: filepath.Join(r.data, "claude"), image: image, install: install, primary: r.primaryVersion,
+	locked := r.o.InstallLocked
+	if locked == nil {
+		locked = npmLocked(r.data, manifests)
+	}
+	return &claudeVersions{dir: filepath.Join(r.data, "claude"), acpDir: filepath.Join(r.data, "acp"), manifests: manifests,
+		image: image, install: install, installLocked: locked, primary: r.primaryVersion,
 		timeout: time.Duration(contract.ClaudeInstallTimeoutMs) * time.Millisecond, log: r.log.With("component", "claude"),
 		skip: r.env.TestAgentCommand != nil}
 }
@@ -268,7 +339,7 @@ func (r *runner) build(tok *tokens) error {
 	var n *node.Node
 	var err error
 	n, err = node.New(node.Config{Role: contract.DeviceMachine, Version: o.Version, RouterURL: r.env.RouterURL, Components: o.Components, AgentHome: agentHome,
-		Owner: r.fileOwner(),
+		Owner: r.fileOwner(), Executable: r.versions.pinnedExecutable(context.Background()),
 		Token: tok.get, OnUnauthorized: tok.onUnauthorized, Secrets: secretValues, StateDir: r.stateDir(),
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
 		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP}, Spaces: r.spaces, Spawn: r.spawn,
@@ -346,12 +417,17 @@ func (r *runner) spawn(o contract.SpawnOptions) (contract.SpawnOptions, error) {
 	return o, nil
 }
 
-// primaryVersion reads the primary laptop's Device.claudeCodeVersion (machine.md §1.7).
+// primaryVersion reads the primary laptop's Device.claudeCodeVersion (machine.md §1.7): "" when it reports none, an
+// error while the device list is unknown (it always holds this machine).
 func (r *runner) primaryVersion(ctx context.Context) (string, error) {
-	for _, d := range r.n.Devices(ctx) {
+	devices := r.n.Devices(ctx)
+	for _, d := range devices {
 		if d.Kind == contract.DeviceLaptop && d.Primary && d.ClaudeCodeVersion != nil {
 			return *d.ClaudeCodeVersion, nil
 		}
+	}
+	if len(devices) == 0 {
+		return "", errors.New("runner: the device list is unknown")
 	}
 	return "", nil
 }

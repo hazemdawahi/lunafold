@@ -74,7 +74,7 @@ kill $d`)
 			t.Errorf("agent cannot write %s: %q", dir, rep.Writable[dir])
 		}
 	}
-	for _, dir := range []string{"/work", "/Users", "/data", "/data/claude", "/opt/lunafold", "/opt/lunafold/venv", "/usr/local/bin", "/usr/local/lib/node", "/etc/claude-code"} {
+	for _, dir := range []string{"/work", "/Users", "/data", "/data/claude", "/data/acp", "/opt/lunafold", "/opt/lunafold/venv", "/usr/local/bin", "/usr/local/lib/node", "/etc/claude-code"} {
 		if rep.Writable[dir] != "denied" {
 			t.Errorf("agent write to %s: %q, want denied", dir, rep.Writable[dir])
 		}
@@ -177,9 +177,9 @@ func TestEmptyDataVolume(t *testing.T) {
 	name := startRunner(t, runOpts{dockerArgs: []string{"--tmpfs", "/data:rw,mode=1777"}})
 	waitLog(t, name, logStarting, 30*time.Second)
 	out := mustDocker(t, "exec", name, "stat", "-c", "%n %U %a", "/data", "/data/state", "/data/cache", "/data/cache/npm",
-		"/data/claude", "/data/logs", "/data/logs/agents", "/data/npm-global")
+		"/data/claude", "/data/acp", "/data/logs", "/data/logs/agents", "/data/npm-global")
 	want := "/data root 755\n/data/state root 700\n/data/cache root 700\n/data/cache/npm root 700\n/data/claude root 755\n" +
-		"/data/logs root 700\n/data/logs/agents root 700\n/data/npm-global luna 755"
+		"/data/acp root 755\n/data/logs root 700\n/data/logs/agents root 700\n/data/npm-global luna 755"
 	if strings.TrimSpace(out) != want {
 		t.Errorf("layout on an empty volume:\n%s\nwant\n%s", out, want)
 	}

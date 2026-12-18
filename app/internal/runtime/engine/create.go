@@ -74,6 +74,11 @@ func (e *Engine) onCreate(_ context.Context, m *contract.SessionCreateMsg) (any,
 		go e.createFailed(m, contract.Errorf(contract.CodeModeNotAllowed, "agent mode %q is not allowed from the web on this laptop", *m.AgentModeID))
 		return nil, nil
 	}
+	if e.creatingNow(m.RequestID) {
+		// A repeat (lost ack, reconnect) while this request is still being created, for example while the
+		// machine installs its agent software: the first attempt's register or create_failed answers it.
+		return nil, nil
+	}
 	rec, err := e.loadCreate(m.RequestID)
 	if err != nil {
 		return nil, contract.NewError(contract.CodeInternal, "state dir: "+err.Error())
@@ -83,19 +88,35 @@ func (e *Engine) onCreate(_ context.Context, m *contract.SessionCreateMsg) (any,
 		return nil, nil
 	}
 	e.mu.Lock()
-	if _, busy := e.sessions[m.RequestID]; busy {
+	if _, busy := e.sessions[m.RequestID]; busy || e.creating[m.RequestID] {
 		e.mu.Unlock()
 		return nil, nil
 	}
-	e.mu.Unlock()
 	if rec != nil {
+		e.mu.Unlock()
 		// Crashed between storing the request and session/new: the agent may have created a
 		// session we cannot identify; refuse rather than risk a second one.
 		go e.createFailed(m, contract.NewError(contract.CodeCreateFailed, "an earlier attempt of this request was interrupted"))
 		return nil, nil
 	}
-	go e.create(m)
+	e.creating[m.RequestID] = true
+	e.mu.Unlock()
+	go func() {
+		defer func() {
+			e.mu.Lock()
+			delete(e.creating, m.RequestID)
+			e.mu.Unlock()
+		}()
+		e.create(m)
+	}()
 	return nil, nil
+}
+
+// creatingNow reports whether session.create requestID is being created by this process.
+func (e *Engine) creatingNow(requestID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.creating[requestID]
 }
 
 func (e *Engine) createFailed(m *contract.SessionCreateMsg, err error) {
@@ -141,6 +162,13 @@ func (e *Engine) create(m *contract.SessionCreateMsg) {
 	lease.SessionID = m.RequestID
 	if !e.d.Leases.Grant(lease) {
 		return
+	}
+	// Step A4 on the machine: the agent software is installed before the adapter starts (machine.md §1.7).
+	if e.d.Prepare != nil {
+		if err := e.d.Prepare(ctx); err != nil {
+			e.createFailed(m, err)
+			return
+		}
 	}
 	rec := createRecord{RequestID: m.RequestID, SpaceID: m.SpaceID, Cwd: m.Cwd}
 	if err := e.saveCreate(rec); err != nil {

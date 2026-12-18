@@ -20,16 +20,16 @@ integration: docs/integration/decisions-machine.md.
   (SEC-13). npm globals `docx` and `pptxgenjs` (versions pinned and recorded by C1) from a committed lockfile, found by
   agents through a `/usr/local/lib/node` symlink (the agent environment drops `NODE_PATH`, agents.md §2.2). OCR is
   COULD.
-- Supply chain (SEC-13): every npm install in the build is `npm ci --ignore-scripts` from a committed lockfile written
-  by the image's npm major (npm 11 records `libc`, so no musl builds are installed); GitHub Actions are pinned to
-  commit SHAs; base-image digest bumps arrive by pull request.
-- Claude Code 2.1.347 (the version paired with the adapter's SDK; ≥ `claudeCodeMinVersion`): `npm ci --ignore-scripts`
-  into `/opt/lunafold/claude-code` from a committed lockfile, then only the package's own `install.cjs` (it places the
-  native binary for this architecture), and a symlink `/usr/local/bin/claude`. `ENV DISABLE_UPDATES=1
-  DISABLE_AUTOUPDATER=1`. The runner may install another version at runtime (§1.7).
-- ACP adapter: `@agentclientprotocol/claude-agent-acp@0.118.1` (agents.md §2.1) in `/opt/lunafold/acp` from a committed
-  `package.json` and lockfile: `npm ci --prefix /opt/lunafold/acp --omit=optional --ignore-scripts`; entry
-  `/opt/lunafold/acp/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js`.
+- Supply chain (SEC-13): every npm install in the build, and the runner's installs from the image's lockfiles (§1.7),
+  is `npm ci --ignore-scripts` from a committed lockfile written by the image's npm major (npm 11 records `libc`, so no
+  musl builds are installed); GitHub Actions are pinned to commit SHAs; base-image digest bumps arrive by pull request.
+- **No Anthropic software in the image** (DECISIONS.md D-110): neither Claude Code nor the ACP adapter, whose tree
+  holds the Claude Agent SDK (both "SEE LICENSE IN README.md"), and no `claude` (the runner links
+  `/usr/local/bin/claude` once it has installed one, §1.7). The image carries only their
+  committed `package.json` and lockfile (root, 0644, in root 0755 directories), from which the runner installs them
+  onto the volume from its first start on (§1.7): `/opt/lunafold/claude-code/` pins Claude Code 2.1.347 (the version
+  paired with the adapter's SDK; ≥ `claudeCodeMinVersion`), `/opt/lunafold/acp/` the ACP adapter
+  `@agentclientprotocol/claude-agent-acp@0.118.1` (agents.md §2.1). `ENV DISABLE_UPDATES=1 DISABLE_AUTOUPDATER=1`.
 - `lunafold` binary at `/usr/local/bin/lunafold` (0755), a static `CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH` build of
   `app/cmd/lunafold` with `-trimpath -ldflags "-s -w -X main.version=<version>"`: build arg `LUNAFOLD_BINARY=source`
   compiles it in a `--platform=$BUILDPLATFORM` Go 1.27.5 stage (release builds, `image.yml`; flags in
@@ -40,11 +40,12 @@ integration: docs/integration/decisions-machine.md.
   sweep must not delete synced state on the machine).
 - Labels: `org.opencontainers.image.source=https://github.com/hazemdawahi/lunafold`, `org.opencontainers.image.version`
   (build arg `LUNAFOLD_VERSION`), `org.opencontainers.image.revision` (`LUNAFOLD_REVISION`),
-  `dev.lunafold.claude-code-version`, `dev.lunafold.acp-adapter-version`.
-- Platforms `linux/amd64` (required by Fly) and `linux/arm64` (own machines, local E2E). Expected size 1.5–2 GB
-  uncompressed (measured 1.95 GB for linux/arm64 with the real runner, 0.66 GB compressed; Fly rootfs limit 8 GB). Tags: `:<lunafold version>` (semver, same as the npm package
-  and the Go binary) on the multi-arch index, plus the digest. Setup always deploys an exact version **and its index
-  digest**: Fly config and compose reference `ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<digest>`
+  `dev.lunafold.claude-code-version`, `dev.lunafold.acp-adapter-version` (the versions the runner installs, §1.7).
+- Platforms `linux/amd64` (required by Fly) and `linux/arm64` (own machines, local E2E). Expected size about 1.5 GB
+  uncompressed (measured 1.51 GB for linux/arm64 with the real runner, 0.48 GB compressed; 1.94 GB and 0.66 GB with
+  Claude Code and the adapter inside; Fly rootfs limit 8 GB). Tags: `:<lunafold version>` (semver, same as the npm
+  package and the Go binary) on the multi-arch index, plus the digest. Setup always deploys an exact version **and its
+  index digest**: Fly config and compose reference `ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<digest>`
   (`MACHINE_IMAGE_REF`, `contracts/ts/src/machine-provider.ts`), with the digest taken from the npm package's
   `release-digests.json` (architecture.md §4.2, SEC-13). `image.yml` builds, tests, pushes and attests the image and
   outputs the index digest; `release.yml` is the only writer of `release-digests.json`. A manual rebuild
@@ -84,16 +85,17 @@ integration: docs/integration/decisions-machine.md.
   0755), `<LUNAFOLD_DATA>/npm-global`, `/private/tmp` (created with mode 1777 for `CLAUDE_CODE_TMPDIR=/private/tmp` in
   mirror mode, agents.md §2.2). `/work` and `/Users` are created in the image root:root 0755, so an agent cannot replace
   a space root below them (sec-device F1).
-- `/data` layout (a disposable cache: losing it costs only a re-sync). A Fly volume starts empty (Docker named volumes
-  copy the image's `/data` once), so the runner creates every directory below and resets its owner and mode at every
-  start, before it reads anything from `/data`:
+- `/data` layout (a disposable cache: losing it costs only a re-sync and a new install of the agent software, §1.7). A
+  Fly volume starts empty (Docker named volumes copy the image's `/data` once), so the runner creates every directory
+  below and resets its owner and mode at every start, before it reads anything from `/data`:
 
 | Path | Owner, mode | Content |
 |---|---|---|
 | `/data/` | root 0755 | |
 | `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json`, `machine-setup.<sha256>.done` markers |
-| `/data/cache/` | root 0700 | `blobs/<sha256>` local blob cache (LRU, at most `machineBlobCacheMaxPercent` of the volume), so a cold start re-materializes without re-downloading; `npm/` root's npm cache |
-| `/data/claude/` | root 0755 | `<version>/`: Claude Code versions installed at runtime (the newest `claudeVersionsKept` kept); readable and executable by `luna` |
+| `/data/cache/` | root 0700 | `blobs/<sha256>` local blob cache (LRU, at most `machineBlobCacheMaxPercent` of the volume), so a cold start re-materializes without re-downloading; `npm/claude-code/`, `npm/acp/` root's npm caches of the agent software installs, emptied after each install that succeeded (§1.7) |
+| `/data/claude/` | root 0755 | `<version>/`: Claude Code, the pinned version and laptop versions (§1.7; the newest `claudeVersionsKept`, the laptop's and the pinned one kept); `.lock`; readable and executable by `luna` |
+| `/data/acp/` | root 0755 | `<claudeAgentAcpVersion>/`: the ACP adapter (§1.7); `.lock`; readable by `luna` |
 | `/data/npm-global/` | luna 0755 | npm globals from the tool manifest (agents.md §5) |
 | `/data/logs/` | root 0700 | runner and agent logs (JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept); `agents/` (root 0700) agent stderr; `machine-setup.log` |
 
@@ -121,7 +123,7 @@ integration: docs/integration/decisions-machine.md.
 - Trees live on the machine's root filesystem, never behind a symlink (Linux `getcwd` returns the path without
   symlinks, so a symlinked tree could change the cwd Claude records, state.md §16). On Fly the rootfs is reset at every
   start, so a cold start re-materializes from `/data/cache/blobs` plus the change feed, the granted session's space
-  first. Space size on Fly is bounded by the 8 GB rootfs minus the image (1.5–2 GB) in v1; larger spaces need an own
+  first. Space size on Fly is bounded by the 8 GB rootfs minus the image (about 1.5 GB) in v1; larger spaces need an own
   machine (COULD: Fly `rootfs.size_gb`, beta). A space whose size exceeds `machineSpaceMaxPercent` of the free space of
   the filesystem holding the trees is not materialized: its sessions become `paused(space_too_large)` (CR-15). Fly caps
   disk throughput (16 MiB/s on shared-cpu-2x, rootfs and volume alike), so cold-start materialization time is an open
@@ -165,15 +167,18 @@ integration: docs/integration/decisions-machine.md.
 the agents' process groups). No `CMD`. Steps:
 
 1. Mark itself not dumpable, recreate the `/data` layout and lock `/.fly` (§1.2), read env, resolve the device token
-   (§1.4; enroll if needed), open `/v1/ws/device`, `hello {role: machine, pathMode, paths, capabilities: ["acp"],
-   agents}`.
+   (§1.4; enroll if needed), start installing the agent software in the background (§1.7: it does not delay `hello`
+   or grants), open `/v1/ws/device`, `hello {role: machine, pathMode, paths, capabilities: ["acp"], agents}`.
 2. Sync the agent namespace's `config` and `shared` classes and materialize the Claude config; then start the tool
-   setup (agents.md §5) in the background, once per start: it does not delay grants, and its warnings
-   (`tool_install_failed`, `machine_setup_failed`) go into `device.status`. The Claude Code version is aligned before
-   each agent start (§1.7).
+   setup (agents.md §5) in the background, once per start, after the start's first agent software install attempt
+   (so `machine-setup.sh` finds `claude`): it does not delay grants, and its warnings (`tool_install_failed`,
+   `machine_setup_failed`) go into `device.status`. Align the Claude Code version (§1.7; at a first start this waits
+   for the install), then rotate the token. The agent software is checked and the Claude Code version aligned before
+   each agent start, new sessions included (§1.7).
 3. Serve grants (handoff.md §2.2), `device.drain`, renewals, prompts.
 4. SIGTERM/SIGINT: release every lease within `machineStopTimeoutS` − 5 s (turns cut → continuation `{needed: true,
-   reason: shutdown}`), then exit 0.
+   reason: shutdown}`), then exit 0. An agent software install in progress stops at once (its npm run is killed and
+   nothing half installed is kept); a runner still in step 2 starts no install and does not rotate its token.
 
 ### 1.6 Idle exit
 
@@ -182,17 +187,54 @@ seconds, it sends `presence.sleeping {reason: shutdown}`; on `ack` it exits 0 (F
 machine stops and bills only storage); on `error machine_busy` it stays and starts counting again. Crashes (non-zero
 exit) are restarted by Fly up to `flyRestartMaxRetries` times.
 
-### 1.7 Claude Code version on the machine
+### 1.7 Agent software on the machine: the ACP adapter and Claude Code
 
-Before starting an agent the runner reads the primary laptop's `Device.claudeCodeVersion`. If that version is not the
-image's and not under `/data/claude/<version>/`, it runs (as root, SEC-13, environment `PATH`, `HOME=/root`,
-`npm_config_cache=<LUNAFOLD_DATA>/cache/npm`, never a secret) `npm install --prefix /data/claude/<version>
---registry=https://registry.npmjs.org/ --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc
-@anthropic-ai/claude-code@<version>` (install scripts allowed for `@anthropic-ai/claude-code` only, with
-`--allow-scripts=@anthropic-ai/claude-code` on npm ≥ 12; timeout `claudeInstallTimeoutMs`) and uses
-`/data/claude/<version>/node_modules/.bin/claude` as `CLAUDE_CODE_EXECUTABLE`. Failure → the image's version if ≥
-`claudeCodeMinVersion` with warning `claude_version_skew`, else `session.error {install_failed}`. Skipped while
+The runner installs both from npm onto the volume, as root (SEC-13), with the environment `PATH`, `HOME=/root`,
+`npm_config_cache=<LUNAFOLD_DATA>/cache/npm/<claude-code|acp>` (one cache per package, used only under that package's
+lock and emptied after each install that succeeded) and never a secret. Each install is bounded by
+`claudeInstallTimeoutMs`, and so, separately, is its wait for the lock. Nothing is installed while
 `LUNAFOLD_ACP_AGENT_COMMAND` is set (§1.4).
+
+- **From the image's lockfiles** (§1.1): the runner copies `package.json` and the lockfile into the new tree and runs
+  `npm ci --omit=dev --no-audit --no-fund --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc
+  --ignore-scripts [--omit=optional] --prefix <tree>`, which checks every package against the lockfile's integrity
+  hash: the adapter with `--omit=optional` (it skips the Agent SDK's own `claude` binaries) into
+  `/data/acp/<claudeAgentAcpVersion>/` (entry `node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js`), and
+  the pinned Claude Code into `/data/claude/<version>/`, after which only the package's own `install.cjs` runs (it
+  links this architecture's native binary).
+- **Complete trees**: a Claude Code tree's `node_modules/.bin/claude` must be a file over 1 MB (when npm skips the
+  native platform package, for a full disk, a failed download or an unsupported architecture, it still exits 0 and
+  leaves the package's stub of about 1 KB); an adapter tree must hold its entry.
+- **At start**: from step 1 of §1.5, in the background, without waiting for the router or a session, the runner
+  installs the adapter, then the pinned Claude Code; complete trees are kept, so later starts only look. While an
+  install fails (npm unreachable) it logs warning lines and tries again after 10 s, 30 s, 1 min, 2 min, then every
+  5 min, until both are in place or it stops. Then it removes other adapter versions, links `/usr/local/bin/claude` to
+  the pinned `claude` (as root on a cloud or own machine, so agents' hooks and scripts and `machine-setup.sh` find
+  `claude` on `PATH` as when the image carried it) and refreshes `device.status` (auth status, agents.md §3.6). On a
+  Fly machine setup starts the machine once for each image it deploys, so this first install happens during setup
+  (§3.3).
+- **Atomic and locked**: an install into `/data/claude` or `/data/acp` holds an exclusive `flock` on that directory's
+  `.lock` (root 0600), so the start, setup step 2, grants and new sessions of one runner, and runners sharing the
+  volume, wait for each other; it builds the tree in `.<name>.partial`, checks it (complete trees above), writes the
+  marker `.lunafold-install` last (`lockfile sha256:<hex>` of the lockfile, or `npm <package>@<version>`), and renames
+  the tree into place. Only a complete tree with its marker is used: leftovers of interrupted installs and deletes
+  (every `.<name>.partial`, removed whenever the lock is taken), trees without a marker (an older runner's) or with
+  missing files are removed and installed again, and so is a tree installed from another lockfile (a new image). A
+  tree is deleted by renaming it to its `.<name>.partial` first, so a kill during the delete leaves no tree.
+- **Before an agent starts** (handoff step A4, and a new session on the machine): the adapter must be installed. The
+  runner then reads the primary laptop's `Device.claudeCodeVersion` (agents.md §3.8). None, or the pinned version →
+  the pinned tree. Another version → a complete `/data/claude/<version>/`, or `npm install --prefix <tree>
+  --registry=https://registry.npmjs.org/ --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc
+  @anthropic-ai/claude-code@<version>` (install scripts allowed for `@anthropic-ai/claude-code` only, with
+  `--allow-scripts=@anthropic-ai/claude-code` on npm ≥ 12; atomic and locked as above). Failure → the pinned version
+  if ≥ `claudeCodeMinVersion`, with warning `claude_version_skew`; else, or when the adapter or the pinned version
+  cannot be installed either, `session.error {install_failed}` (`session.create_failed` with `install_failed` for a
+  new session). Once it knows the laptop's version (a device list without it leaves the trees alone) the runner
+  prunes `/data/claude`, unless an install holds the lock: the newest `claudeVersionsKept` versions, the laptop's and
+  the pinned one stay; earlier images' pins and older laptop versions go.
+- `CLAUDE_CODE_EXECUTABLE` is `/data/claude/<version>/node_modules/.bin/claude`; the machine adapter's own `claude`
+  (auth status) is the pinned one, so until it is installed the runner reports no agent auth status rather than
+  `kind: none`. Install failures are logged at `warn` without paths; npm's output only at `debug` (§1.8).
 
 ### 1.8 Health and logs
 
@@ -201,7 +243,11 @@ image's and not under `/data/claude/<version>/`, it runs (as root, SEC-13, envir
   `lunafold runner health` reads `<LUNAFOLD_DATA>/state/health.json` and exits 0 when `ts` is within 3 intervals and
   `routerConnected` is true, else 1 (no health file, unreadable, stale or disconnected). The Dockerfile uses it as
   `HEALTHCHECK --interval=10s --start-period=90s` (`runnerHealthIntervalMs`, `machineStartTimeoutMs`; own machines).
-- Logs: JSON lines on stdout/stderr (Fly log capture, `docker logs`), agent stderr under `/data/logs/agents/`.
+- Logs: JSON lines on stdout/stderr (Fly log capture, `docker logs`), agent stderr under `/data/logs/agents/`. Agent
+  software (§1.7): `info` "installed from the image's lockfile" and "claude code installed" `{package?, version,
+  durationMs}`, "agent software ready" `{durationMs}`, "install stopped" `{package, version}` (the runner stops);
+  `warn` "install failed" `{package, version, reason}` (the step and its cause) and "agent software not installed;
+  trying again" `{code, retryInMs}`.
 - **Logging rule** (SEC-24, also for B1): log the route or message id, status, timing and principal kind; never request
   bodies, prompt text, tokens or file paths at `info` (paths only at `debug`). `/data/logs` is root-owned 0700, and
   `machine-setup.log` never syncs.
@@ -301,6 +347,10 @@ per kind and run in the order they were asked for.
   (`POST /v1/apps/{app}/secrets {values}` → `version`) and `updateForSecrets(version, <pinned>)` (fresh config,
   `min_secrets_version: version` and `image` in one update, `skip_launch: true` when stopped). Setup's "already done"
   check compares the live machine's image, not its own state file.
+- First start (DECISIONS.md D-110): once the machine has its secrets and the laptop's LaunchAgent runs, setup calls
+  `start()` once for each image it deploys (new machine or new version; it records the image), so the machine's first
+  start installs the agent software (§1.7) during setup and not in the owner's first session. The runner stops the
+  machine after `idleExitS` without sessions (§1.6). A failed start is a warning; the next setup run tries again.
 - Stopping a running machine (image or secrets update): setup asks the router (`POST /v1/machine/stop` with its admin
   token: drain, then stop); when the router answers `409 machine_busy` or cannot be reached it calls the provider's
   `stop()` (SIGTERM: the runner hands running turns back with continuations, §1.5 step 4); then it waits for `stopped`.

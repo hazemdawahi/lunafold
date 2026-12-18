@@ -194,7 +194,7 @@ async function createVolumeAndMachine(ctx: Ctx, fly: SetupFly, f: FlyState, imag
       const { machineId } = await flyCall(ctx, () =>
         fly.createMachine({ region, size: DEFAULT_SIZE, image, env: { LUNAFOLD_ROUTER_URL: routerUrl(ctx) }, volumeId: vol }),
       );
-      io.out.success(`Machine lunafold-runner (${machineId}) with an encrypted ${sizeGb} GB volume in ${region}; it stays stopped until needed.`);
+      io.out.success(`Machine lunafold-runner (${machineId}) with an encrypted ${sizeGb} GB volume in ${region}; it stays stopped until setup starts it once at the end.`);
       return { machineId, region, image, volumeId, state: "stopped" };
     } catch (e) {
       if (!isCode(e, "machine_insufficient_capacity")) throw e;
@@ -297,6 +297,34 @@ export async function flyResources(ctx: Ctx): Promise<void> {
     const { token: deployToken } = await flyCall(ctx, () => fly.mintDeployToken({ expiryHours: DEFAULTS.flyTokenExpiryHours }));
     session.flyDeployToken = { token: deployToken, expiresAt: io.clock.now() + DEFAULTS.flyTokenExpiryHours * 3600_000 };
   }
+}
+
+/**
+ * machine.md §3.3, DECISIONS.md D-110: once the machine has its secrets and the laptop's LaunchAgent runs (the
+ * machine reads the laptop's Claude Code version), setup starts it once for each image it deploys. That first start
+ * downloads Claude Code and the ACP adapter from npm (machine.md §1.7) during setup instead of in the owner's first
+ * session; the runner stops the machine after `idleExitS` without sessions. A start that fails only warns: the next
+ * run tries again, and meanwhile the first session pays the download.
+ */
+export async function flyFirstStart(ctx: Ctx): Promise<void> {
+  const { io, state } = ctx;
+  if (state.machine?.provider !== "fly" || state.done.machineSecrets === undefined) return;
+  const f = need(state.fly, "Fly state");
+  const image = machineImage(ctx);
+  if (f.firstStartImage === image) return;
+  const token = await obtainFlyToken(ctx);
+  const fly = io.fly({ token, plan: f.plan, app: need(f.app, "Fly app"), machineId: need(f.machineId, "Fly machine id") });
+  try {
+    await flyCall(ctx, () => fly.start());
+  } catch (e) {
+    io.out.warn(`The machine did not start now (${(e as Error).message}); its first session downloads Claude Code instead.`);
+    return;
+  }
+  f.firstStartImage = image;
+  await persist(ctx);
+  io.out.success(
+    `Machine started once to download Claude Code and its ACP adapter from npm (about a minute); it stops by itself after ${DEFAULTS.idleExitS / 60} minutes without sessions.`,
+  );
 }
 
 /**

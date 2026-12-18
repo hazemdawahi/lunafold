@@ -46,7 +46,7 @@ type probeReport struct {
 // only the space roots the runner makes in them are luna's (sec-device F1).
 var writableProbeDirs = []string{
 	"/home/luna", "/private/tmp", "/data/npm-global",
-	"/work", "/Users", "/data", "/data/claude", "/opt/lunafold", "/opt/lunafold/venv", "/usr/local/bin", "/usr/local/lib/node",
+	"/work", "/Users", "/data", "/data/claude", "/data/acp", "/opt/lunafold", "/opt/lunafold/venv", "/usr/local/bin", "/usr/local/lib/node",
 	"/etc/claude-code",
 }
 

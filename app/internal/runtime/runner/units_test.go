@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -248,63 +249,92 @@ func (c fakeClock) NewTicker(d time.Duration) contract.Ticker {
 	return contract.SystemClock.NewTicker(d)
 }
 
+// machine.md §1.7: the machine runs the laptop's Claude Code version; the version the image's lockfile pins is
+// installed from that lockfile and is the fallback; every executable is an installed one under /data/claude.
 func TestClaudeVersionAlignment(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
-	want := "2.1.400"
-	installs := 0
-	install := func(_ context.Context, v, prefix string) error {
-		installs++
-		bin := filepath.Join(prefix, "node_modules", ".bin")
-		if err := os.MkdirAll(bin, 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"), 0o755)
+	tv := newTestVersions(t)
+	dir := tv.dir
+	want := ""
+	tv.primary = func(context.Context) (string, error) { return want, nil }
+	exe := func(v string) string { return filepath.Join(dir, v, "node_modules", ".bin", "claude") }
+
+	// Laptop version unknown: the pinned version, installed from the image's lockfile, with the adapter.
+	if err := tv.Prepare(ctx); err != nil || tv.executable() != exe("2.1.347") || tv.warnings() != nil {
+		t.Fatalf("unknown laptop version: %v %q %v", err, tv.executable(), tv.warnings())
 	}
-	cv := &claudeVersions{dir: dir, primary: func(context.Context) (string, error) { return want, nil },
-		image:   func(context.Context) (string, error) { return "2.1.347 (Claude Code)\n", nil },
-		install: install, timeout: time.Minute, log: slog.New(slog.DiscardHandler)}
+	if locked, versions := tv.counts(); locked["acp"] != 1 || locked["claude-code"] != 1 || len(versions) != 0 {
+		t.Fatalf("installs %v %v", locked, versions)
+	}
+	// The laptop runs the pinned version: nothing more to install.
+	want = "2.1.347"
+	if err := tv.Prepare(ctx); err != nil || tv.executable() != exe("2.1.347") {
+		t.Fatalf("pinned version: %v %q", err, tv.executable())
+	}
+
+	// Another version is installed next to it; the newest claudeVersionsKept stay, the pinned one always.
 	for _, v := range []string{"2.1.100", "2.1.200", "2.1.300"} {
-		if err := os.MkdirAll(filepath.Join(dir, v), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFile(t, filepath.Join(dir, v, installMarker), "npm @anthropic-ai/claude-code@"+v+"\n")
 	}
-	if err := cv.Prepare(ctx); err != nil {
+	want = "2.1.400"
+	if err := tv.Prepare(ctx); err != nil || tv.executable() != exe("2.1.400") || tv.warnings() != nil {
+		t.Fatalf("laptop version: %v %q %v", err, tv.executable(), tv.warnings())
+	}
+	if got := entryNames(t, dir); !slices.Equal(got, []string{".lock", "2.1.300", "2.1.347", "2.1.400"}) {
+		t.Fatalf("kept %v", got)
+	}
+	if err := tv.Prepare(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if cv.executable() != filepath.Join(dir, want, "node_modules", ".bin", "claude") || installs != 1 || cv.warnings() != nil {
-		t.Fatalf("installed: %q %d", cv.executable(), installs)
+	if locked, versions := tv.counts(); !slices.Equal(versions, []string{"2.1.400"}) || locked["claude-code"] != 1 || locked["acp"] != 1 {
+		t.Fatalf("a second prepare installed again: %v %v", locked, versions)
 	}
-	left, _ := os.ReadDir(dir)
-	if len(left) != contract.ClaudeVersionsKept || left[0].Name() != "2.1.200" {
-		t.Fatalf("pruned to %v", left)
-	}
-	if err := cv.Prepare(ctx); err != nil || installs != 1 {
-		t.Fatalf("second prepare reinstalled: %d", installs)
-	}
-	want = "2.1.347"
-	if err := cv.Prepare(ctx); err != nil || cv.executable() != "" {
-		t.Fatalf("image version: %q", cv.executable())
-	}
+
+	// The laptop's version cannot be installed: the pinned version with claude_version_skew, nothing half installed.
 	want = "2.1.500"
-	cv.install = func(context.Context, string, string) error { return errors.New("registry down") }
-	if err := cv.Prepare(ctx); err != nil || cv.executable() != "" || len(cv.warnings()) != 1 || cv.warnings()[0] != contract.WarnClaudeVersionSkew {
-		t.Fatalf("skew: %v %v", err, cv.warnings())
+	tv.install = func(_ context.Context, _ string, prefix string) error {
+		writeTestFile(t, filepath.Join(prefix, "node_modules", "half"), "x")
+		return errors.New("npm install: exit status 1")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "2.1.500")); !os.IsNotExist(err) {
-		t.Fatal("partial install kept")
+	if err := tv.Prepare(ctx); err != nil || tv.executable() != exe("2.1.347") || !slices.Equal(tv.warnings(), []contract.WarningCode{contract.WarnClaudeVersionSkew}) {
+		t.Fatalf("skew: %v %q %v", err, tv.executable(), tv.warnings())
 	}
-	old := &claudeVersions{dir: dir, primary: cv.primary, install: cv.install, timeout: time.Minute, log: cv.log,
-		image: func(context.Context) (string, error) { return "2.0.1", nil }}
-	if err := old.Prepare(ctx); !contract.IsCode(err, contract.CodeInstallFailed) {
-		t.Fatalf("old image: %v", err)
+	if got := entryNames(t, dir); slices.Contains(got, "2.1.500") || slices.ContainsFunc(got, func(n string) bool { return strings.HasSuffix(n, ".partial") }) {
+		t.Fatalf("a failed install left %v", got)
 	}
+	// An npm install that leaves no claude counts as failed.
+	tv.install = func(context.Context, string, string) error { return nil }
+	if err := tv.Prepare(ctx); err != nil || tv.executable() != exe("2.1.347") || len(tv.warnings()) != 1 {
+		t.Fatalf("install without claude: %v %q", err, tv.executable())
+	}
+	// A laptop version that is no version: the pinned one with the warning.
 	want = "1.0; rm -rf /"
-	if err := cv.Prepare(ctx); err != nil || len(cv.warnings()) != 1 {
+	if err := tv.Prepare(ctx); err != nil || tv.executable() != exe("2.1.347") || len(tv.warnings()) != 1 {
 		t.Fatalf("invalid version: %v", err)
 	}
-	unknown := &claudeVersions{primary: func(context.Context) (string, error) { return "", nil }}
-	if err := unknown.Prepare(ctx); err != nil || unknown.executable() != "" {
-		t.Fatal("unknown primary version")
+
+	// A pinned version older than claudeCodeMinVersion is no fallback.
+	old := newTestVersions(t)
+	old.primary = tv.primary
+	old.image = func(context.Context) (string, error) { return "2.0.1", nil }
+	old.install = tv.install
+	if err := old.Prepare(ctx); !contract.IsCode(err, contract.CodeInstallFailed) {
+		t.Fatalf("old pinned version: %v", err)
+	}
+	// The pinned version itself cannot be installed (npm unreachable): install_failed, for the laptop's version too.
+	offline := newTestVersions(t)
+	locked := offline.installLocked
+	offline.installLocked = func(ctx context.Context, pkg, prefix string) error {
+		if pkg == "claude-code" {
+			return errors.New("npm ci: exit status 1")
+		}
+		return locked(ctx, pkg, prefix)
+	}
+	offline.install = tv.install
+	for _, v := range []string{"", "2.1.347", "2.1.500"} {
+		offline.primary = func(context.Context) (string, error) { return v, nil }
+		if err := offline.Prepare(ctx); !contract.IsCode(err, contract.CodeInstallFailed) || offline.executable() != "" {
+			t.Fatalf("laptop %q, pinned version not installable: %v %q", v, err, offline.executable())
+		}
 	}
 }

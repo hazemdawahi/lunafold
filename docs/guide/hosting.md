@@ -44,16 +44,25 @@ second.
 
 - These are `iad` prices. The other regions setup picks from cost up to 1.308 times as much (`nrt`).
 - A stopped machine costs only storage, at $0.15 per GB-month: the 10 GB volume ($1.50 a month) and the image's root
-  filesystem (about 2 GB, about $0.29 a month).
+  filesystem (about 1.5 GB, about $0.23 a month).
 - Example: the `small` machine running 2 hours a day in `iad` costs about 60 × $0.0353 ≈ $2.12 a month, plus $1.50 for
-  the volume and up to $0.29 while stopped: under $4 a month.
+  the volume and up to $0.23 while stopped: under $4 a month.
+- The image does not include Claude Code. Setup starts the machine once at its end, and that first start downloads
+  Claude Code and Claude's ACP adapter from npm (about 170 MB, about a minute) onto the volume. When your laptop runs
+  another Claude Code version than the one Lunafold pins, it downloads that version too (about 170 MB and a minute
+  more). Together they use 600 to 900 MB of the volume. The machine then stops by itself after 10 minutes without
+  sessions, so this start bills about 11 minutes (under a cent on `small`), and your first session does not wait for
+  it. Later starts reuse the downloads. A Lunafold update that pins other versions starts the machine once again to
+  download them, and a new Claude Code version on your laptop is downloaded by the first session that needs it.
 - Fly's Free plan has no `medium` or `large` machines and allows volumes up to 5 GB. Without a card on file, Fly stops
   every machine after 5 minutes of runtime.
 
 ### Your own Linux machine with Docker
 
-No hosting fees beyond the machine. The container is always on, so sessions never wait for a start. Start, stop and
-resize are not available from the page. Anyone in the host's `docker` group can read the agent credential, so treat
+No hosting fees beyond the machine. The container is always on, so sessions never wait for a start. Its first start
+downloads Claude Code and Claude's ACP adapter from npm onto the Docker volume, as on Fly, while setup finishes.
+Start, stop and resize are
+not available from the page. Anyone in the host's `docker` group can read the agent credential, so treat
 the host as sensitive.
 
 ### No cloud machine

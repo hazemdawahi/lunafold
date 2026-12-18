@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ProviderError } from "../../src/contract.ts";
 import { laptopConfigValidator } from "../helpers/schema.ts";
 import { CLAUDE_TOKEN, FLY_TOKEN, FOLDER, HOME, PKG, TMP, World, freshFlyAnswers } from "../helpers/world.ts";
 
@@ -187,6 +188,41 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(secondRun.filter((q) => /token|key/i.test(q) && !q.includes("?"))).toEqual(["Fly organization token"]);
     expect(w.fly.calls.slice(calls)).toEqual(["orgs", "findMachine"]);
     expect(w.hooksInstalled).toBe(2);
+  });
+
+  it("starts the machine once per image it deploys, after its secrets, so that first start downloads Claude Code (D-110)", async () => {
+    const w = freshFlyAnswers(new World());
+    w.fly.startError = new ProviderError("machine_insufficient_capacity", "start the machine: no capacity in iad");
+    await w.init();
+    const m = w.flyApp().app.machines[0];
+    if (m === undefined) throw new Error("no machine");
+    const starts = () => w.fly.calls.filter((c) => c === `start ${m.id}`).length;
+    // A start that fails only warns; the next run tries again.
+    expect(starts()).toBe(1);
+    expect(w.output()).toContain("its first session downloads Claude Code instead");
+    w.fly.startError = null;
+    await w.init();
+    expect(starts()).toBe(2);
+    expect(w.fly.calls.lastIndexOf(`start ${m.id}`)).toBe(w.fly.calls.length - 1);
+    expect(m.state).toBe("started");
+    expect(w.output()).toContain("Machine started once to download Claude Code and its ACP adapter from npm");
+    expect(w.state().fly).toMatchObject({ firstStartImage: w.digests.image.reference });
+    m.state = "stopped"; // the runner's idle exit
+    await w.init();
+    expect(starts()).toBe(2);
+    w.publish("1.3.0");
+    await w.init();
+    expect(starts()).toBe(3);
+    expect(m.image).toBe(w.digests.image.reference);
+    expect(w.fly.calls.lastIndexOf(`start ${m.id}`)).toBeGreaterThan(w.fly.calls.lastIndexOf(`updateImage ${w.digests.image.reference}`));
+  });
+
+  it("a fresh run starts the machine after updateForSecrets", async () => {
+    const w = freshFlyAnswers(new World());
+    await w.init();
+    const m = w.flyApp().app.machines[0];
+    expect(w.fly.calls.indexOf(`start ${m?.id}`)).toBeGreaterThan(w.fly.calls.indexOf("updateForSecrets 1"));
+    expect(m?.state).toBe("started");
   });
 
   it("a machine whose image was swapped gets the pinned image back before anything else (SEC-12)", async () => {

@@ -45,6 +45,8 @@ export interface SetupState {
     volumeId?: string;
     machineId?: string;
     image?: string;
+    /** The image setup last started the machine with, so its first start installed the agent software (D-110). */
+    firstStartImage?: string;
     deployTokenExpiresAt?: number;
     spendAlertConfirmedAt?: number;
   };
