@@ -337,7 +337,13 @@ is an ordinary commit (delete the copy, or move it over the original with a `bas
 | `POST /v1/guards/{id}/reject` | `{}` | `200 { "guard" }` |
 
 `reject` by the writing device is used by `lunafold sync reject <confirmationId>` on that laptop (the CLI path for a
-mistaken local mass delete); the device then re-downloads the affected paths.
+mistaken local mass delete); the device then re-downloads the affected paths. `confirm` from a laptop is
+`lunafold sync confirm <confirmationId>`: it looks the guard up with the device token (`GET /v1/guards?state=all`)
+and only for a `pending` one gets an admin token from the device-authorization flow (auth.md §4.1); it prints the
+answer (confirmed, also for `409 already_resolved` with `resolvedBy: confirmed`, as when the answer to its own confirm
+was lost and the retry got that; nothing to confirm for an unknown id, `404` or another `409 already_resolved`;
+expired; not applied for `409 conflict`; or the router offline). Plain `lunafold status` shows the pending ids of this
+laptop's guards.
 
 ### 8.9 Purge (SEC-22)
 

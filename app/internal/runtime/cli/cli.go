@@ -88,7 +88,7 @@ func commands() map[string]command {
 		"bring-back": {"bring-back <sessionId>", runBringBack},
 		"claude":     {"claude [claude args]", runClaude},
 		"tray":       {"tray", runTray},
-		"sync":       {"sync flush|pause|resume|rescan [id] | sync reject <confirmationId>", runSync},
+		"sync":       {"sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId>", runSync},
 		"devices":    {"devices [revoke <deviceId>]", runDevices},
 		"setup":      {"setup [setup options]", runSetup},
 		"version":    {"version [--json]", runVersion},
@@ -181,7 +181,7 @@ func message(err error) string {
 func (e *Env) usage(cmds map[string]command) {
 	fmt.Fprintln(e.Stderr, "usage: lunafold <command>")
 	for _, name := range []string{"daemon", "runner", "status", "mode", "machine", "sessions", "hooks", "hook", "doctor", "keychain", "agent",
-		"review", "spaces", "bring-back", "devices", "setup", "version"} {
+		"review", "spaces", "bring-back", "claude", "tray", "sync", "devices", "setup", "version"} {
 		fmt.Fprintf(e.Stderr, "  lunafold %s\n", cmds[name].usage)
 	}
 }

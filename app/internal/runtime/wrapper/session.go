@@ -3,7 +3,10 @@ package wrapper
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"os/signal"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -32,6 +35,7 @@ func newSession(o *Options, id, sid string) *session {
 func (s *session) run(ctx context.Context) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	defer onHangup(cancel)()
 	defer s.unregister()
 	s.tty.raw()
 	defer s.tty.restore()
@@ -56,6 +60,30 @@ func (s *session) run(ctx context.Context) int {
 			c.terminate(s.o.ExitWait)
 		}
 		return 130
+	}
+}
+
+// onHangup cancels the wrapper when its terminal closes (SIGHUP; the default action would end it at
+// once): it then ends claude and unregisters, so the daemon no longer takes the session as open in
+// this terminal. A wrapper started with SIGHUP ignored (nohup) keeps ignoring it. The returned func
+// stops listening; it runs after the unregister, so a second SIGHUP cannot cut that short.
+func onHangup(cancel context.CancelFunc) func() {
+	if signal.Ignored(syscall.SIGHUP) {
+		return func() {}
+	}
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGHUP)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ch:
+			cancel()
+		case <-done:
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
 	}
 }
 

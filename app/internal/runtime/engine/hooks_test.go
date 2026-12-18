@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func (h *harness) nextEvent(id string) WrapperEvent {
 func (h *harness) wrapper(child int64, sid string) string {
 	h.t.Helper()
 	w := h.e.Wrappers()
-	reg, err := w.Register(context.Background(), contract.WrapperHello{PID: 100, Cwd: h.root, Argv: []string{"claude"}})
+	reg, err := w.Register(context.Background(), contract.WrapperHello{PID: int64(os.Getpid()), Cwd: h.root, Argv: []string{"claude"}})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -303,7 +304,11 @@ func TestTUIGrantWithoutWrapperReleases(t *testing.T) {
 	m := h.grantMsg(sidA, 4, withContinuation(cont))
 	m.Lease.Kind = contract.RunnerTUI
 	h.mustAck(m)
-	rel := h.waitRelease(sidA)
+	// It first gives a wrapper wrapperWait to register (one restarting with the daemon).
+	if waited := h.advanceUntil("released", 250*time.Millisecond, 2*wrapperWait, func() bool { return len(h.releases(sidA)) > 0 }); waited < wrapperWait {
+		t.Fatalf("released after %v", waited)
+	}
+	rel := h.releases(sidA)[0]
 	if !rel.Continuation.Needed || rel.Continuation.Reason != contract.ContinuationReturnToLaptop {
 		t.Fatalf("release %+v", rel.Continuation)
 	}
@@ -342,7 +347,7 @@ func TestWrapperRegistry(t *testing.T) {
 		t.Fatalf("relative cwd: %v", err)
 	}
 	sid := sidB
-	resume := contract.WrapperHello{PID: 5, Cwd: h.root, Argv: []string{"claude", "-r", sid}, SessionID: &sid}
+	resume := contract.WrapperHello{PID: int64(os.Getpid()), Cwd: h.root, Argv: []string{"claude", "-r", sid}, SessionID: &sid}
 	for _, code := range []contract.ErrorCode{contract.CodeLeaseHeld, contract.CodeModeForbids} {
 		h.on(contract.TypeLeaseRequest, func(contract.Message) (any, error) { return nil, contract.NewError(code, "no") })
 		if _, err := w.Register(ctx, resume); !contract.IsCode(err, code) {

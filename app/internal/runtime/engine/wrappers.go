@@ -2,8 +2,10 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -33,12 +35,56 @@ type wrapper struct {
 // Wrappers tracks the `lunafold claude` PTY wrappers attached through the control socket
 // (agents.md §4.4–§4.5).
 type Wrappers struct {
-	e    *Engine
-	mu   sync.Mutex
-	byID map[string]*wrapper
+	e       *Engine
+	mu      sync.Mutex
+	byID    map[string]*wrapper
+	returns map[string]int // sessions a tui grant is bringing back to their wrappers (onTUIGrant)
 }
 
-func newWrappers(e *Engine) *Wrappers { return &Wrappers{e: e, byID: map[string]*wrapper{}} }
+func newWrappers(e *Engine) *Wrappers {
+	return &Wrappers{e: e, byID: map[string]*wrapper{}, returns: map[string]int{}}
+}
+
+// processAlive reports whether pid still runs (EPERM: it runs as another user).
+func processAlive(pid int64) bool {
+	err := syscall.Kill(int(pid), 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// prune unregisters wrappers whose process is gone without its DELETE (killed, crashed): a dead
+// wrapper must not keep its session open in a terminal, or tui grants would go to nobody.
+func (w *Wrappers) prune() {
+	w.mu.Lock()
+	var dead []string
+	for id, wr := range w.byID {
+		if !processAlive(wr.hello.PID) {
+			dead = append(dead, id)
+		}
+	}
+	w.mu.Unlock()
+	for _, id := range dead {
+		w.e.log.Info("wrapper process gone", "wrapperId", id)
+		_ = w.Unregister(id)
+	}
+}
+
+// setReturning marks sid while a tui grant brings it back to its wrappers: a terminal that closes
+// meanwhile is handled by that grant, not by terminalClosed.
+func (w *Wrappers) setReturning(sid string, on bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if on {
+		w.returns[sid]++
+	} else if w.returns[sid]--; w.returns[sid] <= 0 {
+		delete(w.returns, sid)
+	}
+}
+
+func (w *Wrappers) returning(sid string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.returns[sid] > 0
+}
 
 // Register handles POST /v1/wrapper. With a sessionId (`lunafold claude --resume <id>`) it first
 // asks for the terminal lease (local_resume, agents.md §4.5): lease_held and mode_forbids go back to
@@ -81,12 +127,19 @@ func (w *Wrappers) Unregister(id string) error {
 	w.mu.Lock()
 	wr, ok := w.byID[id]
 	delete(w.byID, id)
+	var sid string
+	if ok {
+		sid = wr.sid
+	}
 	w.mu.Unlock()
 	if !ok {
 		return contract.NewError(contract.CodeNotFound, "unknown wrapper "+id)
 	}
 	close(wr.gone)
 	w.e.kickRegistrations()
+	if sid != "" {
+		go w.e.terminalClosed(sid)
+	}
 	return nil
 }
 
@@ -249,6 +302,7 @@ func (w *Wrappers) push(sid string, ev WrapperEvent) int {
 }
 
 func (w *Wrappers) attached(sid string) bool {
+	w.prune()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, wr := range w.byID {
@@ -317,15 +371,26 @@ func (w *Wrappers) restart(sid string, prompt *string) {
 	w.push(sid, WrapperEvent{Name: contract.WrapperEventRestart, Data: contract.WrapperRestartEvent{SessionID: sid, Args: args, Prompt: prompt}})
 }
 
-// attachment marks a registration as wrapped while a wrapper's child runs the session.
+// attachment marks a registration as wrapped while a wrapper's child runs the session. A wrapped
+// attachment the hooks recorded is stale once no wrapper has the session any more (the terminal
+// closed before claude's SessionEnd hook ran): the registration then carries none.
 func (w *Wrappers) attachment(sid string, cur *contract.RegistrationAttached) *contract.RegistrationAttached {
+	w.prune()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	open := false
 	for _, wr := range w.byID {
-		if wr.sid == sid && wr.running {
+		if wr.sid != sid {
+			continue
+		}
+		open = true
+		if wr.running {
 			pid := wr.child
 			return &contract.RegistrationAttached{Kind: "tui", Wrapped: true, PID: &pid}
 		}
+	}
+	if cur != nil && cur.Wrapped && !open {
+		return nil
 	}
 	return cur
 }

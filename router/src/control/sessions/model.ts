@@ -57,6 +57,13 @@ export interface SessionRec {
   registeredByDeviceId: string | null;
   homeLaptopId: string | null;
   attached: { deviceId: string; kind: "tui"; wrapped: boolean; since: number; pid: number | null } | null;
+  /**
+   * A wrapped terminal (`lunafold claude`) whose attachment a grant to another device cleared (modes.md §5.2 item 6), with
+   * the `hello.instanceId` its laptop had then. The wrapper can still take the session back, so a grant to its laptop is
+   * `tui` (handoff.md §5) until that laptop registers the session again or connects as another daemon process (its
+   * wrappers register with the new process, or are gone); absent in records written before it existed.
+   */
+  staleWrapper?: { deviceId: string; pid: number | null; instanceId?: string | null } | null;
   queue: (QueuedPrompt & { sentAt?: number; msgId?: string })[];
   permissions: PendingPermission[];
   elicitations: PendingElicitation[];
@@ -116,6 +123,7 @@ export function newSessionRec(sessionId: string, at: number, init: Partial<Sessi
     registeredByDeviceId: null,
     homeLaptopId: null,
     attached: null,
+    staleWrapper: null,
     queue: [],
     permissions: [],
     elicitations: [],

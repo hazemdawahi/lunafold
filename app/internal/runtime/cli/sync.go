@@ -2,16 +2,24 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"maps"
+	"net/http"
+	"net/url"
 	"slices"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 )
 
 // runSync is `lunafold sync flush|pause|resume|rescan [id]` and `lunafold sync reject
 // <confirmationId>` over the control socket (config.md §3): flush takes a namespace and prints the
 // reached heads; pause, resume and rescan take a space id, without one they act on every space.
+// `lunafold sync confirm <confirmationId>` goes to the router (confirmGuard).
 func runSync(ctx context.Context, e *Env, args []string) error {
 	if len(args) < 1 || len(args) > 2 {
-		return usageError{"expected flush|pause|resume|rescan [id] or reject <confirmationId>"}
+		return usageError{"expected flush|pause|resume|rescan [id], confirm <confirmationId> or reject <confirmationId>"}
 	}
 	var id *string
 	if len(args) == 2 {
@@ -43,6 +51,78 @@ func runSync(ctx context.Context, e *Env, args []string) error {
 		}
 		e.printf("guard %s on %s: %s (%s, %d deletes)\n", g.ConfirmationID, g.Namespace, g.State, g.Reason, g.DeleteCount)
 		return nil
+	case "confirm":
+		if id == nil {
+			return usageError{"expected confirm <confirmationId>"}
+		}
+		return confirmGuard(ctx, e, *id)
 	}
 	return usageError{"unknown sync action " + args[0]}
+}
+
+// confirmGuard is `lunafold sync confirm <confirmationId>`: POST /v1/guards/{id}/confirm applies changes the router
+// holds (files-api.md §8.8, state.md §10.2). The device token looks the guard up first (GET /v1/guards), so an unknown
+// or settled id needs no approval. Only the owner confirms, so like `lunafold devices revoke` it then gets an admin
+// token through the device-authorization flow, kept in memory for this one call (auth.md §4.1–§4.2). The confirm is
+// tried again when no answer came: a confirm the router applied answers already_resolved the next time.
+func confirmGuard(ctx context.Context, e *Env, id string) error {
+	api, _, err := e.api(ctx)
+	if err != nil {
+		return err
+	}
+	var list contract.GuardsResponse
+	if _, err := api.Do(ctx, routerapi.Request{Method: http.MethodGet, Path: "/v1/guards?state=all", Retry: true}, &list); err != nil {
+		return fmt.Errorf("nothing confirmed: %s", message(err))
+	}
+	i := slices.IndexFunc(list.Guards, func(g contract.GuardConfirmation) bool { return g.ConfirmationID == id })
+	if i < 0 {
+		return fmt.Errorf("nothing to confirm: no held changes with id %s (`lunafold status` lists them)", id)
+	}
+	if st := list.Guards[i].State; st != contract.GuardPending {
+		return guardSettled(e, id, string(st))
+	}
+	admin, err := e.adminToken(ctx, api, "confirm held changes "+id)
+	if err != nil {
+		return fmt.Errorf("nothing confirmed: %s", message(err))
+	}
+	var out contract.GuardConfirmResponse
+	_, err = api.WithToken(admin).Do(ctx, routerapi.Request{Method: http.MethodPost, Path: "/v1/guards/" + url.PathEscape(id) + "/confirm", Body: struct{}{}, Retry: true}, &out)
+	var ce *contract.Error
+	errors.As(err, &ce)
+	switch {
+	case err == nil:
+		e.printf("confirmed %s: the held changes on %s are applied (seq %d)\n", id, out.Guard.Namespace, out.Result.Seq)
+		return nil
+	case routerapi.Unreachable(err) || contract.IsCode(err, contract.CodeUnavailable):
+		return fmt.Errorf("the router did not answer, so %s may not be confirmed: %s (run the command again to see)", id, message(err))
+	case contract.IsCode(err, contract.CodeNotFound):
+		return fmt.Errorf("nothing to confirm: no held changes with id %s (`lunafold status` lists them)", id)
+	case contract.IsCode(err, contract.CodeAlreadyResolved):
+		by, _ := ce.Details["resolvedBy"].(string)
+		if by == string(contract.GuardConfirmed) {
+			// Pending at the lookup: this run's confirm whose answer was lost, or the web page just now.
+			e.printf("confirmed %s: the held changes are applied\n", id)
+			return nil
+		}
+		return guardSettled(e, id, by)
+	case contract.IsCode(err, contract.CodeExpired):
+		return guardSettled(e, id, string(contract.GuardExpired))
+	case contract.IsCode(err, contract.CodeConflict):
+		return fmt.Errorf("not applied: the files changed after these changes were held, so %s failed", id)
+	}
+	return err
+}
+
+// guardSettled reports a guard that is no longer pending: already confirmed is success, anything else an error.
+func guardSettled(e *Env, id, state string) error {
+	switch state {
+	case string(contract.GuardConfirmed):
+		e.printf("nothing to confirm: %s was already confirmed\n", id)
+		return nil
+	case string(contract.GuardExpired):
+		return fmt.Errorf("expired: %s ran out, so the held changes were not applied", id)
+	case string(contract.GuardFailed):
+		return fmt.Errorf("nothing to confirm: %s already failed (the files changed after these changes were held)", id)
+	}
+	return fmt.Errorf("nothing to confirm: %s was already %s", id, state)
 }
