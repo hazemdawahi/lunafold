@@ -44,7 +44,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. |
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
 | `setup-state.json` | C2 | Non-secret progress of `npx lunafold init` for idempotent re-runs (setup.md not needed: fields are private to C2). |
-| `machine-setup.sh` | owner | Optional script run on the cloud machine at first boot (agents.md §5, machine.md §1.7). |
+| `machine-setup.sh` | owner | Optional script run on the cloud machine at every start, so it must be safe to run again (agents.md §5, machine.md §1.5). |
 | `machine.env` | C2 | Own-machine mode only, on the remote host, mode 0600 (machine.md §6). Never on the laptop. |
 
 ## 2. Keychain items (macOS, laptop)
@@ -313,7 +313,7 @@ the same on both plans.
 | lease | `revokeDeadlineMs` | 30000 | | L | B1 | after `lease.revoke`, the DO waits this long, then treats the lease as expired (modes.md §5.6) |
 | handoff | `sleepFlushBudgetMs` | 20000 | | L | A3 | DESIGN §15 |
 | handoff | `acpCancelWaitMs` | 5000 | | L | A3 | wait for `stopReason: cancelled` |
-| handoff | `agentExitWaitMs` | 5000 | | L | A3 | then SIGKILL the process group (acp.md #1011) |
+| handoff | `agentExitWaitMs` | 5000 | | L | A3 | then SIGKILL the process group (acp.md #1011); also the longest a write to the adapter's stdin may make no progress (agents.md §2.3) |
 | handoff | `continuationDetectMs` | 5000 | | L | A3 | wait for a built-in continuation before sending Lunafold's prompt |
 | handoff | `resumeRetryCount` | 3 | | L | A3 | ACP `-32002` → sync, retry |
 | handoff | `resumeRetryDelayMs` | 2000 | | L | A3 | |

@@ -100,9 +100,15 @@ app/go.mod) is ignored.
   | actions/setup-go | v7.1.0 | d8cbb8045d7f43706b9177cceb36c1f91a6644d5 |
   | actions/setup-node | v7.2.0 | 8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce |
   | actions/cache | v6.1.0 | 55cc8345863c7cc4c66a329aec7e433d2d1c52a9 |
+  | actions/upload-artifact | v7.0.2 | cf430e030ddbb5b0abf93d22962f4752f3646cd9 (as in image.yml and release.yml) |
 
   Inputs used were read from each action.yml at that SHA (`go-version-file`, `cache-dependency-path`, `cache`,
-  `node-version`, `path`, `key`, `persist-credentials`).
+  `node-version`, `path`, `key`, `persist-credentials`; upload-artifact's `name`, `path`, `include-hidden-files`,
+  `if-no-files-found`, `retention-days`).
+- Artifacts, only when a job fails, kept 7 days: `web-test-results` (router/web/test-results: the Playwright trace and
+  screenshot of each failed test, playwright.config.ts `trace: retain-on-failure`, `screenshot: only-on-failure`; no
+  video) and `e2e-logs` (the logs and run.json of the run directories e2e keeps for failed tests; hidden files
+  included, since they lie under `e2e/.state`).
 - Lint: actionlint 1.7.12 (`rhysd/actionlint@sha256:b1934ee5…9315667`, which runs its bundled shellcheck 0.11.0 on
   every `run:` script): no findings. Never run on GitHub.
 

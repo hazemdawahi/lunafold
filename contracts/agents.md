@@ -112,7 +112,11 @@ passes `SpawnOptions.LogName`: `agent-<requestId>.log` for a `session.create` be
 One adapter process per running session. Start → `initialize` → `session/new` or `session/resume` → prompts. Stop:
 `session/cancel` if a turn runs, answer open requests `cancelled`, close stdin, wait `agentExitWaitMs`, then SIGTERM and
 SIGKILL the process group (orphaned `claude` children, adapter issue #1011). The runner reads stdout continuously even
-with no viewer (adapter issue #1269) and keeps no line-length limit (transcript-sized lines exist).
+with no viewer (adapter issue #1269) and keeps no line-length limit (transcript-sized lines exist). No write to the
+adapter's stdin (a request, `session/cancel`, an answer) waits longer than `agentExitWaitMs` for a piece of at most
+64 KiB to go through: an adapter that stops reading its stdin (the pipe is full) counts as crashed, so its calls fail
+with `agent_crashed`, `session/cancel` and the stop wait for it no longer, and its process group gets SIGTERM, then
+SIGKILL after 2 s, as at the end of a stop (DECISIONS.md D-117).
 
 ### 2.4 ACP client contract (hand-written Go JSON-RPC client, DESIGN §16.11)
 
@@ -348,7 +352,7 @@ Hooks installed and pointing at the current binary; `disableAllHooks` set (error
 |---|---|---|
 | MUST | Claude Code version alignment (§3.8) and the synced user config (`config` class) | runner |
 | SHOULD | `tooling/manifest.json` from the laptop: `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version}]}` (`npm ls -g --depth=0 --json`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator; a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
-| SHOULD | `tooling/machine-setup.sh` (the owner's `~/.lunafold/machine-setup.sh`) | runs once per content SHA-256 as user `luna`, cwd `/data`, timeout 15 min, log `/data/logs/machine-setup.log`; success marker `/data/state/machine-setup.<sha256>.done`; failure → warning `machine_setup_failed`, the runner continues |
+| SHOULD | `tooling/machine-setup.sh` (the owner's `~/.lunafold/machine-setup.sh`) | runs at every runner start (D-118), after the npm globals (within one start once per content SHA-256), as user `luna`, cwd `/data`, timeout 15 min, log `/data/logs/machine-setup.log`. What it installs outside `/data/npm-global` is gone after a restart: `luna` can write nothing else on the volume, and the root filesystem (`/home/luna` included) starts from the image at every start of a Fly machine and at every image update of an own machine (machine.md §1.3, §6). So the script must be safe to run again (check before installing), and no marker skips it (older runners' `/data/state/machine-setup.<sha256>.done` files are ignored); failure → warning `machine_setup_failed`, the runner continues |
 | COULD | Python tools (`pipx`/`uv tool` lists) | same pattern |
 
 The runner runs the tool setup once per start, in the background after the first config sync and the start's first

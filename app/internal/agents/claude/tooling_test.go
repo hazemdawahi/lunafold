@@ -2,6 +2,8 @@ package claude
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -183,16 +185,44 @@ func TestSetupToolsOnTheMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// once per content: a second pass installs only what is still missing and skips the script
+	// within one start, once per content: a second pass installs only what is still missing and skips
+	// the script
+	ranTimes := func() int {
+		ran, _ := os.ReadFile(filepath.Join(e.a.opts.ToolDataDir, "ran.txt"))
+		return strings.Count(string(ran), "ran\n")
+	}
 	e.a.SetupTools(context.Background())
-	if ran, _ := os.ReadFile(filepath.Join(e.a.opts.ToolDataDir, "ran.txt")); string(ran) != "ran\n" {
-		t.Fatal("machine-setup.sh ran twice for the same content")
+	if n := ranTimes(); n != 1 {
+		t.Fatalf("machine-setup.sh ran %d times in one start for the same content", n)
 	}
 	if log, _ := os.ReadFile(npmLog); strings.Count(string(log), "@scope/tool") != 1 {
 		t.Fatal("an installed global was installed again")
 	}
+
+	// a restart: the root filesystem starts from the image again (what the script installed outside
+	// the volume is gone), the volume stays, here with the success marker an older runner left on it;
+	// the script runs again, once, and the globals on the volume are not installed again
+	script, err := os.ReadFile(filepath.Join(e.a.opts.LunafoldDir, "machine-setup.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(script)
+	writeFile(t, filepath.Join(e.a.opts.ToolDataDir, "state", "machine-setup."+hex.EncodeToString(sum[:])+".done"), "")
+	restarted, err := New(e.a.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.SetupTools(context.Background())
+	restarted.SetupTools(context.Background())
+	if n := ranTimes(); n != 2 {
+		t.Fatalf("machine-setup.sh ran %d times in two starts, want 2", n)
+	}
+	if log, _ := os.ReadFile(npmLog); strings.Count(string(log), "@scope/tool") != 1 {
+		t.Fatal("an installed global was installed again after a restart")
+	}
+
 	writeFile(t, filepath.Join(e.a.opts.LunafoldDir, "machine-setup.sh"), "exit 3\n")
-	ws = e.a.SetupTools(context.Background())
+	ws = restarted.SetupTools(context.Background())
 	if len(ws) == 0 || ws[len(ws)-1].Code != contract.WarnMachineSetupFailed {
 		t.Fatalf("failing script warnings = %+v", ws)
 	}

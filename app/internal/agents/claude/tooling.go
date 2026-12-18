@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -20,7 +19,7 @@ import (
 
 // Tool setup (agents.md §5, SHOULD): the laptop records its npm globals in tooling/manifest.json;
 // the machine installs the missing ones as luna without install scripts and runs the owner's
-// machine-setup.sh once per content.
+// machine-setup.sh at every start.
 
 // ManifestPath is the logical path of the tool manifest.
 const ManifestPath = "tooling/manifest.json"
@@ -147,8 +146,8 @@ func (a *Adapter) toolOutput(ctx context.Context, name string, args ...string) (
 }
 
 // SetupTools runs the machine's tool setup after a config sync: missing npm globals from the
-// manifest (warning tool_install_failed {name} per failure) and machine-setup.sh once per content
-// (warning machine_setup_failed). It never fails the caller.
+// manifest (warning tool_install_failed {name} per failure) and machine-setup.sh (warning
+// machine_setup_failed). It never fails the caller.
 func (a *Adapter) SetupTools(ctx context.Context) []contract.Warning {
 	var ws []contract.Warning
 	if data, err := os.ReadFile(filepath.Join(a.opts.LunafoldDir, "tooling", "manifest.json")); err == nil {
@@ -227,8 +226,10 @@ func installedVersion(prefix, name string) string {
 	return p.Version
 }
 
-// runMachineSetup runs <LunafoldDir>/machine-setup.sh once per content SHA-256 as the agent user in
-// the data dir, logging to <data>/logs/machine-setup.log.
+// runMachineSetup runs <LunafoldDir>/machine-setup.sh as the agent user in the data dir, logging to
+// <data>/logs/machine-setup.log. It runs at every start: what it installed outside the data volume
+// (the agent's home, anything else on the root filesystem) is gone after a restart, so no marker on
+// the volume may skip it (agents.md §5). Within one start it runs again only for new content.
 func (a *Adapter) runMachineSetup(ctx context.Context) *contract.Warning {
 	script := filepath.Join(a.opts.LunafoldDir, "machine-setup.sh")
 	data, err := os.ReadFile(script)
@@ -236,8 +237,10 @@ func (a *Adapter) runMachineSetup(ctx context.Context) *contract.Warning {
 		return nil
 	}
 	sum := sha256.Sum256(data)
-	marker := filepath.Join(a.opts.ToolDataDir, "state", "machine-setup."+hex.EncodeToString(sum[:])+".done")
-	if _, err := os.Stat(marker); err == nil {
+	a.mu.Lock()
+	ran := a.setupRan == sum
+	a.mu.Unlock()
+	if ran {
 		return nil
 	}
 	failed := func(msg string) *contract.Warning {
@@ -264,9 +267,9 @@ func (a *Adapter) runMachineSetup(ctx context.Context) *contract.Warning {
 	if err := cmd.Run(); err != nil {
 		return failed("machine-setup.sh failed: " + err.Error())
 	}
-	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err == nil {
-		_ = os.WriteFile(marker, nil, 0o600)
-	}
+	a.mu.Lock()
+	a.setupRan = sum
+	a.mu.Unlock()
 	return nil
 }
 

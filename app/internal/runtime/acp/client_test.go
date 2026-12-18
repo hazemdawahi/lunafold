@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -399,4 +400,144 @@ func afterAbandonedPrompt(t *testing.T, cancelFirst bool) []string {
 	_ = c.Close()
 	<-read
 	return methods
+}
+
+// agentStdin is a real pipe for the agent's stdin; the test plays an agent that reads it, or not.
+func agentStdin(t *testing.T) (r, w *os.File) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Closing the read end also ends a write no fix bounded, so a failed run does not hang.
+	t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
+	return r, w
+}
+
+// fill writes into w until a write would block: the agent has stopped reading and its pipe is full.
+func fill(t *testing.T, w *os.File) {
+	t.Helper()
+	for _, size := range []int{4096, 1} {
+		if err := w.SetWriteDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			if _, err := w.Write(make([]byte, size)); err != nil {
+				if !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatal(err)
+				}
+				break
+			}
+		}
+	}
+	if err := w.SetWriteDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// returns fails the test unless f returns within bound plus scheduling slack.
+func returns(t *testing.T, bound time.Duration, what string, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	select {
+	case <-done:
+	case <-time.After(bound + 5*time.Second):
+		t.Fatalf("%s still blocked after %v: a write to an agent that stopped reading has no bound", what, bound+5*time.Second)
+	}
+}
+
+// An agent that stops reading its stdin until the pipe is full holds no caller (agents.md §2.3):
+// Cancel returns agent_crashed within the write timeout, the turn already written fails, Stuck
+// closes, later calls fail at once, and Close returns.
+func TestAgentThatStopsReadingBlocksNoCaller(t *testing.T) {
+	const bound = 200 * time.Millisecond
+	r, w := agentStdin(t)
+	outR, outW := io.Pipe()
+	t.Cleanup(func() { _ = outW.Close() })
+	c := New(w, outR, &handler{}, nil, WithWriteTimeout(bound))
+	agentRead := make(chan struct{})
+	go func() {
+		defer close(agentRead)
+		_, _ = bufio.NewReader(r).ReadBytes('\n') // the agent takes the prompt, then reads no more
+	}()
+	written, prompt := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := c.PromptNotify(context.Background(), "s", text("x"), func(err error) { written <- err })
+		prompt <- err
+	}()
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	<-agentRead
+	fill(t, w)
+	var err error
+	returns(t, bound, "Cancel", func() { err = c.Cancel("s") })
+	if !contract.IsCode(err, contract.CodeAgentCrashed) {
+		t.Fatalf("Cancel: %v, want agent_crashed", err)
+	}
+	select {
+	case <-c.Stuck():
+	default:
+		t.Fatal("Stuck not closed")
+	}
+	select {
+	case err := <-prompt:
+		if !contract.IsCode(err, contract.CodeAgentCrashed) {
+			t.Fatalf("turn: %v, want agent_crashed", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the turn still waits for an agent that stopped reading")
+	}
+	returns(t, 0, "a later Cancel", func() { err = c.Cancel("s") })
+	if !contract.IsCode(err, contract.CodeAgentCrashed) {
+		t.Fatalf("later Cancel: %v", err)
+	}
+	returns(t, 0, "Close", func() { _ = c.Close() })
+}
+
+// The bound is on progress: a prompt far larger than a pipe, which the agent takes in steadily but
+// slowly (longer than the write timeout in all), goes out whole.
+func TestSlowReaderGetsTheWholePrompt(t *testing.T) {
+	// 64 reads of at most 16 KiB, 10 ms apart: at least 640 ms in all, about 40 ms per 64 KiB chunk.
+	const bound = 500 * time.Millisecond
+	r, w := agentStdin(t)
+	outR, outW := io.Pipe()
+	t.Cleanup(func() { _ = outW.Close() })
+	c := New(w, outR, &handler{}, nil, WithWriteTimeout(bound))
+	got := make(chan int, 1)
+	go func() {
+		buf, n := make([]byte, 16<<10), 0
+		for {
+			k, err := r.Read(buf)
+			n += k
+			if err != nil || k > 0 && buf[k-1] == '\n' {
+				got <- n
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	written := make(chan error, 1)
+	go func() {
+		_, _ = c.PromptNotify(context.Background(), "s", text(strings.Repeat("x", 1<<20)), func(err error) { written <- err })
+	}()
+	start := time.Now()
+	if err := <-written; err != nil {
+		t.Fatalf("after %v: %v", time.Since(start), err)
+	}
+	if took := time.Since(start); took < bound {
+		t.Fatalf("the agent read 1 MiB in %v: not slower than the write timeout", took)
+	}
+	if n := <-got; n < 1<<20 {
+		t.Fatalf("the agent got %d bytes", n)
+	}
+	select {
+	case <-c.Stuck():
+		t.Fatal("a slow but steady reader counted as stuck")
+	default:
+	}
 }

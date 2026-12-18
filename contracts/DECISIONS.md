@@ -642,3 +642,26 @@ Inputs: the review of setup's adapter install (D-111).
   loads the adapter's modules lazily and adapters run in their own process groups, so a tree goes only at a run after
   the one that restarted the daemon with another. Cost: an old version stays until that run; a daemon started by hand
   from another binary is not known to setup. Source: agents.md §2.1.
+
+## 21. Stuck adapter writes and the machine's setup script (2026-12-18)
+
+Inputs: fix batch 3 (a write to an adapter that stopped reading; the owner's tools gone after a machine restart).
+
+- **D-117 A write the ACP adapter does not take ends it.** Every write to the adapter's stdin (requests,
+  `session/cancel`, answers to its requests) goes out in pieces of at most 64 KiB, each of which must go through
+  within `agentExitWaitMs`; otherwise the adapter counts as crashed: its calls fail with `agent_crashed`, cancel and
+  stop wait for it no longer, and its process group gets SIGTERM, then SIGKILL after 2 s (the end of R3).
+  **Deviation:** agents.md §2.3 before this decision (no bound: a write to an adapter that stopped reading with its
+  pipe full blocked for good, and with it the stop and handoff paths, the self-fence's announcement that A1's commits
+  wait for, and shutdown). Why: nothing may wait forever on an agent; `agentExitWaitMs` is already how long a stop
+  waits for one. Cost: an adapter that stalls with a full pipe for 5 s is restarted (CR-24, `agent_restarted`)
+  rather than waited for; a goroutine per write. Source: agents.md §2.3; config.md §9.
+- **D-118 machine-setup.sh runs at every start.** The runner runs the owner's script once at every start and keeps no
+  success marker on the volume. **Deviation:** agents.md §5 before this decision (once per content, marker
+  `/data/state/machine-setup.<sha256>.done`): the marker outlived what the script installed, which lies on the root
+  filesystem (`luna` can keep only `/data/npm-global` on the volume) that a Fly machine resets at every start and an
+  own machine at every image update, so after the first restart the owner's tools were gone for good. Why: a run per
+  start puts the owner's setup back after every start on every provider; a marker tied to the root filesystem would
+  not cover own machines' restarts or things the script starts. Cost: the script must be safe to run again; it costs
+  machine time at every start (at most 15 min, in the background), and a session right after a start may run before
+  it finished. Source: agents.md §5; machine.md §1.2; config.md §1; docs/guide/what-syncs.md.
