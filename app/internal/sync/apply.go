@@ -283,9 +283,17 @@ func (e *engine) fetchPaths(ctx context.Context) error {
 }
 
 // reviewable reports whether a change by writer to p waits for review here: a laptop holds a
-// machine's change to a protected path (state.md §10.4).
+// machine's change to a protected path (state.md §10.4), and the change of a web session, an app
+// password or the router to a path that is protected only under this disk's fold: the router
+// compares fold(path), so it asked them for no step-up there (D-114).
 func (e *engine) reviewable(ctx context.Context, p, writer string) bool {
-	return e.laptop() && contract.IsProtectedIn(p, e.foldRules()) && e.s.devices.machine(ctx, writer, e.deviceID())
+	if !e.laptop() || !contract.IsProtectedFold(p, e.ruleFold()) {
+		return false
+	}
+	if e.s.devices.machine(ctx, writer, e.deviceID()) {
+		return true
+	}
+	return !strings.HasPrefix(writer, contract.IDPrefixDevice) && !contract.IsProtectedIn(p, e.s.id.caseInsensitive(e.ns))
 }
 
 // retryDeferred tries waiting items again every gitLockRetryMs.
@@ -470,10 +478,30 @@ func (e *engine) precheck(ctx context.Context, it applyItem) bool {
 		e.addReview(it, reviewProtected)
 		return true
 	}
+	if e.aliasParent(it.path) {
+		return true
+	}
 	if e.laptop() && !it.force && isRuleFile(it.path) && it.writer != e.deviceID() && !e.firstRule(it) {
 		e.keepOwnRule(it.path)
 	}
 	return false
+}
+
+// aliasParent refuses a remote file or folder under a folder the disk holds under a name the space
+// keeps apart ("ioſ/.gitignore" or, in a case-sensitive space, "IOS/.gitignore" where the disk has
+// "ios" on APFS): written there it would be an entry of that other folder, a rule file its scans read
+// as their own (D-125). Like a name collision at the path itself (D-113) it warns unsafe_path {path,
+// rule: name_collision}; the change is not materialized and full rescans retry it.
+func (e *engine) aliasParent(p string) bool {
+	dir := parentOf(p)
+	if dir == "" || e.diskFold() == contract.FoldNone {
+		return false
+	}
+	if _, _, _, collision, err := e.diskName(dir); err != nil || !collision {
+		return false
+	}
+	e.warn(contract.WarnUnsafePath, p, keepMessages["name_collision"], map[string]any{"path": p, "rule": "name_collision"})
+	return true
 }
 
 // firstRule: at the initial materialization a laptop takes a rule file it does not have locally as
@@ -487,9 +515,19 @@ func (e *engine) firstRule(it applyItem) bool {
 }
 
 // needsReview: on a laptop, a machine's change to a protected file or symlink waits for `lunafold
-// review` (state.md §10.4). Directories carry no content and apply directly.
+// review` (state.md §10.4). Directories carry no content and apply directly, unless one would
+// replace a file or symlink the laptop has there (or at a name its disk folds the path onto).
 func (e *engine) needsReview(ctx context.Context, it applyItem, kind contract.EntryKind) bool {
-	return !it.force && kind != contract.EntryDir && e.reviewable(ctx, it.path, it.writer)
+	switch {
+	case it.force || !e.reviewable(ctx, it.path, it.writer):
+		return false
+	case kind != contract.EntryDir:
+		return true
+	case it.op == contract.OpDelete:
+		return false
+	}
+	st, err := e.lstatPath(it.path)
+	return err == nil && st.Kind != kindNone && st.Kind != kindDir
 }
 
 // recordEntry stores a remote entry together with the local stat that now matches it.
@@ -502,8 +540,12 @@ func (e *engine) recordEntry(p string, en *contract.Entry, st localStat, name st
 	e.setRec(p, r)
 }
 
-// afterApply runs after a remote change reached the disk.
+// afterApply runs after a remote change reached the disk. A held change older than the version
+// applied (an edit by the owner's web session) is stale: its review is dropped.
 func (e *engine) afterApply(it applyItem) {
+	if r, ok := e.meta.Reviews[it.path]; ok && r.Kind == reviewProtected && r.Seq < it.seq {
+		e.dropReview(it.path)
+	}
 	if isRuleFile(it.path) {
 		e.rulesChanged()
 		if own, kept := e.meta.OwnRules[it.path]; kept && e.laptop() && !it.force && it.writer != e.deviceID() {
@@ -660,14 +702,16 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 				}
 			default:
 				if _, err := e.conflictCopyLocal(it.path); err != nil {
-					e.deferItem(it)
+					if !kept(err) {
+						e.deferItem(it)
+					}
 					return nil
 				}
 			}
 		}
 		st, err := e.fs.mkdir(name)
 		if err != nil {
-			if !e.unsafePath(it.path, err) {
+			if !e.unsafePath(it.path, err) && !e.diskRefused(it.path, err) {
 				e.deferItem(it)
 			}
 			return nil
@@ -714,7 +758,9 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 		if cur.Kind == kindDir {
 			if err := e.removeDir(name); err != nil {
 				if _, err := e.conflictCopyLocal(p); err != nil {
-					e.deferItem(it)
+					if !kept(err) {
+						e.deferItem(it)
+					}
 					return nil, nil
 				}
 			}
@@ -747,8 +793,10 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 		return job, nil
 	}
 	if _, err := e.conflictCopyLocal(p); err != nil {
-		e.log.Warn("conflict copy before applying", "path", p, "err", err)
-		e.deferItem(it)
+		if !kept(err) {
+			e.log.Warn("conflict copy before applying", "path", p, "err", err)
+			e.deferItem(it)
+		}
 		return nil, nil
 	}
 	job.expect = localStat{}
@@ -927,6 +975,18 @@ func (e *engine) writeChunks(ctx context.Context, w io.Writer, chunks []contract
 	return nil
 }
 
+// diskRefused reports a write the local disk refuses for good (EILSEQ: APFS does not assign a code
+// point of the name; ENAMETOOLONG): the remote change is not materialized, with warning unsafe_path
+// {path, rule: disk_refused}, and full rescans retry it.
+func (e *engine) diskRefused(p string, err error) bool {
+	if !errors.Is(err, unix.EILSEQ) && !errors.Is(err, unix.ENAMETOOLONG) {
+		return false
+	}
+	e.warn(contract.WarnUnsafePath, p, "the local disk refuses this name; the remote change was not materialized",
+		map[string]any{"path": p, "rule": "disk_refused"})
+	return true
+}
+
 // noSpace reports a local write that failed because the disk (or the user's quota) is full.
 func noSpace(err error) bool { return errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT) }
 
@@ -975,7 +1035,7 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 		case j.err == nil:
 			e.recordEntry(j.it.path, j.it.entry, j.st, j.name)
 			e.afterApply(j.it)
-		case e.unsafePath(j.it.path, j.err):
+		case e.unsafePath(j.it.path, j.err), e.diskRefused(j.it.path, j.err):
 		case ctx.Err() != nil:
 			return ctx.Err()
 		case contract.IsCode(j.err, contract.CodeUnavailable), contract.IsCode(j.err, contract.CodeRateLimited):

@@ -3,6 +3,8 @@ package sync
 import (
 	"regexp"
 	"strings"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 // pattern is one gitignore-syntax line compiled to a regular expression over the path relative
@@ -27,6 +29,34 @@ func parsePatterns(data []byte, domain string) []pattern {
 		}
 	}
 	return out
+}
+
+// parseKeyed parses data like parsePatterns, each pattern line and the domain under ignoreKey. diff
+// holds both forms (keyed and as parsePatterns compiles it) of each line that is not its own key, or
+// of every line when the domain is not.
+func parseKeyed(data []byte, domain string, f contract.RuleFold) (out, diff []pattern) {
+	kd := ignoreKey(domain, f)
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if t := trimTrailingSpaces(line); t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		k := ignoreKey(line, f)
+		p, ok := compilePattern(k, kd)
+		if ok {
+			out = append(out, p)
+		}
+		if k == line && kd == domain {
+			continue
+		}
+		if ok {
+			diff = append(diff, p)
+		}
+		if s, ok := compilePattern(line, domain); ok {
+			diff = append(diff, s)
+		}
+	}
+	return out, diff
 }
 
 // compilePattern compiles one line; ok is false for blank lines, comments and invalid globs.

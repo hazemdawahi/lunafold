@@ -193,7 +193,7 @@ func (m *transcriptMeta) collectNeverSynced() {
 		if !filepath.IsAbs(abs) && m.cwd != "" {
 			abs = filepath.Join(m.cwd, p)
 		}
-		if contract.IsNeverSynced(strings.TrimPrefix(filepath.ToSlash(abs), "/")) {
+		if contract.IsNeverSyncedHere(strings.TrimPrefix(filepath.ToSlash(abs), "/")) {
 			m.neverSynced[BackupHash(abs)] = true
 		}
 	}

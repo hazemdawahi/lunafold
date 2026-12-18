@@ -1,6 +1,12 @@
 package contract
 
-import "testing"
+import (
+	"runtime"
+	"strings"
+	"testing"
+	"unicode"
+	"unicode/utf8"
+)
 
 // TestPathRulesIn: in a case-insensitive space the lists compare folded (webdav.md §1); the same cases run in TS
 // (contracts/ts/test/files-service.test.ts).
@@ -47,8 +53,302 @@ func TestPathRulesDoNotAllocate(t *testing.T) {
 		IsProtected("pkg/.claude/agents/x/memory/m.md")
 		IsNeverSyncedIn("src/internal/deep/dir/file.go", true)
 		IsProtectedIn(".git/objects/ab/cdef", true)
+		IsNeverSyncedFold("src/internal/deep/dir/file.go", FoldAPFS)
+		IsProtectedFold(".git/objects/ab/cdef", FoldAPFS)
+		IsNeverSyncedFold("src/internal/deep/dir/file.go", FoldWide)
+		IsProtectedFold(".git/objects/ab/cdef", FoldWide)
+		IsNeverSyncedFold("notes/caf\U000000e9/r\U000000e9sum\U000000e9.md", FoldAPFS)
+		IsNeverSyncedHere("src/internal/deep/dir/file.go")
 	})
 	if allocs != 0 {
 		t.Errorf("path rules allocate %v times per call set", allocs)
+	}
+}
+
+// apfsMeasured: whether a case-insensitive APFS volume (macOS 27.0.1, the Data volume) opens b when a
+// file named a exists, measured by creating a and opening b (DECISIONS D-112).
+var apfsMeasured = []struct {
+	what, a, b string
+	same       bool
+}{
+	{"long s", ".mcp.j\U0000017fon", ".mcp.json", true},
+	{"long s and case", ".mcp.j\U0000017fon", ".MCP.JSON", true},
+	{"long s in a folder", ".v\U0000017fcode/tasks.json", ".vscode/tasks.json", true},
+	{"long s alone", "\U0000017f", "S", true},
+	{"long s and s", "\U0000017fs", "\U000000df", true},
+	{"fi ligature", ".git/con\U0000fb01g", ".git/config", true},
+	{"fi ligature and case", ".git/con\U0000fb01g", ".GIT/CONFIG", true},
+	{"ff ligature", "\U0000fb00", "ff", true},
+	{"fl ligature", "\U0000fb02", "fl", true},
+	{"ffi ligature", "\U0000fb03", "ffi", true},
+	{"ffi and ff ligatures", "\U0000fb03", "\U0000fb00i", true},
+	{"ffl ligature", "\U0000fb04", "ffl", true},
+	{"long s t ligature", "\U0000fb05", "st", true},
+	{"st ligature", "\U0000fb06", "st", true},
+	{"ij digraph", "\U00000133", "ij", false},
+	{"ij digraph case", "\U00000133", "\U00000132", true},
+	{"oe ligature", "\U00000153", "oe", false},
+	{"ae ligature", "\U000000e6", "ae", false},
+	{"n preceded by apostrophe", "\U00000149", "\U000002bcn", true},
+	{"Kelvin sign", "\U0000212a", "k", true},
+	{"Kelvin sign in a folder", ".\U0000212aube/config", ".kube/config", true},
+	{"Angstrom sign", "\U0000212b", "\U000000e5", true},
+	{"Angstrom sign and NFD", "\U0000212b", "a\U0000030a", true},
+	{"Ohm sign", "\U00002126", "\U000003c9", true},
+	{"sharp s", "\U000000df", "ss", true},
+	{"sharp s and case", "\U000000df", "SS", true},
+	{"capital sharp s", "\U00001e9e", "ss", true},
+	{"sharp s cases", "\U000000df", "\U00001e9e", true},
+	{"sharp s in a word", "Stra\U000000dfe.md", "STRASSE.md", true},
+	{"Greek final sigma", "\U000003c2", "\U000003c3", true},
+	{"Greek final sigma and capital", "\U000003c2", "\U000003a3", true},
+	{"Greek beta symbol", "\U000003d0", "\U000003b2", true},
+	{"Greek theta symbol", "\U000003d1", "\U000003b8", true},
+	{"Greek kappa symbol", "\U000003f0", "\U000003ba", true},
+	{"Greek prosgegrammeni", "\U00001fbe", "\U000003b9", true},
+	{"combining ypogegrammeni", "a\U00000345b", "a\U000003b9b", true},
+	{"alpha with ypogegrammeni", "\U00001fb3", "\U000003b1\U000003b9", true},
+	{"iota with dialytika and tonos", "\U00000390", "\U000003b9\U00000308\U00000301", true},
+	{"dotless i", "\U00000131", "i", false},
+	{"dotless i and I", "\U00000131", "I", false},
+	{"dotless i in .git", ".g\U00000131t/config", ".git/config", false},
+	{"dotted capital I", "\U00000130", "i", false},
+	{"dotted capital I and I", "\U00000130", "I", false},
+	{"dotted capital I and i with dot above", "\U00000130", "i\U00000307", true},
+	{"dotted capital I in .git", ".g\U00000130t/config", ".git/config", false},
+	{"ASCII I", "I", "i", true},
+	{"NFC and NFD", "\U000000e9", "e\U00000301", true},
+	{"NFC and NFD capital", "\U000000e9", "E\U00000301", true},
+	{"Hangul syllable and jamo", "\U0000d55c", "\U00001112\U00001161\U000011ab", true},
+	{"j with caron", "\U000001f0", "J\U0000030c", true},
+	{"title-case digraph", "\U000001c5", "\U000001c6", true},
+	{"title-case digraph and capital", "\U000001c5", "\U000001c4", true},
+	{"fullwidth s", "\U0000ff53", "s", false},
+	{"fullwidth j", ".mcp.\U0000ff4ason", ".mcp.json", false},
+	{"fullwidth A", "\U0000ff21", "a", false},
+	{"fullwidth case", "\U0000ff21", "\U0000ff41", true},
+	{"Cherokee", "\U000013a0", "\U0000ab70", true},
+	{"Georgian Mtavruli (Unicode 11)", "\U00001c90", "\U000010d0", true},
+	{"Latin (Unicode 14)", "\U0000a7c0", "\U0000a7c1", true},
+	{"Cyrillic TJE (Unicode 16)", "\U00001c89", "\U00001c8a", true},
+	{"Latin rams horn (Unicode 16)", "\U0000a7cb", "\U00000264", true},
+	{"Latin lambda with stroke (Unicode 16)", "\U0000a7dc", "\U0000019b", true},
+	{"ZWJ", ".g\U0000200dit/config", ".git/config", false},
+	{"ZWNJ", ".g\U0000200cit/config", ".git/config", false},
+	{"ZWSP", ".g\U0000200bit", ".git", false},
+	{"soft hyphen", ".g\U000000adit", ".git", false},
+	{"word joiner", ".g\U00002060it", ".git", false},
+	{"BOM", ".g\U0000feffit", ".git", false},
+	{"variation selector 16", ".g\U0000fe0fit", ".git", false},
+	{"combining grapheme joiner", ".g\U0000034fit", ".git", false},
+	{"LRM", ".g\U0000200eit", ".git", false},
+	{"RLM", ".g\U0000200fit", ".git", false},
+	{"LRE", ".g\U0000202ait", ".git", false},
+	{"inhibit symmetric swapping", ".g\U0000206ait", ".git", false},
+	{"Mongolian vowel separator", ".g\U0000180eit", ".git", false},
+	{"Hangul filler", ".g\U00003164it", ".git", false},
+	{"tag letter g", ".g\U000e0067it", ".git", false},
+}
+
+// TestAPFSKeyMatchesAPFS: APFSKey gives two spellings one key exactly when APFS opens one as the other.
+func TestAPFSKeyMatchesAPFS(t *testing.T) {
+	for _, c := range apfsMeasured {
+		if got := APFSKey(c.a) == APFSKey(c.b); got != c.same {
+			t.Errorf("%s: APFSKey(%+q) == APFSKey(%+q) is %v, APFS: %v", c.what, c.a, c.b, got, c.same)
+		}
+	}
+	for in, want := range map[string]string{".MCP.JSON": ".mcp.json", ".mcp.j\U0000017fon": ".mcp.json",
+		".GIT/CON\U0000fb01G": ".git/config", "Stra\U000000dfe": "strasse", "Caf\U000000c9": "cafe\U00000301"} {
+		if got := APFSKey(in); got != want {
+			t.Errorf("APFSKey(%+q) = %+q, want %+q", in, got, want)
+		}
+	}
+}
+
+// TestPathRulesFold: on a disk that folds names like APFS, a spelling the disk opens as a protected or
+// never-synced file matches like that file (DESIGN-crossos §2.8, files.md §2.2 d); fold(p) of a
+// caseInsensitive space still counts there, and a case-sensitive disk is unchanged.
+func TestPathRulesFold(t *testing.T) {
+	for _, c := range []struct {
+		path             string
+		neverSynced, pro [3]bool // FoldNone, FoldSpace, FoldAPFS
+		rule             string  // the never-synced pattern the disk's spelling matches
+	}{
+		{".mcp.j\U0000017fon", [3]bool{}, [3]bool{false, false, true}, ""},
+		{".v\U0000017fcode/tasks.json", [3]bool{}, [3]bool{false, false, true}, ""},
+		{".hu\U0000017fky/pre-commit", [3]bool{}, [3]bool{false, false, true}, ""},
+		{"app/.claude/\U0000017fettings.json", [3]bool{}, [3]bool{true, true, true}, ""},
+		{".git/con\U0000fb01g", [3]bool{}, [3]bool{true, true, true}, ""},
+		{".git/hook\U0000017f/pre-commit", [3]bool{false, false, true}, [3]bool{true, true, true}, ".git/hooks/"},
+		{"credential\U0000017f.json", [3]bool{false, false, true}, [3]bool{}, "credentials.json"},
+		{".\U000000dfh/known_hosts", [3]bool{false, false, true}, [3]bool{}, ".ssh/"},
+		{"\U0000017fecrets.json", [3]bool{false, false, true}, [3]bool{}, "secrets.json"},
+		{".htpa\U000000dfwd", [3]bool{false, false, true}, [3]bool{}, ".htpasswd"},
+		{"prod.tf\U0000fb06ate", [3]bool{false, false, true}, [3]bool{}, "*.tfstate"},
+		{"\U0000fb01rebase-adminsdk-x.json", [3]bool{false, false, true}, [3]bool{}, "firebase-adminsdk*.json"},
+		{".\U0000212aube/config", [3]bool{false, true, true}, [3]bool{}, ".kube/"},
+		{".ENV", [3]bool{false, true, true}, [3]bool{}, ".env"},
+		{".env.\U0000017fample", [3]bool{true, true, true}, [3]bool{}, ".env.* (fold(p) keeps the exception apart)"},
+		{".VSCODE/tasks.json", [3]bool{}, [3]bool{false, true, true}, ""},
+		{".git/head", [3]bool{}, [3]bool{true, false, false}, ""},
+		{".g\U00000130t/config", [3]bool{}, [3]bool{false, true, true}, ""},
+		{".g\U00000131t/config", [3]bool{}, [3]bool{}, ""},
+		{".g\U0000200cit/hooks/pre-commit", [3]bool{}, [3]bool{}, ""},
+		{".mcp.\U0000ff4ason", [3]bool{}, [3]bool{}, ""},
+		{"notes/Caf\U000000e9.md", [3]bool{}, [3]bool{}, ""},
+	} {
+		for i, f := range []RuleFold{FoldNone, FoldSpace, FoldAPFS} {
+			if got := IsNeverSyncedFold(c.path, f); got != c.neverSynced[i] {
+				t.Errorf("%+q: IsNeverSyncedFold(%d) = %v (%s)", c.path, f, got, c.rule)
+			}
+			if got := IsProtectedFold(c.path, f); got != c.pro[i] {
+				t.Errorf("%+q: IsProtectedFold(%d) = %v", c.path, f, got)
+			}
+		}
+		if IsNeverSyncedIn(c.path, true) != c.neverSynced[1] || IsProtectedIn(c.path, true) != c.pro[1] ||
+			IsNeverSyncedIn(c.path, false) != c.neverSynced[0] || IsProtectedIn(c.path, false) != c.pro[0] {
+			t.Errorf("%+q: IsNeverSyncedIn or IsProtectedIn differs from FoldSpace or FoldNone", c.path)
+		}
+	}
+}
+
+// TestIsNeverSyncedHere: agent state on a Mac matches the list under the disk's fold too.
+func TestIsNeverSyncedHere(t *testing.T) {
+	darwin := runtime.GOOS == "darwin"
+	for p, want := range map[string]bool{".env": true, ".env.EXAMPLE": true, "a/.ENV": darwin,
+		"a/credential\U0000017f.json": darwin, "README.md": false} {
+		if got := IsNeverSyncedHere(p); got != want {
+			t.Errorf("IsNeverSyncedHere(%+q) = %v on %s", p, got, runtime.GOOS)
+		}
+	}
+}
+
+// TestIsNeverSyncedHereMatchesBothLists: IsNeverSyncedHere skips the list as spelled when no
+// pattern matches fold(p); its answer must stay IsNeverSynced(p) || IsNeverSyncedFold(p, FoldAPFS)
+// on macOS.
+func TestIsNeverSyncedHereMatchesBothLists(t *testing.T) {
+	alias := strings.NewReplacer("ss", "\U000000df", "s", "\U0000017f", "k", "\U0000212a", "i", "\U00000130")
+	title := func(s string) string { // the first letter upper case
+		if i := strings.IndexFunc(s, unicode.IsLetter); i >= 0 {
+			r, n := utf8.DecodeRuneInString(s[i:])
+			return s[:i] + string(unicode.ToUpper(r)) + s[i+n:]
+		}
+		return s
+	}
+	paths := []string{".env.EXAMPLE", ".ENV.example", "a/.Env.Sample", ".env.TEMPLATE/x", "A/.Env.Example.local"}
+	for _, pat := range append(append([]string{}, NeverSyncedPatterns...), NeverSyncedExceptions...) {
+		p := strings.ReplaceAll(strings.TrimSuffix(pat, "/"), "*", "X")
+		for _, v := range []string{p, strings.ToUpper(p), title(p), alias.Replace(p), strings.ToUpper(alias.Replace(p))} {
+			paths = append(paths, v, "a/"+v, "A/"+v+"/b", v+".example", v+".EXAMPLE")
+		}
+	}
+	darwin := runtime.GOOS == "darwin"
+	for _, p := range paths {
+		want := IsNeverSynced(p) || darwin && IsNeverSyncedFold(p, FoldAPFS)
+		if got := IsNeverSyncedHere(p); got != want {
+			t.Errorf("IsNeverSyncedHere(%+q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+// wideMeasured: spellings that folding volumes other than APFS open as one file, measured on macOS
+// 27 with disk images (D-114). APFS keeps each pair apart except the last three.
+var wideMeasured = []struct{ what, a, b string }{
+	{"HFS+ ZWNJ", ".mcp.j\U0000200cson", ".mcp.json"},
+	{"HFS+ ZWJ", ".g\U0000200dit/config", ".git/config"},
+	{"HFS+ BOM", ".g\U0000feffit/config", ".git/config"},
+	{"HFS+ LRM", ".v\U0000200escode/tasks.json", ".vscode/tasks.json"},
+	{"HFS+ RLO", ".hu\U0000202esky/pre-commit", ".husky/pre-commit"},
+	{"HFS+ nominal digit shapes", ".e\U0000206fnv", ".env"},
+	{"exFAT dot", "\U0000f029mcp\U0000f029json", ".mcp.json"},
+	{"exFAT dot in a folder", "b/\U0000f029git/config", "b/.git/config"},
+	{"exFAT end of name", ".mcp.json\U0000f000x", ".mcp.json"},
+	{"exFAT end of name in a folder", ".git\U0000f000x/config", ".git/config"},
+	{"exFAT end of name U+F02A", ".vscode\U0000f02a/tasks.json", ".vscode/tasks.json"},
+	{"exFAT space", "a\U0000f028b", "a b"},
+	{"exFAT colon", "q\U0000f022z", "q:z"},
+	{"exFAT control character", "q\U0000f001z", "q\x01z"},
+	{"exFAT Kelvin sign", "\U0000212a", "k"},
+	{"exFAT final sigma", "\U000003c2", "\U000003c3"},
+	{"case", ".MCP.JSON", ".mcp.json"},
+}
+
+// TestWideKeyJoinsOtherDisks: WideKey joins every pair those volumes join, and every pair APFS joins.
+func TestWideKeyJoinsOtherDisks(t *testing.T) {
+	for _, c := range wideMeasured {
+		if WideKey(c.a) != WideKey(c.b) {
+			t.Errorf("%s: WideKey(%+q) = %+q, WideKey(%+q) = %+q", c.what, c.a, WideKey(c.a), c.b, WideKey(c.b))
+		}
+	}
+	for _, c := range apfsMeasured {
+		if c.same && WideKey(c.a) != WideKey(c.b) {
+			t.Errorf("%s: APFS joins %+q and %+q, WideKey does not", c.what, c.a, c.b)
+		}
+	}
+	if WideKey(".MCP.json") != ".mcp.json" || WideKey(".g\U00000131t") != ".git" {
+		t.Error("WideKey of an ASCII path, or ı")
+	}
+}
+
+// TestPathRulesWideFold: on a folding volume that is not APFS, the spellings it opens as protected
+// or never-synced files match like them (FoldWide); APFS keeps these apart, and FoldWide matches
+// whatever FoldAPFS matches.
+func TestPathRulesWideFold(t *testing.T) {
+	for _, c := range []struct {
+		path                   string
+		neverSynced, protected bool
+	}{
+		{".mcp.j\U0000200cson", false, true},
+		{".v\U0000200cscode/tasks.json", false, true},
+		{"a/.g\U0000200cit/config", false, true},
+		{"\U0000f029mcp\U0000f029json", false, true},
+		{"\U0000f029vscode/tasks.json", false, true},
+		{"b/\U0000f029git/config", false, true},
+		{".git\U0000f000x/config", false, true},
+		{".claude\U0000f02a/settings.json", false, true},
+		{".e\U0000feffnv", true, false},
+		{"\U0000f029env.local", true, false},
+		{"credentials.json\U0000f000", true, false},
+		{"id_r\U0000200dsa", true, false},
+		{".g\U00000131t/hooks/pre-commit", true, true},
+		{"notes/a\U0000f028b.md", false, false},
+	} {
+		if got := IsNeverSyncedFold(c.path, FoldWide); got != c.neverSynced {
+			t.Errorf("IsNeverSyncedFold(%+q, FoldWide) = %v", c.path, got)
+		}
+		if got := IsProtectedFold(c.path, FoldWide); got != c.protected {
+			t.Errorf("IsProtectedFold(%+q, FoldWide) = %v", c.path, got)
+		}
+		if IsNeverSyncedFold(c.path, FoldAPFS) || IsProtectedFold(c.path, FoldAPFS) {
+			t.Errorf("%+q matches under FoldAPFS; APFS keeps it apart", c.path)
+		}
+	}
+	for _, p := range []string{".mcp.j\U0000017fon", ".v\U0000017fcode/tasks.json", ".git/con\U0000fb01g", "credential\U0000017f.json",
+		".\U000000dfh/known_hosts", "\U0000fb01rebase-adminsdk-x.json", ".ENV", ".\U0000212aube/config", ".env.\U0000017fample"} {
+		if IsNeverSyncedFold(p, FoldAPFS) && !IsNeverSyncedFold(p, FoldWide) || IsProtectedFold(p, FoldAPFS) && !IsProtectedFold(p, FoldWide) {
+			t.Errorf("%+q matches under FoldAPFS but not under FoldWide", p)
+		}
+	}
+}
+
+// TestNeedsDiskKeyEveryCodePoint: the rules take the disk key only for paths NeedsDiskKey names; that
+// loses nothing when every code point whose key can match an ASCII pattern unlike fold(p) is named:
+// those whose key is empty or holds ASCII other than as a base letter followed by combining marks.
+func TestNeedsDiskKeyEveryCodePoint(t *testing.T) {
+	for r := rune(0x80); r <= unicode.MaxRune; r++ {
+		if r >= 0xD800 && r <= 0xDFFF {
+			continue
+		}
+		s := string(r)
+		for _, f := range []RuleFold{FoldAPFS, FoldWide} {
+			k := DiskKey(s, f)
+			first, size := utf8.DecodeRuneInString(k)
+			baseAndMarks := first < utf8.RuneSelf && size < len(k) &&
+				!strings.ContainsFunc(k[size:], func(c rune) bool { return !unicode.Is(unicode.Mn, c) })
+			holdsASCII := strings.ContainsFunc(k, func(c rune) bool { return c < utf8.RuneSelf })
+			if (k == "" || holdsASCII && !baseAndMarks) != NeedsDiskKey(s, f) {
+				t.Errorf("U+%04X: DiskKey(%d) = %+q, NeedsDiskKey %v", r, f, k, NeedsDiskKey(s, f))
+			}
+		}
 	}
 }

@@ -2,7 +2,14 @@ package contract
 
 import (
 	"path"
+	"runtime"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 // Path rule lists for space namespaces, as gitignore-style patterns that match at any depth:
@@ -67,6 +74,207 @@ func IsProtectedIn(p string, caseInsensitive bool) bool {
 	return protected.match(p)
 }
 
+// RuleFold is how a device compares a path with the never-synced and protected lists (state.md
+// §5.3): as spelled, folded like a caseInsensitive space, or also under the fold of a local disk
+// that folds names.
+type RuleFold uint8
+
+const (
+	// FoldNone compares as spelled: a case-sensitive space on a case-sensitive disk.
+	FoldNone RuleFold = iota
+	// FoldSpace compares fold(p) of state.md §5.3, as the router does in a caseInsensitive space:
+	// a caseInsensitive space on a case-sensitive disk.
+	FoldSpace
+	// FoldAPFS compares fold(p) and APFSKey(p) and matches when either does: a local disk that
+	// folds names like APFS, which opens ".mcp.jſon" (long s) when asked for ".mcp.json".
+	FoldAPFS
+	// FoldWide compares fold(p) and WideKey(p) and matches when either does: a local disk that
+	// folds names but is not APFS (HFS+, exFAT, FAT32, a network or unknown volume), which may also
+	// ignore, map or end a name at code points APFS keeps (D-114).
+	FoldWide
+)
+
+// IsNeverSyncedFold is IsNeverSynced compared under f.
+func IsNeverSyncedFold(p string, f RuleFold) bool {
+	return matchFold(neverSynced, neverSyncedFolded, p, f)
+}
+
+// IsProtectedFold is IsProtected compared under f.
+func IsProtectedFold(p string, f RuleFold) bool { return matchFold(protected, protectedFolded, p, f) }
+
+// IsNeverSyncedHere is IsNeverSynced for a path on this computer's own disk that no space's syncer
+// checks (agent state, event redaction): on macOS, whose volumes fold names by default, it also
+// matches under FoldAPFS, so ".ENV" and "credentialſ.json" are ".env" and "credentials.json" there.
+// A path that neither folding nor the APFS key changes is matched once, and so is a path no pattern
+// matches once folded.
+func IsNeverSyncedHere(p string) bool {
+	if runtime.GOOS != "darwin" || neverSyncedLower && !foldChanges(p) {
+		return neverSynced.match(p)
+	}
+	if NeedsDiskKey(p, FoldAPFS) && neverSyncedFolded.match(DiskKey(p, FoldAPFS)) {
+		return true
+	}
+	m, seen := neverSyncedFolded.matchSeen(strings.ToLower(p))
+	if m || neverSyncedLower && !seen {
+		return m
+	}
+	// An exception fold(p) meets and p does not: ".env.EXAMPLE" stays never synced.
+	return neverSynced.match(p)
+}
+
+// neverSyncedLower: the never-synced patterns and exceptions are their own fold and use no "?",
+// class or escape. So the folded list gives a path that folding leaves alone the answer the list as
+// spelled gave, and a pattern that matches a path also matches its fold.
+var neverSyncedLower = func() bool {
+	for _, p := range append(slices.Clone(NeverSyncedPatterns), NeverSyncedExceptions...) {
+		if strings.ToLower(p) != p || strings.ContainsAny(p, `?[\`) {
+			return false
+		}
+	}
+	return true
+}()
+
+// foldChanges reports whether fold(p) or APFSKey(p) can differ from p; it does not allocate.
+func foldChanges(p string) bool {
+	for _, r := range p {
+		switch {
+		case r < utf8.RuneSelf:
+			if 'A' <= r && r <= 'Z' {
+				return true
+			}
+		case unicode.ToLower(r) != r || apfsASCII(r):
+			return true
+		}
+	}
+	return false
+}
+
+func matchFold(spelled, folded rules, p string, f RuleFold) bool {
+	if f == FoldNone {
+		return spelled.match(p)
+	}
+	if NeedsDiskKey(p, f) && folded.match(DiskKey(p, f)) {
+		return true
+	}
+	return folded.match(strings.ToLower(p))
+}
+
+// DiskKey is the name under which the disk of f compares p: APFSKey under FoldAPFS, WideKey under
+// FoldWide, fold(p) under FoldSpace and p under FoldNone.
+func DiskKey(p string, f RuleFold) string {
+	switch f {
+	case FoldAPFS:
+		return APFSKey(p)
+	case FoldWide:
+		return WideKey(p)
+	case FoldSpace:
+		return strings.ToLower(p)
+	}
+	return p
+}
+
+// NeedsDiskKey reports whether p holds a code point that the disk of f opens as ASCII, ignores or
+// ends a name at: ſ, ß, ẞ, the ﬀ–ﬆ ligatures, the Kelvin sign, U+037E, U+1FEF, ŉ (ʼn) and ẚ (aʾ),
+// and under FoldWide also ı, U+F000–U+F02A and the code points HFS+ ignores. Only then can
+// DiskKey(p) match an ASCII pattern that fold(p) does not: every other code point's APFS key is
+// non-ASCII, or an ASCII letter followed by its combining marks.
+func NeedsDiskKey(p string, f RuleFold) bool {
+	if (f != FoldAPFS && f != FoldWide) || isASCII(p) {
+		return false
+	}
+	for _, r := range p {
+		if r >= utf8.RuneSelf && (apfsASCII(r) || f == FoldWide && wideOnly(r)) {
+			return true
+		}
+	}
+	return false
+}
+
+// apfsASCII: the non-ASCII code points whose APFS key holds ASCII other than as the base letter of
+// a decomposed one (TestNeedsDiskKeyEveryCodePoint; APFS opens all but ŉ and ẚ as ASCII, D-112).
+func apfsASCII(r rune) bool {
+	switch {
+	case r == 0xDF, r == 0x149, r == 0x17F, r == 0x1E9A, r == 0x1E9E, r == 0x212A, r == 0x37E, r == 0x1FEF,
+		0xFB00 <= r && r <= 0xFB06:
+		return true
+	}
+	return false
+}
+
+func wideOnly(r rune) bool { return r == 0x131 || 0xF000 <= r && r <= 0xF02A || hfsIgnorable(r) }
+
+// hfsIgnorable: the code points HFS+ leaves out when it compares names (measured on macOS 27).
+func hfsIgnorable(r rune) bool {
+	return 0x200C <= r && r <= 0x200F || 0x202A <= r && r <= 0x202E || 0x206A <= r && r <= 0x206F || r == 0xFEFF
+}
+
+// sfmASCII are the characters exFAT and FAT32 volumes store for U+F020–U+F029.
+const sfmASCII = "\"*:<>?\\| ."
+
+// WideKey is a key that joins at least the names a folding volume other than APFS joins, as
+// measured on macOS 27 (D-114): HFS+ ignores U+200C–U+200F, U+202A–U+202E, U+206A–U+206F and U+FEFF
+// (".mcp.j"+ZWNJ+"son" is ".mcp.json"); exFAT and FAT32 store U+F001–U+F01F as the control
+// characters, U+F020–U+F029 as `"*:<>?\|`, space and "." (U+F029+"mcp"+U+F029+"json" is
+// ".mcp.json"), and end a name at U+F000 or U+F02A. WideKey drops, maps and cuts like that, maps ı
+// to i as upcase tables of other volumes may, and then takes APFSKey, whose full case folding joins
+// whatever the case tables of HFS+, exFAT and FAT32 join.
+func WideKey(p string) string {
+	if isASCII(p) {
+		return strings.ToLower(p)
+	}
+	var b strings.Builder
+	b.Grow(len(p))
+	cut := false
+	for _, r := range p {
+		switch {
+		case r == '/':
+			cut = false
+		case cut || hfsIgnorable(r):
+			continue
+		case r == 0xF000 || r == 0xF02A:
+			cut = true
+			continue
+		case 0xF001 <= r && r <= 0xF01F:
+			r -= 0xF000
+		case 0xF020 <= r && r <= 0xF029:
+			r = rune(sfmASCII[r-0xF020])
+		case r == 0x131:
+			r = 'i'
+		}
+		b.WriteRune(r)
+	}
+	return APFSKey(b.String())
+}
+
+// apfsCaser is Unicode full case folding (CaseFolding.txt statuses C and F, not Turkic). Unlike
+// other Casers, the one cases.Fold returns is stateless and safe for concurrent use (its doc).
+var apfsCaser = cases.Fold()
+
+// APFSKey is the name under which a case-insensitive APFS volume compares p, as measured on macOS
+// 27 (DECISIONS D-112): the NFD of the full case folding of p's NFD. ".MCP.JSON", ".mcp.jſon" (long
+// s) and ".mcp.json" have one key, as do ".git/conﬁg" (fi ligature) and ".git/config", "Straße" and
+// "STRASSE", σ and ς, and the NFC and NFD spellings of a name. "İ" keys as "i" with a combining dot,
+// not as "i"; "ı" and fullwidth letters stay apart, and default-ignorable code points (ZWJ, ZWNJ, …)
+// are kept, as APFS keeps them.
+func APFSKey(p string) string {
+	if isASCII(p) {
+		return strings.ToLower(p)
+	}
+	f := apfsCaser.String(norm.NFD.String(p))
+	// x/text leaves Cherokee small and capital letters apart; APFS folds them together.
+	f = strings.Map(unicode.ToLower, f)
+	return norm.NFD.String(f)
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
 // rules is a pattern list and its exceptions, split into segments once.
 type rules struct{ patterns, exceptions [][]string }
 
@@ -94,6 +302,19 @@ func (r rules) match(p string) bool {
 		}
 	}
 	return false
+}
+
+// matchSeen is match that also reports whether a pattern matched at some segment, excepted or not.
+func (r rules) matchSeen(p string) (match, seen bool) {
+	for rest, done := p, false; !done; rest, done = nextSegment(rest) {
+		if anyPrefix(r.patterns, rest) {
+			if !anyPrefix(r.exceptions, rest) {
+				return true, true
+			}
+			seen = true
+		}
+	}
+	return false, seen
 }
 
 func anyPrefix(patterns [][]string, rest string) bool {

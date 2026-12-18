@@ -42,6 +42,7 @@ type engine struct {
 	fs        *localFS
 	watch     watcher
 	foldFS    bool
+	foldWide  bool // the disk that folds names is not APFS: the path rules use the wide key (D-114)
 	recs      map[string]*record
 	meta      spaceMeta
 	dirtyRecs map[string]bool
@@ -92,6 +93,11 @@ type engine struct {
 	// lostPending counts, per session folder, the lease losses OnLeaseLost queued whose conflict
 	// copies are not made yet (guarded by mu).
 	lostPending map[string]int
+	// nestedFold, nestedWide: a volume mounted below the root folds names (nestedWide: one that is
+	// not APFS), so the path rules fold like it (checkVolumes). volumes lists them; tests replace it.
+	nestedFold bool
+	nestedWide bool
+	volumes    func(root string) []volume
 
 	downloaded atomic.Int64
 
@@ -124,7 +130,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		gitWait: map[string]time.Time{}, refetch: map[string]bool{}, urgent: map[string]bool{}, urgentLater: map[string]bool{},
 		noSpace: map[string]bool{},
 		wakeCh:  make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{},
-		appliedCh: make(chan struct{}), lostPending: map[string]int{}}
+		appliedCh: make(chan struct{}), lostPending: map[string]int{}, volumes: mountsBelow}
 	e.st.warnings = map[string]contract.Warning{}
 	e.upRules = &ruleView{e: e, own: true}
 	e.downRules = &ruleView{e: e}

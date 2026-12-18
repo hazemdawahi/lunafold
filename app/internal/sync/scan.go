@@ -80,7 +80,7 @@ func (e *engine) scan(ctx context.Context, full bool, dirty []string) (*scanOut,
 		e.refreshRules()
 		e.clearWarn(contract.WarnInvalidName, "")
 		e.retryUnsafe()
-		if err := e.walk("", "", &frame{}, true, out); err != nil {
+		if err := e.walk("", "", e.rootFrame(), true, out); err != nil {
 			return nil, err
 		}
 	} else {
@@ -90,7 +90,7 @@ func (e *engine) scan(ctx context.Context, full bool, dirty []string) (*scanOut,
 				continue
 			}
 			if d == "" {
-				pf = &frame{}
+				pf = e.rootFrame()
 			}
 			if err := e.walk(d, e.localPath(d), pf, false, out); err != nil {
 				return nil, err
@@ -141,8 +141,12 @@ func (e *engine) scanDirs(dirty []string) []string {
 	return list
 }
 
-// dirEntry is a directory entry with its NFC name.
-type dirEntry struct{ name, nfc string }
+// dirEntry is a directory entry with its NFC name. kept: the space folds its name onto another
+// entry of the folder, and it stays on this device (keptLocal), so it is neither renamed nor synced.
+type dirEntry struct {
+	name, nfc string
+	kept      bool
+}
 
 // walk lists directory dir (local name dirName) whose parent's rules are parent. Recursive walks
 // descend everywhere; others descend only into directories the records do not know yet.
@@ -186,6 +190,10 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 	for _, de := range e.normalizeNames(dir, dirName, names) {
 		p := joinPath(dir, de.nfc)
 		rel := joinPath(dirName, de.name)
+		if de.kept {
+			out.excluded[p] = true
+			continue
+		}
 		if rule := pathRule(p); rule != "" {
 			e.warn(contract.WarnInvalidName, rel, "this name cannot be synced", map[string]any{"path": rel, "rule": rule})
 			continue
@@ -254,7 +262,10 @@ func (e *engine) dropStaleTemp(fd int, name, rel string, st localStat) {
 
 // normalizeNames maps a directory's names to NFC. Names that collide after NFC, or after case
 // folding in a caseInsensitive space on a case-sensitive filesystem, keep one entry; the others are
-// renamed locally to conflict-copy names (state.md §5.2, §5.3) and synced under those names.
+// renamed locally to conflict-copy names (state.md §5.2, §5.3) and synced under those names. One
+// that stays on this device (keptLocal: ignored, never synced, a settings file with a secret, a
+// folder holding such an entry) is left as it is and not synced: a conflict-copy name would take
+// it out of the rule that keeps it local (D-113). walk's frame for dir is set.
 func (e *engine) normalizeNames(dir, dirName string, names []string) []dirEntry {
 	entries := make([]dirEntry, 0, len(names))
 	byKey := map[string][]int{}
@@ -292,6 +303,11 @@ func (e *engine) normalizeNames(dir, dirName string, names []string) []dirEntry 
 				continue
 			}
 			from := entries[i]
+			if st, err := e.fs.lstat(joinPath(dirName, from.name)); err == nil && st.Kind != kindNone &&
+				e.keptLocal(joinPath(dir, from.nfc), joinPath(dirName, from.name), st.Kind) {
+				entries[i].kept = true
+				continue
+			}
 			newName := conflictName(from.nfc, e.deviceName(), e.s.id.now(), func(n string) bool { return taken[n] || e.recs[joinPath(dir, n)] != nil })
 			if err := e.fs.rename(joinPath(dirName, from.name), joinPath(dirName, newName)); err != nil {
 				e.log.Warn("renaming a colliding name", "path", joinPath(dir, from.nfc), "err", err)

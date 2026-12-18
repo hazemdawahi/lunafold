@@ -205,9 +205,25 @@ In a namespace with `caseInsensitive: true` no two entries may have equal **fold
 lowercase mapping of each code point of the NFC path (Go `strings.ToLower`; TS `toLowerCase()` after mapping U+0130 to
 U+0069). A commit that would create a second entry with an existing fold → `409 case_conflict`. A `move` that only changes
 case of the same entry is allowed. A device on a case-sensitive filesystem (Linux machine) that gets `case_conflict`
-renames its local path to a conflict-copy name and commits that. Devices apply the never-synced, protected and
+renames its local path to a conflict-copy name and commits that, unless the entry stays on the device (§8.1
+`kept_local`): it stays as it is, unsynced (D-125). Devices apply the never-synced, protected and
 settings-secret rules (§10.3, §10.4) folded when the space has `caseInsensitive: true` **or** the local filesystem folds
-case (the APFS default), so a case-sensitive space on such a disk is checked folded too (sec-device F3).
+case (the APFS default), so a case-sensitive space on such a disk is checked folded too (sec-device F3). On a
+filesystem that folds case a path matches a rule when fold(path) **or** the disk's own key matches it. The APFS key is
+the NFD of the Unicode full case folding (CaseFolding.txt statuses C and F, not Turkic) of the path's NFD, as measured
+on macOS 27 (D-112): `.mcp.jſon` (long s), `.vſcode/tasks.json`, `.huſky/pre-commit` and `credentialſ.json` are
+protected or never synced there, because APFS opens them as `.mcp.json`, `.vscode/tasks.json`, `.husky/pre-commit` and
+`credentials.json`; `İ`, `ı`, fullwidth letters and default-ignorable code points (ZWJ, ZWNJ, …) are not folded, as
+on APFS (Go `contract.IsNeverSyncedFold`, `IsProtectedFold`, `APFSKey`). On any other disk that folds names (the
+volume's type is not `apfs`: HFS+, exFAT, FAT, or a folding disk off macOS) the disk's key is the wide key (D-114, Go
+`WideKey`): the APFS key after dropping the code points HFS+ ignores (U+200C–U+200F, U+202A–U+202E, U+206A–U+206F,
+U+FEFF), mapping U+F001–U+F01F to U+0001–U+001F and U+F020–U+F029 to `"*:<>?\|`, space and `.` (exFAT and FAT store
+these private-use code points as those characters), ending a segment at U+F000 or U+F02A (exFAT drops the rest of the
+name) and mapping `ı` to `i`; so on exFAT U+F029 `mcp` U+F029 `json` is `.mcp.json`. On macOS, agent state and event
+redaction match the never-synced list as spelled, on fold(path) and on the APFS key (`IsNeverSyncedHere`). The router
+keeps fold(path); a laptop holds the changes that leaves unchecked (§10.4). A volume that folds names mounted at a
+folder of the space counts as the local disk for the whole space: a device applies these rules, and the ignore files'
+key (§10.1), as on the widest of the root's disk and those volumes (D-125).
 
 ### 5.4 Parents and safe materialization (SEC-9)
 
@@ -308,6 +324,16 @@ Before replacing or deleting a local path, the device compares the file with its
 inode). On a mismatch it first commits the local content as a conflict copy, then applies the remote change. It writes a
 temp file and renames it (§5.4), re-checking the record immediately before the rename. A remote delete of a locally
 changed file keeps the file and commits it again with base `{absent: true}` (the delete stays in history).
+A device makes no conflict copy of a local entry that its disk holds under a name the space tells apart from the path
+(a fold alias: `notes.txt` for `noteſ.txt` on APFS, `.docker` for `.DOCKER` in a case-sensitive space; rule
+`name_collision`), nor of one that stays on the device: never synced, ignored (§10.1), a Claude settings file kept local
+for a secret (§10.3), or a folder holding such an entry other than a built-in default (rule `kept_local`). The copy
+would delete the other path everywhere or take the entry out of the rule that keeps it local (D-113). Nor does it write a
+remote file or folder into a folder its disk holds under such a name (`ioſ/.gitignore`, or `IOS/.gitignore` in a
+case-sensitive space, where the disk has `ios/`; rule `name_collision`): it would become an entry of that other folder,
+a rule file there the laptop's own (§10.1, D-125). The remote change
+is then not materialized: the device reports `unsafe_path {path, rule}`, AppliedSeq moves past it, and full rescans try
+it again. A name the local disk refuses for good (EILSEQ, ENAMETOOLONG) is handled the same way, rule `disk_refused`.
 
 ### 8.2 Edits after an involuntary lease loss (CR-7)
 
@@ -400,7 +426,14 @@ Rules are path-based and evaluated by every device on its own copy of the rule f
 remote entry is not materialized, an ignored local file is not uploaded. Rule files themselves sync. For **uploads** a
 laptop evaluates the rule files (`.gitignore`, `.lunafoldignore`, `.git/info/exclude`) as last written by the laptop
 itself: a rule-file change from another principal applies to downloads at once and to uploads only after
-`lunafold review` accepts it (same queue as §10.4, SEC-7).
+`lunafold review` accepts it (same queue as §10.4, SEC-7). On a disk that folds names that own copy also governs the
+folder under every name the disk opens it by (`ioſ/` or, in a case-sensitive space, `IOS/` for `ios/`), and a rule file
+another principal writes under such a name is not materialized (§8.1, D-125).
+
+On a disk that folds names (§5.3) a device also matches the ignore files on the disk's key: a path is excluded when its
+key matches a pattern's key, because the disk opens it as a path the pattern excludes (`Secrets/`, and on APFS
+`ſecrets/`, are excluded by `secrets/`). A `!` pattern re-includes only what it matches as spelled; step 3 re-includes
+a path that only its key excludes when the key is a force-included name (D-114).
 
 ### 10.2 Built-in defaults
 
@@ -450,7 +483,19 @@ recursive change; case-insensitively in a space with `caseInsensitive: true`):
 (Admin tokens cannot commit at all, auth.md §12.) **Review on laptops**: a laptop does not materialize a remote change to
 a protected path that a machine device committed; it becomes a pending review item (warning `protected_change_pending
 {paths}`), and `lunafold review` shows the diff and applies or rejects it (reject = re-commit the laptop's version with
-the current version as base). Changes from laptops and stepped-up web sessions (owner actions) apply normally on every
+the current version as base). A machine's directory waits the same way when it would replace a file or symlink the
+laptop has at that path, or at a name the laptop's disk folds the path onto; other directories apply directly (D-113).
+A change from a writer that is not a device (web session, app password, the router) waits the same way when only the
+laptop's disk key (§5.3) makes its path protected, as `.mcp.jſon` on APFS: the router checked fold(path), so no
+step-up covered it (D-114). Reject commits only what the laptop's scans would upload; otherwise it restores the remote
+version the laptop last applied (files-api.md §8.4), as when the laptop keeps its entry local (§10.1, §10.3), and it
+deletes the held version when the laptop had no version of the path (it may hold the path under another name of the
+space) or deleted its copy. A held entry of another kind than the one put back (a machine's folder over the laptop's
+file) is deleted first; a reject the router refuses stays pending, and when the restore fails after that delete the
+review stays, held as a delete, and the next reject restores. A held change older than a version applied at its path
+since (a stepped-up web edit) is dropped from the queue (D-125). Accept is refused (`409 conflict`, rule
+`name_collision`) when the disk holds the path under another name of the space, which the write would overwrite. Changes
+from laptops, and stepped-up web sessions' changes to paths the router protects (owner actions), apply normally on every
 device. The git-authority rule (§12.3) applies to the non-protected `.git` files only. Residual risk, documented in
 architecture.md §2: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/agent-memory/**` and the shared `memory/**` class are not
 protected, so content a remote writer or a prompt-injected agent puts there can steer later agent turns.

@@ -64,6 +64,9 @@ type reviewItem struct {
 	Entry  *contract.Entry `json:"entry"`
 	Writer string          `json:"writer"`
 	Seq    int64           `json:"seq"`
+	// Restore is the version a reject still puts back after it deleted the held version (Entry is
+	// then nil) and the restore failed.
+	Restore *record `json:"restore,omitempty"`
 }
 
 // ownRule is a laptop's own copy of a rule file another principal changed: uploads keep using it

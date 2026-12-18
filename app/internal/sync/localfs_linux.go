@@ -5,6 +5,8 @@ package sync
 import (
 	"errors"
 	"os"
+	"slices"
+	"strings"
 	"sync/atomic"
 
 	"golang.org/x/sys/unix"
@@ -42,6 +44,42 @@ func chownNewSymlink(dirfd int, name, rel string, o *contract.FileOwner) error {
 		return &os.PathError{Op: "chown", Path: rel, Err: err}
 	}
 	return nil
+}
+
+// volumeFolds: Linux has no such query (ext4 folds per directory); detectFold uses the root's name.
+func volumeFolds(string) (fold, ok bool) { return false, false }
+
+// volumeType: not asked on Linux; a disk that folds names there gets the wide key (D-114).
+func volumeType(string) string { return "" }
+
+// foldingTypes are the Linux filesystems that fold names on every mount (ext4 and f2fs casefold
+// per folder: probeFold sees that for the root only).
+var foldingTypes = []string{"vfat", "msdos", "exfat", "hfsplus", "cifs", "smb3"}
+
+// mountUnescape undoes /proc/self/mountinfo's octal escapes.
+var mountUnescape = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+
+// mountsBelow lists the volumes mounted below dir, a real path (/proc/self/mountinfo); Linux has
+// no query for a volume's fold, so it goes by the filesystem type.
+func mountsBelow(dir string) []volume {
+	b, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return nil
+	}
+	var out []volume
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		i := slices.Index(f, "-")
+		if len(f) < 5 || i < 0 || i+1 >= len(f) {
+			continue
+		}
+		rel, ok := strings.CutPrefix(mountUnescape.Replace(f[4]), dir+"/")
+		if !ok || rel == "" {
+			continue
+		}
+		out = append(out, volume{dir: rel, fold: slices.Contains(foldingTypes, f[i+1])})
+	}
+	return out
 }
 
 // noOpenat2 is set once the kernel or a seccomp filter refuses openat2.
