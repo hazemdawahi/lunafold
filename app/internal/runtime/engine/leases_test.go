@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -171,6 +172,12 @@ func TestWelcomeWithoutLeaseLosesIt(t *testing.T) {
 func TestSuspendedLeaseBuffersUntilConfirmed(t *testing.T) {
 	h := newHarness(t)
 	h.ready(sidA, 2)
+	// The grant's renew goes out before the disconnect. In production none can go out after it
+	// (node.go calls OnDisconnect once the socket is down); here the fake router stays up so that
+	// a send while suspended would show, and a renew it answered then would confirm the lease.
+	h.waitFor("the grant's renew", func(ms []contract.Message) bool {
+		return slices.ContainsFunc(ms, func(m contract.Message) bool { return m.MsgType() == contract.TypeLeaseRenew })
+	})
 	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 100\nfake:echo done")
 	h.e.OnDisconnect()
 	if _, err := h.prompt(sidA, 2, "prm_2", "x"); !contract.IsCode(err, contract.CodeInvalidState) {
