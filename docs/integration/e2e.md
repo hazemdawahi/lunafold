@@ -64,15 +64,20 @@ router/web uses, whose Chromium 1259 and ffmpeg 1013 are in the Playwright cache
   bar (the top bar titles the session with the first prompt), which covers bugs 5-7 on the page; files match on the
   three sides.
 - Its own fixes while writing it: the admin-token setup code (403), then the count including the top bar's title.
-  Frames from the saved video (page6 run, 14.6 s): at 0:06 "Moving the session to the cloud machine…"; at 0:14 the
-  continuation prompt once, "Moved to the cloud machine and continued", "hello from the cloud", "Moved to your
-  laptop", "hello again from the laptop", status Idle, laptop.
-- Seen on the page, not fixed (web, cosmetic): the laptop's "Moved to another runner" marker (`turn.ended
-  {stopReason: handoff}`, `ChatBlock.tsx`) shows above that turn's tool call and "Interrupted" notice. The router
-  holds them in that order (kept run `mxru7egkd2c2`: `turn.ended` seq 8, the turn's records seq 9-12; every turn's
-  records follow its `turn.ended`, since the tailer reads the transcript after the turn), which stream.md §8.6
-  allows ("after the canonical events of the turn are in"). The page could place a turn's stop marker after its
-  records.
+  Frames from the saved video (re-recorded after the first CI run, 13.0 s): from 0:03 "Moving the session to the
+  cloud machine…" over the cut turn's tool call, "Stopped for the move" and "Moved to the cloud machine"; at 0:08 the
+  closed note "▸ Lunafold asked the agent to continue"; at the end "hello from the cloud", "Moved to your laptop",
+  "hello again from the laptop", status Idle, laptop. The step "each move reads as one move" checks this order.
+- Fixed after the first CI run (D-107, stream.md §8.5): the page showed the cut as "Interrupted [Request interrupted
+  by user]", two markers for one move ("Moved to another runner" from `turn.ended {stopReason: handoff}`, above that
+  turn's late records, then "Moved to the cloud machine and continued"), and the continuation prompt as the owner's
+  message. The router holds the events in that order (kept run `mxru7egkd2c2`: `turn.ended` seq 8, the turn's
+  records seq 9-12, then the grant's `handoff`), so the page now shows the cut turn's end after its records, hides
+  the cut's interrupt marker, keeps the `handoff` event as the one marker and shows the continuation prompt as a
+  note that opens to its text.
+- Still seen (runtime, cosmetic): the continuation's answer ("Done.") shows below the next prompt. A turn's transcript
+  records often reach the router after the next `turn.started` (the tailer sends on the transcript sync, after the
+  turn); the fix belongs in the runtime (send a turn's records before its `turn.ended`), not in the page.
 
 | Page step (page5) | ms |
 |---|---|

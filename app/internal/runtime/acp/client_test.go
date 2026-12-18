@@ -337,3 +337,61 @@ func TestLinesOver24MB(t *testing.T) {
 		t.Fatalf("update lost or cut: %d", len(h.updates))
 	}
 }
+
+// A turn ends with one session/cancel (agents.md §2.3) when its context ends: the one Cancel sent
+// (a lost lease: session/cancel, then the session's context ends), or else the one the prompt sends.
+func TestAbandonedPromptGetsOneCancel(t *testing.T) {
+	for _, cancelFirst := range []bool{true, false} {
+		if got := afterAbandonedPrompt(t, cancelFirst); len(got) != 1 || got[0] != "session/cancel" {
+			t.Fatalf("Cancel first %v: after session/prompt the agent read %v, want one session/cancel", cancelFirst, got)
+		}
+	}
+}
+
+// afterAbandonedPrompt sends a session/prompt the agent never answers, calls Cancel once it was
+// written if cancelFirst, then ends its context; it returns the methods the agent read after it.
+func afterAbandonedPrompt(t *testing.T, cancelFirst bool) []string {
+	c, ra := newRaw(t, &handler{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	written := make(chan error, 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.PromptNotify(ctx, "s", text("x"), func(err error) { written <- err })
+		done <- err
+	}()
+	if m := ra.readLine(t); m["method"] != "session/prompt" {
+		t.Fatalf("request %v", m)
+	}
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	var methods []string
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		for {
+			line, err := ra.fromCli.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var m struct {
+				Method string `json:"method"`
+			}
+			_ = json.Unmarshal(line, &m)
+			methods = append(methods, m.Method)
+		}
+	}()
+	if cancelFirst {
+		if err := c.Cancel("s"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("prompt: %v", err)
+	}
+	_ = c.Close()
+	<-read
+	return methods
+}

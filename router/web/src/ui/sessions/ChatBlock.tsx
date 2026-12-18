@@ -15,7 +15,7 @@ const STOP_TEXT: Record<string, string> = {
   cancelled: "Cancelled",
   error: "Stopped by an error",
   interrupted: "Interrupted",
-  handoff: "Moved to another runner",
+  handoff: "Stopped for the move",
   lease_lost: "The runner lost the session",
   unknown: "Turn ended",
 };
@@ -24,6 +24,18 @@ export function ChatBlock({ b, sessionId, session }: { b: ViewBlock; sessionId: 
   const show = useDisplay();
   switch (b.kind) {
     case "user":
+      if (b.source === "continuation") {
+        // Lunafold's continuation prompt (handoff.md §11) is no message of the owner's: a note that opens to its text.
+        return (
+          <details class="sys-note">
+            <summary>Lunafold asked the agent to continue</summary>
+            <div class="sys-note-body">
+              {b.blocks.map((c, i) => (c.type === "text" ? <pre key={i}>{<Escaped text={show(c.text)} />}</pre> : <ContentView key={i} block={c} sessionId={sessionId} />))}
+              {b.truncated ? <div class="small-text">(shortened)</div> : null}
+            </div>
+          </details>
+        );
+      }
       return (
         <div class={b.source === "terminal" || b.source === "transcript" ? "msg-user terminal" : "msg-user"}>
           {b.blocks.map((c, i) => (c.type === "text" ? <pre key={i}>{<Escaped text={show(c.text)} />}</pre> : <ContentView key={i} block={c} sessionId={sessionId} />))}
@@ -77,13 +89,11 @@ export function ChatBlock({ b, sessionId, session }: { b: ViewBlock; sessionId: 
         </div>
       );
     }
-    case "handoff":
-      return (
-        <div class="notice-line">
-          {b.data.to.where === "cloud" ? "Moved to the cloud machine" : "Moved to your laptop"}
-          {b.data.continued ? " and continued" : ""}
-        </div>
-      );
+    case "handoff": {
+      // The move's one marker: where the session went (a continuation shows as its own note when it starts).
+      const where = b.data.to.where === "cloud" ? "the cloud machine" : "your laptop";
+      return <div class="notice-line">{b.data.from?.deviceId === b.data.to.deviceId ? `Resumed on ${where}` : `Moved to ${where}`}</div>;
+    }
     case "error":
       return (
         <div class="banner error" role="alert">

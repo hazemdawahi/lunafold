@@ -12,6 +12,107 @@ applied or recorded below with the reason. The contracts describe the code as it
 `make contracts` passes. The Makefile and `.github/workflows/ci.yml` agree, actionlint reports nothing, and README.md
 is checked.
 
+After the first GitHub CI run, its four failing jobs and three issues on the phone page were fixed (next section);
+`make test` and `make chaos` pass again on the Mac, and each failing job's command passes in an Ubuntu 24.04 copy of
+the runner.
+
+## First GitHub CI run (2026-12-17)
+
+The first push (commit 46aec01) ran `.github/workflows/ci.yml` on GitHub, run 50180244913. `contracts`, `router`,
+`providers`, `setup`, `e2e` and `app (macos)` passed; `app (linux)`, `machine`, `web` and `chaos` failed. Each failure
+was reproduced, fixed at its root with a test that fails without the fix, and checked on the Mac and in an Ubuntu
+24.04 copy of the runner: user `runner` (uid 1001) with passwordless sudo, dash as `/bin/sh`, Go 1.27.5, Node 22.22.1,
+2 CPUs. The copies ran linux/arm64 under Docker Desktop; GitHub's runner is x86_64. No contract changed for the CI
+fixes; nothing was retried, slept or given a longer timeout.
+
+1. **`app (linux)`**: `engine.TestReplacedLosesEveryLeaseAtOnce` failed with "turn not cancelled".
+   - Cause, a product race: on a lost lease `stopDriving` sends `session/cancel`, stops the agent in the background
+     (closing its stdin) and ends the session's context at once. The turn's `acp.Client.PromptNotify` then saw the
+     context end and sent `session/cancel` again, and that second cancel reached the agent whenever it ran before
+     stdin was closed. agents.md §2.3 says one cancel. With `-race` it failed about 1 run in 100 on the Mac and 1 in
+     10 on Linux, also in `TestLeaseLostStopsSession` (the chaos report's one unexplained flake).
+   - Fix (`app/internal/runtime/acp/client.go`): the client records each session's prompt once it is written;
+     `Cancel` marks it, and `PromptNotify` sends its own cancel only if `Cancel` has not. A cancel sent before the
+     prompt was written does not count, so no cancel is lost.
+   - Test: `acp.TestAbandonedPromptGetsOneCancel` (without the fix the agent reads two cancels, every run). Both
+     lease tests then passed 500 of 500 with `-race` on the Mac and on Linux arm64, and 100 of 100 on emulated amd64.
+2. **`machine`**: 7 dash subtests of `deploy/test` failed with `open …/install/machine.env: permission denied`, and the
+   temp directory could not be removed.
+   - Cause, the test harness: `dockerDash` ran dash in the machine image without `--user`, so install.sh ran as root
+     and wrote its 0700 directory and 0600 files root-owned into the bind-mounted temp root, which the test user
+     (uid 1001) could neither read nor remove. Docker Desktop shows such files as the Mac user's, which hid it.
+     install.sh is fine: every plain `sh` subtest (dash on ubuntu-24.04) passed on CI.
+   - Fix (`deploy/test/helpers_test.go`): dash runs as the test's uid:gid, as an owner runs install.sh.
+   - Test: `TestEveryShellRunsAsTheTestUser` (without the fix dash prints uid 0 and gid 0).
+3. **`web`**: `screenshots.spec.ts` "main screens" (light and dark) on WebKit: `scrollIntoViewIfNeeded`, "Element is
+   not attached to the DOM".
+   - Cause, a page bug: opening a chat drew an open permission request's card from the session's open requests,
+     then, a frame later, replaced it with the same card drawn from the history (the history renders one animation
+     frame after the session). On a phone the card under the finger could be replaced and a half-filled form
+     mounted again.
+   - Fix (`router/web/src/ui/sessions/SessionScreen.tsx`, `state/sessionController.ts` `loadedRequestIds()`): open
+     requests whose event is in the loaded history are drawn by the history only, and none is drawn while the newest
+     history page loads.
+   - Test: `router/web/test/sessionScreen.test.tsx` (2 mounts instead of 1 and 4 instead of 2 without the fix; a
+     third test keeps a request older than the loaded page shown). The screenshot test passed 20 of 20 on Linux
+     WebKit (3 of 20 failed before).
+   - Found in the Linux runs, not on CI: `auth.spec.ts`'s expired-session test (1 in 6 WebKit runs) clicked the Files
+     tab while the page was rightly switching to the sign-in screen. It now opens Files by its address and still
+     expects the sign-in screen.
+4. **`chaos`**: `files.test.ts` failed D6, B4, B5, B6, B7 and B8 (52 passed, 1 skipped); power, network and sessions
+   passed.
+   - B4, the test harness: `bytesOf` (one SHA-256 per 32 bytes) blocked Node's event loop for about 19 s on the
+     runner, longer than `wrangler dev` keeps an idle keep-alive connection (15 s), so the next request went out on a
+     connection the router had closed ("other side closed"). Fix: `e2e/chaos/lib/files-world.ts` makes the bytes
+     with an AES-256-CTR keystream. Test: `chaos/lib/files-world.test.ts` (B4's two 160 MiB files in under 2 s; 5.45
+     s before).
+   - B5, and B6's two temp files, a product bug in A1 sync: a laptop starts syncing before the router's welcome.
+     When its first scan finished first, `upload()` held the changes back (`errNoWelcome`) and nothing scanned again
+     until another local write. Fix (`app/internal/sync/upload.go`, `engine.go`, `welcomeScan`): no rescan while the
+     welcome is missing, then one full scan once it comes. Test: `TestSyncCommitsWhatItFoundBeforeTheWelcome` (times
+     out without the fix). It failed on the Mac too, with B4 passing.
+   - B7 and B8, a cascade: B6 failed with the runner frozen (SIGSTOP), and nothing resumed it. Fix:
+     `e2e/chaos/lib/recover.ts` `recoverAfterFailure` runs after each failed chaos test in all four files: it
+     resumes stopped processes, heals the fault proxies, resets the provider's faults, and restarts or wakes and
+     reconnects the laptop; in `files.test.ts` it then waits for the machine and for all sides to match. Test:
+     `chaos/lib/recover.test.ts` (a frozen process stays frozen without it).
+   - D6, a test-helper race: `Phone.tree` walked a folder the machine was deleting; files-api.md §7.2 allows that
+     404 (the walk is not a snapshot). Fix (`e2e/src/phone.ts`): a folder's 404 is skipped only when its entry shows
+     it is gone. Test: `e2e/test/unit/phone-tree.test.ts` (CI's exact error without the fix).
+
+The phone page, before the owner records the demo (D-107; stream.md §8.5, agents.md §3.3): a move showed the cut turn
+as "Interrupted [Request interrupted by user]", two markers ("Moved to another runner" above the cut turn's late
+records, then "Moved to the cloud machine and continued"), and Lunafold's continuation prompt as the owner's
+message. The events already tell these apart, so only the page changed (`router/web/src/state/chatView.ts`
+`moveCuts`, `ui/sessions/ChatBlock.tsx`, `styles.css`): the cut turn ends with "Stopped for the move" after its last
+record, the `handoff` event is the move's one marker ("Moved to the cloud machine", "Moved to your laptop"), and the
+continuation prompt is a closed note, "Lunafold asked the agent to continue", that opens to its text. Tests: 4 cases in
+`router/web/test/timeline.test.ts`, `router/web/test/chatBlock.test.tsx` (7 of the new tests fail on the old page), a
+Playwright test on the mock router's real move events (`sessions.spec.ts`), and a step in
+`e2e/test/demo-page.test.ts`.
+
+Checks after the fixes (2026-12-17):
+
+- Mac: `make test` passed (248 s; "`make test` results" below) and `make chaos` passed (7 files: 62 tests and 1
+  expected failure, 896 s). The page run (`LUNAFOLD_E2E_PAGE=1`) passed with its new step and re-recorded
+  `docs/integration/demo/demo-loop-phone.webm` (13.0 s). Its frames show the cut turn's tool call, then "Stopped for
+  the move" and "Moved to the cloud machine" (no "Interrupted", no second marker), the closed note "▸ Lunafold asked
+  the agent to continue", and "Moved to your laptop" once, after the cloud's answer.
+- Linux, the Ubuntu 24.04 runner copies above (linux/arm64, 2 CPUs), on a copy of the tree as it will be committed:
+  - `app (linux)`: `make app binaries` exit 0 in 124 s (24 packages with `-race`, the linux binaries, the fake
+    agent); then both lease tests 300 times each and `TestAbandonedPromptGetsOneCancel` 100 times with `-race`: all
+    passed.
+  - `machine`: `make machine image` with Docker 28.0.4 inside (containerd image store) exit 0 in 533 s: the image
+    tests (`TestOwnMachineInstall` skips on Linux by design, as on CI), `deploy/test` (13 tests, 40 dash subtests,
+    `TestLiveInstall` and `TestLiveUpdate`; no temp directory or container left) and the `image` target.
+  - `web`: in Playwright's 1.66.0 Ubuntu 24.04 image with Node 22.22.1, as uid 1001: check:xlsx, typecheck, vitest
+    16 files and 220 tests, build, then three full `npm run e2e` runs (Chromium and WebKit), each 132 passed and 4
+    skipped. Before, the fix agents' 6 full runs in a row and the screenshot test 20 of 20 on WebKit.
+  - `chaos`: `files.test.ts` with the two new lib tests, with 2 CPUs and again with 1 CPU: 25 passed, 1 expected
+    failure, C4 skipped, both times.
+- Not checked: the `machine`, `web` and `chaos` jobs on x86_64 (Docker Desktop here runs arm64; `make app binaries`
+  also passed under emulated amd64 while the race was fixed). The next GitHub run is the real check.
+
 ## What works end to end, and how it was tested
 
 - **The demo loop** (`e2e/test/demo-loop.test.ts`): a phone starts a session on the laptop; the laptop sleeps and loses
@@ -46,26 +147,25 @@ is checked.
 
 ## `make test` results (final run)
 
-Run with a scratch HOME and `CLAUDE_CONFIG_DIR`, the existing Go, npm and Playwright caches, and
-`LUNAFOLD_TEST_IMAGE=lunafold-int-final-machine:test`, `LUNAFOLD_TEST_PREFIX=lunafold-int-final-`,
-`LUNAFOLD_TEST_ROUTER_PORT=18960`, `LUNAFOLD_E2E_PORT_BASE=18900`, `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1`,
-`LF_MOCK_PORT=18970`.
+Run after the first CI run's fixes (2026-12-17, 17:36) with a scratch HOME and `CLAUDE_CONFIG_DIR`, the existing Go,
+npm and Playwright caches, and `LUNAFOLD_TEST_IMAGE=lunafold-ci-fn-machine:test`, `LUNAFOLD_TEST_PREFIX=lunafold-ci-fn-`,
+`LUNAFOLD_TEST_ROUTER_PORT=18960`, `LUNAFOLD_E2E_PORT_BASE=18900`, `LUNAFOLD_E2E_STATE_DIR=e2e/.chaos/fn`,
+`LUNAFOLD_E2E_REQUIRE_SCENARIOS=1`, `LF_MOCK_PORT=18970`.
 
 | Target | Result | Tests |
 |---|---|---|
-| `contracts` | pass | Go `internal/contract`, `internal/contract/fakes` (26 test functions); contracts/ts 3 files, 375 tests |
-| `app` | pass | gofmt; vet for darwin and linux, with and without `lunafold_tray`; `go test -race` on 24 packages (438 test functions, the 26 above included); build |
-| `router` | pass | 38 files, 359 tests; typecheck |
-| `web` | pass | check:xlsx; typecheck; vitest 14 files, 208 tests; build; Playwright 134 tests (130 passed, 4 skipped by design: screenshots run on WebKit only, Web Share Target on Chromium only) |
+| `contracts` | pass | Go `internal/contract`, `internal/contract/fakes`; contracts/ts 3 files, 375 tests |
+| `app` | pass | gofmt; vet for darwin and linux, with and without `lunafold_tray`; `go test -race` on 24 packages; build |
+| `router` | pass | 40 files, 362 tests; typecheck |
+| `web` | pass | check:xlsx; typecheck; vitest 16 files, 220 tests; build; Playwright 136 tests (132 passed, 4 skipped by design: screenshots run on WebKit only, Web Share Target on Chromium only) |
 | `providers` | pass | 7 files, 165 tests; typecheck (DOM and Node configs) |
-| `machine` | pass | image build with the real linux runner; `machine/test/imagetest` 20 tests; `deploy/test` 12 test functions, `TestLiveInstall` included |
+| `machine` | pass | image build with the real linux runner; `machine/test/imagetest` 20 tests; `deploy/test` 13 test functions, `TestLiveInstall` included |
 | `setup` | pass | tsc; 13 files, 187 tests; `dist/cli.js` build |
-| `e2e` | pass | 10 files (9 passed, 1 skipped: the opt-in page run), 36 tests (34 passed, 2 skipped) |
+| `e2e` | pass | 11 files (10 passed, 1 skipped: the opt-in page run), 40 tests (38 passed, 2 skipped) |
 
-The final run took 237 s. Every target passed with `make -k test` exit 0, after the router and web fixes below.
-Earlier full runs in this phase failed only on the router's eviction test and on the WebKit sheet tests, both fixed
-below. E2E ran four times in this phase (two runs before the last fixes, then two after), passing each time in about
-35 s.
+The run took 248 s, `make -k test` exit 0. The phase 4 run before the CI fixes took 237 s with the same targets
+passing (router 38 files, 359 tests; web vitest 14 files, 208 tests and Playwright 130 passed; deploy/test 12
+functions; e2e 34 passed).
 
 ## Bugs found and fixed
 
@@ -201,6 +301,9 @@ New decisions in DECISIONS.md §12 "Integration":
 - D-97 build and release;
 - D-98 test hooks.
 
+After the first CI run, DECISIONS.md §14: D-107, how the page shows a move (stream.md §8.5 viewer rule; agents.md §3.3
+names the tailer's interrupt marker notice, which viewers know by its title). The CI fixes changed no contract.
+
 `make contracts` passes.
 
 ## Makefile, CI, README
@@ -217,8 +320,9 @@ New decisions in DECISIONS.md §12 "Integration":
 
 1. Review and commit the tree, then create `github.com/hazemdawahi/lunafold` and push. The workflows, the image name
    `ghcr.io/hazemdawahi/lunafold-machine` and the attestation checks (`--repo hazemdawahi/lunafold`) assume that repo.
-2. Watch the first CI run on GitHub: it has never run there. The `web` job may still flake on Linux WebKit (see
-   "Known gaps"), and the `machine` job's switch to the containerd image store is untested on GitHub.
+2. Watch the next CI run on GitHub. The first one failed `app (linux)`, `machine`, `web` and `chaos`; all four are
+   fixed ("First GitHub CI run"), but the Linux checks here ran on arm64 and GitHub's runner is x86_64. The
+   `machine` job's switch to the containerd image store worked there (the pinned live reference resolved).
 3. npm:
    - register or confirm the name `lunafold`;
    - add the trusted publisher (GitHub Actions, `hazemdawahi/lunafold`, workflow `release.yml`, environment `npm`);
@@ -267,7 +371,8 @@ New decisions in DECISIONS.md §12 "Integration":
 The chaos phase (docs/PLAN.md "Chaos test") came after this report: [docs/chaos/REPORT.md](../chaos/REPORT.md) has
 the scenarios, what each proves, the 20 bugs it found and fixed, run timings, flakes and its own gaps. The suite lives
 in `e2e/chaos/` on the same harness, runs with `make chaos` (not part of `make test`, about 17 minutes) and has its own
-CI job (`chaos`). Its contract changes are DECISIONS.md D-99 to D-106.
+CI job (`chaos`). Its contract changes are DECISIONS.md D-99 to D-106. That job's first run on GitHub failed six
+tests of `files.test.ts`; the causes and fixes are in "First GitHub CI run" above and in the chaos report.
 
 ## Known gaps and deferred items
 
@@ -287,12 +392,23 @@ CI job (`chaos`). Its contract changes are DECISIONS.md D-99 to D-106.
   reach the phone with the next `device.status` (up to 60 s); timer-driven expiries (tokens, step-up, machine start
   timeout) and a machine out of space need test switches the binaries and the router do not have.
 - **Never run**:
-  - the CI, release and image workflows on GitHub;
+  - CI on GitHub after the first run's fixes, and the release and image workflows;
   - a real deployment (Cloudflare, Fly, own host);
-  - the E2E and chaos suites on Linux (both ran only on macOS; CI runs them on ubuntu-24.04).
-- CI `web` job: B2's WebKit tests raced on Linux (ci.md lists three). The sheet fix (bug 3) should cover two of them;
-  the screenshot test's detached element is not addressed. CI adds no retries, so watch the first runs.
-- Cosmetic: the stop marker can show above its turn's late records on the page (e2e.md).
+  - the Linux checks on x86_64: the runner copies here are linux/arm64 (the app race was also checked under
+    emulated amd64). CI's first run did run E2E (passed) and the chaos suite on ubuntu-24.04.
+- CI `web` job: the Linux WebKit races are fixed (bug 3, then the screenshot and expired-session tests after the first
+  CI run); `npm run e2e` passed every full run on Linux since (ci.md "Notes for the final step").
+- Page, after D-107: the continuation's answer can show below the next prompt, because a turn's transcript records
+  often reach the router after the next `turn.started` (the fix belongs in the runtime: send a turn's records before
+  its `turn.ended`). The page cannot tell Lunafold's continuation prompt from the owner's on the terminal wrapper's
+  restart (`lunafold claude`) or the engine's re-runs (CR-3, agent restart), and a wrapped terminal turn cut by a
+  move still reads "Interrupted"; that needs a marker from app/. If the old holder's final flush misses the cut
+  turn's records, the next holder sends them after the `handoff` event and that interrupt marker shows as the
+  owner's.
+- A1 sync: an upload round whose commit fails is not tried again until another local write or the hourly rescan
+  (docs/chaos/REPORT.md, open bugs).
+- `deploy/test`'s dash variants run as the test's uid:gid, which assumes container uids are host uids (not rootless
+  Docker or userns-remap; nothing here uses them).
 - Test doubles: `fakes.Storage` does not model `not_git_authority`, `feed_expired`, protected paths or a fold index.
 - Deferred hardening: rasterized SVG previews (router F4; neither the contract nor the finding needs them).
 - `deploy/test`'s `TestLiveInstall` needs Docker's containerd image store; with the classic store it is skipped, with
@@ -355,3 +471,18 @@ The tests use temporary HOME directories, a test secret store and a test CA; the
 - contracts: architecture.md, machine.md, agents.md, modes.md, stream.md, files-api.md, config.md, state.md,
   handoff.md, auth.md, DECISIONS.md.
 - This report.
+
+After the first CI run:
+
+- app: `app/internal/runtime/acp/client.go`, `client_test.go`; `app/internal/sync/engine.go`, `upload.go`,
+  `syncer_test.go`.
+- deploy: `deploy/test/helpers_test.go`, `install_test.go`.
+- web: `router/web/src/state/chatView.ts`, `sessionController.ts`, `src/styles.css`,
+  `src/ui/sessions/ChatBlock.tsx`, `SessionScreen.tsx`; `router/web/test/chatBlock.test.tsx` and
+  `sessionScreen.test.tsx` (new), `timeline.test.ts`, `helpers/events.ts`; `router/web/e2e/auth.spec.ts`,
+  `sessions.spec.ts`, `mock/sessions.ts`.
+- e2e: `e2e/chaos/files.test.ts`, `power.test.ts`, `sessions.test.ts`, `lib/files-world.ts`, `lib/network-stack.ts`;
+  `e2e/chaos/lib/recover.ts`, `recover.test.ts`, `files-world.test.ts` (new); `e2e/src/phone.ts`;
+  `e2e/test/demo-page.test.ts`; `e2e/test/unit/phone-tree.test.ts` (new).
+- contracts: stream.md, agents.md, DECISIONS.md.
+- docs: this report, ci.md, e2e.md, `docs/integration/demo/demo-loop-phone.webm` (re-recorded), docs/chaos/REPORT.md.

@@ -99,13 +99,15 @@ func namePrefix() string {
 
 var dashRuns atomic.Int64
 
+// dockerDash runs install.sh with the image's dash as the user running the tests, who owns the temporary root it
+// mounts, as an owner runs install.sh on their host; the image's own user (root) would own what it writes.
 func dockerDash(img string) func(*testing.T, string, string, bool, ...string) result {
 	return func(t *testing.T, home, stdin string, scriptOnStdin bool, args ...string) result {
 		t.Helper()
 		root := filepath.Dir(home)
 		name := fmt.Sprintf("%sdash-%d-%d", namePrefix(), os.Getpid(), dashRuns.Add(1))
-		argv := []string{"run", "--rm", "-i", "--name", name, "-v", deployDir + ":/deploy:ro", "-v", root + ":" + root, "-e", "HOME=" + home,
-			"--entrypoint", "dash", img}
+		argv := []string{"run", "--rm", "-i", "--name", name, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+			"-v", deployDir + ":/deploy:ro", "-v", root + ":" + root, "-e", "HOME=" + home, "--entrypoint", "dash", img}
 		if scriptOnStdin {
 			argv = append(argv, "-s")
 		} else {

@@ -877,6 +877,31 @@ pre {
   color: var(--muted);
 }
 
+.sys-note {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sys-note > summary {
+  text-align: center;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.sys-note-body {
+  margin-top: 6px;
+  background: var(--card-2);
+  border-radius: 12px;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+
+.sys-note-body pre {
+  white-space: pre-wrap;
+  font-family: var(--font);
+  font-size: 14px;
+}
+
 .plan {
   font-size: 14px;
   background: var(--card);

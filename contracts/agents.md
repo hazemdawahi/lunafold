@@ -158,7 +158,8 @@ record types are skipped (and kept byte-exact in sync).
 | `assistant` | `tool_use` block | `tool_call {toolCallId: id, title, kind, status: in_progress, rawInput: input, locations, content}` (Edit/Write/MultiEdit: a `diff` content item when old/new text is in the input) | `tool:<id>` |
 | `assistant` | `tool_use` named `TodoWrite` | additionally `plan {entries: [{content: activeForm if status = in_progress else content, status, priority: "medium"}]}` | `plan:<id>` |
 | `system` | `compact_boundary` | `compaction_update {compactionId: uuid, status: completed}` | `compact:<uuid>` |
-| `system` | `informational`, `api_error`, `local_command`; interrupt markers | `notice {severity: info \| error, title, description}` | `sys:<uuid>` |
+| `system` | `informational`, `api_error`, `local_command` | `notice {severity: info \| error, title, description}` | `sys:<uuid>` |
+| `user` | interrupt marker (`interruptedByCancel`, or a text block starting `[Request interrupted by user`) | `notice {severity: info, title: "Interrupted", description: its first text block}` (viewers know it by this title, stream.md §8.5) | `sys:<uuid>` |
 | `ai-title`, `custom-title` | — | `session_info_update {title}` | `title:<sha256(line)[0:16]>` |
 | `mode`, `permission-mode` | — | `current_mode_update {currentModeId}` | `mode:<sha256(line)[0:16]>` |
 | everything else (`attachment`, `file-history-*`, `queue-operation`, `last-prompt`, `api-request*`, `cost-state`, …) | — | none | — |

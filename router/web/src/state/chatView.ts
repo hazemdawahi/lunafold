@@ -1,5 +1,6 @@
 import type {
   AcpContentBlock,
+  CanonicalEvent,
   ElicitationRequestedData,
   ElicitationResolvedData,
   HandoffData,
@@ -66,12 +67,55 @@ function isTruncated(t: Truncation | null | undefined): boolean {
   return !!t && typeof t === "object";
 }
 
+type TurnEndBlock = Extract<ViewBlock, { kind: "turn_end" }>;
+
+/** The notice the tailer makes of the agent's interrupt marker record (agents.md §3.3). */
+function isInterruptNotice(e: CanonicalEvent): boolean {
+  if (e.type !== "acp.update" || !e.eventKey.startsWith("sys:")) return false;
+  const u = e.data.update as Record<string, unknown>;
+  return u.sessionUpdate === "notice" && u.title === "Interrupted";
+}
+
+/**
+ * A move that cuts a turn (handoff.md §2.1): the old holder ends it with `turn.ended {stopReason: handoff}` right after
+ * the cancel (R2), then sends the turn's remaining transcript records (R4), the agent's interrupt marker last; the
+ * router's `handoff` event follows at the next grant, after the release (R6). The cut turn's end shows once, after its
+ * last record (before the next `handoff` or `turn.started`), and the interrupt marker of the cut is not shown: the
+ * `handoff` event is the move's one marker. Returns the turn ends to show before each item index (`items.length`: at
+ * the end) and the event keys not shown in place.
+ */
+function moveCuts(items: RenderItem[]): { endsBefore: Map<number, TurnEndBlock[]>; hidden: Set<string> } {
+  const endsBefore = new Map<number, TurnEndBlock[]>();
+  const hidden = new Set<string>();
+  const starts = new Map<string, number>();
+  let lastMove = -1;
+  items.forEach(({ event: e }, i) => {
+    if (e.type === "turn.started") starts.set(e.data.turnId, i);
+    else if (e.type === "handoff") lastMove = i;
+    if (e.type !== "turn.ended" || e.data.stopReason !== "handoff") return;
+    let to = i + 1;
+    while (to < items.length && items[to]!.event.type !== "handoff" && items[to]!.event.type !== "turn.started") to++;
+    // The cut wrote the newest interrupt marker of its turn; an earlier one is another turn's (the tailer lags).
+    for (let k = to - 1; k >= (starts.get(e.data.turnId) ?? lastMove + 1); k--) {
+      const r = items[k]!.event;
+      if (isInterruptNotice(r)) {
+        hidden.add(r.eventKey);
+        break;
+      }
+    }
+    hidden.add(e.eventKey);
+    endsBefore.set(to, [...(endsBefore.get(to) ?? []), { kind: "turn_end", key: e.eventKey, ts: e.ts, data: e.data }]);
+  });
+  return { endsBefore, hidden };
+}
+
 export function buildChat(items: RenderItem[], live: LiveState | null): ViewBlock[] {
   const out: ViewBlock[] = [];
   const tools = new Map<string, Extract<ViewBlock, { kind: "tool" }>>();
   const perms = new Map<string, Extract<ViewBlock, { kind: "permission" }>>();
   const elics = new Map<string, Extract<ViewBlock, { kind: "elicitation" }>>();
   const compactions = new Map<string, Extract<ViewBlock, { kind: "compaction" }>>();
+  const { endsBefore, hidden } = moveCuts(items);
 
   // Prompts shown from `turn.started` hide the tailer's copy of the same prompt: matched by promptId, or, for a
   // continuation prompt (it has none), by its text, once.
@@ -95,7 +139,9 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
     return b;
   };
 
-  for (const { event: e } of items) {
+  for (const [i, { event: e }] of items.entries()) {
+    out.push(...(endsBefore.get(i) ?? []));
+    if (hidden.has(e.eventKey)) continue;
     switch (e.type) {
       case "acp.update": {
         const u = e.data.update as Record<string, unknown> & { sessionUpdate: string };
@@ -244,6 +290,7 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
         break; // retract and unknown types render as nothing
     }
   }
+  out.push(...(endsBefore.get(items.length) ?? []));
 
   if (live) {
     for (const [id, state] of live.tools) {

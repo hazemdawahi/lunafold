@@ -46,9 +46,13 @@ function StateBanner({ s }: { s: SessionSummary }) {
   return null;
 }
 
-/** Open requests whose `*.requested` event is outside the loaded history still need an answer. */
-function PendingInputs({ detail, blocks, session }: { detail: SessionDetail; blocks: ViewBlock[]; session: SessionSummary }) {
-  const shown = new Set<string>();
+/**
+ * Open requests whose `*.requested` event is outside the loaded history still need an answer. A request whose event is
+ * loaded is the chat's to show, also while its block waits for the next frame's render: a card shown here meanwhile
+ * would be replaced by the chat's own card a frame later.
+ */
+function PendingInputs({ detail, blocks, loaded, session }: { detail: SessionDetail; blocks: ViewBlock[]; loaded: Set<string>; session: SessionSummary }) {
+  const shown = new Set<string>(loaded);
   for (const b of blocks) {
     if (b.kind === "permission" || b.kind === "elicitation") shown.add(b.requested.requestId);
   }
@@ -180,7 +184,10 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
           {view.blocks.map((b) => (
             <ChatBlock key={b.key} b={b} sessionId={sessionId} session={session} />
           ))}
-          {view.detail && session ? <PendingInputs detail={view.detail} blocks={view.blocks} session={session} /> : null}
+          {/* Until the newest page is in, the page cannot tell which open requests it holds. */}
+          {view.detail && session && view.phase !== "loading" ? (
+            <PendingInputs detail={view.detail} blocks={view.blocks} loaded={controller.loadedRequestIds()} session={session} />
+          ) : null}
         </div>
       </div>
       {view.detail ? <QueueList sessionId={sessionId} queue={view.detail.queue ?? []} /> : null}

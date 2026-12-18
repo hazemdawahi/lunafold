@@ -138,6 +138,15 @@ export class SessionController {
     this.store.set({ error: null });
   }
 
+  /** Request ids of the `*.requested` events in the loaded history, also those the next frame's render brings in. */
+  loadedRequestIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const { event: e } of this.timeline.items()) {
+      if (e.type === "permission.requested" || e.type === "elicitation.requested") ids.add(e.data.requestId);
+    }
+    return ids;
+  }
+
   /** Newest page over HTTP; replaces the local copy (start, `replay_too_large`). */
   private async loadNewest(): Promise<void> {
     let page: EventsPage;

@@ -46,6 +46,7 @@ import {
   openCompaction,
 } from "./lib/sessions-checks.ts";
 import { agentsOf, alive, freeze, startCloneRunner, thaw, thawAgentsFirst, type Frozen, type Proc } from "./lib/sessions-faults.ts";
+import { recoverAfterFailure } from "./lib/recover.ts";
 import type { ManagedProcess } from "../src/proc.ts";
 
 const env = harnessEnv();
@@ -252,6 +253,7 @@ async function viewerHasAll(w: World, sid: string): Promise<CanonicalEvent[]> {
 
 describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
+  recoverAfterFailure(stack);
   let w: World | null = null;
   const W = async (): Promise<World> => {
     if (w !== null) return w;

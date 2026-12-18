@@ -332,3 +332,18 @@ func TestInstallHelp(t *testing.T) {
 		t.Errorf("exit %d stdout %q", r.code, r.stdout)
 	}
 }
+
+// Every shell runs install.sh as the user running these tests, as an owner runs it on their host (machine.md §6). As
+// another user (dash's container as root) the 0700 directory and 0600 files it writes are not the tests': on a Linux
+// host they can neither read them nor remove their temporary directory, which Docker Desktop's file sharing hides.
+func TestEveryShellRunsAsTheTestUser(t *testing.T) {
+	want := fmt.Sprintf("%d\n%d\n", os.Getuid(), os.Getgid())
+	for _, sh := range shells(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			home, _ := workspace(t)
+			if r := sh.run(t, home, "id -u\nid -g\n", true); r.code != 0 || r.stdout != want {
+				t.Errorf("exit %d, uid and gid %q (stderr %q), want %q", r.code, r.stdout, r.stderr, want)
+			}
+		})
+	}
+}

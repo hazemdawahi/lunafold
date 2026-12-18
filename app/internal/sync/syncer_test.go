@@ -185,6 +185,37 @@ func TestSyncPullsTheWelcomeHeadsAtStart(t *testing.T) {
 	})
 }
 
+// A laptop starts its Syncer before the router's welcome, which commits need. When its first scan
+// finds the changes made while it was down before the welcome came, they wait for it and are
+// committed once it came, with no other local change to wake the engine (CI run 50180244913: a
+// daemon killed mid-upload and started again left the file uncommitted until the next test wrote).
+func TestSyncCommitsWhatItFoundBeforeTheWelcome(t *testing.T) {
+	c := newCluster(t)
+	a := c.device("Alpha", contract.DeviceLaptop)
+	a.stop()
+	a.write("down/while-down.txt", "written while the daemon was down")
+	w, _ := a.router.Welcome()
+	a.router = fakes.NewRouter() // the new process has no welcome yet
+	a.begin()
+	eventually(t, 10*time.Second, "the first scan to find down/while-down.txt waiting for the welcome", func() bool {
+		for _, st := range a.s.Status() {
+			if st.Namespace == testNS && st.PendingUploads > 0 {
+				return true
+			}
+		}
+		return false
+	})
+	w.ServerTime = time.Now().UnixMilli()
+	a.router.SetWelcome(w)
+	eventually(t, 10*time.Second, "down/while-down.txt committed once the welcome came", func() bool {
+		_, ok := c.entry("down/while-down.txt")
+		return ok
+	})
+	if got := c.remoteContent("down/while-down.txt"); got != "written while the daemon was down" {
+		t.Fatalf("remote content %q", got)
+	}
+}
+
 func TestSyncWatcherDebounce(t *testing.T) {
 	c := newCluster(t)
 	a := c.device("Alpha", contract.DeviceLaptop, withWatcher(400*time.Millisecond))
