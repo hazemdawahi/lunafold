@@ -10,6 +10,11 @@ target ran here at least once. Each target passed in at least one run, except `e
 Other agents were editing contracts and component code during these runs, so the latest run of `app`, `binaries`,
 `web` and `setup` failed on half-done edits (see "Results"). Left for the final step: "Notes for the final step" below.
 
+First GitHub run (run 50180244913, commit 46aec01): 6 of 10 jobs passed; `app (linux)`, `machine`, `web` and `chaos`
+failed. The causes, fixes and tests are in REPORT.md "First GitHub CI run". Each failing job's command then passed in
+an Ubuntu 24.04 copy of the runner (user `runner`, uid 1001, passwordless sudo, dash as `/bin/sh`, Go 1.27.5, Node
+22.22.1; linux/arm64 under Docker Desktop, where GitHub's runner is x86_64), so the next GitHub run is the real check.
+
 ## Plan
 
 1. Makefile: replace the placeholders with real targets taken from the build reports' test commands
@@ -186,12 +191,13 @@ node_modules, so every `npm ci` ran through the sentinel rule):
 - Once the component edits settle, run `make -k test binaries image` on the Mac. `make app`, `make setup` and
   `make web` failed only on half-done edits. `make e2e` needs router R1 and R2 (harness.md) and must run while the
   harness agent is not running: both use ports 18900–18929.
-- Run `make app binaries` on Linux as a non-root user before trusting CI's `app-linux` job. The command is in
-  "Linux Go runs" above; three attempts here hit half-done edits.
-- CI's `web` job will fail intermittently until B2's WebKit tests stop racing on Linux: `more.spec.ts` passkeys
-  rename, `screenshots.spec.ts` "main screens (light)" (`scrollIntoViewIfNeeded` on a detached element), and once
-  `more.spec.ts` "creates an app password once…". The Mac runs did not show this. B2 should make the tests wait for
-  a stable element; CI does not add retries.
+- Done after the first CI run: `make app binaries` as a non-root user (uid 1001) on Ubuntu 24.04 passes, after the
+  fix of the engine race CI's `app (linux)` job hit (REPORT.md "First GitHub CI run").
+- Fixed after the first CI run: the Linux WebKit races. The sheet fix (REPORT.md bug 3) covers the passkeys rename
+  and app password tests; `screenshots.spec.ts` "main screens" failed on CI because the chat mounted an open
+  request's card twice (once before the history rendered), now once; `auth.spec.ts`'s expired-session test no longer
+  clicks a tab the page may already have removed. `npm run e2e` (both projects) passed 6 full runs in a row on Linux
+  (Playwright's 1.66.0 Ubuntu 24.04 image), and again in the final check.
 - machine/dist/linux-{arm64,amd64}/lunafold are left from `make image VERSION=0.1.0-ci` (07:18) and print that
   version. `make image` and `make binaries` rebuild them; a manual `docker buildx build` would ship them as they are.
 - setup's dev mode (`setup/src/io/tools.ts`) runs `go build -o <out> ./cmd/lunafold` without `-tags lunafold_wire`,

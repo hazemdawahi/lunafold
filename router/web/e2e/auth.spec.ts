@@ -65,7 +65,9 @@ test("signs in with the passkey and signs out", async ({ page, mock, authenticat
 test("an expired web session returns to the sign-in screen", async ({ page, mock }) => {
   await openSignedIn(page, mock);
   await mock.reset();
-  await page.getByRole("link", { name: "Files" }).click();
+  // The reset also closed the viewer socket. Its reconnect, after up to reconnectBaseMs of jitter, finds no web session
+  // and may bring the sign-in screen first, taking the tab bar away: Files opens by its address, not by the tab.
+  await page.goto("/#/files");
   await expect(page.getByRole("button", { name: "Sign in with passkey" })).toBeVisible();
 });
 

@@ -198,6 +198,35 @@ test("bring back moves a cloud session to the laptop", async ({ page, mock }) =>
   expect(await requests(mock, "POST", `/v1/sessions/${S_MAIN}/bring-back`)).toHaveLength(1);
 });
 
+test("a move that cuts a turn reads as one move, and Lunafold's continuation prompt is a note (handoff.md §2.1, §11)", async ({ page, mock }) => {
+  await openSignedIn(page, mock, chat(S_MAIN));
+  await expect(permission(page)).toContainText("Run go test ./...");
+  await page.getByRole("button", { name: "Session actions" }).click();
+  await page.getByRole("button", { name: "Bring back to laptop" }).click();
+  await page.getByRole("dialog", { name: "Bring back to your laptop?" }).getByRole("button", { name: "Bring back" }).click();
+  await expect(page.getByText("Picked up where I left off: the files are as I left them.")).toBeVisible();
+  // The cut turn ends once, after its records, then the one marker, then the note; the agent's interrupt marker of
+  // the cut is not shown as the owner's interrupt.
+  const lines = page.locator(".chat > *");
+  const texts = await lines.allTextContents();
+  const at = (s: string) => texts.findIndex((t) => t === s);
+  expect(texts.filter((t) => t === "Stopped for the move")).toHaveLength(1);
+  expect(texts.filter((t) => t === "Moved to your laptop")).toHaveLength(1);
+  expect(at("Stopped for the move")).toBeGreaterThan(texts.findIndex((t) => t.includes("Run go test ./...")));
+  expect(at("Moved to your laptop")).toBe(at("Stopped for the move") + 1);
+  expect(texts[at("Moved to your laptop") + 1]).toMatch(/^Lunafold asked the agent to continue/);
+  await expect(page.getByText("Request interrupted by user")).toHaveCount(0);
+  await expect(page.getByText("Moved to another runner")).toHaveCount(0);
+  // Lunafold's prompt is no message of the owner's: a closed note that opens to the full text, shown once.
+  await expect(page.locator(".msg-user", { hasText: "Lunafold moved this session" })).toHaveCount(0);
+  const note = page.locator("details.sys-note");
+  await expect(note).toHaveCount(1);
+  const full = note.getByText("Lunafold moved this session from the cloud machine to your laptop while you were working, and your last turn was interrupted. A permission request you made was cancelled;", { exact: false });
+  await expect(full).toBeHidden();
+  await note.getByText("Lunafold asked the agent to continue").click();
+  await expect(full).toBeVisible();
+});
+
 test("retry clears an error", async ({ page, mock }) => {
   await openSignedIn(page, mock, chat(S_ERROR));
   await expect(page.getByText("Stopped by an error.")).toBeVisible();

@@ -12,7 +12,7 @@ import ephemeralMsg from "../../../contracts/examples/stream/SessionEphemeralVie
 import type { CanonicalEvent, EphemeralEvent } from "../src/contract.ts";
 import { buildChat, type ViewBlock } from "../src/state/chatView.ts";
 import { Timeline } from "../src/state/timeline.ts";
-import { acp, agentChunk, chunkEph, eph, ev, turnEnded, turnStarted, userChunk } from "./helpers/events.ts";
+import { acp, agentChunk, chunkEph, eph, ev, handoff, interruptNotice, turnEnded, turnStarted, userChunk } from "./helpers/events.ts";
 
 const asEvent = (x: unknown) => x as CanonicalEvent;
 const kinds = (blocks: ViewBlock[]) => blocks.map((b) => b.kind);
@@ -172,6 +172,55 @@ describe("buildChat", () => {
     expect(kinds(blocks)).toEqual(["user", "user"]);
     expect((blocks[0] as Extract<ViewBlock, { kind: "user" }>).source).toBe("continuation");
     expect((blocks[1] as Extract<ViewBlock, { kind: "user" }>).source).toBe("transcript");
+  });
+
+  describe("a move that cuts a turn (handoff.md §2.1)", () => {
+    const prompt = [{ type: "text", text: "write the notes, then sleep" }];
+    const resume = "Lunafold moved this session from your laptop to the cloud machine while you were working, and your last turn was interrupted.";
+    const keys = (blocks: ViewBlock[]) => blocks.map((b) => `${b.kind}:${b.kind === "turn_end" ? b.data.stopReason : b.key}`);
+
+    it("ends the cut turn once after its last record, hides the cut's interrupt marker and marks the move once", () => {
+      // The demo's order: turn.ended {handoff} right after the cancel (R2), the turn's records from the final flush (R4),
+      // the router's handoff at the grant, then the continuation on the machine.
+      const blocks = chat([
+        turnStarted(1, "t1", "viewer", prompt, "p1"),
+        userChunk(2, "u1", "write the notes, then sleep", "p1"),
+        turnEnded(3, "t1", "handoff"),
+        acp(4, "tool:tc1", { sessionUpdate: "tool_call", toolCallId: "tc1", title: "Write notes/a.md" }),
+        acp(5, "tool:tc1:result", { sessionUpdate: "tool_call_update", toolCallId: "tc1", status: "completed" }),
+        interruptNotice(6, "u2"),
+        handoff(7, 5, "laptop", "cloud", true),
+        turnStarted(8, "t2", "continuation", [{ type: "text", text: resume }]),
+        userChunk(9, "u3", resume, null),
+        agentChunk(10, "m1", 0, "Done."),
+      ]);
+      expect(keys(blocks)).toEqual(["user:turn:t1:start", "tool:tool:tc1", "turn_end:handoff", "handoff:handoff:5", "user:turn:t2:start", "assistant:msg:m1:0"]);
+      expect((blocks[4] as Extract<ViewBlock, { kind: "user" }>).source).toBe("continuation");
+    });
+
+    it("hides the cut's interrupt marker also when it came before turn.ended", () => {
+      const blocks = chat([turnStarted(1, "t1", "viewer", prompt, "p1"), interruptNotice(2, "u2"), turnEnded(3, "t1", "handoff"), handoff(4, 5, "laptop", "cloud", true)]);
+      expect(keys(blocks)).toEqual(["user:turn:t1:start", "turn_end:handoff", "handoff:handoff:5"]);
+    });
+
+    it("keeps the end of the cut turn last while the move is under way", () => {
+      const blocks = chat([turnStarted(1, "t1", "viewer", prompt, "p1"), turnEnded(2, "t1", "handoff"), acp(3, "tool:tc1", { sessionUpdate: "tool_call", toolCallId: "tc1", title: "Edit" }), interruptNotice(4, "u2")]);
+      expect(keys(blocks)).toEqual(["user:turn:t1:start", "tool:tool:tc1", "turn_end:handoff"]);
+    });
+
+    it("still shows an interrupt by the owner, also one of an earlier turn that arrives inside the cut turn", () => {
+      const blocks = chat([
+        turnStarted(1, "t0", "viewer", prompt, "p0"),
+        turnEnded(2, "t0", "cancelled"),
+        turnStarted(3, "t1", "viewer", prompt, "p1"),
+        interruptNotice(4, "u0"), // t0's, read late by the tailer
+        turnEnded(5, "t1", "handoff"),
+        interruptNotice(6, "u1"),
+        handoff(7, 5, "laptop", "cloud", true),
+      ]);
+      expect(keys(blocks)).toEqual(["user:turn:t0:start", "turn_end:cancelled", "user:turn:t1:start", "notice:sys:u0", "turn_end:handoff", "handoff:handoff:5"]);
+      expect(kinds(chat([turnStarted(1, "t0", "viewer", prompt, "p0"), interruptNotice(2, "u0"), turnEnded(3, "t0", "cancelled")]))).toEqual(["user", "notice", "turn_end"]);
+    });
   });
 
   it("shows nothing for a terminal turn start and a marker for a continuation", () => {

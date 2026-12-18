@@ -88,6 +88,7 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
 	}
 	if !e.s.id.known() {
 		e.pending = append(e.pending, ready...)
+		e.welcomeScan = true
 		return errNoWelcome
 	}
 	guard := e.needGuard(ready)

@@ -5,7 +5,8 @@ Agent id: final. Date: 2026-12-17. Ports 18900-19399. Scratch
 committed.
 
 Status: DONE. `make test` passes on every target; `make chaos` passed twice in a row (59 of 59 tests, 950 s and
-1005 s).
+1005 s). After the first GitHub CI run, whose `chaos` job failed six tests of `files.test.ts` (see "First CI run"),
+`make chaos` passed again on the Mac (7 files, 62 tests and 1 expected failure, 896 s).
 
 The chaos work ran in four areas, each by a chaos agent and then an independent checker: power
 ([chaos-power.md](chaos-power.md)), network ([chaos-network.md](chaos-network.md)), files
@@ -132,9 +133,10 @@ paths (`401`, close `4401`) by revocation and rotation; expiry by time is not ru
 
 ## Bugs found and fixed
 
-Twenty product bugs, each fixed in the component where it lives, with a unit or component test that fails without
-the fix (seen by the agent that fixed it and, for most, again by the checker; the area reports name the failure
-messages). None is a retry, a sleep or a longer timeout.
+Twenty-one product bugs, each fixed in the component where it lives, with a unit or component test that fails
+without the fix (seen by the agent that fixed it and, for most, again by the checker; the area reports name the
+failure messages). None is a retry, a sleep or a longer timeout. Bug 21 came from the first GitHub CI run (see
+"First CI run").
 
 | # | Component | Bug (found by) | Root cause and fix | Test |
 |---|---|---|---|---|
@@ -158,6 +160,7 @@ messages). None is a retry, a sleep or a longer timeout.
 | 18 | A2 `agentstate` | A suspended lease made A2 branch the holder's own unuploaded transcript tail, then upload it again (S3) | `Held` and `LastHolder` are both false while suspended; A2 now waits while the oracle reports the session suspended | `TestASuspendedLeaseNeitherUploadsNorBranches` |
 | 19 | A2 `agentstate` | A conflict branch made while the socket was down was named `device-<UTC>` (S1c) | the device name came only from the current welcome; A2 keeps the last one | `TestABranchMadeWhileTheSocketIsDownKeepsTheDeviceName` |
 | 20 | A2 `agentstate` | After a handoff back, the page showed two prompts twice (S2a, about 1 run in 3) | between the grant and `PrepareSession` A2 drove the session from a stale local copy and retracted the previous holder's last turns; a granted session now waits until it is prepared for that epoch | `TestAGrantedSessionWaitsForItsPreparation` |
+| 21 | A1 `sync` | A restarted laptop committed a file it found at start only after another local write (B5 on CI and once on the Mac; B6 then saw two downloads at once) | the syncer starts before the router's welcome; when its first scan finished first, `upload()` parked the changes (`errNoWelcome`) after the scan had taken its triggers, and the welcome wakes no engine. Now no rescan runs while the welcome is missing, and one full scan runs once it comes (`welcomeScan`) | `TestSyncCommitsWhatItFoundBeforeTheWelcome` |
 
 Test-side additions (additive, test-only): fake agent commands `fake:rm`, `fake:read`, `fake:ls`, `fake:context` and a
 delay for `fake:compact` (agents.md §6, `app/cmd/fake-acp-agent/inspect_test.go`); harness options
@@ -221,6 +224,7 @@ the scratch directory):
 | p6p8a-final-1 | P6 and P8a alone (`-t "P6\|P8a"`), base 19000, on the final code | 2 passed; 4 and 7 of 16 chunks stored at the kills | 20 s | | | | |
 | chaos4 | `make chaos`, base 18900, state `e2e/.state`, on the final code | 5 files, 59 tests passed; P6 and P8a killed at 4 of 16 chunks | 950 s | 282 s | 301 s | 172 s | 191 s |
 | chaos5 | `make chaos`, the same, right after chaos4 | 5 files, 59 tests passed; P6 and P8a killed at 4 of 16 chunks | 1005 s | 314 s | 319 s | 178 s | 190 s |
+| ci-final | `make chaos` after the first CI run's fixes, base 18900, state `e2e/.chaos/fn`, beside Linux container runs (2 CPUs each) | 7 files (the 5 above plus `lib/files-world.test.ts` and `lib/recover.test.ts`): 62 passed, 1 expected failure (recover.test.ts's `it.fails`) | 896 s | | | | |
 
 Per-file times run from the end of the previous file (the first includes `tsc` and the vitest start) and include
 each file's stack starts; the proxy unit test (`chaos/lib/proxy.test.ts`, 9 tests) takes under a second. Most of the
@@ -229,9 +233,43 @@ time is the contracts' own timers, held on purpose: `leaseTtlMs` (P2, P8b, N2, S
 N5's half-open). The area agents' and checkers' green runs took 285-322 s (power), 301-319 s (network), 178-190 s
 (files) and 175-180 s (sessions) per file, each with at least three green runs in a row.
 
+## First CI run
+
+CI's `chaos` job (GitHub ubuntu-24.04, run 50180244913) ran the suite on Linux for the first time: 25 minutes, 52
+passed, 6 failed, 1 skipped (C4). power, network and sessions passed; `files.test.ts` failed D6, B4, B5, B6, B7 and
+B8. Causes and fixes (docs/integration/REPORT.md "First GitHub CI run" has the other jobs):
+
+- **B4, a stale keep-alive connection (harness).** Making B4's two 160 MiB files (one SHA-256 per 32 bytes) blocked
+  Node's event loop for about 19 s on the runner. `wrangler dev` closes an idle keep-alive connection 15 s after a
+  response, and undici's own 4 s idle timer cannot fire while the loop is blocked, so B4's next request went out on a
+  closed connection: "fetch failed", "other side closed" (reproduced in a Linux container with a 16 s busy wait).
+  `bytesOf` (`e2e/chaos/lib/files-world.ts`) now uses an AES-256-CTR keystream, 2 × 160 MiB in about 0.15 s;
+  `chaos/lib/files-world.test.ts` holds it under 2 s (5.45 s before). The devices need nothing: Go's HTTP client sees
+  a closed idle connection and retries replayable requests.
+- **B5, and B6's two temp files: bug 21** (A1 sync), not B4's fallout: B4's leftover upload had finished before B5
+  timed out, and B5 also failed on the Mac with B4 passing. B6's two temp files were b5's and b6's downloads running
+  at once.
+- **B7 and B8, a cascade (harness).** B6 failed after freezing the runner (SIGSTOP), and nothing resumed it. New
+  `e2e/chaos/lib/recover.ts` `recoverAfterFailure`, registered in every chaos file (`files.test.ts`,
+  `power.test.ts`, `sessions.test.ts`, and `lib/network-stack.ts` for `network.test.ts`): after a failed test it
+  sends SIGCONT to every process group of the run, heals the fault proxies, resets the provider's `refuseStart` and
+  `crashNextStarts`, starts the laptop daemon again if it died or else turns its network on and wakes it, and waits
+  for it to connect; `files.test.ts` then waits for the machine and for all sides to match. `chaos/lib/recover.test.ts`
+  proves it: an `it.fails` test freezes a process and throws, and the next test finds it running.
+- **D6, a walk race (harness).** `Phone.tree` listed a folder the machine was deleting (`fake:rm m/b`) and got 404,
+  which files-api.md §7.2 allows (the walk is not a snapshot). It now skips a folder's 404 only when GET entry
+  (§7.3) shows the folder is gone (`e2e/src/phone.ts`; `e2e/test/unit/phone-tree.test.ts`).
+
+Runs after the fixes: the fix agent's `files.test.ts` 3 times in a row on the Mac, and in an Ubuntu 24.04 container
+(user `runner`, uid 1001, dash, Node 22.22.1, Go 1.27.5) with 2 CPUs and with 1 CPU; its power, network, sessions and
+proxy files on the Mac (36 passed). Then `make chaos` on the Mac (ci-final in "Runs and timings"), and
+`files.test.ts` with the two new lib tests in an Ubuntu 24.04 copy of the runner (linux/arm64), with 2 CPUs and again
+with 1 CPU: each time 25 passed, 1 expected failure, C4 skipped; `files.test.ts` took 159 s and 165 s (B4 8.1 s and
+9.4 s, B5 5.4 s and 6.8 s, B6 25.1 s and 25.7 s).
+
 ## Flakes
 
-One in this phase, in the test, fixed:
+After the first CI run: none in the runs above. Before it, one in the final phase, in the test, fixed:
 
 - **chaos2, P6** failed at its proven point with `ENOENT ... router/state/v3/r2/lunafold-dev/blobs/.<id>.tmp`. The
   helper that counted the router's stored blobs (`r2ObjectCount`, power-world.ts) walked the local R2 directory while
@@ -253,9 +291,11 @@ In the area runs, every intermittent failure had a cause that was fixed:
 - test races, fixed: P2 listed a folder while the woken laptop renamed a file in it (`localUnder` reads it again);
   S1a/S1b read the `lease_lost_edits` warning once instead of waiting for the device's status report; N1 read the
   daemon log before the tailer's records came; N3's held acks raced its own check (restructured);
-- one unexplained failure outside the chaos files: `engine.TestLeaseLostStopsSession` ("turn not cancelled") failed
-  once in a full parallel `go test -race ./...` during the sessions work, then passed 5 times alone and in later full
-  runs, including this phase's `make test` (chaos-sessions.md "Flakes").
+- one failure outside the chaos files, unexplained then: `engine.TestLeaseLostStopsSession` ("turn not cancelled")
+  failed once in a full parallel `go test -race ./...` during the sessions work (chaos-sessions.md "Flakes"). The
+  first CI run hit its sibling `TestReplacedLosesEveryLeaseAtOnce`: a lost lease sent the agent two
+  `session/cancel`s when the turn's prompt call also cancelled on its context's end. Fixed in `acp.Client` (one
+  cancel per prompt, `TestAbandonedPromptGetsOneCancel`); docs/integration/REPORT.md "First GitHub CI run".
 
 Timing variance seen, within the waits: N2's return to the laptop took 5.8-24 s (its wait is 60 s).
 
@@ -271,6 +311,10 @@ Open bugs (found, not fixed; nothing is lost in either):
 - **Device warnings reach the phone late**: `device.status` goes out on lease changes and every 60 s, not when a
   warning appears (P2 and S1a wait up to 90 s and 30 s for `lease_lost_edits`). Proposed: a `device.status` whenever
   the warnings change, at most one per `deviceStatusMinIntervalMs`.
+- **A failed upload round loses its trigger** (found while fixing bug 21): an upload round whose commit fails is not
+  tried again until another local write or the hourly rescan (a probe whose commit answered `unavailable`: nothing
+  committed within 15 s). In production the storage client retries inside its 2-minute operation timeout, so it
+  takes a router outage longer than that, or a final error. Bug 21's fix covers only the missing welcome.
 
 Not driven, with the reason:
 
@@ -304,8 +348,9 @@ Not driven, with the reason:
   moves kept out of the delete window, made D2 fail).
 - **Elsewhere**: terminal (TUI) sessions, the page's editor UI (S3e makes the same API calls), more than one laptop,
   real sleep and IOKit, the real Claude Code.
-- **Linux**: the suite ran only on macOS. C4 needs a case-insensitive laptop filesystem and is skipped elsewhere; the
-  CI job on ubuntu-24.04 has never run.
+- **Linux**: CI's `chaos` job ran once on ubuntu-24.04 (see "First CI run"); `files.test.ts` has since passed in an
+  Ubuntu 24.04 copy of the runner (linux/arm64, 2 CPUs and 1 CPU), and power, network and sessions passed on CI. C4
+  needs a case-insensitive laptop filesystem and is skipped elsewhere.
 
 Observations recorded by the area agents (no rule broken; owner's call): a recursive WebDAV DELETE of a folder another
 principal wrote within `webdavSeenTtlMs` is always held as `recent_other_writer` (folders get no `seen` record), so a

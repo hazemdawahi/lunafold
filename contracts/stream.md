@@ -396,7 +396,13 @@ Viewers keep a render map keyed by `eventKey`: a later event with the same key r
 removes keys; ordering on screen follows the seq of the **first** insert of a key. A prompt shows once: viewers show a
 `turn.started` prompt and hide the transcript copy of a viewer prompt (the `acp.update` user message carrying its
 `promptId`) and, for a `turn.started {source: continuation}` (no `promptId`), one `promptId`-less user message with the
-same text.
+same text. A move shows as one marker, the `handoff` event, which says where the session went. A turn the move cut
+(`turn.ended {stopReason: handoff}`, sent right after the cancel, handoff.md §2.1 R2) shows its end once, after its
+last record: viewers place it just before the next `handoff` or `turn.started` (the turn's remaining records come in
+the holder's final flush, R4, before the release, so before the grant's `handoff`). The cut's interrupt marker, the
+newest interrupt notice (agents.md §3.3) since the cut turn's `turn.started`, is not shown; an interrupt by the owner
+still is. A `turn.started {source: continuation}` prompt is Lunafold's, not the owner's: viewers show it as a note
+that opens to its text.
 
 ### 8.6 EphemeralEvent and supersede rules
 

@@ -8,7 +8,7 @@ import { conflictCopyPath } from "../../contracts/ts/src/files-service.ts";
 import { DEFAULTS, FREE_PLAN_DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { CONFLICT_COPY, sha256, step } from "../src/scenario.ts";
-import { startStack } from "../src/stack.ts";
+import { startStack, type Stack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { DavClient } from "../src/webdav.ts";
@@ -58,6 +58,7 @@ import {
   writePool,
   type Pool,
 } from "./lib/files-guard.ts";
+import { recoverAfterFailure } from "./lib/recover.ts";
 
 const env = harnessEnv();
 const gate = await scenarioGate(env);
@@ -67,6 +68,13 @@ if (gate.binaries === null) {
 }
 
 const idOf = (b: string | Buffer): string => contentIdOfChunks(chunksOfBytes(Buffer.isBuffer(b) ? b : Buffer.from(b)));
+
+/** After a failed test, once its faults are undone (lib/recover.ts): the machine runs and every side holds the same files. */
+async function settledAfterFailure(s: Stack): Promise<void> {
+  const w = world(s);
+  await machineOnline(w);
+  await converged(w, "after the failed test");
+}
 
 /** Paths below `dir` whose name is a conflict copy of `name` (state.md §8). */
 function copiesOf(t: Map<string, string>, dir: string, stem: string): string[] {
@@ -102,6 +110,7 @@ async function laptopHoldsEdits(w: World): Promise<void> {
 
 describe.skipIf(gate.binaries === null)("conflicts while the sides cannot sync (state.md §8)", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
+  recoverAfterFailure(stack, { then: settledAfterFailure });
   let w: World;
 
   it("the machine runs and follows the laptop", async () => {
@@ -349,6 +358,7 @@ async function turnEnded(w: World, sessionId: string, deviceId: string, turns: n
 
 describe.skipIf(gate.binaries === null)("mass deletes around the guard threshold (state.md §9)", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
+  recoverAfterFailure(stack, { then: settledAfterFailure });
   let w: World;
   let pool: Pool;
   const poolEverywhere = (what: string): Promise<Map<string, string>> => converged(w, what, (t) => holdsExactly(t, "m", pool.files));
@@ -510,6 +520,7 @@ describe.skipIf(gate.binaries === null)("big files around the size caps (config.
   // crossing the WebDAV cap costs 8 MiB, not 100 MB.
   const PUT_MAX = FREE_PLAN_DEFAULTS.webdavPutMaxBytes;
   const stack = useStack(() => startStack({ env, binaries: gate.binaries, routerVars: { LUNAFOLD_WEBDAV_PUT_MAX_BYTES: String(PUT_MAX) } }));
+  recoverAfterFailure(stack, { then: settledAfterFailure });
   let w: World;
   const idsOf = (files: Map<string, Buffer>): Map<string, string> => new Map([...files].map(([p, b]) => [p, idOf(b)]));
   const sameEverywhere = async (files: Map<string, Buffer>): Promise<void> => {

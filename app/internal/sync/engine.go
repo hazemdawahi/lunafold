@@ -54,6 +54,10 @@ type engine struct {
 	feedPos     int64
 	pullForced  bool
 	fullDue     bool
+	// welcomeScan: a scan found changes before the router's welcome, which commits need
+	// (errNoWelcome). The welcome wakes no engine and the scan took its triggers, so the first
+	// round once it came scans everything again.
+	welcomeScan bool
 	forceGuard  bool
 	rootIssue   string // "", "missing" or "empty"
 	rescanAt    time.Time
@@ -274,6 +278,12 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 		if err := e.pull(ctx); err != nil {
 			return err
 		}
+	}
+	if e.welcomeScan {
+		if !e.s.id.known() {
+			return errNoWelcome // no scan before it: the same new files would be hashed on every retry
+		}
+		e.welcomeScan, e.fullDue = false, true
 	}
 	now := e.clock().Now()
 	full := kind != stepBackground || e.fullDue || !now.Before(e.rescanAt)

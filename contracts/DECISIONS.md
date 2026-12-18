@@ -540,3 +540,16 @@ loses nothing and keeps one runner per session; the decisions below record those
   (`return_to_laptop`) once its home laptop is present, as handoff.md §5 already said. Why: the router evaluated the
   return only for sessions that needed a runner, so a session whose continuation ended on the machine stayed in the
   cloud after the laptop woke. Source: modes.md §4 (chaos-power bug 1).
+
+## 14. First CI run and the phone page (2026-12-17)
+
+Inputs: the first GitHub CI run's failures and the phone page's move display (docs/integration/REPORT.md "First
+GitHub CI run"). The CI fixes needed no contract change; the page's fix records how viewers read a move.
+
+- **D-107 A move reads as one move on the page.** Viewers show the `handoff` event as the move's one marker; the cut
+  turn's `turn.ended {stopReason: handoff}` shows once after the turn's last record (before the next `handoff` or
+  `turn.started`) and the agent's interrupt marker of the cut is not shown; a continuation prompt shows as Lunafold's
+  note that opens to its text. Why: the page showed the cut as "Interrupted [Request interrupted by user]", two
+  markers for one move (the first above the cut turn's late records) and the continuation prompt as the owner's
+  message. The events already tell (`stopReason: handoff`, `source: continuation`, and handoff.md §2.1 puts the cut
+  turn's records before the grant), so no new field. Source: stream.md §8.5, agents.md §3.3 (page-polish).

@@ -75,6 +75,7 @@ type Client struct {
 	nextID   int64
 	pending  map[int64]chan response
 	open     map[string]*openRequest // key: raw JSON id of the agent request
+	prompts  map[string]*runningPrompt
 	closed   bool
 	dead     error // set when stdout ends
 	done     chan struct{}
@@ -83,12 +84,18 @@ type Client struct {
 
 var _ contract.ACPClient = (*Client)(nil)
 
+// runningPrompt is a session/prompt written to the agent that has not returned yet (key: session id).
+type runningPrompt struct {
+	cancelled bool // Cancel sent session/cancel after it was written
+}
+
 // New starts reading out; h serves the agent's requests and notifications.
 func New(in io.WriteCloser, out io.Reader, h contract.ACPHandler, log *slog.Logger) *Client {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	c := &Client{in: in, handler: h, log: log, pending: map[int64]chan response{}, open: map[string]*openRequest{}, done: make(chan struct{})}
+	c := &Client{in: in, handler: h, log: log, pending: map[int64]chan response{}, open: map[string]*openRequest{},
+		prompts: map[string]*runningPrompt{}, done: make(chan struct{})}
 	go c.read(out)
 	return c
 }
@@ -390,7 +397,8 @@ func (c *Client) ResumeSession(ctx context.Context, sessionID, cwd string) (json
 	return c.call(ctx, methodSessionResume, sessionParams{SessionID: sessionID, Cwd: cwd, McpServers: []json.RawMessage{}})
 }
 
-// Prompt runs one turn. If ctx ends first, session/cancel is sent and ctx's error returned.
+// Prompt runs one turn. If ctx ends first, session/cancel is sent (unless Cancel already sent one
+// for this turn: one per turn, agents.md §2.3) and ctx's error returned.
 func (c *Client) Prompt(ctx context.Context, sessionID string, content []contract.AcpContentBlock) (string, error) {
 	return c.PromptNotify(ctx, sessionID, content, nil)
 }
@@ -401,9 +409,26 @@ func (c *Client) PromptNotify(ctx context.Context, sessionID string, content []c
 	if content == nil {
 		content = []contract.AcpContentBlock{}
 	}
-	res, err := c.callNotify(ctx, methodSessionPrompt, map[string]any{"sessionId": sessionID, "prompt": content}, written)
+	run := &runningPrompt{}
+	res, err := c.callNotify(ctx, methodSessionPrompt, map[string]any{"sessionId": sessionID, "prompt": content}, func(err error) {
+		if err == nil {
+			// Only now: a Cancel written before the prompt does not cancel this turn.
+			c.mu.Lock()
+			c.prompts[sessionID] = run
+			c.mu.Unlock()
+		}
+		if written != nil {
+			written(err)
+		}
+	})
+	c.mu.Lock()
+	if c.prompts[sessionID] == run {
+		delete(c.prompts, sessionID)
+	}
+	cancelled := run.cancelled
+	c.mu.Unlock()
 	if err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && !cancelled {
 			_ = c.Cancel(sessionID)
 		}
 		return "", err
@@ -419,6 +444,11 @@ func (c *Client) PromptNotify(ctx context.Context, sessionID string, content []c
 
 // Cancel sends session/cancel and answers the session's open requests cancelled (ACP MUST).
 func (c *Client) Cancel(sessionID string) error {
+	c.mu.Lock()
+	if run := c.prompts[sessionID]; run != nil {
+		run.cancelled = true
+	}
+	c.mu.Unlock()
 	err := c.notify(methodSessionCancel, map[string]string{"sessionId": sessionID})
 	c.cancelOpen(sessionID)
 	return err

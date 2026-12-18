@@ -150,6 +150,24 @@ describe.skipIf(!enabled || gate.binaries === null)("demo loop with the phone on
         }
       });
 
+      await step("each move reads as one move; Lunafold's continuation prompt is a note", "page chat view (handoff.md §2.1, §11)", async () => {
+        const texts = await page.locator(".chat > *").allTextContents();
+        const once = (t: string) => expect(texts.filter((x) => x === t), t).toHaveLength(1);
+        // The cut turn ends as part of the move, after its last record; one marker says where the session went.
+        once("Stopped for the move");
+        once("Moved to the cloud machine");
+        once("Moved to your laptop");
+        expect(texts.indexOf("Moved to the cloud machine")).toBe(texts.indexOf("Stopped for the move") + 1);
+        expect(texts.filter((x) => /Request interrupted by user|Moved to another runner/.test(x)), "the cut's interrupt marker or a second marker").toEqual([]);
+        // The continuation prompt follows the marker as a closed note holding the full text, not as the owner's message.
+        const notes = texts.flatMap((x, i) => (x.startsWith("Lunafold asked the agent to continue") ? [i] : []));
+        expect(notes, "one continuation note").toHaveLength(1);
+        expect(notes[0]).toBeGreaterThan(texts.indexOf("Moved to the cloud machine"));
+        expect(texts[notes[0] as number]).toContain("Lunafold moved this session from your laptop to the cloud machine");
+        expect(await page.locator("details.sys-note").evaluateAll((els) => els.map((e) => (e as HTMLDetailsElement).open)), "closed").toEqual([false]);
+        expect(await page.locator(".msg-user", { hasText: "Lunafold moved this session" }).count()).toBe(0);
+      });
+
       await step("files match on the laptop, the machine and the router", "A1 sync", async () => {
         const files = await waitForSameFiles({ laptop: laptop.spacePath, machine: machineRoot }, phone, s.spaceNs, 60_000);
         expect([...files.keys()].sort()).toEqual(["notes/a.md", "notes/back.md", "notes/before-sleep.md", "notes/cloud.md"]);

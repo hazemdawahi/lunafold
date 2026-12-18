@@ -45,12 +45,17 @@ export function sessionCounts(st: State) {
 }
 
 /** The scripted agent: streams a reply as ephemeral chunks, then the canonical message, then ends the turn. */
-function runTurn(st: State, viewers: Viewers, s: Detail, promptId: string, text: string, source = "viewer"): void {
+function runTurn(st: State, viewers: Viewers, s: Detail, promptId: string | null, text: string, source = "viewer"): void {
   const turnId = `trn_${ulid()}`;
   const mid = `msg_${ulid()}`;
   changed(st, viewers, s, { state: "running", currentTurn: { turnId, startedAt: Date.now(), promptId }, lastActivityAt: Date.now() } as Partial<Detail>);
   emit(st, viewers, s.sessionId, "turn.started", `turn:${turnId}:start`, { turnId, promptId, source, prompt: [{ type: "text", text }] });
-  const reply = `Done: ${text.slice(0, 80)}. I updated **one** file and ran the tests.`;
+  if (source === "continuation") {
+    // The tailer's copy of the prompt carries no promptId (stream.md §8.5): the page shows the prompt once.
+    const uuid = crypto.randomUUID();
+    emit(st, viewers, s.sessionId, "acp.update", `msg:${uuid}:0`, { update: { sessionUpdate: "user_message_chunk", content: { type: "text", text }, messageId: uuid }, source: "transcript", promptId: null, recordUuid: uuid, truncated: null });
+  }
+  const reply = source === "continuation" ? "Picked up where I left off: the files are as I left them." : `Done: ${text.slice(0, 80)}. I updated **one** file and ran the tests.`;
   const words = reply.split(" ");
   let n = 0;
   const afterSeq = () => st.events.get(s.sessionId)!.at(-1)!.seq;
@@ -66,6 +71,34 @@ function runTurn(st: State, viewers: Viewers, s: Detail, promptId: string, text:
     endTurn(st, viewers, s, turnId, "end_turn");
   };
   later(150, step);
+}
+
+/**
+ * The events of a move as the real stack sends them (handoff.md §2.1, §11): the machine cuts a running turn (its open
+ * requests cancelled, `turn.ended {handoff}`, then the turn's last transcript record, the agent's interrupt marker),
+ * the router's `handoff` at the grant, then the laptop's continuation turn with Lunafold's prompt and its transcript copy.
+ */
+function moveToLaptop(st: State, viewers: Viewers, s: Detail): void {
+  const turn = s.currentTurn;
+  const asked = (s.permissions?.length ?? 0) + (s.elicitations?.length ?? 0) > 0;
+  if (turn) {
+    for (const p of s.permissions ?? []) emit(st, viewers, s.sessionId, "permission.resolved", `perm:${p.requestId}:resolved`, { requestId: p.requestId, outcome: { outcome: "cancelled" }, by: "runner", principal: null });
+    for (const e of s.elicitations ?? []) emit(st, viewers, s.sessionId, "elicitation.resolved", `elic:${e.requestId}:resolved`, { requestId: e.requestId, response: { action: "cancel" }, by: "runner", principal: null });
+    s.permissions = [];
+    s.elicitations = [];
+    emit(st, viewers, s.sessionId, "turn.ended", `turn:${turn.turnId}:end`, { turnId: turn.turnId, stopReason: "handoff", error: null });
+    const uuid = crypto.randomUUID();
+    const marker = asked ? "[Request interrupted by user for tool use]" : "[Request interrupted by user]";
+    emit(st, viewers, s.sessionId, "acp.update", `sys:${uuid}`, { update: { sessionUpdate: "notice", severity: "info", title: "Interrupted", description: marker }, source: "transcript", promptId: null, recordUuid: uuid, truncated: null });
+  }
+  const epoch = s.epoch + 1;
+  const from = { deviceId: s.lastHolderDeviceId ?? "dev_01m3f0e8y8fyaaajtar921sh8d", where: "cloud" };
+  emit(st, viewers, s.sessionId, "handoff", `handoff:${epoch}`, { from, to: { deviceId: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", where: "laptop" }, epoch, reason: "bring_back", continued: turn !== null });
+  changed(st, viewers, s, { state: "idle", where: "laptop", epoch, lastHolderDeviceId: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", currentTurn: null } as Partial<Detail>);
+  if (!turn) return;
+  const permission = asked ? " A permission request you made was cancelled; ask again if you still need it." : "";
+  const text = `Lunafold moved this session from the cloud machine to your laptop while you were working, and your last turn was interrupted.${permission} Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly.`;
+  runTurn(st, viewers, s, null, text, "continuation");
 }
 
 function endTurn(st: State, viewers: Viewers, s: Detail, turnId: string, stopReason: string): void {
@@ -271,7 +304,7 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
   if (sub === "bring-back" && r.method === "POST") {
     if (s.where !== "cloud") return ok({ changed: false });
     changed(st, viewers, s, { state: "handoff" });
-    later(800, () => changed(st, viewers, s, { state: "idle", where: "laptop", currentTurn: null } as Partial<Detail>));
+    later(800, () => moveToLaptop(st, viewers, s));
     return ok({ session: summary(s) }, 202);
   }
   if (sub === "retry" && r.method === "POST") {

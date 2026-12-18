@@ -15,6 +15,7 @@ import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { chunksOfFile } from "./lib/files-world.ts";
 import { aliveIn, freezeLaptop, groupsOf, killLaptop, signalGroups, thawLaptop } from "./lib/power-faults.ts";
+import { recoverAfterFailure } from "./lib/recover.ts";
 import {
   agentTexts,
   checkSession,
@@ -145,6 +146,7 @@ function syncTempFiles(root: string): string[] {
 
 describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task, mid-sync, mid-handoff; mode switches", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
+  recoverAfterFailure(stack);
   let world: World | null = null;
   const theWorld = async (): Promise<World> => {
     world ??= await makeWorld(stack());

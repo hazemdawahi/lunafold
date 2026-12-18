@@ -1,7 +1,7 @@
 // The owner's phone: the HTTP routes the web page uses (files-api.md), with a web session cookie obtained through
 // the real flows (auth.md §2–§7): bootstrap, setup code, passkey registration, sign-in, step-up, app passwords.
 import { createHash, randomBytes } from "node:crypto";
-import { idempotencyKey, requestJson, type JsonResponse } from "./http.ts";
+import { HttpError, idempotencyKey, requestJson, type JsonResponse } from "./http.ts";
 import { SoftAuthenticator, type CreationOptionsJSON, type RequestOptionsJSON } from "./webauthn.ts";
 
 export const SESSION_COOKIE = "__Host-lf_session";
@@ -281,14 +281,26 @@ export class Phone {
     }
   }
 
-  /** Every live file of a space namespace, recursively (files-api.md §7.2), path → entry. */
+  /**
+   * Every live file of a space namespace, recursively (files-api.md §7.2), path → entry. The walk lists one folder at
+   * a time, so it is no snapshot: a folder deleted after its parent was listed answers `404 not_found` (§7.2). Such a
+   * folder is skipped, with whatever the walk took from its earlier pages, once its entry (§7.3) shows it is no longer
+   * a live folder; a 404 for a folder that is still live is the router's error and is thrown.
+   */
   async tree(ns: string): Promise<Map<string, Entry>> {
     const files = new Map<string, Entry>();
     const walk = async (dir: string): Promise<void> => {
       let cursor: string | null = null;
       do {
         const q: string = `path=${encodeURIComponent(dir)}${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
-        const page: { entries: Entry[]; nextCursor: string | null } = (await this.web<{ entries: Entry[]; nextCursor: string | null }>("GET", `/v1/ns/${ns}/entries?${q}`)).body;
+        let page: { entries: Entry[]; nextCursor: string | null };
+        try {
+          page = (await this.web<{ entries: Entry[]; nextCursor: string | null }>("GET", `/v1/ns/${ns}/entries?${q}`)).body;
+        } catch (err) {
+          if (dir === "" || !(err instanceof HttpError) || err.status !== 404 || (await this.liveDir(ns, dir))) throw err;
+          for (const p of [...files.keys()]) if (p.startsWith(`${dir}/`)) files.delete(p);
+          return;
+        }
         for (const e of page.entries) {
           if (e.deleted === true) continue;
           if (e.kind === "dir") await walk(e.path);
@@ -299,6 +311,14 @@ export class Phone {
     };
     await walk("");
     return files;
+  }
+
+  /** Whether `path` is a live folder now (GET /v1/ns/{ns}/entry, files-api.md §7.3). */
+  private async liveDir(ns: string, path: string): Promise<boolean> {
+    const res = await this.web<Entry & { entry?: Entry }>("GET", `/v1/ns/${ns}/entry?path=${encodeURIComponent(path)}`, undefined, [404]);
+    if (res.status === 404) return false;
+    const e = res.body.entry ?? res.body;
+    return e.kind === "dir" && e.deleted !== true;
   }
 
   /** GET /v1/ns/{ns}/file (files-api.md §9.1). */

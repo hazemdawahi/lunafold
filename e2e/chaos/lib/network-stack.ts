@@ -12,6 +12,7 @@ import { useStack } from "../../src/use-stack.ts";
 import { Viewer } from "../../src/viewer.ts";
 import { waitFor } from "../../src/wait.ts";
 import { FaultProxy, startProxy } from "./proxy.ts";
+import { recoverAfterFailure } from "./recover.ts";
 
 /** Port slots of the proxies (offsets from the base; a stack uses 0-29). */
 export const PROXY_SLOTS = { laptop: 30, runner: 31, phone: 32 } as const;
@@ -40,6 +41,7 @@ export function useNetworkRig(env: HarnessEnv, binaries: Binaries): () => Networ
     proxies = { laptop: await mk(PROXY_SLOTS.laptop), runner: await mk(PROXY_SLOTS.runner), phone: await mk(PROXY_SLOTS.phone) };
     return startStack({ env, binaries, laptopRouterUrl: proxies.laptop.httpsUrl(), runnerRouterUrl: proxies.runner.httpsUrl() });
   });
+  recoverAfterFailure(stack, { proxies: () => (proxies === null ? [] : [proxies.laptop, proxies.runner, proxies.phone]) });
   return () => {
     const s = stack();
     if (proxies === null) throw new Error("the proxies did not start");

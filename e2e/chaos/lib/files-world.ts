@@ -2,7 +2,7 @@
 // machine space root, router index), file writes with hashes, content ids as state.md §2.3 defines them, the router
 // state a scenario checks (entries, history, conflicts, guards, warnings), web-page commits through the files API,
 // and process faults on the laptop daemon and the runner.
-import { createHash } from "node:crypto";
+import { createCipheriv, createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
@@ -70,14 +70,16 @@ export function readAt(root: string, rel: string): Buffer | null {
   return existsSync(p) ? readFileSync(p) : null;
 }
 
-/** Deterministic pseudo-random bytes (binary content that is not valid UTF-8 text). */
+/**
+ * Deterministic pseudo-random bytes (binary content that is not valid UTF-8 text): the AES-256-CTR keystream under the
+ * key sha256(seed). Fast on purpose: a step that holds the event loop past the router's 15 s keep-alive idle close
+ * sends its next request on a connection the router closed (files-world.test.ts).
+ */
 export function bytesOf(seed: string, size: number): Buffer {
-  const out = Buffer.alloc(size);
-  let block = createHash("sha256").update(seed).digest();
-  for (let off = 0; off < size; off += block.length) {
-    block.copy(out, off, 0, Math.min(block.length, size - off));
-    block = createHash("sha256").update(block).digest();
-  }
+  const keystream = createCipheriv("aes-256-ctr", createHash("sha256").update(seed).digest(), Buffer.alloc(16));
+  const zeros = Buffer.alloc(Math.min(size, 4 * 1024 * 1024));
+  const out = Buffer.allocUnsafe(size);
+  for (let off = 0; off < size; off += zeros.length) keystream.update(zeros.subarray(0, Math.min(zeros.length, size - off))).copy(out, off);
   return out;
 }
 
