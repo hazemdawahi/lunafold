@@ -7,9 +7,15 @@
 
 <p align="center"><b>Link a folder to your own cloud or server. Switch any time.</b></p>
 
-Claude Code works in it on your Mac or on your cloud machine. Your `CLAUDE.md` files and Claude's context sync with
-the folder, so the session picks up exactly where it was. Close the laptop and it keeps going there; open it and it
-comes back.
+Lunafold lets Claude Code keep working when you close your laptop.
+
+You work in a folder on your Mac as usual. Lunafold links that folder to a cloud machine you own, on Fly.io or your
+own Linux server. Close the lid in the middle of a task, and the same Claude session moves to the cloud machine and
+keeps working there. Open the lid, and it moves back to your Mac.
+
+Your files, your `CLAUDE.md` files and Claude's context move with it, so Claude never starts over. From your phone
+you can watch it, answer it and approve what it wants to do. Need more power for a project? Pick a bigger cloud
+machine from your phone, up to 4 CPUs and 8 GB of memory on Fly.io.
 
 <!-- Demo video goes here (docs/PLAN.md "Launch"). -->
 
