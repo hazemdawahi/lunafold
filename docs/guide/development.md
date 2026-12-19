@@ -42,7 +42,7 @@ report is in [docs/build/](../build). How the parts fit together: [how it works]
 
 ## Status
 
-0.1.1, the first published release, for Mac laptops.
+0.1.2, the first published release, for Mac laptops.
 
 - **Done:** the contracts (protocol v1) and the eight components (sync, agent state and Claude adapter, runtime and
   CLI, router, web page, WebDAV, machine image and providers, setup), wired together. The end-to-end tests pass
