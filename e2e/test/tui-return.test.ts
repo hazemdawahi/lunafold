@@ -110,10 +110,13 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude â†
         },
         { timeoutMs: 60_000 },
       );
+      // A new session reads idle before its first turn starts, and while that turn runs the laptop holds it, so the
+      // wrapper's local_resume would be refused (lease_held by this laptop): wait for the turn's end.
       await waitFor("the first turn ran on the laptop", async (seen) => {
+        const ended = eventsOf(await phone.allEvents(id), "turn.ended").length > 0;
         const ss = await phone.session(id);
         seen.value = ss;
-        return ss.state === "idle" && ss.lastHolderDeviceId === laptopId && ss.where === "laptop" ? true : undefined;
+        return ended && ss.state === "idle" && ss.lastHolderDeviceId === laptopId && ss.where === "laptop" ? true : undefined;
       }, { timeoutMs: 60_000 });
       return id;
     });
