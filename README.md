@@ -187,7 +187,7 @@ Requirements:
 Initialize Lunafold inside your project folder:
 
 ```sh
-npx lunafold@0.1.2 init
+npx lunafold@0.1.3 init
 ```
 
 The setup connects your infrastructure, configures Claude and creates a passkey for mobile access.
@@ -197,7 +197,7 @@ Setup adds `~/.lunafold/bin` to your `PATH` with one marked line in your shell p
 
 ## Project status
 
-Lunafold 0.1.2 is the first published release, for Mac laptops. Each release is tried on real Cloudflare, Fly.io and Claude Code
+Lunafold 0.1.3 is the first published release, for Mac laptops. Each release is tried on real Cloudflare, Fly.io and Claude Code
 accounts before it is published. Expect rough edges, and report what breaks in GitHub issues.
 
 ## License

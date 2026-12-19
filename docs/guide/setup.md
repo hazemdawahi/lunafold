@@ -21,7 +21,7 @@ In the folder you want to sync, run:
 npx lunafold@<version> init
 ```
 
-`<version>` is the exact version of a release, such as `0.1.2`. To sync another folder, pass
+`<version>` is the exact version of a release, such as `0.1.3`. To sync another folder, pass
 `--folder <path>`.
 
 ## The steps
