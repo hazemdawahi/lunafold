@@ -128,7 +128,8 @@ describe("machine start retries and timeout (modes.md §8, machine.md §2)", () 
     await advance(DEFAULTS.machineStartTimeoutMs + 1);
     await until(async () => (await machine()).lastError?.code === "machine_start_timeout", "start timeout");
     await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "auto" }));
-  });
+    // About a dozen local HTTP round trips and polls on a fake clock; a slow CI runner can pass vitest's 5 s default.
+  }, 20_000);
 });
 
 describe("socket rate limit (stream.md §10)", () => {
