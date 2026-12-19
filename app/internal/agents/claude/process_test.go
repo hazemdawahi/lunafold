@@ -40,7 +40,7 @@ func TestAgentEnvLaptop(t *testing.T) {
 	m := envMap(env)
 	for k, want := range map[string]string{"CLAUDE_AGENT_ACP_PROTOCOL": "v1", "CLAUDE_CODE_EXECUTABLE": "/opt/test/claude",
 		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN": "1", "CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS": "1", "EDITOR": "vim",
-		"PATH": "/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN": "fake-oauth"} {
+		"PATH": "/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN": "fake-oauth", "LUNAFOLD_ACP": "1"} {
 		if m[k] != want {
 			t.Errorf("%s = %q, want %q", k, m[k], want)
 		}

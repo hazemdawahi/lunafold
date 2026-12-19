@@ -217,6 +217,11 @@ type HookReply struct {
 	Stderr   *string `json:"stderr"`
 }
 
+// ACPAgentEnv is set to "1" in the environment of the agent an ACP adapter runs on the laptop (agents.md §2.2; the
+// machine's agent gets no LUNAFOLD_* variable). Claude Code passes it on to its hooks, so `lunafold hook` knows that
+// Lunafold's own agent fired it and does nothing (agents.md §4.3).
+const ACPAgentEnv = "LUNAFOLD_ACP"
+
 // WrapperHello is POST /v1/wrapper (config.md §3).
 type WrapperHello struct {
 	PID       int64    `json:"pid"`

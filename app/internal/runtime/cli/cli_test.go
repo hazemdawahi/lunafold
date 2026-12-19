@@ -186,6 +186,34 @@ func TestHookFailsOpenAndPassesReplies(t *testing.T) {
 	}
 }
 
+// The claude that the ACP adapter runs (LUNAFOLD_ACP=1, agents.md §4.3) runs the user's hooks too. The first real run
+// of 0.1.2 showed the daemon refusing that claude a terminal's lease, which blocked the agent's own prompt: the hook
+// now does nothing there, whatever the daemon would answer, and a terminal's claude still gets the daemon's answer.
+func TestHookDoesNothingForTheACPAgentsClaude(t *testing.T) {
+	r := newRig(t, true)
+	l, err := control.Listen(config.PathsIn(filepath.Join(r.home, ".lunafold")).Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	be := &hookBackend{reply: contract.HookReply{ExitCode: 2, Stdout: ptr(`{"decision":"block"}`), Stderr: ptr("guard")}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = (&control.Server{Backend: be}).Serve(ctx, l) }()
+	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "Stop", "SessionEnd"} {
+		e, out, errOut := r.env(`{"session_id":"s"}`, "hook", event)
+		e.Environ = append(e.Environ, contract.ACPAgentEnv+"=1")
+		if code := Run(context.Background(), e); code != 0 || out.Len() != 0 || errOut.Len() != 0 {
+			t.Fatalf("%s: %d %q %q", event, code, out, errOut)
+		}
+	}
+	if ev := be.lastEvent(); ev != "" {
+		t.Fatalf("the daemon got %s", ev)
+	}
+	if code, out, _ := r.run(t, `{"session_id":"s"}`, "hook", "UserPromptSubmit"); code != 2 || out != `{"decision":"block"}` {
+		t.Fatalf("terminal: %d %q", code, out)
+	}
+}
+
 func ptr(s string) *string { return &s }
 
 type hookBackend struct {
