@@ -193,6 +193,8 @@ const (
 	SetupHttpTimeoutMs        = 60000
 	SetupArchiveMaxBytes      = 209715200
 	SetupFlyAppNameAttempts   = 5
+	SetupFlyLoginTimeoutMs    = 600000
+	SetupFlyOrgTokenHours     = 24
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -404,6 +406,8 @@ var Defaults = map[string]any{
 	"setupHttpTimeoutMs":        int64(SetupHttpTimeoutMs),
 	"setupArchiveMaxBytes":      int64(SetupArchiveMaxBytes),
 	"setupFlyAppNameAttempts":   int64(SetupFlyAppNameAttempts),
+	"setupFlyLoginTimeoutMs":    int64(SetupFlyLoginTimeoutMs),
+	"setupFlyOrgTokenHours":     int64(SetupFlyOrgTokenHours),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

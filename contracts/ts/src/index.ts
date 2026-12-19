@@ -287,6 +287,8 @@ export const DEFAULTS = {
   setupHttpTimeoutMs: 60000,
   setupArchiveMaxBytes: 209715200,
   setupFlyAppNameAttempts: 5,
+  setupFlyLoginTimeoutMs: 600000,
+  setupFlyOrgTokenHours: 24,
 } as const;
 export type DefaultName = keyof typeof DEFAULTS;
 

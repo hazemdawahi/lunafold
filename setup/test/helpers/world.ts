@@ -101,6 +101,10 @@ interface Rule {
 export class FakePrompter implements Prompter {
   rules: Rule[] = [];
   asked: string[] = [];
+  /** Each select's question, its choices' labels and its default. */
+  selects: { question: string; labels: string[]; default: string | undefined }[] = [];
+  /** false: a run without a terminal. */
+  interactive = true;
 
   on(match: RegExp, answer: Answer, times = Number.POSITIVE_INFINITY): this {
     this.rules.unshift({ match, answer, times });
@@ -133,6 +137,7 @@ export class FakePrompter implements Prompter {
     return a === undefined ? def : a === true || a === "yes";
   }
   async select<T extends string>(q: string, choices: readonly Choice<T>[], def?: T): Promise<T> {
+    this.selects.push({ question: q, labels: choices.map((c) => c.label), default: def });
     const a = this.find(q);
     const v = a === undefined ? (def ?? choices[0]?.value) : String(a);
     const c = choices.find((x) => x.value === v);
@@ -177,6 +182,20 @@ export class World {
   downloaded: string[] = [];
   downloadLimits: number[] = [];
   browserOpened: string[] = [];
+  /**
+   * The fake flyctl (installed when `flyctlAvailable`) and Homebrew: whether flyctl is signed in, answers of
+   * `fly auth whoami` that come before that ("unknown": it failed for another reason than a missing login), what
+   * `fly auth login` does ("abandoned": the owner never finishes, so setup's limit stops it; "fails-after-saving": it
+   * saved the login, then failed), and the commands setup ran, in order.
+   */
+  flyctlSignedIn = true;
+  flyWhoami: ("signed-in" | "signed-out" | "unknown")[] = [];
+  brewAvailable = false;
+  brewInstallWorks = true;
+  flyLogin: "works" | "fails" | "abandoned" | "fails-after-saving" = "works";
+  flyTokenWorks = true;
+  flyctlRuns: string[] = [];
+  flyLoginLimits: number[] = [];
   alivePids = new Set<number>();
   env: Record<string, string | undefined> = { PATH: "/opt/homebrew/bin:/usr/bin:/bin" };
   /** os.release(): Darwin 25 is macOS 26. */
@@ -241,9 +260,37 @@ export class World {
       fly: (config) => this.fly.provider(config),
       flyctl: {
         available: async () => w.flyctlAvailable,
+        loginState: async () => {
+          w.flyctlRuns.push("fly auth whoami");
+          return w.flyWhoami.shift() ?? (w.flyctlAvailable && w.flyctlSignedIn ? "signed-in" : "signed-out");
+        },
+        login: async (timeoutMs, onUrl) => {
+          w.flyctlRuns.push("fly auth login");
+          w.flyLoginLimits.push(timeoutMs);
+          onUrl("https://fly.io/app/auth/cli/5f2b9c0e");
+          if (w.flyLogin === "abandoned") {
+            w.t += timeoutMs; // stopped by setup's limit
+            throw new Error("The Fly sign-in failed (`fly auth login` exited with 1).");
+          }
+          if (w.flyLogin !== "fails") w.flyctlSignedIn = true;
+          if (w.flyLogin !== "works") throw new Error("The Fly sign-in failed (`fly auth login` exited with 1).\nError: failed to log in, please try again");
+        },
+        logout: async () => {
+          w.flyctlRuns.push("fly auth logout");
+          w.flyctlSignedIn = false;
+        },
         createOrgToken: async (org, _name, expiryHours) => {
+          w.flyctlRuns.push("fly tokens create org");
+          if (!w.flyctlSignedIn) throw new Error("fly tokens create org failed (exit 1).\nError: You must be authenticated to view this.");
+          if (!w.flyTokenWorks) throw new Error("fly tokens create org failed (exit 1).\nError: Not authorized to manage this organization.");
           w.flyctlTokens.push({ org, expiryHours });
           return FLY_TOKEN;
+        },
+        brewAvailable: async () => w.brewAvailable,
+        install: async () => {
+          w.flyctlRuns.push("brew install flyctl");
+          if (!w.brewInstallWorks) throw new Error("Homebrew could not install flyctl (`brew install flyctl` exited with 1; its output is above).");
+          w.flyctlAvailable = true;
         },
       },
       router: (url) => this.router.client(url),

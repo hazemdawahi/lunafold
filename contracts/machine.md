@@ -330,6 +330,16 @@ per kind and run in the order they were asked for.
 
 ### 3.3 Created resources (setup, C2, through `FlyProvider`)
 
+- The org token (memory only, §3.1), asked in each run: the owner pastes it, or flyctl makes it (`fly tokens create
+  org --expiry <h>h`, stopped after `setupHttpTimeoutMs`): `flyTokenExpiryHours` in a run that mints the app's deploy
+  token, which is made from it, else `setupFlyOrgTokenHours`; setup never revokes it. In a run at a terminal flyctl
+  is the default (DECISIONS.md D-130): setup first runs `brew install flyctl` when flyctl is missing and Homebrew is
+  installed (`brew` on PATH, or in /opt/homebrew/bin or /usr/local/bin; a flyctl then off PATH runs from Homebrew's
+  bin), then `fly auth login` in the browser unless `fly auth whoami` exits 0 (a failure other than flyctl's "No
+  access token" is tried once more), for at most `setupFlyLoginTimeoutMs`, showing only the sign-in address of its
+  output; any failure falls back to a pasted token. At the end, a login setup made where flyctl had none ends with
+  `fly auth logout` unless the owner keeps it, and a login from before setup that setup used stays unless the owner
+  signs out. `--dry-run` and a run without a terminal never install or sign in.
 - Setup takes an org token, reads its organization with `orgs()` (`GET /v1/tokens/current`; an app-scoped token has
   none and is refused), then creates the app `lunafold-<rand6>` (`createApp`: `POST /v1/apps` with `Idempotency-Key`;
   setup persists the name before the call, and a name taken by another organization makes it pick another), the volume

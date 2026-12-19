@@ -33,9 +33,12 @@ npx lunafold@<version> init
    `CLOUDFLARE_API_TOKEN`. Choose Workers Free or Paid; on Paid, setup asks you to set spending limits in the
    dashboard. Choose the address: your `workers.dev` subdomain or a custom domain. Setup creates a private R2 bucket.
 3. **Cloud machine.**
-   - Fly.io: paste an org token, or let setup create one with `fly` if it is installed and signed in. Setup creates
-     the app, an encrypted volume and the machine in the nearest region, and gives the router one app-scoped Fly
-     token with an expiry.
+   - Fly.io: setup needs an org token for a few minutes and never stores it. At a terminal `flyctl` makes it by
+     default: setup installs `flyctl` with Homebrew when it is missing and Homebrew is installed (it stays installed),
+     then signs you in in the browser if needed. Without `flyctl` and Homebrew you paste a token, and you can always
+     paste one instead; setup also asks for one when a step fails or the sign-in takes more than 10 minutes. Without
+     a terminal setup neither installs `flyctl` nor signs you in. Setup creates the app, an encrypted volume and the
+     machine in the nearest region, and gives the router one app-scoped Fly token with an expiry.
    - Your own machine: setup installs the container over SSH, or prints a command to paste on the host.
 4. **Connect your agent.** A token from `claude setup-token` or an API key goes from memory straight into the cloud
    machine's secrets; it is not stored on the Mac. Setup then:
@@ -60,7 +63,8 @@ asking: it adds one line, marked `# added by lunafold setup`, to your shell prof
 one in `$ZDOTDIR`; for bash the profile a login shell reads) and names the file; uninstall removes the line. With
 `--no-modify-path` it leaves the profile alone and prints the line to add; `~/.lunafold/setup-state.json` keeps that
 choice, so later runs do the same. If you comment out setup's line, setup leaves it so and adds no other. Then it
-signs out of the Wrangler login it made, unless you choose to stay signed in, and runs `lunafold doctor`.
+signs out of the Wrangler and Fly logins it made, unless you choose to stay signed in, and runs `lunafold doctor`. A
+login you had before setup that setup used stays, unless you choose to sign out.
 
 ## Run it again
 

@@ -19,6 +19,8 @@ vi.mock("../../src/contract.ts", async (importOriginal) => {
       setupRouterHealthWaitMs: 7000,
       setupArchiveMaxBytes: 99_999,
       setupFlyAppNameAttempts: 2,
+      setupFlyLoginTimeoutMs: 120_000,
+      setupFlyOrgTokenHours: 3,
       cliPollIntervalMs: 1234,
     },
   };
@@ -78,6 +80,26 @@ describe("contract DEFAULTS drive setup's limits", () => {
     };
     await expect(w.init()).rejects.toMatchObject({ code: "fly_app_name" });
     expect(w.fly.calls.filter((c) => c.startsWith("createApp"))).toHaveLength(2);
+  });
+
+  it("setupFlyLoginTimeoutMs: an abandoned Fly sign-in ends after the contract's limit, then the owner pastes a token", async () => {
+    const w = freshFlyAnswers(new World());
+    w.flyctlAvailable = true;
+    w.flyctlSignedIn = false;
+    w.flyLogin = "abandoned";
+    await w.init();
+    expect(w.flyLoginLimits).toEqual([120_000]);
+    expect(w.output()).toContain("Sign in to Fly in the browser (fly auth login; setup waits up to 2 minutes).");
+    expect(w.output()).toContain("! The Fly sign-in did not finish within 2 minutes.");
+    expect(w.prompt.asked).toContain("Fly organization token");
+  });
+
+  it("setupFlyOrgTokenHours: flyctl's org token in a run that mints no deploy token", async () => {
+    const w = freshFlyAnswers(new World());
+    w.flyctlAvailable = true;
+    await w.init();
+    await w.init();
+    expect(w.flyctlTokens.map((t) => t.expiryHours)).toEqual([DEFAULTS.flyTokenExpiryHours, 3]);
   });
 
   it("cliPollIntervalMs: the passkey poll cadence", async () => {

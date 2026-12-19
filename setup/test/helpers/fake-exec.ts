@@ -17,7 +17,7 @@ export function fakeExec(
       const r: Ran = { cmd, args: [...args], opts };
       ran.push(r);
       const res = await handler(r);
-      return { code: res.code ?? 0, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+      return { code: res.code ?? 0, stdout: res.stdout ?? "", stderr: res.stderr ?? "", ...(res.timedOut === true ? { timedOut: true } : {}) };
     },
     async which(cmd) {
       return onPath[cmd] ?? null;

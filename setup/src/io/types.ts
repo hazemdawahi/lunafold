@@ -29,11 +29,15 @@ export interface ExecOptions {
   /** Connect the child to the terminal (interactive tools); stdout/stderr are then not captured. */
   inherit?: boolean;
   timeoutMs?: number;
+  /** Gets the child's output as it arrives, each piece with the stream it came from; it is captured as well. */
+  onOutput?: (text: string, stream: "stdout" | "stderr") => void;
 }
 export interface ExecResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** The child ran past `timeoutMs` and was stopped. */
+  timedOut?: boolean;
 }
 export interface Exec {
   run(cmd: string, args: readonly string[], opts?: ExecOptions): Promise<ExecResult>;
@@ -165,11 +169,42 @@ export interface FlyProviderConfig {
   machineId?: string;
 }
 
-/** flyctl, used only to mint the org token when the owner has it installed and logged in. */
+/**
+ * What `fly auth whoami` says: it exits 0, flyctl has no login on this Mac ("No access token"), or it fails for another
+ * reason (the network, Fly's API, the time limit).
+ */
+export type FlyLogin = "signed-in" | "signed-out" | "unknown";
+
+/**
+ * flyctl, used only for the org token of a run (machine.md §3.3, DECISIONS.md D-130): setup installs it with Homebrew,
+ * signs in with it in the browser and mints the token with it, then offers to sign out.
+ */
 export interface FlyCtl {
   available(): Promise<boolean>;
-  /** `fly tokens create org --org <slug> --name <name> --expiry <h>h --json`; the token stays in memory. */
+  /**
+   * `fly auth whoami`: "signed-in" by its exit code alone (its output names the account's email). The output of a
+   * failed one is only matched for flyctl's "No access token", never shown; another failure is tried once more, unless
+   * it hit the time limit.
+   */
+  loginState(): Promise<FlyLogin>;
+  /**
+   * `fly auth login`: flyctl opens the browser. Each address it prints goes to `onUrl` once, for a browser that does
+   * not open; the rest of its output (it names the account's email) is never shown. Stopped after `timeoutMs`.
+   */
+  login(timeoutMs: number, onUrl: (url: string) => void): Promise<void>;
+  logout(): Promise<void>;
+  /**
+   * `fly tokens create org --org <slug> --name <name> --expiry <h>h --json`, stopped after `setupHttpTimeoutMs`; the
+   * token stays in memory.
+   */
   createOrgToken(org: string, name: string, expiryHours: number): Promise<string>;
+  /** Homebrew's `brew`: on PATH, or in /opt/homebrew/bin or /usr/local/bin. */
+  brewAvailable(): Promise<boolean>;
+  /**
+   * `brew install flyctl`, attached to the terminal so its progress shows. A flyctl that is then not on PATH runs from
+   * Homebrew's bin folder for the rest of the run.
+   */
+  install(): Promise<void>;
 }
 
 // ---- router -------------------------------------------------------------------------------------------------------
@@ -263,6 +298,8 @@ export interface TextOptions {
   validate?: (answer: string) => string | null;
 }
 export interface Prompter {
+  /** Someone answers at a terminal (stdin is a TTY): setup may open the browser or install software for them. */
+  readonly interactive: boolean;
   text(question: string, opts?: TextOptions): Promise<string>;
   /** Not echoed. */
   secret(question: string, opts?: Pick<TextOptions, "validate">): Promise<string>;

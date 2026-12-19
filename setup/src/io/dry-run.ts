@@ -8,6 +8,7 @@ const DRY_ACCOUNT = "0".repeat(32);
 function dryPrompter(out: Output): Prompter {
   const note = (q: string, a: string) => out.info(`[dry run] ${q} → ${a}`);
   return {
+    interactive: false,
     async text(q, opts = {}) {
       const a = opts.default ?? "dry-run";
       note(q, a);
@@ -154,7 +155,15 @@ export function dryRunIo(real: Io): Io {
         destroy: async () => would("destroy the Fly app"),
       };
     },
-    flyctl: { available: async () => false, createOrgToken: async () => "FlyV1 dry-run" },
+    flyctl: {
+      available: async () => false,
+      loginState: async () => "signed-out",
+      login: async () => would("run `fly auth login` (browser)"),
+      logout: async () => would("run `fly auth logout`"),
+      createOrgToken: async () => "FlyV1 dry-run",
+      brewAvailable: async () => false,
+      install: async () => would("run `brew install flyctl`"),
+    },
     router: (url) => ({
       health: async () => true,
       version: async () => null,
