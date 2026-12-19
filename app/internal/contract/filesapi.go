@@ -237,6 +237,19 @@ type BringBackUnchangedResponse struct {
 	Changed bool `json:"changed"` // always false
 }
 
+// BringBackRequest is the optional body of POST /v1/sessions/{id}/bring-back ("Switch to laptop",
+// D-129): When is BringBackNow (also when absent) or BringBackTurnEnd.
+type BringBackRequest struct {
+	When string `json:"when,omitempty"`
+}
+
+// Bring-back timings: now stops a running reply on the cloud machine and continues it on the laptop;
+// turn_end lets the reply finish there first (now when no reply runs).
+const (
+	BringBackNow     = "now"
+	BringBackTurnEnd = "turn_end"
+)
+
 // SelectedOutcome is the ACP selected outcome.
 type SelectedOutcome struct {
 	Outcome  string `json:"outcome"` // "selected"

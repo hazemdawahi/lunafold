@@ -49,8 +49,8 @@ afterAll(() => {
   setProviderFactory(null);
 });
 
-describe("auto return of an idle session (handoff.md §5, modes.md §4)", () => {
-  it("revokes the machine's idle lease now when the home laptop wakes, and grants the laptop with return_to_laptop", async () => {
+describe("a session the machine ran stays there until the owner switches it (handoff.md §5, §6; modes.md §4.1)", () => {
+  it("keeps the machine's idle lease when the home laptop wakes; Switch to laptop revokes it now with bring_back", async () => {
     await setMode("auto");
     const id = sid(1);
     const laptop = await connected(dep.laptop.token, "laptop");
@@ -70,22 +70,28 @@ describe("auto return of an idle session (handoff.md §5, modes.md §4)", () => 
     const held: Json = await session(id);
     expect([held.state, held.where, held.lease?.holderDeviceId]).toEqual(["idle", "cloud", dep.machine.device.deviceId]);
 
-    // The laptop wakes: the idle session goes back to it at once (nothing runs on the machine).
+    // The laptop wakes: the idle session stays on the machine, which may still be working on the task (D-129).
     expect((await laptop.request({ type: "presence.awake" })).type).toBe("ack");
+    await sleep(50);
+    expect(machine.messages.filter((m) => m.type === "lease.revoke" && m.sessionId === id)).toEqual([]);
+    const stays: Json = await session(id);
+    expect([stays.state, stays.where, stays.lease?.holderDeviceId, stays.canSwitchToLaptop]).toEqual(["idle", "cloud", dep.machine.device.deviceId, true]);
+    // The owner switches it: the idle session goes back at once (nothing runs on the machine).
+    await ok(call("POST", `/v1/sessions/${id}/bring-back`, { cookie: web.cookie }, {}), 202);
     const revoke = await revokeOf(machine, id);
-    expect(revoke).toMatchObject({ epoch, when: "now", reason: "return_to_laptop" });
+    expect(revoke).toMatchObject({ epoch, when: "now", reason: "bring_back" });
     machine.send({ type: "ack", replyTo: revoke.id });
-    const back = { needed: false, reason: "return_to_laptop", turnState: "idle" };
+    const back = { needed: false, reason: "bring_back", turnState: "idle" };
     expect((await machine.request({ type: "lease.release", sessionId: id, epoch, continuation: back, resumeFrom: RESUME_FROM })).type).toBe("ack");
     const regrant = await grantOf(laptop, id);
-    expect(regrant).toMatchObject({ reason: "return_to_laptop", lease: { holderDeviceId: dep.laptop.device.deviceId, epoch: epoch + 1 } });
+    expect(regrant).toMatchObject({ reason: "bring_back", lease: { holderDeviceId: dep.laptop.device.deviceId, epoch: epoch + 1 } });
     laptop.send({ type: "ack", replyTo: regrant.id });
     await laptop.request({ type: "session.state", sessionId: id, epoch: epoch + 1, state: "idle" });
     const after: Json = await session(id);
     expect([after.state, after.where, after.lastHolderDeviceId]).toEqual(["idle", "laptop", dep.laptop.device.deviceId]);
   });
 
-  it("leaves an idle machine session alone in cloud mode; switching to auto with the laptop present returns it", async () => {
+  it("leaves an idle machine session alone in cloud mode and after switching to auto; Switch to laptop revokes it", async () => {
     await setMode("cloud");
     const id = sid(2);
     const laptop = await connected(dep.laptop.token, "laptop");
@@ -100,8 +106,13 @@ describe("auto return of an idle session (handoff.md §5, modes.md §4)", () => 
       const s = (instance as unknown as { app: App }).app.sessions.get(id);
       expect(s?.lease?.holderDeviceId).toBe(dep.machine.device.deviceId);
     });
+    // cloud → auto moves nothing (D-129): the machine ran the session, so it stays there.
     await setMode("auto");
+    await sleep(50);
+    expect(machine.messages.filter((m) => m.type === "lease.revoke" && m.sessionId === id)).toEqual([]);
+    expect((await session(id)).canSwitchToLaptop).toBe(true);
+    await ok(call("POST", `/v1/sessions/${id}/bring-back`, { cookie: web.cookie }, {}), 202);
     const revoke = await revokeOf(machine, id);
-    expect(revoke).toMatchObject({ epoch: lease.epoch, when: "now", reason: "return_to_laptop" });
+    expect(revoke).toMatchObject({ epoch: lease.epoch, when: "now", reason: "bring_back" });
   });
 });

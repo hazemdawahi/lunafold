@@ -73,14 +73,22 @@ func (c *Client) EventKeys(ctx context.Context, sessionID, prefix string) (map[s
 	}
 }
 
-// BringBack is POST /v1/sessions/{id}/bring-back with the laptop's device token (auth.md §4.3).
-// changed is false when the session already runs on the laptop (200 {changed:false}).
-func (c *Client) BringBack(ctx context.Context, sessionID string) (changed bool, session *contract.SessionSummary, err error) {
+// Session is GET /v1/sessions/{id}.
+func (c *Client) Session(ctx context.Context, sessionID string) (contract.SessionDetail, error) {
+	var out contract.SessionDetail
+	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/sessions/" + url.PathEscape(sessionID), Retry: true}, &out)
+	return out, err
+}
+
+// BringBack is POST /v1/sessions/{id}/bring-back ("Switch to laptop") with the laptop's device token
+// (auth.md §4.3). when is contract.BringBackNow or contract.BringBackTurnEnd ("": no body field, now).
+// changed is false when the session is not on the cloud machine (200 {changed:false}).
+func (c *Client) BringBack(ctx context.Context, sessionID, when string) (changed bool, session *contract.SessionSummary, err error) {
 	var raw struct {
 		Session *contract.SessionSummary `json:"session"`
 		Changed *bool                    `json:"changed"`
 	}
-	status, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/sessions/" + url.PathEscape(sessionID) + "/bring-back", Body: struct{}{}}, &raw)
+	status, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/v1/sessions/" + url.PathEscape(sessionID) + "/bring-back", Body: contract.BringBackRequest{When: when}}, &raw)
 	if err != nil {
 		return false, nil, err
 	}

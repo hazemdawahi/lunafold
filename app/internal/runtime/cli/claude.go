@@ -3,8 +3,10 @@ package cli
 import (
 	"context"
 	"os"
-	"strings"
+	"sync"
 
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wrapper"
 )
 
@@ -26,23 +28,73 @@ func runClaude(ctx context.Context, e *Env, args []string) error {
 		if v, ok := cfg.Agents.Claude.Executable.Get(); ok {
 			o.Claude = v
 		}
-		o.BringBack = func(ctx context.Context, sid string) error {
-			api, _, err := e.api(ctx)
-			if err == nil {
-				_, _, err = api.BringBack(ctx, sid)
+		router := e.terminalAPI()
+		o.BringBack = func(ctx context.Context, sid, when string) (*contract.SessionSummary, error) {
+			api, err := router(ctx)
+			if err != nil {
+				return nil, err
 			}
-			return err
+			_, s, err := api.BringBack(ctx, sid, when)
+			return s, err
+		}
+		o.Session = func(ctx context.Context, sid string) (*contract.SessionSummary, error) {
+			api, err := router(ctx)
+			if err != nil {
+				return nil, err
+			}
+			d, err := api.Session(ctx, sid)
+			if err != nil {
+				return nil, err
+			}
+			return &d.SessionSummary, nil
+		}
+		o.DeviceNameOf = func(ctx context.Context, id string) string {
+			api, err := router(ctx)
+			if err != nil {
+				return ""
+			}
+			devs, err := api.Devices(ctx)
+			if err != nil {
+				return ""
+			}
+			for _, d := range devs {
+				if d.DeviceID == id {
+					return d.Name
+				}
+			}
+			return ""
 		}
 	}
 	if e.Interactive {
-		o.Ask = func(q string) bool {
-			a, err := e.ask(q)
-			a = strings.ToLower(strings.TrimSpace(a))
-			return err == nil && (a == "" || a == "y" || a == "yes")
-		}
+		o.Ask = e.ask
 	}
 	if code := wrapper.Run(ctx, o); code != 0 {
 		return exitStatus(code)
 	}
 	return nil
+}
+
+// terminalAPI is the router client of one terminal: built at its first use, with the device token
+// read from the Keychain once (the wrapper reads the session every few seconds while it waits).
+func (e *Env) terminalAPI() func(ctx context.Context) (*routerapi.Client, error) {
+	var mu sync.Mutex
+	var api *routerapi.Client
+	return func(ctx context.Context) (*routerapi.Client, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if api != nil {
+			return api, nil
+		}
+		a, _, err := e.api(ctx)
+		if err != nil {
+			return nil, err
+		}
+		token, err := a.Token(ctx)
+		if err != nil {
+			return nil, err
+		}
+		a.Token = func(context.Context) (string, error) { return token, nil }
+		api = a
+		return api, nil
+	}
 }

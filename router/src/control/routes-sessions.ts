@@ -285,9 +285,16 @@ function cancel(req: Req) {
   return reply(202, { sent: true });
 }
 
+/**
+ * "Switch to laptop" (handoff.md §6, modes.md §4.1). Body `{when?: "now" | "turn_end"}`, `now` without one: `now` stops
+ * a running reply on the machine and continues it on the laptop; `turn_end` lets it end there first (an idle session
+ * moves at once). The switch ends the stay; a session that stays without a lease is granted to the laptop.
+ */
 function bringBack(req: Req) {
   const ss = sessionsOf(req);
   const s = load(req);
+  const when = bodyOf(req)["when"];
+  if (when !== undefined && when !== "now" && when !== "turn_end") throw invalid("when", "enum");
   const p = req.principal;
   const home = ss.homeLaptop(s);
   if (isDevice(p) && home?.deviceId !== p.id) forbid("only the session's home laptop brings it back");
@@ -295,8 +302,15 @@ function bringBack(req: Req) {
   if (mode === "cloud") throw new FilesError("mode_forbids", "the deployment runs everything in the cloud", { mode });
   if (!ss.present(home, req.at)) throw new FilesError("laptop_not_present", "the home laptop is not present");
   const holder = s.lease === null ? null : req.app.devices.get(s.lease.holderDeviceId);
-  if (holder?.kind !== "machine") return reply(200, { changed: false });
-  ss.revoke(s, "bring_back", "now", req.at);
+  const onMachine = holder?.kind === "machine";
+  if (!onMachine && s.staysInCloud !== true) return reply(200, { changed: false });
+  s.staysInCloud = false;
+  // A later `now` replaces a pending `turn_end` (revoke()); nothing to wait for when no reply runs. A reply counts from
+  // the prompt's delivery and from its `turn.started`, before the machine reports `running`: turn_end never cuts it.
+  const replying = ss.busy(s) || s.currentTurn !== null || s.queue.some((q) => q.state === "delivering");
+  if (onMachine) ss.revoke(s, "bring_back", when === "turn_end" && replying ? "turn_end" : "now", req.at);
+  else s.nextGrantReason = "bring_back";
+  ss.touch(s, req.at);
   ss.evaluate(s, req.at);
   s.derived = ss.derive(s, req.at);
   return reply(202, { session: summaryOf(s) });

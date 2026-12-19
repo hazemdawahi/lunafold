@@ -12,7 +12,7 @@
     { "$ref": "#/$defs/SessionsPage" }, { "$ref": "#/$defs/UpdateSessionRequest" }, { "$ref": "#/$defs/CreateSessionRequest" },
     { "$ref": "#/$defs/SessionRequest" }, { "$ref": "#/$defs/EventsPage" }, { "$ref": "#/$defs/EventKeysPage" },
     { "$ref": "#/$defs/ResumeSessionResponse" }, { "$ref": "#/$defs/PromptRequest" }, { "$ref": "#/$defs/PromptResponse" },
-    { "$ref": "#/$defs/CancelResponse" }, { "$ref": "#/$defs/SessionActionResponse" }, { "$ref": "#/$defs/BringBackUnchangedResponse" },
+    { "$ref": "#/$defs/CancelResponse" }, { "$ref": "#/$defs/SessionActionResponse" }, { "$ref": "#/$defs/BringBackRequest" }, { "$ref": "#/$defs/BringBackUnchangedResponse" },
     { "$ref": "#/$defs/PermissionAnswerRequest" }, { "$ref": "#/$defs/ElicitationAnswerRequest" }, { "$ref": "#/$defs/AnswerResponse" },
     { "$ref": "#/$defs/Device" }, { "$ref": "#/$defs/DevicesResponse" }, { "$ref": "#/$defs/CreateDeviceRequest" },
     { "$ref": "#/$defs/DeviceTokenResponse" }, { "$ref": "#/$defs/UpdateDeviceRequest" }, { "$ref": "#/$defs/TokenResponse" },
@@ -298,6 +298,11 @@
       "description": "202 answer of bring-back and retry",
       "type": "object", "required": ["session"],
       "properties": { "session": { "$ref": "stream.json#/$defs/SessionSummary" } },
+      "unevaluatedProperties": false
+    },
+    "BringBackRequest": {
+      "type": "object",
+      "properties": { "when": { "enum": ["now", "turn_end"], "description": "absent means now; turn_end lets a running reply finish on the cloud machine first (files-api.md §10.7)" } },
       "unevaluatedProperties": false
     },
     "BringBackUnchangedResponse": { "type": "object", "required": ["changed"], "properties": { "changed": { "const": false } }, "unevaluatedProperties": false },

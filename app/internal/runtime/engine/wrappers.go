@@ -33,6 +33,12 @@ type wrapper struct {
 	// rejoining: registered again with its claude stopped by a return's stop (the daemon restarted
 	// before the restart), and no stop, restart or started child came since (rejoin).
 	rejoining bool
+	// inCloud: its claude was stopped by stop {reason: in_cloud} (or it registered again after one):
+	// the session stays on the cloud machine, and the terminal asks whether to switch it to this
+	// laptop, then waits for it (OfferSwitches). It keeps the session open meanwhile: registrations
+	// carry it as a wrapped terminal, so a switch grants it tui, and the stops of a return or a kind
+	// switch reach it (stopChildren). A later stop, restart or started child ends it.
+	inCloud bool
 }
 
 // Wrappers tracks the `lunafold claude` PTY wrappers attached through the control socket
@@ -133,6 +139,7 @@ func (w *Wrappers) Register(ctx context.Context, h contract.WrapperHello) (contr
 		wr.sid = *h.SessionID
 	}
 	wr.rejoining = h.Stopped == "return" && wr.sid != ""
+	wr.inCloud = h.Stopped == "in_cloud" && wr.sid != ""
 	w.mu.Lock()
 	w.byID[wr.id] = wr
 	w.mu.Unlock()
@@ -204,7 +211,9 @@ func (w *Wrappers) Unregister(id string) error {
 	return nil
 }
 
-// Report handles POST /v1/wrapper/{id}/state (child claude started or exited).
+// Report handles POST /v1/wrapper/{id}/state (child claude started or exited). A claude started for a
+// session this laptop does not hold may run one that stays on the cloud machine (a daemon restart, a
+// resume the router could not check): OfferSwitches asks about it.
 func (w *Wrappers) Report(id string, r contract.WrapperStateReport) error {
 	if r.State != "started" && r.State != "exited" {
 		return contract.NewError(contract.CodeBadRequest, `state must be "started" or "exited"`)
@@ -223,14 +232,18 @@ func (w *Wrappers) Report(id string, r contract.WrapperStateReport) error {
 			w.mu.Unlock()
 			return contract.NewError(contract.CodeBadRequest, "childPid must be positive")
 		}
-		wr.child, wr.running, wr.rejoining = r.ChildPID, true, false
+		wr.child, wr.running, wr.rejoining, wr.inCloud = r.ChildPID, true, false, false
 		wr.exited = make(chan struct{})
 	} else if wr.running {
 		wr.running = false
 		close(wr.exited)
 	}
+	sid := wr.sid
 	w.mu.Unlock()
 	w.e.kickRegistrations()
+	if r.State == "started" && sid != "" {
+		w.e.offerSwitchesLater()
+	}
 	return nil
 }
 
@@ -306,7 +319,8 @@ func (w *Wrappers) IsChild(pid int64) bool {
 }
 
 // MatchChild links a terminal claude process (the SessionStart hook's parent) to the wrapper
-// whose child it is and sends the wrapper a "session" event.
+// whose child it is and sends the wrapper a "session" event. A session the terminal resumed may stay
+// on the cloud machine: OfferSwitches asks about it.
 func (w *Wrappers) MatchChild(pid int64, sid string) bool {
 	if pid <= 0 || sid == "" {
 		return false
@@ -324,6 +338,7 @@ func (w *Wrappers) MatchChild(pid int64, sid string) bool {
 	w.mu.Unlock()
 	if hit != nil {
 		w.e.kickRegistrations()
+		w.e.offerSwitchesLater()
 	}
 	return hit != nil
 }
@@ -339,7 +354,7 @@ func (w *Wrappers) Banner(text, level string) {
 
 func (w *Wrappers) enqueueLocked(wr *wrapper, ev WrapperEvent) {
 	if ev.Name == contract.WrapperEventStop || ev.Name == contract.WrapperEventRestart {
-		wr.rejoining = false
+		wr.rejoining, wr.inCloud = false, false
 	}
 	if len(wr.queue) >= maxWrapperQueue {
 		wr.queue = wr.queue[1:]
@@ -401,15 +416,20 @@ func (w *Wrappers) onLeaseLost(sid, reason string) {
 }
 
 // stopChildren ends the claude child of every wrapper that has sid open and waits up to
-// agentExitWaitMs for them (agents.md §4.4 CR-5). holder is the stop's holderName (nil: none).
+// agentExitWaitMs for them (agents.md §4.4 CR-5). holder is the stop's holderName (nil: none). A
+// terminal that asks about switching sid to this laptop (inCloud, no claude running) gets the stop
+// too: it ends the question and says where the session went.
 func (w *Wrappers) stopChildren(sid, reason string, holder *string) {
 	w.mu.Lock()
 	var waits []chan struct{}
 	for _, wr := range w.byID {
-		if wr.sid == sid && wr.running {
-			w.enqueueLocked(wr, WrapperEvent{Name: contract.WrapperEventStop, Data: contract.WrapperStopEvent{SessionID: sid, Reason: reason, HolderName: holder}})
+		if wr.sid != sid || (!wr.running && !wr.inCloud) {
+			continue
+		}
+		if wr.running {
 			waits = append(waits, wr.exited)
 		}
+		w.enqueueLocked(wr, WrapperEvent{Name: contract.WrapperEventStop, Data: contract.WrapperStopEvent{SessionID: sid, Reason: reason, HolderName: holder}})
 	}
 	w.mu.Unlock()
 	if len(waits) == 0 {
@@ -443,26 +463,78 @@ func (w *Wrappers) restart(sid string, prompt *string) {
 	w.push(sid, WrapperEvent{Name: contract.WrapperEventRestart, Data: contract.WrapperRestartEvent{SessionID: sid, Args: args, Prompt: prompt}})
 }
 
-// attachment marks a registration as wrapped while a wrapper's child runs the session. A wrapped
-// attachment the hooks recorded is stale once no wrapper has the session any more (the terminal
-// closed before claude's SessionEnd hook ran): the registration then carries none.
+// attachment marks a registration as wrapped while a wrapper's child runs the session, or while a
+// terminal waits for the session to come back from the cloud machine (inCloud, no claude: pid null).
+// A wrapped attachment the hooks recorded is stale once no wrapper has the session any more (the
+// terminal closed before claude's SessionEnd hook ran): the registration then carries none.
 func (w *Wrappers) attachment(sid string, cur *contract.RegistrationAttached) *contract.RegistrationAttached {
 	w.prune()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	open := false
+	open, waiting := false, false
 	for _, wr := range w.byID {
 		if wr.sid != sid {
 			continue
 		}
-		open = true
+		open, waiting = true, waiting || wr.inCloud
 		if wr.running {
 			pid := wr.child
 			return &contract.RegistrationAttached{Kind: "tui", Wrapped: true, PID: &pid}
 		}
 	}
+	if waiting {
+		return &contract.RegistrationAttached{Kind: "tui", Wrapped: true}
+	}
 	if cur != nil && cur.Wrapped && !open {
 		return nil
 	}
 	return cur
+}
+
+// Waiting is the attachment of a terminal that waits for sid to come back from the cloud machine
+// (stopped by stop {reason: in_cloud}: it asks whether to switch the session to this laptop, then
+// waits for it): a wrapped terminal with no claude running. nil when none does. The SessionEnd hook
+// of the claude that stop ended registers it, not "no terminal", so the router keeps granting the
+// session to that terminal.
+func (w *Wrappers) Waiting(sid string) *contract.RegistrationAttached {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, wr := range w.byID {
+		if wr.sid == sid && wr.inCloud {
+			return &contract.RegistrationAttached{Kind: "tui", Wrapped: true}
+		}
+	}
+	return nil
+}
+
+// offerTo sends stop {reason: in_cloud, busy} to the wrappers whose claude runs sid, which stays on
+// the cloud machine, and marks them inCloud; it returns how many got it. A wrapper that asks already
+// has no claude running and gets nothing.
+func (w *Wrappers) offerTo(sid string, busy bool) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, wr := range w.byID {
+		if wr.sid != sid || !wr.running || wr.inCloud {
+			continue
+		}
+		w.enqueueLocked(wr, WrapperEvent{Name: contract.WrapperEventStop, Data: contract.WrapperStopEvent{SessionID: sid, Reason: "in_cloud", Busy: busy}})
+		wr.inCloud = true
+		n++
+	}
+	return n
+}
+
+// runningSessions are the sessions a wrapper's claude runs (not one that asks already).
+func (w *Wrappers) runningSessions() map[string]bool {
+	w.prune()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := map[string]bool{}
+	for _, wr := range w.byID {
+		if wr.running && wr.sid != "" && !wr.inCloud {
+			out[wr.sid] = true
+		}
+	}
+	return out
 }

@@ -33,15 +33,15 @@ router's events or the daemon log that the fault landed there.
 
 | # | Fault and point | Expected (contract) | Invariants checked |
 |---|---|---|---|
-| P1 | Auto; clean sleep (power hook) during a turn that writes a file every 300 ms | laptop releases with a cut turn (`turn.ended {handoff}`), machine continues (`handoff` laptop→cloud `continued: true`); on wake Auto returns at turn end (handoff.md §3, §5; modes.md §4) | written ticks on all 3 sides with the same hashes; no tick after the cut anywhere; transcript once, in order; no conflict copy, branch or warning |
-| P2 | Auto; SIGSTOP laptop (daemon + agent) mid-turn, held until the router expired the lease and the machine holds the session; then SIGCONT | lease expiry → `turn.ended {lease_lost}`, continuation `lease_expired`, machine continues (handoff.md §4); the woken laptop self-fences (modes.md §5.5), never finishes the turn; Auto returns the session at turn end | no tick written after the freeze is a regular file in the router or on the machine (only conflict copies, state.md §8.2); the laptop's turn never ends `end_turn`; one runner; files converge; transcript seen by the phone: each turn once, in order |
+| P1 | Auto; clean sleep (power hook) during a turn that writes a file every 300 ms | laptop releases with a cut turn (`turn.ended {handoff}`), machine continues (`handoff` laptop→cloud `continued: true`); on wake the session stays on the machine (`canSwitchToLaptop`, no revoke) and Switch to laptop brings it back (handoff.md §3, §6; modes.md §4.1, D-129) | written ticks on all 3 sides with the same hashes; no tick after the cut anywhere; transcript once, in order; no conflict copy, branch or warning |
+| P2 | Auto; SIGSTOP laptop (daemon + agent) mid-turn, held until the router expired the lease and the machine holds the session; then SIGCONT | lease expiry → `turn.ended {lease_lost}`, continuation `lease_expired`, machine continues (handoff.md §4); the woken laptop self-fences (modes.md §5.5), never finishes the turn; the session stays on the machine until Switch to laptop brings it back (D-129) | no tick written after the freeze is a regular file in the router or on the machine (only conflict copies, state.md §8.2); the laptop's turn never ends `end_turn`; one runner; files converge; transcript seen by the phone: each turn once, in order |
 | P3 | Auto; SIGKILL laptop (daemon + agent) mid-turn; restart on the same HOME before the lease expires | the new instance's `hello` ends the old lease with the expiry actions (modes.md §2 Instances, §5.5); the laptop, present in Auto, gets it back (epoch+1) with a continuation; A3 commits the local tail (handoff.md §2.2) | files written before the kill survive; nothing doubled; continuation on the laptop; converge; one runner |
 | P4 | Laptop mode; clean sleep mid-turn | `paused(laptop_away)`, machine not started for it (modes.md §3.2, handoff.md §3); on wake the laptop continues | no machine grant; files and transcript intact |
 | P5 | Laptop mode; SIGKILL mid-turn, restart after `wsCloseGraceMs` | `paused(laptop_away)` while dead; on restart the new instance ends the old lease and the laptop continues | as P4 |
 | P6 | Mid-sync upload: many files + one big file written on the laptop; SIGKILL while daemon `pendingUploads > 0`; restart | uploads resume (state.md §4), nothing partial is committed | router entry of the big file absent or complete (size + hash) at every observation; converge on 3 sides with equal hashes; nothing doubled (no conflict copies) |
 | P7 | Mid-sync download: phone PUTs (WebDAV) a big file + many small files; SIGKILL the laptop while it downloads; restart | download resumes; temp files never at the final path | no partial file on the laptop at any observation; converge |
-| P8 | Mid-handoff: (a) SIGKILL during the release flush of a cut turn (big touched file in flight); (b) machine runner SIGKILLed during the handoff back to the laptop (SIGSTOP of the runner: not done) | (a) lease ends by expiry or new instance, next holder starts from what was committed; (b) revoke deadline / socket loss → lease expiry → laptop gets it | nothing lost or partial; one runner; converge |
-| P9 | Mode switches during a running turn, while the laptop sleeps, and rapidly, from the phone and the CLI | the session ends in the last mode, on its side (modes.md §9) | nothing lost; never two runners; converge |
+| P8 | Mid-handoff: (a) SIGKILL during the release flush of a cut turn (big touched file in flight); (b) machine runner SIGKILLed mid-turn while the session stays on it after the wake (SIGSTOP of the runner: not done) | (a) lease ends by expiry or new instance, next holder starts from what was committed; (b) socket loss → lease expiry → the machine starts again and continues the session there (a crash does not end the stay, D-129); then Switch to laptop brings it back | nothing lost or partial; one runner; converge |
+| P9 | Mode switches during a running turn, while the laptop sleeps, and rapidly, from the phone and the CLI | the session ends in the last mode, on its side (modes.md §9); in Auto the session the machine ran stays there after the wake until Switch to laptop | nothing lost; never two runners; converge |
 
 ## Results
 
@@ -329,3 +329,24 @@ Runs 2, 3 and 4 are three green runs of the final code (2 and 3 at the same time
 
 Logs: `logs/run*.log`, mutant logs `logs/r1*-p3p5.log`, `logs/a1*-p8a.log`, `logs/a2-p2.log`, `logs/a3-p9.log` in the
 scratch directory. No process of this check is left running.
+
+## 0.1.1: Switch to laptop (D-129)
+
+In Auto a session the machine ran now stays on it when the laptop wakes (contracts/modes.md §4.1); the owner's Switch
+to laptop moves it. Changed in `e2e/chaos/power.test.ts` and `lib/power-world.ts` (`staysOnMachine`, `switchBack`):
+
+- P1, P2 and P9's last wake: the session stays on the machine (`canSwitchToLaptop`, held 3 s with no move and no
+  revoke), then Switch to laptop (`when: turn_end`) brings it back.
+- P8b rewritten: after the wake the session stays on the busy machine (lease `active`, no revoke), then the runner is
+  SIGKILLed mid-turn. A crash does not end the stay: the lease expires (`lease_lost`), the router starts the machine
+  again and it continues the session there, with no handoff to the laptop; then Switch to laptop (`bring_back`).
+- P2, a test fix: P2 wanted no tick of the fenced laptop to become a regular file unless the router had it at the
+  expiry. state.md §8.2 makes conflict copies only of edits written after the last acknowledged renew; earlier edits
+  not uploaded at the freeze commit normally. With the new P8b's timing the laptop's renew (every 20 s) fell inside
+  P2's tick window, so t001 and t002 became regular files and P2 failed twice in a row on the same assertion. P2 now
+  reads the router's last accepted renew of the frozen lease (`expiresAt - leaseTtlMs`, which the laptop's last
+  acknowledged renew does not pass) and allows a regular tick only if it was written before it; every later tick must
+  be a conflict copy, and none may be lost. Seen in the passing run: ticks written 1.2 s and 2.7 s, the renew at 3.6 s,
+  tick 3 at 4.2 s (a conflict copy).
+
+`make chaos` (all seven chaos files, `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1`): exit 0, 63 passed and 1 expected fail, 841 s.

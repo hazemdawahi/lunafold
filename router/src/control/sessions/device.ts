@@ -215,6 +215,9 @@ export function onState(ss: Sessions, c: Conn, m: Record<string, unknown>, at: n
   }
   s.holderReported = true;
   s.holderState = state;
+  // modes.md §4.1 (D-129): the machine runs the session under its own lease and no move is pending, so the session
+  // stays there. A state sent during a switch's revoke must not set it again, or the switch would go back to the machine.
+  if (c.device.kind === "machine" && s.lease !== null && s.lease.revoke === null) s.staysInCloud = true;
   const snap = m["snapshot"];
   if (isRecord(snap)) {
     if ("usage" in snap) s.usage = isRecord(snap["usage"]) ? (snap["usage"] as SessionRec["usage"]) : null;
@@ -295,6 +298,10 @@ export function onLeaseRequest(ss: Sessions, c: Conn, m: Record<string, unknown>
   if (l !== null && l.holderDeviceId !== d.deviceId) {
     throw new FilesError("lease_held", "another device holds the session", { holderDeviceId: l.holderDeviceId, holderKind: holderKind(l.holderDeviceId) });
   }
+  // modes.md §4.1: a session that stays on the machine is held there even while no device holds its lease; the
+  // owner's "Switch to laptop" (bring-back) moves it.
+  const stay = l === null && d.kind === "laptop" ? ss.stayHolder(s, at) : null;
+  if (stay !== null) throw new FilesError("lease_held", "the session stays on the cloud machine until the owner switches it", { holderDeviceId: stay.deviceId, holderKind: "machine" });
   if (l !== null) {
     const sameInstance = s.holderInstanceId === null || s.holderInstanceId === c.instanceId;
     if (l.kind === kind && l.status !== "granted" && sameInstance) return { lease: leaseView(s)! };

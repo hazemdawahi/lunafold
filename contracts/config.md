@@ -80,7 +80,7 @@ signature (DECISIONS.md open questions).
 | `PUT /v1/mode` | CLI, tray | `{ "mode": "auto"\|"laptop"\|"cloud" }` | `ModeResponse` `{ "mode", "changedAt" }` (the router's answer, files-api.md §14) | Forwards `PUT /v1/mode` to the router with the device token. |
 | `GET /v1/sessions` | CLI | — | `{ "sessions": [SessionSummary] }` (stream.md §7.1) | Router view merged with local attachment info. |
 | `POST /v1/hooks/{Event}` | `lunafold hook <Event>` | the raw hook input JSON Claude Code wrote to the hook's stdin | `HookReply` (below) | `Event` is the Claude hook event name (agents.md §4). |
-| `POST /v1/wrapper` | `lunafold claude` | `WrapperHello` (below) | `{ "wrapperId": "wrp_<ulid>" }` | Registers a PTY wrapper. With a `sessionId` (`--resume`), the daemon first asks the router for the lease (`lease.request {local_resume}`): `409 lease_held` and `409 mode_forbids` come back as the error body (the wrapper then offers bring-back, agents.md §4.5); `404 session_not_found` registers the wrapper anyway (a session the router does not know yet). With `stopped` (a wrapper registering again) it asks no lease. |
+| `POST /v1/wrapper` | `lunafold claude` | `WrapperHello` (below) | `{ "wrapperId": "wrp_<ulid>" }` | Registers a PTY wrapper. With a `sessionId` (`--resume`), the daemon first asks the router for the lease (`lease.request {local_resume}`): `409 lease_held` and `409 mode_forbids` come back as the error body (the wrapper then offers "Switch to laptop", agents.md §4.5); `404 session_not_found` registers the wrapper anyway (a session the router does not know yet). With `stopped` (a wrapper registering again) it asks no lease. |
 | `GET /v1/wrapper/{wrapperId}/events` | wrapper | — | `text/event-stream` of WrapperEvent (below) | Long-lived; the wrapper reconnects on EOF. |
 | `POST /v1/wrapper/{wrapperId}/state` | wrapper | `{ "sessionId": string\|null, "childPid": int, "state": "started"\|"exited", "exitCode": int\|null }` | `204` | Child `claude` lifecycle. |
 | `DELETE /v1/wrapper/{wrapperId}` | wrapper | — | `204` | Wrapper exiting. |
@@ -115,14 +115,16 @@ laptop (`confirmationId` null); a guard the router holds for this laptop's commi
 verbatim (must be one JSON object or empty), writes `stderr`, and exits with `exitCode`. If the daemon is unreachable or
 does not answer within the event's budget (agents.md §4.3), `lunafold hook` exits 0 with no output (**fail-open**).
 
-`WrapperHello`: `{ "pid": int, "tty": string\|null, "cwd": string (absolute), "argv": [string], "sessionId": string\|null, "stopped"?: "kind_switch"\|"lease_lost"\|"stale"\|"return" }`
+`WrapperHello`: `{ "pid": int, "tty": string\|null, "cwd": string (absolute), "argv": [string], "sessionId": string\|null, "stopped"?: "kind_switch"\|"lease_lost"\|"stale"\|"return"\|"in_cloud" }`
 (`sessionId` known when started with `--resume <id>`). A wrapper whose event stream answers `404` (its daemon
 restarted) registers again; while a `stop` has ended its `claude` it sends the session it has open as `sessionId` and
 that stop's reason as `stopped`. The daemon asks no lease for it and takes the terminal as having the session open.
 After `return` (the daemon restarted between a return's `stop` and its `restart`) a `tui` grant that brings the
 session here restarts it; when none has come and none is running 5 s after the router connection is ready (offline:
 35 s after the registration, 30 s waiting for the connection, then those 5 s), the daemon sends it `stop {reason:
-stale}`; a `tui` grant that comes later still restarts it (agents.md §4.4, DECISIONS.md D-122).
+stale}`; a `tui` grant that comes later still restarts it (agents.md §4.4, DECISIONS.md D-122). After `in_cloud` the
+terminal still asks whether to switch the session to this laptop or waits for it (agents.md §4.5): the daemon sends it
+no new question, and a `tui` grant that brings the session here restarts it.
 
 `WrapperEvent` (SSE `event:` name → `data:` JSON):
 
@@ -132,7 +134,7 @@ stale}`; a `tui` grant that comes later still restarts it (agents.md §4.4, DECI
 | `lease_lost` | `{ "sessionId", "holder"?: "laptop"\|"machine", "holderName": string, "reason": string }` | Show banner; if a turn is running, send interrupt (Esc then SIGINT after 2 s) to the child; do not kill the child. `holder`, `holderName`: the device that took the session: another device the router names as its runner, else the cloud machine; `holder` absent and `holderName` `""` in laptop mode, where no device took it, and the banner names none (agents.md §4.4, D-128). |
 | `restart` | `{ "sessionId", "args": [string], "prompt": string\|null }` | Terminate the child (SIGTERM, wait `agentExitWaitMs`, SIGKILL) and start `claude` with `args` (always `--resume <id>`), passing `prompt` as the trailing positional argument when non-null (`claude -r <id> "<prompt>"`, CC cli-reference). |
 | `interrupt` | `{ "sessionId" }` | Interrupt the running turn (graceful sleep, bring-back to cloud). |
-| `stop` | `WrapperStopEvent { "sessionId", "reason": "kind_switch"\|"lease_lost"\|"stale"\|"return", "holderName"?: string }` | End the child (SIGTERM to its process group, SIGKILL after `agentExitWaitMs`), print the guard text, keep the terminal; a later `restart` starts it again (CR-5, agents.md §4.4). `return`: the session comes back into this terminal and a `restart` follows, so the text is the returning one, not one that says to exit. `holderName` (`return`, `stale`): the device the text names; `""` when no other device ran the session since this terminal had it (laptop mode after a sleep), and the text names none; absent: the device the last `lease_lost` named. |
+| `stop` | `WrapperStopEvent { "sessionId", "reason": "kind_switch"\|"lease_lost"\|"stale"\|"return"\|"in_cloud", "holderName"?: string, "busy"?: true }` | End the child (SIGTERM to its process group, SIGKILL after `agentExitWaitMs`), print the guard text, keep the terminal; a later `restart` starts it again (CR-5, agents.md §4.4). `return`: the session comes back into this terminal and a `restart` follows, so the text is the returning one, not one that says to exit. `holderName` (`return`, `stale`): the device the text names; `""` when no other device ran the session since this terminal had it (laptop mode after a sleep), and the text names none; absent: the device the last `lease_lost` named. `in_cloud` (D-129): the session stays on the cloud machine (modes.md §4.1), so the terminal asks whether to switch it to this laptop (agents.md §4.5); `busy`: the cloud machine is working on a reply. In mode `auto` the daemon sends it to a wrapper whose `claude` runs a session this laptop holds no lease of and that `GET /v1/sessions` lists with `canSwitchToLaptop`: after each welcome, when the mode becomes `auto`, and when such a `claude` starts or is matched to its session. Until a later `stop` or `restart` the daemon registers the session as open in a wrapped terminal with `pid: null`, so a switch is granted into it (`tui`). |
 | `banner` | `{ "text": string, "level": "info"\|"warn" }` | Print above the TUI (between child output frames). |
 | `inject_prompt` | `{ "sessionId", "promptId", "text": string }` | COULD: type the prompt into an idle TUI, then POST state. |
 
@@ -462,7 +464,7 @@ the same on both plans.
 | agents | `claudeAgentAcpVersion` | 0.118.1 | | L | A2, C1 | exact pin |
 | laptop | `controlBodyMaxBytes` | 16777216 | | L | A3 | control socket request body (§3); larger → `413 too_large` (hooks fail open) |
 | laptop | `wrapperBringBackPollMs` | 1000 | | L | A3 | after a bring-back, `lunafold claude` polls the session's lease at this interval |
-| laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine |
+| laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine; no limit while the switch waits for the cloud machine's reply to end (`switchAtTurnEnd`, D-129): the wait counts from that reply's end |
 | setup | `setupRouterHealthWaitMs` | 300000 | | L | C2 | after a deploy, setup waits this long for `GET /v1/health` |
 | setup | `setupHttpAttempts` | 5 | | L | C2 | attempts per HTTP call, with the `reconnect*` backoff between them |
 | setup | `setupHttpTimeoutMs` | 60000 | | L | C2 | per HTTP request; for downloads, the longest time without data |

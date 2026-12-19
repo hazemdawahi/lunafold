@@ -4,6 +4,7 @@ import type {
   AppPasswordsResponse,
   BlobPutResponse,
   BlobsMissingResponse,
+  BringBackRequest,
   BringBackUnchangedResponse,
   CancelResponse,
   CommitRequest,
@@ -125,7 +126,9 @@ export const sessionsApi = {
     http.post<PromptResponse>(`${sess(id)}/prompt`, { idempotencyKey, content }, { retries: 3 }),
   deleteQueued: (id: string, promptId: string) => http.del<void>(`${sess(id)}/queue/${seg(promptId)}`),
   cancel: (id: string) => http.post<CancelResponse>(`${sess(id)}/cancel`, {}),
-  bringBack: (id: string) => http.post<SessionActionResponse | BringBackUnchangedResponse>(`${sess(id)}/bring-back`, {}),
+  /** "Switch to laptop" (files-api.md §10.7): `turn_end` lets a running reply finish on the cloud machine first. */
+  bringBack: (id: string, when: NonNullable<BringBackRequest["when"]>) =>
+    http.post<SessionActionResponse | BringBackUnchangedResponse>(`${sess(id)}/bring-back`, { when } satisfies BringBackRequest),
   retry: (id: string) => http.post<SessionActionResponse>(`${sess(id)}/retry`, {}),
   answerPermission: (id: string, requestId: string, optionId: string) =>
     http.post<AnswerResponse>(`${sess(id)}/permissions/${seg(requestId)}`, { outcome: { outcome: "selected", optionId } }),

@@ -94,9 +94,15 @@ export interface SessionRec {
   /** Last cumulative `usage_update.cost.amount` seen (API spend deltas, modes.md §11). */
   costSeen: number;
   /** Derived state, kept for change detection. */
-  derived: { state: SessionState; pausedReason: PausedReason | null; where: "laptop" | "cloud" | "none" } | null;
+  derived: { state: SessionState; pausedReason: PausedReason | null; where: "laptop" | "cloud" | "none"; canSwitchToLaptop: boolean } | null;
   /** Reason for the next grant, set by the revoke that moves the session (bring_back, return_to_laptop, mode_change, retry). */
   nextGrantReason: GrantReason | null;
+  /**
+   * modes.md §4.1 (D-129): the machine ran the session (a `session.state` under its own lease, no revoke pending), so
+   * in auto mode it stays on the machine until the owner switches it to the laptop. Absent in records written before
+   * it existed (false).
+   */
+  staysInCloud?: boolean;
 }
 
 export function newSessionRec(sessionId: string, at: number, init: Partial<SessionRec>): SessionRec {
@@ -151,6 +157,7 @@ export function newSessionRec(sessionId: string, at: number, init: Partial<Sessi
     costSeen: 0,
     derived: null,
     nextGrantReason: null,
+    staysInCloud: false,
     ...init,
   };
 }
@@ -168,8 +175,14 @@ export function leaseView(s: SessionRec): Lease | null {
   };
 }
 
+/** A move to the laptop waits for the running reply to end: a pending `turn_end` revoke of bring_back or return_to_laptop. */
+export function switchAtTurnEnd(s: SessionRec): boolean {
+  const r = s.lease?.revoke ?? null;
+  return r !== null && r.when === "turn_end" && (r.reason === "bring_back" || r.reason === "return_to_laptop");
+}
+
 export function summaryOf(s: SessionRec): SessionSummary {
-  const d = s.derived ?? { state: "idle" as const, pausedReason: null, where: "none" as const };
+  const d = s.derived ?? { state: "idle" as const, pausedReason: null, where: "none" as const, canSwitchToLaptop: false };
   const summary: SessionSummary = {
     sessionId: s.sessionId,
     agent: s.agent as SessionSummary["agent"],
@@ -202,6 +215,9 @@ export function summaryOf(s: SessionRec): SessionSummary {
     agentModeId: s.agentModeId,
   };
   if (s.registeredByDeviceId !== null) summary.registeredByDeviceId = s.registeredByDeviceId;
+  // Both are optional, absent when false (stream.md §7.1).
+  if (d.canSwitchToLaptop === true) summary.canSwitchToLaptop = true;
+  if (switchAtTurnEnd(s)) summary.switchAtTurnEnd = true;
   return summary;
 }
 

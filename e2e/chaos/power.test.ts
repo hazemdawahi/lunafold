@@ -4,9 +4,10 @@
 // each scenario has its own session and folder. Every scenario waits for a proven point, injects the fault, checks
 // from the router's state or events that the fault landed there, then checks the invariants after recovery.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { CanonicalEvent } from "../src/phone.ts";
 import { findTranscript, sha256, step } from "../src/scenario.ts";
@@ -33,8 +34,11 @@ import {
   sameUnder,
   setMode,
   settled,
+  staysOnMachine,
   summary,
+  switchBack,
   SYNC_MS,
+  tickName,
   ticksIn,
   ticksPrompt,
   turnEnded,
@@ -178,12 +182,13 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
       // A2 applied the release's resumeFrom before resuming: every tick of the cut turn is there, nothing after it.
       expect(ticksIn(localUnder(w.machineRoot, dir), dir).regular).toEqual(cut.regular);
     });
-    await step("P1: the laptop wakes and Auto brings the session back", "handoff.md §5, §9", async () => {
+    await step("P1: the laptop wakes; the session stays on the machine; Switch to laptop brings it back", "D-129 (modes.md §4.1); handoff.md §5, §6, §9", async () => {
       await w.laptop.control.power("did_wake");
       await w.laptop.control.network(true);
       await w.laptop.waitConnected();
       await laptopPresent(w);
-      await settled(w, sid, "laptop", HANDOFF_MS);
+      await staysOnMachine(w, sid);
+      await switchBack(w, sid);
     });
     const back = await w.phone.prompt(sid, "fake:echo p1 back on the laptop");
     await settled(w, sid, "laptop");
@@ -318,12 +323,13 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
       await continuedOn(w, sid, w.machineId, onMachine.epoch);
       await settled(w, sid, "cloud", HANDOFF_MS);
     });
-    await step("P9: the laptop wakes; the last mode (auto) brings the session back", "handoff.md §5", async () => {
+    await step("P9: the laptop wakes; in the last mode (auto) the session stays on the machine; Switch to laptop brings it back", "D-129 (modes.md §4.1); handoff.md §5, §6", async () => {
       await w.laptop.control.power("did_wake");
       await w.laptop.control.network(true);
       await w.laptop.waitConnected();
       await laptopPresent(w);
-      await settled(w, sid, "laptop", HANDOFF_MS);
+      await staysOnMachine(w, sid);
+      await switchBack(w, sid);
     });
     const back = await w.phone.prompt(sid, "fake:echo p9 settled on the laptop");
     prompts.push(back.prompt.promptId);
@@ -568,7 +574,7 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
     await expectCleanFor(w, dir, sid, [files, localUnder(w.laptop.spacePath, dir), localUnder(w.machineRoot, dir)]);
   });
 
-  it("P8b mid-handoff back: the machine loses power while it hands the session back to the laptop", async () => {
+  it("P8b the machine loses power mid-turn while the session stays on it after the wake: restarted, it continues there; then Switch to laptop", async () => {
     const w = await theWorld();
     const dir = "chaos/p8b";
     await setMode(w, "auto");
@@ -582,32 +588,42 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
     await w.laptop.control.power("did_wake");
     await w.laptop.control.network(true);
     await w.laptop.waitConnected();
+    await laptopPresent(w);
     const runnerProc = w.provider.current;
     if (runnerProc === null || runnerProc.pid === undefined) throw new Error("no runner process");
-    await step("P8b: the router revokes the machine at turn end (return to the laptop); the machine dies then", "handoff.md §5; modes.md §5.6", async () => {
-      // The busy machine's lease is `revoking` (a turn_end revoke, modes.md §4; state `handoff`, §3.1) while its turn
-      // still runs, and the router has the prompt's transcript copy (a holder dying before it sent that copy is the
-      // gap "Not covered" names: no device can give the next holder's copy the prompt id).
-      await waitFor("lease.revoke {turn_end, return_to_laptop} is pending on the machine", async (seen) => {
+    await step("P8b: the session stays on the busy machine after the wake (no revoke); the machine dies then", "D-129 (modes.md §4.1); machine crash", async () => {
+      // The busy machine keeps an active lease (no revoke at the wake) while its turn runs, and the router has the
+      // prompt's transcript copy (a holder dying before it sent that copy is the gap "Not covered" names: no device can
+      // give the next holder's copy the prompt id).
+      await waitFor("the machine runs the turn under an active lease and the session offers Switch to laptop", async (seen) => {
         const ss = await summary(w, sid);
         const ev = await w.phone.allEvents(sid);
         const ended = turnEnded(ev, turn.data.turnId).length;
         const copy = ev.some((e) => e.type === "acp.update" && e.data.promptId === tp.prompt.promptId);
-        seen.value = { state: ss.state, lease: ss.lease, ended, copy };
-        return ss.lease?.holderDeviceId === w.machineId && ss.lease.status === "revoking" && ended === 0 && copy ? true : undefined;
+        seen.value = { state: ss.state, lease: ss.lease, canSwitchToLaptop: ss.canSwitchToLaptop, ended, copy };
+        return ss.state === "running" && ss.lease?.holderDeviceId === w.machineId && ss.lease.status === "active" && ss.canSwitchToLaptop === true && ended === 0 && copy ? true : undefined;
       }, { timeoutMs: 30_000, intervalMs: 100 });
       signalGroups(groupsOf(runnerProc.pid as number), "SIGKILL");
       await runnerProc.wait();
     });
     const atKill = ticksIn(localUnder(w.machineRoot, dir), dir);
-    await step("P8b: the lease expires and the laptop continues", "modes.md §5.5, §5.6; handoff.md §4", async () => {
+    await step("P8b: the crash keeps the stay: the machine starts again and continues the session there", "modes.md §4.1 (a crash does not end the stay), §5.5, §8; handoff.md §4", async () => {
       await cutWith(w, sid, turn.data.turnId, "lease_lost", EXPIRY_MS);
-      await continuedOn(w, sid, w.laptopId, onMachine.epoch, HANDOFF_MS);
-      await settled(w, sid, "laptop", HANDOFF_MS);
+      await continuedOn(w, sid, w.machineId, onMachine.epoch, HANDOFF_MS);
+      await settled(w, sid, "cloud", HANDOFF_MS);
+      expect(w.provider.current, "a new runner process runs the session").not.toBe(runnerProc);
+      const ev = await w.phone.allEvents(sid);
+      expect(ev.filter((e) => e.type === "handoff" && (e.data.to as { deviceId?: string } | undefined)?.deviceId === w.laptopId && e.seq > turn.seq), "no move to the laptop").toEqual([]);
+      await staysOnMachine(w, sid);
+    });
+    await step("P8b: Switch to laptop brings the session to the laptop", "bring-back (handoff.md §6)", async () => {
+      await switchBack(w, sid);
+      const ev = await w.phone.allEvents(sid);
+      expect(ev.filter((e) => e.type === "handoff").at(-1)?.data).toMatchObject({ from: { deviceId: w.machineId }, to: { deviceId: w.laptopId }, reason: "bring_back" });
     });
     const back = await w.phone.prompt(sid, "fake:echo p8b back on the laptop");
     await settled(w, sid, "laptop");
-    // The machine is gone: the router and the laptop converge; the ticks the router took are on the laptop.
+    // The router and the laptop converge; the ticks the router took are on the laptop.
     const r = await waitFor("the laptop has every tick the router holds", async (seen) => {
       const rt = await routerUnder(w.phone, w.s.spaceNs, dir);
       const lt = localUnder(w.laptop.spacePath, dir);
@@ -632,8 +648,18 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
     const turn = await turnOf(w, sid, tp.prompt.promptId);
     const frozen = freezeLaptop(w.laptop);
     const atFreeze = ticksIn(localUnder(w.laptop.spacePath, dir), dir);
+    // state.md §8.2 compares each edit's write time with the laptop's last acknowledged renew.
+    const writtenAt = new Map(atFreeze.regular.map((n) => [n, statSync(join(w.laptop.spacePath, dir, tickName(n))).mtimeMs]));
     let thawed = false;
     try {
+      // The router's last accepted renew of the frozen laptop's lease (expiresAt - leaseTtlMs), read once a renew the
+      // laptop sent just before the freeze has arrived. The laptop's last acknowledged renew is no later.
+      await sleep(2_000);
+      const held = (await summary(w, sid)).lease;
+      expect(held?.holderDeviceId, "the frozen laptop still holds the lease").toBe(w.laptopId);
+      const lastRenew = Number(held?.expiresAt) - DEFAULTS.leaseTtlMs;
+      expect(Number.isFinite(lastRenew), "the lease's expiresAt").toBe(true);
+      console.info(`[chaos] P2: ticks written at ${JSON.stringify([...writtenAt])}; the router's last renew at ${lastRenew}`);
       const expiry = await step("P2: frozen past the lease timeout, the router expires the lease", "modes.md §5.5 expiry; handoff.md §4", () => cutWith(w, sid, turn.data.turnId, "lease_lost", EXPIRY_MS));
       expect(expiry.epoch).toBe(run.epoch);
       await step("P2: the machine continues while the laptop is still frozen", "handoff.md §4, §2.2", async () => {
@@ -672,14 +698,21 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
       });
       await w.laptop.waitConnected();
       await laptopPresent(w);
-      await step("P2: Auto brings the session back to the laptop", "handoff.md §5, §9", () => settled(w, sid, "laptop", HANDOFF_MS));
+      await step("P2: the session stays on the machine; Switch to laptop brings it back", "D-129 (modes.md §4.1); handoff.md §5, §6, §9", async () => {
+        await staysOnMachine(w, sid);
+        await switchBack(w, sid);
+      });
       const back = await w.phone.prompt(sid, "fake:echo p2 after the wake");
       await settled(w, sid, "laptop");
       const files = await sameUnder(w, dir);
       const t = ticksIn(files, dir);
       expect(t.bad).toEqual([]);
-      // The new holder's versions stay current: no regular tick from the fenced laptop (state.md §8.2) ...
-      expect(t.regular).toEqual(atExpiry.regular);
+      // The new holder's versions stay current (state.md §8.2): what the router had at the expiry stays, and a tick the
+      // fenced laptop committed later is a regular file only if it was written before its last acknowledged renew (no
+      // later than the router's last renew); every later one is a conflict copy ...
+      expect(atExpiry.regular.filter((n) => !t.regular.includes(n)), "the router's ticks at the expiry").toEqual([]);
+      const lateRegular = t.regular.filter((n) => !atExpiry.regular.includes(n) && !((writtenAt.get(n) ?? Infinity) <= lastRenew));
+      expect(lateRegular, "regular ticks the fenced laptop wrote after its last renew").toEqual([]);
       // ... and nothing it wrote is lost: every tick is a file or a conflict copy.
       const kept = new Set([...t.regular, ...t.conflicts.values()]);
       expect(atFreeze.regular.filter((n) => !kept.has(n)), "ticks lost").toEqual([]);

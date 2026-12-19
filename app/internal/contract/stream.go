@@ -353,6 +353,25 @@ type SessionSummary struct {
 	// RegisteredByDeviceID is the device whose session.register created the session; empty for
 	// sessions created with session.create (modes.md §5.3 rule c).
 	RegisteredByDeviceID string `json:"registeredByDeviceId,omitempty"`
+	// CanSwitchToLaptop: the session stays on the cloud machine and a bring-back ("Switch to
+	// laptop") would move it to its home laptop now (modes.md §4.1, D-129); absent: false.
+	CanSwitchToLaptop *bool `json:"canSwitchToLaptop,omitempty"`
+	// SwitchAtTurnEnd: a move to the laptop waits for the running reply to end (a pending turn_end
+	// revoke with reason bring_back or return_to_laptop); absent: false.
+	SwitchAtTurnEnd *bool `json:"switchAtTurnEnd,omitempty"`
+}
+
+// Switchable reports canSwitchToLaptop (absent: false).
+func (s SessionSummary) Switchable() bool { return s.CanSwitchToLaptop != nil && *s.CanSwitchToLaptop }
+
+// SwitchesAtReplyEnd reports switchAtTurnEnd (absent: false).
+func (s SessionSummary) SwitchesAtReplyEnd() bool {
+	return s.SwitchAtTurnEnd != nil && *s.SwitchAtTurnEnd
+}
+
+// Replying reports whether a reply runs (state running or awaiting_permission).
+func (s SessionSummary) Replying() bool {
+	return s.State == StateRunning || s.State == StateAwaitingPermission
 }
 
 // PendingPermission is an open permission request (stream.md §7.2).

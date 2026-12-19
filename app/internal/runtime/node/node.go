@@ -85,6 +85,9 @@ type HookDeps struct {
 	DeviceName   func(deviceID string) string
 	Wrapped      func(pid int64) bool
 	Returning    func(sessionID string, epoch int64) bool
+	// Waiting is the attachment of a terminal that waits for a session to come back from the cloud
+	// machine (stop in_cloud, D-129); nil when none does.
+	Waiting func(sessionID string) *contract.RegistrationAttached
 	// Closed gives back the terminal lease of a session at epoch after an unwrapped claude exited (D-128).
 	Closed       func(sessionID string, epoch int64)
 	OnAuthFailed func(sessionID string)
@@ -265,7 +268,7 @@ func New(cfg Config) (*Node, error) {
 		Events: n.Events, Syncer: n.Syncer, Agent: n.Agent, Adapter: n.Adapter, Clock: cfg.Clock, Logger: cfg.Logger.With("component", "engine"),
 		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, SpaceCheck: cfg.SpaceCheck,
 		RemoteModes: cfg.RemoteModes, Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
-		Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing})
+		Sessions: n.API.ListSessions, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
 	n.WS.OnState(func(s contract.ConnState) {
 		if s != contract.ConnReady {
@@ -275,8 +278,8 @@ func New(cfg Config) (*Node, error) {
 	if cfg.Components.Hooks != nil {
 		if n.Hooks, err = cfg.Components.Hooks(HookDeps{Adapter: n.Adapter, Leases: n.Engine, Oracle: n.Leases, Events: n.Events,
 			Permissions: n.Engine, Router: n.WS, Registration: n.registration, Profile: n.Profile, DeviceName: n.DeviceName,
-			Wrapped: n.Engine.Wrappers().IsChild, Returning: n.Engine.Wrappers().Returning, Closed: n.Engine.TerminalExited,
-			OnAuthFailed: n.onTUIAuthFailed, Clock: cfg.Clock}); err != nil {
+			Wrapped: n.Engine.Wrappers().IsChild, Returning: n.Engine.Wrappers().Returning, Waiting: n.Engine.Wrappers().Waiting,
+			Closed: n.Engine.TerminalExited, OnAuthFailed: n.onTUIAuthFailed, Clock: cfg.Clock}); err != nil {
 			return nil, wrap("hook handler", err)
 		}
 	}

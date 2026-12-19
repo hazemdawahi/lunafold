@@ -34,9 +34,12 @@ flowchart LR
 3. When the Mac sleeps, the daemon finishes uploading and releases its sessions. The router starts the machine, which
    downloads up to the point the Mac reached and resumes each session through the Claude Code adapter for the
    [Agent Client Protocol](https://github.com/agentclientprotocol/agent-client-protocol) (ACP).
-4. Live chat events go from the device running the session, through the router, to the web page. Prompts and
+4. When the Mac wakes, sessions on the machine stay there until you switch them; a switch makes the machine flush and
+   release, and the Mac syncs in and resumes. A switch waits for the machine's reply to end, or stops it and the Mac
+   continues it. When the machine stops by itself, no session stays there any more.
+5. Live chat events go from the device running the session, through the router, to the web page. Prompts and
    approvals from the phone go back the same way.
-5. Paths differ per machine. Devices store their paths as placeholders, and each device puts back its own.
+6. Paths differ per machine. Devices store their paths as placeholders, and each device puts back its own.
 
 The full specification is in [contracts/](../../contracts/README.md); the design is in [docs/DESIGN.md](../DESIGN.md).
 See also [what syncs](what-syncs.md) and [safety and security](security.md).

@@ -460,7 +460,7 @@ func TestBringBackAndDevicesRevokeWithAdminToken(t *testing.T) {
 		mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})
-	if code, out, errOut := r.run(t, "", "bring-back", "ses_1"); code != 0 || !strings.Contains(out, "bringing ses_1 back") {
+	if code, out, errOut := r.run(t, "", "bring-back", "ses_1"); code != 0 || out != "switching ses_1 to this laptop\n" {
 		t.Fatalf("bring-back: %d %q %q", code, out, errOut)
 	}
 	code, out, errOut := r.run(t, "", "devices", "revoke", "dev_old")
@@ -477,6 +477,72 @@ func TestBringBackAndDevicesRevokeWithAdminToken(t *testing.T) {
 		data, _ := os.ReadFile(filepath.Join(r.home, ".lunafold", e.Name()))
 		if bytes.Contains(data, []byte("lfa_")) {
 			t.Fatalf("admin token written to %s", e.Name())
+		}
+	}
+}
+
+// `lunafold bring-back` ("Switch to laptop") lets a reply the cloud machine works on end there first
+// (turn_end); --now stops it there (D-129).
+func TestBringBackWaitsForTheReplyUnlessNow(t *testing.T) {
+	r := newRig(t, true)
+	var mu sync.Mutex
+	var bodies []string
+	r.router.Handle("POST /v1/sessions/ses_2/bring-back", func(w http.ResponseWriter, req *http.Request) {
+		b, _ := io.ReadAll(req.Body)
+		mu.Lock()
+		bodies = append(bodies, string(b))
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		if strings.Contains(string(b), "turn_end") {
+			_, _ = io.WriteString(w, `{"session":{"sessionId":"ses_2","state":"handoff","switchAtTurnEnd":true}}`)
+			return
+		}
+		// As the router answers after a revoke now: the session moves (handoff), the reply it stopped is not shown.
+		_, _ = io.WriteString(w, `{"session":{"sessionId":"ses_2","state":"handoff"}}`)
+	})
+	// --now reads the session first: the cloud machine works on a reply.
+	r.router.Handle("GET /v1/sessions/ses_2", func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.WriteString(w, `{"sessionId":"ses_2","state":"running"}`)
+	})
+	r.router.Handle("POST /v1/sessions/ses_3/bring-back", func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.WriteString(w, `{"changed":false}`)
+	})
+	// A router before 0.1.1 ignores when and stops the reply: its session shows neither switch field.
+	// A 0.1.1 router answers without switchAtTurnEnd only when the reply ended meanwhile.
+	r.router.Handle("GET /v1/sessions/ses_4", func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.WriteString(w, `{"sessionId":"ses_4","state":"running"}`)
+	})
+	r.router.Handle("GET /v1/sessions/ses_5", func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.WriteString(w, `{"sessionId":"ses_5","state":"running","canSwitchToLaptop":true}`)
+	})
+	for _, id := range []string{"ses_4", "ses_5"} {
+		r.router.Handle("POST /v1/sessions/"+id+"/bring-back", func(w http.ResponseWriter, req *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"session":{"sessionId":"`+id+`","state":"handoff"}}`)
+		})
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"ses_2"}, "switching ses_2 to this laptop when its reply ends\n"},
+		{[]string{"ses_2", "--now"}, "switching ses_2 to this laptop now; its reply stops on the cloud machine and continues here\n"},
+		{[]string{"ses_3"}, "ses_3 is not on the cloud machine\n"},
+		{[]string{"ses_4"}, "switching ses_4 to this laptop now; its reply stops on the cloud machine and continues here\n"},
+		{[]string{"ses_5"}, "switching ses_5 to this laptop\n"},
+	} {
+		if code, out, errOut := r.run(t, "", append([]string{"bring-back"}, c.args...)...); code != 0 || out != c.want {
+			t.Fatalf("%v: %d %q %q", c.args, code, out, errOut)
+		}
+	}
+	mu.Lock()
+	if strings.Join(bodies, " ") != `{"when":"turn_end"} {"when":"now"}` {
+		t.Fatalf("bodies %v", bodies)
+	}
+	mu.Unlock()
+	for _, args := range [][]string{{"bring-back"}, {"bring-back", "ses_2", "--later"}, {"bring-back", "ses_2", "--now=yes"}} {
+		if code, _, _ := r.run(t, "", args...); code != exitUsage {
+			t.Fatalf("%v: %d", args, code)
 		}
 	}
 }

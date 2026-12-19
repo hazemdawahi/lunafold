@@ -59,15 +59,15 @@ reports give each break and its failure message.
 
 | # | Fault and point | What it proves |
 |---|---|---|
-| P1 | Auto, clean sleep (power hook) during a turn | the laptop cuts the turn and releases (`turn.ended {handoff}`), the machine continues it, and Auto brings the session back on wake; every file once on three sides, nothing written after the cut |
+| P1 | Auto, clean sleep (power hook) during a turn | the laptop cuts the turn and releases (`turn.ended {handoff}`), the machine continues it; on wake the session stays on the machine until Switch to laptop brings it back (D-129); every file once on three sides, nothing written after the cut |
 | P4 | Laptop mode, clean sleep mid-turn | `paused(laptop_away)`, the machine is never granted; the laptop continues the cut turn on wake |
-| P2 | Auto, laptop frozen (SIGSTOP of daemon and agent) mid-turn past `leaseTtlMs`, then SIGCONT | lease expiry, `turn.ended {lease_lost}`, the machine continues; the woken laptop stops, by its own fence or the buffered `lease.lost`, whichever it reads first, and never finishes the turn; its late edits become conflict copies (state.md §8.2) with `lease_lost_edits`, never current files |
+| P2 | Auto, laptop frozen (SIGSTOP of daemon and agent) mid-turn past `leaseTtlMs`, then SIGCONT | lease expiry, `turn.ended {lease_lost}`, the machine continues; the woken laptop stops, by its own fence or the buffered `lease.lost`, whichever it reads first, and never finishes the turn; its late edits become conflict copies (state.md §8.2) with `lease_lost_edits`, never current files; the session stays on the machine until Switch to laptop |
 | P3 | Auto, SIGKILL mid-turn, restart on the same HOME before the lease expires | the new instance's `hello` ends the old lease at once (asserted before its `expiresAt`), the laptop gets it back with a continuation, the local transcript tail is committed (A3) |
 | P5 | Laptop mode, SIGKILL mid-turn, restart after `wsCloseGraceMs` | `paused(laptop_away)` while dead; the restarted laptop ends its old lease and continues; the cut turn's prompt shows once |
 | P6 | Mid-sync upload: many files and a big one; SIGKILL once some of the big file's chunks are stored | the kill lands with the big file partly stored and nothing committed; the router never lists a partial file (absent or complete at every poll); the restart finishes the upload; equal hashes on three sides |
 | P7 | Mid-sync download: the phone uploads a big file and many small ones; SIGKILL while the laptop downloads | no partial file at the final path at any poll; the stale temp file is removed; the restarted laptop catches up without a new commit |
 | P8a | Mid-handoff: SIGKILL during the release flush of a cut turn, once some chunks of a big file are stored and the laptop still holds the lease | the next holder starts from what was committed, the restarted laptop finishes the upload; nothing partial or lost |
-| P8b | Mid-handoff back: the machine's runner SIGKILLed while it hands the session back at turn end | lease expiry, the laptop continues; the killed runner's unsynced transcript tail is no part of the session |
+| P8b | The machine's runner SIGKILLed mid-turn while the session stays on it after the wake (D-129) | lease expiry; the crash keeps the stay: the machine starts again and continues the session there, then Switch to laptop brings it back; the killed runner's unsynced transcript tail is no part of the session |
 | P9 | Mode switches during a running turn, while the laptop sleeps, and rapidly, from the phone and the CLI | every switch cuts and continues the turn on the new side; the session ends in the last mode on its side; the ticks at each cut equal the converged ticks (no second runner kept writing) |
 
 ### Agent 2: network drops, stream reconnects, expired tokens, machine fails to start (`e2e/chaos/network.test.ts`)
@@ -75,7 +75,7 @@ reports give each break and its failure message.
 | # | Fault and point | What it proves |
 |---|---|---|
 | N1 | Laptop network off 5 s (test hook) mid-turn | only delay: same lease and epoch, no handoff, no machine start, events buffered and sent once |
-| N2 | Laptop network off longer than `leaseTtlMs` mid-turn (Auto) | self-fence before the router's expiry; the machine continues; the cut turn's last write never happens anywhere; back online the laptop holds no lease of that epoch and the next prompt returns the session |
+| N2 | Laptop network off longer than `leaseTtlMs` mid-turn (Auto) | self-fence before the router's expiry; the machine continues; the cut turn's last write never happens anywhere; back online the laptop holds no lease of that epoch; the session stays on the machine until Switch to laptop, then the next prompt runs on the laptop |
 | N3 | RST on the laptop's links while the router's acks are held | the laptop re-sends the unacked events and the router dedupes them (stream.md §8.5): no event stored twice |
 | N4 | The laptop's links go half-open (no FIN, no RST) mid-turn | the daemon notices by `ackTimeoutMs` or the `offlineAfterMs` watchdog and reconnects before the self-fence; same lease; the agent-state loop is not stuck on a dead HTTP connection (bug B1) |
 | N5 | The phone's viewer socket reset, stalled 5 s, half-open; a prompt POST whose answer is cut | the viewer re-subscribes from its last contiguous seq (no gap, no duplicate); the stalled socket carries on; the retried prompt (same `idempotencyKey`) is one prompt and one turn |
@@ -83,7 +83,8 @@ reports give each break and its failure message.
 | N7 | The laptop's link breaks mid-upload (24 MB) and mid-download (12 MB) | no partial version on the router, no partial file on the laptop (polled every 100 ms), equal hashes |
 | N8 | The runner crashes while booting; then the provider refuses every start | retry after `machineStartRetryDelaysMs`, the prompt runs once; after the last retry `failed`, `paused(machine_start_failed)` with the reason on the phone; the owner's retry runs the prompt once |
 | N9 | App password deleted mid-PUT (holding a LOCK); web logout mid-stream; device token rotated while connected; admin token rotated | the PUT is whole or absent, then `401`; the viewer is closed `4401` and resumes from its cursor after signing in; the old device token works until the new one is used; the old admin token is refused at once |
-| N10 | RST on the machine's links while its lease is `revoking` at turn end (return to the laptop) | the turn ends once on the machine under its epoch; the return comes at the turn end, not by the idle release |
+| N10a | RST on the machine's links while its lease is `revoking` for Switch to laptop when the reply ends | the reply ends once on the machine under its epoch; the session moves at its end (`bring_back`, not continued), not by the idle release |
+| N10b | RST on the machine's links right after Switch to laptop now | the reply is cut once; one `bring_back` handoff, continued on the laptop; the cut reply's last write never happens |
 
 Expired tokens: the router has no test switch for its token and session lifetimes, so N9 drives the same fail-closed
 paths (`401`, close `4401`) by revocation and rotation; expiry by time is not run (see "Not covered").
@@ -117,10 +118,10 @@ paths (`401`, close `4401`) by revocation and rotation; expiry by time is not ru
 
 | # | Fault and point | What it proves |
 |---|---|---|
-| S1a | Auto: the laptop frozen mid-turn past its lease while the machine continues and edits a shared file; thawed agents first, then the daemon | the woken laptop stops; its late new file and its late edit of the shared file are each one conflict copy, the machine's version stays current, `lease_lost_edits` lists them; one device per epoch; the next laptop turn reads the machine's version |
-| S1b | The machine frozen mid-turn; owner "bring back now"; thawed after the laptop took over | the revoke deadline ends the lease, the laptop continues; the thawed runner's late writes land only as conflict copies |
+| S1a | Auto: the laptop frozen mid-turn past its lease while the machine continues and edits a shared file; thawed agents first, then the daemon | the woken laptop stops; its late new file and its late edit of the shared file are each one conflict copy, the machine's version stays current, `lease_lost_edits` lists them; one device per epoch; after Switch to laptop the next laptop turn reads the machine's version |
+| S1b | The machine frozen mid-turn while the session stays on it after the wake; owner "Switch to laptop" now; thawed after the laptop took over | the revoke deadline ends the lease, the laptop continues; the thawed runner's late writes land only as conflict copies |
 | S1c | A second runner process with the same machine identity while the first runs a turn | the newest connection wins (`4409`, `duplicate_instance`); the new runner continues; the old process stops at once, waits `reconnectMaxMs`, never gets a write accepted, and later serves the next turn |
-| S2a | Compact on the laptop, sleep with a prompt queued, resume on the machine; compact there, back to the laptop | the resumed agent's context (`fake:context`) equals the other side's: boundary, summary, every record after it, nothing before, same text |
+| S2a | Compact on the laptop, sleep with a prompt queued, resume on the machine; compact there, Switch to laptop | the resumed agent's context (`fake:context`) equals the other side's: boundary, summary, every record after it, nothing before, same text |
 | S2b | A compaction cut by sleep (boundary without summary) | the release commits only the prefix before the boundary (CR-8); the machine continues from it; the laptop's abandoned compaction becomes a conflict branch |
 | S3a | The agent writes `doc.md` on the laptop while its upload is held; the phone PUTs over WebDAV | the phone's PUT commits; the agent's version becomes a conflict copy; the agent's next turn reads the phone's text |
 | S3b | The phone PUTs with a stale implied base just after the agent's write committed | `201` with the phone's conflict copy; the agent's version stays |
@@ -240,6 +241,8 @@ the scratch directory):
 | ci2-mac | S1b alone (`-t S1b`) 3 times in a row on the Mac, base 19300, beside ci2-linux | 3 passed | | | | | 41-47 s |
 | ci2-final | `make chaos` after the third review of bug 22's fix, base 24300, state `e2e/.state/fcc`, beside ci2-final-linux | 7 files: 62 passed, 1 expected failure | 848 s | | | | |
 | ci2-final-linux | the same code in the Ubuntu 24.04 copy of the runner (2 CPUs), each file its own vitest run | `sessions.test.ts` 3 times in a row, 5 of 5 tests each; `files.test.ts` 22 passed, C4 skipped; `network.test.ts` 12 of 12 | | | 308 s | 112 s | 180-182 s |
+| 0.1.1-1, 0.1.1-2 | `make chaos` with the 0.1.1 Switch to laptop changes (D-129), base 21630 | 62 passed, 1 expected failure; P2 failed both times on its tick check (a test fix, see "0.1.1" below) | 838 s, 834 s | | | | |
+| 0.1.1-3 | `make chaos` after the P2 fix, the same | 7 files: 63 passed (N10b new), 1 expected failure | 841 s | | | | |
 
 Per-file times run from the end of the previous file (the first includes `tsc` and the vitest start) and include
 each file's stack starts; the proxy unit test (`chaos/lib/proxy.test.ts`, 9 tests) takes under a second. Most of the
@@ -430,6 +433,17 @@ while an edit waits; the syncer's logs are discarded in production (`sync.Option
 handler), so bugs 14 and 15 left no trace in `daemon.log`; state.md §9 does not say what a guard's `deleteCount` is
 (the router gives the window sum for `server_threshold` and the commit's own deletes for the other reasons, while the
 Go fake `fakes.Storage` gives the window sum for a client guard too).
+
+## 0.1.1: Switch to laptop (D-129)
+
+In Auto a session the machine ran now stays on it when the laptop comes back; `cloud → auto` moves nothing; the
+owner's Switch to laptop (now, or when the reply ends), laptop mode, the owner's machine stop and the machine's idle
+exit end the stay; a machine crash does not (contracts/modes.md §4.1). The scenarios that expected the session to come
+back by itself now wait for `canSwitchToLaptop` and switch: P1, P2, P9 and P8b (chaos-power.md "0.1.1"), N2, N10a and
+the new N10b (chaos-network.md "0.1.1"), S1a, S1b, S2a and S2b (chaos-sessions.md "0.1.1"). P8b now kills the machine
+while the session stays on it, and the restarted machine continues it there. P2's tick check was wrong whenever the
+laptop's renew fell inside its tick window (state.md §8.2 commits edits written before the last acknowledged renew
+normally); it now compares each tick's write time with the router's last accepted renew.
 
 ## How to run
 

@@ -1249,7 +1249,7 @@ export interface WrapperHello {
   argv: string[];
   sessionId: SessionId | null;
   /** Registered again (the daemon restarted) while a stop ended its claude: that stop's reason; no lease is asked. */
-  stopped?: "kind_switch" | "lease_lost" | "stale" | "return";
+  stopped?: "kind_switch" | "lease_lost" | "stale" | "return" | "in_cloud";
 }
 export interface WrapperRegistered {
   wrapperId: WrapperId;
@@ -1264,7 +1264,10 @@ export type WrapperEventName = "session" | "lease_lost" | "restart" | "interrupt
 /** End the TUI's child and keep the terminal; a later restart starts it again (with reason "return", one follows) (config.md §3, agents.md §4.4, §4.5). */
 export interface WrapperStopEvent {
   sessionId: SessionId;
-  reason: "kind_switch" | "lease_lost" | "stale" | "return";
+  /** `in_cloud`: the session stays on the cloud machine; the terminal asks whether to switch it to this laptop (modes.md §4.1). */
+  reason: "kind_switch" | "lease_lost" | "stale" | "return" | "in_cloud";
+  /** With `in_cloud`: the cloud machine is mid-reply. */
+  busy?: boolean;
   /** The device that ran the session since this terminal had it; "" when none did (the text names no device). */
   holderName?: string;
 }
@@ -1498,6 +1501,10 @@ export interface SessionSummary {
   agentModeId: string | null;
   /** Device whose `session.register` created the session; absent for `session.create` sessions (modes.md §5.3 rule c). */
   registeredByDeviceId?: DeviceId;
+  /** True when the session stays on the cloud machine and "Switch to laptop" would move it to its present home laptop now (modes.md §4.1); absent means false. */
+  canSwitchToLaptop?: boolean;
+  /** True while a move to the laptop waits for the running reply to end (a pending `turn_end` revoke, reason `bring_back` or `return_to_laptop`); absent means false. */
+  switchAtTurnEnd?: boolean;
 }
 export interface PendingPermission {
   requestId: PermissionRequestId;
@@ -2241,6 +2248,11 @@ export interface CancelResponse {
 }
 export interface SessionActionResponse {
   session: SessionSummary;
+}
+/** `POST /v1/sessions/{id}/bring-back` body (handoff.md §6); no body or no `when` means `now`. */
+export interface BringBackRequest {
+  /** `now` stops a running reply on the cloud machine and continues it on the laptop; `turn_end` lets it end there first (an idle session moves at once). */
+  when?: "now" | "turn_end";
 }
 export interface BringBackUnchangedResponse {
   changed: false;

@@ -11,7 +11,7 @@ Lunafold lets you move Claude Code between your Mac and your own cloud without l
 context.
 
 Work locally as usual. Close your laptop and Claude keeps working in the cloud. Continue from your phone while you're
-away. Open your laptop again and pick up where you left off.
+away. Open your laptop again and switch the session back when you're ready.
 
 Need more CPU or RAM? Switch to a more powerful cloud machine, get the work done and continue locally.
 
@@ -21,7 +21,7 @@ Same workspace. Different machines.
 
 <!-- Demo video (docs/PLAN.md "Launch"): put its https://github.com/user-attachments/assets/<id> link on its own line
 here, and under it:
-<p align="center"><sub><a href="https://github.com/user-attachments/assets/<id>">Watch the demo</a>: close the lid and the cloud machine takes over; open it and the session comes back to the Mac.</sub></p>
+<p align="center"><sub><a href="https://github.com/user-attachments/assets/<id>">Watch the demo</a>: close the lid and the cloud machine takes over; open it and switch the session back to the Mac.</sub></p>
 -->
 
 ## Why Lunafold?
@@ -42,7 +42,9 @@ Lunafold is designed to make local and cloud development feel like one continuou
 2. Work with Claude Code on your Mac as usual.
 3. Close your laptop or manually switch to the cloud.
 4. Continue working from your phone while your Mac is asleep.
-5. Open your Mac and resume locally once Claude finishes its current reply.
+5. Open your Mac. The session stays on the cloud machine, in case Claude is still working there, until you choose
+   **Switch to laptop** on your phone or in the terminal: right away, or once Claude finishes its current reply. When
+   the cloud machine stops after 10 idle minutes, the session comes back to your Mac by itself.
 
 Your files, uncommitted changes and Claude's conversation history move with you.
 
@@ -50,7 +52,7 @@ Your files, uncommitted changes and Claude's conversation history move with you.
 
 | Mode | Behavior |
 | --- | --- |
-| Auto (default) | Use your Mac while it's awake and the cloud while it sleeps. |
+| Auto (default) | Use your Mac while it's awake and the cloud while it sleeps. A session in the cloud stays there until you switch it back. |
 | Laptop | Always run locally. Sessions wait when your Mac sleeps. |
 | Cloud | Always run on your cloud machine, even when your Mac is awake. |
 

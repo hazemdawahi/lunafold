@@ -1,7 +1,8 @@
 // MUST (contracts/README.md §6.9): the demo loop. The phone starts a session that runs on the laptop, watches and
 // prompts; the laptop sleeps mid-task; the session moves to the cloud machine and keeps going while the phone
-// watches and prompts; the laptop wakes and takes the session back with the files and the agent state in place;
-// transcript and files match on all sides. Each step names what it depends on.
+// watches and prompts; the laptop wakes and the session stays on the cloud machine until the phone switches it to
+// the laptop (D-129), which takes it back with the files and the agent state in place; transcript and files match on
+// all sides. Each step names what it depends on.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { harnessEnv } from "../src/paths.ts";
@@ -24,7 +25,7 @@ import {
 } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
-import { waitFor } from "../src/wait.ts";
+import { sleep, waitFor } from "../src/wait.ts";
 
 const env = harnessEnv();
 const gate = await scenarioGate(env);
@@ -146,7 +147,28 @@ describe.skipIf(gate.binaries === null)("demo loop: phone → laptop → sleep �
       await waitFor("the cloud's file reached the laptop", () => (localTree(laptop.spacePath).has("notes/cloud.md") ? true : undefined), { timeoutMs: SYNC_MS });
     });
 
-    await step("the laptop takes the session back with the agent state in place", "return to laptop (modes.md §4), agent state sync (state.md §13), resume on the laptop", async () => {
+    await step("the session stays on the cloud machine after the wake; the page offers Switch to laptop", "D-129 (modes.md §4.1, handoff.md §5): no return by itself", async () => {
+      const ss = await waitFor("the session offers Switch to laptop", async (seen) => {
+        const x = await sessionOf(sessionId);
+        seen.value = x;
+        return x.canSwitchToLaptop === true ? x : undefined;
+      }, { timeoutMs: 30_000 });
+      expect([ss.state, ss.where, ss.lastHolderDeviceId]).toEqual(["idle", "cloud", machineId]);
+      // Held a while: nothing moves the session to the laptop by itself.
+      const until = Date.now() + 5_000;
+      while (Date.now() < until) {
+        const x = await sessionOf(sessionId);
+        expect([x.where, x.lastHolderDeviceId, x.canSwitchToLaptop], "the session stays on the cloud machine").toEqual(["cloud", machineId, true]);
+        await sleep(500);
+      }
+      const last = eventsOf(await phone.allEvents(sessionId), "handoff").at(-1);
+      expect(last?.data, "no handoff to the laptop since the move to the cloud").toMatchObject({ to: { deviceId: machineId, where: "cloud" } });
+    });
+
+    await step("Switch to laptop; the next prompt runs on the laptop with the agent state in place", "bring-back (handoff.md §6, files-api.md §10.7), agent state sync (state.md §13), resume on the laptop", async () => {
+      const res = await phone.switchToLaptop(sessionId, "turn_end");
+      expect(res.status, "Switch to laptop is accepted").toBe(202);
+      expect(res.body.session?.canSwitchToLaptop, "the switch ends the stay").toBeUndefined();
       await phone.prompt(sessionId, "fake:write notes/back.md back on the laptop\nfake:echo hello again from the laptop");
       await waitFor("the session ran on the laptop again", async (seen) => {
         const ss = await sessionOf(sessionId);
@@ -157,7 +179,7 @@ describe.skipIf(gate.binaries === null)("demo loop: phone → laptop → sleep �
         timeoutMs: 30_000,
       });
       const handoffs = eventsOf(await phone.allEvents(sessionId), "handoff");
-      expect(handoffs.at(-1)?.data).toMatchObject({ from: { deviceId: machineId, where: "cloud" }, to: { deviceId: laptopId, where: "laptop" } });
+      expect(handoffs.at(-1)?.data).toMatchObject({ from: { deviceId: machineId, where: "cloud" }, to: { deviceId: laptopId, where: "laptop" }, reason: "bring_back" });
     });
 
     await step("files match on the laptop, the machine and the router", "A1 sync on both devices; router index", async () => {

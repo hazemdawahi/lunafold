@@ -461,7 +461,7 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
 | Route | Effect | Response |
 |---|---|---|
 | `POST /v1/sessions/{id}/cancel` | `session.cancel {reason: owner}` to the holder (wrapped TUI: interrupt) | `202 { "sent": bool }` (false when no turn runs); unwrapped terminal → `409 open_in_terminal` |
-| `POST /v1/sessions/{id}/bring-back` | handoff.md §6 | `202 { "session" }`; `200 { "changed": false }` if not on the machine; `409 mode_forbids`, `409 laptop_not_present` |
+| `POST /v1/sessions/{id}/bring-back` | "Switch to laptop", handoff.md §6. Optional body `{ "when": "now" \| "turn_end" }` (no body or no `when`: `now`; `turn_end` lets a running reply finish on the cloud machine first and acts as `now` when none runs); clears the session's stay (modes.md §4.1) | `202 { "session" }`; `200 { "changed": false }` if the session is neither on the machine nor staying there; `409 mode_forbids`, `409 laptop_not_present`; `422 invalid_request` (`field: when`) for another `when` |
 | `POST /v1/sessions/{id}/retry` | clears `error`, or `paused` with `machine_start_failed`, `input_timeout`, `agent_auth_failed`, `space_too_large` or `state_unavailable` (modes.md §3.3), resets machine retries, re-evaluates (a cause that still holds pauses it again) | `202 { "session" }`; `409 invalid_state` otherwise |
 
 ### 10.8 Permission and elicitation answers
@@ -664,7 +664,8 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `POST /v1/sessions/{id}/resume` | `{}` | `ResumeSessionResponse` |
 | `POST /v1/sessions/{id}/prompt` | `PromptRequest` | `PromptResponse` |
 | `POST /v1/sessions/{id}/cancel` | `{}` | `CancelResponse` |
-| `POST /v1/sessions/{id}/bring-back`, `/retry` | `{}` | `202` `SessionActionResponse`; bring-back `200` `BringBackUnchangedResponse` |
+| `POST /v1/sessions/{id}/bring-back` | `BringBackRequest` | `202` `SessionActionResponse`; `200` `BringBackUnchangedResponse` |
+| `POST /v1/sessions/{id}/retry` | `{}` | `202` `SessionActionResponse` |
 | `POST /v1/sessions/{id}/permissions/{requestId}` | `PermissionAnswerRequest` | `AnswerResponse` |
 | `POST /v1/sessions/{id}/elicitations/{requestId}` | `ElicitationAnswerRequest` | `AnswerResponse` |
 | `GET /v1/devices` | — | `DevicesResponse` |

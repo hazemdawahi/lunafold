@@ -192,23 +192,48 @@ func matching(root, pattern string) ([]string, error) {
 	return out, err
 }
 
-// runBringBack is `lunafold bring-back <sessionId>` with the laptop's device token (auth.md §4.3).
+// runBringBack is `lunafold bring-back <sessionId> [--now]` ("Switch to laptop") with the laptop's
+// device token (auth.md §4.3): a reply the cloud machine works on ends there first (turn_end);
+// --now stops it there, and it continues on this laptop (D-129).
 func runBringBack(ctx context.Context, e *Env, args []string) error {
-	if len(args) != 1 || args[0] == "" {
+	f, pos, err := flags(args)
+	if err != nil {
+		return err
+	}
+	if err := onlyFlags(f, "now"); err != nil {
+		return err
+	}
+	if len(pos) != 1 || pos[0] == "" {
 		return usageError{"expected one session id"}
+	}
+	sid, when := pos[0], contract.BringBackTurnEnd
+	if _, now := f["now"]; now {
+		when = contract.BringBackNow
 	}
 	api, _, err := e.api(ctx)
 	if err != nil {
 		return err
 	}
-	changed, _, err := api.BringBack(ctx, args[0])
+	// The session is read first: the router's answer shows the move (state handoff), no longer the
+	// reply it stopped. A router before 0.1.1 shows neither switch field and ignores when: it stops a
+	// running reply also for turn_end.
+	replying, legacy := false, false
+	if d, err := api.Session(ctx, sid); err == nil {
+		replying, legacy = d.Replying(), !d.Switchable() && !d.SwitchesAtReplyEnd()
+	}
+	changed, s, err := api.BringBack(ctx, sid, when)
 	if err != nil {
 		return err
 	}
-	if changed {
-		e.printf("bringing %s back to this laptop\n", args[0])
-	} else {
-		e.printf("%s already runs here\n", args[0])
+	switch {
+	case !changed:
+		e.printf("%s is not on the cloud machine\n", sid)
+	case s != nil && s.SwitchesAtReplyEnd():
+		e.printf("switching %s to this laptop when its reply ends\n", sid)
+	case replying && (when == contract.BringBackNow || legacy), when == contract.BringBackNow && s != nil && s.Replying():
+		e.printf("switching %s to this laptop now; its reply stops on the cloud machine and continues here\n", sid)
+	default:
+		e.printf("switching %s to this laptop\n", sid)
 	}
 	return nil
 }

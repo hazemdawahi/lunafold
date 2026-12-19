@@ -1,19 +1,23 @@
-// SHOULD (handoff.md §5, §7 and §10, agents.md §4.4–§4.5): a session open in `lunafold claude` on the laptop moves to
-// the cloud machine while the laptop sleeps, runs a turn there, and comes back into the same terminal when the laptop
-// wakes: the router grants it back as `tui` and the wrapper restarts `claude -r <id>`. Twice: the second time the
-// laptop's registration of the session is the one it sent before it slept, and the laptop wakes only after the machine
-// gave the idle session back (leaseIdleReleaseMs). Then once more through a mode switch while the laptop stays awake
-// (cloud, a phone prompt, the machine's idle release, auto). Each return prints the returning text, never the stale
-// text that says to exit (agents.md §4.4). Then the terminal window closes (SIGHUP to the wrapper) and a phone prompt
-// runs in the laptop's daemon (modes.md §5.7, §7). Last, round 4: a new terminal closes while the laptop is awake but
-// offline and the session is on the machine; at the reconnect the router grants it back to that terminal before the
-// laptop's registration says it closed, and the laptop hands it on with no error, so a phone prompt runs in its daemon
-// (handoff.md §2.2 A5). Round 5: a new terminal closes while the laptop's network is down without a sleep; when the
-// welcome confirms the terminal's suspended lease, the laptop gives it back, so a phone prompt runs in its daemon
-// (modes.md §5.5, §5.7). Round 6: the laptop's daemon dies between a return's stop and its restart; the wrapper
-// registers again with the stopped session and the new daemon, which gets no grant to bring it back, gives the terminal
-// the stale text (agents.md §4.4, config.md §3 WrapperHello). The stand-in claude plays the TUI (stubs.ts FAKE_TUI_ENV):
-// it registers itself as claude does, runs the SessionStart hook, then idles (it never runs SessionEnd).
+// SHOULD (handoff.md §5-§7 and §10, agents.md §4.4-§4.5, modes.md §4.1): a session open in `lunafold claude` on the
+// laptop moves to the cloud machine while the laptop sleeps and runs a turn there. When the laptop wakes the session
+// stays on the cloud machine (D-129): the daemon stops the terminal's out-of-date claude with stop {in_cloud}, the
+// terminal says so, and nothing comes back by itself. "Switch to laptop" (bring-back) then grants it back as `tui` and
+// the wrapper restarts `claude -r <id>` in the same terminal. Twice: the second time the laptop's registration of the
+// session is the one it sent before it slept, and the laptop wakes only after the machine gave the idle session back
+// (leaseIdleReleaseMs), so the switch has no lease to revoke. Then once more through a mode switch while the laptop
+// stays awake (cloud, a phone prompt, the machine's idle release, auto: the session stays, then the switch). Each return
+// prints the returning text, never the stale text that says to exit (agents.md §4.4). Then the terminal window closes
+// (SIGHUP to the wrapper) and a phone prompt runs in the laptop's daemon (modes.md §5.7, §7). Round 4: a new terminal
+// closes while the laptop is awake but offline and the session is on the machine, which the owner stops meanwhile (an
+// accepted machine stop ends the stay, D-129); at the reconnect the router grants the session back to that terminal
+// before the laptop's registration says it closed, and the laptop hands it on with no error, so a phone prompt runs in
+// its daemon (handoff.md §2.2 A5). Round 5: a new terminal closes while the laptop's network is down without a sleep;
+// when the welcome confirms the terminal's suspended lease, the laptop gives it back, so a phone prompt runs in its
+// daemon (modes.md §5.5, §5.7). Round 6: the owner stops the machine while the laptop sleeps (the stay ends), and at the
+// wake the laptop's daemon dies between the return's stop and its restart; the wrapper registers again with the stopped
+// session and the new daemon, which gets no grant to bring it back, gives the terminal the stale text (agents.md §4.4,
+// config.md §3 WrapperHello). The stand-in claude plays the TUI (stubs.ts FAKE_TUI_ENV): it registers itself as claude
+// does, runs the SessionStart hook, then idles (it never runs SessionEnd).
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -31,6 +35,9 @@ const gate = await scenarioGate(env);
 const SYNC_MS = 60_000;
 const HANDOFF_MS = 90_000;
 const TUI_READY = "lunafold e2e: fake claude TUI on session";
+/** agents.md §4.4: the in_cloud stop's text and, with no terminal to ask on (stdin is a pipe here), the kept-there text. */
+const IN_CLOUD = "Lunafold: this session is on the cloud machine. It stays there until you switch it to this laptop.";
+const STAYS = 'Lunafold: the session stays on the cloud machine. "Switch to laptop" on the web page brings it back into this terminal.';
 
 if (gate.binaries === null) {
   it.skip(`terminal round trip waits for: ${gate.missing.join("; ")}`, () => {});
@@ -54,6 +61,28 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude �
     /** agents.md §4.4: the line a return prints in the terminal; the stale text would tell the user to exit. */
     const returningLines = () => (logText(wrapperLog).match(/Lunafold: this session continued on [^\r\n]+; continuing here with its work\./g) ?? []).length;
     const staleShown = () => logText(wrapperLog).includes("so this copy is out of date");
+    /** How often the terminal said the session stays on the cloud machine (stop in_cloud, then the kept-there text). */
+    const inCloudLines = () => Math.min(logText(wrapperLog).split(IN_CLOUD).length - 1, logText(wrapperLog).split(STAYS).length - 1);
+    /**
+     * D-129: after the wake (or the change to auto) the session stays on the cloud machine: the terminal says so for the
+     * n-th time, claude does not start again, and the session offers Switch to laptop; held a while, nothing moves.
+     */
+    const staysInCloud = async (n: number, starts: number) => {
+      await waitFor("the terminal says the session stays on the cloud machine", () => (inCloudLines() === n ? true : undefined), { timeoutMs: HANDOFF_MS });
+      await waitFor("the session offers Switch to laptop", async (seen) => {
+        const ss = await phone.session(sessionId);
+        seen.value = ss;
+        return ss.canSwitchToLaptop === true && ss.where === "cloud" && ss.lastHolderDeviceId === machineId ? true : undefined;
+      }, { timeoutMs: 30_000 });
+      const until = Date.now() + 3_000;
+      while (Date.now() < until) {
+        expect(tuiStarts(sessionId).length, "claude did not start again in the terminal").toBe(starts);
+        expect((await phone.session(sessionId)).where, "the session stays on the cloud machine").toBe("cloud");
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      expect(wrapper.running, "the terminal stays open").toBe(true);
+      expect(staleShown(), "the terminal showed the stale text, which says to exit").toBe(false);
+    };
     const heldInTerminal = async (id: string, seen: { value?: unknown }) => {
       const ss = await phone.session(id);
       seen.value = ss;
@@ -96,6 +125,17 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude �
         seen.value = ss;
         return ss.runnerDeviceId === null && ss.where === "cloud" && ss.lastHolderDeviceId === machineId ? true : undefined;
       }, { timeoutMs: HANDOFF_MS });
+
+    /** The owner stops the idle cloud machine (files-api.md §13): an accepted stop ends every stay (D-129). */
+    const stopMachine = async () => {
+      const res = await phone.machineAction("stop");
+      expect(res.status, "the machine stop is accepted").toBe(202);
+      await waitFor("the cloud machine is stopped", async (seen) => {
+        const m = await phone.machine();
+        seen.value = m;
+        return m.state === "stopped" ? true : undefined;
+      }, { timeoutMs: 60_000 });
+    };
 
     /** `lunafold claude --resume <id>` in a new terminal, once the laptop holds the session as tui in it. */
     const openTerminal = async (logFile: string, extraEnv: Record<string, string> = {}) => {
@@ -154,10 +194,17 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude �
           await step("round 2: the machine gives the idle session back while the laptop still sleeps", "modes.md §5.7 (leaseIdleReleaseMs)", () => machineReleased());
         }
 
-        await step(`round ${round}: the laptop wakes; the session comes back into the same terminal`, "handoff.md §5 (lease.granted kind tui), §2.2 and A5 (wrapper restart)", async () => {
+        await step(`round ${round}: the laptop wakes; the session stays on the cloud machine and the terminal says so`, "D-129 (modes.md §4.1, handoff.md §5); daemon stop {in_cloud} (agents.md §4.5)", async () => {
           await laptop.control.power("did_wake");
           await laptop.control.network(true);
           await laptop.waitConnected();
+          await staysInCloud(round, round);
+        });
+
+        await step(`round ${round}: Switch to laptop; the session comes back into the same terminal`, "bring-back (handoff.md §6, lease.granted kind tui), §2.2 and A5 (wrapper restart)", async () => {
+          if (round === 2) expect((await phone.session(sessionId)).runnerDeviceId, "no lease to revoke: the machine released the session").toBeNull();
+          const res = await phone.switchToLaptop(sessionId, "turn_end");
+          expect(res.status, "Switch to laptop is accepted").toBe(202);
           await waitFor("the wrapper restarted claude -r <id>", () => (tuiStarts(sessionId).length > round ? true : undefined), { timeoutMs: HANDOFF_MS });
           expect(tuiStarts(sessionId).map((c) => c.args)).toEqual([`--resume ${sessionId}`, ...Array.from({ length: round }, () => `-r ${sessionId}`)]);
           expect(wrapper.running, "the same wrapper (terminal) is still running").toBe(true);
@@ -167,7 +214,7 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude �
           expect(staleShown(), "the terminal showed the stale text, which says to exit").toBe(false);
           expect(returningLines(), "the terminal says once per return that the session continues there").toBe(round);
           const handoffs = eventsOf(await phone.allEvents(sessionId), "handoff");
-          expect(handoffs.at(-1)?.data).toMatchObject({ from: { deviceId: machineId, where: "cloud" }, to: { deviceId: laptopId, where: "laptop" } });
+          expect(handoffs.at(-1)?.data).toMatchObject({ from: { deviceId: machineId, where: "cloud" }, to: { deviceId: laptopId, where: "laptop" }, reason: "bring_back" });
           // The restarted TUI resumes the machine's transcript and files (§2.2 runs before the restart).
           const lt = findTranscript(laptop.claudeConfigDir, sessionId);
           expect(lt !== null && readFileSync(lt, "utf8").includes(`hello from the cloud ${round}`), "the laptop transcript has the cloud turn").toBe(true);
@@ -200,8 +247,14 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude �
 
       await step("round 3: the machine gives the idle session back", "modes.md §5.7 (leaseIdleReleaseMs)", () => machineReleased());
 
-      await step("round 3: back to auto; the session comes back into the same terminal", "handoff.md §7 (cloud → auto with the laptop present behaves like §5)", async () => {
+      await step("round 3: back to auto; the session stays on the cloud machine and the terminal says so", "handoff.md §7 (cloud → auto moves no session the machine has run, D-129); daemon stop {in_cloud} when the mode becomes auto", async () => {
         await phone.setMode("auto");
+        await staysInCloud(3, 3);
+      });
+
+      await step("round 3: Switch to laptop; the session comes back into the same terminal", "bring-back (handoff.md §6), §2.2 and A5 (wrapper restart)", async () => {
+        const res = await phone.switchToLaptop(sessionId, "turn_end");
+        expect(res.status, "Switch to laptop is accepted").toBe(202);
         await waitFor("the wrapper restarted claude -r <id>", () => (tuiStarts(sessionId).length > 3 ? true : undefined), { timeoutMs: HANDOFF_MS });
         expect(wrapper.running, "the same wrapper (terminal) is still running").toBe(true);
         await waitFor("the laptop holds the session as tui again", async (seen) => (tuisReady() === 4 && (await heldInTerminal(sessionId, seen)) ? true : undefined), {
@@ -245,6 +298,8 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude �
       });
 
       await step("round 4: the machine gives the idle session back", "modes.md §5.7 (leaseIdleReleaseMs)", () => machineReleased());
+
+      await step("round 4: the owner stops the cloud machine, which ends the stay", "POST /v1/machine/stop (files-api.md §13); D-129 (modes.md §4.1, §8)", () => stopMachine());
 
       await step("round 4: the laptop wakes, still offline, and the terminal window closes", "agents.md §4.5 (SIGHUP unregisters the wrapper)", async () => {
         await laptop.control.power("did_wake");
@@ -324,6 +379,11 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude �
           if (ss.state !== "idle" || ss.where !== "cloud" || ss.lastHolderDeviceId !== machineId) return undefined;
           return agentText(await phone.allEvents(sessionId)).includes("hello from the cloud 6") ? true : undefined;
         }, { timeoutMs: HANDOFF_MS });
+      });
+
+      await step("round 6: the machine gives the idle session back; the owner stops it, which ends the stay", "modes.md §5.7; POST /v1/machine/stop (files-api.md §13), D-129", async () => {
+        await machineReleased();
+        await stopMachine();
       });
 
       await step("round 6: the laptop wakes; its daemon dies between the return's stop and the restart, then starts again", "agents.md §4.4 (stop return), config.md §3 (WrapperHello stopped)", async () => {

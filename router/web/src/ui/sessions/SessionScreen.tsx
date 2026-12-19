@@ -11,9 +11,10 @@ import { ChatBlock } from "./ChatBlock.tsx";
 import { Composer, QueueList } from "./Composer.tsx";
 import { ElicitationCard } from "./ElicitationCard.tsx";
 import { PermissionCard } from "./PermissionCard.tsx";
-import { cancelTurn, isTurnRunning, retrySession, SessionMenu } from "./SessionActions.tsx";
+import { cancelTurn, isTurnRunning, retrySession, SessionMenu, switchNow, switchToLaptop } from "./SessionActions.tsx";
 
 function StateBanner({ s }: { s: SessionSummary }) {
+  const machineStopped = useStore(app, (st) => st.status?.machine.state === "stopped");
   if (s.state === "paused") {
     return (
       <div class="banner" role="status">
@@ -40,8 +41,37 @@ function StateBanner({ s }: { s: SessionSummary }) {
       </div>
     );
   }
+  // A move waiting for the reply to end (stream.md §7.1): the session reads as handoff while its lease is revoked.
+  if (s.switchAtTurnEnd === true) {
+    return (
+      <div class="banner info" role="status">
+        Moving to your laptop when this reply ends.
+        <div class="actions">
+          <ActionButton class="btn small" onClick={() => switchNow(s)}>
+            Stop and switch now
+          </ActionButton>
+        </div>
+      </div>
+    );
+  }
   if (s.state === "handoff") {
-    return <div class="banner info">Moving the session{s.where === "cloud" ? " to the cloud machine" : s.where === "laptop" ? " to your laptop" : ""}…</div>;
+    // While the lease is revoked, `where` still names the side the session leaves (handoff.md §2).
+    const to = s.lease?.status === "revoking" ? (s.where === "cloud" ? "laptop" : s.where === "laptop" ? "cloud" : s.where) : s.where;
+    return <div class="banner info">Moving the session{to === "cloud" ? " to the cloud machine" : to === "laptop" ? " to your laptop" : ""}…</div>;
+  }
+  // modes.md §4.1 (D-129): the session stays on the cloud machine until the owner switches it.
+  if (s.canSwitchToLaptop === true && (s.state === "idle" || isTurnRunning(s))) {
+    return (
+      <div class="banner info" role="status">
+        <strong>{isTurnRunning(s) ? "Working on the cloud machine." : "On the cloud machine."}</strong> It stays there until you switch it to your laptop.
+        {machineStopped ? " The cloud machine is stopped; your next prompt starts it." : null}
+        <div class="actions">
+          <ActionButton class="btn small" onClick={() => switchToLaptop(s)}>
+            Switch to laptop
+          </ActionButton>
+        </div>
+      </div>
+    );
   }
   return null;
 }
@@ -129,7 +159,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
         right={
           <>
             {session && isTurnRunning(session) ? (
-              <ActionButton class="icon-btn" label="Stop the turn" onClick={() => cancelTurn(sessionId)}>
+              <ActionButton class="icon-btn" label="Stop the reply" onClick={() => cancelTurn(sessionId)}>
                 <Icon name="stop" />
               </ActionButton>
             ) : null}

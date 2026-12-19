@@ -15,6 +15,19 @@ test("switching the mode asks first while sessions are busy", async ({ page, moc
   expect(put).toMatchObject({ method: "PUT", body: { mode: "cloud" }, csrf: "1" });
 });
 
+test("switching to auto does not ask: no session moves then (modes.md §9)", async ({ page, mock }) => {
+  await openSignedIn(page, mock, "/#/status");
+  const mode = page.getByRole("group", { name: "Mode" });
+  await mode.getByRole("button", { name: "Cloud" }).click();
+  await page.getByRole("dialog", { name: "Switch to cloud?" }).getByRole("button", { name: "Switch" }).click();
+  await expect(mode.getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
+  await mode.getByRole("button", { name: "Auto" }).click();
+  await expect(mode.getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText("A session on the cloud machine stays there until you switch it to your laptop.")).toBeVisible();
+  expect((await posts(mock, "/v1/mode")).map((r) => r.body)).toEqual([{ mode: "cloud" }, { mode: "auto" }]);
+});
+
 test("stopping a busy machine asks before forcing; start brings it back", async ({ page, mock }) => {
   await openSignedIn(page, mock, "/#/status");
   const card = page.getByRole("region", { name: "Cloud machine" });

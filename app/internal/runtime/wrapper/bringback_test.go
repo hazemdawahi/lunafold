@@ -37,8 +37,8 @@ func TestBringBackWaitUsesContractLimits(t *testing.T) {
 		mu.Unlock()
 		return "", heldBy("dev_machine")
 	}
-	g.o.Ask = func(string) bool { return true }
-	g.o.BringBack = func(context.Context, string) error { return nil }
+	g.o.Ask = func(string) (string, error) { return "y", nil }
+	g.o.BringBack = func(context.Context, string, string) (*contract.SessionSummary, error) { return nil, nil }
 	done := g.run(context.Background())
 	for i := int32(1); len(done) == 0; i++ {
 		waitFor(t, "the poll timer", func() bool { return clk.timers.Load() >= i || len(done) > 0 })

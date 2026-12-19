@@ -3,6 +3,8 @@ package wrapper
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"sync"
@@ -27,6 +29,15 @@ type session struct {
 	// stopped is the reason of the stop that ended claude ("" while it runs, or until a restart):
 	// a registration again sends it, so its daemon asks no lease and finishes a return (reregister).
 	stopped string
+	// The switch question after stop {reason: in_cloud} (D-129): answer gets the next line typed while
+	// it asks (forwardInput, the terminal's only reader), typed collects that line; switchEnd closes
+	// when a stop or restart ends the question and the wait after it. inputClosed: the input ended,
+	// so a question takes its default answer.
+	answer      chan string
+	asking      string // the question answer waits for
+	typed       []byte
+	switchEnd   chan struct{}
+	inputClosed bool
 
 	outMu sync.Mutex // child output and banners
 }
@@ -159,30 +170,76 @@ func (s *session) output(p []byte) {
 	_, _ = s.o.Out.Write(p)
 }
 
-// banner prints between child output frames (config.md §3 banner).
+// banner prints between child output frames (config.md §3 banner); a pending switch question is
+// asked again below it.
 func (s *session) banner(text string) {
 	s.outMu.Lock()
-	defer s.outMu.Unlock()
 	say(s.o.Out, text)
+	s.outMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.answer != nil {
+		fmt.Fprint(s.o.Err, "\r\n"+s.asking)
+	}
 }
 
 // forwardInput copies the terminal to the current child for the wrapper's whole life (one reader,
-// so no keystroke goes to a child that is gone); input while no child runs is dropped.
+// so no keystroke goes to a child that is gone); while claude is stopped a line typed answers a
+// pending switch question, and other input is dropped.
 func (s *session) forwardInput() {
+	defer s.endOfInput(true)
 	if s.o.In == nil {
 		return
 	}
 	buf := make([]byte, 4096)
 	for {
 		n, err := s.o.In.Read(buf)
-		if n > 0 {
+		if n > 0 && !s.typedLine(buf[:n]) {
 			if c := s.current(); c != nil {
 				c.write(buf[:n])
 			}
 		}
-		if err != nil {
+		switch {
+		case err == nil:
+		case err == io.EOF && s.tty.isTerminal():
+			// Ctrl-D while claude is stopped (the terminal is cooked): it answers a question with what
+			// was typed, and the terminal stays.
+			s.endOfInput(false)
+			time.Sleep(100 * time.Millisecond)
+		default:
 			return
 		}
+	}
+}
+
+// typedLine gives input to a pending switch question: its first line (Enter) answers it, and the
+// rest of that read is dropped. False when no question is pending.
+func (s *session) typedLine(p []byte) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.answer == nil {
+		return false
+	}
+	for _, b := range p {
+		if b == '\n' || b == '\r' {
+			s.answer <- string(s.typed)
+			s.answer, s.typed = nil, nil
+			return true
+		}
+		s.typed = append(s.typed, b)
+	}
+	return true
+}
+
+// endOfInput answers a pending question with what was typed (Ctrl-D, or the input's end); once the
+// input ended for good (closed) later questions take their default answer at once.
+func (s *session) endOfInput(closed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inputClosed = s.inputClosed || closed
+	if s.answer != nil {
+		s.answer <- string(s.typed)
+		s.answer, s.typed = nil, nil
 	}
 }
 
@@ -271,7 +328,7 @@ func (s *session) handle(ctx context.Context, name contract.WrapperEventName, da
 	case contract.WrapperEventStop:
 		var ev contract.WrapperStopEvent
 		if json.Unmarshal(data, &ev) == nil {
-			s.stop(ev)
+			s.stop(ctx, ev)
 		}
 	case contract.WrapperEventRestart:
 		var ev contract.WrapperRestartEvent
@@ -284,13 +341,16 @@ func (s *session) handle(ctx context.Context, name contract.WrapperEventName, da
 
 // stop ends claude and keeps the terminal with the guard text (CR-5, agents.md §4.4); a later
 // restart starts claude again. Reason "return" announces that restart (the session comes back
-// here), so its text says so instead of telling the user to exit.
-func (s *session) stop(ev contract.WrapperStopEvent) {
+// here), so its text says so instead of telling the user to exit. Reason "in_cloud" (the session
+// stays on the cloud machine, D-129) asks whether to switch it to this laptop; any later stop or
+// restart ends that question.
+func (s *session) stop(ctx context.Context, ev contract.WrapperStopEvent) {
 	if c := s.current(); c != nil {
 		c.terminate(s.o.ExitWait)
 	}
 	s.tty.restore() // Ctrl-C now ends the wrapper
 	s.mu.Lock()
+	s.endSwitchLocked()
 	if ev.SessionID != "" {
 		s.sid = ev.SessionID
 	}
@@ -306,8 +366,24 @@ func (s *session) stop(ev contract.WrapperStopEvent) {
 	if s.holder != nil {
 		holder = *s.holder
 	}
+	var end chan struct{}
+	if ev.Reason == "in_cloud" {
+		end = make(chan struct{})
+		s.switchEnd = end
+	}
 	s.mu.Unlock()
 	switch ev.Reason {
+	case "in_cloud":
+		if ev.Busy {
+			say(s.o.Err, inCloudReplyText)
+		} else {
+			say(s.o.Err, inCloudText)
+		}
+		if s.o.Ask == nil || s.o.BringBack == nil { // no terminal to ask on
+			say(s.o.Err, staysText)
+			return
+		}
+		go s.offerSwitch(ctx, end, sid, ev.Busy)
 	case "return":
 		say(s.o.Err, returningText(holder))
 	case "stale":
@@ -340,6 +416,7 @@ func (s *session) restart(ev contract.WrapperRestartEvent) {
 		args = append(args, *ev.Prompt)
 	}
 	s.mu.Lock()
+	s.endSwitchLocked()
 	if ev.SessionID != "" {
 		s.sid = ev.SessionID
 	}
@@ -354,4 +431,103 @@ func (s *session) restart(ev contract.WrapperRestartEvent) {
 		default:
 		}
 	}
+}
+
+// endSwitchLocked ends a pending switch question and the wait after it: a stop or restart came (the
+// session came back, or moved on).
+func (s *session) endSwitchLocked() {
+	if s.switchEnd != nil {
+		close(s.switchEnd)
+		s.switchEnd = nil
+	}
+	s.answer, s.typed = nil, nil
+}
+
+// offerSwitch asks whether to switch the session to this laptop after stop {reason: in_cloud}:
+// while the cloud machine works on a reply when it ends or now, else now (Enter keeps it there). An
+// error is printed and the question asked again. After a switch it waits for the session to come
+// back into this terminal (the daemon's return stop and restart end the wait). end closes when a
+// stop or restart ends all this.
+func (s *session) offerSwitch(ctx context.Context, end chan struct{}, sid string, busy bool) {
+	q := switchQuestion
+	if busy {
+		q = replyQuestion
+	}
+	for asks := 1; ; asks++ {
+		a, ok := s.askLine(ctx, end, q)
+		if !ok {
+			return
+		}
+		when, known := choice(a, busy, false)
+		if !known && asks < maxAsks {
+			continue
+		}
+		if when == "" {
+			s.sayIf(end, staysText)
+			return
+		}
+		sum, err := s.o.BringBack(ctx, sid, when)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			if !s.sayIf(end, "Lunafold: could not switch the session: "+describe(err)) {
+				return
+			}
+			asks = 0
+			continue
+		}
+		if !s.sayIf(end, switchingFor(sum, when == contract.BringBackNow && busy)) {
+			return
+		}
+		w := newSwitchWait(s.o, sid, sum)
+		for w.sleep(ctx, end) {
+			if w.over(ctx) {
+				s.sayIf(end, notBackText(sid))
+				return
+			}
+		}
+		return
+	}
+}
+
+// askLine prints q and returns the next line typed; false when end closed or ctx ended first. Once
+// the input ended the answer is "" (the default) at once.
+func (s *session) askLine(ctx context.Context, end chan struct{}, q string) (string, bool) {
+	ch := make(chan string, 1)
+	s.mu.Lock()
+	select {
+	case <-end:
+		s.mu.Unlock()
+		return "", false
+	default:
+	}
+	fmt.Fprint(s.o.Err, "\r\n"+q)
+	if s.inputClosed {
+		s.mu.Unlock()
+		return "", true
+	}
+	s.answer, s.asking, s.typed = ch, q, nil
+	s.mu.Unlock()
+	select {
+	case a := <-ch:
+		return a, true
+	case <-end:
+		return "", false
+	case <-ctx.Done():
+		return "", false
+	}
+}
+
+// sayIf prints text unless end closed (the session came back or moved on meanwhile); false then.
+func (s *session) sayIf(end chan struct{}, text string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case <-end:
+		return false
+	default:
+	}
+	say(s.o.Err, text)
+	return true
 }

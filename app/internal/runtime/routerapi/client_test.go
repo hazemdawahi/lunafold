@@ -67,7 +67,7 @@ func TestHeadersErrorsAndRetries(t *testing.T) {
 	if err != nil || got.Mode != contract.ModeCloud || calls.Load() != 3 {
 		t.Fatalf("set mode %+v %v calls=%d", got, err, calls.Load())
 	}
-	_, _, err = c.BringBack(ctx, "s1")
+	_, _, err = c.BringBack(ctx, "s1", contract.BringBackNow)
 	if !contract.IsCode(err, contract.CodeLaptopNotPresent) {
 		t.Fatalf("bring-back err %v", err)
 	}
@@ -82,20 +82,48 @@ func TestHeadersErrorsAndRetries(t *testing.T) {
 }
 
 func TestBringBackOutcomes(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
 	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var raw json.RawMessage
+		_ = json.NewDecoder(r.Body).Decode(&raw)
+		mu.Lock()
+		bodies = append(bodies, string(raw))
+		mu.Unlock()
 		if strings.Contains(r.URL.Path, "same") {
 			writeJSON(w, 200, contract.BringBackUnchangedResponse{Changed: false})
 			return
 		}
-		writeJSON(w, 202, contract.SessionActionResponse{Session: contract.SessionSummary{SessionID: "moved"}})
+		yes := true
+		writeJSON(w, 202, contract.SessionActionResponse{Session: contract.SessionSummary{SessionID: "moved", SwitchAtTurnEnd: &yes}})
 	}))
-	changed, s, err := c.BringBack(context.Background(), "moved")
-	if err != nil || !changed || s == nil || s.SessionID != "moved" {
+	changed, s, err := c.BringBack(context.Background(), "moved", contract.BringBackTurnEnd)
+	if err != nil || !changed || s == nil || s.SessionID != "moved" || !s.SwitchesAtReplyEnd() {
 		t.Fatalf("%v %v %v", changed, s, err)
 	}
-	changed, _, err = c.BringBack(context.Background(), "same")
+	changed, _, err = c.BringBack(context.Background(), "same", "")
 	if err != nil || changed {
 		t.Fatalf("unchanged: %v %v", changed, err)
+	}
+	// The switch's timing is the body's when; none (now) sends an empty body, as 0.1.0 did.
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 || bodies[0] != `{"when":"turn_end"}` || bodies[1] != `{}` {
+		t.Fatalf("bodies %q", bodies)
+	}
+}
+
+func TestSessionReadsTheSummary(t *testing.T) {
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/sessions/s 1" {
+			t.Errorf("%s %s", r.Method, r.URL.Path)
+		}
+		yes := true
+		writeJSON(w, 200, contract.SessionDetail{SessionSummary: contract.SessionSummary{SessionID: "s 1", State: contract.StateRunning, CanSwitchToLaptop: &yes}})
+	}))
+	d, err := c.Session(context.Background(), "s 1")
+	if err != nil || d.SessionID != "s 1" || !d.Replying() || !d.Switchable() || d.SwitchesAtReplyEnd() {
+		t.Fatalf("%+v %v", d.SessionSummary, err)
 	}
 }
 
