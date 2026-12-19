@@ -14,6 +14,7 @@ import type {
   FlyCtl,
   Gh,
   GoBuilder,
+  ICloud,
   Launchd,
   LunafoldCli,
   Npm,
@@ -102,6 +103,26 @@ export function claudeCli(exec: Exec): ClaudeCli {
     async setupToken() {
       const r = await exec.run("claude", ["setup-token"], { inherit: true });
       if (r.code !== 0) throw new SetupError("claude_setup_token_failed", `claude setup-token failed (exit ${r.code}).`);
+    },
+  };
+}
+
+/** JavaScript for Automation: prints "yes" when macOS keeps the item at argv[0] in iCloud Drive, else "no". */
+export const UBIQUITOUS_JXA = [
+  'ObjC.import("Foundation");',
+  "function run(argv) {",
+  "  const url = $.NSURL.fileURLWithPath(argv[0]).URLByResolvingSymlinksInPath;",
+  "  const values = ObjC.deepUnwrap(url.resourceValuesForKeysError($([$.NSURLIsUbiquitousItemKey]), null));",
+  '  return values && values.NSURLIsUbiquitousItemKey === true ? "yes" : "no";',
+  "}",
+].join("\n");
+
+/** One short osascript (about 60 ms); a failure or a timeout counts as not in iCloud Drive. */
+export function icloud(exec: Exec): ICloud {
+  return {
+    async holds(path) {
+      const r = await exec.run("/usr/bin/osascript", ["-l", "JavaScript", "-e", UBIQUITOUS_JXA, path], { timeoutMs: 5_000 });
+      return r.code === 0 && r.stdout.trim() === "yes";
     },
   };
 }

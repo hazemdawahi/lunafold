@@ -1,7 +1,11 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ApiError, SetupError } from "../../src/errors.ts";
 import { nodeExec } from "../../src/io/exec.ts";
-import { downloader, flyctl, gh, launchd, lunafoldCli, ssh, validateSshHost } from "../../src/io/tools.ts";
+import { downloader, flyctl, gh, icloud, launchd, lunafoldCli, ssh, UBIQUITOUS_JXA, validateSshHost } from "../../src/io/tools.ts";
+import type { Exec, ExecResult } from "../../src/io/types.ts";
 import { fakeExec } from "../helpers/fake-exec.ts";
 
 const DEVICE_TOKEN = "lfd_test_not_real";
@@ -77,6 +81,42 @@ describe("gh and flyctl", () => {
       code: "flyctl_failed",
     });
     await expect(flyctl(fakeExec().exec).createOrgToken("o", "n", 1)).rejects.toMatchObject({ code: "flyctl_missing" });
+  });
+});
+
+describe("iCloud Drive check", () => {
+  it("one osascript asks macOS whether the path, symlinks resolved, is in iCloud Drive", async () => {
+    const { exec, ran } = fakeExec(() => ({ stdout: "yes\n" }));
+    expect(await icloud(exec).holds("/Users/o/Desktop/my notes")).toBe(true);
+    expect(ran).toEqual([
+      { cmd: "/usr/bin/osascript", args: ["-l", "JavaScript", "-e", UBIQUITOUS_JXA, "/Users/o/Desktop/my notes"], opts: { timeoutMs: 5_000 } },
+    ]);
+    expect(UBIQUITOUS_JXA).toContain("URLByResolvingSymlinksInPath");
+    expect(UBIQUITOUS_JXA).toContain("NSURLIsUbiquitousItemKey");
+  });
+  it("no, a script error, a missing osascript or a timeout: not in iCloud Drive", async () => {
+    for (const r of [{ stdout: "no\n" }, { code: 1, stderr: "execution error: Error: boom (-2700)" }, { code: 127 }, { code: 1 }]) {
+      expect(await icloud(fakeExec(() => r).exec).holds("/x")).toBe(false);
+    }
+  });
+  it.runIf(process.platform === "darwin")("the script runs on this Mac: a temp folder is not in iCloud Drive", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lunafold-icloud-"));
+    const real = nodeExec(process.env);
+    const results: ExecResult[] = [];
+    const exec: Exec = {
+      which: real.which,
+      run: async (cmd, args, opts) => {
+        const r = await real.run(cmd, args, opts);
+        results.push(r);
+        return r;
+      },
+    };
+    try {
+      expect(await icloud(exec).holds(dir)).toBe(false);
+      expect(results).toMatchObject([{ code: 0, stdout: "no\n" }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

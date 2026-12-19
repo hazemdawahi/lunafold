@@ -26,7 +26,9 @@ npx lunafold@<version> init
 
 ## The steps
 
-1. **Pick your folder.**
+1. **Pick your folder.** Use one outside iCloud Drive, such as `~/lunafold`: iCloud can swap its files for
+   placeholders, which breaks the sync. Setup asks first for a folder in iCloud Drive, which includes Desktop and
+   Documents when iCloud syncs them.
 2. **Cloudflare.** Sign in through Wrangler (kept in the macOS keyring) or with a scoped token in
    `CLOUDFLARE_API_TOKEN`. Choose Workers Free or Paid; on Paid, setup asks you to set spending limits in the
    dashboard. Choose the address: your `workers.dev` subdomain or a custom domain. Setup creates a private R2 bucket.

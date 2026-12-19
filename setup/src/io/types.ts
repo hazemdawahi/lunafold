@@ -228,6 +228,13 @@ export interface ClaudeCli {
   /** `claude setup-token`, attached to the terminal (the owner finishes in the browser). */
   setupToken(): Promise<void>;
 }
+export interface ICloud {
+  /**
+   * true when macOS keeps `path` in iCloud Drive (NSURLIsUbiquitousItemKey, symlinks resolved): Desktop and Documents
+   * and all in them too while iCloud syncs them. false when it does not, or when the check fails.
+   */
+  holds(path: string): Promise<boolean>;
+}
 /** The owner's npm, for the ACP adapter's lockfile install (agents.md §2.1). */
 export interface Npm {
   /** Absolute path of `npm` on PATH, or null. */
@@ -313,6 +320,7 @@ export interface Io {
   ssh: Ssh;
   gh: Gh;
   claude: ClaudeCli;
+  icloud: ICloud;
   npm: Npm;
   go: GoBuilder;
   downloader: Downloader;
