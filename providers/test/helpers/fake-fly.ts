@@ -131,8 +131,21 @@ export class FakeFly {
   readonly requests: RecordedRequest[] = [];
   regions: Json[] = REGIONS.map((r) => ({ ...r }));
   nearest = "ewr";
-  /** Answer `updated_at` as Go's zero time, as Fly does when the host is unreachable. */
+  /**
+   * Answer machines as Fly does when their host is unreachable (spec, Machine): `host_status` unreachable, `config` null
+   * with the last known one in `incomplete_config`, and `updated_at` as Go's zero time.
+   */
   hostUnreachable = false;
+  /** Status of a wait that timed out (error `deadline_exceeded: …`): the spec documents only 200 and 400 for it. */
+  waitTimeoutStatus = 408;
+  /** The next lease requests answer 412, as when the machine or its lease changed during acquisition (spec). */
+  leaseChanges = 0;
+  /** Reads of a new app (GET /apps/{name}, its volumes) that answer 404 before Fly serves it: a create can come first. */
+  newAppHiddenReads = 0;
+  /** 404 reads left for each new app, by name. */
+  readonly hiddenApps = new Map<string, number>();
+  /** GET /apps/{name} spells these organizations' slugs so ("personal" or the real slug: requests take both). */
+  readonly orgSlugAnswers = new Map<string, string>();
   /** Requests answered 429 because they exceeded the documented rate limits. */
   rateLimitViolations: RecordedRequest[] = [];
   private readonly injected: { action: string; answer: Injected; times: number }[] = [];
@@ -341,7 +354,7 @@ export class FakeFly {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.waiters = this.waiters.filter((w) => w.timer !== timer);
-        resolve(json(408, { error: "deadline_exceeded: machine did not reach the requested state" }));
+        resolve(json(this.waitTimeoutStatus, { error: "deadline_exceeded: machine did not reach the requested state" }));
       }, timeoutS * 1000);
       this.waiters.push({ machine: m, states, resolve, timer });
     });
@@ -356,7 +369,9 @@ export class FakeFly {
       region: m.region,
       version: m.version,
       instance_id: m.version,
-      config: structuredClone(m.config),
+      config: this.hostUnreachable ? null : structuredClone(m.config),
+      ...(this.hostUnreachable ? { incomplete_config: structuredClone(m.config) } : {}),
+      host_status: this.hostUnreachable ? "unreachable" : "ok",
       image_ref: { registry: "ghcr.io", repository: "hazemdawahi/lunafold-machine", tag: "0.1.0" },
       events: current.map(eventJson),
       created_at: new Date(m.createdAt).toISOString(),
@@ -468,7 +483,9 @@ const ROUTES: Route[] = [
       if (!/^[a-z0-9-]+$/.test(name)) return json(422, { error: "invalid app name", status: "unknown" });
       if (f.apps.has(name)) return json(422, { error: "Name has already been taken", status: "name_taken" });
       f.addApp(name, org);
-      const out = { id: name, created_at: Date.now() };
+      if (f.newAppHiddenReads > 0) f.hiddenApps.set(name, f.newAppHiddenReads);
+      // The real API answers an internal id here, not the name the spec promises (2026-12-18).
+      const out = { id: `jg${String(f.apps.size).padStart(14, "0")}`, created_at: Date.now() };
       if (key !== undefined) f.idempotency.set(key, out);
       return json(201, out);
     },
@@ -478,9 +495,10 @@ const ROUTES: Route[] = [
     pattern: /^\/apps\/([^/]+)$/,
     action: "get_app",
     handle: (f, c) => {
-      const app = f.apps.get(c.params[0] as string);
+      const app = servedApp(f, c.params[0] as string);
       if (!app) return json(404, { error: "app not found" });
-      return json(200, { id: `app_${app.name}`, name: app.name, status: "pending", organization: { name: "Personal", slug: app.orgSlug } });
+      const slug = f.orgSlugAnswers.get(app.orgSlug) ?? app.orgSlug;
+      return json(200, { id: `app_${app.name}`, name: app.name, status: "pending", organization: { name: "Personal", slug } });
     },
   },
   {
@@ -503,6 +521,8 @@ const ROUTES: Route[] = [
       if (typeof values !== "object" || values === null) return json(400, { error: "values is required" });
       for (const [k, v] of Object.entries(values)) {
         if (!/^[A-Za-z0-9_]+$/.test(k) || (v !== null && typeof v !== "string")) return json(400, { error: `invalid secret ${k}` });
+        // The spec says only that null deletes a secret: this API refuses to delete one the app does not have.
+        if (v === null && !app.secrets.has(k)) return json(404, { error: `secret ${k} not found` });
       }
       for (const [k, v] of Object.entries(values)) {
         if (v === null) app.secrets.delete(k);
@@ -510,6 +530,16 @@ const ROUTES: Route[] = [
       }
       app.secretsVersion += 1;
       return json(200, { secrets: [...app.secrets.keys()].map((name) => ({ name, digest: "d" })), version: app.secretsVersion });
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/apps\/([^/]+)\/secrets$/,
+    action: "list_secrets",
+    handle: (f, c) => {
+      const app = f.apps.get(c.params[0] as string);
+      if (!app) return json(404, { error: "app not found" });
+      return json(200, { secrets: [...app.secrets.keys()].map((name) => ({ name, digest: "d", created_at: "2026-12-18T00:00:00Z" })) });
     },
   },
   {
@@ -532,7 +562,7 @@ const ROUTES: Route[] = [
     pattern: /^\/apps\/([^/]+)\/volumes$/,
     action: "list_volumes",
     handle: (f, c) => {
-      const app = f.apps.get(c.params[0] as string);
+      const app = servedApp(f, c.params[0] as string);
       return app ? json(200, [...app.volumes.values()]) : json(404, { error: "app not found" });
     },
   },
@@ -541,7 +571,7 @@ const ROUTES: Route[] = [
     pattern: /^\/apps\/([^/]+)\/volumes$/,
     action: "create_volume",
     handle: (f, c) => {
-      const app = f.apps.get(c.params[0] as string);
+      const app = servedApp(f, c.params[0] as string);
       if (!app) return json(404, { error: "app not found" });
       const b = c.body ?? {};
       if (typeof b.name !== "string" || !/^[a-z0-9_]{1,30}$/.test(b.name)) return json(400, { error: "invalid volume name" });
@@ -719,6 +749,10 @@ const ROUTES: Route[] = [
     action: "lease",
     handle: (f, c) =>
       withMachine(f, c, (m) => {
+        if (f.leaseChanges > 0) {
+          f.leaseChanges--;
+          return json(412, { status: "error", message: "the machine or its lease changed during acquisition" });
+        }
         const now = Date.now();
         const held = m.lease !== undefined && m.lease.expiresAt > now;
         const nonce = c.headers["fly-machine-lease-nonce"];
@@ -742,6 +776,16 @@ const ROUTES: Route[] = [
       }),
   },
 ];
+
+/** The app, unless it is new and Fly does not serve it yet (each read counts). */
+function servedApp(f: FakeFly, name: string): FakeApp | undefined {
+  const hidden = f.hiddenApps.get(name) ?? 0;
+  if (hidden > 0) {
+    f.hiddenApps.set(name, hidden - 1);
+    return undefined;
+  }
+  return f.apps.get(name);
+}
 
 function withMachine(f: FakeFly, c: Ctx, fn: (m: FakeMachine) => Response | Promise<Response>, includeDestroyed = false): Response | Promise<Response> {
   const m = f.apps.get(c.params[0] as string)?.machines.get(c.params[1] as string);

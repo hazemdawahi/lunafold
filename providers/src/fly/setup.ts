@@ -12,6 +12,8 @@ export const DATA_PATH = "/data";
 export const APP_PREFIX = "lunafold-";
 /** The API's largest page of `GET /v1/apps` (1–5000), the page size fly-go's ListApps uses. */
 const APPS_PAGE_LIMIT = 5000;
+/** How long a create waits for Fly to serve the new app, as fly-go's WaitForApp. */
+const APP_VISIBLE_S = 30;
 
 /** The version tag of an image reference `<repository>:<version>@sha256:<digest>` (machine.md §1.1, SEC-13). */
 export function imageTag(image: string): string {
@@ -115,7 +117,10 @@ export async function deleteFlyVolume(api: FlyApi, app: string, volumeId: string
 
 /**
  * Creates the app with an Idempotency-Key, so a retried request returns the first app. A re-run of setup after the
- * key expired finds the app by name in the same organization and reuses it.
+ * key expired finds the app by name in the same organization and reuses it, on any 409 or 422 (the spec answers a taken
+ * name with 422 `name_taken`; Fly's answers can differ). The app is named as asked: the spec calls
+ * CreateAppResponse.id the app's name, but the real API answered an internal id (2026-12-18), and setup's next call,
+ * create the volume, then got 404 "app not found". A new app is returned once `GET /v1/apps/{name}` finds it.
  */
 export async function createFlyApp(api: FlyApi, opts: { orgSlug: string; name: string }): Promise<string> {
   const what = "create the Fly app";
@@ -126,21 +131,40 @@ export async function createFlyApp(api: FlyApi, opts: { orgSlug: string; name: s
     what,
     body: { name: opts.name, org_slug: opts.orgSlug },
     headers: { "idempotency-key": `lunafold-create-app-${opts.orgSlug}-${opts.name}` },
-    allow: [422],
+    allow: [409, 422],
   });
-  if (res.status !== 422) return isObject(res.body) && typeof res.body.id === "string" ? res.body.id : opts.name;
+  if (res.status !== 409 && res.status !== 422) return waitForApp(api, opts.name, what);
   const body = isObject(res.body) ? res.body : {};
-  if (body.status !== "name_taken") {
-    const detail = stringField(body, "error");
-    throw new ProviderError("provider_error", `${what}: Fly rejected the app (HTTP 422${detail ? `: ${detail}` : ""})`, { providerStatus: 422 });
-  }
   const existing = await api.call({ method: "GET", path: `/apps/${encodeURIComponent(opts.name)}`, action: "get_app", what, allow: [403, 404] });
   const org = existing.status === 200 && isObject(existing.body) && isObject(existing.body.organization) ? existing.body.organization : undefined;
   if (org?.slug === opts.orgSlug) return opts.name;
-  throw new ProviderError("invalid_state", `${what}: the app name ${opts.name} is taken; choose another`, { providerStatus: 422 });
+  // Requests may name the personal organization "personal", and an answer may spell it either way: the app is ours when
+  // the organization's list has it.
+  if (existing.status === 200 && (await listLunafoldApps(api, opts.orgSlug)).includes(opts.name)) return opts.name;
+  if (body.status !== "name_taken") {
+    const detail = stringField(body, "error");
+    throw new ProviderError("provider_error", `${what}: Fly rejected the app (HTTP ${res.status}${detail ? `: ${detail}` : ""})`, { providerStatus: res.status });
+  }
+  throw new ProviderError("invalid_state", `${what}: the app name ${opts.name} is taken; choose another`, { providerStatus: res.status });
 }
 
-/** Creates the `/data` volume, or returns the one an earlier setup run made in that region. */
+/**
+ * Reads `GET /v1/apps/{name}` until Fly serves the new app (404 until then), for about APP_VISIBLE_S: FlyApi paces the
+ * reads at `flyActionRateLimitPerS` after a burst of 3.
+ */
+async function waitForApp(api: FlyApi, name: string, what: string): Promise<string> {
+  for (let read = 0; read < APP_VISIBLE_S * DEFAULTS.flyActionRateLimitPerS; read++) {
+    const res = await api.call({ method: "GET", path: `/apps/${encodeURIComponent(name)}`, action: "get_app", what, allow: [404] });
+    if (res.status !== 404) return name;
+  }
+  const message = `${what}: Fly created the app ${name} but still answers 404 for it after ${APP_VISIBLE_S} s; run setup again in a minute`;
+  throw new ProviderError("provider_error", message, { providerStatus: 404 });
+}
+
+/**
+ * Creates the `/data` volume, or returns an unattached one an earlier setup run made in that region (a machine mounts
+ * at most one volume); a failed volume or one being destroyed is not reused.
+ */
 export async function createFlyVolume(api: FlyApi, app: string, plan: Plan, opts: { region: string; sizeGb: number }): Promise<string> {
   const what = "create the volume";
   if (!Number.isInteger(opts.sizeGb) || opts.sizeGb < 1) throw new RangeError(`volume size must be a whole number of GB ≥ 1, got ${opts.sizeGb}`);
@@ -149,7 +173,7 @@ export async function createFlyVolume(api: FlyApi, app: string, plan: Plan, opts
   }
   const list = await api.call({ method: "GET", path: `/apps/${encodeURIComponent(app)}/volumes`, action: "list_volumes", what });
   const reusable = asVolumes(list.body, what).find(
-    (v) => v.name === VOLUME_NAME && v.region === opts.region && !/destroy/.test(v.state ?? ""),
+    (v) => v.name === VOLUME_NAME && v.region === opts.region && !v.attached_machine_id && !/destroy|fail/.test(v.state ?? ""),
   );
   if (reusable) return reusable.id;
   const res = await api.call({
@@ -240,8 +264,9 @@ function checkMachineEnv(env: Record<string, string>): void {
 }
 
 /**
- * App secrets (machine.md §3.3): exactly one agent credential, so setting one deletes the other (null); values never
- * appear in errors. Returns the secrets version for `min_secrets_version`.
+ * App secrets (machine.md §3.3): exactly one agent credential, so setting one deletes the other (null) when the app
+ * has it: the spec says only that null deletes a secret, so a name the app lacks is never sent. Values never appear in
+ * errors. Returns the secrets version for `min_secrets_version`.
  */
 export async function setFlySecrets(api: FlyApi, app: string, values: Record<string, string>): Promise<number> {
   const what = "set the app secrets";
@@ -253,11 +278,25 @@ export async function setFlySecrets(api: FlyApi, app: string, values: Record<str
   }
   const given = CREDENTIALS.filter((c) => c in values);
   if (given.length > 1) throw new TypeError("set exactly one agent credential: CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY");
-  for (const other of CREDENTIALS) if (given.length === 1 && !given.includes(other)) update[other] = null;
+  if (given.length === 1) {
+    const existing = await secretNames(api, app, what);
+    for (const other of CREDENTIALS) if (!given.includes(other) && existing.has(other)) update[other] = null;
+  }
   if (Object.keys(update).length === 0) throw new TypeError("no secrets to set");
   const res = await api.call({ method: "POST", path: `/apps/${encodeURIComponent(app)}/secrets`, action: "secrets", what, body: { values: update } });
   if (!isObject(res.body) || typeof res.body.version !== "number") throw malformed(what, "expected a secrets version");
   return res.body.version;
+}
+
+/**
+ * Names of the app's secrets: `GET /v1/apps/{app}/secrets` answers `{secrets: [{name, …}]}`; a bare list is taken too,
+ * and `secrets` null or left out (Go's encodings of an empty list, as for a new app) as none.
+ */
+async function secretNames(api: FlyApi, app: string, what: string): Promise<Set<string>> {
+  const res = await api.call({ method: "GET", path: `/apps/${encodeURIComponent(app)}/secrets`, action: "list_secrets", what });
+  const list = isObject(res.body) ? (res.body.secrets ?? []) : res.body;
+  if (!Array.isArray(list)) throw malformed(what, "expected the app's secrets");
+  return new Set(list.flatMap((s: unknown) => (isObject(s) && typeof s.name === "string" ? [s.name] : [])));
 }
 
 /** One app-scoped deploy token with an explicit expiry (machine.md §3.1, SEC-12). Never logged or stored here. */

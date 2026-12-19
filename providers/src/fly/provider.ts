@@ -429,7 +429,13 @@ export class FlyProvider implements MachineProvider, MachineProviderSetup {
 
   private async withLease<T>(what: string, fn: (nonce: string) => Promise<T>): Promise<T> {
     const path = `${this.machinePath(what)}/lease`;
-    const res = await this.api.call({ method: "POST", path, action: "lease", what, body: { ttl: LEASE_TTL_S }, conflict: "machine_lease_conflict" });
+    const res = await this.api.call({ method: "POST", path, action: "lease", what, body: { ttl: LEASE_TTL_S }, conflict: "machine_lease_conflict", allow: [412] });
+    // Spec, Machines_create_lease 412: "The Machine or its lease changed during acquisition", a conflict like 409.
+    if (res.status === 412) {
+      throw new ProviderError("machine_lease_conflict", `${what}: conflict (HTTP 412): the machine or its lease changed while taking the lease`, {
+        providerStatus: 412,
+      });
+    }
     const data = isObject(res.body) && isObject(res.body.data) ? res.body.data : undefined;
     const nonce = typeof data?.nonce === "string" && data.nonce !== "" ? data.nonce : undefined;
     if (nonce === undefined) throw malformed(what, "expected a lease nonce");
@@ -554,8 +560,11 @@ function isDown(state: string): boolean {
   return s === "stopped" || s === "failed";
 }
 
+/** The whole config an update sends back. Never `incomplete_config`: it may be stale or lack fields. */
 function configOf(m: FlyMachine, what: string): FlyMachineConfig {
-  if (m.config === undefined) throw malformed(what, "the machine has no config");
+  if (m.config === undefined) {
+    throw new ProviderError("provider_unavailable", `${what}: the machine's host is not reachable, so Fly sent no config to update; try again later`);
+  }
   return m.config;
 }
 

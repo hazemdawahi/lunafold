@@ -319,8 +319,8 @@ cannot run the size (§3.5).
 
 | Method | Calls |
 |---|---|
-| `status` | `GET /apps/{app}/machines/{id}` → `state`: `created`, `stopped`, `suspended`, `archived` → `stopped`; `creating`, `pending`, `starting`, `restarting`, `updating`, `replacing`, `migrating` → `starting`; `started` → `started`; `stopping`, `suspending` → `stopping`; `failed`, `launch_failed` → `failed`; `destroying`, `destroyed` → `destroyed`; anything else → `unknown`. `lastExit` from the newest `exit` event (`request.exit_event`) of `GET …/events?limit=20` |
-| `start` | `status`; if not started: `POST …/{id}/start`, then `GET …/{id}/wait?state=started&timeout=60` (`flyWaitTimeoutS`), repeated until `machineStartTimeoutMs`; a `408` answer is a wait timeout (repeat) |
+| `status` | `GET /apps/{app}/machines/{id}` → `state`: `created`, `stopped`, `suspended`, `archived` → `stopped`; `creating`, `pending`, `starting`, `restarting`, `updating`, `replacing`, `replaced`, `migrating`, `migrated` → `starting`; `started` → `started`; `stopping`, `suspending` → `stopping`; `failed`, `launch_failed` → `failed`; `destroying`, `destroyed` → `destroyed`; anything else → `unknown`. `config: null` (the host is not reachable, `host_status` not `ok`) reads as no config: `size` and `image` are `null`. `lastExit` from the newest `exit` event (`request.exit_event`) of `GET …/events?limit=20` |
+| `start` | `status`; if not started: `POST …/{id}/start`, then `GET …/{id}/wait?state=started&timeout=60` (`flyWaitTimeoutS`), repeated until `machineStartTimeoutMs`; a `408` answer, or another 4xx whose error starts with `deadline_exceeded` (the spec documents only 200 and 400), is a wait timeout (repeat) |
 | `stop` | `POST …/{id}/stop {"signal": "SIGTERM", "timeout": "<timeoutS>s"}`, then `GET …/{id}/wait?state=stopped&version=<Machine.version>&timeout=60` (always pass the version: the older guide requires it), until `timeoutS` + `flyWaitTimeoutS` |
 | `resize` | `POST …/{id}/lease {"ttl": 60}`; fresh `GET` of the machine; replace `config.guest`; `POST …/{id} {config, current_version, skip_launch: true}` with header `fly-machine-lease-nonce`; `DELETE …/lease` |
 | `sizes` | static table (§3.5) |
@@ -341,10 +341,15 @@ per kind and run in the order they were asked for.
   `fly auth logout` unless the owner keeps it, and a login from before setup that setup used stays unless the owner
   signs out. `--dry-run` and a run without a terminal never install or sign in.
 - Setup takes an org token, reads its organization with `orgs()` (`GET /v1/tokens/current`; an app-scoped token has
-  none and is refused), then creates the app `lunafold-<rand6>` (`createApp`: `POST /v1/apps` with `Idempotency-Key`;
-  setup persists the name before the call, and a name taken by another organization makes it pick another), the volume
-  `lunafold_data` (`createVolume`: `size_gb: flyVolumeSizeGb`, at most `flyFreeVolumeMaxGb` on the Free plan;
-  `encrypted: true`; same region; no `compute` hint) and the machine `lunafold-runner` (`createMachine`, size `small`):
+  none and is refused), then creates the app `lunafold-<rand6>` (`createApp`: `POST /v1/apps` with `Idempotency-Key`,
+  then `GET /v1/apps/{name}` until Fly serves the app, for about 30 s at most; setup persists the name before the call;
+  on a `409` or `422` (the spec answers a taken name with `422 name_taken`) the app is the organization's when
+  `organization.slug` is the slug setup uses or the list `GET /v1/apps?org_slug=<slug>` has it, since Fly takes
+  "personal" for the personal organization and may answer either spelling; a `name_taken` of another organization makes
+  it pick another), the volume `lunafold_data` (`createVolume`:
+  `size_gb: flyVolumeSizeGb`, at most `flyFreeVolumeMaxGb` on the Free plan; `encrypted: true`; same region; no
+  `compute` hint; an earlier run's volume is reused only when unattached and neither failed nor being destroyed) and the
+  machine `lunafold-runner` (`createMachine`, size `small`):
   `{name, region, skip_launch: true, config: {image: "ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<digest>",
   guest: {cpu_kind, cpus, memory_mb}, env: {LUNAFOLD_ROUTER_URL, LUNAFOLD_PROVIDER: "fly", LUNAFOLD_IDLE_EXIT:
   "<idleExitS>", LUNAFOLD_DATA: "/data", LUNAFOLD_LOG_LEVEL: "info"}, restart: {policy: "on-failure", max_retries:
@@ -361,9 +366,11 @@ per kind and run in the order they were asked for.
   deletes the other), `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. Fly gives app secrets to every machine start, so before any
   secrets change setup reads the live machine (`findMachine`, also when adopting) and, when its image is not
   `sameImage` as the pinned reference, stops it and runs `updateImage(<pinned>)` first (SEC-12). Then `setSecrets`
-  (`POST /v1/apps/{app}/secrets {values}` → `version`) and `updateForSecrets(version, <pinned>)` (fresh config,
-  `min_secrets_version: version` and `image` in one update, `skip_launch: true` when stopped). Setup's "already done"
-  check compares the live machine's image, not its own state file.
+  (`GET /v1/apps/{app}/secrets`, then `POST /v1/apps/{app}/secrets {values}` → `version`; the other credential is sent
+  as `null` only when the app has it, since the spec says only that `null` deletes a secret) and
+  `updateForSecrets(version, <pinned>)` (fresh config, `min_secrets_version: version` and `image` in one update,
+  `skip_launch: true` when stopped). Setup's "already done" check compares the live machine's image, not its own state
+  file.
 - First start (DECISIONS.md D-110): once the machine has its secrets and the laptop's LaunchAgent runs, setup calls
   `start()` once for each image it deploys (new machine or new version; it records the image), so the machine's first
   start installs the agent software (§1.7) during setup and not in the owner's first session. The runner stops the
@@ -375,8 +382,11 @@ per kind and run in the order they were asked for.
   the default and the owner can override. Setup stores it as the Worker var `FLY_REGION`, from which the router seeds
   `settings.machineRegion` (informational; the admin token cannot PATCH settings).
 - Tokens: setup mints one app-scoped deploy token with `mintDeployToken({expiryHours: flyTokenExpiryHours})` (`POST
-  /v1/apps/{app}/deploy_token {expiry: "<flyTokenExpiryHours>h"}`): the Worker secret `FLY_API_TOKEN` (§3.1). The
-  machine image is referenced by version and digest (§1.1) and recorded in `LUNAFOLD_MACHINE_IMAGE`.
+  /v1/apps/{app}/deploy_token {expiry: "<flyTokenExpiryHours>h"}`): the Worker secret `FLY_API_TOKEN` (§3.1). Before
+  storing it setup reads the machine's `status()` with it, as the router does, and stops when Fly refuses it (401 or
+  403). A token without a scheme, this one or a pasted org token, gets `FlyV1 ` when it is a macaroon (`fm1_`, `fm2_`)
+  and `Bearer ` otherwise. The machine image is referenced by version and digest (§1.1) and recorded in
+  `LUNAFOLD_MACHINE_IMAGE`.
 - Plan: the Machines API exposes no plan, so setup asks the owner (`free` or `paid`) and stores it as `FLY_PLAN`
   (config.md §4; unset = `paid`). On `free`, setup warns that without a card on file Fly stops every machine after 5
   minutes of runtime, creates a volume of at most `flyFreeVolumeMaxGb`, and the router reports `medium` and `large` as
@@ -392,10 +402,10 @@ per kind and run in the order they were asked for.
 | 429 | `provider_rate_limited` (`retryAfterMs` from `Retry-After`) |
 | `status: insufficient_capacity` or `volume_placement_capacity`, or a 409 whose error is one of fly-go's host-capacity phrases (`insufficient CPUs/memory/IPs/resources available to fulfill request`) | `machine_insufficient_capacity` (message ends with the capacity fix) |
 | 404 for the machine or app | `machine_not_found` |
-| 409 lease held by someone else | `machine_lease_conflict` |
-| `wait` timeouts (408) until `machineStartTimeoutMs`, or no runner `hello` in time | `machine_start_timeout` |
+| 409 lease held by someone else; 412 from `POST …/lease` (the machine or its lease changed during acquisition) | `machine_lease_conflict` |
+| `wait` timeouts (408, or a 4xx `deadline_exceeded`) until `machineStartTimeoutMs`, or no runner `hello` in time | `machine_start_timeout` |
 | last `exit` event with non-zero `exit_code` or `oom_killed` | `machine_crashed` |
-| 5xx, network errors, a request abandoned at its deadline | `provider_unavailable` |
+| 5xx, network errors, a request abandoned at its deadline; an update (resize, image, secrets) while the machine's host is not reachable (`config: null`; `incomplete_config` is never sent back) | `provider_unavailable` |
 | resize of a running machine; a size or volume the Free plan cannot have; an app name of another organization; `lunafold-runner` in another region | `invalid_state` |
 | a stop that does not reach `stopped` within `timeoutS` + `flyWaitTimeoutS`; anything else | `provider_error` |
 
