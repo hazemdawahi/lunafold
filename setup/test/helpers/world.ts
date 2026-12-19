@@ -168,6 +168,9 @@ export class World {
   ghVerified: string[] = [];
   claudeAvailable = false;
   setupTokenRuns = 0;
+  /** Folders macOS keeps in iCloud Drive, with all under them; "fail" makes the check throw. */
+  icloud: string[] | "fail" = [];
+  icloudChecks: string[] = [];
   flyctlAvailable = false;
   flyctlTokens: { org: string; expiryHours: number }[] = [];
   downloads = new Map<string, Uint8Array>();
@@ -298,6 +301,13 @@ export class World {
         available: async () => w.claudeAvailable,
         setupToken: async () => {
           w.setupTokenRuns++;
+        },
+      },
+      icloud: {
+        holds: async (path) => {
+          w.icloudChecks.push(path);
+          if (w.icloud === "fail") throw new Error("osascript failed");
+          return w.icloud.some((d) => path === d || path.startsWith(`${d}/`));
         },
       },
       npm: {

@@ -1,9 +1,10 @@
 // Step 1: the folder to sync, the space name, this Mac's device name.
-import { basename, isAbsolute, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { type Ctx, persist } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import type { Fs } from "../io/types.ts";
 import { deviceNameFromHostname, validateDeviceName, validateDisplayName } from "../lib/names.ts";
+import { tilde } from "../lib/shell-path.ts";
 
 /** Why a folder cannot be the space root, or null. */
 async function folderProblem(ctx: Ctx, path: string): Promise<string | null> {
@@ -14,6 +15,17 @@ async function folderProblem(ctx: Ctx, path: string): Promise<string | null> {
   if (path === "/" || path === home) return "choose a project folder, not your home folder or the disk root";
   if (path === ctx.paths.dir || path.startsWith(`${ctx.paths.dir}/`)) return "choose a folder outside ~/.lunafold";
   return null;
+}
+
+/**
+ * iCloud Drive syncs the same files and can replace them with placeholders ("Optimize Mac Storage"): a folder under
+ * ~/Library/Mobile Documents, or one macOS keeps in iCloud Drive (Desktop and Documents while iCloud syncs them). A
+ * check that fails counts as not in iCloud Drive.
+ */
+async function inICloudDrive(ctx: Ctx, path: string): Promise<boolean> {
+  const mobile = join(ctx.io.sys.home, "Library", "Mobile Documents");
+  if (path === mobile || path.startsWith(`${mobile}/`)) return true;
+  return ctx.io.icloud.holds(path).catch(() => false);
 }
 
 /** Case-insensitive file system when the same folder answers under a case-flipped name (APFS default). */
@@ -43,6 +55,19 @@ export async function chooseFolder(ctx: Ctx): Promise<void> {
     if (problem === null) break;
     if (opts.folder !== undefined) throw new SetupError("folder_invalid", `Cannot sync this folder: ${problem}.`);
     io.out.warn(problem);
+  }
+  if (await inICloudDrive(ctx, path)) {
+    const shown = tilde(io.sys.home, path);
+    io.out.warn(
+      `${shown} is in iCloud Drive: iCloud syncs the same files and can replace them with placeholders to save space, which breaks Lunafold's sync. Choose a folder outside iCloud Drive, such as ~/lunafold.`,
+    );
+    if (!(await io.prompt.confirm("Sync this folder anyway?", false))) {
+      throw new SetupError(
+        "folder_in_icloud",
+        `${shown} is in iCloud Drive.`,
+        "Use a folder outside iCloud Drive, such as ~/lunafold: run setup in it, or pass --folder <path>.",
+      );
+    }
   }
   const name =
     opts.spaceName ??
