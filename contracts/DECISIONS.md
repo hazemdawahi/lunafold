@@ -938,3 +938,24 @@ the Mac slept came back by itself when the Mac woke, cutting work the machine ha
   `wsCloseGraceMs` is D4's case, so an idle staying session open in a waiting `lunafold claude` terminal comes back
   into it. Source: modes.md §1, §4, §4.1, §5.1, §6, §8, §9; handoff.md
   §1, §5, §6, §7, §9, §10; stream.md §7.1; files-api.md §10.7, §16.
+
+## 27. Fly sign-in in setup (2026-12-18)
+
+Inputs: the owner's request that setup sign in to Fly in the browser, as it does for Cloudflare, instead of asking for
+a Fly token to paste.
+
+- **D-130 Setup signs in to Fly with flyctl and offers to sign out.** At a terminal, setup's default for the Fly org
+  token is flyctl: `brew install flyctl` when it is missing and Homebrew is installed (left installed), `fly auth
+  login` in the browser unless `fly auth whoami` exits 0 (at most `setupFlyLoginTimeoutMs`; of its output only the
+  sign-in address shows, since flyctl's output names the account's email), then `fly tokens create org`. Pasting
+  stays a choice, and any failure falls back to it. As for wrangler (SEC-14, security-supply S-4), a login setup made
+  ends with `fly auth logout` unless the owner stays signed in (default: sign out), a login from before setup that
+  setup used stays unless the owner signs out (default: stay), and the question says that any program running as the
+  owner can read it (flyctl keeps it in ~/.fly). Only a login made where whoami reported none ("No access token")
+  counts as setup's: a whoami that fails for another reason never leads to signing the owner out by default, and a
+  login setup made but left (Ctrl-C, no more input) is asked about as the owner's in the next run. Since each run now
+  makes an org token and setup revokes none, flyctl's lives `setupFlyOrgTokenHours` unless the run mints the app's
+  deploy token from it (`flyTokenExpiryHours`). `--dry-run` and runs without a terminal never install or sign in, as
+  in 0.1.0. Why: the owner asked not to make and paste a Fly token by hand. Cost: setup can install flyctl, and a
+  kept login is a credential for the whole Fly account on the Mac (machine.md §3.1's "no Fly token is stored on the
+  laptop" covers setup's own tokens). Source: machine.md §3.3; config.md §9; setup/src/steps/fly.ts, finish.ts.

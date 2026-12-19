@@ -9,7 +9,7 @@ import { bucket } from "./bucket.ts";
 import { cloudflareSignIn, spendingLimits } from "./cloudflare.ts";
 import { installBinary } from "./binary.ts";
 import { alwaysUseHttps, checkRouterVersion, deployRouter, waitForRouter } from "./deploy.ts";
-import { commandOnPath, doctor, summary, wranglerLogout } from "./finish.ts";
+import { commandOnPath, doctor, flyLogout, summary, wranglerLogout } from "./finish.ts";
 import { flyFirstStart, flyResources, flySecrets } from "./fly.ts";
 import { chooseFolder } from "./folder.ts";
 import { acpAdapter, hooks, keychain, launchAgent, writeConfig } from "./laptop.ts";
@@ -78,12 +78,14 @@ export async function runInit(ctx: Ctx): Promise<void> {
 
     await commandOnPath(ctx);
     await wranglerLogout(ctx);
+    await flyLogout(ctx);
     finished = true;
     await doctor(ctx);
     summary(ctx);
   } finally {
-    // A failed run still offers the logout of a login it made (SEC-14).
+    // A failed run still offers the logout of a login it made (SEC-14, D-130).
     if (!finished) await wranglerLogout(ctx).catch(() => undefined);
+    if (!finished) await flyLogout(ctx).catch(() => undefined);
     if (!ctx.dryRun) {
       await removeStaleTempDirs(io.fs, io.sys.tmpdir).catch(() => []);
       await unlock?.();

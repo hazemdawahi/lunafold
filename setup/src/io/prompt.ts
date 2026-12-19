@@ -111,6 +111,7 @@ export function ttyPrompter({ input, output }: Streams): Prompter {
   }
 
   return {
+    interactive: input.isTTY === true,
     text: (q: string, opts: TextOptions = {}) => ask(q, false, opts.validate, opts.default),
     secret: (q, opts = {}) => ask(q, true, opts.validate),
     async confirm(q, def) {

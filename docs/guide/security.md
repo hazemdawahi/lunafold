@@ -40,9 +40,10 @@
 - **Cloud access.** On Fly.io, the Worker holds one Fly deploy token that expires after a year. It can manage your whole
   Lunafold app on Fly, not just start and stop the machine, and it also reaches your Fly organization's WireGuard
   network and remote builders; narrowing it is planned. Setup's Fly organization token and the Fly token the CLI uses
-  to update machine secrets are never stored. Setup does not revoke its organization token, though: one it creates
-  with flyctl (`lunafold-setup`) stays valid for a year. Keep it: the Worker's deploy token is made from it, and
-  whether revoking it also revokes that token is not documented.
+  to update machine secrets are never stored. Setup does not revoke the organization tokens it creates with flyctl
+  (`lunafold-setup`, one in each run), though. The one made in a run that gives the Worker a new deploy token stays
+  valid for a year; keep it: the deploy token is made from it, and whether revoking it also revokes that token is not
+  documented. The others expire after a day.
 - **No inbound connections to the cloud machine.** The runner dials out to the router. Agents run as an unprivileged
   user (`luna`); the runner and its token are root-only.
 - **Hardened web page.** A content security policy, user files served as downloads or in sandboxed frames, and hidden

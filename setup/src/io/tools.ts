@@ -1,5 +1,5 @@
 // Thin wrappers over local commands. Secrets go to children only on stdin.
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { DEFAULTS } from "../contract.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { backoffMs } from "../lib/retry.ts";
@@ -128,13 +128,64 @@ export function icloud(exec: Exec): ICloud {
 }
 
 export function flyctl(exec: Exec): FlyCtl {
-  const bin = async () => (await exec.which("fly")) ?? (await exec.which("flyctl"));
+  /** The flyctl setup installed with Homebrew, when Homebrew's bin folder is not on PATH. */
+  let inBrewBin: string | null = null;
+  const bin = async () => (await exec.which("fly")) ?? (await exec.which("flyctl")) ?? inBrewBin;
+  const brew = async () => {
+    for (const b of ["brew", ...BREW_PATHS]) {
+      const found = await exec.which(b);
+      if (found !== null) return found;
+    }
+    return null;
+  };
+  const limit = { timeoutMs: DEFAULTS.setupHttpTimeoutMs };
   return {
     available: async () => (await bin()) !== null,
-    async createOrgToken(org, name, expiryHours) {
+    async loginState() {
       const b = await bin();
-      if (b === null) throw new SetupError("flyctl_missing", "flyctl is not installed.");
-      const r = await exec.run(b, ["tokens", "create", "org", "--org", org, "--name", name, "--expiry", `${expiryHours}h`, "--json"]);
+      if (b === null) return "signed-out";
+      for (let n = 1; ; n++) {
+        const r = await exec.run(b, ["auth", "whoami"], limit);
+        if (r.code === 0) return "signed-in";
+        // fly-go's ErrNoAuthToken: "No access token available. Please login with 'flyctl auth login'".
+        if (/no access token/i.test(`${r.stderr}\n${r.stdout}`)) return "signed-out";
+        if (n === 2 || r.timedOut === true) return "unknown";
+      }
+    },
+    async login(timeoutMs, onUrl) {
+      const b = installed(await bin());
+      const shown = new Set<string>();
+      const scan = (line: string) => {
+        for (const url of addresses(line)) {
+          if (!shown.has(url)) {
+            shown.add(url);
+            onUrl(url);
+          }
+        }
+      };
+      const partial = { stdout: "", stderr: "" };
+      const r = await exec.run(b, ["auth", "login"], {
+        timeoutMs,
+        onOutput: (text, stream) => {
+          const lines = (partial[stream] + text).split(/\r\n|\r|\n/);
+          partial[stream] = lines.pop() ?? "";
+          lines.forEach(scan);
+        },
+      });
+      scan(partial.stdout);
+      scan(partial.stderr);
+      if (r.code !== 0) throw new SetupError("flyctl_failed", `The Fly sign-in failed (\`fly auth login\` exited with ${r.code}).${errorLine(r)}`);
+    },
+    async logout() {
+      const r = await exec.run(installed(await bin()), ["auth", "logout"], limit);
+      if (r.code !== 0) throw new SetupError("flyctl_failed", `Signing out of Fly failed (\`fly auth logout\` exited with ${r.code}).${errorLine(r)}`);
+    },
+    async createOrgToken(org, name, expiryHours) {
+      const b = installed(await bin());
+      const r = await exec.run(b, ["tokens", "create", "org", "--org", org, "--name", name, "--expiry", `${expiryHours}h`, "--json"], limit);
+      if (r.timedOut === true) {
+        throw new SetupError("flyctl_timeout", `\`fly tokens create org\` did not answer within ${DEFAULTS.setupHttpTimeoutMs / 1000} seconds.`);
+      }
       let token: unknown = null;
       try {
         token = (JSON.parse(r.stdout) as { token?: unknown }).token;
@@ -146,7 +197,51 @@ export function flyctl(exec: Exec): FlyCtl {
       }
       return token;
     },
+    brewAvailable: async () => (await brew()) !== null,
+    async install() {
+      const b = await brew();
+      if (b === null) throw new SetupError("brew_missing", "Homebrew is not installed.");
+      const r = await exec.run(b, ["install", "flyctl"], { inherit: true });
+      if (r.code !== 0) {
+        throw new SetupError("flyctl_install_failed", `Homebrew could not install flyctl (\`brew install flyctl\` exited with ${r.code}; its output is above).`);
+      }
+      if ((await bin()) !== null) return;
+      // Homebrew's bin folder is not on PATH: flyctl runs from there.
+      const prefix = (await exec.run(b, ["--prefix"])).stdout.trim();
+      const binDir = isAbsolute(prefix) ? join(prefix, "bin") : dirname(b);
+      inBrewBin = await exec.which(join(binDir, "flyctl"));
+      if (inBrewBin === null) {
+        throw new SetupError("flyctl_missing", `Homebrew installed flyctl, but setup cannot find it: it is neither on your PATH nor in ${binDir}.`);
+      }
+    },
   };
+}
+
+function installed(bin: string | null): string {
+  if (bin === null) throw new SetupError("flyctl_missing", "flyctl is not installed.");
+  return bin;
+}
+
+/** Homebrew's `brew` on Apple silicon and on Intel Macs, for a PATH without it. */
+const BREW_PATHS = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"];
+
+const ANSI = /\u001b\[[0-9;]*m/g;
+
+/** The https addresses in a line of flyctl's output, never one with an email address in it. */
+function addresses(line: string): string[] {
+  return [...line.replace(ANSI, "").matchAll(/https:\/\/[^\s"'()<>]+/g)]
+    .map((m) => m[0].replace(/[.,;:]+$/, ""))
+    .filter((url) => !url.includes("@"));
+}
+
+/** flyctl's last "Error: …" line with any email address left out, on a line of its own; "" when it printed none. */
+function errorLine(r: ExecResult): string {
+  const line = `${r.stderr}\n${r.stdout}`
+    .split(/\r\n|\r|\n/)
+    .map((l) => l.replace(ANSI, "").trim())
+    .filter((l) => l.startsWith("Error"))
+    .at(-1);
+  return line === undefined ? "" : `\n${line.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "(email)")}`;
 }
 
 export function npmCli(exec: Exec): Npm {

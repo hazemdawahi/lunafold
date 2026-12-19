@@ -5,7 +5,7 @@ import { DASHBOARD, FLY_TOKEN_WARN_MS } from "../constants.ts";
 import { DEFAULT_SIZE, DEFAULTS, FLY_SIZES, MACHINE_IMAGE, ProviderError, sameImage, type Plan, type SetupMachine } from "../contract.ts";
 import { type Ctx, persist, routerUrl } from "../context.ts";
 import { SetupError } from "../errors.ts";
-import type { SetupFly } from "../io/types.ts";
+import type { Choice, FlyLogin, SetupFly } from "../io/types.ts";
 import { rand6 } from "../lib/names.ts";
 import { CREDENTIAL_ENV } from "../lib/remote-script.ts";
 import { withRetry } from "../lib/retry.ts";
@@ -24,32 +24,111 @@ const flyCall = <T>(ctx: Ctx, fn: () => Promise<T>): Promise<T> => withRetry(ctx
 export const volumeSizeGb = (plan: Plan): number =>
   plan === "free" ? Math.min(DEFAULTS.flyVolumeSizeGb, DEFAULTS.flyFreeVolumeMaxGb) : DEFAULTS.flyVolumeSizeGb;
 
-async function obtainFlyToken(ctx: Ctx): Promise<string> {
-  const { io, state, session } = ctx;
+const TOKEN_QUESTION = "Setup needs a Fly organization token for a few minutes (it is never stored).";
+const WITH_FLYCTL: Choice<"flyctl"> = { value: "flyctl", label: "Create one with flyctl (you are logged in to fly)" };
+const SIGN_IN: Choice<"login"> = { value: "login", label: "Sign in to Fly in the browser" };
+const INSTALL: Choice<"install"> = { value: "install", label: "Install flyctl with Homebrew, then sign in in the browser" };
+const PASTE: Choice<"paste"> = { value: "paste", label: "Paste one (`fly tokens create org`, or the Fly dashboard → organization → Tokens)" };
+const DASHBOARD_HINT = "Create an organization token in the Fly dashboard (organization → Tokens) or with `fly tokens create org`.";
+
+/**
+ * The org token of this run: asked in each run, kept in memory only (machine.md §3.1, §3.3). One that flyctl makes
+ * expires after `expiryHours`.
+ */
+async function obtainFlyToken(ctx: Ctx, expiryHours: number = DEFAULTS.setupFlyOrgTokenHours): Promise<string> {
+  const { io, session } = ctx;
   if (session.flyToken !== undefined) return session.flyToken;
-  const viaFlyctl =
-    (await io.flyctl.available()) &&
-    (await io.prompt.select(
-      "Setup needs a Fly organization token for a few minutes (it is never stored).",
-      [
-        { value: "flyctl", label: "Create one with flyctl (you are logged in to fly)" },
-        { value: "paste", label: "Paste one (`fly tokens create org`, or the Fly dashboard → organization → Tokens)" },
-      ],
-      "flyctl",
-    )) === "flyctl";
-  if (viaFlyctl) {
-    const org = state.fly?.orgSlug ?? (await io.prompt.text("Fly organization", { default: "personal" }));
-    // The app's deploy token is derived from this token, so it gets the same lifetime (machine.md §3.1).
-    session.flyToken = await io.flyctl.createOrgToken(org, "lunafold-setup", DEFAULTS.flyTokenExpiryHours);
-  } else {
-    if (!(await io.flyctl.available())) {
-      io.out.info("Create an organization token in the Fly dashboard (organization → Tokens) or with `fly tokens create org`.");
-    }
-    session.flyToken = await io.prompt.secret("Fly organization token", {
+  const minted = ctx.dryRun || !io.prompt.interactive ? await flyctlTokenAsBefore(ctx, expiryHours) : await flyctlToken(ctx, expiryHours);
+  session.flyToken =
+    minted ??
+    (await io.prompt.secret("Fly organization token", {
       validate: (v) => (v.length >= 20 && !/[\r\n]/.test(v) ? null : "that does not look like a Fly token"),
-    });
-  }
+    }));
   return session.flyToken;
+}
+
+/** `--dry-run`, and a run without a terminal: flyctl only when it is installed, no sign-in or install (as in 0.1.0). */
+async function flyctlTokenAsBefore(ctx: Ctx, expiryHours: number): Promise<string | null> {
+  const { io } = ctx;
+  if (!(await io.flyctl.available())) {
+    io.out.info(DASHBOARD_HINT);
+    return null;
+  }
+  return (await io.prompt.select(TOKEN_QUESTION, [WITH_FLYCTL, PASTE], "flyctl")) === "flyctl" ? mintWithFlyctl(ctx, expiryHours) : null;
+}
+
+/**
+ * D-130, a run at a terminal: flyctl makes the token, after `brew install flyctl` when it is missing and a sign-in in
+ * the browser unless `fly auth whoami` says it is signed in. Whatever fails, the owner pastes a token instead (null).
+ */
+async function flyctlToken(ctx: Ctx, expiryHours: number): Promise<string | null> {
+  const { io, session } = ctx;
+  const installed = await io.flyctl.available();
+  if (!installed && !(await io.flyctl.brewAvailable())) {
+    io.out.info(DASHBOARD_HINT);
+    io.out.info(
+      "Or, to sign in to Fly in the browser instead: install flyctl (`curl -L https://fly.io/install.sh | sh`, then put it on your PATH as it says) and run setup again.",
+    );
+    return null;
+  }
+  let login: FlyLogin = installed ? await io.flyctl.loginState() : "signed-out";
+  if (login === "unknown") io.out.info("`fly auth whoami` failed, so setup cannot tell whether flyctl is signed in to Fly.");
+  const offer: Choice<"flyctl" | "login" | "install"> = !installed ? INSTALL : login === "signed-in" ? WITH_FLYCTL : SIGN_IN;
+  const way = await io.prompt.select<"flyctl" | "login" | "install" | "paste">(TOKEN_QUESTION, [offer, PASTE], offer.value);
+  if (way === "paste") return null;
+  try {
+    if (way === "install") {
+      io.out.info("Installing flyctl with Homebrew (brew install flyctl).");
+      await io.flyctl.install();
+      io.out.success("Installed flyctl with Homebrew; setup leaves it installed (`brew uninstall flyctl` removes it).");
+      login = await io.flyctl.loginState();
+    }
+    // The owner's own login: finish.ts asks whether to keep it (default: keep).
+    if (login === "signed-in") session.flyLoggedInBefore = true;
+    else await flyLogin(ctx, login);
+    return await mintWithFlyctl(ctx, expiryHours);
+  } catch (e) {
+    if (e instanceof SetupError && e.code === "aborted") throw e;
+    io.out.warn(`${(e as Error).message}\nPaste a token instead.`);
+    io.out.info(DASHBOARD_HINT);
+    return null;
+  }
+}
+
+/**
+ * `fly auth login` in the browser, for at most `setupFlyLoginTimeoutMs`. finish.ts offers to end the login: as setup's
+ * (default: sign out) when flyctl had none before, else as the owner's (default: keep), since a whoami that failed for
+ * another reason can hide the owner's own login.
+ */
+async function flyLogin(ctx: Ctx, before: FlyLogin): Promise<void> {
+  const { io, session } = ctx;
+  const limit = DEFAULTS.setupFlyLoginTimeoutMs;
+  const minutes = `${limit / 60_000} minutes`;
+  const loggedIn = () => {
+    if (before === "signed-out") session.flyLoggedInBySetup = true;
+    else session.flyLoggedInBefore = true;
+  };
+  io.out.info(
+    `Sign in to Fly in the browser (fly auth login; setup waits up to ${minutes}). flyctl keeps the login in ~/.fly, where any program running as you can read it; setup offers to sign out at the end.`,
+  );
+  const started = io.clock.now();
+  try {
+    await io.flyctl.login(limit, (url) => io.out.info(`If the browser does not open, go to ${url}`));
+  } catch (e) {
+    const timedOut = io.clock.now() - started >= limit;
+    // flyctl saves the login before it reads the account: after a failure there can still be a login on the Mac.
+    const after = await io.flyctl.loginState();
+    if (after !== "signed-out") loggedIn();
+    if (after !== "signed-in") throw timedOut ? new SetupError("flyctl_login_timeout", `The Fly sign-in did not finish within ${minutes}.`) : e;
+  }
+  loggedIn();
+  io.out.success("Signed in to Fly.");
+}
+
+async function mintWithFlyctl(ctx: Ctx, expiryHours: number): Promise<string> {
+  const { io, state } = ctx;
+  const org = state.fly?.orgSlug ?? (await io.prompt.text("Fly organization", { default: "personal" }));
+  return io.flyctl.createOrgToken(org, "lunafold-setup", expiryHours);
 }
 
 /** The token's organization: `orgs()` is empty for an app-scoped token, which setup refuses (machine.md §3.3). */
@@ -246,7 +325,10 @@ export async function flyResources(ctx: Ctx): Promise<void> {
   }
 
   // Every run reads the live machine: its image, not this Mac's state file, says whether it is up to date (SEC-12).
-  const token = await obtainFlyToken(ctx);
+  // The app's deploy token is derived from the org token, so flyctl's gets the same lifetime when this run mints one
+  // (machine.md §3.1, §3.3); otherwise it only has to last the run.
+  const mintsDeployToken = (rotate || opts.recover) && session.flyDeployToken === undefined;
+  const token = await obtainFlyToken(ctx, mintsDeployToken ? DEFAULTS.flyTokenExpiryHours : DEFAULTS.setupFlyOrgTokenHours);
   const orgSlug = await flyOrg(ctx, token, f0?.orgSlug);
   const plan =
     f0?.plan ??
@@ -293,7 +375,7 @@ export async function flyResources(ctx: Ctx): Promise<void> {
   f.image = image;
   await persist(ctx);
 
-  if ((rotate || opts.recover) && session.flyDeployToken === undefined) {
+  if (mintsDeployToken) {
     const { token: deployToken } = await flyCall(ctx, () => fly.mintDeployToken({ expiryHours: DEFAULTS.flyTokenExpiryHours }));
     session.flyDeployToken = { token: deployToken, expiresAt: io.clock.now() + DEFAULTS.flyTokenExpiryHours * 3600_000 };
   }

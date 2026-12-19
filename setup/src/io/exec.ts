@@ -21,11 +21,21 @@ export function nodeExec(baseEnv: Readonly<Record<string, string | undefined>>):
         });
         let stdout = "";
         let stderr = "";
-        child.stdout?.setEncoding("utf8").on("data", (d: string) => (stdout += d));
-        child.stderr?.setEncoding("utf8").on("data", (d: string) => (stderr += d));
+        child.stdout?.setEncoding("utf8").on("data", (d: string) => {
+          stdout += d;
+          opts.onOutput?.(d, "stdout");
+        });
+        child.stderr?.setEncoding("utf8").on("data", (d: string) => {
+          stderr += d;
+          opts.onOutput?.(d, "stderr");
+        });
         let timer: NodeJS.Timeout | undefined;
+        let timedOut = false;
         if (opts.timeoutMs !== undefined) {
-          timer = setTimeout(() => child.kill("SIGTERM"), opts.timeoutMs);
+          timer = setTimeout(() => {
+            timedOut = true;
+            child.kill("SIGTERM");
+          }, opts.timeoutMs);
         }
         child.on("error", (e) => {
           if (timer) clearTimeout(timer);
@@ -33,7 +43,7 @@ export function nodeExec(baseEnv: Readonly<Record<string, string | undefined>>):
         });
         child.on("close", (code) => {
           if (timer) clearTimeout(timer);
-          resolve({ code: code ?? 1, stdout, stderr });
+          resolve({ code: code ?? 1, stdout, stderr, ...(timedOut ? { timedOut } : {}) });
         });
         if (opts.stdin !== undefined && child.stdin) {
           child.stdin.on("error", () => undefined);

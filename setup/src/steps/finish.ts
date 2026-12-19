@@ -93,6 +93,33 @@ export async function wranglerLogout(ctx: Ctx): Promise<void> {
   io.out.success("Signed out of Cloudflare (wrangler logout).");
 }
 
+/**
+ * D-130, as SEC-14 and S-4 for wrangler: a flyctl login setup made in this run ends with `fly auth logout` unless the
+ * owner keeps it; one from before setup that setup used is kept unless the owner signs out. Asked once. flyctl keeps
+ * the login in ~/.fly, readable by any program running as the owner.
+ */
+export async function flyLogout(ctx: Ctx): Promise<void> {
+  const { io, session } = ctx;
+  const bySetup = session.flyLoggedInBySetup === true;
+  if (!bySetup && session.flyLoggedInBefore !== true) return;
+  session.flyLoggedInBySetup = false;
+  session.flyLoggedInBefore = false;
+  const risk = "Any program running as you can read that login and use your Fly account (the machine and its secrets, and new machines on your bill).";
+  const stay = bySetup
+    ? await io.prompt.confirm(`Stay signed in to Fly with flyctl on this Mac? ${risk}`, false)
+    : await io.prompt.confirm(`Stay signed in to Fly with the flyctl login you had before setup? ${risk}`, true);
+  if (stay) {
+    io.out.info("flyctl keeps the login in ~/.fly. Sign out with `fly auth logout`.");
+    return;
+  }
+  try {
+    await io.flyctl.logout();
+    io.out.success("Signed out of Fly (fly auth logout).");
+  } catch (e) {
+    io.out.warn(`${(e as Error).message}\nSign out with \`fly auth logout\`.`);
+  }
+}
+
 export async function doctor(ctx: Ctx): Promise<void> {
   const { io, paths } = ctx;
   io.out.step("Checking the installation (lunafold doctor)");

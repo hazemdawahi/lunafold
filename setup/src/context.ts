@@ -16,6 +16,13 @@ export interface Session {
   cloudflareApiToken?: string;
   /** The org token of this run (pasted or minted with flyctl); never stored (machine.md §3.1). */
   flyToken?: string;
+  /**
+   * setup ran `fly auth login` itself in this run where flyctl had no login, so it offers `fly auth logout` at the end
+   * (D-130).
+   */
+  flyLoggedInBySetup?: boolean;
+  /** setup used a flyctl login from before this run: it asks at the end whether to keep it (D-130, S-4). */
+  flyLoggedInBefore?: boolean;
   /** The app-scoped deploy token on its way into the Worker secret FLY_API_TOKEN. */
   flyDeployToken?: { token: string; expiresAt: number };
   agentCredential?: { kind: CredentialKind; value: string };
