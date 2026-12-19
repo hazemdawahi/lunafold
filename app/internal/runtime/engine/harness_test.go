@@ -131,7 +131,16 @@ func newHarness(t *testing.T, mod ...func(*Deps)) *harness {
 		adapter: &tAdapter{Adapter: fakes.NewAdapter(), turns: map[string]contract.TurnState{}, files: map[string]string{}}, root: t.TempDir(), state: t.TempDir(),
 		custom: map[string]func(contract.Message) (any, error){}, resumable: map[string]bool{}}
 	h.r.SetRespond(h.respond)
-	h.leases = leases.New(leases.Config{Router: h.r, Clock: h.clk, Mono: func() time.Duration { return h.clk.Now().Sub(t0) }, StateDir: t.TempDir()})
+	// leases.json's folder is removed here, not by t.TempDir: a release still waiting for its ack when
+	// waitReleases gives up (below) writes leases.json later, and t.TempDir's removal then failed the
+	// test ("directory not empty", CI run 50433871833). Registered before the harness's cleanup, so it
+	// runs after it.
+	leasesDir, err := os.MkdirTemp("", "engine-leases-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(leasesDir) })
+	h.leases = leases.New(leases.Config{Router: h.r, Clock: h.clk, Mono: func() time.Duration { return h.clk.Now().Sub(t0) }, StateDir: leasesDir})
 	h.sink = events.New(events.Config{Router: h.r, Leases: h.leases, Clock: h.clk})
 	h.adapter.SpawnFunc = h.spawn
 	d := Deps{Role: contract.DeviceLaptop, Version: "0.1.0", DeviceID: func() string { return devID }, Router: h.r, Leases: h.leases,
