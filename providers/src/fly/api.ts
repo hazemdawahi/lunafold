@@ -1,6 +1,6 @@
 import type { Clock } from "../clock.ts";
 import { DEFAULTS, ProviderError, type ProviderErrorCode } from "../contracts.ts";
-import { mapHttpFailure, networkFailure } from "../errors.ts";
+import { isObject, mapHttpFailure, networkFailure, stringField } from "../errors.ts";
 import { TokenBucket } from "../rate-limit.ts";
 
 /** machine.md §3.1. */
@@ -27,7 +27,7 @@ export interface FlyRequest {
   auth?: boolean;
   /** Code for a 409 that is not about capacity. */
   conflict?: ProviderErrorCode;
-  /** Statuses returned to the caller instead of thrown, e.g. 408 for a timed-out wait. */
+  /** Statuses returned to the caller instead of thrown, e.g. 408 for a timed-out wait (also for a 4xx `deadline_exceeded`). */
   allow?: number[];
   /**
    * Clock time at which the request is abandoned, so neither a rate-limit wait nor a hung connection outlives the
@@ -111,6 +111,9 @@ export class FlyApi {
     }
     const body = parseJson(text);
     if (res.ok || req.allow?.includes(res.status)) return { status: res.status, body };
+    // A wait that timed out: the spec documents only 200 and 400 for Machines_wait and flyctl knows `deadline_exceeded`
+    // errors, so a 4xx whose error starts with that is the same timeout as a 408.
+    if (req.allow?.includes(408) && res.status >= 400 && res.status < 500 && isDeadlineExceeded(body, text)) return { status: 408, body };
     const now = this.opts.clock.now();
     const err = mapHttpFailure({ status: res.status, body, text, headers: res.headers }, { what: req.what, conflict: req.conflict ?? "provider_error", now });
     if (err.code === "provider_rate_limited") bucket.blockUntil(now + (err.retryAfterMs ?? 0));
@@ -136,6 +139,11 @@ export class FlyApi {
     }
     return b;
   }
+}
+
+function isDeadlineExceeded(body: unknown, text: string): boolean {
+  const detail = isObject(body) ? (stringField(body, "error") ?? stringField(body, "message") ?? "") : text;
+  return detail.trimStart().startsWith("deadline_exceeded");
 }
 
 function parseJson(text: string): unknown {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULTS, ProviderError, type Plan } from "../src/contracts.ts";
 import { FlyProvider } from "../src/fly/provider.ts";
-import { drive, T0, useFakeTime } from "./helpers/drive.ts";
+import { drive, elapsed, T0, useFakeTime } from "./helpers/drive.ts";
 import { FakeFly } from "./helpers/fake-fly.ts";
 
 const ORG_TOKEN = "FlyV1 fm2_fake-org-token";
@@ -159,12 +159,46 @@ describe("createApp", () => {
     expect(fake.apps.get("lunafold-abc123")?.orgSlug).toBe("personal");
   });
 
+  it("names the app as asked, not by the id Fly answers (the real API answers an internal id)", async () => {
+    const { provider, fake } = setupWorld();
+    fake.addApp("lunafold-abc123", "personal"); // the app the injected answer stands for
+    fake.inject("create_app", { status: 201, body: { id: "jg589zjg2nz51kze", created_at: 1 } });
+    expect(await drive(provider.createApp({ orgSlug: "personal", name: "lunafold-abc123" }))).toEqual({ appName: "lunafold-abc123" });
+    expect(provider.appName).toBe("lunafold-abc123");
+    expect(fake.calls("get_app").map((r) => r.path)).toEqual(["/apps/lunafold-abc123"]);
+  });
+
+  it("returns once Fly serves the new app (fly-go's WaitForApp), so the volume call finds it", async () => {
+    const { provider, fake } = setupWorld();
+    fake.newAppHiddenReads = 4;
+    expect(await drive(provider.createApp({ orgSlug: "personal", name: "lunafold-abc123" }))).toEqual({ appName: "lunafold-abc123" });
+    expect(fake.calls("get_app").map((r) => r.path)).toEqual(Array(5).fill("/apps/lunafold-abc123"));
+    await drive(provider.createVolume({ region: "iad", sizeGb: 10 }));
+    expect(fake.calls("create_volume")).toHaveLength(1);
+    expect(fake.rateLimitViolations).toHaveLength(0);
+  });
+
+  it("fails with a provider error naming the app when Fly does not serve it within about 30 s", async () => {
+    const { provider, fake } = setupWorld();
+    fake.newAppHiddenReads = Number.POSITIVE_INFINITY;
+    const err = await failure(provider.createApp({ orgSlug: "personal", name: "lunafold-abc123" }));
+    expect(err.code).toBe("provider_error");
+    expect(err.message).toContain("lunafold-abc123");
+    expect(fake.calls("get_app")).toHaveLength(30);
+    expect(elapsed()).toBeGreaterThan(25_000);
+    expect(elapsed()).toBeLessThanOrEqual(30_000);
+    expect(fake.rateLimitViolations).toHaveLength(0);
+  });
+
   it("is safe to retry: the same request returns the same app", async () => {
     const { provider, fake } = setupWorld();
     await drive(provider.createApp({ orgSlug: "personal", name: "lunafold-abc123" }));
     expect(await drive(provider.createApp({ orgSlug: "personal", name: "lunafold-abc123" }))).toEqual({ appName: "lunafold-abc123" });
     expect(fake.calls("create_app")).toHaveLength(2);
-    expect(fake.calls("get_app")).toHaveLength(0);
+    expect(fake.apps.size).toBe(1);
+    // Each create reads the app once (Fly serves it at once here) and never needs the organization's app list.
+    expect(fake.calls("get_app")).toHaveLength(2);
+    expect(fake.calls("list_apps")).toHaveLength(0);
   });
 
   it("reuses an app of the same organization made by an earlier run", async () => {
@@ -173,12 +207,50 @@ describe("createApp", () => {
     expect(await drive(provider.createApp({ orgSlug: "personal", name: "lunafold-old111" }))).toEqual({ appName: "lunafold-old111" });
   });
 
+  it('reuses its own app whichever way Fly spells the organization ("personal" or its slug)', async () => {
+    // Setup knows the slug from GET /tokens/current; Fly takes "personal" for it and may answer either spelling.
+    const fake = new FakeFly();
+    fake.addToken({ value: ORG_TOKEN, orgSlug: "owner-org", orgName: "Owner" });
+    fake.addApp("lunafold-old111", "owner-org");
+    fake.orgSlugAnswers.set("owner-org", "personal");
+    const provider = new FlyProvider({ token: ORG_TOKEN, fetch: fake.fetch });
+    expect(await drive(provider.createApp({ orgSlug: "owner-org", name: "lunafold-old111" }))).toEqual({ appName: "lunafold-old111" });
+    expect(fake.calls("list_apps").map((r) => r.query.org_slug)).toEqual(["owner-org"]);
+    // The other way round: setup says "personal", Fly answers the real slug.
+    const other = setupWorld();
+    other.fake.addApp("lunafold-old222", "personal");
+    other.fake.orgSlugAnswers.set("personal", "owner-org");
+    expect(await drive(other.provider.createApp({ orgSlug: "personal", name: "lunafold-old222" }))).toEqual({ appName: "lunafold-old222" });
+    expect(fake.apps.size + other.fake.apps.size).toBe(2);
+  });
+
   it("reports a name taken by someone else as invalid_state", async () => {
     const { provider, fake } = setupWorld();
     fake.addApp("lunafold-taken1", "someone-else");
     const err = await failure(provider.createApp({ orgSlug: "personal", name: "lunafold-taken1" }));
     expect(err.code).toBe("invalid_state");
     expect(provider.appName).toBeUndefined();
+    // Readable, but another organization's: not in this organization's list either.
+    fake.inject("get_app", { status: 200, body: { name: "lunafold-taken1", organization: { name: "Someone", slug: "someone-else" } } });
+    expect((await failure(provider.createApp({ orgSlug: "personal", name: "lunafold-taken1" }))).code).toBe("invalid_state");
+    expect(fake.calls("list_apps")).toHaveLength(1);
+  });
+
+  it("reuses its own app on a 409, or a 422 without name_taken, too (Fly's answers can differ from the spec)", async () => {
+    for (const answer of [
+      { status: 409, body: { error: "app name already taken" } },
+      { status: 422, body: { error: "Name has already been taken" } },
+    ]) {
+      const { provider, fake } = setupWorld();
+      fake.addApp("lunafold-old111", "personal");
+      fake.inject("create_app", answer);
+      expect(await drive(provider.createApp({ orgSlug: "personal", name: "lunafold-old111" }))).toEqual({ appName: "lunafold-old111" });
+      expect(fake.apps.size).toBe(1);
+      // An app that does not exist: the answer stands.
+      fake.inject("create_app", answer);
+      const err = await failure(provider.createApp({ orgSlug: "personal", name: "lunafold-new222" }));
+      expect([err.code, err.providerStatus]).toEqual(["provider_error", answer.status]);
+    }
   });
 
   it("reports other validation answers as provider_error", async () => {
@@ -220,6 +292,22 @@ describe("createVolume", () => {
     const second = await drive(provider.createVolume({ region: "iad", sizeGb: 10 }));
     expect(second).toEqual(first);
     expect(fake.calls("create_volume")).toHaveLength(1);
+  });
+
+  it("reuses only an unattached volume that is not failed or being destroyed", async () => {
+    const { provider, fake, volumeId } = await appWithMachine();
+    const app = fake.apps.get("lunafold-abc123");
+    expect(app?.volumes.get(volumeId)?.attached_machine_id).toBeTruthy();
+    for (const state of ["failed", "pending_destroy"]) {
+      const id = `vol_${state}`;
+      app?.volumes.set(id, { id, name: "lunafold_data", region: "iad", size_gb: 10, encrypted: true, state, attached_machine_id: null });
+    }
+    const { volumeId: made } = await drive(provider.createVolume({ region: "iad", sizeGb: 10 }));
+    expect([volumeId, "vol_failed", "vol_pending_destroy"]).not.toContain(made);
+    expect(fake.calls("create_volume")).toHaveLength(2);
+    // An answer without attached_machine_id is an unattached volume.
+    fake.inject("list_volumes", { status: 200, body: [{ id: "vol_noattach", name: "lunafold_data", region: "iad", state: "created" }] });
+    expect(await drive(provider.createVolume({ region: "iad", sizeGb: 10 }))).toEqual({ volumeId: "vol_noattach" });
   });
 
   it("caps volumes at flyFreeVolumeMaxGb on the Free plan", async () => {
@@ -442,7 +530,9 @@ describe("secrets", () => {
     const { provider, fake } = await appWithMachine();
     const values = { LUNAFOLD_MACHINE_TOKEN: MACHINE_TOKEN, CLAUDE_CODE_OAUTH_TOKEN: OAUTH, LUNAFOLD_AGENT_CREDENTIAL_SET_AT: String(T0) };
     expect(await drive(provider.setSecrets(values))).toEqual({ version: 1 });
-    expect(fake.calls("secrets")[0]?.body).toEqual({ values: { ...values, ANTHROPIC_API_KEY: null } });
+    // The app has no other credential yet, so none is deleted: the spec says only that null deletes a secret.
+    expect(fake.calls("list_secrets").map((r) => r.path)).toEqual(["/apps/lunafold-abc123/secrets"]);
+    expect(fake.calls("secrets")[0]?.body).toEqual({ values });
     expect(fake.apps.get("lunafold-abc123")?.secrets.get("CLAUDE_CODE_OAUTH_TOKEN")).toBe(OAUTH);
   });
 
@@ -450,15 +540,38 @@ describe("secrets", () => {
     const { provider, fake } = await appWithMachine();
     await drive(provider.setSecrets({ CLAUDE_CODE_OAUTH_TOKEN: OAUTH }));
     expect(await drive(provider.setSecrets({ ANTHROPIC_API_KEY: "sk-ant-api03-fake" }))).toEqual({ version: 2 });
+    expect(fake.calls("secrets")[1]?.body).toEqual({ values: { ANTHROPIC_API_KEY: "sk-ant-api03-fake", CLAUDE_CODE_OAUTH_TOKEN: null } });
     const secrets = fake.apps.get("lunafold-abc123")?.secrets;
     expect(secrets?.has("CLAUDE_CODE_OAUTH_TOKEN")).toBe(false);
     expect(secrets?.get("ANTHROPIC_API_KEY")).toBe("sk-ant-api03-fake");
+  });
+
+  it("reads the app's secrets as the spec's {secrets} or a bare list, and refuses another answer", async () => {
+    const { provider, fake } = await appWithMachine();
+    await drive(provider.setSecrets({ ANTHROPIC_API_KEY: "sk-ant-api03-fake" }));
+    fake.inject("list_secrets", { status: 200, body: [{ name: "ANTHROPIC_API_KEY", digest: "d" }] });
+    await drive(provider.setSecrets({ CLAUDE_CODE_OAUTH_TOKEN: OAUTH }));
+    expect(fake.calls("secrets")[1]?.body).toEqual({ values: { CLAUDE_CODE_OAUTH_TOKEN: OAUTH, ANTHROPIC_API_KEY: null } });
+    fake.inject("list_secrets", { status: 200, body: { secrets: "none" } });
+    expect((await failure(provider.setSecrets({ ANTHROPIC_API_KEY: "sk-ant-api03-fake" }))).code).toBe("provider_error");
+    expect(fake.calls("secrets")).toHaveLength(2);
+  });
+
+  it("takes secrets null or left out (Go's empty list) as a new app's: none, so nothing is deleted", async () => {
+    for (const body of [{ secrets: null }, {}]) {
+      const { provider, fake } = await appWithMachine();
+      fake.inject("list_secrets", { status: 200, body });
+      const values = { LUNAFOLD_MACHINE_TOKEN: MACHINE_TOKEN, CLAUDE_CODE_OAUTH_TOKEN: OAUTH };
+      expect(await drive(provider.setSecrets(values))).toEqual({ version: 1 });
+      expect(fake.calls("secrets")[0]?.body).toEqual({ values });
+    }
   });
 
   it("leaves credentials alone when none is given", async () => {
     const { provider, fake } = await appWithMachine();
     await drive(provider.setSecrets({ LUNAFOLD_MACHINE_TOKEN: MACHINE_TOKEN }));
     expect(fake.calls("secrets")[0]?.body).toEqual({ values: { LUNAFOLD_MACHINE_TOKEN: MACHINE_TOKEN } });
+    expect(fake.calls("list_secrets")).toHaveLength(0);
   });
 
   it("rejects two credentials, bad names and empty values without echoing values", async () => {
@@ -605,5 +718,32 @@ describe("whole setup, then the router", () => {
     expect((await drive(router.sizes())).map((s) => s.id)).toEqual(["small", "medium", "large"]);
     expect(fake.rateLimitViolations).toHaveLength(0);
     expect(JSON.stringify(fake.requests.map((r) => r.body))).not.toContain(token);
+  });
+
+  it("a re-run after the first run stopped with only the app made reuses that app and creates the rest", async () => {
+    // As the owner's first real run (2026-12-18): the app exists, with no volume or machine, and Fly no longer knows the
+    // create's Idempotency-Key. Either spelling of the organization in Fly's answer.
+    for (const answered of ["owner-org", "personal"]) {
+      const fake = new FakeFly();
+      fake.addToken({ value: ORG_TOKEN, orgSlug: "owner-org", orgName: "Owner" });
+      fake.addApp("lunafold-rerun1", "owner-org");
+      fake.orgSlugAnswers.set("owner-org", answered);
+      const bound = new FlyProvider({ token: ORG_TOKEN, plan: "free", app: "lunafold-rerun1", fetch: fake.fetch });
+      expect(await drive(bound.findMachine())).toBeNull();
+      const provider = new FlyProvider({ token: ORG_TOKEN, plan: "free", fetch: fake.fetch });
+      expect(await drive(provider.createApp({ orgSlug: "owner-org", name: "lunafold-rerun1" }))).toEqual({ appName: "lunafold-rerun1" });
+      const { volumeId } = await drive(provider.createVolume({ region: "sjc", sizeGb: DEFAULTS.flyFreeVolumeMaxGb }));
+      const { machineId } = await drive(
+        provider.createMachine({ region: "sjc", size: "small", image: IMAGE, env: { LUNAFOLD_ROUTER_URL: ROUTER }, volumeId }),
+      );
+      const { token } = await drive(provider.mintDeployToken({ expiryHours: DEFAULTS.flyTokenExpiryHours }));
+      const router = new FlyProvider({ token, app: "lunafold-rerun1", machineId, plan: "free", fetch: fake.fetch });
+      expect((await drive(router.status())).state).toBe("stopped");
+      const { version } = await drive(provider.setSecrets({ LUNAFOLD_MACHINE_TOKEN: MACHINE_TOKEN, CLAUDE_CODE_OAUTH_TOKEN: OAUTH }));
+      await drive(provider.updateForSecrets(version, IMAGE));
+      expect([...fake.apps.keys()]).toEqual(["lunafold-rerun1"]);
+      expect(fake.machine("lunafold-rerun1", machineId)).toMatchObject({ region: "sjc", minSecretsVersion: version });
+      expect(fake.rateLimitViolations).toHaveLength(0);
+    }
   });
 });

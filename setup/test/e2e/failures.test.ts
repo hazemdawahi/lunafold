@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULTS } from "../../src/contract.ts";
+import { DEFAULTS, ProviderError } from "../../src/contract.ts";
 import { ApiError } from "../../src/errors.ts";
 import { CLAUDE_TOKEN, FLY_TOKEN, FOLDER, HOME, TMP, World, freshFlyAnswers } from "../helpers/world.ts";
 
@@ -272,6 +272,61 @@ describe("Fly failures", () => {
     await expect(w.init()).rejects.toMatchObject({ code: "fly_wrong_org" });
     expect(fly()).toEqual(before);
     for (const t of [FLY_TOKEN, "fm2_other_org_token_xx"]) expect(w.fs.allText()).not.toContain(t);
+  });
+
+  it("gives the router its deploy token with the FlyV1 scheme when Fly answers it without one", async () => {
+    const w = freshFlyAnswers(new World());
+    w.fly.deployTokenWithoutScheme = true;
+    await w.init();
+    const { app } = w.flyApp();
+    expect(app.deployTokens[0]?.token).toMatch(/^FlyV1 fm2_/);
+    expect(w.worker().secrets.FLY_API_TOKEN).toBe(app.deployTokens[0]?.token);
+  });
+
+  it("never stores a deploy token Fly refuses to the router's read; the re-run mints one that works", async () => {
+    const w = freshFlyAnswers(new World());
+    w.fly.deployTokensRefused = true;
+    const err = await w.init().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toMatchObject({ code: "fly_deploy_token_refused", message: expect.stringContaining("(HTTP 401)") });
+    expect(w.cf.workers.size).toBe(0);
+    w.fly.deployTokensRefused = false;
+    await w.init();
+    const { app } = w.flyApp();
+    expect(app.deployTokens).toHaveLength(2);
+    expect(w.worker().secrets.FLY_API_TOKEN).toBe(app.deployTokens[1]?.token);
+  });
+
+  it("a run that stopped after making the app (its volume call got 404) reuses that app, plan and region on the re-run", async () => {
+    const w = freshFlyAnswers(new World());
+    w.prompt.on(/Which Fly plan/, "free").on(/^Fly region/, "fra");
+    const orig = w.fly.provider.bind(w.fly);
+    let failVolume = true;
+    w.fly.provider = (c) => {
+      const p = orig(c);
+      return {
+        ...p,
+        createVolume: async (o) => {
+          if (!failVolume) return p.createVolume(o);
+          failVolume = false;
+          throw new ProviderError("machine_not_found", "create the volume: the app or machine does not exist (HTTP 404): app not found");
+        },
+      };
+    };
+    await expect(w.init()).rejects.toMatchObject({ code: "machine_not_found" });
+    const { name } = w.flyApp();
+    expect(w.state().fly).toMatchObject({ app: name, plan: "free", region: "fra" });
+    w.prompt.on(/Which Fly plan|^Fly region/, () => {
+      throw new Error("asked again");
+    });
+    await w.init();
+    const { app } = w.flyApp();
+    expect([...w.fly.apps.keys()]).toEqual([name]);
+    expect(app.volumes).toMatchObject([{ region: "fra", sizeGb: DEFAULTS.flyFreeVolumeMaxGb }]);
+    expect(app.machines).toHaveLength(1);
+    expect(w.worker().secrets.FLY_API_TOKEN).toBe(app.deployTokens[0]?.token);
   });
 });
 

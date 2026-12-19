@@ -24,6 +24,13 @@ const flyCall = <T>(ctx: Ctx, fn: () => Promise<T>): Promise<T> => withRetry(ctx
 export const volumeSizeGb = (plan: Plan): number =>
   plan === "free" ? Math.min(DEFAULTS.flyVolumeSizeGb, DEFAULTS.flyFreeVolumeMaxGb) : DEFAULTS.flyVolumeSizeGb;
 
+/**
+ * A Fly token as the `Authorization` value FlyProvider sends verbatim (machine.md §3.1): one without a scheme gets
+ * `FlyV1 ` when it is a macaroon (fm1_, fm2_), else `Bearer `.
+ */
+const withFlyScheme = (token: string): string =>
+  /^(FlyV1|Bearer) /i.test(token) ? token : /^fm[12][a-z]?_/.test(token) ? `FlyV1 ${token}` : `Bearer ${token}`;
+
 const TOKEN_QUESTION = "Setup needs a Fly organization token for a few minutes (it is never stored).";
 const WITH_FLYCTL: Choice<"flyctl"> = { value: "flyctl", label: "Create one with flyctl (you are logged in to fly)" };
 const SIGN_IN: Choice<"login"> = { value: "login", label: "Sign in to Fly in the browser" };
@@ -41,9 +48,11 @@ async function obtainFlyToken(ctx: Ctx, expiryHours: number = DEFAULTS.setupFlyO
   const minted = ctx.dryRun || !io.prompt.interactive ? await flyctlTokenAsBefore(ctx, expiryHours) : await flyctlToken(ctx, expiryHours);
   session.flyToken =
     minted ??
-    (await io.prompt.secret("Fly organization token", {
-      validate: (v) => (v.length >= 20 && !/[\r\n]/.test(v) ? null : "that does not look like a Fly token"),
-    }));
+    withFlyScheme(
+      await io.prompt.secret("Fly organization token", {
+        validate: (v) => (v.length >= 20 && !/[\r\n]/.test(v) ? null : "that does not look like a Fly token"),
+      }),
+    );
   return session.flyToken;
 }
 
@@ -376,8 +385,31 @@ export async function flyResources(ctx: Ctx): Promise<void> {
   await persist(ctx);
 
   if (mintsDeployToken) {
-    const { token: deployToken } = await flyCall(ctx, () => fly.mintDeployToken({ expiryHours: DEFAULTS.flyTokenExpiryHours }));
+    const { token: minted } = await flyCall(ctx, () => fly.mintDeployToken({ expiryHours: DEFAULTS.flyTokenExpiryHours }));
+    const deployToken = withFlyScheme(minted);
+    await checkRouterToken(ctx, f, deployToken);
     session.flyDeployToken = { token: deployToken, expiresAt: io.clock.now() + DEFAULTS.flyTokenExpiryHours * 3600_000 };
+  }
+}
+
+/**
+ * The router's FLY_API_TOKEN, before it is stored: one read the router makes with it (the machine's status). Fly's
+ * answers can differ from its spec, so a token Fly refuses (401, 403) stops setup here, not the router's first start.
+ */
+async function checkRouterToken(ctx: Ctx, f: FlyState, token: string): Promise<void> {
+  const router = ctx.io.fly({ token, plan: f.plan, app: need(f.app, "Fly app"), machineId: need(f.machineId, "Fly machine id") });
+  try {
+    await flyCall(ctx, () => router.status());
+  } catch (e) {
+    if (!isCode(e, "provider_auth_failed")) throw e;
+    const status = (e as ProviderError).providerStatus;
+    const refused = `Fly refused the deploy token setup made for the router${status === undefined ? "" : ` (HTTP ${status})`}`;
+    throw new SetupError(
+      "fly_deploy_token_refused",
+      `${refused}, so the router could not start or stop the machine with it; setup did not store it.`,
+      "Run setup again to make another.",
+      { cause: e },
+    );
   }
 }
 

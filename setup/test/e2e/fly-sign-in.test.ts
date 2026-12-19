@@ -203,6 +203,20 @@ describe("the Fly token at a terminal", () => {
     expect(stayAsked(own)).toEqual([]);
   });
 
+  it("a pasted token without its scheme gets FlyV1 (a macaroon) or Bearer (another token)", async () => {
+    for (const [pasted, header] of [
+      ["fm2_pasted_org_token_xx", "FlyV1 fm2_pasted_org_token_xx"],
+      ["0123456789abcdef0123456789abcdef", "Bearer 0123456789abcdef0123456789abcdef"],
+    ] as const) {
+      const w = fresh();
+      w.fly.orgTokens.set(header, "personal");
+      w.prompt.on(/^Fly organization token$/, pasted);
+      await w.init();
+      expect(w.prompt.asked).toContain(PASTE_PROMPT);
+      expect(w.flyApp().app.machines).toHaveLength(1);
+    }
+  });
+
   it("a failed install says so, then the owner pastes a token", async () => {
     const w = fresh((x) => {
       x.brewAvailable = true;

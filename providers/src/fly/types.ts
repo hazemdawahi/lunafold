@@ -37,6 +37,7 @@ export interface FlyMachine {
   region?: string;
   version?: string;
   updated_at?: string;
+  /** Absent while the machine's host is unreachable (Fly sends null); `incomplete_config` is never read. */
   config?: FlyMachineConfig;
   events?: FlyMachineEvent[];
 }
@@ -53,6 +54,8 @@ export function asMachine(body: unknown, what: string): FlyMachine {
   if (!isObject(body) || typeof body.id !== "string" || typeof body.state !== "string") {
     throw malformed(what, "expected a Machine with id and state");
   }
+  // Spec, Machine.config: null when the host is not reachable (`host_status` is not `ok`), the same as no config.
+  if (body.config === null) delete body.config;
   const m = body as unknown as FlyMachine;
   if (m.events !== undefined && !Array.isArray(m.events)) throw malformed(what, "events is not a list");
   if (m.config !== undefined && !isObject(m.config)) throw malformed(what, "config is not an object");

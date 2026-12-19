@@ -61,7 +61,8 @@ describe("status", () => {
     ["launch_failed", "failed"],
     ["destroying", "destroyed"],
     ["destroyed", "destroyed"],
-    ["replaced", "unknown"],
+    ["replaced", "starting"],
+    ["migrated", "starting"],
     ["something_new", "unknown"],
   ];
   it.each(table)("maps Fly state %s to %s (machine.md §3.2)", async (flyState, state) => {
@@ -263,6 +264,18 @@ describe("failure codes (machine.md §3.4)", () => {
     expect(err.retryable).toBe(true);
   });
 
+  it("a lease answer 412 (the machine or its lease changed during acquisition) is machine_lease_conflict, like 409", async () => {
+    const { provider, fake } = world();
+    fake.leaseChanges = 1;
+    const err = await failure(provider.resize("medium"));
+    expect(err.code).toBe("machine_lease_conflict");
+    expect(err.retryable).toBe(true);
+    expect(err.providerStatus).toBe(412);
+    expect(fake.calls("update")).toHaveLength(0);
+    await drive(provider.resize("medium"));
+    expect(fake.calls("update")).toHaveLength(1);
+  });
+
   it("a lease held by someone else stops a stop too, without a retry", async () => {
     const { provider, fake, m } = world({ state: "started" });
     m.lease = { nonce: "someone-else", expiresAt: T0 + 60_000 };
@@ -346,6 +359,20 @@ describe("start", () => {
     expect(err.retryable).toBe(true);
     expect(elapsed()).toBe(DEFAULTS.machineStartTimeoutMs);
     expect(fake.calls("wait").map((r) => r.query.timeout)).toEqual(["60", "30"]);
+  });
+
+  it("takes a 4xx wait answer whose error starts with deadline_exceeded for a wait timeout, like 408", async () => {
+    const { provider, fake } = world({ boot: { bootMs: 75_000, outcome: "run" } });
+    fake.waitTimeoutStatus = 400;
+    await drive(provider.start());
+    expect(fake.calls("wait").map((r) => r.query.timeout)).toEqual(["60", "30"]);
+    expect(elapsed()).toBe(75_000);
+  });
+
+  it("fails on any other 400 from wait", async () => {
+    const { provider, fake } = world();
+    fake.inject("wait", { status: 400, body: { error: "machine version mismatch" } });
+    expect((await failure(provider.start())).code).toBe("provider_error");
   });
 
   it("abandons a hung connection at the deadline", async () => {
@@ -564,6 +591,44 @@ describe("resize", () => {
     expect(err.message).toContain(FLY_PAID_PLAN_REASON);
     await expect(provider.resize("huge" as never)).rejects.toBeInstanceOf(RangeError);
     expect(fake.requests).toHaveLength(0);
+  });
+});
+
+describe("a machine whose host is unreachable (spec: config null, host_status not ok)", () => {
+  const image = "ghcr.io/hazemdawahi/lunafold-machine:0.1.1@sha256:" + "b".repeat(64);
+
+  it("reads its status without size or image", async () => {
+    const { provider, fake } = world({ region: "lhr" });
+    fake.hostUnreachable = true;
+    const s = await drive(provider.status());
+    expect([s.state, s.region, s.size, s.image]).toEqual(["stopped", "lhr", null, null]);
+  });
+
+  it("finds it without image or volume", async () => {
+    const { provider, fake, m } = world();
+    fake.hostUnreachable = true;
+    expect(await drive(provider.findMachine())).toEqual({ machineId: m.id, region: "iad", image: null, volumeId: null, state: "stopped" });
+  });
+
+  it("starts it", async () => {
+    const { provider, fake, m } = world();
+    fake.hostUnreachable = true;
+    await drive(provider.start());
+    expect(m.state).toBe("started");
+  });
+
+  it("sends no update without its config (never null or incomplete_config): provider_unavailable, lease released", async () => {
+    const updates = [(p: FlyProvider) => p.resize("medium"), (p: FlyProvider) => p.updateImage(image), (p: FlyProvider) => p.updateForSecrets(1, image)];
+    for (const update of updates) {
+      const { provider, fake, m } = world();
+      fake.hostUnreachable = true;
+      const err = await failure(update(provider));
+      expect(err.code).toBe("provider_unavailable");
+      expect(err.retryable).toBe(true);
+      expect(err.message).toContain("host is not reachable");
+      expect(fake.calls("update")).toHaveLength(0);
+      expect(m.lease).toBeUndefined();
+    }
   });
 });
 

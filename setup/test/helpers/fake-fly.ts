@@ -59,6 +59,10 @@ export class FakeFly {
   calls: string[] = [];
   /** What `start()` throws, when set. */
   startError: ProviderError | null = null;
+  /** Deploy tokens come without their `FlyV1 ` scheme (the spec says they have it); Fly accepts them only with it. */
+  deployTokenWithoutScheme = false;
+  /** Fly refuses the deploy tokens it mints (HTTP 401). */
+  deployTokensRefused = false;
   private seq = 0;
 
   provider(config: FlyProviderConfig): SetupFly {
@@ -74,6 +78,11 @@ export class FakeFly {
     const app = (what: string): FakeApp => {
       if (appName === undefined) throw new ProviderError("machine_not_found", `${what}: no Fly app is configured; create it first`);
       const a = fake.apps.get(appName);
+      // A deploy token (the router's FLY_API_TOKEN) works for its own app, sent as minted, with its scheme.
+      if (a !== undefined && a.deployTokens.some((t) => t.token === config.token)) {
+        if (fake.deployTokensRefused) throw new ProviderError("provider_auth_failed", "Fly rejected the token (HTTP 401)", { providerStatus: 401 });
+        return a;
+      }
       if (a === undefined || a.org !== org()) throw new ProviderError("machine_not_found", `${what}: the app or machine does not exist (HTTP 404)`);
       return a;
     };
@@ -225,7 +234,7 @@ export class FakeFly {
         const a = app("mint the deploy token");
         const token = `FlyV1 fm2_deploy${++fake.seq}`;
         a.deployTokens.push({ token, expiryHours });
-        return { token };
+        return { token: fake.deployTokenWithoutScheme ? token.slice("FlyV1 ".length) : token };
       },
       async destroy() {
         log("destroy");
