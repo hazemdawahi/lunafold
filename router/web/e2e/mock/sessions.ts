@@ -92,9 +92,11 @@ function moveToLaptop(st: State, viewers: Viewers, s: Detail): void {
     emit(st, viewers, s.sessionId, "acp.update", `sys:${uuid}`, { update: { sessionUpdate: "notice", severity: "info", title: "Interrupted", description: marker }, source: "transcript", promptId: null, recordUuid: uuid, truncated: null });
   }
   const epoch = s.epoch + 1;
+  const laptop = "dev_01m2h6rpe8nq3q1hhw4qwhkr9d";
   const from = { deviceId: s.lastHolderDeviceId ?? "dev_01m3f0e8y8fyaaajtar921sh8d", where: "cloud" };
-  emit(st, viewers, s.sessionId, "handoff", `handoff:${epoch}`, { from, to: { deviceId: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", where: "laptop" }, epoch, reason: "bring_back", continued: turn !== null });
-  changed(st, viewers, s, { state: "idle", where: "laptop", epoch, lastHolderDeviceId: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", currentTurn: null } as Partial<Detail>);
+  emit(st, viewers, s.sessionId, "handoff", `handoff:${epoch}`, { from, to: { deviceId: laptop, where: "laptop" }, epoch, reason: "bring_back", continued: turn !== null });
+  const lease = s.lease ? { ...s.lease, holderDeviceId: laptop, epoch, status: "active", grantedAt: Date.now(), expiresAt: Date.now() + 60_000 } : null;
+  changed(st, viewers, s, { state: "idle", where: "laptop", epoch, lease, lastHolderDeviceId: laptop, currentTurn: null, canSwitchToLaptop: undefined, switchAtTurnEnd: undefined } as Partial<Detail>);
   if (!turn) return;
   const permission = asked ? " A permission request you made was cancelled; ask again if you still need it." : "";
   const text = `Lunafold moved this session from the cloud machine to your laptop while you were working, and your last turn was interrupted.${permission} Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly.`;
@@ -103,6 +105,12 @@ function moveToLaptop(st: State, viewers: Viewers, s: Detail): void {
 
 function endTurn(st: State, viewers: Viewers, s: Detail, turnId: string, stopReason: string): void {
   emit(st, viewers, s.sessionId, "turn.ended", `turn:${turnId}:end`, { turnId, stopReason, error: null });
+  if (s.switchAtTurnEnd === true) {
+    // A switch waited for this reply (files-api.md §10.7): the session moves now, with no continuation.
+    changed(st, viewers, s, { state: "handoff", currentTurn: null, lastActivityAt: Date.now() } as Partial<Detail>);
+    later(600, () => moveToLaptop(st, viewers, s));
+    return;
+  }
   changed(st, viewers, s, { state: "idle", currentTurn: null, lastActivityAt: Date.now() } as Partial<Detail>);
   const next = s.queue?.[0];
   if (next) {
@@ -302,8 +310,16 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     return ok({ sent: true }, 202);
   }
   if (sub === "bring-back" && r.method === "POST") {
-    if (s.where !== "cloud") return ok({ changed: false });
-    changed(st, viewers, s, { state: "handoff" });
+    // "Switch to laptop" (files-api.md §10.7): now cuts a running reply; turn_end lets it finish first.
+    const when = body.when ?? "now";
+    if (when !== "now" && when !== "turn_end") fail(422, "invalid_request", { field: "when", reason: "enum" });
+    if (s.where !== "cloud" || (s.canSwitchToLaptop !== true && s.switchAtTurnEnd !== true)) return ok({ changed: false });
+    const lease = s.lease ? { ...s.lease, status: "revoking" } : null;
+    if (when === "turn_end" && s.currentTurn !== null) {
+      changed(st, viewers, s, { state: "handoff", lease, canSwitchToLaptop: undefined, switchAtTurnEnd: true } as Partial<Detail>);
+      return ok({ session: summary(s) }, 202);
+    }
+    changed(st, viewers, s, { state: "handoff", lease, canSwitchToLaptop: undefined, switchAtTurnEnd: undefined } as Partial<Detail>);
     later(800, () => moveToLaptop(st, viewers, s));
     return ok({ session: summary(s) }, 202);
   }

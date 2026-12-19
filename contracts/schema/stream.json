@@ -243,7 +243,9 @@
         "createdFrom": { "anyOf": [ { "$ref": "common.json#/$defs/SessionRequestId" }, { "type": "null" } ] },
         "usage": { "anyOf": [ { "$ref": "#/$defs/SessionUsage" }, { "type": "null" } ] },
         "agentModeId": { "type": ["string", "null"] },
-        "registeredByDeviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "device whose session.register created the session; absent for sessions created with session.create (modes.md §5.3 rule c)" }
+        "registeredByDeviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "device whose session.register created the session; absent for sessions created with session.create (modes.md §5.3 rule c)" },
+        "canSwitchToLaptop": { "type": "boolean", "description": "the session stays on the cloud machine and a bring-back (Switch to laptop) would move it to its present home laptop now (modes.md §4.1, D-129); absent means false" },
+        "switchAtTurnEnd": { "type": "boolean", "description": "a move to the laptop waits for the running reply to end: a pending turn_end revoke with reason bring_back or return_to_laptop (modes.md §4.1); absent means false" }
       },
       "allOf": [
         { "if": { "properties": { "state": { "const": "paused" } }, "required": ["state"] }, "then": { "properties": { "pausedReason": { "$ref": "#/$defs/PausedReason" } } } },

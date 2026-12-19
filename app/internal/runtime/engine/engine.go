@@ -94,6 +94,9 @@ type Deps struct {
 	// HolderOf names the device that took a session (wrapper lease_lost banner): kind "" when none
 	// did (laptop mode, D-128); nil: the banner names the cloud machine.
 	HolderOf func(ctx context.Context, sessionID string) (contract.DeviceKind, string)
+	// Sessions lists the router's sessions (GET /v1/sessions): OfferSwitches asks the terminals of
+	// those that stay on the cloud machine whether to switch them to this laptop; nil: never asked.
+	Sessions func(ctx context.Context) ([]contract.SessionSummary, error)
 	// Warnings are this device's own warnings for device.status (mirror_unavailable, …); nil: none.
 	Warnings func() []contract.Warning
 	// AgentWarnings are added to the agent's auth status (claude_version_skew); nil: none.

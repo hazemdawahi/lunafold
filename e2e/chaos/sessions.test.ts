@@ -154,6 +154,24 @@ async function waitTurn(w: World, sid: string, promptId: string, deviceId: strin
   );
 }
 
+/**
+ * D-129 (modes.md §4.1): a session the machine ran stays there when the laptop is back; the phone's "Switch to laptop"
+ * moves it (handoff.md §6).
+ */
+async function switchToLaptop(w: World, sid: string, when: "now" | "turn_end" = "turn_end"): Promise<void> {
+  await waitFor(
+    "the session stays on the machine and offers Switch to laptop",
+    async (seen) => {
+      const ss = await w.s.phone.session(sid);
+      seen.value = ss;
+      return ss.canSwitchToLaptop === true && ss.where === "cloud" ? true : undefined;
+    },
+    { timeoutMs: 60_000 },
+  );
+  const res = await w.s.phone.switchToLaptop(sid, when);
+  expect(res.status, "Switch to laptop is accepted").toBe(202);
+}
+
 async function routerHas(w: World, path: string, text: string): Promise<boolean> {
   const t = await w.s.phone.tree(w.s.spaceNs);
   if (!t.has(path)) return false;
@@ -529,7 +547,8 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
       console.info(`[chaos] S1a: the laptop self-fenced: ${String(log.includes(`"msg":"lease self-fenced","component":"leases","sessionId":"${sid}"`))}`);
     });
 
-    await step("S1a: the next prompt runs on the laptop and sees the machine's version", "auto mode return (modes.md §4); A2 materialize; A1", async () => {
+    await step("S1a: the session stays on the machine; Switch to laptop, and the next prompt runs on the laptop and sees the machine's version", "modes.md §4.1 (D-129), handoff.md §6; A2 materialize; A1", async () => {
+      await switchToLaptop(x, sid);
       await runPrompt(x, sid, `fake:read ${shared}\nfake:ls s1a\nfake:echo back on the laptop`, x.laptopId, "the session runs on the laptop again", 120_000);
       const lt = findTranscript(laptop.claudeConfigDir, sid) as string;
       expect(lastRead(lt, shared)?.result).toBe("v2 from the machine");
@@ -611,12 +630,13 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
       expectContext(lastContext(mt()), onLaptop, "the machine");
     });
 
-    await step("S2a: compact on the machine; the laptop wakes and takes the session back with the same context", "handoff.md §5; A2 return", async () => {
+    await step("S2a: compact on the machine; the laptop wakes, Switch to laptop takes the session back with the same context", "modes.md §4.1 (D-129), handoff.md §6; A2 return", async () => {
       await runPrompt(x, sid, "fake:compact\nfake:echo s2 compacted on the machine", x.machineId, "the machine's compaction turn");
       await runPrompt(x, sid, "fake:echo s2 after the second compaction", x.machineId, "a turn after it");
       const onMachine = expectedContext(mt());
       expect(contextLabels(onMachine).slice(0, 2)).toEqual(["boundary", "summary"]);
       await wakeLaptop();
+      await switchToLaptop(x, sid);
       await runPrompt(x, sid, "fake:context", x.laptopId, "the laptop ran fake:context", 120_000);
       expectContext(lastContext(lt()), onMachine, "the laptop");
       await viewerHasAll(x, sid);
@@ -659,9 +679,10 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
       expect(rendered.some((e) => e.eventKey === `compact:${boundary}`), "the phone still shows the abandoned compaction").toBe(false);
     });
 
-    await step("S2b: the laptop wakes and takes it back; its divergent tail is a conflict branch, the context matches", "handoff.md §2.2 A3; state.md §13.4", async () => {
+    await step("S2b: the laptop wakes and Switch to laptop takes it back; its divergent tail is a conflict branch, the context matches", "modes.md §4.1 (D-129); handoff.md §2.2 A3, §6; state.md §13.4", async () => {
       const onMachine = expectedContext(mt2());
       await wakeLaptop();
+      await switchToLaptop(x, sid2);
       await runPrompt(x, sid2, "fake:context", x.laptopId, "the laptop ran fake:context", 120_000);
       expectContext(lastContext(lt2()), onMachine, "the laptop after the cut compaction");
       await viewerHasAll(x, sid2);
@@ -672,7 +693,7 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
     });
   });
 
-  it("S1b: the machine frozen mid-turn; bring back now; the machine thawed after the laptop took the session", async () => {
+  it("S1b: the machine frozen mid-turn; Switch to laptop now; the machine thawed after the laptop took the session", async () => {
     const x = await W();
     const s = x.s;
     const laptop = laptopOf(x);
@@ -692,7 +713,7 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
     let frozen: Frozen | null = null;
     let machineAgents: Proc[] = [];
     try {
-      await step("S1b: proven point: the machine runs a long turn (its first file in the router), the laptop wakes", "handoff.md §3, §5 (turn_end return)", async () => {
+      await step("S1b: proven point: the machine runs a long turn (its first file in the router), the laptop wakes, the session stays on the machine", "handoff.md §3; modes.md §4.1 (D-129)", async () => {
         const agentsBefore = new Set(agentsOf(provider.current).map((p) => p.pid));
         await laptop.control.power("will_sleep");
         await laptop.control.network(false);
@@ -713,16 +734,20 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
         await laptop.control.network(true);
         await laptop.waitConnected();
         await waitFor("laptop presence online", async () => ((await presence(x, x.laptopId)) === "online" ? true : undefined), { timeoutMs: 60_000 });
-        // modes.md §2 (line 55): a lease being revoked at turn end shows as `handoff` while the machine's turn runs.
-        const ss = await s.phone.session(sid);
+        // D-129 (modes.md §4.1): the machine ran the session, so it stays there with the laptop back; nothing revokes it.
+        const ss = await waitFor("the session stays on the machine and offers Switch to laptop", async (seen) => {
+          const cur = await s.phone.session(sid);
+          seen.value = cur;
+          return cur.canSwitchToLaptop === true ? cur : undefined;
+        }, { timeoutMs: 30_000 });
         expect(ss.runnerDeviceId, "the machine still holds the lease").toBe(x.machineId);
-        expect(["running", "handoff"], `session state ${ss.state}`).toContain(ss.state);
-        expect(turnOf(await s.phone.allEvents(sid), longPrompt).ended, "the machine's turn still runs (auto returns at turn end)").toEqual([]);
+        expect([ss.state, (ss.lease as { status?: string } | null)?.status], "the reply runs on, no revoke").toEqual(["running", "active"]);
+        expect(turnOf(await s.phone.allEvents(sid), longPrompt).ended, "the machine's turn still runs").toEqual([]);
       });
 
       frozen = freeze(provider.current);
-      await step("S1b: bring back now while the machine is frozen: the revoke deadline passes, the laptop continues", "handoff.md §6; modes.md §5.6 (revokeDeadlineMs), §5.5", async () => {
-        const res = await s.phone.web<{ session?: unknown }>("POST", `/v1/sessions/${encodeURIComponent(sid)}/bring-back`, {}, [200, 202]);
+      await step("S1b: Switch to laptop now while the machine is frozen: the revoke deadline passes, the laptop continues", "handoff.md §6 (bring-back when: now); modes.md §5.6 (revokeDeadlineMs), §5.5", async () => {
+        const res = await s.phone.switchToLaptop(sid, "now");
         expect(res.status).toBe(202);
         await waitFor("turn.ended {lease_lost} for the machine's epoch", async (seen) => {
           const ends = leaseLostEnds(await s.phone.allEvents(sid));
@@ -735,7 +760,7 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
           return ss.state === "idle" && ss.where === "laptop" && ss.lastHolderDeviceId === x.laptopId ? true : undefined;
         }, { timeoutMs: 90_000 });
         const events = await s.phone.allEvents(sid);
-        expect(eventsOf(events, "handoff").at(-1)?.data).toMatchObject({ from: { deviceId: x.machineId }, to: { deviceId: x.laptopId, where: "laptop" }, continued: true });
+        expect(eventsOf(events, "handoff").at(-1)?.data).toMatchObject({ from: { deviceId: x.machineId }, to: { deviceId: x.laptopId, where: "laptop" }, reason: "bring_back", continued: true });
         expect(frozen?.thawedAt, "the machine stayed frozen").toBeNull();
         await runPrompt(x, sid, `fake:write ${shared} v2 from the laptop\nfake:echo laptop wrote shared`, x.laptopId, "the laptop's turn");
         await waitFor("v2 in the router", async () => ((await routerHas(x, shared, "v2 from the laptop")) ? true : undefined), { timeoutMs: SYNC_MS });

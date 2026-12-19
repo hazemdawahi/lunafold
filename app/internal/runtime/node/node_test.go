@@ -303,6 +303,10 @@ func TestHookDepsWiring(t *testing.T) {
 	if d.Returning == nil || d.Returning("ses_1", 3) {
 		t.Fatal("returning check not wired")
 	}
+	// D-129: the SessionEnd hook keeps a terminal that waits for the session from the cloud machine.
+	if d.Waiting == nil || d.Waiting("ses_1") != nil {
+		t.Fatal("waiting check not wired")
+	}
 	run(t, n)
 	waitWelcomed(t, n)
 	now := time.Now().UnixMilli()

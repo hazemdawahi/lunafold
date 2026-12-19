@@ -34,6 +34,11 @@ type HookDeps struct {
 	// back into the session's wrappers now: A3 owns it (the wrappers restart their claude), so the
 	// hooks neither release nor keep it. nil: never.
 	Returning func(sessionID string, epoch int64) bool
+	// Waiting is the attachment of a `lunafold claude` terminal that waits for a session to come back
+	// from the cloud machine (its claude was stopped by stop {reason: in_cloud}, D-129); nil: none.
+	// SessionEnd registers it rather than no terminal, so the router still grants the session to that
+	// terminal. nil: never.
+	Waiting func(sessionID string) *contract.RegistrationAttached
 	// Closed gives back this device's terminal lease of a session at epoch after an unwrapped claude
 	// that had it exited and no process has it open any more, as at a wrapped terminal's close: A3
 	// flushes the session first and keeps a lease a wrapper, an ACP agent, a terminal turn or a
@@ -238,7 +243,7 @@ func (h *HookHandler) sessionStart(ctx context.Context, in *hookInput) contract.
 	case contract.IsCode(err, contract.CodeLeaseHeld):
 		s.elsewhere = true
 		s.otherHolder = holderOf(err)
-		return systemMessage(GuardElsewhere(h.deviceName(s.otherHolder), in.SessionID))
+		return systemMessage(h.heldGuard(err, s.otherHolder, in.SessionID))
 	case contract.IsCode(err, contract.CodeModeForbids):
 		s.elsewhere = true
 		return systemMessage(GuardCloudMode)
@@ -375,7 +380,7 @@ func (h *HookHandler) refusal(s *hookSession, sessionID string, err error) (stri
 			s.otherHolder = holder
 		}
 		h.mu.Unlock()
-		return GuardElsewhere(h.deviceName(holder), sessionID), true
+		return h.heldGuard(err, holder, sessionID), true
 	case contract.IsCode(err, contract.CodeModeForbids):
 		return GuardCloudMode, true
 	}
@@ -417,6 +422,16 @@ func holderOf(err error) string {
 		}
 	}
 	return ""
+}
+
+// heldGuard is the guard of a lease_held refusal: the cloud machine's (holderKind machine), else
+// the elsewhere text naming the holder.
+func (h *HookHandler) heldGuard(err error, holder, sessionID string) string {
+	var e *contract.Error
+	if errors.As(err, &e) && e.Details != nil && e.Details["holderKind"] == string(contract.DeviceMachine) {
+		return GuardCloud(sessionID)
+	}
+	return GuardElsewhere(h.deviceName(holder), sessionID)
 }
 
 func (h *HookHandler) deviceName(id string) string {
@@ -510,7 +525,11 @@ func (h *HookHandler) sessionEnd(ctx context.Context, in *hookInput) {
 	inCopy := *in
 	h.enqueue(in.SessionID, func(ctx context.Context) {
 		if h.managed(ctx, &inCopy) {
-			h.register(ctx, &inCopy, nil)
+			var waiting *contract.RegistrationAttached // a terminal still waits for the session (in_cloud)
+			if h.d.Waiting != nil {
+				waiting = h.d.Waiting(inCopy.SessionID)
+			}
+			h.register(ctx, &inCopy, waiting)
 			if !wrapped {
 				h.closed(inCopy.SessionID, pid)
 			}

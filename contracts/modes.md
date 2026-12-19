@@ -8,7 +8,7 @@ in handoff.md. Timers and limits are config.md §9 names (§10 lists the ones us
 
 | Mode | Meaning | Who may run sessions |
 |---|---|---|
-| `auto` (default) | laptop when it is present, cloud machine otherwise | laptop or machine |
+| `auto` (default) | laptop when it is present, cloud machine otherwise; a session the cloud machine has run stays there until the owner switches it (§4.1) | laptop or machine |
 | `laptop` | always the laptop; sessions pause instead of using the cloud | laptops only; the machine is never started for sessions |
 | `cloud` | always the cloud machine | the machine only; prompts typed into a terminal `claude` on the laptop are blocked by the hook guard (agents.md §4.4) |
 
@@ -121,8 +121,8 @@ not an ErrorReason is sent as `internal` with `details.cause = <code>`. One exce
 
 **needsRunner(s)** is true when any of: `s.queue` non-empty; a continuation with `needed: true` is pending; a web
 `session.create` request is pending; an active lease's holder last reported `running` or `awaiting_permission`; a
-`turn_end` revoke with reason `return_to_laptop` is pending (the return must still happen after the turn, IM-12); a
-`bring_back` or `return_to_laptop` revoke ended the lease and the new grant is not made yet.
+`turn_end` revoke with reason `return_to_laptop` or `bring_back` is pending (the move must still happen after the turn,
+IM-12, D-129); a `bring_back` or `return_to_laptop` revoke ended the lease and the new grant is not made yet.
 Sessions that do not need a runner hold no lease (§5.7) and never start the machine. A machine in `draining` or
 `stopping` is not available to `machineTarget()` (CR-23).
 
@@ -130,6 +130,7 @@ Sessions that do not need a runner hold no lease (§5.7) and never start the mac
 
 ```
 mode = settings.mode; L = homeLaptop(s); M = the machine (or null)
+if staysInCloud(s): return machineTarget()                  # §4.1: auto, the flag is set and machineTarget() gives M
 if s.attached and present(L) and mode != cloud:              # a terminal on the (present) home laptop owns it
   if not s.attached.wrapped and L holds no tui lease of s: return paused(open_in_stale_terminal)   # CR-5
   return L
@@ -159,15 +160,66 @@ registration that raises it ends the upload request.
 
 | Cause | Holder busy (`running`/`awaiting_permission`) | Holder idle |
 |---|---|---|
-| auto, laptop became present while the machine holds it | revoke `when: turn_end`, reason `return_to_laptop` | revoke `when: now`, reason `return_to_laptop` |
+| auto, laptop became present while the machine holds a session that does not stay there (§4.1) | revoke `when: turn_end`, reason `return_to_laptop` | revoke `when: now`, reason `return_to_laptop` |
 | mode changed (§9) | revoke `when: now`, reason `mode_change` (turn cut, continued on the new runner) | revoke `now` |
-| owner "bring back now" | revoke `when: now`, reason `bring_back` | revoke `now` |
+| owner "Switch to laptop" (bring-back, §4.1) | revoke `when: now`, or `when: turn_end` when the owner asks for it, reason `bring_back` | revoke `now` |
 | laptop going to sleep | the laptop releases on its own (handoff.md §3) | same |
 | machine resize/stop | `device.drain` (§8) | same |
 
 The auto return is evaluated whether or not the session needs a runner: an idle session the machine holds in `auto`
-(an active lease, no revoke pending) is revoked `now` with reason `return_to_laptop` once its home laptop is present
-(handoff.md §5).
+(an active lease, no revoke pending) that does not stay there (§4.1) is revoked `now` with reason `return_to_laptop`
+once its home laptop is present (handoff.md §5). A session that stays is never returned by the router; the owner
+switches it (handoff.md §6).
+
+### 4.1 Staying on the cloud machine (D-129)
+
+A session the cloud machine has run stays there in mode `auto` until the owner switches it, since the machine may be
+working on a task there. The router keeps a per-session flag, `staysInCloud` (§5.1).
+
+- **Set**: when the machine sends a `session.state` for the session under its own lease with no revoke pending, in any
+  mode. A state sent while a revoke is pending (a Switch, a mode change) does not set it.
+- **Effect**: `staysInCloud(s)` holds in mode `auto` when the flag is set, no `session.create` is pending for the
+  session and `machineTarget()` (§4) returns the machine; a machine that is not ready counts, and the router starts it
+  when the session needs a runner (§8).
+  The desired runner is then the machine: the home laptop waking or reconnecting moves nothing (no `return_to_laptop`
+  revoke, no return grant into a terminal), a running reply finishes on the machine, prompts queued meanwhile run there,
+  and after the idle release (§5.7) the session stays where it ran (no lease, `where: cloud`); its next prompt starts
+  the machine if needed. The machine still stops by its idle exit (§8).
+- **Fallback**: when `machineTarget()` does not return the machine (start failed, own machine offline, budget reached,
+  no Claude credential, state only on a laptop), the rules of §4 apply as if the flag were not set: the present home
+  laptop runs the session, and that grant clears the flag.
+- **Cleared** by: (a) the owner's Switch (`POST /v1/sessions/{id}/bring-back`, handoff.md §6), for that session; (b)
+  the mode becoming `laptop`, for every session (§9); (c) an accepted `POST /v1/machine/stop`, for every session; (d) an
+  accepted idle exit of the runner (`presence.sleeping {reason: shutdown}` answered without `machine_busy` while the
+  machine is `ready`, §8), for every session, after which every session is evaluated again, so a session open in a
+  `lunafold claude` terminal on the awake home laptop comes back into it (`return_to_laptop`, `kind: tui`, handoff.md
+  §5); (e) any grant to a laptop. A machine crash does not clear it: the session restarts on the machine when it needs
+  a runner, and the web page says that the stopped cloud machine starts with the next prompt. Nor does the same
+  `presence.sleeping {reason: shutdown}` that the runner sends at any SIGTERM: during a drain or stop the router
+  started (the owner's resize) or from an own machine (a restart). An own machine (`idleExitS = 0`) never stops by
+  itself, so its sessions stay until they are switched or the mode becomes `laptop`. Known limit: a stop the provider
+  starts while the machine is `ready` (Fly host maintenance) sends the same message as the idle exit, so it ends every
+  stay too; the sessions then follow auto mode, and a reply it cut continues on the awake laptop.
+- **Terminals**: a laptop's `lease.request` for a staying session that no device holds is refused with `lease_held
+  {holderDeviceId: <the machine's deviceId>, holderKind: machine}` (§6), as when the machine holds the lease. A
+  `lunafold claude` terminal asks whether to switch the session to the laptop (agents.md §4.5).
+- **Switch to laptop**: `SessionSummary.canSwitchToLaptop` (stream.md §7.1) is true while `staysInCloud(s)` holds, the
+  home laptop is present and the session has neither an error nor a sticky pause; changes of presence or mode push it.
+  The bring-back route clears the flag; with the machine holding the lease it revokes it (`bring_back`, `when: now`, or
+  `when: turn_end` when the owner asks for it and the holder is busy; on an idle session `turn_end` acts as `now`). A
+  later `when: now` replaces a pending `turn_end`. With `turn_end` the reply finishes on the machine, then the session
+  moves with no continuation; `SessionSummary.switchAtTurnEnd` is true while a `turn_end` revoke with reason
+  `bring_back` or `return_to_laptop` is pending. §4 and the evaluation treat a pending `bring_back` `turn_end` like a
+  `return_to_laptop` one: it makes the session need a runner, and if the laptop leaves before the reply ends (the
+  holder is the desired runner again) the router sends `lease.revoke_cancel` and sets the flag again at once, so the
+  Mac waking again during that reply moves nothing. Without a lease the next grant carries reason `bring_back`. A
+  `turn_end` switch also waits for a reply the machine has been given or has started but not yet reported as
+  `running` (a prompt `delivering`, a `turn.started` without its `turn.ended`).
+- A grant made while a Switch or a return is pending that goes to the machine after all (the laptop left meanwhile)
+  carries the reason it would have had otherwise (`handoff`, `prompt`, ...), not `bring_back` or `return_to_laptop`.
+  When the session needs no runner apart from that pending move (no queue, no continuation, no reply), the router
+  drops the move instead and neither starts nor grants the machine for it; a dropped Switch sets the flag again in mode
+  `auto`.
 
 ## 5. Leases and epochs
 
@@ -177,7 +229,8 @@ Per session: `lease` = {`holderDeviceId`, `epoch`, `kind`, `status`, `grantedAt`
 `when`, `sentAt`}|null} or null; `epoch` (integer, 0 before the first grant, never decreases); `lastHolderDeviceId`
 (the last device whose grant became `active`); `pendingContinuation` (Continuation|null); `resumeFrom` (ResumeFrom|null);
 `holderReported` (the holder sent `session.state` in this epoch); `holderInstanceId` (the `hello.instanceId` of the
-connection that acked the grant, CR-4); `registeredByDeviceId` (§5.3 rule c). Every deadline (`expiresAt`,
+connection that acked the grant, CR-4); `registeredByDeviceId` (§5.3 rule c); `staysInCloud` (§4.1; absent in
+records older than D-129 means false). Every deadline (`expiresAt`,
 revoke deadline, grant-ack deadline, machine start deadline, guard expiry, step-up and request expiries) is a stored
 column; the DO alarm is set to the earliest of them, never later than `presenceCheckIntervalMs` while any lease exists
 or a session needs a runner, and alarms closer than that spacing are merged (CR-27, IM-27).
@@ -317,10 +370,10 @@ and after an unwrapped `claude`'s `SessionEnd` once its process is gone and no o
 
 | `reason` | Sent by | Router decision (first match) |
 |---|---|---|
-| `tui_prompt` | laptop daemon, from the `UserPromptSubmit` hook | mode `cloud` → `mode_forbids`; lease held by another device → `lease_held`; else grant (`kind: tui`) |
+| `tui_prompt` | laptop daemon, from the `UserPromptSubmit` hook | mode `cloud` → `mode_forbids`; lease held by another device, or the session stays on the cloud machine with no lease held (§4.1, details name the machine) → `lease_held`; else grant (`kind: tui`) |
 | `tui_started` | laptop daemon, from `SessionStart` (source `startup`/`resume`) | as `tui_prompt`, but a refusal only produces a warning (the session start cannot be blocked) |
 | `local_new` | daemon or runner starting a new ACP session itself (CLI) | mode check (laptop in `cloud` mode, machine in `laptop` mode → `mode_forbids`); then grant |
-| `local_resume` | `lunafold claude --resume`, CLI resume | as `local_new`; held by another → `lease_held` |
+| `local_resume` | `lunafold claude --resume`, CLI resume | as `local_new`; held by another, or (laptops) staying on the cloud machine (§4.1) → `lease_held` |
 
 Unregistered sessions must be registered first (`session.register`); unknown → `session_not_found`. A grant through a
 request is `active` at once (the ack is the reply) and emits the `handoff` event (reason `prompt`, the GrantReason of every
@@ -386,6 +439,9 @@ takes a lease the router did not give it. Kind switches follow §5.2 item 7.
 | `failed` | owner retry (`POST /v1/machine/start`, session retry) | `starting` | reset retries |
 | any (own machine) | runner connects / disconnects | `ready` / `offline` | start/stop requests answer `409 machine_always_on` |
 
+An accepted owner stop (`POST /v1/machine/stop`) and an accepted idle exit (from `ready`) end every stay (§4.1), and
+the router evaluates every session again; a refused idle exit (`machine_busy`) keeps them, and so does `presence.sleeping
+{reason: shutdown}` in another state (the SIGTERM of a drain or stop the router started) or from an own machine.
 The runner exits by itself after `idleExitS` without leases and pending work (machine.md §1.6); own machines use
 `idleExitS = 0` (never). A runner that cannot reach the router for `idleExitS` while holding no lease also exits (no
 router contact needed, CR-22). A lost runner socket waits `wsCloseGraceMs` before the `ready` → `starting`/`stopped`
@@ -400,13 +456,14 @@ On `PUT /v1/mode` the router stores the mode, sends `settings.changed`, then for
 |---|---|---|---|
 | auto → cloud | revoke `now` (`mode_change`), continue on the machine | nothing | nothing |
 | auto → laptop | nothing | revoke `now`, continue on the laptop (or `paused(laptop_away)`) | nothing |
-| cloud → auto | — | laptop present: revoke `turn_end` (`return_to_laptop`); else nothing | nothing |
+| cloud → auto | none | a session that stays (§4.1): nothing; else laptop present: revoke `turn_end` (`return_to_laptop`); else nothing | nothing |
 | cloud → laptop | — | revoke `now`, continue on the laptop (or paused) | nothing |
 | laptop → auto | nothing; paused sessions → machine | — | nothing |
 | laptop → cloud | revoke `now`, continue on the machine | — | nothing |
 
 Paused sessions are re-evaluated with §4. Idle leases on a device that is no longer allowed are revoked `now`. The
-machine is stopped by its idle exit, not by the mode change.
+machine is stopped by its idle exit, not by the mode change. A change to `laptop` first ends every stay (§4.1); a
+change to `auto` moves no session the machine has run, so it stops no running reply.
 
 ## 10. Timers and limits used here (values in config.md §9)
 

@@ -895,3 +895,46 @@ that exits while online.
   decision shows the cloud machine for a banner without one); the lease of a plain `claude` goes back up to 5 s
   after its exit, and a `claude` that takes longer to exit keeps it, as before. Source: config.md §3; agents.md §4.1,
   §4.4; modes.md §5.7; handoff.md §10.
+
+## 26. Switch to laptop (2026-12-18)
+
+Inputs: the owner's decisions D1 to D6 for 0.1.1 "Switch to laptop": a session that moved to the cloud machine while
+the Mac slept came back by itself when the Mac woke, cutting work the machine had started.
+
+- **D-129 A session the cloud machine has run stays there until the owner switches it.** (D1) In mode `auto` a
+  session with the `staysInCloud` flag stays on the cloud machine when the Mac wakes or reconnects; nothing moves by
+  itself, and the machine still stops after `idleExitS` (10 minutes) without work. The machine's `session.state` under
+  its own lease, with no revoke pending, sets the flag. (D2) The stay ends: (a) for a session the owner switches
+  (`POST /v1/sessions/{id}/bring-back`); (b) for every session when the mode becomes `laptop`; (c) for every session
+  when `POST /v1/machine/stop` is accepted; (d) for every session when the router accepts the runner's idle exit
+  (`presence.sleeping {reason: shutdown}` without `machine_busy`, while the machine is `ready`): the router clears every
+  flag and evaluates every session, so a session open in a `lunafold claude` terminal on the awake home laptop comes
+  back into it (`tui` grant); the runner sends the same message at any SIGTERM, so in another state (the owner's
+  resize) and from an own machine (a restart; `idleExitS = 0`, it never stops by itself) it ends no stay; (e) on a
+  grant to a laptop (the fallback of D4). A machine crash does not end the stay: the session restarts on the machine
+  when it needs a runner, and only then does the page show "The cloud machine is stopped; your next prompt starts
+  it." (D3) Switching while a reply runs: the
+  bring-back body is `{when: now | turn_end}` (absent: `now`; another value is `422 invalid_request`). `turn_end` on a
+  session that is not busy acts as `now`; on a busy one the router sends `lease.revoke {reason: bring_back, when:
+  turn_end}`: the reply finishes on the machine, then the session moves with no continuation; a later `now` replaces
+  it; a reply the machine was given or started but has not reported `running` counts as busy. needsRunner and the
+  cancel rule treat it like a `turn_end` `return_to_laptop`: if the laptop leaves, the revoke is cancelled and the flag
+  is set again at once. A pending Switch whose grant goes to the machine is not labeled `bring_back`; one that alone
+  makes an idle session need a runner is dropped (the flag is set again), so it starts no machine. `SessionSummary` gets the optional `canSwitchToLaptop` and `switchAtTurnEnd`. The phone
+  offers one "Switch to laptop" (an idle session asks once and sends `turn_end`; a busy one offers "Switch when this
+  reply ends", first, and "Stop and switch now"), and while a switch waits shows "Moving to your laptop when this
+  reply ends." with "Stop and switch now". (D4) `cloud` to `auto` moves nothing; when the cloud machine cannot run a
+  staying session (start failed, own machine offline, budget reached, no Claude credential) the awake laptop runs it;
+  there is no "Switch all": laptop mode moves every session. (D5) The hook guard's texts for a staying session are
+  agents.md's (§4.4, §4.5). (D6) Every text the owner reads (web page, terminal, CLI, docs) says "Switch to laptop",
+  "reply" rather than "turn" and "cloud machine", with no em dashes.
+  **Deviation:** handoff.md §5 and modes.md §4 before this decision (in `auto` the router returned a session to the
+  present laptop at the end of its turn, or at once when idle). Why: the cloud machine may be working on a task that the
+  owner started from the phone; a return the owner did not ask for cut or moved that work. Cost: during a stay, prompts
+  from the phone or the web page run on the cloud machine, also while the Mac is awake; after a machine crash they
+  start it again; an own machine keeps its sessions until they are switched; a network drop longer than `leaseTtlMs`
+  (60 s) during a reply leaves the session in the cloud. Known limits: a stop Fly starts while the machine is `ready`
+  (host maintenance) sends the idle exit's message and ends every stay; an own machine offline for longer than
+  `wsCloseGraceMs` is D4's case, so an idle staying session open in a waiting `lunafold claude` terminal comes back
+  into it. Source: modes.md §1, §4, §4.1, §5.1, §6, §8, §9; handoff.md
+  §1, §5, §6, §7, §9, §10; stream.md §7.1; files-api.md §10.7, §16.

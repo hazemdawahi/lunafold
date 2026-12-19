@@ -10,7 +10,7 @@ import type { LocalProviderServer } from "../../src/provider-server.ts";
 import { CONFLICT_COPY, CONFLICT_WARNINGS, eventRecords, findTranscript, localTree, renderMap, sameTree, sha256, transcriptRecords, treeString, unmatchedViewerPrompts } from "../../src/scenario.ts";
 import type { Stack } from "../../src/stack.ts";
 import type { Viewer } from "../../src/viewer.ts";
-import { waitFor } from "../../src/wait.ts";
+import { sleep, waitFor } from "../../src/wait.ts";
 
 export const SYNC_MS = 60_000;
 export const HANDOFF_MS = 90_000;
@@ -42,6 +42,10 @@ export interface Summary {
   epoch: number;
   lease: LeaseView | null;
   queueLength: number;
+  /** stream.md §7.1 (D-129): the session stays on the machine and "Switch to laptop" would move it now. */
+  canSwitchToLaptop?: boolean;
+  /** stream.md §7.1 (D-129): a move to the laptop waits for the running reply to end. */
+  switchAtTurnEnd?: boolean;
 }
 
 export interface World {
@@ -126,6 +130,38 @@ export async function settled(w: World, sid: string, side: "laptop" | "cloud", t
     },
     { timeoutMs, intervalMs: 250 },
   );
+}
+
+/**
+ * D-129 (modes.md §4.1): with the laptop present again the session stays on the machine. It offers "Switch to laptop",
+ * and held for `holdMs` nothing moves it: no revoke of the machine's lease, no grant to the laptop.
+ */
+export async function staysOnMachine(w: World, sid: string, holdMs = 3_000): Promise<Summary> {
+  const ss = await waitFor(
+    `session ${sid} stays on the machine and offers Switch to laptop`,
+    async (seen) => {
+      const x = await summary(w, sid);
+      seen.value = x;
+      if (x.state === "error") throw new Error(`session ${sid} is in error: ${JSON.stringify(x)}`);
+      return x.canSwitchToLaptop === true && x.where === "cloud" && x.lastHolderDeviceId === w.machineId ? x : undefined;
+    },
+    { timeoutMs: 30_000, intervalMs: 250 },
+  );
+  const until = Date.now() + holdMs;
+  while (Date.now() < until) {
+    const x = await summary(w, sid);
+    expect([x.where, x.lastHolderDeviceId], "the session stays on the machine").toEqual(["cloud", w.machineId]);
+    expect(x.lease === null || x.lease.status === "active", `no revoke of the machine's lease: ${JSON.stringify(x.lease)}`).toBe(true);
+    await sleep(250);
+  }
+  return ss;
+}
+
+/** The owner's "Switch to laptop" (bring-back, handoff.md §6): accepted (202), then the session settles on the laptop. */
+export async function switchBack(w: World, sid: string, when: "now" | "turn_end" = "turn_end", timeoutMs = HANDOFF_MS): Promise<Summary> {
+  const res = await w.phone.switchToLaptop(sid, when);
+  expect(res.status, "Switch to laptop is accepted").toBe(202);
+  return settled(w, sid, "laptop", timeoutMs);
 }
 
 export async function newSession(w: World, name: string): Promise<string> {

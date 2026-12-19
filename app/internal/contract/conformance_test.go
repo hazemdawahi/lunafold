@@ -164,6 +164,7 @@ var registry = map[string]func() any{
 	"files-api/PromptResponse":              ctor[PromptResponse](),
 	"files-api/CancelResponse":              ctor[CancelResponse](),
 	"files-api/SessionActionResponse":       ctor[SessionActionResponse](),
+	"files-api/BringBackRequest":            ctor[BringBackRequest](),
 	"files-api/BringBackUnchangedResponse":  ctor[BringBackUnchangedResponse](),
 	"files-api/PermissionAnswerRequest":     ctor[PermissionAnswerRequest](),
 	"files-api/ElicitationAnswerRequest":    ctor[ElicitationAnswerRequest](),

@@ -42,7 +42,7 @@ after recovery (no lost or partial file, transcript once and in order on every s
 | # | Fault | Point | Expected (contract) | Invariants |
 |---|---|---|---|---|
 | N1 | laptop network off (test hook) for 5 s, shorter than `wsCloseGraceMs`/self-fence | a viewer prompt's turn runs on the laptop (`turn.started` from the laptop, its first file written, no `turn.ended`) | only delay: lease kept (modes.md §5.5), no handoff (handoff.md §9 row 4), events buffered then sent | no handoff, same epoch, no machine start; files on 3 sides; render map = laptop transcript, each event once |
-| N2 | laptop network off (test hook) longer than `leaseTtlMs`, mode auto | as N1, the turn sleeping before a last write | self-fence ≤ `leaseTtlMs − selfFenceMarginMs` (modes.md §5.5); router expiry → `turn.ended {lease_lost}`, continuation `lease_expired`, machine takes over (handoff.md §4); laptop back: `welcome.leases` without it, stops driving (handoff.md §9); next prompt returns it at turn end (§5) | the cut turn's last write never happens anywhere (one runner); files converge; events once, in order |
+| N2 | laptop network off (test hook) longer than `leaseTtlMs`, mode auto | as N1, the turn sleeping before a last write | self-fence ≤ `leaseTtlMs − selfFenceMarginMs` (modes.md §5.5); router expiry → `turn.ended {lease_lost}`, continuation `lease_expired`, machine takes over (handoff.md §4); laptop back: `welcome.leases` without it, stops driving (handoff.md §9); the session stays on the machine (D-129) until Switch to laptop, then the next prompt runs on the laptop (§6) | the cut turn's last write never happens anywhere (one runner); files converge; events once, in order |
 | N3 | RST on the laptop's connections (proxy) | turn streaming on the laptop | reconnect with backoff (stream.md §4.3), lease confirmed in `welcome.leases`, turn continues; unacked events re-sent and deduped (§8.5) | as N1 |
 | N4 | laptop's device socket half-open (proxy, no FIN/RST) | turn streaming on the laptop | daemon notices by its watchdog (`offlineAfterMs`, stream.md §3) or `ackTimeoutMs` (§4.1), reconnects before self-fence; lease kept | as N1; the old link saw no close |
 | N5 | phone's viewer socket: reset, half-open (no pong for `offlineAfterMs`), stall; a prompt whose answer is cut | turn streaming, viewer mid-turn | re-subscribe with `sinceSeq` (stream.md §4.3, §8.8) replays the gap; the prompt retried with its `idempotencyKey` is one prompt (files-api.md §1) | viewer seqs contiguous, no duplicate, equal to the router's; one `turn.started` for the prompt |
@@ -67,7 +67,7 @@ side by hash.
 | N4 | `halfOpen()`: links stay `drop`/`drop`, neither end sees a FIN or RST | the daemon reconnects ≥ 10 s later through a new link (whichever fires first: a request's `ackTimeoutMs`, close 4000, or the `offlineAfterMs` watchdog; 22-31 s seen), before the self-fence; same lease; no `duplicate_instance`; shared checks. Failed before B1 |
 | N7 | upload: a 24 MB file, `up` slowed to 4 MB/s, RST once > 4 MB went up; download: 12 MB PUT by the phone, the laptop's `down` slowed to 1.5 MB/s, RST mid-download | the router never lists a partial version (polled); the laptop never holds a partial file (hash polled every 100 ms); hashes equal |
 | N5 | the phone's viewer socket (own proxy): RST mid-turn; `down` stalled 5 s; half-open (no frame, not even a pong, for `offlineAfterMs`, then the page closes it); a prompt POST whose answer is held on its kept-alive connection, RST once the router started its turn | re-subscribe with the last contiguous seq: no gap, no duplicate; the stalled socket carries on (no new `welcome`); the retry with the same `idempotencyKey` gets the same `promptId`, one turn |
-| N2 | test hook network off mid-turn (the turn sleeps 50 s before a last write), mode auto | router `turn.ended {deviceId: router, lease_lost}`, `handoff` laptop→cloud continued, continuation turn on the machine; the laptop's last write never happens (checked 55 s after the cut); back online it holds no lease of that epoch; the next prompt runs on the laptop (handoff.md §5); shared checks on 3 sides |
+| N2 | test hook network off mid-turn (the turn sleeps 50 s before a last write), mode auto | router `turn.ended {deviceId: router, lease_lost}`, `handoff` laptop→cloud continued, continuation turn on the machine; the laptop's last write never happens (checked 55 s after the cut); back online it holds no lease of that epoch; the session stays on the machine (`canSwitchToLaptop`, D-129); after Switch to laptop the next prompt runs on the laptop (handoff.md §6); shared checks on 3 sides |
 | N6 | `reset()` of every machine link mid-stream (mode cloud) | an event the machine made after the reset reaches the router (events go only over the socket), through a new link; same lease, `end_turn` from the machine; no handoff; shared checks |
 | N8 | (a) the first runner exits 1 before `hello`; (b) the provider answers `503 provider_error` (retryable) to every `POST /start` | (a) 2 starts, the prompt runs once on the machine, the phone saw `machine_crashed`; (b) after 1 + 3 starts the machine is `failed` with `provider_error`, the session `paused(machine_start_failed)` with `queueLength` 1, nothing ran; after the fix `POST /v1/sessions/{id}/retry` runs it once |
 | N9 | app password deleted mid-PUT (2 MB at 256 KB/s, the password holding a LOCK); web logout mid-stream; device token rotated while connected; admin token rotated | the PUT is 201 with the whole file or absent; then 401; the laptop's edit of the file locked by the revoked password lands; a new password works at once; viewer closed `4401`, signed in again it resumes from its cursor (every seq once across both sockets); the old device token works until the new one is used, then 401, and the daemon reloads after a reset and syncs; the old admin token is 401 at once, the new one works |
@@ -323,3 +323,18 @@ Other suites: `go test -race -count=1 ./internal/sync/...` ok (35 s); the stall 
 Files changed by the check: `app/internal/sync/stall.go`, `storage.go`, `stall_test.go`; `e2e/chaos/network.test.ts`,
 `e2e/chaos/lib/network-checks.ts`; `e2e/src/router.ts` (additive switch). The file now has 12 tests and takes about
 5 minutes 10 s.
+
+## 0.1.1: Switch to laptop (D-129)
+
+In Auto a session the machine ran now stays on it when the laptop comes back, and `cloud → auto` moves nothing
+(contracts/modes.md §4.1). Changed in `e2e/chaos/network.test.ts` (now 13 tests):
+
+- N2: back online, the session stays on the machine (`canSwitchToLaptop`); the phone's Switch to laptop comes before
+  the prompt that runs on the laptop.
+- N10 is now N10a: after `cloud → auto` the session stays on the busy machine (lease `active`, no revoke); Switch to
+  laptop when the reply ends sends the `turn_end` revoke, and the RST hits while it is pending. The reply ends once
+  (`end_turn`) under its epoch, then the session moves: one `bring_back` handoff, `continued: false`, no continuation,
+  83-100 ms after `turn.ended` (under `leaseIdleReleaseMs / 2`).
+- N10b (new): Switch to laptop now on the busy machine, then an RST of every machine link at once. The reply is cut
+  once, one `bring_back` handoff with `continued: true`, the laptop continues it; the cut reply's last write never
+  happens; events once; files on three sides.

@@ -225,7 +225,8 @@ type WrapperHello struct {
 	Argv      []string `json:"argv"`
 	SessionID *string  `json:"sessionId"`
 	// Stopped is set by a wrapper that registers again (its daemon restarted) while a stop ended its
-	// claude: that stop's reason. The daemon asks no lease for it (config.md §3).
+	// claude: that stop's reason. The daemon asks no lease for it (config.md §3); after in_cloud the
+	// terminal still waits for its session to come back from the cloud machine.
 	Stopped string `json:"stopped,omitempty"`
 }
 
@@ -259,10 +260,14 @@ const (
 // terminal; a later restart starts it again (with reason return, one follows).
 type WrapperStopEvent struct {
 	SessionID string `json:"sessionId"`
-	Reason    string `json:"reason"` // kind_switch, lease_lost, stale, return (a restart follows)
+	// Reason: kind_switch, lease_lost, stale, return (a restart follows), in_cloud (the session stays
+	// on the cloud machine: the terminal asks whether to switch it to this laptop, D-129).
+	Reason string `json:"reason"`
 	// HolderName names the device that ran the session since this terminal had it, for the return's
 	// texts: "" when none did (they name no device); nil: the one the last lease_lost named.
 	HolderName *string `json:"holderName,omitempty"`
+	// Busy (in_cloud): the cloud machine is working on a reply of the session.
+	Busy bool `json:"busy,omitempty"`
 }
 
 // WrapperSessionEvent is the "session" event data.

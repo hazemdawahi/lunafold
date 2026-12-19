@@ -203,6 +203,25 @@ describe("cancel, bring back and retry (files-api.md §10.7)", () => {
     await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "cloud" }));
     await fails(post("bring-back"), 409, "mode_forbids");
     await ok(call("PUT", "/v1/mode", { cookie: web.cookie }, { mode: "auto" }));
+    // `when` is "now" or "turn_end" (no body or no `when`: now); anything else is a bad field.
+    const bringBack = (body: unknown) => call("POST", sessionPath(sid, "/bring-back"), { cookie: web.cookie }, body);
+    for (const when of ["later", null, 1]) expect((await fails(bringBack({ when }), 422, "invalid_request")).details).toEqual({ field: "when", reason: "enum" });
+    expect(await ok(bringBack({ when: "turn_end" }))).toEqual({ changed: false });
+    // A session that stays on the cloud machine with no lease (modes.md §4.1) is switched: 202, and the laptop is
+    // granted it with reason bring_back; the switch ends the stay.
+    const released = { needed: false, reason: "none", turnState: "idle" };
+    const resumeFrom = { agentSeq: 0, spaceSeqs: {}, transcript: null };
+    expect((await peer.request({ type: "lease.release", sessionId: sid, epoch, continuation: released, resumeFrom })).type).toBe("ack");
+    await withApp((app) => {
+      const s = app.sessions.get(sid)!;
+      s.staysInCloud = true;
+      app.sessions.store.save(s);
+    });
+    const switched = await ok(bringBack({ when: "turn_end" }), 202);
+    expect(switched.session.sessionId).toBe(sid);
+    const granted = await peer.wait((m) => m.type === "lease.granted" && m.lease.sessionId === sid, `lease.granted for ${sid}`);
+    expect(granted).toMatchObject({ reason: "bring_back", lease: { holderDeviceId: dep.laptop.device.deviceId, epoch: epoch + 1 } });
+    expect(await withApp((app) => app.sessions.get(sid)!.staysInCloud)).toBe(false);
     peer.close();
   });
 });

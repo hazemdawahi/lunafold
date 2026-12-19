@@ -112,7 +112,9 @@ func (e *Engine) OnDisconnect() { e.d.Leases.SuspendAll() }
 // writing to the space meanwhile, and those edits would be committed as the holder's.
 func (e *Engine) OnReplaced() { e.d.Leases.LoseAll() }
 
-// OnWelcome applies welcome.leases (handoff.md §9) and welcome.heads. It does not wait for replies.
+// OnWelcome applies welcome.leases (handoff.md §9) and welcome.heads, then asks the terminals of
+// sessions that stay on the cloud machine whether to switch them here (OfferSwitches: a wake or a
+// reconnect moves them no more, D-129). It does not wait for replies.
 func (e *Engine) OnWelcome(_ context.Context, w contract.DeviceWelcomeMsg) {
 	// Commits that landed while this device was away sent it no sync.head; the welcome's heads are
 	// that hint, so the namespaces pull them now (state.md §6).
@@ -143,6 +145,7 @@ func (e *Engine) OnWelcome(_ context.Context, w contract.DeviceWelcomeMsg) {
 	}()
 	e.kickRegistrations()
 	e.kickStatus()
+	e.offerSwitchesLater()
 }
 
 // ---- registrations ----

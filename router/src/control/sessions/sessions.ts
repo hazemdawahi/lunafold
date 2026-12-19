@@ -9,6 +9,7 @@ import {
   type ResumeFrom,
   type RevokeReason,
   type RunnerKind,
+  type SessionState,
   type SessionSummary,
   type Settings,
   type Where,
@@ -62,6 +63,8 @@ const GRANT_AFTER: Partial<Record<RevokeReason, GrantReason>> = {
   mode_change: "mode_change",
   return_to_laptop: "return_to_laptop",
 };
+/** Revoke and grant reasons of a move to the laptop (the owner's switch, the auto return). */
+const toLaptop = (reason: RevokeReason | GrantReason | null | undefined): boolean => reason === "bring_back" || reason === "return_to_laptop";
 
 export class Sessions {
   readonly store: SessionStore;
@@ -170,16 +173,47 @@ export class Sessions {
   }
 
   needsRunner(s: SessionRec): boolean {
+    return this.needsWork(s) || (s.request === null && toLaptop(s.nextGrantReason));
+  }
+
+  /** needsRunner() apart from the label of a pending move to the laptop (bring_back, return_to_laptop). */
+  private needsWork(s: SessionRec): boolean {
     if (s.request !== null) return s.request.state === "pending" || s.request.state === "starting";
     if (s.queue.length > 0 || s.pendingContinuation?.needed === true) return true;
-    if (s.nextGrantReason === "bring_back" || s.nextGrantReason === "return_to_laptop") return true;
     if (this.busy(s)) return true;
-    return s.lease?.revoke?.when === "turn_end" && s.lease.revoke.reason === "return_to_laptop";
+    // A move to the laptop waiting for the reply to end must still happen after it (IM-12, D-129).
+    return s.lease?.revoke?.when === "turn_end" && toLaptop(s.lease.revoke.reason);
+  }
+
+  /**
+   * modes.md §4.1 (D-129): in auto mode a session the machine ran stays there until the owner switches it, while
+   * machineTarget() gives the machine (a stopped one is started). When the machine cannot run it (start failed, own
+   * machine offline, budget reached, no credential) the 0.1.0 rules apply: the awake laptop runs it.
+   */
+  staysInCloud(s: SessionRec, at: number): boolean {
+    return s.request === null && s.staysInCloud === true && this.host.settings().mode === "auto" && this.machineTarget(s, at).kind === "device";
+  }
+
+  /** The machine a staying session waits on, for `lease_held` to a laptop's request (modes.md §6). */
+  stayHolder(s: SessionRec, at: number): StoredDevice | null {
+    if (!this.staysInCloud(s, at)) return null;
+    const d = this.machineTarget(s, at);
+    return d.kind === "device" ? d.device : null;
+  }
+
+  /** modes.md §4.1: laptop mode, the owner's machine stop and the machine's idle exit end every stay. */
+  endStays(at: number): void {
+    for (const s of this.store.list()) {
+      if (s.staysInCloud !== true) continue;
+      s.staysInCloud = false;
+      this.touch(s, at);
+    }
   }
 
   desired(s: SessionRec, at: number): Desired {
     const mode = this.host.settings().mode;
     const home = this.homeLaptop(s);
+    if (this.staysInCloud(s, at)) return this.machineTarget(s, at);
     if (s.attached !== null && mode !== "cloud") {
       const a = this.host.devices.get(s.attached.deviceId);
       if (this.present(a, at)) {
@@ -216,16 +250,19 @@ export class Sessions {
 
   derive(s: SessionRec, at: number): Derived {
     const where = this.deviceWhere(s.lease?.holderDeviceId ?? s.lastHolderDeviceId);
-    if (s.errorReason !== null) return { state: "error", pausedReason: null, where };
+    // stream.md §7.1: "Switch to laptop" would move the staying session to its present home laptop now.
+    const canSwitchToLaptop = s.errorReason === null && s.stickyPause === null && this.staysInCloud(s, at) && this.present(this.homeLaptop(s), at);
+    const out = (state: SessionState, pausedReason: PausedReason | null = null): Derived => ({ state, pausedReason, where, canSwitchToLaptop });
+    if (s.errorReason !== null) return out("error");
     if (this.needsRunner(s)) {
-      if (s.stickyPause !== null) return { state: "paused", pausedReason: s.stickyPause, where };
+      if (s.stickyPause !== null) return out("paused", s.stickyPause);
       const d = this.desired(s, at);
-      if (d.kind === "paused") return { state: "paused", pausedReason: d.reason, where };
-      if (s.lease === null || s.lease.status !== "active" || !s.holderReported) return { state: "handoff", pausedReason: null, where };
+      if (d.kind === "paused") return out("paused", d.reason);
+      if (s.lease === null || s.lease.status !== "active" || !s.holderReported) return out("handoff");
     }
-    if (s.lease !== null && s.holderReported && s.holderState === "awaiting_permission") return { state: "awaiting_permission", pausedReason: null, where };
-    if (s.lease !== null && s.holderReported && s.holderState === "running") return { state: "running", pausedReason: null, where };
-    return { state: "idle", pausedReason: null, where };
+    if (s.lease !== null && s.holderReported && s.holderState === "awaiting_permission") return out("awaiting_permission");
+    if (s.lease !== null && s.holderReported && s.holderState === "running") return out("running");
+    return out("idle");
   }
 
   /** Current heads as a ResumeFrom (modes.md §5.2 step 1). */
@@ -417,7 +454,11 @@ export class Sessions {
       s.attached = { deviceId: device.deviceId, kind: "tui", wrapped: true, since: at, pid: s.staleWrapper.pid };
       s.staleWrapper = null;
     }
-    if (device.kind === "laptop") s.homeLaptopId = device.deviceId;
+    if (device.kind === "laptop") {
+      s.homeLaptopId = device.deviceId;
+      // modes.md §4.1: a grant to a laptop (the owner's switch, or the laptop running it for the machine) ends the stay.
+      s.staysInCloud = false;
+    }
     s.nextGrantReason = null;
     s.resumeFrom ??= this.heads(s);
     this.host.db.run(
@@ -603,8 +644,9 @@ export class Sessions {
     this.touch(s, at);
   }
 
-  /** modes.md §3.2: a mode change clears `space_too_large`. */
+  /** modes.md §3.2: a mode change clears `space_too_large`; §4.1: laptop mode ends every stay on the machine. */
   onModeChange(at: number): void {
+    if (this.host.settings().mode === "laptop") this.endStays(at);
     for (const s of this.store.list()) {
       if (s.stickyPause !== "space_too_large") continue;
       s.stickyPause = null;
@@ -637,8 +679,17 @@ export class Sessions {
     if (s.errorReason !== null || s.stickyPause !== null) return;
     if (!this.needsRunner(s)) {
       // handoff.md §5, modes.md §4: in auto, an idle session the machine holds goes back once its home laptop is
-      // present (revoke now, return_to_laptop); the return grant is made although the session needs no runner.
-      if (l !== null && l.status === "active" && l.revoke === null && holder?.kind === "machine" && this.host.settings().mode === "auto" && this.present(this.homeLaptop(s), at)) {
+      // present (revoke now, return_to_laptop), unless it stays on the machine (modes.md §4.1: the machine reported a
+      // state under this lease); the return grant is made although the session needs no runner.
+      if (
+        l !== null &&
+        l.status === "active" &&
+        l.revoke === null &&
+        holder?.kind === "machine" &&
+        this.host.settings().mode === "auto" &&
+        this.present(this.homeLaptop(s), at) &&
+        !this.staysInCloud(s, at)
+      ) {
         this.revoke(s, "return_to_laptop", "now", at);
       } else if (l === null) {
         this.returnToTerminal(s, at);
@@ -648,7 +699,12 @@ export class Sessions {
     const d = this.desired(s, at);
     if (l !== null) {
       if (d.kind === "device" && d.device.deviceId === l.holderDeviceId) {
-        if (l.revoke?.when === "turn_end" && l.revoke.reason === "return_to_laptop") this.cancelRevoke(s, at);
+        // The laptop left while a move waited for the reply to end: the holder keeps the session (CR-19, D-129). On the
+        // machine it stays at once, so the Mac waking again during that reply moves nothing (modes.md §4.1).
+        if (l.revoke?.when === "turn_end" && toLaptop(l.revoke.reason)) {
+          if (holder?.kind === "machine") s.staysInCloud = true;
+          this.cancelRevoke(s, at);
+        }
         this.deliver(s, at);
         return;
       }
@@ -656,6 +712,15 @@ export class Sessions {
       if (d.kind === "device" && d.device.kind === "laptop" && holder?.kind === "machine" && this.host.settings().mode === "auto") {
         this.revoke(s, "return_to_laptop", this.busy(s) ? "turn_end" : "now", at);
       }
+      return;
+    }
+    // A move to the laptop of an idle session that the laptop left before its grant (D-129): the label alone must not
+    // start the machine or grant it there. The session stays where it ran; after a Switch it stays on the machine.
+    const laptopWanted = (d.kind === "device" && d.device.kind === "laptop") || (d.kind === "paused" && this.present(this.homeLaptop(s), at));
+    if (toLaptop(s.nextGrantReason) && !this.needsWork(s) && !laptopWanted) {
+      if (s.nextGrantReason === "bring_back" && this.host.settings().mode === "auto") s.staysInCloud = true;
+      s.nextGrantReason = null;
+      this.touch(s, at);
       return;
     }
     if (d.kind === "wait") {
@@ -670,8 +735,10 @@ export class Sessions {
       return;
     }
     if (!this.host.hub.connected(device.deviceId)) return;
+    // A move to the laptop that ends up on the machine (the laptop left) is not labeled as one (D-129).
+    const pending = device.kind === "machine" && toLaptop(s.nextGrantReason) ? null : s.nextGrantReason;
     const reason: GrantReason =
-      s.nextGrantReason ?? (s.request !== null ? "new_session" : s.pendingContinuation?.needed === true ? "handoff" : s.queue.length > 0 ? "prompt" : "handoff");
+      pending ?? (s.request !== null ? "new_session" : s.pendingContinuation?.needed === true ? "handoff" : s.queue.length > 0 ? "prompt" : "handoff");
     this.grant(s, device, reason, at, { kind: this.grantKind(s, device) });
   }
 
@@ -703,7 +770,8 @@ export class Sessions {
    * handoff.md §5: a session the machine ran last and already released (idle release, modes.md §5.7) also goes back
    * when a `lunafold claude` wrapper has it open on the laptop that is now its desired runner (present, mode `auto` or
    * `laptop`), although it needs no runner: the `tui` grant restarts `claude -r <id>` in that terminal. A session no
-   * wrapper has open stays where it is until it needs a runner.
+   * wrapper has open stays where it is until it needs a runner; so does a session that stays on the machine (its
+   * desired runner is the machine, modes.md §4.1) until its stay ends.
    */
   private returnToTerminal(s: SessionRec, at: number): void {
     if (s.request !== null || (s.attached === null && s.staleWrapper == null)) return;
@@ -782,7 +850,12 @@ export class Sessions {
       const s = this.store.get(id);
       if (s === null) continue;
       const d = this.derive(s, at);
-      const changed = s.derived === null || s.derived.state !== d.state || s.derived.pausedReason !== d.pausedReason || s.derived.where !== d.where;
+      const changed =
+        s.derived === null ||
+        s.derived.state !== d.state ||
+        s.derived.pausedReason !== d.pausedReason ||
+        s.derived.where !== d.where ||
+        s.derived.canSwitchToLaptop !== d.canSwitchToLaptop;
       if (changed) {
         s.derived = d;
         this.store.save(s);

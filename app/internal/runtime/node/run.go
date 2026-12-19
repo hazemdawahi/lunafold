@@ -150,6 +150,7 @@ func (n *Node) onSettingsChanged(_ context.Context, msg contract.Message) (any, 
 	if n.cfg.OnSettings != nil {
 		n.cfg.OnSettings(m.Settings, m.Caps)
 	}
+	n.Engine.OnSettings(m.Settings)
 	return nil, nil
 }
 

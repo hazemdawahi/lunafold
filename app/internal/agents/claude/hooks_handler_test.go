@@ -216,6 +216,30 @@ func TestHookTurnsForEveryPromptSource(t *testing.T) {
 	}
 }
 
+// The in_cloud stop ends a wrapped claude whose session stays on the cloud machine, and its terminal
+// waits for the session (D-129): that claude's SessionEnd registers the waiting terminal, not none,
+// so the router still grants the session to it on a switch.
+func TestSessionEndKeepsATerminalThatWaitsForTheSession(t *testing.T) {
+	r := newHookRig(t)
+	r.h.d.Waiting = func(sid string) *contract.RegistrationAttached {
+		if sid != testSID {
+			return nil
+		}
+		return &contract.RegistrationAttached{Kind: "tui", Wrapped: true}
+	}
+	r.call(t, "SessionEnd", map[string]any{"reason": "other"})
+	_ = r.h.Close()
+	var regs []contract.SessionRegistration
+	for _, m := range r.router.Sent() {
+		if reg, ok := m.(*contract.SessionRegisterMsg); ok {
+			regs = append(regs, reg.Session)
+		}
+	}
+	if len(regs) != 1 || regs[0].Attached == nil || !regs[0].Attached.Wrapped || regs[0].Attached.PID != nil {
+		t.Fatalf("registrations %+v", regs)
+	}
+}
+
 func TestHookGuards(t *testing.T) {
 	elsewhere := GuardElsewhere("the cloud machine", testSID)
 	held := contract.NewError(contract.CodeLeaseHeld, "held").WithDetails(map[string]any{"holderDeviceId": "dev_m",
@@ -239,6 +263,30 @@ func TestHookGuards(t *testing.T) {
 		_ = r.h.Close()
 		if len(r.events.Stored(testSID)) != 0 {
 			t.Fatal("events emitted without the lease")
+		}
+	})
+
+	// D-129: the cloud machine has the session, or it stays there with no lease (the router names the
+	// machine either way): the text says it is on the cloud machine, not running there (the machine may
+	// be stopped), and names both ways to switch it to this laptop.
+	t.Run("on the cloud machine", func(t *testing.T) {
+		r := newHookRig(t)
+		r.req.Err = contract.NewError(contract.CodeLeaseHeld, "held").WithDetails(map[string]any{"holderDeviceId": "dev_m",
+			"holderKind": "machine"})
+		cloud := `Lunafold: this session is on the cloud machine. To switch it to this laptop, use "Switch to laptop" on the web page, ` +
+			`or exit and run "lunafold claude --resume ` + testSID + `".`
+		if GuardCloud(testSID) != cloud {
+			t.Fatalf("text %q", GuardCloud(testSID))
+		}
+		if out := stdout(r.call(t, "SessionStart", map[string]any{"source": "resume"})); out != `{"systemMessage":`+jsonString(cloud)+`}` {
+			t.Fatalf("SessionStart %q", out)
+		}
+		if out := stdout(r.call(t, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})); out != blockedJSON(cloud) {
+			t.Fatalf("UserPromptSubmit %q", out)
+		}
+		if out := stdout(r.call(t, "PreToolUse", map[string]any{"tool_name": "Bash", "tool_use_id": "toolu_1",
+			"tool_input": map[string]any{"command": "ls"}})); out != deniedJSON(cloud) {
+			t.Fatalf("PreToolUse %q", out)
 		}
 	})
 

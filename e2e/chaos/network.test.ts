@@ -474,12 +474,14 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
       await waitFor("laptop presence online", async () => ((await s.phone.devices()).find((d) => d.deviceId === laptopId)?.presence === "online" ? true : undefined), { timeoutMs: 30_000 });
       const st = await laptop.control.status();
       expect(st.leases.filter((l) => l.sessionId === sessionId && l.epoch <= turn.epoch), "the laptop holds no old lease").toEqual([]);
-      // handoff.md §5: while the machine still holds the (idle) session, the laptop's return to presence brings it
-      // back at once; once the machine released it (leaseIdleReleaseMs), it stays there until it needs a runner.
-      const ss = await s.phone.session(sessionId);
+      // D-129 (modes.md §4.1): the machine ran the session, so it stays there with the laptop back; nothing moves it.
+      const ss = await waitSession(s.phone, sessionId, "the session stays on the machine and offers Switch to laptop", (x) => x.canSwitchToLaptop === true && x.where === "cloud", 30_000);
       expect(ss.epoch, "a new epoch").toBeGreaterThan(turn.epoch);
+      expect(ss.lastHolderDeviceId, "the machine holds or last held the session").toBe(machineId);
     });
-    await step("the next prompt brings the session back to the laptop (auto)", "modes.md §4, handoff.md §5", async () => {
+    await step("Switch to laptop, then the next prompt runs on the laptop", "bring-back (handoff.md §6, D-129), modes.md §4", async () => {
+      const res = await s.phone.switchToLaptop(sessionId, "turn_end");
+      expect(res.status, "Switch to laptop is accepted").toBe(202);
       const { prompt } = await s.phone.prompt(sessionId, "fake:write notes/n2-back.md back on the laptop\nfake:echo n2 back");
       prompts.push(prompt.promptId);
       const started = await waitTurnStarted(s.phone, sessionId, prompt.promptId, 90_000);
@@ -574,7 +576,7 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
     });
   });
 
-  it("N10: the machine's connections are reset mid-handoff (the return to the laptop at turn end); the turn ends once and the session returns at its end", async () => {
+  it("N10a: the machine's connections are reset mid-handoff (Switch to laptop when the reply ends); the reply ends once and the session moves at its end", async () => {
     const { stack: s, runnerProxy } = rig();
     const runner = s.runner;
     const laptop = s.laptop;
@@ -591,10 +593,17 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
       await waitFor("the turn wrote its first file on the machine", () => (localTree(machineRoot).has("notes/n10-before.md") ? true : undefined), { timeoutMs: 30_000, intervalMs: 50 });
       return { turnId: String(started.data.turnId), epoch: Number(started.epoch) };
     });
-    const resetAt = await step("mode auto with the laptop present: the router revokes the busy machine at turn end; mid-handoff, every machine link gets an RST", "handoff.md §7 (cloud → auto behaves like §5); proxy", async () => {
+    const resetAt = await step("mode auto with the laptop present: the session stays on the machine; Switch to laptop when the reply ends revokes the busy machine at its end; mid-handoff, every machine link gets an RST", "modes.md §4.1 (D-129: cloud → auto moves nothing), handoff.md §6 (bring-back when: turn_end); proxy", async () => {
       await s.phone.setMode("auto");
+      // D-129: the machine ran the session, so cloud → auto moves nothing; it keeps its lease while the reply runs.
+      const stays = await waitSession(s.phone, sessionId, "the session stays on the machine and offers Switch to laptop", (x) => x.canSwitchToLaptop === true && x.where === "cloud", 15_000);
+      const held = stays.lease as { status?: string; holderDeviceId?: string } | null;
+      expect([held?.status, held?.holderDeviceId], "no revoke: the machine keeps the session").toEqual(["active", machineId]);
+      const res = await s.phone.switchToLaptop(sessionId, "turn_end");
+      expect(res.status, "Switch to laptop is accepted").toBe(202);
+      expect(res.body.session?.switchAtTurnEnd, "the switch waits for the reply's end").toBe(true);
       // The handoff has begun (the router shows the session in `handoff`, the machine's lease `revoking`) and is not
-      // complete: the machine's turn still runs.
+      // complete: the machine's reply still runs.
       await waitSession(s.phone, sessionId, "the machine's lease is being revoked while its turn runs", (x) => {
         const lease = x.lease as { status?: string; holderDeviceId?: string } | null;
         return lease?.status === "revoking" && lease.holderDeviceId === machineId;
@@ -610,14 +619,16 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
       expect([ended.deviceId, ended.data.stopReason, Number(ended.epoch)]).toEqual([machineId, "end_turn", turn.epoch]);
       expect(statSync(join(machineRoot, "notes/n10-after.md")).mtimeMs).toBeGreaterThan(resetAt);
     });
-    await step("at its turn end the machine releases and the session returns to the laptop", "handoff.md §5", async () => {
+    await step("at the reply's end the machine releases and the session moves to the laptop, the reply not continued", "handoff.md §6 (bring-back when: turn_end)", async () => {
       const ss = await waitSession(s.phone, sessionId, "the session is back on the laptop", (x) => x.where === "laptop" && x.lastHolderDeviceId === laptopId, 60_000);
       expect(ss.epoch, "a new epoch").toBeGreaterThan(turn.epoch);
+      expect(ss.switchAtTurnEnd, "no switch pending any more").toBeUndefined();
       const events = await s.phone.allEvents(sessionId);
       const ended = events.find((e) => e.type === "turn.ended" && e.data.turnId === turn.turnId);
       if (ended === undefined) throw new Error("no turn.ended");
       const handoffs = events.filter((e) => e.type === "handoff" && e.seq > ended.seq);
-      expect(handoffs.map((h) => h.data), "one return to the laptop").toMatchObject([{ from: { deviceId: machineId, where: "cloud" }, to: { deviceId: laptopId, where: "laptop" }, reason: "return_to_laptop" }]);
+      expect(handoffs.map((h) => h.data), "one move to the laptop").toMatchObject([{ from: { deviceId: machineId, where: "cloud" }, to: { deviceId: laptopId, where: "laptop" }, reason: "bring_back", continued: false }]);
+      expect(events.some((e) => e.type === "turn.started" && e.seq > ended.seq && e.data.source === "continuation"), "no continuation").toBe(false);
       // Released at its turn end (the revoke held across the reset), not by the idle release, which comes
       // leaseIdleReleaseMs after the turn end at the earliest (seen: 30011 ms with the revoke forgotten): half of it is
       // the margin.
@@ -644,6 +655,66 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
       expectViewerSawLogOnce(v, sessionId, events);
       const files = await waitForSameFiles({ laptop: laptop.spacePath, machine: machineRoot }, s.phone, s.spaceNs, SYNC_MS);
       expect(files.has("notes/n10-before.md") && files.has("notes/n10-after.md")).toBe(true);
+    });
+  });
+
+  it("N10b: the machine's connections are reset right after Switch to laptop now; the reply is cut once and continues on the laptop", async () => {
+    const { stack: s, runnerProxy } = rig();
+    const runner = s.runner;
+    const laptop = s.laptop;
+    if (runner === null || laptop === null) throw new Error("no devices");
+    const laptopId = s.boot.laptop.device.deviceId;
+    const machineId = s.machine.device.deviceId;
+    const machineRoot = runner.spaceRoot(s.space.davName);
+    const turn = await step("mode cloud: a long turn runs on the machine", "runner, fake agent", async () => {
+      if ((await s.phone.web<{ mode: string }>("GET", "/v1/mode")).body.mode !== "cloud") await s.phone.setMode("cloud");
+      const { prompt } = await s.phone.prompt(sessionId, "fake:write notes/n10b-before.md before the switch\nfake:sleep 30000\nfake:write notes/n10b-late.md the switch cut the reply before this\nfake:echo n10b done");
+      prompts.push(prompt.promptId);
+      const started = await waitTurnStarted(s.phone, sessionId, prompt.promptId, 90_000);
+      expect(started.deviceId).toBe(machineId);
+      await waitFor("the turn wrote its first file on the machine", () => (localTree(machineRoot).has("notes/n10b-before.md") ? true : undefined), { timeoutMs: 30_000, intervalMs: 50 });
+      return { turnId: String(started.data.turnId), epoch: Number(started.epoch), seq: started.seq };
+    });
+    await step("mode auto: the session stays; Switch to laptop now revokes the busy machine; right after, every machine link gets an RST", "modes.md §4.1 (D-129), handoff.md §6 (bring-back when: now), §12; proxy", async () => {
+      await s.phone.setMode("auto");
+      await waitSession(s.phone, sessionId, "the session stays on the busy machine and offers Switch to laptop", (x) => x.canSwitchToLaptop === true && x.where === "cloud" && x.state === "running", 15_000);
+      const res = await s.phone.switchToLaptop(sessionId, "now");
+      expect(res.status, "Switch to laptop is accepted").toBe(202);
+      expect(res.body.session?.switchAtTurnEnd, "now does not wait for the reply's end").toBeUndefined();
+      expect(runnerProxy.reset().length, "machine links reset").toBeGreaterThan(0);
+    });
+    await step("the reply is cut once and continues on the laptop: one bring_back handoff, continued", "handoff.md §6; §12 (lease.revoke re-sent until acked, one release per session and epoch)", async () => {
+      const ss = await waitSession(s.phone, sessionId, "the session continued on the laptop", (x) => x.where === "laptop" && x.lastHolderDeviceId === laptopId && x.state === "idle", 90_000);
+      expect(ss.epoch, "a new epoch").toBeGreaterThan(turn.epoch);
+      const events = await s.phone.allEvents(sessionId);
+      const ends = events.filter((e) => e.type === "turn.ended" && e.data.turnId === turn.turnId);
+      expect(ends.length, "the reply ended once").toBe(1);
+      expect(["handoff", "lease_lost"], `cut by the switch: ${String(ends[0]?.data.stopReason)}`).toContain(String(ends[0]?.data.stopReason));
+      const handoffs = events.filter((e) => e.type === "handoff" && e.seq > turn.seq);
+      expect(handoffs.map((h) => h.data), "one move to the laptop").toMatchObject([{ from: { deviceId: machineId, where: "cloud" }, to: { deviceId: laptopId, where: "laptop" }, reason: "bring_back", continued: true }]);
+      expect(events.some((e) => e.type === "turn.started" && e.seq > turn.seq && e.deviceId === laptopId && e.data.source === "continuation"), "the laptop continued the reply").toBe(true);
+    });
+    await step("files and events converge; one runner; every event once", "A1, A2, router dedupe", async () => {
+      const events = await waitFor(
+        "every viewer prompt's transcript copy reached the router",
+        async () => {
+          const evs = await s.phone.allEvents(sessionId);
+          return unmatchedViewerPrompts(renderMap(evs)).length === 0 ? evs : undefined;
+        },
+        { timeoutMs: 45_000, intervalMs: 500 },
+      );
+      expectContiguousSeqs(events);
+      expectNoDuplicateInserts(events);
+      turnSpans(events);
+      expectPromptsRanOnce(events, prompts);
+      expect(agentText(events).includes("n10b done"), "the cut reply's last line").toBe(false);
+      const v = s.viewers[0];
+      if (v === undefined) throw new Error("no viewer");
+      await waitFor("the viewer has every event", () => (v.sessionEvents(sessionId).length >= events.length ? true : undefined), { timeoutMs: 30_000 });
+      expectViewerSawLogOnce(v, sessionId, events);
+      const files = await waitForSameFiles({ laptop: laptop.spacePath, machine: machineRoot }, s.phone, s.spaceNs, SYNC_MS);
+      expect(files.has("notes/n10b-before.md"), "the reply's first file").toBe(true);
+      expect(files.has("notes/n10b-late.md"), "the cut reply's last write").toBe(false);
     });
   });
 });

@@ -218,8 +218,8 @@
         "argv": { "type": "array", "items": { "type": "string" } },
         "sessionId": { "anyOf": [ { "$ref": "common.json#/$defs/SessionId" }, { "type": "null" } ] },
         "stopped": {
-          "description": "A wrapper that registers again (its daemon restarted) while a stop ended its claude: that stop's reason, with sessionId the session it has open. The daemon asks no lease for it; after return it restarts the terminal when a tui grant brings the session here, else it sends stop {reason: stale} (config.md §3, agents.md §4.4)",
-          "enum": ["kind_switch", "lease_lost", "stale", "return"]
+          "description": "A wrapper that registers again (its daemon restarted) while a stop ended its claude: that stop's reason, with sessionId the session it has open. The daemon asks no lease for it; after return it restarts the terminal when a tui grant brings the session here, else it sends stop {reason: stale}; after in_cloud the terminal still waits for the session to come back from the cloud machine (config.md §3, agents.md §4.4, §4.5)",
+          "enum": ["kind_switch", "lease_lost", "stale", "return", "in_cloud"]
         }
       },
       "unevaluatedProperties": false
@@ -238,15 +238,19 @@
     },
     "WrapperEventName": { "enum": ["session", "lease_lost", "restart", "interrupt", "banner", "inject_prompt", "stop"] },
     "WrapperStopEvent": {
-      "description": "daemon → wrapper: end the TUI's child (after an interrupt if a turn runs) because the session's lease moved, print the guard text and keep the terminal; a later restart starts it again. With reason return the session comes back into this terminal and a restart follows (config.md §3, agents.md §4.4, §4.5)",
+      "description": "daemon → wrapper: end the TUI's child (after an interrupt if a turn runs) because the session's lease moved, print the guard text and keep the terminal; a later restart starts it again. With reason return the session comes back into this terminal and a restart follows. With reason in_cloud the session stays on the cloud machine: the terminal asks whether to switch it to this laptop, and keeps the session open meanwhile (config.md §3, agents.md §4.4, §4.5, D-129)",
       "type": "object",
       "required": ["sessionId", "reason"],
       "properties": {
         "sessionId": { "$ref": "common.json#/$defs/SessionId" },
-        "reason": { "enum": ["kind_switch", "lease_lost", "stale", "return"] },
+        "reason": { "enum": ["kind_switch", "lease_lost", "stale", "return", "in_cloud"] },
         "holderName": {
           "description": "With reasons return and stale: the device that ran the session since this terminal had it, named by the guard text; empty when none did (laptop mode after a sleep), and the text names no device. Absent: the device the last lease_lost named (agents.md §4.4)",
           "type": "string"
+        },
+        "busy": {
+          "description": "With reason in_cloud: the cloud machine is working on a reply of the session, so the terminal offers to switch when that reply ends or now (which stops the reply there and continues it here). Absent: no reply runs (agents.md §4.5)",
+          "const": true
         }
       },
       "unevaluatedProperties": false

@@ -125,11 +125,18 @@ describe.skipIf(!enabled || gate.binaries === null)("demo loop with the phone on
         });
       });
 
-      await step("the laptop wakes; the phone's next prompt takes the session back to it", "return to laptop (modes.md §4)", async () => {
+      await step("the laptop wakes; the session stays on the cloud machine; the page's Switch to laptop moves it, then the next prompt runs there", "D-129 (modes.md §4.1); page Switch to laptop (handoff.md §6)", async () => {
         await laptop.control.power("did_wake");
         await laptop.control.network(true);
         await laptop.waitConnected();
         await waitFor("the cloud's file reached the laptop", () => (localTree(laptop.spacePath).has("notes/cloud.md") ? true : undefined), { timeoutMs: 60_000 });
+        const banner = page.locator(".banner", { hasText: "On the cloud machine." });
+        await banner.waitFor({ state: "visible", timeout: 30_000 });
+        expect(await where(sessionId), "the session stays on the cloud machine").toBe("idle@cloud/machine");
+        await banner.getByRole("button", { name: "Switch to laptop" }).click();
+        const dialog = page.getByRole("dialog", { name: "Switch to your laptop?" });
+        await dialog.getByRole("button", { name: "Switch", exact: true }).click();
+        await banner.waitFor({ state: "detached", timeout: 30_000 });
         await send(page, PROMPTS.back);
         await waitFor("the session ran on the laptop again", async (seen) => ((seen.value = await where(sessionId)) === "idle@laptop/laptop" ? true : undefined), { timeoutMs: HANDOFF_MS });
         await seeAnswer(page, "hello again from the laptop", 30_000);

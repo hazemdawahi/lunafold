@@ -127,6 +127,9 @@ function machineStart(req: Req) {
 function machineStop(req: Req) {
   const force = optBool(bodyOf(req), "force") === true;
   const out = req.app.machine.stop(req.at, force);
+  // modes.md §4.1: the owner's stop ends every stay, or the next prompt would start the machine again.
+  req.app.sessions.endStays(req.at);
+  req.app.sessions.evaluateAll(req.at);
   req.app.statusChanged();
   return reply(202, out);
 }

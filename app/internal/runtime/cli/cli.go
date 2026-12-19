@@ -85,7 +85,7 @@ func commands() map[string]command {
 		"agent":      {"agent auth set (--app <fly app> --machine <machine id> [--mint] | --ssh <[user@]host> [--dir <dir>]) [--now]", runAgent},
 		"review":     {"review [accept|reject <namespace> <path>]", runReview},
 		"spaces":     {"spaces allow-secret <space> <pattern> [--yes]", runSpaces},
-		"bring-back": {"bring-back <sessionId>", runBringBack},
+		"bring-back": {"bring-back <sessionId> [--now]", runBringBack},
 		"claude":     {"claude [claude args]", runClaude},
 		"tray":       {"tray", runTray},
 		"sync":       {"sync flush|pause|resume|rescan [id] | sync confirm|reject <confirmationId>", runSync},

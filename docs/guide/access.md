@@ -7,7 +7,7 @@ phone's Home Screen and sign in with a passkey. Only you can sign in: there are 
 
 - **Sessions:** every session with its full chat history, then live streaming. Type prompts (they queue while the
   agent works), cancel, approve or deny tool calls, answer the agent's questions, start new sessions, open or resume
-  past ones.
+  past ones, switch a session on the cloud machine to your laptop (now, or when its reply ends).
 - **Files:** browse; view text, code, PDF, images and Excel (as tables); upload; download a file or a zip; version
   history, restore and recently deleted; conflict copies and delete confirmations.
 - **Edit in the browser:** text and code files up to 2 MiB. Saving checks the version you opened. If the agent changed

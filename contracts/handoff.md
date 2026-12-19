@@ -10,8 +10,9 @@ desired-runner function are in modes.md; messages in stream.md. "Laptop" = the s
 - The router decides; devices act only on `lease.granted`, `lease.revoke`, `session.create`, `device.drain`, or their own
   lease requests and releases. A device never runs a session without a lease it believes valid (modes.md §5.5).
 - Every step can be repeated safely (§12). Any device may disappear at any step; the lease TTL and fencing make that safe.
-- A turn is never cut automatically except for: laptop sleep, lease expiry, mode change, "bring back now", machine
-  drain. Auto-mode returns to the laptop happen at turn end.
+- A turn is never cut automatically except for: laptop sleep, lease expiry, mode change, the owner's "Switch to laptop"
+  with `when: now`, machine drain. A session the machine has run stays there in auto mode until the owner switches it
+  (modes.md §4.1, D-129); the other auto-mode returns to the laptop happen at turn end.
 
 ## 2. Common procedures
 
@@ -120,12 +121,21 @@ sequenceDiagram
   returns, its divergent session files go to a conflict branch (state.md §13.4) and project files resolve by CAS with
   conflict copies (state.md §8).
 
-## 5. Cloud → laptop at turn end (auto return)
+## 5. Cloud → laptop: the owner switches
 
-Trigger: mode `auto`, the home laptop becomes present (`hello` or `presence.awake`) while the machine holds a lease.
-A session the machine ran last and already released (idle release, modes.md §5.7) while a `lunafold claude` wrapper on
-that laptop has it open goes back too, once the laptop is its desired runner (mode `auto` or `laptop`, modes.md §4):
-with no lease to revoke, the router grants it at once (`return_to_laptop`, `kind: tui`).
+A session the machine has run (it sent a `session.state` under its lease) stays on the machine in mode `auto` when the
+home laptop becomes present (modes.md §4.1, D-129): nothing is revoked, a running reply finishes there with its open
+permission requests still answerable, prompts queued meanwhile run there, and the idle release leaves the session
+where it ran. The owner moves it with Switch to laptop (§6): on the web page, in the `lunafold claude` terminal that
+has it open (agents.md §4.5) or with the CLI. Laptop mode moves every session (§7).
+
+The auto return below applies to the other sessions the machine holds: one it was granted but has not run yet (§9
+rows 1 and 2), and one whose stay cannot be kept (the machine cannot run it, modes.md §4.1). Trigger: mode `auto`, the
+home laptop becomes present (`hello` or `presence.awake`) while the machine holds such a lease. A session the machine
+ran last and already released (idle release, modes.md §5.7) while a `lunafold claude` wrapper on that laptop has it
+open goes back too, once the laptop is its desired runner (mode `auto` or `laptop`, modes.md §4) and the session no
+longer stays (the machine's idle exit or the owner's machine stop ended the stay, a Switch, laptop mode): with no
+lease to revoke, the router grants it at once (`return_to_laptop`, `kind: tui`; `bring_back` after a Switch).
 
 ```mermaid
 sequenceDiagram
@@ -151,24 +161,40 @@ again, so the router keeps a wrapped attachment it cleared for this choice (ever
 mode switch or bring back) until that laptop registers the session again or connects with another `hello.instanceId`
 (a restarted daemon: its wrappers register there again, or are gone); a `tui` grant makes it `session.attached` again.
 
-## 6. Bring back now
+## 6. Switch to laptop (bring back)
 
-`POST /v1/sessions/{id}/bring-back` (owner). Preconditions: mode ≠ `cloud` (`409 mode_forbids`), the home laptop is present
-(`409 laptop_not_present`), the machine holds the lease (otherwise `200` with `{changed: false}`).
+`POST /v1/sessions/{id}/bring-back` (owner; body `BringBackRequest {when?: now | turn_end}`, absent means `now`; another
+value is `422 invalid_request`). Preconditions: mode ≠ `cloud` (`409 mode_forbids`), the home laptop is present (`409
+laptop_not_present`), the machine holds the lease or the session stays on the machine (modes.md §4.1; otherwise `200`
+with `{changed: false}`). The route clears the session's `staysInCloud`, then:
+
+- The machine holds the lease: `lease.revoke {reason: bring_back}` with `when: turn_end` when the owner asked for it and
+  the holder is busy, else `when: now` (`turn_end` on an idle session acts as `now`). With `now` a running reply is cut
+  and continues on the laptop (§11). With `turn_end` the reply finishes on the machine, then the session moves with no
+  continuation; meanwhile `SessionSummary.switchAtTurnEnd` is true, and a later `now` replaces the revoke. A reply the
+  machine was given or started but has not reported as `running` yet counts as running. If the laptop leaves before
+  the reply ends, the router sends `lease.revoke_cancel` and the session stays (the flag is set again at once).
+- No lease (the machine released the session, or it is stopped): the router records `bring_back` as the next grant's
+  reason, and the laptop is granted the session at once (`kind: tui` when a `lunafold claude` terminal there has it
+  open, else `acp`).
+
+A grant made for a pending Switch that goes to the machine after all (the laptop left meanwhile) is not labeled
+`bring_back`. If the session needs no runner apart from the Switch, the router drops the Switch instead and the
+session stays on the machine (the flag is set again); the Switch alone starts no machine.
 
 ```mermaid
 sequenceDiagram
-  participant O as Owner (web page)
+  participant O as Owner (web page, terminal, CLI)
   participant R as Router
   participant M as Machine
   participant L as Laptop
-  O->>R: POST /v1/sessions/{id}/bring-back
-  R->>M: lease.revoke {when: now, reason: bring_back}
+  O->>R: POST /v1/sessions/{id}/bring-back {when}
+  R->>M: lease.revoke {when: now or turn_end, reason: bring_back}
   R-->>O: 202 {session}
-  M->>M: §2.1 (cancel turn → continuation.needed=true)
+  M->>M: §2.1 (now: cancel the turn → continuation.needed=true; turn_end: the turn finishes)
   M->>R: lease.release
   R->>L: lease.granted {reason: bring_back, continuation}
-  L->>L: §2.2 + §11 (continues the turn)
+  L->>L: §2.2 + §11 (continues a cut turn)
 ```
 
 ## 7. Mode switches
@@ -191,7 +217,8 @@ sequenceDiagram
 ```
 
 `PUT /v1/mode {mode: laptop}` while the machine runs a turn is the mirror image (revoke `now` on the machine, grant to the
-laptop, or `paused(laptop_away)` if it is away). `cloud → auto` with the laptop present behaves like §5;
+laptop, or `paused(laptop_away)` if it is away) and ends every stay (modes.md §4.1). `cloud → auto` moves no session the
+machine has run (it stays, modes.md §4.1); one it holds without having run it behaves like §5 with the laptop present;
 `laptop → auto` with the laptop away starts the machine for paused sessions (§3 from the grant on).
 
 ## 8. Machine start failure
@@ -218,7 +245,7 @@ sequenceDiagram
 |---|---|
 | Laptop released, no grant made yet (machine still starting) | grant back to the laptop (epoch+1, same `pendingContinuation`); the machine, once up and unused, exits by idle exit |
 | Grant to the machine sent but not acked, or acked without a first `session.state` (still syncing) | revoke the machine `now` (nothing runs yet), grant to the laptop with the same continuation |
-| Machine reported a state (running or idle) | return at turn end (§5) |
+| Machine reported a state (running or idle) | the session stays on the machine (modes.md §4.1); the owner may switch it (§6) |
 | Laptop never released (ungraceful) and the lease has not expired yet | the laptop's lease is still valid: it reconnects, `welcome.leases` lists it, the laptop keeps running (no handoff) |
 | Lease expired, no grant yet | grant to the laptop (epoch+1); A3 rule of §2.2 uploads its unsynced tail |
 
@@ -234,9 +261,9 @@ suspends its leases until that confirmation (modes.md §5.5).
 | Turn state | ACP: `session/prompt` in flight → `running`; open permission/elicitation → `awaiting_permission`; result → `idle` | hooks: `UserPromptSubmit` → `running`; `PermissionRequest` → `awaiting_permission`; `Stop`/`StopFailure`/`Interrupt` → `idle`; wait for the final assistant record in the transcript before declaring idle (agents.md §3.4) |
 | Cut a turn | `session/cancel` | wrapped: the wrapper sends the TUI an interrupt (ESC) and waits up to `acpCancelWaitMs` for `Interrupt`/`Stop`; unwrapped: cannot be interrupted, the guard denies further tool calls (agents.md §4.4) and the daemon releases with `turnState: mid_turn` |
 | Sleep | process stopped (R3) | the terminal process freezes with the laptop; on wake it is stale |
-| After the session moved away | no terminal | wrapped: banner `lease_lost` (it names the device that took the session, none in laptop mode, D-128); unwrapped: hook guard blocks prompts and tools with "exit and run `lunafold claude --resume <id>`" |
+| After the session moved away | no terminal | wrapped: banner `lease_lost` (it names the device that took the session, none in laptop mode, D-128); a session that stays on the cloud machine (modes.md §4.1): `stop {reason: in_cloud, busy?}` and the terminal asks whether to switch it here (agents.md §4.5, config.md §3); unwrapped: hook guard blocks prompts and tools with "exit and run `lunafold claude --resume <id>`" |
 | Terminal closes | no terminal | the lease goes back when no terminal has the session (modes.md §5.7): wrapped at the last wrapper's close; unwrapped after `SessionEnd`, once the `claude` process is gone and no other process has the session open (D-128). Registration without the terminal first, then the final flush (R4, transcript included) and `lease.release {continuation: {needed: false}}`; a terminal turn still running keeps the lease, and the epoch a `tui` grant brings back stays the return's (D-121) |
-| Coming back | daemon resumes over ACP | wrapped: wrapper gets `stop {reason: return}` (returning text, agents.md §4.4), then `restart {args: ["-r", "<id>"], prompt: <continuation or null>}` and runs `claude -r <id> ["<prompt>"]`; unwrapped: user runs `lunafold claude --resume <id>` |
+| Coming back | daemon resumes over ACP | wrapped: wrapper gets `stop {reason: return}` (returning text, agents.md §4.4), then `restart {args: ["-r", "<id>"], prompt: <continuation or null>}` and runs `claude -r <id> ["<prompt>"]`; a terminal stopped with `in_cloud` comes back the same way when the Switch's `tui` grant arrives; unwrapped: user runs `lunafold claude --resume <id>` |
 | Phone prompts | delivered (modes.md §7) | `409 open_in_terminal` (wrapper `prompt_injection` is COULD) |
 | Lease requests | grants from the router | `lease.request` from hooks (`tui_prompt`, `tui_started`) and the wrapper (`local_resume`) |
 

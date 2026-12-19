@@ -203,7 +203,19 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       if (reason !== "system_sleep" && reason !== "shutdown" && reason !== "user") throw badMessage("reason");
       app.run(() => {
         if (d.kind === "machine") {
-          if (reason === "shutdown") app.machine.onRunnerShutdown(at);
+          if (reason === "shutdown") {
+            // modes.md §4.1, §8 (D-129): only the idle exit, sent while the machine is ready, is the machine stopping
+            // by itself. The runner sends the same message at every SIGTERM: during a drain or stop the router started
+            // (the owner's stop or resize) and at an own machine's restart; those end no stay.
+            const idleExit = !app.machine.isOwn() && app.machine.state(at) === "ready";
+            app.machine.onRunnerShutdown(at);
+            if (idleExit) {
+              // Every stay ends; a session open in a `lunafold claude` terminal on the awake home laptop comes back
+              // into it (returnToTerminal).
+              ss.endStays(at);
+              ss.evaluateAll(at);
+            }
+          }
           return;
         }
         d.awake = false;

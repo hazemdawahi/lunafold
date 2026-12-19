@@ -131,7 +131,7 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 | `device.status` | D→R | no | `status`: DeviceRuntimeStatus (§7.6) | Stored; shown in `status.changed`. At most one per `deviceStatusMinIntervalMs`. |
 | `settings.changed` | R→D | no | `settings`: Settings; `caps`: Caps | Mode and thresholds changed. |
 | `sync.head` | R→D | no | `namespace`; `seq`: int | A commit landed; pull `changes?since=` (state.md §6). Also sent to viewers subscribed to `files:<namespace>` as `files.changed`. |
-| `lease.request` | D→R | yes | `sessionId`; `kind`: `tui`\|`acp`; `reason`: `tui_prompt`\|`tui_started`\|`local_new`\|`local_resume` | ack `result: {lease: Lease}`, or `error` `lease_held` (details `{holderDeviceId, holderKind}`), `mode_forbids` (details `{mode}`), `session_not_found`. modes.md §6. |
+| `lease.request` | D→R | yes | `sessionId`; `kind`: `tui`\|`acp`; `reason`: `tui_prompt`\|`tui_started`\|`local_new`\|`local_resume` | ack `result: {lease: Lease}`, or `error` `lease_held` (details `{holderDeviceId, holderKind}`; for a laptop also when the session stays on the cloud machine with no lease held, naming the machine, modes.md §4.1), `mode_forbids` (details `{mode}`), `session_not_found`. modes.md §6. |
 | `lease.granted` | R→D | yes | `lease`: Lease; `reason`: GrantReason; `resumeFrom`: ResumeFrom\|null; `continuation`: Continuation\|null; `session`: SessionSummary | Device acks when it has accepted the work (before syncing). Not acked within `leaseGrantAckTimeoutMs` → the router re-evaluates (modes.md §5.4). |
 | `lease.renew` | D→R | yes | `leases`: [{`sessionId`, `epoch`}] (all leases held) | ack `result: {leases: [{sessionId, epoch, ok: bool, expiresAt: int\|null}]}`. `ok: false` → lease lost: stop driving at once. Sent every `leaseRenewIntervalMs` while holding ≥ 1 lease. |
 | `lease.revoke` | R→D | yes | `sessionId`; `epoch`; `reason`: RevokeReason; `when`: `now`\|`turn_end`; `deadlineMs`: int for `now` (a budget in ms counted from receipt: `revokeDeadlineMs`), null for `turn_end` | Ack at once; then (now: cancel the turn; turn_end: wait for it) flush and send `lease.release`. |
@@ -214,6 +214,8 @@ Timestamps are integer epoch ms; ids per README §4.
 | `usage` | {`used`: int, `size`: int, `costUsd`: number\|null}\|null | yes | from ACP `usage_update` |
 | `agentModeId` | string\|null | yes | ACP `currentModeId` (agent permission mode, not the deployment mode) |
 | `registeredByDeviceId` | string | no | device whose `session.register` created the session; absent for web-created sessions (modes.md §5.3 rule c) |
+| `canSwitchToLaptop` | boolean | no | `true` when the session stays on the cloud machine (modes.md §4.1) and a bring-back ("Switch to laptop", files-api.md §10.7) would move it to its present home laptop now; absent means `false` (the router sends only `true`) |
+| `switchAtTurnEnd` | boolean | no | `true` while a move to the laptop waits for the running reply to end (a pending `turn_end` revoke with reason `bring_back` or `return_to_laptop`); absent means `false` (the router sends only `true`) |
 
 ### 7.2 SessionDetail
 

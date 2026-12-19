@@ -15,7 +15,11 @@ import { MachineCard } from "./MachineCard.tsx";
 // Deployment status, mode switch, machine, guards and warnings (files-api.md §13–§14, modes.md §3, §9).
 
 const MODES: Array<{ id: Mode; label: string; text: string }> = [
-  { id: "auto", label: "Auto", text: "Sessions run on your laptop while it is awake, and move to the cloud machine when it sleeps." },
+  {
+    id: "auto",
+    label: "Auto",
+    text: "Sessions run on your laptop while it is awake, and move to the cloud machine when it sleeps. A session on the cloud machine stays there until you switch it to your laptop.",
+  },
   { id: "laptop", label: "Laptop", text: "Sessions run only on your laptop; they pause while it is away." },
   { id: "cloud", label: "Cloud", text: "Sessions run on the cloud machine, even while your laptop is awake." },
 ];
@@ -23,7 +27,8 @@ const MODES: Array<{ id: Mode; label: string; text: string }> = [
 export async function switchMode(status: DeploymentStatus, mode: Mode): Promise<void> {
   if (mode === status.mode) return;
   const running = status.sessions.running + status.sessions.awaitingPermission;
-  if (running > 0) {
+  // Switching to auto stops no running reply (modes.md §9): a session on the cloud machine stays there (D-129).
+  if (running > 0 && mode !== "auto") {
     const ok = await confirm(
       `Switch to ${mode}?`,
       `${running} session${running === 1 ? " is" : "s are"} busy. Sessions that must move are stopped now and continue on the other side.`,

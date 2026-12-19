@@ -55,6 +55,10 @@ export interface SessionSummary {
   epoch: number;
   lastSeq: number;
   queueLength: number;
+  /** stream.md §7.1 (D-129): the session stays on the cloud machine and "Switch to laptop" would move it now. */
+  canSwitchToLaptop?: boolean;
+  /** stream.md §7.1 (D-129): a move to the laptop waits for the running reply to end. */
+  switchAtTurnEnd?: boolean;
 }
 
 export interface SessionRequest {
@@ -267,6 +271,15 @@ export class Phone {
       content: [{ type: "text", text }],
     });
     return res.body;
+  }
+
+  /**
+   * "Switch to laptop" (POST /v1/sessions/{id}/bring-back, files-api.md §10.7): `turn_end` lets a running reply end on
+   * the cloud machine first, `now` stops it there; no `when` sends no body field (now). 202 `{session}`, or 200
+   * `{changed: false}` when the session is not on the cloud machine.
+   */
+  async switchToLaptop(sessionId: string, when?: "now" | "turn_end"): Promise<JsonResponse<{ session?: SessionSummary & Record<string, unknown>; changed?: boolean }>> {
+    return this.web("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/bring-back`, when === undefined ? {} : { when }, [200, 202]);
   }
 
   /** Every canonical event of a session, oldest first (pages of files-api.md §10.4). */

@@ -28,7 +28,7 @@ prebuilt binaries (how the can-it-fail checks ran broken builds without touching
   are found by PID from `ps` (the harness's process and its descendants), never by name.
 - A second runner process for the machine device (a cloned volume: its own `LUNAFOLD_DATA` with the first runner's
   rotated `state/device-token`), started by the harness while the first one holds a lease.
-- Owner actions through the phone (bring back now, prompts), WebDAV (`PUT` with and without `If-Match`, `LOCK`/`If`),
+- Owner actions through the phone (Switch to laptop, prompts), WebDAV (`PUT` with and without `If-Match`, `LOCK`/`If`),
   the files API as the page's editor saves it (blob `PUT`, then `POST /v1/ns/{ns}/commit` with `base {etag}`).
 - Fake agent (app/cmd/fake-acp-agent) additions, all additive: `fake:read <path>` (Read tool, the file's text as the
   result), `fake:ls <dir>` (the directory's names), `fake:context` (the conversation the agent would send to the model:
@@ -48,10 +48,10 @@ warnings appear exactly where the contracts say.
 
 | # | Fault and proven point | Expected (contract) | Invariants checked | Status |
 |---|---|---|---|---|
-| S1a | Auto. The laptop runs a turn (`before.md` written and in the router, the turn sleeps before writing `late.md` and `shared.md`); SIGSTOP daemon + agent; held until the router expired the lease (`turn.ended {lease_lost}` epoch E), granted the machine E+1 and the machine continued, and the phone made the machine edit `shared.md`; then SIGCONT | lease expiry and continuation `lease_expired` (handoff.md §4, modes.md §5.5); the woken laptop self-fences or learns the loss from welcome/renew; its later session writes are refused (`stale_epoch`, CR-28), its edits after the last acked renew become conflict copies with `lease_lost_edits` (state.md §8.2), its divergent transcript a conflict branch (state.md §13.4); Auto then returns the session to the laptop (handoff.md §5) | `shared.md` = the machine's edit on 3 sides; no regular `late.md` anywhere; "laptop turn finished" never reaches the router; one device per epoch; the laptop's agent for the session exits; the next laptop turn reads the machine's `shared.md` | pass (after B6) |
-| S1b | The machine runs a long turn (its first file in the router) after the laptop woke; SIGSTOP runner + agent; owner "bring back now"; SIGCONT after the laptop took the session | revoke `now` unanswered → at `revokeDeadlineMs` the router ends the lease (`lease.lost superseded`) and grants the laptop with the continuation; the thawed runner stops driving, its late writes do not land as current versions | `s1b/m-late.md` never a regular file (only a conflict copy); `shared.md` = the laptop's v2 everywhere; the machine's agent exits; one device per epoch; each record once | pass (after B1, B4) |
+| S1a | Auto. The laptop runs a turn (`before.md` written and in the router, the turn sleeps before writing `late.md` and `shared.md`); SIGSTOP daemon + agent; held until the router expired the lease (`turn.ended {lease_lost}` epoch E), granted the machine E+1 and the machine continued, and the phone made the machine edit `shared.md`; then SIGCONT | lease expiry and continuation `lease_expired` (handoff.md §4, modes.md §5.5); the woken laptop self-fences or learns the loss from welcome/renew; its later session writes are refused (`stale_epoch`, CR-28), its edits after the last acked renew become conflict copies with `lease_lost_edits` (state.md §8.2), its divergent transcript a conflict branch (state.md §13.4); the session stays on the machine until Switch to laptop moves it to the laptop (D-129, handoff.md §6) | `shared.md` = the machine's edit on 3 sides; no regular `late.md` anywhere; "laptop turn finished" never reaches the router; one device per epoch; the laptop's agent for the session exits; the next laptop turn reads the machine's `shared.md` | pass (after B6) |
+| S1b | The machine runs a long turn (its first file in the router); the laptop wakes and the session stays on the machine (`running`, lease `active`, `canSwitchToLaptop`, no revoke, D-129); SIGSTOP runner + agent; owner "Switch to laptop" now; SIGCONT after the laptop took the session | revoke `now` unanswered → at `revokeDeadlineMs` the router ends the lease (`lease.lost superseded`) and grants the laptop with the continuation; the thawed runner stops driving, its late writes do not land as current versions | `s1b/m-late.md` never a regular file (only a conflict copy); `shared.md` = the laptop's v2 everywhere; the machine's agent exits; one device per epoch; each record once | pass (after B1, B4) |
 | S1c | The machine holds a session mid-turn (laptop asleep); a second runner process with the same machine identity connects | the newest connection wins: old connection `4409`, its leases end with the expiry actions, warning `duplicate_instance` (modes.md §2 Instances, CR-4); the new runner gets epoch+1 and continues the cut turn; the old process stops driving at once and never gets a write accepted for the session | no event of the epoch after `lease_lost`; "runner one finished" never reaches the router; runner #1's agent exits within 15 s; its late `a-late.md` never written; `shared.md` = the new runner's v2 on 3 sides; any conflict copy holds only runner #1's late text; runner #1 reconnects after `reconnectMaxMs` and serves the next turn; converged; branch names carry the device name | pass (after B2, B3, B7) |
-| S2a | Compact on the laptop (`fake:compact`), more turns, the laptop sleeps with a prompt queued → the machine resumes; then compact on the machine, the laptop wakes and takes it back | the resumed agent starts from the compacted transcript (handoff.md §2.2 A3/A5, state.md §13) | `fake:context` on the machine = the laptop's context (boundary, summary, every record after it; nothing before, nothing missing), then the same back on the laptop; each record once on the phone, each viewer prompt once | pass (after B8) |
+| S2a | Compact on the laptop (`fake:compact`), more turns, the laptop sleeps with a prompt queued → the machine resumes; then compact on the machine, the laptop wakes and Switch to laptop takes it back | the resumed agent starts from the compacted transcript (handoff.md §2.2 A3/A5, state.md §13) | `fake:context` on the machine = the laptop's context (boundary, summary, every record after it; nothing before, nothing missing), then the same back on the laptop; each record once on the phone, each viewer prompt once | pass (after B8) |
 | S2b | `fake:compact 60000`: the laptop's transcript has a boundary without its summary; the laptop sleeps | the release flush waits ≤ 5 s, then commits only the prefix before the boundary (CR-8); the machine continues from the prefix; the phone shows no abandoned compaction (handoff.md §11 rule 11); the laptop's divergent tail becomes a conflict branch on its return (state.md §13.4) | the boundary never reaches the machine; the machine's context = the prefix; the laptop's context after the return = the machine's; the branch holds the abandoned boundary | pass |
 | S3a | The agent writes `doc.md` on the laptop while its upload is held (proven: laptop file new, router entry old); the phone PUTs `doc.md` over WebDAV with no lock and no condition | the phone's PUT commits (`204`); the laptop's commit loses the CAS → conflict copy of the agent's version (state.md §8) | both versions on 3 sides; the agent's next turn reads the phone's text and lists the copy | pass (after B5) |
 | S3b | Just after the agent's write committed, the phone PUTs with its stale implied base | `201` with `Location` of the phone's conflict copy (webdav.md §6) | both versions; the agent's version stays at the path | pass |
@@ -162,8 +162,9 @@ prompts twice after the session came back to the laptop.
   preparation: [retract:…]").
 
 Test bugs fixed along the way (in `e2e/chaos/sessions.test.ts`):
-- S1b now accepts session state `handoff` while the revoked turn runs (modes.md: a lease revoked at turn end shows
-  `handoff`) and uses the runner's real log file.
+- S1b accepted session state `handoff` while the revoked turn ran (modes.md: a lease revoked at turn end shows
+  `handoff`) and uses the runner's real log file. Since 0.1.1 (D-129) the session stays on the machine after the
+  wake, so S1b expects `running` with the lease `active`, `canSwitchToLaptop` and no revoke.
 - S1a and S1b check that the stopped side's agent process exits, not that a self-fence line is logged. Thawed, a
   device may read `lease.lost` or a stale release before its fence tick, and all three stop the session.
 - S1c snapshots agent PIDs before setup and wakes the laptop before checking convergence.
@@ -398,5 +399,13 @@ Left over (not fixed):
 Files changed by the check (nothing committed):
 - e2e/chaos/lib/sessions-faults.ts: `thawAgentsFirst`.
 - e2e/chaos/sessions.test.ts: S1a and S1b late-edit proof and assertions, `expectLeaseLostEdit`, S2 text check.
+
+## 0.1.1: Switch to laptop (D-129)
+
+In Auto a session the machine ran now stays on it when the laptop comes back (contracts/modes.md §4.1). In
+`e2e/chaos/sessions.test.ts` S1a, S2a and S2b wait for `canSwitchToLaptop` and use Switch to laptop before the prompt
+that runs on the laptop; S1b expects the session `running` on the machine after the wake (lease `active`, no revoke)
+and uses Switch to laptop now (`when: now`) while the machine is frozen; its handoff to the laptop carries reason
+`bring_back`. All five passed in `make chaos` (exit 0, 841 s).
 - app/internal/runtime/wsclient/client.go and client_test.go: C1.
 - This section.

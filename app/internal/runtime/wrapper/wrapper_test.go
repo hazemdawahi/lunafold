@@ -497,10 +497,43 @@ func TestDaemonRestartDuringAReturnRegistersTheStoppedSession(t *testing.T) {
 	}
 }
 
+// heldBy is the router's lease_held naming device; holderKind is that device's kind.
 func heldBy(device string) error {
+	kind := contract.DeviceLaptop
+	if device == "dev_machine" {
+		kind = contract.DeviceMachine
+	}
 	e := contract.NewError(contract.CodeLeaseHeld, "held")
-	e.Details = map[string]any{"holderDeviceId": device, "holderKind": "acp"}
+	e.Details = map[string]any{"holderDeviceId": device, "holderKind": string(kind)}
 	return e
+}
+
+// Another laptop holds the session: --resume names it and asks nothing, since only a session on the
+// cloud machine is switched to this laptop.
+func TestResumeHeldByAnotherLaptopNamesIt(t *testing.T) {
+	for name, want := range map[string]string{"named": "Other Mac", "unnamed": "another device"} {
+		t.Run(name, func(t *testing.T) {
+			g := newRig(t, "--resume", "ses_31")
+			g.d.register = func(contract.WrapperHello) (string, error) { return "", heldBy("dev_other_mac") }
+			if name == "named" {
+				g.o.DeviceNameOf = func(_ context.Context, id string) string {
+					if id == "dev_other_mac" {
+						return "Other Mac"
+					}
+					return ""
+				}
+			}
+			g.o.Ask = func(q string) (string, error) { t.Errorf("asked %q", q); return "y", nil }
+			sw := &switches{}
+			g.o.BringBack = sw.bringBack
+			if code := exitOf(t, g.run(context.Background())); code != 1 || !strings.Contains(g.err.String(), elsewhereText(want, "ses_31")) {
+				t.Fatalf("exit %d %q", code, g.err.String())
+			}
+			if got := sw.all(); len(got) != 0 || len(g.d.states()) != 0 {
+				t.Fatalf("bring-backs %v, claude started %v", got, g.d.states())
+			}
+		})
+	}
 }
 
 func TestResumeBringsTheSessionBack(t *testing.T) {
@@ -518,17 +551,23 @@ func TestResumeBringsTheSessionBack(t *testing.T) {
 		}
 		return "wrp_9", nil
 	}
-	var asked string
-	g.o.Ask = func(q string) bool { asked = q; return true }
-	g.o.BringBack = func(_ context.Context, sid string) error { mu.Lock(); broughtBack = sid; mu.Unlock(); return nil }
+	var asked, when string
+	g.o.Ask = func(q string) (string, error) { asked = q; return "", nil } // Enter: yes
+	g.o.BringBack = func(_ context.Context, sid, w string) (*contract.SessionSummary, error) {
+		mu.Lock()
+		broughtBack, when = sid, w
+		mu.Unlock()
+		return nil, nil
+	}
 	done := g.run(context.Background())
 	waitText(t, g.out, "READY", 1)
 	g.type_(t, "q")
 	if code := exitOf(t, done); code != 3 {
 		t.Fatalf("exit %d %q", code, g.err.String())
 	}
-	if asked != bringBackQuestion || broughtBack != "ses_9" || len(g.d.hellos) != 3 || !strings.Contains(g.out.String(), "ARGS:-r ses_9") {
-		t.Fatalf("asked %q, brought back %q, hellos %d", asked, broughtBack, len(g.d.hellos))
+	if asked != resumeQuestion || broughtBack != "ses_9" || when != contract.BringBackTurnEnd || len(g.d.hellos) != 3 ||
+		!strings.Contains(g.out.String(), "ARGS:-r ses_9") || !strings.Contains(g.err.String(), switchingText) {
+		t.Fatalf("asked %q, brought back %q %q, hellos %d, %q", asked, broughtBack, when, len(g.d.hellos), g.err.String())
 	}
 	if g.d.ids[0] != "wrp_9" {
 		t.Fatalf("state reported for %v", g.d.ids)
@@ -537,22 +576,25 @@ func TestResumeBringsTheSessionBack(t *testing.T) {
 
 func TestResumeRefusals(t *testing.T) {
 	cases := []struct {
-		name string
-		err  error
-		ask  bool
-		want string
+		name   string
+		err    error
+		answer string
+		want   string
 	}{
-		{"declined", heldBy("dev_machine"), false, elsewhereText(cloudMachine, "ses_5")},
-		{"cloud mode", contract.NewError(contract.CodeModeForbids, "cloud"), true, cloudModeText},
-		{"own agent busy", heldBy("dev_laptop"), true, "busy in Lunafold on this laptop"},
+		{"declined", heldBy("dev_machine"), "n", resumeStaysText("ses_5")},
+		{"cloud mode", contract.NewError(contract.CodeModeForbids, "cloud"), "y", cloudModeText},
+		{"own agent busy", heldBy("dev_laptop"), "y", "busy in Lunafold on this laptop"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			g := newRig(t, "--resume=ses_5")
 			g.d.register = func(contract.WrapperHello) (string, error) { return "", c.err }
-			g.o.Ask = func(string) bool { return c.ask }
+			g.o.Ask = func(string) (string, error) { return c.answer, nil }
 			called := false
-			g.o.BringBack = func(context.Context, string) error { called = true; return nil }
+			g.o.BringBack = func(context.Context, string, string) (*contract.SessionSummary, error) {
+				called = true
+				return nil, nil
+			}
 			if code := exitOf(t, g.run(context.Background())); code != 1 || called || !strings.Contains(g.err.String(), c.want) {
 				t.Fatalf("exit %d, bring-back %v, %q", code, called, g.err.String())
 			}

@@ -87,7 +87,7 @@ router/web uses, whose Chromium 1259 and ffmpeg 1013 are in the Playwright cache
 | long task from the page | 251 |
 | laptop sleeps, session moves to the cloud | 5402 |
 | prompt on the cloud from the page, answer shown | 1041 |
-| laptop wakes, next prompt takes it back | 2093 |
+| laptop wakes, session stays on the cloud machine, Switch to laptop, next prompt on the laptop (0.1.1 run) | 1564 |
 | each prompt and answer once | 17 |
 | files match | 2092 |
 
@@ -121,7 +121,8 @@ Per run (vitest Duration): demo loop 12.5-13.0 s (once 15.8 s, final1 run 1, col
 | session moves to the cloud | 5328 | phone renames (MOVE) | 270 |
 | phone prompts on the cloud | 818 | files match | 29 |
 | laptop wakes | 1281 | clean path | 31 |
-| laptop takes it back | 433 | no tools | 1 |
+| session stays on the cloud machine (5 s hold; 0.1.1 run) | 5119 | no tools | 1 |
+| Switch to laptop, next prompt on the laptop (0.1.1 run) | 1046 | | |
 | files match | 2105 | | |
 | transcripts and events | 6 | | |
 | end state, rewrite paths | 6 | | |
@@ -130,6 +131,17 @@ Per run (vitest Duration): demo loop 12.5-13.0 s (once 15.8 s, final1 run 1, col
 
 The default run is far under harness.md's 5 minutes and the demo under its 1-minute budget, so the step timeouts
 stay as they were (`testTimeout` 180 s).
+
+0.1.1, Switch to laptop (D-129): in auto mode the wake no longer brings a session back from the cloud machine. The
+demo loop and the page run now check that the session stays there (`canSwitchToLaptop`, no move for 5 s), then use
+Switch to laptop before the prompt that runs on the laptop (handoff `bring_back`); the page run taps the banner's
+Switch to laptop and confirms, and its video was recorded again. `e2e/test/tui-return.test.ts` waits for the
+terminal's "stays on the cloud machine" lines at each wake and switches from the phone; its rounds 4 and 6 end the
+stay with the owner's machine stop. The new `e2e/test/stay-in-cloud.test.ts` (idle exit 10 s) covers a wake during a
+reply (the terminal says so, no revoke), Switch to laptop when the reply ends (the reply ends `end_turn` on the cloud
+machine, one `bring_back` handoff, no continuation, back into the same terminal) and the machine's idle exit, which
+ends the stay and brings the session back into the terminal by itself. `make test` with these: 13 files passed and 1
+skipped (the page run, opt-in), 41 tests passed and 2 skipped, 334 s.
 
 ## Phase 2 requests and harness needs
 

@@ -21,7 +21,15 @@ const turnEndWaitMax = 5 * time.Second
 // GuardElsewhere is the text when the session runs on another device.
 func GuardElsewhere(device, sessionID string) string {
 	return "Lunafold: this session is running on " + device + ". Exit, then run \"lunafold claude --resume " +
-		sessionID + "\" to continue here (it asks to bring the session back)."
+		sessionID + "\" to continue here."
+}
+
+// GuardCloud is the text when the cloud machine has the session (lease_held with holderKind machine,
+// also a session that stays there with no lease, D-129). It says "on", not "running": the machine may
+// be stopped.
+func GuardCloud(sessionID string) string {
+	return "Lunafold: this session is on the cloud machine. To switch it to this laptop, use \"Switch to laptop\" on the web page, or exit and run \"lunafold claude --resume " +
+		sessionID + "\"."
 }
 
 // GuardStale is the text for a terminal whose copy is out of date.

@@ -27,6 +27,9 @@ func newTerminal(in io.Reader) *terminal {
 	return &terminal{f: f}
 }
 
+// isTerminal reports whether the input is a terminal.
+func (t *terminal) isTerminal() bool { return t.f != nil }
+
 func (t *terminal) raw() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
