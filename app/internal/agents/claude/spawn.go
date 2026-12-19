@@ -98,6 +98,9 @@ func (a *Adapter) AgentEnv(opts contract.SpawnOptions) ([]string, error) {
 	}
 	set("CLAUDE_AGENT_ACP_PROTOCOL", "v"+strconv.Itoa(contract.AcpProtocolVersion))
 	set("CLAUDE_CODE_EXECUTABLE", exe)
+	if a.opts.Role != contract.DeviceMachine {
+		set(contract.ACPAgentEnv, "1") // its claude runs the user's hooks too; Lunafold's then do nothing (agents.md §4.3)
+	}
 	for _, kv := range a.ContinuationEnv() {
 		k, v, _ := strings.Cut(kv, "=")
 		set(k, v)

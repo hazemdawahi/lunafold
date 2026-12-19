@@ -79,6 +79,12 @@ func runHookCommand(ctx context.Context, e *Env, args []string) int {
 	if err != nil || len(input) > maxHookInput {
 		return exitOK
 	}
+	// A claude that Lunafold's ACP adapter runs loads the same user settings, so it runs these hooks too. Its runner
+	// holds the session's lease and reports its turns; a terminal's lease request would refuse the agent's own prompt
+	// (agents.md §4.3).
+	if e.getenv(contract.ACPAgentEnv) == "1" {
+		return exitOK
+	}
 	if len(input) == 0 {
 		input = []byte("{}")
 	}

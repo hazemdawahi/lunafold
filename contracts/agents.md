@@ -94,9 +94,10 @@ passes `SpawnOptions.LogName`: `agent-<requestId>.log` for a `session.create` be
 | `CLAUDE_CONFIG_DIR` | only when the user set it on the laptop (`agents.claude.configDir`); never on the machine |
 | `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES` | `1` on the machine |
 | `CLAUDE_CODE_TMPDIR` | machine in `mirror` path mode: `/private/tmp` (temp paths then differ from the Mac's only in the uid, state.md §15) |
+| `LUNAFOLD_ACP` | `1` on the laptop: the agent's `claude` runs the user's hooks too, and Lunafold's then do nothing (§4.3) |
 
 - **Laptop**: the agent inherits the daemon's environment (the user's own login and settings) minus every `LUNAFOLD_*`
-  variable and minus the "Never set" variables below.
+  variable but the table's and minus the "Never set" variables below.
 - **Machine**: the environment is built from an allowlist: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`,
   `TZ`, `TERM`, `NODE_OPTIONS`, the table above, and exactly **one** credential (DESIGN §16.12): `CLAUDE_CODE_OAUTH_TOKEN`
   (subscription) or `ANTHROPIC_API_KEY`. Never passed: `LUNAFOLD_*`, `FLY_*`, `ANTHROPIC_AUTH_TOKEN`,
@@ -300,8 +301,9 @@ subagents sentence (handoff.md §11 rule 9).
 | `Notification` (matcher `permission_prompt`, COULD) | state `awaiting_permission` | exit 0 |
 
 `UserPromptSubmit` fires with `source` `user`, `sdk`, `system`, `loop_wakeup`, `schedule_wakeup` or `poll_event`
-(claude-state.md): every source requests the lease and emits `turn.started {source: terminal}`, and a refusal blocks
-every source the same way (IM-21).
+(claude-state.md): in a terminal's `claude` every source requests the lease and emits `turn.started {source:
+terminal}`, and a refusal blocks every source the same way (IM-21). In the `claude` an ACP adapter runs, the hooks do
+nothing (§4.3).
 
 If the terminal answers a relayed permission first ("whichever decides first applies"), the daemon resolves the pending
 request with `by: terminal` once the tool result (or `Stop`) shows up. Whether the terminal dialog stays usable while the
@@ -331,6 +333,13 @@ input fails open too. The handler sends the caller's (the `claude` process's) pi
 with `toolCall.toolCallId` = the hook's `tool_use_id` (else `lf_perm_<ULID>`); an answer typed in the terminal is
 reported with `Resolve(sessionId, toolCallId, "terminal")` (stream.md §8.3: outcome `cancelled`, `by: terminal`). The real
 guard against stale writers is syncer fencing (state.md §13.4).
+
+The `claude` an ACP adapter runs (§2) loads the same user settings, so it runs these hooks too. Its environment has
+`LUNAFOLD_ACP=1` (§2.2), which the adapter and Claude Code pass on to hooks: `lunafold hook` then exits 0 with no
+output and does not call the daemon. That session's runner already holds its lease and reports its turns and
+permission requests (§3). A `tui` lease request there is the kind switch of §4.4: refused while the agent runs the
+session, which blocked the agent's own prompt, and granted while it is idle, which stops the agent (DECISIONS.md
+D-131).
 
 ### 4.4 Stale terminals and guard messages
 

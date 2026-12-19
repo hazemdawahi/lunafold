@@ -959,3 +959,22 @@ a Fly token to paste.
   in 0.1.0. Why: the owner asked not to make and paste a Fly token by hand. Cost: setup can install flyctl, and a
   kept login is a credential for the whole Fly account on the Mac (machine.md §3.1's "no Fly token is stored on the
   laptop" covers setup's own tokens). Source: machine.md §3.3; config.md §9; setup/src/steps/fly.ts, finish.ts.
+
+## 28. The ACP agent's claude and Lunafold's hooks (2026-12-18)
+
+Inputs: the owner's first run of 0.1.2 with real accounts. A session started from the phone on the awake laptop showed
+only its prompt and went idle; Claude Code 2.1.341, run by claude-agent-acp 0.118.1, logged "UserPromptSubmit operation
+blocked by hook: Lunafold: this session is running on" the laptop itself.
+
+- **D-131 Lunafold's hooks do nothing in the claude an ACP adapter runs.** That claude loads the user's settings, so it
+  runs the hooks `lunafold hooks install` put there. The hook asked the daemon for a `tui` lease of a session the
+  device's own ACP runner held, the kind switch agents.md §4.4 refuses while the agent runs the session, and so blocked
+  the agent's own prompt: every session started from the phone on the laptop failed this way. The laptop's daemon now
+  sets `LUNAFOLD_ACP=1` in the agent's environment (agents.md §2.2), the adapter and Claude Code pass it on to hooks,
+  and `lunafold hook` then exits 0 without calling the daemon. The machine has no Lunafold hooks, and its agent still
+  gets no `LUNAFOLD_*` variable. Why: that session's runner already owns its lease, turns and
+  permission requests (agents.md §3); the hooks are for terminals. Cost: everything the agent starts inherits the
+  variable, so a `claude` started from inside an agent session, or later from a long-lived program the agent started
+  (a tmux server, for example), runs without Lunafold's guard; hooks fail open anyway, and the syncer's fencing is the
+  real guard (agents.md §4.3). The e2e suite's fake ACP agent runs no hooks, so it never showed this. Source:
+  agents.md §2.2, §4.1, §4.3; app/internal/runtime/cli/hooks.go, app/internal/agents/claude/spawn.go.
