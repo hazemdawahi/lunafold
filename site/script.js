@@ -1,5 +1,5 @@
 // Three small things: sections animate in when they scroll into view, a thin line under the header shows how
-// far down the page you are, and the "same context on every device" picture follows the step you are reading.
+// far down the page you are, and the picture beside the five steps changes with the step you are reading.
 // Without this script everything is simply visible.
 (function () {
   var root = document.documentElement;
@@ -13,8 +13,17 @@
   progress();
 
   var items = document.querySelectorAll('.reveal');
-  var steps = document.querySelectorAll('.story-steps li');
-  var hub = document.querySelector('.hub');
+  var steps = document.querySelectorAll('.story-steps > li');
+  var stage = document.querySelector('.stage');
+
+  // On a phone there is no room to pin the picture, so each pane moves under the step it belongs to.
+  var small = window.matchMedia('(max-width: 760px)').matches;
+  if (stage && small) {
+    stage.querySelectorAll('.pane').forEach(function (pane) {
+      var step = document.querySelector('.story-steps > li[data-step="' + pane.getAttribute('data-pane') + '"]');
+      if (step) step.appendChild(pane);
+    });
+  }
 
   if (!('IntersectionObserver' in window)) {
     items.forEach(function (el) { el.classList.add('in'); });
@@ -32,18 +41,15 @@
   }, { rootMargin: '0px 0px -8% 0px', threshold: 0.1 });
   items.forEach(function (el) { seen.observe(el); });
 
-  // The step that crosses a thin band of the screen becomes the current one. On phones the picture sticks to
-  // the top, so the band sits lower.
-  if (hub && steps.length) {
-    var small = window.matchMedia('(max-width: 760px)').matches;
-    var band = small ? '-62% 0px -28% 0px' : '-46% 0px -46% 0px';
+  // On a wide screen the step that crosses the middle of the screen becomes the current one.
+  if (stage && steps.length && !small) {
     var current = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
         if (!entry.isIntersecting) return;
         steps.forEach(function (el) { el.classList.toggle('on', el === entry.target); });
-        hub.setAttribute('data-step', entry.target.getAttribute('data-step'));
+        stage.setAttribute('data-step', entry.target.getAttribute('data-step'));
       });
-    }, { rootMargin: band, threshold: 0 });
+    }, { rootMargin: '-46% 0px -46% 0px', threshold: 0 });
     steps.forEach(function (el) { current.observe(el); });
   }
 })();
