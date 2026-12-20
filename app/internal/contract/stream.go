@@ -227,6 +227,15 @@ const (
 	CapabilitySleepEvents     Capability = "sleep_events"
 )
 
+// SetupState is hello.setup of a machine: running until the runner's start-up set-up (machine.md §1.5 step 2) has
+// ended in that process, then done; absent means done (D-133).
+type SetupState string
+
+const (
+	SetupRunning SetupState = "running"
+	SetupDone    SetupState = "done"
+)
+
 // SeqMap maps namespaces to seqs.
 type SeqMap = map[string]int64
 

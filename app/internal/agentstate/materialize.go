@@ -98,19 +98,30 @@ func (s *Sync) materializeSession(ctx context.Context, sid string) error {
 	r.Branched = contract.ContentID(t.Chunks)
 	r.Cwd = cwd
 	prefix := "sessions/" + sid + "/"
-	for p, e := range s.remote {
-		if !strings.HasPrefix(p, prefix) || p == lp || (e.Kind != contract.EntryFile && e.Kind != contract.EntrySymlink) {
+	var files []contract.Entry
+	var dps []string
+	for _, p := range sortedRemote(s.remote, func(p string) bool { return strings.HasPrefix(p, prefix) && p != lp }) {
+		e := s.remote[p]
+		if e.Kind != contract.EntryFile && e.Kind != contract.EntrySymlink {
 			continue
 		}
 		dp, ok := placer.SessionDevicePath(sid, cwd, strings.TrimPrefix(p, prefix))
 		if !ok {
 			continue
 		}
-		if err := s.materializeFile(ctx, e, dp); err != nil {
-			return err
-		}
+		files, dps = append(files, e), append(dps, dp)
 	}
-	return nil
+	// the small files (tool results, file history) come in groups (state.md §13.6)
+	current := make([]bool, len(files))
+	return s.withBlobs(ctx, files, func(i int) bool {
+		current[i] = s.fileCurrent(files[i], dps[i])
+		return !current[i]
+	}, func(i int) error {
+		if current[i] {
+			return nil
+		}
+		return s.materializeFile(ctx, files[i], dps[i])
+	})
 }
 
 // writeTranscript appends only the new lines when the local file is the previously materialized
@@ -169,12 +180,20 @@ func (s *Sync) displaceCopies(sid, keep string) error {
 	return nil
 }
 
+// fileCurrent: the local copy at dp is the recorded materialization of e, untouched since.
+func (s *Sync) fileCurrent(e contract.Entry, dp string) bool {
+	rec := s.st.Files[e.Path]
+	if rec == nil || rec.ContentID != e.ContentID || rec.DevicePath != dp {
+		return false
+	}
+	info, err := s.devLstat(dp)
+	return err == nil && info.Size() == rec.LocalSize && info.ModTime().UnixNano() == rec.LocalMtime
+}
+
 // materializeFile writes one stored file or symlink at dp unless the local copy already has it.
 func (s *Sync) materializeFile(ctx context.Context, e contract.Entry, dp string) error {
-	if rec := s.st.Files[e.Path]; rec != nil && rec.ContentID == e.ContentID && rec.DevicePath == dp {
-		if info, err := s.devLstat(dp); err == nil && info.Size() == rec.LocalSize && info.ModTime().UnixNano() == rec.LocalMtime {
-			return nil
-		}
+	if s.fileCurrent(e, dp) {
+		return nil
 	}
 	data, err := s.download(ctx, e)
 	if err != nil {

@@ -67,8 +67,17 @@ func (r *runner) serve(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return r.stop(stopNode, nodeDone, "shutdown")
 	}
+	r.setupDone.Store(true)
 	r.health.set(StateReady)
 	r.log.Info("runner ready")
+	// A stop signal ends the announcing, and so does this function's return (before the loops are waited for).
+	awake, announced := context.WithCancel(ctx)
+	defer announced()
+	loops.Add(1)
+	go func() {
+		defer loops.Done()
+		r.announceReady(awake)
+	}()
 
 	idle := make(chan struct{})
 	if r.env.IdleExit > 0 {
@@ -102,8 +111,10 @@ func (r *runner) startNode(ctx context.Context) (stop context.CancelFunc, done c
 	return stop, done
 }
 
-// setUp is step 2: mirror paths, sync, the agent config and shared classes, the Claude version. SIGTERM (stop) ends
-// its wait for the agent software, and a runner that is stopping does not rotate its token.
+// setUp is step 2: mirror paths, sync, the agent config and shared classes, the tool setup, the Claude version, the
+// token rotation. Sync runs under ctx until the node stops. The first config sync, the waits for the agent software
+// and the token rotation run under stop, which SIGTERM ends, so a stop never waits behind them (D-135); a runner that
+// is stopping starts no tool setup and does not rotate its token.
 func (r *runner) setUp(ctx, stop context.Context) {
 	if err := makeDirs(r.layoutNow(), r.pathRoot(), r.owner()); err != nil {
 		r.log.Error("mirror paths not created", "error", logsafe.Err(err))
@@ -115,10 +126,13 @@ func (r *runner) setUp(ctx, stop context.Context) {
 	r.mu.Lock()
 	r.syncedUp, r.changed = true, false
 	r.mu.Unlock()
-	if err := r.n.Agent.SyncConfig(ctx); err != nil {
+	if err := r.n.Agent.SyncConfig(stop); err == nil {
+		r.setUpTools(ctx, stop)
+	} else if stop.Err() == nil {
 		r.log.Warn("agent config sync failed", "code", string(contract.CodeOf(err)))
-	} else {
-		r.setUpTools(ctx)
+	}
+	if stop.Err() != nil {
+		return
 	}
 	if err := r.versions.Prepare(stop); err != nil && stop.Err() == nil {
 		r.log.Warn("claude code version not aligned", "code", string(contract.CodeOf(err)))
@@ -126,14 +140,47 @@ func (r *runner) setUp(ctx, stop context.Context) {
 	if stop.Err() != nil {
 		return
 	}
-	r.rotateToken(ctx)
+	r.rotateToken(stop)
 	r.n.Engine.RefreshStatus()
+}
+
+// announceReady sends presence.awake until one is acked or ctx ends (a stop signal, serve's return): the runner's
+// set-up has ended, and the router calls the machine ready (stream.md §5, D-133). The socket bounds each try by
+// ackTimeoutMs. A hello sent from now on says setup done, so a try lost to a reconnect costs nothing.
+func (r *runner) announceReady(ctx context.Context) {
+	ready := make(chan struct{}, 1)
+	defer r.n.WS.OnState(func(s contract.ConnState) {
+		if s == contract.ConnReady {
+			select {
+			case ready <- struct{}{}:
+			default:
+			}
+		}
+	})()
+	retry := r.clock.NewTicker(time.Duration(contract.ReconnectBaseMs) * time.Millisecond)
+	defer retry.Stop()
+	for {
+		if r.n.WS.State() == contract.ConnReady {
+			_, err := r.n.WS.Call(ctx, &contract.PresenceAwakeMsg{})
+			if err == nil || ctx.Err() != nil {
+				return
+			}
+			r.log.Info("presence.awake not acked", "code", string(contract.CodeOf(err)))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ready:
+		case <-retry.C():
+		}
+	}
 }
 
 // setUpTools runs the agent's tool setup (agents.md §5) once per process, in the background after
 // the first agent config sync so it never delays hello or grants; never with the test agent. It
 // waits for the start's first agent software install attempt, so machine-setup.sh finds claude.
-func (r *runner) setUpTools(ctx context.Context) {
+// SIGTERM (stop) ends that wait and that attempt, and the tool setup then does not start (D-135).
+func (r *runner) setUpTools(ctx, stop context.Context) {
 	ts, ok := r.n.Adapter.(contract.ToolSetup)
 	if !ok || r.env.TestAgentCommand != nil {
 		return
@@ -149,7 +196,12 @@ func (r *runner) setUpTools(ctx context.Context) {
 				case <-tried:
 				case <-ctx.Done():
 					return
+				case <-stop.Done():
+					return
 				}
+			}
+			if stop.Err() != nil {
+				return
 			}
 			warns := ts.SetupTools(ctx)
 			r.mu.Lock()

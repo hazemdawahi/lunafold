@@ -20,6 +20,18 @@ type fileRec struct {
 	ContentID  string `json:"cid"` // logical content id of that version
 	LocalSize  int64  `json:"ls"`
 	LocalMtime int64  `json:"lm"` // ns
+	// Checked: on the laptop, the config filters (state.md §13.5) passed for LocalSize and LocalMtime,
+	// so an unchanged file is not read again for them.
+	Checked bool `json:"fc,omitempty"`
+}
+
+// skipRec is a config file the filters skipped (state.md §13.5): on the laptop with the size and
+// modification time the decision holds for, on the machine (mac_binary) with the content id.
+type skipRec struct {
+	Reason    contract.SkipReason `json:"r"`
+	Size      int64               `json:"s,omitempty"`
+	Mtime     int64               `json:"m,omitempty"` // ns
+	ContentID string              `json:"cid,omitempty"`
 }
 
 // transcriptRec is the state.md §15.4 checkpoint of a session transcript.
@@ -65,11 +77,15 @@ type persisted struct {
 	// items last committed to config/redactions.json.
 	Redact         map[string][]contract.Redaction `json:"redact"`
 	RedactionsHash string                          `json:"redactionsHash,omitempty"`
+	// Skipped are the config files the filters skipped, by logical path; SkippedHash is the hash of
+	// the items last committed to config/skipped.json.
+	Skipped     map[string]*skipRec `json:"skipped,omitempty"`
+	SkippedHash string              `json:"skippedHash,omitempty"`
 }
 
 func newPersisted() *persisted {
 	return &persisted{Files: map[string]*fileRec{}, Sessions: map[string]*sessRec{},
-		Redact: map[string][]contract.Redaction{}}
+		Redact: map[string][]contract.Redaction{}, Skipped: map[string]*skipRec{}}
 }
 
 func (s *Sync) statePath() string { return filepath.Join(s.dir, "state.json") }
@@ -104,6 +120,9 @@ func (s *Sync) load() error {
 	}
 	if st.Redact == nil {
 		st.Redact = map[string][]contract.Redaction{}
+	}
+	if st.Skipped == nil {
+		st.Skipped = map[string]*skipRec{}
 	}
 	s.st = st
 	return nil

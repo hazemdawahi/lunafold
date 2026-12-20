@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -44,6 +45,10 @@ type Options struct {
 	FlyDir string
 	// PathRoot prefixes every directory the runner creates for the layout (tests only; default /).
 	PathRoot string
+	// Mount bind-mounts the directory src on dst and Unmount undoes it: the trees of a Fly machine (machine.md §1.3).
+	// Defaults: mount(2) with MS_BIND and umount(2) on Linux, errors.ErrUnsupported elsewhere.
+	Mount   func(src, dst string) error
+	Unmount func(dst string) error
 	// StopBudget defaults to machineStopTimeoutS − 5 s; HealthEvery to runnerHealthIntervalMs;
 	// IdleCheck to 1 s.
 	StopBudget  time.Duration
@@ -72,6 +77,8 @@ type runner struct {
 	tools    sync.Once
 	// installTried is closed after the start's first install attempt (nil with the test agent).
 	installTried chan struct{}
+	// setupDone is set once step 2 has ended in this process: hello.setup says done from then on (D-133).
+	setupDone atomic.Bool
 
 	base      base
 	mu        sync.Mutex
@@ -82,6 +89,7 @@ type runner struct {
 	cur       *node.Node // the node whose welcomes count (nil while it is replaced)
 	built     agentPaths // the agent paths the current node's adapter was built with
 	toolWarns []contract.Warning
+	treeWarns []contract.Warning // trees_not_persistent (mountTrees)
 }
 
 // agentPaths are the paths the agent adapter and agent state are built for.
@@ -106,6 +114,7 @@ func Run(ctx context.Context, o Options) error {
 	if err := r.makeDataDirs(); err != nil {
 		return err
 	}
+	r.mountTrees()
 	if err := r.lockFly(); err != nil {
 		return err
 	}
@@ -205,14 +214,23 @@ func (r *runner) stateDir() string { return filepath.Join(r.data, "state") }
 // owners included, before anything reads /data. A symlink in the layout is an error.
 func (r *runner) makeDataDirs() error {
 	chown := r.owner()
-	for _, d := range []struct {
+	type dir struct {
 		path     string
 		mode     os.FileMode
 		uid, gid int
-	}{{r.data, 0o755, 0, 0}, {r.stateDir(), 0o700, 0, 0}, {filepath.Join(r.data, "cache"), 0o700, 0, 0},
+	}
+	dirs := []dir{{r.data, 0o755, 0, 0}, {r.stateDir(), 0o700, 0, 0}, {filepath.Join(r.data, "cache"), 0o700, 0, 0},
 		{filepath.Join(r.data, "cache", "npm"), 0o700, 0, 0}, {filepath.Join(r.data, "claude"), 0o755, 0, 0},
 		{filepath.Join(r.data, "acp"), 0o755, 0, 0}, {filepath.Join(r.data, "logs"), 0o700, 0, 0},
-		{filepath.Join(r.data, "logs", "agents"), 0o700, 0, 0}, {filepath.Join(r.data, "npm-global"), 0o755, LunaUID, LunaGID}} {
+		{filepath.Join(r.data, "logs", "agents"), 0o700, 0, 0}, {filepath.Join(r.data, "npm-global"), 0o755, LunaUID, LunaGID}}
+	if r.env.Provider == "fly" {
+		// The trees mountTrees binds to /Users, /work and /home/luna, with those directories' owners and modes in the
+		// image; luna cannot enter them from this side (§1.3, D-132).
+		trees := filepath.Join(r.data, "trees")
+		dirs = append(dirs, dir{trees, 0o700, 0, 0}, dir{filepath.Join(trees, "Users"), 0o755, 0, 0}, dir{filepath.Join(trees, "work"), 0o755, 0, 0},
+			dir{filepath.Join(trees, "home"), 0o755, 0, 0}, dir{filepath.Join(trees, "home", "luna"), 0o700, LunaUID, LunaGID})
+	}
+	for _, d := range dirs {
 		mkdir := os.Mkdir
 		if d.path == r.data {
 			mkdir = os.MkdirAll
@@ -342,7 +360,7 @@ func (r *runner) build(tok *tokens) error {
 		Owner: r.fileOwner(), Executable: r.versions.pinnedExecutable(context.Background()),
 		Token: tok.get, OnUnauthorized: tok.onUnauthorized, Secrets: secretValues, StateDir: r.stateDir(),
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
-		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP}, Spaces: r.spaces, Spawn: r.spawn,
+		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP}, Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
 		SpaceCheck: func(id string) error { return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
 		Clock: r.clock, Logger: r.log, HTTPClient: o.HTTPClient, Timing: o.Timing, TuneWS: o.TuneWS})
@@ -395,7 +413,15 @@ func (r *runner) spaces() []contract.LocalSpace {
 func (r *runner) warnings() []contract.Warning {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append(append([]contract.Warning(nil), r.layout.Warnings...), r.toolWarns...)
+	return append(append(append([]contract.Warning(nil), r.layout.Warnings...), r.toolWarns...), r.treeWarns...)
+}
+
+// setupState is hello.setup (stream.md §5): running until step 2 has ended in this process.
+func (r *runner) setupState() contract.SetupState {
+	if r.setupDone.Load() {
+		return contract.SetupDone
+	}
+	return contract.SetupRunning
 }
 
 func (r *runner) agentWarnings() []contract.WarningCode {

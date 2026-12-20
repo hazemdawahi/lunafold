@@ -428,16 +428,21 @@ takes a lease the router did not give it. Kind switches follow §5.2 item 7.
 | From | Event | To | Action |
 |---|---|---|---|
 | `stopped` | some session's desired runner is the machine; or (auto mode) a laptop holding a busy lease goes offline or sends `presence.sleeping` (pre-start) | `starting` | `provider.start()` (machine.md §2) |
-| `starting` | runner `hello` within `machineStartTimeoutMs` | `ready` | grant pending sessions |
+| `starting` | runner `hello` within `machineStartTimeoutMs`, without `setup: "running"` (an older runner, or one whose set-up has ended) | `ready` | grant pending sessions |
+| `starting` | runner `hello` within `machineStartTimeoutMs`, with `setup: "running"` | `starting`, setting up (`MachineStatus.settingUp`) | nothing is granted; the start deadline ends; the retry count and the last error stay |
+| `starting`, setting up | the runner's `presence.awake` | `ready` | reset retries; clear `machine_setup_slow`; grant pending sessions |
+| `starting`, setting up | `machineSetupTimeoutMs` after the runner's first such `hello`, the runner still connected | `ready` | warning `machine_setup_slow`; grant pending sessions (state.md §13.6 keeps a grant from waiting behind the sync); a later `hello` of that process does not start the set-up time again |
+| `starting`, setting up | runner socket lost past `wsCloseGraceMs` | `starting` (retry) / `failed`; `stopped` when no session wants the machine | a failed start attempt: `machine_start_timeout`, then as for a `start()` error (D-134) |
+| `ready`, `draining`, `stopping` | a new runner process says `hello` with `setup: "running"` | `starting`, setting up | as above; the old process's leases end (§2 Instances) |
 | `starting` | `start()` error or no `hello` in time | `starting` (retry) / `failed` | retry after each delay in `machineStartRetryDelaysMs`; after the last → `failed`, sessions needing it → `paused(machine_start_failed)` |
 | `ready` | owner stop or resize | `draining` | `device.drain {reason}`; machine releases all leases (continuations as needed) |
 | `draining` | all leases released, or `revokeDeadlineMs` passed | `stopping` | `provider.stop()`; resize: `provider.resize()` then `start()` if still needed; leases still held at the deadline get the expiry actions of §5.5 with continuation reason `resize` or `shutdown` (CR-23) |
-| `starting`, `stopped`, `failed` | runner `hello` (it started by itself, restart policy, own machine), or the runner seen again within `offlineAfterMs` on its open welcomed socket (a stalled process or paused VM sends no new `hello`) | `ready` | reset retries (CR-22) |
+| `starting`, `stopped`, `failed` | runner `hello` (it started by itself, restart policy, own machine), or the runner seen again within `offlineAfterMs` on its open welcomed socket (a stalled process or paused VM sends no new `hello`) | `ready` (a runner that is still setting up gives `starting`, setting up) | reset retries (CR-22) |
 | `ready` | runner sends `presence.sleeping {reason: shutdown}` (idle exit) | `stopping` | ack only if no grant is in flight to it and no session wants it; otherwise `error machine_busy` and it stays |
 | `stopping` | runner socket closed, provider reports stopped | `stopped` | — |
 | `ready` | runner socket lost (not graceful) | `starting` or `stopped` | if a session wants it: poll `provider.status()`; restart per §8 rules; else `stopped` |
 | `failed` | owner retry (`POST /v1/machine/start`, session retry) | `starting` | reset retries |
-| any (own machine) | runner connects / disconnects | `ready` / `offline` | start/stop requests answer `409 machine_always_on` |
+| any (own machine) | runner connects / disconnects | `starting` while it sets up, then `ready` / `offline` | start/stop requests answer `409 machine_always_on` |
 
 An accepted owner stop (`POST /v1/machine/stop`) and an accepted idle exit (from `ready`) end every stay (§4.1), and
 the router evaluates every session again; a refused idle exit (`machine_busy`) keeps them, and so does `presence.sleeping
@@ -470,7 +475,8 @@ change to `auto` moves no session the machine has run, so it stops no running re
 `deviceHeartbeatIntervalMs`, `offlineAfterMs`, `wsCloseGraceMs`, `presenceCheckIntervalMs`, `leaseTtlMs`,
 `leaseRenewIntervalMs`, `selfFenceMarginMs`, `leaseGrantAckTimeoutMs`, `leaseIdleReleaseMs`, `revokeDeadlineMs`,
 `sleepFlushBudgetMs`, `handoffSyncStallMs`, `resumeRetryCount`, `resumeRetryDelayMs`, `machineStartTimeoutMs`,
-`machineStartRetryDelaysMs`, `idleExitS`, `promptQueueMax`, `promptMaxBytes`, `promptDeliveryAckTimeoutMs`,
+`machineStartRetryDelaysMs`, `machineSetupTimeoutMs`, `idleExitS`, `promptQueueMax`, `promptMaxBytes`,
+`promptDeliveryAckTimeoutMs`,
 `awaitingInputMaxS`, `turnMaxDurationS`, `machineDailyRunMaxS`, `apiSpendDailyMaxUsd`, `machineSpaceMaxPercent`.
 
 ## 11. Runtime limits (SEC-11)
@@ -481,8 +487,8 @@ change to `auto` moves no session the machine has run, so it stops no running re
 - `turnMaxDurationS` (setting, cloud turns only): the runner cancels a longer turn (`turn.ended {stopReason: cancelled}`,
   notice "Turn time limit reached", event key `notice:<turnId>`).
 - `machineDailyRunMaxS` and `apiSpendDailyMaxUsd` (settings; 0 = no limit): the router sums machine run time (from
-  `ready` to `stopped`) and the reported API cost (`usage_update` cost of turns billed to an API key, agents.md §3.6) per
-  UTC day in `MachineStatus.usageToday`. When either is reached: sessions that would need the machine become
+  the runner's `hello` to `stopped`) and the reported API cost (`usage_update` cost of turns billed to an API key,
+  agents.md §3.6) per UTC day in `MachineStatus.usageToday`. When either is reached: sessions that would need the machine become
   `paused(budget_exceeded)`, the machine's leases are revoked with reason `stop` (`turn_end` while a turn runs, else
   `now`), and the machine idles out. Laptop runs are not
   limited. The API cost figure is the agent's own report, not a bill (DECISIONS.md open questions).

@@ -24,6 +24,11 @@ export interface StoredDevice {
   paths: PathProfile | null;
   instanceId: string | null;
   capabilities: string[];
+  /**
+   * Machine: when the runner process `instanceId` first said `hello {setup: "running"}`; null or absent once it sent
+   * `presence.awake` or a hello without it (modes.md §8, D-133).
+   */
+  settingUpSince?: number | null;
 }
 
 export class Devices {

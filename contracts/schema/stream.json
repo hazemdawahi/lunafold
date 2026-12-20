@@ -401,7 +401,8 @@
         "pathMode": { "anyOf": [ { "$ref": "config.json#/$defs/PathMode" }, { "type": "null" } ] },
         "capabilities": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Capability" } },
         "held": { "type": "array", "items": { "$ref": "#/$defs/HeldLease" } },
-        "heads": { "$ref": "#/$defs/SeqMap" }
+        "heads": { "$ref": "#/$defs/SeqMap" },
+        "setup": { "enum": ["running", "done"], "description": "from machines: running until the runner's start-up set-up has ended; absent means done (machine.md §1.5)" }
       },
       "allOf": [
         {

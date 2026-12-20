@@ -22,7 +22,7 @@ import (
 const redactionsLP = "config/redactions.json"
 
 // generatedPaths are config-class files without a device path that only their generator writes.
-var generatedPaths = map[string]bool{redactionsLP: true, "tooling/manifest.json": true}
+var generatedPaths = map[string]bool{redactionsLP: true, skippedLP: true, "tooling/manifest.json": true}
 
 func sharedPath(lp string) bool {
 	for _, p := range []string{"memory/", "agent-memory/", "plans/", "tasks/", "history/"} {
@@ -51,7 +51,9 @@ func sameStat(info fs.FileInfo, rec *fileRec, dp string) bool {
 }
 
 // syncSharedAndConfig runs the shared class both ways and the config class in this role's direction.
-func (s *Sync) syncSharedAndConfig(ctx context.Context) error {
+// While a config pass runs with the lock released the config class is skipped (one at a time,
+// state.md §13.6); with first the machine copies at most the first group of it.
+func (s *Sync) syncSharedAndConfig(ctx context.Context, first bool) error {
 	files, err := s.adapter.SharedAndConfigMap(ctx, s.spaces())
 	if err != nil {
 		return err
@@ -69,10 +71,13 @@ func (s *Sync) syncSharedAndConfig(ctx context.Context) error {
 	if err := s.syncShared(ctx, shared); err != nil {
 		errs = append(errs, err)
 	}
-	if s.deps.Role == contract.DeviceLaptop {
+	switch {
+	case s.cfgBusy:
+		err = nil
+	case s.deps.Role == contract.DeviceLaptop:
 		err = s.uploadConfig(ctx, config)
-	} else {
-		err = s.applyConfig(ctx)
+	default:
+		err = s.applyConfig(ctx, first)
 	}
 	if err != nil {
 		errs = append(errs, err)
@@ -90,6 +95,7 @@ func (s *Sync) syncShared(ctx context.Context, local []contract.StateFile) error
 			continue
 		}
 		byLP[f.LogicalPath] = f
+		s.seen[f.LogicalPath] = true
 		rec := s.st.Files[f.LogicalPath]
 		base := contract.BaseAbsent()
 		if e, has := s.remote[f.LogicalPath]; has && rec != nil && rec.Version > 0 && isContent(e) {
@@ -113,6 +119,11 @@ func (s *Sync) syncShared(ctx context.Context, local []contract.StateFile) error
 		switch {
 		case !has || e.ContentID != rec.ContentID:
 			// the remote changed or is gone: the remote state wins below
+		case s.deps.Role == contract.DeviceMachine && !s.seen[lp]:
+			// Lost with the machine's trees (a re-created container, a start that could not mount
+			// them) while the record stayed, not deleted by an agent of this start: the record is
+			// forgotten and the file materialized again below (state.md §13.6).
+			delete(s.st.Files, lp)
 		case sharedDeletes(lp):
 			lp := lp
 			puts = append(puts, put{change: contract.Delete(lp, contract.BaseVersion(e.Version), false),
@@ -196,6 +207,8 @@ func (s *Sync) applyShared(ctx context.Context, byLP map[string]contract.StateFi
 			rec.Version = 0 // changed locally: committed again with base absent (CR-12)
 		}
 	}
+	var changed []contract.Entry
+	var dps []string
 	for _, lp := range sortedRemote(s.remote, sharedPath) {
 		e := s.remote[lp]
 		if !isContent(e) {
@@ -216,24 +229,34 @@ func (s *Sync) applyShared(ctx context.Context, byLP map[string]contract.StateFi
 		if dp == "" {
 			continue
 		}
+		changed, dps = append(changed, e), append(dps, dp)
+	}
+	// the small files come in groups (state.md §13.6); the lock stays held
+	_ = s.withBlobs(ctx, changed, func(int) bool { return true }, func(i int) error {
+		e, dp := changed[i], dps[i]
+		lp := e.Path
+		rec := s.st.Files[lp]
 		if info, err := s.devLstat(dp); err == nil && !copied[lp] && !sameStat(info, rec, dp) {
 			f := contract.StateFile{LogicalPath: lp, DevicePath: dp, Class: contract.ClassShared}
 			p, _, err := s.filePut(f, contract.BaseAbsent())
 			if err != nil {
 				errs = append(errs, err)
-				continue
+				return nil
 			}
 			if p != nil {
 				if err := s.conflictCopy(ctx, *p); err != nil {
 					errs = append(errs, err)
-					continue
+					return nil
 				}
 			}
 		}
 		if err := s.materializeFile(ctx, e, dp); err != nil {
 			errs = append(errs, err)
+		} else {
+			s.seen[lp] = true
 		}
-	}
+		return nil
+	})
 	return errors.Join(errs...)
 }
 
@@ -324,16 +347,24 @@ func (s *Sync) conflictName(p string) string {
 }
 
 // uploadConfig commits the laptop's config class: sanitized (fail closed), tokenized, base any;
-// entries no longer present are deleted; redactions.json lists what the sanitizer removed.
+// entries no longer present are deleted; redactions.json lists what the sanitizer removed. What the
+// config filters skip is not uploaded, its stored copies are deleted, and skipped.json lists it
+// (state.md §13.5). The blobs are uploaded with the lock released (§13.6).
 func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) error {
 	var puts []put
 	var errs []error
 	var items []contract.Redaction
+	var skipped []contract.SkippedItem
 	listed := map[string]bool{}
+	skippedFiles := map[string]bool{}
 	for _, f := range files {
-		listed[f.LogicalPath] = true
+		if f.Skip != "" {
+			skipped = append(skipped, contract.SkippedItem{Path: f.LogicalPath, Reason: f.Skip})
+			continue // a skipped folder: not listed, so its stored entries are deleted below
+		}
 		if f.DevicePath == "" {
-			if f.LogicalPath != redactionsLP {
+			listed[f.LogicalPath] = true
+			if f.LogicalPath != redactionsLP && f.LogicalPath != skippedLP {
 				if p, err := s.generatedPut(ctx, f.LogicalPath); err != nil {
 					errs = append(errs, err)
 				} else if p != nil {
@@ -342,7 +373,13 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 			}
 			continue
 		}
-		p, red, err := s.configPut(f)
+		p, red, skip, err := s.configPut(f)
+		if skip != nil {
+			skipped = append(skipped, *skip)
+			skippedFiles[f.LogicalPath] = true
+			continue
+		}
+		listed[f.LogicalPath] = true
 		if err != nil {
 			errs = append(errs, err) // never uploaded unsanitized; the stored copy stays
 			continue
@@ -352,6 +389,13 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 			puts = append(puts, *p)
 		}
 	}
+	for lp := range s.st.Skipped {
+		if !skippedFiles[lp] {
+			delete(s.st.Skipped, lp)
+		}
+	}
+	skipped = sortSkipped(skipped)
+	s.reportSkipped(skipped)
 	if listed[redactionsLP] {
 		p, err := s.redactionsPut(items)
 		if err != nil {
@@ -368,52 +412,143 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 		puts = append(puts, put{change: contract.Delete(lp, contract.BaseAny(), false),
 			done: func(*contract.Entry) { delete(s.st.Files, lp); delete(s.st.Redact, lp); delete(s.remote, lp) }})
 	}
+	// The blobs go up with the lock released, so a release flush never waits behind them; cfgBusy
+	// keeps another pass from uploading the same set meanwhile (state.md §13.6). The commit below
+	// then finds nothing missing.
+	if len(puts) > 0 {
+		s.cfgBusy, s.cfgDone = true, make(chan struct{})
+		var err error
+		s.unlocked(func() { err = s.uploadBlobs(ctx, puts) })
+		s.cfgBusy = false
+		close(s.cfgDone)
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+	}
 	auto := true
 	if err := s.commit(ctx, puts, nil, &contract.CommitOptions{AutoParents: &auto}, ""); err != nil {
 		errs = append(errs, err)
 	}
+	if listed[skippedLP] {
+		if err := s.commitSkipped(ctx, skipped); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	return errors.Join(errs...)
 }
 
+// commitSkipped commits config/skipped.json when its items changed (state.md §13.5), in a commit of
+// its own: a router from before D-139 refuses the path with invalid_agent_path, and that must not
+// fail the config upload. After such a refusal the file is not sent again in this process.
+func (s *Sync) commitSkipped(ctx context.Context, items []contract.SkippedItem) error {
+	if s.skippedRefused {
+		return nil
+	}
+	if items == nil {
+		items = []contract.SkippedItem{}
+	}
+	key, err := json.Marshal(items)
+	if err != nil {
+		return contract.Errorf(contract.CodeInternal, "skipped files: %v", err)
+	}
+	sum := contract.SHA256Hex(key)
+	if _, ok := s.remote[skippedLP]; ok && s.st.SkippedHash == sum {
+		return nil
+	}
+	now := s.clock.Now().UnixMilli()
+	data, err := contract.Marshal(contract.SkippedFiles{GeneratedAt: now, Items: items})
+	if err != nil {
+		return contract.Errorf(contract.CodeInternal, "skipped files: %v", err)
+	}
+	c := memContent(data)
+	auto := true
+	p := put{change: putContent(skippedLP, contract.BaseAny(), c, now), content: c,
+		done: func(*contract.Entry) { s.st.SkippedHash = sum }}
+	err = s.commit(ctx, []put{p}, nil, &contract.CommitOptions{AutoParents: &auto}, "")
+	if contract.IsCode(err, contract.CodeInvalidAgentPath) {
+		s.skippedRefused = true
+		return nil
+	}
+	return err
+}
+
+// configSkip applies the file rules of the config filters to a regular file of the config trees on
+// the laptop (state.md §13.5): mac_binary on the first bytes, then too_large on the size. The
+// decision is kept while the file's size and modification time stay the same, and a file that
+// passed is not read again for it.
+func (s *Sync) configSkip(f contract.StateFile, info fs.FileInfo) *contract.SkippedItem {
+	lp := f.LogicalPath
+	if !info.Mode().IsRegular() || !inConfigTree(lp) {
+		return nil
+	}
+	size, mt := info.Size(), info.ModTime().UnixNano()
+	item := func(r contract.SkipReason) *contract.SkippedItem {
+		return &contract.SkippedItem{Path: lp, Reason: r, Bytes: &size}
+	}
+	if sk := s.st.Skipped[lp]; sk != nil && sk.Size == size && sk.Mtime == mt {
+		return item(sk.Reason)
+	}
+	if rec := s.st.Files[lp]; rec != nil && rec.Checked && sameStat(info, rec, f.DevicePath) {
+		return nil
+	}
+	var reason contract.SkipReason
+	if head, err := s.devReadHead(f.DevicePath, machOHeadBytes); err == nil && isMachO(head) {
+		reason = contract.SkipMacBinary
+	} else if size > contract.ConfigFileMaxBytes {
+		reason = contract.SkipTooLarge
+	}
+	if reason == "" {
+		return nil
+	}
+	s.st.Skipped[lp] = &skipRec{Reason: reason, Size: size, Mtime: mt}
+	return item(reason)
+}
+
 // configPut is the put of a changed config file (nil when the stored copy is current) and the
-// file's redactions.
-func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, error) {
+// file's redactions, or the skipped item of a file the config filters skip.
+func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *contract.SkippedItem, error) {
 	lp := f.LogicalPath
 	info, err := s.devLstat(f.DevicePath)
 	if errors.Is(err, fs.ErrNotExist) || unsafePath(err) {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	if err != nil {
-		return nil, nil, contract.Errorf(contract.CodeInternal, "%s: %v", lp, err)
+		return nil, nil, nil, contract.Errorf(contract.CodeInternal, "%s: %v", lp, err)
 	}
+	if skip := s.configSkip(f, info); skip != nil {
+		return nil, nil, skip, nil
+	}
+	checked := info.Mode().IsRegular() && inConfigTree(lp) // the filters passed for this size and mtime
 	rec := s.st.Files[lp]
 	if e, ok := s.remote[lp]; ok && sameStat(info, rec, f.DevicePath) && e.ContentID == rec.ContentID {
-		return nil, s.st.Redact[lp], nil
+		rec.Checked = checked
+		return nil, s.st.Redact[lp], nil, nil
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		p, _, err := s.filePut(f, contract.BaseAny())
-		return p, nil, err
+		return p, nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	data, err := s.devReadFile(f.DevicePath)
 	if err != nil {
-		return nil, nil, contract.Errorf(contract.CodeInternal, "%s: %v", lp, err)
+		return nil, nil, nil, contract.Errorf(contract.CodeInternal, "%s: %v", lp, err)
 	}
 	data, red, err := s.adapter.Sanitize(lp, data)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if f.Tokenize {
 		if data, err = s.tok.TokenizeFile(lp, data); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	c := memContent(data)
 	cid := c.contentID()
 	record := func(e *contract.Entry) {
-		nr := &fileRec{DevicePath: f.DevicePath, ContentID: cid, LocalSize: info.Size(), LocalMtime: info.ModTime().UnixNano()}
+		nr := &fileRec{DevicePath: f.DevicePath, ContentID: cid, LocalSize: info.Size(), LocalMtime: info.ModTime().UnixNano(),
+			Checked: checked}
 		if e != nil {
 			nr.Version = e.Version
 		}
@@ -422,11 +557,11 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, erro
 	}
 	if e, ok := s.remote[lp]; ok && e.ContentID == cid {
 		record(&e)
-		return nil, red, nil
+		return nil, red, nil, nil
 	}
 	exec := info.Mode()&0o111 != 0
 	ch := contract.PutFile(lp, contract.BaseAny(), c.chunks, contract.CRC32Hex(c.crc), info.ModTime().UnixMilli(), exec)
-	return &put{change: ch, content: c, done: record}, red, nil
+	return &put{change: ch, content: c, done: record}, red, nil, nil
 }
 
 // generatedPut is the put of a generated file the adapter produces (nil when unchanged or none).
@@ -478,46 +613,8 @@ func (s *Sync) redactionsPut(items []contract.Redaction) (*put, error) {
 		done: func(*contract.Entry) { s.st.RedactionsHash = sum }}, nil
 }
 
-// applyConfig materializes the config class on the machine; settings.json and claude.json are
-// merged into the machine's own copies, deleted entries are removed.
-func (s *Sync) applyConfig(ctx context.Context) error {
-	var errs []error
-	for _, lp := range sortedRemote(s.remote, configPath) {
-		e := s.remote[lp]
-		if !isContent(e) {
-			continue
-		}
-		dp := s.placeShared(lp)
-		if dp == "" {
-			continue
-		}
-		if rec := s.st.Files[lp]; rec != nil && rec.ContentID == e.ContentID && rec.DevicePath == dp {
-			if _, err := s.devLstat(dp); err == nil {
-				continue
-			}
-		}
-		if err := s.materializeConfig(ctx, e, dp); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	for lp, rec := range s.st.Files {
-		if !configPath(lp) || rec.DevicePath == "" {
-			continue
-		}
-		if _, ok := s.remote[lp]; ok {
-			continue
-		}
-		if err := s.devRemove(rec.DevicePath); err != nil {
-			if !unsafePath(err) {
-				errs = append(errs, contract.Errorf(contract.CodeInternal, "delete %s: %v", rec.DevicePath, err))
-			}
-			continue
-		}
-		delete(s.st.Files, lp)
-	}
-	return errors.Join(errs...)
-}
-
+// materializeConfig writes one stored config entry at dp; settings.json, claude.json and the plugin
+// JSON files are merged into the machine's own copies (state.md §14).
 func (s *Sync) materializeConfig(ctx context.Context, e contract.Entry, dp string) error {
 	merger, ok := s.adapter.(ConfigMerger)
 	if !ok || e.Kind != contract.EntryFile || !tokenizedPath(e.Path) {

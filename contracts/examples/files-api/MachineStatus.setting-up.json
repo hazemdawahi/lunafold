@@ -1,0 +1,14 @@
+{
+  "provider": "fly",
+  "state": "starting",
+  "size": null,
+  "region": "iad",
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "image": "ghcr.io/hazemdawahi/lunafold-machine:0.2.0",
+  "claudeCodeVersion": null,
+  "startedAt": null,
+  "lastError": null,
+  "retry": null,
+  "alwaysOn": false,
+  "settingUp": true
+}

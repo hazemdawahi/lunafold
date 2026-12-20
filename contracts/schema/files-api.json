@@ -404,7 +404,8 @@
         "lastError": { "anyOf": [ { "$ref": "common.json#/$defs/ErrorBody" }, { "type": "null" } ] },
         "retry": { "anyOf": [ { "$ref": "#/$defs/MachineRetry" }, { "type": "null" } ] },
         "alwaysOn": { "type": "boolean" },
-        "usageToday": { "$ref": "#/$defs/MachineUsage" }
+        "usageToday": { "$ref": "#/$defs/MachineUsage" },
+        "settingUp": { "const": true, "description": "there only while the state is starting because the connected runner is still setting up (modes.md §8)" }
       },
       "unevaluatedProperties": false
     },

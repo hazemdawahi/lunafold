@@ -114,6 +114,9 @@ class Fixture {
         return p.allEvents(str(args, "sessionId"));
       case "machine":
         return p.machine();
+      case "status":
+        // GET /v1/status: the devices' warnings and the namespaces' head seqs.
+        return p.status();
       case "devices":
         return p.devices();
       case "files":

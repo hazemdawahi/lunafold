@@ -147,8 +147,8 @@ lease before it delivers the prompt (modes.md §7).
 The DO alone decides who runs a session: it grants, revokes and fences leases (modes.md §5); devices release with a
 final flush and acquire after syncing up to `resumeFrom` (handoff.md §2). When the desired runner is the machine and
 the machine is not `ready`, the DO calls `MachineProvider.start` and waits for the runner's `hello`
-(`machineStartTimeoutMs`). An idle runner sends `presence.sleeping {reason: shutdown}` and exits 0, which stops a Fly
-Machine (machine.md §1.6).
+(`machineStartTimeoutMs`) and then for its set-up (`presence.awake`, modes.md §8). An idle runner sends
+`presence.sleeping {reason: shutdown}` and exits 0, which stops a Fly Machine (machine.md §1.6).
 
 ### 3.5 Setup
 
@@ -293,10 +293,10 @@ A1 and A2 give every file, symlink and directory they create that owner, on the 
 | `Start(ctx, adapter AgentAdapter, tok Tokenizer, leases LeaseOracle, events EventSink) error` | find, tail and upload sessions by class rules | state.md §13 |
 | `Stopped() <-chan struct{}` | closed once the loop of `Start` ended and saved its state (nil before `Start`); the runtime waits for it at shutdown | |
 | `Registrations(ctx) ([]SessionRegistration, error)` | what A3 sends as `session.register` | stream.md §7.5 |
-| `SyncConfig(ctx) error` | pull and materialize the `config` and `shared` classes (machine at start); the laptop uploads them | state.md §13.1, §14 |
+| `SyncConfig(ctx) error` | pull and materialize the `config` and `shared` classes (machine at start); the laptop uploads them. It holds the agent state lock only for short steps, waits for a config materialization that is already running, and when ctx ends returns within 5 s, its records saved by then or as soon as its pass has the lock again (D-140) | state.md §13.1, §13.6, §14 |
 | `FlushSession(ctx, sessionId string, epoch int64) (FlushResult, error)` | tail to the last complete line, send remaining canonical events, commit the resume set with `epochs[sid]`; `FlushResult {AgentSeq int64, Transcript *TranscriptRef}` feeds ResumeFrom | handoff.md §2.1 R4–R5 |
 | `PrepareSession(ctx, sessionId string, epoch int64, from ResumeFrom, lastHolder bool) error` | wait for `from.agentSeq` and the transcript version; commit a strictly appended local tail when `lastHolder`, else materialize; divergent files go to a conflict branch | handoff.md §2.2 A2–A3, state.md §13.3–§13.4 |
-| `Apply(ctx) (appliedSeq int64, err error)` | pull the agent namespace to the head now and materialize the config and shared classes (machine start, handoffs) | state.md §13.3 |
+| `Apply(ctx) (appliedSeq int64, err error)` | pull the agent namespace to the head now and materialize the shared class and at most the first group of the config class (handoffs); it never waits for a config materialization: while one runs it skips the config class (D-140) | state.md §13.3, §13.6 |
 | `Upload(ctx, sessionId, scope string) error` | `session.upload_request` (`resume` or `full`) | state.md §13.3 |
 | `OnStaleEpoch(ctx, sessionId string, currentEpoch int64) error` | conflict branch, then re-materialize | state.md §13.4 |
 | `OnHead(ns string, seq int64)` | `sync.head` for the agent namespace (A3 routes `agt_*` heads here, space heads to `Syncer`); never blocks | stream.md §5 |

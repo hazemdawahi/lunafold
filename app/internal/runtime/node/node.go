@@ -125,7 +125,10 @@ type Config struct {
 	// Profile is this device's path profile at start (hello.paths, tokenizer).
 	Profile contract.PathProfile
 	// PathMode is the machine's path mode; nil on laptops.
-	PathMode     *contract.PathMode
+	PathMode *contract.PathMode
+	// Setup is the machine's hello.setup (stream.md §5): running until the runner's start-up set-up has ended. nil on
+	// laptops, whose hello leaves the field out.
+	Setup        func() contract.SetupState
 	Capabilities []contract.Capability
 	// Spaces returns the local spaces (laptop: config.json; machine: welcome spaces by path mode).
 	Spaces func() []contract.LocalSpace

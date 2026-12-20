@@ -2,10 +2,13 @@ package imagetest
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hazemdawahi/lunafold/machine/test/routerfixture"
 )
 
 // Log lines of the real runner (app/internal/runtime/runner) the tests wait for: its first line (after the /data
@@ -312,6 +315,185 @@ func TestStopSignal(t *testing.T) {
 	if l := waitLog(t, name, logStopping, time.Second); fmt.Sprint(l["reason"]) != "shutdown" {
 		t.Errorf("stop reason %v, want shutdown", l["reason"])
 	}
+}
+
+// The runner's line when it could not mount its trees from the volume (app/internal/runtime/runner/trees.go).
+const logTreesNotMounted = "trees are not on the data volume; the next start copies them again"
+
+// routerStatus is what the trees tests read of GET /v1/status.
+type routerStatus struct {
+	Warnings []struct {
+		Code string `json:"code"`
+	} `json:"warnings"`
+	Sync struct {
+		Namespaces []struct {
+			Namespace string `json:"namespace"`
+			HeadSeq   int64  `json:"headSeq"`
+		} `json:"namespaces"`
+	} `json:"sync"`
+}
+
+func status(t *testing.T, r *routerfixture.Router) routerStatus {
+	t.Helper()
+	var st routerStatus
+	if err := r.Call("status", nil, &st); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func (s routerStatus) treesNotPersistent() bool {
+	for _, w := range s.Warnings {
+		if w.Code == "trees_not_persistent" {
+			return true
+		}
+	}
+	return false
+}
+
+// dataVolume names a Docker volume for /data that outlives a container, as a Fly volume outlives a machine start. It
+// is removed when the test ends, after the containers: call it before the first startRunner.
+func dataVolume(t *testing.T) string {
+	t.Helper()
+	name := fmt.Sprintf("%sdata-%d-%d", testPrefix(), os.Getpid(), containers.Add(1))
+	t.Cleanup(func() { _, _ = docker("volume", "rm", "-f", name) })
+	return name
+}
+
+// treeMounts checks that the runner bound its three trees from the volume: /proc/self/mountinfo names, for each mount
+// point, the directory of the volume's filesystem that is mounted there.
+func treeMounts(t *testing.T, name string) {
+	t.Helper()
+	info := mustDocker(t, "exec", name, "cat", "/proc/self/mountinfo")
+	for _, tree := range []string{"/Users", "/work", "/home/luna"} {
+		if !slices.ContainsFunc(strings.Split(info, "\n"), func(line string) bool {
+			f := strings.Fields(line)
+			return len(f) > 4 && f[4] == tree && strings.HasSuffix(f[3], "/trees"+tree)
+		}) {
+			t.Errorf("%s is not mounted from the volume's trees; mountinfo:\n%s", tree, info)
+		}
+	}
+}
+
+// On Fly the trees live on the volume (machine.md §1.3, D-132). A runner that may mount (privileged here; root in a
+// Fly VM) binds /data/trees to /Users, /work and /home/luna, and the next start on that volume finds the space file
+// and the session's transcript where the first left them, the same inodes: nothing is copied again.
+func TestTreesSurviveARestart(t *testing.T) {
+	testImage(t)
+	r := testRouter(t)
+	const home, space = "/Users/alice", "/Users/alice/Demo"
+	if err := r.Call("laptopHello", map[string]any{"home": home, "spacePath": space}, nil); err != nil {
+		t.Fatal(err)
+	}
+	opts := runOpts{router: true, env: map[string]string{"LUNAFOLD_PATH_MODE": "mirror"}, dockerArgs: []string{"--privileged", "-v", dataVolume(t) + ":/data"}}
+	first := startRunner(t, opts)
+	waitLog(t, first, logReady, 90*time.Second)
+	treeMounts(t, first)
+	sid := startSession(t, r, "fake:write kept/notes.md kept across the restart\nfake:echo done")
+	waitTurnDone(t, r, sid)
+	waitRouterFile(t, r, "kept/notes.md")
+	file := space + "/kept/notes.md"
+	transcript := home + "/.claude/projects/" + strings.ReplaceAll(space, "/", "-") + "/" + sid + ".jsonl"
+	inodes := func(name string) string {
+		return strings.TrimSpace(mustDocker(t, "exec", name, "stat", "-c", "%n %i", file, transcript))
+	}
+	before := inodes(first)
+	if got := strings.TrimSpace(mustDocker(t, "exec", first, "stat", "-c", "%n %U %a", "/Users", "/data/trees", "/data/trees/home/luna")); got !=
+		"/Users root 755\n/data/trees root 700\n/data/trees/home/luna luna 700" {
+		t.Errorf("owners and modes of the trees:\n%s", got)
+	}
+	if out, err := docker("exec", "-u", "1000:1000", first, "ls", "/data/trees"); err == nil {
+		t.Errorf("luna entered /data/trees: %s", out)
+	}
+	mustDocker(t, "stop", "-t", "30", first)
+
+	second := startRunner(t, opts)
+	waitLog(t, second, logReady, 90*time.Second)
+	treeMounts(t, second)
+	if after := inodes(second); after != before {
+		t.Errorf("the files were written again:\n%s\nbefore the restart\n%s", after, before)
+	}
+	poll(t, "a status of the second start without trees_not_persistent", 60*time.Second, func() (bool, error) {
+		return !status(t, r).treesNotPersistent(), nil
+	})
+	if logs := mustDocker(t, "logs", second); strings.Contains(logs, "space root replaced") || strings.Contains(logs, logTreesNotMounted) {
+		t.Errorf("the second start copied the space again or could not mount; logs:\n%s", logs)
+	}
+}
+
+// machine.md §1.3, state.md §9: when the trees are gone and the runner's state is not (here /data/trees is removed
+// between two starts), the next start copies the space again and commits no delete: the file is back with its
+// content, and the space's head on the router has not moved. A session's transcript comes back with the session's
+// next grant, as before.
+func TestWipedTreesComeBack(t *testing.T) {
+	img := testImage(t)
+	r := testRouter(t)
+	vol := dataVolume(t)
+	opts := runOpts{router: true, dockerArgs: []string{"--privileged", "-v", vol + ":/data"}}
+	first := startRunner(t, opts)
+	waitLog(t, first, logReady, 90*time.Second)
+	sid := startSession(t, r, "fake:write wiped/notes.md back after the wipe\nfake:echo done")
+	waitTurnDone(t, r, sid)
+	waitRouterFile(t, r, "wiped/notes.md")
+	file := "/work/" + r.DavName + "/wiped/notes.md"
+	sum := func(name string) string {
+		return strings.TrimSpace(mustDocker(t, "exec", name, "sha256sum", file))
+	}
+	head := func() int64 {
+		for _, ns := range status(t, r).Sync.Namespaces {
+			if ns.Namespace == r.SpaceID {
+				return ns.HeadSeq
+			}
+		}
+		t.Fatalf("the status lists no namespace %s", r.SpaceID)
+		return 0
+	}
+	before := sum(first)
+	mustDocker(t, "stop", "-t", "30", first)
+	headBefore := head()
+	mustDocker(t, "run", "--rm", "--name", containerName(t), "--platform", platform(t), "-v", vol+":/data", "--entrypoint", "/bin/sh", img,
+		"-c", "rm -rf /data/trees && test -e /data/state/device-token")
+
+	second := startRunner(t, opts)
+	waitLog(t, second, logReady, 90*time.Second)
+	treeMounts(t, second)
+	poll(t, "the space file on the second start", 60*time.Second, func() (bool, error) {
+		_, err := docker("exec", second, "test", "-f", file)
+		return err == nil, nil
+	})
+	if after := sum(second); after != before {
+		t.Errorf("the file came back as\n%s\nwant\n%s", after, before)
+	}
+	// Longer than fileSyncDebounceMs: a scan that took the wiped files for deletes would have committed by now.
+	time.Sleep(5 * time.Second)
+	if got := head(); got != headBefore {
+		t.Errorf("the space's head moved from %d to %d: the second start committed something", headBefore, got)
+	}
+	var files []string
+	if err := r.Call("files", nil, &files); err != nil || !slices.Contains(files, "wiped/notes.md") {
+		t.Errorf("the router's index lost the file: %v %v", files, err)
+	}
+}
+
+// Without the right to mount (Docker's default capabilities) a runner that is told it is a Fly machine works on the
+// root filesystem as before, reports trees_not_persistent and leaves no trees on the volume (machine.md §1.3).
+func TestTreesFallBackWithoutMountRights(t *testing.T) {
+	name := startRunner(t, runOpts{router: true})
+	r := testRouter(t)
+	waitLog(t, name, logReady, 90*time.Second)
+	if l := waitLog(t, name, logTreesNotMounted, time.Second); fmt.Sprint(l["reason"]) != "mount: operation not permitted" {
+		t.Errorf("reason %v, want mount: operation not permitted", l["reason"])
+	}
+	poll(t, "trees_not_persistent in the status", 60*time.Second, func() (bool, error) {
+		return status(t, r).treesNotPersistent(), nil
+	})
+	poll(t, "the volume's trees moved aside and deleted", 30*time.Second, func() (bool, error) {
+		out, err := docker("exec", name, "sh", "-c", "ls -d /data/trees* 2>/dev/null | wc -l")
+		return err == nil && strings.TrimSpace(out) == "0", nil
+	})
+	sid := startSession(t, r, "fake:write fallback/notes.md written on the root filesystem\nfake:echo done")
+	waitTurnDone(t, r, sid)
+	waitRouterFile(t, r, "fallback/notes.md")
 }
 
 // The runner refuses to start without the settings it needs or with invalid ones (machine.md §1.4).

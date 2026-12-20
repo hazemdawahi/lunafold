@@ -236,6 +236,14 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
           app.devices.save(d);
           ss.evaluateAll(at);
           app.statusChanged();
+        } else if (d.settingUpSince != null) {
+          // modes.md §8 (D-133): the runner's start-up set-up has ended, so the machine is ready and gets its sessions.
+          d.settingUpSince = null;
+          app.devices.save(d);
+          app.warnings.clear("machine_setup_slow", "machine_setup_slow");
+          app.machine.onRunnerReady(at);
+          ss.evaluateAll(at);
+          app.statusChanged();
         }
       });
       return ack(app, ws, needId(id));
@@ -286,6 +294,15 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     d.paths = isRecord(m["paths"]) ? (m["paths"] as never) : d.paths;
     d.capabilities = Array.isArray(m["capabilities"]) ? m["capabilities"].filter((x): x is string => typeof x === "string").slice(0, 16) : [];
     setAgents(app, d, agents as never, at);
+    if (d.kind === "machine") {
+      // stream.md §5 (D-133): `setup: "running"` until the runner's set-up has ended in that process. A reconnect of
+      // the same process keeps the time of its first such hello, so it does not move the set-up deadline.
+      const running = m["setup"] === "running";
+      if (!(running && d.instanceId === instanceId && d.settingUpSince != null)) {
+        d.settingUpSince = running ? at : null;
+        app.warnings.clear("machine_setup_slow", "machine_setup_slow");
+      }
+    }
     d.instanceId = instanceId;
     d.awake = true;
     d.closedAt = null;

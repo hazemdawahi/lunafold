@@ -104,8 +104,12 @@ func (n *Node) hello(ctx context.Context) (*contract.DeviceHelloMsg, error) {
 	agents := n.Engine.AgentAuth(actx)
 	cancel()
 	caps := append([]contract.Capability{}, n.cfg.Capabilities...)
-	return &contract.DeviceHelloMsg{InstanceID: n.instance, Role: n.cfg.Role, AppVersion: n.cfg.Version, OS: hostOS(), Arch: hostArch(),
-		Agents: agents, Paths: n.Profile(), PathMode: n.PathMode(), Capabilities: caps, Held: n.Leases.HeldForHello(), Heads: n.heads()}, nil
+	h := &contract.DeviceHelloMsg{InstanceID: n.instance, Role: n.cfg.Role, AppVersion: n.cfg.Version, OS: hostOS(), Arch: hostArch(),
+		Agents: agents, Paths: n.Profile(), PathMode: n.PathMode(), Capabilities: caps, Held: n.Leases.HeldForHello(), Heads: n.heads()}
+	if n.cfg.Setup != nil {
+		h.Setup = n.cfg.Setup()
+	}
+	return h, nil
 }
 
 // heads are the applied seqs of every namespace this device syncs.

@@ -62,6 +62,9 @@ type Adapter struct {
 	userSetCfg   bool
 	globalConfig string // ~/.claude.json or <CLAUDE_CONFIG_DIR>/.claude.json
 	hooks        *HookInstaller
+	// built is when New ran, by the wall clock that stamps files: on a machine, registry files from
+	// before it are a previous start's (D-141).
+	built time.Time
 
 	mu          sync.Mutex
 	spaces      []contract.LocalSpace
@@ -165,7 +168,7 @@ func New(opts Options) (*Adapter, error) {
 	case userSet:
 		global = filepath.Join(opts.ConfigDir, ".claude.json")
 	}
-	a := &Adapter{opts: opts, userSetCfg: userSet, globalConfig: global, meta: map[string]*transcriptMeta{},
+	a := &Adapter{opts: opts, userSetCfg: userSet, globalConfig: global, built: time.Now(), meta: map[string]*transcriptMeta{},
 		attachments: map[string]contract.RegistrationAttached{}, versionMemo: map[string]string{},
 		cwdScan: map[string]cwdScan{}}
 	a.hooks = NewHookInstaller(filepath.Join(opts.ConfigDir, "settings.json"), managedSettingsPath(), opts.Clock, nil)

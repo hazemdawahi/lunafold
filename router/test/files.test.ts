@@ -249,6 +249,14 @@ describe("commits in the order of state.md §4.2", () => {
     expect(e.details.currentEpoch).toBe(0);
     await fails(commit({ cookie: web.cookie }, [await fileChange(laptop, path, "{}\n")], {}, "agt_claude"), 403, "forbidden");
   });
+
+  it("accepts config/skipped.json in the agent namespace and no other new config file (state.md §13.5, D-139)", async () => {
+    const opts = { options: { autoParents: true } };
+    const skipped = JSON.stringify({ generatedAt: 1, items: [{ path: "config/skills/pdf/.git", reason: "git_dir" }] });
+    await ok(commit(laptop, [await fileChange(laptop, "config/skipped.json", skipped)], opts, "agt_claude"));
+    await fails(commit(laptop, [await fileChange(laptop, "config/skipped.json/x", "{}")], opts, "agt_claude"), 422, "invalid_agent_path");
+    await fails(commit(laptop, [await fileChange(laptop, "config/other.json", "{}")], opts, "agt_claude"), 422, "invalid_agent_path");
+  });
 });
 
 describe("feed, history, restore, purge (files-api.md §8)", () => {

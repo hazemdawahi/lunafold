@@ -279,6 +279,11 @@ export class App implements SessionsHost, MachineHost {
     });
   }
 
+  setupSlow(at: number): void {
+    if (this.warnings.has("machine_setup_slow", at)) return;
+    this.warnings.raise("machine_setup_slow", "The cloud machine is still setting up; sessions start on it before its set-up has ended", null, at, { key: "machine_setup_slow" });
+  }
+
   /** An asynchronous provider result arrived: re-evaluate sessions, notify viewers, reschedule. */
   changed(): void {
     const at = now();

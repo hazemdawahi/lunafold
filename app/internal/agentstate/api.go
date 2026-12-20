@@ -28,16 +28,48 @@ func (s *Sync) readyFiles() error {
 }
 
 // SyncConfig pulls the namespace, then syncs the shared class both ways and the config class in this
-// role's direction (laptop uploads, machine materializes).
+// role's direction (laptop uploads, machine materializes). It waits for a config pass that is
+// already running and then runs its own, so it returns only when nothing is left to copy; when ctx
+// ends it returns within 5 s, and its pass saves its records (state.md §13.6).
 func (s *Sync) SyncConfig(ctx context.Context) error {
-	s.work.Lock()
+	done := make(chan error, 1)
+	go func() { done <- s.syncConfig(ctx) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+	// The pass stops at its next step and saves its records. Between two steps it takes the lock
+	// again, and another pass can hold that for long (a session being materialized): the caller, a
+	// runner that is stopping, does not wait for it. The pass then ends as soon as it has the lock.
+	t := time.NewTimer(cancelWait)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-t.C:
+		return ctxError(ctx)
+	}
+}
+
+// cancelWait is how long SyncConfig waits, once its context has ended, for its pass to stop and
+// save. A fetch in flight ends at once, so the call returns inside the 5 s of state.md §13.6.
+const cancelWait = 3 * time.Second
+
+func (s *Sync) syncConfig(ctx context.Context) error {
+	if err := s.lockCtx(ctx); err != nil {
+		return err
+	}
 	defer s.work.Unlock()
 	if err := s.readyFiles(); err != nil {
 		return err
 	}
-	err := s.pull(ctx, true)
+	err := s.waitConfig(ctx)
 	if err == nil {
-		err = s.syncSharedAndConfig(ctx)
+		err = s.pull(ctx, true)
+	}
+	if err == nil {
+		err = s.syncSharedAndConfig(ctx, false)
 	}
 	if serr := s.save(); err == nil {
 		err = serr
@@ -45,8 +77,53 @@ func (s *Sync) SyncConfig(ctx context.Context) error {
 	return s.fail(err)
 }
 
-// Apply pulls the namespace to the router head, materializes the config and shared classes and
-// returns the applied seq.
+// lockPoll is how often lockCtx tries the lock again.
+const lockPoll = 5 * time.Millisecond
+
+// lockCtx takes work, or gives up when ctx ends. The runner's set-up calls SyncConfig under a
+// context its stop signal ends: it must not wait for the lock behind a long step of the background
+// pass (a session being materialized), or the stop could not begin (state.md §13.6).
+func (s *Sync) lockCtx(ctx context.Context) error {
+	if s.work.TryLock() {
+		return nil
+	}
+	t := time.NewTicker(lockPoll)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctxError(ctx)
+		case <-t.C:
+			if s.work.TryLock() {
+				return nil
+			}
+		}
+	}
+}
+
+// waitConfig waits, with work released, until no config pass runs.
+func (s *Sync) waitConfig(ctx context.Context) error {
+	for s.cfgBusy {
+		done := s.cfgDone
+		var err error
+		s.unlocked(func() {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				err = ctxError(ctx)
+			}
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Apply pulls the namespace to the router head, syncs the shared class and at most the first group
+// of the config class, and returns the applied seq. It never waits for a config pass: while one
+// runs it skips the config class, and what is beyond the first group is the background pass's
+// (state.md §13.6).
 func (s *Sync) Apply(ctx context.Context) (int64, error) {
 	s.work.Lock()
 	defer s.work.Unlock()
@@ -55,7 +132,7 @@ func (s *Sync) Apply(ctx context.Context) (int64, error) {
 	}
 	err := s.pull(ctx, true)
 	if err == nil {
-		err = s.syncSharedAndConfig(ctx)
+		err = s.syncSharedAndConfig(ctx, true)
 	}
 	if serr := s.save(); err == nil {
 		err = serr

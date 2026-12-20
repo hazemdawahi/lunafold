@@ -396,6 +396,8 @@ type MachineStatus struct {
 	Retry             *MachineRetry `json:"retry"`
 	AlwaysOn          bool          `json:"alwaysOn"`
 	UsageToday        *MachineUsage `json:"usageToday,omitempty"`
+	// SettingUp is set only while State is starting because the connected runner is still setting up (modes.md §8).
+	SettingUp bool `json:"settingUp,omitempty"`
 }
 
 // MachineUsage is the UTC-day usage counted against machineDailyRunMaxS and apiSpendDailyMaxUsd.

@@ -24,6 +24,10 @@ var liveFileRe = regexp.MustCompile(`^[0-9]+\.json$`)
 // liveFileMax bounds what is read of one registry file.
 const liveFileMax = 1 << 20
 
+// registrySlack allows for file systems that round modification times down: a machine ignores a
+// registry file modified more than this before its adapter was built (D-141).
+const registrySlack = 2 * time.Second
+
 // LiveSession is a registry entry of a running Claude process.
 type LiveSession struct {
 	PID       int
@@ -34,7 +38,11 @@ type LiveSession struct {
 	Entrypoint string
 }
 
-// LiveSessions lists the registry entries whose process is alive.
+// LiveSessions lists the registry entries whose process is alive. On a machine a file from before
+// this adapter was built does not count (state.md §13.3, D-141): the config dir survives a restart,
+// and the pid a killed Claude left there can be alive again as another process. Every agent of this
+// start writes its file after the adapter exists. A laptop's terminals outlive the daemon, so there
+// every file counts.
 func (a *Adapter) LiveSessions() []LiveSession {
 	dir := filepath.Join(a.opts.ConfigDir, "sessions")
 	ents, err := os.ReadDir(dir)
@@ -48,6 +56,9 @@ func (a *Adapter) LiveSessions() []LiveSession {
 		}
 		info, err := e.Info()
 		if err != nil || info.Size() > liveFileMax {
+			continue
+		}
+		if a.opts.Role == contract.DeviceMachine && info.ModTime().Before(a.built.Add(-registrySlack)) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, e.Name()))

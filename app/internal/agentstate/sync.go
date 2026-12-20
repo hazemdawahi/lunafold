@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,21 @@ type Sync struct {
 	started  bool
 	lastScan time.Time
 	lastPull time.Time
+	// cfgBusy is set while a config materialization (machine) or a config blob upload (laptop) runs
+	// with work released between its steps; cfgDone is closed when it ends (state.md §13.6).
+	cfgBusy bool
+	cfgDone chan struct{}
+	// pre holds the blobs read ahead for the files being written, by chunk hash, and preErr the
+	// hashes whose read failed; download takes them from here first.
+	pre    map[string][]byte
+	preErr map[string]error
+	// skippedRefused: the router refused config/skipped.json (one from before D-139); the laptop
+	// does not send it again in this process.
+	skippedRefused bool
+	// seen are the shared-class files this process has found or written on this device's disk. A
+	// machine takes a recorded file that is missing for a delete only when it is one of them: its
+	// trees can be lost while its records stay (state.md §13.6).
+	seen map[string]bool
 
 	mu        sync.Mutex
 	head      int64
@@ -43,6 +59,7 @@ type Sync struct {
 	lastErr   *contract.ErrorBody
 	pendingUp int64
 	pendingDn int64
+	cfgLeft   int64 // files a running config materialization still has to fetch
 	warnings  []contract.Warning
 	wake      chan struct{}
 	stopped   chan struct{} // closed when the loop of Start has ended
@@ -83,7 +100,7 @@ func NewSync(deps contract.AgentDeps) (*Sync, error) {
 	}
 	s := &Sync{deps: deps, ns: contract.AgentNamespace(kind), dir: filepath.Join(deps.StateDir, "agentstate"),
 		clock: deps.Clock, adapter: deps.Adapter, tok: deps.Tokenizer, leases: deps.Leases, events: deps.Events,
-		remote: map[string]contract.Entry{}, wake: make(chan struct{}, 1),
+		remote: map[string]contract.Entry{}, seen: map[string]bool{}, wake: make(chan struct{}, 1),
 		debounce: contract.TranscriptSyncDebounceMs * time.Millisecond, conc: contract.UploadConcurrency}
 	if v := deps.Overrides.TranscriptSyncDebounceMs; v != nil && *v > 0 {
 		s.debounce = time.Duration(*v) * time.Millisecond
@@ -207,7 +224,7 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 	}
 	if scanFiles {
 		s.lastScan = now
-		if err := s.syncSharedAndConfig(ctx); err != nil {
+		if err := s.syncSharedAndConfig(ctx, false); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -260,7 +277,7 @@ func (s *Sync) Status() []contract.NamespaceSyncStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := contract.NamespaceSyncStatus{Namespace: s.ns, AppliedSeq: s.applied, PendingUploads: s.pendingUp,
-		PendingDownloads: s.pendingDn}
+		PendingDownloads: s.pendingDn + s.cfgLeft}
 	if s.lastErr != nil {
 		e := *s.lastErr
 		st.LastError = &e
@@ -268,11 +285,35 @@ func (s *Sync) Status() []contract.NamespaceSyncStatus {
 	return []contract.NamespaceSyncStatus{st}
 }
 
-// Warnings are the current warnings (session_large, conflict_branch) for device.status.
+// Warnings are the current warnings (session_large, conflict_branch, config_files_skipped) for
+// device.status.
 func (s *Sync) Warnings() []contract.Warning {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]contract.Warning(nil), s.warnings...)
+}
+
+// clearWarn drops the warning of code that names no session.
+func (s *Sync) clearWarn(code contract.WarningCode) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.warnings = slices.DeleteFunc(s.warnings, func(w contract.Warning) bool {
+		return w.Code == code && w.Details["sessionId"] == nil
+	})
+}
+
+// unlocked runs fn with work released; the caller holds work before and after. What fn touches
+// must not be guarded by work.
+func (s *Sync) unlocked(fn func()) {
+	s.work.Unlock()
+	defer s.work.Lock()
+	fn()
+}
+
+func (s *Sync) setCfgLeft(n int64) {
+	s.mu.Lock()
+	s.cfgLeft = n
+	s.mu.Unlock()
 }
 
 func (s *Sync) warn(w contract.Warning) {

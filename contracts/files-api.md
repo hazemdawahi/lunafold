@@ -178,7 +178,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `provider_unavailable` | 503 | yes | provider API down | — |
 | `provider_rate_limited` | 503 | yes | provider 429 | `{retryAfterMs}` |
 | `machine_insufficient_capacity` | 503 | yes | no capacity in the region | `{region}` |
-| `machine_start_timeout` | 504 | yes | no runner `hello` within `machineStartTimeoutMs` | — |
+| `machine_start_timeout` | 504 | yes | no runner `hello` within `machineStartTimeoutMs`, or the runner went away during its set-up (modes.md §8, D-134) | — |
 | `insufficient_storage` | 507 | no | DO storage full (`SQLITE_FULL`), or `storageBudgetBytes` reached for a non-laptop add (§3.3) | `{limitName?}` |
 
 Codes that appear only inside events (`session.error`, `session.create_failed`) and statuses: `resume_failed`,
@@ -188,9 +188,13 @@ refused an agent mode outside its `remoteSessionModes`, config.md §1). WebSocke
 codes (in `device.status` and `GET /v1/status` warnings, never HTTP errors): `invalid_name` (a local name the space
 cannot hold; details `{path, rule}` with `rule` a state.md §5 rule, `maxFileBytes`, or the error code the router
 answered), `git_locked`,
-`settings_contains_secret`, `session_large`, `duplicate_instance`, `hooks_disabled`, `claude_version_skew`,
+`settings_contains_secret`, `session_large`, `config_files_skipped` (files of the Claude setup that a device does not
+sync, state.md §13.5; details `{count, bytes, reasons, paths}`), `duplicate_instance`, `hooks_disabled`, `claude_version_skew`,
 `agent_token_expiring`, `api_key_billing`, `free_plan_quota`, `bic_blocked`, `multiple_credentials`,
-`mirror_unavailable`, `tool_install_failed`, `machine_setup_failed`, `lease_lost_edits` (edits made after an
+`mirror_unavailable`, `tool_install_failed`, `machine_setup_failed`, `trees_not_persistent` (a Fly machine could not
+mount its trees from the volume, so its next start copies them again, machine.md §1.3; details `{reason}`),
+`machine_setup_slow` (router: a runner's set-up took longer than `machineSetupTimeoutMs`, so the machine was called
+ready before it ended, modes.md §8), `lease_lost_edits` (edits made after an
 involuntary lease loss became conflict copies, state.md §8.2; details `{spaceId, cwd, paths}`), `conflict_branch` (a git ref conflict was kept under
 `refs/lunafold/conflicts/`, state.md §12; or a session transcript diverged into a conflict branch, handoff.md §11),
 `agent_auth_failed`, `protected_change_pending` (a protected-path change
@@ -248,6 +252,12 @@ Rules:
   time (or last recorded `touchedAt`) is older than `gcGraceDays − 1` days, so the write cost stays near zero for fresh
   blobs. GC treats a blob as live while `now − max(uploaded, touchedAt) < gcGraceDays` (state.md §7.4). A client that
   commits more than `blobRecheckAfterMs` after its check re-runs it (existing rule).
+- **Batch reads (devices)**: a device fetches a file of one chunk of at most `blobBatchItemMaxBytes` through
+  `batch-get`, in groups of distinct hashes planned to fit one response (at most `blobBatchMaxCount` hashes and
+  `blobBatchMaxBytes` with the framing), at most `uploadConcurrency` requests at a time; larger files use `GET
+  /v1/blobs/{sha256}` per chunk. A hash missing from the manifest is absent: the file fails for that pass and is
+  tried again in the next one (D-137). One `batch-get` is one Durable Object request and at most `blobBatchMaxCount`
+  R2 reads, inside the Free plan's limits (config.md §9).
 
 ## 6. Spaces
 
@@ -549,8 +559,9 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 
 `MachineStatus` = `{ "provider": "fly"|"own"|"local"|"none", "state": MachineState (modes.md §8), "size": SizeOption|null,
 "region": string|null, "deviceId": string|null, "image": string|null, "claudeCodeVersion": string|null, "startedAt":
-int|null, "lastError": ErrorBody|null, "retry": { "attempt": int, "nextAt": int }|null, "alwaysOn": bool }`.
-`SizeOption`: machine.md §2.
+int|null, "lastError": ErrorBody|null, "retry": { "attempt": int, "nextAt": int }|null, "alwaysOn": bool,
+"settingUp"?: true }`. `settingUp` is there only while the state is `starting` because the connected runner is still
+setting up (modes.md §8, D-133). `SizeOption`: machine.md §2.
 
 | Route | Request | Response |
 |---|---|---|

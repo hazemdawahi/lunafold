@@ -54,7 +54,82 @@ type device struct {
 	tok                     *agentstate.Tokenizer
 	leases                  *fakes.Leases
 	blobs                   *blobLog
+	deps                    contract.AgentDeps
 	s                       *agentstate.Sync
+}
+
+// restart replaces the device's syncer with a new one on the same home and state directory, as
+// after a restart of the runner or the daemon.
+func (d *device) restart(t *testing.T) {
+	t.Helper()
+	s, err := agentstate.NewSync(d.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.s = s
+}
+
+// batchLog is a device's storage client with the router's batch-get (fakes.BatchStorage). It
+// records the single blob reads, and its hooks can hold or fail a request. The plain blobLog has no
+// BatchGet, so the devices of the other tests keep one GetBlob per file.
+type batchLog struct {
+	*fakes.BatchStorage
+	mu     sync.Mutex
+	single []string
+	gets   int
+	puts   int
+	// onBatch runs before every BatchGet with its ordinal (from 1); an error fails the call.
+	onBatch func(ctx context.Context, n int) error
+	// onPut runs before every PutBlobs with its ordinal (from 1).
+	onPut func(ctx context.Context, n int) error
+}
+
+func (b *batchLog) BatchGet(ctx context.Context, hashes []string, fn func(sha string, data []byte) error) ([]string, error) {
+	b.mu.Lock()
+	b.gets++
+	n, hook := b.gets, b.onBatch
+	b.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, n); err != nil {
+			return nil, err
+		}
+	}
+	return b.BatchStorage.BatchGet(ctx, hashes, fn)
+}
+
+func (b *batchLog) GetBlob(ctx context.Context, sha256 string, r *contract.ByteRange) (io.ReadCloser, error) {
+	b.mu.Lock()
+	b.single = append(b.single, sha256)
+	b.mu.Unlock()
+	return b.BatchStorage.GetBlob(ctx, sha256, r)
+}
+
+func (b *batchLog) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
+	b.mu.Lock()
+	b.puts++
+	n, hook := b.puts, b.onPut
+	b.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, n); err != nil {
+			return err
+		}
+	}
+	return b.BatchStorage.PutBlobs(ctx, blobs)
+}
+
+// reads returns the batch-get requests and the single blob reads made so far.
+func (b *batchLog) reads() (batches [][]string, single []string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.BatchRequests(), append([]string(nil), b.single...)
+}
+
+// batchDevice is device with a storage client that has the batch read.
+func (w *world) batchDevice(t *testing.T, role contract.DeviceKind, id, name, spaceRel string, edit ...func(*contract.AgentDeps)) (*device, *batchLog) {
+	t.Helper()
+	b := &batchLog{BatchStorage: fakes.NewBatchStorage(w.storage.As(id, name))}
+	d := w.device(t, role, id, name, spaceRel, append([]func(*contract.AgentDeps){func(deps *contract.AgentDeps) { deps.Storage = b }}, edit...)...)
+	return d, b
 }
 
 // blobLog is the device's storage client, recording the blobs it reads.
@@ -115,6 +190,7 @@ func (w *world) device(t *testing.T, role contract.DeviceKind, id, name, spaceRe
 	for _, e := range edit {
 		e(&deps)
 	}
+	d.deps = deps
 	d.s, err = agentstate.NewSync(deps)
 	if err != nil {
 		t.Fatal(err)

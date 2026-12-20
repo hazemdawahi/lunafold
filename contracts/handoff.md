@@ -46,7 +46,7 @@ copies (state.md §8.2).
 | Step | Action | On failure |
 |---|---|---|
 | A1 | Ack `lease.granted` at once; start renewing | — |
-| A2 | Pull the change feed until the agent namespace is applied to ≥ `R.agentSeq` and each space to ≥ `R.spaceSeqs[space]`, and the stored transcript entry has `version ≥ R.transcript.version`. Small files come through `POST /v1/blobs/batch-get` (files-api.md §5). A3–A6 may start once the agent namespace and the session cwd's subtree reached `R` (the rest of the space keeps syncing, CR-15). A space larger than `machineSpaceMaxPercent` of the machine volume is not materialized: the machine sends `session.error {code: insufficient_storage, details: {limitName: machineSpaceMaxPercent, spaceId}}` and releases with the granted continuation; the router pauses the session (`space_too_large`, modes.md §3.2) | no progress (applied seq and downloaded bytes unchanged) for `handoffSyncStallMs` → `session.error {code: sync_timeout}`, release |
+| A2 | Pull the change feed until the agent namespace is applied to ≥ `R.agentSeq` and each space to ≥ `R.spaceSeqs[space]`, and the stored transcript entry has `version ≥ R.transcript.version`. Small files come through `POST /v1/blobs/batch-get` (files-api.md §5). A config materialization that is running never delays A2: `Apply` returns once the feed is applied and leaves that copy to the background pass (state.md §13.6). A3–A6 may start once the agent namespace and the session cwd's subtree reached `R` (the rest of the space keeps syncing, CR-15). A space larger than `machineSpaceMaxPercent` of the machine volume is not materialized: the machine sends `session.error {code: insufficient_storage, details: {limitName: machineSpaceMaxPercent, spaceId}}` and releases with the granted continuation; the router pauses the session (`space_too_large`, modes.md §3.2) | no progress (applied seq and downloaded bytes unchanged) for `handoffSyncStallMs` → `session.error {code: sync_timeout}`, release |
 | A3 | If N was the last holder and its local session files strictly extend the stored ones (stored version = the version N last uploaded, local file = stored content + more complete lines), commit them now under E′ (nothing lost). Otherwise materialize the stored state (state.md §13.3); local divergent files go to a conflict branch (state.md §13.4). A device persists the leases it holds (session, epoch) whenever they change, so a process restarted on the same state directory is the last holder of the leases the earlier process held when it died | — |
 | A4 | Machine: make sure the ACP adapter and the required Claude Code version are installed (machine.md §1.7) and a credential exists (agents.md §3.6) | `session.error {install_failed}` / `paused(agent_auth_missing)` via status |
 | A5 | ACP: start the adapter (agents.md §2), `initialize`, then `session/resume {sessionId: S, cwd: <S's cwd on N>, mcpServers: []}`. `-32002` → pull again, re-materialize, retry after `resumeRetryDelayMs`, at most `resumeRetryCount` times. TUI (wrapper attached on a laptop; one that registers within 5 s, as after a daemon restart, counts): send the wrapper `restart` (§10), after the `stop {reason: return}` that preceded A3 (agents.md §4.4); with no wrapper (its terminal closed during A2–A4, or before the grant, e.g. while N was offline: the router grants at N's `hello`, before the registration that says so) none is sent: N registers the session again and releases with the granted continuation (no error), so its next grant is `acp` and N's daemon runs it | `session.error {session_not_found \| resume_failed \| agent_start_failed}`, release |
@@ -84,7 +84,7 @@ sequenceDiagram
   L->>R: lease.release {epoch, continuation, resumeFrom}
   R-->>L: ack (pendingContinuation stored; session state=handoff)
   L->>L: allow sleep
-  M->>R: hello (machine ready)
+  M->>R: hello {setup: running}, set-up, presence.awake (machine ready)
   R->>M: lease.granted {epoch+1, reason: handoff, resumeFrom, continuation}
   R->>R: canonical event handoff:<epoch+1>
   M-->>R: ack
@@ -111,7 +111,7 @@ sequenceDiagram
   R->>R: T0+offlineAfterMs (or close+wsCloseGraceMs): laptop offline → pre-start machine if a laptop lease is busy
   L->>L: (if still running) self-fence at renewSentAt+leaseTtlMs−selfFenceMarginMs
   R->>R: T0+leaseTtlMs: expire lease; turn.ended {lease_lost}; open inputs cancelled; continuation {needed, lease_expired}
-  M->>R: hello (ready)
+  M->>R: hello {setup: running}, set-up, presence.awake (machine ready)
   R->>M: lease.granted {epoch+1, resumeFrom = current heads, continuation}
   M->>M: §2.2
 ```

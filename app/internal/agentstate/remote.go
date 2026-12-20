@@ -191,29 +191,28 @@ func (s *Sync) downloadReusing(ctx context.Context, e contract.Entry, localPath 
 	return buf.Bytes(), nil
 }
 
-// download reads an entry's content, s.conc chunks at a time.
+// download reads an entry's content: the chunks read ahead (s.pre) as they are, the others s.conc
+// at a time. A chunk whose read-ahead failed fails the file without another request.
 func (s *Sync) download(ctx context.Context, e contract.Entry) ([]byte, error) {
 	if e.Kind == contract.EntrySymlink {
 		return []byte(e.Target), nil
+	}
+	for _, c := range e.Chunks {
+		if err := s.preErr[c.SHA256]; err != nil {
+			return nil, err
+		}
 	}
 	parts := make([][]byte, len(e.Chunks))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(s.conc)
 	for i, c := range e.Chunks {
-		g.Go(func() error {
-			r, err := s.deps.Storage.GetBlob(gctx, c.SHA256, nil)
-			if err != nil {
-				return err
-			}
-			// one byte over the chunk's size is enough to see a mismatch
-			parts[i], err = io.ReadAll(io.LimitReader(r, c.Size+1))
-			if cerr := r.Close(); err == nil {
-				err = cerr
-			}
-			if err != nil {
-				return contract.Errorf(contract.CodeInternal, "download %s: %v", e.Path, err)
-			}
-			return nil
+		if data, ok := s.pre[c.SHA256]; ok {
+			parts[i] = data
+			continue
+		}
+		g.Go(func() (err error) {
+			parts[i], err = readChunk(gctx, s.deps.Storage, c, e.Path)
+			return err
 		})
 	}
 	if err := g.Wait(); err != nil {

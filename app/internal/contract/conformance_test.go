@@ -39,6 +39,7 @@ var registry = map[string]func() any{
 	"state/GuardConfirmation":  ctor[GuardConfirmation](),
 	"state/CheckpointManifest": ctor[CheckpointManifest](),
 	"state/Redactions":         ctor[Redactions](),
+	"state/SkippedFiles":       ctor[SkippedFiles](),
 	"state/EncVectors":         ctor[EncVectors](),
 	"state/PathRules":          ctor[PathRules](),
 

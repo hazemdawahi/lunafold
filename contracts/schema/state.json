@@ -14,6 +14,7 @@
     { "$ref": "#/$defs/GuardConfirmation" },
     { "$ref": "#/$defs/CheckpointManifest" },
     { "$ref": "#/$defs/Redactions" },
+    { "$ref": "#/$defs/SkippedFiles" },
     { "$ref": "#/$defs/EncVectors" },
     { "$ref": "#/$defs/PathRules" }
   ],
@@ -461,6 +462,27 @@
       "properties": {
         "generatedAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "items": { "type": "array", "items": { "$ref": "#/$defs/Redaction" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "SkipReason": { "enum": ["cache_dir", "git_dir", "mac_binary", "too_large"] },
+    "SkippedItem": {
+      "type": "object",
+      "required": ["path", "reason"],
+      "properties": {
+        "path": { "$ref": "common.json#/$defs/RelPath", "description": "logical path: the folder for cache_dir and for a .git folder" },
+        "reason": { "$ref": "#/$defs/SkipReason" },
+        "bytes": { "type": "integer", "minimum": 0, "description": "the file's size; absent for folders" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SkippedFiles": {
+      "description": "agent namespace config/skipped.json (state.md §13.5): what the config-class filters skipped on the laptop, sorted by path; names only, no content",
+      "type": "object",
+      "required": ["generatedAt", "items"],
+      "properties": {
+        "generatedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/SkippedItem" } }
       },
       "unevaluatedProperties": false
     },

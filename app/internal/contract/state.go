@@ -478,6 +478,31 @@ type Redactions struct {
 	Items       []Redaction `json:"items"`
 }
 
+// SkipReason is why a path of the config-class trees is not synced (state.json SkipReason,
+// state.md §13.5).
+type SkipReason string
+
+const (
+	SkipCacheDir  SkipReason = "cache_dir"
+	SkipGitDir    SkipReason = "git_dir"
+	SkipMacBinary SkipReason = "mac_binary"
+	SkipTooLarge  SkipReason = "too_large"
+)
+
+// SkippedItem is one skipped path: the folder for cache_dir and for a .git folder, else the file
+// with its size.
+type SkippedItem struct {
+	Path   string     `json:"path"`
+	Reason SkipReason `json:"reason"`
+	Bytes  *int64     `json:"bytes,omitempty"`
+}
+
+// SkippedFiles is config/skipped.json: what the laptop's config upload skipped, sorted by path.
+type SkippedFiles struct {
+	GeneratedAt int64         `json:"generatedAt"`
+	Items       []SkippedItem `json:"items"`
+}
+
 // SyncClass (state.json SyncClass, state.md §13.2).
 type SyncClass string
 

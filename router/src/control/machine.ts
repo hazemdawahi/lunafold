@@ -32,7 +32,7 @@ interface MachineRec {
   /** Start again once stopped (a start request or a resize while a session still wants the machine). */
   restart: boolean;
   usage: MachineUsage;
-  /** Run-time accrual start (ready → stopped), for machineDailyRunMaxS. */
+  /** Run-time accrual start (the runner's hello → stopped), for machineDailyRunMaxS. */
   runSince: number | null;
   status: Pick<ProviderStatus, "image" | "region" | "size" | "updatedAt"> | null;
 }
@@ -61,6 +61,8 @@ export interface MachineHost {
   /** Expiry actions (modes.md §5.5) for machine leases still held when the drain deadline passes (CR-23). */
   expireRunnerLeases(reason: "resize" | "shutdown", at: number): void;
   imageMismatch(expected: string, actual: string | null, at: number): void;
+  /** A runner is still setting up past machineSetupTimeoutMs: warning `machine_setup_slow`, raised once (modes.md §8). */
+  setupSlow(at: number): void;
   /** Called after any asynchronous provider result changed the record. */
   changed(): void;
   waitUntil(p: Promise<unknown>): void;
@@ -134,9 +136,25 @@ export class Machine {
     return this.kind === "own";
   }
 
+  /**
+   * When the set-up of the runner process that last said hello counts as ended at the latest (D-133):
+   * machineSetupTimeoutMs after its first `hello {setup: "running"}`. Null once it said `presence.awake`, or when
+   * its hello did not say `running`.
+   */
+  private setupDeadline(): number | null {
+    const since = this.host.machineDevice()?.settingUpSince ?? null;
+    return since === null ? null : since + DEFAULTS.machineSetupTimeoutMs;
+  }
+
+  /** The runner is setting up and inside machineSetupTimeoutMs: the machine is `starting` and gets no session. */
+  private settingUp(at: number): boolean {
+    const deadline = this.setupDeadline();
+    return deadline !== null && at < deadline;
+  }
+
   state(at: number): MachineState {
     if (!this.configured()) return "not_configured";
-    if (this.kind === "own") return this.host.runnerOnline(at) ? "ready" : "offline";
+    if (this.kind === "own") return !this.host.runnerOnline(at) ? "offline" : this.settingUp(at) ? "starting" : "ready";
     return this.load(at).state;
   }
 
@@ -164,9 +182,10 @@ export class Machine {
     const device = this.host.machineDevice();
     const configured = this.configured();
     const sizes = r.status?.size ?? null;
+    const state = this.state(at);
     return {
       provider: this.kind,
-      state: this.state(at),
+      state,
       size: sizes,
       region: r.status?.region ?? this.host.env.FLY_REGION ?? null,
       deviceId: device?.deviceId ?? null,
@@ -177,14 +196,17 @@ export class Machine {
       retry: r.state === "starting" && r.retryAt !== null ? { attempt: r.attempt, nextAt: r.retryAt } : null,
       alwaysOn: this.kind === "own",
       usageToday: this.usage(at),
+      ...(state === "starting" && this.settingUp(at) && this.host.runnerSeen(at) ? { settingUp: true as const } : {}),
     };
   }
 
-  /** Earliest stored deadline, for the DO alarm. */
+  /** Earliest stored deadline, for the DO alarm. The set-up deadline counts for an own machine too. */
   nextDeadline(at: number): number | null {
-    if (!this.configured() || this.kind === "own") return null;
+    if (!this.configured()) return null;
+    const setup = this.settingUp(at) ? this.setupDeadline() : null;
+    if (this.kind === "own") return setup;
     const r = this.load(at);
-    const times = [r.retryAt, r.startDeadline, r.drain?.deadline ?? null].filter((t): t is number => t !== null);
+    const times = [r.retryAt, r.startDeadline, r.drain?.deadline ?? null, setup].filter((t): t is number => t !== null);
     if (r.state === "ready" || r.state === "draining" || r.state === "stopping") times.push(at + DEFAULTS.presenceCheckIntervalMs);
     return times.length === 0 ? null : Math.min(...times);
   }
@@ -268,8 +290,36 @@ export class Machine {
 
   // -- runner events ------------------------------------------------------------------------------
 
+  /**
+   * The runner said hello, or is seen again on its welcomed socket (tick). While it is setting up the machine is
+   * `starting` (D-133): the start deadline ends, the retry count and the last error stay. Else it is ready. Either way
+   * the provider's status is read and the image checked (machine.md §1.1).
+   */
   onRunnerHello(at: number): void {
     if (this.kind === "own" || !this.configured()) return;
+    if (this.settingUp(at)) {
+      const r = this.load(at);
+      r.state = "starting";
+      r.retryAt = null;
+      r.startDeadline = null;
+      r.drain = null;
+      r.runSince ??= at;
+      this.save();
+    } else this.ready(at);
+    this.refreshStatus(at);
+  }
+
+  /**
+   * The runner's `presence.awake`: its set-up has ended, so a machine that was `starting` for it is ready. In any other
+   * state nothing changes: a drain or stop the owner asked for goes on, and a runner taken for lost is found again by
+   * the alarm.
+   */
+  onRunnerReady(at: number): void {
+    if (this.kind === "own" || !this.configured()) return;
+    if (this.load(at).state === "starting") this.ready(at);
+  }
+
+  private ready(at: number): void {
     const r = this.load(at);
     if (r.state !== "ready") {
       r.state = "ready";
@@ -282,7 +332,6 @@ export class Machine {
     r.drain = null;
     r.runSince ??= at;
     this.save();
-    this.refreshStatus(at);
   }
 
   /** `presence.sleeping {reason: shutdown}` from the runner (idle exit, modes.md §8). */
@@ -313,13 +362,21 @@ export class Machine {
   // -- alarm --------------------------------------------------------------------------------------
 
   tick(at: number): void {
-    if (!this.configured() || this.kind === "own") return;
+    if (!this.configured()) return;
+    // modes.md §8 (D-133): past machineSetupTimeoutMs a connected runner that is still setting up counts as ready, own
+    // machine or not; the warning stays until its `presence.awake` or the next runner process.
+    const deadline = this.setupDeadline();
+    if (deadline !== null && at >= deadline && this.host.runnerSeen(at)) this.host.setupSlow(at);
+    if (this.kind === "own") return;
     const r = this.load(at);
     this.accrue(r, at, false);
     if ((r.state === "starting" || r.state === "stopped" || r.state === "failed") && this.host.runnerSeen(at)) {
       // Taken for lost while silent past offlineAfterMs (a stalled process, a paused VM), the runner is
       // seen again on the welcomed socket it never lost, so it sends no new hello: ready as after one.
-      this.onRunnerHello(at);
+      // A runner whose hello made the machine `starting` because it is setting up changes nothing here, so its
+      // set-up costs no provider status call per alarm; past its deadline it is ready as after a hello.
+      if (r.state === "starting" && r.retryAt === null && r.startDeadline === null && this.settingUp(at)) this.save();
+      else this.onRunnerHello(at);
       return;
     }
     if (r.state === "starting") {
@@ -332,6 +389,12 @@ export class Machine {
         );
       } else if (r.startDeadline !== null && at >= r.startDeadline) {
         this.startFailed(new FilesError("machine_start_timeout", "the runner did not connect in time").toBody(), at);
+      } else if (r.retryAt === null && r.startDeadline === null && !this.host.runnerOnline(at)) {
+        // D-134: no deadline is left, so a runner said hello in this attempt, and it is gone past the close grace
+        // before its set-up ended. That is a failed start attempt on the retry delays, not a new start cycle.
+        this.accrue(r, at, true);
+        if (this.host.wanted(at)) this.startFailed(new FilesError("machine_start_timeout", "the runner stopped during its set-up").toBody(), at);
+        else r.state = "stopped";
       }
     } else if (r.state === "ready" && !this.host.runnerOnline(at)) {
       // Runner socket lost (not graceful) beyond the close grace (CR-22).

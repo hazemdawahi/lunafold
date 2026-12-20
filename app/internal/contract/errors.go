@@ -201,6 +201,7 @@ const (
 	WarnGitLocked              WarningCode = "git_locked"
 	WarnSettingsContainsSecret WarningCode = "settings_contains_secret"
 	WarnSessionLarge           WarningCode = "session_large"
+	WarnConfigFilesSkipped     WarningCode = "config_files_skipped"
 	WarnDuplicateInstance      WarningCode = "duplicate_instance"
 	WarnHooksDisabled          WarningCode = "hooks_disabled"
 	WarnClaudeVersionSkew      WarningCode = "claude_version_skew"
@@ -212,6 +213,8 @@ const (
 	WarnMirrorUnavailable      WarningCode = "mirror_unavailable"
 	WarnToolInstallFailed      WarningCode = "tool_install_failed"
 	WarnMachineSetupFailed     WarningCode = "machine_setup_failed"
+	WarnTreesNotPersistent     WarningCode = "trees_not_persistent"
+	WarnMachineSetupSlow       WarningCode = "machine_setup_slow"
 	WarnLeaseLostEdits         WarningCode = "lease_lost_edits"
 	WarnConflictBranch         WarningCode = "conflict_branch"
 	WarnAgentAuthFailed        WarningCode = "agent_auth_failed"
@@ -227,9 +230,11 @@ const (
 
 // WarningCodes lists every warning code in schema order.
 var WarningCodes = []WarningCode{
-	WarnInvalidName, WarnGitLocked, WarnSettingsContainsSecret, WarnSessionLarge, WarnDuplicateInstance,
+	WarnInvalidName, WarnGitLocked, WarnSettingsContainsSecret, WarnSessionLarge, WarnConfigFilesSkipped,
+	WarnDuplicateInstance,
 	WarnHooksDisabled, WarnClaudeVersionSkew, WarnAgentTokenExpiring, WarnAPIKeyBilling, WarnFreePlanQuota,
 	WarnBICBlocked, WarnMultipleCredentials, WarnMirrorUnavailable, WarnToolInstallFailed, WarnMachineSetupFailed,
+	WarnTreesNotPersistent, WarnMachineSetupSlow,
 	WarnLeaseLostEdits, WarnConflictBranch, WarnAgentAuthFailed, WarnProtectedChangePending, WarnProjectFileSecret,
 	WarnSecurityEvent, WarnUnsafePath, WarnGitdirOutsideSpace, WarnAuthFailuresHigh, WarnAppPasswordExposed,
 	WarnStorageOverBudget,

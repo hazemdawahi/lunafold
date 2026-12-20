@@ -157,6 +157,42 @@ func capStrings(cs []contract.Capability) []string {
 	return out
 }
 
+// stream.md §5 (D-133): a machine's hello carries setup from Config.Setup, read anew for every hello; a laptop's
+// hello (no Setup) leaves the field out.
+func TestHelloCarriesSetup(t *testing.T) {
+	var done atomic.Bool
+	n, p := newNode(t, func(c *Config) {
+		c.Setup = func() contract.SetupState {
+			if done.Load() {
+				return contract.SetupDone
+			}
+			return contract.SetupRunning
+		}
+	})
+	run(t, n)
+	waitWelcomed(t, n)
+	done.Store(true)
+	n.WS.Reconnect()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(p.router.Hellos()) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("no second hello")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if hs := p.router.Hellos(); hs[0].Setup != contract.SetupRunning || hs[1].Setup != contract.SetupDone {
+		t.Fatalf("setup %q then %q, want running then done", hs[0].Setup, hs[1].Setup)
+	}
+
+	laptop, lp := newNode(t, nil)
+	run(t, laptop)
+	waitWelcomed(t, laptop)
+	raw, err := json.Marshal(lp.router.Hellos()[0])
+	if err != nil || strings.Contains(string(raw), `"setup"`) {
+		t.Fatalf("a hello without Config.Setup carries setup: %s %v", raw, err)
+	}
+}
+
 func TestWelcomeAndSettingsChanged(t *testing.T) {
 	var got []contract.Settings
 	var mu sync.Mutex

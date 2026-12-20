@@ -129,6 +129,7 @@ export const DEFAULTS = {
   handoffSyncStallMs: 60000,
   machineStartTimeoutMs: 90000,
   machineStartRetryDelaysMs: [5000, 15000, 45000],
+  machineSetupTimeoutMs: 120000,
   idleExitS: 600,
   machineStopTimeoutS: 30,
   flyRestartMaxRetries: 3,
@@ -139,7 +140,6 @@ export const DEFAULTS = {
   runnerHealthIntervalMs: 10000,
   claudeInstallTimeoutMs: 300000,
   claudeVersionsKept: 3,
-  machineBlobCacheMaxPercent: 60,
   machineSpaceMaxPercent: 40,
   flyTokenExpiryHours: 8760,
   logMaxBytes: 10485760,
@@ -157,6 +157,7 @@ export const DEFAULTS = {
   gitLockMaxWaitMs: 600000,
   sessionRecentDays: 14,
   sessionLazyWarnBytes: 524288000,
+  configFileMaxBytes: 16777216,
   maxFileBytes: 5368709120,
   chunkMaxBytes: 4194304,
   singleChunkMaxBytes: 1048576,
@@ -429,6 +430,7 @@ export const WARNING_CODES = [
   "git_locked",
   "settings_contains_secret",
   "session_large",
+  "config_files_skipped",
   "duplicate_instance",
   "hooks_disabled",
   "claude_version_skew",
@@ -440,6 +442,8 @@ export const WARNING_CODES = [
   "mirror_unavailable",
   "tool_install_failed",
   "machine_setup_failed",
+  "trees_not_persistent",
+  "machine_setup_slow",
   "lease_lost_edits",
   "conflict_branch",
   "agent_auth_failed",
@@ -957,6 +961,20 @@ export interface Redactions {
   generatedAt: TimestampMs;
   items: Redaction[];
 }
+/** Why a path of the config-class trees is not synced (state.md §13.5). */
+export type SkipReason = "cache_dir" | "git_dir" | "mac_binary" | "too_large";
+export interface SkippedItem {
+  /** Logical path: the folder for `cache_dir` and for a `.git` folder. */
+  path: RelPath;
+  reason: SkipReason;
+  /** The file's size; absent for folders. */
+  bytes?: number;
+}
+/** Agent namespace `config/skipped.json` (state.md §13.5): names only, sorted by path. */
+export interface SkippedFiles {
+  generatedAt: TimestampMs;
+  items: SkippedItem[];
+}
 export type SyncClass = "session" | "shared" | "config" | "conflicts" | "local";
 
 // ---------------------------------------------------------------------------------------------
@@ -1396,6 +1414,8 @@ export type TurnEndReason =
   | "lease_lost"
   | "unknown";
 export type Capability = "acp" | "tui_hooks" | "wrapper" | "prompt_injection" | "sleep_events";
+/** `hello.setup` of a machine: `running` until the runner's start-up set-up has ended (machine.md §1.5, D-133). */
+export type SetupState = "running" | "done";
 /** `sessions`, `status` or `files:<namespace>`. */
 export type Topic = "sessions" | "status" | `files:${NamespaceId}`;
 /** namespace → seq */
@@ -1638,6 +1658,8 @@ export type DeviceHelloMsg = Acked<"hello"> & {
   capabilities: Capability[];
   held: HeldLease[];
   heads: SeqMap;
+  /** From machines; absent means `done`. */
+  setup?: SetupState;
 };
 export type DeviceWelcomeMsg = Unacked<"welcome"> & {
   replyTo: MsgId;
@@ -2346,6 +2368,8 @@ export interface MachineStatus {
   retry: MachineRetry | null;
   alwaysOn: boolean;
   usageToday?: MachineUsage;
+  /** There only while the state is `starting` because the connected runner is still setting up (modes.md §8). */
+  settingUp?: true;
 }
 /** UTC-day usage counted against `machineDailyRunMaxS` and `apiSpendDailyMaxUsd` (modes.md §11). */
 export interface MachineUsage {

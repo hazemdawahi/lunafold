@@ -1,0 +1,9 @@
+{
+  "generatedAt": 1797431405000,
+  "items": [
+    { "path": "config/plugins/marketplaces/acme/.git", "reason": "git_dir" },
+    { "path": "config/skills/pdf-tools/bin/pdfcli", "reason": "mac_binary", "bytes": 93323264 },
+    { "path": "config/skills/video/models/weights.bin", "reason": "too_large", "bytes": 734003200 },
+    { "path": "config/skills/web/node_modules", "reason": "cache_dir" }
+  ]
+}

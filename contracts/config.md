@@ -328,6 +328,7 @@ the same on both plans.
 | handoff | `handoffSyncStallMs` | 60000 | | L | A1, A2, A3 | new holder: no download progress towards `resumeFrom` for this long → `sync_timeout` (handoff.md §2.2); also the longest wait for `.git/index.lock` during a handoff flush |
 | machine | `machineStartTimeoutMs` | 90000 | | L | B1 | start → runner `hello` |
 | machine | `machineStartRetryDelaysMs` | [5000, 15000, 45000] | | L | B1 | then `paused(machine_start_failed)` |
+| machine | `machineSetupTimeoutMs` | 120000 | | L | B1 | from a runner's first `hello` with `setup: "running"` to its `presence.awake`; past it the router calls the machine ready anyway and raises `machine_setup_slow` (modes.md §8) |
 | machine | `idleExitS` | 600 | | L | C1, A3 | own machine: 0 (no idle exit) |
 | machine | `machineStopTimeoutS` | 30 | | L | C1 | Fly `stop_config` SIGTERM timeout (max 300) |
 | machine | `flyRestartMaxRetries` | 3 | | L | C1 | restart policy `on-failure` |
@@ -338,8 +339,7 @@ the same on both plans.
 | machine | `runnerHealthIntervalMs` | 10000 | | L | A3 | health file refresh |
 | machine | `claudeInstallTimeoutMs` | 300000 | | L | A3, C2 | each install of agent software on the machine (the ACP adapter, the pinned or the laptop's Claude Code version), and separately its wait for another install's lock (machine.md §1.7); on the laptop, setup's install of the ACP adapter (agents.md §2.1) |
 | machine | `claudeVersionsKept` | 3 | | L | A3 | newest Claude Code versions kept under `/data/claude`, plus the primary laptop's and the pinned one |
-| machine | `machineBlobCacheMaxPercent` | 60 | | L | A3 | blob cache share of the `/data` volume (LRU eviction) |
-| machine | `machineSpaceMaxPercent` | 40 | | L | A1, A3 | a space whose size exceeds this share of the free space of the filesystem holding the trees (the rootfs on Fly) is not materialized: its sessions get `paused(space_too_large)` (machine.md §1.3) |
+| machine | `machineSpaceMaxPercent` | 40 | | L | A1, A3 | a space whose size exceeds this share of the free space of the filesystem holding the trees (the `/data` volume on Fly, D-132) is not materialized: its sessions get `paused(space_too_large)` (machine.md §1.3) |
 | machine | `flyTokenExpiryHours` | 8760 | | L | C2 | explicit expiry of the Fly token stored in the Worker (machine.md §3) |
 | machine | `logMaxBytes` | 10485760 | | L | A3 | log file rotation size (daemon and runner) |
 | machine | `logFilesKept` | 5 | | L | A3 | rotated files kept per log |
@@ -357,6 +357,7 @@ the same on both plans.
 | sync | `gitLockMaxWaitMs` | 600000 | | L | A1 | then report `git_locked` |
 | sync | `sessionRecentDays` | 14 | | S | A2 | DESIGN §16.7 |
 | sync | `sessionLazyWarnBytes` | 524288000 | | L | A2 | warn before uploading a session's lazy set above this |
+| sync | `configFileMaxBytes` | 16777216 | | L | A2 | a file of the Claude config trees larger than this is not synced (state.md §13.5); 16 MiB is four chunks |
 | storage | `maxFileBytes` | 5368709120 | | L | A1, B1, B2 | DESIGN §15 |
 | storage | `chunkMaxBytes` | 4194304 | | L | all writers, B1 | also the blob size cap |
 | storage | `singleChunkMaxBytes` | 1048576 | | L | all writers | files ≤ this are one chunk; larger files use fixed `workerChunkBytes` chunks (state.md §2.3, D-76) |

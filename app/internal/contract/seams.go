@@ -187,7 +187,10 @@ type AgentStateSync interface {
 	// Registrations are what A3 sends as session.register (stream.md §7.5).
 	Registrations(ctx context.Context) ([]SessionRegistration, error)
 	// SyncConfig pulls and materializes the config and shared classes (machine at start); the
-	// laptop uploads them (state.md §13.1, §14).
+	// laptop uploads them (state.md §13.1, §14). It holds the agent state lock only for short steps
+	// and waits for a config materialization that is already running, so it returns only when
+	// nothing is left to copy (state.md §13.6). When ctx ends it returns within 5 s; its records are
+	// saved by then, or as soon as its pass has the lock again.
 	SyncConfig(ctx context.Context) error
 	// FlushSession tails to the last complete line, sends the remaining canonical events and
 	// commits the resume set with epochs[sessionID] = epoch (handoff.md §2.1 R4–R5).
@@ -197,8 +200,10 @@ type AgentStateSync interface {
 	// branch (handoff.md §2.2 A2–A3, state.md §13.3–§13.4). sync_timeout after HandoffSyncStallMs
 	// without progress.
 	PrepareSession(ctx context.Context, sessionID string, epoch int64, from ResumeFrom, lastHolder bool) error
-	// Apply pulls the agent namespace to the router head now, materializes the config and shared
-	// classes and returns the applied seq (machine start, handoffs).
+	// Apply pulls the agent namespace to the router head now, materializes the shared class and at
+	// most the first group of the config class, and returns the applied seq (handoffs). It never
+	// waits for a config materialization: while one runs it skips the config class, else it leaves
+	// what is beyond the first group to the background pass (state.md §13.6).
 	Apply(ctx context.Context) (appliedSeq int64, err error)
 	// Upload answers session.upload_request (scope UploadResume or UploadFull). A session this
 	// device may not write (not its lease, not its registration) fails with not_lease_holder.
@@ -289,6 +294,9 @@ type StateFile struct {
 	Class       SyncClass
 	Tokenize    bool
 	Set         string // StateSetResume or StateSetLazy
+	// Skip is set for a folder, file or symlink of the config trees that a path rule skips
+	// (state.md §13.5): it is listed once, not entered and never uploaded.
+	Skip SkipReason
 }
 
 // TailCheckpoint is where a transcript tail stopped. State is adapter-owned (block ordinals per

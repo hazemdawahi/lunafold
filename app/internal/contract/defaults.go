@@ -33,6 +33,7 @@ const (
 	ResumeRetryDelayMs           = 2000
 	HandoffSyncStallMs           = 60000
 	MachineStartTimeoutMs        = 90000
+	MachineSetupTimeoutMs        = 120000
 	IdleExitS                    = 600
 	MachineStopTimeoutS          = 30
 	FlyRestartMaxRetries         = 3
@@ -43,7 +44,6 @@ const (
 	RunnerHealthIntervalMs       = 10000
 	ClaudeInstallTimeoutMs       = 300000
 	ClaudeVersionsKept           = 3
-	MachineBlobCacheMaxPercent   = 60
 	LogMaxBytes                  = 10485760
 	LogFilesKept                 = 5
 	FileSyncDebounceMs           = 2000
@@ -57,6 +57,7 @@ const (
 	GitLockMaxWaitMs             = 600000
 	SessionRecentDays            = 14
 	SessionLazyWarnBytes         = 524288000
+	ConfigFileMaxBytes           = 16777216
 	MaxFileBytes                 = 5368709120
 	ChunkMaxBytes                = 4194304
 	SingleChunkMaxBytes          = 1048576
@@ -246,6 +247,7 @@ var Defaults = map[string]any{
 	"handoffSyncStallMs":           int64(HandoffSyncStallMs),
 	"machineStartTimeoutMs":        int64(MachineStartTimeoutMs),
 	"machineStartRetryDelaysMs":    MachineStartRetryDelaysMs,
+	"machineSetupTimeoutMs":        int64(MachineSetupTimeoutMs),
 	"idleExitS":                    int64(IdleExitS),
 	"machineStopTimeoutS":          int64(MachineStopTimeoutS),
 	"flyRestartMaxRetries":         int64(FlyRestartMaxRetries),
@@ -256,7 +258,6 @@ var Defaults = map[string]any{
 	"runnerHealthIntervalMs":       int64(RunnerHealthIntervalMs),
 	"claudeInstallTimeoutMs":       int64(ClaudeInstallTimeoutMs),
 	"claudeVersionsKept":           int64(ClaudeVersionsKept),
-	"machineBlobCacheMaxPercent":   int64(MachineBlobCacheMaxPercent),
 	"logMaxBytes":                  int64(LogMaxBytes),
 	"logFilesKept":                 int64(LogFilesKept),
 	"fileSyncDebounceMs":           int64(FileSyncDebounceMs),
@@ -270,6 +271,7 @@ var Defaults = map[string]any{
 	"gitLockMaxWaitMs":             int64(GitLockMaxWaitMs),
 	"sessionRecentDays":            int64(SessionRecentDays),
 	"sessionLazyWarnBytes":         int64(SessionLazyWarnBytes),
+	"configFileMaxBytes":           int64(ConfigFileMaxBytes),
 	"maxFileBytes":                 int64(MaxFileBytes),
 	"chunkMaxBytes":                int64(ChunkMaxBytes),
 	"singleChunkMaxBytes":          int64(SingleChunkMaxBytes),

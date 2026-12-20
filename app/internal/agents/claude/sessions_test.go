@@ -210,6 +210,11 @@ func TestSharedAndConfigMap(t *testing.T) {
 	}
 	var lps []string
 	for _, f := range files {
+		if f.Skip != "" {
+			// a skipped folder is listed once, with its reason and no device path (state.md §13.5)
+			lps = append(lps, f.LogicalPath+"|skip:"+string(f.Skip))
+			continue
+		}
 		lps = append(lps, f.LogicalPath+"|"+string(f.Class))
 		if f.DevicePath == "" {
 			continue
@@ -228,6 +233,9 @@ func TestSharedAndConfigMap(t *testing.T) {
 		"config/redactions.json|config",
 		"config/settings.json|config",
 		"config/skills/deploy/SKILL.md|config",
+		"config/skills/deploy/__pycache__|skip:cache_dir",
+		"config/skills/deploy/node_modules|skip:cache_dir",
+		"config/skipped.json|config",
 		"memory/spc_a/_root/MEMORY.md|shared",
 		"memory/spc_a/my%20repo/notes/a.md|shared",
 		"plans/plan-1.md|shared",

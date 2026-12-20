@@ -2,6 +2,7 @@ package agentstate
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -45,8 +46,19 @@ func (s *Sync) devRoots() []string {
 
 // onDevice runs op on device path dp, relative to the directory it lives under.
 func (s *Sync) onDevice(dp string, op func(d *lfsync.ConfinedDir, rel string) error) error {
+	err := s.inRoots(s.devRoots(), dp, op)
+	if unsafePath(err) {
+		s.warn(contract.Warning{Code: contract.WarnUnsafePath, Message: "A local agent file was skipped: a symlink is in its path.",
+			Details: map[string]any{"path": s.tok.TokenizeString(dp)}})
+	}
+	return err
+}
+
+// inRoots runs op on dp below the first of roots that holds it. It reads nothing the lock guards,
+// so a config materialization hashes local files with the roots it took under the lock.
+func (s *Sync) inRoots(roots []string, dp string, op func(d *lfsync.ConfinedDir, rel string) error) error {
 	err := errOutsideRoots
-	for _, root := range s.devRoots() {
+	for _, root := range roots {
 		rel, rerr := filepath.Rel(root, filepath.Clean(dp))
 		if rerr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
@@ -58,11 +70,22 @@ func (s *Sync) onDevice(dp string, op func(d *lfsync.ConfinedDir, rel string) er
 		}
 		break
 	}
-	if unsafePath(err) {
-		s.warn(contract.Warning{Code: contract.WarnUnsafePath, Message: "A local agent file was skipped: a symlink is in its path.",
-			Details: map[string]any{"path": s.tok.TokenizeString(dp)}})
-	}
 	return err
+}
+
+// devReadHead reads at most n leading bytes of the regular file dp.
+func (s *Sync) devReadHead(dp string, n int) ([]byte, error) {
+	f, err := s.devOpen(dp)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	buf := make([]byte, n)
+	got, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, err
+	}
+	return buf[:got], nil
 }
 
 func (s *Sync) devLstat(dp string) (fs.FileInfo, error) {

@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "type": "hello",
+  "id": "h-2",
+  "ts": 1797431405000,
+  "instanceId": "01mb2k7q4r8s9t0v1w2x3y4z5c",
+  "role": "machine",
+  "appVersion": "0.2.0",
+  "os": "linux",
+  "arch": "amd64",
+  "agents": [],
+  "paths": {
+    "home": "/Users/sam",
+    "spaces": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": "/Users/sam/Projects" },
+    "tmpRoot": "/private/tmp/claude-1000",
+    "claudeConfigDir": "/Users/sam/.claude",
+    "uid": 1000
+  },
+  "pathMode": "mirror",
+  "capabilities": ["acp"],
+  "held": [],
+  "heads": {},
+  "setup": "running"
+}

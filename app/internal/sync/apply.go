@@ -922,20 +922,94 @@ func (e *engine) gitdirInside(p string, data []byte) bool {
 	return false
 }
 
-// runJobs writes files uploadConcurrency at a time.
+// runJobs writes files, uploadConcurrency units at a time. A unit is one group of small files
+// fetched with a single batch-get when the storage offers it (files-api.md §5, D-137), or one file
+// fetched chunk by chunk.
 func (e *engine) runJobs(ctx context.Context, jobs []*dlJob) {
 	sem := make(chan struct{}, e.s.opts.UploadConcurrency)
 	var wg gosync.WaitGroup
-	for _, j := range jobs {
+	run := func(unit func()) {
 		sem <- struct{}{}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			j.st, j.err = e.download(ctx, j)
+			unit()
 		}()
 	}
+	groups, single := e.batchJobs(jobs)
+	for _, g := range groups {
+		run(func() { e.downloadGroup(ctx, g) })
+	}
+	for _, j := range single {
+		run(func() { j.st, j.err = e.download(ctx, j) })
+	}
 	wg.Wait()
+}
+
+// batchJobs splits jobs into the groups of small files that one batch-get answers and the jobs
+// fetched by themselves: bigger files, symlinks, files with content read ahead, and every job when
+// the storage has no batch read.
+func (e *engine) batchJobs(jobs []*dlJob) (groups [][]*dlJob, single []*dlJob) {
+	if _, ok := e.s.deps.Storage.(BlobBatchGetter); !ok {
+		return nil, jobs
+	}
+	var small []*dlJob
+	var chunks []contract.Chunk
+	for _, j := range jobs {
+		if j.data == nil && SmallFile(j.it.entry) {
+			small = append(small, j)
+			chunks = append(chunks, j.it.entry.Chunks[0])
+		} else {
+			single = append(single, j)
+		}
+	}
+	for _, idx := range PlanBlobGroups(chunks) {
+		g := make([]*dlJob, len(idx))
+		for k, i := range idx {
+			g[k] = small[i]
+		}
+		groups = append(groups, g)
+	}
+	return groups, single
+}
+
+// downloadGroup fetches the blobs of a group of small files in one batch-get and writes the files.
+// A failed request fails every file of the group and an absent blob its files; they wait for the
+// next retry like any failed download.
+func (e *engine) downloadGroup(ctx context.Context, group []*dlJob) {
+	chunks := make([]contract.Chunk, len(group))
+	all := make([]int, len(group))
+	for i, j := range group {
+		chunks[i], all[i] = j.it.entry.Chunks[0], i
+	}
+	blobs := map[string][]byte{}
+	cctx, cancel := context.WithTimeout(ctx, opTimeout)
+	_, err := e.s.deps.Storage.(BlobBatchGetter).BatchGet(cctx, GroupHashes(chunks, all), func(sha string, data []byte) error {
+		blobs[sha] = data
+		e.downloaded.Add(int64(len(data)))
+		return nil
+	})
+	cancel()
+	for i, j := range group {
+		data, ok := blobs[chunks[i].SHA256]
+		switch {
+		case err != nil:
+			j.err = err
+		case !ok:
+			j.err = contract.NewError(contract.CodeNotFound, "blob "+chunks[i].SHA256+" is missing").
+				WithDetails(map[string]any{"sha256": chunks[i].SHA256})
+		case int64(len(data)) != chunks[i].Size:
+			j.err = contract.NewError(contract.CodeDigestMismatch, "blob "+chunks[i].SHA256+" has the wrong size").
+				WithDetails(map[string]any{"sha256": chunks[i].SHA256})
+		default:
+			j.data = data
+			j.st, j.err = e.download(ctx, j)
+			if !errors.Is(j.err, errLocalChanged) {
+				j.data = nil // kept only for finishJobs to write a path that changed meanwhile
+			}
+		}
+	}
 }
 
 // downloadWriter wraps the temp file a download writes into (a variable so tests can fill the disk).

@@ -27,7 +27,8 @@ var configDirs = []string{"rules", "skills", "commands", "agents", "output-style
 var configPluginFiles = []string{"installed_plugins.json", "known_marketplaces.json"}
 var configPluginDirs = []string{"cache", "marketplaces"}
 
-// excludedDirs are skipped inside config directories.
+// excludedDirs are skipped inside config directories (reason cache_dir, state.md §13.5); a .git
+// folder, file or symlink there is skipped too (git_dir).
 var excludedDirs = map[string]bool{"node_modules": true, ".venv": true, "venv": true, "__pycache__": true}
 
 // cwdWalkMaxEntries bounds the never-synced scan of a session's cwd.
@@ -140,8 +141,20 @@ func scanNeverSynced(ctx context.Context, cwd string) map[string]bool {
 // walkFiles calls fn for each regular file and symlink under root (symlinks are not followed),
 // with rel the slash path below root; dirs named in skip are not entered.
 func walkFiles(root string, skip map[string]bool, fn func(rel, p string)) {
+	walkTree(root, skip, fn, nil)
+}
+
+// walkTree is walkFiles for a tree of the config class when skipped is set: it calls skipped once
+// for each folder it does not enter (a name in skip: cache_dir; .git: git_dir) and for a file or
+// symlink named .git, with rel the slash path below root (state.md §13.5).
+func walkTree(root string, skip map[string]bool, fn func(rel, p string), skipped func(rel string, reason contract.SkipReason)) {
 	if root == "" {
 		return
+	}
+	report := func(p string, reason contract.SkipReason) {
+		if rel, err := filepath.Rel(root, p); err == nil {
+			skipped(filepath.ToSlash(rel), reason)
+		}
 	}
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -153,8 +166,18 @@ func walkFiles(root string, skip map[string]bool, fn func(rel, p string)) {
 		if p == root {
 			return nil
 		}
+		if skipped != nil && d.Name() == ".git" {
+			report(p, contract.SkipGitDir)
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
 			if skip[d.Name()] {
+				if skipped != nil {
+					report(p, contract.SkipCacheDir)
+				}
 				return fs.SkipDir
 			}
 			return nil
@@ -211,10 +234,14 @@ func (a *Adapter) SharedAndConfigMap(ctx context.Context, spaces []contract.Loca
 	if fileExists(a.globalConfig) {
 		add("config/claude.json", a.globalConfig, contract.ClassConfig, true)
 	}
+	// a skipped folder is listed once, with the reason, and never uploaded (state.md §13.5)
+	skip := func(lp string, reason contract.SkipReason) {
+		out = append(out, contract.StateFile{LogicalPath: lp, Class: contract.ClassConfig, Set: contract.StateSetResume, Skip: reason})
+	}
 	for _, d := range configDirs {
-		walkFiles(filepath.Join(cfg, d), excludedDirs, func(rel, p string) {
+		walkTree(filepath.Join(cfg, d), excludedDirs, func(rel, p string) {
 			add("config/"+d+"/"+rel, p, contract.ClassConfig, false)
-		})
+		}, func(rel string, reason contract.SkipReason) { skip("config/"+d+"/"+rel, reason) })
 	}
 	for _, f := range configPluginFiles {
 		if p := filepath.Join(cfg, "plugins", f); fileExists(p) {
@@ -222,11 +249,12 @@ func (a *Adapter) SharedAndConfigMap(ctx context.Context, spaces []contract.Loca
 		}
 	}
 	for _, d := range configPluginDirs {
-		walkFiles(filepath.Join(cfg, "plugins", d), excludedDirs, func(rel, p string) {
+		walkTree(filepath.Join(cfg, "plugins", d), excludedDirs, func(rel, p string) {
 			add("config/plugins/"+d+"/"+rel, p, contract.ClassConfig, false)
-		})
+		}, func(rel string, reason contract.SkipReason) { skip("config/plugins/"+d+"/"+rel, reason) })
 	}
 	add("config/redactions.json", "", contract.ClassConfig, false)
+	add("config/skipped.json", "", contract.ClassConfig, false)
 	if a.opts.Role == contract.DeviceLaptop {
 		add("tooling/manifest.json", "", contract.ClassConfig, false)
 	}
@@ -390,7 +418,7 @@ func (a *Adapter) SessionDevicePath(sessionID, cwdAbs, rest string) (string, boo
 }
 
 // SharedDevicePath places a shared- or config-class logical path on this device. Generated files
-// (redactions.json) have no device path.
+// (redactions.json, skipped.json) have no device path.
 func (a *Adapter) SharedDevicePath(logicalPath string, spaces []contract.LocalSpace) (string, bool) {
 	if !validRel(logicalPath) {
 		return "", false
@@ -432,7 +460,7 @@ func (a *Adapter) SharedDevicePath(logicalPath string, spaces []contract.LocalSp
 			return filepath.Join(cfg, rest), true
 		case "claude.json":
 			return a.globalConfig, true
-		case "redactions.json":
+		case "redactions.json", "skipped.json":
 			return "", false
 		}
 		dir, sub, _ := strings.Cut(rest, "/")

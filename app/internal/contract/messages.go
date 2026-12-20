@@ -244,6 +244,8 @@ type DeviceHelloMsg struct {
 	Capabilities []Capability      `json:"capabilities"`
 	Held         []HeldLease       `json:"held"`
 	Heads        SeqMap            `json:"heads"`
+	// Setup is sent by machines only (laptops leave it empty).
+	Setup SetupState `json:"setup,omitempty"`
 }
 
 // DeviceWelcomeMsg answers DeviceHelloMsg.

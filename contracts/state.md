@@ -360,8 +360,8 @@ suddenly empty (state `paused_root_missing`; no confirmation possible: the owner
 **Tree identity (CR-1)**: a device's sync database records, for each space root, a tree identity (filesystem id, root
 inode, root birth time) taken when the device first materialized or adopted the root, and for each path whether it was
 observed on disk under that identity. A device infers a delete only for a path it has observed on disk under the current
-tree identity. When the identity differs (root replaced, restored from a backup, rootfs reset on Fly, a re-created
-container), the device discards its per-path state for that space and re-materializes from the index: local files that
+tree identity. When the identity differs (root replaced, restored from a backup, a Fly start that could not mount its
+trees (machine.md §1.3), a re-created container), the device discards its per-path state for that space and re-materializes from the index: local files that
 differ from the index are committed as conflict copies (§8.1), and no deletes are inferred across the change. The
 runner scans a space for local changes only after the initial materialization of that space has reached the index head
 it read at start (machine.md §1.3). **Suddenly empty** = the previous scan saw at least one tracked file and the root now
@@ -594,7 +594,8 @@ them.
 | `local` | never synced | — | — | — |
 
 Claude Code's retention sweep (`cleanupPeriodDays`) and `claude purge` deletions are **local evictions**: never committed,
-never counted by the mass-delete guard.
+never counted by the mass-delete guard. A machine that lost its trees infers neither a delete nor an eviction from
+the files it misses (§13.6).
 
 ### 13.2 Logical layout (Claude; `<cfg>` = Claude config dir, `<tmp>` = Claude temp root, `<enc>` = §15)
 
@@ -616,10 +617,11 @@ never counted by the mass-delete guard.
 | `config/CLAUDE.md` | `<cfg>/CLAUDE.md` | config | no | always |
 | `config/settings.json` | `<cfg>/settings.json`, sanitized (§14.1) | config | yes | always |
 | `config/claude.json` | allowlisted subset of `~/.claude.json` (§14.2) | config | yes | always |
-| `config/{rules,skills,commands,agents,output-styles,workflows}/**` | same under `<cfg>` (excluding `node_modules/`, `.venv/`, `venv/`, `__pycache__/`) | config | no | always |
+| `config/{rules,skills,commands,agents,output-styles,workflows}/**` | same under `<cfg>`, filtered (§13.5) | config | no | always |
 | `config/plugins/installed_plugins.json`, `config/plugins/known_marketplaces.json` | same | config | yes (`installPath`, `installLocation`) | always |
-| `config/plugins/{cache,marketplaces}/**` | same (same exclusions) | config | no | always |
+| `config/plugins/{cache,marketplaces}/**` | same, filtered (§13.5) | config | no | always |
 | `config/redactions.json` | generated (§14.4) | config | no | always |
+| `config/skipped.json` | generated (§13.5) | config | no | always |
 | `tooling/manifest.json` | generated tool record (agents.md §5) | config | no | always |
 | `tooling/machine-setup.sh` | `~/.lunafold/machine-setup.sh` | config | no | always |
 | `history/history.jsonl` | `<cfg>/history.jsonl` filtered to the space | shared | yes | COULD |
@@ -648,7 +650,9 @@ never counted by the mass-delete guard.
 - Materializing on a device: sessions with activity within `sessionRecentDays` (or pinned) are materialized when no
   other device holds their lease and before this device takes a lease (up to `resumeFrom`). Files are written via a temp
   file + rename, mode 0600 (dirs 0700), only while no local Claude process has the session open (`<cfg>/sessions/*.json`
-  lists it with a live pid); exactly one `<sid>.jsonl` may exist under `<cfg>/projects/` (another copy is moved to
+  lists it with a live pid; on a machine only a registry file written after the runner's adapter was built counts,
+  D-141: one modified more than 2 s before that time is ignored, the 2 s allowing for file systems that round
+  modification times down); exactly one `<sid>.jsonl` may exist under `<cfg>/projects/` (another copy is moved to
   `~/.lunafold/state/displaced/<sid>-<UTC YYYYMMDDTHHMMSSZ>-<project dir>.jsonl`). Lazy files of a session this device
   holds that arrive after its handoff are not materialized (the holder's copy wins).
 
@@ -666,6 +670,97 @@ device must be the lease holder, or — while no lease is held — the last hold
 A device commits a session file only when its local copy differs from the copy it last synced. A local copy equal to
 that copy while the stored version has moved on (another holder continued the session) has nothing to upload: the
 device materializes the newer version (§13.3) and makes no conflict branch.
+
+### 13.5 Config-class filters (D-138, D-139)
+
+The trees of the config class, `config/{rules,skills,commands,agents,output-styles,workflows}/**` and
+`config/plugins/{cache,marketplaces}/**`, are filtered on the laptop (upload) and on the machine (materialization).
+The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.json`, the two plugin JSON files,
+`tooling/*`) are never filtered. A path is skipped by the first rule that matches:
+
+| Reason | Rule |
+|---|---|
+| `cache_dir` | a folder on the path below the tree is named `node_modules`, `.venv`, `venv` or `__pycache__` |
+| `git_dir` | a path segment below the tree is `.git`: the folder with everything in it, or a file or symlink of that name |
+| `mac_binary` | a regular file whose content starts with a Mach-O magic: the bytes `FE ED FA CE`, `FE ED FA CF`, `CE FA ED FE` or `CF FA ED FE`; or `CA FE BA BE` or `CA FE BA BF` followed by a big-endian 32-bit number from 1 to 44 (a universal binary; a Java class file starts with the same four bytes and has its version there, 45 or more) |
+| `too_large` | a regular file larger than `configFileMaxBytes` |
+
+- **Laptop.** The listing names a skipped folder once and does not enter it. For a regular file of the trees the
+  laptop reads the first 8 bytes for `mac_binary`, then compares the size for `too_large`, before it reads or uploads
+  the file; it remembers the decision while the file's size and modification time stay the same. A skipped path is
+  not uploaded, and every stored entry at or below it is deleted with the pass's other deletes (laptop wins,
+  `base: {any: true}`).
+- **Machine.** The stored namespace can hold entries from before these rules, and a session can start while the Mac
+  sleeps, so the machine applies the rules to what is stored. `cache_dir`, `git_dir` and `too_large` are decided
+  from the stored entry alone (its path and size): nothing is fetched. `mac_binary` is decided on the bytes it
+  fetched: the batch item of a small file, or the first chunk of a bigger file, which is fetched before the others
+  (the rest is then not fetched); the decision is remembered by content id, so the blob is not fetched again. The
+  machine writes no skipped entry and removes a copy it wrote earlier. A file that is both a Mach-O file and too
+  large is `mac_binary` on the laptop and `too_large` on the machine.
+- **`config/skipped.json`** (`SkippedFiles`): `{ "generatedAt": int, "items": [ { "path": string, "reason":
+  "cache_dir"|"git_dir"|"mac_binary"|"too_large", "bytes"?: int } ] }`, sorted by `path`. `path` is the logical path
+  (the folder for `cache_dir` and for a `.git` folder), `bytes` the file's size, absent for folders. Names only, no
+  content. The laptop writes it with every config upload pass, also when the list is empty, and commits it only when
+  the items changed. It has no device path: no device materializes it. A router that does not know the path yet
+  refuses it with `422 invalid_agent_path`; the laptop then leaves it out and the rest of the pass stands.
+- **Warning.** While a device skips anything it reports `config_files_skipped` in `device.status`, details `{count,
+  bytes, reasons: {<reason>: int}, paths: [the first 20 logical paths]}`: on the laptop the items of
+  `config/skipped.json`, on the machine the stored entries it skipped, with a skipped folder counted once.
+- **A skill that needs a skipped file** is still copied: its `SKILL.md` and scripts are there, and the agent on the
+  machine lists and loads it. Only the skipped file is absent, so a step that runs or reads it fails there with the
+  shell's own error. Nothing fails at sync time. A Mach-O program could never run on the Linux machine: the owner
+  installs the Linux build in `~/.lunafold/machine-setup.sh` or as a global npm package (agents.md §5). A file over
+  the limit, a repository's history and dependency caches are fetched, cloned or installed there the same way. There
+  is no allow list.
+
+### 13.6 Materializing the shared and config classes (D-137, D-140)
+
+- **Batches.** A device fetches a file of one chunk of at most `blobBatchItemMaxBytes` through `POST
+  /v1/blobs/batch-get` (files-api.md §5), in groups of distinct hashes that fit one response, at most
+  `uploadConcurrency` requests at a time; a bigger file is fetched chunk by chunk. This holds for the config class,
+  the shared class and a session's files. A hash the router reports absent, or a failed batch request, fails the
+  files of that group for the pass; the next pass tries them again. There is no fallback to single requests.
+- **What is fetched.** A config entry is fetched when its device path is missing, or when the stored content id
+  differs from the one this device recorded for the path. A recorded file that is present is left alone (presence
+  only: a file the agent edited on the machine is not reverted until the stored entry changes). A file that is
+  present without a matching record is **adopted**: when it is a regular file of the entry's size whose content id
+  and exec bit equal the entry's (the device hashes it), or a symlink with the entry's target, the device records it
+  and fetches nothing. The files stored tokenized (§13.2) are never adopted: they are merged (§14). So a restart
+  with the files kept fetches nothing, a lost state file costs one hashing pass, and a wiped or partly wiped config
+  dir gets exactly its missing files back.
+- **Shared files a machine lost.** A machine's trees can be lost while its records in `/data/state` stay
+  (install.sh recreated the container, or a Fly start could not mount its trees, machine.md §1.3). So a machine takes
+  a recorded shared file that is missing for a delete (`memory/**`, `agent-memory/**`) or a local eviction (§13.1)
+  only when this runner process has found or written that file on its disk. Otherwise it forgets the record and
+  materializes the file again: the stored memory is never deleted because a machine lost its disk. A laptop keeps
+  the rule of §13.1, since its owner deletes files while the daemon is off.
+- **The lock.** The agent state sync serializes its work with one lock. A config materialization holds it only for
+  short steps:
+  1. It plans under the lock, fetches and hashes without it, and takes it again to write one group of files. Before
+     it writes an entry it checks that the stored content id is still the planned one; if not, the next pass takes
+     the entry.
+  2. Plan order: the single files first (`config/CLAUDE.md`, `settings.json`, `claude.json`, `config/plugins/*.json`,
+     `tooling/*`), then the trees in path order, so the first group holds the files a session depends on most.
+  3. One runs at a time. While one runs, `Apply` (a handoff) and the background pass skip the config class, and
+     `SyncConfig` (the runner's set-up, machine.md §1.5) waits for it, without the lock, and then runs its own pass:
+     set-up never ends while files are still being copied.
+  4. `Apply` is bounded: when none runs it materializes the shared class and at most the first group of the config
+     class (the first that needs a fetch; symlinks and empty files before it need none and are written with it),
+     wakes the background pass for the rest and returns the applied seq. A handoff picks up a small change made on
+     the laptop just before it and never copies a big setup inline.
+  5. Cancel: when the caller's context ends, the materialization stops fetching and writing, saves its records and
+     returns within 5 s. `SyncConfig` also stops waiting when its context ends, for the lock (the background pass can
+     hold it while it materializes a session), at its start and between its steps, and for a materialization that is
+     running: it returns, and a pass that still needs the lock stops and saves its records as soon as it has it. It
+     also saves its records at least every 5 s while it runs, so a killed runner loses at most that much, and
+     adoption repairs the rest.
+  6. The shared class and a session's files keep the lock (their conflict rules need a stable view); they fetch in
+     groups, so they are short.
+- **The laptop's upload.** The laptop uploads the blobs of its config class without the lock, then commits under it;
+  the same one-at-a-time rule keeps a second pass from uploading the same set. A release flush
+  (`sleepFlushBudgetMs`) therefore never waits behind a config upload.
+- **Progress.** While a config materialization runs, the namespace's `pendingDownloads` in `device.status` counts
+  the files it still has to fetch (stream.md §7.6).
 
 ## 14. Sanitization and redaction (config class only)
 

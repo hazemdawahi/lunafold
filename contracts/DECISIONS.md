@@ -193,6 +193,7 @@ docs/research/x.md.
 - **D-55 Volume.** A `flyVolumeSizeGb` (10 GB) `/data` volume, at most 5 GB on Fly's Free plan, holds a disposable blob
   cache, Claude versions and logs; trees stay on the rootfs. **Deviation:** research advised no volume by default;
   DESIGN §16.13 chose one so cold starts don't re-download everything. Source: research fly.md §1.8.
+  **Superseded by D-132 and D-136:** on Fly the trees are on the volume, and there is no blob cache.
 - **D-56 Scale to zero.** `restart: on-failure` (3 retries); the runner exits 0 after `idleExitS`, which stops the
   machine; no suspend (it needs ≤ 2 GB RAM). Source: DESIGN §16.13; research fly.md §3.
 - **D-57 Fly tokens.** Setup's org token is used once and never stored; it mints two app-scoped deploy tokens, the
@@ -978,3 +979,124 @@ blocked by hook: Lunafold: this session is running on" the laptop itself.
   (a tmux server, for example), runs without Lunafold's guard; hooks fail open anyway, and the syncer's fencing is the
   real guard (agents.md §4.3). The e2e suite's fake ACP agent runs no hooks, so it never showed this. Source:
   agents.md §2.2, §4.1, §4.3; app/internal/runtime/cli/hooks.go, app/internal/agents/claude/spawn.go.
+
+## 29. Fast cloud start (2026-12-19)
+
+Inputs: the owner's first session started from the phone, on a Fly trial account (2026-12-19). It stayed in
+"Moving": every machine start copied the whole Claude setup again (6,055 skill files, 640 MB, with Mach-O programs
+of about 90 MB each, and 2,246 plugin files), one request per file, into a home folder that Fly resets at every
+start. The router granted at the runner's `hello`, the handoff waited behind that copy on the agent state lock, the
+trial stopped the machine after 5 minutes, and about 22 starts in 2 hours 10 minutes used 90% of the Free plan's
+Durable Object requests for the day. Plan: docs/LAUNCH.md item 1.
+
+- **D-132 On Fly the agent's trees live on the `/data` volume, bound to their paths.** At every start the runner of
+  a Fly machine bind-mounts `/data/trees/Users` on `/Users`, `/data/trees/work` on `/work` and
+  `/data/trees/home/luna` on `/home/luna` (mount(2) with `MS_BIND`, before it creates or reads anything below
+  them). The agent's HOME, its Claude config dir and the space files keep their paths in both path modes and survive
+  a stop, a restart and an image update, next to the sync databases that describe them. `/data/trees` is root 0700,
+  so `luna` reaches the trees only through the mounted paths. A start that cannot mount runs on the root filesystem
+  as before, reports warning `trees_not_persistent` and moves `/data/trees` aside to be deleted, so trees that miss
+  a run's changes are never mounted again. An own machine mounts nothing: its container's filesystem already
+  survives a restart and is lost only when install.sh recreates the container. **Deviation:** D-55 and machine.md
+  §1.3 before this decision (trees on the root filesystem, materialized again at every Fly start). Why: Fly resets
+  the root filesystem at every start, so every start copied everything. A symlink changes the cwd Claude records
+  (measured on the machine image: `getcwd`, Node's `process.cwd` and git return the target), and rewrite mode under
+  `/data` gives up the laptop's paths. Docker's default capabilities refuse mount(2) (measured: operation not
+  permitted), so an own machine needs Docker volumes from install.sh, which is left for the installer work. Cost:
+  the agent's files share the volume with the runner's state, the agent software and the logs (10 GB, 5 GB on Fly's
+  Free plan, where the root filesystem had about 6.5 GB for trees), and `luna` can fill it up to the filesystem's
+  reserve for root; what `machine-setup.sh` leaves under `/home/luna` now survives a Fly restart (it still runs at
+  every start, D-118), and the shell's default dotfiles of the image's `/home/luna` are hidden below the mount;
+  nothing prunes trees of spaces or home paths that are gone (deleting `/data/trees` costs one re-sync). Not
+  verified on a real Fly machine. Source: machine.md §1.2, §1.3, §1.5, §6; agents.md §5; config.md §9.
+- **D-133 The router calls the machine ready after the runner's set-up.** A machine's `hello` carries `setup`:
+  `running` until step 2 of machine.md §1.5 has ended in that process, then `done`; absent means `done`. When the
+  step has ended, with or without errors, the runner writes health state `ready` and sends `presence.awake`, again
+  until one is acked. The router keeps a machine whose hello said `running` in `starting`
+  (`MachineStatus.settingUp`), grants it nothing, and makes it `ready` at its `presence.awake`, or
+  `machineSetupTimeoutMs` (120 s) after that process's first such hello, with warning `machine_setup_slow` until its
+  `presence.awake` or the next runner process. An own machine is `starting` the same way instead of `ready`.
+  **Deviation:** modes.md §8 and machine.md §1.5 before this decision (ready at `hello`). Why: the router granted a
+  session to a runner that was still copying the Claude setup, and the handoff waited behind the copy.
+  `presence.awake` already exists, is acked, and both an older router and an older runner keep working with the
+  newer side. The timeout fails open because the alternatives are a session stuck in "Moving" or another start of
+  the machine; D-140 makes a grant during a slow set-up safe. Cost: one more message per machine start; a machine
+  shows "Starting" for the length of its set-up; a first start that installs the agent software raises the warning
+  until it has finished. Source: stream.md §5; modes.md §8, §10, §11; machine.md §1.5, §4, §6; files-api.md §3.2,
+  §13; config.md §9.
+- **D-134 A runner lost during its set-up is a failed start attempt.** When the socket of a runner that is still
+  setting up stays closed past `wsCloseGraceMs`, the router records `machine_start_timeout` and retries on
+  `machineStartRetryDelaysMs`, then reports `failed`, as for a runner that never said hello; when no session wants
+  the machine it becomes `stopped`. **Deviation:** modes.md §8 before this decision (a lost runner of a `ready`
+  machine starts a new cycle with the retries reset; a runner was `ready` from its hello). Why: a machine that
+  never finishes its set-up must not be started without end. Cost: a session waits through the retry delays before
+  it pauses with `machine_start_failed`. A machine that reaches `ready` and is stopped later still starts a new
+  cycle each time (plan item 3). Source: modes.md §8; machine.md §3.4; files-api.md §3.2.
+- **D-135 A stop signal ends the runner's start-up sync.** The calls of step 2 (the first sync of the agent
+  namespace, the tool setup's wait for the agent software, the token rotation) run under a context that SIGTERM and
+  SIGINT end. They return within 5 s, and what the sync wrote is recorded in `/data/state` (before the call returns,
+  or as soon as another pass frees the agent state lock, state.md §13.6), so the next start does not copy it again; a
+  tool setup that had not started does not start. The node keeps its own context, as
+  before, for the lease releases of the stop. **Deviation:** the runner before this decision ran step 2 under the
+  node's context, which a stop signal does not end, so a stop during the copy waited for the whole copy and Fly
+  killed the runner. Why: a stop must fit Fly's stop window, and a killed copy saved nothing. Cost: none known.
+  Source: machine.md §1.5; state.md §13.6.
+- **D-136 The machine has no blob cache.** `/data/cache/blobs` and `machineBlobCacheMaxPercent` leave the contract.
+  **Deviation:** D-55 and machine.md §1.2, §1.3 before this decision (a blob cache on the volume, so a cold start
+  need not download again). It was never built. Why: with the trees on the volume (D-132) the files themselves are
+  the cache, and the syncers adopt a file that is already there (D-137). Cost: an own machine downloads its trees
+  again after an image update, in batches (D-137). Source: machine.md §1.2, §1.3; config.md §9.
+- **D-137 Small files are fetched in batches, and a restart fetches only what differs.** Both syncers fetch a file
+  of one chunk of at most `blobBatchItemMaxBytes` through `POST /v1/blobs/batch-get`, in groups of at most
+  `blobBatchMaxCount` hashes and `blobBatchMaxBytes`, at most `uploadConcurrency` requests at a time; bigger files
+  keep one request per chunk. The agent state sync adopts a config file that is on the disk without a record when
+  its content id equals the stored entry's (it hashes the file and downloads nothing), fetches a recorded file that
+  is missing, and saves its records at least every 5 s during a long pass and when the pass is cancelled. A machine
+  fetches a recorded shared file that is missing again as well: it takes such a file for a delete or a local
+  eviction only when its runner process found or wrote the file on its disk.
+  **Deviation:** the syncers before this decision (one request per file; handoff.md §2.2 A2 and files-api.md §5
+  already asked for batches; a machine whose trees were lost while `/data/state` stayed, as after install.sh
+  recreated its container, committed deletes of the stored `memory/**` and `agent-memory/**` files, which then left
+  the laptops too). Why: each request is one Durable Object request and one round trip; 8,301 files cost
+  that many per start; and records that are saved more often must not turn a lost disk into deletes. Cost: a
+  group's files are held in memory together (at most 8 MiB a group); a failed batch fails its whole group for the
+  pass; a memory file an agent deleted in the last seconds before a machine restart comes back. Source:
+  files-api.md §5; state.md §13.1, §13.6; handoff.md §2.2.
+- **D-138 The Claude setup skips `.git` folders, Mac programs and files over `configFileMaxBytes`.** In the trees
+  of the config class a path is skipped when a folder on it is `node_modules`, `.venv`, `venv` or `__pycache__`
+  (`cache_dir`, as before) or a segment is `.git` (`git_dir`), when the file starts with a Mach-O magic
+  (`mac_binary`), or when it is larger than `configFileMaxBytes`, 16 MiB (`too_large`). The laptop does not upload a
+  skipped path and deletes its stored copy; the machine does not fetch or write a stored entry the rules skip, and
+  removes a copy it wrote earlier. **Deviation:** state.md §13.2 before this decision (only the four cache folders,
+  on the laptop only). Why: plugin marketplaces and many skills are git clones, a Mach-O file cannot run on the
+  Linux machine, and the owner's 640 MB of skills held such programs of about 90 MB each. The machine filters too
+  because the stored setup predates the rules and a session can start while the Mac sleeps. Cost: a skill that
+  needs a skipped file fails at that step on the cloud machine; the fix is `machine-setup.sh`; there is no allow
+  list yet. The limit is a constant on both devices. Source: state.md §13.2, §13.5; config.md §9; agents.md §1, §5.
+- **D-139 Skipped files are recorded.** The laptop writes `config/skipped.json` (`SkippedFiles`: the logical path,
+  the reason and the size of each skipped file or folder) with every config upload and commits it when the list
+  changed; the router's agent layout accepts the path. The laptop commits it by itself, after the pass's other
+  changes: a router from before this decision refuses the path with `422 invalid_agent_path`, and that refusal must
+  not fail the config upload. Each device also reports warning `config_files_skipped` with counts by reason and the
+  first 20 paths while it skips anything. Why: the owner must be able to see what did not sync and why (plan item 13
+  lists it from the file). Cost: path names of the owner's setup in one more stored file, names only. Source:
+  state.md §13.2, §13.5; files-api.md §3.2.
+- **D-140 The config sync holds the agent state lock only for short steps.** A config materialization plans under
+  the lock, fetches or hashes without it, and takes it again to write one group; the single files come first. One
+  runs at a time: `Apply` and the background pass skip the config class while one runs, and `SyncConfig` waits for
+  it. `Apply` materializes at most the first group itself and leaves the rest to the background pass. The laptop
+  uploads its config blobs without the lock. **Deviation:** the agent state sync before this decision (the lock
+  held for the whole call, also while it downloaded or uploaded). Why: a handoff takes the same lock, on the
+  machine to prepare the session and on the laptop for the release flush inside `sleepFlushBudgetMs`. Cost: a
+  session that starts during a long first copy runs with the Claude setup as far as it has been copied; a change
+  to the config made on the laptop during a handoff can reach the machine a pass later. Source: state.md §13.6;
+  handoff.md §2.2; app/internal/contract/seams.go.
+- **D-141 A machine ignores Claude's process registry files from before its start.** On a machine the adapter
+  counts a `<cfg>/sessions/<pid>.json` file only when it was written after the adapter was built; a file modified
+  more than 2 s before that time is ignored (the 2 s allow for file systems that round modification times down).
+  **Deviation:** state.md §13.3 before this decision (a session is open while such a file names it with a live
+  pid). Why: with D-132 the Claude config dir survives a restart, as it already did on an own machine; a file a
+  killed Claude left names a pid that is alive again after the restart, so the session looked open and could not
+  be materialized. Every agent of a start is started after the adapter exists. Cost: a file a killed Claude wrote
+  in the last 2 s before a restart still counts while its pid is alive; laptops keep the old rule. Source: state.md
+  §13.3; agents.md §3.1.

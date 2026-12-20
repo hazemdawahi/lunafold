@@ -267,6 +267,38 @@ type deviceConfig struct {
 	owner         *contract.FileOwner  // SyncDeps.Owner
 	leases        contract.LeaseOracle // SyncDeps.Leases
 	clock         contract.Clock       // SyncDeps.Clock (nil: the system clock)
+	batch         bool                 // the storage offers batch-get (fakes.BatchStorage)
+}
+
+// withBatch gives the device a storage with the batch read; without it a device keeps one GetBlob
+// per file, as the plain fake does.
+func withBatch() deviceOption { return func(c *deviceConfig) { c.batch = true } }
+
+// batchStorage is a device's storage with the router's batch-get; it records single blob reads.
+type batchStorage struct {
+	*testStorage
+	batch *fakes.BatchStorage
+
+	bmu    gosync.Mutex
+	single []string
+}
+
+func (b *batchStorage) BatchGet(ctx context.Context, hashes []string, fn func(sha string, data []byte) error) ([]string, error) {
+	return b.batch.BatchGet(ctx, hashes, fn)
+}
+
+func (b *batchStorage) GetBlob(ctx context.Context, sha string, r *contract.ByteRange) (io.ReadCloser, error) {
+	b.bmu.Lock()
+	b.single = append(b.single, sha)
+	b.bmu.Unlock()
+	return b.testStorage.GetBlob(ctx, sha, r)
+}
+
+// reads returns the batch-get requests and the single blob reads made so far.
+func (b *batchStorage) reads() (batches [][]string, single []string) {
+	b.bmu.Lock()
+	defer b.bmu.Unlock()
+	return b.batch.BatchRequests(), slices.Clone(b.single)
 }
 
 func withOwner(o *contract.FileOwner) deviceOption { return func(c *deviceConfig) { c.owner = o } }
@@ -303,6 +335,7 @@ type device struct {
 	stateDir string
 	cfg      deviceConfig
 	st       *testStorage
+	bst      *batchStorage // set with withBatch
 	router   *fakes.Router
 	s        *Syncer
 	stopped  bool
@@ -327,6 +360,9 @@ func (c *cluster) device(name string, kind contract.DeviceKind, opts ...deviceOp
 		d.write(p, content)
 	}
 	d.st = &testStorage{Storage: c.base.As(id, name), c: c, id: id}
+	if cfg.batch {
+		d.bst = &batchStorage{testStorage: d.st, batch: fakes.NewBatchStorage(d.st.Storage)}
+	}
 	d.router = fakes.NewRouter()
 	d.router.SetWelcome(contract.DeviceWelcomeMsg{DeviceID: id, DeviceName: name, Kind: kind, ServerTime: time.Now().UnixMilli(),
 		Spaces: []contract.Space{{SpaceID: testNS, Name: "test", CaseInsensitive: !cfg.caseSensitive}}})
@@ -354,7 +390,11 @@ func (d *device) begin() {
 	if clock == nil {
 		clock = contract.SystemClock
 	}
-	deps := contract.SyncDeps{Storage: d.st, Router: d.router, Clock: clock, Role: d.kind, StateDir: d.stateDir,
+	var storage contract.Storage = d.st
+	if d.bst != nil {
+		storage = d.bst
+	}
+	deps := contract.SyncDeps{Storage: storage, Router: d.router, Clock: clock, Role: d.kind, StateDir: d.stateDir,
 		Owner:    d.cfg.owner,
 		Leases:   d.cfg.leases,
 		Settings: func() contract.Settings { return d.cfg.settings },

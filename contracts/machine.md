@@ -90,7 +90,8 @@ integration: docs/integration/decisions-machine.md.
 - Writable for `luna`: `/home/luna`, the space roots and mirror directories the runner creates for it (owned by `luna`,
   0755), `<LUNAFOLD_DATA>/npm-global`, `/private/tmp` (created with mode 1777 for `CLAUDE_CODE_TMPDIR=/private/tmp` in
   mirror mode, agents.md §2.2). `/work` and `/Users` are created in the image root:root 0755, so an agent cannot replace
-  a space root below them (sec-device F1).
+  a space root below them (sec-device F1). On Fly `/Users`, `/work` and `/home/luna` are the volume's directories of
+  §1.3, with the same owners and modes, and `/data/trees` above them is root 0700.
 - `/data` layout (a disposable cache: losing it costs only a re-sync and a new install of the agent software, §1.7). A
   Fly volume starts empty (Docker named volumes copy the image's `/data` once), so the runner creates every directory
   below and resets its owner and mode at every start, before it reads anything from `/data`:
@@ -99,10 +100,11 @@ integration: docs/integration/decisions-machine.md.
 |---|---|---|
 | `/data/` | root 0755 | |
 | `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json` |
-| `/data/cache/` | root 0700 | `blobs/<sha256>` local blob cache (LRU, at most `machineBlobCacheMaxPercent` of the volume), so a cold start re-materializes without re-downloading; `npm/claude-code/`, `npm/acp/` root's npm caches of the agent software installs, emptied after each install that succeeded (§1.7) |
+| `/data/cache/` | root 0700 | `npm/claude-code/`, `npm/acp/` root's npm caches of the agent software installs, emptied after each install that succeeded (§1.7) |
 | `/data/claude/` | root 0755 | `<version>/`: Claude Code, the pinned version and laptop versions (§1.7; the newest `claudeVersionsKept`, the laptop's and the pinned one kept); `.lock`; readable and executable by `luna` |
 | `/data/acp/` | root 0755 | `<claudeAgentAcpVersion>/`: the ACP adapter (§1.7); `.lock`; readable by `luna` |
 | `/data/npm-global/` | luna 0755 | npm globals from the tool manifest (agents.md §5) |
+| `/data/trees/` | root 0700 | Fly only (§1.3, D-132): `Users/` and `work/` (root 0755), `home/` (root 0755) with `home/luna/` (luna 0700, as the image's `/home/luna`), bind-mounted at `/Users`, `/work` and `/home/luna`: the agent's HOME, Claude config dir and space files; `luna` cannot enter it through `/data` |
 | `/data/logs/` | root 0700 | runner and agent logs (JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept); `agents/` (root 0700) agent stderr; `machine-setup.log` and the one before it, `machine-setup.log.1` (agents.md §5) |
 
 ### 1.3 Path modes
@@ -126,11 +128,22 @@ integration: docs/integration/decisions-machine.md.
   the runner's environment sets an absolute `CLAUDE_CODE_TMPDIR`, else `<LUNAFOLD_DATA>/tmp/claude-<uid>`; it is
   `PathProfile.tmpRoot`, the `@@LF_TMP@@` target and where lazy temp files are materialized, and agents get
   `CLAUDE_CODE_TMPDIR` set to its parent. Tool setup runs with the agents' `HOME`, not `/home/luna`.
-- Trees live on the machine's root filesystem, never behind a symlink (Linux `getcwd` returns the path without
-  symlinks, so a symlinked tree could change the cwd Claude records, state.md §16). On Fly the rootfs is reset at every
-  start, so a cold start re-materializes from `/data/cache/blobs` plus the change feed, the granted session's space
-  first. Space size on Fly is bounded by the 8 GB rootfs minus the image (about 1.5 GB) in v1; larger spaces need an own
-  machine (COULD: Fly `rootfs.size_gb`, beta). A space whose size exceeds `machineSpaceMaxPercent` of the free space of
+- Trees never live behind a symlink (Linux `getcwd`, Node's `process.cwd` and git return the path without symlinks, so
+  a symlinked tree would change the cwd Claude records, state.md §16; D-132). **Fly:** the root filesystem is reset at
+  every start, so the trees live on the volume. At every start, after the `/data` layout and before it creates or reads
+  anything below them, the runner bind-mounts `/data/trees/Users` on `/Users`, `/data/trees/work` on `/work` and
+  `/data/trees/home/luna` on `/home/luna` (mount(2) with `MS_BIND`; a target that already is that directory is left
+  alone; what the image holds in `/home/luna`, the shell's default dotfiles, is hidden below the mount). The paths are
+  the same in both path modes, and a restart finds the trees and the sync databases of `/data/state` together, so the
+  syncers fetch only what changed (state.md §9, §13.6). When a mount fails the runner undoes the ones it made, runs
+  with the trees on the root filesystem, reports warning `trees_not_persistent {reason}` and renames `/data/trees` to
+  `/data/trees.old-<ms>`: trees that missed a run's changes are never mounted again, or their files would come back as
+  conflict copies. Every start deletes the `/data/trees.old-*` it finds, in the background (a start that could not undo
+  a mount leaves them to the next one, since that tree is still in use). **Own machine:** no mount (Docker's default
+  capabilities refuse it); the trees are in the container's filesystem, kept across restarts and copied again after
+  install.sh recreates the container (§6). **Local:** unchanged. Space size on Fly is bounded by the volume
+  (`flyVolumeSizeGb`, at most `flyFreeVolumeMaxGb` on Fly's Free plan), which also holds the agent software, the state
+  and the logs. A space whose size exceeds `machineSpaceMaxPercent` of the free space of
   the filesystem holding the trees is not materialized: its sessions become `paused(space_too_large)` (CR-15). Fly caps
   disk throughput (16 MiB/s on shared-cpu-2x, rootfs and volume alike), so cold-start materialization time is an open
   measurement (DECISIONS.md); handoffs wait on progress, not a fixed time (`handoffSyncStallMs`, handoff.md A2).
@@ -172,19 +185,26 @@ integration: docs/integration/decisions-machine.md.
 `ENTRYPOINT ["/usr/bin/tini", "-s", "-g", "--", "lunafold", "runner"]` (`-s`: Fly's init is PID 1; `-g`: signals reach
 the agents' process groups). No `CMD`. Steps:
 
-1. Mark itself not dumpable, recreate the `/data` layout and lock `/.fly` (§1.2), read env, resolve the device token
-   (§1.4; enroll if needed), start installing the agent software in the background (§1.7: it does not delay `hello`
-   or grants), open `/v1/ws/device`, `hello {role: machine, pathMode, paths, capabilities: ["acp"], agents}`.
+1. Mark itself not dumpable, recreate the `/data` layout, mount the trees (Fly, §1.3) and lock `/.fly` (§1.2), read
+   env, resolve the device token (§1.4; enroll if needed), start installing the agent software in the background
+   (§1.7: it does not delay `hello`; at a first start step 2 waits for it, so the router grants once it is installed
+   or `machineSetupTimeoutMs` after the `hello`, modes.md §8), open `/v1/ws/device`, `hello {role: machine, pathMode,
+   paths, capabilities: ["acp"], agents, setup: "running"}`.
 2. Sync the agent namespace's `config` and `shared` classes and materialize the Claude config; then start the tool
    setup (agents.md §5) in the background, once per start, after the start's first agent software install attempt
    (so `machine-setup.sh` finds `claude`): it does not delay grants, and its warnings (`tool_install_failed`,
    `machine_setup_failed`) go into `device.status`. Align the Claude Code version (§1.7; at a first start this waits
    for the install), then rotate the token. The agent software is checked and the Claude Code version aligned before
-   each agent start, new sessions included (§1.7).
+   each agent start, new sessions included (§1.7). When this step has ended, with or without errors, the runner writes
+   health state `ready` and sends `presence.awake` until one is acked (stream.md §5); from then on its `hello` says
+   `setup: "done"`. Only then does the router grant it sessions (modes.md §8, D-133).
 3. Serve grants (handoff.md §2.2), `device.drain`, renewals, prompts.
 4. SIGTERM/SIGINT: release every lease within `machineStopTimeoutS` − 5 s (turns cut → continuation `{needed: true,
    reason: shutdown}`), then exit 0. An agent software install in progress stops at once (its npm run is killed and
-   nothing half installed is kept); a runner still in step 2 starts no install and does not rotate its token.
+   nothing half installed is kept); a runner still in step 2 ends its start-up sync at once: the calls of step 2 run
+   under a context the signal ends and return within 5 s, and what they wrote is recorded in `/data/state` (state.md
+   §13.6 says when); it starts no install and no tool setup, does not rotate its token and sends no `presence.awake`
+   (D-135).
 
 ### 1.6 Idle exit
 
@@ -268,7 +288,7 @@ throws `ProviderError {code (§3.4), retryable, providerStatus?: number, retryAf
 |---|---|
 | `kind` | `"fly"` \| `"own"` \| `"local"` |
 | `status(): ProviderStatus` | `{state: "stopped" \| "starting" \| "started" \| "stopping" \| "failed" \| "destroyed" \| "always_on" \| "unknown", providerState: string, region: string \| null, size: SizeOption \| null, image: string \| null, updatedAt: number, lastExit: {exitCode: number, oomKilled: boolean, at: number} \| null}`; `image` is the reference the provider runs (Fly `config.image` verbatim) |
-| `start(): void` | idempotent (already started = success); resolves when the provider reports `started` (the router then waits for the runner's `hello`, `machineStartTimeoutMs` in total) |
+| `start(): void` | idempotent (already started = success); resolves when the provider reports `started` (the router then waits for the runner's `hello`, `machineStartTimeoutMs` in total, and after it for the runner's set-up, modes.md §8) |
 | `stop(opts: {timeoutS?: number}): void` | idempotent; SIGTERM, SIGKILL after `timeoutS` (default `machineStopTimeoutS`, a whole number 1–300, else RangeError) |
 | `resize(sizeId): void` | only on a stopped machine (the router drains and stops first, modes.md §8); else `invalid_state` |
 | `sizes(): SizeOption[]` | Fly: the §3.5 table priced for the machine's region; own and local: `[]` |
@@ -403,7 +423,7 @@ per kind and run in the order they were asked for.
 | `status: insufficient_capacity` or `volume_placement_capacity`, or a 409 whose error is one of fly-go's host-capacity phrases (`insufficient CPUs/memory/IPs/resources available to fulfill request`) | `machine_insufficient_capacity` (message ends with the capacity fix) |
 | 404 for the machine or app | `machine_not_found` |
 | 409 lease held by someone else; 412 from `POST …/lease` (the machine or its lease changed during acquisition) | `machine_lease_conflict` |
-| `wait` timeouts (408, or a 4xx `deadline_exceeded`) until `machineStartTimeoutMs`, or no runner `hello` in time | `machine_start_timeout` |
+| `wait` timeouts (408, or a 4xx `deadline_exceeded`) until `machineStartTimeoutMs`, or no runner `hello` in time, or the runner went away during its set-up (D-134) | `machine_start_timeout` |
 | last `exit` event with non-zero `exit_code` or `oom_killed` | `machine_crashed` |
 | 5xx, network errors, a request abandoned at its deadline; an update (resize, image, secrets) while the machine's host is not reachable (`config: null`; `incomplete_config` is never sent back) | `provider_unavailable` |
 | resize of a running machine; a size or volume the Free plan cannot have; an app name of another organization; `lunafold-runner` in another region | `invalid_state` |
@@ -439,7 +459,8 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   changes. Kind `none` (or a failed build) → no provider: machine actions answer `409 machine_not_configured` and
   sessions that need the machine are `paused(machine_not_configured)`.
 - Kind `own`: the router never calls the provider. `POST /v1/machine/start|stop` → `409 machine_always_on`, resize →
-  `501 not_supported`, sizes `[]`, `machine.state` = `ready` while the runner is connected, else `offline` (§6).
+  `501 not_supported`, sizes `[]`, `machine.state` = `starting` while the connected runner is setting up, `ready`
+  after, else `offline` (§6).
 - The DO owns `machine.state` (modes.md §8), calls the provider from requests and alarms, records `lastError`, applies
   `machineStartRetryDelaysMs`, and runs the image check of §1.1 at every runner `hello`.
 
@@ -506,6 +527,9 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
 - Upgrade: when the image setup recorded for an own machine differs from the release's, setup runs install.sh again
   with only `--image '<new reference>'` (over SSH, with no secrets in the stream; or printed as the one-liner without
   `--router-url` and `--enroll-code`, and waits for the owner to confirm). install.sh keeps `machine.env` and the
-  other settings from `--dir`, pulls, recreates the container, and setup records the new image.
+  other settings from `--dir`, pulls, recreates the container, and setup records the new image. The agent's trees are
+  in the container's filesystem, not on the volume (§1.3, D-132): a restart keeps them, and the runner copies them
+  again after the container was recreated.
 - Router view: always on (§4). `POST /v1/machine/start|stop` → `409 machine_always_on`; resize → `501 not_supported`;
-  `machine.state` = `ready` while the runner is connected, else `offline` (modes.md §8); sizes = `[]`.
+  `machine.state` = `starting` while the connected runner is setting up, `ready` after, else `offline` (modes.md §8);
+  sizes = `[]`.
