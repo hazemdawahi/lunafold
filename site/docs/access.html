@@ -114,8 +114,8 @@
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="follow-claude-from-your-phone">Follow Claude from your phone</h1>
 <blockquote>
-<p><strong>Status.</strong> Works today in the early version, laid out for a phone. The beta adds a design that also fits
-tablets and computers.</p>
+<p><strong>Status.</strong> Works today in the early version, on a phone, tablet or computer. The beta adds a button that moves
+a session to your server.</p>
 </blockquote>
 <p>On your phone, open your hub&#39;s address and sign in with your passkey: you read each session&#39;s chat, answer Claude
 and send prompts. Your hub is the part of Lunafold in your own Cloudflare account. It serves this web app, so there
@@ -143,20 +143,25 @@ link</strong>. Open that link on the other phone or computer, and make a passkey
 <li><strong>Your passkey again.</strong> Some actions ask for your passkey again, such as a change to your settings or your
 passkeys.</li>
 </ul>
-<p>The web app is laid out for a phone. In a browser on a computer, it works too, as one narrow column.</p>
+<p>On a phone, the web app shows one screen at a time, with the tabs <strong>Sessions</strong>, <strong>Files</strong>, <strong>Status</strong> and <strong>More</strong>
+at the bottom. On a computer, a sidebar lists your workspaces with their sessions, and the same tabs sit at its foot.
+In a narrower window, such as on a tablet, the sidebar starts folded to icons. A file that you open, such as one
+that Claude links in the chat, shows beside the screen or over it.</p>
 <h2 id="follow-and-answer-a-session">Follow and answer a session <a class="docs-anchor" href="#follow-and-answer-a-session" aria-label="Link to this heading">#</a></h2>
 <p>The <strong>Sessions</strong> tab lists your sessions. A session is one conversation with Claude. Open one to:</p>
 <ul>
-<li>read its whole chat, then the new messages as they arrive;</li>
+<li>read its whole chat, then each reply as Claude writes it, with a line that says what Claude is doing;</li>
 <li>send a prompt, which waits its turn while Claude replies;</li>
 <li>cancel a reply;</li>
 <li>allow or deny a tool call, and answer Claude&#39;s questions;</li>
 <li>move it from your server back to your computer, with <strong>Switch to laptop</strong>.</li>
 </ul>
 <p>You also start a new session or open a past one there. For a new session, you choose Claude&#39;s permission mode:
-<strong>Ask before edits</strong> (the default), <strong>Accept edits</strong> or <strong>Plan only</strong>.</p>
+<strong>Ask before edits</strong> (the default), <strong>Accept edits</strong> or <strong>Plan only</strong>. During a session, you change it at the top of
+the chat. A session open in a terminal keeps the mode it has there.</p>
 <ul>
-<li>Allowing a tool call that runs on your computer asks for your passkey, unless you used it in the last 15 minutes.</li>
+<li>Allowing a tool call that runs on your computer asks for your passkey, unless you used it in the last 15 minutes.
+Choosing <strong>Accept edits</strong> for a session on your computer asks for it too.</li>
 <li>While a session is open in a terminal on your awake computer, type there. A prompt from the web app waits, or is
 refused with a message.</li>
 <li>The web app sends no notifications. Open it to see whether Claude waits for you.</li>
@@ -164,7 +169,7 @@ refused with a message.</li>
 <h2 id="your-files">Your files <a class="docs-anchor" href="#your-files" aria-label="Link to this heading">#</a></h2>
 <p>The <strong>Files</strong> tab shows your workspace: the folder you linked, with your <code>CLAUDE.md</code> files.</p>
 <ul>
-<li>View text and code, images, PDFs, audio, video, and spreadsheets as tables. A Markdown file shows as plain text.</li>
+<li>View text and code, images, PDFs, audio, video, spreadsheets as tables, and Markdown files as formatted pages.</li>
 <li>Upload files. Download a file, or a folder as a zip.</li>
 <li>Edit text and code files of up to 2 MiB. If the file changed since you opened it, choose: overwrite, merge, or
 save a conflict copy beside it.</li>
@@ -185,14 +190,8 @@ find <strong>Devices</strong>, <strong>Passkeys</strong>, <strong>Signed-in brow
 </ul>
 <h2 id="in-the-beta">In the beta <a class="docs-anchor" href="#in-the-beta" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li>A new design fits a phone, a tablet and a computer. On a computer, your workspaces and sessions sit in a sidebar,
-with the chat in the middle and a file beside it.</li>
-<li>Text appears while Claude writes it, with a line that says what Claude is doing.</li>
-<li>A Markdown file shows as a formatted page.</li>
 <li>A button moves a session to your server.</li>
-<li>You change Claude&#39;s permission mode during a session.</li>
-<li>The web app shows each linked folder, the projects in it, and their sessions with the machine each one runs on.
-It shows your machines with their state: online, sleeping or paused.</li>
+<li>The web app shows the projects in each linked folder, with their sessions, and whether a server is paused.</li>
 </ul>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>

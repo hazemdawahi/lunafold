@@ -1,7 +1,7 @@
 # Follow Claude from your phone
 
-> **Status.** Works today in the early version, laid out for a phone. The beta adds a design that also fits
-> tablets and computers.
+> **Status.** Works today in the early version, on a phone, tablet or computer. The beta adds a button that moves
+> a session to your server.
 
 On your phone, open your hub's address and sign in with your passkey: you read each session's chat, answer Claude
 and send prompts. Your hub is the part of Lunafold in your own Cloudflare account. It serves this web app, so there
@@ -29,22 +29,27 @@ grep routerUrl ~/.lunafold/config.json
 - **Your passkey again.** Some actions ask for your passkey again, such as a change to your settings or your
   passkeys.
 
-The web app is laid out for a phone. In a browser on a computer, it works too, as one narrow column.
+On a phone, the web app shows one screen at a time, with the tabs **Sessions**, **Files**, **Status** and **More**
+at the bottom. On a computer, a sidebar lists your workspaces with their sessions, and the same tabs sit at its foot.
+In a narrower window, such as on a tablet, the sidebar starts folded to icons. A file that you open, such as one
+that Claude links in the chat, shows beside the screen or over it.
 
 ## Follow and answer a session
 
 The **Sessions** tab lists your sessions. A session is one conversation with Claude. Open one to:
 
-- read its whole chat, then the new messages as they arrive;
+- read its whole chat, then each reply as Claude writes it, with a line that says what Claude is doing;
 - send a prompt, which waits its turn while Claude replies;
 - cancel a reply;
 - allow or deny a tool call, and answer Claude's questions;
 - move it from your server back to your computer, with **Switch to laptop**.
 
 You also start a new session or open a past one there. For a new session, you choose Claude's permission mode:
-**Ask before edits** (the default), **Accept edits** or **Plan only**.
+**Ask before edits** (the default), **Accept edits** or **Plan only**. During a session, you change it at the top of
+the chat. A session open in a terminal keeps the mode it has there.
 
 - Allowing a tool call that runs on your computer asks for your passkey, unless you used it in the last 15 minutes.
+  Choosing **Accept edits** for a session on your computer asks for it too.
 - While a session is open in a terminal on your awake computer, type there. A prompt from the web app waits, or is
   refused with a message.
 - The web app sends no notifications. Open it to see whether Claude waits for you.
@@ -53,7 +58,7 @@ You also start a new session or open a past one there. For a new session, you ch
 
 The **Files** tab shows your workspace: the folder you linked, with your `CLAUDE.md` files.
 
-- View text and code, images, PDFs, audio, video, and spreadsheets as tables. A Markdown file shows as plain text.
+- View text and code, images, PDFs, audio, video, spreadsheets as tables, and Markdown files as formatted pages.
 - Upload files. Download a file, or a folder as a zip.
 - Edit text and code files of up to 2 MiB. If the file changed since you opened it, choose: overwrite, merge, or
   save a conflict copy beside it.
@@ -75,14 +80,8 @@ a file app, see [Open files in a file app](file-apps.md).
 
 ## In the beta
 
-- A new design fits a phone, a tablet and a computer. On a computer, your workspaces and sessions sit in a sidebar,
-  with the chat in the middle and a file beside it.
-- Text appears while Claude writes it, with a line that says what Claude is doing.
-- A Markdown file shows as a formatted page.
 - A button moves a session to your server.
-- You change Claude's permission mode during a session.
-- The web app shows each linked folder, the projects in it, and their sessions with the machine each one runs on.
-  It shows your machines with their state: online, sleeping or paused.
+- The web app shows the projects in each linked folder, with their sessions, and whether a server is paused.
 
 ## Next
 

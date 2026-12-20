@@ -76,8 +76,9 @@ A limit in quotes is a setting in the web app. The web app asks for your passkey
 | One upload from a file app | 8 MiB on Workers Free, 100 MB on Paid | A larger one fails |
 | One file | 5 GiB | It does not sync, and a warning names it |
 
-Today the web app cannot lower "Keep file history" when that would delete older versions. The setting "Machine run
-time" does nothing for a server you connected.
+When a lower "Keep file history" would delete older versions, the web app asks first. It names what is then deleted
+for good: the earlier versions and the items in Recently deleted from before a date. The setting "Machine run time"
+does nothing for a server you connected.
 
 ## In the beta
 
