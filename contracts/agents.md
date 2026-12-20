@@ -167,6 +167,16 @@ goes idle with no adapter.
   `session_info_update`), and (3) canonical events only for the turn-end `usage_update` (key `usage:<turnId>`) and
   `current_mode_update`; all other canonical events come from the transcript (§3.3).
 - The runner emits `turn.started` (with the prompt) itself: a live v1 prompt is not echoed back by the adapter.
+- Modes (D-143): the `modes` of the `session/new` and `session/resume` results go into the SessionSnapshot
+  (`agentModes`). `session/set_mode` is sent after `session/new` when `session.create` names a mode, and for
+  `session.set_mode` (stream.md §5). The adapter (0.118.1) answers a mode it set as asked with no
+  `current_mode_update` (only a `config_option_update`), so the runner records that mode itself. An adapter that
+  went to another mode instead names it in a `current_mode_update` ahead of its answer: the runner then refuses the
+  change (`invalid_request`). Mode changes of a session are applied one at a time, in the order they arrived. A
+  runner sets the picked mode again on every agent it starts later under the same lease: an adapter resumes with the
+  mode of the last reply, not with one set after it (adapter issue #1842). Once the agent changed its mode by itself
+  (an approved plan ends plan mode), that mode is the one set again. A runner starts one agent at a time for a
+  session: a mode change that finds an agent starting waits for it.
 
 ## 3. Claude adapter: sessions
 
@@ -303,6 +313,7 @@ subagents sentence (handoff.md §11 rule 9).
 | `Interrupt` | `turn.ended {stopReason: interrupted}` | exit 0 |
 | `SessionEnd` | detach; an unwrapped `claude` then gives the lease back as at a terminal's close once its process is gone and no other process has the session open (modes.md §5.7, D-128) | fire-and-forget |
 | `Notification` (matcher `permission_prompt`, COULD) | state `awaiting_permission` | exit 0 |
+| `MessageDisplay` (D-145) | Claude Code runs it for each batch of completed lines of an assistant message it is about to show (input `message_id`, `index`, `final`, `delta`). While this laptop holds the session's lease the daemon relays `delta` as live text: an ephemeral `terminal_message_chunk {messageId: <message_id>}` (stream.md §8.6). A batch with an empty `delta` (the last one of a message that ends on a newline) sends nothing | exit 0, no output: the terminal shows the text unchanged |
 
 `UserPromptSubmit` fires with `source` `user`, `sdk`, `system`, `loop_wakeup`, `schedule_wakeup` or `poll_event`
 (claude-state.md): in a terminal's `claude` every source requests the lease and emits `turn.started {source:
@@ -319,7 +330,9 @@ hook waits must be tested before "approve from phone" is promised for terminals 
   key. Invalid JSON → refuse and report (`lunafold doctor`).
 - Per event it appends one matcher group: `{"matcher": "*", "hooks": [{"type": "command", "command":
   "<absolute path of lunafold>", "args": ["hook", "<Event>"], "timeout": <s>}]}` (no `matcher` for events without one).
-  Timeouts (s): `PermissionRequest` `hookPermissionTimeoutS`; `SessionEnd` 1; all others 10. No `onFailure` (fail-open).
+  Timeouts (s): `PermissionRequest` `hookPermissionTimeoutS`; `SessionEnd` and `MessageDisplay` 1; all others 10. No
+  `onFailure` (fail-open). An install made before `MessageDisplay` was added lacks its group: `lunafold doctor` says
+  so, and `lunafold hooks install` adds it.
 - Lunafold's groups are recognised by `args[0] == "hook"` and a `command` whose basename is `lunafold`. Re-install
   replaces them (also after the binary moved); uninstall removes only them (an event array left empty is removed).
 - Write a temp file in the same directory, fsync, rename; keep `settings.json.lunafold-backup-<UTC YYYYMMDDTHHMMSSZ>`
@@ -331,7 +344,9 @@ hook waits must be tested before "approve from phone" is promised for terminals 
 Reads the hook input from stdin, `POST /v1/hooks/<Event>` to the daemon (config.md §3), writes `HookReply`. Budgets:
 `UserPromptSubmit`, `PreToolUse` `hookFastPathMs` (the daemon answers from memory; a lease request that needs the router
 waits at most this long, then fails open); `PermissionRequest` up to `hookPermissionTimeoutS`; `SessionEnd`
-`hookSessionEndBudgetMs`, no reply awaited; others 2000 ms. Daemon down or late → exit 0, no output (fail-open); malformed
+`hookSessionEndBudgetMs`, no reply awaited; `MessageDisplay` 200 ms (Claude Code shows each batch of lines only once
+the hook returned, so the terminal never waits longer; when the daemon is late the lines are shown and not relayed);
+others 2000 ms. Daemon down or late → exit 0, no output (fail-open); malformed
 input fails open too. The handler sends the caller's (the `claude` process's) pid as `tuiPID`; in Go it reaches
 `HookHandler.Handle` through `claude.WithHookCaller(ctx, …)`. A `PermissionRequest` goes through `PermissionRelay.Ask`
 with `toolCall.toolCallId` = the hook's `tool_use_id` (else `lf_perm_<ULID>`); an answer typed in the terminal is

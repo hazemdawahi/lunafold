@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -148,7 +149,8 @@ func TestControlSocketRoutes(t *testing.T) {
 		t.Fatalf("status %+v %v", st, err)
 	}
 	h := e.router.Hellos()[0]
-	if h.Paths.Spaces[e.spaceID] == "" || !strings.HasSuffix(h.Paths.TmpRoot, "/claude-"+strconv.Itoa(os.Getuid())) || len(h.Capabilities) != 4 {
+	if h.Paths.Spaces[e.spaceID] == "" || !strings.HasSuffix(h.Paths.TmpRoot, "/claude-"+strconv.Itoa(os.Getuid())) || len(h.Capabilities) != 5 ||
+		!slices.Contains(h.Capabilities, contract.CapabilityAgentMode) {
 		t.Fatalf("hello %+v", h)
 	}
 	if s, err := c.Sessions(ctx); err != nil || len(s) != 1 {

@@ -225,6 +225,8 @@ const (
 	CapabilityWrapper         Capability = "wrapper"
 	CapabilityPromptInjection Capability = "prompt_injection"
 	CapabilitySleepEvents     Capability = "sleep_events"
+	// CapabilityAgentMode: the device applies session.set_mode (D-143); the router asks no other.
+	CapabilityAgentMode Capability = "agent_mode"
 )
 
 // SetupState is hello.setup of a machine: running until the runner's start-up set-up (machine.md §1.5 step 2) has
@@ -368,6 +370,11 @@ type SessionSummary struct {
 	// SwitchAtTurnEnd: a move to the laptop waits for the running reply to end (a pending turn_end
 	// revoke with reason bring_back or return_to_laptop); absent: false.
 	SwitchAtTurnEnd *bool `json:"switchAtTurnEnd,omitempty"`
+	// CanSetAgentMode: POST /v1/sessions/{id}/agent-mode would be taken now (D-143); absent: false.
+	CanSetAgentMode *bool `json:"canSetAgentMode,omitempty"`
+	// WantedAgentModeID is the mode the owner picked that no agent runs in yet: it is applied when
+	// the session's next runner has it, before the prompt (D-143); empty: none.
+	WantedAgentModeID string `json:"wantedAgentModeId,omitempty"`
 }
 
 // Switchable reports canSwitchToLaptop (absent: false).

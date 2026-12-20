@@ -12,6 +12,7 @@
     { "$ref": "#/$defs/SessionRegisterMsg" }, { "$ref": "#/$defs/SessionStateMsg" },
     { "$ref": "#/$defs/SessionEventsMsg" }, { "$ref": "#/$defs/SessionEphemeralMsg" }, { "$ref": "#/$defs/SessionCreateMsg" },
     { "$ref": "#/$defs/SessionCreateFailedMsg" }, { "$ref": "#/$defs/SessionPromptMsg" }, { "$ref": "#/$defs/SessionCancelMsg" },
+    { "$ref": "#/$defs/SessionSetModeMsg" },
     { "$ref": "#/$defs/SessionPermissionResponseMsg" }, { "$ref": "#/$defs/SessionElicitationResponseMsg" },
     { "$ref": "#/$defs/SessionUploadRequestMsg" }, { "$ref": "#/$defs/DeviceDrainMsg" }, { "$ref": "#/$defs/GuardResolvedMsg" },
     { "$ref": "#/$defs/LockChangedMsg" },
@@ -84,7 +85,7 @@
     "TurnState": { "enum": ["idle", "mid_turn", "awaiting_permission", "unknown"] },
     "ContinuationReason": { "enum": ["sleep", "lease_expired", "mode_change", "bring_back", "return_to_laptop", "self_fence", "resize", "shutdown", "owner", "agent_restarted", "input_timeout", "none"] },
     "TurnEndReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error", "interrupted", "handoff", "lease_lost", "unknown"] },
-    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events"] },
+    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode"] },
     "Topic": { "type": "string", "pattern": "^(sessions|status|files:(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31}))$" },
     "SeqMap": {
       "type": "object",
@@ -245,7 +246,9 @@
         "agentModeId": { "type": ["string", "null"] },
         "registeredByDeviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "device whose session.register created the session; absent for sessions created with session.create (modes.md §5.3 rule c)" },
         "canSwitchToLaptop": { "type": "boolean", "description": "the session stays on the cloud machine and a bring-back (Switch to laptop) would move it to its present home laptop now (modes.md §4.1, D-129); absent means false" },
-        "switchAtTurnEnd": { "type": "boolean", "description": "a move to the laptop waits for the running reply to end: a pending turn_end revoke with reason bring_back or return_to_laptop (modes.md §4.1); absent means false" }
+        "switchAtTurnEnd": { "type": "boolean", "description": "a move to the laptop waits for the running reply to end: a pending turn_end revoke with reason bring_back or return_to_laptop (modes.md §4.1); absent means false" },
+        "canSetAgentMode": { "type": "boolean", "description": "POST /v1/sessions/{id}/agent-mode would be taken now: a device with capability agent_mode runs the session over ACP, or would run it next (files-api.md §10.9, D-143); absent means false" },
+        "wantedAgentModeId": { "$ref": "config.json#/$defs/AgentModeId", "description": "the mode the owner picked that no agent runs in yet: it goes to the session's next runner before the prompt (files-api.md §10.9, D-143); absent means none" }
       },
       "allOf": [
         { "if": { "properties": { "state": { "const": "paused" } }, "required": ["state"] }, "then": { "properties": { "pausedReason": { "$ref": "#/$defs/PausedReason" } } } },
@@ -618,6 +621,17 @@
       },
       "unevaluatedProperties": false
     },
+    "SessionSetModeMsg": {
+      "description": "router -> holder: put the session's agent into agentModeId; acked once the agent's own session/set_mode returned (stream.md §5, D-143)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "epoch", "agentModeId"],
+      "properties": {
+        "type": { "const": "session.set_mode" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "agentModeId": { "$ref": "config.json#/$defs/AgentModeId" }
+      },
+      "unevaluatedProperties": false
+    },
     "SessionPermissionResponseMsg": {
       "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "epoch", "requestId", "outcome"],
       "properties": {
@@ -936,7 +950,7 @@
     "EventDataByType": {
       "allOf": [
         { "if": { "properties": { "type": { "const": "acp.update" } }, "required": ["type"] },
-          "then": { "properties": { "eventKey": { "pattern": "^(msg|tool|plan|compact|title|mode|sys|usage):" }, "data": { "$ref": "#/$defs/AcpUpdateData" } } } },
+          "then": { "properties": { "eventKey": { "pattern": "^(msg|tool|plan|compact|title|mode|sys|usage|notice):" }, "data": { "$ref": "#/$defs/AcpUpdateData" } } } },
         { "if": { "properties": { "type": { "const": "turn.started" } }, "required": ["type"] },
           "then": { "properties": { "eventKey": { "pattern": "^turn:trn_[0-7][0-9a-hjkmnp-tv-z]{25}:start$" }, "data": { "$ref": "#/$defs/TurnStartedData" } } } },
         { "if": { "properties": { "type": { "const": "turn.ended" } }, "required": ["type"] },
@@ -984,13 +998,36 @@
       "$ref": "#/$defs/EventCore",
       "unevaluatedProperties": false
     },
+    "TerminalLiveUpdate": {
+      "description": "live text of a message a terminal's Claude shows, from its MessageDisplay hook (stream.md §8.6, D-145). Lunafold's own kinds, not ACP: a viewer that does not know them ignores them",
+      "oneOf": [
+        {
+          "type": "object", "required": ["sessionUpdate", "messageId", "content"],
+          "properties": {
+            "sessionUpdate": { "const": "terminal_message_chunk" },
+            "messageId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "the hook's message_id: not the transcript's message id" },
+            "content": { "type": "object", "required": ["type", "text"], "properties": { "type": { "const": "text" }, "text": { "type": "string" } }, "unevaluatedProperties": false }
+          },
+          "unevaluatedProperties": false
+        },
+        {
+          "type": "object", "required": ["sessionUpdate", "messageId", "canonicalMessageId"],
+          "properties": {
+            "sessionUpdate": { "const": "terminal_message_end" },
+            "messageId": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "canonicalMessageId": { "type": "string", "minLength": 1, "description": "messageId of the canonical agent_message_chunk that carries this message" }
+          },
+          "unevaluatedProperties": false
+        }
+      ]
+    },
     "EphemeralEvent": {
       "type": "object",
       "required": ["n", "ts", "update"],
       "properties": {
         "n": { "type": "integer", "minimum": 1 },
         "ts": { "$ref": "common.json#/$defs/TimestampMs" },
-        "update": { "$ref": "#/$defs/EphemeralSessionUpdate" }
+        "update": { "anyOf": [ { "$ref": "#/$defs/EphemeralSessionUpdate" }, { "$ref": "#/$defs/TerminalLiveUpdate" } ] }
       },
       "unevaluatedProperties": false
     }

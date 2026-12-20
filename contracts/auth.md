@@ -123,7 +123,13 @@ web actions need `now − stepUpAt ≤ stepUpMaxAgeMs`, else `403 step_up_requir
 session, deleting a passkey, revoking another web session, creating an app password, minting a setup code, changing
 settings, deleting a device, confirming a mass-delete guard, purging (files-api.md §8.9), writing protected
 paths (state.md §10.4) and approving an admin-token request. Answering an `allow_*` permission option of a session
-running on a laptop needs `now − stepUpAt ≤ stepUpApproveMaxAgeMs`. Every such action, and every passkey, app
+running on a laptop needs `now − stepUpAt ≤ stepUpApproveMaxAgeMs`. So does changing the agent mode of a session a
+laptop runs, or would run, to a mode that approves by itself (files-api.md §10.9, D-143): such a mode is a standing
+allow for everything it covers. A change to a mode in which the agent asks before every change
+(`ASK_FIRST_AGENT_MODES`: `default`, `plan`) grants nothing and needs no step-up; a mode the router does not know
+counts as one that approves by itself. A change asked for a session on the cloud machine needs no step-up, and the
+mode does not follow the session to a laptop unless the request had one of that age: the router ends such a wish
+when it grants the session to a laptop (files-api.md §10.9). Every such action, and every passkey, app
 password, admin token and device token created, approved or rotated, raises status warning `security_event` (shown on
 the web page and as a laptop notification through the daemon).
 
@@ -263,7 +269,7 @@ outstanding enrollment code, setup code and open WebAuthn ceremony (sec-router F
 | Agent namespace: write `config` class | yes | no | no | no | no |
 | Full index listing, event keys | yes | yes | no | no | no |
 | Sessions: list, read, events | yes | yes | yes | yes | no |
-| Sessions: new, prompt, cancel, answers, retry, PATCH | no | no | yes (laptop `allow_*` answers: step-up) | yes | no |
+| Sessions: new, prompt, cancel, answers, retry, agent mode, PATCH | no | no | yes (on a laptop, `allow_*` answers and a change to a mode that approves by itself: step-up) | yes | no |
 | Sessions: bring back | its own home sessions (§4.3) | no | yes | yes | no |
 | Mode: change | yes | no | yes | yes | no |
 | Settings: change; passkeys: delete; web sessions: revoke | no | no | yes (step-up) | no (SEC-5); passkeys: delete with a recovery admin token (§6) | no |

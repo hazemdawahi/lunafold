@@ -169,6 +169,9 @@ type hookInput struct {
 	Error                 json.RawMessage `json:"error"`
 	ErrorDetails          json.RawMessage `json:"error_details"`
 	NotificationType      string          `json:"notification_type"`
+	// MessageDisplay: the hook's id of the message on screen (not the transcript's) and its new lines.
+	MessageID string `json:"message_id"`
+	Delta     string `json:"delta"`
 }
 
 // Handle answers one hook call. Malformed input and unknown events get exit 0 with no output
@@ -197,8 +200,33 @@ func (h *HookHandler) Handle(ctx context.Context, event string, input json.RawMe
 		h.sessionEnd(ctx, &in)
 	case "Notification":
 		h.notification(ctx, &in)
+	case "MessageDisplay":
+		h.messageDisplay(&in)
 	}
 	return contract.HookReply{}, nil
+}
+
+// maxDisplayMessageID bounds the hook's message id (a UUID today).
+const maxDisplayMessageID = 128
+
+// messageDisplay relays the lines a terminal's Claude is about to show as live text of the session
+// (agents.md §4.1, D-145): Claude Code runs the hook for each batch of completed lines of an
+// assistant message. The reply is always empty, so the terminal shows the text unchanged. Only a
+// session whose lease this device holds has viewers to tell.
+func (h *HookHandler) messageDisplay(in *hookInput) {
+	if in.MessageID == "" || len(in.MessageID) > maxDisplayMessageID || in.Delta == "" {
+		return
+	}
+	epoch, ok := h.d.Oracle.Held(in.SessionID)
+	if !ok {
+		return
+	}
+	u, err := contract.Marshal(contract.TerminalLiveUpdate{SessionUpdate: contract.TerminalMessageChunk, MessageID: in.MessageID,
+		Content: &contract.TerminalText{Type: "text", Text: in.Delta}})
+	if err != nil {
+		return
+	}
+	h.d.Events.Ephemeral(in.SessionID, epoch, []contract.EphemeralEvent{{TS: h.d.Clock.Now().UnixMilli(), Update: u}})
 }
 
 // session returns the tracked state of a session, creating it when create is set.

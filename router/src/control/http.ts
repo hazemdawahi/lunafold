@@ -80,11 +80,13 @@ export const isAdmin = (p: Principal | null): p is Extract<Principal, { kind: "a
 
 /** auth.md §4.4: web sessions need a passkey step-up within `maxAgeMs`; other principals pass. */
 export function requireStepUp(req: Req, maxAgeMs: number = DEFAULTS.stepUpMaxAgeMs): void {
+  if (!steppedUp(req, maxAgeMs)) throw new FilesError("step_up_required", "this action needs a fresh passkey step-up");
+}
+
+/** Whether `requireStepUp(req, maxAgeMs)` would pass. */
+export function steppedUp(req: Req, maxAgeMs: number = DEFAULTS.stepUpMaxAgeMs): boolean {
   const p = req.principal;
-  if (!isWeb(p)) return;
-  if (p.stepUpAt === undefined || req.at - p.stepUpAt > maxAgeMs) {
-    throw new FilesError("step_up_required", "this action needs a fresh passkey step-up");
-  }
+  return !isWeb(p) || (p.stepUpAt !== undefined && req.at - p.stepUpAt <= maxAgeMs);
 }
 
 export function forbid(message: string, details?: JsonObject): never {

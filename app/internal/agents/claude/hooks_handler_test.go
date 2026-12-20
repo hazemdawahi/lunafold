@@ -622,3 +622,48 @@ func TestHookTurnFailures(t *testing.T) {
 		t.Fatalf("last state %+v", last)
 	}
 }
+
+// agents.md §4.1 MessageDisplay (D-145): the lines a terminal's Claude is about to show go out as
+// live text of the session this laptop holds. The reply is empty, so the terminal shows the text
+// as it is; without the lease, and for the last batch of a message that ends on a newline (an
+// empty delta), nothing is sent.
+func TestHookMessageDisplayRelaysLiveText(t *testing.T) {
+	r := newHookRig(t)
+	batch := func(index int, delta string, final bool) contract.HookReply {
+		return r.call(t, "MessageDisplay", map[string]any{"turn_id": "0c9e6a2f-7d41-4f4e-9a15-3f4f7c2b8d10",
+			"message_id": "5b2a9c8e-1f63-4d8a-b7c4-9e0d2a6f1c3b", "index": index, "final": final, "delta": delta})
+	}
+	if reply := batch(0, "Here is the plan:\n", false); reply.Stdout != nil || reply.Stderr != nil {
+		t.Fatalf("reply %+v, want none: the terminal shows the original text", reply)
+	}
+	if got := r.events.EphemeralEvents(testSID); len(got) != 0 {
+		t.Fatalf("live text without the lease: %v", got)
+	}
+	r.call(t, "UserPromptSubmit", map[string]any{"prompt": "plan it", "source": "user"})
+	if _, held := r.oracle.Held(testSID); !held {
+		t.Fatal("the prompt did not take the lease")
+	}
+	batch(0, "Here is the plan:\n", false)
+	batch(1, "1. read the code\n2. fix it\n", false)
+	if reply := batch(2, "", true); reply.Stdout != nil {
+		t.Fatalf("reply to the final batch %+v", reply)
+	}
+	got := r.events.EphemeralEvents(testSID)
+	if len(got) != 2 {
+		t.Fatalf("%d live events, want 2 (the final batch has no text): %v", len(got), got)
+	}
+	var text string
+	for _, ev := range got {
+		var u contract.TerminalLiveUpdate
+		if err := json.Unmarshal(ev.Update, &u); err != nil {
+			t.Fatal(err)
+		}
+		if u.SessionUpdate != contract.TerminalMessageChunk || u.MessageID != "5b2a9c8e-1f63-4d8a-b7c4-9e0d2a6f1c3b" || u.Content == nil || u.Content.Type != "text" || ev.TS == 0 {
+			t.Fatalf("live event %s", ev.Update)
+		}
+		text += u.Content.Text
+	}
+	if text != "Here is the plan:\n1. read the code\n2. fix it\n" {
+		t.Fatalf("live text %q", text)
+	}
+}

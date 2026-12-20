@@ -1100,3 +1100,121 @@ Durable Object requests for the day. Plan: docs/LAUNCH.md item 1.
   be materialized. Every agent of a start is started after the adapter exists. Cost: a file a killed Claude wrote
   in the last 2 s before a restart still counts while its pid is alive; laptops keep the old rule. Source: state.md
   §13.3; agents.md §3.1.
+
+## 30. The mode picker and live text (2026-12-19)
+
+Inputs: docs/LAUNCH.md items 10 and 11. The owner saw no live text on the phone, and the agent's permission mode
+could be picked only when a session was created. The web page of round 1 has a mode picker that waits for a route.
+
+- **D-143 The owner changes the agent mode of a running session; the device that runs it applies the change.**
+  `POST /v1/sessions/{id}/agent-mode {agentModeId}` answers `202 {session}`. The router sends `session.set_mode
+  {sessionId, epoch, agentModeId}` to the holder, which acks once the agent's own `session/set_mode` returned.
+  `SessionSummary.canSetAgentMode` (sent only when true) says when the route would be taken, and a device says with
+  capability `agent_mode` that it applies the message, so an older daemon is never asked. Six points differ from the
+  proposal the web page was built against, or add to it:
+  1. **The device records the mode.** The proposal counted on the agent's `current_mode_update`. claude-agent-acp
+     0.118.1 sends that update only when the mode in effect differs from the one asked for (`setSessionMode` in its
+     `dist/session-mode.js`); otherwise it sends a `config_option_update`. So after `session/set_mode` returned the
+     runner emits the canonical `current_mode_update` and updates its snapshot itself, unless the agent reported a
+     mode during the call. The event key names the request, so each change has its own event, also back to an
+     earlier mode (the agent's own updates keep the key of their content). The record goes out ahead of the ack,
+     and a device applies the mode changes of a session one at a time in the order they arrived: two picks in
+     flight (two taps, two viewers) end in the second, on the agent and in the router. Side by side, as first
+     built, the agent could end in the first while the router showed the second. When the adapter went to another
+     mode than the one asked for, it names that mode in a `current_mode_update` ahead of its answer: the device then
+     answers `invalid_request` with the notice of point 3, and the session reports the mode the agent is in.
+  2. **The wish outlives the lease until a reply starts in the mode.** A holder releases an idle session after
+     `leaseIdleReleaseMs` (30 s), so most picks find no holder: the router keeps the wish
+     (`SessionSummary.wantedAgentModeId`) and sends it to the next holder after its first `session.state`, holding
+     the prompt until the holder answered. It also sends an applied mode again to every new holder until it accepts a
+     `turn.started` of an epoch in which the mode was applied, because an adapter resumes with the mode of the last
+     reply and loses one set after it (adapter issue #1842). The runner does the same for an agent it starts again
+     under one lease. The runner also reports the `modes` of `session/new` and `session/resume`, which it dropped
+     before: the router's `agentModeId` is right again after a move, and `availableModes` is known. The wish also
+     ends when the agent leaves the mode by itself during a reply (an approved plan ends plan mode): a canonical
+     `current_mode_update` with `source: runner` and another mode, accepted while a turn runs in an epoch in which
+     the mode was applied. Without this, a pick made during a reply put the session back into plan mode at its next
+     grant, after the owner had approved the plan. Only what the runner saw live counts: a transcript record of an
+     earlier change can arrive late, and with no reply running an agent changes no mode (an adapter's late frame of
+     an earlier change must not end the wish). The runner follows the agent's own mode in the same way for the mode
+     it sets again. A runner starts one agent at a time for a session, so a mode change that finds an agent starting
+     (for a prompt, or after a crash) waits for it; as first built it started a second agent on the same session.
+  3. **Refusals.** `422 invalid_request` for a mode the agent's `availableModes` does not list (`reason:
+     not_offered`); `409 invalid_state` when no device can apply it. A laptop refuses a mode outside its
+     `remoteSessionModes` with `error mode_not_allowed`. Since the route has answered by then, the holder first emits
+     a canonical `notice` with title `Mode not changed`, as modes.md §6 already said ("or a `notice`"). The schema
+     now allows the `notice:` key prefix for `acp.update`, which stream.md §8.4 and the runner's turn time-limit
+     notice already used.
+  4. **A holder that is leaving answers `invalid_state`**, not an ack without effect as CR-29 has it for prompts:
+     an ack would tell the router that the agent is in the mode. The router then keeps the wish for the next holder.
+  5. **The right is that of an allow answer.** Owner (web or admin). For a session a laptop runs, a change to a
+     mode that approves by itself needs a web step-up within `stepUpApproveMaxAgeMs`; a change to a mode in which
+     the agent asks before every change (`default`, `plan`) needs none; an unknown mode counts as approving. Why
+     not less: such a mode is a standing allow, so without the step-up a stolen unlocked phone would switch to
+     `acceptEdits` and skip the step-up SEC-6 put on every `allow_*` answer on the laptop. Why not a fresh passkey
+     check (`stepUpMaxAgeMs`, 5 minutes) on every change: the laptop's own `remoteSessionModes` already bounds what
+     the web can pick, the change covers one session, `POST /v1/sessions` already starts a session in such a mode
+     with no step-up, and a change that grants nothing (back to `default`) must stay one tap, as a deny answer is.
+     On the cloud machine no step-up, as for allow answers there. A pick made there does not follow the session to
+     a laptop: the router keeps with the wish whether the request passed the laptop's check, and ends a wish that
+     did not when it grants the session to a laptop. Why: the wish goes to every new holder (point 2), so a pick of
+     `acceptEdits` on the machine followed by "Switch to laptop" set the mode on the laptop with no step-up. Not
+     covered, and not new: a session that already replied in such a mode on the machine resumes in it on the laptop
+     (the adapter takes the mode from the transcript), as a session created in that mode on the machine does; a
+     laptop checks `remoteSessionModes` for `session.create` and `session.set_mode`, not for the mode a session
+     resumes or starts in by itself.
+  6. **A session in a terminal is not offered the change.** The terminal keeps its own mode (shift+tab there), and
+     no hook sets it.
+  Cost: one more message, one more capability and two optional summary fields; a pick made while no device holds the
+  session shows as wanted, not as the mode, until the next prompt. Source: files-api.md §10.9; stream.md §5, §7.1,
+  §8.4; modes.md §6, §7; auth.md §4.4, §12; agents.md §2.4.
+- **D-144 Dropped live events are counted on both sides.** A `session.ephemeral` frame is dropped without an answer
+  by the device (socket not welcomed, lease suspended or fenced, buffer full, too large, send failed) and by the
+  router (another epoch, another holder or instance, an unknown session, a bad frame). Each side now counts the drops
+  by reason in memory and writes a debug log line at the 1st, 10th, 100th... drop of a reason: reason, count and
+  session id, never content. Why: the owner saw no live text and nothing could say where it stopped. An end to end
+  test now proves the chain for a session an ACP agent runs (`e2e/test/live-session.test.ts`). Not done: the counts
+  are not in `device.status` or `lunafold doctor`; that would add a field to DeviceRuntimeStatus. Source: stream.md
+  §8.6.
+- **D-145 A reply typed out in a terminal is relayed live from Claude Code's `MessageDisplay` hook.** A plain
+  `claude` in the owner's terminal (lease kind `tui`) sends no ACP updates; only the transcript tailer fed the
+  phone, so each message appeared when it was complete. That is what the owner saw. Claude Code documents a hook
+  for this (hooks reference, `MessageDisplay`, added in 2.1.152, below `claudeCodeMinVersion`): it runs "while an
+  assistant message streams to the screen", once per batch of newly completed lines, with `message_id`, `index`,
+  `final` and `delta`. Lunafold installs it with the other hooks; the daemon relays `delta` as an ephemeral
+  `terminal_message_chunk` while it holds the session's lease. Three points:
+  1. **The terminal is not slowed or changed.** Claude Code waits for the hook before it shows each batch, so
+     `lunafold hook MessageDisplay` waits at most 200 ms for the daemon, the settings entry has `timeout` 1, and the
+     reply is always empty (no `displayContent`): the terminal shows the original text.
+  2. **The device says which canonical message a live message became.** The hook's `message_id` "is not the API
+     `msg_…` id, so it can't be correlated with transcript message ids" (hooks reference), while viewers drop a live
+     buffer by the canonical event's `messageId`. So the live text travels as two kinds of Lunafold's own, not as
+     `agent_message_chunk`: `terminal_message_chunk`, and `terminal_message_end {messageId, canonicalMessageId}`,
+     which the device sends ahead of the transcript's canonical `agent_message_chunk` whose text the live message
+     matches. A viewer that does not know the kinds ignores them, so an older page shows no doubled text: it keeps
+     showing each message when complete.
+  3. **Limits.** Whole lines, not tokens; no live thoughts, tool calls or tool results for a terminal turn; the
+     screen is never read; an install made before this decision needs `lunafold hooks install` again. The device
+     keeps the shown text only to find the pair, for a bounded number of messages and for the sessions that showed
+     text last: nothing tells it that a terminal session is over.
+  Not built: the web page's handling of the two kinds (router/web is another work item). Not tested against the real
+  Claude Code (the rules of this work forbid running it): the hook's input is taken from its reference, and the
+  release test must check one terminal reply on the phone. The end to end test of this decision found that a
+  terminal's messages reached the phone only when the terminal closed: D-146. Cost: one more process per batch of
+  lines in every `claude` of the user (it exits at once in the `claude` an ACP adapter runs, D-131). Source:
+  agents.md §4.1 to §4.3; stream.md §8.1, §8.6; handoff.md §10.
+- **D-146 A device that takes the lease right after its own drives the session at once.** Since D-105 the agent
+  state sync neither commits a held session nor sends its events before A2–A3 prepared it for the epoch: a copy that
+  lags the previous holder's release flush would retract that holder's last turns. Only a grant runs A2–A3. A lease
+  a device takes itself with `lease.request` (`tui_started`, `tui_prompt`, `local_resume`) was never prepared, so for
+  a session whose transcript was already stored the sync waited until the lease was released. A terminal opened on a
+  session the laptop's own agent had run, and a terminal's next prompt after a sleep, showed nothing on the phone
+  until the terminal closed; with D-145 the live lines appeared and went with the turn's end. This is likely what
+  the owner saw. Now a lease needs no preparation in two cases. One: the device's copy was the basis under the
+  epoch before it. Every grant takes the next epoch, so no other device held the session between the two, and the
+  copy still is the basis. Two: it is the first lease of a session the device uploaded as its registering device,
+  since only that device writes at epoch 0 (modes.md §5.3 rule c); this is a terminal session whose first prompt got
+  no lease in time, or one found on disk. Why not prepare every requested lease: A2 needs the stored heads, and the
+  answer to `lease.request` does not carry them. That stays open for a requested lease that follows another
+  device's epoch: it waits as before, and its messages arrive with the release flush. Cost: one more field in the
+  device's session record. Source: handoff.md §2.2.

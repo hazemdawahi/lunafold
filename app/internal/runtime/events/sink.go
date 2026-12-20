@@ -55,6 +55,13 @@ type Sink struct {
 	prompts map[string][]promptRef // delivered prompts per session whose transcript copy was not sent yet, oldest first
 	eph     map[string]*ephBuf
 	n       map[string]int64
+
+	dmu   sync.Mutex
+	drops map[string]int64 // live updates dropped, by reason (ephemeral.go)
+
+	term    map[string][]*termMsg // live terminal messages per session, oldest first (terminal.go)
+	termAt  map[string]int64      // termSeq when the session last showed text: the oldest goes first
+	termSeq int64
 }
 
 type promptRef struct {
@@ -78,7 +85,8 @@ func New(cfg Config) *Sink {
 	if cfg.MaxFrameBytes <= 0 {
 		cfg.MaxFrameBytes = contract.WsMessageMaxBytes - 64<<10
 	}
-	s := &Sink{cfg: cfg, prompts: map[string][]promptRef{}, eph: map[string]*ephBuf{}, n: map[string]int64{}}
+	s := &Sink{cfg: cfg, prompts: map[string][]promptRef{}, eph: map[string]*ephBuf{}, n: map[string]int64{}, drops: map[string]int64{},
+		term: map[string][]*termMsg{}, termAt: map[string]int64{}}
 	s.loadPrompts()
 	if cfg.Router != nil {
 		cfg.Router.OnState(func(st contract.ConnState) {
@@ -290,6 +298,7 @@ func (s *Sink) Canonical(ctx context.Context, sid string, epoch int64, evs []con
 		}
 		prepared = append(prepared, p)
 	}
+	s.endTerminal(sid, epoch, evs)
 	seqs := make([]int64, 0, len(prepared))
 	for start := 0; start < len(prepared); {
 		end, size := start, 512

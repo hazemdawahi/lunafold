@@ -59,6 +59,12 @@ export interface SessionSummary {
   canSwitchToLaptop?: boolean;
   /** stream.md §7.1 (D-129): a move to the laptop waits for the running reply to end. */
   switchAtTurnEnd?: boolean;
+  /** The agent's permission mode (ACP currentModeId), null when not known. */
+  agentModeId?: string | null;
+  /** stream.md §7.1 (D-143): POST /v1/sessions/{id}/agent-mode would be taken now. */
+  canSetAgentMode?: boolean;
+  /** stream.md §7.1 (D-143): the picked mode no agent runs in yet. */
+  wantedAgentModeId?: string;
 }
 
 export interface SessionRequest {
@@ -280,6 +286,14 @@ export class Phone {
    */
   async switchToLaptop(sessionId: string, when?: "now" | "turn_end"): Promise<JsonResponse<{ session?: SessionSummary & Record<string, unknown>; changed?: boolean }>> {
     return this.web("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/bring-back`, when === undefined ? {} : { when }, [200, 202]);
+  }
+
+  /**
+   * The mode picker (POST /v1/sessions/{id}/agent-mode, files-api.md §10.9): 202 `{session}`; statuses in `accept`
+   * come back instead of being thrown.
+   */
+  async setAgentMode(sessionId: string, agentModeId: string, accept?: number[]): Promise<JsonResponse<{ session?: SessionSummary & Record<string, unknown>; error?: { code: string; details?: Record<string, unknown> } }>> {
+    return this.web("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/agent-mode`, { agentModeId }, accept);
   }
 
   /** Every canonical event of a session, oldest first (pages of files-api.md §10.4). */

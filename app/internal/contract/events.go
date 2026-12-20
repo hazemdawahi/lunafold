@@ -43,6 +43,33 @@ var EphemeralSessionUpdates = []string{
 	"current_mode_update", "session_info_update", "notice", "compaction_update", "compaction_summary_chunk",
 }
 
+// Live text of a message that a terminal's Claude shows (stream.md §8.6, D-145). These two update
+// kinds are Lunafold's, not ACP's: a viewer that does not know them ignores them.
+const (
+	// TerminalMessageChunk appends text to the live message MessageID.
+	TerminalMessageChunk = "terminal_message_chunk"
+	// TerminalMessageEnd says the canonical message CanonicalMessageID carries the live message.
+	TerminalMessageEnd = "terminal_message_end"
+)
+
+// TerminalLiveUpdates are the kinds above, relayed as ephemeral events next to EphemeralSessionUpdates.
+var TerminalLiveUpdates = []string{TerminalMessageChunk, TerminalMessageEnd}
+
+// TerminalLiveUpdate is the update of an ephemeral event of a kind in TerminalLiveUpdates: a chunk
+// carries Content, an end CanonicalMessageID.
+type TerminalLiveUpdate struct {
+	SessionUpdate      string        `json:"sessionUpdate"`
+	MessageID          string        `json:"messageId"`
+	Content            *TerminalText `json:"content,omitempty"`
+	CanonicalMessageID string        `json:"canonicalMessageId,omitempty"`
+}
+
+// TerminalText is the text of a TerminalMessageChunk.
+type TerminalText struct {
+	Type string `json:"type"` // "text"
+	Text string `json:"text"`
+}
+
 // ResolvedBy says who resolved a permission or elicitation.
 type ResolvedBy string
 

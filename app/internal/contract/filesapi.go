@@ -232,6 +232,20 @@ type SessionActionResponse struct {
 	Session SessionSummary `json:"session"`
 }
 
+// SetAgentModeRequest is the body of POST /v1/sessions/{id}/agent-mode (D-143): the agent's
+// permission mode the session changes to; the answer is a SessionActionResponse.
+type SetAgentModeRequest struct {
+	AgentModeID string `json:"agentModeId"`
+}
+
+// AskFirstAgentModes are the agent modes in which the agent asks before every change. A change to
+// any other mode of a session a laptop runs needs a web step-up (auth.md §4.4).
+var AskFirstAgentModes = []string{"default", "plan"}
+
+// ModeNotChangedTitle is the title of the canonical notice a holder sends when it refuses a
+// session.set_mode (stream.md §5).
+const ModeNotChangedTitle = "Mode not changed"
+
 // BringBackUnchangedResponse answers a bring-back of a session already on the laptop.
 type BringBackUnchangedResponse struct {
 	Changed bool `json:"changed"` // always false

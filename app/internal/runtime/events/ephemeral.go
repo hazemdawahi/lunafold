@@ -16,19 +16,72 @@ type ephBuf struct {
 	events []contract.EphemeralEvent
 }
 
-// Ephemeral implements contract.EventSink: never blocks; dropped while offline, suspended or
-// fenced; sent coalesced by Run.
-func (s *Sink) Ephemeral(sid string, epoch int64, evs []contract.EphemeralEvent) {
-	if s.cfg.Router == nil || s.cfg.Router.State() != contract.ConnReady {
+// Reasons a live update is dropped on this device (stream.md §8.6, D-144).
+const (
+	DropRouterNotReady = "router_not_ready"
+	DropLeaseSuspended = "lease_suspended"
+	DropLeaseFenced    = "lease_fenced"
+	DropBufferFull     = "buffer_full"
+	DropTooLarge       = "too_large"
+	DropSendFailed     = "send_failed"
+)
+
+// dropped counts n live updates dropped for reason. Live updates are dropped without an answer,
+// so a session that shows no live text could not be told from one that produces none: the debug
+// log names the reason at the 1st, 10th, 100th... drop, with counts and ids only, never an
+// update's content.
+func (s *Sink) dropped(sid, reason string, n int) {
+	if n <= 0 {
 		return
 	}
-	if lv := s.cfg.Leases; lv != nil && (lv.Suspended(sid) || lv.Fenced(sid)) {
+	s.dmu.Lock()
+	before := s.drops[reason]
+	total := before + int64(n)
+	s.drops[reason] = total
+	s.dmu.Unlock()
+	for step := int64(1); step <= total; step *= 10 {
+		if before < step {
+			s.cfg.Logger.Debug("live updates dropped", "reason", reason, "count", total, "sessionId", sid)
+			return
+		}
+	}
+}
+
+// EphemeralDrops returns how many live updates this process dropped, by reason.
+func (s *Sink) EphemeralDrops() map[string]int64 {
+	s.dmu.Lock()
+	defer s.dmu.Unlock()
+	out := make(map[string]int64, len(s.drops))
+	for k, v := range s.drops {
+		out[k] = v
+	}
+	return out
+}
+
+// Ephemeral implements contract.EventSink: never blocks; dropped while offline, suspended or
+// fenced (counted, see dropped); sent coalesced by Run.
+func (s *Sink) Ephemeral(sid string, epoch int64, evs []contract.EphemeralEvent) {
+	if evs = s.noteTerminal(sid, evs); len(evs) == 0 {
 		return
+	}
+	if s.cfg.Router == nil || s.cfg.Router.State() != contract.ConnReady {
+		s.dropped(sid, DropRouterNotReady, len(evs))
+		return
+	}
+	if lv := s.cfg.Leases; lv != nil {
+		if lv.Suspended(sid) {
+			s.dropped(sid, DropLeaseSuspended, len(evs))
+			return
+		}
+		if lv.Fenced(sid) {
+			s.dropped(sid, DropLeaseFenced, len(evs))
+			return
+		}
 	}
 	var keep []contract.EphemeralEvent
 	for _, ev := range evs {
 		kind := updateKind(ev.Update)
-		if !slices.Contains(contract.EphemeralSessionUpdates, kind) {
+		if !slices.Contains(contract.EphemeralSessionUpdates, kind) && !slices.Contains(contract.TerminalLiveUpdates, kind) {
 			continue
 		}
 		if s.cfg.Redact != nil && (kind == "tool_call" || kind == "tool_call_update") {
@@ -52,6 +105,7 @@ func (s *Sink) Ephemeral(sid string, epoch int64, evs []contract.EphemeralEvent)
 	b.events = append(b.events, keep...)
 	if over := len(b.events) - maxBuffered; over > 0 {
 		b.events = b.events[over:]
+		s.dropped(sid, DropBufferFull, over)
 	}
 }
 
@@ -59,6 +113,8 @@ func (s *Sink) Ephemeral(sid string, epoch int64, evs []contract.EphemeralEvent)
 func (s *Sink) DropEphemeral(sid string) {
 	s.mu.Lock()
 	delete(s.eph, sid)
+	delete(s.term, sid)
+	delete(s.termAt, sid)
 	s.mu.Unlock()
 }
 
@@ -110,6 +166,7 @@ func (s *Sink) Flush() {
 			n := len(evs[i].Update) + ephemeralEventOverhead
 			if base+n > s.cfg.MaxFrameBytes {
 				s.cfg.Logger.Debug("ephemeral event too large; dropped", "sessionId", sid, "bytes", len(evs[i].Update))
+				s.dropped(sid, DropTooLarge, 1)
 				continue
 			}
 			if size+n > s.cfg.MaxFrameBytes {
@@ -133,7 +190,7 @@ func (s *Sink) Flush() {
 	s.mu.Unlock()
 	for _, o := range sends {
 		if err := s.cfg.Router.Send(o.msg); err != nil {
-			s.cfg.Logger.Debug("ephemeral dropped", "sessionId", o.sid)
+			s.dropped(o.sid, DropSendFailed, len(o.msg.Events))
 		}
 	}
 }
@@ -183,7 +240,8 @@ func coalesce(in []contract.EphemeralEvent) []contract.EphemeralEvent {
 	for _, ev := range in {
 		var c chunk
 		isText := json.Unmarshal(ev.Update, &c) == nil && c.Content.Type == "text" &&
-			(c.SessionUpdate == "agent_message_chunk" || c.SessionUpdate == "agent_thought_chunk" || c.SessionUpdate == "compaction_summary_chunk")
+			(c.SessionUpdate == "agent_message_chunk" || c.SessionUpdate == "agent_thought_chunk" || c.SessionUpdate == "compaction_summary_chunk" ||
+				c.SessionUpdate == contract.TerminalMessageChunk)
 		if isText && prev != nil && prev.SessionUpdate == c.SessionUpdate && prev.MessageID == c.MessageID {
 			last := &out[len(out)-1]
 			if merged, ok := appendText(last.Update, c.Content.Text); ok {

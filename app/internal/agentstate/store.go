@@ -66,6 +66,9 @@ type sessRec struct {
 	// PreparedEpoch is the latest epoch under which this device's copy became the stored
 	// transcript's basis: PrepareSession for it (handoff.md §2.2 A2–A3), or a pass that uploaded it.
 	PreparedEpoch int64 `json:"pe,omitempty"`
+	// Registered: this device uploaded the session before any lease, as the device whose
+	// registration created it (epoch 0). Its copy is then the basis under the first lease too.
+	Registered bool `json:"reg,omitempty"`
 }
 
 type persisted struct {

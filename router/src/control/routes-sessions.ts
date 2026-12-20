@@ -1,5 +1,6 @@
 // Session routes (files-api.md §10; modes.md §6–§7; handoff.md §6; stream.md §10).
 import {
+  ASK_FIRST_AGENT_MODES,
   DEFAULTS,
   type AcpPermissionOption,
   type PausedReason,
@@ -12,7 +13,7 @@ import { sha256Hex } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import { AGENT_NS } from "./files/engine.ts";
-import { bodyOf, forbid, idemKey, invalid, isDevice, optBool, pageLimit, queryBool, queryInt, reply, requireStepUp, route, type Req, type Route } from "./http.ts";
+import { bodyOf, forbid, idemKey, invalid, isDevice, optBool, pageLimit, queryBool, queryInt, reply, requireStepUp, route, steppedUp, type Req, type Route } from "./http.ts";
 import { idemLookup, idemStore } from "./idem.ts";
 import { detailOf, newSessionRec, summaryOf, type SessionRec } from "./sessions/model.ts";
 import type { Sessions } from "./sessions/sessions.ts";
@@ -335,6 +336,36 @@ function retry(req: Req) {
   return reply(202, { session: summaryOf(s) });
 }
 
+// -- agent mode of a running session (files-api.md §10.9, D-143) ---------------------------------------------
+
+/**
+ * The owner picks the agent's permission mode. The device that runs the session applies it (`session.set_mode`); with
+ * no device holding the session the wish is kept and goes to the next runner before the prompt.
+ */
+function setAgentMode(req: Req) {
+  const ss = sessionsOf(req);
+  const s = load(req);
+  const mode = bodyOf(req)["agentModeId"];
+  if (typeof mode !== "string" || mode.length < 1 || mode.length > 64) throw invalid("agentModeId", "format");
+  // The modes the session's agent last offered; a laptop's own list (remoteSessionModes) is checked there.
+  const offered = isRecord(s.agentModes) && Array.isArray(s.agentModes["availableModes"]) ? s.agentModes["availableModes"].filter(isRecord).map((m) => m["id"]) : [];
+  if (offered.length > 0 && !offered.includes(mode)) throw invalid("agentModeId", "not_offered");
+  const runner = s.derived?.canSetAgentMode === true ? ss.agentModeRunner(s, req.at) : null;
+  if (runner === null) throw new FilesError("invalid_state", "no device can change the mode of this session now", { state: s.derived?.state ?? "idle" });
+  // auth.md §4.4: a mode that approves by itself is a standing allow, so on a laptop it needs the step-up of an
+  // allow answer there. A mode in which the agent asks first grants nothing.
+  const asksFirst = (ASK_FIRST_AGENT_MODES as readonly string[]).includes(mode);
+  if (runner.kind === "laptop" && !asksFirst) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
+  // The wish can outlive `runner` (the session moves before a reply starts in the mode): it goes to a laptop only
+  // when this request passed what a laptop asks for the mode.
+  const laptopOk = asksFirst || steppedUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
+  s.agentModeWish = { agentModeId: mode, at: req.at, epoch: null, state: "waiting", laptopOk };
+  ss.touch(s, req.at);
+  ss.evaluate(s, req.at);
+  s.derived = ss.derive(s, req.at);
+  return reply(202, { session: summaryOf(s) });
+}
+
 // -- answers (files-api.md §10.8, stream.md §10) -----------------------------------------------------------
 
 function inputGone(ss: Sessions, s: SessionRec, key: string, id: string): never {
@@ -449,6 +480,7 @@ export function sessionRoutes(): Route[] {
     route("POST", "/v1/sessions/{id}/cancel", [...owner], cancel),
     route("POST", "/v1/sessions/{id}/bring-back", [...owner, "laptop"], bringBack),
     route("POST", "/v1/sessions/{id}/retry", [...owner], retry),
+    route("POST", "/v1/sessions/{id}/agent-mode", [...owner], setAgentMode),
     route("POST", "/v1/sessions/{id}/permissions/{requestId}", [...owner], answerPermission),
     route("POST", "/v1/sessions/{id}/elicitations/{requestId}", [...owner], answerElicitation),
   ];

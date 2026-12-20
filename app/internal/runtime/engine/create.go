@@ -187,7 +187,7 @@ func (e *Engine) create(m *contract.SessionCreateMsg) {
 		e.createFailed(m, err)
 		return
 	}
-	sid, _, err := ap.acp.NewSession(ctx, cwd)
+	sid, created, err := ap.acp.NewSession(ctx, cwd)
 	if err != nil {
 		ap.stopping.Store(true)
 		_ = ap.acp.Close()
@@ -208,6 +208,12 @@ func (e *Engine) create(m *contract.SessionCreateMsg) {
 	}
 	bound = e.newSession(sid, m.Lease.Epoch, m.SpaceID, m.Cwd, cwd)
 	bound.agent = ap
+	bound.noteModes(created)
+	if m.AgentModeID != nil {
+		// The mode of this lease: an agent that restarts under it gets it again (mode.go).
+		bound.modeWanted = *m.AgentModeID
+		bound.snapshot.AgentModes = contract.Some(withCurrentMode(bound.snapshot.AgentModes, *m.AgentModeID))
+	}
 	h.s.Store(bound)
 	e.d.Leases.Rekey(m.RequestID, sid)
 	e.mu.Lock()

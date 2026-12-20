@@ -124,7 +124,7 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 
 | Type | Dir | Id | Fields (beyond the envelope) | Reply / semantics |
 |---|---|---|---|---|
-| `hello` | D→R | yes | `instanceId`: ULID per process start; `role`: `laptop`\|`machine`; `appVersion`: semver; `os`: `darwin`\|`linux`; `arch`: `arm64`\|`amd64`; `agents`: [AgentAuthStatus] (agents.md §3.6); `paths`: PathProfile; `pathMode`: `mirror`\|`rewrite` from machines, null from laptops; `capabilities`: [string] from {`acp`, `tui_hooks`, `wrapper`, `prompt_injection`, `sleep_events`}; `held`: [{`sessionId`, `epoch`}]; `heads`: {namespace: seq}; `setup`: `running`\|`done`, from machines, optional (absent = `done`): `running` until the runner's start-up set-up has ended (machine.md §1.5) | `welcome` |
+| `hello` | D→R | yes | `instanceId`: ULID per process start; `role`: `laptop`\|`machine`; `appVersion`: semver; `os`: `darwin`\|`linux`; `arch`: `arm64`\|`amd64`; `agents`: [AgentAuthStatus] (agents.md §3.6); `paths`: PathProfile; `pathMode`: `mirror`\|`rewrite` from machines, null from laptops; `capabilities`: [string] from {`acp`, `tui_hooks`, `wrapper`, `prompt_injection`, `sleep_events`, `agent_mode` (the device applies `session.set_mode`, D-143)}; `held`: [{`sessionId`, `epoch`}]; `heads`: {namespace: seq}; `setup`: `running`\|`done`, from machines, optional (absent = `done`): `running` until the runner's start-up set-up has ended (machine.md §1.5) | `welcome` |
 | `welcome` | R→D | — | `replyTo`; `deviceId`; `deviceName`; `kind`; `deploymentId`; `serverTime`: int; `protocol`: 1; `routerVersion`: string; `settings`: Settings (config.md §6); `caps`: Caps (config.md §8); `spaces`: [Space] (files-api.md §6); `leases`: [Lease] held by this device; `heads`: {namespace: seq}; `laptopPaths`: PathProfile\|null (sent to machines: the primary laptop's profile for `mirror`) | Device drops every lease not in `leases`. Each `heads` entry is handled like a `sync.head` for that namespace (a syncer that starts after the welcome takes it from the latest welcome): the device pulls a namespace whose head is beyond its applied seq, since commits made while it was away sent it no `sync.head` (state.md §6). |
 | `presence.sleeping` | D→R | yes | `reason`: `system_sleep`\|`shutdown`\|`user`; `flushBudgetMs`: int | ack. Every reason is valid from a laptop; `shutdown` (the laptop shuts down or the daemon gets SIGTERM) is handled like `system_sleep`. Router marks the laptop not awake and starts laptop→cloud for sessions that need a runner (handoff.md §3). |
 | `presence.awake` | D→R | yes | — | ack. From a laptop: awake again. From a machine: its start-up set-up has ended; the router marks the machine ready (modes.md §8). A machine sends it again until it is acked. |
@@ -146,6 +146,7 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 | `session.create_failed` | D→R | yes | `requestId`; `error`: ErrorBody | ack. Router marks the request failed (files-api.md §10.3). |
 | `session.prompt` | R→D | yes | `sessionId`; `epoch`; `prompt`: QueuedPrompt | Device acks after it wrote ACP `session/prompt` (or terminal input) for it; dedupe by `promptId`. Sent only for an `acp` lease, or a `tui` lease whose wrapper has `prompt_injection` (modes.md §7). |
 | `session.cancel` | R→D | yes | `sessionId`; `epoch`; `reason`: `owner`\|`bring_back`\|`mode_change` | Ack; runner sends ACP `session/cancel` (or interrupts the TUI). |
+| `session.set_mode` | R→D | yes | `sessionId`; `epoch`; `agentModeId`: string (1–64 chars) | The owner's mode change (files-api.md §10.9, D-143). Sent only for an `active` `acp` lease with no revoke pending whose holder announced capability `agent_mode`, after the holder's first `session.state` of the epoch; while it is unanswered the router delivers no `session.prompt`. The device applies the messages of a session one at a time, in the order they arrive, and acks after the agent's own ACP `session/set_mode` returned. Ahead of the ack it records the mode itself, since an adapter reports only a mode other than the one it was asked for: a canonical `current_mode_update` (key §8.4), then `agentModes.currentModeId` in its next `session.state`. `error invalid_state`: the session does not run there under that epoch, or is leaving; the router keeps the wish for the next holder. Any other `error` refuses the mode and ends the wish: `mode_not_allowed` (a laptop, outside its `remoteSessionModes`, modes.md §6), `invalid_request` (the agent does not offer the mode, or went to another mode instead, which its own `current_mode_update` names), `unavailable` (the agent did not answer within 30 s), `open_in_terminal` (a `tui` lease). Ahead of such an answer, `open_in_terminal` apart, the device emits a canonical `notice` with title `Mode not changed` and the reason as `description` (key §8.4). |
 | `session.permission_response` | R→D | yes | `sessionId`; `epoch`; `requestId`; `outcome`: RequestPermissionOutcome (ACP) | Ack after answering the agent (or the hook). Idempotent on `requestId`. |
 | `session.elicitation_response` | R→D | yes | `sessionId`; `epoch`; `requestId`; `response`: CreateElicitationResponse (ACP: `action` `accept`\|`decline`\|`cancel`, `content`?) | Same as above. |
 | `session.upload_request` | R→D | yes | `sessionId`; `scope`: `resume`\|`full` | Laptop uploads the session's state (state.md §13.3) and re-registers with the new `stateSync`. For a `metadata` session that needs the machine it goes out before any machine grant, and the machine is granted only after that re-register (modes.md §4); an `error` answer, or the laptop going offline first, → `paused(state_unavailable)`. |
@@ -216,6 +217,8 @@ Timestamps are integer epoch ms; ids per README §4.
 | `registeredByDeviceId` | string | no | device whose `session.register` created the session; absent for web-created sessions (modes.md §5.3 rule c) |
 | `canSwitchToLaptop` | boolean | no | `true` when the session stays on the cloud machine (modes.md §4.1) and a bring-back ("Switch to laptop", files-api.md §10.7) would move it to its present home laptop now; absent means `false` (the router sends only `true`) |
 | `switchAtTurnEnd` | boolean | no | `true` while a move to the laptop waits for the running reply to end (a pending `turn_end` revoke with reason `bring_back` or `return_to_laptop`); absent means `false` (the router sends only `true`) |
+| `canSetAgentMode` | boolean | no | `true` when `POST /v1/sessions/{id}/agent-mode` (files-api.md §10.9) would be taken now: the state is `idle`, `running` or `awaiting_permission`, and a device with capability `agent_mode` holds the session with an `active` `acp` lease and has reported in this epoch, or no device holds it and the runner it would get (modes.md §4) has that capability and would run it over ACP; absent means `false` (the router sends only `true`). Changes of presence, mode, leases and capabilities push it |
+| `wantedAgentModeId` | string | no | the mode the owner picked that no agent runs in yet (files-api.md §10.9); absent when none, and once `agentModeId` equals it |
 
 ### 7.2 SessionDetail
 
@@ -263,6 +266,8 @@ SessionSummary plus:
 
 `{ "usage": {used, size, costUsd}|null, "agentModes": ACP SessionModeState|null, "availableCommands": [ACP AvailableCommand]|null,
 "configOptions": [ACP SessionConfigOption]|null, "title": string|null }`. Omitted fields are unchanged; `null` clears.
+`agentModes` is the `modes` of the agent's `session/new` or `session/resume` result, with `currentModeId` kept current
+by `current_mode_update` and by the modes the runner sets (`session.create`, `session.set_mode`).
 
 ### 7.5 SessionRegistration (device → router)
 
@@ -299,7 +304,8 @@ SessionSummary plus:
   retained `sessionEventRetentionDays` after the session's last activity, served by replay and history pages.
   Only the **lease holder** (or the router itself) emits them, from the transcript tailer (agents.md §3.3) and the runner
   (turns, permissions, elicitations). Transcript changes that arrive by sync are never re-emitted by non-holders.
-- **Ephemeral events** are the typing effect: ACP `session/update` notifications relayed live while the turn runs. They
+- **Ephemeral events** are the typing effect: ACP `session/update` notifications relayed live while the turn runs, and
+  for a turn in a terminal the lines its Claude shows (§8.6 "Live text of a terminal turn"). They
   have no `seq`, are never written to SQLite, are kept only in a per-session in-memory ring (`ephemeralBufferMaxEvents`,
   `ephemeralEventTtlMs`, lost on DO hibernation) so a viewer that subscribes mid-turn sees the current partial message,
   and are superseded by canonical events (§8.6).
@@ -372,6 +378,9 @@ computes the same key.
 | elicitation | `elic:<requestId>`, `elic:<requestId>:resolved` | — |
 | handoff | `handoff:<epoch>` | — |
 | turn time-limit notice (runner, modes.md §11) | `notice:<turnId>` | `notice` |
+| mode set by `session.set_mode` (runner, §5) | `mode:<sha256("<message id>:<agentModeId>")[0:16]>`, the `id` of the `session.set_mode` message: a message sent again gives the same key, each change its own | `current_mode_update` |
+| mode the agent changed by itself (runner) | `mode:<sha256(update JSON)[0:16]>` | `current_mode_update` |
+| refused `session.set_mode` (runner, §5) | `notice:<message id>` | `notice` {severity `warning`, title `Mode not changed`, description} |
 | error | `err:<ulid>` | — |
 | retract | `retract:<ulid>` | — |
 
@@ -408,7 +417,7 @@ that opens to its text.
 
 ### 8.6 EphemeralEvent and supersede rules
 
-`EphemeralEvent` = `{ "n": int (per sender connection and session, starts at 1, +1 per event), "ts": int, "update": ACP SessionUpdate }`.
+`EphemeralEvent` = `{ "n": int (per sender connection and session, starts at 1, +1 per event), "ts": int, "update": ACP SessionUpdate | TerminalLiveUpdate }`.
 Allowed variants: `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `usage_update`,
 `current_mode_update`, `session_info_update`, `notice`, `compaction_update`, `compaction_summary_chunk`.
 
@@ -417,6 +426,35 @@ Viewer rules: append chunks per (`messageId`, variant) into a live buffer; a can
 `toolCallId`; `turn.ended` drops all ephemeral state of the session after the canonical events of the turn are in (or
 after 2 s). The runner coalesces chunks and sends at most one `session.ephemeral` per session per
 `ephemeralFlushIntervalMs`. An ephemeral event that does not fit in one frame (`wsMessageMaxBytes`) is dropped.
+
+**Live text of a terminal turn** (D-145). A plain `claude` in a terminal (lease kind `tui`) sends no ACP updates. Its
+live text comes from Claude Code's `MessageDisplay` hook (agents.md §4.1), which gives the lines of an assistant
+message as the terminal shows them, with an id of its own that is not the transcript's message id. `update` of such an
+ephemeral event is one of two kinds that are Lunafold's, not ACP's (`TerminalLiveUpdate`):
+
+- `{ "sessionUpdate": "terminal_message_chunk", "messageId": <hook message_id>, "content": { "type": "text", "text" } }`:
+  viewers append `text` to a live buffer of that `messageId` and show it as the agent's message being written.
+- `{ "sessionUpdate": "terminal_message_end", "messageId", "canonicalMessageId" }`: the canonical `agent_message_chunk`
+  whose `messageId` is `canonicalMessageId` carries that live message. From then on the buffer counts as that
+  message's: the canonical event drops it by the rule above, at once when it is already in. The device sends the end
+  ahead of that canonical event and no later chunk of that `messageId`; a viewer ignores one that still arrives.
+
+The device finds the pair by the text: a transcript `agent_message_chunk` ends the oldest live message whose text it
+starts with, or that starts with its text (a message of several text blocks). The device remembers a bounded number
+of live messages, the newest of the sessions that showed text last; one it no longer remembers gets no end. A live
+message that no canonical event ended goes with the turn, like all ephemeral state. A viewer that
+does not know these kinds ignores them and shows each message of a terminal turn when it is complete. Limits: the
+text comes in whole lines, as the terminal shows them, not in tokens; a terminal turn's thoughts, tool calls and tool
+results have no live form and show when their transcript record is complete; hooks installed before D-145 lack the
+`MessageDisplay` group until `lunafold hooks install` runs again.
+
+**Dropped live events are counted** (D-144). A dropped ephemeral event gets no answer, so a session that shows no
+live text cannot be told from one that produces none. Each side counts its drops by reason, in memory, and writes a
+debug log line with the reason, the count and the session id at the 1st, 10th, 100th... drop of a reason; no count
+and no log line carries an update's content. Device reasons: `router_not_ready` (the socket is not welcomed),
+`lease_suspended`, `lease_fenced` (modes.md §5.5), `buffer_full` (more than 2000 events of a session waiting),
+`too_large`, `send_failed`. Router reasons: `bad_frame`, `unknown_session`, `stale_epoch`, `no_lease`, `not_holder`,
+`lease_not_active`, `other_instance` (modes.md §5.3) and `bad_event` (a frame with an event it does not relay).
 
 ### 8.7 Size limits and offloading
 

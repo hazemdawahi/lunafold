@@ -1,0 +1,9 @@
+{
+  "n": 7,
+  "ts": 1797431346000,
+  "update": {
+    "sessionUpdate": "terminal_message_chunk",
+    "messageId": "5b2a9c8e-1f63-4d8a-b7c4-9e0d2a6f1c3b",
+    "content": { "type": "text", "text": "Here is the plan:\n" }
+  }
+}

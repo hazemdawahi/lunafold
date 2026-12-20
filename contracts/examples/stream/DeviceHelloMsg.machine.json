@@ -30,7 +30,7 @@
     "uid": 1000
   },
   "pathMode": "mirror",
-  "capabilities": ["acp"],
+  "capabilities": ["acp", "agent_mode"],
   "held": [],
   "heads": {}
 }

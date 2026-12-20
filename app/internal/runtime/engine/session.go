@@ -60,7 +60,18 @@ type session struct {
 	resumeFrom contract.ResumeFrom
 	lastHolder bool
 	stateSent  bool // a session.state of this epoch was acked (the continuation is consumed)
-	relOnce    sync.Once
+	// modeUpdates counts the current_mode_update notifications and modeNow is the mode of the latest
+	// one. modeWanted is the mode the owner picked under this lease (session.create,
+	// session.set_mode), or the mode the agent went to by itself since; it is set again on an agent
+	// that starts later. modeTail ends when the newest queued session.set_mode ended (mode.go).
+	modeUpdates int
+	modeNow     string
+	modeWanted  string
+	modeTail    chan struct{}
+	// startMu lets one caller at a time start the agent: a turn, a restart and a mode change can
+	// each find none running (ensureAgent).
+	startMu sync.Mutex
+	relOnce sync.Once
 	// sendMu orders session.state sends: each one reads the state current when its turn comes,
 	// so a send that waited (suspended lease, reconnect) never lands after a newer state.
 	sendMu sync.Mutex
@@ -197,8 +208,10 @@ func (s *session) resumeAgent(ctx context.Context) (*agentProc, error) {
 		return nil, err
 	}
 	for attempt := 0; ; attempt++ {
-		_, err := ap.acp.ResumeSession(ctx, s.id, s.cwdAbs)
+		res, err := ap.acp.ResumeSession(ctx, s.id, s.cwdAbs)
 		if err == nil {
+			s.noteModes(res)
+			s.reapplyMode(ctx, ap)
 			return ap, nil
 		}
 		if !isResourceNotFound(err) || attempt >= s.e.d.Timing.ResumeRetries {
@@ -230,8 +243,12 @@ func (s *session) resumeAgent(ctx context.Context) (*agentProc, error) {
 	}
 }
 
-// ensureAgent returns the running agent, resuming it after a crash or an earlier stop.
+// ensureAgent returns the running agent, resuming it after a crash or an earlier stop. A second
+// caller waits for a start under way (session/resume included) and gets that agent: two starts
+// would leave two agents on one session.
 func (s *session) ensureAgent(ctx context.Context) (*agentProc, error) {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
 	s.mu.Lock()
 	ap := s.agent
 	s.mu.Unlock()
@@ -339,7 +356,11 @@ type updateHead struct {
 
 // onUpdate relays one session/update: ephemeral, snapshot, continuation detection, cut-turn
 // paths, and the canonical current_mode_update (agents.md §2.4). It never blocks.
-func (s *session) onUpdate(u contract.AcpSessionUpdate) {
+func (s *session) onUpdate(u contract.AcpSessionUpdate) { s.update(u, "") }
+
+// update is onUpdate; modeKey is the event key of a current_mode_update the device made itself
+// after a session.set_mode ("" for the agent's own, keyed by the update).
+func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 	var h updateHead
 	_ = json.Unmarshal(u, &h)
 	now := s.e.now()
@@ -362,6 +383,13 @@ func (s *session) onUpdate(u contract.AcpSessionUpdate) {
 		}
 	case "current_mode_update":
 		s.snapshot.AgentModes = contract.Some(withCurrentMode(s.snapshot.AgentModes, h.CurrentModeID))
+		s.modeUpdates++
+		s.modeNow = h.CurrentModeID
+		if modeKey == "" && s.modeWanted != "" {
+			// The agent left the picked mode by itself (an approved plan ends plan mode): an agent
+			// that starts again is put into this mode, not back into the picked one.
+			s.modeWanted = h.CurrentModeID
+		}
 		snapChanged = true
 	case "usage_update":
 		s.lastUsage = json.RawMessage(u)
@@ -398,8 +426,18 @@ func (s *session) onUpdate(u contract.AcpSessionUpdate) {
 	s.mu.Unlock()
 	s.e.d.Events.Ephemeral(s.id, epoch, []contract.EphemeralEvent{{TS: now.UnixMilli(), Update: u}})
 	if h.SessionUpdate == "current_mode_update" {
-		ev := s.e.event(contract.ModeEventKey(u), &contract.AcpUpdateData{Update: u, Source: "runner"})
-		go func() { _ = s.e.emit(s.ctx, s.id, epoch, ev) }()
+		own := modeKey != ""
+		if !own {
+			modeKey = contract.ModeEventKey(u)
+		}
+		ev := s.e.event(modeKey, &contract.AcpUpdateData{Update: u, Source: "runner"})
+		if own {
+			// The record of a session.set_mode goes out before that change ends, so the records of
+			// two changes reach the router in their order (mode.go modeTurn).
+			_ = s.e.emit(s.ctx, s.id, epoch, ev)
+		} else {
+			go func() { _ = s.e.emit(s.ctx, s.id, epoch, ev) }()
+		}
 	}
 	if snapChanged && idle {
 		go s.sendState()

@@ -64,6 +64,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `POST /v1/sessions/{id}/prompt`, `DELETE /v1/sessions/{id}/queue/{promptId}` | owner | 10.6 |
 | `POST /v1/sessions/{id}/cancel`, `/bring-back`, `/retry` | owner; bring-back also the session's home laptop device (auth.md §4.3) | 10.7 |
 | `POST /v1/sessions/{id}/permissions/{requestId}`, `/elicitations/{requestId}` | owner (an `allow_*` answer for a session on a laptop: web step-up within `stepUpApproveMaxAgeMs`) | 10.8 |
+| `POST /v1/sessions/{id}/agent-mode` | owner (a mode that approves by itself, for a session a laptop runs: web step-up within `stepUpApproveMaxAgeMs`) | 10.9 |
 | `POST /share-target` | none | 11.4 |
 | `GET /v1/devices`, `POST /v1/devices`, `PATCH /v1/devices/{id}`, `DELETE /v1/devices/{id}`, `POST /v1/devices/{id}/rotate-token` | GET owner, device; POST admin; rotate: that device, or admin for a machine device (never web); PATCH owner; DELETE owner (web: step-up) | 12 |
 | `POST /v1/enrollment-codes` | admin | 12 |
@@ -184,7 +185,8 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 Codes that appear only inside events (`session.error`, `session.create_failed`) and statuses: `resume_failed`,
 `sync_timeout`, `agent_start_failed`, `agent_crashed`, `install_failed`, `create_failed`, `agent_auth_missing`,
 `agent_auth_failed` (the agent rejected its credential during a turn, modes.md §3.2), `mode_not_allowed` (a laptop
-refused an agent mode outside its `remoteSessionModes`, config.md §1). WebSocket-only codes: stream.md §11. Warning
+refused an agent mode outside its `remoteSessionModes`, config.md §1; also its `error` answer to `session.set_mode`,
+stream.md §5). WebSocket-only codes: stream.md §11. Warning
 codes (in `device.status` and `GET /v1/status` warnings, never HTTP errors): `invalid_name` (a local name the space
 cannot hold; details `{path, rule}` with `rule` a state.md §5 rule, `maxFileBytes`, or the error code the router
 answered), `git_locked`,
@@ -484,6 +486,41 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
   `requestedSchema` (required properties, types, enum/oneOf values; `422 invalid_request {field}`).
 - First answer wins (stream.md §10).
 
+### 10.9 Agent mode of a running session (D-143)
+
+`POST /v1/sessions/{id}/agent-mode` `{ "agentModeId": string (1–64) }` → `202 { "session": SessionSummary }`. The owner
+picks the agent's permission mode (ACP `session/set_mode`), not the deployment mode.
+
+- **Offered** when the session's `canSetAgentMode` is `true` (stream.md §7.1); otherwise `409 invalid_state {state}`:
+  a session a terminal runs (it keeps its own mode), one that is `paused`, in `error` or in a `handoff`, one whose
+  lease is being revoked, and one whose runner does not announce capability `agent_mode`.
+- `422 invalid_request {field: "agentModeId", reason}`: `format` (not a string of 1–64 characters), or `not_offered`
+  when the session's `agentModes.availableModes` is known and does not list the mode. A laptop's own list
+  (`remoteSessionModes`, config.md §1) is not known to the router: the laptop refuses there (below).
+- **Right**: owner, as for answering a permission request. A mode other than `ASK_FIRST_AGENT_MODES` (`default`,
+  `plan`: the agent asks before every change) for a session a laptop runs, or would run, needs a web step-up within
+  `stepUpApproveMaxAgeMs` (`403 step_up_required`, auth.md §4.4). A mode the router does not know counts as one that
+  approves by itself. The router keeps with the wish whether the request passed that check (a mode in which the
+  agent asks first, a step-up of that age, or an admin token): a wish that did not is never sent to a laptop (below).
+- **With a holder**: the router sends `session.set_mode` (stream.md §5). The holder's canonical
+  `current_mode_update` (key `mode:…`) comes ahead of its ack, and the ack sets `agentModeId`. A refusal ends the wish
+  and shows as a canonical `notice` with title `Mode not changed`; `agentModeId` keeps its value, or takes the mode
+  the agent went to instead.
+- **With no holder**: the wish is kept (`wantedAgentModeId`) and goes to the next holder, after its first
+  `session.state` and before the prompt. A grant to a holder that cannot take it (a `tui` lease, no `agent_mode`)
+  ends the wish. So does a grant to a laptop when the wish names a mode that approves by itself and was made without
+  the laptop's step-up (the session ran, or would have run, on the cloud machine then): moving a session does not
+  get around the step-up. The picker then shows the mode the agent is in.
+- **Until a reply starts in the mode**, the router sends it again to every new holder: an adapter resumes with the
+  mode of the last reply, not with one set after it. The wish ends when the router accepts a `turn.started` of an
+  epoch in which the mode was applied. It also ends when the agent leaves the mode by itself during a reply (an
+  approved plan ends plan mode): the holder's canonical `current_mode_update` with `source: runner` and another
+  mode, accepted while a turn runs in an epoch in which the mode was applied. No later holder is then put back into
+  the picked mode.
+- A later request replaces an earlier wish. The holder applies the changes in the order the router sent them, so two
+  picks in a row end in the second.
+- The route is not idempotent by key: sending the same mode again applies it again, with no other effect.
+
 ## 11. Web uploads, editing, open in app
 
 ### 11.1 Uploads (B2)
@@ -677,6 +714,7 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `POST /v1/sessions/{id}/cancel` | `{}` | `CancelResponse` |
 | `POST /v1/sessions/{id}/bring-back` | `BringBackRequest` | `202` `SessionActionResponse`; `200` `BringBackUnchangedResponse` |
 | `POST /v1/sessions/{id}/retry` | `{}` | `202` `SessionActionResponse` |
+| `POST /v1/sessions/{id}/agent-mode` | `SetAgentModeRequest` | `202` `SessionActionResponse` |
 | `POST /v1/sessions/{id}/permissions/{requestId}` | `PermissionAnswerRequest` | `AnswerResponse` |
 | `POST /v1/sessions/{id}/elicitations/{requestId}` | `ElicitationAnswerRequest` | `AnswerResponse` |
 | `GET /v1/devices` | — | `DevicesResponse` |

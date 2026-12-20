@@ -1,0 +1,21 @@
+{
+  "seq": 119,
+  "eventKey": "notice:r01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "type": "acp.update",
+  "ts": 1797431406000,
+  "contentHash": "cc38b90a38dcc48cf5e26e6099bdc9e45de1201dbb9720971f09a0dbe9170e92",
+  "data": {
+    "update": {
+      "sessionUpdate": "notice",
+      "severity": "warning",
+      "title": "Mode not changed",
+      "description": "This laptop does not take the mode \"bypassPermissions\" from the web. Its remoteSessionModes setting lists the modes it takes."
+    },
+    "source": "runner",
+    "promptId": null,
+    "recordUuid": null,
+    "truncated": null
+  },
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "epoch": 5
+}

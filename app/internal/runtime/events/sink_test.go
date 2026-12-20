@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -411,5 +413,170 @@ func TestEphemeralCoalescingCountersAndDrops(t *testing.T) {
 	s.Flush()
 	if len(testrouter.OfType[*contract.SessionEphemeralMsg](r)) != 3 {
 		t.Fatal("suspended events must be dropped")
+	}
+}
+
+// stream.md §8.6 (D-144): a live update dropped on the device is counted by reason, and the debug
+// log names the reason and the count at the 1st, 10th, 100th... drop: never the update's content.
+func TestEphemeralDropsAreCountedWithoutContent(t *testing.T) {
+	r := testrouter.New()
+	clock := fakes.NewClock(time.Unix(1_800_000_000, 0))
+	lm := leases.New(leases.Config{Router: r, Clock: clock})
+	lm.Grant(contract.Lease{SessionID: "s", Epoch: 1})
+	var logged strings.Builder
+	s := New(Config{Router: r, Leases: lm, Clock: clock, Logger: slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+	chunk := func(text string) contract.EphemeralEvent {
+		u, _ := json.Marshal(map[string]any{"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": map[string]any{"type": "text", "text": text}})
+		return contract.EphemeralEvent{TS: 1, Update: u}
+	}
+	if len(s.EphemeralDrops()) != 0 {
+		t.Fatalf("drops before any: %v", s.EphemeralDrops())
+	}
+	r.SetState(contract.ConnDisconnected)
+	for i := 0; i < 12; i++ {
+		s.Ephemeral("s", 1, []contract.EphemeralEvent{chunk("secret words of the reply")})
+	}
+	r.SetState(contract.ConnReady)
+	lm.SuspendAll()
+	s.Ephemeral("s", 1, []contract.EphemeralEvent{chunk("secret words of the reply"), chunk("more")})
+	got := s.EphemeralDrops()
+	if got[DropRouterNotReady] != 12 || got[DropLeaseSuspended] != 2 || len(got) != 2 {
+		t.Fatalf("drops %v", got)
+	}
+	out := logged.String()
+	if n := strings.Count(out, "live updates dropped"); n != 3 {
+		t.Fatalf("%d log lines, want 3 (router_not_ready at 1 and 10, lease_suspended at 2): %s", n, out)
+	}
+	for _, want := range []string{"reason=router_not_ready count=1 ", "reason=router_not_ready count=10 ", "reason=lease_suspended count=2 ", "sessionId=s"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("log misses %q: %s", want, out)
+		}
+	}
+	if strings.Contains(out, "secret") {
+		t.Fatalf("the log carries the update's text: %s", out)
+	}
+}
+
+// stream.md §8.6 (D-145): live text of a terminal's Claude carries the hook's message id, which a
+// viewer cannot match with the transcript. When the canonical agent_message_chunk with that text
+// goes out, the sink first sends terminal_message_end naming the canonical message, and it sends
+// no later chunk of that live message.
+func TestTerminalLiveTextEndsWithItsCanonicalMessage(t *testing.T) {
+	r := testrouter.New()
+	r.SetRespond(seqResponder())
+	clock := fakes.NewClock(time.Unix(1_800_000_000, 0))
+	lm := leases.New(leases.Config{Router: r, Clock: clock})
+	lm.Grant(contract.Lease{SessionID: "s", Epoch: 1})
+	s := New(Config{Router: r, Leases: lm, Clock: clock})
+	chunk := func(id, text string) contract.EphemeralEvent {
+		u, _ := json.Marshal(contract.TerminalLiveUpdate{SessionUpdate: contract.TerminalMessageChunk, MessageID: id, Content: &contract.TerminalText{Type: "text", Text: text}})
+		return contract.EphemeralEvent{TS: 1, Update: u}
+	}
+	canonical := func(key, messageID, text string) contract.CanonicalEventInput {
+		u, _ := json.Marshal(map[string]any{"sessionUpdate": "agent_message_chunk", "messageId": messageID, "content": map[string]any{"type": "text", "text": text}})
+		ev, err := contract.NewEvent(key, 1, &contract.AcpUpdateData{Update: u, Source: "transcript"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	s.Ephemeral("s", 1, []contract.EphemeralEvent{chunk("d1", "Here is the plan:\n"), chunk("d1", "1. read the code\n")})
+	s.Ephemeral("s", 1, []contract.EphemeralEvent{chunk("d2", "Done")})
+	// A canonical message with other text ends no live message.
+	if _, err := s.Canonical(context.Background(), "s", 1, []contract.CanonicalEventInput{canonical("msg:msg_0:0", "msg_0", "An older message")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Canonical(context.Background(), "s", 1, []contract.CanonicalEventInput{canonical("msg:msg_1:0", "msg_1", "Here is the plan:\n1. read the code\n2. fix it")}); err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	var ends []contract.TerminalLiveUpdate
+	for _, m := range r.Sent() {
+		switch m := m.(type) {
+		case *contract.SessionEventsMsg:
+			kinds = append(kinds, "canonical "+m.Events[0].EventKey)
+		case *contract.SessionEphemeralMsg:
+			for _, ev := range m.Events {
+				var u contract.TerminalLiveUpdate
+				_ = json.Unmarshal(ev.Update, &u)
+				kinds = append(kinds, u.SessionUpdate+" "+u.MessageID)
+				if u.SessionUpdate == contract.TerminalMessageEnd {
+					ends = append(ends, u)
+				}
+			}
+		}
+	}
+	want := []string{"canonical msg:msg_0:0", "terminal_message_chunk d1", "terminal_message_chunk d2", "terminal_message_end d1", "canonical msg:msg_1:0"}
+	if !slices.Equal(kinds, want) {
+		t.Fatalf("sent %v, want %v (the end goes out ahead of its canonical message)", kinds, want)
+	}
+	if len(ends) != 1 || ends[0].CanonicalMessageID != "msg_1" {
+		t.Fatalf("ends %+v", ends)
+	}
+	// The terminal lags behind the transcript: lines of the ended message that are shown later are not sent.
+	before := len(r.Sent())
+	s.Ephemeral("s", 1, []contract.EphemeralEvent{chunk("d1", "2. fix it"), chunk("d2", ".")})
+	s.Flush()
+	sent := r.Sent()[before:]
+	if len(sent) != 1 {
+		t.Fatalf("%d frames, want one", len(sent))
+	}
+	late := sent[0].(*contract.SessionEphemeralMsg)
+	if len(late.Events) != 1 || !strings.Contains(string(late.Events[0].Update), `"messageId":"d2"`) {
+		t.Fatalf("late events %s", late.Events[0].Update)
+	}
+}
+
+// The live terminal text is kept for the sessions that showed text last, termSessionsMax of them:
+// nothing tells the sink that a terminal session is over, so without a bound the text of messages
+// no canonical event ended would pile up for as long as the daemon runs.
+func TestTerminalLiveTextIsKeptForTheLatestSessionsOnly(t *testing.T) {
+	r := testrouter.New()
+	r.SetRespond(seqResponder())
+	clock := fakes.NewClock(time.Unix(1_800_000_000, 0))
+	s := New(Config{Router: r, Clock: clock})
+	chunk := func(text string) contract.EphemeralEvent {
+		u, _ := json.Marshal(contract.TerminalLiveUpdate{SessionUpdate: contract.TerminalMessageChunk, MessageID: "d1", Content: &contract.TerminalText{Type: "text", Text: text}})
+		return contract.EphemeralEvent{TS: 1, Update: u}
+	}
+	ends := func(sid string) int {
+		u, _ := json.Marshal(map[string]any{"sessionUpdate": "agent_message_chunk", "messageId": "msg_1", "content": map[string]any{"type": "text", "text": "Only line"}})
+		ev, err := contract.NewEvent("msg:msg_1:0", 1, &contract.AcpUpdateData{Update: u, Source: "transcript"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := len(r.Sent())
+		if _, err := s.Canonical(context.Background(), sid, 1, []contract.CanonicalEventInput{ev}); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, m := range r.Sent()[before:] {
+			if eph, ok := m.(*contract.SessionEphemeralMsg); ok && eph.SessionID == sid {
+				for _, e := range eph.Events {
+					if strings.Contains(string(e.Update), contract.TerminalMessageEnd) {
+						n++
+					}
+				}
+			}
+		}
+		return n
+	}
+	sid := func(i int) string { return "s" + strconv.Itoa(i) }
+	for i := 0; i <= termSessionsMax; i++ {
+		s.Ephemeral(sid(i), 1, []contract.EphemeralEvent{chunk("Only line\n")})
+	}
+	// s1 shows more text: it is not the one that goes when another session comes.
+	s.Ephemeral(sid(1), 1, []contract.EphemeralEvent{chunk("and more\n")})
+	s.Ephemeral(sid(termSessionsMax+1), 1, []contract.EphemeralEvent{chunk("Only line\n")})
+	if n := ends(sid(0)); n != 0 {
+		t.Fatalf("the oldest session's live text was kept: %d ends", n)
+	}
+	if n := ends(sid(2)); n != 0 {
+		t.Fatalf("the session that showed text longest ago was kept: %d ends", n)
+	}
+	for _, i := range []int{1, 3, termSessionsMax + 1} {
+		if n := ends(sid(i)); n != 1 {
+			t.Fatalf("session %d: %d ends, want 1", i, n)
+		}
 	}
 }

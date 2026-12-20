@@ -17,7 +17,7 @@ import (
 
 // HookEvents are the Claude Code hook events Lunafold installs (D-24, agents.md §4.1).
 var HookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "Stop",
-	"StopFailure", "Interrupt", "SessionEnd", "Notification"}
+	"StopFailure", "Interrupt", "SessionEnd", "Notification", "MessageDisplay"}
 
 const (
 	backupInfix  = ".lunafold-backup-"
@@ -28,7 +28,7 @@ const (
 // hookMatcher is the matcher of an event's group; "" for events without matchers.
 func hookMatcher(event string) string {
 	switch event {
-	case "UserPromptSubmit", "Stop", "Interrupt":
+	case "UserPromptSubmit", "Stop", "Interrupt", "MessageDisplay":
 		return ""
 	case "Notification":
 		return "permission_prompt"
@@ -40,7 +40,8 @@ func hookTimeoutS(event string) int {
 	switch event {
 	case "PermissionRequest":
 		return contract.HookPermissionTimeoutS
-	case "SessionEnd":
+	case "SessionEnd", "MessageDisplay":
+		// Claude Code waits for a MessageDisplay hook before it shows each batch of lines.
 		return 1
 	}
 	return 10

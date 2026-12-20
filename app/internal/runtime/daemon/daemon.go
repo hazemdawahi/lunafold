@@ -143,7 +143,7 @@ func (d *Daemon) build() error {
 		DeviceID: c.DeviceID, Token: d.currentToken, OnUnauthorized: d.reloadToken, Secrets: []string{d.token},
 		StateDir: o.Paths.StateDir, AgentLogDir: filepath.Join(o.Paths.LogDir, "agents"), Executable: exe, ConfigDir: cfgDir,
 		Profile: d.profile(), Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityTUIHooks,
-			contract.CapabilityWrapper, contract.CapabilitySleepEvents},
+			contract.CapabilityWrapper, contract.CapabilitySleepEvents, contract.CapabilityAgentMode},
 		Spaces: d.spaces, RemoteModes: config.RemoteModes(c), Overrides: overrides(c), Clock: clock, Logger: d.log,
 		HTTPClient: httpClient, Timing: o.Timing, TuneWS: o.TuneWS})
 	if err != nil {

@@ -93,8 +93,16 @@ export interface SessionRec {
   configOptions: unknown;
   /** Last cumulative `usage_update.cost.amount` seen (API spend deltas, modes.md §11). */
   costSeen: number;
-  /** Derived state, kept for change detection. */
-  derived: { state: SessionState; pausedReason: PausedReason | null; where: "laptop" | "cloud" | "none"; canSwitchToLaptop: boolean } | null;
+  /**
+   * files-api.md §10.9 (D-143): the mode the owner picked for the running session. `sent` in `epoch` waits for that
+   * holder's answer; `applied` there until a reply starts in it (its transcript then carries the mode); `skipped` when
+   * that holder was already letting the session go. Each new epoch sends it again, before any prompt. `laptopOk`: the
+   * request passed what a laptop asks for the mode (auth.md §4.4: a mode in which the agent asks first, or the
+   * step-up); a wish without it is not sent to a laptop. Absent in records written before it existed (none).
+   */
+  agentModeWish?: { agentModeId: string; at: number; epoch: number | null; state: "waiting" | "sent" | "applied" | "skipped"; laptopOk: boolean } | null;
+  /** Derived state, kept for change detection (`canSetAgentMode` is absent in records written before it existed). */
+  derived: { state: SessionState; pausedReason: PausedReason | null; where: "laptop" | "cloud" | "none"; canSwitchToLaptop: boolean; canSetAgentMode?: boolean } | null;
   /** Reason for the next grant, set by the revoke that moves the session (bring_back, return_to_laptop, mode_change, retry). */
   nextGrantReason: GrantReason | null;
   /**
@@ -218,6 +226,10 @@ export function summaryOf(s: SessionRec): SessionSummary {
   // Both are optional, absent when false (stream.md §7.1).
   if (d.canSwitchToLaptop === true) summary.canSwitchToLaptop = true;
   if (switchAtTurnEnd(s)) summary.switchAtTurnEnd = true;
+  if (d.canSetAgentMode === true) summary.canSetAgentMode = true;
+  // The picked mode shows until an agent runs in it (D-143).
+  const wish = s.agentModeWish ?? null;
+  if (wish !== null && wish.agentModeId !== s.agentModeId) summary.wantedAgentModeId = wish.agentModeId;
   return summary;
 }
 

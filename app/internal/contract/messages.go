@@ -33,6 +33,7 @@ const (
 	TypeSessionCreateFailed        = "session.create_failed"
 	TypeSessionPrompt              = "session.prompt"
 	TypeSessionCancel              = "session.cancel"
+	TypeSessionSetMode             = "session.set_mode"
 	TypeSessionPermissionResponse  = "session.permission_response"
 	TypeSessionElicitationResponse = "session.elicitation_response"
 	TypeSessionUploadRequest       = "session.upload_request"
@@ -131,6 +132,7 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeSessionCreateFailed:        func() Message { return new(SessionCreateFailedMsg) },
 		TypeSessionPrompt:              func() Message { return new(SessionPromptMsg) },
 		TypeSessionCancel:              func() Message { return new(SessionCancelMsg) },
+		TypeSessionSetMode:             func() Message { return new(SessionSetModeMsg) },
 		TypeSessionPermissionResponse:  func() Message { return new(SessionPermissionResponseMsg) },
 		TypeSessionElicitationResponse: func() Message { return new(SessionElicitationResponseMsg) },
 		TypeSessionUploadRequest:       func() Message { return new(SessionUploadRequestMsg) },
@@ -425,6 +427,15 @@ type SessionCancelMsg struct {
 	Reason    string `json:"reason"` // owner, bring_back, mode_change
 }
 
+// SessionSetModeMsg asks the holder to put the session's agent into AgentModeID (D-143). The holder
+// acks once the agent's own session/set_mode returned; an error answer refuses the mode.
+type SessionSetModeMsg struct {
+	Envelope
+	SessionID   string `json:"sessionId"`
+	Epoch       int64  `json:"epoch"`
+	AgentModeID string `json:"agentModeId"`
+}
+
 // SessionPermissionResponseMsg relays a permission answer.
 type SessionPermissionResponseMsg struct {
 	Envelope
@@ -599,6 +610,7 @@ func (*SessionCreateMsg) MsgType() string              { return TypeSessionCreat
 func (*SessionCreateFailedMsg) MsgType() string        { return TypeSessionCreateFailed }
 func (*SessionPromptMsg) MsgType() string              { return TypeSessionPrompt }
 func (*SessionCancelMsg) MsgType() string              { return TypeSessionCancel }
+func (*SessionSetModeMsg) MsgType() string             { return TypeSessionSetMode }
 func (*SessionPermissionResponseMsg) MsgType() string  { return TypeSessionPermissionResponse }
 func (*SessionElicitationResponseMsg) MsgType() string { return TypeSessionElicitationResponse }
 func (*SessionUploadRequestMsg) MsgType() string       { return TypeSessionUploadRequest }

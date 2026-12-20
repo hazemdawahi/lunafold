@@ -13,6 +13,9 @@ import (
 // maxHookInput bounds what `lunafold hook` reads from Claude Code (the control socket's limit).
 const maxHookInput = 16 << 20
 
+// hookDisplayBudget is how long `lunafold hook MessageDisplay` waits for the daemon (agents.md §4.3).
+const hookDisplayBudget = 200 * time.Millisecond
+
 func runHooks(ctx context.Context, e *Env, args []string) error {
 	if len(args) != 1 || (args[0] != "install" && args[0] != "uninstall") {
 		return usageError{"expected install or uninstall"}
@@ -64,6 +67,9 @@ func hookBudget(event string) time.Duration {
 		return time.Duration(contract.HookPermissionTimeoutS) * time.Second
 	case "SessionEnd":
 		return time.Duration(contract.HookSessionEndBudgetMs) * time.Millisecond
+	case "MessageDisplay":
+		// Claude Code shows each batch of lines only once this hook returned: the terminal must not wait.
+		return hookDisplayBudget
 	}
 	return 2 * time.Second
 }

@@ -2,6 +2,7 @@
 import {
   DEFAULTS,
   EPHEMERAL_SESSION_UPDATES,
+  TERMINAL_LIVE_UPDATES,
   type CanonicalEvent,
   type Continuation,
   type ErrorBody,
@@ -26,7 +27,8 @@ export interface Conn {
 
 const SID = /^[A-Za-z0-9._:-]{1,128}$/;
 const REQ = /^req_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
-const EPHEMERAL = new Set<string>(EPHEMERAL_SESSION_UPDATES);
+/** ACP updates relayed live, and Lunafold's own kinds for a terminal's live text (stream.md §8.6, D-145). */
+const EPHEMERAL = new Set<string>([...EPHEMERAL_SESSION_UPDATES, ...TERMINAL_LIVE_UPDATES]);
 const CONTINUATION_REASONS = new Set([
   "sleep",
   "lease_expired",
@@ -268,15 +270,47 @@ export function onEvents(ss: Sessions, c: Conn, m: Record<string, unknown>, at: 
   return { seqs, lastSeq: s.lastSeq };
 }
 
+/**
+ * Live frames this object dropped since it woke, by reason (stream.md §8.6, D-144): counts only, never a frame's
+ * content. They are dropped without an answer, so a session that shows no live text could not be told from one that
+ * sends none. A debug log line names the reason at the 1st, 10th, 100th... drop.
+ */
+const ephemeralDrops = new Map<string, number>();
+
+export function droppedEphemeral(): Record<string, number> {
+  return Object.fromEntries(ephemeralDrops);
+}
+
+function dropEphemeral(reason: string, sessionId: unknown, c: Conn): void {
+  const count = (ephemeralDrops.get(reason) ?? 0) + 1;
+  ephemeralDrops.set(reason, count);
+  if (!/^10*$/.test(String(count))) return;
+  console.debug(JSON.stringify({ level: "debug", msg: "session.ephemeral dropped", reason, count, sessionId: typeof sessionId === "string" ? sessionId.slice(0, 128) : null, deviceId: c.device.deviceId }));
+}
+
+/** Why a live frame of `epoch` is not the lease holder's (modes.md §5.3 for `session.ephemeral`); null when it is. */
+function notHolder(s: SessionRec, c: Conn, epoch: number): string | null {
+  if (epoch !== s.epoch) return "stale_epoch";
+  const l = s.lease;
+  if (l === null) return "no_lease";
+  if (l.holderDeviceId !== c.device.deviceId) return "not_holder";
+  if (l.status !== "active" && l.status !== "revoking") return "lease_not_active";
+  if (s.holderInstanceId !== null && s.holderInstanceId !== c.instanceId) return "other_instance";
+  return null;
+}
+
 export function onEphemeral(ss: Sessions, c: Conn, m: Record<string, unknown>, at: number): void {
   const id = m["sessionId"];
   const list = m["events"];
-  if (typeof id !== "string" || typeof m["epoch"] !== "number" || !Array.isArray(list) || list.length < 1 || list.length > 200) return;
+  if (typeof id !== "string" || typeof m["epoch"] !== "number" || !Array.isArray(list) || list.length < 1 || list.length > 200) return dropEphemeral("bad_frame", id, c);
   const s = ss.get(id);
-  if (s === null || s.request !== null || !fenced(s, c, m["epoch"], "ephemeral")) return;
+  if (s === null || s.request !== null) return dropEphemeral("unknown_session", id, c);
+  const why = notHolder(s, c, m["epoch"]);
+  if (why !== null) return dropEphemeral(why, id, c);
   const events = list.filter(
     (e) => isRecord(e) && Number.isSafeInteger(e["n"]) && Number.isSafeInteger(e["ts"]) && isRecord(e["update"]) && EPHEMERAL.has(String(e["update"]["sessionUpdate"])),
   );
+  if (events.length < list.length) dropEphemeral("bad_event", id, c);
   if (events.length > 0) ss.relayEphemeral(s, events, at);
 }
 
@@ -428,6 +462,17 @@ export function onAck(ss: Sessions, c: Conn, sent: OutMsg, at: number): FilesErr
       }
       return null;
     }
+    case "session.set_mode": {
+      // D-143: the holder acks once the agent's own set_mode returned, so the session is in that mode now.
+      const s = ss.get(String(sent["sessionId"]));
+      const w = s?.agentModeWish ?? null;
+      if (s === null || w === null || w.state !== "sent" || w.epoch !== sent["epoch"] || w.agentModeId !== sent["agentModeId"]) return null;
+      w.state = "applied";
+      if (s.lease?.epoch === w.epoch) s.agentModeId = w.agentModeId;
+      ss.touch(s, at);
+      ss.evaluate(s, at);
+      return null;
+    }
     default:
       return null;
   }
@@ -452,6 +497,16 @@ export function onRefused(ss: Sessions, c: Conn, sent: OutMsg, error: { code?: u
     if (s === null) return;
     ss.requeueDelivering(s, null, true);
     ss.touch(s, at);
+  } else if (sent.type === "session.set_mode") {
+    const s = ss.get(String(sent["sessionId"]));
+    const w = s?.agentModeWish ?? null;
+    if (s === null || w === null || w.state !== "sent" || w.epoch !== sent["epoch"] || w.agentModeId !== sent["agentModeId"]) return;
+    // `invalid_state`: the session was leaving that holder, so the wish goes to the next one. Any other answer refuses
+    // the mode (the holder said why in a notice, stream.md §5), and prompts are delivered again.
+    if (error.code === "invalid_state") w.state = "skipped";
+    else s.agentModeWish = null;
+    ss.touch(s, at);
+    ss.evaluate(s, at);
   } else if (sent.type === "session.upload_request") {
     const s = ss.get(String(sent["sessionId"]));
     if (s === null || s.stateSync !== "metadata") return;

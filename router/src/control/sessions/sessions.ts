@@ -252,7 +252,15 @@ export class Sessions {
     const where = this.deviceWhere(s.lease?.holderDeviceId ?? s.lastHolderDeviceId);
     // stream.md §7.1: "Switch to laptop" would move the staying session to its present home laptop now.
     const canSwitchToLaptop = s.errorReason === null && s.stickyPause === null && this.staysInCloud(s, at) && this.present(this.homeLaptop(s), at);
-    const out = (state: SessionState, pausedReason: PausedReason | null = null): Derived => ({ state, pausedReason, where, canSwitchToLaptop });
+    // stream.md §7.1 (D-143): only a session that is not moving, paused or in error can take a mode change.
+    const settled = new Set<SessionState>(["idle", "running", "awaiting_permission"]);
+    const out = (state: SessionState, pausedReason: PausedReason | null = null): Derived => ({
+      state,
+      pausedReason,
+      where,
+      canSwitchToLaptop,
+      canSetAgentMode: settled.has(state) && this.agentModeRunner(s, at) !== null,
+    });
     if (s.errorReason !== null) return out("error");
     if (this.needsRunner(s)) {
       if (s.stickyPause !== null) return out("paused", s.stickyPause);
@@ -263,6 +271,57 @@ export class Sessions {
     if (s.lease !== null && s.holderReported && s.holderState === "awaiting_permission") return out("awaiting_permission");
     if (s.lease !== null && s.holderReported && s.holderState === "running") return out("running");
     return out("idle");
+  }
+
+  // -- agent mode of a running session (files-api.md §10.9, D-143) ------------------------------
+
+  /**
+   * The device that would apply a mode change: the `acp` holder once it reported in this epoch, or with no lease the
+   * runner the session would get. Null when none can: a terminal owns its own mode, a lease that is moving takes no
+   * work, and a device without `agent_mode` (an older daemon) is never asked.
+   */
+  agentModeRunner(s: SessionRec, at: number): StoredDevice | null {
+    if (s.request !== null || s.errorReason !== null || s.stickyPause !== null) return null;
+    const l = s.lease;
+    let d: StoredDevice | null;
+    if (l !== null) {
+      if (l.kind !== "acp" || l.status !== "active" || l.revoke !== null || !s.holderReported) return null;
+      d = this.host.devices.get(l.holderDeviceId);
+    } else {
+      if (this.needsRunner(s)) return null;
+      const want = this.desired(s, at);
+      if (want.kind !== "device" || this.grantKind(s, want.device) === "tui") return null;
+      d = want.device;
+    }
+    return d !== null && d.capabilities.includes("agent_mode") ? d : null;
+  }
+
+  /** A `session.set_mode` of this epoch waits for the holder's answer: the next prompt must run in the new mode. */
+  private agentModeInFlight(s: SessionRec): boolean {
+    const w = s.agentModeWish ?? null;
+    return w !== null && s.lease !== null && w.state === "sent" && w.epoch === s.lease.epoch;
+  }
+
+  /**
+   * Sends the owner's mode to the holder once per epoch, after its first `session.state` and before any prompt. A
+   * holder that cannot take it (a terminal, a device without `agent_mode`) ends the wish: nothing would apply it there.
+   * So does a laptop when the wish was made without the step-up a laptop asks for the mode (the session ran, or would
+   * have run, on the cloud machine then): moving the session must not get around that step-up (auth.md §4.4).
+   */
+  private sendAgentMode(s: SessionRec, at: number): void {
+    const w = s.agentModeWish ?? null;
+    const l = s.lease;
+    if (w === null || l === null || l.status !== "active" || l.revoke !== null || !s.holderReported || w.epoch === l.epoch) return;
+    const holder = this.host.devices.get(l.holderDeviceId);
+    if (l.kind !== "acp" || holder?.capabilities.includes("agent_mode") !== true || (holder.kind === "laptop" && w.laptopOk !== true)) {
+      s.agentModeWish = null;
+      this.touch(s, at);
+      return;
+    }
+    w.epoch = l.epoch;
+    w.state = "sent";
+    this.host.hub.push(l.holderDeviceId, { type: "session.set_mode", sessionId: s.sessionId, epoch: l.epoch, agentModeId: w.agentModeId });
+    this.touch(s, at);
   }
 
   /** Current heads as a ResumeFrom (modes.md §5.2 step 1). */
@@ -330,6 +389,8 @@ export class Sessions {
         const turnId = String(d["turnId"] ?? "");
         const promptId = typeof d["promptId"] === "string" ? d["promptId"] : null;
         s.currentTurn = { turnId, startedAt: e.ts, promptId };
+        // D-143: a reply started in the picked mode, so the transcript carries it from here on.
+        if (s.agentModeWish?.state === "applied" && s.agentModeWish.epoch === e.epoch) s.agentModeWish = null;
         if (promptId !== null) {
           const i = s.queue.findIndex((q) => q.promptId === promptId);
           if (i >= 0) {
@@ -368,9 +429,17 @@ export class Sessions {
         s.errorMessage = typeof err?.message === "string" ? err.message.slice(0, 1000) : null;
         break;
       }
-      case "acp.update":
-        this.applyUpdate(s, d["update"] as Record<string, unknown>, e.deviceId, at);
+      case "acp.update": {
+        const u = d["update"] as Record<string, unknown>;
+        this.applyUpdate(s, u, e.deviceId, at);
+        // D-143: the agent left the picked mode by itself during a reply (an approved plan ends plan mode), so the
+        // wish is over and no later holder is put back into it. Only what the runner saw live counts: a transcript
+        // record of an earlier change can arrive late, and with no reply running an agent changes no mode.
+        const w = s.agentModeWish ?? null;
+        const own = u["sessionUpdate"] === "current_mode_update" && typeof u["currentModeId"] === "string" && d["source"] === "runner";
+        if (w !== null && own && w.state === "applied" && w.epoch === e.epoch && s.currentTurn !== null && u["currentModeId"] !== w.agentModeId) s.agentModeWish = null;
         break;
+      }
       default:
         break;
     }
@@ -618,6 +687,7 @@ export class Sessions {
     const l = s.lease;
     if (l === null || l.status !== "active" || l.revoke !== null || !s.holderReported || s.holderState !== "idle") return;
     if (l.kind === "tui" && !this.injects(s, l.holderDeviceId)) return;
+    if (this.agentModeInFlight(s)) return;
     if (s.queue.some((q) => q.state === "delivering")) return;
     const q = s.queue.find((x) => x.state === "queued");
     if (q === undefined) return;
@@ -672,6 +742,7 @@ export class Sessions {
         return;
       }
     }
+    this.sendAgentMode(s, at);
     if (s.uploadRequested === true && !this.needsRunner(s)) {
       s.uploadRequested = false;
       this.store.save(s);
@@ -855,7 +926,8 @@ export class Sessions {
         s.derived.state !== d.state ||
         s.derived.pausedReason !== d.pausedReason ||
         s.derived.where !== d.where ||
-        s.derived.canSwitchToLaptop !== d.canSwitchToLaptop;
+        s.derived.canSwitchToLaptop !== d.canSwitchToLaptop ||
+        (s.derived.canSetAgentMode ?? false) !== d.canSetAgentMode;
       if (changed) {
         s.derived = d;
         this.store.save(s);

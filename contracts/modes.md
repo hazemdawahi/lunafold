@@ -387,9 +387,11 @@ takes a lease the router did not give it. Kind switches follow §5.2 item 7.
   unwrapped terminal there (the agent's session file names a live pid), it registers the session again with `attached
   {kind: tui, wrapped: false, pid}` (`session.register`), then releases with the granted continuation; the router then
   derives `paused(open_in_stale_terminal)` (§3.2, §4) instead of granting the laptop again.
-- **Remote modes** (SEC-6): a laptop refuses `session.create` or `session/set_mode` with an `agentModeId` outside its
-  `remoteSessionModes` (config.md §1) with `session.create_failed {code: mode_not_allowed}` or a `notice`. The web page cannot
-  read that setting: it offers the agent default plus `DEFAULT_REMOTE_SESSION_MODES` and shows the device's refusal.
+- **Remote modes** (SEC-6): a laptop refuses `session.create` and `session.set_mode` (stream.md §5) with an
+  `agentModeId` outside its `remoteSessionModes` (config.md §1): `session.create_failed {code: mode_not_allowed}`, and
+  for `session.set_mode` the answer `error mode_not_allowed` after a canonical `notice` with title `Mode not changed`
+  (D-143). The web page cannot read that setting: it offers the agent default plus `DEFAULT_REMOTE_SESSION_MODES` and
+  shows the device's refusal. The machine has no such list: the agent's own `availableModes` bound it there.
 
 ## 7. Prompt queue
 
@@ -399,7 +401,8 @@ takes a lease the router did not give it. Kind switches follow §5.2 item 7.
   unless the attached wrapper has capability `prompt_injection` (COULD; delivered through the wrapper).
 - **Delivery**: the router sends `session.prompt` for the head of the queue when the session has an `active` lease of kind
   `acp` (a `tui` lease only when the attached wrapper has `prompt_injection`), the
-  holder reported `idle` in the current epoch, there is no pending revoke, and the holder is the desired runner. The
+  holder reported `idle` in the current epoch, there is no pending revoke, no `session.set_mode` of the epoch waits
+  for its answer (files-api.md §10.9: the prompt runs in the picked mode), and the holder is the desired runner. The
   entry becomes `delivering`; the holder's ack sets `deliveredEpoch` and `deliveredAt`. The entry leaves the queue
   only when the router accepts a canonical `turn.started` carrying its `promptId` (CR-3). No ack within
   `promptDeliveryAckTimeoutMs` (or the socket closes) → back to `queued`, delivered again (at-least-once; holders dedupe

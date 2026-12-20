@@ -69,8 +69,17 @@ func (s *Sync) syncLocalSession(ctx context.Context, ls contract.LocalSession, s
 // may still lag the previous holder's release flush. So a background pass neither uploads the copy
 // nor sends its events; taken for the whole transcript, the copy would retract the previous holder's
 // last events as never stored.
+//
+// A lease right after this device's own needs no preparation (D-146): epochs count every grant,
+// so with its copy the basis under epoch-1 no other device held the session between the two, and
+// the copy still is the basis. The same holds for the first lease of a session this device
+// uploaded as its registering device: no other device wrote before epoch 1. Such a lease is one
+// the device took itself with lease.request (a terminal opened on the session its agent ran, a
+// terminal's next prompt after a sleep), which nothing prepares: waiting, the terminal's messages
+// left the device only when it closed.
 func (s *Sync) awaitsPreparation(sid string, epoch int64) bool {
-	if s.session(sid).PreparedEpoch == epoch {
+	r := s.session(sid)
+	if p := r.PreparedEpoch; p == epoch || (p > 0 && p == epoch-1) || (epoch == 1 && r.Registered) {
 		return false
 	}
 	_, stored := s.remote[transcriptLP(sid)]
@@ -177,6 +186,11 @@ func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope
 		return err
 	}
 	s.setPending(0, s.pendingDn)
+	if epoch == 0 {
+		// Only the device whose registration created the session writes before its first lease
+		// (modes.md §5.3 rule c): its copy is the basis under that lease too (awaitsPreparation).
+		r.Registered = true
+	}
 	if scope == scopeFull && lazyBudget == 0 {
 		r.StateSync = contract.StateSyncFull
 	} else if scope != "" && r.StateSync != contract.StateSyncFull {

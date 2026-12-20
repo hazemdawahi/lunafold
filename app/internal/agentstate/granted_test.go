@@ -8,6 +8,85 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
+// A device that takes the lease again right after its own drives the session from its copy at
+// once (handoff.md §2.2, D-146). A terminal opened on the session this laptop's agent ran, and a
+// terminal's next prompt after a sleep, take the lease with lease.request, so nothing prepares the
+// session. Epochs count every grant: with the epoch before its own too, no other device held the
+// session between them, and its copy is still the stored transcript's basis. Waiting here, the
+// terminal's messages reached the phone only when the terminal closed.
+func TestALeaseRightAfterTheDevicesOwnNeedsNoPreparation(t *testing.T) {
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+	w.storage.SetSessionLease(sid, 2, laptopID, "", "")
+	lap.leases.Grant(sid, 2)
+	lap.writeTranscript(t, prompt(t, "u1", lap.space, 1, "build it"), reply(t, "a1", "msg_1", lap.space, 2, text("building")))
+	lap.run(t) // nothing is stored yet: this pass uploads the copy, which is the basis under epoch 2
+	lap.leases.Release(sid)
+
+	// the terminal opens the session: lease.request gives epoch 3, and no PrepareSession follows
+	w.storage.SetSessionLease(sid, 3, laptopID, laptopID, "")
+	lap.leases.Grant(sid, 3)
+	stored, _ := w.storage.Entry(ns, transcriptLP)
+	before := len(w.events.Stored(sid))
+	lap.appendTranscript(t, reply(t, "a2", "msg_2", lap.space, 3, text("shipped")))
+	lap.run(t)
+	if e, _ := w.storage.Entry(ns, transcriptLP); e.Version <= stored.Version {
+		t.Fatalf("the terminal's lines were not committed while it holds the lease: still v%d", e.Version)
+	}
+	evs := w.events.Stored(sid)
+	if len(evs) <= before || evs[len(evs)-1].Epoch != 3 {
+		t.Fatalf("no event of the terminal's message under epoch 3: %v", eventKeys(evs[before:]))
+	}
+	if r := retracts(t, evs); len(r) != 0 {
+		t.Fatalf("retracts = %+v", r)
+	}
+
+	// Two epochs later (another device, or a grant that was withdrawn, took the one between) the
+	// copy may lag: the session waits for its preparation as before.
+	lap.leases.Release(sid)
+	w.storage.SetSessionLease(sid, 5, laptopID, laptopID, "")
+	lap.leases.Grant(sid, 5)
+	stored, _ = w.storage.Entry(ns, transcriptLP)
+	lap.appendTranscript(t, reply(t, "a3", "msg_3", lap.space, 4, text("later")))
+	lap.run(t)
+	if e, _ := w.storage.Entry(ns, transcriptLP); e.Version != stored.Version {
+		t.Fatalf("committed before the preparation: v%d → v%d", stored.Version, e.Version)
+	}
+}
+
+// The same holds for the first lease ever of a session this device registered and uploaded before
+// any lease (a terminal session whose first prompt got no lease in time, or one found on disk):
+// only the registering device writes at epoch 0 (modes.md §5.3 rule c), so under epoch 1 its copy
+// is still the basis.
+func TestTheFirstLeaseOfARegisteredSessionNeedsNoPreparation(t *testing.T) {
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+	w.storage.SetSessionLease(sid, 0, "", "", laptopID)
+	lap.leases.SetRegistrar(sid, true)
+	lap.writeTranscript(t, prompt(t, "u1", lap.space, 1, "build it"), reply(t, "a1", "msg_1", lap.space, 2, text("building")))
+	lap.run(t)
+	stored, ok := w.storage.Entry(ns, transcriptLP)
+	if !ok {
+		t.Fatal("the registering device did not upload the transcript")
+	}
+
+	// the terminal's next prompt takes the first lease of the session
+	w.storage.SetSessionLease(sid, 1, laptopID, "", "")
+	lap.leases.Grant(sid, 1)
+	lap.leases.SetRegistrar(sid, false)
+	lap.appendTranscript(t, reply(t, "a2", "msg_2", lap.space, 3, text("shipped")))
+	lap.run(t)
+	if e, _ := w.storage.Entry(ns, transcriptLP); e.Version <= stored.Version {
+		t.Fatalf("the terminal's lines were not committed while it holds the lease: still v%d", e.Version)
+	}
+	if evs := w.events.Stored(sid); len(evs) == 0 || evs[len(evs)-1].Epoch != 1 {
+		t.Fatalf("no event under epoch 1: %v", eventKeys(evs))
+	}
+	if r := retracts(t, w.events.Stored(sid)); len(r) != 0 {
+		t.Fatalf("retracts = %+v", r)
+	}
+}
+
 // A device granted a session does not drive it from its local transcript before PrepareSession made
 // that transcript current (handoff.md §2.2 A2–A3). A background pass between the grant and the
 // preparation would take the copy it materialized earlier for the whole transcript and retract the

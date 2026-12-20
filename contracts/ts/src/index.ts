@@ -1413,7 +1413,8 @@ export type TurnEndReason =
   | "handoff"
   | "lease_lost"
   | "unknown";
-export type Capability = "acp" | "tui_hooks" | "wrapper" | "prompt_injection" | "sleep_events";
+/** `agent_mode`: the device applies `session.set_mode` (D-143); the router asks no other device. */
+export type Capability = "acp" | "tui_hooks" | "wrapper" | "prompt_injection" | "sleep_events" | "agent_mode";
 /** `hello.setup` of a machine: `running` until the runner's start-up set-up has ended (machine.md §1.5, D-133). */
 export type SetupState = "running" | "done";
 /** `sessions`, `status` or `files:<namespace>`. */
@@ -1527,6 +1528,10 @@ export interface SessionSummary {
   canSwitchToLaptop?: boolean;
   /** True while a move to the laptop waits for the running reply to end (a pending `turn_end` revoke, reason `bring_back` or `return_to_laptop`); absent means false. */
   switchAtTurnEnd?: boolean;
+  /** True when `POST /v1/sessions/{id}/agent-mode` would be taken now (files-api.md §10.9, D-143); absent means false. */
+  canSetAgentMode?: boolean;
+  /** The mode the owner picked that no agent runs in yet: it goes to the session's next runner before the prompt (D-143); absent means none. */
+  wantedAgentModeId?: string;
 }
 export interface PendingPermission {
   requestId: PermissionRequestId;
@@ -1753,6 +1758,8 @@ export type SessionCancelMsg = Acked<"session.cancel"> & {
   epoch: number;
   reason: "owner" | "bring_back" | "mode_change";
 };
+/** Router → holder: put the session's agent into `agentModeId`; acked once the agent's own `session/set_mode` returned (D-143). */
+export type SessionSetModeMsg = Acked<"session.set_mode"> & { sessionId: SessionId; epoch: number; agentModeId: string };
 export type SessionPermissionResponseMsg = Acked<"session.permission_response"> & {
   sessionId: SessionId;
   epoch: number;
@@ -1873,6 +1880,7 @@ export const MESSAGE_TYPES = {
   SessionCreateFailedMsg: "session.create_failed",
   SessionPromptMsg: "session.prompt",
   SessionCancelMsg: "session.cancel",
+  SessionSetModeMsg: "session.set_mode",
   SessionPermissionResponseMsg: "session.permission_response",
   SessionElicitationResponseMsg: "session.elicitation_response",
   SessionUploadRequestMsg: "session.upload_request",
@@ -1928,6 +1936,7 @@ export type RouterToDeviceMsg =
   | SessionCreateMsg
   | SessionPromptMsg
   | SessionCancelMsg
+  | SessionSetModeMsg
   | SessionPermissionResponseMsg
   | SessionElicitationResponseMsg
   | SessionUploadRequestMsg
@@ -2098,10 +2107,20 @@ export type EventCore = {
 /** What a holder sends in `session.events`; the router stamps seq, deviceId and epoch. */
 export type CanonicalEventInput = EventCore;
 export type CanonicalEvent = EventCore & { seq: number; deviceId: DeviceOrRouterId; epoch: Epoch };
+/**
+ * Live text of a message that a terminal's Claude shows, from its MessageDisplay hook (stream.md §8.6, D-145). These
+ * kinds are Lunafold's, not ACP's: a viewer that does not know them ignores them.
+ */
+export const TERMINAL_LIVE_UPDATES = ["terminal_message_chunk", "terminal_message_end"] as const;
+export type TerminalLiveUpdate =
+  /** Appends `content.text` to the live message `messageId` (the hook's id, not the transcript's). */
+  | { sessionUpdate: "terminal_message_chunk"; messageId: string; content: { type: "text"; text: string } }
+  /** The canonical `agent_message_chunk` whose `messageId` is `canonicalMessageId` carries the live message. */
+  | { sessionUpdate: "terminal_message_end"; messageId: string; canonicalMessageId: string };
 export interface EphemeralEvent {
   n: number;
   ts: TimestampMs;
-  update: EphemeralSessionUpdate;
+  update: EphemeralSessionUpdate | TerminalLiveUpdate;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2281,6 +2300,17 @@ export interface BringBackRequest {
 export interface BringBackUnchangedResponse {
   changed: false;
 }
+/** `POST /v1/sessions/{id}/agent-mode` body (files-api.md §10.9, D-143); the answer is a SessionActionResponse. */
+export interface SetAgentModeRequest {
+  agentModeId: string;
+}
+/**
+ * Agent modes in which the agent asks before every change. A change to any other mode of a session a laptop runs needs
+ * a web step-up within `stepUpApproveMaxAgeMs`, like an `allow_*` answer there (auth.md §4.4, D-143).
+ */
+export const ASK_FIRST_AGENT_MODES = ["default", "plan"] as const;
+/** Title of the canonical notice a holder sends when it refuses a `session.set_mode` (stream.md §5). */
+export const MODE_NOT_CHANGED_TITLE = "Mode not changed";
 export interface SelectedOutcome {
   outcome: "selected";
   optionId: string;

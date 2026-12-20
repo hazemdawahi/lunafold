@@ -31,7 +31,7 @@ limit used anywhere in Lunafold is defined in **§9 Defaults** and nowhere else;
 | `plan` | string | yes | `free` \| `paid` | Cloudflare Workers plan; selects plan caps (§9). |
 | `logLevel` | string | no | `debug` \| `info` \| `warn` \| `error`; default `info` | |
 | `hooks.installed` | boolean | no | | Set by `lunafold hooks install`. |
-| `remoteSessionModes` | array of string | no | agent mode ids; default `DEFAULT_REMOTE_SESSION_MODES` = `["default", "acceptEdits", "plan"]` | Modes this laptop accepts for sessions created or prompted from the web; other modes → `session.error {mode_not_allowed}` (SEC-6). Changed only on the laptop. |
+| `remoteSessionModes` | array of string | no | agent mode ids; default `DEFAULT_REMOTE_SESSION_MODES` = `["default", "acceptEdits", "plan"]` | Modes this laptop takes for sessions created or switched from the web (`session.create`, `session.set_mode`); other modes are refused with `mode_not_allowed` (modes.md §6, SEC-6). Changed only on the laptop. |
 | `overrides` | object | no | keys = defaults names from §9 marked "laptop-overridable" | Local overrides; unknown keys ignored with a warning. |
 
 Other files in `~/.lunafold/` (all 0600 unless noted):

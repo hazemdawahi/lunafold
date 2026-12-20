@@ -26,6 +26,7 @@ func (e *Engine) register() {
 	handle(e, contract.TypeLeaseLost, e.onLost)
 	handle(e, contract.TypeSessionPrompt, e.onPrompt)
 	handle(e, contract.TypeSessionCancel, e.onCancel)
+	handle(e, contract.TypeSessionSetMode, e.onSetMode)
 	handle(e, contract.TypeSessionPermissionResponse, e.onPermissionResponse)
 	handle(e, contract.TypeSessionElicitationResponse, e.onElicitationResponse)
 	handle(e, contract.TypeSessionCreate, e.onCreate)

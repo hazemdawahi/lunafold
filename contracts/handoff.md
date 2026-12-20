@@ -55,7 +55,14 @@ copies (state.md §8.2).
 Until A2–A3 are done for the granted epoch, the device's background agent-state sync neither commits the session's
 state nor sends its events, unless nothing of the session is stored yet (a session it created): its local copy may
 still lag the previous holder's release flush, and driving the session from it would retract the events of turns it
-has not materialized yet.
+has not materialized yet. A lease right after the device's own needs no A2–A3 (D-146): when the device's copy was the
+stored transcript's basis under epoch E′−1, no other device held the session between the two (every grant takes the
+next epoch), so the copy still is the basis and the background sync commits and sends at once. The same holds for the
+first lease (epoch 1) of a session the device uploaded as its registering device (modes.md §5.3 rule c). These are the
+leases a device takes itself with `lease.request` (modes.md §6), which no A-step prepares: a terminal opened on a
+session the laptop's agent ran, a terminal's next prompt after a sleep. A requested lease that follows another
+device's epoch still waits, until its release flush: A2 needs the stored heads, which the answer to `lease.request`
+does not carry.
 
 ### 2.3 What each side must have synced
 
@@ -259,6 +266,7 @@ suspends its leases until that confirmation (modes.md §5.5).
 | Aspect | ACP session (daemon or machine runs the agent) | TUI session (user's terminal `claude` on the laptop) |
 |---|---|---|
 | Turn state | ACP: `session/prompt` in flight → `running`; open permission/elicitation → `awaiting_permission`; result → `idle` | hooks: `UserPromptSubmit` → `running`; `PermissionRequest` → `awaiting_permission`; `Stop`/`StopFailure`/`Interrupt` → `idle`; wait for the final assistant record in the transcript before declaring idle (agents.md §3.4) |
+| Live text | ACP `session/update` chunks as the agent writes (stream.md §8.6) | whole lines as the terminal shows them, from Claude Code's `MessageDisplay` hook (`terminal_message_chunk`, stream.md §8.6, D-145); thoughts, tool calls and tool results show when their transcript record is complete |
 | Cut a turn | `session/cancel` | wrapped: the wrapper sends the TUI an interrupt (ESC) and waits up to `acpCancelWaitMs` for `Interrupt`/`Stop`; unwrapped: cannot be interrupted, the guard denies further tool calls (agents.md §4.4) and the daemon releases with `turnState: mid_turn` |
 | Sleep | process stopped (R3) | the terminal process freezes with the laptop; on wake it is stale |
 | After the session moved away | no terminal | wrapped: banner `lease_lost` (it names the device that took the session, none in laptop mode, D-128); a session that stays on the cloud machine (modes.md §4.1): `stop {reason: in_cloud, busy?}` and the terminal asks whether to switch it here (agents.md §4.5, config.md §3); unwrapped: hook guard blocks prompts and tools with "exit and run `lunafold claude --resume <id>`" |
