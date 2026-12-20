@@ -90,7 +90,15 @@ type runner struct {
 	built     agentPaths // the agent paths the current node's adapter was built with
 	toolWarns []contract.Warning
 	treeWarns []contract.Warning // trees_not_persistent (mountTrees)
+	// moving is closed when file sync has moved to new space folders (restartSync); nil when no move runs. moveMu
+	// orders the moves; fatal ends serve when file sync could not move (D-337).
+	moving chan struct{}
+	moveMu sync.Mutex
+	fatal  chan error
 }
+
+// moveWaitMax bounds how long a grant waits for file sync to move to new space folders.
+const moveWaitMax = 3 * time.Minute
 
 // agentPaths are the paths the agent adapter and agent state are built for.
 type agentPaths struct{ home, configDir, tmpRoot string }
@@ -101,7 +109,7 @@ func agentPathsOf(p contract.PathProfile) agentPaths {
 
 // Run is `lunafold runner`: it returns nil after SIGTERM/SIGINT (ctx) or an acked idle exit.
 func Run(ctx context.Context, o Options) error {
-	r := &runner{o: o, env: o.Env, data: o.Env.Data, clock: o.Clock, log: o.Logger, rebuild: make(chan struct{}, 1)}
+	r := &runner{o: o, env: o.Env, data: o.Env.Data, clock: o.Clock, log: o.Logger, rebuild: make(chan struct{}, 1), fatal: make(chan error, 1)}
 	if r.clock == nil {
 		r.clock = contract.SystemClock
 	}
@@ -362,7 +370,7 @@ func (r *runner) build(tok *tokens) error {
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
 		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode}, Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
-		SpaceCheck: func(id string) error { return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
+		SpaceCheck: func(id string) error { r.waitMove(); return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
 		Clock: r.clock, Logger: r.log, HTTPClient: o.HTTPClient, Timing: o.Timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
@@ -493,9 +501,13 @@ func (r *runner) acceptWelcome(n *node.Node, w contract.DeviceWelcomeMsg) bool {
 	if same {
 		restart := r.changed && r.syncedUp
 		r.changed = false
+		var moved chan struct{}
+		if restart {
+			moved = r.startMove()
+		}
 		r.mu.Unlock()
 		if restart {
-			go r.restartSync()
+			go r.restartSync(next.Profile, mode, moved, false)
 		}
 		return true
 	}
@@ -503,6 +515,17 @@ func (r *runner) acceptWelcome(n *node.Node, w contract.DeviceWelcomeMsg) bool {
 	rebuild := agentPathsOf(next.Profile) != r.built
 	if rebuild {
 		r.cur = nil
+	}
+	if r.syncedUp && !rebuild {
+		// D-337: after set-up the move runs on this connection, with the old profile in effect until the sessions of
+		// the moved spaces are released; then the new profile goes into effect and the runner reconnects with it.
+		// Grants wait for the move from now on.
+		r.changed = false
+		moved := r.startMove()
+		r.mu.Unlock()
+		r.log.Info("machine paths changed; moving file sync", "pathMode", string(mode), "spaces", len(next.Spaces))
+		go r.restartSync(next.Profile, mode, moved, true)
+		return true
 	}
 	r.mu.Unlock()
 	if rebuild {
@@ -521,13 +544,63 @@ func (r *runner) acceptWelcome(n *node.Node, w contract.DeviceWelcomeMsg) bool {
 	return false
 }
 
-func (r *runner) restartSync() {
+// startMove opens a move of file sync (restartSync): from now on a grant waits at its space check until moved is
+// closed. Called with r.mu held.
+func (r *runner) startMove() chan struct{} {
+	moved := make(chan struct{})
+	r.moving = moved
+	return moved
+}
+
+// restartSync moves file sync to the layout of the last welcome, whose profile is profile (D-337): Node.RestartSync
+// releases the sessions of the moved spaces with the old profile in effect, commits what is left in their old
+// folders, puts the new profile into effect and starts file sync on the new folders; then, with reconnect, the runner
+// reconnects so that its hello carries the new profile (IM-11). Until moved is closed a grant waits at its space check
+// (waitMove), so no session starts in a new folder before file sync is there. When file sync does not start again the
+// runner stops, and the provider starts it again with the new paths (welcome.json): a runner without file sync must
+// not go on looking healthy.
+func (r *runner) restartSync(profile contract.PathProfile, mode contract.PathMode, moved chan struct{}, reconnect bool) {
+	r.moveMu.Lock()
+	defer r.moveMu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		if r.moving == moved {
+			r.moving = nil
+		}
+		r.mu.Unlock()
+		close(moved)
+	}()
 	if err := makeDirs(r.layoutNow(), r.pathRoot(), r.owner()); err != nil {
 		r.log.Error("mirror paths not created", "error", logsafe.Err(err))
 		r.log.Debug("mirror paths not created", "error", err.Error())
 	}
-	if err := r.n.RestartSync(context.Background()); err != nil {
-		r.log.Error("file sync did not restart", "code", string(contract.CodeOf(err)))
+	if err := r.n.RestartSync(context.Background(), profile, &mode); err != nil {
+		r.log.Error("file sync did not restart; the runner stops so that it starts again with the new paths", "code", string(contract.CodeOf(err)))
+		select {
+		case r.fatal <- fmt.Errorf("runner: file sync did not restart: %w", err):
+		default:
+		}
+		return
+	}
+	r.log.Info("file sync moved to the new paths", "spaces", len(r.layoutNow().Spaces))
+	if reconnect {
+		r.n.WS.Reconnect()
+	}
+}
+
+// waitMove holds a grant while file sync moves to new space folders (restartSync), at most moveWaitMax.
+func (r *runner) waitMove() {
+	r.mu.Lock()
+	moving := r.moving
+	r.mu.Unlock()
+	if moving == nil {
+		return
+	}
+	t := r.clock.NewTimer(moveWaitMax)
+	defer t.Stop()
+	select {
+	case <-moving:
+	case <-t.C():
 	}
 }
 

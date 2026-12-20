@@ -203,6 +203,9 @@ type Node struct {
 	syncing  bool
 	// agentStop ends the AgentStateSync loop StartSync started.
 	agentStop context.CancelFunc
+	// syncMu orders StartSync, RestartSync and stopSync; syncRoots are the space roots A1 last started with.
+	syncMu    sync.Mutex
+	syncRoots map[string]string
 }
 
 // New builds the stack in dependency order; nothing runs until Run.

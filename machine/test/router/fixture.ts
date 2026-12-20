@@ -21,9 +21,16 @@ import { trustCa } from "../../../e2e/src/tls.ts";
 /** The name containers use for the host (Docker Desktop; host-gateway on Linux). */
 const CONTAINER_HOST = "host.docker.internal";
 
+/**
+ * The router's name for a server in a box (imagetest's own-server test). Setup takes a router URL without a port, so
+ * there a forwarder under this name answers on 443 and hands the connection to this router.
+ */
+const SERVER_HOST = "router.lunafold.test";
+
 interface Info {
   url: string;
   containerUrl: string;
+  serverUrl: string;
   caFile: string;
   spaceId: string;
   davName: string;
@@ -32,7 +39,7 @@ interface Info {
 
 type Args = Record<string, unknown>;
 
-/** A CA (valid 2 days) and a server certificate for localhost, the loopback addresses and CONTAINER_HOST. */
+/** A CA (valid 2 days) and a server certificate for localhost, the loopback addresses, CONTAINER_HOST and SERVER_HOST. */
 function makeCertificates(dir: string): { caFile: string; caPem: string; keyPath: string; certPath: string } {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const caKey = join(dir, "ca.key");
@@ -45,7 +52,7 @@ function makeCertificates(dir: string): { caFile: string; caPem: string; keyPath
   writeFileSync(caExt, "[req]\ndistinguished_name = dn\nx509_extensions = v3_ca\nprompt = no\n[dn]\nCN = Lunafold image test CA\n" +
     "[v3_ca]\nbasicConstraints = critical, CA:TRUE\nkeyUsage = critical, keyCertSign, cRLSign\nsubjectKeyIdentifier = hash\n");
   writeFileSync(ext, "basicConstraints = critical, CA:FALSE\nkeyUsage = critical, digitalSignature, keyEncipherment\n" +
-    `extendedKeyUsage = serverAuth\nsubjectAltName = DNS:localhost, DNS:${CONTAINER_HOST}, IP:127.0.0.1, IP:::1\n` +
+    `extendedKeyUsage = serverAuth\nsubjectAltName = DNS:localhost, DNS:${CONTAINER_HOST}, DNS:${SERVER_HOST}, IP:127.0.0.1, IP:::1\n` +
     "subjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid\n");
   const openssl = (args: string[]): void => {
     execFileSync("openssl", args, { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
@@ -78,8 +85,10 @@ class Fixture {
   async run(op: string, args: Args): Promise<unknown> {
     const p = this.phone;
     switch (op) {
-      case "enrollmentCode":
-        return { code: (await p.createEnrollmentCode(this.boot.admin.token, "image-machine")).code };
+      case "enrollmentCode": {
+        const c = await p.createEnrollmentCode(this.boot.admin.token, "image-machine");
+        return { code: c.code, expiresAt: c.expiresAt };
+      }
       case "machineToken": {
         // A fresh machine device token, as a runner gets it by enrolling (auth.md §6).
         const code = (await p.createEnrollmentCode(this.boot.admin.token, "image-machine")).code;
@@ -121,6 +130,15 @@ class Fixture {
         return p.devices();
       case "files":
         return [...(await p.tree(this.boot.space.spaceId)).keys()].sort();
+      case "adminToken":
+        // The bootstrap's admin token, which setup holds in the run that installs the machine (setup's router client).
+        return { token: this.boot.admin.token };
+      case "fileText":
+        // A file of the space as the phone downloads it (files-api.md §9.1).
+        return { text: (await p.download(this.boot.space.spaceId, str(args, "path"))).toString("utf8") };
+      case "prompt":
+        // One more prompt for a session that exists (files-api.md §10.6).
+        return p.prompt(str(args, "sessionId"), str(args, "text"));
       default:
         throw new Error(`unknown op ${op}`);
     }
@@ -157,7 +175,8 @@ async function main(): Promise<void> {
     await phone.registerPasskey((await phone.mintSetupCode(boot.admin.token)).code, "image test phone");
     const fx = new Fixture(router, phone, boot, certs.caPem);
     const info: Info = {
-      url: router.url, containerUrl: router.url.replace("//localhost:", `//${CONTAINER_HOST}:`), caFile: certs.caFile,
+      url: router.url, containerUrl: router.url.replace("//localhost:", `//${CONTAINER_HOST}:`), serverUrl: `https://${SERVER_HOST}`,
+      caFile: certs.caFile,
       spaceId: boot.space.spaceId, davName: boot.space.davName, laptopDeviceId: boot.laptop.device.deviceId,
     };
     process.stdout.write(`${JSON.stringify({ ready: info })}\n`);

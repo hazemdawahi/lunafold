@@ -122,5 +122,10 @@ export function routerClient(fetchFn: FetchFn, routerUrl: string, userAgent: str
     async stopMachine(admin) {
       await call("POST", "/v1/machine/stop", admin, {});
     },
+    async machine(admin) {
+      const r = asObject(await call("GET", "/v1/machine", admin));
+      if (asString(r.state) === null || asString(r.provider) === null) throw invalid("GET /v1/machine");
+      return r as never;
+    },
   };
 }

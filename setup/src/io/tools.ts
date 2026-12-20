@@ -43,6 +43,17 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
       const r = await exec.run(bin, ["doctor"], { inherit: true });
       return r.code === 0;
     },
+    async machineStatus(bin) {
+      // Bounded like setup's own requests: setup waits for the machine in a loop that must end (D-339).
+      const r = await exec.run(bin, ["machine", "status", "--json"], { timeoutMs: DEFAULTS.setupHttpTimeoutMs });
+      if (r.code !== 0 || r.timedOut === true) return null;
+      try {
+        const v: unknown = JSON.parse(r.stdout);
+        return typeof v === "object" && v !== null && typeof (v as { state?: unknown }).state === "string" ? (v as never) : null;
+      } catch {
+        return null;
+      }
+    },
   };
 }
 

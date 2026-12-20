@@ -1,6 +1,6 @@
 // Fakes of Cloudflare (wrangler + REST) and of the router the deployed Worker runs.
 import { createHash } from "node:crypto";
-import type { BootstrapRequest, BootstrapResponse, Device, Passkey, WebSession } from "../../src/contract.ts";
+import type { BootstrapRequest, BootstrapResponse, Device, MachineStatus, Passkey, WebSession } from "../../src/contract.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
 import type { CloudflareApi, RouterClient, Wrangler } from "../../src/io/types.ts";
 import type { FakeFs } from "./fake-fs.ts";
@@ -196,6 +196,10 @@ export class FakeRouter {
   /** Overrides the version `GET /v1/health` reports with a credential (default: the deployed bundle's). */
   reportedVersion: string | null | undefined = undefined;
   machineStops = 0;
+  /** The own machine's state in `GET /v1/machine`: an installed machine comes online unless a test says otherwise. */
+  ownMachineState: MachineStatus["state"] = "ready";
+  /** `GET /v1/machine` calls, with the admin token or through `lunafold machine status --json`. */
+  machineReads = 0;
   /** `POST /v1/machine/stop` answers with this error instead of draining (e.g. `409 machine_busy`). */
   stopMachineError: ApiError | null = null;
   /** What the router's drain does to the machine (the world stops the Fly machine). */
@@ -379,6 +383,19 @@ export class FakeRouter {
         this.machineStops++;
         this.onMachineStop();
       },
+      machine: async (token) => {
+        admin(token);
+        return this.machineView();
+      },
+    };
+  }
+
+  /** GET /v1/machine of an own machine (files-api.md §13). */
+  machineView(): MachineStatus {
+    this.machineReads++;
+    return {
+      provider: "own", state: this.ownMachineState, size: null, region: null, deviceId: this.ownMachineState === "not_configured" ? null : "dev_ownmachine",
+      image: null, claudeCodeVersion: null, startedAt: null, lastError: null, retry: null, alwaysOn: true,
     };
   }
 

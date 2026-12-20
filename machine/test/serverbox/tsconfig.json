@@ -1,0 +1,21 @@
+{
+  "//": "Type-checks setup.ts, and the setup sources it runs, with the e2e package's TypeScript and types and setup's own compiler options (machine/test/run.sh): e2e/node_modules/.bin/tsc -p machine/test/serverbox",
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2023"],
+    "types": ["node"],
+    "typeRoots": ["../../../e2e/node_modules/@types"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true
+  },
+  "files": ["setup.ts"]
+}

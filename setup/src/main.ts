@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Options, parseOptions, USAGE } from "./args.ts";
 import { type Ctx, pathsFor } from "./context.ts";
-import { ApiError, SetupError } from "./errors.ts";
+import { report } from "./errors.ts";
 import { dryRunIo } from "./io/dry-run.ts";
 import { realIo } from "./io/real.ts";
 import type { Io } from "./io/types.ts";
@@ -16,15 +16,9 @@ import { runUninstall } from "./steps/uninstall.ts";
 /** dist/cli.js (published) or src/main.ts (checkout): the package root is one level up. */
 export const packageRoot = (): string => dirname(dirname(fileURLToPath(import.meta.url)));
 
-export function report(e: unknown, write: (s: string) => void): void {
-  if (e instanceof SetupError) {
-    write(`\nSetup stopped: ${e.message}\n${e.hint ? `${e.hint}\n` : ""}`);
-  } else if (e instanceof ApiError) {
-    write(`\nSetup stopped: ${e.message}\nRe-run setup to continue; finished steps are skipped.\n`);
-  } else {
-    write(`\nSetup stopped by an unexpected error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`);
-  }
-}
+// The failure report lives in errors.ts, which imports nothing, so a test can print setup's own words without loading
+// the whole of setup.
+export { report };
 
 /** Ctrl-C: delete secrets temp folders now (their `finally` would not run), drop our lock, exit. */
 function onSignal(lockPath: string): void {

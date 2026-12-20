@@ -343,7 +343,8 @@ router grants it again at once (new epoch).
   {needed: true, reason: self_fence}` when a turn was cut (IM-10).
 - **Device deletion** (CR-24): `DELETE /v1/devices/{id}` applies the expiry actions above to every lease of the device.
 - The holder restarting the agent process mid-turn (crash recovery) keeps the lease and continues with a continuation
-  of reason `agent_restarted` (CR-24).
+  of reason `agent_restarted` (CR-24). A machine whose space folder moves releases the sessions it holds there with
+  the same reason, cutting a running turn (stream.md §4.1, D-337).
 - **Inputs on lease changes** (CR-30): on revoke `now`, `presence.sleeping`, release or expiry the router closes every
   open permission and elicitation of the session: answers arriving afterwards get `409 input_closed`; the holder emits
   `permission.resolved`/`elicitation.resolved {by: runner, outcome: cancelled}` for the ones it cancels itself (the

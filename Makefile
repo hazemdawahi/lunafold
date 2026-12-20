@@ -13,7 +13,8 @@
 #                      writing rule (tools/docs/build.mjs). CI runs it; make test does not
 #
 # Variables: VERSION (main.version of the binaries, version label of the image), IMAGE, LUNAFOLD_TEST_IMAGE and
-# LUNAFOLD_TEST_PREFIX (Docker names the machine and deploy tests use), GO, GOFMT, NPM, DOCKER.
+# LUNAFOLD_TEST_PREFIX (Docker names the machine and deploy tests use), LUNAFOLD_TEST_OWN_SERVER (1, the default, runs
+# the own-server test with the image tests; 0 leaves it out), GO, GOFMT, NPM, DOCKER.
 # There is no router bundle target: wrangler bundles only through `wrangler deploy --dry-run` (`wrangler build` runs
 # the same command), which release.yml's package job runs.
 
@@ -25,7 +26,8 @@ VERSION ?= 0.0.0-dev
 IMAGE ?= lunafold-machine:dev
 LUNAFOLD_TEST_IMAGE ?= lunafold-machine:test
 LUNAFOLD_TEST_PREFIX ?= lunafold-test-
-export LUNAFOLD_TEST_IMAGE LUNAFOLD_TEST_PREFIX
+LUNAFOLD_TEST_OWN_SERVER ?= 1
+export LUNAFOLD_TEST_IMAGE LUNAFOLD_TEST_PREFIX LUNAFOLD_TEST_OWN_SERVER
 
 HOST_OS := $(shell uname -s)
 
@@ -45,8 +47,8 @@ gofmt_check = files=$$($(GOFMT) -l $(1)) && \
 NODE_PACKAGES := contracts/ts router router/web providers setup e2e tools/docs
 
 .PHONY: test contracts contracts-go contracts-ts app app-fmt app-vet app-test app-build router web web-build providers \
-	machine machine-image-test deploy-test setup e2e chaos binaries binaries-darwin binaries-linux fake-acp-agent image \
-	docs docs-check
+	machine machine-image-test machine-server-test deploy-test setup e2e chaos binaries binaries-darwin binaries-linux \
+	fake-acp-agent image docs docs-check
 
 test: contracts app router web providers machine setup e2e
 
@@ -107,8 +109,17 @@ machine: machine-image-test deploy-test
 # Builds the image with the real runner (linux binaries from app/) for this host's architecture as
 # $(LUNAFOLD_TEST_IMAGE), then runs the image tests; their router fixture runs router/'s wrangler through the e2e
 # harness library (machine/test/router/fixture.ts), on LUNAFOLD_TEST_ROUTER_PORT (default 18960) and the next port.
+# With LUNAFOLD_TEST_OWN_SERVER=1 they include the own-server tests (TestOwnServerLatePaths, TestOwnServer): setup's
+# own code installs the machine over SSH on a local Linux server in Docker with its own Docker daemon
+# (machine/test/serverbox), about five minutes more. They need ssh, ssh-keygen and either Docker Desktop or the Docker
+# engine of this Linux computer, with the containerd image store (as deploy-test's live install); with another Docker
+# they skip themselves and say why.
 machine-image-test: router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json
 	sh machine/test/run.sh
+
+# The own-server tests alone, after the same builds.
+machine-server-test: router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json
+	sh machine/test/run.sh --own-server
 
 # install.sh tests, with the dash variants in the test image and a live install of it. The live install pins the image
 # as <name>:<tag>@<image id>, which only the containerd image store resolves; elsewhere TestLiveInstall skips.

@@ -55,6 +55,8 @@ type Syncer struct {
 	cancel  context.CancelFunc
 	wg      gosync.WaitGroup
 	unwatch func()
+	// ended is closed once the engines of the run Stop ended are gone.
+	ended chan struct{}
 
 	id      identity
 	devices *deviceKinds
@@ -116,19 +118,26 @@ func NewWithOptions(deps contract.SyncDeps, opts Options) (*Syncer, error) {
 }
 
 // Start opens the sync database, then scans, watches, pulls and uploads every space until Stop.
-// It returns once each space's first scan is queued.
+// It returns once each space's first scan is queued. After a Stop it starts again with the spaces
+// and profile it gets then (a machine's space folders moved, D-337): a space whose root is another
+// folder now is materialized there from the index (state.md §9), the others go on with the work
+// pending in the database. Start while running, or before a Stop has finished, is invalid_state.
 func (s *Syncer) Start(ctx context.Context, spaces []contract.LocalSpace, profile contract.PathProfile) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.started {
+	if s.started && !s.stopped {
 		return contract.NewError(contract.CodeInvalidState, "sync: already started")
+	}
+	if s.store != nil {
+		return contract.NewError(contract.CodeInvalidState, "sync: the last run has not stopped yet")
 	}
 	st, err := openStore(s.deps.StateDir)
 	if err != nil {
 		return err
 	}
 	s.store = st
-	s.started = true
+	s.started, s.stopped = true, false
+	s.engines = map[string]*engine{}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.cancel = cancel
 	s.unwatch = s.deps.Router.OnState(func(cs contract.ConnState) {
@@ -193,30 +202,43 @@ func (s *Syncer) engine(ns string) *engine {
 	return s.engines[ns]
 }
 
-// Stop stops watching and syncing; pending work stays in the database for the next Start.
+// Stop stops watching and syncing; pending work stays in the database for the next Start. From
+// its call on, the spaces are unknown (calls for them fail with not_found) until Start. A Stop
+// whose ctx ends before the spaces have stopped returns ctx's error; the next Stop waits again.
 func (s *Syncer) Stop(ctx context.Context) error {
 	s.mu.Lock()
-	if !s.started || s.stopped {
+	if s.store == nil {
 		s.mu.Unlock()
 		return nil
 	}
-	s.stopped = true
-	s.cancel()
-	if s.unwatch != nil {
-		s.unwatch()
+	if !s.stopped {
+		s.stopped = true
+		s.cancel()
+		if s.unwatch != nil {
+			s.unwatch()
+		}
+		s.engines = map[string]*engine{}
+		s.ended = make(chan struct{})
+		go func(ended chan struct{}) {
+			s.wg.Wait()
+			close(ended)
+		}(s.ended)
 	}
+	done := s.ended
 	s.mu.Unlock()
-	done := make(chan struct{})
-	go func() {
-		s.wg.Wait()
-		close(done)
-	}()
 	select {
 	case <-done:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	return s.store.close()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.store == nil {
+		return nil // a Stop that ran beside this one closed it
+	}
+	err := s.store.close()
+	s.store = nil
+	return err
 }
 
 func unknownNamespace(ns string) error {

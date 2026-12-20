@@ -128,6 +128,9 @@ type Engine struct {
 	tuiTurns  map[string]bool
 	tuiClosed map[string]int64      // the epoch whose terminal lease terminalClosed gave back last, by session
 	hookIns   map[string]*hookInput // terminal permission prompts relayed to viewers
+
+	// starting are the session.create requests that read their folder and have not registered yet (startIn).
+	starting map[string]*createStart
 }
 
 // New wires the router handlers; call Run to start the loops.

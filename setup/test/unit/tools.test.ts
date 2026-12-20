@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEFAULTS } from "../../src/contract.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
 import { nodeExec } from "../../src/io/exec.ts";
 import { downloader, flyctl, gh, icloud, launchd, lunafoldCli, ssh, UBIQUITOUS_JXA, validateSshHost } from "../../src/io/tools.ts";
@@ -23,6 +24,15 @@ describe("lunafold CLI calls", () => {
     await expect(bad.hooksInstall("/b")).rejects.toMatchObject({ code: "hooks_failed" });
     expect(await bad.doctor("/b")).toBe(false);
     expect(await lunafoldCli(fakeExec().exec).doctor("/b")).toBe(true);
+  });
+  it("machine status: the router's MachineStatus through the CLI, null when it cannot be read (D-339)", async () => {
+    const { exec, ran } = fakeExec(() => ({ stdout: '{"provider":"own","state":"ready","deviceId":"dev_x"}\n' }));
+    expect(await lunafoldCli(exec).machineStatus("/b/lunafold")).toMatchObject({ provider: "own", state: "ready" });
+    // Bounded: setup asks in a loop that must end (a CLI that hangs on a dead route ends after setupHttpTimeoutMs).
+    expect(ran[0]).toMatchObject({ cmd: "/b/lunafold", args: ["machine", "status", "--json"], opts: { timeoutMs: DEFAULTS.setupHttpTimeoutMs } });
+    expect(await lunafoldCli(fakeExec(() => ({ code: 1, stderr: "router unreachable" })).exec).machineStatus("/b")).toBeNull();
+    expect(await lunafoldCli(fakeExec(() => ({ code: 143, timedOut: true })).exec).machineStatus("/b")).toBeNull();
+    expect(await lunafoldCli(fakeExec(() => ({ stdout: "cloud machine: ready" })).exec).machineStatus("/b")).toBeNull();
   });
 });
 

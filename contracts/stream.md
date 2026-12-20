@@ -82,6 +82,19 @@ missed while offline are not replayed).
   (`/data/state/welcome.json`), or its own rewrite-mode profile on the very first start; the router only displays it.
   When `welcome.laptopPaths` differs from what the runner persisted (mirror mode), the runner stores it, re-creates its
   mirror paths and reconnects once.
+- **Space folders that move** (D-337): when a `welcome` moves a space's folder on a machine that has started file
+  sync (laptop paths that arrive after its set-up, as after a first `init`; a space renamed, added or removed), the
+  runner accepts that `welcome` and moves file sync before it runs anything there. With its old paths still in
+  effect it releases every session it holds in a moved or removed space as at a handoff (handoff.md §2.1; a running
+  turn is cut with continuation reason `agent_restarted` and goes on at the next grant; a `session.create` that has
+  read the old folder is waited for until its session is registered, then released without running its prompt, which
+  goes back to the queue) and commits what is still pending in the old folder. Then it puts the new paths into effect,
+  starts file sync again on the new folders, where the space is materialized from the index (state.md §9), and
+  reconnects so that its next `hello` carries them. A grant or `session.create` that arrives meanwhile waits for the
+  move. A transcript on the machine laid out for an old folder is not used again: the next grant materializes the
+  committed one for the new folder (state.md §13.3). Nothing is written in an old folder afterwards; it stays on disk.
+  When file sync cannot start again the runner stops as at a shutdown and exits with an error, so that the provider
+  starts it again with the new paths. The agent's `HOME` and config dir keep their paths until the runner's next start.
 - **Request timeouts** (IM-23): a device request without an ack or error within `ackTimeoutMs` closes the socket
   (code 4000); the seam call returns `unavailable`; the caller re-sends after reconnect with a new `id`. Router-side
   dedupe is by each message's own keys (epoch, `eventKey`, `promptId`, `requestId`), never by `id`.

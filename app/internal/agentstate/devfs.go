@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
@@ -210,7 +211,38 @@ func (s *Sync) devRemove(dp string) error {
 	return s.onDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.Remove(rel) })
 }
 
-// devMoveOut moves dp to the absolute path to in a directory of the syncer's own.
+// devMoveOut moves dp to the absolute path to in a directory of the syncer's own. On a machine the agent's config
+// dir is in the container and the syncer's directory on the /data volume, where a rename cannot go: dp is then copied
+// there (0600, synced) and removed.
 func (s *Sync) devMoveOut(dp, to string) error {
-	return s.onDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.RenameOut(rel, to) })
+	err := s.onDevice(dp, func(d *lfsync.ConfinedDir, rel string) error { return d.RenameOut(rel, to) })
+	if !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	return s.devCopyOut(dp, to)
+}
+
+// devCopyOut is devMoveOut across filesystems: a copy at to that is complete on disk before dp is removed.
+func (s *Sync) devCopyOut(dp, to string) error {
+	src, err := s.devOpen(dp)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, src)
+	if err == nil {
+		err = dst.Sync()
+	}
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(to)
+		return err
+	}
+	return s.devRemove(dp)
 }

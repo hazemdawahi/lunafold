@@ -24,6 +24,7 @@ export type {
   LaptopConfig,
   LocalSpace,
   MachineEnrollment,
+  MachineStatus,
   Os,
   Passkey,
   Plan,

@@ -317,6 +317,7 @@ export class World {
           w.doctorRuns++;
           return true;
         },
+        machineStatus: async (bin) => (w.fs.files.get(bin) === undefined ? null : w.router.machineView()),
       },
       launchd: {
         isLoaded: async (l) => w.loaded.has(l),

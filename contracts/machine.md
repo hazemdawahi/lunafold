@@ -120,7 +120,8 @@ integration: docs/integration/decisions-machine.md.
 - The mode comes from `settings.pathMode` (env `LUNAFOLD_PATH_MODE` overrides, for tests) and applies at runner start:
   the first start uses `welcome.settings.pathMode`; later starts the mode and laptop paths kept in
   `/data/state/welcome.json`, so the first `hello` already carries the right profile (IM-11); a `welcome` whose
-  `laptopPaths` differ makes the runner reconnect with the new profile.
+  `laptopPaths` differ makes the runner reconnect with the new profile. After set-up, space folders that move take
+  file sync and the sessions in them along (stream.md §4.1, D-337).
 - Mirror works per path: only laptop paths under `/Users/` are recreated. Any other path (a space on `/Volumes/…`, a
   HOME elsewhere) gets its rewrite location instead, and the runner reports warning `mirror_unavailable` naming it.
 - `LUNAFOLD_PROVIDER=local` (§5): rewrite locations are `$HOME` (absolute, required) and `<LUNAFOLD_DATA>/work/<davName>`,
@@ -500,13 +501,21 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   lunafold-data:/data --stop-timeout 30 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 <image>`
   when compose is missing or with `--no-compose`). A container of the same name that compose does not manage gets
   `docker stop -t 30` first, never `docker rm -f` (the runner must get its SIGTERM grace, §1.5).
+- Who runs docker (D-338): install.sh looks for Docker before it asks for anything. When `docker info` works for the
+  user it runs docker as the user. When the daemon refuses the user (not root, not in the `docker` group: the default
+  user of the big clouds' images), it runs every docker command with sudo, `sudo -n` where there is no terminal (setup's
+  SSH stream) and `sudo` at a terminal, where sudo may ask for the user's password, and says so on stderr; the logs
+  command it prints then starts with `sudo`. It never adds the user to the `docker` group. When neither works it stops
+  before writing anything and says what to do: run the install as root, or at a terminal where sudo can ask (sudo
+  needs a password), or as a user who may use Docker (no sudo); a daemon that does not answer at all: start it.
 - Options: `--router-url`, `--enroll-code`, `--image` (required, `MACHINE_IMAGE_REF`), `--env-stdin` (KEY=VALUE lines:
   `LUNAFOLD_ROUTER_URL`, `LUNAFOLD_ENROLL_CODE` or `LUNAFOLD_MACHINE_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` or
   `ANTHROPIC_API_KEY`, `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`), `--dir`,
   `--name` (container and compose project name, default `lunafold-machine`; lowercase letters, digits, `_`, `-`),
   `--volume` (default `lunafold-data`), `--no-pull`, `--no-compose`, `--dry-run`, `--help`. Settings not given are kept
   from an earlier install in `--dir` (`--name` and `--volume` are read back from `<dir>/compose.yaml`); with no agent
-  credential on stdin or in `--dir` it asks on `/dev/tty` without echo.
+  credential on stdin or in `--dir` it asks on `/dev/tty` without echo, after it found Docker, and turns the echo
+  off before the question shows, so a credential typed or pasted at once is never printed (D-340).
 - `deploy/compose.yaml`: project and service `lunafold-machine`, `container_name: lunafold-machine`, image
   `${LUNAFOLD_IMAGE:?…}` (install.sh writes the literal `<repository>:<version>@sha256:<digest>`), `restart:
   unless-stopped`, `env_file: ./machine.env`, volume `lunafold-data:/data` (named `lunafold-data`), `stop_grace_period:
@@ -524,6 +533,19 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
     typed at the script's prompt on the host:
     `f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/hazemdawahi/lunafold/v<version>/deploy/install.sh -o "$f" && if [ "$(sha256sum "$f" | cut -d' ' -f1)" = "<sha256>" ]; then sh "$f" --router-url https://<host> --enroll-code lfe_… --image '<reference>'; else echo "install.sh: checksum mismatch" >&2; fi; rm -f "$f"`
     (on a mismatch it says so on stderr; the line's status is that of the cleanup).
+  - Over SSH, an `ssh` exit status 255 is ssh's own failure (no connection, no login): setup says it could not connect
+    and to check that `ssh <host> true` works; any other non-zero status is install.sh's (D-340).
+- Online check (D-339): after an install or an update, over SSH or after the owner's Enter for the one-liner, setup
+  asks the router (`GET /v1/machine`, with the run's admin token, else through `lunafold machine status --json` with
+  the laptop's device token) every 2 s until it shows the machine `ready`, for at most `setupOwnMachineOnlineMs`. A
+  runner the install replaced counts as online for `wsCloseGraceMs` after it left, so after an update, or an install
+  while a runner was online, only a `ready` seen once that grace has passed counts. Only then does setup say the
+  machine is installed (or updated) and online and record when it saw it (`own.onlineAt` in its state). Otherwise it
+  says what the router shows (not enrolled, offline) and the one thing to do: on the server, read the last lines of
+  `docker logs lunafold-machine` and fix what they say, most often a server that cannot reach the router over HTTPS
+  (for a one-liner that left no machine: fix what the line said and run it again); the machine comes online by
+  itself once it can, while its enrollment code lasts. Setup goes on with its other steps, and the next run looks
+  again while `own.onlineAt` is unset.
 - Upgrade: when the image setup recorded for an own machine differs from the release's, setup runs install.sh again
   with only `--image '<new reference>'` (over SSH, with no secrets in the stream; or printed as the one-liner without
   `--router-url` and `--enroll-code`, and waits for the owner to confirm). install.sh keeps `machine.env` and the

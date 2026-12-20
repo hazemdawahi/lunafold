@@ -43,4 +43,15 @@ export class ApiError extends Error {
 export const isApiError = (e: unknown, service?: Service): e is ApiError =>
   e instanceof ApiError && (service === undefined || e.service === service);
 
+/** What setup prints when it stops: the message, then its hint or how to go on. */
+export function report(e: unknown, write: (s: string) => void): void {
+  if (e instanceof SetupError) {
+    write(`\nSetup stopped: ${e.message}\n${e.hint ? `${e.hint}\n` : ""}`);
+  } else if (e instanceof ApiError) {
+    write(`\nSetup stopped: ${e.message}\nRe-run setup to continue; finished steps are skipped.\n`);
+  } else {
+    write(`\nSetup stopped by an unexpected error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`);
+  }
+}
+
 export const aborted = (what = "Stopped at your request."): SetupError => new SetupError("aborted", what);

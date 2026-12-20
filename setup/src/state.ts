@@ -50,7 +50,8 @@ export interface SetupState {
     deployTokenExpiresAt?: number;
     spendAlertConfirmedAt?: number;
   };
-  own?: { mode: "ssh" | "oneliner"; host?: string; image?: string };
+  /** `onlineAt`: when the router last showed the machine online after its install or update (D-339); absent until then. */
+  own?: { mode: "ssh" | "oneliner"; host?: string; image?: string; onlineAt?: number };
   credential?: { kind: CredentialKind; setAt: number };
   binary?: { version: string; sha256: string; source: "release" | "dev"; installedAt: number };
   /**

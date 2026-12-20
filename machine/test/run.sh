@@ -1,13 +1,26 @@
 #!/bin/sh
 # Builds the machine image with the real lunafold binary (app/cmd/lunafold, static linux builds for both
 # architectures) for this host's architecture, the test tools (machine/test/probe and app/cmd/fake-acp-agent, linux,
-# this architecture; mounted into the test containers, never in the image), and runs the image tests
+# this architecture; mounted into the test containers, never in the image; and lunafold-next, the same lunafold stamped
+# with the next version, for the own-server test's update), and runs the image tests
 # (machine/test/imagetest). The runner tests start the real router under wrangler dev (machine/test/router), so this
 # needs Go, Docker with buildx, node >= 22.18, openssl, and npm ci done in router/ and e2e/.
 #
 #   sh machine/test/run.sh              test linux/<host arch>, tagged $LUNAFOLD_TEST_IMAGE (default lunafold-c1-machine:test)
 #   sh machine/test/run.sh --all-arch   also build linux/amd64 and linux/arm64 together (build check, nothing loaded)
+#   sh machine/test/run.sh --own-server build the same, then run only the own-server tests (TestOwnServerLatePaths and
+#                                       TestOwnServer): setup's own code installs the machine over SSH on a local
+#                                       Linux server in Docker (machine/test/serverbox). The other two forms skip
+#                                       them unless LUNAFOLD_TEST_OWN_SERVER=1 is set; then they run with the rest.
+#                                       They need ssh, ssh-keygen and either Docker Desktop or the Docker engine of
+#                                       this Linux computer with the containerd image store; with another Docker
+#                                       they skip themselves and say why. LUNAFOLD_TEST_OWN_SERVER=late-paths runs
+#                                       TestOwnServerLatePaths alone.
 set -eu
+case ${1:-} in
+  '' | --all-arch | --own-server) ;;
+  *) echo "run.sh: unknown option $1" >&2; exit 1 ;;
+esac
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -28,6 +41,7 @@ gofmt -l . | sed 's/^/run.sh: not gofmt-ed: /' | grep . >&2 && exit 1
 go vet ./...
 GOOS=linux go vet ./...
 "$root/e2e/node_modules/.bin/tsc" -p router
+"$root/e2e/node_modules/.bin/tsc" -p serverbox
 
 # The daemon and runner are wired with the build tag lunafold_wire only while a file in cmd/lunafold carries it (as
 # the Makefile and the Dockerfile's source build).
@@ -39,6 +53,10 @@ for a in amd64 arm64; do
     -o "$here/.out/linux-$a/lunafold" ./cmd/lunafold
 done
 CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$here/.tools/linux-$arch/fake-acp-agent" ./cmd/fake-acp-agent
+# The runner of the own-server test's second release: the same code stamped with the next version (nextVersion in
+# imagetest/serverbox_test.go), so that its update brings a binary the router can tell from the first.
+CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -tags="$tags" -ldflags="-s -w -X main.version=0.0.1-test" \
+  -o "$here/.tools/linux-$arch/lunafold-next" ./cmd/lunafold
 cd "$here"
 CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$here/.tools/linux-$arch/probe" ./probe
 
@@ -53,4 +71,12 @@ if [ "${1:-}" = "--all-arch" ]; then
 fi
 
 cd "$here"
-LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" go test -race -count=1 -timeout 30m -v ./imagetest/
+if [ "${1:-}" = "--own-server" ]; then
+  # LUNAFOLD_TEST_OWN_SERVER=late-paths runs only the test of a first init's order (TestOwnServerLatePaths).
+  own=1 tests='^TestOwnServer'
+  if [ "${LUNAFOLD_TEST_OWN_SERVER:-}" = late-paths ]; then own=late-paths tests='^TestOwnServerLatePaths$'; fi
+  LUNAFOLD_TEST_OWN_SERVER=$own LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
+    go test -race -count=1 -timeout 30m -v -run "$tests" ./imagetest/
+else
+  LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" go test -race -count=1 -timeout 30m -v ./imagetest/
+fi

@@ -3,10 +3,12 @@ package deploytest
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -322,6 +324,40 @@ func TestInstallRejectsBadInput(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// install.sh looks for Docker before it asks for a credential: the pasted line of machine.md §6 runs it at a terminal,
+// and on a host without Docker nobody should type a secret first. Here no credential is given and there is no
+// terminal, so the old order ended at "no agent credential"; the host's sh runs with nothing on PATH (install.sh needs
+// no command before it looks for docker), and dash runs in the machine image, which has no docker.
+func TestDockerIsCheckedBeforeTheCredential(t *testing.T) {
+	stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode)
+	runs := map[string]func(t *testing.T, home, dir string) result{
+		"sh": func(t *testing.T, home, dir string) result {
+			cmd := exec.Command("sh", installScript, "--env-stdin", "--image", image, "--dir", dir)
+			cmd.Env = []string{"PATH=" + t.TempDir(), "HOME=" + home}
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			return execute(t, cmd, stdin)
+		},
+	}
+	if img := os.Getenv("DEPLOY_TEST_SHELL_IMAGE"); img != "" {
+		runs["dash"] = func(t *testing.T, home, dir string) result {
+			return dockerDash(img)(t, home, stdin, false, "--env-stdin", "--image", image, "--dir", dir)
+		}
+	}
+	for name, run := range runs {
+		t.Run(name, func(t *testing.T) {
+			home, dir := workspace(t)
+			r := run(t, home, dir)
+			if r.code != 1 || !strings.Contains(r.stderr, "Docker is not installed") || strings.Contains(r.stderr, "agent credential") {
+				t.Errorf("exit %d, stderr %q; want 1 and only the missing Docker", r.code, r.stderr)
+			}
+			noSecrets(t, r)
+			if _, err := os.Stat(dir); err == nil {
+				t.Error("install.sh wrote its directory on a host without Docker")
+			}
+		})
 	}
 }
 

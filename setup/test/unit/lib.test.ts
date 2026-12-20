@@ -301,15 +301,18 @@ describe("own machine through install.sh (machine.md §6)", () => {
       const curlBin = tempDir();
       writeFileSync(join(curlBin, "curl"), `#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && cp "${src}" "$2"; shift; done\n`, { mode: 0o755 });
       const args = { version: "1.0.0", image, routerUrl: "https://r.example.com", enrollmentCode: code };
-      // Right hash: install.sh runs and, with no terminal for the credential prompt, stops there (after checking every argument).
+      // Right hash: install.sh runs and, with no terminal for the credential prompt, stops there (after checking every
+      // argument and that Docker is there, which it looks at before it asks for a secret).
       const ok = h.run("", ["-c", oneLiner({ ...args, sha256: installer.sha256 })], `${curlBin}:`);
       expect(ok.stderr).toContain("install.sh: no agent credential");
+      const asked = h.docker();
+      expect(asked).toBe("info\ncompose version\n");
       // Wrong hash: install.sh never runs and the line says why (it ends with `rm -f "$f"`, so its status is the cleanup's).
       const bad = h.run("", ["-c", oneLiner({ ...args, sha256: "0".repeat(64) })], `${curlBin}:`);
       expect(bad.stderr).toBe("install.sh: checksum mismatch\n");
       expect(bad.stdout).toBe("");
       expect(existsSync(join(h.home, ".lunafold"))).toBe(false);
-      expect(h.docker()).toBe("");
+      expect(h.docker()).toBe(asked);
     },
   );
 });

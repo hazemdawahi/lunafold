@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { DEFAULTS } from "../../src/contract.ts";
 import { CLAUDE_TOKEN, HOME, INSTALL_SH, World, freshFlyAnswers } from "../helpers/world.ts";
 
 const vars = (w: World) => w.worker().config.vars as Record<string, string>;
@@ -106,6 +107,113 @@ describe("own Linux machine", () => {
     expect(w.sshScripts[1]?.script).toContain(`LUNAFOLD_ENROLL_CODE=${d?.enrollmentCodes.at(-1)}`);
     expect(d?.bootstraps.at(-1)?.recover).toBe(true);
     expect(w.keychain.get("device-token")).toBe(w.router.liveToken("lunafold", "laptop"));
+  });
+
+  it("tells an SSH connection that failed (ssh's own exit 255) from an installer that failed", async () => {
+    const stopped = async (exit: number): Promise<unknown> => {
+      const w = new World();
+      w.prompt
+        .on(/Where should sessions continue/, "own")
+        .on(/How should setup install/, "ssh")
+        .on(/SSH host/, "me@box")
+        .on(/How should the cloud machine sign in/, "oauth");
+      w.sshExit = exit;
+      return w.init().then(
+        () => null,
+        (e: unknown) => e,
+      );
+    };
+    expect(await stopped(255)).toMatchObject({
+      code: "ssh_failed",
+      message: "Could not connect to me@box over SSH (ssh exit 255).",
+      hint: "ssh's own message is above. Check that `ssh me@box true` works from this Mac, then re-run setup.",
+    });
+    expect(await stopped(1)).toMatchObject({
+      code: "ssh_failed",
+      message: "Installing on me@box failed (exit 1).",
+      hint: "Fix the problem shown above and re-run setup; it continues from here.",
+    });
+  });
+
+  // D-339: setup says the machine is installed only once the router shows it online.
+  const sshOwn = (w: World): World => {
+    w.prompt
+      .on(/Where should sessions continue/, "own")
+      .on(/How should setup install/, "ssh")
+      .on(/SSH host/, "me@box")
+      .on(/How should the cloud machine sign in/, "oauth");
+    return w;
+  };
+
+  it("says the machine is installed only once the router shows it online", async () => {
+    const w = sshOwn(new World());
+    w.router.ownMachineState = "not_configured";
+    let reads = 0;
+    const view = w.router.machineView.bind(w.router);
+    w.router.machineView = () => {
+      if (++reads === 4) w.router.ownMachineState = "ready"; // the runner enrolls a few seconds after install.sh
+      return view();
+    };
+    const t0 = w.t;
+    await w.init();
+    // One read before the install (no runner to replace), then until the router shows the machine ready.
+    expect(reads).toBe(4);
+    expect(w.t - t0).toBeLessThan(DEFAULTS.wsCloseGraceMs);
+    expect(w.out).toContain("ok Own machine installed and online.");
+    expect(w.output()).not.toContain("Own machine installed.\n");
+    expect((w.state().own as Record<string, unknown>).onlineAt).toEqual(expect.any(Number));
+  });
+
+  it("a machine that does not come online: setup waits setupOwnMachineOnlineMs, says what is wrong and the one thing to do", async () => {
+    const w = sshOwn(new World());
+    w.router.ownMachineState = "not_configured";
+    const t0 = w.t;
+    await w.init();
+    const out = w.output();
+    expect(out).not.toContain("Own machine installed");
+    expect(out).toContain("! The machine on me@box is not online after 2 minutes: the router has not seen it enroll.");
+    expect(out).toContain(
+      "The one thing to do: on the server, run `docker logs --tail 20 lunafold-machine` (`sudo docker logs ...` when your user may not use Docker) " +
+        "and fix what its last lines say. Most often the server cannot reach https://lunafold.owner.workers.dev over HTTPS (port 443 out).",
+    );
+    expect(out).toMatch(/It comes online by itself once it can \(its enrollment code works until .+\); `npx lunafold init` looks again\./);
+    expect(w.t - t0).toBeGreaterThanOrEqual(DEFAULTS.setupOwnMachineOnlineMs);
+    expect((w.state().own as Record<string, unknown>).onlineAt).toBeUndefined();
+    // The next run installs nothing and looks again, through the lunafold CLI (that run has no admin token).
+    w.router.ownMachineState = "ready";
+    const scripts = w.sshScripts.length;
+    await w.init();
+    expect(w.sshScripts).toHaveLength(scripts);
+    expect(w.out).toContain("ok Own machine online.");
+    expect((w.state().own as Record<string, unknown>).onlineAt).toEqual(expect.any(Number));
+  });
+
+  it("the pasted line that leaves no machine: the one thing to do is to fix what it said and run it again", async () => {
+    const w = new World();
+    w.prompt.on(/Where should sessions continue/, "own").on(/How should setup install/, "oneliner");
+    w.router.ownMachineState = "not_configured";
+    await w.init();
+    const out = w.output();
+    expect(out).not.toContain("Own machine installed");
+    expect(out).toContain("! The machine is not online after 2 minutes: the router has not seen it enroll.");
+    expect(out).toContain("The one thing to do: if the line you ran on the server stopped with an error, fix what it said and run the line again;");
+  });
+
+  it("after an update only the new runner counts: a ready inside the old runner's wsCloseGraceMs does not", async () => {
+    const w = sshOwn(new World());
+    await w.init();
+    w.publish("1.2.4");
+    const t0 = w.t;
+    await w.init();
+    expect(w.t - t0).toBeGreaterThanOrEqual(DEFAULTS.wsCloseGraceMs);
+    expect(w.out).toContain(`ok Own machine updated to ${w.digests.image.reference} and online.`);
+    // An update whose runner never connects: the router shows the machine offline once the old one's grace is over.
+    w.publish("1.2.5");
+    w.router.ownMachineState = "offline";
+    await w.init();
+    expect(w.output()).not.toContain("Own machine updated to " + w.digests.image.reference);
+    expect(w.output()).toContain("! The machine on me@box is not online after 2 minutes: the router shows it offline.");
+    expect((w.state().own as Record<string, unknown>).onlineAt).toBeUndefined();
   });
 
   it("a new release updates the machine over SSH with only --image, no secrets (S-3)", async () => {

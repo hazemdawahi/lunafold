@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,6 +16,10 @@ const (
 	devicesRefresh = time.Minute
 	// syncStopTimeout bounds Syncer.Stop at shutdown.
 	syncStopTimeout = 10 * time.Second
+	// moveReleaseBudget bounds the releases of the sessions in moved space folders (revokeDeadlineMs),
+	// moveFlushTimeout the commit of what is left there (handoffSyncStallMs), D-337.
+	moveReleaseBudget = time.Duration(contract.RevokeDeadlineMs) * time.Millisecond
+	moveFlushTimeout  = time.Duration(contract.HandoffSyncStallMs) * time.Millisecond
 )
 
 // Run serves until ctx ends (nil) or the router stops this device for good (*wsclient.StopError).
@@ -42,6 +47,8 @@ func (n *Node) Run(ctx context.Context) error {
 // StartSync starts A1's Syncer and A2's AgentStateSync (laptop: at start; machine: after the first
 // welcome). Both keep working until Run returns.
 func (n *Node) StartSync(ctx context.Context) error {
+	n.syncMu.Lock()
+	defer n.syncMu.Unlock()
 	n.mu.Lock()
 	if n.syncing {
 		n.mu.Unlock()
@@ -51,9 +58,13 @@ func (n *Node) StartSync(ctx context.Context) error {
 	actx, stop := context.WithCancel(ctx)
 	n.agentStop = stop
 	n.mu.Unlock()
-	if err := n.Syncer.Start(ctx, n.syncSpaces(), n.Profile()); err != nil {
+	spaces, profile := n.syncSpaces(), n.Profile()
+	if err := n.Syncer.Start(ctx, spaces, profile); err != nil {
 		return wrap("file sync", err)
 	}
+	n.mu.Lock()
+	n.syncRoots = rootsOf(spaces, profile)
+	n.mu.Unlock()
 	// Start returns at once (its loop runs until actx ends).
 	if err := n.Agent.Start(actx, n.Adapter, n.Tokenizer, n.Leases, n.Events); err != nil {
 		n.log.Error("agent state sync did not start", "code", string(contract.CodeOf(err)))
@@ -69,8 +80,22 @@ func (n *Node) syncSpaces() []contract.LocalSpace {
 	return n.cfg.Spaces()
 }
 
+// rootsOf are the space roots Syncer.Start syncs: a space's path, or its path in profile.
+func rootsOf(spaces []contract.LocalSpace, profile contract.PathProfile) map[string]string {
+	roots := make(map[string]string, len(spaces))
+	for _, sp := range spaces {
+		roots[sp.SpaceID] = sp.Path
+		if p := profile.Spaces[sp.SpaceID]; p != "" {
+			roots[sp.SpaceID] = p
+		}
+	}
+	return roots
+}
+
 // stopSync stops A1 and ends A2's loop, waiting until its last pass saved its state.
 func (n *Node) stopSync() {
+	n.syncMu.Lock()
+	defer n.syncMu.Unlock()
 	n.mu.Lock()
 	on, stopAgent := n.syncing, n.agentStop
 	n.syncing, n.agentStop = false, nil
@@ -204,22 +229,62 @@ func (n *Node) SetPathMode(m *contract.PathMode) {
 	n.mu.Unlock()
 }
 
-// RestartSync restarts A1's Syncer with the current spaces and profile (machine paths changed).
-func (n *Node) RestartSync(ctx context.Context) error {
+// RestartSync moves A1's Syncer to the current spaces and to profile, the machine's new path
+// profile (space folders that moved, stream.md §4.1, D-337), and puts profile and mode into effect.
+// Before the old folders are left, with the old profile still in effect, the sessions this device
+// runs in a space whose folder moved or that is gone are released as at a handoff (their agents
+// stop, what they wrote and their transcripts are committed; a session still being created there
+// is waited for and released too), and every change still pending in those spaces is committed. A
+// transcript laid out for an old folder is not used again: A2 materializes the committed one for
+// the new folder at the session's next grant. The Syncer then starts again: a moved
+// space is materialized in its new folder from the index, a space whose folder stays goes on with
+// its pending work. After an error file sync is not running, and the caller must not go on as if it
+// were.
+func (n *Node) RestartSync(ctx context.Context, profile contract.PathProfile, mode *contract.PathMode) error {
+	n.syncMu.Lock()
+	defer n.syncMu.Unlock()
 	n.mu.Lock()
-	on := n.syncing
+	on, before := n.syncing, n.syncRoots
 	n.mu.Unlock()
+	spaces := n.syncSpaces()
+	after := rootsOf(spaces, profile)
+	var moved []string
+	for id, root := range before {
+		if after[id] != root {
+			moved = append(moved, id)
+		}
+	}
+	slices.Sort(moved)
+	if on && len(moved) > 0 {
+		n.Engine.ReleaseSpaces(moved, contract.ContinuationAgentRestarted, moveReleaseBudget)
+		fctx, cancel := context.WithTimeout(ctx, moveFlushTimeout)
+		for _, id := range moved {
+			if _, err := n.Syncer.Flush(fctx, id); err != nil {
+				n.log.Error("changes left in a space folder that moved were not committed", "spaceId", id,
+					"code", string(contract.CodeOf(err)), "pendingPaths", len(n.Syncer.PendingPaths(id)))
+			}
+		}
+		cancel()
+	}
+	if err := n.SetProfile(profile); err != nil {
+		return wrap("path profile", err)
+	}
+	n.SetPathMode(mode)
 	if !on {
 		return nil
 	}
 	sctx, cancel := context.WithTimeout(ctx, syncStopTimeout)
-	if err := n.Syncer.Stop(sctx); err != nil {
-		n.log.Warn("file sync did not stop cleanly", "code", string(contract.CodeOf(err)))
-	}
+	err := n.Syncer.Stop(sctx)
 	cancel()
-	if err := n.Syncer.Start(ctx, n.syncSpaces(), n.Profile()); err != nil {
+	if err != nil {
 		return wrap("file sync", err)
 	}
+	if err := n.Syncer.Start(ctx, spaces, profile); err != nil {
+		return wrap("file sync", err)
+	}
+	n.mu.Lock()
+	n.syncRoots = after
+	n.mu.Unlock()
 	return nil
 }
 

@@ -293,6 +293,7 @@ export const DEFAULTS = {
   setupFlyAppNameAttempts: 5,
   setupFlyLoginTimeoutMs: 600000,
   setupFlyOrgTokenHours: 24,
+  setupOwnMachineOnlineMs: 120000,
 } as const;
 export type DefaultName = keyof typeof DEFAULTS;
 

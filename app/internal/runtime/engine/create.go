@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -112,6 +113,58 @@ func (e *Engine) onCreate(_ context.Context, m *contract.SessionCreateMsg) (any,
 	return nil, nil
 }
 
+// createStart is a session.create between startIn and its session's registration; done is closed at its end. moved:
+// a move of the space's folder waits for it and releases its session (ReleaseSpaces).
+type createStart struct {
+	spaceID string
+	done    chan struct{}
+	moved   bool
+}
+
+// startIn waits out a move of the machine's space folders (SpaceCheck), reads the space's folder for a session.create
+// and keeps the create known to ReleaseSpaces until started is called, once its session is registered (D-337); started
+// reports whether a move waits to release that session. The folder is read again after the create became known: a
+// folder that a move changed in between sends the create back to wait for that move, so it never starts its agent in a
+// folder file sync left.
+func (e *Engine) startIn(spaceID, requestID string) (root string, started func() (moved bool), err error) {
+	for {
+		if e.d.SpaceCheck != nil {
+			if err := e.d.SpaceCheck(spaceID); err != nil {
+				return "", nil, err
+			}
+		}
+		root, ok := e.spaceRoot(spaceID)
+		if !ok {
+			return "", nil, contract.Errorf(contract.CodeCreateFailed, "space %s is not on this device", spaceID)
+		}
+		c := &createStart{spaceID: spaceID, done: make(chan struct{})}
+		e.mu.Lock()
+		if e.starting == nil {
+			e.starting = map[string]*createStart{}
+		}
+		e.starting[requestID] = c
+		e.mu.Unlock()
+		var once sync.Once
+		claimed := false
+		started = func() bool {
+			once.Do(func() {
+				e.mu.Lock()
+				claimed = c.moved
+				if e.starting[requestID] == c {
+					delete(e.starting, requestID)
+				}
+				e.mu.Unlock()
+				close(c.done)
+			})
+			return claimed
+		}
+		if again, ok := e.spaceRoot(spaceID); ok && again == root {
+			return root, started, nil
+		}
+		started()
+	}
+}
+
 // creatingNow reports whether session.create requestID is being created by this process.
 func (e *Engine) creatingNow(requestID string) bool {
 	e.mu.Lock()
@@ -142,8 +195,7 @@ func (e *Engine) reRegister(m *contract.SessionCreateMsg, rec *createRecord) {
 // request id) and delivers the prompt.
 func (e *Engine) create(m *contract.SessionCreateMsg) {
 	ctx := e.runCtx()
-	root, ok := e.spaceRoot(m.SpaceID)
-	if !ok {
+	if _, ok := e.spaceRoot(m.SpaceID); !ok {
 		e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "space %s is not on this device", m.SpaceID))
 		return
 	}
@@ -152,11 +204,6 @@ func (e *Engine) create(m *contract.SessionCreateMsg) {
 			e.createFailed(m, err)
 			return
 		}
-	}
-	cwd := cwdAbs(root, m.Cwd)
-	if err := os.MkdirAll(cwd, 0o755); err != nil {
-		e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "cwd: %v", err))
-		return
 	}
 	lease := m.Lease
 	lease.SessionID = m.RequestID
@@ -169,6 +216,19 @@ func (e *Engine) create(m *contract.SessionCreateMsg) {
 			e.createFailed(m, err)
 			return
 		}
+	}
+	// The space's folder is read once the agent software is there (which can take minutes) and a move of the space
+	// folders is over; until the session is registered a move waits for it (D-337).
+	root, started, err := e.startIn(m.SpaceID, m.RequestID)
+	if err != nil {
+		e.createFailed(m, err)
+		return
+	}
+	defer started()
+	cwd := cwdAbs(root, m.Cwd)
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "cwd: %v", err))
+		return
 	}
 	rec := createRecord{RequestID: m.RequestID, SpaceID: m.SpaceID, Cwd: m.Cwd}
 	if err := e.saveCreate(rec); err != nil {
@@ -229,6 +289,12 @@ func (e *Engine) create(m *contract.SessionCreateMsg) {
 	bound.phase = phaseReady
 	bound.mu.Unlock()
 	bound.sendState()
+	// From here a move of the space's folder releases the session like the others there (ReleaseSpaces). A move that
+	// waited for this create releases it now: its prompt does not run in the old folder but goes back to the queue,
+	// for the session's next holder (modes.md §7).
+	if started() {
+		return
+	}
 	if m.Prompt != nil {
 		if _, err := bound.deliver(*m.Prompt, "viewer"); err != nil {
 			e.log.Warn("initial prompt not delivered", "sessionId", sid, "code", string(contract.CodeOf(err)))

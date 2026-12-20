@@ -556,6 +556,7 @@ the same on both plans.
 | setup | `setupFlyAppNameAttempts` | 5 | | L | C2 | random `lunafold-<rand6>` Fly app names tried before giving up |
 | setup | `setupFlyLoginTimeoutMs` | 600000 | | L | C2 | setup's `fly auth login` in the browser; then the owner pastes a Fly token (machine.md §3.3, D-130) |
 | setup | `setupFlyOrgTokenHours` | 24 | | L | C2 | expiry of the Fly org token flyctl makes in a setup run that mints no deploy token (machine.md §3.3) |
+| setup | `setupOwnMachineOnlineMs` | 120000 | | L | C2 | after it installs or updates an own machine, setup waits this long for the router to show it online (machine.md §6, D-339) |
 | platform | `workerRequestBodyMaxBytes` | 100000000 | | P | B1, B3 | workers.dev, Free/Pro zones (Business 200 MB, Enterprise ≤ 5 GB) |
 | platform | `workerCpuMs` | 60000 | 10 | P/L | B1 | Free: 10 ms fixed; Paid: set by `limits.cpu_ms` |
 | platform | `workerSubrequests` | 50000 | 1000 | P/L | B1 | Free internal-service limit 1000; Paid set by `limits.subrequests` |

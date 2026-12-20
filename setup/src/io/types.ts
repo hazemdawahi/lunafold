@@ -12,6 +12,7 @@ import type {
   EnrollmentCodeResponse,
   MachineProvider,
   MachineProviderSetup,
+  MachineStatus,
   Passkey,
   Plan,
   SetupCodeResponse,
@@ -229,6 +230,8 @@ export interface RouterClient {
   createEnrollmentCode(admin: string, req: CreateEnrollmentCodeRequest): Promise<EnrollmentCodeResponse>;
   /** `POST /v1/machine/stop` (drains first). */
   stopMachine(admin: string): Promise<void>;
+  /** `GET /v1/machine` with the admin token: the machine as the router sees it (files-api.md §13). */
+  machine(admin: string): Promise<MachineStatus>;
 }
 
 // ---- local tools --------------------------------------------------------------------------------------------------
@@ -241,6 +244,11 @@ export interface LunafoldCli {
   hooksUninstall(bin: string): Promise<void>;
   /** `lunafold doctor`, attached to the terminal; true when it exits 0. */
   doctor(bin: string): Promise<boolean>;
+  /**
+   * `lunafold machine status --json`: the machine as the router sees it, read with this Mac's device token (a run with
+   * no admin token, D-339); null when the command fails or prints something else.
+   */
+  machineStatus(bin: string): Promise<MachineStatus | null>;
 }
 export interface Launchd {
   isLoaded(label: string): Promise<boolean>;

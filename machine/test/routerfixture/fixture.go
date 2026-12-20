@@ -25,6 +25,9 @@ type Info struct {
 	URL string `json:"url"`
 	// ContainerURL is the router as Docker Desktop containers reach it (https://host.docker.internal:<port>).
 	ContainerURL string `json:"containerUrl"`
+	// ServerURL is the router's name for a server in a box (https://router.lunafold.test, no port, as setup takes
+	// it): whoever uses it puts a forwarder under that name, on 443, in front of this router.
+	ServerURL string `json:"serverUrl"`
 	// CAFile is the PEM of the CA that signed the router's certificate.
 	CAFile         string `json:"caFile"`
 	SpaceID        string `json:"spaceId"`

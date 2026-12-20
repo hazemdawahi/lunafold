@@ -1,9 +1,24 @@
 // `--dry-run`: every effect is printed instead of done, every remote answer is a placeholder, prompts take their
 // defaults. Local reads (setup-state.json, config.json, PATH lookups) stay real so a dry re-run shows what would change.
-import { DEFAULTS, type SetupMachine } from "../contract.ts";
+import { DEFAULTS, type MachineStatus, type SetupMachine } from "../contract.ts";
 import type { Io, Output, Prompter } from "./types.ts";
 
 const DRY_ACCOUNT = "0".repeat(32);
+
+/** What a dry run's router says of an own machine: online, so the dry run goes on as a real one would. */
+const dryRunMachine: MachineStatus = {
+  provider: "own",
+  state: "ready",
+  size: null,
+  region: null,
+  deviceId: "dev_dryrunmachine",
+  image: null,
+  claudeCodeVersion: null,
+  startedAt: null,
+  lastError: null,
+  retry: null,
+  alwaysOn: true,
+};
 
 function dryPrompter(out: Output): Prompter {
   const note = (q: string, a: string) => out.info(`[dry run] ${q} → ${a}`);
@@ -228,12 +243,14 @@ export function dryRunIo(real: Io): Io {
       rotateDeviceToken: async (_a, id) => (would(`rotate the token of device ${id}`), "lfd_dryrunmachine"),
       createEnrollmentCode: async () => ({ code: "lfe_dryrun", expiresAt: now() + DEFAULTS.enrollmentCodeTtlMs }),
       stopMachine: async () => would("ask the router to stop the machine"),
+      machine: async () => (would("ask the router whether the machine is online"), dryRunMachine),
     }),
     lunafold: {
       keychainSetDeviceToken: async () => would("run `lunafold keychain set device-token` (token on stdin)"),
       hooksInstall: async () => would("run `lunafold hooks install`"),
       hooksUninstall: async () => would("run `lunafold hooks uninstall`"),
       doctor: async () => (would("run `lunafold doctor`"), true),
+      machineStatus: async () => (would("run `lunafold machine status --json`"), dryRunMachine),
     },
     launchd: {
       isLoaded: async () => false,

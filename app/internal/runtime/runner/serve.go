@@ -96,6 +96,11 @@ func (r *runner) serve(ctx context.Context) error {
 		stopNode()
 		<-nodeDone
 		return nil
+	case err := <-r.fatal:
+		// File sync could not move to new space folders (restartSync): stop as at a shutdown and end with the error.
+		_ = r.stop(stopNode, nodeDone, "file_sync_failed")
+		r.health.set(StateError)
+		return err
 	case err := <-nodeDone:
 		r.health.set(StateError)
 		return fmt.Errorf("%w: %v", ErrStopped, err)

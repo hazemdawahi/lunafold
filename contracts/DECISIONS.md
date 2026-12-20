@@ -1550,3 +1550,71 @@ whenever it is behind the feed, the router refused the commit for good. Tests: `
   `TestSyncFolderDeleteRefusedKeepsItsOtherDeletes`. Cost: a file that is on the disk again while the router kept
   a newer version of it becomes a conflict copy; an entry whose delete waits outside the refused commit (behind a
   lock, or in a later commit of the same round) is still fetched back with the folder. Source: state.md §4.1.
+
+## 35. An own server's first init (2026-12-20)
+
+Inputs: the own-server box test (machine/test/imagetest/ownserver_test.go, sh machine/test/run.sh --own-server) and its
+review (2026-12-19): a first `init` installs the machine before the laptop's daemon says hello, the default user of the
+big clouds' images cannot install, and setup said "Own machine installed." without asking the router.
+
+- **D-337 File sync moves with a machine's space folders.** When a `welcome` moves a space's folder on a machine that
+  has started file sync (the laptop's paths arriving after set-up, as after every first `init`; a space renamed, added
+  or removed), the runner accepts it and moves first, with the old paths still in effect: it releases each session
+  it holds in a moved or removed space as at a handoff (continuation reason `agent_restarted`, a running turn cut and
+  continued at the next grant), waits for a `session.create` that has read the old folder until its session is
+  registered and releases that one too without running its prompt (back to the queue), and commits what is still
+  pending in those spaces from the old folders. Then it puts the new paths into effect, stops file sync and starts it
+  again on the new folders, and reconnects so that its hello carries them. `Syncer.Start` works again after `Stop`; a
+  space whose root changed is materialized from the index, and its applied seq is 0 until then, so a new holder's A2
+  waits for the files. Grants and creates that arrive during the move wait for it; a create reads its folder only once
+  the agent software is there. A machine's A2 does not use a local transcript whose session began in a cwd that is
+  in no space's current folder: it materializes the committed one for the current folder and moves the old copy to
+  `displaced/` (state.md §13.3), for every session the machine ran in an old folder, whether it held the session at
+  the move or not (an idle session's lease goes back after `leaseIdleReleaseMs`), and also after a restart with the
+  new paths. On a machine
+  that move crosses filesystems (the agent's config dir is in the container, `displaced/` on the `/data` volume), so
+  A2 copies the file there and then removes it, where a rename failed for every second copy before. When file sync
+  cannot start again the runner stops as at a shutdown and exits with an error, so that the provider starts it again
+  with the new paths.
+  **Deviation:** stream.md §4.1 and machine.md §1.3 named only the reconnect, the runner put the new paths into
+  effect at once, and the `Syncer` seam refused a second `Start`: the restart always failed, after which the machine
+  synced nothing for good while it looked healthy, an agent that ran on wrote in a folder nothing synced, and a
+  transcript laid out for the old folder could not be resumed from the new one. Why: the owner's files must reach
+  every device; a restart of the process would also have worked but leaves a running agent's later files behind and
+  costs a cold start. Cost: a session that runs when its folder moves is cut once and goes on at its next grant; a
+  transcript the release could not commit is set aside all the same, so that session goes on from what was committed
+  and the newer copy stays in `displaced/` on the machine; a change that cannot be committed within
+  `handoffSyncStallMs` stays in the old folder and is logged, not synced; a create not registered within
+  `revokeDeadlineMs` of the move goes on in the old folder (logged); the agent's `HOME` keeps its path until the
+  runner's next start. Source: stream.md §4.1; machine.md §1.3; modes.md §5.5; state.md §9, §13.3; architecture.md
+  §5.3; app/internal/sync/syncer.go, root.go; app/internal/runtime/node/run.go; app/internal/runtime/runner/runner.go,
+  serve.go; app/internal/runtime/engine/handoff.go, create.go; app/internal/agentstate/api.go.
+- **D-338 install.sh runs docker with sudo for a user outside the docker group.** When the daemon refuses the user,
+  install.sh runs every docker command with `sudo -n` (no terminal, as in setup's SSH stream) or `sudo` (at a terminal,
+  where sudo may ask for the password), says so, and prints the logs command with `sudo`; it never adds the user to
+  the `docker` group. When neither works it writes nothing and says what to do; a daemon that does not answer at all
+  gets "start it". **Deviation:** machine.md §6 named no sudo, and install.sh stopped with "is it running, and are you
+  in the docker group?". Why: that user (ubuntu, ec2-user, azureuser, opc, admin) is what AWS, Google Cloud, Azure and
+  Oracle hand over, with sudo and without the docker group; the group would make the user root on the host for every
+  program the user runs (machine.md §6, machines-design.md 4.5). Cost: with sudo at a terminal the owner may type a
+  password; `docker` itself still needs sudo afterwards on that host. Source: machine.md §6; deploy/install.sh.
+- **D-339 Setup says the own machine is installed only once the router shows it online.** After an install or an
+  update setup asks `GET /v1/machine` every 2 s (with the run's admin token, else through `lunafold machine status
+  --json`) for at most `setupOwnMachineOnlineMs` (2 minutes; config.md §9). A runner the install replaced counts as
+  online for `wsCloseGraceMs` after it left, so after an update, or an install while a runner was online, only a
+  `ready` once that grace has passed counts. Then setup prints "Own machine installed and online." (or "updated to ...
+  and online.") and records `own.onlineAt`; otherwise it says what the router shows and the one thing to do (read
+  the last lines of `docker logs lunafold-machine` on the server; for a pasted line that left no machine: fix what it
+  said and run it again), goes on with its other steps, and its next run looks again. **Deviation:** machine.md §6
+  and setup printed success after `ssh` or the owner's Enter returned. Why: a server that cannot reach the router, or
+  a pasted line that failed, was reported as installed, and the cause was only in `docker logs` on the server. Cost:
+  every install and update waits until the machine is online, at least `wsCloseGraceMs` for an update; a machine
+  that never comes online costs 2 minutes of the run; on a deployment where another server still runs the machine,
+  that server's runner can be taken for the new one. Source: machine.md §6; config.md §9;
+  setup/src/steps/own-machine.ts, io/router-client.ts, io/tools.ts.
+- **D-340 Two plain answers at the own machine's install.** Setup tells ssh's own failure (exit 255: no connection,
+  no login) from the installer's: "Could not connect to HOST over SSH (ssh exit 255)." with the hint to check `ssh
+  HOST true`, where it said "Installing on HOST failed (exit 255)."; install.sh turns the terminal's echo off before
+  it prints the credential question, so a credential typed at once is never shown. Why: a stranger read a login
+  problem as a broken installer, and a fast typist saw the secret on the screen. Cost: none. Source: machine.md §6;
+  setup/src/steps/own-machine.ts; deploy/install.sh.

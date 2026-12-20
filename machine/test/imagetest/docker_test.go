@@ -2,7 +2,8 @@
 // as its runner. machine/test/run.sh builds the image and the test tools and runs these tests:
 //   - LUNAFOLD_TEST_IMAGE names the image; without it every test that needs the image is skipped;
 //   - LUNAFOLD_TEST_TOOLS is a directory with linux builds, for the image's architecture, of machine/test/probe
-//     (probe) and app/cmd/fake-acp-agent (fake-acp-agent), mounted read-only at /opt/lunafold-test;
+//     (probe) and app/cmd/fake-acp-agent (fake-acp-agent), mounted read-only at /opt/lunafold-test; it also holds
+//     lunafold-next, the runner of the own-server test's second release;
 //   - LUNAFOLD_TEST_PREFIX starts every Docker name the tests create (default lunafold-c1-);
 //   - LUNAFOLD_TEST_ROUTER_PORT is the router's port (default 18960; its inspector uses the next one).
 //

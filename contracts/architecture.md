@@ -264,8 +264,8 @@ backoff), the same `idempotencyKey` on every retry.
 
 | Method | Semantics | Contract |
 |---|---|---|
-| `Start(ctx, spaces []LocalSpace, profile PathProfile) error` | scan, watch, pull, upload | state.md §3–§12 |
-| `Stop(ctx) error` | stop watching; pending work stays queued on disk | |
+| `Start(ctx, spaces []LocalSpace, profile PathProfile) error` | scan, watch, pull, upload; after `Stop` it starts again with the spaces and profile given then (space folders that moved, D-337); while running, or before a `Stop` has ended, `invalid_state` | state.md §3–§12 |
+| `Stop(ctx) error` | stop watching; pending work stays queued on disk; the spaces are unknown (`not_found`) until the next `Start`; a `Stop` cut short by `ctx` is finished by the next | |
 | `OnHead(ns string, seq int64)` | `sync.head` hint: pull now | stream.md §5 |
 | `Flush(ctx, ns string, first ...string) (seq int64, err error)` | commit every pending local change now, no debounce, changes at or under the `first` paths (the cut turn's) in the first commits; returns this device's last committed seq | handoff.md §2.1 R4–R5 (CR-7) |
 | `PendingPaths(ns string) []string` | sorted paths whose latest change is not committed at its path (lock-blocked `.git` puts, refused paths, conflict copies of the latest `Flush`); feeds `continuation.pendingPaths` | handoff.md §2.1, §11 |

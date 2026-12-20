@@ -3,6 +3,7 @@
 // install.sh with only `--image` (SEC-12/S-3): the host keeps its machine.env.
 import { join } from "node:path";
 import { type Ctx, persist, routerUrl } from "../context.ts";
+import { DEFAULTS, type MachineStatus } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import { devInstallInstructions, type Installer, oneLiner, sshInstallStream } from "../lib/remote-script.ts";
 import { sha256Hex } from "../lib/tokens.ts";
@@ -28,13 +29,20 @@ async function installer(ctx: Ctx): Promise<Installer> {
 
 async function runOverSsh(ctx: Ctx, host: string, stream: string): Promise<void> {
   const r = await ctx.io.ssh.runScript(host, stream);
-  if (r.code !== 0) {
+  if (r.code === 0) return;
+  // ssh keeps 255 for its own failures (no connection, no login); every other status is install.sh's.
+  if (r.code === 255) {
     throw new SetupError(
       "ssh_failed",
-      `Installing on ${host} failed (exit ${r.code}).`,
-      "Fix the problem shown above and re-run setup; it continues from here.",
+      `Could not connect to ${host} over SSH (ssh exit 255).`,
+      `ssh's own message is above. Check that \`ssh ${host} true\` works from this Mac, then re-run setup.`,
     );
   }
+  throw new SetupError(
+    "ssh_failed",
+    `Installing on ${host} failed (exit ${r.code}).`,
+    "Fix the problem shown above and re-run setup; it continues from here.",
+  );
 }
 
 /** Prints the command for the host (the release one-liner, or copy instructions in dev mode) and waits for the owner. */
@@ -59,6 +67,8 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
   const url = routerUrl(ctx);
   const own = need(state.own, "own machine settings");
   const inst = await installer(ctx);
+  // A runner online now (a machine installed before, on this server or another) is replaced by this install.
+  const replaced = (await machineView(ctx))?.state === "ready";
   if (own.mode === "ssh") {
     const host = need(own.host, "SSH host");
     // A reinstall after a takeover ("Is this you?" → no) comes after the first install dropped the credential.
@@ -75,10 +85,10 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
     await io.prompt.pause("Press Enter after the command has finished on the machine.");
   }
   delete session.enrollment;
-  state.own = { ...own, image };
+  state.own = { mode: own.mode, ...(own.host !== undefined ? { host: own.host } : {}), image };
   state.done.machineSecrets = io.clock.now();
   await persist(ctx);
-  io.out.success("Own machine installed.");
+  if (await waitOnline(ctx, replaced, enrollment.expiresAt)) io.out.success("Own machine installed and online.");
 }
 
 /** machine.md §6 upgrade: install.sh again with only `--image`; no secret travels. */
@@ -86,7 +96,11 @@ async function upgradeOwnMachine(ctx: Ctx): Promise<void> {
   const { io, state } = ctx;
   const own = need(state.own, "own machine settings");
   const image = machineImage(ctx);
-  if (own.image === image) return;
+  if (own.image === image) {
+    // Installed or updated by a run that did not see it come online: look again (D-339).
+    if (own.onlineAt === undefined && (await waitOnline(ctx, false))) io.out.success("Own machine online.");
+    return;
+  }
   const inst = await installer(ctx);
   if (own.mode === "ssh") {
     const host = need(own.host, "SSH host");
@@ -97,7 +111,74 @@ async function upgradeOwnMachine(ctx: Ctx): Promise<void> {
     await printForHost(ctx, inst, { image });
     await io.prompt.pause("Press Enter after the command has finished on the machine.");
   }
-  state.own = { ...own, image };
+  state.own = { mode: own.mode, ...(own.host !== undefined ? { host: own.host } : {}), image };
   await persist(ctx);
-  io.out.success(`Own machine updated to ${image}.`);
+  if (await waitOnline(ctx, true)) io.out.success(`Own machine updated to ${image} and online.`);
+}
+
+/** How often setup asks the router while it waits for the machine. */
+const ONLINE_POLL_MS = 2000;
+
+/**
+ * The machine as the router sees it (GET /v1/machine): with this run's admin token, or in a run without one (an
+ * update) through `lunafold machine status --json` with this Mac's device token. null when neither answers.
+ */
+async function machineView(ctx: Ctx): Promise<MachineStatus | null> {
+  const { io, session } = ctx;
+  try {
+    if (session.adminToken !== undefined) return await routerFor(ctx).machine(session.adminToken);
+    return await io.lunafold.machineStatus(ctx.paths.bin);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * D-339: setup says the machine is installed or updated only once the router shows it online, after waiting at most
+ * setupOwnMachineOnlineMs. A runner the update replaced still counts as online for wsCloseGraceMs after it left
+ * (modes.md §8), so after an update only a later `ready` is the new runner's. When the machine does not come online
+ * setup says what the router shows and the one thing to do, and records it as not seen online: the next run looks
+ * again. It returns whether the machine came online (recorded in state.own.onlineAt).
+ */
+async function waitOnline(ctx: Ctx, replaced: boolean, codeExpiresAt?: number): Promise<boolean> {
+  const { io, state } = ctx;
+  const own = need(state.own, "own machine settings");
+  const start = io.clock.now();
+  const counts = start + (replaced ? DEFAULTS.wsCloseGraceMs : 0);
+  const minutes = `${Math.round(DEFAULTS.setupOwnMachineOnlineMs / 60_000)} minutes`;
+  io.out.info(`Waiting for the machine to come online in Lunafold (at most ${minutes}).`);
+  let seen: MachineStatus | null = null;
+  let unread = 0;
+  for (;;) {
+    seen = await machineView(ctx);
+    const now = io.clock.now();
+    if (seen?.state === "ready" && now >= counts) {
+      state.own = { ...own, onlineAt: now };
+      await persist(ctx);
+      return true;
+    }
+    unread = seen === null ? unread + 1 : 0;
+    if (unread >= 3 || now - start >= DEFAULTS.setupOwnMachineOnlineMs) break;
+    await io.clock.sleep(ONLINE_POLL_MS);
+  }
+  const where = own.mode === "ssh" && own.host !== undefined ? `the machine on ${own.host}` : "the machine";
+  const logs = "`docker logs --tail 20 lunafold-machine` (`sudo docker logs ...` when your user may not use Docker)";
+  const reach = `the server cannot reach ${routerUrl(ctx)} over HTTPS (port 443 out)`;
+  const later = `It comes online by itself once it can${codeExpiresAt !== undefined ? ` (its enrollment code works until ${fmtTime(codeExpiresAt)})` : ""}; \`npx lunafold init\` looks again.`;
+  if (seen === null) {
+    io.out.warn(
+      `Setup could not ask your router whether ${where} is online.\n` +
+        `The one thing to do: look at the web page, or run \`lunafold machine\`, in a minute; if it is not online, run ${logs} on the server.`,
+    );
+    return false;
+  }
+  const shows = seen.state === "not_configured" ? "has not seen it enroll" : `shows it ${seen.state}`;
+  const first = `${where[0]?.toUpperCase()}${where.slice(1)} is not online after ${minutes}: the router ${shows}.`;
+  // Setup cannot see how the pasted line ended on the server; over SSH it saw install.sh finish.
+  const todo =
+    own.mode === "oneliner"
+      ? `The one thing to do: if the line you ran on the server stopped with an error, fix what it said and run the line again; else run ${logs} there and fix what its last lines say. Most often ${reach}.`
+      : `The one thing to do: on the server, run ${logs} and fix what its last lines say. Most often ${reach}.`;
+  io.out.warn(`${first}\n${todo}\n${later}`);
+  return false;
 }

@@ -492,8 +492,10 @@ suddenly empty (state `paused_root_missing`; no confirmation possible: the owner
 inode, root birth time) taken when the device first materialized or adopted the root, and for each path whether it was
 observed on disk under that identity. A device infers a delete only for a path it has observed on disk under the current
 tree identity. When the identity differs (root replaced, restored from a backup, a Fly start that could not mount its
-trees (machine.md §1.3), a re-created container), the device discards its per-path state for that space and re-materializes from the index: local files that
-differ from the index are committed as conflict copies (§8.1), and no deletes are inferred across the change. The
+trees (machine.md §1.3), a re-created container, a machine's space folder that moved, D-337), the device discards its
+per-path state for that space and re-materializes from the index: local files that differ from the index are
+committed as conflict copies (§8.1), and no deletes are inferred across the change. Until that materialization is
+done the space's applied seq is 0, so `WaitApplied` and a new holder's A2 wait for it (handoff.md §2.2). The
 runner scans a space for local changes only after the initial materialization of that space has reached the index head
 it read at start (machine.md §1.3). **Suddenly empty** = the previous scan saw at least one tracked file and the root now
 has no entries.
@@ -789,6 +791,11 @@ the files it misses (§13.6).
   modification times down); exactly one `<sid>.jsonl` may exist under `<cfg>/projects/` (another copy is moved to
   `~/.lunafold/state/displaced/<sid>-<UTC YYYYMMDDTHHMMSSZ>-<project dir>.jsonl`). Lazy files of a session this device
   holds that arrive after its handoff are not materialized (the holder's copy wins).
+- On a machine, a local transcript whose session began in a cwd (its first recorded one) that lies in none of the
+  spaces' current folders was laid out for a folder the machine has left (its space folder moved, D-337): it is not
+  the session's local copy. Before this device takes the lease of a stored session, the stored transcript is
+  materialized for the space's current folder, which moves that copy to `displaced/` as above (copied there, then
+  removed, where the two are on different filesystems).
 
 ### 13.4 Lease-fenced uploads (DESIGN §16 item 9)
 

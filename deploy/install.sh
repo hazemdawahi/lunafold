@@ -166,14 +166,14 @@ lf_keep_previous_names() {
   [ -n "$volume" ] || volume=$old_volume
 }
 
-# Asks for the agent credential on the terminal without echoing it.
+# Asks for the agent credential on the terminal. The echo is off before the question shows: nothing typed is printed.
 lf_prompt_credential() {
   if ! (true < /dev/tty) 2> /dev/null; then
     lf_die "no agent credential: give CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY on stdin (--env-stdin), or run where a terminal can ask"
   fi
   trap 'stty echo < /dev/tty 2> /dev/null || true' EXIT INT TERM
-  printf 'Claude Code OAuth token (from claude setup-token) or Anthropic API key: ' > /dev/tty
   stty -echo < /dev/tty 2> /dev/null || true
+  printf 'Claude Code OAuth token (from claude setup-token) or Anthropic API key: ' > /dev/tty
   credential=''
   IFS= read -r credential < /dev/tty || true
   stty echo < /dev/tty 2> /dev/null || true
@@ -246,29 +246,69 @@ lf_run() {
     printf '+'
     printf ' %s' "$@"
     printf '\n'
+  elif [ "$1" = docker ]; then
+    shift
+    lf_docker "$@"
   else
     "$@"
   fi
+}
+
+# Runs docker the way lf_find_docker found: as this user, or through sudo (n: sudo -n, with no terminal to ask on;
+# tty: sudo, which may ask for the password on the terminal).
+lf_docker() {
+  case $docker_sudo in
+    n) sudo -n docker "$@" ;;
+    tty) sudo docker "$@" ;;
+    *) docker "$@" ;;
+  esac
+}
+
+# Finds how this user may run docker (contracts/machine.md §6): as itself when the daemon answers, else through sudo
+# when the user may use sudo, which is how the big clouds' images hand a server over. It never adds the user to the
+# docker group: that group is root on this host. It says which way it goes, and what to do when neither works.
+lf_find_docker() {
+  command -v docker > /dev/null 2>&1 || lf_die "Docker is not installed (https://docs.docker.com/engine/install/)"
+  docker_sudo=''
+  why=$(docker info 2>&1 > /dev/null) && return 0
+  case $why in
+    *'permission denied'*) ;;
+    *) lf_die "cannot reach the Docker daemon: start it (for example: sudo systemctl start docker), then run the install again" ;;
+  esac
+  me=$(id -un 2> /dev/null) || me='this user'
+  command -v sudo > /dev/null 2>&1 ||
+    lf_die "$me may not use Docker, and this server has no sudo: run the install as root, or as a user who may use Docker"
+  if sudo -n docker info > /dev/null 2>&1; then
+    docker_sudo=n
+  elif (true < /dev/tty) 2> /dev/null; then
+    printf 'install.sh: %s may not use Docker directly; sudo asks for your password to run it\n' "$me" >&2
+    if sudo docker info > /dev/null; then docker_sudo=tty; fi
+    [ -n "$docker_sudo" ] || lf_die "$me may not use Docker, and sudo did not run it: run the install as root, or as a user who may use sudo"
+  else
+    lf_die "$me may not use Docker, and sudo needs a password for it, which it cannot ask for without a terminal: run the install as root, or at a terminal on this server, where sudo can ask"
+  fi
+  printf 'install.sh: %s may not use Docker directly, so install.sh runs docker with sudo; it does not add %s to the docker group, which would make %s root on this host\n' \
+    "$me" "$me" "$me" >&2
 }
 
 # Stops and removes an existing container of this name that the next step would clash with: any, before docker run;
 # one compose does not manage (an earlier docker run install), before compose up. docker stop gives the runner its
 # grace period to release its leases (machine.md §1.5); docker rm -f would kill it.
 lf_remove_existing() {
-  project=$(docker container inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$name" 2> /dev/null) || return 0
+  project=$(lf_docker container inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$name" 2> /dev/null) || return 0
   if [ "$compose" = 1 ] && [ "$project" = "$name" ]; then return 0; fi
   if [ "$dry_run" = 1 ]; then
     lf_run docker stop -t 30 "$name"
     lf_run docker rm "$name"
   else
-    docker stop -t 30 "$name" > /dev/null
-    docker rm "$name" > /dev/null
+    lf_docker stop -t 30 "$name" > /dev/null
+    lf_docker rm "$name" > /dev/null
   fi
 }
 
 lunafold_install() {
   router_url='' enroll_code='' machine_token='' oauth_token='' api_key='' credential_set_at='' path_mode='' log_level=''
-  image='' dir='' name='' volume='' env_stdin=0 pull=1 compose=1 dry_run=0
+  image='' dir='' name='' volume='' env_stdin=0 pull=1 compose=1 dry_run=0 docker_sudo=''
   while [ "$#" -gt 0 ]; do
     case $1 in
       --router-url | --enroll-code | --image | --dir | --name | --volume)
@@ -323,20 +363,20 @@ lunafold_install() {
   lf_check_project "$name"
   lf_check_name --volume "$volume"
 
+  # Docker before the credential: on a host that cannot run the container, nobody is asked to type a secret first.
+  if [ "$dry_run" = 0 ]; then
+    lf_find_docker
+    if [ "$compose" = 1 ] && ! lf_docker compose version > /dev/null 2>&1; then
+      echo "install.sh: docker compose is not available, so the container starts with docker run" >&2
+      compose=0
+    fi
+  fi
+
   if [ -z "$oauth_token$api_key" ]; then lf_prompt_credential; fi
   if [ -n "$oauth_token" ] && [ -n "$api_key" ]; then lf_die "give exactly one agent credential: CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY"; fi
   if [ -n "$api_key" ]; then lf_check_credential ANTHROPIC_API_KEY "$api_key"; else lf_check_credential CLAUDE_CODE_OAUTH_TOKEN "$oauth_token"; fi
   [ -n "$credential_set_at" ] || credential_set_at=$(($(date +%s) * 1000))
   case $credential_set_at in *[!0-9]*) lf_die "LUNAFOLD_AGENT_CREDENTIAL_SET_AT must be epoch milliseconds" ;; esac
-
-  if [ "$dry_run" = 0 ]; then
-    command -v docker > /dev/null 2>&1 || lf_die "Docker is not installed (https://docs.docker.com/engine/install/)"
-    docker info > /dev/null 2>&1 || lf_die "cannot reach the Docker daemon: is it running, and are you in the docker group?"
-    if [ "$compose" = 1 ] && ! docker compose version > /dev/null 2>&1; then
-      echo "install.sh: docker compose is not available, so the container starts with docker run" >&2
-      compose=0
-    fi
-  fi
 
   mkdir -p "$dir"
   chmod 700 "$dir"
@@ -352,7 +392,9 @@ lunafold_install() {
       --stop-timeout 30 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 "$image"
   fi
   if [ "$dry_run" = 0 ]; then
-    printf 'Lunafold machine %s is starting; it appears in Lunafold once it has enrolled. Logs: docker logs -f %s\n' "$name" "$name"
+    logs="docker logs -f $name"
+    if [ -n "$docker_sudo" ]; then logs="sudo $logs"; fi
+    printf 'Lunafold machine %s is starting; it appears in Lunafold once it has enrolled. Logs: %s\n' "$name" "$logs"
     printf 'Note: anyone in the docker group on this host can read its credentials (docker inspect).\n'
   fi
 }

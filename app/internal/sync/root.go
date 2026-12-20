@@ -130,11 +130,16 @@ func (e *engine) closeRoot() {
 	}
 }
 
-// resetTree forgets every per-path record of the space.
+// resetTree forgets every per-path record of the space. The tree reflects no seq until it is
+// materialized again, so AppliedSeq and WaitApplied do not count the old tree's (a session granted
+// right after a machine's space folder moved waits for the new folder, D-337).
 func (e *engine) resetTree() {
 	if err := e.s.store.resetRecords(e.ns); err != nil {
 		e.log.Error("resetting records", "err", err)
 	}
+	e.mu.Lock()
+	e.applied = 0
+	e.mu.Unlock()
 	e.recs = map[string]*record{}
 	clear(e.dirtyRecs)
 	e.deferred = map[string]applyItem{}

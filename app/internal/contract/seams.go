@@ -104,9 +104,12 @@ type Storage interface {
 // Syncer keeps the space folders and the space namespaces in sync (state.md §3–§12).
 type Syncer interface {
 	// Start scans, watches, pulls and uploads; it returns once the first scan is queued and keeps
-	// working until Stop. Calling Start twice fails with invalid_state.
+	// working until Stop. After Stop it starts again with the spaces and profile given then (space
+	// folders that moved, D-337). Start while running, or before a Stop has ended, fails with
+	// invalid_state.
 	Start(ctx context.Context, spaces []LocalSpace, profile PathProfile) error
-	// Stop stops watching; pending work stays queued on disk for the next Start.
+	// Stop stops watching; pending work stays queued on disk for the next Start. Until then the
+	// spaces are unknown (not_found); a Stop whose ctx ended first is finished by the next Stop.
 	Stop(ctx context.Context) error
 	// OnHead is the sync.head hint: pull now. Never blocks.
 	OnHead(ns string, seq int64)

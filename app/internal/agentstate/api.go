@@ -1,6 +1,7 @@
 package agentstate
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -259,7 +260,7 @@ func (s *Sync) prepare(ctx context.Context, sid string, epoch int64, lastHolder 
 	r := s.session(sid)
 	r.Fenced = false
 	e, stored := s.remote[transcriptLP(sid)]
-	if local := s.localTranscript(ctx, sid); local != "" {
+	if local := s.localTranscript(ctx, sid); local != "" && (!stored || s.placedHere(local)) {
 		if _, _, err := s.updateMirror(sid, local, 0); err != nil {
 			return err
 		}
@@ -318,6 +319,49 @@ func (s *Sync) localTranscript(ctx context.Context, sid string) string {
 		return files.Transcript
 	}
 	return ""
+}
+
+// cwdHeadBytes is how much of a local transcript's start placedHere reads for the cwd the session began in.
+const cwdHeadBytes = 1 << 20
+
+// placedHere reports whether a local transcript is laid out for this device's space folders now. On a machine whose
+// space folder moved (D-337), a transcript written in the old folder names it: the agent does not find it from the
+// session's folder now, and its paths do not turn into the space's token. It is then not the session's local copy:
+// prepare materializes the committed transcript for the current folder, which moves that copy to displaced/. The cwd
+// the session began in decides, as it decided where the agent put the file (a later cd does not). A laptop's copy, and
+// one whose cwd cannot be read, always count.
+func (s *Sync) placedHere(local string) bool {
+	placer, ok := s.adapter.(Placer)
+	if !ok || s.deps.Role != contract.DeviceMachine {
+		return true
+	}
+	f, err := s.devOpen(local)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return true
+	}
+	head := make([]byte, min(st.Size(), cwdHeadBytes))
+	n, err := f.ReadAt(head, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return true
+	}
+	cwd := ""
+	for rest := head[:n]; cwd == "" && len(rest) > 0; {
+		line, more, complete := bytes.Cut(rest, []byte{'\n'})
+		if !complete {
+			break
+		}
+		cwd, rest = placer.TranscriptCwd(line), more
+	}
+	if cwd == "" {
+		return true
+	}
+	_, _, in := SpaceOf(s.tok.Profile().Spaces, cwd)
+	return in
 }
 
 // Upload answers session.upload_request: the resume set, or everything with UploadFull.

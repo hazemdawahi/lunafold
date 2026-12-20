@@ -30,6 +30,7 @@ type Router struct {
 	respond map[string]func(contract.Message) (any, error)
 	got     []contract.Message
 	hellos  []*contract.DeviceHelloMsg
+	greeted []*contract.DeviceHelloMsg // the hellos whose welcome was written
 	tokens  []string
 	conn    *websocket.Conn
 	wmu     sync.Mutex
@@ -75,6 +76,14 @@ func (r *Router) Hellos() []*contract.DeviceHelloMsg {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]*contract.DeviceHelloMsg(nil), r.hellos...)
+}
+
+// Welcomed returns the hellos whose welcome was written, in order: a push made after a hello is listed here reaches
+// the device after that welcome.
+func (r *Router) Welcomed() []*contract.DeviceHelloMsg {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]*contract.DeviceHelloMsg(nil), r.greeted...)
 }
 
 // Tokens returns the bearer tokens of the WebSocket upgrades.
@@ -213,7 +222,11 @@ func (r *Router) serveWS(w http.ResponseWriter, req *http.Request) {
 			if fn != nil {
 				fn(wel)
 			}
-			_ = r.write(c, wel, "")
+			if r.write(c, wel, "") == nil {
+				r.mu.Lock()
+				r.greeted = append(r.greeted, msg)
+				r.mu.Unlock()
+			}
 			continue
 		}
 		r.record(m)

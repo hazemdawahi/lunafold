@@ -596,6 +596,65 @@ func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, space
 	e.d.Leases.Released(l.SessionID, l.Epoch)
 }
 
+// ReleaseSpaces releases every session this device runs in one of spaceIDs as a handoff does
+// (handoff.md §2.1, R1-R6): a running turn is cut, the agent stops, what it wrote is committed and
+// the lease goes back with a continuation of reason, which the next grant goes on with. The machine
+// runner calls it before its file sync moves to new space folders (D-337), so that no agent keeps
+// working in the old folder. A session.create that read its folder before the move is waited for
+// (within budget) until its session is registered, and released with the others. It returns the
+// released sessions once every release has ended or budget has passed.
+func (e *Engine) ReleaseSpaces(spaceIDs []string, reason contract.ContinuationReason, budget time.Duration) []string {
+	e.mu.Lock()
+	var creates []*createStart
+	for _, c := range e.starting {
+		if slices.Contains(spaceIDs, c.spaceID) {
+			c.moved = true
+			creates = append(creates, c)
+		}
+	}
+	e.mu.Unlock()
+	if len(creates) > 0 {
+		limit := e.d.Clock.NewTimer(budget)
+	wait:
+		for _, c := range creates {
+			select {
+			case <-c.done:
+			case <-limit.C():
+				// A create not registered by now goes on as if no move had come.
+				e.mu.Lock()
+				for _, c := range creates {
+					c.moved = false
+				}
+				e.mu.Unlock()
+				e.log.Warn("a session being created when its space folder moved was not registered in time", "spaces", len(spaceIDs))
+				break wait
+			}
+		}
+		limit.Stop()
+	}
+	e.mu.Lock()
+	var sessions []*session
+	for _, s := range e.sessions {
+		if slices.Contains(spaceIDs, s.spaceID) {
+			sessions = append(sessions, s)
+		}
+	}
+	e.mu.Unlock()
+	var wg sync.WaitGroup
+	ids := make([]string, 0, len(sessions))
+	for _, s := range sessions {
+		ids = append(ids, s.id)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.release(reason, budget, true)
+		}()
+	}
+	wg.Wait()
+	slices.Sort(ids)
+	return ids
+}
+
 // releaseAll releases every held lease in parallel (sleep, shutdown, drain).
 func (e *Engine) releaseAll(reason contract.ContinuationReason, budget time.Duration) {
 	e.mu.Lock()
