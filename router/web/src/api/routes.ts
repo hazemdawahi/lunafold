@@ -49,6 +49,7 @@ import type {
   SessionRequest,
   SessionsPage,
   SessionSummary,
+  SetAgentModeRequest,
   Settings,
   SettingsPatch,
   SetupCodeResponse,
@@ -95,7 +96,7 @@ export const statusApi = {
   status: () => http.get<DeploymentStatus>("/v1/status"),
   setMode: (mode: Mode) => http.put<ModeResponse>("/v1/mode", { mode }),
   settings: () => http.get<Settings>("/v1/settings"),
-  patchSettings: (patch: SettingsPatch) => http.patch<Settings>("/v1/settings", patch),
+  patchSettings: (patch: SettingsPatch, confirmHistoryRetentionDays?: number) => http.patch<Settings>("/v1/settings", patch, { query: { confirmHistoryRetentionDays } }),
   machine: () => http.get<MachineStatus>("/v1/machine"),
   machineSizes: () => http.get<MachineSizesResponse>("/v1/machine/sizes"),
   startMachine: () => http.post<MachineStatus>("/v1/machine/start", {}),
@@ -130,6 +131,12 @@ export const sessionsApi = {
   bringBack: (id: string, when: NonNullable<BringBackRequest["when"]>) =>
     http.post<SessionActionResponse | BringBackUnchangedResponse>(`${sess(id)}/bring-back`, { when } satisfies BringBackRequest),
   retry: (id: string) => http.post<SessionActionResponse>(`${sess(id)}/retry`, {}),
+  /**
+   * Changes the agent's permission mode of an open session (files-api.md §10.9, D-143): offered while the session's
+   * `canSetAgentMode` is true. A mode that approves by itself needs the approve step-up for a session a laptop runs.
+   */
+  setAgentMode: (id: string, agentModeId: string) =>
+    http.post<SessionActionResponse>(`${sess(id)}/agent-mode`, { agentModeId } satisfies SetAgentModeRequest),
   answerPermission: (id: string, requestId: string, optionId: string) =>
     http.post<AnswerResponse>(`${sess(id)}/permissions/${seg(requestId)}`, { outcome: { outcome: "selected", optionId } }),
   answerElicitation: (id: string, requestId: string, response: ElicitationAnswer) =>

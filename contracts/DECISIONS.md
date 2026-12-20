@@ -1618,3 +1618,32 @@ big clouds' images cannot install, and setup said "Own machine installed." witho
   it prints the credential question, so a credential typed at once is never shown. Why: a stranger read a login
   problem as a broken installer, and a fast typist saw the secret on the screen. Cost: none. Source: machine.md §6;
   setup/src/steps/own-machine.ts; deploy/install.sh.
+
+## 36. The website on React, Tailwind CSS and shadcn/ui (2026-12-19)
+
+Inputs: the owner's request of 2026-12-19 for a pretty, responsive website (phone, tablet and laptop) built with
+shadcn/ui, in the look of the landing page (docs/LAUNCH.md item 14).
+
+- **D-142 The website moves from Preact with hand-written CSS to React, Tailwind CSS and shadcn/ui.** `router/web`
+  is built on React 19, Tailwind CSS 4 and shadcn/ui (style new-york, lucide icons, Radix primitives), whose
+  components are source files under `src/components/ui`. `src/index.css` holds the theme: light and dark on the
+  brand's colors (violet `#6b4bd8` as primary, night `#0c0919` as the dark background), following the page's own
+  theme switch. Every screen is built from these components; `src/styles.css` keeps only the page's base, the marks
+  of remote text and the spinner. What the page does, its routes and auth.md §9 stay: no remote
+  font, script or style, and the page sets no cookie (the write of shadcn's sidebar cookie is removed). Why: the
+  owner asked for shadcn/ui, and it supports React with Tailwind CSS, not Preact. **Deviation:** DESIGN §9 "Stack:
+  Preact + Vite + TypeScript (or equally small)". Cost: the code loaded at start-up grows from 87.9 KB to 158.5 KB
+  gzip (React 60.8 KB; Tailwind's and the components' CSS 9.8 KB), and the 17 components add up to 77 KB more once
+  the new screens load them. The start-up budget of `scripts/check-build.mjs` was B2's own number (no contract and
+  no Cloudflare limit sets one; it keeps CodeMirror and SheetJS out of the start): it goes from 110 KB to at most
+  250 KB once the new screens load the components (the app shell and the chat do: 224 KB, all of it loaded at start
+  until the shell became one layout for every width). Since then the start-up is the shell, sign-in and the list
+  of sessions (130 KB when it was split; 152.8 KB with every screen redone), and the chat, the sidebar, an open
+  document and every other screen are downloaded when they first show; the budget holds for the start-up and for
+  the start-up with the chat and the sidebar, the heaviest ordinary first screen. Tailwind CSS 4 is made
+  for Safari 16.4, Chrome 111 and Firefox 128 or newer. An error thrown while a screen renders would clear the page
+  until a reload (React removes the whole tree; Preact left the last screen standing): every part of the page
+  keeps such an error to itself (`src/ui/shell/ScreenBoundary.tsx`), so the rest goes on working: sign-in, setup
+  and approve, the sidebar, the screen, the tabs, an open document, the toasts, the dialogs and the passkey
+  sheet. Source: docs/LAUNCH.md item 14; docs/build/B2.md "Framework choice";
+  router/web/components.json, src/index.css, scripts/check-build.mjs.

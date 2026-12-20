@@ -1,13 +1,16 @@
-import { useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "react";
+import { Archive, ArchiveRestore, Laptop, Pencil, Play, RefreshCw, Trash2, type LucideIcon } from "lucide-react";
 import type { BringBackRequest, SessionSummary } from "../../contract.ts";
 import { isApiError } from "../../api/errors.ts";
 import { sessionsApi } from "../../api/routes.ts";
 import { withStepUp } from "../../auth/stepUp.ts";
+import { RemoteText } from "../../render/remoteText.tsx";
 import { app, toast } from "../../state/app.ts";
 import { canRetry, sessionTitle } from "../../state/sessions.ts";
 import { choose, confirm } from "../dialogs.tsx";
-import { ActionButton, Icon, Sheet } from "../kit.tsx";
+import { ActionButton, Button, Field, Input, Modal, ModalActions, reportError, Spinner } from "../kit.tsx";
 import { navigate } from "../router.ts";
+import { cn } from "@/lib/utils";
 
 // Cancel, switch to laptop, retry, rename, archive, resume and purge (files-api.md §10.2, §10.5, §10.7).
 
@@ -63,6 +66,52 @@ function keepSummary(s: SessionSummary): void {
   app.set((st) => ({ sessions: { ...st.sessions, [s.sessionId]: s } }));
 }
 
+/**
+ * One action of the session menu: a row that says what it is called and, under that, what it does. The action runs
+ * once at a time. While it runs, or while the question it asks is open, the row is busy and not disabled: a disabled
+ * button would lose the focus, and with it the place a dialog gives the focus back to.
+ */
+function MenuAction({ icon: Icon, label, hint, danger = false, onClick }: { icon: LucideIcon; label: string; hint: string; danger?: boolean; onClick: () => Promise<unknown> | unknown }) {
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => () => void (mounted.current = false), []);
+  const hintId = useId();
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onClick();
+    } catch (e) {
+      reportError(e);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      data-slot="menu-action"
+      // The row's name is its first line; the second line describes it.
+      aria-label={label}
+      aria-describedby={hintId}
+      aria-busy={busy}
+      aria-disabled={busy || undefined}
+      onClick={() => void run()}
+      className="flex min-h-14 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors outline-none hover:bg-accent/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-disabled:cursor-default aria-disabled:opacity-60 dark:hover:bg-accent/60"
+    >
+      <span aria-hidden="true" className={cn("grid size-9 shrink-0 place-items-center rounded-lg border", danger ? "border-destructive/35 bg-destructive/10 text-destructive" : "bg-muted/70 text-muted-foreground")}>
+        {busy ? <Spinner label="Working" /> : <Icon className="size-[18px]" />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className={cn("block text-[15px] leading-5 font-medium", danger && "text-destructive")}>{label}</span>
+        <span id={hintId} className="mt-0.5 block text-[13px] leading-[1.35] text-muted-foreground">
+          {hint}
+        </span>
+      </span>
+    </button>
+  );
+}
+
 export function SessionMenu({ s, onClose }: { s: SessionSummary; onClose(): void }) {
   const [title, setTitle] = useState(s.title ?? "");
   const [renaming, setRenaming] = useState(false);
@@ -103,57 +152,62 @@ export function SessionMenu({ s, onClose }: { s: SessionSummary; onClose(): void
   };
 
   return (
-    <Sheet title="Session" onClose={onClose}>
+    <Modal
+      title="Session"
+      description={
+        <span className="line-clamp-2 [overflow-wrap:anywhere]">
+          <RemoteText text={sessionTitle(s)} />
+        </span>
+      }
+      onClose={onClose}
+    >
       {renaming ? (
         <form
           onSubmit={(e) => {
             e.preventDefault();
           }}
         >
-          <label class="field">
-            <span>Title</span>
-            <input value={title} maxLength={200} onInput={(e) => setTitle(e.currentTarget.value)} placeholder="Empty restores the agent's title" />
-          </label>
-          <ActionButton class="btn primary block" onClick={rename}>
-            Save title
-          </ActionButton>
+          <Field label="Title" hint="Leave it empty to go back to the agent's title.">
+            <Input autoFocus value={title} maxLength={200} onChange={(e) => setTitle(e.currentTarget.value)} />
+          </Field>
+          <ModalActions>
+            <ActionButton variant="default" type="submit" onClick={rename}>
+              Save title
+            </ActionButton>
+            <Button type="button" variant="outline" onClick={() => setRenaming(false)}>
+              Back
+            </Button>
+          </ModalActions>
         </form>
       ) : (
-        <div class="actions">
+        <div data-slot="session-menu" className="-mx-2.5 flex flex-col gap-0.5">
           {s.canSwitchToLaptop === true ? (
-            <ActionButton class="btn block" onClick={() => switchToLaptop(s).then(onClose)}>
-              <Icon name="laptop" size={18} /> Switch to laptop
-            </ActionButton>
+            <MenuAction icon={Laptop} label="Switch to laptop" hint="Moves this session from the cloud machine to your laptop." onClick={() => switchToLaptop(s).then(onClose)} />
           ) : null}
-          {canRetry(s) ? (
-            <ActionButton class="btn block" onClick={() => retrySession(s.sessionId).then(onClose)}>
-              <Icon name="refresh" size={18} /> Retry
-            </ActionButton>
-          ) : null}
-          <button class="btn block" onClick={() => setRenaming(true)}>
-            <Icon name="edit" size={18} /> Rename
-          </button>
-          <ActionButton class="btn block" onClick={archive}>
-            {s.archived ? "Unarchive" : "Archive"}
-          </ActionButton>
+          {canRetry(s) ? <MenuAction icon={RefreshCw} label="Retry" hint="Clears the error or the pause and tries again." onClick={() => retrySession(s.sessionId).then(onClose)} /> : null}
+          <MenuAction icon={Pencil} label="Rename" hint="Give this session a title of your own." onClick={() => setRenaming(true)} />
+          {s.archived ? (
+            <MenuAction icon={ArchiveRestore} label="Unarchive" hint="Puts it back in the list of sessions." onClick={archive} />
+          ) : (
+            <MenuAction icon={Archive} label="Archive" hint="Takes it out of the list. You find it again under Archived." onClick={archive} />
+          )}
           {!s.pinned ? (
-            <ActionButton
-              class="btn block"
+            <MenuAction
+              icon={Play}
+              label="Resume here"
+              hint="Gets this past session ready to continue. Nothing runs until you send a prompt."
               onClick={() =>
                 resume().catch((e: unknown) => {
                   if (isApiError(e, "state_unavailable")) toast("The laptop that has this session is offline.", "error");
                   else throw e;
                 })
               }
-            >
-              Resume here
-            </ActionButton>
+            />
           ) : null}
-          <ActionButton class="btn block danger" onClick={purge}>
-            <Icon name="trash" size={18} /> Delete forever
-          </ActionButton>
+          <div role="separator" className="mx-2.5 my-1.5 h-px bg-border" />
+          <MenuAction danger icon={Trash2} label="Delete forever" hint="Removes the session, its events and its agent files. This cannot be undone." onClick={purge} />
         </div>
       )}
-    </Sheet>
+    </Modal>
   );
 }

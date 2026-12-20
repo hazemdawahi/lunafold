@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import { render } from "preact";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CanonicalEvent, HandoffData, TurnEndedData } from "../src/contract.ts";
 import { buildChat, type ViewBlock } from "../src/state/chatView.ts";
 import { Timeline } from "../src/state/timeline.ts";
 import { ChatBlock } from "../src/ui/sessions/ChatBlock.tsx";
 import { handoff, interruptNotice } from "./helpers/events.ts";
+import { render } from "./helpers/render.ts";
 
 // How a move between the laptop and the cloud machine reads in the chat (handoff.md §2.1, §11; stream.md §8.3).
 
@@ -32,16 +32,16 @@ const moved = (e: CanonicalEvent): ViewBlock => ({ kind: "handoff", key: e.event
 describe("ChatBlock for a move", () => {
   it("shows Lunafold's continuation prompt as a closed note that opens to the full text, not as the owner's message", () => {
     const el = show({ kind: "user", key: "turn:t2:start", ts: 1, blocks: [{ type: "text", text: RESUME }], source: "continuation", truncated: false });
-    expect(el.querySelector(".msg-user")).toBeNull();
-    const note = el.querySelector("details.sys-note") as HTMLDetailsElement;
+    expect(el.querySelector('[data-slot="msg-user"]')).toBeNull();
+    const note = el.querySelector('details[data-slot="sys-note"]') as HTMLDetailsElement;
     expect(note.open).toBe(false);
     expect(note.querySelector("summary")!.textContent).toBe("Lunafold asked the agent to continue");
-    expect(note.querySelector(".sys-note-body")!.textContent).toBe(RESUME);
+    expect(note.querySelector('[data-slot="sys-note-body"]')!.textContent).toBe(RESUME);
   });
 
   it("still shows the owner's prompts as their messages", () => {
     const el = show({ kind: "user", key: "turn:t1:start", ts: 1, blocks: [{ type: "text", text: "fix the tests" }], source: "viewer", truncated: false });
-    expect(el.querySelector(".msg-user")!.textContent).toBe("fix the tests");
+    expect(el.querySelector('[data-slot="msg-user"]')!.textContent).toBe("fix the tests");
     expect(el.querySelector("details")).toBeNull();
   });
 

@@ -20,6 +20,10 @@ export interface MockClient {
   emit(sessionId: string, type: string, eventKey: string, data: Record<string, unknown>): Promise<void>;
   ephemeral(sessionId: string, events: unknown[]): Promise<void>;
   patchSession(sessionId: string, patch: Record<string, unknown>): Promise<void>;
+  /** Changes the first device of a kind ("laptop", "machine"), as its own reports would: `{ presence: "online" }`. */
+  patchDevice(kind: string, patch: Record<string, unknown>): Promise<void>;
+  /** Adds the demo session and its document (mock/demo.ts, ids `S_DEMO` and `DEMO_DOC`). */
+  demo(): Promise<void>;
   /** Removes a session without telling the viewers, as if it went while this page was offline. */
   forgetSession(sessionId: string): Promise<void>;
   staleStepUp(): Promise<void>;
@@ -48,6 +52,8 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     emit: async (sessionId, type, eventKey, data) => void (await post("emit", { sessionId, type, eventKey, data })),
     ephemeral: async (sessionId, events) => void (await post("ephemeral", { sessionId, events })),
     patchSession: async (sessionId, patch) => void (await post("session", { sessionId, patch })),
+    patchDevice: async (kind, patch) => void (await post("device", { kind, patch })),
+    demo: async () => void (await post("demo")),
     forgetSession: async (sessionId) => void (await post("forget-session", { sessionId })),
     staleStepUp: async () => void (await post("stale-step-up")),
   };
@@ -178,8 +184,9 @@ export { expect };
 export async function openSignedIn(page: Page, mock: MockClient, path = "/", opts: { stepUp?: boolean } = {}): Promise<void> {
   await mock.signIn(page.context(), opts);
   await page.goto(path);
-  // Full-screen routes (chat, editor) have a top bar and no tab bar; the sign-in screen has neither.
-  await expect(page.getByRole("navigation", { name: "Main" }).or(page.getByRole("banner")).first()).toBeVisible();
+  // Full-screen routes (chat, editor) have a top bar and no tab bar; the sign-in screen has neither. The top bar is
+  // inside the page's main landmark at every width, so it is no banner: a new screen's has a hook, an old one's a class.
+  await expect(page.getByRole("navigation", { name: "Main" }).or(page.locator('[data-slot="screen-header"], .topbar')).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign in with passkey" })).toHaveCount(0);
 }
 

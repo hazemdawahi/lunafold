@@ -115,10 +115,82 @@ describe("Timeline ephemeral (stream.md §8.6)", () => {
     expect(t.addEphemeral([eph(3, { sessionUpdate: "tool_call_update", toolCallId: "tc1", status: "in_progress" })])).toBe(false);
   });
 
+  it("remembers the newest live update until a canonical event takes its place (the working line reads it)", () => {
+    const t = new Timeline();
+    expect(t.getLive().last).toBeNull();
+    t.addEphemeral([eph(1, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "hm" }, messageId: "m1" })]);
+    expect(t.getLive().last).toEqual({ kind: "thought" });
+    t.addEphemeral([chunkEph(2, "m1", "Let me run it.")]);
+    expect(t.getLive().last).toEqual({ kind: "message" });
+    t.addEphemeral([eph(3, { sessionUpdate: "tool_call", toolCallId: "tc1", title: "Run", status: "pending" })]);
+    expect(t.getLive().last).toEqual({ kind: "tool", toolCallId: "tc1" });
+    // The canonical thought and message do not touch a newer tool call.
+    t.add([agentChunk(1, "m1", 0, "hm", true), agentChunk(2, "m1", 1, "Let me run it.")]);
+    expect(t.getLive().last).toEqual({ kind: "tool", toolCallId: "tc1" });
+    // The canonical call (and later its result) takes the live tool's place.
+    t.add([acp(3, "tool:tc1", { sessionUpdate: "tool_call", toolCallId: "tc1", title: "Run", status: "pending" })]);
+    expect(t.getLive().last).toBeNull();
+    // A message is superseded only when no live text of its kind is left.
+    t.addEphemeral([chunkEph(4, "m2", "First"), chunkEph(5, "m3", "Second")]);
+    t.add([agentChunk(4, "m2", 0, "First.")]);
+    expect(t.getLive().last).toEqual({ kind: "message" });
+    t.add([agentChunk(5, "m3", 0, "Second.")]);
+    expect(t.getLive().last).toBeNull();
+    t.addEphemeral([chunkEph(6, "m4", "x")]);
+    t.clearLive();
+    expect(t.getLive().last).toBeNull();
+    // Updates that are no activity leave it alone.
+    t.addEphemeral([eph(7, { sessionUpdate: "usage_update", used: 1, size: 2 }), eph(8, { sessionUpdate: "plan", entries: [] })]);
+    expect(t.getLive().last).toBeNull();
+  });
+
   it("ignores ephemeral events without a sessionUpdate or with non-text content", () => {
     const t = new Timeline();
     expect(t.addEphemeral([{ n: 1, ts: 1 } as unknown as EphemeralEvent, eph(2, { sessionUpdate: "agent_message_chunk", content: { type: "image" } })])).toBe(false);
     expect(t.addEphemeral([eph(3, { sessionUpdate: "available_commands_update" })])).toBe(false);
+  });
+
+  it("ignores live frames the router relayed before the newest turn.ended: their turn is over", () => {
+    // The router replays its ring for an hour, also after the turn ended. A reply cut by Stop left a partial message
+    // no transcript record ever took the place of: replayed after a reload it must not come back as live text.
+    const t = new Timeline();
+    t.add([turnStarted(1, "t1", "viewer", [{ type: "text", text: "go" }], "p1"), turnEnded(2, "t1", "cancelled")]);
+    expect(t.addEphemeral([chunkEph(1, "m_cut", "Half a sen")], 1)).toBe(false);
+    expect(t.getLive().texts).toEqual([]);
+    // A frame of the next turn comes after its start, so after the end before it.
+    t.add([turnStarted(3, "t2", "viewer", [{ type: "text", text: "again" }], "p2")]);
+    expect(t.addEphemeral([chunkEph(2, "m_next", "Starting over")], 3)).toBe(true);
+    expect(t.getLive().texts.map((x) => x.text)).toEqual(["Starting over"]);
+    // A frame without the router's seq is taken as it comes.
+    expect(t.addEphemeral([chunkEph(3, "m_next", ".")])).toBe(true);
+  });
+
+  it("shows a terminal's live lines as the message being written until its canonical message is in (D-145)", () => {
+    const term = (n: number, messageId: string, text: string) => eph(n, { sessionUpdate: "terminal_message_chunk", messageId, content: { type: "text", text } });
+    const end = (n: number, messageId: string, canonicalMessageId: string) => eph(n, { sessionUpdate: "terminal_message_end", messageId, canonicalMessageId });
+    const t = new Timeline();
+    t.add([turnStarted(1, "t1", "terminal", null)]);
+    t.addEphemeral([term(1, "hook_1", "Reading the gateway.\n"), term(2, "hook_1", "The limiter is in.\n")]);
+    expect(t.getLive().texts).toEqual([{ messageId: "hook_1", variant: "agent_message_chunk", text: "Reading the gateway.\nThe limiter is in.\n", terminal: true }]);
+    expect(t.getLive()).toMatchObject({ last: { kind: "message" }, terminalLines: true });
+    expect(buildChat(t.items(), t.getLive()).at(-1)).toMatchObject({ kind: "assistant", live: true });
+    // The end names the transcript's message: from then on the buffer is that message's, and a late chunk is ignored.
+    expect(t.addEphemeral([end(3, "hook_1", "msg_01T")])).toBe(true);
+    expect(t.addEphemeral([term(4, "hook_1", "late")])).toBe(false);
+    expect(t.getLive().texts).toEqual([{ messageId: "msg_01T", variant: "agent_message_chunk", text: "Reading the gateway.\nThe limiter is in.\n" }]);
+    t.add([agentChunk(2, "msg_01T", 0, "Reading the gateway.\nThe limiter is in.")]);
+    expect(t.getLive().texts).toEqual([]);
+    expect(kinds(buildChat(t.items(), t.getLive()))).toEqual(["assistant"]);
+    // An end whose canonical message is already in drops the live message at once.
+    t.addEphemeral([term(5, "hook_2", "Tests pass.")]);
+    t.add([agentChunk(3, "msg_02T", 0, "Tests pass.")]);
+    expect(t.getLive().texts).toHaveLength(1);
+    t.addEphemeral([end(6, "hook_2", "msg_02T")]);
+    expect(t.getLive().texts).toEqual([]);
+    expect(t.getLive().last).toBeNull();
+    expect(t.getLive().terminalLines).toBe(true);
+    t.clearLive();
+    expect(t.getLive().terminalLines).toBe(false);
   });
 
   it("keeps the latest plan, usage and notice and clears them with clearLive", () => {

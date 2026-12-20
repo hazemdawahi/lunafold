@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { render } from "preact";
 import { afterEach, describe, expect, it } from "vitest";
 import elicRequested from "../../../contracts/examples/stream/CanonicalEvent.elicitation-requested.json";
 import permRequested from "../../../contracts/examples/stream/CanonicalEvent.permission-requested.json";
@@ -12,6 +11,7 @@ import { DialogHost } from "../src/ui/dialogs.tsx";
 import { SessionScreen } from "../src/ui/sessions/SessionScreen.tsx";
 import { agentChunk, turnStarted } from "./helpers/events.ts";
 import { apiError, json } from "./helpers/fakeRouter.ts";
+import { render } from "./helpers/render.ts";
 import { flush } from "./helpers/timers.ts";
 
 // A request that needs an answer is one card from the moment it shows. The chat must not show it from the session's
@@ -40,7 +40,7 @@ function page(events: CanonicalEvent[]): EventsPage {
   return { events, firstSeq: events[0]?.seq ?? null, lastSeq: events[events.length - 1]?.seq ?? null, hasMoreBefore: true, hasMoreAfter: false } as unknown as EventsPage;
 }
 
-/** Lets fetches, Preact's renders and animation frames run. */
+/** Lets fetches, React's renders and animation frames run. */
 async function settle(): Promise<void> {
   for (let i = 0; i < 10; i++) await flush();
 }
@@ -129,6 +129,92 @@ describe("SessionScreen open requests", () => {
   });
 });
 
+describe("SessionScreen live reply, working line and mode (docs/LAUNCH.md items 10 and 11)", () => {
+  const running = { ...detail, state: "running", lastSeq: 112, pendingInputs: 0, permissions: [], elicitations: [], queue: [], queueLength: 0 } as unknown as SessionDetail;
+  const line = () => root!.querySelector('[data-slot="working-line"]')!.textContent;
+  const live = () => root!.querySelector('[data-live="true"]');
+  const replies = () => [...root!.querySelectorAll('[data-slot="msg-assistant"]')].map((e) => e.textContent);
+  /** One frame of live updates as the router relays it to a subscribed page (stream.md §6 `session.ephemeral`). */
+  const ephemeral = (n: number, update: Record<string, unknown>) =>
+    onViewerMessage({ v: 1, type: "session.ephemeral", ts: 1, sessionId: SID, afterSeq: 112, events: [{ n, ts: 1_797_431_400_000 + n, update }] } as unknown as RouterToViewerMsg);
+  const show = (d: SessionDetail, events = history) =>
+    open((path) => {
+      if (path === `/v1/sessions/${SID}`) return json(200, d);
+      if (path === `/v1/sessions/${SID}/events`) return json(200, page(events));
+      return apiError(404, "not_found");
+    });
+
+  it("shows text while it is written, says what the agent does, and lets the canonical message take the live text's place", async () => {
+    await show(running);
+    expect(replies()).toEqual(["Running them now."]);
+    expect(line()).toBe("Claude is thinking");
+    // The adapter's text deltas of one message (messageId = the API message id), as the runner coalesces them.
+    ephemeral(1, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The tests" }, messageId: "msg_01Live" });
+    await settle();
+    expect(live()?.textContent).toBe("The tests");
+    expect(line()).toBe("Claude is writing");
+    ephemeral(2, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: " pass now." }, messageId: "msg_01Live" });
+    await settle();
+    expect(live()?.textContent).toBe("The tests pass now.");
+    expect(replies()).toEqual(["Running them now.", "The tests pass now."]);
+    ephemeral(3, { sessionUpdate: "tool_call", toolCallId: "toolu_01Live", title: "git status", kind: "execute", status: "in_progress" });
+    await settle();
+    expect(line()).toBe("Claude is running a tool: git status");
+    // The transcript's record of the message arrives: one message, no longer live.
+    onViewerMessage({ v: 1, type: "session.events", ts: 1, sessionId: SID, events: [agentChunk(113, "msg_01Live", 0, "The tests pass now.")], replay: null } as unknown as RouterToViewerMsg);
+    await settle();
+    expect(live()).toBeNull();
+    expect(replies()).toEqual(["Running them now.", "The tests pass now."]);
+    onViewerMessage({ v: 1, type: "session.changed", ts: 1, session: { ...running, state: "awaiting_permission" } } as unknown as RouterToViewerMsg);
+    await settle();
+    expect(line()).toBe("Claude is waiting for you");
+    onViewerMessage({ v: 1, type: "session.changed", ts: 1, session: { ...running, state: "idle", currentTurn: null } } as unknown as RouterToViewerMsg);
+    await settle();
+    expect(line()).toBe("");
+  });
+
+  it("names the mode in the header, and is a picker only for a session the router offers the change for", async () => {
+    await show(running);
+    expect(root!.querySelector('[data-slot="mode-picker"]')).toBeNull();
+    expect(root!.querySelector('[data-slot="mode-label"]')!.textContent).toBe("Mode: Ask before edits");
+    onViewerMessage({ v: 1, type: "session.changed", ts: 1, session: { ...running, canSetAgentMode: true, agentModeId: "acceptEdits" } } as unknown as RouterToViewerMsg);
+    await settle();
+    expect(root!.querySelector('[data-slot="mode-label"]')).toBeNull();
+    expect(root!.querySelector('[data-slot="mode-picker"]')!.getAttribute("aria-label")).toBe("Mode: Accept edits. Change mode");
+  });
+
+  it("shows the owner's pick that no agent runs in yet as the chosen mode, and says when it applies (D-143)", async () => {
+    const picker = () => root!.querySelector('[data-slot="mode-picker"]')!;
+    const changed = async (patch: Record<string, unknown>) => {
+      onViewerMessage({ v: 1, type: "session.changed", ts: 1, session: { ...running, canSetAgentMode: true, ...patch } } as unknown as RouterToViewerMsg);
+      await settle();
+    };
+    // No device holds the session: the router keeps the pick for the next message.
+    await show({ ...running, state: "idle", currentTurn: null, canSetAgentMode: true, agentModeId: "default", wantedAgentModeId: "acceptEdits", lease: null } as unknown as SessionDetail);
+    expect(picker().getAttribute("aria-label")).toBe("Mode: Accept edits, applies with the next message. Change mode");
+    expect(picker().textContent).toBe("Accept edits");
+    // A device holds it and has not answered yet.
+    await changed({ agentModeId: "default", wantedAgentModeId: "acceptEdits" });
+    expect(picker().getAttribute("aria-label")).toBe("Mode: Accept edits, not applied yet. Change mode");
+    // The agent runs in it: the router sends no wish any more.
+    await changed({ agentModeId: "acceptEdits" });
+    expect(picker().getAttribute("aria-label")).toBe("Mode: Accept edits. Change mode");
+    // A session the router takes no change for names the mode, with the pick it still keeps.
+    await changed({ canSetAgentMode: undefined, state: "handoff", agentModeId: "acceptEdits", wantedAgentModeId: "plan" });
+    expect(root!.querySelector('[data-slot="mode-picker"]')).toBeNull();
+    expect(root!.querySelector('[data-slot="mode-label"]')!.textContent).toBe("Mode: Plan only");
+  });
+
+  it("links a file the agent names to this chat with the file open beside it; web links stay web links", async () => {
+    await show(running, [...history, agentChunk(113, "m113", 0, "See [the plan](docs/plan.md), `x` and [the site](https://example.com).")]);
+    const links = [...root!.querySelectorAll('[data-slot="msg-assistant"] a')].map((a) => [a.textContent, a.getAttribute("href")]);
+    expect(links).toEqual([
+      ["the plan", `#/s/${SID}?doc=${detail.spaceId}%3Alunafold%2Fdocs%2Fplan.md`],
+      ["the site", "https://example.com/"],
+    ]);
+  });
+});
+
 describe("SessionScreen Switch to laptop (modes.md §4.1, D-129)", () => {
   const LAPTOP = "dev_01m2h6rpe8nq3q1hhw4qwhkr9d";
   const quiet = { permissions: [], elicitations: [], pendingInputs: 0 };
@@ -156,8 +242,8 @@ describe("SessionScreen Switch to laptop (modes.md §4.1, D-129)", () => {
     });
   }
 
-  const banner = () => root!.querySelector(".banner");
-  const dialog = () => root!.querySelector('[role="dialog"]');
+  const banner = () => root!.querySelector('[data-slot="session-banner"]');
+  const dialog = () => document.querySelector('[role="alertdialog"]');
   const buttons = (within: Element | null) => [...(within?.querySelectorAll("button") ?? [])];
   const button = (within: Element | null, text: string) => buttons(within).find((b) => b.textContent?.trim() === text);
   async function tap(within: Element | null, text: string): Promise<void> {

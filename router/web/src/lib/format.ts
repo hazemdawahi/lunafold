@@ -25,9 +25,27 @@ export function relativeTime(ts: number | null | undefined, now: number = Date.n
   return new Date(ts).toLocaleDateString();
 }
 
-export function formatDateTime(ts: number | null | undefined): string {
+/**
+ * The mark between the parts of a line under a title ("added Dec 16 · used 4 d ago"). The space before the dot does
+ * not break, so a line that wraps ends with the dot and never starts with it.
+ */
+export const DOT = " · ";
+
+/** A short part of such a line that no line breaks ("used 4 d ago", "active just now"): its spaces do not break. */
+export function oneLine(text: string): string {
+  return text.replace(/ /g, " ");
+}
+
+/**
+ * A date with its time, short and plain: "Dec 16, 2026, 6:24 AM" in English, the month as a word and no seconds. A
+ * line may break between the date and the time, never inside "Dec 16" or between the time and its AM or PM. Safari
+ * says "Dec 16, 2026 at 6:24 AM": there "at" stays with the time, so a line never ends with it.
+ * `locale` is for the tests; the page uses the browser's.
+ */
+export function formatDateTime(ts: number | null | undefined, locale?: string): string {
   if (ts == null) return "–";
-  return new Date(ts).toLocaleString();
+  const text = new Date(ts).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }).replace(/ at (?=\d)/, " at ");
+  return text.replace(/^([A-Za-z]{3,}\.?) (\d)/, "$1 $2").replace(/(\d)[  ]([AaPp]\.?[Mm]\.?)/g, "$1 $2");
 }
 
 export function formatDuration(s: number): string {

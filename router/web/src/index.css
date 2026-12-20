@@ -1,0 +1,355 @@
+/* Tailwind CSS 4 and the shadcn/ui theme (D-142). Every screen is built from the components in src/components/ui and
+   the tokens below; styles.css holds the page's base and the few rules outside them. No remote fonts, scripts or
+   styles: the page's CSP allows only its own origin (auth.md §9). */
+
+/* Class names are read from src/ only (not from the tests). */
+@import "tailwindcss" source(".");
+@import "tw-animate-css";
+
+/* dark: follows the page's theme switch (data-theme on <html>, set in ui/App.tsx) and, while it is on Auto, the
+   system setting. shadcn/ui's default is a .dark class; `npx shadcn add` writes new dark tokens under `.dark`, so
+   move them into the `@variant dark` block below. */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) {
+      @slot;
+    }
+  }
+}
+
+/* The brand's colors (docs/brand), under the landing page's names: bg-brand-gold, text-brand-lilac. */
+@theme {
+  --color-brand-violet-deep: #6b4bd8;
+  --color-brand-violet: #7e60ee;
+  --color-brand-lilac: #9d84ff;
+  --color-brand-gold: #f2c14e;
+  --color-brand-cream: #fff4cf;
+  --color-brand-night: #0c0919;
+
+  /* System fonts only; Inter shows where it is installed, as on the landing page. */
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* One font stack everywhere. styles.css names --font and --mono, also for html and body, which every screen inherits
+   from: they take the theme's fonts here. html:root is more specific than the :root that styles.css sets them on, so
+   this holds whichever file is loaded last. */
+html:root {
+  --font: var(--font-sans);
+  --mono: var(--font-mono);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+/* shadcn/ui's tokens. Light: the page's light colors with the brand's violet as primary. Dark: the landing page's
+   night (its panels are white at 3.5% and 6% over the night; its lines white at 9% and 16%). */
+:root {
+  --radius: 0.75rem;
+  --background: #f6f5fa;
+  --foreground: #1c1a24;
+  --card: #ffffff;
+  --card-foreground: #1c1a24;
+  --popover: #ffffff;
+  --popover-foreground: #1c1a24;
+  --primary: #6b4bd8;
+  --primary-foreground: #ffffff;
+  --secondary: #efedf6;
+  --secondary-foreground: #1c1a24;
+  --muted: #efedf6;
+  --muted-foreground: #6b6778;
+  --accent: #ebe5ff;
+  --accent-foreground: #1c1a24;
+  --destructive: #c4314b;
+  --border: #dcd8e6;
+  --input: #dcd8e6;
+  --ring: #7e60ee;
+  --chart-1: #6b4bd8;
+  --chart-2: #9d84ff;
+  --chart-3: #f2c14e;
+  --chart-4: #1f7a4d;
+  --chart-5: #c4314b;
+  --sidebar: #fbfaff;
+  --sidebar-foreground: #1c1a24;
+  --sidebar-primary: #6b4bd8;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #ebe5ff;
+  --sidebar-accent-foreground: #1c1a24;
+  --sidebar-border: #dcd8e6;
+  --sidebar-ring: #7e60ee;
+
+  @variant dark {
+    --background: #0c0919;
+    --foreground: #ece9f5;
+    --card: #141221;
+    --card-foreground: #ece9f5;
+    --popover: #1d1a29;
+    --popover-foreground: #ece9f5;
+    --primary: #6b4bd8;
+    --primary-foreground: #ffffff;
+    --secondary: #1b1827;
+    --secondary-foreground: #ece9f5;
+    --muted: #1b1827;
+    --muted-foreground: #aaa4c4;
+    --accent: #21193f;
+    --accent-foreground: #ece9f5;
+    --destructive: #ff7088;
+    --border: rgb(255 255 255 / 9%);
+    --input: rgb(255 255 255 / 16%);
+    --ring: #9d84ff;
+    --chart-1: #9d84ff;
+    --chart-2: #7e60ee;
+    --chart-3: #f2c14e;
+    --chart-4: #5fd39a;
+    --chart-5: #ff7088;
+    --sidebar: #110e1e;
+    --sidebar-foreground: #ece9f5;
+    --sidebar-primary: #6b4bd8;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #21193f;
+    --sidebar-accent-foreground: #ece9f5;
+    --sidebar-border: rgb(255 255 255 / 9%);
+    --sidebar-ring: #9d84ff;
+  }
+}
+
+@layer base {
+  /* scroll-padding: a control the keyboard reaches scrolls fully into view, a little off the edge of its scroll area.
+     Safari leaves one that is half under the edge where it is (a field at the foot of a phone's screen, over the tabs). */
+  * {
+    @apply border-border outline-ring/50;
+    scroll-padding-block: 1rem;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+/* Markdown (chat messages, open documents). render/Markdown.tsx emits bare elements under .md, which the reset strips
+   of margins, bullets and weights. These rules stand outside Tailwind's layers; a screen puts .lf-prose around
+   Markdown. */
+:root {
+  --lf-link: #6b4bd8;
+
+  @variant dark {
+    --lf-link: #b9a6ff;
+  }
+}
+
+.lf-prose {
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.lf-prose .md > :first-child {
+  margin-top: 0;
+}
+.lf-prose .md > :last-child {
+  margin-bottom: 0;
+}
+.lf-prose .md p {
+  margin: 0 0 0.75em;
+}
+/* The last paragraph of a quote, a list item or a cell ends its block. */
+.lf-prose .md p:last-child {
+  margin-bottom: 0;
+}
+.lf-prose .md h3,
+.lf-prose .md h4,
+.lf-prose .md h5,
+.lf-prose .md h6 {
+  margin: 1.3em 0 0.5em;
+  font-size: 1em;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+.lf-prose .md h3 {
+  font-size: 1.2em;
+}
+.lf-prose .md h4 {
+  font-size: 1.08em;
+}
+.lf-prose .md ul,
+.lf-prose .md ol {
+  margin: 0 0 0.75em;
+  padding-left: 1.4em;
+}
+.lf-prose .md ul {
+  list-style: disc;
+}
+.lf-prose .md ol {
+  list-style: decimal;
+}
+.lf-prose .md li {
+  margin: 0.2em 0;
+}
+.lf-prose .md li > p {
+  margin: 0;
+}
+.lf-prose .md li > ul,
+.lf-prose .md li > ol {
+  margin: 0.2em 0 0;
+}
+.lf-prose .md a {
+  color: var(--lf-link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+  border-radius: 3px;
+}
+.lf-prose .md a:hover {
+  text-decoration-color: currentColor;
+}
+.lf-prose .md strong {
+  font-weight: 650;
+}
+/* Inline code moves to the next line whole (`Retry-After: 1` is not cut at its space) and breaks only when it is
+   longer than a line. */
+.lf-prose .md code {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0.05em 0.38em;
+  border-radius: 6px;
+  background: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  vertical-align: baseline;
+}
+.lf-prose .md-code {
+  margin: 0 0 0.9em;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  white-space: pre;
+}
+.lf-prose .md .md-code code {
+  display: inline;
+  max-width: none;
+  padding: 0;
+  background: none;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: inherit;
+  overflow-wrap: normal;
+}
+.lf-prose .md blockquote {
+  margin: 0 0 0.75em;
+  padding-left: 0.9em;
+  border-left: 3px solid var(--border);
+  color: var(--muted-foreground);
+}
+.lf-prose .md hr {
+  margin: 1.2em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.lf-prose .table-wrap {
+  margin: 0 0 0.9em;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.lf-prose .table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.lf-prose .table-wrap th,
+.lf-prose .table-wrap td {
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.lf-prose .table-wrap th {
+  background: var(--muted);
+  font-weight: 600;
+}
+.lf-prose .table-wrap tbody tr:last-child td {
+  border-bottom: 0;
+}
+.lf-prose .md-html,
+.lf-prose .md-badlink,
+.lf-prose .md-image {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+}
+
+/* An open document reads as a page: its first headings are larger than a chat message's. */
+.lf-doc {
+  font-size: 1rem;
+  line-height: 1.7;
+}
+.lf-doc .md h3 {
+  margin-top: 1.5em;
+  font-size: 1.7em;
+  letter-spacing: -0.02em;
+}
+.lf-doc .md h4 {
+  margin-top: 1.6em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+  font-size: 1.3em;
+}
+.lf-doc .md h5 {
+  font-size: 1.1em;
+}
+
+/* Less motion when the system asks for it: the shell's transitions and the components' open and close animations end
+   at once, and a spinner stands still (styles.css); a busy button says so by its dimmed look and aria-busy. */
+@media (prefers-reduced-motion: reduce) {
+  :where([data-slot], [data-slot] *) {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

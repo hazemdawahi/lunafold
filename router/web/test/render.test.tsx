@@ -1,16 +1,17 @@
 // @vitest-environment happy-dom
-import { render } from "preact";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { safeLink, urlParts } from "../src/render/links.ts";
-import { decodeEntities, Markdown } from "../src/render/Markdown.tsx";
+import { decodeEntities, LinkResolver, Markdown } from "../src/render/Markdown.tsx";
 import { escapeRemote, RemoteText, splitRemote } from "../src/render/remoteText.tsx";
 import { displayTokens } from "../src/render/tokens.ts";
 import { MessageWithUrls } from "../src/ui/sessions/ElicitationCard.tsx";
+import { render } from "./helpers/render.ts";
 
 // Rendering rules for remote text (auth.md §9).
 
 let root: HTMLElement;
-function mount(node: preact.ComponentChild): HTMLElement {
+function mount(node: ReactNode): HTMLElement {
   root = document.createElement("div");
   document.body.appendChild(root);
   render(node, root);
@@ -75,6 +76,15 @@ describe("remote strings", () => {
     expect(el.querySelector(".host")!.textContent).toBe("evil.example");
     expect(el.textContent).toBe("Open https://login.example.com@evil.example/x now");
   });
+
+  it("lets a URL's path break after each slash, not inside a word", () => {
+    const el = mount(<MessageWithUrls text="Notes at https://docs.example.com@phish.example/release/notes" />);
+    // A place to break after each "/" of the path; none in the scheme or the host.
+    const before = [...el.querySelectorAll("wbr")].map((w) => w.previousSibling?.textContent);
+    expect(before).toEqual(["/", "release/"]);
+    expect(el.querySelector(".host")!.textContent).toBe("phish.example");
+    expect(el.textContent).toBe("Notes at https://docs.example.com@phish.example/release/notes");
+  });
 });
 
 describe("Markdown", () => {
@@ -93,6 +103,36 @@ describe("Markdown", () => {
     expect(links[0]!.getAttribute("target")).toBe("_blank");
     expect(links[1]!.getAttribute("target")).toBeNull();
     expect([...el.querySelectorAll(".md-badlink")].map((s) => s.textContent)).toEqual(["bad", "rel"]);
+  });
+
+  it("turns a file the agent names into an in-app link only through a resolver, and only to an in-app route", () => {
+    const source = "[plan](docs/plan.md) [web](https://example.com) [evil](docs/evil.md) [none](docs/none.md) [js](javascript:alert(1))";
+    const seen: string[] = [];
+    const resolve = (target: string) => {
+      seen.push(target);
+      if (target === "docs/plan.md") return "#/s/abc?doc=spc_x%3Adocs%2Fplan.md";
+      // A resolver cannot widen the scheme allowlist.
+      if (target === "docs/evil.md") return "javascript:alert(1)";
+      if (target === "javascript:alert(1)") return "https://evil.example/";
+      return null;
+    };
+    const el = mount(
+      <LinkResolver.Provider value={resolve}>
+        <Markdown source={source} />
+      </LinkResolver.Provider>,
+    );
+    const links = [...el.querySelectorAll("a")];
+    expect(links.map((a) => [a.textContent, a.getAttribute("href"), a.getAttribute("target")])).toEqual([
+      ["plan", "#/s/abc?doc=spc_x%3Adocs%2Fplan.md", null],
+      ["web", "https://example.com/", "_blank"],
+    ]);
+    expect([...el.querySelectorAll(".md-badlink")].map((s) => s.textContent)).toEqual(["evil", "none", "js"]);
+    // A web link never reaches the resolver.
+    expect(seen).toEqual(["docs/plan.md", "docs/evil.md", "docs/none.md", "javascript:alert(1)"]);
+    // Without a resolver the same target stays text, as before.
+    render(null, root);
+    root.remove();
+    expect(mount(<Markdown source={source} />).querySelectorAll("a")).toHaveLength(1);
   });
 
   it("does not load images", () => {

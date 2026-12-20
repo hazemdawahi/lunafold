@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "react";
 import { DEFAULT_REMOTE_SESSION_MODES, type CreateSessionRequest, type SessionRequest } from "../../contract.ts";
 import { describeError, isApiError } from "../../api/errors.ts";
 import { sessionsApi } from "../../api/routes.ts";
-import { pathProblem } from "../../files/paths.ts";
+import { pathProblem, ruleText } from "../../files/paths.ts";
 import { idempotencyKey } from "../../lib/ulid.ts";
+import { escapeRemote } from "../../render/remoteText.tsx";
+import { AGENT_MODES } from "../../state/agentMode.ts";
 import { promptProblem, textPrompt } from "../../state/prompt.ts";
 import { pausedText } from "../../state/sessions.ts";
-import { ActionButton, Sheet, Spinner } from "../kit.tsx";
+import { ActionButton, Button, Field, Input, Modal, ModalActions, Notice, Select, Spinner, Textarea } from "../kit.tsx";
 import { useSpaces } from "../hooks.ts";
 import { navigate } from "../router.ts";
 
@@ -15,6 +17,12 @@ import { navigate } from "../router.ts";
 const POLL_MS = 1500;
 
 const MODE_LABEL: Record<string, string> = { default: "Ask before edits (default)", acceptEdits: "Accept edits", plan: "Plan only" };
+
+/** What the chosen mode does, in the words of the chat's mode picker (state/agentMode.ts). */
+function modeHint(mode: string): string {
+  if (!mode) return "Claude starts in the mode it is set up with.";
+  return AGENT_MODES.find((m) => m.id === mode)?.hint ?? "";
+}
 
 export function NewSessionSheet({ onClose, defaultSpaceId }: { onClose(): void; defaultSpaceId?: string }) {
   const spaces = useSpaces();
@@ -25,6 +33,7 @@ export function NewSessionSheet({ onClose, defaultSpaceId }: { onClose(): void; 
   const [request, setRequest] = useState<SessionRequest | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pollFailures, setPollFailures] = useState(0);
+  const [cancelling, setCancelling] = useState(false);
   const keyRef = useRef<{ sig: string; key: string } | null>(null);
 
   useEffect(() => {
@@ -80,95 +89,106 @@ export function NewSessionSheet({ onClose, defaultSpaceId }: { onClose(): void; 
     }
   };
 
+  // Busy without a spinner of its own: the line above it is the dialog's one status.
   const cancelRequest = async () => {
-    if (!request) return;
+    if (!request || cancelling) return;
+    setCancelling(true);
     try {
       setRequest(await sessionsApi.cancelRequest(request.requestId));
     } catch (e) {
       if (isApiError(e, "invalid_state")) setError("The session is already starting.");
-      else throw e;
+      else setError(describeError(e));
+    } finally {
+      setCancelling(false);
     }
   };
 
+  // Both steps are the same dialog: the form, then the wait for the session it asked for.
   if (request) {
+    const waiting = request.state === "pending" || request.state === "starting";
     return (
-      <Sheet title="Starting a session" onClose={onClose}>
-        {request.state === "failed" ? (
-          <div class="banner error" role="alert">
-            The session could not be created. {request.error ? describeError(request.error) : ""}
-          </div>
-        ) : request.state === "cancelled" ? (
-          <div class="banner">Cancelled.</div>
-        ) : (
-          <p>
-            <Spinner /> {request.state === "pending" ? (request.pausedReason ? pausedText(request.pausedReason) : "Waiting for a runner…") : "Starting the agent…"}
-          </p>
-        )}
-        {error ? <div class="banner error">{error}</div> : null}
-        <div class="actions">
-          {request.state === "pending" ? (
-            <ActionButton class="btn block danger" onClick={cancelRequest}>
-              Cancel
-            </ActionButton>
-          ) : null}
-          <button class="btn block" onClick={onClose}>
-            Close
-          </button>
+      <Modal title="Starting a session" onClose={onClose}>
+        <div data-slot="new-session-progress" className="flex flex-col gap-3">
+          {request.state === "failed" ? (
+            <Notice tone="error" role="alert">
+              The session could not be created. {request.error ? describeError(request.error) : ""}
+            </Notice>
+          ) : request.state === "cancelled" ? (
+            <Notice role="status">Cancelled.</Notice>
+          ) : (
+            <p role="status" className="flex items-start gap-2.5">
+              {/* The words beside it say what is going on; the spinner is not a second status. */}
+              <span aria-hidden="true" className="flex h-6 shrink-0 items-center">
+                <Spinner />
+              </span>
+              <span>{request.state === "pending" ? (request.pausedReason ? pausedText(request.pausedReason) : "Waiting for a runner…") : "Starting the agent…"}</span>
+            </p>
+          )}
+          {error ? <Notice tone="error">{error}</Notice> : null}
+          {waiting ? <p className="text-[13px] leading-5 text-muted-foreground">The session opens here when it is ready. You can close this; it keeps starting and shows up in the list.</p> : null}
         </div>
-      </Sheet>
+        <ModalActions className="md:flex-row">
+          {request.state === "pending" ? (
+            <Button variant="danger" busy={cancelling} onClick={() => void cancelRequest()}>
+              Cancel
+            </Button>
+          ) : null}
+          <Button variant="outline" onClick={onClose}>
+            Close
+          </Button>
+        </ModalActions>
+      </Modal>
     );
   }
 
   return (
-    <Sheet title="New session" onClose={onClose}>
+    <Modal title="New session" onClose={onClose}>
       <form
+        data-slot="new-session-form"
+        className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
         }}
       >
         {spaces.length > 1 ? (
-          <label class="field">
-            <span>Space</span>
-            <select value={spaceId} onChange={(e) => setSpaceId(e.currentTarget.value)}>
+          <Field label="Space">
+            <Select value={spaceId} onChange={(e) => setSpaceId(e.currentTarget.value)}>
               {spaces.map((s) => (
                 <option key={s.spaceId} value={s.spaceId}>
-                  {s.name}
+                  {escapeRemote(s.name)}
                 </option>
               ))}
-            </select>
-          </label>
+            </Select>
+          </Field>
         ) : null}
-        <label class="field">
-          <span>Folder</span>
-          <input value={cwd} onInput={(e) => setCwd(e.currentTarget.value)} placeholder="Space root" autoCapitalize="off" autoCorrect="off" spellcheck={false} />
-          <div class="hint">{cwdProblem ? `Not a valid path (${cwdProblem}).` : "A folder inside the space, for example projects/app."}</div>
-        </label>
-        <label class="field">
-          <span>Agent permissions</span>
-          <select value={mode} onChange={(e) => setMode(e.currentTarget.value)}>
+        <Field label="Folder" hint="A folder inside the space, for example projects/app." error={cwdProblem ? ruleText(cwdProblem, "path") : undefined}>
+          <Input value={cwd} onChange={(e) => setCwd(e.currentTarget.value)} placeholder="Space root" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+        </Field>
+        <Field label="Agent permissions" hint={modeHint(mode)}>
+          <Select value={mode} onChange={(e) => setMode(e.currentTarget.value)}>
             <option value="">Agent default</option>
             {DEFAULT_REMOTE_SESSION_MODES.map((m) => (
               <option key={m} value={m}>
                 {MODE_LABEL[m] ?? m}
               </option>
             ))}
-          </select>
-        </label>
-        <label class="field">
-          <span>First prompt</span>
-          <textarea rows={4} value={text} onInput={(e) => setText(e.currentTarget.value)} placeholder="What should the agent do?" />
-        </label>
+          </Select>
+        </Field>
+        <Field label="First prompt">
+          {/* It grows with what is typed, so it needs no handle to drag. */}
+          <Textarea rows={4} className="resize-none" value={text} onChange={(e) => setText(e.currentTarget.value)} placeholder="What should the agent do?" />
+        </Field>
         {error ? (
-          <div class="banner error" role="alert">
+          <Notice tone="error" role="alert">
             {error}
-          </div>
+          </Notice>
         ) : null}
-        <div class="actions">
-          <ActionButton class="btn primary block" onClick={create} disabled={!spaceId || !!cwdProblem}>
+        <ModalActions className="mt-0">
+          <ActionButton variant="default" onClick={create} disabled={!spaceId || !!cwdProblem}>
             Start session
           </ActionButton>
-        </div>
+        </ModalActions>
       </form>
-    </Sheet>
+    </Modal>
   );
 }

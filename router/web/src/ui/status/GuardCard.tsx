@@ -8,6 +8,9 @@ import { refreshStatus, toast } from "../../state/app.ts";
 import { conflictsOf } from "../../files/upload.ts";
 import { confirm } from "../dialogs.tsx";
 import { ActionButton } from "../kit.tsx";
+import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
+import { CARD } from "../more/page.tsx";
 
 // Mass-delete guard confirmations (files-api.md §8.8): confirming needs a step-up (auth.md §4.4).
 
@@ -49,34 +52,45 @@ export async function rejectGuard(g: GuardConfirmation): Promise<void> {
   await refreshStatus().catch(() => undefined);
 }
 
+/** The most of the held paths a card names; the router sends a sample, not the whole change. */
+const SAMPLE_MAX = 8;
+
+/**
+ * One held change, in the gold of what waits for the owner. On a wide screen the two answers stand beside the text;
+ * on a phone they are under it, one over the other.
+ */
 export function GuardCard({ g, spaces, now }: { g: GuardConfirmation; spaces: Space[]; now: number }) {
   const space = spaces.find((s) => s.spaceId === g.namespace);
   return (
-    <section class="input-card" aria-label="Held changes">
-      <div style={{ fontWeight: 600 }}>
-        <RemoteText text={g.principal.name} /> {REASON[g.reason] ?? g.reason}
-      </div>
-      <div class="small-text muted">
-        {space ? <RemoteText text={space.name} /> : g.namespace} · {g.deleteCount} of {g.trackedCount} files
-        {g.changeCount ? ` · ${g.changeCount} changed` : ""} · expires {relativeTime(g.expiresAt, now)}
-      </div>
-      {g.samplePaths.length ? (
-        <ul class="small-text mono" style={{ margin: "6px 0", paddingLeft: "18px" }}>
-          {g.samplePaths.slice(0, 8).map((p) => (
-            <li key={p}>
-              <RemoteText text={p} />
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <div class="options">
-        <ActionButton class="btn danger block" onClick={() => confirmGuard(g)}>
-          Apply changes
-        </ActionButton>
-        <ActionButton class="btn block" onClick={() => rejectGuard(g)}>
-          Reject and restore
-        </ActionButton>
-      </div>
+    <section data-slot="guard-card" aria-label="Held changes" className="min-w-0">
+      <Card className={cn(CARD, "border-amber-600/40 bg-amber-500/[0.07] @3xl/page:flex-row @3xl/page:items-center @3xl/page:gap-6 dark:border-brand-gold/40 dark:bg-brand-gold/[0.06]")}>
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <h3 className="text-[15px] leading-snug font-semibold">
+            <RemoteText text={g.principal.name} /> {REASON[g.reason] ?? g.reason}
+          </h3>
+          <p className="text-[13px] leading-5 text-muted-foreground">
+            {space ? <RemoteText text={space.name} /> : g.namespace} · {g.deleteCount} of {g.trackedCount} files
+            {g.changeCount ? ` · ${g.changeCount} changed` : ""} · expires {relativeTime(g.expiresAt, now)}
+          </p>
+          {g.samplePaths.length ? (
+            <ul aria-label="Some of the files" className="mt-1 flex flex-col gap-0.5 rounded-xl bg-background/70 px-3 py-2 font-mono text-[12.5px] leading-5 [overflow-wrap:anywhere] dark:bg-background/50">
+              {g.samplePaths.slice(0, SAMPLE_MAX).map((p) => (
+                <li key={p}>
+                  <RemoteText text={p} />
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 flex-col gap-2 @md/page:flex-row @3xl/page:w-52 @3xl/page:flex-col">
+          <ActionButton variant="danger" className="@md/page:flex-1 @3xl/page:flex-none" onClick={() => confirmGuard(g)}>
+            Apply changes
+          </ActionButton>
+          <ActionButton variant="outline" className="@md/page:flex-1 @3xl/page:flex-none" onClick={() => rejectGuard(g)}>
+            Reject and restore
+          </ActionButton>
+        </div>
+      </Card>
     </section>
   );
 }

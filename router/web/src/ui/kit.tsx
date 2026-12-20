@@ -1,63 +1,34 @@
-import type { ComponentChildren, TargetedMouseEvent } from "preact";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { Component, createContext, lazy, Suspense, useCallback, useContext, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { CircleCheck, OctagonX, X } from "lucide-react";
+import { AlertDialog as AlertDialogPrimitive, Dialog as DialogPrimitive } from "radix-ui";
 import { describeError } from "../api/errors.ts";
 import { PasskeyCancelled } from "../auth/passkeys.ts";
 import { StepUpCancelled } from "../auth/stepUp.ts";
-import { toast } from "../state/app.ts";
+import { app, toast, type Toast } from "../state/app.ts";
+import { useStore } from "../state/store.ts";
+import { optionTabInside } from "./focus.ts";
+import { AlertDialog, AlertDialogDescription, AlertDialogOverlay, AlertDialogPortal, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Button as BaseButton, buttonVariants } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogDescription, DialogOverlay, DialogPortal, DialogTitle } from "@/components/ui/dialog";
+import { Input as BaseInput } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea as BaseTextarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 
-// Small shared UI pieces.
-
-const ICONS: Record<string, string[]> = {
-  back: ["M15 5l-7 7 7 7"],
-  send: ["M5 12h13", "M12 5l7 7-7 7"],
-  stop: ["M7 7h10v10H7z"],
-  more: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
-  folder: ["M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
-  file: ["M7 3h7l5 5v13H7z", "M14 3v5h5"],
-  upload: ["M12 16V4", "M7 9l5-5 5 5", "M5 20h14"],
-  download: ["M12 4v12", "M7 11l5 5 5-5", "M5 20h14"],
-  refresh: ["M20 11a8 8 0 1 0-2.3 5.7", "M20 5v6h-6"],
-  check: ["M5 13l4 4 10-10"],
-  x: ["M6 6l12 12", "M18 6L6 18"],
-  trash: ["M5 7h14", "M10 7V4h4v3", "M7 7l1 13h8l1-13"],
-  edit: ["M4 20h4L19 9l-4-4L4 16z"],
-  lock: ["M6 11h12v9H6z", "M8 11V8a4 4 0 0 1 8 0v3"],
-  warn: ["M12 4l9 16H3z", "M12 10v4", "M12 17h.01"],
-  plus: ["M12 5v14", "M5 12h14"],
-  share: ["M12 4v11", "M8 8l4-4 4 4", "M5 13v7h14v-7"],
-  history: ["M4 12a8 8 0 1 0 2.3-5.7", "M4 4v5h5", "M12 8v5l3 2"],
-  key: ["M14 10a4 4 0 1 0-1 2.6L20 20", "M17 17l2-2"],
-  laptop: ["M5 6h14v9H5z", "M3 18h18"],
-  cloud: ["M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 18z"],
-  chat: ["M4 5h16v11H9l-5 4z"],
-  status: ["M4 13h4l2-6 4 12 2-6h4"],
-  menu: ["M4 7h16", "M4 12h16", "M4 17h16"],
-  sliders: ["M4 7h9", "M17 7h3", "M4 17h3", "M11 17h9", "M15 5v4", "M9 15v4"],
-  open: ["M14 4h6v6", "M20 4l-9 9", "M18 14v6H4V6h6"],
-};
-
-export function Icon({ name, size = 22, label }: { name: keyof typeof ICONS | string; size?: number; label?: string }) {
-  const paths = ICONS[name] ?? ICONS.file!;
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden={label ? undefined : "true"}
-      role={label ? "img" : undefined}
-      aria-label={label}
-    >
-      {paths.map((d, i) => (
-        <path key={i} d={d} />
-      ))}
-    </svg>
-  );
-}
+// The shared parts of every screen (D-142). What to use for what:
+// - A sheet or a dialog: Modal, with ModalActions for its buttons. Under 768 px it is a sheet from the bottom, from
+//   there a dialog in the middle. It keeps the focus inside, closes on Escape, on its Close button and on a click
+//   beside it, and gives the focus back.
+// - A question with a few answers: confirm() and choose() in dialogs.tsx. They show ChoiceDialog, an alert dialog:
+//   it starts on Cancel and only an answer or Escape closes it.
+// - A short message: toast() in state/app.ts. Toasts shows them and a screen reader announces them.
+// - A button: Button (shadcn/ui's, in the app's size; variant "danger" is the red outline, "destructive" the red one;
+//   `busy` while its action runs). ActionButton runs an async action once at a time and reports its error.
+//   buttonClass() dresses a link as a button. Never disable a button for the time it is busy: it would lose the focus.
+// - A form field: Field (label, hint, error) around Input, Textarea or Select; Checkbox for a ticked option.
+// - A message inside a screen: Notice. Something loading: Spinner.
 
 export function Logo({ size = 64 }: { size?: number }) {
   return (
@@ -71,53 +42,19 @@ export function Logo({ size = 64 }: { size?: number }) {
   );
 }
 
-export function TopBar({ title, sub, backHref, right }: { title: ComponentChildren; sub?: ComponentChildren; backHref?: string; right?: ComponentChildren }) {
-  return (
-    <header class="topbar">
-      {backHref ? (
-        <a class="icon-btn" href={backHref} aria-label="Back">
-          <Icon name="back" />
-        </a>
-      ) : null}
-      <h1>
-        {title}
-        {sub ? <span class="sub">{sub}</span> : null}
-      </h1>
-      {right}
-    </header>
-  );
-}
-
 export function Spinner({ label = "Loading" }: { label?: string }) {
-  return <span class="spinner" role="status" aria-label={label} />;
+  return <span className="spinner" role="status" aria-label={label} />;
 }
 
-export function Loading() {
-  return (
-    <div class="empty">
-      <Spinner />
-    </div>
-  );
-}
+const NOTICE_TONES = {
+  info: "border-brand-violet/30 bg-brand-violet/[0.07] dark:border-brand-lilac/30 dark:bg-brand-violet/[0.14]",
+  warn: "border-amber-600/30 bg-amber-500/15 dark:border-brand-gold/30 dark:bg-brand-gold/10",
+  error: "border-destructive/40 bg-destructive/10",
+};
 
-export function Empty({ children }: { children: ComponentChildren }) {
-  return <div class="empty">{children}</div>;
-}
-
-export function ErrorBanner({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
-  if (!error) return null;
-  return (
-    <div class="banner error" role="alert">
-      {typeof error === "string" ? error : describeError(error)}
-      {onRetry ? (
-        <div class="actions">
-          <button class="btn small" onClick={onRetry}>
-            Try again
-          </button>
-        </div>
-      ) : null}
-    </div>
-  );
+/** A message inside a screen. Give it `role="alert"` for a failure or `role="status"` for news the owner waits for. */
+export function Notice({ tone = "info", className, ...props }: ComponentProps<"div"> & { tone?: keyof typeof NOTICE_TONES }) {
+  return <div data-slot="notice" data-tone={tone} className={cn("rounded-2xl border px-4 py-3 text-sm leading-relaxed text-foreground", NOTICE_TONES[tone], className)} {...props} />;
 }
 
 /** Errors the owner caused on purpose (cancelled passkey prompt) are not reported. */
@@ -127,18 +64,65 @@ export function reportError(e: unknown): void {
   toast(describeError(e), "error", 7000);
 }
 
-/** A button that runs an async action once at a time and reports failures. */
+// Buttons. The app's size on shadcn/ui's Button: 44 px high under 640 px, for a thumb, and 40 px from there.
+
+const BUTTON_SIZE = "min-h-11 rounded-xl px-4 text-[15px] font-semibold sm:min-h-10 sm:text-sm";
+const BUTTON_DANGER = "border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive dark:border-destructive/50 dark:hover:bg-destructive/10";
+// A busy button is dimmed and takes no click, but it is not disabled: a disabled button loses the focus, and with it a
+// keyboard user's place and the button a dialog gives the focus back to.
+const BUTTON_BUSY = "aria-disabled:cursor-default aria-disabled:opacity-50";
+
+type BaseButtonProps = ComponentProps<typeof BaseButton>;
+export type ButtonVariant = NonNullable<BaseButtonProps["variant"]> | "danger";
+
+export interface ButtonLook {
+  /** "default" is the violet main button, "outline" the plain one, "danger" a red outline, "destructive" solid red. */
+  variant?: ButtonVariant;
+  /** Unset is the app's size; shadcn/ui's sizes ("sm", "icon", ...) are for tight places. */
+  size?: BaseButtonProps["size"];
+  /** As wide as its parent. */
+  block?: boolean;
+  className?: string;
+}
+
+/** The class names of the app's button, for a link or another element that looks like one. */
+export function buttonClass({ variant = "default", size, block = false, className }: ButtonLook = {}): string {
+  return cn(buttonVariants({ variant: variant === "danger" ? "outline" : variant, size }), size == null && BUTTON_SIZE, variant === "danger" && BUTTON_DANGER, block && "w-full", BUTTON_BUSY, className);
+}
+
+/** `busy` is for the time its action runs: the button keeps the focus and takes no second click. */
+export function Button({ variant = "default", size, block = false, busy = false, className, onClick, ...props }: Omit<BaseButtonProps, "variant"> & ButtonLook & { busy?: boolean }) {
+  return (
+    <BaseButton
+      variant={variant === "danger" ? "outline" : variant}
+      size={size}
+      aria-busy={busy || undefined}
+      aria-disabled={busy || undefined}
+      className={cn(size == null && BUTTON_SIZE, variant === "danger" && BUTTON_DANGER, block && "w-full", BUTTON_BUSY, className)}
+      onClick={busy ? (e) => e.preventDefault() : onClick}
+      {...props}
+    />
+  );
+}
+
+/**
+ * A button that runs an async action once at a time and reports failures. It takes a `variant` (and `size`, `block`)
+ * as Button does, or with none of them a `className` of its own (a menu row). While the action runs the button is
+ * dimmed and takes no click, and it keeps the focus (see BUTTON_BUSY).
+ */
 export function ActionButton({
   onClick,
   children,
-  class: cls = "btn",
+  className,
+  variant,
+  size,
+  block,
   disabled,
   label,
   type = "button",
-}: {
+}: ButtonLook & {
   onClick: () => Promise<unknown> | unknown;
-  children: ComponentChildren;
-  class?: string;
+  children: ReactNode;
   disabled?: boolean;
   label?: string;
   type?: "button" | "submit";
@@ -157,11 +141,91 @@ export function ActionButton({
       if (mounted.current) setBusy(false);
     }
   };
+  const look = variant == null && size == null && block == null && className != null ? className : buttonClass({ variant, size, block, className });
   return (
-    <button type={type} class={cls} disabled={disabled || busy} aria-busy={busy} aria-label={label} onClick={() => void run()}>
+    <button
+      type={type}
+      className={look}
+      disabled={disabled}
+      aria-disabled={busy || undefined}
+      aria-busy={busy}
+      aria-label={label}
+      style={busy ? { opacity: 0.5, cursor: "default" } : undefined}
+      onClick={(e) => {
+        // Not a second run, and not the form's submit either.
+        if (busy) e.preventDefault();
+        else void run();
+      }}
+    >
       {busy ? <Spinner label="Working" /> : null}
       {children}
     </button>
+  );
+}
+
+// Fields. A control inside a Field takes its label, its hint or error and its invalid state from it.
+
+interface FieldLink {
+  id: string;
+  noteId: string | undefined;
+  invalid: boolean;
+}
+
+const FieldContext = createContext<FieldLink | null>(null);
+
+/** For a control of your own inside a Field: its id, what describes it and whether it is invalid. */
+export function useField<P extends { id?: string | undefined; "aria-describedby"?: string | undefined; "aria-invalid"?: ComponentProps<"input">["aria-invalid"] }>(props: P): P {
+  const field = useContext(FieldContext);
+  if (!field) return props;
+  return { ...props, id: props.id ?? field.id, "aria-describedby": props["aria-describedby"] ?? field.noteId, "aria-invalid": props["aria-invalid"] ?? (field.invalid || undefined) };
+}
+
+/** A labelled control with a hint under it; an `error` takes the hint's place and marks the control invalid. */
+export function Field({ label, hint, error, className, children }: { label: ReactNode; hint?: ReactNode; error?: ReactNode; className?: string; children: ReactNode }) {
+  const id = useId();
+  const note = error || hint;
+  const link: FieldLink = { id, noteId: note ? `${id}-note` : undefined, invalid: !!error };
+  return (
+    <div data-slot="field" className={cn("flex flex-col gap-1.5", className)}>
+      <Label htmlFor={id} className="text-sm leading-5">
+        {label}
+      </Label>
+      <FieldContext.Provider value={link}>{children}</FieldContext.Provider>
+      {note ? (
+        <p id={link.noteId} data-slot={error ? "field-error" : "field-hint"} className={cn("text-[13px] leading-5", error ? "text-destructive" : "text-muted-foreground")}>
+          {note}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** The app's size for a control: as high as a button, and 16 px text under 768 px, which keeps iOS from zooming in. */
+const CONTROL_SIZE = "h-11 rounded-xl px-3.5 sm:h-10";
+
+export function Input({ className, ...props }: ComponentProps<"input">) {
+  return <BaseInput className={cn(CONTROL_SIZE, className)} {...useField(props)} />;
+}
+
+export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
+  return <BaseTextarea className={cn("min-h-24 rounded-xl px-3.5 py-2.5", className)} {...useField(props)} />;
+}
+
+/** The browser's own select, which a phone shows as its picker. */
+export function Select({ className, ...props }: Omit<ComponentProps<"select">, "size">) {
+  return (
+    <div data-slot="select-field" className="[&>[data-slot=native-select-wrapper]]:w-full">
+      <NativeSelect className={cn(CONTROL_SIZE, "py-0 text-base md:text-sm", className)} {...useField(props)} />
+    </div>
+  );
+}
+
+export function Checkbox({ className, children, ...props }: Omit<ComponentProps<"input">, "type"> & { children: ReactNode }) {
+  return (
+    <label data-slot="checkbox-field" className={cn("flex min-h-11 items-center gap-3 text-[15px] leading-5 sm:min-h-10 sm:text-sm", className)}>
+      <input type="checkbox" className="size-5 shrink-0 rounded-sm accent-primary outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" {...props} />
+      <span className="min-w-0">{children}</span>
+    </label>
   );
 }
 
@@ -194,35 +258,277 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): AsyncState<T
   return { ...state, reload, setData };
 }
 
-export function Sheet({ title, onClose, children, label }: { title: ComponentChildren; onClose: () => void; children: ComponentChildren; label?: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
-  // The sheet takes the focus once, as it opens: a layout effect runs before anything can be typed into its fields (an
-  // effect runs a frame later and took the focus from a field already being typed in). Screens pass a new onClose on
-  // every render, so the focus must not depend on it.
-  useLayoutEffect(() => {
-    ref.current?.focus();
-  }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
-  const onBackdrop = (e: TargetedMouseEvent<HTMLDivElement>) => {
-    if (e.target === e.currentTarget) onClose();
-  };
+// Sheets and dialogs, on shadcn/ui's Dialog and AlertDialog. One frame for both: a sheet from the bottom of a phone,
+// a dialog in the middle of a wider window. The two looks are the same element under different class names, so a
+// phone turned on its side keeps what was typed.
+
+const FRAME = cn(
+  "fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-3xl border-t bg-popover text-popover-foreground shadow-2xl outline-none",
+  "data-[state=open]:animate-in data-[state=open]:duration-300 max-md:data-[state=open]:slide-in-from-bottom",
+  "md:top-1/2 md:right-auto md:bottom-auto md:left-1/2 md:max-h-[min(88dvh,46rem)] md:w-[calc(100%-2rem)] md:max-w-lg md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:border",
+  "md:data-[state=open]:duration-200 md:data-[state=open]:fade-in-0 md:data-[state=open]:zoom-in-95",
+);
+const TITLE = "text-[17px] leading-6 font-semibold tracking-tight";
+
+/** The phone sheet's handle. It is a mark only: the sheet closes with its button, Escape or a tap beside it. */
+function Grabber() {
+  return <div aria-hidden="true" className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-foreground/15 md:hidden" />;
+}
+
+/** What had the focus when each dialog opened, by the dialog's element, which stays readable once it is gone. */
+const openers = new WeakMap<Element, Element | null>();
+const DIALOG = '[role="dialog"], [role="alertdialog"]';
+/**
+ * The dialog that went last: its opener, and when. A dialog that its answer opens at once (a confirm, then the passkey
+ * sheet) finds the focus on nothing, because the button that was answered went with the confirm. It takes the
+ * confirm's opener as its own.
+ */
+let lastGone: { opener: Element | null; at: number } | null = null;
+const HANDOFF_MS = 500;
+
+/**
+ * Radix gives the focus back only to a trigger of its own, and these dialogs have none: a screen shows them. So a
+ * dialog keeps what had the focus when it was first drawn (`opener`), and `frame`, the ref of its element, notes it
+ * there for a dialog opened from inside this one, and notes when the dialog goes.
+ */
+export function useOpener(): { opener: Element | null; frame: (el: HTMLElement | null) => void } {
+  const [opener] = useState<Element | null>(() => {
+    const at = document.activeElement;
+    const nothing = at === null || at === document.body;
+    return nothing && lastGone !== null && performance.now() - lastGone.at < HANDOFF_MS ? lastGone.opener : at;
+  });
+  const frame = useCallback(
+    (el: HTMLElement | null) => {
+      if (el) openers.set(el, opener);
+      else lastGone = { opener, at: performance.now() };
+    },
+    [opener],
+  );
+  return { opener, frame };
+}
+
+/**
+ * Gives the focus back to `opener`. When the opener went with a dialog of its own (the answer of a confirm that opened
+ * the passkey sheet), the focus goes where that dialog would have given it back. False when nothing is left to take it.
+ */
+export function focusBack(opener: Element | null): boolean {
+  let at = opener;
+  for (let hops = 0; at && hops < 8; hops++) {
+    if (at.isConnected) {
+      if (!(at instanceof HTMLElement) || at === document.body) return false;
+      at.focus({ preventScroll: true });
+      return true;
+    }
+    const dialog = at.closest(DIALOG);
+    at = dialog ? (openers.get(dialog) ?? null) : null;
+  }
+  return false;
+}
+
+function useGiveFocusBack(): { frame: (el: HTMLElement | null) => void; giveBack: (e: Event) => void } {
+  const { opener, frame } = useOpener();
+  const giveBack = useCallback(
+    (e: Event) => {
+      e.preventDefault();
+      focusBack(opener);
+    },
+    [opener],
+  );
+  return { frame, giveBack };
+}
+
+/**
+ * A sheet under 768 px, a dialog from there. `onClose` runs on Escape, on the Close button and on a click beside the
+ * dialog; a dialog that must stay open ignores it. The dialog itself takes the focus as it opens, so a phone does
+ * not raise its keyboard before the owner chose a field.
+ */
+export function Modal({
+  title,
+  description,
+  onClose,
+  label,
+  className,
+  children,
+}: {
+  title: ReactNode;
+  /** A line under the title, read out with it. */
+  description?: ReactNode;
+  onClose: () => void;
+  /** The dialog's name when the title is not plain text. */
+  label?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const content = useRef<HTMLDivElement | null>(null);
+  const { frame, giveBack } = useGiveFocusBack();
+  const setContent = useCallback(
+    (el: HTMLDivElement | null) => {
+      content.current = el;
+      frame(el);
+    },
+    [frame],
+  );
   return (
-    <div class="backdrop" onClick={onBackdrop}>
-      <div class="sheet" role="dialog" aria-modal="true" aria-label={label ?? (typeof title === "string" ? title : undefined)} tabIndex={-1} ref={ref}>
-        <div class="grabber" />
-        <h2>{title}</h2>
-        {children}
-      </div>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPortal>
+        <DialogOverlay />
+        <DialogPrimitive.Content
+          ref={setContent}
+          data-slot="modal"
+          aria-label={label ?? (typeof title === "string" ? title : undefined)}
+          className={cn(FRAME, className)}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            content.current?.focus({ preventScroll: true });
+          }}
+          onCloseAutoFocus={giveBack}
+          onKeyDownCapture={optionTabInside}
+        >
+          <Grabber />
+          <div data-slot="modal-header" className="shrink-0 px-5 pt-4 pr-14 pb-1 md:px-6 md:pt-5 md:pr-16">
+            <DialogTitle className={TITLE}>{title}</DialogTitle>
+            {description ? <DialogDescription className="mt-1.5 text-sm leading-5">{description}</DialogDescription> : null}
+          </div>
+          <div data-slot="modal-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-3 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] text-[15px] leading-6 md:px-6 md:pb-6">
+            {children}
+          </div>
+          <DialogClose asChild>
+            <BaseButton variant="ghost" size="icon-lg" aria-label="Close" className="absolute top-3 right-3 rounded-xl text-muted-foreground md:top-3.5 md:right-3.5">
+              <X className="size-5" />
+            </BaseButton>
+          </DialogClose>
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    </Dialog>
+  );
+}
+
+/** The buttons at the foot of a Modal: a column on a phone, a row from 768 px with the first button at the right. */
+export function ModalActions({ className, ...props }: ComponentProps<"div">) {
+  return <div data-slot="modal-actions" className={cn("mt-4 flex flex-col gap-2 md:flex-row-reverse md:*:flex-1", className)} {...props} />;
+}
+
+export interface DialogChoice {
+  id: string;
+  label: string;
+  kind?: "primary" | "danger";
+}
+
+/**
+ * The question behind confirm() and choose() (dialogs.tsx): an alert dialog. It opens with the focus on Cancel, a
+ * click beside it does nothing, and Escape or Cancel answer `null`.
+ */
+export function ChoiceDialog({ title, body, choices, onChoose }: { title: string; body: ReactNode; choices: DialogChoice[]; onChoose: (id: string | null) => void }) {
+  const { frame, giveBack } = useGiveFocusBack();
+  // One answer beside Cancel sits in a row on a wide window; several answers have long names and stay a column.
+  const row = choices.length === 1;
+  return (
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onChoose(null);
+      }}
+    >
+      <AlertDialogPortal>
+        <AlertDialogOverlay />
+        <AlertDialogPrimitive.Content
+          ref={frame}
+          data-slot="alert-dialog-content"
+          aria-label={title}
+          className={cn(FRAME, "md:max-w-md")}
+          onCloseAutoFocus={giveBack}
+          onKeyDownCapture={optionTabInside}
+        >
+          <Grabber />
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4 md:px-6 md:pt-6">
+            <AlertDialogTitle className={TITLE}>{title}</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="mt-2 text-sm leading-relaxed text-muted-foreground [&_li]:my-0.5 [&_p]:my-0 [&_p+p]:mt-2 [&_strong]:text-foreground [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5">{body}</div>
+            </AlertDialogDescription>
+          </div>
+          <div data-slot="alert-dialog-footer" className={cn("flex shrink-0 flex-col gap-2 px-5 pt-5 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] md:px-6 md:pb-6", row && "md:flex-row-reverse")}>
+            {choices.map((c) => (
+              <Button key={c.id} variant={c.kind === "danger" ? "destructive" : c.kind === "primary" ? "default" : "outline"} onClick={() => onChoose(c.id)}>
+                {c.label}
+              </Button>
+            ))}
+            <AlertDialogPrimitive.Cancel asChild>
+              <Button variant="outline">Cancel</Button>
+            </AlertDialogPrimitive.Cancel>
+          </div>
+        </AlertDialogPrimitive.Content>
+      </AlertDialogPortal>
+    </AlertDialog>
+  );
+}
+
+// Toasts. toast() (state/app.ts) keeps the list and its timing. The list is drawn by sonner, which is loaded after the
+// start so that it does not count against the start-up size; until it is there, and if it cannot load (offline),
+// the same toasts show in a plain list.
+
+/** One toast, the same in both lists: an alert when it is an error, otherwise a status. */
+export function ToastLine({ kind, children }: { kind: Toast["kind"]; children: ReactNode }) {
+  return (
+    <div
+      data-slot="toast"
+      data-kind={kind}
+      role={kind === "error" ? "alert" : "status"}
+      className={cn(
+        "flex w-[min(22.25rem,calc(100vw-2rem))] items-start gap-2.5 rounded-xl border bg-popover px-3.5 py-3 text-left text-sm leading-5 text-popover-foreground shadow-lg",
+        kind === "error" && "border-destructive/50",
+      )}
+    >
+      {kind === "error" ? <OctagonX aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" /> : null}
+      {kind === "success" ? <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" /> : null}
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{children}</span>
     </div>
   );
 }
 
-export function Pill({ kind, children }: { kind?: string; children: ComponentChildren }) {
-  return <span class={kind ? `pill ${kind}` : "pill"}>{children}</span>;
+/** Where both lists stand: over the tab bar and the prompt box. Toasts take no taps: what is under them stays usable. */
+export const TOASTS_BOTTOM = "calc(env(safe-area-inset-bottom) + 4.75rem)";
+
+function PlainToasts() {
+  const toasts = useStore(app, (s) => s.toasts);
+  return createPortal(
+    <div data-slot="toasts" aria-live="polite" style={{ bottom: TOASTS_BOTTOM }} className="pointer-events-none fixed inset-x-0 z-[60] flex flex-col items-center gap-2">
+      {toasts.map((t) => (
+        <ToastLine key={t.id} kind={t.kind}>
+          {t.text}
+        </ToastLine>
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
+const SonnerToasts = lazy(() => import("./kitToasts.tsx"));
+
+/** If sonner cannot be loaded, the plain list stays instead of the page going blank. */
+class ToastsBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  override render(): ReactNode {
+    return this.state.failed ? <PlainToasts /> : this.props.children;
+  }
+}
+
+/** Shows the toasts of toast() (state/app.ts). Rendered once, by the app. */
+export function Toasts() {
+  return (
+    <ToastsBoundary>
+      <Suspense fallback={<PlainToasts />}>
+        <SonnerToasts />
+      </Suspense>
+    </ToastsBoundary>
+  );
 }

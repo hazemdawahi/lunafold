@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useState } from "react";
 import type { Base, Entry } from "../../contract.ts";
 import { guessPasskeyName } from "../../auth/passkeys.ts";
 import { joinPath } from "../../files/paths.ts";
@@ -7,7 +7,8 @@ import { formatBytes, relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { app, toast } from "../../state/app.ts";
 import { choose, confirm } from "../dialogs.tsx";
-import { reportError, Sheet } from "../kit.tsx";
+import { Button, Modal, ModalActions, reportError } from "../kit.tsx";
+import { cn } from "@/lib/utils";
 
 // Upload progress and the per-file conflict question (files-api.md §11.1 step 4).
 
@@ -38,7 +39,7 @@ export async function askProtected(paths: string[]): Promise<boolean> {
     "Write to protected files?",
     <>
       <p>These files can make tools run code or change how the agent behaves:</p>
-      <ul class="small-text mono">
+      <ul className="font-mono text-[13px] [overflow-wrap:anywhere]">
         {paths.slice(0, 6).map((p) => (
           <li key={p}>
             <RemoteText text={p} />
@@ -71,6 +72,32 @@ const STATUS_TEXT: Record<string, string> = {
   failed: "failed",
 };
 
+function UploadRow({ it }: { it: ItemState }) {
+  const moving = it.status === "hashing" || it.status === "uploading";
+  const percent = it.totalBytes ? Math.round((100 * it.doneBytes) / it.totalBytes) : 100;
+  return (
+    <div data-slot="upload-row" data-status={it.status} className="flex flex-col gap-1.5 rounded-xl border bg-card px-3.5 py-2.5">
+      <span className="truncate text-sm leading-5 font-medium">
+        <RemoteText text={it.path} />
+      </span>
+      {moving ? (
+        <div role="progressbar" aria-label={`${STATUS_TEXT[it.status]} ${it.path}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="h-1.5 overflow-hidden rounded-full bg-muted">
+          <div className="h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: `${percent}%` }} />
+        </div>
+      ) : null}
+      <span className={cn("text-[13px] leading-5 [overflow-wrap:anywhere]", it.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
+        {STATUS_TEXT[it.status]}
+        {it.detail ? (
+          <>
+            {": "}
+            <RemoteText text={it.detail} />
+          </>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
 export function useUploader(ns: string, onDone: () => void) {
   const [items, setItems] = useState<ItemState[] | null>(null);
   const [summary, setSummary] = useState<UploadSummary | null>(null);
@@ -102,40 +129,23 @@ export function useUploader(ns: string, onDone: () => void) {
     }
   };
 
+  // While files are on their way the sheet stays: it closes once the upload has ended.
   const sheet =
     items && items.length ? (
-      <Sheet title={summary ? "Upload finished" : "Uploading"} onClose={() => (summary ? setItems(null) : undefined)}>
-        <div class="list">
+      <Modal title={summary ? "Upload finished" : "Uploading"} onClose={() => (summary ? setItems(null) : undefined)}>
+        <div data-slot="upload-list" className="flex flex-col gap-2">
           {items.map((it) => (
-            <div key={it.path} class="list-item" style={{ flexDirection: "column", alignItems: "stretch", gap: "4px" }}>
-              <span class="title small-text">
-                <RemoteText text={it.path} />
-              </span>
-              {it.status === "hashing" || it.status === "uploading" ? (
-                <div class="progress" aria-label={`${STATUS_TEXT[it.status]} ${it.path}`}>
-                  <div style={{ width: `${it.totalBytes ? Math.round((100 * it.doneBytes) / it.totalBytes) : 100}%` }} />
-                </div>
-              ) : null}
-              <span class={it.status === "failed" ? "meta" : "meta"} style={it.status === "failed" ? { color: "var(--danger)" } : undefined}>
-                {STATUS_TEXT[it.status]}
-                {it.detail ? (
-                  <>
-                    {": "}
-                    <RemoteText text={it.detail} />
-                  </>
-                ) : null}
-              </span>
-            </div>
+            <UploadRow key={it.path} it={it} />
           ))}
         </div>
         {summary ? (
-          <div class="actions">
-            <button class="btn block" onClick={() => setItems(null)}>
-              Close
-            </button>
-          </div>
+          <ModalActions>
+            <Button variant="outline" onClick={() => setItems(null)}>
+              Done
+            </Button>
+          </ModalActions>
         ) : null}
-      </Sheet>
+      </Modal>
     ) : null;
 
   return { start, sheet, busy: !!items && !summary };

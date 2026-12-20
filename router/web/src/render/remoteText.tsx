@@ -1,4 +1,4 @@
-import type { ComponentChildren } from "preact";
+import type { ReactNode } from "react";
 
 // Remote strings (auth.md §9): rendered as text with `unicode-bidi: isolate`; bidi controls and zero-width
 // characters are shown escaped. A zero-width joiner between two emoji stays (it builds the emoji, it hides nothing).
@@ -39,10 +39,10 @@ export function escapeRemote(s: string): string {
     .join("");
 }
 
-export function Escaped({ text }: { text: string }): ComponentChildren {
+export function Escaped({ text }: { text: string }): ReactNode {
   return splitRemote(text).map((seg, i) =>
     seg.escaped ? (
-      <span key={i} class="esc" title={`Hidden character ${seg.text}`}>
+      <span key={i} className="esc" title={`Hidden character ${seg.text}`}>
         {seg.text}
       </span>
     ) : (
@@ -52,9 +52,9 @@ export function Escaped({ text }: { text: string }): ComponentChildren {
 }
 
 /** A remote string in an isolated bidi context. */
-export function RemoteText({ text, class: cls }: { text: string | null | undefined; class?: string }) {
+export function RemoteText({ text, className }: { text: string | null | undefined; className?: string }) {
   return (
-    <bdi class={cls ? `remote ${cls}` : "remote"}>
+    <bdi className={className ? `remote ${className}` : "remote"}>
       <Escaped text={text ?? ""} />
     </bdi>
   );

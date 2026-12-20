@@ -25,8 +25,17 @@ const HEADERS = [
   "Cross-Origin-Resource-Policy: same-origin",
   "Permissions-Policy: camera=(), microphone=(), geolocation=()",
 ];
-/** Gzipped bytes of the JS and CSS loaded before the first screen. */
-const START_BUDGET_GZ = 110 * 1024;
+/**
+ * Gzipped bytes of the JS and CSS loaded before the first screen. No contract and no Cloudflare limit sets this number
+ * (a Worker asset may be 25 MiB): it keeps the heavy parts (CodeMirror, SheetJS) out of the start. D-142: with React
+ * and Tailwind CSS the page measured 158.5 KB (87.9 KB with Preact, under a 110 KB budget), and D-142 allows 250 KB
+ * once the new screens load the shadcn/ui components. They do since the app shell and the chat: 224 KB, all of it
+ * loaded at start. Since the one layout the start-up holds the shell, sign-in and the list of sessions (130 KB), and
+ * the chat, the sidebar, an open document and every other screen load when they first show.
+ */
+const START_BUDGET_GZ = 250 * 1024;
+/** The parts the heaviest ordinary first screen loads on top of the start-up: together they must fit the budget too. */
+const FIRST_SCREEN_PARTS = ["chat", "sidebar"];
 
 const read = (p) => readFileSync(join(dist, p), "utf8");
 
@@ -62,8 +71,9 @@ for (const f of files.filter((f) => f.endsWith(".js"))) {
 
 // Start-up cost: the entry script, its static imports (modulepreload links) and the stylesheet.
 const startFiles = [...html.matchAll(/(?:src|href)="\/(assets\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]);
-let startGz = 0;
-for (const f of startFiles) startGz += gzipSync(readFileSync(join(dist, f))).length;
+const gz = (f) => gzipSync(readFileSync(join(dist, f))).length;
+const sum = (list) => list.reduce((n, f) => n + gz(f), 0);
+const startGz = sum(startFiles);
 const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
 console.log(`check-build: start-up ${kb(startGz)} gzip over ${startFiles.length} files (budget ${kb(START_BUDGET_GZ)})`);
 for (const f of files.filter((f) => /\.(js|css)$/.test(f)).sort()) {
@@ -71,6 +81,38 @@ for (const f of files.filter((f) => /\.(js|css)$/.test(f)).sort()) {
   console.log(`  ${f.slice(dist.length + 1).padEnd(48)} ${kb(bytes.length).padStart(10)} ${kb(gzipSync(bytes).length).padStart(10)} gz`);
 }
 if (startGz > START_BUDGET_GZ) problems.push(`start-up bundle ${kb(startGz)} gzip is over the ${kb(START_BUDGET_GZ)} budget`);
+
+// The parts loaded when they first show (src/ui/shell/screens.tsx): each is the file the start-up imports on demand
+// plus what that file imports and the start-up does not hold. A part's name is its file's, without the hash.
+const QUOTE = "[\"'`]";
+const imports = (f, how) => [...readFileSync(join(dist, f), "utf8").matchAll(how)].map((m) => `assets/${m[1]}`);
+const STATIC = new RegExp(`(?:\\bfrom|\\bimport)\\s*${QUOTE}\\./([^"'\`]+\\.js)${QUOTE}`, "g");
+const ON_DEMAND = new RegExp(`\\bimport\\(\\s*${QUOTE}\\./([^"'\`]+\\.js)${QUOTE}\\s*\\)`, "g");
+const start = new Set(startFiles);
+/** A file and everything it imports at once, without what the start-up already has. */
+const closure = (file, seen = new Set()) => {
+  if (start.has(file) || seen.has(file)) return seen;
+  seen.add(file);
+  for (const dep of imports(file, STATIC)) closure(dep, seen);
+  return seen;
+};
+const parts = new Map();
+for (const f of startFiles.filter((f) => f.endsWith(".js"))) {
+  for (const target of imports(f, ON_DEMAND)) parts.set(target.replace(/^assets\/(.+)-[\w-]{8}\.js$/, "$1"), [...closure(target)]);
+}
+if (parts.size > 0) {
+  console.log("check-build: loaded when first shown, on top of the start-up (gzip; parts share files):");
+  for (const [name, list] of [...parts].sort()) console.log(`  ${name.padEnd(12)} ${kb(sum(list)).padStart(10)} in ${list.length} ${list.length === 1 ? "file" : "files"}`);
+}
+// The budget also holds for the heaviest ordinary first screen: the chat opened first on a laptop, which loads the
+// chat and the sidebar on top of the start-up. Without this the budget would say nothing about the page's main screen.
+const first = new Set(FIRST_SCREEN_PARTS.flatMap((name) => parts.get(name) ?? []));
+for (const name of FIRST_SCREEN_PARTS) {
+  if (!parts.has(name)) problems.push(`the part "${name}" is not loaded on demand: it is imported at start-up again, or src/ui/shell/parts/${name}.ts was renamed (FIRST_SCREEN_PARTS)`);
+}
+const firstGz = startGz + sum([...first]);
+console.log(`check-build: start-up with ${FIRST_SCREEN_PARTS.join(" and ")} ${kb(firstGz)} gzip over ${startFiles.length + first.size} files (budget ${kb(START_BUDGET_GZ)})`);
+if (firstGz > START_BUDGET_GZ) problems.push(`the start-up with ${FIRST_SCREEN_PARTS.join(" and ")} is ${kb(firstGz)} gzip, over the ${kb(START_BUDGET_GZ)} budget`);
 
 if (problems.length) {
   for (const p of problems) console.error(`check-build: ${p}`);

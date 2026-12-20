@@ -1,8 +1,8 @@
-import type { ComponentChildren } from "preact";
+import type { ReactNode } from "react";
 import { createStore, useStore } from "../state/store.ts";
-import { Sheet } from "./kit.tsx";
+import { ChoiceDialog } from "./kit.tsx";
 
-// Promise-based confirmation and choice sheets (one at a time).
+// Promise-based confirmation and choice dialogs (one at a time), shown as alert dialogs (kit.tsx ChoiceDialog).
 
 export interface Choice<T extends string> {
   id: T;
@@ -12,21 +12,21 @@ export interface Choice<T extends string> {
 
 interface Pending {
   title: string;
-  body: ComponentChildren;
+  body: ReactNode;
   choices: Choice<string>[];
   resolve(id: string | null): void;
 }
 
 const dialogs = createStore<{ current: Pending | null }>({ current: null });
 
-export function choose<T extends string>(title: string, body: ComponentChildren, choices: Choice<T>[]): Promise<T | null> {
+export function choose<T extends string>(title: string, body: ReactNode, choices: Choice<T>[]): Promise<T | null> {
   dialogs.get().current?.resolve(null);
   return new Promise<T | null>((resolve) => {
     dialogs.set({ current: { title, body, choices, resolve: resolve as (id: string | null) => void } });
   });
 }
 
-export async function confirm(title: string, body: ComponentChildren, confirmLabel = "Confirm", danger = false): Promise<boolean> {
+export async function confirm(title: string, body: ReactNode, confirmLabel = "Confirm", danger = false): Promise<boolean> {
   const r = await choose(title, body, [{ id: "ok", label: confirmLabel, kind: danger ? "danger" : "primary" }]);
   return r === "ok";
 }
@@ -40,23 +40,5 @@ function settle(id: string | null): void {
 export function DialogHost() {
   const cur = useStore(dialogs, (s) => s.current);
   if (!cur) return null;
-  return (
-    <Sheet title={cur.title} onClose={() => settle(null)}>
-      <div>{cur.body}</div>
-      <div class="actions">
-        {cur.choices.map((c) => (
-          <button
-            key={c.id}
-            class={c.kind === "danger" ? "btn block danger solid" : c.kind === "primary" ? "btn block primary" : "btn block"}
-            onClick={() => settle(c.id)}
-          >
-            {c.label}
-          </button>
-        ))}
-        <button class="btn block" onClick={() => settle(null)}>
-          Cancel
-        </button>
-      </div>
-    </Sheet>
-  );
+  return <ChoiceDialog title={cur.title} body={cur.body} choices={cur.choices} onChoose={settle} />;
 }

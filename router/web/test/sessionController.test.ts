@@ -220,13 +220,65 @@ describe("SessionController", () => {
     expect(h.ctrl.store.get().error).toBeNull();
   });
 
-  it("clears live state before every subscribe (the router replays its ring)", async () => {
+  /** One frame of live updates, as the router relays it (after its newest event) and as it replays it from its ring. */
+  const liveFrame = (h: Harness, ...events: unknown[]) => h.send({ v: 1, type: "session.ephemeral", ts: 1, sessionId: SID, afterSeq: h.ctrl.timeline.newestSeq, events });
+  const liveTexts = (h: Harness) => h.ctrl.timeline.getLive().texts.map((t) => t.text);
+
+  it("starts live state afresh at the ack of every subscribe, not when the subscribe is sent (the router replays its ring after the ack)", async () => {
     const h = harness({ pages: [page(chunks(1, 1), false)] });
     await h.ctrl.start();
-    h.send({ v: 1, type: "session.ephemeral", ts: 1, sessionId: SID, afterSeq: 1, events: [chunkEph(1, "mx", "partial")] });
-    expect(h.ctrl.timeline.getLive().texts).toHaveLength(1);
+    h.ack({ lastSeq: 1 });
+    liveFrame(h, chunkEph(1, "mx", "partial"));
+    expect(liveTexts(h)).toEqual(["partial"]);
+    // The page sends a subscribe (the socket came back, or a gap): what is shown stays until the router answers.
     h.sub().sinceSeq();
-    expect(h.ctrl.timeline.getLive().texts).toHaveLength(0);
+    expect(liveTexts(h)).toEqual(["partial"]);
+    h.ack({ lastSeq: 1 });
+    expect(liveTexts(h)).toEqual([]);
+    // The replay of the ring is taken as new, although the page saw the same frame before.
+    liveFrame(h, chunkEph(1, "mx", "partial"));
+    expect(liveTexts(h)).toEqual(["partial"]);
+  });
+
+  it("keeps live text in order over a re-subscribe in the middle of a reply", async () => {
+    const h = harness({ pages: [page(chunks(1, 5), false)] });
+    await h.ctrl.start();
+    h.ack({ lastSeq: 5 });
+    liveFrame(h, chunkEph(1, "mx", "One, "));
+    liveFrame(h, chunkEph(2, "mx", "two, "));
+    expect(liveTexts(h)).toEqual(["One, two, "]);
+    // A gap in the canonical events: the page subscribes again from seq 5.
+    h.send(eventsMsg([agentChunk(8, "m8", 0, "eight")]));
+    expect(h.subscribes).toEqual([5, 5]);
+    // The router sent this frame before it read the subscribe. It arrives before the ack and continues the text.
+    liveFrame(h, chunkEph(3, "mx", "three"));
+    expect(liveTexts(h)).toEqual(["One, two, three"]);
+    // The ack, the missing events, then the ring from its first frame, then what the agent writes next.
+    h.ack({ lastSeq: 8 });
+    h.send(eventsMsg([agentChunk(6, "m6", 0, "six"), agentChunk(7, "m7", 0, "seven")], { done: true }));
+    liveFrame(h, chunkEph(1, "mx", "One, "), chunkEph(2, "mx", "two, "));
+    liveFrame(h, chunkEph(3, "mx", "three"));
+    liveFrame(h, chunkEph(4, "mx", ", four"));
+    expect(liveTexts(h)).toEqual(["One, two, three, four"]);
+    // The chat shows it as one live message after the canonical ones.
+    expect(texts(h).slice(-2)).toEqual(["eight", "One, two, three, four"]);
+    expect(h.ctrl.store.get().blocks.at(-1)).toMatchObject({ kind: "assistant", live: true });
+  });
+
+  it("does not let the 2 s timer of an ended turn empty the live text of the next turn when its start arrives in a replay", async () => {
+    const h = harness({ pages: [page([turnStarted(1, "t1", "viewer", [{ type: "text", text: "go" }], "p1")], false)] });
+    await h.ctrl.start();
+    h.ack({ lastSeq: 1 });
+    h.send(eventsMsg([turnEnded(2, "t1")]));
+    expect(h.timers.pending).toBe(1);
+    // The socket comes back within the 2 s: the next turn's start is part of the replay, its live text follows.
+    h.sub().sinceSeq();
+    h.ack({ lastSeq: 3 });
+    h.send(eventsMsg([turnStarted(3, "t2", "viewer", [{ type: "text", text: "next" }], "p2")], { done: true }));
+    liveFrame(h, chunkEph(1, "my", "Working on it"));
+    expect(h.timers.pending).toBe(0);
+    h.timers.advance(TURN_END_EPHEMERAL_GRACE_MS);
+    expect(liveTexts(h)).toEqual(["Working on it"]);
   });
 
   it("drops live state 2 s after turn.ended, or at once when the next turn starts", async () => {

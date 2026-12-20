@@ -13,7 +13,12 @@ export interface LiveText {
   messageId: string;
   variant: "agent_message_chunk" | "agent_thought_chunk";
   text: string;
+  /** A terminal's live message under the hook's id, until its end names the canonical message (stream.md §8.6). */
+  terminal?: true;
 }
+
+/** What the newest live update was: text being written, a thought, or a tool call. */
+export type LiveActivity = { kind: "message" | "thought" } | { kind: "tool"; toolCallId: string };
 
 export interface LiveState {
   texts: LiveText[];
@@ -21,6 +26,10 @@ export interface LiveState {
   plan: Record<string, unknown> | null;
   usage: Record<string, unknown> | null;
   notice: Record<string, unknown> | null;
+  /** The newest live text or tool update, for the working line; null once a canonical event took its place. */
+  last: LiveActivity | null;
+  /** A terminal sent live lines in this turn: its messages show while they are written. */
+  terminalLines: boolean;
 }
 
 export interface AddResult {
@@ -47,6 +56,10 @@ export class Timeline {
   private live: LiveState = emptyLive();
   private seenEphemeral = new Set<string>();
   private canonicalMessages = new Set<string>();
+  /** Hook ids of terminal messages that ended: a chunk that still comes is ignored. */
+  private endedTerminal = new Set<string>();
+  /** Seq of the newest `turn.ended`: a live frame sent before it belongs to a turn that is over. */
+  private lastTurnEnd = 0;
 
   get size(): number {
     return this.bySeq.size;
@@ -63,7 +76,7 @@ export class Timeline {
     this.keys.clear();
     this.canonicalMessages.clear();
     this.ordered = null;
-    this.maxSeq = this.minSeq = this.lastContiguous = 0;
+    this.maxSeq = this.minSeq = this.lastContiguous = this.lastTurnEnd = 0;
     this.reachedStart = false;
     this.clearLive();
     this.version++;
@@ -104,14 +117,21 @@ export class Timeline {
     return this.live;
   }
 
-  /** Clears live buffers; done before every (re)subscribe because the router replays its ephemeral ring. */
+  /** Clears live buffers; done at the ack of every (re)subscribe because the router then replays its ephemeral ring. */
   clearLive(): void {
     this.live = emptyLive();
     this.seenEphemeral.clear();
+    this.endedTerminal.clear();
     this.version++;
   }
 
-  addEphemeral(events: EphemeralEvent[]): boolean {
+  /**
+   * Adds one `session.ephemeral` frame. `afterSeq` is the router's newest seq when it relayed the frame: a frame from
+   * before the newest `turn.ended` is of a turn that is over (the router replays its ring for an hour, also after the
+   * turn), and its live state is gone (stream.md §8.6).
+   */
+  addEphemeral(events: EphemeralEvent[], afterSeq?: number): boolean {
+    if (typeof afterSeq === "number" && afterSeq < this.lastTurnEnd) return false;
     let changed = false;
     for (const ev of events) {
       const u = ev.update as Record<string, unknown> & { sessionUpdate: string };
@@ -137,6 +157,7 @@ export class Timeline {
         const buf = this.live.texts.find((t) => t.messageId === messageId && t.variant === variant);
         if (buf) buf.text += content.text;
         else this.live.texts.push({ messageId, variant, text: content.text });
+        this.live.last = { kind: variant === "agent_thought_chunk" ? "thought" : "message" };
         return true;
       }
       case "tool_call":
@@ -148,6 +169,37 @@ export class Timeline {
         const merged: Record<string, unknown> = { ...prev };
         for (const [k, v] of Object.entries(u)) if (v !== undefined && v !== null) merged[k] = v;
         this.live.tools.set(id, merged);
+        this.live.last = { kind: "tool", toolCallId: id };
+        return true;
+      }
+      // A terminal's live lines under the hook's own message id (stream.md §8.6, D-145).
+      case "terminal_message_chunk": {
+        const content = u.content as { type?: string; text?: unknown } | undefined;
+        const id = u.messageId;
+        if (typeof id !== "string" || !content || content.type !== "text" || typeof content.text !== "string") return false;
+        if (this.endedTerminal.has(id)) return false;
+        const buf = this.live.texts.find((t) => t.terminal && t.messageId === id);
+        if (buf) buf.text += content.text;
+        else this.live.texts.push({ messageId: id, variant: "agent_message_chunk", text: content.text, terminal: true });
+        this.live.last = { kind: "message" };
+        this.live.terminalLines = true;
+        return true;
+      }
+      // From its end on the live message counts as the canonical one's: that message drops it, at once when it is in.
+      case "terminal_message_end": {
+        const id = u.messageId;
+        const canonical = u.canonicalMessageId;
+        if (typeof id !== "string" || typeof canonical !== "string") return false;
+        this.endedTerminal.add(id);
+        const i = this.live.texts.findIndex((t) => t.terminal && t.messageId === id);
+        if (i < 0) return false;
+        const text = this.live.texts[i]!.text;
+        if (this.hasCanonicalMessage(canonical, "agent_message_chunk")) {
+          this.live.texts.splice(i, 1);
+          if (this.live.last?.kind === "message" && !this.live.texts.some((t) => t.variant === "agent_message_chunk")) this.live.last = null;
+        } else {
+          this.live.texts[i] = { messageId: canonical, variant: "agent_message_chunk", text };
+        }
         return true;
       }
       case "plan":
@@ -175,11 +227,16 @@ export class Timeline {
       const variant = up.sessionUpdate;
       if ((variant === "agent_message_chunk" || variant === "agent_thought_chunk") && typeof up.messageId === "string") {
         this.live.texts = this.live.texts.filter((t) => !(t.messageId === up.messageId && t.variant === variant));
+        const kind = variant === "agent_thought_chunk" ? "thought" : "message";
+        if (this.live.last?.kind === kind && !this.live.texts.some((t) => t.variant === variant)) this.live.last = null;
       }
       if (variant === "plan") this.live.plan = null;
     }
     const m = /^tool:(.+?)(:result)?$/.exec(e.eventKey);
-    if (m) this.live.tools.delete(m[1]!);
+    if (m) {
+      this.live.tools.delete(m[1]!);
+      if (this.live.last?.kind === "tool" && this.live.last.toolCallId === m[1]) this.live.last = null;
+    }
   }
 
   /** Drops all live state of the turn (after `turn.ended` plus the grace period). */
@@ -192,6 +249,7 @@ export class Timeline {
       for (const k of e.data.eventKeys) this.keys.delete(k);
       return;
     }
+    if (e.type === "turn.ended") this.lastTurnEnd = Math.max(this.lastTurnEnd, e.seq);
     if (e.type === "acp.update") {
       const up = e.data.update as Record<string, unknown>;
       if (typeof up.messageId === "string") this.canonicalMessages.add(`${String(up.sessionUpdate)}:${up.messageId}`);
@@ -210,5 +268,5 @@ export class Timeline {
 }
 
 function emptyLive(): LiveState {
-  return { texts: [], tools: new Map(), plan: null, usage: null, notice: null };
+  return { texts: [], tools: new Map(), plan: null, usage: null, notice: null, last: null, terminalLines: false };
 }

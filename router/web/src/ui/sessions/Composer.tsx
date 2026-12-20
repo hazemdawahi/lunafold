@@ -1,14 +1,29 @@
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUp, Square, X } from "lucide-react";
 import { D, type QueuedPrompt, type SessionDetail } from "../../contract.ts";
 import { describeError, isApiError } from "../../api/errors.ts";
 import { sessionsApi } from "../../api/routes.ts";
 import { idempotencyKey } from "../../lib/ulid.ts";
 import { promptBytes, promptPreview, promptProblem, textPrompt } from "../../state/prompt.ts";
-import { toast } from "../../state/app.ts";
+import { app, toast } from "../../state/app.ts";
 import { Escaped } from "../../render/remoteText.tsx";
-import { ActionButton, Icon, reportError, Spinner } from "../kit.tsx";
+import { ActionButton, reportError, Spinner } from "../kit.tsx";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 // Prompt box and queue (files-api.md §10.6, modes.md §7).
+
+const SMALL = "px-1 text-[13px] leading-5 text-muted-foreground";
+
+/**
+ * What is typed and not yet sent, per session, while the page is signed in. The chat screen is built again when the
+ * layout changes (a phone turned on its side is wider than a tablet's 768 px) and when a file opens as its own screen
+ * on a phone: a half written prompt is still there afterwards.
+ */
+const drafts = new Map<string, string>();
+app.subscribe((s) => {
+  if (s.auth === "signed_out") drafts.clear();
+});
 
 export function QueueList({ sessionId, queue }: { sessionId: string; queue: QueuedPrompt[] }) {
   if (queue.length === 0) return null;
@@ -23,20 +38,20 @@ export function QueueList({ sessionId, queue }: { sessionId: string; queue: Queu
     }
   };
   return (
-    <div class="queue" aria-label="Queued prompts">
-      <div class="small-text muted">
+    <div data-slot="queue" aria-label="Queued prompts" className="mb-2 rounded-2xl border bg-card/70 px-3 py-2">
+      <div className="text-xs font-semibold tracking-[0.1em] text-muted-foreground uppercase">
         Queued ({queue.length}/{D.promptQueueMax})
       </div>
       {queue.map((p) => (
-        <div class="queue-item" key={p.promptId}>
-          <span class="text">
+        <div data-slot="queue-item" className="flex min-h-9 items-center gap-2 text-sm" key={p.promptId}>
+          <span className="min-w-0 flex-1 truncate">
             <Escaped text={promptPreview(p.content)} />
           </span>
           {p.state === "delivering" ? (
-            <span class="small-text muted">sending…</span>
+            <span className="text-[13px] text-muted-foreground">sending…</span>
           ) : (
-            <ActionButton class="icon-btn" label="Remove from queue" onClick={() => remove(p)}>
-              <Icon name="x" size={18} />
+            <ActionButton className={buttonVariants({ variant: "ghost", size: "icon-sm" })} label="Remove from queue" onClick={() => remove(p)}>
+              <X className="size-4" />
             </ActionButton>
           )}
         </div>
@@ -45,8 +60,8 @@ export function QueueList({ sessionId, queue }: { sessionId: string; queue: Queu
   );
 }
 
-export function Composer({ sessionId, detail }: { sessionId: string; detail: SessionDetail | null }) {
-  const [text, setText] = useState("");
+export function Composer({ sessionId, detail, onStop }: { sessionId: string; detail: SessionDetail | null; onStop?: (() => Promise<unknown>) | null }) {
+  const [text, setText] = useState(() => drafts.get(sessionId) ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // One key per message: a resend after a network failure is the same prompt (idempotent, files-api.md §4).
@@ -61,6 +76,16 @@ export function Composer({ sessionId, detail }: { sessionId: string; detail: Ses
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, window.innerHeight * 0.4)}px`;
   };
+
+  useEffect(() => {
+    if (text) drafts.set(sessionId, text);
+    else drafts.delete(sessionId);
+  }, [sessionId, text]);
+  // A draft that came back may fill more than the one line the box starts with.
+  useEffect(() => {
+    if (drafts.has(sessionId)) resize();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const sendPrompt = async () => {
     const p = promptProblem(text);
@@ -86,15 +111,15 @@ export function Composer({ sessionId, detail }: { sessionId: string; detail: Ses
   };
 
   return (
-    <div>
-      {attachedUnwrapped ? <div class="queue small-text">This session is open in a terminal on your laptop; prompts sent here wait until it closes.</div> : null}
+    <div data-slot="composer" className="flex flex-col gap-1.5">
+      {attachedUnwrapped ? <div className={SMALL}>This session is open in a terminal on your laptop; prompts sent here wait until it closes.</div> : null}
       {problem ? (
-        <div class="queue small-text" role="alert" style={{ color: "var(--danger)" }}>
+        <div className={cn(SMALL, "text-destructive")} role="alert">
           {problem}
         </div>
       ) : null}
       <form
-        class="composer"
+        className="flex items-end gap-2 rounded-[1.6rem] border border-input bg-card py-1.5 pr-1.5 pl-4 shadow-sm transition-[box-shadow,border-color] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/40 dark:bg-white/[0.04]"
         onSubmit={(e) => {
           e.preventDefault();
           void sendPrompt();
@@ -104,9 +129,10 @@ export function Composer({ sessionId, detail }: { sessionId: string; detail: Ses
           ref={area}
           rows={1}
           value={text}
-          placeholder="Message the agent"
+          placeholder="Message Claude"
           aria-label="Message"
-          onInput={(e) => {
+          className="max-h-[40dvh] min-h-9 flex-1 resize-none self-center bg-transparent py-1.5 text-base leading-6 outline-none placeholder:text-muted-foreground"
+          onChange={(e) => {
             setText(e.currentTarget.value);
             setProblem(null);
             resize();
@@ -118,12 +144,17 @@ export function Composer({ sessionId, detail }: { sessionId: string; detail: Ses
             }
           }}
         />
-        <button class="btn primary send" type="submit" disabled={busy || !text.trim()} aria-label="Send">
-          {busy ? <Spinner label="Sending" /> : <Icon name="send" />}
-        </button>
+        {onStop ? (
+          <ActionButton className={cn(buttonVariants({ variant: "outline", size: "icon" }), "size-10 shrink-0 rounded-full")} label="Stop the reply" onClick={onStop}>
+            <Square className="size-3.5 fill-current" />
+          </ActionButton>
+        ) : null}
+        <Button type="submit" size="icon" className="size-10 shrink-0 rounded-full" disabled={busy || !text.trim()} aria-label="Send">
+          {busy ? <Spinner label="Sending" /> : <ArrowUp className="size-5" />}
+        </Button>
       </form>
       {bytes > D.promptMaxBytes * 0.8 ? (
-        <div class="queue small-text muted">
+        <div className={SMALL}>
           {Math.ceil(bytes / 1024)} KB of {D.promptMaxBytes / 1024} KB
         </div>
       ) : null}

@@ -23,29 +23,29 @@ test("creates an app password once, with the WebDAV address and suggested apps",
   const [post] = await calls(mock, "POST", "/v1/app-passwords");
   expect(post?.body).toEqual({ name: "Test Owlfiles", spaces: null });
   await shown.getByRole("button", { name: "Done" }).click();
-  await expect(page.locator(".list-item", { hasText: "Test Owlfiles" })).toContainText(`…${password.slice(-4)}`);
+  await expect(page.locator('[data-slot="list-row"]', { hasText: "Test Owlfiles" })).toContainText(`…${password.slice(-4)}`);
   // Shown once: the secret is nowhere on the page after the sheet closes, nor after a reload.
   expect(await page.content()).not.toContain(password);
   await page.reload();
-  await expect(page.locator(".list-item", { hasText: "Test Owlfiles" })).toBeVisible();
+  await expect(page.locator('[data-slot="list-row"]', { hasText: "Test Owlfiles" })).toBeVisible();
   expect(await page.content()).not.toContain(password);
 });
 
 test("revokes an app password after confirming", async ({ page, mock }) => {
   await openSignedIn(page, mock, "/#/more/app-passwords");
-  const row = page.locator(".list-item", { hasText: "Files app" });
+  const row = page.locator('[data-slot="list-row"]', { hasText: "Files app" });
   await row.getByRole("button", { name: "Revoke" }).click();
-  await page.getByRole("dialog", { name: "Revoke “Files app”?" }).getByRole("button", { name: "Revoke" }).click();
+  await page.getByRole("alertdialog", { name: "Revoke “Files app”?" }).getByRole("button", { name: "Revoke" }).click();
   await expect(row).toBeHidden();
   expect(await calls(mock, "DELETE", "/v1/app-passwords/apw_01m68df0e8wmmej243f9qjr5mt")).toHaveLength(1);
 });
 
 test("restores an older version from history", async ({ page, mock }) => {
   await openSignedIn(page, mock, `/#/history/${NS}?path=${encodeURIComponent("docs/plan.md")}`);
-  const rows = page.locator(".list-item");
+  const rows = page.locator('[data-slot="list-row"]');
   await expect(rows).toHaveCount(2);
   await rows.nth(1).getByRole("button", { name: "Restore" }).click();
-  await page.getByRole("dialog", { name: "Restore this version?" }).getByRole("button", { name: "Restore" }).click();
+  await page.getByRole("alertdialog", { name: "Restore this version?" }).getByRole("button", { name: "Restore" }).click();
   await expect(rows).toHaveCount(3);
   const [restore] = await calls(mock, "POST", `/v1/ns/${NS}/restore`);
   expect(restore?.body).toMatchObject({ path: "docs/plan.md", seq: 20 });
@@ -57,12 +57,12 @@ test("recently deleted: restore one, erase one for good with a step-up", async (
   await mock.remoteWrite(NS, "docs/old-secret.txt", "token=not-a-real-secret\n");
   await mock.remoteWrite(NS, "docs/old-secret.txt", null);
   await openSignedIn(page, mock, `/#/deleted/${NS}?prefix=`);
-  const ideas = page.locator(".list-item", { hasText: "ideas.md" });
+  const ideas = page.locator('[data-slot="list-row"]', { hasText: "ideas.md" });
   await ideas.getByRole("button", { name: "Restore" }).click();
   await expect(ideas).toBeHidden();
-  const secret = page.locator(".list-item", { hasText: "old-secret.txt" });
+  const secret = page.locator('[data-slot="list-row"]', { hasText: "old-secret.txt" });
   await secret.getByRole("button", { name: "Erase" }).click();
-  await page.getByRole("dialog", { name: "Erase for good?" }).getByRole("button", { name: "Erase forever" }).click();
+  await page.getByRole("alertdialog", { name: "Erase for good?" }).getByRole("button", { name: "Erase forever" }).click();
   await confirmStepUp(page);
   await expect(secret).toBeHidden();
   const [purge] = await calls(mock, "POST", `/v1/ns/${NS}/purge`);
@@ -71,10 +71,10 @@ test("recently deleted: restore one, erase one for good with a step-up", async (
 
 test("a stuck lock can be released by force", async ({ page, mock }) => {
   await openSignedIn(page, mock, `/#/locks/${NS}?prefix=`);
-  const row = page.locator(".list-item", { hasText: "budget.xlsx" });
+  const row = page.locator('[data-slot="list-row"]', { hasText: "budget.xlsx" });
   await expect(row).toContainText("Files app");
   await row.getByRole("button", { name: "Release" }).click();
-  await page.getByRole("dialog", { name: "Release this lock?" }).getByRole("button", { name: "Release" }).click();
+  await page.getByRole("alertdialog", { name: "Release this lock?" }).getByRole("button", { name: "Release" }).click();
   await expect(row).toBeHidden();
   const del = (await mock.log()).find((r) => r.method === "DELETE" && r.path.startsWith(`/v1/ns/${NS}/locks/`));
   expect(del?.query).toContain("force=1");
@@ -82,32 +82,32 @@ test("a stuck lock can be released by force", async ({ page, mock }) => {
 
 test("devices: rename, and revoke with a step-up", async ({ page, mock }) => {
   await openSignedIn(page, mock, "/#/more/devices");
-  const laptop = page.locator(".list-item", { hasText: "Studio MacBook" });
+  const laptop = page.locator('[data-slot="list-row"]', { hasText: "Studio MacBook" });
   await laptop.getByRole("button", { name: "Rename" }).click();
   const sheet = page.getByRole("dialog", { name: "Rename device" });
   await sheet.getByRole("textbox").fill("Work MacBook");
   await sheet.getByRole("button", { name: "Save" }).click();
-  await expect(page.locator(".list-item", { hasText: "Work MacBook" })).toBeVisible();
-  const machine = page.locator(".list-item", { hasText: "cloud" }).first();
+  await expect(page.locator('[data-slot="list-row"]', { hasText: "Work MacBook" })).toBeVisible();
+  const machine = page.locator('[data-slot="list-row"]', { hasText: "cloud" }).first();
   await machine.getByRole("button", { name: "Revoke" }).click();
-  await page.getByRole("dialog", { name: "Revoke “cloud”?" }).getByRole("button", { name: "Revoke" }).click();
+  await page.getByRole("alertdialog", { name: "Revoke “cloud”?" }).getByRole("button", { name: "Revoke" }).click();
   await confirmStepUp(page);
-  await expect(page.locator(".list-item", { hasText: "Revoke" })).toHaveCount(1);
+  await expect(page.locator('[data-slot="list-row"]', { hasText: "Revoke" })).toHaveCount(1);
   expect(await calls(mock, "DELETE", "/v1/devices/dev_01m3f0e8y8fyaaajtar921sh8d")).toHaveLength(1);
 });
 
 test("passkeys: rename; deleting the last one needs force and signs this browser out", async ({ page, mock }) => {
   await openSignedIn(page, mock, "/#/more/passkeys");
-  await page.locator(".list-item", { hasText: "iPhone" }).getByRole("button", { name: "Rename" }).click();
+  await page.locator('[data-slot="list-row"]', { hasText: "iPhone" }).getByRole("button", { name: "Rename" }).click();
   const sheet = page.getByRole("dialog", { name: "Rename passkey" });
   await sheet.getByRole("textbox").fill("Work iPhone");
   await sheet.getByRole("button", { name: "Save" }).click();
-  const row = page.locator(".list-item", { hasText: "Work iPhone" });
+  const row = page.locator('[data-slot="list-row"]', { hasText: "Work iPhone" });
   await expect(row).toContainText("this browser");
   await row.getByRole("button", { name: "Delete" }).click();
-  await page.getByRole("dialog", { name: "Delete “Work iPhone”?" }).getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("alertdialog", { name: "Delete “Work iPhone”?" }).getByRole("button", { name: "Delete" }).click();
   await confirmStepUp(page);
-  await page.getByRole("dialog", { name: "This is your last passkey" }).getByRole("button", { name: "Delete my last passkey" }).click();
+  await page.getByRole("alertdialog", { name: "This is your last passkey" }).getByRole("button", { name: "Delete my last passkey" }).click();
   await expect(page.getByRole("button", { name: "Sign in with passkey" })).toBeVisible();
   const deletes = (await mock.log()).filter((r) => r.method === "DELETE" && r.path.startsWith("/v1/passkeys/"));
   expect(deletes.map((r) => r.query)).toEqual(["?force=0", "?force=1"]);
@@ -116,11 +116,11 @@ test("passkeys: rename; deleting the last one needs force and signs this browser
 test("signs out another browser with a step-up", async ({ page, mock }) => {
   await mock.signIn(page.context());
   await openSignedIn(page, mock, "/#/more/web-sessions");
-  const rows = page.locator(".list-item");
+  const rows = page.locator('[data-slot="list-row"]');
   await expect(rows).toHaveCount(2);
   const other = rows.nth(1);
   await other.getByRole("button", { name: "Sign out" }).click();
-  await page.getByRole("dialog", { name: "Sign out that browser?" }).getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("alertdialog", { name: "Sign out that browser?" }).getByRole("button", { name: "Sign out" }).click();
   await confirmStepUp(page);
   await expect(rows).toHaveCount(1);
   expect((await mock.log()).filter((r) => r.method === "DELETE" && r.path.startsWith("/v1/web-sessions/"))).toHaveLength(1);

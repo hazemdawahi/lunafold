@@ -6,7 +6,6 @@
     "lib": ["es2023", "dom"],
     "types": [],
     "jsx": "react-jsx",
-    "jsxImportSource": "preact",
     "strict": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
@@ -16,7 +15,8 @@
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
     "resolveJsonModule": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "paths": { "@/*": ["./src/*"] }
   },
   "include": ["src", "test"],
   "exclude": ["src/sw", "src/workers"]

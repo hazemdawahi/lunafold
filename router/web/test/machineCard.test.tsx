@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
-import { render } from "preact";
 import { afterEach, describe, expect, it } from "vitest";
 import running from "../../../contracts/examples/files-api/MachineStatus.json";
 import notConfigured from "../../../contracts/examples/files-api/MachineStatus.not-configured.json";
 import type { MachineStatus } from "../src/contract.ts";
 import { MachineCard } from "../src/ui/status/MachineCard.tsx";
+import { render } from "./helpers/render.ts";
 
 // The status screen's machine card (files-api.md §13): a machine the router counts as not set up gets a hint that names
 // the laptop command that fixes it (`lunafold setup --recover`: a plain re-run of setup leaves a machine it set up

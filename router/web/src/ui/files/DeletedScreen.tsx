@@ -1,26 +1,32 @@
-import { useState } from "preact/hooks";
-import type { DeletedItem } from "../../contract.ts";
+import { useState } from "react";
+import { Trash2 } from "lucide-react";
+import type { CommitResult, DeletedItem } from "../../contract.ts";
 import { filesApi } from "../../api/routes.ts";
 import { withStepUp } from "../../auth/stepUp.ts";
 import { isProtectedPath } from "../../files/pathRules.ts";
-import { formatDateTime } from "../../lib/format.ts";
+import { crumbs } from "../../files/paths.ts";
+import { DOT, formatDateTime } from "../../lib/format.ts";
 import { idempotencyKey } from "../../lib/ulid.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { toast } from "../../state/app.ts";
 import { confirm } from "../dialogs.tsx";
-import { ActionButton, Empty, ErrorBanner, Spinner, TopBar, useAsync } from "../kit.tsx";
+import { useSpaces } from "../hooks.ts";
+import { ActionButton, Notice, Spinner, useAsync } from "../kit.tsx";
 import { href } from "../router.ts";
+import { ScreenHeader } from "../shell/ScreenHeader.tsx";
+import { Body, Crumbs, entryIcon, Hint, List, ListRow, Problem, Purpose, ROW_BUTTON, Screen } from "./parts.tsx";
+import { restoredText, stillListedText } from "./restored.ts";
 
 // Recently deleted, restore, and purge (files-api.md §8.5, §8.9; purge needs a step-up).
 
-export async function restoreDeleted(ns: string, item: DeletedItem): Promise<void> {
-  // The last version before the delete is `lastEntry.version`; restore it where it was, only if the path is still free.
+/** Brings a row back as its delete found it (files-api.md §8.5), only if the path is still free. */
+export async function restoreDeleted(ns: string, item: DeletedItem): Promise<CommitResult> {
+  // The commit before the delete; a folder comes back with what that delete removed below it.
   const run = () =>
-    filesApi.restore(ns, { idempotencyKey: idempotencyKey(), path: item.path, seq: item.lastEntry.version, base: { absent: true }, recursive: item.lastEntry.kind === "dir" });
+    filesApi.restore(ns, { idempotencyKey: idempotencyKey(), path: item.path, seq: item.deletedSeq - 1, base: { absent: true }, recursive: item.lastEntry.kind === "dir" });
   // A folder's protected members need a fresh step-up too (state.md §10.4); the router says so with step_up_required.
   const inside = { reason: "Restore protected files inside this folder", precheck: false };
-  await withStepUp(run, (await isProtectedPath(ns, item.path)) ? { reason: "Restore a protected file" } : inside);
-  toast("Restored.", "success");
+  return withStepUp(run, (await isProtectedPath(ns, item.path)) ? { reason: "Restore a protected file" } : inside);
 }
 
 export async function purgePaths(ns: string, paths: string[]): Promise<boolean> {
@@ -38,6 +44,7 @@ export async function purgePaths(ns: string, paths: string[]): Promise<boolean> 
 }
 
 export function DeletedScreen({ ns, prefix }: { ns: string; prefix: string }) {
+  const space = useSpaces().find((s) => s.spaceId === ns);
   const [more, setMore] = useState<DeletedItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const res = useAsync(async () => {
@@ -53,45 +60,87 @@ export function DeletedScreen({ ns, prefix }: { ns: string; prefix: string }) {
     setMore((m) => [...m, ...page.items]);
     setCursor(page.nextCursor);
   };
+  // What the last restore brought back. Rows below a restored folder that the list still holds once it is read again
+  // were deleted before the folder: the note says so, so that they do not look like a restore that failed.
+  const [restored, setRestored] = useState<{ path: string; text: string } | null>(null);
+  const below = restored && !res.loading ? items.filter((it) => it.path.startsWith(`${restored.path}/`)).length : 0;
+  const restore = async (it: DeletedItem) => {
+    setRestored(null);
+    const result = await restoreDeleted(ns, it);
+    setRestored({ path: it.path, text: restoredText(it.path, result) });
+    res.reload();
+  };
+  const erase = async (it: DeletedItem) => {
+    setRestored(null);
+    if (await purgePaths(ns, [it.path])) res.reload();
+  };
   return (
-    <div class="screen">
-      <TopBar backHref={href(["files", ns], { path: prefix })} title="Recently deleted" />
-      <div class="content">
-        <ErrorBanner error={res.error} onRetry={res.reload} />
+    <Screen slot="deleted-screen">
+      <ScreenHeader backHref={href(["files", ns], { path: prefix })} title="Recently deleted" />
+      <Body>
+        <Crumbs
+          items={[
+            { name: <RemoteText text={space?.name ?? "Space"} />, href: href(["files", ns]) },
+            ...crumbs(prefix).map((c) => ({ name: <RemoteText text={c.name} />, href: href(["files", ns], { path: c.path }) })),
+            { name: "Recently deleted" },
+          ]}
+        />
+        <Purpose>Deleted files stay here for as long as Settings keeps file history. Restore one to bring it back.</Purpose>
+        <Problem error={res.error} onRetry={res.reload} />
+        {restored ? (
+          <Notice tone="info" role="status" data-slot="restored" className="[overflow-wrap:anywhere]">
+            <RemoteText text={restored.text} />
+            {below ? (
+              <>
+                {" "}
+                <RemoteText text={stillListedText(restored.path, below)} />
+              </>
+            ) : null}
+          </Notice>
+        ) : null}
         {res.loading && !res.data ? (
-          <Empty>
+          <Hint>
             <Spinner />
-          </Empty>
+          </Hint>
         ) : items.length === 0 ? (
-          <Empty>Nothing was deleted recently.</Empty>
+          res.error ? null : (
+            <Hint icon={<Trash2 />}>Nothing was deleted recently.</Hint>
+          )
         ) : (
-          <div class="list">
-            {items.map((it) => (
-              <div class="list-item" key={`${it.path}-${it.deletedSeq}`}>
-                <span class="main">
-                  <span class="title">
-                    <RemoteText text={it.path} />
-                  </span>
-                  <span class="meta">
-                    deleted by <RemoteText text={it.deviceName} />, {formatDateTime(it.deletedAt)}
-                  </span>
-                </span>
-                <ActionButton class="btn small" onClick={() => restoreDeleted(ns, it).then(res.reload)}>
-                  Restore
-                </ActionButton>
-                <ActionButton class="btn small danger" onClick={() => purgePaths(ns, [it.path]).then((ok) => ok && res.reload())}>
-                  Erase
-                </ActionButton>
-              </div>
-            ))}
-          </div>
+          <List>
+            {items.map((it) => {
+              const Kind = entryIcon(it.lastEntry);
+              return (
+                <ListRow
+                  key={`${it.path}-${it.deletedSeq}`}
+                  icon={<Kind />}
+                  tone={it.lastEntry.kind === "dir" ? "violet" : "plain"}
+                  title={<RemoteText text={it.path} />}
+                  meta={
+                    <>
+                      {it.lastEntry.kind === "dir" ? `folder${DOT}` : ""}deleted by <RemoteText text={it.deviceName} />
+                      {DOT}
+                      {formatDateTime(it.deletedAt)}
+                    </>
+                  }
+                >
+                  <ActionButton variant="outline" size="sm" className={ROW_BUTTON} onClick={() => restore(it)}>
+                    Restore
+                  </ActionButton>
+                  <ActionButton variant="danger" size="sm" className={ROW_BUTTON} onClick={() => erase(it)}>
+                    Erase
+                  </ActionButton>
+                </ListRow>
+              );
+            })}
+          </List>
         )}
         {cursor ? (
-          <ActionButton class="btn block" onClick={loadMore}>
+          <ActionButton variant="outline" block onClick={loadMore}>
             Show more
           </ActionButton>
         ) : null}
-      </div>
-    </div>
+      </Body>
+    </Screen>
   );
 }

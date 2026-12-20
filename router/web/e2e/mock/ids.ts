@@ -17,6 +17,9 @@ export const S_PAUSED = "0b9d6c1e-2f3a-4b5c-8d7e-6f5a4b3c2d1e";
 export const S_ERROR = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 export const S_LONG = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 export const S_LAPTOP = "6c5b4a39-2817-4f6e-9d5c-4b3a29180716";
+/** The session `POST /__mock/demo` adds (mock/demo.ts): several messages, tool calls and an open permission. */
+export const S_DEMO = "7d1f3a52-0c4e-4b8a-9e6d-2f5a1c3b7e90";
+export const DEMO_DOC = "shop/docs/rate-limits.md";
 
 /** contracts/examples/files-api/AdminTokenRequest.json. */
 export const ADMIN_REQUEST_ID = "atr_01mb2k7q4r8s9t0v1w2x3y4z5c";

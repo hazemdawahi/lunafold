@@ -44,8 +44,8 @@ test("the main screens run under the CSP without a violation", async ({ page, mo
   await openSignedIn(page, mock);
   await visit(`#/s/${S_MAIN}`, () => expect(page.getByText("timer.Reset(wait)")).toBeVisible());
   await visit(`#/s/${S_ELICIT}`, () => expect(page.getByRole("region", { name: "Question from the agent" })).toBeVisible());
-  await visit(`#/file/${NS}?path=docs%2Fbudget.xlsx`, () => expect(page.locator(".sheet-table")).toContainText("Machine"));
-  await visit(`#/file/${NS}?path=docs%2Fphoto.png`, () => expect(page.locator("img.viewer-img")).toHaveAttribute("src", /^blob:/));
+  await visit(`#/file/${NS}?path=docs%2Fbudget.xlsx`, () => expect(page.locator('[data-slot="sheet-table"]')).toContainText("Machine"));
+  await visit(`#/file/${NS}?path=docs%2Fphoto.png`, () => expect(page.locator('img[data-slot="image-view"]')).toHaveAttribute("src", /^blob:/));
   await visit(`#/file/${NS}?path=docs%2Freport.pdf`, () => expect(page.locator("iframe[title='PDF preview']")).toBeAttached());
   await visit(`#/edit/${NS}?path=docs%2Fplan.md`, () => expect(page.locator(".cm-content")).toBeVisible());
   await visit("#/status", () => expect(page.getByRole("region", { name: "Cloud machine" })).toBeVisible());

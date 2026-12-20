@@ -3,7 +3,7 @@ import { describeError, isApiError } from "../api/errors.ts";
 import type { SessionSubscription } from "../api/viewer.ts";
 import { buildChat, type ViewBlock } from "./chatView.ts";
 import { createStore, type Store } from "./store.ts";
-import { Timeline, TURN_END_EPHEMERAL_GRACE_MS } from "./timeline.ts";
+import { Timeline, TURN_END_EPHEMERAL_GRACE_MS, type LiveActivity } from "./timeline.ts";
 
 // One open session: newest page over HTTP, then `session.subscribe` with the newest seq (stream.md §9); live and
 // replayed events, gaps (§8.8), `replay_too_large` and `reset` (§6), older pages and `events_purged` (files-api §10.4).
@@ -11,6 +11,10 @@ import { Timeline, TURN_END_EPHEMERAL_GRACE_MS } from "./timeline.ts";
 export interface SessionView {
   detail: SessionDetail | null;
   blocks: ViewBlock[];
+  /** The newest live update, set with `blocks` (the working line reads both). */
+  activity: LiveActivity | null;
+  /** A terminal sent live lines in this turn (stream.md §8.6): its messages show while they are written. */
+  terminalLines: boolean;
   phase: "loading" | "ready" | "not_found" | "failed";
   error: string | null;
   /** Older history: more to load, loading, none older, or removed by retention. */
@@ -62,7 +66,7 @@ export class SessionController {
     readonly sessionId: string,
     private readonly deps: SessionDeps,
   ) {
-    this.store = createStore<SessionView>({ detail: null, blocks: [], phase: "loading", error: null, older: "more", subscribed: false });
+    this.store = createStore<SessionView>({ detail: null, blocks: [], activity: null, terminalLines: false, phase: "loading", error: null, older: "more", subscribed: false });
   }
 
   async start(): Promise<void> {
@@ -171,14 +175,17 @@ export class SessionController {
     return {
       sessionId: this.sessionId,
       sinceSeq: () => {
-        // The router replays recent ephemeral events after every subscribe: live state starts afresh
-        // (frames still in flight are deduplicated by the timeline).
-        this.timeline.clearLive();
+        // The live state stays as it is while the subscribe is on its way: live frames the router sent before it
+        // read the subscribe still arrive, and they belong after what is already shown.
         this.resubscribing = true;
         return this.timeline.lastContiguous;
       },
       onSubscribed: (r) => {
         this.resubscribing = false;
+        // After the ack the router replays its recent live frames in order, from the first one it still holds
+        // (stream.md §8.1): live state starts afresh here. Cleared when the subscribe was sent, a frame that was
+        // still on its way stood alone and the replayed frames before it were added behind it.
+        this.timeline.clearLive();
         // Subscribed before (a reconnect or a gap): registry changes made meanwhile sent no `session.changed` to this
         // page, so the queue, pending inputs and state are read again.
         if (this.store.get().subscribed) void this.refreshDetail();
@@ -237,7 +244,7 @@ export class SessionController {
         if (m.sessionId === this.sessionId) this.onEvents(m.events, m.replay !== null && m.replay !== undefined);
         return;
       case "session.ephemeral":
-        if (m.sessionId === this.sessionId && Array.isArray(m.events) && this.timeline.addEphemeral(m.events)) this.render();
+        if (m.sessionId === this.sessionId && Array.isArray(m.events) && this.timeline.addEphemeral(m.events, m.afterSeq)) this.render();
         return;
       default:
         return;
@@ -269,10 +276,13 @@ export class SessionController {
         this.timeline.endTurn();
         this.render();
       }, TURN_END_EPHEMERAL_GRACE_MS);
-    } else if (last === "started" && !replay && this.turnTimer !== null) {
+    } else if (last === "started" && this.turnTimer !== null) {
+      // The next turn started within the 2 s: the timer of the ended turn must not fire into the new one. A live
+      // start drops the ended turn's live state at once. A replayed start does not: the live state was emptied at
+      // the ack, and what the router replays after these events is the new turn's.
       this.deps.clearTimeout(this.turnTimer);
       this.turnTimer = null;
-      this.timeline.endTurn();
+      if (!replay) this.timeline.endTurn();
     }
   }
 
@@ -281,7 +291,9 @@ export class SessionController {
     this.renderQueued = true;
     this.deps.schedule(() => {
       this.renderQueued = false;
-      if (!this.stopped) this.store.set({ blocks: buildChat(this.timeline.items(), this.timeline.getLive()) });
+      if (this.stopped) return;
+      const live = this.timeline.getLive();
+      this.store.set({ blocks: buildChat(this.timeline.items(), live), activity: live.last, terminalLines: live.terminalLines });
     });
   }
 }

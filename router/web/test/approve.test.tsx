@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { render } from "preact";
 import { afterEach, describe, expect, it } from "vitest";
 import webRead from "../../../contracts/examples/files-api/AdminTokenRequest.web.json";
 import devices from "../../../contracts/examples/files-api/DevicesResponse.json";
@@ -7,6 +6,7 @@ import { setFetch } from "../src/api/http.ts";
 import { serverClock } from "../src/lib/clock.ts";
 import { ApproveScreen } from "../src/ui/auth/ApproveScreen.tsx";
 import { apiError, json } from "./helpers/fakeRouter.ts";
+import { render } from "./helpers/render.ts";
 import { flush } from "./helpers/timers.ts";
 
 // The approve screen shows what an admin-token request is for, from the web read of files-api.md §15.

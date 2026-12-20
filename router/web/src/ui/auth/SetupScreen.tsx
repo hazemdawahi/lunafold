@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "react";
 import { describeError, isApiError } from "../../api/errors.ts";
 import type { SetupLink } from "../../auth/links.ts";
 import { createRegistration, fetchMe, guessPasskeyName, PasskeyCancelled, webAuthnAvailable } from "../../auth/passkeys.ts";
 import { signedIn } from "../../state/app.ts";
-import { Logo, Spinner } from "../kit.tsx";
+import { Button, Field, Input, Notice, Spinner } from "../kit.tsx";
+import { AuthHeader, AuthLayout, AuthMessage, AuthNote, Wordmark } from "./AuthLayout.tsx";
 
 // Passkey registration from the setup link (auth.md §2, §3).
 
@@ -20,7 +21,8 @@ export function SetupScreen({ link }: { link: SetupLink }) {
   }, [registration, supported]);
 
   const run = async () => {
-    if (!registration) return;
+    // The button is not disabled while it is busy (it keeps the focus), so Enter in the field must not start twice.
+    if (!registration || busy) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -41,51 +43,44 @@ export function SetupScreen({ link }: { link: SetupLink }) {
   };
 
   return (
-    <main class="screen">
-      <div class="content">
-        <div class="center-col">
-          <div class="brand">
-            <Logo size={84} />
-            <h1>Set up Lunafold</h1>
-            <p class="muted">Create a passkey on this device. You will use it to sign in; no password is involved.</p>
-          </div>
-          {!link.code ? (
-            <div class="banner error" role="alert">
-              {link.malformed ? "This setup link is damaged." : "This setup link has no code."} Run <code>npx lunafold init</code> on your laptop, or
-              use Get a setup link under Passkeys on a signed-in device, and open the new link.
-            </div>
-          ) : !supported ? (
-            <div class="banner error" role="alert">
-              This browser does not support passkeys.
-            </div>
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void run();
-              }}
-            >
-              <label class="field">
-                <span>Passkey name</span>
-                <input value={name} maxLength={64} required onInput={(e) => setName(e.currentTarget.value)} autoComplete="off" />
-                <div class="hint">Shown in your passkey list, for example “iPhone”.</div>
-              </label>
-              <button class="btn primary block" type="submit" disabled={busy || done || !name.trim()}>
-                {busy ? <Spinner label="Creating passkey" /> : null}
-                Create passkey
-              </button>
-            </form>
-          )}
-          {message ? (
-            <p class="muted" role="status" style={{ textAlign: "center" }}>
-              {message}
-            </p>
-          ) : null}
-          <p class="muted small-text" style={{ textAlign: "center", marginTop: "24px" }}>
-            After this, your laptop asks whether the new passkey is yours. Add the page to your Home Screen from the Share menu to install it.
-          </p>
-        </div>
-      </div>
-    </main>
+    <AuthLayout>
+      <AuthHeader
+        title={
+          <>
+            Set up <Wordmark />
+          </>
+        }
+      >
+        Create a passkey on this device. You will use it to sign in; no password is involved.
+      </AuthHeader>
+      {!link.code ? (
+        <Notice tone="error" role="alert" className="[&_code]:font-mono [&_code]:text-[13px] [&_code]:whitespace-nowrap">
+          {link.malformed ? "This setup link is damaged." : "This setup link has no code."} Run <code>npx lunafold init</code> on your laptop, or use Get a
+          setup link under Passkeys on a signed-in device, and open the new link.
+        </Notice>
+      ) : !supported ? (
+        <Notice tone="error" role="alert">
+          This browser does not support passkeys.
+        </Notice>
+      ) : (
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run();
+          }}
+        >
+          <Field label="Passkey name" hint="Shown in your passkey list, for example “iPhone”.">
+            <Input value={name} maxLength={64} required onChange={(e) => setName(e.currentTarget.value)} autoComplete="off" />
+          </Field>
+          <Button type="submit" block className="min-h-12 text-base shadow-[0_10px_28px_-12px_rgb(107_75_216/0.75)] sm:min-h-11 sm:text-[15px]" busy={busy} disabled={done || !name.trim()}>
+            {busy ? <Spinner label="Creating passkey" /> : null}
+            Create passkey
+          </Button>
+        </form>
+      )}
+      {message ? <AuthMessage>{message}</AuthMessage> : null}
+      <AuthNote>After this, your laptop asks whether the new passkey is yours. Add the page to your Home Screen from the Share menu to install it.</AuthNote>
+    </AuthLayout>
   );
 }

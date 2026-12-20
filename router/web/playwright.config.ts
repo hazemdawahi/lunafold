@@ -25,9 +25,11 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
+  // The phone projects run every spec but the laptop ones; `*.laptop.spec.ts` runs at laptop size (the sidebar layout).
   projects: [
-    { name: "chromium-phone", use: { ...devices["Pixel 7"] } },
-    { name: "webkit-iphone", use: { ...devices["iPhone 15"] } },
+    { name: "chromium-phone", testIgnore: "**/*.laptop.spec.ts", use: { ...devices["Pixel 7"] } },
+    { name: "webkit-iphone", testIgnore: "**/*.laptop.spec.ts", use: { ...devices["iPhone 15"] } },
+    { name: "chromium-laptop", testMatch: "**/*.laptop.spec.ts", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } },
   ],
   webServer: {
     command: "node e2e/mock/server.ts",

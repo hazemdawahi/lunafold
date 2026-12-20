@@ -1,76 +1,118 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { ElicitationRequestedData, PermissionRequestedData, SessionDetail, SessionSummary } from "../../contract.ts";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Cloud, Ellipsis, Laptop } from "lucide-react";
+import { MODE_NOT_CHANGED_TITLE, type ElicitationRequestedData, type PermissionRequestedData, type SessionDetail, type SessionSummary } from "../../contract.ts";
+import { LinkResolver } from "../../render/Markdown.tsx";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { app } from "../../state/app.ts";
 import type { ViewBlock } from "../../state/chatView.ts";
+import { docParam, docRefOf } from "../../state/docLinks.ts";
 import { openSession } from "../../state/sessionDeps.ts";
-import { canRetry, errorText, pausedText, sessionTitle, STATE_LABEL } from "../../state/sessions.ts";
+import { canRetry, errorText, pausedText, sessionTitle } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
-import { ActionButton, Icon, Pill, Spinner, TopBar } from "../kit.tsx";
+import { workingNow } from "../../state/working.ts";
+import { useSpaces } from "../hooks.ts";
+import { ActionButton, Spinner } from "../kit.tsx";
+import { href } from "../router.ts";
+import { HEADER_ICON, ScreenHeader } from "../shell/ScreenHeader.tsx";
 import { ChatBlock } from "./ChatBlock.tsx";
 import { Composer, QueueList } from "./Composer.tsx";
 import { ElicitationCard } from "./ElicitationCard.tsx";
+import { ModePicker } from "./ModePicker.tsx";
 import { PermissionCard } from "./PermissionCard.tsx";
 import { cancelTurn, isTurnRunning, retrySession, SessionMenu, switchNow, switchToLaptop } from "./SessionActions.tsx";
+import { SessionChip } from "./SessionChip.tsx";
+import { WorkingLine } from "./WorkingLine.tsx";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+// One open session: its header with the mode, the messages, the working line and the prompt box.
+
+const BANNER_TONE = {
+  warn: "border-amber-600/35 bg-amber-500/10 dark:border-brand-gold/35 dark:bg-brand-gold/[0.07]",
+  error: "border-destructive/40 bg-destructive/10",
+  info: "border-brand-violet/30 bg-brand-violet/[0.07] dark:border-brand-lilac/30 dark:bg-brand-violet/[0.12]",
+};
+const BANNER_BUTTON = cn(buttonVariants({ variant: "outline", size: "sm" }), "min-h-9 rounded-full bg-background/60");
+
+function Banner({ tone, role, children, actions }: { tone: keyof typeof BANNER_TONE; role?: "status" | "alert"; children: ReactNode; actions?: ReactNode }) {
+  return (
+    <div data-slot="session-banner" role={role} className={cn("flex flex-col gap-2.5 rounded-2xl border px-3.5 py-3 text-sm leading-relaxed sm:flex-row sm:items-center sm:justify-between", BANNER_TONE[tone])}>
+      <div className="min-w-0">{children}</div>
+      {actions ? <div className="flex shrink-0 flex-wrap gap-2">{actions}</div> : null}
+    </div>
+  );
+}
 
 function StateBanner({ s }: { s: SessionSummary }) {
   const machineStopped = useStore(app, (st) => st.status?.machine.state === "stopped");
   if (s.state === "paused") {
     return (
-      <div class="banner" role="status">
-        <strong>Paused.</strong> {pausedText(s.pausedReason)}
-        {canRetry(s) ? (
-          <div class="actions">
-            <ActionButton class="btn small" onClick={() => retrySession(s.sessionId)}>
+      <Banner
+        tone="warn"
+        role="status"
+        actions={
+          canRetry(s) ? (
+            <ActionButton className={BANNER_BUTTON} onClick={() => retrySession(s.sessionId)}>
               Retry
             </ActionButton>
-          </div>
-        ) : null}
-      </div>
+          ) : null
+        }
+      >
+        <strong className="font-semibold">Paused.</strong> {pausedText(s.pausedReason)}
+      </Banner>
     );
   }
   if (s.state === "error") {
     return (
-      <div class="banner error" role="alert">
-        <strong>Stopped by an error.</strong> {errorText(s.errorReason, s.errorMessage)}
-        <div class="actions">
-          <ActionButton class="btn small" onClick={() => retrySession(s.sessionId)}>
+      <Banner
+        tone="error"
+        role="alert"
+        actions={
+          <ActionButton className={BANNER_BUTTON} onClick={() => retrySession(s.sessionId)}>
             Retry
           </ActionButton>
-        </div>
-      </div>
+        }
+      >
+        <strong className="font-semibold">Stopped by an error.</strong> {errorText(s.errorReason, s.errorMessage)}
+      </Banner>
     );
   }
   // A move waiting for the reply to end (stream.md §7.1): the session reads as handoff while its lease is revoked.
   if (s.switchAtTurnEnd === true) {
     return (
-      <div class="banner info" role="status">
-        Moving to your laptop when this reply ends.
-        <div class="actions">
-          <ActionButton class="btn small" onClick={() => switchNow(s)}>
+      <Banner
+        tone="info"
+        role="status"
+        actions={
+          <ActionButton className={BANNER_BUTTON} onClick={() => switchNow(s)}>
             Stop and switch now
           </ActionButton>
-        </div>
-      </div>
+        }
+      >
+        Moving to your laptop when this reply ends.
+      </Banner>
     );
   }
   if (s.state === "handoff") {
     // While the lease is revoked, `where` still names the side the session leaves (handoff.md §2).
     const to = s.lease?.status === "revoking" ? (s.where === "cloud" ? "laptop" : s.where === "laptop" ? "cloud" : s.where) : s.where;
-    return <div class="banner info">Moving the session{to === "cloud" ? " to the cloud machine" : to === "laptop" ? " to your laptop" : ""}…</div>;
+    return <Banner tone="info">Moving the session{to === "cloud" ? " to the cloud machine" : to === "laptop" ? " to your laptop" : ""}…</Banner>;
   }
   // modes.md §4.1 (D-129): the session stays on the cloud machine until the owner switches it.
   if (s.canSwitchToLaptop === true && (s.state === "idle" || isTurnRunning(s))) {
     return (
-      <div class="banner info" role="status">
-        <strong>{isTurnRunning(s) ? "Working on the cloud machine." : "On the cloud machine."}</strong> It stays there until you switch it to your laptop.
-        {machineStopped ? " The cloud machine is stopped; your next prompt starts it." : null}
-        <div class="actions">
-          <ActionButton class="btn small" onClick={() => switchToLaptop(s)}>
+      <Banner
+        tone="info"
+        role="status"
+        actions={
+          <ActionButton className={BANNER_BUTTON} onClick={() => switchToLaptop(s)}>
             Switch to laptop
           </ActionButton>
-        </div>
-      </div>
+        }
+      >
+        <strong className="font-semibold">{isTurnRunning(s) ? "Working on the cloud machine." : "On the cloud machine."}</strong> It stays there until you switch it to your laptop.
+        {machineStopped ? " The cloud machine is stopped; your next prompt starts it." : null}
+      </Banner>
     );
   }
   return null;
@@ -103,13 +145,38 @@ function PendingInputs({ detail, blocks, loaded, session }: { detail: SessionDet
   );
 }
 
+function Hint({ children }: { children: ReactNode }) {
+  return <div className="px-4 py-12 text-center text-[15px] text-muted-foreground">{children}</div>;
+}
+
 export function SessionScreen({ sessionId }: { sessionId: string }) {
   const controller = useMemo(() => openSession(sessionId), [sessionId]);
   useEffect(() => () => controller.stop(), [controller]);
   const view = useStore(controller.store, (s) => s);
   const summary = useStore(app, (s) => s.sessions[sessionId] ?? null);
   const session: SessionSummary | null = view.detail ?? summary;
+  const spaces = useSpaces();
   const [menu, setMenu] = useState(false);
+  const working = workingNow(session, view.blocks, view.activity, view.terminalLines);
+  // The device's word when it refused a mode change (files-api.md §10.9): the picker points to it.
+  const refusal = useMemo(() => {
+    for (let i = view.blocks.length - 1; i >= 0; i--) {
+      const b = view.blocks[i]!;
+      if (b.kind === "notice" && b.title === MODE_NOT_CHANGED_TITLE) return { key: b.key, text: b.description };
+    }
+    return null;
+  }, [view.blocks]);
+
+  // A file the agent names opens beside the chat (state/docLinks.ts): relative paths start at the session's folder.
+  const spaceId = session?.spaceId ?? null;
+  const cwd = session?.cwd ?? "";
+  const openFile = useMemo(() => {
+    const base = spaceId ? { spaceId, dir: cwd } : null;
+    return (target: string) => {
+      const ref = docRefOf(target, base, spaces);
+      return ref ? href(["s", sessionId], { doc: docParam(ref) }) : null;
+    };
+  }, [spaceId, cwd, spaces, sessionId]);
 
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -124,7 +191,20 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
     } else if (stick.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [view.blocks, view.detail?.permissions?.length, view.detail?.elicitations?.length]);
+  }, [view.blocks, view.detail?.permissions?.length, view.detail?.elicitations?.length, working?.kind]);
+
+  // The room for the messages changes without a new message too: the keyboard opens, the prompt box grows, a file
+  // opens beside the chat. A chat that showed its newest message keeps showing it.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const keep = new ResizeObserver(() => {
+      if (stick.current && !anchor.current) el.scrollTop = el.scrollHeight;
+    });
+    keep.observe(el);
+    if (el.firstElementChild) keep.observe(el.firstElementChild);
+    return () => keep.disconnect();
+  }, []);
 
   const loadOlder = async () => {
     const el = scroller.current;
@@ -134,94 +214,101 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
 
   if (view.phase === "not_found") {
     return (
-      <div class="screen">
-        <TopBar backHref="#/" title="Session" />
-        <div class="content">
-          <div class="empty">This session does not exist anymore.</div>
-        </div>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
+        <ScreenHeader backHref="#/" title="Session" />
+        <Hint>This session does not exist anymore.</Hint>
       </div>
     );
   }
 
   const title = session ? sessionTitle(session) : "Session";
+  const Where = session?.where === "cloud" ? Cloud : Laptop;
   return (
-    <div class="screen">
-      <TopBar
+    <div data-slot="session-screen" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
+      <ScreenHeader
         backHref="#/"
         title={<RemoteText text={title} />}
         sub={
           session ? (
             <>
-              <Pill kind={session.state}>{STATE_LABEL[session.state] ?? session.state}</Pill> {session.where === "cloud" ? "cloud" : session.where === "laptop" ? "laptop" : ""}
+              <SessionChip s={session} showIdle />
+              {session.where === "cloud" || session.where === "laptop" ? (
+                <span className="flex min-w-0 items-center gap-1">
+                  <Where aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span className="truncate">{session.where === "cloud" ? "cloud machine" : "your laptop"}</span>
+                </span>
+              ) : null}
             </>
           ) : null
         }
-        right={
-          <>
-            {session && isTurnRunning(session) ? (
-              <ActionButton class="icon-btn" label="Stop the reply" onClick={() => cancelTurn(sessionId)}>
-                <Icon name="stop" />
-              </ActionButton>
-            ) : null}
-            {session ? (
-              <button class="icon-btn" aria-label="Session actions" onClick={() => setMenu(true)}>
-                <Icon name="more" />
-              </button>
-            ) : null}
-          </>
-        }
-      />
+      >
+        {session ? <ModePicker session={view.detail ?? session} refusal={refusal} /> : null}
+        {session ? (
+          <Button variant="ghost" size="icon-lg" className={cn(HEADER_ICON, "shrink-0")} aria-label="Session actions" onClick={() => setMenu(true)}>
+            <Ellipsis className="size-5" />
+          </Button>
+        ) : null}
+      </ScreenHeader>
       <div
-        class="content"
         ref={scroller}
+        data-slot="chat-scroll"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         onScroll={(e) => {
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
       >
-        {view.older === "more" && view.blocks.length > 0 ? (
-          <div style={{ textAlign: "center", marginBottom: "10px" }}>
-            <button class="btn small" onClick={() => void loadOlder()}>
-              Load earlier messages
-            </button>
-          </div>
-        ) : view.older === "loading" ? (
-          <div style={{ textAlign: "center" }}>
-            <Spinner />
-          </div>
-        ) : view.older === "purged" ? (
-          <div class="notice-line">Older messages were removed after the retention period.</div>
-        ) : null}
-        {view.error ? (
-          <div class="banner error" role="alert">
-            {view.error}
-            <div class="actions">
-              <button class="btn small" onClick={() => controller.clearError()}>
-                Dismiss
-              </button>
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3 pt-4 pb-2 pr-[calc(env(safe-area-inset-right)+0.75rem)] pl-[calc(env(safe-area-inset-left)+0.75rem)] md:px-6">
+          {view.older === "more" && view.blocks.length > 0 ? (
+            <div className="text-center">
+              <Button variant="outline" size="sm" className="rounded-full" onClick={() => void loadOlder()}>
+                Load earlier messages
+              </Button>
             </div>
-          </div>
-        ) : null}
-        {session ? <StateBanner s={session} /> : null}
-        {view.phase === "loading" ? (
-          <div class="empty">
-            <Spinner />
-          </div>
-        ) : view.blocks.length === 0 && view.phase === "ready" ? (
-          <div class="empty">No messages yet. Send the first prompt below.</div>
-        ) : null}
-        <div class="chat">
-          {view.blocks.map((b) => (
-            <ChatBlock key={b.key} b={b} sessionId={sessionId} session={session} />
-          ))}
-          {/* Until the newest page is in, the page cannot tell which open requests it holds. */}
-          {view.detail && session && view.phase !== "loading" ? (
-            <PendingInputs detail={view.detail} blocks={view.blocks} loaded={controller.loadedRequestIds()} session={session} />
+          ) : view.older === "loading" ? (
+            <div className="text-center">
+              <Spinner />
+            </div>
+          ) : view.older === "purged" ? (
+            <div className="px-2 text-center text-xs text-muted-foreground">Older messages were removed after the retention period.</div>
           ) : null}
+          {view.error ? (
+            <div role="alert" className="flex flex-col gap-2.5 rounded-2xl border border-destructive/40 bg-destructive/10 px-3.5 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">{view.error}</div>
+              <Button variant="outline" size="sm" className="min-h-9 shrink-0 rounded-full bg-background/60" onClick={() => controller.clearError()}>
+                Dismiss
+              </Button>
+            </div>
+          ) : null}
+          {session ? <StateBanner s={session} /> : null}
+          {view.phase === "loading" ? (
+            <Hint>
+              <Spinner />
+            </Hint>
+          ) : view.blocks.length === 0 && view.phase === "ready" ? (
+            <Hint>No messages yet. Send the first prompt below.</Hint>
+          ) : null}
+          <LinkResolver.Provider value={openFile}>
+            {/* The messages are this element's children in order; in the layout they are rows of the column above. */}
+            <div data-slot="chat" className="contents">
+              {view.blocks.map((b) => (
+                <ChatBlock key={b.key} b={b} sessionId={sessionId} session={session} />
+              ))}
+              {/* Until the newest page is in, the page cannot tell which open requests it holds. */}
+              {view.detail && session && view.phase !== "loading" ? (
+                <PendingInputs detail={view.detail} blocks={view.blocks} loaded={controller.loadedRequestIds()} session={session} />
+              ) : null}
+            </div>
+          </LinkResolver.Provider>
+          <WorkingLine working={working} />
         </div>
       </div>
-      {view.detail ? <QueueList sessionId={sessionId} queue={view.detail.queue ?? []} /> : null}
-      <Composer sessionId={sessionId} detail={view.detail} />
+      <div className="shrink-0 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
+        <div className="mx-auto w-full max-w-3xl px-3 pr-[calc(env(safe-area-inset-right)+0.75rem)] pl-[calc(env(safe-area-inset-left)+0.75rem)] md:px-6">
+          {view.detail ? <QueueList sessionId={sessionId} queue={view.detail.queue ?? []} /> : null}
+          <Composer sessionId={sessionId} detail={view.detail} onStop={session && isTurnRunning(session) ? () => cancelTurn(sessionId) : null} />
+        </div>
+      </div>
       {menu && session ? <SessionMenu s={session} onClose={() => setMenu(false)} /> : null}
     </div>
   );

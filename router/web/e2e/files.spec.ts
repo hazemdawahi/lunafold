@@ -39,20 +39,20 @@ async function typeInEditor(page: Page, text: string): Promise<void> {
 test("browses spaces and folders; hidden characters in names are spelled out", async ({ page, mock }) => {
   await openSignedIn(page, mock);
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Files" }).click();
-  await page.locator('a.list-item[href^="#/files/"]', { hasText: "Projects" }).click();
-  await expect(page.locator("a.list-item", { hasText: "README.md" })).toBeVisible();
-  await expect(page.locator("a.list-item", { hasText: ".DS_Store" })).toHaveCount(0);
-  await page.locator("a.list-item", { hasText: "docs" }).click();
-  const bidi = page.locator("a.list-item", { hasText: "fdp.exe" });
+  await page.locator('a[data-slot="space-row"][href^="#/files/"]', { hasText: "Projects" }).click();
+  await expect(page.locator('a[data-slot="file-row"]',{ hasText: "README.md" })).toBeVisible();
+  await expect(page.locator('a[data-slot="file-row"]',{ hasText: ".DS_Store" })).toHaveCount(0);
+  await page.locator('a[data-slot="file-row"]',{ hasText: "docs" }).click();
+  const bidi = page.locator('a[data-slot="file-row"]',{ hasText: "fdp.exe" });
   await expect(bidi).toContainText("invoiceU+202Efdp.exe");
-  expect(await bidi.locator(".title").textContent()).not.toContain("‮");
+  expect(await bidi.locator('[data-slot="file-name"]').textContent()).not.toContain("‮");
   await expect(page.getByRole("navigation", { name: "Folder path" })).toContainText("docs");
 });
 
 test("a folder read refused with a code the contract marks retryable is retried (files-api.md §3.2)", async ({ page, mock }) => {
   await mock.fail({ method: "GET", path: `/v1/ns/${NS}/entries`, status: 503, code: "provider_unavailable", times: 1 });
   await openSignedIn(page, mock, folder("docs"));
-  await expect(page.locator("a.list-item", { hasText: "hello.txt" })).toBeVisible();
+  await expect(page.locator('a[data-slot="file-row"]',{ hasText: "hello.txt" })).toBeVisible();
   expect((await mock.log()).filter((r) => r.method === "GET" && r.path === `/v1/ns/${NS}/entries`).length).toBeGreaterThanOrEqual(2);
 });
 
@@ -61,12 +61,12 @@ test("previews text, images, spreadsheets and PDFs inline", async ({ page, mock 
   await expect(page.getByText("hello world")).toBeVisible();
 
   await page.goto(viewer("docs/photo.png"));
-  const img = page.locator("img.viewer-img");
+  const img = page.locator('img[data-slot="image-view"]');
   await expect(img).toHaveAttribute("src", /^blob:/);
   await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(96);
 
   await page.goto(viewer("docs/budget.xlsx"));
-  const table = page.locator(".sheet-table table");
+  const table = page.locator('[data-slot="sheet-table"] table');
   await expect(table).toContainText("Machine");
   await expect(table).toContainText("50.78");
   // Cell text stays text: no markup from the workbook reaches the page.
@@ -106,9 +106,9 @@ test("uploads hash with WebCrypto, and a name clash offers keep both", async ({ 
   const text = "my local hello\n";
   await openSignedIn(page, mock, folder("docs"));
   await page.locator("input[type=file][multiple]").setInputFiles({ name: "hello.txt", mimeType: "text/plain", buffer: Buffer.from(text) });
-  const dialog = page.getByRole("dialog", { name: "This file changed" });
+  const dialog = page.getByRole("alertdialog", { name: "This file changed" });
   await dialog.getByRole("button", { name: "Keep both (save mine as a copy)" }).click();
-  await expect(page.locator("a.list-item", { hasText: "hello (conflict from" })).toBeVisible();
+  await expect(page.locator('a[data-slot="file-row"]',{ hasText: "hello (conflict from" })).toBeVisible();
   const log = await mock.log();
   expect(log.some((r) => r.method === "PUT" && r.path === `/v1/blobs/${sha256(text)}`)).toBe(true);
   const [first, second] = await commits(mock);
@@ -120,9 +120,9 @@ test("uploads hash with WebCrypto, and a name clash offers keep both", async ({ 
 test("writing a protected path asks, steps up and sends allowProtected", async ({ page, mock }) => {
   await openSignedIn(page, mock, folder(".claude"));
   await page.locator("input[type=file][multiple]").setInputFiles({ name: "hooks.json", mimeType: "application/json", buffer: Buffer.from("{}\n") });
-  await page.getByRole("dialog", { name: "Write to protected files?" }).getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("alertdialog", { name: "Write to protected files?" }).getByRole("button", { name: "Continue" }).click();
   await confirmStepUp(page);
-  await expect(page.locator("a.list-item", { hasText: "hooks.json" })).toBeVisible();
+  await expect(page.locator('a[data-slot="file-row"]',{ hasText: "hooks.json" })).toBeVisible();
   const all = await commits(mock);
   expect(all.at(-1)).toMatchObject({ changes: [{ op: "put", path: ".claude/hooks.json" }], options: { allowProtected: true } });
 });
@@ -133,7 +133,7 @@ test("in a case-insensitive space a move to .VSCODE is protected: asks, steps up
   const sheet = page.getByRole("dialog", { name: "Rename or move" });
   await sheet.getByLabel("Folder").fill(".VSCODE");
   await sheet.getByRole("button", { name: "Save" }).click();
-  await page.getByRole("dialog", { name: "Change a protected file?" }).getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("alertdialog", { name: "Change a protected file?" }).getByRole("button", { name: "Continue" }).click();
   await confirmStepUp(page);
   await expect(page.getByText("Changing this file asks for your passkey.")).toBeVisible();
   const all = await commits(mock);
@@ -167,7 +167,7 @@ test("a new folder inside a protected folder steps up and sends allowProtected",
   await sheet.getByRole("button", { name: "Create" }).click();
   await expect(page.getByRole("dialog", { name: "Confirm it is you" })).toContainText("Change a protected file");
   await confirmStepUp(page);
-  await expect(page.locator("a.list-item", { hasText: "hooks" })).toBeVisible();
+  await expect(page.locator('a[data-slot="file-row"]',{ hasText: "hooks" })).toBeVisible();
   const all = await commits(mock);
   expect(all).toHaveLength(1);
   expect(all[0]).toMatchObject({ changes: [{ op: "mkdir", path: ".claude/hooks" }], options: { autoParents: true, allowProtected: true } });
@@ -179,7 +179,7 @@ test("an SVG previews from its bytes while the router serves it only as a text/p
   const served = await page.request.get(`/v1/ns/${NS}/file${q("docs/logo.svg")}&disposition=inline`);
   expect(served.headers()["content-type"]).toBe("text/plain; charset=utf-8");
   expect(served.headers()["content-disposition"]).toMatch(/^attachment/);
-  const img = page.locator("img.viewer-img");
+  const img = page.locator('img[data-slot="image-view"]');
   await expect(img).toBeVisible();
   await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(40);
 });
@@ -187,9 +187,9 @@ test("an SVG previews from its bytes while the router serves it only as a text/p
 test("the editor saves against the ETag it loaded", async ({ page, mock }) => {
   await openSignedIn(page, mock, editor("docs/hello.txt"));
   await typeInEditor(page, " again");
-  await expect(page.getByRole("banner")).toContainText("unsaved changes");
+  await expect(page.locator('[data-slot="screen-header"]')).toContainText("unsaved changes");
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("banner")).not.toContainText("unsaved");
+  await expect(page.locator('[data-slot="screen-header"]')).not.toContainText("unsaved");
   const [c] = await commits(mock);
   const etag = (await page.request.get(`/v1/ns/${NS}/entry${q("docs/hello.txt")}`).then((r) => r.json())) as { etag: string };
   expect(c!.changes[0]!.base).toMatchObject({ etag: expect.stringMatching(/^"[0-9a-f]{64}"$/) });
@@ -235,11 +235,11 @@ test("a file deleted while editing is saved as a new file with its line endings"
 test("a conflict copy is listed and can replace the original", async ({ page, mock }) => {
   await openSignedIn(page, mock, `/#/conflicts/${NS}`);
   // Listed under the original's path, with who made the copy.
-  const copy = page.locator(".list-item", { hasText: "copy from Studio MacBook" });
+  const copy = page.locator('[data-slot="list-row"]', { hasText: "copy from Studio MacBook" });
   await expect(copy).toContainText("docs/plan.md");
   await copy.locator("a").first().click();
   await page.getByRole("button", { name: "Use this version" }).click();
-  await page.getByRole("dialog", { name: "Use this version?" }).getByRole("button", { name: "Use this version" }).click();
+  await page.getByRole("alertdialog", { name: "Use this version?" }).getByRole("button", { name: "Use this version" }).click();
   await expect(page).toHaveURL(/#\/file\/.+path=docs%2Fplan\.md$/);
   // files-api.md §8.7: a move over the original, with bases on both ends.
   const [c] = await commits(mock);
@@ -266,7 +266,7 @@ test("open in app, then replace with the new version against the recorded versio
   await page.getByRole("button", { name: "Choose the edited file" }).click();
   await (await chooser).setFiles({ name: "hello edited.txt", mimeType: "text/plain", buffer: Buffer.from("edited in another app\n") });
   // The recorded version (43) is no longer current: the owner chooses.
-  await page.getByRole("dialog", { name: "This file changed" }).getByRole("button", { name: "Keep both (save mine as a copy)" }).click();
+  await page.getByRole("alertdialog", { name: "This file changed" }).getByRole("button", { name: "Keep both (save mine as a copy)" }).click();
   await expect.poll(async () => (await commits(mock)).length).toBe(2);
   const [put] = await commits(mock);
   expect(put!.changes[0]).toMatchObject({ op: "put", path: "docs/hello.txt", base: { version: 43 } });

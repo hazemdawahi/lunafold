@@ -1,9 +1,14 @@
+import { fileURLToPath } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
 // The app build. The service worker is a separate classic-script build (vite.sw.config.ts) so it can live at
 // /sw.js with root scope and never import shared chunks.
 export default defineConfig({
-  oxc: { jsx: { runtime: "automatic", importSource: "preact" } },
+  plugins: [react(), tailwindcss()],
+  // `@/…` is src/ (components.json; shadcn/ui's components import each other this way).
+  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   build: {
     outDir: "dist",
     emptyOutDir: true,

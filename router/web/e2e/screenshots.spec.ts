@@ -25,7 +25,7 @@ for (const scheme of ["light", "dark"] as const) {
     await shot(page, `${scheme}-01-sign-in`);
 
     await openSignedIn(page, mock);
-    await expect(page.locator("a.list-item").first()).toBeVisible();
+    await expect(page.locator('[data-slot="session-row"]').first()).toBeVisible();
     await shot(page, `${scheme}-02-sessions`);
 
     await page.goto(`/#/s/${S_MAIN}`);
@@ -48,11 +48,11 @@ for (const scheme of ["light", "dark"] as const) {
     await shot(page, `${scheme}-06-status`);
 
     await page.goto(`/#/files/${NS}?path=docs`);
-    await expect(page.locator("a.list-item", { hasText: "hello.txt" })).toBeVisible();
+    await expect(page.locator('a[data-slot="file-row"]', { hasText: "hello.txt" })).toBeVisible();
     await shot(page, `${scheme}-07-files`);
 
     await page.goto(`/#/file/${NS}?path=docs%2Fbudget.xlsx`);
-    await expect(page.locator(".sheet-table")).toContainText("Machine");
+    await expect(page.locator('[data-slot="sheet-table"]')).toContainText("Machine");
     await shot(page, `${scheme}-08-spreadsheet`);
 
     await page.goto(`/#/edit/${NS}?path=docs%2Fplan.md`);

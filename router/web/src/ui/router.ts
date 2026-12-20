@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "react";
 
 // Hash routes (`#/files/<ns>?path=…`): the SPA fallback serves index.html for every path, and hash routing keeps
 // `/setup` and `/approve` (real paths) apart from in-app screens.
@@ -34,6 +34,17 @@ export function href(parts: string[], query?: Record<string, string | number | u
     if (qs) s += `?${qs}`;
   }
   return s;
+}
+
+/** The same route with query parameters changed; null takes one out. */
+export function hrefWith(r: Route, patch: Record<string, string | null>): string {
+  const query: Record<string, string> = {};
+  for (const [k, v] of r.query) query[k] = v;
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete query[k];
+    else query[k] = v;
+  }
+  return href(r.parts, query);
 }
 
 export function navigate(to: string, replace = false): void {

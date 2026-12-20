@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useState } from "react";
 import type { Space } from "../contract.ts";
 import { app } from "../state/app.ts";
 import { useStore } from "../state/store.ts";

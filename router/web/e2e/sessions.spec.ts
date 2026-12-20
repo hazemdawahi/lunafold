@@ -14,11 +14,11 @@ async function requests(mock: MockClient, method: string, path: string) {
 test("the list shows sessions that need an answer first", async ({ page, mock }) => {
   await openSignedIn(page, mock);
   await expect(page.getByText("Needs your answer")).toBeVisible();
-  const items = page.locator("a.list-item");
+  const items = page.locator('[data-slot="session-row"]');
   await expect(items).toHaveCount(6);
   await expect(items.first()).toContainText("waiting");
   await expect(page.getByText("Recent")).toBeVisible();
-  await expect(page.locator("a.list-item", { hasText: "Long refactor" })).toBeVisible();
+  await expect(page.locator('[data-slot="session-row"]', { hasText: "Long refactor" })).toBeVisible();
 });
 
 test("a chat renders canonical events and keeps agent HTML inert", async ({ page, mock }) => {
@@ -127,7 +127,7 @@ test("prompts queue while a turn waits; a queued prompt can be removed", async (
   await page.getByLabel("Message").fill("And bump the version");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(queue).toContainText("And bump the version");
-  await queue.locator(".queue-item", { hasText: "And bump the version" }).getByRole("button", { name: "Remove from queue" }).click();
+  await queue.locator('[data-slot="queue-item"]',{ hasText: "And bump the version" }).getByRole("button", { name: "Remove from queue" }).click();
   await expect(queue).not.toContainText("And bump the version");
   expect((await mock.log()).some((r) => r.method === "DELETE" && r.path.startsWith(`/v1/sessions/${S_MAIN}/queue/prm_`))).toBe(true);
 });
@@ -194,15 +194,15 @@ const switchBodies = async (mock: MockClient) => (await requests(mock, "POST", `
 test("Switch to laptop moves a cloud session to the laptop", async ({ page, mock }) => {
   await mock.patchSession(S_MAIN, { state: "idle", currentTurn: null, permissions: [], queue: [] });
   await openSignedIn(page, mock, chat(S_MAIN));
-  const banner = page.locator(".banner", { hasText: "On the cloud machine." });
+  const banner = page.locator('[data-slot="session-banner"]',{ hasText: "On the cloud machine." });
   await expect(banner).toContainText("It stays there until you switch it to your laptop.");
   await expect(banner).not.toContainText("your next prompt starts it");
   await banner.getByRole("button", { name: "Switch to laptop" }).click();
   // An idle session asks once and sends turn_end, so a reply that started meanwhile is not cut (D-129).
-  const dialog = page.getByRole("dialog", { name: "Switch to your laptop?" });
+  const dialog = page.getByRole("alertdialog", { name: "Switch to your laptop?" });
   await expect(dialog).toContainText("The session moves from the cloud machine to your laptop.");
   await dialog.getByRole("button", { name: "Switch", exact: true }).click();
-  await expect(page.getByRole("banner")).toContainText("laptop");
+  await expect(page.locator('[data-slot="screen-header"]')).toContainText("laptop");
   await expect(banner).toHaveCount(0);
   expect(await switchBodies(mock)).toEqual([{ when: "turn_end" }]);
   // The session menu offers the switch only while the session stays on the cloud machine.
@@ -214,37 +214,37 @@ test("Switch to laptop moves a cloud session to the laptop", async ({ page, mock
 test("a busy session offers to switch when the reply ends: the reply finishes on the cloud machine, then the session moves", async ({ page, mock }) => {
   await openSignedIn(page, mock, chat(S_MAIN));
   await expect(permission(page)).toContainText("Run go test ./...");
-  await page.locator(".banner", { hasText: "Working on the cloud machine." }).getByRole("button", { name: "Switch to laptop" }).click();
-  const dialog = page.getByRole("dialog", { name: "Switch to your laptop?" });
+  await page.locator('[data-slot="session-banner"]',{ hasText: "Working on the cloud machine." }).getByRole("button", { name: "Switch to laptop" }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Switch to your laptop?" });
   await expect(dialog).toContainText("the reply stops on the cloud machine now and continues on your laptop");
   await expect(dialog.getByRole("button", { name: "Switch when this reply ends" })).toHaveClass(/primary/);
   await expect(dialog.getByRole("button", { name: "Stop and switch now" })).toBeVisible();
   await dialog.getByRole("button", { name: "Switch when this reply ends" }).click();
-  const waiting = page.locator(".banner", { hasText: "Moving to your laptop when this reply ends." });
+  const waiting = page.locator('[data-slot="session-banner"]',{ hasText: "Moving to your laptop when this reply ends." });
   await expect(waiting.getByRole("button", { name: "Stop and switch now" })).toBeVisible();
-  await expect(page.getByRole("banner")).toContainText("cloud");
+  await expect(page.locator('[data-slot="screen-header"]')).toContainText("cloud");
   expect(await switchBodies(mock)).toEqual([{ when: "turn_end" }]);
   // The reply goes on: once it ends on the cloud machine, the session moves with no continuation.
   await permission(page).getByRole("button", { name: "Allow", exact: true }).click();
   await expect(page.getByText("all 42 tests passed")).toBeAttached();
-  await expect(page.getByRole("banner")).toContainText("laptop", { timeout: 10_000 });
+  await expect(page.locator('[data-slot="screen-header"]')).toContainText("laptop", { timeout: 10_000 });
   await expect(waiting).toHaveCount(0);
-  const texts = await page.locator(".chat > *").allTextContents();
+  const texts = await page.locator('[data-slot="chat"] > *').allTextContents();
   expect(texts.filter((t) => t === "Stopped for the move")).toHaveLength(0);
   expect(texts.filter((t) => t === "Moved to your laptop")).toHaveLength(1);
-  await expect(page.locator("details.sys-note")).toHaveCount(0);
+  await expect(page.locator('details[data-slot="sys-note"]')).toHaveCount(0);
 });
 
 test("Stop and switch now replaces a switch that waits for the reply, after a confirm", async ({ page, mock }) => {
   await openSignedIn(page, mock, chat(S_MAIN));
-  await page.locator(".banner", { hasText: "Working on the cloud machine." }).getByRole("button", { name: "Switch to laptop" }).click();
-  await page.getByRole("dialog", { name: "Switch to your laptop?" }).getByRole("button", { name: "Switch when this reply ends" }).click();
-  await page.locator(".banner", { hasText: "Moving to your laptop when this reply ends." }).getByRole("button", { name: "Stop and switch now" }).click();
-  const dialog = page.getByRole("dialog", { name: "Stop and switch now?" });
+  await page.locator('[data-slot="session-banner"]',{ hasText: "Working on the cloud machine." }).getByRole("button", { name: "Switch to laptop" }).click();
+  await page.getByRole("alertdialog", { name: "Switch to your laptop?" }).getByRole("button", { name: "Switch when this reply ends" }).click();
+  await page.locator('[data-slot="session-banner"]',{ hasText: "Moving to your laptop when this reply ends." }).getByRole("button", { name: "Stop and switch now" }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Stop and switch now?" });
   await expect(dialog).toContainText("The reply stops on the cloud machine and continues on your laptop.");
   await dialog.getByRole("button", { name: "Stop and switch now" }).click();
   await expect(page.getByText("Picked up where I left off: the files are as I left them.")).toBeVisible();
-  await expect(page.getByRole("banner")).toContainText("laptop");
+  await expect(page.locator('[data-slot="screen-header"]')).toContainText("laptop");
   expect(await switchBodies(mock)).toEqual([{ when: "turn_end" }, { when: "now" }]);
 });
 
@@ -253,12 +253,12 @@ test("a move that cuts a turn reads as one move, and Lunafold's continuation pro
   await expect(permission(page)).toContainText("Run go test ./...");
   await page.getByRole("button", { name: "Session actions" }).click();
   await page.getByRole("dialog", { name: "Session" }).getByRole("button", { name: "Switch to laptop" }).click();
-  await page.getByRole("dialog", { name: "Switch to your laptop?" }).getByRole("button", { name: "Stop and switch now" }).click();
+  await page.getByRole("alertdialog", { name: "Switch to your laptop?" }).getByRole("button", { name: "Stop and switch now" }).click();
   await expect(page.getByText("Picked up where I left off: the files are as I left them.")).toBeVisible();
   expect(await switchBodies(mock)).toEqual([{ when: "now" }]);
   // The cut turn ends once, after its records, then the one marker, then the note; the agent's interrupt marker of
   // the cut is not shown as the owner's interrupt.
-  const lines = page.locator(".chat > *");
+  const lines = page.locator('[data-slot="chat"] > *');
   const texts = await lines.allTextContents();
   const at = (s: string) => texts.findIndex((t) => t === s);
   expect(texts.filter((t) => t === "Stopped for the move")).toHaveLength(1);
@@ -269,8 +269,8 @@ test("a move that cuts a turn reads as one move, and Lunafold's continuation pro
   await expect(page.getByText("Request interrupted by user")).toHaveCount(0);
   await expect(page.getByText("Moved to another runner")).toHaveCount(0);
   // Lunafold's prompt is no message of the owner's: a closed note that opens to the full text, shown once.
-  await expect(page.locator(".msg-user", { hasText: "Lunafold moved this session" })).toHaveCount(0);
-  const note = page.locator("details.sys-note");
+  await expect(page.locator('[data-slot="msg-user"]',{ hasText: "Lunafold moved this session" })).toHaveCount(0);
+  const note = page.locator('details[data-slot="sys-note"]');
   await expect(note).toHaveCount(1);
   const full = note.getByText("Lunafold moved this session from the cloud machine to your laptop while you were working, and your last turn was interrupted. A permission request you made was cancelled;", { exact: false });
   await expect(full).toBeHidden();
@@ -316,13 +316,13 @@ test("Retry is offered only for the paused reasons a retry clears (modes.md §3.
 
 test("after a reconnect, sessions the new snapshot does not list leave the list (stream.md §6)", async ({ page, mock }) => {
   await openSignedIn(page, mock);
-  const long = page.locator("a.list-item", { hasText: "Long refactor" });
+  const long = page.locator('[data-slot="session-row"]', { hasText: "Long refactor" });
   await expect(long).toBeVisible();
-  await expect(page.locator("a.list-item")).toHaveCount(6);
+  await expect(page.locator('[data-slot="session-row"]')).toHaveCount(6);
   await mock.forgetSession(S_LONG);
   await mock.closeViewers(1001);
   await expect(long).toHaveCount(0, { timeout: 10_000 });
-  await expect(page.locator("a.list-item")).toHaveCount(5);
+  await expect(page.locator('[data-slot="session-row"]')).toHaveCount(5);
 });
 
 test("a session that does not exist says so", async ({ page, mock }) => {

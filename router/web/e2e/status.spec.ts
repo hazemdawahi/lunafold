@@ -9,7 +9,7 @@ test("switching the mode asks first while sessions are busy", async ({ page, moc
   const mode = page.getByRole("group", { name: "Mode" });
   await expect(mode.getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
   await mode.getByRole("button", { name: "Cloud" }).click();
-  await page.getByRole("dialog", { name: "Switch to cloud?" }).getByRole("button", { name: "Switch" }).click();
+  await page.getByRole("alertdialog", { name: "Switch to cloud?" }).getByRole("button", { name: "Switch" }).click();
   await expect(mode.getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
   const [put] = await posts(mock, "/v1/mode");
   expect(put).toMatchObject({ method: "PUT", body: { mode: "cloud" }, csrf: "1" });
@@ -19,11 +19,11 @@ test("switching to auto does not ask: no session moves then (modes.md §9)", asy
   await openSignedIn(page, mock, "/#/status");
   const mode = page.getByRole("group", { name: "Mode" });
   await mode.getByRole("button", { name: "Cloud" }).click();
-  await page.getByRole("dialog", { name: "Switch to cloud?" }).getByRole("button", { name: "Switch" }).click();
+  await page.getByRole("alertdialog", { name: "Switch to cloud?" }).getByRole("button", { name: "Switch" }).click();
   await expect(mode.getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
   await mode.getByRole("button", { name: "Auto" }).click();
   await expect(mode.getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("dialog").or(page.getByRole("alertdialog"))).toHaveCount(0);
   await expect(page.getByText("A session on the cloud machine stays there until you switch it to your laptop.")).toBeVisible();
   expect((await posts(mock, "/v1/mode")).map((r) => r.body)).toEqual([{ mode: "cloud" }, { mode: "auto" }]);
 });
@@ -33,7 +33,7 @@ test("stopping a busy machine asks before forcing; start brings it back", async 
   const card = page.getByRole("region", { name: "Cloud machine" });
   await expect(card).toContainText("Running");
   await card.getByRole("button", { name: "Stop" }).click();
-  await page.getByRole("dialog", { name: "Stop anyway?" }).getByRole("button", { name: "Stop now" }).click();
+  await page.getByRole("alertdialog", { name: "Stop anyway?" }).getByRole("button", { name: "Stop now" }).click();
   await expect(card).toContainText("Stopped", { timeout: 10_000 });
   const stops = await posts(mock, "/v1/machine/stop");
   expect(stops.map((r) => r.body)).toEqual([{}, { force: true }]);
@@ -50,7 +50,7 @@ test("resizing picks a size and forces only after asking", async ({ page, mock }
   await expect(sheet.getByRole("button", { name: "Resize" })).toBeDisabled();
   await sheet.getByText("Medium: 2 performance CPUs, 4 GB").click();
   await sheet.getByRole("button", { name: "Resize" }).click();
-  await page.getByRole("dialog", { name: "Resize anyway?" }).getByRole("button", { name: "Resize now" }).click();
+  await page.getByRole("alertdialog", { name: "Resize anyway?" }).getByRole("button", { name: "Resize now" }).click();
   await expect(sheet).toBeHidden();
   const resizes = await posts(mock, "/v1/machine/resize");
   expect(resizes.map((r) => r.body)).toEqual([{ size: "medium" }, { size: "medium", force: true }]);
@@ -61,7 +61,7 @@ test("a held mass delete is applied only after a step-up", async ({ page, mock }
   const held = page.getByRole("region", { name: "Held changes" });
   await expect(held).toContainText("412");
   await held.getByRole("button", { name: "Apply changes" }).click();
-  await page.getByRole("dialog", { name: "Apply these changes?" }).getByRole("button", { name: "Apply changes" }).click();
+  await page.getByRole("alertdialog", { name: "Apply these changes?" }).getByRole("button", { name: "Apply changes" }).click();
   await confirmStepUp(page);
   await expect(held).toBeHidden();
   expect(await posts(mock, "/v1/guards/cnf_01m9zm3fv8q9wxf149zqpz9r1a/confirm")).toHaveLength(1);

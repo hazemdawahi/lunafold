@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
-import { render } from "preact";
 import { describe, expect, it } from "vitest";
 import appIcon from "../../../docs/brand/lunafold-app-icon.svg?raw";
 import mark from "../../../docs/brand/lunafold-mark.svg?raw";
 import icon from "../public/icons/icon.svg?raw";
 import { Logo } from "../src/ui/kit.tsx";
+import { render } from "./helpers/render.ts";
 
 // The page's icon and in-app logo are the brand's (docs/brand): the same artwork as the README and the app icons.
 

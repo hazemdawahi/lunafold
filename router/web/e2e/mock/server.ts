@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join, resolve, sep } from "node:path";
 import { authRoutes, COOKIE, createWebSession, reqSession } from "./auth.ts";
 import { stopTimers } from "./clock.ts";
+import { seedDemo } from "./demo.ts";
 import { filesRoutes, remoteWrite } from "./files.ts";
 import { emitEvent, forgetSession, sessionChanged, sessionsRoutes } from "./sessions.ts";
 import { createState, type Failure, type State } from "./state.ts";
@@ -182,6 +183,15 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       sessionChanged(state, viewers, s, (body.patch ?? {}) as never);
       return reply(s);
     }
+    case "/__mock/device": {
+      // What a device's own reports would change, its presence above all: `{kind, patch}` for the first of that kind.
+      const d = state.devices.find((x) => x.kind === String(body.kind ?? "laptop"));
+      if (!d) return send(res, { status: 404, body: { error: "no device" } }, {});
+      Object.assign(d, (body.patch ?? {}) as object);
+      return reply(d);
+    }
+    case "/__mock/demo":
+      return reply({ sessionId: seedDemo(state, viewers).sessionId });
     case "/__mock/forget-session":
       if (!forgetSession(state, String(body.sessionId))) return send(res, { status: 404, body: { error: "no session" } }, {});
       return reply(null);

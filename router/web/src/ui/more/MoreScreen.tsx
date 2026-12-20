@@ -1,66 +1,41 @@
+import { FileText, Monitor, Moon, SquareArrowOutUpRight, Sun, type LucideIcon } from "lucide-react";
 import { APP_VERSION } from "../../contract.ts";
 import { openInApp } from "../../files/records.ts";
-import { relativeTime } from "../../lib/format.ts";
+import { DOT, oneLine, relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { app, setTheme, type Theme } from "../../state/app.ts";
 import { useStore } from "../../state/store.ts";
 import { forgetOpenInApp } from "../files/OpenInApp.tsx";
-import { ActionButton, Empty, Icon, Spinner, TopBar, useAsync } from "../kit.tsx";
+import { ActionButton, useAsync } from "../kit.tsx";
 import { href } from "../router.ts";
+import { MoreFrame, MoreMenu } from "./MoreFrame.tsx";
+import { FOCUS, Hint, List, ListRow, Loading, Panel, Segmented, SMALL } from "./page.tsx";
 import { signOut } from "./WebSessionsScreen.tsx";
+import { cn } from "@/lib/utils";
 
-const THEMES: Array<{ id: Theme; label: string }> = [
-  { id: "auto", label: "Auto" },
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" },
+const THEMES: Array<{ id: Theme; label: string; icon: LucideIcon }> = [
+  { id: "auto", label: "Auto", icon: Monitor },
+  { id: "light", label: "Light", icon: Sun },
+  { id: "dark", label: "Dark", icon: Moon },
 ];
 
-function Link({ to, icon, title, meta }: { to: string; icon: string; title: string; meta: string }) {
-  return (
-    <a class="list-item" href={to}>
-      <span class="file-icon" aria-hidden="true">
-        <Icon name={icon} size={20} />
-      </span>
-      <span class="main">
-        <span class="title">{title}</span>
-        <span class="meta">{meta}</span>
-      </span>
-    </a>
-  );
-}
-
+/**
+ * The More place itself: on a phone the menu of its screens, then what belongs to this browser (its theme and its
+ * sign-out). Where the rail shows, the rail is the menu and this screen is what belongs to the browser.
+ */
 export function MoreScreen() {
   const theme = useStore(app, (s) => s.theme);
   return (
-    <div class="screen">
-      <TopBar title="More" />
-      <div class="content">
-        <div class="list">
-          <Link to="#/more/settings" icon="sliders" title="Settings" meta="Daily cloud budget, time limits, file history" />
-          <Link to="#/more/app-passwords" icon="key" title="Connect a file app" meta="App passwords for WebDAV" />
-          <Link to="#/more/opened" icon="open" title="Opened in other apps" meta="Replace files with your edited versions" />
-          <Link to="#/more/devices" icon="laptop" title="Devices" meta="Laptops and the cloud machine" />
-          <Link to="#/more/passkeys" icon="lock" title="Passkeys" meta="Add, rename or delete" />
-          <Link to="#/more/web-sessions" icon="status" title="Signed-in browsers" meta="Sign out other browsers" />
-        </div>
-        <section class="card">
-          <h2>Appearance</h2>
-          <div class="segmented" role="group" aria-label="Theme">
-            {THEMES.map((t) => (
-              <button key={t.id} aria-pressed={theme === t.id} onClick={() => setTheme(t.id)}>
-                {t.label}
-              </button>
-            ))}
-          </div>
-        </section>
-        <ActionButton class="btn block danger" onClick={signOut}>
-          Sign out
-        </ActionButton>
-        <p class="muted small-text" style={{ textAlign: "center" }}>
-          Lunafold web {APP_VERSION}
-        </p>
-      </div>
-    </div>
+    <MoreFrame slot="more-screen" title="More" active={null}>
+      <MoreMenu />
+      <Panel title="Appearance" className="@md/pane:max-w-md">
+        <Segmented label="Theme" value={theme} options={THEMES} onChange={setTheme} />
+      </Panel>
+      <ActionButton variant="danger" block className="@md/pane:w-auto @md/pane:self-start" onClick={signOut}>
+        Sign out
+      </ActionButton>
+      <p className="text-center text-xs leading-5 text-muted-foreground @md/pane:text-left">Lunafold web {APP_VERSION}</p>
+    </MoreFrame>
   );
 }
 
@@ -68,35 +43,39 @@ export function OpenedInAppScreen() {
   const res = useAsync(() => openInApp.list(), []);
   const list = res.data ?? [];
   return (
-    <div class="screen">
-      <TopBar backHref="#/more" title="Opened in other apps" />
-      <div class="content">
-        {res.loading && !res.data ? (
-          <Empty>
-            <Spinner />
-          </Empty>
-        ) : list.length === 0 ? (
-          <Empty>Files you open in another app show up here until you replace them.</Empty>
-        ) : (
-          <div class="list">
-            {list.map((r) => (
-              <div class="list-item" key={`${r.namespace}:${r.path}`}>
-                <a class="main" href={href(["file", r.namespace], { path: r.path })} style={{ color: "inherit", textDecoration: "none" }}>
-                  <span class="title">
-                    <RemoteText text={r.name} />
-                  </span>
-                  <span class="meta">
-                    <RemoteText text={r.path} /> · version {r.version} · {relativeTime(r.openedAt)}
-                  </span>
+    <MoreFrame slot="opened-screen" title="Opened in other apps" active="opened">
+      {res.loading && !res.data ? (
+        <Loading />
+      ) : list.length === 0 ? (
+        <Hint icon={SquareArrowOutUpRight}>Files you open in another app show up here until you replace them.</Hint>
+      ) : (
+        <List>
+          {list.map((r) => (
+            <ListRow
+              key={`${r.namespace}:${r.path}`}
+              icon={FileText}
+              title={
+                <a className={cn("rounded-sm hover:underline", FOCUS)} href={href(["file", r.namespace], { path: r.path })}>
+                  <RemoteText text={r.name} />
                 </a>
-                <ActionButton class="btn small" onClick={() => forgetOpenInApp(r).then(res.reload)}>
-                  Forget
-                </ActionButton>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
+              }
+              meta={
+                <>
+                  <RemoteText text={r.path} />
+                  {DOT}
+                  {oneLine(`version ${r.version}`)}
+                  {DOT}
+                  {oneLine(relativeTime(r.openedAt))}
+                </>
+              }
+            >
+              <ActionButton variant="outline" size="sm" className={SMALL} onClick={() => forgetOpenInApp(r).then(res.reload)}>
+                Forget
+              </ActionButton>
+            </ListRow>
+          ))}
+        </List>
+      )}
+    </MoreFrame>
   );
 }

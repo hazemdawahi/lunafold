@@ -98,14 +98,37 @@ function setFile(ns: Namespace, rec: FileRec): void {
 
 function removePath(ns: Namespace, path: string, seq: number, w: Writer): number {
   let n = 0;
+  const at = Date.now();
   for (const [p, rec] of [...ns.files]) {
     if (p === path || p.startsWith(`${path}/`)) {
       ns.files.delete(p);
-      if (rec.entry.kind !== "dir") ns.deleted.set(p, { deletedSeq: seq, deletedAt: Date.now(), deviceName: w.name, lastEntry: rec.entry });
+      // A row of Recently deleted for every entry the delete removed, a folder included (files-api.md §8.5).
+      ns.deleted.set(p, { deletedSeq: seq, deletedAt: at, deviceName: w.name, lastEntry: rec.entry });
       n++;
     }
   }
   return n;
+}
+
+/**
+ * The entries a restore of `path` at `seq` puts back, the path's own first (state.md §7.3), or null when the path did
+ * not exist at `seq`. A deleted path comes back as its delete found it, for any `seq` from the version its delete
+ * removed (`lastEntry.version`) to the commit before the delete (`deletedSeq - 1`); with `recursive` a deleted folder
+ * brings back what that same delete removed below it, and not what an earlier commit deleted from it.
+ */
+function restoredState(ns: Namespace, path: string, seq: number, recursive: boolean): Entry[] | null {
+  const gone = ns.files.has(path) ? undefined : ns.deleted.get(path);
+  if (gone && seq >= gone.lastEntry.version && seq < gone.deletedSeq) {
+    const below =
+      recursive && gone.lastEntry.kind === "dir"
+        ? [...ns.deleted.entries()].filter(([p, d]) => p.startsWith(`${path}/`) && d.deletedSeq === gone.deletedSeq).map(([, d]) => d.lastEntry)
+        : [];
+    return [gone.lastEntry, ...below.sort((a, b) => a.path.localeCompare(b.path))];
+  }
+  // A version from the path's history: the newest one at or before `seq`, unless a delete came after it.
+  const version = (ns.history.get(path) ?? []).filter((v) => v.entry.version <= seq).at(-1);
+  if (!version || (gone && gone.deletedSeq > version.entry.version && gone.deletedSeq <= seq)) return null;
+  return [version.entry];
 }
 
 function ensureParents(ns: Namespace, path: string, version: number, w: Writer): void {
@@ -388,24 +411,37 @@ export function filesRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, view
       const versions = [...(ns.history.get(path) ?? [])].reverse();
       if (versions.length === 0) fail(404, "not_found");
       return ok({
-        versions: versions.map((v) => ({ seq: v.entry.version, op: "put", entry: v.entry, deviceId: v.entry.deviceId, deviceName: v.entry.deviceName, committedAt: v.entry.committedAt, message: null })),
+        versions: versions.map((v) => ({ seq: v.entry.version, op: v.entry.kind === "dir" ? "mkdir" : "put", entry: v.entry, deviceId: v.entry.deviceId, deviceName: v.entry.deviceName, committedAt: v.entry.committedAt, message: null })),
         nextBeforeSeq: null,
       });
     }
     case "POST restore": {
-      const body = (r.body ?? {}) as { path?: string; seq?: number; idempotencyKey?: string; base?: Base };
-      const version = (ns.history.get(String(body.path)) ?? []).find((v) => v.entry.version === body.seq);
-      if (!version) fail(404, "not_found");
-      const e = version!.entry;
-      if (isProtectedIn(e.path, foldsCase(st, nsId))) requireStepUp(ws);
-      const cur = ns.files.get(e.path);
-      const base = body.base ?? (cur ? { version: cur.entry.version } : { absent: true });
-      const change = { op: "put", path: e.path, base, kind: "file", size: e.size, chunks: e.chunks, crc32: e.crc32, contentId: e.contentId, exec: e.exec, mtimeMs: e.mtimeMs };
-      return applyCommit(st, nsId, { idempotencyKey: body.idempotencyKey ?? ulid(), changes: [change], options: { autoParents: true, allowProtected: true } }, ws, viewers);
+      // One commit that puts the path as it was after `seq`; its `results` say what came back (files-api.md §8.4).
+      const body = (r.body ?? {}) as { path?: string; seq?: number; idempotencyKey?: string; base?: Base; recursive?: boolean };
+      const at = validPath(body.path);
+      const entries = restoredState(ns, at, typeof body.seq === "number" ? body.seq : -1, body.recursive === true);
+      if (!entries) fail(404, "not_found", { path: at }, "the path did not exist at that seq");
+      const ci = foldsCase(st, nsId);
+      if (entries!.some((e) => isProtectedIn(e.path, ci))) requireStepUp(ws);
+      const cur = ns.files.get(at);
+      const changes = entries!
+        // Below the path, an entry made again since the delete stays as it is.
+        .filter((e) => e.path === at || !ns.files.has(e.path))
+        .map((e) => {
+          const base = e.path === at ? (body.base ?? (cur ? { version: cur.entry.version } : { absent: true })) : { absent: true };
+          return e.kind === "dir"
+            ? { op: "mkdir", path: e.path, base, mtimeMs: e.mtimeMs }
+            : { op: "put", path: e.path, base, kind: "file", size: e.size, chunks: e.chunks, crc32: e.crc32, contentId: e.contentId, exec: e.exec, mtimeMs: e.mtimeMs };
+        });
+      return applyCommit(st, nsId, { idempotencyKey: body.idempotencyKey ?? ulid(), changes, options: { autoParents: true, allowProtected: true } }, ws, viewers);
     }
     case "GET deleted": {
+      // Newest delete first; a folder and each entry deleted with it are rows of their own (files-api.md §8.5).
       const prefix = r.query.get("prefix") ?? "";
-      const items = [...ns.deleted.entries()].filter(([p]) => prefix === "" || p.startsWith(`${prefix}/`)).map(([p, d]) => ({ path: p, ...d }));
+      const items = [...ns.deleted.entries()]
+        .filter(([p]) => prefix === "" || p.startsWith(`${prefix}/`))
+        .map(([p, d]) => ({ path: p, ...d }))
+        .sort((a, b) => b.deletedSeq - a.deletedSeq || a.path.localeCompare(b.path));
       return ok({ items, nextCursor: null });
     }
     case "POST purge": {

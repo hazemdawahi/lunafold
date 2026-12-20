@@ -1,6 +1,7 @@
-import { useRef, useState } from "preact/hooks";
+import { useRef, useState } from "react";
+import { Share, Upload } from "lucide-react";
 import { D, type Entry } from "../../contract.ts";
-import { isApiError } from "../../api/errors.ts";
+import { describeError, isApiError } from "../../api/errors.ts";
 import { filesApi } from "../../api/routes.ts";
 import { triggerDownload } from "../../files/download.ts";
 import type { FileKind } from "../../files/fileTypes.ts";
@@ -8,7 +9,7 @@ import { baseName } from "../../files/paths.ts";
 import { openInApp, type OpenInAppRecord } from "../../files/records.ts";
 import { relativeTime } from "../../lib/format.ts";
 import { toast } from "../../state/app.ts";
-import { ActionButton, Icon, reportError, Sheet, useAsync } from "../kit.tsx";
+import { ActionButton, Button, Modal, ModalActions, Notice, reportError, useAsync } from "../kit.tsx";
 import { itemsFromFiles, useUploader } from "./UploadSheet.tsx";
 
 // Open in app and "Replace with new version" (files-api.md §11.3): the record keeps the version that was shared, and
@@ -41,6 +42,7 @@ export function canShareFile(file: File): boolean {
 }
 
 export function OpenInAppSheet({ ns, entry, kind, onClose }: { ns: string; entry: Entry; kind: FileKind; onClose(): void }) {
+  // Prepared once for the file the sheet opened on: a newer version that arrives meanwhile is not shared unseen.
   const prepared = useAsync(() => prepareOpenInApp(ns, entry, kind), [ns, entry.path]);
   const share = async () => {
     const p = prepared.data;
@@ -58,21 +60,24 @@ export function OpenInAppSheet({ ns, entry, kind, onClose }: { ns: string; entry
     onClose();
   };
   return (
-    <Sheet title="Open in app" onClose={onClose}>
-      <p class="muted small-text" style={{ marginTop: 0 }}>
-        Edit it in another app, then come back and use “Replace with new version” (or share the edited file back to Lunafold).
-      </p>
-      {prepared.error ? <p class="banner error">{String((prepared.error as Error).message ?? prepared.error)}</p> : null}
-      <div class="actions">
-        <ActionButton class="btn primary block" onClick={share} disabled={!prepared.data}>
-          <Icon name="share" size={18} /> {prepared.data ? "Choose an app" : "Preparing…"}
+    <Modal title="Open in app" description="Edit it in another app, then come back and use “Replace with new version” (or share the edited file back to Lunafold)." onClose={onClose}>
+      {prepared.error ? (
+        <Notice tone="error" role="alert">
+          {describeError(prepared.error)}
+        </Notice>
+      ) : null}
+      <ModalActions className={prepared.error ? undefined : "mt-1"}>
+        <ActionButton variant="default" onClick={share} disabled={!prepared.data}>
+          <Share aria-hidden="true" className="size-[18px]" />
+          {prepared.data ? "Choose an app" : "Preparing…"}
         </ActionButton>
-      </div>
-    </Sheet>
+      </ModalActions>
+    </Modal>
   );
 }
 
-export function ReplaceButton({ ns, entry, onDone }: { ns: string; entry: Entry; onDone(): void }) {
+/** `className` draws the button as something else than the outline button: a row of the file screen's list of actions. */
+export function ReplaceButton({ ns, entry, onDone, className }: { ns: string; entry: Entry; onDone(): void; className?: string }) {
   const input = useRef<HTMLInputElement>(null);
   const record = useAsync(() => openInApp.get(ns, entry.path), [ns, entry.path]);
   const [ask, setAsk] = useState(false);
@@ -94,9 +99,17 @@ export function ReplaceButton({ ns, entry, onDone }: { ns: string; entry: Entry;
 
   return (
     <>
-      <button class="btn" onClick={() => setAsk(true)}>
-        <Icon name="upload" size={18} /> Replace with new version
-      </button>
+      {className ? (
+        <button type="button" className={className} onClick={() => setAsk(true)}>
+          <Upload aria-hidden="true" />
+          Replace with new version
+        </button>
+      ) : (
+        <Button variant="outline" onClick={() => setAsk(true)}>
+          <Upload aria-hidden="true" className="size-[18px]" />
+          Replace with new version
+        </Button>
+      )}
       <input
         ref={input}
         type="file"
@@ -108,24 +121,22 @@ export function ReplaceButton({ ns, entry, onDone }: { ns: string; entry: Entry;
         }}
       />
       {ask ? (
-        <Sheet title="Replace with new version" onClose={() => setAsk(false)}>
-          <p class="small-text">
-            {record.data
-              ? `Based on the version you opened ${relativeTime(record.data.openedAt)}. If the file changed since, you choose what to keep.`
-              : "Based on the current version."}
-          </p>
-          <div class="actions">
-            <button
-              class="btn primary block"
+        <Modal
+          title="Replace with new version"
+          description={record.data ? `Based on the version you opened ${relativeTime(record.data.openedAt)}. If the file changed since, you choose what to keep.` : "Based on the current version."}
+          onClose={() => setAsk(false)}
+        >
+          <ModalActions className="mt-1">
+            <Button
               onClick={() => {
                 setAsk(false);
                 input.current?.click();
               }}
             >
               Choose the edited file
-            </button>
-          </div>
-        </Sheet>
+            </Button>
+          </ModalActions>
+        </Modal>
       ) : null}
       {uploader.sheet}
     </>

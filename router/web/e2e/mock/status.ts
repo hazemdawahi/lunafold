@@ -42,6 +42,43 @@ export function currentStatus(st: State): DeploymentStatus {
 
 const push = (st: State, viewers: Viewers) => viewers.statusChanged(currentStatus(st));
 
+const DAY_MS = 86_400_000;
+
+/**
+ * config.md §6 (D-334), as the router does it: a lower `historyRetentionDays` while a space holds history older than
+ * the new value saves nothing and is refused with what would go, until the same request repeats the new value in
+ * `confirmHistoryRetentionDays`. The mock's history is its spaces' versions and their rows of Recently deleted.
+ */
+function confirmHistoryLoss(st: State, r: ApiReq, to: unknown): void {
+  const from = st.status.settings.historyRetentionDays;
+  if (typeof to !== "number" || to >= from) return;
+  const repeated = r.query.get("confirmHistoryRetentionDays");
+  if (repeated !== null && /^\d+$/.test(repeated) && Number(repeated) === to) return;
+  const cutoffAt = Date.now() - to * DAY_MS;
+  let versions = 0;
+  let deletedPaths = 0;
+  let oldestAt = cutoffAt;
+  for (const sp of st.status.spaces) {
+    const ns = st.ns.get(sp.spaceId);
+    if (!ns) continue;
+    for (const recs of ns.history.values()) {
+      for (const { entry } of recs) {
+        if (entry.committedAt >= cutoffAt) continue;
+        versions++;
+        oldestAt = Math.min(oldestAt, entry.committedAt);
+      }
+    }
+    for (const row of ns.deleted.values()) if (row.deletedAt < cutoffAt) deletedPaths++;
+  }
+  if (versions === 0) return;
+  fail(
+    422,
+    "invalid_request",
+    { field: "historyRetentionDays", reason: "confirmation_required", from, to, cutoffAt, versions, deletedPaths, oldestAt },
+    `keeping history for ${to} days instead of ${from} deletes ${versions} earlier versions for good within the hour; repeat the new value in confirmHistoryRetentionDays once the owner has seen this`,
+  );
+}
+
 /** `409 machine_busy {sessions}` (files-api.md §3.2) while turns run on the machine, unless forced. */
 function refuseIfBusy(st: State, force: unknown): void {
   const busy = [...st.sessions.values()].filter((s) => s.where === "cloud" && (s.state === "running" || s.state === "awaiting_permission"));
@@ -83,6 +120,7 @@ export function statusRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, vie
       requireStepUp(ws);
       const cur = st.status.settings as unknown as Record<string, unknown>;
       for (const [k, v] of Object.entries(body)) if (!settingAllowed(k, v)) fail(422, "invalid_request", { field: k });
+      confirmHistoryLoss(st, r, body.historyRetentionDays);
       Object.assign(cur, body);
       push(st, viewers);
       return ok(st.status.settings);

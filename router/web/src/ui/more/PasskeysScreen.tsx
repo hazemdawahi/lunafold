@@ -1,16 +1,21 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "react";
+import { Fingerprint, Plus } from "lucide-react";
 import type { Passkey, SetupCodeResponse } from "../../contract.ts";
 import { isApiError } from "../../api/errors.ts";
 import { authApi } from "../../api/routes.ts";
 import { createRegistration, guessPasskeyName, PasskeyCancelled } from "../../auth/passkeys.ts";
 import { requestStepUp, stepUpFresh, withStepUp } from "../../auth/stepUp.ts";
-import { formatDateTime, relativeTime } from "../../lib/format.ts";
+import { DOT, formatDateTime, oneLine, relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { app, toast } from "../../state/app.ts";
 import { useStore } from "../../state/store.ts";
 import { confirm } from "../dialogs.tsx";
-import { ActionButton, Empty, ErrorBanner, Icon, Pill, reportError, Sheet, Spinner, TopBar, useAsync } from "../kit.tsx";
+import { ActionButton, Button, Field, Input, Modal, ModalActions, reportError, useAsync } from "../kit.tsx";
+import { Chip } from "../sessions/SessionChip.tsx";
+import { HeaderAction } from "../shell/ScreenHeader.tsx";
 import { copy } from "./AppPasswordsScreen.tsx";
+import { MoreFrame } from "./MoreFrame.tsx";
+import { Failed, Hint, List, ListRow, Loading, Panel, Secret, SMALL } from "./page.tsx";
 
 // Passkeys (auth.md §2, §4.4): adding one with an existing session and deleting one need a step-up; the last one
 // needs `force=1`.
@@ -41,41 +46,39 @@ function AddPasskeySheet({ onDone, onClose }: { onDone(): void; onClose(): void 
     }
   };
   return (
-    <Sheet title="Add a passkey" onClose={onClose}>
+    <Modal title="Add a passkey" onClose={onClose}>
       {!ready ? (
-        <div class="actions">
-          <ActionButton class="btn primary block" onClick={confirmFirst}>
+        <ModalActions className="mt-1">
+          <ActionButton variant="default" onClick={confirmFirst}>
             Confirm with your current passkey
           </ActionButton>
-        </div>
+        </ModalActions>
       ) : (
         <>
-          <label class="field">
-            <span>Name</span>
-            <input value={name} maxLength={64} onInput={(e) => setName(e.currentTarget.value)} />
-          </label>
-          <div class="actions">
-            <ActionButton class="btn primary block" onClick={add} disabled={!name.trim()}>
+          <Field label="Name">
+            <Input value={name} maxLength={64} onChange={(e) => setName(e.currentTarget.value)} />
+          </Field>
+          <ModalActions>
+            <ActionButton variant="default" onClick={add} disabled={!name.trim()}>
               Create passkey
             </ActionButton>
-          </div>
+          </ModalActions>
         </>
       )}
-    </Sheet>
+    </Modal>
   );
 }
 
 function RenameSheet({ p, onDone, onClose }: { p: Passkey; onDone(): void; onClose(): void }) {
   const [name, setName] = useState(p.name);
   return (
-    <Sheet title="Rename passkey" onClose={onClose}>
-      <label class="field">
-        <span>Name</span>
-        <input value={name} maxLength={64} onInput={(e) => setName(e.currentTarget.value)} />
-      </label>
-      <div class="actions">
+    <Modal title="Rename passkey" onClose={onClose}>
+      <Field label="Name">
+        <Input value={name} maxLength={64} onChange={(e) => setName(e.currentTarget.value)} />
+      </Field>
+      <ModalActions>
         <ActionButton
-          class="btn primary block"
+          variant="default"
           disabled={!name.trim()}
           onClick={async () => {
             await authApi.renamePasskey(p.passkeyId, name.trim());
@@ -84,37 +87,38 @@ function RenameSheet({ p, onDone, onClose }: { p: Passkey; onDone(): void; onClo
         >
           Save
         </ActionButton>
-      </div>
-    </Sheet>
+      </ModalActions>
+    </Modal>
   );
 }
 
 /** A setup code (auth.md §3) for a device with no session: single use, shown only here. */
 function SetupLinkSheet({ res, onClose }: { res: SetupCodeResponse; onClose(): void }) {
   return (
-    <Sheet title="Setup link" onClose={onClose}>
-      <p class="small-text" style={{ marginTop: 0 }}>
-        Open it on the other phone or computer before {formatDateTime(res.expiresAt)} to add a passkey there. It works once and is shown only now.
-      </p>
-      <div class="secret-box" aria-label="Setup link">
-        <RemoteText text={res.url} />
+    <Modal
+      title="Setup link"
+      description={`Open it on the other phone or computer before ${formatDateTime(res.expiresAt)} to add a passkey there. It works once and is shown only now.`}
+      onClose={onClose}
+    >
+      <div className="flex flex-col gap-3">
+        <Secret label="Setup link">
+          <RemoteText text={res.url} />
+        </Secret>
+        <div className="flex flex-wrap gap-2 *:flex-1">
+          <Button onClick={() => void copy(res.url, "Link")}>Copy link</Button>
+          {"share" in navigator ? (
+            <Button variant="outline" onClick={() => void navigator.share({ url: res.url }).catch(() => undefined)}>
+              Share
+            </Button>
+          ) : null}
+        </div>
       </div>
-      <div class="row-actions">
-        <button class="btn primary" onClick={() => void copy(res.url, "Link")}>
-          Copy link
-        </button>
-        {"share" in navigator ? (
-          <button class="btn" onClick={() => void navigator.share({ url: res.url }).catch(() => undefined)}>
-            Share
-          </button>
-        ) : null}
-      </div>
-      <div class="actions">
-        <button class="btn block" onClick={onClose}>
+      <ModalActions>
+        <Button variant="outline" onClick={onClose}>
           Done
-        </button>
-      </div>
-    </Sheet>
+        </Button>
+      </ModalActions>
+    </Modal>
   );
 }
 
@@ -151,64 +155,60 @@ export function PasskeysScreen() {
   const [setupLink, setSetupLink] = useState<SetupCodeResponse | null>(null);
   const mintSetupLink = async () => setSetupLink(await withStepUp(() => authApi.createSetupCode(), { reason: "Add a passkey on another device" }));
   return (
-    <div class="screen">
-      <TopBar
-        backHref="#/more"
-        title="Passkeys"
-        right={
-          <button class="icon-btn" aria-label="Add a passkey" onClick={() => setAdding(true)}>
-            <Icon name="plus" />
-          </button>
-        }
-      />
-      <div class="content">
-        <ErrorBanner error={res.error} onRetry={res.reload} />
-        {res.loading && !res.data ? (
-          <Empty>
-            <Spinner />
-          </Empty>
-        ) : (res.data?.passkeys ?? []).length === 0 ? (
-          <Empty>No passkeys.</Empty>
-        ) : (
-          <div class="list">
-            {res.data!.passkeys.map((p) => (
-              <div class="list-item" key={p.passkeyId}>
-                <span class="main">
-                  <span class="title">
-                    <RemoteText text={p.name} />
-                  </span>
-                  <span class="meta">
-                    added {formatDateTime(p.createdAt)} · used {relativeTime(p.lastUsedAt)} · {p.deviceType === "multiDevice" ? "synced" : "this device only"}
-                  </span>
-                </span>
-                {me?.passkeyId === p.passkeyId ? <Pill kind="accent">this browser</Pill> : null}
-                <button class="btn small" onClick={() => setRenaming(p)}>
-                  Rename
-                </button>
-                <ActionButton
-                  class="btn small danger"
-                  onClick={() =>
-                    deletePasskey(p, me?.passkeyId === p.passkeyId)
-                      .then((ok) => ok && res.reload())
-                      .catch(reportError)
-                  }
-                >
-                  Delete
-                </ActionButton>
-              </div>
-            ))}
-          </div>
-        )}
-        <section class="card" style={{ marginTop: "12px" }}>
-          <h2>Another phone or computer</h2>
-          <p class="small-text muted" style={{ marginTop: 0 }}>
-            Get a one-time link to open there; it adds a passkey for that device.
-          </p>
-          <ActionButton class="btn block" onClick={mintSetupLink}>
-            Get a setup link
-          </ActionButton>
-        </section>
-      </div>
+    <MoreFrame
+      slot="passkeys-screen"
+      title="Passkeys"
+      active="passkeys"
+      actions={<HeaderAction icon={Plus} label="Add a passkey" word="Add a passkey" onClick={() => setAdding(true)} />}
+    >
+      <Failed error={res.error} onRetry={res.reload} />
+      {res.loading && !res.data ? (
+        <Loading />
+      ) : (res.data?.passkeys ?? []).length === 0 ? (
+        <Hint>No passkeys.</Hint>
+      ) : (
+        <List aria-label="Passkeys">
+          {res.data!.passkeys.map((p) => (
+            <ListRow
+              key={p.passkeyId}
+              icon={Fingerprint}
+              title={<RemoteText text={p.name} />}
+              meta={
+                <>
+                  added {formatDateTime(p.createdAt)}
+                  {DOT}
+                  {oneLine(`used ${relativeTime(p.lastUsedAt)}`)}
+                  {DOT}
+                  {p.deviceType === "multiDevice" ? "synced" : "this device only"}
+                </>
+              }
+              chips={me?.passkeyId === p.passkeyId ? <Chip tone="violet">this browser</Chip> : null}
+            >
+              <Button variant="outline" size="sm" className={SMALL} onClick={() => setRenaming(p)}>
+                Rename
+              </Button>
+              <ActionButton
+                variant="danger"
+                size="sm"
+                className={SMALL}
+                onClick={() =>
+                  deletePasskey(p, me?.passkeyId === p.passkeyId)
+                    .then((ok) => ok && res.reload())
+                    .catch(reportError)
+                }
+              >
+                Delete
+              </ActionButton>
+            </ListRow>
+          ))}
+        </List>
+      )}
+      <Panel title="Another phone or computer">
+        <p className="text-[13px] leading-5 text-muted-foreground">Get a one-time link to open there; it adds a passkey for that device.</p>
+        <ActionButton variant="outline" className="@2xl/pane:self-start" onClick={mintSetupLink}>
+          Get a setup link
+        </ActionButton>
+      </Panel>
       {setupLink ? (
         <SetupLinkSheet
           res={setupLink}
@@ -237,6 +237,6 @@ export function PasskeysScreen() {
           }}
         />
       ) : null}
-    </div>
+    </MoreFrame>
   );
 }

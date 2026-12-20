@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "react";
+import { KeyRound } from "lucide-react";
 import { describeError } from "../../api/errors.ts";
 import { createSignIn, PasskeyCancelled } from "../../auth/passkeys.ts";
 import { completeStepUp, stepUpState } from "../../auth/stepUp.ts";
 import { noteStepUp } from "../../state/app.ts";
 import { useStore } from "../../state/store.ts";
-import { Sheet, Spinner } from "../kit.tsx";
+import { Button, Modal, ModalActions, Spinner } from "../kit.tsx";
 
 // The passkey confirmation sheet for step-up actions (auth.md §4.4).
 
@@ -37,24 +38,21 @@ function StepUpBody({ reason }: { reason: string }) {
   };
 
   return (
-    <Sheet title="Confirm it is you" onClose={() => completeStepUp(false)}>
-      <p class="muted" style={{ marginTop: 0 }}>
-        {reason}. This needs your passkey.
-      </p>
+    <Modal title="Confirm it is you" description={`${reason}. This needs your passkey.`} onClose={() => completeStepUp(false)} className="md:max-w-md">
       {message ? (
-        <p role="status" class="small-text">
+        <p role="status" className="mb-3 text-sm leading-5">
           {message}
         </p>
       ) : null}
-      <div class="actions">
-        <button class="btn primary block" onClick={() => void run()} disabled={busy}>
-          {busy ? <Spinner label="Waiting for passkey" /> : null}
+      <ModalActions className="mt-1">
+        <Button onClick={() => void run()} busy={busy}>
+          {busy ? <Spinner label="Waiting for passkey" /> : <KeyRound aria-hidden="true" className="size-[18px]" />}
           Confirm with passkey
-        </button>
-        <button class="btn block" onClick={() => completeStepUp(false)}>
+        </Button>
+        <Button variant="outline" onClick={() => completeStepUp(false)}>
           Cancel
-        </button>
-      </div>
-    </Sheet>
+        </Button>
+      </ModalActions>
+    </Modal>
   );
 }

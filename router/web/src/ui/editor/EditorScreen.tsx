@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "react";
 import type { Entry } from "../../contract.ts";
 import { describeError } from "../../api/errors.ts";
 import { filesApi } from "../../api/routes.ts";
@@ -7,19 +7,25 @@ import type { EditorHandle } from "../../editor/codemirror.ts";
 import { decodeText, editability } from "../../files/editorDoc.ts";
 import { EditingLock, saveDoc, saveDocAsCopy, type OpenDoc, type SaveResult } from "../../files/editorSave.ts";
 import { isProtectedAt, isProtectedPath } from "../../files/pathRules.ts";
-import { baseName } from "../../files/paths.ts";
+import { baseName, parentOf } from "../../files/paths.ts";
 import { drafts } from "../../files/records.ts";
 import { relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { toast } from "../../state/app.ts";
 import { choose, confirm } from "../dialogs.tsx";
-import { ActionButton, ErrorBanner, Pill, reportError, Spinner, TopBar } from "../kit.tsx";
+import { ActionButton, Button, Notice, reportError, Spinner } from "../kit.tsx";
 import { useSpaces } from "../hooks.ts";
 import { href, navigate } from "../router.ts";
+import { Problem, ProtectedNote, ROW_BUTTON, Screen } from "../files/parts.tsx";
 import { webDeviceName } from "../files/UploadSheet.tsx";
+import { ScreenHeader } from "../shell/ScreenHeader.tsx";
+import { cn } from "@/lib/utils";
 
 // The in-browser editor (files-api.md §11.2): base = ETag of the loaded content, informational editing lock, drafts in
 // IndexedDB, 409 → merge (unified view) / overwrite / conflict copy, `current: null` → save as a new file.
+//
+// The screen is the top bar with the file's state and its two buttons, what the owner has to know or decide in
+// notices under it, and the editor in all the room that is left, at every width.
 
 type Phase =
   | { kind: "loading" }
@@ -29,6 +35,11 @@ type Phase =
   | { kind: "gone" };
 
 const READ_ONLY_TEXT = { too_large: "This file is too large to edit here (more than 2 MiB).", not_utf8: "This file is not UTF-8 text." } as const;
+
+const NOTICE_ROW = "flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between";
+const NOTICE_ACTIONS = "flex shrink-0 flex-wrap gap-2";
+/** The dot before the file's state in the top bar: gold while there is something to save. */
+const STATE_DOT = { dirty: "bg-amber-500 dark:bg-brand-gold", saved: "bg-emerald-600 dark:bg-emerald-400", fixed: "bg-muted-foreground/60" };
 
 export function EditorScreen({ ns, path }: { ns: string; path: string }) {
   const host = useRef<HTMLDivElement>(null);
@@ -191,74 +202,92 @@ export function EditorScreen({ ns, path }: { ns: string; path: string }) {
     navigate(back);
   };
 
+  const readOnly = phase.kind === "ready" ? phase.readOnly : null;
+  const state = dirty ? "dirty" : readOnly ? "fixed" : "saved";
+  const where = [spaces.find((s) => s.spaceId === ns)?.name ?? "", parentOf(path)].filter(Boolean).join("/");
+  const protectedPath = isProtectedAt(spaces, ns, path);
+  const notices = protectedPath || !!readOnly || phase.kind === "failed" || phase.kind === "merge" || phase.kind === "gone";
   return (
-    <div class="screen">
-      <TopBar
+    <Screen slot="editor-screen">
+      <ScreenHeader
         title={<RemoteText text={baseName(path)} />}
-        sub={dirty ? "unsaved changes" : phase.kind === "ready" && phase.readOnly ? "read only" : "saved"}
-        right={
+        sub={
           <>
-            <button class="btn small" onClick={() => void leave()}>
-              Close
-            </button>
-            {phase.kind === "ready" && !phase.readOnly ? (
-              <button class="btn small primary" disabled={!dirty || saving} onClick={() => void save()}>
-                {saving ? <Spinner label="Saving" /> : null}
-                Save
-              </button>
+            <span data-slot="editor-state" data-state={state} className="flex shrink-0 items-center gap-1.5">
+              <span aria-hidden="true" className={cn("size-1.5 rounded-full", STATE_DOT[state])} />
+              {dirty ? "unsaved changes" : readOnly ? "read only" : "saved"}
+            </span>
+            {where ? (
+              <span className="min-w-0 truncate">
+                {"· "}
+                <RemoteText text={where} />
+              </span>
             ) : null}
           </>
         }
-      />
-      {isProtectedAt(spaces, ns, path) ? (
-        <div class="banner info" style={{ margin: "8px 12px 0" }}>
-          <Pill kind="accent">protected</Pill> This file can change how tools or the agent behave. Saving asks for your passkey.
+      >
+        <Button variant="outline" size="sm" className={cn(ROW_BUTTON, "shrink-0")} onClick={() => void leave()}>
+          Close
+        </Button>
+        {phase.kind === "ready" && !phase.readOnly ? (
+          // With nothing to save the button is dimmed and does nothing, but it is not disabled: a save that ends
+          // leaves the focus where it was, on this button.
+          <Button size="sm" className={cn(ROW_BUTTON, "shrink-0")} busy={saving} aria-disabled={saving || !dirty || undefined} onClick={() => dirty && void save()}>
+            {saving ? <Spinner label="Saving" /> : null}
+            Save
+          </Button>
+        ) : null}
+      </ScreenHeader>
+      {notices ? (
+        <div data-slot="editor-notices" className="flex shrink-0 flex-col gap-2 border-b px-3 py-3 pr-[calc(env(safe-area-inset-right)+0.75rem)] pl-[calc(env(safe-area-inset-left)+0.75rem)] md:px-4">
+          {protectedPath ? <ProtectedNote>This file can change how tools or the agent behave. Saving asks for your passkey.</ProtectedNote> : null}
+          {readOnly ? <Notice tone="warn">{readOnly}</Notice> : null}
+          {phase.kind === "failed" ? <Problem error={describeError(phase.error)} /> : null}
+          {phase.kind === "merge" ? (
+            <Notice tone="warn" role="alert" className={NOTICE_ROW}>
+              <div className="min-w-0">
+                <strong className="font-semibold">
+                  <RemoteText text={phase.theirs.deviceName} /> changed this file {relativeTime(phase.theirs.committedAt)}.
+                </strong>{" "}
+                Their text is marked; keep or reject each change, then save.
+              </div>
+              <div className={NOTICE_ACTIONS}>
+                <ActionButton variant="default" size="sm" className={ROW_BUTTON} onClick={() => save({ etag: phase.theirsEtag })}>
+                  Save merged
+                </ActionButton>
+                <ActionButton variant="outline" size="sm" className={cn(ROW_BUTTON, "bg-background/60")} onClick={saveCopy}>
+                  Save mine as a copy
+                </ActionButton>
+                <ActionButton variant="danger" size="sm" className={cn(ROW_BUTTON, "bg-background/60")} onClick={() => takeTheirs(phase)}>
+                  Discard mine
+                </ActionButton>
+              </div>
+            </Notice>
+          ) : null}
+          {phase.kind === "gone" ? (
+            <Notice tone="warn" role="alert" className={NOTICE_ROW}>
+              <div className="min-w-0">This file was deleted or moved while you edited it.</div>
+              <div className={NOTICE_ACTIONS}>
+                <ActionButton variant="default" size="sm" className={ROW_BUTTON} onClick={() => save({ absent: true })}>
+                  Save as a new file
+                </ActionButton>
+                <ActionButton variant="outline" size="sm" className={cn(ROW_BUTTON, "bg-background/60")} onClick={saveCopy}>
+                  Save as a conflict copy
+                </ActionButton>
+              </div>
+            </Notice>
+          ) : null}
         </div>
       ) : null}
-      {phase.kind === "ready" && phase.readOnly ? <div class="banner" style={{ margin: "8px 12px 0" }}>{phase.readOnly}</div> : null}
-      {phase.kind === "failed" ? (
-        <div class="content">
-          <ErrorBanner error={describeError(phase.error)} />
-        </div>
-      ) : null}
-      {phase.kind === "merge" ? (
-        <div class="banner" role="alert" style={{ margin: "8px 12px 0" }}>
-          <strong>
-            <RemoteText text={phase.theirs.deviceName} /> changed this file {relativeTime(phase.theirs.committedAt)}.
-          </strong>{" "}
-          Their text is marked; keep or reject each change, then save.
-          <div class="actions">
-            <ActionButton class="btn small primary" onClick={() => save({ etag: phase.theirsEtag })}>
-              Save merged
-            </ActionButton>
-            <ActionButton class="btn small" onClick={saveCopy}>
-              Save mine as a copy
-            </ActionButton>
-            <ActionButton class="btn small danger" onClick={() => takeTheirs(phase)}>
-              Discard mine
-            </ActionButton>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {phase.kind === "loading" ? (
+          <div className="absolute inset-0 z-10 grid place-items-center">
+            <Spinner label="Opening" />
           </div>
-        </div>
-      ) : null}
-      {phase.kind === "gone" ? (
-        <div class="banner" role="alert" style={{ margin: "8px 12px 0" }}>
-          This file was deleted or moved while you edited it.
-          <div class="actions">
-            <ActionButton class="btn small primary" onClick={() => save({ absent: true })}>
-              Save as a new file
-            </ActionButton>
-            <ActionButton class="btn small" onClick={saveCopy}>
-              Save as a conflict copy
-            </ActionButton>
-          </div>
-        </div>
-      ) : null}
-      {phase.kind === "loading" ? (
-        <div class="empty">
-          <Spinner label="Opening" />
-        </div>
-      ) : null}
-      <div class="editor-wrap" ref={host} />
-    </div>
+        ) : null}
+        {/* 16 px text under 768 px keeps iOS from zooming into the editor when it gets the focus. */}
+        <div data-slot="editor" ref={host} className="flex min-h-0 flex-1 flex-col overflow-hidden text-base md:text-sm [&_.cm-editor]:min-h-0 [&_.cm-editor]:flex-1" />
+      </div>
+    </Screen>
   );
 }

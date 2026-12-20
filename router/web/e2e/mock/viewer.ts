@@ -27,6 +27,12 @@ export class Viewers {
   readonly conns = new Set<Conn>();
   private readonly state: () => State;
   private readonly authenticate: (req: IncomingMessage) => WebSessionRec | null;
+  /**
+   * The recent live frames of each session, as the router keeps them (its ring, stream.md §8.1, router/src/control/
+   * sessions/sessions.ts `relayEphemeral`): at most `ephemeralBufferMaxEvents` events for `ephemeralEventTtlMs`, also
+   * after their turn ended, sent again after every `session.subscribe`. Kept per state, so a reset starts without any.
+   */
+  private readonly rings = new WeakMap<State, Map<string, Array<{ at: number; count: number; frame: Record<string, unknown> }>>>();
 
   // No parameter properties: Node runs this file with type stripping only.
   constructor(state: () => State, authenticate: (req: IncomingMessage) => WebSessionRec | null) {
@@ -141,6 +147,19 @@ export class Viewers {
       const page = replay.slice(i, i + PAGE);
       this.send(conn, { type: "session.events", sessionId: id, events: page, replay: { done: i + PAGE >= replay.length } });
     }
+    // Like the router (ws.ts `sessionSubscribe`): the session as it is now, then the live frames it still holds, so a
+    // page that subscribes in the middle of a reply shows what was written so far.
+    const s = st.sessions.get(id);
+    if (s) this.send(conn, { type: "session.changed", session: s });
+    const now = Date.now();
+    for (const r of this.ring().get(id) ?? []) if (now - r.at <= D.ephemeralEventTtlMs) this.send(conn, r.frame);
+  }
+
+  private ring(): Map<string, Array<{ at: number; count: number; frame: Record<string, unknown> }>> {
+    const st = this.state();
+    let ring = this.rings.get(st);
+    if (!ring) this.rings.set(st, (ring = new Map()));
+    return ring;
   }
 
   /** stream.md §6: `sessions` = every non-archived session in pages of sessionsChangedPageMax, `snapshot: {done}` on each. */
@@ -165,7 +184,13 @@ export class Viewers {
   }
 
   sessionEphemeral(sessionId: string, afterSeq: number, events: unknown[]): void {
-    for (const c of this.conns) if (c.sessions.has(sessionId)) this.send(c, { type: "session.ephemeral", sessionId, afterSeq, events });
+    const frame = { type: "session.ephemeral", sessionId, afterSeq, events };
+    const at = Date.now();
+    const ring = [...(this.ring().get(sessionId) ?? []), { at, count: events.length, frame }];
+    let total = ring.reduce((n, r) => n + r.count, 0);
+    while (ring.length > 0 && (total > D.ephemeralBufferMaxEvents || at - ring[0]!.at > D.ephemeralEventTtlMs)) total -= ring.shift()!.count;
+    this.ring().set(sessionId, ring);
+    for (const c of this.conns) if (c.sessions.has(sessionId)) this.send(c, frame);
   }
 
   sessionChanged(detail: SessionDetail): void {

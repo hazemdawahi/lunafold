@@ -1,4 +1,4 @@
-import type { CanonicalEvent, SessionDetail } from "../../src/contract.ts";
+import { ASK_FIRST_AGENT_MODES, D, MODE_NOT_CHANGED_TITLE, type CanonicalEvent, type SessionDetail } from "../../src/contract.ts";
 import { requireApproveStepUp, requireStepUp } from "./auth.ts";
 import { later } from "./clock.ts";
 import type { State, WebSessionRec } from "./state.ts";
@@ -23,10 +23,45 @@ function emit(st: State, viewers: Viewers, id: string, type: string, eventKey: s
   return e;
 }
 
-function changed(st: State, viewers: Viewers, s: Detail, patch: Partial<Detail>): void {
-  Object.assign(s, patch, { updatedAt: Date.now() });
+/**
+ * Whether a laptop would apply a mode change, as the router's `agentModeRunner` decides it (files-api.md §10.9): the
+ * device that holds the session, or with none the one the next prompt would run on (`desired`, modes.md §4). A
+ * session that stays on the cloud machine runs there; else laptop mode, or auto mode with the laptop online, takes
+ * it to the laptop.
+ */
+function runsOnLaptop(st: State, s: Detail): boolean {
+  if (s.lease !== null) return s.where === "laptop";
+  const mode = st.status.mode;
+  if (mode === "auto" && s.where === "cloud" && s.canSwitchToLaptop === true) return false;
+  const laptopOnline = st.devices.some((d) => d.kind === "laptop" && d.presence === "online" && !d.revokedAt);
+  return laptopOnline && (mode === "laptop" || mode === "auto");
+}
+
+/** Records of a state that are no session field, kept beside the state: a reset starts without any. */
+function perState<T>(map: WeakMap<State, Map<string, T>>, st: State): Map<string, T> {
+  let m = map.get(st);
+  if (!m) map.set(st, (m = new Map()));
+  return m;
+}
+
+/** The owner's mode picks no agent runs in yet (files-api.md §10.9), and whether each passed a laptop's step-up. */
+const wishes = new WeakMap<State, Map<string, { mode: string; laptopOk: boolean }>>();
+/** Reasons the session's device gives when it refuses the next mode change: `patchSession(id, { mockRefuseAgentMode })`. */
+const refusals = new WeakMap<State, Map<string, string>>();
+/** Sessions whose device announces `agent_mode` (D-143): the ones the seed or a test marked with `canSetAgentMode`. */
+const modeDevices = new WeakSet<Detail>();
+
+function changed(st: State, viewers: Viewers, s: Detail, patch: Partial<Detail> & { mockRefuseAgentMode?: string }): void {
+  const { mockRefuseAgentMode: refuse, ...rest } = patch;
+  if (refuse !== undefined) perState(refusals, st).set(s.sessionId, refuse);
+  Object.assign(s, rest, { updatedAt: Date.now() });
   s.queueLength = s.queue?.length ?? 0;
   s.pendingInputs = (s.permissions?.length ?? 0) + (s.elicitations?.length ?? 0);
+  // Like the router's `derive` (stream.md §7.1): only a session that is not moving, paused or in error takes a mode.
+  if (s.canSetAgentMode === true) modeDevices.add(s);
+  else if ("canSetAgentMode" in rest) modeDevices.delete(s);
+  const settled = (s.state === "idle" || s.state === "running" || s.state === "awaiting_permission") && s.lease?.status !== "revoking" && s.switchAtTurnEnd !== true;
+  s.canSetAgentMode = modeDevices.has(s) && settled ? true : undefined;
   viewers.sessionChanged(s);
   st.status.sessions = sessionCounts(st);
   st.status.serverTime = Date.now();
@@ -48,6 +83,8 @@ export function sessionCounts(st: State) {
 function runTurn(st: State, viewers: Viewers, s: Detail, promptId: string | null, text: string, source = "viewer"): void {
   const turnId = `trn_${ulid()}`;
   const mid = `msg_${ulid()}`;
+  // A kept mode pick goes to the runner before the prompt (files-api.md §10.9).
+  answerWish(st, viewers, s);
   changed(st, viewers, s, { state: "running", currentTurn: { turnId, startedAt: Date.now(), promptId }, lastActivityAt: Date.now() } as Partial<Detail>);
   emit(st, viewers, s.sessionId, "turn.started", `turn:${turnId}:start`, { turnId, promptId, source, prompt: [{ type: "text", text }] });
   if (source === "continuation") {
@@ -97,6 +134,12 @@ function moveToLaptop(st: State, viewers: Viewers, s: Detail): void {
   emit(st, viewers, s.sessionId, "handoff", `handoff:${epoch}`, { from, to: { deviceId: laptop, where: "laptop" }, epoch, reason: "bring_back", continued: turn !== null });
   const lease = s.lease ? { ...s.lease, holderDeviceId: laptop, epoch, status: "active", grantedAt: Date.now(), expiresAt: Date.now() + 60_000 } : null;
   changed(st, viewers, s, { state: "idle", where: "laptop", epoch, lease, lastHolderDeviceId: laptop, currentTurn: null, canSwitchToLaptop: undefined, switchAtTurnEnd: undefined } as Partial<Detail>);
+  // A pick made without the laptop's step-up does not follow the session there; the laptop applies any other.
+  const wish = perState(wishes, st).get(s.sessionId);
+  if (wish && !wish.laptopOk) {
+    perState(wishes, st).delete(s.sessionId);
+    changed(st, viewers, s, { wantedAgentModeId: undefined } as Partial<Detail>);
+  } else if (wish && lease) answerWish(st, viewers, s);
   if (!turn) return;
   const permission = asked ? " A permission request you made was cancelled; ask again if you still need it." : "";
   const text = `Lunafold moved this session from the cloud machine to your laptop while you were working, and your last turn was interrupted.${permission} Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly.`;
@@ -117,6 +160,37 @@ function endTurn(st: State, viewers: Viewers, s: Detail, turnId: string, stopRea
     s.queue = s.queue.slice(1);
     later(300, () => runTurn(st, viewers, s, next.promptId, next.content.map((b) => (b.type === "text" ? b.text : "")).join(" ")));
   }
+}
+
+/**
+ * The owner picks the agent's mode (files-api.md §10.9): the router keeps the pick as `wantedAgentModeId` until an
+ * agent runs in it. A device that holds the session applies it at once; with none, the next turn takes it first.
+ */
+function wantMode(st: State, viewers: Viewers, s: Detail, mode: string, laptopOk: boolean): void {
+  perState(wishes, st).set(s.sessionId, { mode, laptopOk });
+  changed(st, viewers, s, { wantedAgentModeId: mode === s.agentModeId ? undefined : mode } as Partial<Detail>);
+  if (s.lease !== null) later(300, () => answerWish(st, viewers, s));
+}
+
+/**
+ * The holder's answer to the kept pick: the agent's `current_mode_update` record, then the ack that sets `agentModeId`.
+ * A refusal is a canonical notice titled `Mode not changed` with the reason, and the mode stays as it was.
+ */
+function answerWish(st: State, viewers: Viewers, s: Detail): void {
+  const wish = perState(wishes, st).get(s.sessionId);
+  if (!wish || !st.sessions.has(s.sessionId)) return;
+  perState(wishes, st).delete(s.sessionId);
+  const record = (key: string, update: Record<string, unknown>) =>
+    emit(st, viewers, s.sessionId, "acp.update", `${key}:${ulid().toLowerCase()}`, { update, source: "runner", promptId: null, recordUuid: null, truncated: null });
+  const reason = perState(refusals, st).get(s.sessionId);
+  if (reason !== undefined) {
+    perState(refusals, st).delete(s.sessionId);
+    record("notice", { sessionUpdate: "notice", severity: "warning", title: MODE_NOT_CHANGED_TITLE, description: reason });
+    changed(st, viewers, s, { wantedAgentModeId: undefined } as Partial<Detail>);
+    return;
+  }
+  if (wish.mode !== s.agentModeId) record("mode", { sessionUpdate: "current_mode_update", currentModeId: wish.mode });
+  changed(st, viewers, s, { agentModeId: wish.mode, agentModes: s.agentModes ? { ...s.agentModes, currentModeId: wish.mode } : s.agentModes, wantedAgentModeId: undefined } as Partial<Detail>);
 }
 
 interface Schema {
@@ -328,6 +402,21 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     const retryable = s.state === "error" || (s.state === "paused" && OWNER_RETRY_REASONS.has(s.pausedReason ?? ""));
     if (!retryable) fail(409, "invalid_state", { state: s.state });
     changed(st, viewers, s, { state: "idle", errorReason: null, pausedReason: null, errorMessage: undefined } as Partial<Detail>);
+    return ok({ session: summary(s) }, 202);
+  }
+  if (sub === "agent-mode" && r.method === "POST") {
+    // files-api.md §10.9 (D-143), checked in the router's order: the body, the agent's modes, the session, the step-up.
+    const raw = body.agentModeId;
+    if (typeof raw !== "string" || raw.length < 1 || raw.length > 64) fail(422, "invalid_request", { field: "agentModeId", reason: "format" });
+    const mode = raw as string;
+    const offered = (s.agentModes?.availableModes ?? []).map((m) => m.id);
+    if (offered.length > 0 && !offered.includes(mode)) fail(422, "invalid_request", { field: "agentModeId", reason: "not_offered" });
+    if (s.canSetAgentMode !== true) fail(409, "invalid_state", { state: s.state });
+    // A mode that approves by itself is a standing allow: on the laptop it needs the step-up of an allow answer there.
+    const asksFirst = (ASK_FIRST_AGENT_MODES as readonly string[]).includes(mode);
+    if (runsOnLaptop(st, s) && !asksFirst) requireApproveStepUp(ws);
+    const laptopOk = asksFirst || (ws?.stepUpAt != null && Date.now() - ws.stepUpAt <= D.stepUpApproveMaxAgeMs);
+    wantMode(st, viewers, s, mode, laptopOk);
     return ok({ session: summary(s) }, 202);
   }
   if (sub === "resume" && r.method === "POST") {

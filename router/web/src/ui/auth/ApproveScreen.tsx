@@ -1,4 +1,5 @@
-import { useState } from "preact/hooks";
+import { useState } from "react";
+import { Check } from "lucide-react";
 import { describeError, isApiError } from "../../api/errors.ts";
 import { authApi, statusApi } from "../../api/routes.ts";
 import { normalizeUserCode, parseApproveId } from "../../auth/links.ts";
@@ -6,7 +7,8 @@ import { StepUpCancelled, withStepUp } from "../../auth/stepUp.ts";
 import { serverClock } from "../../lib/clock.ts";
 import { relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
-import { Icon, Spinner, TopBar, useAsync } from "../kit.tsx";
+import { Button, buttonClass, Field, Input, Notice, Spinner, useAsync } from "../kit.tsx";
+import { AuthHeader, AuthLayout } from "./AuthLayout.tsx";
 
 // Admin-token approval (auth.md §4.1): the page shows what the request is for (purpose, device, expiry) when the router
 // lets the web read it, and the owner compares the code printed by the CLI by typing it; the router never shows the
@@ -42,7 +44,7 @@ export async function loadApproveDetails(id: string): Promise<ApproveDetails | n
 function RequestDetails({ d }: { d: ApproveDetails }) {
   const now = serverClock.now();
   return (
-    <dl class="kv" aria-label="Request details" style={{ marginBottom: "12px" }}>
+    <dl aria-label="Request details" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-2xl border bg-muted/60 px-4 py-3 text-sm leading-5 [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-muted-foreground">
       <dt>Command</dt>
       <dd>
         <RemoteText text={d.purpose} />
@@ -78,7 +80,7 @@ export function ApproveScreen() {
   };
 
   const approve = async () => {
-    if (!id || !normalized) return;
+    if (!id || !normalized || busy) return;
     setBusy("approve");
     setMessage(null);
     try {
@@ -92,7 +94,7 @@ export function ApproveScreen() {
   };
 
   const deny = async () => {
-    if (!id) return;
+    if (!id || busy) return;
     setBusy("deny");
     setMessage(null);
     try {
@@ -106,65 +108,58 @@ export function ApproveScreen() {
   };
 
   return (
-    <main class="screen">
-      <TopBar title="Approve laptop request" />
-      <div class="content">
-        <div class="center-col">
-          {!id ? (
-            <div class="banner error" role="alert">
-              This approval link is not valid. Open the exact link your terminal printed.
-            </div>
-          ) : outcome ? (
-            <div class={outcome.kind === "approved" ? "banner info" : "banner"} role="status">
-              <strong>{outcome.kind === "approved" ? "Approved." : "Denied."}</strong>{" "}
-              {outcome.kind === "approved" ? "Return to your terminal; the command continues on its own." : "The command on your laptop will stop."}
-              <div class="actions">
-                <a class="btn small" href="/#/">
-                  Open Lunafold
-                </a>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div class="card">
-                <p style={{ marginTop: 0 }}>
-                  A <code>lunafold</code> command on your laptop asks for owner rights for a short time. Approve only if you just ran it.
-                </p>
-                {details.data ? <RequestDetails d={details.data} /> : null}
-                <label class="field">
-                  <span>Code shown in your terminal</span>
-                  <input
-                    value={code}
-                    onInput={(e) => setCode(e.currentTarget.value)}
-                    placeholder="ABCD-EFGH"
-                    autoCapitalize="characters"
-                    autoComplete="one-time-code"
-                    spellcheck={false}
-                    inputMode="text"
-                    maxLength={11}
-                  />
-                  <div class="hint">8 letters and digits. Approving asks for your passkey.</div>
-                </label>
-                <div class="row-actions">
-                  <button class="btn primary" onClick={() => void approve()} disabled={!normalized || busy !== null}>
-                    {busy === "approve" ? <Spinner label="Approving" /> : <Icon name="check" size={18} />}
-                    Approve
-                  </button>
-                  <button class="btn danger" onClick={() => void deny()} disabled={busy !== null}>
-                    {busy === "deny" ? <Spinner label="Denying" /> : null}
-                    Deny
-                  </button>
-                </div>
-              </div>
-              {message ? (
-                <div class="banner error" role="alert">
-                  {message}
-                </div>
-              ) : null}
-            </>
-          )}
-        </div>
-      </div>
-    </main>
+    <AuthLayout>
+      <AuthHeader title="Approve laptop request" logo={48} />
+      {!id ? (
+        <Notice tone="error" role="alert">
+          This approval link is not valid. Open the exact link your terminal printed.
+        </Notice>
+      ) : outcome ? (
+        <Notice tone={outcome.kind === "approved" ? "info" : "warn"} role="status">
+          <strong className="font-semibold">{outcome.kind === "approved" ? "Approved." : "Denied."}</strong>{" "}
+          {outcome.kind === "approved" ? "Return to your terminal; the command continues on its own." : "The command on your laptop will stop."}
+          <div className="mt-2.5">
+            <a className={buttonClass({ variant: "outline", size: "sm" })} href="/#/">
+              Open Lunafold
+            </a>
+          </div>
+        </Notice>
+      ) : (
+        <>
+          <p className="text-center text-[15px] leading-6 text-balance [&_code]:rounded-md [&_code]:bg-muted [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[13px] [&_code]:whitespace-nowrap">
+            A <code>lunafold</code> command on your laptop asks for owner rights for a short time. Approve only if you just ran it.
+          </p>
+          {details.data ? <RequestDetails d={details.data} /> : null}
+          <Field label="Code shown in your terminal" hint="8 letters and digits. Approving asks for your passkey.">
+            <Input
+              value={code}
+              onChange={(e) => setCode(e.currentTarget.value)}
+              placeholder="ABCD-EFGH"
+              autoCapitalize="characters"
+              autoComplete="one-time-code"
+              spellCheck={false}
+              inputMode="text"
+              maxLength={11}
+              className="font-mono tracking-[0.12em] md:text-base"
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-2">
+            <Button onClick={() => void approve()} busy={busy === "approve"} disabled={!normalized || busy === "deny"}>
+              {busy === "approve" ? <Spinner label="Approving" /> : <Check aria-hidden="true" className="size-[18px]" />}
+              Approve
+            </Button>
+            <Button variant="danger" onClick={() => void deny()} busy={busy === "deny"} disabled={busy === "approve"}>
+              {busy === "deny" ? <Spinner label="Denying" /> : null}
+              Deny
+            </Button>
+          </div>
+          {message ? (
+            <Notice tone="error" role="alert">
+              {message}
+            </Notice>
+          ) : null}
+        </>
+      )}
+    </AuthLayout>
   );
 }
