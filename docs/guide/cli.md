@@ -1,118 +1,115 @@
 # Commands
 
-> **Status.** Early version: every command marked "Early version" is in the code on `main` (0.1.3, for Macs, built from source), and setup's commands run from a checkout. Beta: setup from npm as `npx lunafold` is planned, and `npx lunafold join`, `lunafold add`, `lunafold machines` and `lunafold use` are planned and are not in the code.
+> **Status.** Works today in the early version. The beta adds `join`, `add`, `machines`, `use`, `ports` and
+> `link`.
 
-This page lists every Lunafold command, says what each one does, and marks each one as early version or beta.
+Most days you need four commands: `lunafold claude`, `lunafold status`, `lunafold mode` and `lunafold bring-back`.
+Setup installs `lunafold` in `~/.lunafold/bin` on your computer, and the same program runs on your server.
 
-Lunafold has two programs. **Setup** is the npm package `lunafold`. **The `lunafold` program** is what setup
-installs in `~/.lunafold/bin` on your computer, and the same program runs inside the container on a server.
+## How to read a command
 
-The names on this page: a computer is a machine you work at, a server is a Linux machine with Docker that you
-connected, and a machine is either. The hub is the part of Lunafold that runs in your own Cloudflare account. A
-workspace is a linked folder with its conversation and context. Command output uses the code's words: "router" for
-the hub, "space" for a workspace, "laptop" for a computer, "cloud machine" for a server, "device" for a machine.
-
-Both programs exit with 0 on success, 1 on failure and 2 on wrong usage. `lunafold claude` exits with Claude Code's
-own exit code.
-
-## Setup
-
-In the beta you run setup as `npx lunafold <command>`. Until then the package on npm (0.0.1) only holds the name:
-`npx lunafold` prints a short notice and changes nothing. With no arguments, `--help` or `--version` it exits with 0,
-and with a real command such as `init` it exits with 1. In the early version you run setup from a checkout, and every
-`init` keeps `--dev "$PWD"` ([setup](setup.md)):
-
-```sh
-# early version, from a checkout
-node setup/dist/cli.js init --dev "$PWD"
-# beta: until then this prints a short notice and changes nothing
-npx lunafold init
-```
-
-| Command of setup | What it does | Works |
-| --- | --- | --- |
-| `init` | Sets up this computer: signs in to Cloudflare, creates the hub, links your folder and installs the `lunafold` program. Running it again is safe. | Early version, from a checkout, on a Mac. Beta: from npm, four questions, also Linux and WSL2 |
-| `init --recover` | Takes your install back after you lost every passkey or suspect a takeover. Every earlier token, web session and app password stops working. | Early version, from a checkout |
-| `init --adapter` | Installs or repairs only Claude's ACP adapter on this computer. | Early version, from a checkout |
-| `uninstall` | Removes Lunafold from this computer. With `--purge` it also removes the rest of `~/.lunafold`. | Early version, from a checkout: this computer only. Beta: the hub, the bucket and the server's container too |
-| `join` | Pairs another computer and downloads a workspace ([computers](computers.md)). | Beta |
-| `--help`, `--version` | Prints the usage, or the version. | Early version, from a checkout |
-
-The options of `init` in the early version:
-
-| Option | Meaning |
-| --- | --- |
-| `--folder <path>`, `--space-name <name>`, `--device-name <name>` | The folder to link, the workspace's name and this computer's name. Defaults: the current folder, the folder's name and the host name. |
-| `--dry-run` | Print every step and change nothing. |
-| `--plan free` or `--plan paid`, `--account-id <id>`, `--worker-name <name>`, `--domain <host>` | Your Cloudflare Workers plan, the account to use when you have several, the name of the hub's Worker (default `lunafold`), and a custom domain of yours for the hub. |
-| `--storage r2` or `--storage s3` | Reach R2 through the Worker's binding (default) or through R2's S3 API. |
-| `--machine own`, `--machine none` or `--machine fly` | Your own server, no server, or a machine at Fly.io (being switched off, with `--fly-plan` and `--region`). |
-| `--own-host <user@host>` or `--own-one-liner` | Install on your server over SSH (an alias from `~/.ssh/config` works too), or print what to run on the server. |
-| `--no-modify-path` | Leave your shell profile alone. Setup prints the line that puts `lunafold` on your `PATH`. |
-| `--dev <repo>`, `--image <ref>` | Build the `lunafold` program from the checkout at `<repo>`, and name the server image, which works only with `--dev` ([development](development.md)). |
+- **`<sessionId>`, `<name>`:** a placeholder. Type your own value, without the angle brackets.
+- **`user@host`:** your server's SSH address, such as `root@203.0.113.7`.
+- **`--json`:** JSON output for a script or an agent, from `status`, `sessions`, `doctor`, `machine` and `version`.
+- **Words in the output,** such as `router` for your hub: [Fix a problem](troubleshooting.md) explains them.
+- **Exit codes:** 0 on success, 1 on failure, 2 on wrong usage. The exceptions: `lunafold claude` passes on Claude
+  Code's own exit code, and `lunafold daemon` exits with 3 when another one already runs.
 
 ## Every day
 
-| Command | What it does | Works |
-| --- | --- | --- |
-| `lunafold status` | Shows the connection to the hub, the mode, whether this computer is awake, each workspace's sync state with its pending uploads and downloads, and changes that wait for your confirmation. A known gap: the sync state can read `idle (0 up, 0 down)` while files still move or while syncing is paused ([troubleshooting](troubleshooting.md#read-lunafold-status)). `--watch` prints again at a change, but not yet at a change of the sync state alone. `--json` prints JSON. | Early version |
-| `lunafold mode` | Prints the mode. `lunafold mode auto`, `lunafold mode laptop` and `lunafold mode cloud` set it. Auto runs sessions on your computer while it is awake and on your server while it sleeps. Laptop always uses your computer, and Cloud always uses your server ([modes](modes.md)). | Early version |
-| `lunafold sessions` | Lists your sessions: id, state, where each one runs (`laptop`, `cloud` or `none`) and title. `--json` prints JSON. | Early version |
-| `lunafold claude` | Runs Claude Code in this terminal so that a handoff can stop it and resume it cleanly. Arguments go to Claude Code. `lunafold claude --resume <sessionId>` continues a session here. | Early version |
-| `lunafold bring-back <sessionId>` | Switches a session from your server to this computer when its reply ends. With `--now` the reply stops on the server and continues here. | Early version |
-| `lunafold doctor` | Checks the install on this computer: settings, token, Claude Code and its sign-in, the hooks, Claude's ACP adapter, Node.js, the background service and the hub. It prints a fix for each failed check and exits with 1 when a check fails with an error. `--json` prints JSON. In the beta it also checks your server. | Early version |
-| `lunafold version`, `lunafold help` | Prints the version (`--json` prints JSON), or the list of commands. | Early version |
+| Command | What it does |
+| --- | --- |
+| `lunafold claude` | Starts Claude Code in this terminal, with `claude`'s arguments. Lunafold can then stop and resume it when the session moves |
+| `lunafold claude --resume <sessionId>` | Opens a session in this terminal. If it runs on your server, Lunafold asks to switch it here |
+| `lunafold status` | Shows the hub connection, the mode, the sync state of each workspace, and held deletes. `--watch` prints it at each change |
+| `lunafold mode` | Prints the mode. `lunafold mode auto`, `lunafold mode laptop` or `lunafold mode cloud` sets it |
+| `lunafold sessions` | Lists your sessions: id, state, where each one runs (`laptop`, `cloud` or `none`), and title |
+| `lunafold bring-back <sessionId>` | Moves a session from your server to this computer when its reply ends. `--now` moves it at once |
+| `lunafold doctor` | Checks the setup of this computer, and prints a fix under each failed check. It exits with 1 on an error |
+| `lunafold version`, `lunafold help` | Prints the version, or the list of commands |
+
+A workspace is the folder that you linked. Its sync state can read `idle (0 up, 0 down)` while files still move, or
+while syncing is paused. To check a file, open it in the web app: it shows what your hub holds.
 
 ## Sync and safety
 
-Lunafold syncs by itself: workspace files, the conversation, your `CLAUDE.md` files and Claude's context. The
-`lunafold sync` commands act on workspace files, which include a project's `CLAUDE.md` files.
+Lunafold syncs by itself: your files, your `CLAUDE.md` files, the conversation and Claude's context. These commands
+act on the files of your workspace.
 
-| Command | What it does | Works |
-| --- | --- | --- |
-| `lunafold sync flush` | Uploads every pending change to workspace files, now. | Early version |
-| `lunafold sync pause`, `lunafold sync resume` | Pauses or resumes the syncing of workspace files on this computer. Add a workspace id, which `lunafold status` shows, to act on one workspace only. A known gap: nothing shows a pause, `lunafold status` still reads `idle`, and a restart of the background service ends the pause. | Early version |
-| `lunafold sync rescan` | Scans the folders again, now. Add a workspace id to scan one workspace only. | Early version |
-| `lunafold sync confirm <confirmationId>` | Applies changes that Lunafold holds back, such as a mass delete, after you approve in the web app. `lunafold status` shows the id. | Early version |
-| `lunafold sync reject <confirmationId>` | Drops the held changes. The files come back. | Early version |
-| `lunafold review` | Lists changes that a server made to protected files, and asks you to accept or reject each change. Protected files can make tools run code or change how the agent behaves, for example `.claude/` and `.mcp.json` ([security](security.md)). Without a terminal, use `lunafold review accept <namespace> <path>` or `lunafold review reject <namespace> <path>`. | Early version |
-| `lunafold spaces allow-secret <space> <pattern>` | Lets files sync that Lunafold skips because they look like secrets. `<space>` is the workspace's name and `<pattern>` is one `.gitignore` line. The command lists the matching files and asks first. `--yes` answers yes. | Early version |
+| Command | What it does |
+| --- | --- |
+| `lunafold sync flush` | Uploads every pending change now |
+| `lunafold sync pause`, `lunafold sync resume` | Stops syncing files here, then starts again. A restart of Lunafold's service also ends a pause, and nothing shows a pause |
+| `lunafold sync rescan` | Scans the folders again now |
+| `lunafold sync confirm <confirmationId>` | Applies a held delete, after you approve it with your passkey |
+| `lunafold sync reject <confirmationId>` | Drops a held delete, and the files come back |
+| `lunafold review` | Lists the changes a server made to protected files, and asks you to accept or reject each one |
+| `lunafold spaces allow-secret <workspace> <pattern>` | Lets files sync that look like secrets. `<pattern>` is one `.gitignore` line. It lists the matches and asks; `--yes` answers yes |
 
-## Machines
+- **A held delete** is a delete of more than 50 files, and of more than 30% of the workspace, within 10 minutes. Its
+  confirmation id is in `lunafold status`. Unanswered for 7 days, the delete is dropped, and the files come back.
+- **A workspace's id** is in `lunafold status`. Add it to `pause`, `resume` or `rescan` for that workspace only,
+  and use it or the workspace's name as `<workspace>`.
+- **Protected files,** such as `.claude/` and `.mcp.json`, can make tools run code. From a script, answer one change
+  with `lunafold review accept <namespace> <path>` or `lunafold review reject <namespace> <path>`. `<namespace>` and
+  `<path>` are the first two columns that `lunafold review` prints.
 
-| Command | What it does | Works |
-| --- | --- | --- |
-| `lunafold machine` | Shows your server: its state, the Claude Code version there and today's API cost. The run time it prints stays at 0 for a server you connected, because that run time is not counted. `--json` prints JSON. | Early version |
-| `lunafold machine start`, `lunafold machine stop`, `lunafold machine size` | Only for a machine that the early version created at Fly.io, a path that is being switched off. For your own server these commands answer that the server is always on and has no sizes. | Early version, being switched off |
-| `lunafold devices` | Lists your machines: id, kind (`laptop` or `machine`), name and presence. | Early version |
-| `lunafold devices revoke <deviceId>` | Ends a machine's access, after you approve in the web app. | Early version |
-| `lunafold agent auth set --ssh <user@host>` | Sets Claude's sign-in on your server over SSH. The command asks for the key at a prompt. With `--now` the container restarts with the new key, which needs Docker Compose on the server. Without `--now` the server uses the key from its next restart. `--dir <dir>` names the folder on the server that holds `machine.env`, when that folder is not `~/.lunafold`. The form with `--app` and `--machine` is for Fly.io and is being switched off. | Early version |
-| `lunafold add user@host` | Connects a server over SSH with your SSH keys ([machines](machines.md)). | Beta |
-| `lunafold machines` | Lists your servers with name, CPU, memory, disk, GPU and state. Pause and resume are planned for the web app and the terminal, and the plan names no command for them yet. | Beta |
-| `lunafold use <name>` | Picks a server, for one session or as the default. | Beta |
+## Your server and your machines
 
-## Commands that Lunafold runs itself
+| Command | What it does |
+| --- | --- |
+| `lunafold machine` | Shows your server: its state, the Claude Code version there, and today's API cost |
+| `lunafold devices` | Lists your machines: id, kind (`laptop` or `machine`), name, and `online`, `sleeping` or `offline` |
+| `lunafold devices revoke <deviceId>` | Ends a machine's access, after you approve it with your passkey |
+| `lunafold agent auth set --ssh user@host` | Sets Claude's sign-in on your server over SSH, and asks for the key. `--now` also restarts the server's container |
 
-You rarely type these. Setup, the background service and Claude Code's hooks run them.
+`--now` needs Docker's Compose plugin on the server. Without `--now` or without Compose, the server uses the new key
+from its next restart. Add `--dir <dir>` when the server keeps `machine.env` outside `~/.lunafold`. To approve
+`lunafold devices revoke` or `lunafold sync confirm`, open the link it prints in the web app. Type the code it
+prints, and confirm with your passkey. That approval covers one command.
 
-| Command | What it does | Works |
-| --- | --- | --- |
-| `lunafold daemon` | The background service on your computer. Setup makes it start at login. `lunafold daemon stop` uploads pending changes and stops it. Like a lid close, the stop gives running sessions up: in Auto mode a running reply continues on your server. | Early version |
-| `lunafold runner` | The service inside the container on a server. `lunafold runner health` reports whether that service is healthy. | Early version |
-| `lunafold hooks install`, `lunafold hooks uninstall` | Adds or removes Lunafold's hooks in Claude Code's settings. | Early version |
-| `lunafold hook <Event>` | Called by those hooks. When Lunafold itself fails or cannot ask the hub, the hook exits with 0 and Claude Code goes on. That is why a plain `claude` can go on for a while after its session moved ([reliability](reliability.md#known-gaps)). The hook blocks a prompt on purpose when the session runs on another machine or the mode is Cloud. | Early version |
-| `lunafold keychain set device-token` | Stores this computer's token in the Keychain. The command reads the token from standard input. | Early version |
-| `lunafold setup` | Runs setup of the same version from npm, as `npx lunafold@<version> init`. A build from source refuses this command and tells you to run setup from the repository. | Beta |
-| `lunafold tray` | Shows a menu bar item on a Mac. Only release builds and `make binaries` builds have it. The build that setup makes from a checkout answers that it was built without the tray. Setup does not start it. | Early version, in a `make binaries` build |
+## Setup, from your copy of the repository
 
-## Commands that ask for your approval
+Today you run setup in your copy of the Lunafold repository. Keep `--dev "$PWD"` on every `init`: it builds
+`lunafold` from your copy. [Try the early version](early-version.md) has every step.
 
-`lunafold devices revoke`, `lunafold sync confirm`, `lunafold machine start`, `lunafold machine stop` and a resize
-with `lunafold machine size` change things that only you may change. Each one prints a link and a code. Open the
-link in the web app where you are signed in, type the code and approve with your passkey. The approval covers that
-one command.
+| Command | What it does |
+| --- | --- |
+| `node setup/dist/cli.js init --dev "$PWD"` | Sets up this computer, with `--folder <folder>` and `--machine none` or `--machine own`. Running it again is safe: it continues where it stopped |
+| `node setup/dist/cli.js init --dev "$PWD" --recover` | After you lost every passkey. Every earlier sign-in stops working, and your files stay |
+| `node setup/dist/cli.js init --dev "$PWD" --adapter` | Reinstalls only the adapter that runs Claude |
+| `node setup/dist/cli.js uninstall` | Removes Lunafold from this computer. `--purge` also removes the rest of `~/.lunafold` |
+| `node setup/dist/cli.js --help` | Lists every option, such as `--dry-run`, which changes nothing, and `--worker-name`, `--domain` and `--no-modify-path`. `--version` prints setup's version |
+
+## In the beta
+
+| Command | What it does |
+| --- | --- |
+| `npx lunafold init` | Installs Lunafold with one command |
+| `npx lunafold join <hub-address>` | Adds another computer. Your phone shows this command under Settings, "Add a computer" |
+| `lunafold add user@host` | Connects a server over SSH, with your SSH keys |
+| `lunafold machines` | Lists your machines with their name, CPU, memory, disk, GPU and state |
+| `lunafold use <name>` | Chooses a server, for one session or as the default |
+| `lunafold ports` | Lists the ports that Claude's programs listen on. `lunafold ports open 3000` opens one at `localhost:3000` on your computer |
+| `lunafold link` | Links one more folder, which can hold many projects |
+
+`lunafold doctor` also checks your server. You pause, stop and start a server too: see
+[Manage your servers (beta)](manage-servers.md).
+
+## Details
+
+You rarely type these: setup, Lunafold's service and Claude Code's hooks run them.
+
+| Command | What it does |
+| --- | --- |
+| `lunafold daemon` | Lunafold's background service on your computer. It starts when you log in |
+| `lunafold daemon start` | Starts the service when it does not run. With `--quiet`, it prints only a failure |
+| `lunafold daemon stop` | Uploads pending changes and stops the service. Running sessions move, as when you close the lid |
+| `lunafold runner` | The service in your server's container. `lunafold runner health` prints `healthy`, or `unhealthy:` and why |
+| `lunafold hooks install` | Adds Lunafold's hooks to Claude Code's settings. `lunafold hooks uninstall` removes them |
+| `lunafold setup`, `lunafold tray` | Not available in a build from source |
 
 ## Next
 
-- [Setup](setup.md): what setup asks and what setup creates.
-- [Modes](modes.md): what `lunafold mode` changes.
+- [Fix a problem](troubleshooting.md): what to check when something does not work.
+- [For coding agents](for-coding-agents.md): which commands an agent may run.

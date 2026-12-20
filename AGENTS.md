@@ -103,8 +103,10 @@ make docs-check   # writes nothing; fails on a stale file, a broken link or a br
 python3 -m http.server 18781 --bind 127.0.0.1 --directory site   # to look at the pages on this machine
 ```
 
-The two targets run `node tools/docs/build.mjs` and `node tools/docs/build.mjs --check`. The check knows these
-writing rules: the status line, the length of a page and of a code line, the em dash, the banned words and emoji.
+The two targets run `node tools/docs/build.mjs` and `node tools/docs/build.mjs --check`. The check knows the writing
+rules that a script can count: the status line's form and length, the title of a planned page, the first sentence,
+the length of a sentence, a table cell, a page and a code line, a code block's language and its `# beta` line, the
+closing `## Next`, the em dash, the banned words and emoji.
 
 The page shell is `tools/docs/template.html`, with `docs.css`, `docs.js` and `llms-head.md` (the top of `llms.txt`)
 beside it. `site/` has no `package.json` and stays a folder of plain static files: the host deploys it as it is. Only
@@ -112,22 +114,48 @@ the host knows the clean address `/docs/<name>`: on this machine, open `http://1
 
 ## Writing rules for docs
 
-- **Reader.** A developer who uses Claude Code and has five minutes, and a coding agent that reads the Markdown
-  alone. Nothing depends on a picture. Every command is complete and in a fenced block with its language. A comment
-  stands on its own line above its command, and a code line has at most 80 characters. An early-version command
-  never starts with `npx lunafold`: setup runs from a checkout as `node setup/dist/cli.js`, because the package on
-  npm only holds the name until the beta.
+- **Reader.** A developer who uses Claude Code, has five minutes and may read English as a second language, and a
+  coding agent that reads the Markdown alone. Nothing depends on a picture, and no page shows the web app, which is
+  being redesigned.
+- **Plain English.** One idea per sentence: about 15 words, never more than 30. Common words, "you", the active voice
+  and the present tense. Explain a word in a few words where a page first uses it, such as "a passkey: your face,
+  your fingerprint or your screen lock". Say what to do rather than what to avoid, and never use a double negative.
+  Headings in sentence case.
 - **Names.** A computer is a machine you work at: a Mac, a Linux PC, or a Windows PC through WSL2. A server is a Linux
   machine with Docker that you connected. A machine is either. The hub runs in your own Cloudflare account. A
-  workspace is a linked folder with its conversation and context. A session is one conversation with the agent. A
-  handoff is a session moving to another machine. The same thing has the same name on every page.
-- **Status.** Right under the title, one line: `> **Status.** Early version: ... Beta: ...`. A planned thing carries
-  "(beta)" or "in the beta" and is never written as if it worked.
-- **Facts.** Never invent a command, a flag, a number or a limit: each comes from the code, the contracts or the plan.
-- **Shape.** The first sentence says what the page answers. Plain words, short sentences, "you", sentence case
-  headings, one idea per paragraph, a table where things are compared, about 120 lines at most. The page ends with
-  `## Next` and one or two links. Links between guide pages are relative, such as `setup.md`.
+  workspace is a linked folder with its conversation and context. A project is a git repository, or a folder where a
+  session ran, inside a workspace (beta). A session is one conversation with the agent. A handoff is a session moving
+  to another machine. The early version is the code on `main` today, and the beta is the release planned for early
+  2027. The same thing has the same name on every page. The code's words (router, space, laptop, cloud machine,
+  device, lease) appear only inside a command, in what a command prints, or on a button such as Switch to laptop.
+- **One task per page.** 40 to 90 lines, 120 at most. The first sentence says what the reader gets, and never talks
+  about the page ("This page ..."): the site shows it as the page's summary. Where the reader acts, write numbered
+  steps, one action each, with its command in a block. Use a table only to compare things, with cells of 25 words at
+  most; longer text becomes a list. The page ends with `## Next` and one or two links. Links between guide pages are
+  relative, such as `setup.md`, and point to a page rather than to one of its headings.
+- **Leave out** what the reader never acts on: timers, protocols, storage parts, file formats, internal names, test
+  methods and reviews. Keep a number when it changes what the reader does, such as the 30 days of file history. A
+  detail that few readers need goes under `## Details`, just before `## Next`.
+- **Status.** Right under the title, one status line of at most 25 words, in one of two forms:
+  `> **Status.** Works today in the early version. The beta adds <a few words>.` or
+  `> **Status.** Planned for the beta, early 2027. Today: <the way today>.`
+- **Today and the beta.** A planned thing is never written as if it worked. It is marked in these places, and
+  everything else on a page works today: a page title, a heading or a row of the map that ends with "(beta)", with
+  "Planned for the beta" in a planned page's status line; a heading, a table column or the start of a sentence that
+  says "In the beta"; a code block whose first line is a comment `# beta: ...`. `for-coding-agents.md` and
+  `tools/docs/llms-head.md` give the same list. On a page that works today, the planned things go into one section,
+  `## In the beta`, near the end. On a planned page, today's way goes into one section, `## Today`. Never mix the two
+  in one sentence, one table cell or one code block. The steps that only the early version needs are on one page,
+  `early-version.md`.
+- **Commands.** Every command is complete, in a fenced block with its language. A comment stands on its own line
+  above its command. A code line has at most 80 characters; a phone shows about 35, so keep lines short. A code block
+  in a planned part starts with a comment line `# beta: ...`. An early-version command never starts with
+  `npx lunafold`: setup runs from a checkout as `node setup/dist/cli.js`, because the package on npm only holds the
+  name until the beta.
+- **Facts.** Never invent a command, a flag, a number or a limit: each comes from the code, the contracts or the plan
+  in `docs/LAUNCH.md`. The guide agrees with `README.md` and promises nothing that it does not: it names no agent but
+  Claude Code, and describes Windows only as "a Windows PC through WSL2".
 - **Always.** Explain in place, link only for more detail, and prefer short over complete. Where syncing is
   described, say that `CLAUDE.md` files and Claude's context are synced too.
-- **Never.** An em dash, the words "self-hosted", "GPU server" or "experimental", an emoji, or a picture of the web
-  app, which is being redesigned.
+- **Never.** An em dash, the words "self-hosted", "GPU server" or "experimental", the names Fly and Fly.io, an emoji,
+  or a picture of the web app. Never edit a generated file: change the guide or `tools/docs/`, then run `make docs`.

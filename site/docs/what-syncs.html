@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>What syncs | Lunafold docs</title>
-  <meta name="description" content="This page answers which files Lunafold copies between your machines, in which direction, and which files never leave a machine.">
+  <meta name="description" content="Lunafold syncs your whole linked folder both ways, uncommitted work and .git included, with your CLAUDE.md files and Claude's context.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="What syncs | Lunafold docs">
-  <meta property="og:description" content="This page answers which files Lunafold copies between your machines, in which direction, and which files never leave a machine.">
+  <meta property="og:description" content="Lunafold syncs your whole linked folder both ways, uncommitted work and .git included, with your CLAUDE.md files and Claude's context.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/what-syncs">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/what-syncs">
@@ -62,21 +62,45 @@
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
-            <li><a href="/docs/setup">Setup</a></li>
-            <li><a href="/docs/machines">Machines</a></li>
-            <li><a href="/docs/computers">Computers</a></li>
-            <li><a href="/docs/cli">Commands</a></li>
+          </ul>
+          <p class="docs-label">Start here</p>
+          <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/early-version">Try the early version</a></li>
+          </ul>
+          <p class="docs-label">Set up</p>
+          <ul>
+            <li><a href="/docs/machines">Connect a server</a></li>
+            <li><a href="/docs/setup">Install (beta)</a></li>
+            <li><a href="/docs/computers">Add another computer (beta)</a></li>
+          </ul>
+          <p class="docs-label">Use it</p>
+          <ul>
+            <li><a href="/docs/handoff">Close the lid and come back</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
+            <li><a href="/docs/modes">Choose where sessions run</a></li>
+            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
+            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+          </ul>
+          <p class="docs-label">Good to know</p>
+          <ul>
             <li><a href="/docs/what-syncs" aria-current="page">What syncs</a></li>
-            <li><a href="/docs/modes">Modes</a></li>
-            <li><a href="/docs/access">Access</a></li>
-            <li><a href="/docs/reliability">Reliability</a></li>
+            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/hosting">Costs and limits</a></li>
-            <li><a href="/docs/development">Development</a></li>
-            <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
-            <li><a href="/docs/faq">FAQ</a></li>
+            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+          </ul>
+          <p class="docs-label">Help</p>
+          <ul>
+            <li><a href="/docs/troubleshooting">Fix a problem</a></li>
+            <li><a href="/docs/remove">Remove Lunafold</a></li>
+            <li><a href="/docs/faq">Questions</a></li>
+          </ul>
+          <p class="docs-label">Reference</p>
+          <ul>
+            <li><a href="/docs/cli">Commands</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
@@ -90,135 +114,128 @@
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="what-syncs">What syncs</h1>
 <blockquote>
-<p><strong>Status.</strong> Early version (0.1.3 for Macs, built from source): everything in the table on this page syncs between one Mac, your hub and one server, and the <code>.lunafoldignore</code> file and the command that allows a secret file work. Beta: the same sync between several computers and several servers, and large data files that stay where they are.</p>
+<p><strong>Status.</strong> Works today in the early version. The beta adds secrets for your servers, approved once.</p>
 </blockquote>
-<p>This page answers which files Lunafold copies between your machines, in which direction, and which files never
-leave a machine.</p>
-<p>Lunafold syncs more than your source code. Your <code>CLAUDE.md</code> files and Claude&#39;s context are synced too, so Claude
-picks the conversation up on another machine where it was last saved. Syncing runs all the time while a machine is
-connected, and changes you make offline sync when the machine reconnects.</p>
-<p>The names on this page: a workspace is a folder you linked with Lunafold. A computer is a machine you work at, and
-a server is a Linux machine with Docker that you connected. The hub is the part of Lunafold that runs in your own
-Cloudflare account and stores what is synced.</p>
-<h2 id="what-syncs-and-in-which-direction">What syncs, and in which direction <a class="docs-anchor" href="#what-syncs-and-in-which-direction" aria-label="Link to this heading">#</a></h2>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Direction</th><th>What</th><th>Details</th></tr>
-</thead>
-<tbody>
-<tr><td>Both ways</td><td data-label="What">Workspace files</td><td data-label="Details">Every file in the linked folder, uncommitted and untracked files too, and the <code>.git</code> folder with the repository&#39;s history. Empty folders, the executable bit and symlinks (kept as links, never followed) are kept.</td></tr>
-<tr><td>Both ways</td><td data-label="What">Project instructions</td><td data-label="Details"><code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, the <code>.claude/</code> folder and <code>.mcp.json</code> in the workspace. These files sync even when a <code>.gitignore</code> excludes them.</td></tr>
-<tr><td>Both ways</td><td data-label="What">The conversation</td><td data-label="Details">Every Claude Code session whose working folder is inside the workspace: the transcript with its compaction summaries, tool results and file checkpoints, then subagent and workflow files.</td></tr>
-<tr><td>Both ways</td><td data-label="What">Memory, plans and tasks</td><td data-label="Details">Claude&#39;s project memory, agent memory, plans and task lists.</td></tr>
-<tr><td>From your main computer to your other machines</td><td data-label="What">Your Claude Code setup</td><td data-label="Details">Your global <code>CLAUDE.md</code>, settings with secrets removed, rules, skills, slash commands, agents, output styles, workflows, plugins and MCP server configuration.</td></tr>
-<tr><td>From your main computer to your server</td><td data-label="What">Your tools</td><td data-label="Details">The list of your global npm packages, which the server installs, and your own script <code>~/<wbr>.lunafold/<wbr>machine-setup.sh</code>, which the server runs at every start.</td></tr>
-</tbody>
-</table>
-</div>
-<p>Your main computer is the one computer of the early version. Which computer is the main one when you have several is
-being decided for the beta. What Claude changes in its own setup files on a server stays on that server, and is
-replaced when your computer&#39;s copy changes.</p>
-<p>Sessions that you used in the last 14 days sync right away. An older session is listed, and its conversation
-uploads when the session is needed, as long as the computer that has the conversation is online.</p>
-<h2 id="what-is-skipped">What is skipped <a class="docs-anchor" href="#what-is-skipped" aria-label="Link to this heading">#</a></h2>
-<p>A skipped file stays on the machine where it is. Lunafold neither uploads nor downloads a skipped file.</p>
+<p>Lunafold syncs your whole linked folder both ways, uncommitted work and <code>.git</code> included, with your <code>CLAUDE.md</code> files
+and Claude&#39;s context. That folder is your workspace. Today it syncs between your Mac, your hub and your server, all
+the time while a machine is connected. Your hub is the part of Lunafold in your own Cloudflare account. Changes you
+make offline sync when the machine connects again.</p>
+<h2 id="both-ways">Both ways <a class="docs-anchor" href="#both-ways" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>Files your <code>.gitignore</code> excludes.</strong> Every <code>.gitignore</code> in the workspace counts, and so does <code>.git/info/exclude</code>.
-Your global gitignore does not count.</li>
-<li><strong>Caches and system files.</strong> For example <code>node_modules/</code>, <code>.venv/</code>, <code>venv/</code>, <code>__pycache__/</code>, <code>.next/cache/</code>,
+<li><strong>Your files.</strong> Every file in the folder, uncommitted and untracked files too, and the <code>.git</code> folder with its
+history. Empty folders, the executable bit and symlinks are kept, and a symlink is never followed.</li>
+<li><strong>Claude&#39;s project files:</strong> <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, the <code>.claude/</code> folder and <code>.mcp.json</code>, even when a
+<code>.gitignore</code> excludes them.</li>
+<li><strong>The conversation</strong> of every session that works in the workspace: its transcript, compaction summaries, tool
+results, file checkpoints, and subagent and workflow files.</li>
+<li><strong>Claude&#39;s context:</strong> project memory, agent memory, plans and task lists.</li>
+</ul>
+<h2 id="from-your-computer-to-your-server">From your computer to your server <a class="docs-anchor" href="#from-your-computer-to-your-server" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><strong>Your Claude Code setup:</strong> your global <code>CLAUDE.md</code>, settings with secrets removed, rules, skills, slash commands,
+agents, output styles, workflows, plugins and MCP server configuration.</li>
+<li><strong>Your tools.</strong> The server installs your global npm packages from their list. It also runs a script you can
+write, <code>~/.lunafold/machine-setup.sh</code>, at every start.</li>
+</ul>
+<p>When it sends your Claude Code setup to a server, Lunafold skips <code>.git</code> folders, Mac programs and files over 16 MiB.
+A warning names them. What Claude changes in its own setup on a server stays there, and is replaced when your
+computer&#39;s copy changes. Permission rules are the exception: see <a href="/docs/security">Security</a>.</p>
+<h2 id="what-is-skipped">What is skipped <a class="docs-anchor" href="#what-is-skipped" aria-label="Link to this heading">#</a></h2>
+<p>A skipped file stays on its machine: Lunafold neither uploads nor downloads it.</p>
+<ul>
+<li><strong>Files a <code>.gitignore</code> excludes,</strong> in any folder, and files in <code>.git/info/exclude</code>. Your global gitignore does
+not count.</li>
+<li><strong>Caches and system files,</strong> such as <code>node_modules/</code>, <code>.venv/</code>, <code>venv/</code>, <code>__pycache__/</code>, <code>.next/cache/</code>,
 <code>.DS_Store</code> and editor swap files.</li>
-<li><strong>Anything a <code>.lunafoldignore</code> file excludes.</strong> A <code>.lunafoldignore</code> file uses the syntax of <code>.gitignore</code> and can
-sit in any folder of the workspace. A line that starts with <code>!</code> syncs a file again that a <code>.gitignore</code> excluded.
-As in git, a file cannot be synced again while its parent folder is excluded.</li>
-<li><strong>A file larger than 5 GiB.</strong> Lunafold skips the file and shows a warning.</li>
-<li><strong>Datasets and model weights (beta).</strong> In the beta, large data files do not sync by default, and you allow a
-folder when you want its files synced.</li>
+<li><strong>Files a <code>.lunafoldignore</code> excludes.</strong> It has the syntax of <code>.gitignore</code>, in any folder. A line that starts with
+<code>!</code> syncs a file again that a <code>.gitignore</code> excluded, unless the file&#39;s folder is excluded.</li>
+<li><strong>A file larger than 5 GiB.</strong> Lunafold skips it and shows a warning.</li>
 </ul>
 <div class="docs-code">
 <div class="docs-code-bar"><span>gitignore</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-gitignore"># .lunafoldignore in the workspace root
-# Do not sync this folder:
+<pre tabindex="0"><code class="language-gitignore"># skip this folder
 data/raw/
-# Sync this file although a .gitignore line such as *.log excludes it:
+# sync this file again
 !notes.log
 </code></pre>
 </div>
-<p>Because caches are skipped, a server starts without your <code>node_modules/</code> or your virtual environment, and the
-project&#39;s dependencies have to be installed on the server again. In the beta, Claude can install what your project
-needs on a server, and the web app shows what is synced, what is skipped, and why.</p>
+<p>Because caches are skipped, a server starts without your <code>node_modules/</code> or your virtual environment. Install them
+there again, for example by asking Claude in a session on the server.</p>
 <h2 id="what-never-syncs">What never syncs <a class="docs-anchor" href="#what-never-syncs" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>Logins.</strong> Each machine keeps its own Claude sign-in. Claude Code&#39;s credentials and Lunafold&#39;s own tokens never
-sync.</li>
-<li><strong>Secret files in the workspace.</strong> <code>.env</code> and <code>.env.*</code> (except <code>.env.example</code>, <code>.env.sample</code> and
-<code>.env.template</code>); key and certificate files such as <code>*.pem</code>, <code>*.key</code>, <code>*.p12</code>, <code>id_rsa*</code> and <code>id_ed25519*</code>;
-credential files such as <code>.npmrc</code>, <code>.netrc</code>, <code>.git-credentials</code>, <code>credentials.json</code> and <code>service-account*.json</code>;
-the folders <code>.aws/</code>, <code>.ssh/</code>, <code>.gnupg/</code>, <code>.kube/</code> and <code>.terraform/</code>; Terraform state and variables (<code>*.tfstate</code>,
-<code>*.tfvars</code>); and <code>secrets.yml</code>, <code>secrets.yaml</code> and <code>secrets.json</code>. The patterns match in every folder of the
-workspace, and the hub refuses these files too. The complete list is <code>NeverSyncedPatterns</code> in
-<a href="https://github.com/hazemdawahi/lunafold/blob/main/app/internal/contract/pathrules.go"><code>pathrules.go</code></a>.</li>
-<li><strong>Git hooks.</strong> The folder <code>.git/hooks/</code> never syncs.</li>
-<li><strong>Secrets inside settings.</strong> Before upload, Lunafold removes every entry whose name or value looks like a secret
-from the <code>env</code> part of your Claude Code settings and from the <code>env</code> and headers of your MCP servers. A project&#39;s
-<code>.claude/settings.json</code> or <code>.claude/settings.local.json</code> is not uploaded while its <code>env</code> part holds such an entry,
-and Lunafold shows a warning. A hook or an MCP server that needs a removed value does not get it on a server.</li>
-<li><strong>Machine-local Claude Code files.</strong> Caches, shell snapshots, IDE files, telemetry, and every file that Lunafold
-does not know.</li>
+<li><strong>Your logins:</strong> Claude, Cloudflare and SSH. Each machine signs in on its own and keeps its own Lunafold token.</li>
+<li><strong>Secret files,</strong> in every folder, and your hub refuses them too. They include <code>.env</code> and <code>.env.*</code> but not
+<code>.env.example</code>, <code>.env.sample</code> or <code>.env.template</code>. Keys such as <code>*.pem</code> and <code>id_rsa*</code>, credential files such as
+<code>.npmrc</code> and <code>credentials.json</code>, and folders such as <code>.aws/</code> and <code>.ssh/</code> never sync either.</li>
+<li><strong>Git hooks:</strong> the folder <code>.git/hooks/</code>.</li>
+<li><strong>Secrets in your settings.</strong> Before upload, Lunafold removes each <code>env</code> entry that looks like a secret from your
+Claude Code settings and your MCP servers. A project&#39;s <code>.claude/settings.json</code> or <code>.claude/settings.local.json</code>
+that holds one stays on its machine, and you get a warning.</li>
 </ul>
 <h2 id="allow-a-secret-file">Allow a secret file <a class="docs-anchor" href="#allow-a-secret-file" aria-label="Link to this heading">#</a></h2>
-<p>To sync a file from the never-synced list anyway, run this command on your computer:</p>
+<p>Run this on your computer, with your workspace&#39;s name and the file&#39;s pattern in <code>.gitignore</code> syntax. <code>spaces</code> is the
+command&#39;s word for workspaces. The command lists the files that match and asks first. <code>--yes</code> answers yes for you.</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># form: lunafold spaces allow-secret &lt;workspace&gt; &lt;pattern&gt; [--yes]
-lunafold spaces allow-secret my-app .env.local
+<pre tabindex="0"><code class="language-sh"># allow .env.local in my-app
+lunafold spaces allow-secret \
+  my-app .env.local
 </code></pre>
 </div>
-<p><code>my-app</code> stands for your workspace&#39;s name. The workspace&#39;s id works too: <code>lunafold status</code> prints the id, which
-starts with <code>spc_</code>. The pattern is one line in <code>.gitignore</code> syntax. The command lists the files that match and asks
-before the command changes anything, and <code>--yes</code> answers yes. An allowed file is stored in your hub and written to
-your computers only, never to a server. So today Lunafold brings no <code>.env</code> value to a server, and a session there
-runs without that file.</p>
-<h2 id="secrets-and-the-environment-on-a-server-beta">Secrets and the environment on a server (beta) <a class="docs-anchor" href="#secrets-and-the-environment-on-a-server-beta" aria-label="Link to this heading">#</a></h2>
+<p>The workspace&#39;s id works too: <code>lunafold status</code> prints it, and it starts with <code>spc_</code>. An allowed file goes to your
+computers only, never to a server. With one Mac today, it goes only to your hub, with its file history. So today no
+<code>.env</code> value reaches a server.</p>
+<h2 id="secrets-in-a-conversation">Secrets in a conversation <a class="docs-anchor" href="#secrets-in-a-conversation" aria-label="Link to this heading">#</a></h2>
+<p>A conversation syncs as it is, because resuming a session needs the exact transcript. So a secret that Claude
+printed, for example with <code>cat .env</code>, syncs with it. To erase a file that synced by mistake, with all its history,
+delete it, then choose Erase for it under Recently deleted, in the web app.</p>
+<h2 id="in-the-beta">In the beta <a class="docs-anchor" href="#in-the-beta" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>Claude finds what a server needs, you approve once.</strong> When it prepares a project on a server, Claude works out
-which values the project needs, and your phone asks once for that project and server. The values go to that
-server only, sealed so that the hub stores bytes it cannot read. With full auto on, they go without asking.</li>
-<li><strong>Made on the server.</strong> Claude installs the project&#39;s dependencies there, and a database it starts there gets
-its own password and port. Those go into that server&#39;s copy of <code>.env</code> only: your computer&#39;s file never changes.</li>
-<li><strong>What is missing.</strong> The web app and the terminal list the values a machine still lacks.</li>
+<li><strong>More machines.</strong> Several computers and servers. A change to your Claude Code setup on any computer reaches your
+other computers, merged.</li>
+<li><strong>Many projects, one folder.</strong> A server gets only the projects you use there, with the <code>CLAUDE.md</code> files above
+them: <a href="/docs/projects">Projects and parallel sessions (beta)</a>.</li>
+<li><strong>Large data stays put.</strong> Datasets and model weights sync only when you allow their folder.</li>
+<li><strong>Secrets for a server.</strong> When a project runs on a server, Claude finds the values it needs, and you approve them
+once for that server. Or you turn on full auto, a setting in which nothing asks you, off by default. The values
+go to that server only, sealed: your hub stores them but cannot read them.</li>
+<li><strong>Made on the server.</strong> Claude installs the dependencies there. A database it starts there gets its own password
+and port, written only into that server&#39;s copy of <code>.env</code>.</li>
+<li><strong>What is missing.</strong> The web app and the terminal list the values a machine still lacks. The web app also shows
+what is synced, what is skipped, and why.</li>
 </ul>
-<h2 id="secrets-inside-a-conversation">Secrets inside a conversation <a class="docs-anchor" href="#secrets-inside-a-conversation" aria-label="Link to this heading">#</a></h2>
-<p>A conversation can contain a secret that Claude displayed, for example the output of <code>cat .env</code>. The transcript
-syncs as it is, because resuming a session needs the exact transcript. Two things limit the exposure:</p>
+<h2 id="details">Details <a class="docs-anchor" href="#details" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li>Each machine replaces its own secrets (its Lunafold token and its Claude sign-in) with placeholders before upload.</li>
-<li>The chat that the web app shows is redacted before the chat leaves the machine. Text that matches a known secret
-pattern becomes <code>[redacted:...]</code>, and a tool call on a never-synced file shows <code>[never-synced file]</code>.</li>
+<li><strong>Older sessions.</strong> Sessions you used in the last 14 days sync at once. An older one uploads when it is needed, if
+the computer that has it is online. The setting &quot;Recent sessions&quot; in the web app changes the 14 days.</li>
+<li><strong>Files that stay on each machine:</strong> Claude Code&#39;s caches, shell snapshots, IDE files, telemetry, and every file
+that Lunafold does not know.</li>
+<li><strong>Before upload,</strong> each machine replaces its own Lunafold token and Claude sign-in in the conversation with
+placeholders. The web app shows text that looks like a known secret as <code>[redacted:...]</code>.</li>
 </ul>
-<p>A file that synced by mistake can be erased from your hub together with its whole history: delete the file, then
-erase the file in the web app&#39;s list of recently deleted files.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/reliability">Reliability</a>: what is proven when two machines change the same file, and the known gaps.</li>
 <li><a href="/docs/security">Security</a>: where each login and token is kept.</li>
+<li><a href="/docs/reliability">Reliability and known gaps</a>: what happens when two machines change one file.</li>
 </ul>
         </article>
         <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/how-it-works" rel="prev"><span class="docs-label">previous</span> How it works</a>
-          <a href="/docs/modes" rel="next"><span class="docs-label">next</span> Modes</a>
+          <a href="/docs/manage-servers" rel="prev"><span class="docs-label">previous</span> Manage your servers (beta)</a>
+          <a href="/docs/hosting" rel="next"><span class="docs-label">next</span> What it costs</a>
         </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#what-syncs-and-in-which-direction">What syncs, and in which direction</a></li>
+          <li><a href="#both-ways">Both ways</a></li>
+          <li><a href="#from-your-computer-to-your-server">From your computer to your server</a></li>
           <li><a href="#what-is-skipped">What is skipped</a></li>
           <li><a href="#what-never-syncs">What never syncs</a></li>
           <li><a href="#allow-a-secret-file">Allow a secret file</a></li>
-          <li><a href="#secrets-and-the-environment-on-a-server-beta">Secrets and the environment on a server (beta)</a></li>
-          <li><a href="#secrets-inside-a-conversation">Secrets inside a conversation</a></li>
+          <li><a href="#secrets-in-a-conversation">Secrets in a conversation</a></li>
+          <li><a href="#in-the-beta">In the beta</a></li>
+          <li><a href="#details">Details</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>

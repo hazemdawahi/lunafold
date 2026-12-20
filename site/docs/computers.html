@@ -4,12 +4,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Computers | Lunafold docs</title>
-  <meta name="description" content="This page answers how you get the same folder on another computer and work there: a Mac, a Linux PC, or a Windows PC through WSL2.">
+  <title>Add another computer (beta) | Lunafold docs</title>
+  <meta name="description" content="Add a Mac, a Linux PC or a Windows PC through WSL2, and your folder stays in sync on it both ways.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
-  <meta property="og:title" content="Computers | Lunafold docs">
-  <meta property="og:description" content="This page answers how you get the same folder on another computer and work there: a Mac, a Linux PC, or a Windows PC through WSL2.">
+  <meta property="og:title" content="Add another computer (beta) | Lunafold docs">
+  <meta property="og:description" content="Add a Mac, a Linux PC or a Windows PC through WSL2, and your folder stays in sync on it both ways.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/computers">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/computers">
@@ -58,25 +58,49 @@
   <main class="band">
     <div class="wrap docs">
       <details class="docs-pages" id="docs-pages" open>
-        <summary><span class="docs-label">Docs</span> Computers</summary>
+        <summary><span class="docs-label">Docs</span> Add another computer (beta)</summary>
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
-            <li><a href="/docs/setup">Setup</a></li>
-            <li><a href="/docs/machines">Machines</a></li>
-            <li><a href="/docs/computers" aria-current="page">Computers</a></li>
-            <li><a href="/docs/cli">Commands</a></li>
+          </ul>
+          <p class="docs-label">Start here</p>
+          <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/early-version">Try the early version</a></li>
+          </ul>
+          <p class="docs-label">Set up</p>
+          <ul>
+            <li><a href="/docs/machines">Connect a server</a></li>
+            <li><a href="/docs/setup">Install (beta)</a></li>
+            <li><a href="/docs/computers" aria-current="page">Add another computer (beta)</a></li>
+          </ul>
+          <p class="docs-label">Use it</p>
+          <ul>
+            <li><a href="/docs/handoff">Close the lid and come back</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
+            <li><a href="/docs/modes">Choose where sessions run</a></li>
+            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
+            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+          </ul>
+          <p class="docs-label">Good to know</p>
+          <ul>
             <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/modes">Modes</a></li>
-            <li><a href="/docs/access">Access</a></li>
-            <li><a href="/docs/reliability">Reliability</a></li>
+            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/hosting">Costs and limits</a></li>
-            <li><a href="/docs/development">Development</a></li>
-            <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
-            <li><a href="/docs/faq">FAQ</a></li>
+            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+          </ul>
+          <p class="docs-label">Help</p>
+          <ul>
+            <li><a href="/docs/troubleshooting">Fix a problem</a></li>
+            <li><a href="/docs/remove">Remove Lunafold</a></li>
+            <li><a href="/docs/faq">Questions</a></li>
+          </ul>
+          <p class="docs-label">Reference</p>
+          <ul>
+            <li><a href="/docs/cli">Commands</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
@@ -88,113 +112,88 @@
           <button class="docs-copy" type="button" data-copy-url="/docs/computers.md">Copy page as Markdown</button>
         </div>
         <article class="docs-article" id="docs-content" tabindex="-1">
-<h1 id="computers">Computers</h1>
+<h1 id="add-another-computer-beta">Add another computer (beta)</h1>
 <blockquote>
-<p><strong>Status.</strong> Early version: one Mac. Beta: a second computer with <code>npx lunafold join</code>, and Linux PCs and Windows PCs through WSL2 as computers you work at. Everything marked (beta) on this page is planned and does not work today.</p>
+<p><strong>Status.</strong> Planned for the beta, early 2027. Today: Lunafold runs on one Mac.</p>
 </blockquote>
-<p>This page answers how you get the same folder on another computer and work there: a Mac, a Linux PC, or a Windows PC
-through WSL2.</p>
-<p>A computer is a machine you work at. A workspace is a linked folder with its conversation and context. On every
-computer the workspace is a normal folder that stays in sync both ways, like a synced drive. Your <code>CLAUDE.md</code> files
-and Claude&#39;s context are synced too, so Claude on the second computer picks the conversation up where it was last
-saved. A server is a Linux machine with Docker that you connected (<a href="/docs/machines">machines</a>).</p>
-<h2 id="which-computers">Which computers <a class="docs-anchor" href="#which-computers" aria-label="Link to this heading">#</a></h2>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Computer</th><th>As your first computer (setup)</th><th>As another computer (<code>npx lunafold join</code>)</th></tr>
-</thead>
-<tbody>
-<tr><td>Mac with macOS 13 or later, Apple silicon or Intel</td><td data-label="As your first computer (setup)">Early version</td><td data-label="As another computer (npx lunafold join)">Beta</td></tr>
-<tr><td>Linux PC, x86 or ARM</td><td data-label="As your first computer (setup)">Beta</td><td data-label="As another computer (npx lunafold join)">Beta</td></tr>
-<tr><td>Windows PC through WSL2</td><td data-label="As your first computer (setup)">Beta</td><td data-label="As another computer (npx lunafold join)">Beta</td></tr>
-<tr><td>Windows PC without WSL2</td><td data-label="As your first computer (setup)">After the beta</td><td data-label="As another computer (npx lunafold join)">After the beta</td></tr>
-</tbody>
-</table>
-</div>
-<p>The early version needs Node.js 22.19 or later and Claude Code 2.1.327 or later on the computer. Today, setup
-refuses a computer that is not a Mac, and the early version has no command that pairs a second computer. Setup runs
-from a build from source (<a href="/docs/setup">setup</a>): the package on npm only holds the name until the beta.</p>
-<h2 id="pair-another-computer-beta">Pair another computer (beta) <a class="docs-anchor" href="#pair-another-computer-beta" aria-label="Link to this heading">#</a></h2>
+<p>Add a Mac, a Linux PC or a Windows PC through WSL2, and your folder stays in sync on it both ways.</p>
+<p>On every computer your workspace is a normal folder, like a synced drive. Your <code>CLAUDE.md</code> files and Claude&#39;s context
+are synced too, so Claude on the new computer picks the conversation up where it was last saved.</p>
+<h2 id="what-you-need">What you need <a class="docs-anchor" href="#what-you-need" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li>The new computer: a Mac, a Linux PC (x86 or ARM), or a Windows PC through WSL2.</li>
+<li>Node.js and Claude Code on it, with Claude Code signed in. Logins never sync, so each computer signs in on its own.</li>
+<li>Your phone, signed in to the web app with your passkey.</li>
+</ul>
+<h2 id="add-a-computer">Add a computer <a class="docs-anchor" href="#add-a-computer" aria-label="Link to this heading">#</a></h2>
 <ol>
-<li><p>On the new computer, run this command:</p>
+<li><p>On your phone, open Settings and choose &quot;Add a computer&quot;. Your phone shows a command with your hub&#39;s address.</p>
+</li>
+<li><p>On the new computer, run that command:</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># beta: pairs this computer with your install
-npx lunafold join
+<pre tabindex="0"><code class="language-sh"># beta: add this computer
+npx lunafold join &lt;hub-address&gt;
 </code></pre>
 </div>
+<p><code>&lt;hub-address&gt;</code> is your hub&#39;s address, such as <code class="docs-wrap">lunafold-abc123.you.workers.dev</code>.</p>
 </li>
-<li><p>Approve the new computer on your phone, in Lunafold&#39;s web app, where you are signed in with your passkey.</p>
+<li><p>On your phone, type the code that the command prints.</p>
 </li>
-<li><p>Choose a workspace. <code>npx lunafold join</code> lists your workspaces. Download one into a new folder, or link a folder
-that is already on this computer to one.</p>
+<li><p>Your folder downloads. From then on it stays in sync both ways: you work in it with or without Claude, and your
+changes show up on your other computers.</p>
 </li>
 </ol>
-<p>From then on the folder syncs both ways. You can work in the folder with or without Claude, and what you change
-shows up on your other computers.</p>
-<p>Nothing on this page is tested with two computers yet, and one known gap must be closed first: two computers that are
-connected at the same time write Claude&#39;s setup over each other (<a href="/docs/reliability#known-gaps">reliability</a>).</p>
-<p>Each computer gets its own token, and a pairing code works once. To see or remove a computer:</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>You want to</th><th>How</th><th>Works</th></tr>
-</thead>
-<tbody>
-<tr><td>List your machines</td><td data-label="How"><code>lunafold devices</code></td><td data-label="Works">Early version</td></tr>
-<tr><td>Remove a machine&#39;s access</td><td data-label="How"><code class="docs-wrap">lunafold devices revoke &lt;deviceId&gt;</code>, then approve the request in the web app</td><td data-label="Works">Early version</td></tr>
-<tr><td>List, rename or revoke a machine in the web app</td><td data-label="How">The list of devices in the web app</td><td data-label="Works">Early version</td></tr>
-</tbody>
-</table>
-</div>
-<h2 id="what-stays-the-same-and-what-differs">What stays the same and what differs <a class="docs-anchor" href="#what-stays-the-same-and-what-differs" aria-label="Link to this heading">#</a></h2>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Topic</th><th>Rule</th></tr>
-</thead>
-<tbody>
-<tr><td>Folder path and user name</td><td data-label="Rule">Each computer keeps its own. The folder can be <code>/<wbr>Users/<wbr>you/<wbr>app</code> on a Mac and <code>/<wbr>home/<wbr>you/<wbr>app</code> on a Linux PC. Lunafold rewrites the paths in the conversation for each machine. The early version does this between your Mac and your server. Between two computers it is part of the beta.</td></tr>
-<tr><td>Logins</td><td data-label="Rule">Each computer keeps its own. Logins, keys and <code>.env</code> files are never synced, so you sign in to Claude Code on each computer.</td></tr>
-<tr><td>Where a session runs</td><td data-label="Rule">In one place at a time: the hub takes a session&#39;s conversation from one machine only. In the beta you switch a session between your computers and your servers, from the web app or the terminal.</td></tr>
-<tr><td>File names</td><td data-label="Rule">Do not keep two names in one folder that differ only by upper and lower case, such as <code>Notes.md</code> and <code>notes.md</code>. A Mac&#39;s disk usually cannot hold both. By default Lunafold then keeps both files: it renames the second one as a conflict copy.</td></tr>
-</tbody>
-</table>
-</div>
-<p>Two things are still being designed for the beta: which computer runs a session that you start from your phone, and
-what Auto mode does when two computers are awake (<a href="/docs/modes">modes</a>).</p>
-<h2 id="linux-beta">Linux (beta) <a class="docs-anchor" href="#linux-beta" aria-label="Link to this heading">#</a></h2>
-<p>On a Linux PC, Lunafold learns about sleep and wake from the system&#39;s power service, runs as a user service that
-starts at login, and keeps the computer&#39;s token in the system&#39;s secret store, with a safe fallback where the system
-has none. Lunafold for Linux is built for x86 and ARM.</p>
-<h2 id="windows-through-wsl2-beta">Windows through WSL2 (beta) <a class="docs-anchor" href="#windows-through-wsl2-beta" aria-label="Link to this heading">#</a></h2>
-<p>On a Windows PC, Lunafold is the Linux build and runs inside WSL2.</p>
+<h2 id="good-to-know">Good to know <a class="docs-anchor" href="#good-to-know" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li>Keep your project inside the WSL file system, not on a Windows drive under <code>/mnt/c</code>. File watching is slow there.</li>
-<li>Windows gives WSL no warning before the PC sleeps. Lunafold treats a sleeping PC like a computer that went away:
-your server takes over the session after a short wait.</li>
+<li><strong>Your sessions.</strong> You switch a session between your computers and your servers, from the web app or the terminal.
+A session runs in one place at a time.</li>
+<li><strong>Paths.</strong> Each computer keeps its own folder path and user name, such as <code>/Users/you/app</code> on a Mac and
+<code>/home/you/app</code> on a Linux PC. Lunafold rewrites the paths in the conversation for each machine.</li>
+<li><strong>Secrets.</strong> Keys, <code>.env</code> files and logins stay on each computer, unless you allow a file to sync.</li>
+<li><strong>File names.</strong> A Mac&#39;s disk cannot hold two names that differ only by case, such as <code>Notes.md</code> and <code>notes.md</code>.
+Lunafold then keeps both files: it gives the second one a new name. That is a conflict copy: a second file beside
+the first.</li>
 </ul>
+<h2 id="linux-and-windows-through-wsl2">Linux and Windows through WSL2 <a class="docs-anchor" href="#linux-and-windows-through-wsl2" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li>Lunafold for Linux is built for x86 and ARM.</li>
+<li>On a Windows PC, Lunafold is the Linux build, and it runs inside WSL2.</li>
+<li>Keep your folder in the WSL file system. Lunafold refuses a folder on a Windows drive, under <code>/mnt/c</code>, and shows how
+to move it into WSL.</li>
+<li>Windows gives WSL no warning before the PC sleeps. So a sleeping PC counts as a computer that went away: your server
+takes over the session after a short wait.</li>
+</ul>
+<h2 id="today">Today <a class="docs-anchor" href="#today" aria-label="Link to this heading">#</a></h2>
+<p>Today Lunafold runs on one Mac, and you build it from source: see <a href="/docs/early-version">Try the early version</a>. Setup
+refuses a computer that is not a Mac, and no command adds a second computer. To see your machines:</p>
+<div class="docs-code">
+<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
+<pre tabindex="0"><code class="language-sh"># list your computer and your server
+lunafold devices
+</code></pre>
+</div>
+<p><a href="/docs/security">Security</a> shows how to remove a machine&#39;s access.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/machines">Machines</a>: connect a server, so a session continues while every computer sleeps.</li>
-<li><a href="/docs/what-syncs">What syncs</a>: what reaches your other computers and what never does.</li>
+<li><a href="/docs/machines">Connect a server</a>: so Claude keeps working while every computer sleeps.</li>
+<li><a href="/docs/what-syncs">What syncs</a>: what reaches your other computers, and what never does.</li>
 </ul>
         </article>
         <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/machines" rel="prev"><span class="docs-label">previous</span> Machines</a>
-          <a href="/docs/cli" rel="next"><span class="docs-label">next</span> Commands</a>
+          <a href="/docs/setup" rel="prev"><span class="docs-label">previous</span> Install (beta)</a>
+          <a href="/docs/handoff" rel="next"><span class="docs-label">next</span> Close the lid and come back</a>
         </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#which-computers">Which computers</a></li>
-          <li><a href="#pair-another-computer-beta">Pair another computer (beta)</a></li>
-          <li><a href="#what-stays-the-same-and-what-differs">What stays the same and what differs</a></li>
-          <li><a href="#linux-beta">Linux (beta)</a></li>
-          <li><a href="#windows-through-wsl2-beta">Windows through WSL2 (beta)</a></li>
+          <li><a href="#what-you-need">What you need</a></li>
+          <li><a href="#add-a-computer">Add a computer</a></li>
+          <li><a href="#good-to-know">Good to know</a></li>
+          <li><a href="#linux-and-windows-through-wsl2">Linux and Windows through WSL2</a></li>
+          <li><a href="#today">Today</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>

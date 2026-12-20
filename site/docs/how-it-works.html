@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>How it works | Lunafold docs</title>
-  <meta name="description" content="This page answers which parts Lunafold has, where each part runs, and what happens when a session moves from one machine to another.">
+  <meta name="description" content="Lunafold keeps one folder, its Claude Code conversation and Claude's context in sync on all your machines, and moves a running session between them.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="How it works | Lunafold docs">
-  <meta property="og:description" content="This page answers which parts Lunafold has, where each part runs, and what happens when a session moves from one machine to another.">
+  <meta property="og:description" content="Lunafold keeps one folder, its Claude Code conversation and Claude's context in sync on all your machines, and moves a running session between them.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/how-it-works">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/how-it-works">
@@ -62,21 +62,45 @@
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
-            <li><a href="/docs/setup">Setup</a></li>
-            <li><a href="/docs/machines">Machines</a></li>
-            <li><a href="/docs/computers">Computers</a></li>
-            <li><a href="/docs/cli">Commands</a></li>
+          </ul>
+          <p class="docs-label">Start here</p>
+          <ul>
             <li><a href="/docs/how-it-works" aria-current="page">How it works</a></li>
+            <li><a href="/docs/early-version">Try the early version</a></li>
+          </ul>
+          <p class="docs-label">Set up</p>
+          <ul>
+            <li><a href="/docs/machines">Connect a server</a></li>
+            <li><a href="/docs/setup">Install (beta)</a></li>
+            <li><a href="/docs/computers">Add another computer (beta)</a></li>
+          </ul>
+          <p class="docs-label">Use it</p>
+          <ul>
+            <li><a href="/docs/handoff">Close the lid and come back</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
+            <li><a href="/docs/modes">Choose where sessions run</a></li>
+            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
+            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+          </ul>
+          <p class="docs-label">Good to know</p>
+          <ul>
             <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/modes">Modes</a></li>
-            <li><a href="/docs/access">Access</a></li>
-            <li><a href="/docs/reliability">Reliability</a></li>
+            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/hosting">Costs and limits</a></li>
-            <li><a href="/docs/development">Development</a></li>
-            <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
-            <li><a href="/docs/faq">FAQ</a></li>
+            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+          </ul>
+          <p class="docs-label">Help</p>
+          <ul>
+            <li><a href="/docs/troubleshooting">Fix a problem</a></li>
+            <li><a href="/docs/remove">Remove Lunafold</a></li>
+            <li><a href="/docs/faq">Questions</a></li>
+          </ul>
+          <p class="docs-label">Reference</p>
+          <ul>
+            <li><a href="/docs/cli">Commands</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
@@ -90,95 +114,110 @@
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="how-it-works">How it works</h1>
 <blockquote>
-<p><strong>Status.</strong> Early version (0.1.3 for Macs, built from source): one Mac as your computer, the hub in your Cloudflare account, one server and the web app. Beta: more computers (another Mac, a Linux PC, a Windows PC through WSL2) and several servers at once.</p>
+<p><strong>Status.</strong> Works today in the early version, on one Mac. The beta adds more computers and several servers.</p>
 </blockquote>
-<p>This page answers which parts Lunafold has, where each part runs, and what happens when a session moves from one
-machine to another.</p>
+<p>Lunafold keeps one folder, its Claude Code conversation and Claude&#39;s context in sync on all your machines, and moves
+a running session between them.</p>
+<h2 id="the-idea">The idea <a class="docs-anchor" href="#the-idea" aria-label="Link to this heading">#</a></h2>
+<ol>
+<li><strong>Start on your computer.</strong> Link a folder, and use Claude Code as you do today.</li>
+<li><strong>Close the lid.</strong> The session moves to your server, and Claude keeps working there.</li>
+<li><strong>Follow on your phone.</strong> The web app shows the chat. You answer Claude&#39;s questions and send prompts.</li>
+<li><strong>Switch the session back.</strong> Open the lid and choose <strong>Switch to laptop</strong> in the web app, right away or when
+Claude&#39;s reply ends.</li>
+</ol>
+<p>In a terminal, start Claude with <code>lunafold claude</code>, so that a handoff can interrupt a running reply cleanly.</p>
+<p>Lunafold syncs your files and Claude Code&#39;s own files: the conversation, memory, plans, tasks, your <code>CLAUDE.md</code> files
+and your Claude Code setup. So Claude&#39;s context is synced too, and Claude continues where it was last saved.</p>
+<p>One machine at a time runs a session. When two machines change the same file, Lunafold keeps both versions. Earlier
+versions stay 30 days in your hub: the part of Lunafold in your own Cloudflare account.</p>
+<p>Auto is the default mode: a session runs on your computer while it is awake, and on your server while it sleeps. When
+you close the lid, your computer has up to 20 seconds to upload what changed. Your server then resumes the same
+conversation. When you open the lid, the session stays on the server until you switch it back.
+<a href="/docs/handoff">Close the lid and come back</a> shows each step.</p>
+<h2 id="what-you-need">What you need <a class="docs-anchor" href="#what-you-need" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li>A computer. Today that is a Mac, and you build Lunafold from source: see <a href="/docs/early-version">Try the early version</a>.</li>
+<li>A Cloudflare account with R2, Cloudflare&#39;s file storage, turned on. Your hub runs there.</li>
+<li>Your phone, to follow and answer Claude.</li>
+<li>For a handoff: a server and an Anthropic API key. Without a server, sessions pause while your computer sleeps.</li>
+</ul>
 <h2 id="the-parts">The parts <a class="docs-anchor" href="#the-parts" aria-label="Link to this heading">#</a></h2>
-<p>Lunafold has no server and no account of its own. Every part runs on a machine or in an account that is yours.</p>
+<p>Lunafold runs no service of its own, and you make no Lunafold account. Every part runs on your machines or in your
+own accounts.</p>
 <div class="docs-table">
 <table>
 <thead>
-<tr><th>Part</th><th>Where the part runs</th><th>What the part does</th><th>Word in the code</th></tr>
+<tr><th>Part</th><th>Where it runs</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td>Computer</td><td data-label="Where the part runs">The machine you work at: a Mac in the early version, also a Linux PC or a Windows PC through WSL2 (beta)</td><td data-label="What the part does">Runs Claude Code and the background program <code>lunafold daemon</code>, which syncs your workspace and Claude Code&#39;s own files</td><td data-label="Word in the code">laptop</td></tr>
-<tr><td>Hub</td><td data-label="Where the part runs">Your own Cloudflare account: a Worker (the hub&#39;s program), a Durable Object (its database) and an R2 bucket (the file storage)</td><td data-label="What the part does">Stores every file and its history, decides which machine runs each session, relays the live chat and serves the web app</td><td data-label="Word in the code">router</td></tr>
-<tr><td>Server</td><td data-label="Where the part runs">A Linux machine with Docker that you connected: one in the early version, several (beta)</td><td data-label="What the part does">Runs the program <code>lunafold runner</code> in a container, and Claude Code when a session runs on the server</td><td data-label="Word in the code">cloud machine, own machine</td></tr>
-<tr><td>Web app</td><td data-label="Where the part runs">The browser on your phone or your laptop</td><td data-label="What the part does">Shows your sessions, sends prompts, answers Claude&#39;s questions and opens your files</td><td data-label="Word in the code">web page</td></tr>
+<tr><td>Computer</td><td data-label="Where it runs">The machine you work at</td><td data-label="What it does">Runs Claude Code, and a background program that syncs your workspace</td></tr>
+<tr><td>Hub</td><td data-label="Where it runs">Your own Cloudflare account</td><td data-label="What it does">Keeps every file and its history, decides which machine runs each session, and serves the web app</td></tr>
+<tr><td>Server</td><td data-label="Where it runs">A Linux machine with Docker that you connected</td><td data-label="What it does">Runs Lunafold in one container, and Claude Code when a session runs there</td></tr>
+<tr><td>Web app</td><td data-label="Where it runs">The browser on your phone</td><td data-label="What it does">Shows your sessions, sends your prompts and answers, and opens your files</td></tr>
 </tbody>
 </table>
 </div>
-<p>Four more names appear on every page. A <strong>machine</strong> is a computer or a server. A <strong>workspace</strong> is a folder you
-linked, together with its conversation and context (the code calls a workspace a space). A <strong>session</strong> is one
-conversation with Claude. A <strong>handoff</strong> is a session moving to another machine.</p>
-<h2 id="what-happens-while-you-work">What happens while you work <a class="docs-anchor" href="#what-happens-while-you-work" aria-label="Link to this heading">#</a></h2>
-<ol>
-<li><strong>Sync.</strong> <code>lunafold daemon</code> notices each change in your workspace and in Claude Code&#39;s own files, and uploads the
-changed parts to the hub. Claude Code&#39;s own files are the conversation, memory, plans, tasks, your <code>CLAUDE.md</code>
-files and your Claude Code setup, so Claude&#39;s context is synced too. The hub records each change as a new version
-and tells your other machines, which download the change. <a href="/docs/what-syncs">What syncs</a> has the full list.</li>
-<li><strong>One place at a time.</strong> For each session, the hub lets one machine at a time hold the session. The code calls
-this permission a lease. The machine renews its lease every 20 seconds, and a lease that is not renewed ends
-after 60 seconds. The hub numbers each lease, takes the session&#39;s conversation only from the machine that holds
-it, and refuses an upload that carries an old number. A plain <code>claude</code> in a terminal can still act for a while
-after its session moved (<a href="/docs/reliability#known-gaps">reliability</a>).</li>
-<li><strong>Handoff when your computer sleeps.</strong> Auto is the default mode: a session runs on your computer while your
-computer is awake, and on your server while your computer sleeps. In Auto mode, when you close the lid,
-<code>lunafold daemon</code> has up to 20 seconds to upload what changed and to give the session back to the hub. The hub
-gives the session to your server. The server downloads what your computer uploaded and resumes the same
-conversation where it was last saved. A reply that was cut off is continued on the server.</li>
-<li><strong>Coming back.</strong> When you open the lid, the session stays on the server, because Claude may still be working
-there. You choose <strong>Switch to laptop</strong> in the web app or in your terminal, right away or when the current reply
-ends. The server then uploads its work and gives the session back, and your computer downloads that work and
-resumes the session.</li>
-<li><strong>Live view.</strong> The machine that runs a session sends the chat to the hub, and the hub passes the chat on to the
-web app. Prompts and answers that you type in the web app travel back the same way.</li>
-<li><strong>Paths.</strong> A workspace can have a different path on each machine. Lunafold stores the paths inside a conversation
-as placeholders, and each machine fills in its own paths. By default a server uses the same paths as your
-computer, so Claude sees the same paths on both.</li>
-</ol>
-<p><a href="/docs/modes">Modes</a> explains steps 3 and 4 in detail. <a href="/docs/reliability">Reliability</a> says what happens when a step is
-interrupted.</p>
-<h2 id="how-lunafold-runs-claude-code">How Lunafold runs Claude Code <a class="docs-anchor" href="#how-lunafold-runs-claude-code" aria-label="Link to this heading">#</a></h2>
+<p>The hub keeps your files in R2. A server connects out to your hub, so you open no port on it. Each machine keeps its
+own Claude sign-in, and that sign-in never passes through the hub. Keys and <code>.env</code> files stay on each machine,
+unless you allow one to sync.</p>
+<h2 id="names">Names <a class="docs-anchor" href="#names" aria-label="Link to this heading">#</a></h2>
+<div class="docs-table">
+<table>
+<thead>
+<tr><th>Name</th><th>What it means</th></tr>
+</thead>
+<tbody>
+<tr><td>computer</td><td data-label="What it means">A machine you work at. Today that is a Mac</td></tr>
+<tr><td>server</td><td data-label="What it means">A Linux machine with Docker that you connected</td></tr>
+<tr><td>machine</td><td data-label="What it means">A computer or a server</td></tr>
+<tr><td>hub</td><td data-label="What it means">The part of Lunafold in your own Cloudflare account. Every machine connects to it</td></tr>
+<tr><td>workspace</td><td data-label="What it means">A folder you linked, with its conversation and context</td></tr>
+<tr><td>project</td><td data-label="What it means">In the beta: a folder inside a workspace, such as a git repository or a folder where you started a session</td></tr>
+<tr><td>session</td><td data-label="What it means">One conversation with Claude Code</td></tr>
+<tr><td>handoff</td><td data-label="What it means">A session moving to another machine</td></tr>
+<tr><td>web app</td><td data-label="What it means">The page your hub serves. You open it on your phone</td></tr>
+<tr><td>passkey</td><td data-label="What it means">How you sign in to the web app: your face, your fingerprint or your screen lock</td></tr>
+<tr><td>early version</td><td data-label="What it means">What you can run today: one Mac and, if you want, one server, built from source</td></tr>
+<tr><td>beta</td><td data-label="What it means">The public release planned for early 2027</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="in-the-beta">In the beta <a class="docs-anchor" href="#in-the-beta" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>In your terminal.</strong> You start Claude Code yourself, with <code>lunafold claude</code> or with plain <code>claude</code>. Lunafold
-follows the session through Claude Code&#39;s hooks. Start Claude with <code>lunafold claude</code>, so that a handoff can
-interrupt a running reply cleanly.</li>
-<li><strong>Everywhere else.</strong> On a server, and on your computer for a session that no terminal has open, Lunafold starts
-Claude Code itself and talks to Claude Code through the
-<a href="https://github.com/agentclientprotocol/agent-client-protocol">Agent Client Protocol</a> (ACP).</li>
-</ul>
-<p>Both ways continue the same Claude Code session, with the same session id and the same transcript. That is why a
-session can move between a terminal, <code>lunafold daemon</code> and a server.</p>
-<h2 id="what-stays-on-each-machine">What stays on each machine <a class="docs-anchor" href="#what-stays-on-each-machine" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li><strong>Logins.</strong> Each machine keeps its own Claude sign-in, and Claude&#39;s sign-in never passes through the hub. Keys and
-<code>.env</code> files never sync as plain files; in the beta you pick which values a server gets
-(<a href="/docs/what-syncs">what syncs</a>).</li>
-<li><strong>No open ports.</strong> A server connects out to the hub, so you open no port on the server.</li>
-<li><strong>No storage keys.</strong> Machines and the web app never get credentials for the R2 bucket. Every read and every write
-goes through the hub.</li>
+<li><strong>More computers:</strong> a Mac, a Linux PC or a Windows PC through WSL2. Your folder downloads there and stays in sync
+both ways: <a href="/docs/computers">Add another computer (beta)</a>.</li>
+<li><strong>Several servers:</strong> you choose one per task, and pause, stop or start each one. Lunafold never creates, resizes or
+deletes a server: <a href="/docs/manage-servers">Manage your servers (beta)</a>.</li>
+<li><strong>Many projects:</strong> link one folder, such as <code>~/dev</code>, and Lunafold finds the projects in it by itself. Several
+sessions can work on one project at once, each extra one in its own copy, on its own git branch:
+<a href="/docs/projects">Projects and parallel sessions (beta)</a>.</li>
+<li><strong>A project ready on a server:</strong> the first time a project runs on a server, Claude installs what it needs and starts
+its database. It writes the steps into the project, so the next server is ready with one tap.</li>
+<li><strong>Secrets for a server:</strong> Claude finds the values a project needs, and you approve them once for that server. Or you
+turn on full auto, a mode in which nothing asks. The values go to that server only, sealed so the hub cannot read
+them.</li>
 </ul>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/what-syncs">What syncs</a>: the files that sync, and the files that never leave a machine.</li>
-<li><a href="/docs/modes">Modes</a>: where a session runs, and how you switch a session back.</li>
+<li><a href="/docs/early-version">Try the early version</a>: run Lunafold on your Mac today.</li>
+<li><a href="/docs/what-syncs">What syncs</a>: what is copied between your machines, and what never is.</li>
 </ul>
         </article>
         <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/cli" rel="prev"><span class="docs-label">previous</span> Commands</a>
-          <a href="/docs/what-syncs" rel="next"><span class="docs-label">next</span> What syncs</a>
+          <a href="/docs" rel="prev"><span class="docs-label">previous</span> Lunafold docs</a>
+          <a href="/docs/early-version" rel="next"><span class="docs-label">next</span> Try the early version</a>
         </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
+          <li><a href="#the-idea">The idea</a></li>
+          <li><a href="#what-you-need">What you need</a></li>
           <li><a href="#the-parts">The parts</a></li>
-          <li><a href="#what-happens-while-you-work">What happens while you work</a></li>
-          <li><a href="#how-lunafold-runs-claude-code">How Lunafold runs Claude Code</a></li>
-          <li><a href="#what-stays-on-each-machine">What stays on each machine</a></li>
+          <li><a href="#names">Names</a></li>
+          <li><a href="#in-the-beta">In the beta</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>

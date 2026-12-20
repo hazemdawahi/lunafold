@@ -4,12 +4,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Modes | Lunafold docs</title>
-  <meta name="description" content="This page answers on which machine a session runs, when a session moves to another machine, and how you bring a session back.">
+  <title>Choose where sessions run | Lunafold docs</title>
+  <meta name="description" content="A mode decides which machine runs your sessions: Auto, Laptop or Cloud.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
-  <meta property="og:title" content="Modes | Lunafold docs">
-  <meta property="og:description" content="This page answers on which machine a session runs, when a session moves to another machine, and how you bring a session back.">
+  <meta property="og:title" content="Choose where sessions run | Lunafold docs">
+  <meta property="og:description" content="A mode decides which machine runs your sessions: Auto, Laptop or Cloud.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/modes">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/modes">
@@ -58,25 +58,49 @@
   <main class="band">
     <div class="wrap docs">
       <details class="docs-pages" id="docs-pages" open>
-        <summary><span class="docs-label">Docs</span> Modes</summary>
+        <summary><span class="docs-label">Docs</span> Choose where sessions run</summary>
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
-            <li><a href="/docs/setup">Setup</a></li>
-            <li><a href="/docs/machines">Machines</a></li>
-            <li><a href="/docs/computers">Computers</a></li>
-            <li><a href="/docs/cli">Commands</a></li>
+          </ul>
+          <p class="docs-label">Start here</p>
+          <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/early-version">Try the early version</a></li>
+          </ul>
+          <p class="docs-label">Set up</p>
+          <ul>
+            <li><a href="/docs/machines">Connect a server</a></li>
+            <li><a href="/docs/setup">Install (beta)</a></li>
+            <li><a href="/docs/computers">Add another computer (beta)</a></li>
+          </ul>
+          <p class="docs-label">Use it</p>
+          <ul>
+            <li><a href="/docs/handoff">Close the lid and come back</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
+            <li><a href="/docs/modes" aria-current="page">Choose where sessions run</a></li>
+            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
+            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+          </ul>
+          <p class="docs-label">Good to know</p>
+          <ul>
             <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/modes" aria-current="page">Modes</a></li>
-            <li><a href="/docs/access">Access</a></li>
-            <li><a href="/docs/reliability">Reliability</a></li>
+            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/hosting">Costs and limits</a></li>
-            <li><a href="/docs/development">Development</a></li>
-            <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
-            <li><a href="/docs/faq">FAQ</a></li>
+            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+          </ul>
+          <p class="docs-label">Help</p>
+          <ul>
+            <li><a href="/docs/troubleshooting">Fix a problem</a></li>
+            <li><a href="/docs/remove">Remove Lunafold</a></li>
+            <li><a href="/docs/faq">Questions</a></li>
+          </ul>
+          <p class="docs-label">Reference</p>
+          <ul>
+            <li><a href="/docs/cli">Commands</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
@@ -88,136 +112,76 @@
           <button class="docs-copy" type="button" data-copy-url="/docs/modes.md">Copy page as Markdown</button>
         </div>
         <article class="docs-article" id="docs-content" tabindex="-1">
-<h1 id="modes">Modes</h1>
+<h1 id="choose-where-sessions-run">Choose where sessions run</h1>
 <blockquote>
-<p><strong>Status.</strong> Early version (0.1.3 for Macs, built from source): the three modes, the handoff when your computer sleeps and Switch to laptop work with one Mac and one server. Beta: the same on a Linux PC and on a Windows PC through WSL2, a pick among several servers with pause and resume, and a handoff that shows what it is waiting for.</p>
+<p><strong>Status.</strong> Works today in the early version. The beta adds a choice among several servers.</p>
 </blockquote>
-<p>This page answers on which machine a session runs, when a session moves to another machine, and how you bring a
-session back.</p>
-<p>The names on this page: a session is one conversation with Claude. A computer is a machine you work at, and a
-server is a Linux machine with Docker that you connected. A handoff is a session moving to another machine. The web
-app is the page that your own hub serves, which you open on your phone.</p>
+<p>A mode decides which machine runs your sessions: Auto, Laptop or Cloud. One mode applies to all your sessions, and
+it never changes by itself. A session is one conversation with Claude.</p>
 <h2 id="the-three-modes">The three modes <a class="docs-anchor" href="#the-three-modes" aria-label="Link to this heading">#</a></h2>
-<p>A mode says which machine runs your sessions. One mode applies to all your sessions, and the mode never changes by
-itself.</p>
 <div class="docs-table">
 <table>
 <thead>
 <tr><th>Mode</th><th>Where sessions run</th><th>When your computer sleeps</th></tr>
 </thead>
 <tbody>
-<tr><td>Auto (default)</td><td data-label="Where sessions run">On your computer while your computer is awake, on your server while your computer sleeps</td><td data-label="When your computer sleeps">A running session moves to the server</td></tr>
-<tr><td>Laptop</td><td data-label="Where sessions run">Always on your computer</td><td data-label="When your computer sleeps">Sessions pause, and continue when your computer wakes</td></tr>
+<tr><td>Auto (default)</td><td data-label="Where sessions run">On your computer while it is awake, on your server while it sleeps</td><td data-label="When your computer sleeps">A running session moves to your server, and stays there until you switch it back</td></tr>
+<tr><td>Laptop</td><td data-label="Where sessions run">Always on your computer</td><td data-label="When your computer sleeps">Sessions pause until your computer wakes</td></tr>
 <tr><td>Cloud</td><td data-label="Where sessions run">Always on your server, even while your computer is awake</td><td data-label="When your computer sleeps">Nothing moves</td></tr>
 </tbody>
 </table>
 </div>
+<p>In these names, &quot;Laptop&quot; means your computer and &quot;Cloud&quot; means your server. A server is a Linux machine with Docker
+that you connected.</p>
+<h2 id="change-the-mode">Change the mode <a class="docs-anchor" href="#change-the-mode" aria-label="Link to this heading">#</a></h2>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># print the current mode
+<pre tabindex="0"><code class="language-sh"># print the mode
 lunafold mode
-# set the mode
+# Auto: your computer while awake
 lunafold mode auto
+# Laptop: always your computer
 lunafold mode laptop
+# Cloud: always your server
 lunafold mode cloud
 </code></pre>
 </div>
-<p>You can also change the mode in the web app. A change to Laptop or to Cloud moves running sessions at once: a
-running reply stops and continues on the other machine. If you choose Laptop while your computer sleeps, the reply
-stops on the server and continues when your computer wakes. A change to Auto stops no running reply. In Cloud mode,
-a prompt that you type into Claude Code in a terminal on your computer is blocked with a message.</p>
-<h2 id="auto-mode-step-by-step">Auto mode, step by step <a class="docs-anchor" href="#auto-mode-step-by-step" aria-label="Link to this heading">#</a></h2>
-<ol>
-<li><strong>You close the lid.</strong> The same happens when your computer sleeps or shuts down, or when you log out. Lunafold
-has up to 20 seconds to upload the workspace&#39;s changes, your <code>CLAUDE.md</code> files among them, and the conversation
-with Claude&#39;s context. Then your computer gives the session up, and the server downloads what was uploaded and
-resumes the session where it was last saved. A reply that was cut off is continued on the server.</li>
-<li><strong>The server works.</strong> You follow the session in the <a href="/docs/access">web app</a>. You send prompts and answer Claude&#39;s
-questions in the web app.</li>
-<li><strong>You open the lid.</strong> The session stays on the server, because Claude may still be working there. A running
-reply goes on, and prompts that you send meanwhile run on the server.</li>
-<li><strong>You choose Switch to laptop.</strong> If Claude is in the middle of a reply, you choose one of two ways: switch when
-the reply ends, or switch now. With &quot;now&quot;, the reply stops on the server and continues on your computer.</li>
-</ol>
-<p>Three cases differ from these steps:</p>
+<p>In the web app, you change it on the <strong>Status</strong> tab, under &quot;Where sessions run&quot;. What a change does to running
+sessions:</p>
 <ul>
-<li><strong>An idle session.</strong> A session is idle while Claude is not replying. A session that is idle when you close the
-lid does not move. If you then send a prompt from the web app, the session runs on the server.</li>
-<li><strong>A server that cannot run the session.</strong> When the server is offline, a daily limit is reached or Claude is not
-signed in on the server, an awake computer runs the session instead. With no server connected, sessions pause
-while your computer sleeps.</li>
-<li><strong>A computer that vanishes.</strong> When your computer crashes or loses the network, the server takes over after about
-a minute. <a href="/docs/reliability">Reliability</a> has the details.</li>
+<li><strong>To Laptop:</strong> sessions that run on your server move to your computer now. A running reply stops, and continues
+after the move.</li>
+<li><strong>To Cloud:</strong> sessions that run on your computer move to your server now. A running reply stops, and continues
+after the move.</li>
+<li><strong>To Laptop while your computer sleeps:</strong> a running reply stops on your server, and continues when your computer
+wakes.</li>
+<li><strong>To Auto:</strong> a running reply finishes where it is.</li>
 </ul>
-<p>A server you connected never stops by itself. A machine that the early version created at Fly.io stops after
-10 idle minutes, and its sessions then follow Auto mode again. The Fly.io path is being switched off.</p>
-<h2 id="switch-to-laptop">Switch to laptop <a class="docs-anchor" href="#switch-to-laptop" aria-label="Link to this heading">#</a></h2>
-<p>&quot;Laptop&quot; in this name means your computer. The switch needs your computer awake and connected, and a mode other than
-Cloud. You can switch in three places:</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Where</th><th>How</th></tr>
-</thead>
-<tbody>
-<tr><td>Web app</td><td data-label="How">Open the session and choose <strong>Switch to laptop</strong></td></tr>
-<tr><td>A <code>lunafold claude</code> terminal that has the session open</td><td data-label="How">When your computer wakes, the terminal asks <code>Switch to laptop now? [y/<wbr>N]</code>: y switches, Enter keeps the session on the server. While Claude is replying, the terminal offers 1 (when this reply ends), 2 (now) or Enter (keep the session on the server)</td></tr>
-<tr><td>Command line</td><td data-label="How"><code class="docs-wrap">lunafold bring-back &lt;sessionId&gt;</code></td></tr>
-</tbody>
-</table>
-</div>
-<div class="docs-code">
-<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># list your sessions: id, state, where each one is, title
-lunafold sessions
-# switch when the current reply ends
-lunafold bring-back &lt;sessionId&gt;
-# stop the reply on the server and continue it on this computer
-lunafold bring-back &lt;sessionId&gt; --now
-# open the session in this terminal; asks to switch if it is on the server
-lunafold claude --resume &lt;sessionId&gt;
-# move every session to this computer
-lunafold mode laptop
-</code></pre>
-</div>
-<h2 id="claude-code-in-a-terminal">Claude Code in a terminal <a class="docs-anchor" href="#claude-code-in-a-terminal" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li><strong><code>lunafold claude</code></strong> runs Claude Code with the same arguments as <code>claude</code>. Lunafold can then stop Claude Code
-for a handoff and start Claude Code again in the same terminal when the session comes back. Start Claude this way.</li>
-<li><strong>Plain <code>claude</code></strong> works too, with a known gap. Lunafold follows the session through Claude Code&#39;s hooks but cannot
-interrupt or restart Claude Code. When the session has moved to another machine, the terminal says so and blocks
-new prompts, but not at once: for some seconds after your computer wakes, and while your computer cannot reach the
-hub, a plain <code>claude</code> can go on beside the other machine. Exit, then run <code class="docs-wrap">lunafold claude --resume &lt;sessionId&gt;</code>.</li>
-<li><strong>One place to type.</strong> While a session is open in a terminal on your awake computer, you type prompts in that
-terminal. A prompt that you send to that session from the web app waits or is refused with a message.</li>
-</ul>
+<p>In Cloud mode, a prompt that you type into Claude Code in a terminal on your computer is blocked with a message.</p>
 <h2 id="when-a-session-pauses-by-itself">When a session pauses by itself <a class="docs-anchor" href="#when-a-session-pauses-by-itself" aria-label="Link to this heading">#</a></h2>
-<p>Two limits pause a session without a change of mode. You change both limits in the web app&#39;s settings, and
-<a href="/docs/hosting">costs and limits</a> lists every limit.</p>
+<p>Two limits pause a session without a change of mode. Change both in the web app, under <strong>More</strong>, then
+<strong>Settings</strong>.</p>
 <ul>
-<li><strong>API spending on a server.</strong> By default, sessions on a server pause for the rest of the day (UTC) once Claude&#39;s
-API spending on the server reaches $25. The limit counts only spending that is billed to an API key.</li>
-<li><strong>A question nobody answers.</strong> A question or a permission request from Claude that nobody answers for 1 hour is
-cancelled, and the reply stops. The session continues with your next prompt.</li>
+<li><strong>API spending on a server.</strong> By default, sessions on a server pause once Claude&#39;s API spending there reaches $25
+in a day. The day ends at 00:00 UTC, and only spending billed to an API key counts. The setting is <strong>API spend</strong>.
+<a href="/docs/hosting">What it costs</a> says what happens at the limit.</li>
+<li><strong>A question nobody answers.</strong> When nobody answers Claude&#39;s question or permission request for 1 hour, it is
+cancelled. The session then waits: send a prompt, or choose <strong>Retry</strong>. The setting is <strong>Wait for an answer</strong>.</li>
 </ul>
-<h2 id="planned-for-the-beta">Planned for the beta <a class="docs-anchor" href="#planned-for-the-beta" aria-label="Link to this heading">#</a></h2>
+<h2 id="in-the-beta">In the beta <a class="docs-anchor" href="#in-the-beta" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>Several servers (beta).</strong> You keep several servers connected, pick one for a session or as the default, and
-pause or resume a server. <a href="/docs/machines">Machines</a> has the details.</li>
-<li><strong>Linux and Windows computers (beta).</strong> Windows gives WSL2 no warning before the PC sleeps, so a sleeping Windows
-PC is handled like a computer that went away: the server takes over after a short wait.</li>
-<li><strong>A handoff that explains itself (beta).</strong> A handoff shows what it is waiting for, and the session goes back to
-your computer after a time limit.</li>
+<li>You keep several servers connected, and choose one for each session or as the default.</li>
+<li>You pause, stop and start each server. <a href="/docs/manage-servers">Manage your servers (beta)</a> has the details.</li>
 </ul>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/reliability">Reliability</a>: what happens when a handoff is interrupted.</li>
-<li><a href="/docs/access">Access</a>: follow and steer a session from your phone.</li>
+<li><a href="/docs/handoff">Close the lid and come back</a>: what Auto mode does when you close the lid.</li>
+<li><a href="/docs/hosting">What it costs</a>: the daily limit on API spending.</li>
 </ul>
         </article>
         <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/what-syncs" rel="prev"><span class="docs-label">previous</span> What syncs</a>
-          <a href="/docs/access" rel="next"><span class="docs-label">next</span> Access</a>
+          <a href="/docs/access" rel="prev"><span class="docs-label">previous</span> Follow Claude from your phone</a>
+          <a href="/docs/projects" rel="next"><span class="docs-label">next</span> Projects and parallel sessions (beta)</a>
         </nav>
       </div>
 
@@ -225,11 +189,9 @@ your computer after a time limit.</li>
         <p class="docs-label">On this page</p>
         <ul>
           <li><a href="#the-three-modes">The three modes</a></li>
-          <li><a href="#auto-mode-step-by-step">Auto mode, step by step</a></li>
-          <li><a href="#switch-to-laptop">Switch to laptop</a></li>
-          <li><a href="#claude-code-in-a-terminal">Claude Code in a terminal</a></li>
+          <li><a href="#change-the-mode">Change the mode</a></li>
           <li><a href="#when-a-session-pauses-by-itself">When a session pauses by itself</a></li>
-          <li><a href="#planned-for-the-beta">Planned for the beta</a></li>
+          <li><a href="#in-the-beta">In the beta</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>

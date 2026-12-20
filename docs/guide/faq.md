@@ -1,119 +1,114 @@
-# FAQ
+# Questions
 
-> **Status.** Early version (0.1.3 for Macs, built from source): one Mac, one server and the web app; an answer without a mark describes it. Beta (planned for early 2027): install with one command, Linux and Windows computers, several servers and GPU access; those answers are marked (beta).
+> **Status.** Works today in the early version. The beta adds one-command setup, more computers and several
+> servers.
 
-This page answers the questions developers ask before they try Lunafold, each in two or three sentences.
+Find quick answers about what Lunafold does, what it costs and what works today, each with a link to more.
 
-The names on this page: a computer is a machine you work at, a server is a Linux machine with Docker that you
-connected, and a machine is either. The hub is the part of Lunafold that runs in your own Cloudflare account.
+## Before you try it
 
-## The idea
+**What is Lunafold?** Lunafold keeps your Claude Code folder, conversation and context in sync across your
+computers, your servers and your phone. Close the lid, and Claude keeps working on your server. Open it, and switch
+the session back. [How it works](how-it-works.md)
 
-**What is Lunafold?** Lunafold keeps your Claude Code folder, conversation and context in sync across your laptop,
-your desktop, your servers and your phone, and moves a running session between them. Close the lid and Claude keeps
-working on a server you chose. Open the lid and switch the session back.
+**How is this different from SSH or tmux?** Those keep the work on one machine. Lunafold moves the session itself,
+with its files and context, so the machine you started on can be off.
 
-**How is Lunafold different from SSH or tmux?** SSH and tmux keep the work on one machine. Lunafold moves the
-session itself, with its files and context, so the machine you started on can be off.
-
-**Can I use Lunafold today?** The early version runs on a Mac with macOS 13 or later, Node.js 22.19 or later and
-Claude Code 2.1.327 or later, with a Cloudflare account with R2. The package on npm only holds the name, so there is
-no one-command install until the beta: you build the early version from source and run setup from that checkout
-([setup](setup.md)). The public beta is planned for early 2027.
-
-**What do I need for a handoff?** A server: any Linux machine with Docker. You also need an Anthropic API key for
-Claude on that server. Without a server, sessions pause while your computer sleeps.
-
-## What moves and what stays
-
-**What syncs?** More than your source code: project files (uncommitted and untracked ones too), project `CLAUDE.md`
-files, the conversation, memory, plans and tasks sync both ways. Your global `CLAUDE.md`, settings with secrets
-removed, skills, slash commands, agents, plugins and MCP configuration go from your main computer to your other
-machines. [What syncs](what-syncs.md) has the full list.
-
-**What never syncs?** Logins, ever. Keys and `.env` files never sync as plain files: today an allowed file reaches
-your other computers only, and in the beta you pick which values a server gets, sent to it sealed. Files your
-`.gitignore` excludes do not sync either, with one exception: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` and
-`.mcp.json` always sync.
-
-**What happens to my git repo and uncommitted work?** The repo moves as it is. Lunafold syncs the working folder,
-so there is nothing to commit or push first. For now, commit on one machine at a time.
-
-**What if two machines change the same file?** Both versions are kept, and earlier versions of a synced file are kept
-for 30 days. Changes you make while a computer is offline sync when the computer reconnects.
-[Reliability](reliability.md) says what is proven and lists the known gaps.
-
-**Can two machines run the same session at once?** The hub lets one machine at a time hold a session, and takes the
-session's conversation from that machine only. A second Claude can still act for a while in known cases, such as a
-plain `claude` in a terminal after its session moved ([reliability](reliability.md#known-gaps)).
-
-**What happens when I open my laptop again?** A session on a server stays on the server, in case Claude is still
-working, until you choose **Switch to laptop**. The switch happens right away, or once Claude finishes its reply. In
-a terminal, start Claude with `lunafold claude`, so that a handoff can interrupt a running reply cleanly.
-
-**How do I choose where Claude runs?** With a mode: Auto, the default, uses your computer while it is awake and your
-server while your computer sleeps. Laptop always runs on your computer, and Cloud always runs on your server.
-[Modes](modes.md) has the details.
-
-```sh
-lunafold mode auto
-lunafold mode laptop
-lunafold mode cloud
-```
-
-## Machines
-
-**Which servers work?** Any Linux machine with Docker, at any provider or at home, on x86 or ARM. A server connects
-out to your hub, so you open no ports, and Lunafold never creates, resizes, deletes or switches off a server.
-[Machines](machines.md) explains how to connect one.
-
-**Can I use a machine with a GPU?** In the beta a machine with a GPU connects like any other machine with Docker
-(beta). The machine needs an NVIDIA card with its driver and NVIDIA's Container Toolkit, and Lunafold tells you if
-one is missing. The early version has no GPU support.
-
-**Does Lunafold work on Linux or Windows?** A server is always a Linux machine. The computer you work at must be a
-Mac in the early version. In the beta the computer can also be a Linux PC, or a Windows PC through WSL2 (beta).
-
-**Can I use several computers or several servers?** In the beta you add a computer with `npx lunafold join`,
-approved on your phone, and you keep several servers connected, choose one per task, and pause and resume one
-(beta). The early version has one computer and one server: no command adds a second computer.
-
-**Can I check on Claude from my phone?** Yes: a passkey-protected web app, served from your own Cloudflare account,
-shows each session's chat as messages arrive and lets you answer Claude's questions, send prompts and read your
-files. Text that appears while Claude writes is planned (beta), with a redesign. [Access](access.md) has the details.
-
-**Does Lunafold work with other agents, such as Codex?** Not today. Only Claude Code is built. Support for other
-agents is being designed, and that design decides whether other agents are in the beta or come after it.
-
-## Cost, privacy and safety
+**What happens to my git repo and uncommitted work?** It moves as it is. Lunafold syncs the working folder, so
+there is nothing to commit or push first. For now, commit on one machine at a time.
 
 **Where does my code go?** Into your own Cloudflare account and onto your own machines. There is no Lunafold server
-and no Lunafold account. [Security](security.md) says who can read what.
+and no Lunafold account. [Security](security.md)
 
-**Do I need an Anthropic API key?** Yes, for now. The early version's setup also accepts a subscription token, but
-signing in with a Claude subscription on a server is being checked against Anthropic's terms.
+**Do I need an Anthropic API key?** Yes, for now, for Claude on your server. Signing in there with a Claude
+subscription is being checked against Anthropic's terms, so choose the API key when setup asks.
 
-**What does Lunafold cost?** Lunafold is free, and you pay your own providers: your server for as long as it
-exists, and Cloudflare. Its free plan has daily limits, and past them sync stops until midnight UTC. Whether a normal
-day stays inside them is being measured for the beta. By default, sessions on a server pause for the day after $25 of
-API spending. [Costs and limits](hosting.md) has every number.
+**What does it cost?** Lunafold is free. You pay your server's provider, for as long as the server exists,
+Cloudflare, and Anthropic for Claude on your server. Cloudflare's free plan has daily limits: past them, sync stops
+until midnight UTC. Whether a normal day stays inside them is being measured for the beta. By default, sessions on
+a server pause for the day after $25 of API spending. [What it costs](hosting.md)
 
-**Is Cloudflare required?** Yes, in the early version and in the beta. The hub, the part that connects your
-machines, runs in your own Cloudflare account. Running the hub on your own server is on the roadmap after launch.
+**Can I use it today?** Yes, as the early version, on a Mac with macOS 13 or later. You also need Node.js 22.19 or
+later, Claude Code 2.1.327 or later, and a Cloudflare account with R2, Cloudflare's file storage. You build Lunafold
+from source until the beta. [Try the early version](early-version.md)
 
-**How do I remove Lunafold?** The command below removes Lunafold from your computer and prints how to delete the
-rest: the token in the Keychain, the hub, the bucket and the server's container ([setup](setup.md) lists the
-lines). Your folder stays. An uninstall that removes the rest too is planned (beta).
+**What do I need for a handoff?** A handoff moves a session to another machine. It needs a server, which is any
+Linux machine with Docker, and an Anthropic API key for Claude there. Without a server, sessions pause while your
+computer sleeps. [Close the lid and come back](handoff.md)
 
-```sh
-# early version, from a checkout (beta: npx lunafold uninstall)
-node setup/dist/cli.js uninstall
-```
+## Your work
+
+**What syncs?** Both ways: your files, uncommitted and untracked ones too, your project's `CLAUDE.md` files, and
+Claude's context: the conversation, memory, plans and tasks. From your computer to your server: your global
+`CLAUDE.md`, settings without secrets, skills, slash commands, agents, plugins and MCP configuration. In the beta, a
+change to these on any of your computers also reaches your other computers. [What syncs](what-syncs.md)
+
+**What never syncs?** Your logins: Claude, Cloudflare and SSH. `.env` files and keys stay on each machine, unless
+you allow one. Files that your `.gitignore` excludes do not sync either, except `CLAUDE.md`, `CLAUDE.local.md`,
+`.claude/` and `.mcp.json`. In the beta, Claude finds the secret values a project needs on a server. You approve
+them once for that server, or turn on full auto.
+
+**What if two machines change the same file?** Lunafold keeps both versions: the second one becomes a conflict copy
+beside the first. Earlier versions are kept for 30 days. [Reliability and known gaps](reliability.md)
+
+**What happens when I open the lid again?** A session on your server stays there, in case Claude is still working.
+Choose **Switch to laptop** to bring it back: right away, or once Claude finishes its reply.
+[Close the lid and come back](handoff.md)
+
+**Can two machines run one session at once?** Your hub, the part of Lunafold in your Cloudflare account, lets one
+machine at a time run a session. A Claude Code that you start with `claude` instead of `lunafold claude` can still
+act for some seconds after its session moved. So start Claude with `lunafold claude`. In the beta, such a `claude`
+also stops when its session moves.
+
+**How do I choose where Claude runs?** With a mode. Auto, the default, uses your computer while it is awake and your
+server while it sleeps. Laptop always uses your computer, and Cloud your server. [Choose where sessions run](modes.md)
+
+**Can I work on many projects, with several sessions at once?** Today you link one folder, and every session works
+in it, on the same files. In the beta, one linked folder such as `~/dev` holds all your projects. In the beta, each
+extra session on a project gets its own copy, on its own git branch.
+[Projects and parallel sessions (beta)](projects.md)
+
+## Your machines
+
+**Which servers work?** Any Linux machine with Docker, at any provider or at home, on x86 or ARM. A server connects
+out to your hub, so you open no ports. Today you connect one server during setup. It is tested only with a test
+server in Docker, not yet on a real one. [Connect a server](machines.md)
+
+**Can I pause, stop or start a server?** Not today: your server is always on, and Lunafold never starts or stops
+it. In the beta, you pause, stop and start any server you connected. Lunafold never creates, resizes or deletes a
+server. [Manage your servers (beta)](manage-servers.md)
+
+**Can I use a machine with a GPU?** Not today: the early version gives your server no GPU access. In the beta, a
+machine with an NVIDIA card and its driver connects like any other server. In the beta, Lunafold also sets up
+NVIDIA's Container Toolkit for you, or tells you what is missing.
+
+**Can I open an app that Claude runs on a server?** Not with Lunafold today. In the beta, `lunafold ports` lists
+the ports that Claude's programs listen on, and `lunafold ports open 3000` opens one at `localhost:3000` on your
+computer.
+
+**Can I use several computers or servers?** Today you use one Mac and one server. In the beta, you add a Mac, a
+Linux PC or a Windows PC through WSL2 with `npx lunafold join`. In the beta, you also keep several servers
+connected, and choose one for each task. [Add another computer (beta)](computers.md)
+
+**Can I check on Claude from my phone?** Yes. A web app in your own Cloudflare account shows each session's chat,
+and you sign in with a passkey: your face, your fingerprint or your screen lock. You answer Claude, send prompts and
+read your files there. [Follow Claude from your phone](access.md)
+
+**Does Lunafold work with other agents?** Lunafold works with Claude Code only.
+
+## Cloudflare, removal and the code
+
+**Is Cloudflare required?** Yes. Your hub runs in your own Cloudflare account, and it connects your machines. In the
+beta, the hub still runs on Cloudflare.
+
+**How do I remove Lunafold?** Run setup's `uninstall` on your computer, from your copy of the repository. It
+removes Lunafold there and prints the commands that remove the rest, such as your hub. Your folder stays. In the
+beta, one command removes everything. [Remove Lunafold](remove.md)
 
 **Is Lunafold open source?** Yes, under Apache 2.0. To work on Lunafold itself, clone the repository and run
-`make test`, which builds and tests every part. [Development](development.md) has the details.
+`make test`: it builds and tests every part. [Contribute](development.md)
 
 ## Next
 
-- [Setup](setup.md): install Lunafold and make your first handoff.
-- [Troubleshooting](troubleshooting.md): what to run when something does not work.
+- [Try the early version](early-version.md): run Lunafold on your Mac today.
+- [Fix a problem](troubleshooting.md): what to check when something does not work.

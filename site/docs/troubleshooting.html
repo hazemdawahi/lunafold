@@ -4,12 +4,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Troubleshooting | Lunafold docs</title>
-  <meta name="description" content="This page answers what to run when something does not work, what each result means, and which limits are known.">
+  <title>Fix a problem | Lunafold docs</title>
+  <meta name="description" content="Run lunafold doctor on your computer first: it checks your setup and prints a fix under each failed check.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
-  <meta property="og:title" content="Troubleshooting | Lunafold docs">
-  <meta property="og:description" content="This page answers what to run when something does not work, what each result means, and which limits are known.">
+  <meta property="og:title" content="Fix a problem | Lunafold docs">
+  <meta property="og:description" content="Run lunafold doctor on your computer first: it checks your setup and prints a fix under each failed check.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/troubleshooting">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/troubleshooting">
@@ -58,25 +58,49 @@
   <main class="band">
     <div class="wrap docs">
       <details class="docs-pages" id="docs-pages" open>
-        <summary><span class="docs-label">Docs</span> Troubleshooting</summary>
+        <summary><span class="docs-label">Docs</span> Fix a problem</summary>
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
-            <li><a href="/docs/setup">Setup</a></li>
-            <li><a href="/docs/machines">Machines</a></li>
-            <li><a href="/docs/computers">Computers</a></li>
-            <li><a href="/docs/cli">Commands</a></li>
+          </ul>
+          <p class="docs-label">Start here</p>
+          <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/early-version">Try the early version</a></li>
+          </ul>
+          <p class="docs-label">Set up</p>
+          <ul>
+            <li><a href="/docs/machines">Connect a server</a></li>
+            <li><a href="/docs/setup">Install (beta)</a></li>
+            <li><a href="/docs/computers">Add another computer (beta)</a></li>
+          </ul>
+          <p class="docs-label">Use it</p>
+          <ul>
+            <li><a href="/docs/handoff">Close the lid and come back</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
+            <li><a href="/docs/modes">Choose where sessions run</a></li>
+            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
+            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+          </ul>
+          <p class="docs-label">Good to know</p>
+          <ul>
             <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/modes">Modes</a></li>
-            <li><a href="/docs/access">Access</a></li>
-            <li><a href="/docs/reliability">Reliability</a></li>
+            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/hosting">Costs and limits</a></li>
-            <li><a href="/docs/development">Development</a></li>
-            <li><a href="/docs/troubleshooting" aria-current="page">Troubleshooting</a></li>
-            <li><a href="/docs/faq">FAQ</a></li>
+            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+          </ul>
+          <p class="docs-label">Help</p>
+          <ul>
+            <li><a href="/docs/troubleshooting" aria-current="page">Fix a problem</a></li>
+            <li><a href="/docs/remove">Remove Lunafold</a></li>
+            <li><a href="/docs/faq">Questions</a></li>
+          </ul>
+          <p class="docs-label">Reference</p>
+          <ul>
+            <li><a href="/docs/cli">Commands</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
@@ -88,154 +112,147 @@
           <button class="docs-copy" type="button" data-copy-url="/docs/troubleshooting.md">Copy page as Markdown</button>
         </div>
         <article class="docs-article" id="docs-content" tabindex="-1">
-<h1 id="troubleshooting">Troubleshooting</h1>
+<h1 id="fix-a-problem">Fix a problem</h1>
 <blockquote>
-<p><strong>Status.</strong> Early version (0.1.3 for Macs, built from source): every check and command on this page is in the code. Beta: checks of the server in <code>lunafold doctor</code>, one log file for bug reports, a full uninstall, and the right-hand column of the last table.</p>
+<p><strong>Status.</strong> Works today in the early version. The beta adds server checks and a log for bug reports.</p>
 </blockquote>
-<p>This page answers what to run when something does not work, what each result means, and which limits are known.</p>
-<p>Command output uses the code&#39;s words: &quot;router&quot; for the hub, the part of Lunafold in your own Cloudflare account,
-&quot;space&quot; for a workspace, a folder you linked, and &quot;cloud machine&quot; for a server, a Linux machine with Docker.</p>
-<h2 id="run-these-first">Run these first <a class="docs-anchor" href="#run-these-first" aria-label="Link to this heading">#</a></h2>
-<p>Run them on your computer. If the shell does not find <code>lunafold</code>, the program is at <code>~/.lunafold/bin/lunafold</code>.
-<code>doctor</code> checks the install and prints a fix under each failed check. <code>status</code> shows the connection to the hub, the
-mode and each workspace&#39;s sync state. <code>sessions</code> lists your sessions, and <code>machine</code> shows your server.</p>
+<p>Run <code>lunafold doctor</code> on your computer first: it checks your setup and prints a fix under each failed check.</p>
+<p>Run these on your computer. Add <code>--json</code> to any of them for output that a script can read. If your shell does not
+find <code>lunafold</code>, open a new terminal, or use its full path: <code>~/.lunafold/bin/lunafold</code>.</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh">lunafold doctor
+<pre tabindex="0"><code class="language-sh"># checks your setup, prints fixes
+lunafold doctor
+# your hub, the mode, the sync
 lunafold status
+# your sessions and their state
 lunafold sessions
-lunafold machine
 </code></pre>
 </div>
-<p>Add <code>--json</code> to any of the four for JSON. In <code>lunafold doctor --json</code>, each item of the list <code>checks</code> has the fields
-<code>id</code>, <code>ok</code>, <code>severity</code>, <code>message</code> and <code>fix</code>, and the command exits with 1 when a check of severity <code>error</code> fails.
-<code>lunafold status --json</code> has <code>version</code>, <code>deviceId</code>, <code>router</code>, <code>mode</code>, <code>awake</code>, <code>spaces</code>, <code>leases</code> and <code>guards</code>.</p>
-<h2 id="what-lunafold-doctor-checks">What <code>lunafold doctor</code> checks <a class="docs-anchor" href="#what-lunafold-doctor-checks" aria-label="Link to this heading">#</a></h2>
+<p>In the output, <code>router</code> is your hub, the part of Lunafold in your Cloudflare account, and <code>space</code> is a workspace, a
+folder you linked. Your computer shows as <code>laptop</code>, your server as <code>cloud machine</code> or <code>own machine</code>, and any machine
+as <code>device</code>.</p>
+<h2 id="a-session-did-not-move-to-your-server">A session did not move to your server <a class="docs-anchor" href="#a-session-did-not-move-to-your-server" aria-label="Link to this heading">#</a></h2>
+<ol>
+<li>Check the mode: <code>lunafold mode</code> prints it. In Laptop mode, a session pauses while your computer sleeps.</li>
+<li>Check that the session was running. An idle session stays where it is when you close the lid, and a prompt from
+the web app then runs it on your server.</li>
+</ol>
+<h2 id="a-session-is-paused">A session is paused <a class="docs-anchor" href="#a-session-is-paused" aria-label="Link to this heading">#</a></h2>
+<p>The web app says why, and has <strong>Retry</strong>: no command retries. <code>lunafold sessions --json</code> gives the same reason, in
+<code>pausedReason</code>.</p>
 <div class="docs-table">
 <table>
 <thead>
-<tr><th>Check id</th><th>What must be true</th><th>The fix that <code>lunafold doctor</code> prints</th></tr>
+<tr><th>The web app says</th><th>What to do</th><th><code>pausedReason</code></th></tr>
 </thead>
 <tbody>
-<tr><td><code>config</code></td><td data-label="What must be true"><code>~/<wbr>.lunafold/<wbr>config.json</code> is valid</td><td data-label="The fix that lunafold doctor prints">Run setup again. That is safe: setup records each finished step and continues where the last run stopped</td></tr>
-<tr><td><code>config.overrides</code></td><td data-label="What must be true">A warning: a key under <code>overrides</code> in that file cannot be set on a computer</td><td data-label="The fix that lunafold doctor prints">None: the key is ignored</td></tr>
-<tr><td><code>keychain</code></td><td data-label="What must be true">This computer&#39;s token is in the macOS Keychain</td><td data-label="The fix that lunafold doctor prints"><code class="docs-wrap">lunafold keychain set device-token</code>, which reads a token on standard input. Only setup ever held that token, so in practice run setup again with <code>--recover</code></td></tr>
-<tr><td><code>claude_settings_json</code>, <code>claude_hooks_installed</code></td><td data-label="What must be true">Claude Code&#39;s settings file is valid JSON, and Lunafold&#39;s hooks are in it and point at this <code>lunafold</code></td><td data-label="The fix that lunafold doctor prints">Fix the JSON, then <code>lunafold hooks install</code></td></tr>
-<tr><td><code>claude_hooks_disabled</code>, <code>claude_managed_hooks_only</code></td><td data-label="What must be true">Claude Code may run hooks</td><td data-label="The fix that lunafold doctor prints">Remove <code>disableAllHooks</code> from the settings, or ask the computer&#39;s administrator to allow user hooks</td></tr>
-<tr><td><code>claude_version</code>, <code>node_version</code></td><td data-label="What must be true">Claude Code 2.1.327 or later and Node.js 22.19.0 or later are installed</td><td data-label="The fix that lunafold doctor prints"><code>claude update</code>, or install Node.js 22.19.0 or later</td></tr>
-<tr><td><code>claude_agent_acp</code></td><td data-label="What must be true">Claude&#39;s ACP adapter 0.118.1 is installed</td><td data-label="The fix that lunafold doctor prints"><code>lunafold setup --adapter</code>, which a build from source refuses. In the early version, run <code class="docs-wrap">node setup/<wbr>dist/<wbr>cli.js init --dev &quot;$PWD&quot; --adapter</code> in your checkout</td></tr>
-<tr><td><code>npm_globals_left_out</code></td><td data-label="What must be true">A note, not a failure: it names global npm packages that are linked on this computer, which a server does not install</td><td data-label="The fix that lunafold doctor prints">None</td></tr>
-<tr><td><code>agent_auth</code></td><td data-label="What must be true">Claude Code is signed in on this computer. A failure is a warning, not an error</td><td data-label="The fix that lunafold doctor prints">Run <code>claude</code> and sign in</td></tr>
-<tr><td><code>daemon</code>, <code>router</code></td><td data-label="What must be true">Lunafold&#39;s background service runs, and the hub answers</td><td data-label="The fix that lunafold doctor prints"><code>lunafold daemon</code>, or log out and in again. For the hub: check the network, and <code>routerUrl</code> in <code>~/<wbr>.lunafold/<wbr>config.json</code></td></tr>
+<tr><td>&quot;Laptop mode: waiting for your laptop to wake up.&quot;</td><td data-label="What to do">Wake your computer, or choose Auto mode</td><td data-label="pausedReason"><code>laptop_<wbr>away</code></td></tr>
+<tr><td>&quot;No cloud machine is set up.&quot;</td><td data-label="What to do">You set up without a server, and setup cannot add one later. Wake your computer, or leave Cloud mode</td><td data-label="pausedReason"><code>machine_<wbr>not_<wbr>configured</code></td></tr>
+<tr><td>&quot;Your own machine is not connected.&quot;</td><td data-label="What to do">Check your server, as &quot;The server takes no sessions&quot; says</td><td data-label="pausedReason"><code>machine_<wbr>offline</code></td></tr>
+<tr><td>&quot;The runner has no Claude credential.&quot; or &quot;Claude rejected the credential.&quot;</td><td data-label="What to do">Set Claude&#39;s sign-in on your server with the command after this table, then choose Retry</td><td data-label="pausedReason"><code>agent_<wbr>auth_<wbr>missing</code>, <code>agent_<wbr>auth_<wbr>failed</code></td></tr>
+<tr><td>&quot;Today&#39;s cloud budget is used up&quot;</td><td data-label="What to do">Wait for 00:00 UTC, or raise &quot;API spend&quot; in the settings: see <a href="/docs/hosting">What it costs</a></td><td data-label="pausedReason"><code>budget_<wbr>exceeded</code></td></tr>
+<tr><td>&quot;A question went unanswered for too long.&quot;</td><td data-label="What to do">Send a prompt: Claude&#39;s question was cancelled after 1 hour</td><td data-label="pausedReason"><code>input_<wbr>timeout</code></td></tr>
+<tr><td>&quot;Open in a terminal on your laptop that Lunafold cannot drive.&quot;</td><td data-label="What to do">Close that terminal, and start Claude with <code>lunafold claude</code> next time</td><td data-label="pausedReason"><code>open_<wbr>in_<wbr>stale_<wbr>terminal</code></td></tr>
+<tr><td>&quot;The folder is too large for the cloud machine&#39;s disk.&quot;</td><td data-label="What to do">It needs over 40% of the server&#39;s free disk. Free space there, then choose Retry</td><td data-label="pausedReason"><code>space_<wbr>too_<wbr>large</code></td></tr>
+<tr><td>&quot;This session&#39;s state is only on your laptop&quot;</td><td data-label="What to do">Wake that computer or connect it, then choose Retry</td><td data-label="pausedReason"><code>state_<wbr>unavailable</code></td></tr>
 </tbody>
 </table>
 </div>
-<h2 id="read-lunafold-status">Read <code>lunafold status</code> <a class="docs-anchor" href="#read-lunafold-status" aria-label="Link to this heading">#</a></h2>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Line</th><th>Meaning</th></tr>
-</thead>
-<tbody>
-<tr><td><code>router: connected</code></td><td data-label="Meaning">This computer reaches the hub. Otherwise the line reads <code class="docs-wrap">router: not connected: &lt;message&gt; (&lt;code&gt;)</code></td></tr>
-<tr><td><code class="docs-wrap">space &lt;workspace id&gt;: idle (0 up, 0 down)</code></td><td data-label="Meaning">One line per workspace: the sync state, then the uploads and downloads that wait. The state is <code>idle</code>, <code>syncing</code> or <code>error</code>. A known gap: the line can read <code>idle (0 up, 0 down)</code> during an upload or a download, while syncing is paused and while this computer is behind, so <code>idle</code> does not prove that everything is synced</td></tr>
-<tr><td><code class="docs-wrap">guard &lt;workspace id&gt;: root_missing, 12 deletes held</code></td><td data-label="Meaning">The workspace&#39;s folder is missing, unmounted, unreadable or suddenly empty. Lunafold syncs no deletes until the folder is back</td></tr>
-<tr><td><code class="docs-wrap">guard &lt;workspace id&gt;: &lt;reason&gt;, 75 deletes held</code></td><td data-label="Meaning">A mass delete waits for your decision. The next line gives its confirmation id</td></tr>
-</tbody>
-</table>
-</div>
-<p>The <code>space</code> lines count workspace files, which include a project&#39;s <code>CLAUDE.md</code> files. The conversation and Claude&#39;s
-context are synced too, by themselves, and have no <code>space</code> line.</p>
-<ul>
-<li><code>error</code>: the last sync round failed, and the status gives no reason. Lunafold tries most failures again by itself.
-One cause is Cloudflare&#39;s free daily limit: the hub then refuses changes (<code>platform_quota_exceeded</code>) until 00:00 UTC.</li>
-<li><code>root_missing</code>: put the folder back first, then run <code>lunafold sync rescan</code>. A rescan of a folder that is still
-empty treats its files as deleted.</li>
-<li>A mass delete: more files than the larger of 50 and 30% of the workspace&#39;s files were deleted within 10 minutes.
-<code class="docs-wrap">lunafold sync confirm &lt;confirmationId&gt;</code> applies the deletes after you approve the request in the web app, and
-<code class="docs-wrap">lunafold sync reject &lt;confirmationId&gt;</code> drops them. Until then the files stay everywhere.</li>
-<li>Nothing syncs and no line says why: syncing may be paused, which no line shows. Run <code>lunafold sync resume</code>.</li>
-</ul>
-<h2 id="a-session-is-paused-or-in-error">A session is paused or in error <a class="docs-anchor" href="#a-session-is-paused-or-in-error" aria-label="Link to this heading">#</a></h2>
-<p><code>lunafold sessions --json</code> gives the reason in the field <code>pausedReason</code>. The web app shows the reason in words.</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th><code>pausedReason</code></th><th>Meaning</th><th>What to do</th></tr>
-</thead>
-<tbody>
-<tr><td><code>laptop_away</code></td><td data-label="Meaning">The mode is Laptop, and the computer sleeps</td><td data-label="What to do">Wake the computer, or change the mode to Auto in the web app</td></tr>
-<tr><td><code>machine_not_configured</code></td><td data-label="Meaning">No server is connected</td><td data-label="What to do">The early version connects a server only in the first setup and refuses to add one later. In the beta: <code>lunafold add user@host</code></td></tr>
-<tr><td><code>machine_offline</code></td><td data-label="Meaning">Your server is not connected to the hub</td><td data-label="What to do">Check the server, as &quot;Check a server&quot; below describes</td></tr>
-<tr><td><code>agent_auth_missing</code>, <code>agent_auth_failed</code></td><td data-label="Meaning">Claude has no working sign-in on the server</td><td data-label="What to do">On your computer, run <code class="docs-wrap">lunafold agent auth set --ssh user@host --now</code>, where <code>user@host</code> is your server&#39;s SSH address. The command asks for the sign-in and writes it to the server. <code>--now</code> restarts the container, which needs Docker Compose on the server</td></tr>
-<tr><td><code>budget_exceeded</code></td><td data-label="Meaning">The daily limit on API spending is reached</td><td data-label="What to do">Wait for 00:00 UTC, or raise the limit in the web app&#39;s settings</td></tr>
-<tr><td><code>input_timeout</code></td><td data-label="Meaning">A question from Claude waited longer than one hour</td><td data-label="What to do">Send a prompt</td></tr>
-<tr><td><code>open_in_stale_terminal</code></td><td data-label="Meaning">The session is open in a plain <code>claude</code> terminal, which Lunafold cannot restart</td><td data-label="What to do">Close that terminal. Starting Claude Code with <code>lunafold claude</code> avoids this</td></tr>
-<tr><td><code>space_too_large</code></td><td data-label="Meaning">The workspace needs more than 40% of the free disk space on the server</td><td data-label="What to do">Free disk space on the server, then retry the session in the web app</td></tr>
-<tr><td><code>state_unavailable</code></td><td data-label="Meaning">The session&#39;s history is only on a computer that is offline</td><td data-label="What to do">Bring that computer online</td></tr>
-</tbody>
-</table>
-</div>
-<p>A session in the state <code>error</code> has an <code>errorReason</code> in the same JSON, with a text in <code>errorMessage</code>: <code>resume_failed</code>
-or <code>session_not_found</code> (Claude Code could not resume the session), <code>sync_timeout</code> (the machine that took the session
-got no data for too long), <code>agent_start_failed</code> or <code>agent_crashed</code>, <code>install_failed</code> (the server could not install
-Claude Code or its adapter), <code>create_failed</code> or <code>internal</code>. Choose Retry in the web app: no command retries.</p>
-<h2 id="check-a-server">Check a server <a class="docs-anchor" href="#check-a-server" aria-label="Link to this heading">#</a></h2>
-<p><code>lunafold doctor</code> does not check a server yet (beta). Run these commands on the server. Lunafold&#39;s container is
-named <code>lunafold-machine</code>, and its files are in <code>~/.lunafold</code>. The first command shows whether the container is up.
-The second prints the last 100 log lines, in JSON. The third prints <code>healthy</code>, or <code>unhealthy:</code> and the reason.</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh">docker ps --filter name=lunafold-machine
-docker logs --tail 100 lunafold-machine
-docker exec lunafold-machine lunafold runner health
+<pre tabindex="0"><code class="language-sh"># Claude's sign-in on your server
+lunafold agent auth set \
+  --ssh user@host --now
 </code></pre>
 </div>
-<p><code>healthy</code> means the runner wrote its health file in the last 30 seconds and is connected to the hub. At its first
-start a server installs Claude Code from npm, and tries again for as long as npm cannot be reached.</p>
-<p>On your computer the log is <code>~/.lunafold/logs/daemon.log</code>: JSON lines, at most 10 MiB a file, 5 files kept. The sync
-engine&#39;s own messages are not in the log yet. Logs hold no prompts, tokens or request bodies. Read a log before you
-share it: a log file for bug reports, with secrets removed, is planned (beta).</p>
-<h2 id="known-limits-of-the-early-version">Known limits of the early version <a class="docs-anchor" href="#known-limits-of-the-early-version" aria-label="Link to this heading">#</a></h2>
+<p>It asks for Claude&#39;s sign-in, such as your Anthropic API key, and writes it to the server over SSH, at <code>user@host</code>.</p>
+<h2 id="nothing-syncs-or-a-file-is-missing">Nothing syncs, or a file is missing <a class="docs-anchor" href="#nothing-syncs-or-a-file-is-missing" aria-label="Link to this heading">#</a></h2>
+<p>Caches and secret files never sync: see <a href="/docs/what-syncs">What syncs</a>. Open a file in the web app to see what your hub
+holds, then read <code>lunafold status</code>:</p>
 <div class="docs-table">
 <table>
 <thead>
-<tr><th>Limit today</th><th>In the beta</th></tr>
+<tr><th>What you see</th><th>What to do</th></tr>
 </thead>
 <tbody>
-<tr><td>The package on npm only holds the name. Setup runs from a checkout as <code>node setup/dist/cli.js</code>, and <code>lunafold setup</code> refuses to run in a build from source (<a href="/docs/setup">setup</a>)</td><td data-label="In the beta"><code>npx lunafold init</code></td></tr>
-<tr><td>One Mac, with macOS 13 or later, and one server. Setup refuses any other computer, and no command adds a second computer</td><td data-label="In the beta">Linux PCs, Windows PCs through WSL2, <code>npx lunafold join</code>, and several servers with pick, pause and resume</td></tr>
-<tr><td>A server is connected only in the first setup, and that path is tested in Docker, not yet on a rented server</td><td data-label="In the beta"><code>lunafold add user@host</code> at any time, tested at real providers</td></tr>
-<tr><td>No GPU access. Claude cannot install system packages on a server</td><td data-label="In the beta">A machine with a GPU connects like any other. Claude gets admin rights</td></tr>
-<tr><td>Each start of a server copies all your skills and plugins file by file, so a big Claude setup makes a handoff slow</td><td data-label="In the beta">Only what changed is copied</td></tr>
-<tr><td>In Cloud mode a session cannot be switched back. Run <code>lunafold mode auto</code> first</td><td data-label="In the beta">A handoff shows what it waits for</td></tr>
-<tr><td>The web app is laid out for a phone, and text may not appear while Claude writes</td><td data-label="In the beta">A redesigned web app with live text</td></tr>
-<tr><td>Uninstall removes Lunafold from this computer only, and prints how to delete the rest. Nothing warns you when the bucket passes Cloudflare&#39;s free 10 GB</td><td data-label="In the beta">Uninstall removes the hub, the bucket and the server&#39;s container too. A warning before 10 GB</td></tr>
-<tr><td>The known gaps in reliability: commits on two machines at once, folder deletes, Restore, a plain <code>claude</code> in a terminal and the sync status (<a href="/docs/reliability#known-gaps">reliability</a>)</td><td data-label="In the beta">Closed before the public beta</td></tr>
+<tr><td><code class="docs-wrap">router: not connected: &lt;message&gt; (&lt;code&gt;)</code></td><td data-label="What to do">Check the network. <code>lunafold doctor</code> checks your hub too</td></tr>
+<tr><td>A <code>space</code> line that reads <code>error</code></td><td data-label="What to do">Wait: Lunafold tries most failures again. Past Cloudflare&#39;s free daily limit, sync waits until 00:00 UTC</td></tr>
+<tr><td><code class="docs-wrap">guard &lt;id&gt;: root_missing, 12 deletes held</code></td><td data-label="What to do">Your linked folder is missing or empty. Put it back, then run <code>lunafold sync rescan</code>. A rescan of an empty folder deletes its files</td></tr>
+<tr><td><code class="docs-wrap">guard &lt;id&gt;: &lt;reason&gt;, 75 deletes held</code></td><td data-label="What to do">A mass delete waits for you. Decide in the web app, or run a command that the next line prints</td></tr>
+<tr><td><code>idle (0 up, 0 down)</code>, and nothing moves</td><td data-label="What to do">Syncing may be paused, which no line shows. Run <code>lunafold sync resume</code>, then <code>lunafold sync flush</code></td></tr>
+<tr><td><code>syncing (1 up, 0 down)</code> that never changes</td><td data-label="What to do">Your hub refused that upload and will not take it. No line says why. Check the file in the web app</td></tr>
+<tr><td>Nothing moves, in a company network that inspects connections</td><td data-label="What to do">Run <code>lunafold daemon stop</code>, then <code>lunafold daemon start</code>. Running sessions move, as when you close the lid</td></tr>
 </tbody>
 </table>
 </div>
+<h2 id="you-cannot-sign-in-to-the-web-app">You cannot sign in to the web app <a class="docs-anchor" href="#you-cannot-sign-in-to-the-web-app" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><strong>A new phone or browser:</strong> on one that is signed in, open More, then Passkeys, and choose Get a setup link. Open
+that link on the new one. It works once.</li>
+<li><strong>Every passkey lost:</strong> run setup again with <code>--recover</code>, as <a href="/docs/security">Security</a> shows.</li>
+</ul>
+<h2 id="the-server-takes-no-sessions">The server takes no sessions <a class="docs-anchor" href="#the-server-takes-no-sessions" aria-label="Link to this heading">#</a></h2>
+<ol>
+<li><p>On your computer, run <code>lunafold machine</code>. It prints your server&#39;s state, such as <code>cloud machine: offline</code>.</p>
+</li>
+<li><p>If the server is offline, run these on the server. Lunafold&#39;s container there is <code>lunafold-machine</code>.</p>
+<div class="docs-code">
+<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
+<pre tabindex="0"><code class="language-sh"># is the container up?
+docker ps --filter name=lunafold-machine
+# its last 100 log lines, in JSON
+docker logs --tail 100 lunafold-machine
+# healthy, or unhealthy: and why
+docker exec lunafold-machine \
+  lunafold runner health
+</code></pre>
+</div>
+</li>
+</ol>
+<p>At its first start, a server installs Claude Code from npm. While npm cannot be reached, it tries again.</p>
+<h2 id="in-the-beta">In the beta <a class="docs-anchor" href="#in-the-beta" aria-label="Link to this heading">#</a></h2>
+<p><code>lunafold doctor</code> also checks your server. One log file for bug reports leaves out keys, tokens, environment values,
+chats and file contents.</p>
+<h2 id="details">Details <a class="docs-anchor" href="#details" aria-label="Link to this heading">#</a></h2>
+<p>Two fixes that <code>lunafold doctor</code> prints work differently in the early version:</p>
+<ul>
+<li><p><strong><code>keychain</code>:</strong> the printed fix needs a token that only setup had. Run setup again with <code>--recover</code> instead.</p>
+</li>
+<li><p><strong><code>claude_agent_acp</code>,</strong> the adapter through which Lunafold runs Claude Code: a build from source refuses the
+printed fix. In the folder where you cloned Lunafold, reinstall the adapter:</p>
+<div class="docs-code">
+<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
+<pre tabindex="0"><code class="language-sh"># reinstall only the adapter
+node setup/dist/cli.js init --dev &quot;$PWD&quot; --adapter
+</code></pre>
+</div>
+</li>
+</ul>
+<p>Your computer&#39;s log is <code>~/.lunafold/logs/daemon.log</code>. It holds no prompts, tokens or request bodies, and the sync
+does not write to it yet. Read a log before you share it.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/faq">FAQ</a>: short answers to the common questions.</li>
-<li><a href="/docs/reliability">Reliability</a>: what is proven when a machine sleeps, crashes or goes offline, and the known gaps.</li>
+<li><a href="/docs/reliability">Reliability and known gaps</a>: what is safe today, and the rules to follow.</li>
+<li><a href="/docs/faq">Questions</a>: short answers to common questions.</li>
 </ul>
         </article>
         <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/development" rel="prev"><span class="docs-label">previous</span> Development</a>
-          <a href="/docs/faq" rel="next"><span class="docs-label">next</span> FAQ</a>
+          <a href="/docs/reliability" rel="prev"><span class="docs-label">previous</span> Reliability and known gaps</a>
+          <a href="/docs/remove" rel="next"><span class="docs-label">next</span> Remove Lunafold</a>
         </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#run-these-first">Run these first</a></li>
-          <li><a href="#what-lunafold-doctor-checks">What lunafold doctor checks</a></li>
-          <li><a href="#read-lunafold-status">Read lunafold status</a></li>
-          <li><a href="#a-session-is-paused-or-in-error">A session is paused or in error</a></li>
-          <li><a href="#check-a-server">Check a server</a></li>
-          <li><a href="#known-limits-of-the-early-version">Known limits of the early version</a></li>
+          <li><a href="#a-session-did-not-move-to-your-server">A session did not move to your server</a></li>
+          <li><a href="#a-session-is-paused">A session is paused</a></li>
+          <li><a href="#nothing-syncs-or-a-file-is-missing">Nothing syncs, or a file is missing</a></li>
+          <li><a href="#you-cannot-sign-in-to-the-web-app">You cannot sign in to the web app</a></li>
+          <li><a href="#the-server-takes-no-sessions">The server takes no sessions</a></li>
+          <li><a href="#in-the-beta">In the beta</a></li>
+          <li><a href="#details">Details</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>

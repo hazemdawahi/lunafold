@@ -104,12 +104,12 @@ html:not(.js) .docs-copy { display: none; }
 .docs-diagram .docs-code { margin: 8px 0 0; }
 
 /* Tables. A wide one scrolls inside its own box, so it never widens the page. A table of commands keeps room
-   for its first column, and a command breaks only at a space. Code in the other columns may wrap: at a space, and
-   after a slash or an underscore, where build.mjs puts a <wbr>.
+   for its first column, and a command breaks only at a space. Long code in the other columns may wrap: at a space,
+   and after a slash or an underscore, where build.mjs puts a <wbr>. Short code stays on one line, as it does in the
+   text, so that a flag such as --purge never breaks at its hyphen and a path never breaks after "~/".
    A table needs a text column of about 600px. The widths in the media queries below follow from that: 664px (one
    column), 984px (the list of pages beside it) and 1240px (the list of headings too). */
 .docs-table { overflow-x: auto; border: 1px solid var(--line); }
-.docs-table td:not(:first-child) code { white-space: normal; }
 .docs-table table { width: 100%; border-collapse: collapse; font-size: 0.92em; line-height: 1.55; }
 .docs-table th, .docs-table td { padding: 11px 16px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .docs-table th { background: var(--panel); color: var(--muted); font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }

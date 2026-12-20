@@ -4,12 +4,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FAQ | Lunafold docs</title>
-  <meta name="description" content="This page answers the questions developers ask before they try Lunafold, each in two or three sentences.">
+  <title>Questions | Lunafold docs</title>
+  <meta name="description" content="Find quick answers about what Lunafold does, what it costs and what works today, each with a link to more.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
-  <meta property="og:title" content="FAQ | Lunafold docs">
-  <meta property="og:description" content="This page answers the questions developers ask before they try Lunafold, each in two or three sentences.">
+  <meta property="og:title" content="Questions | Lunafold docs">
+  <meta property="og:description" content="Find quick answers about what Lunafold does, what it costs and what works today, each with a link to more.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/faq">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/faq">
@@ -58,25 +58,49 @@
   <main class="band">
     <div class="wrap docs">
       <details class="docs-pages" id="docs-pages" open>
-        <summary><span class="docs-label">Docs</span> FAQ</summary>
+        <summary><span class="docs-label">Docs</span> Questions</summary>
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
-            <li><a href="/docs/setup">Setup</a></li>
-            <li><a href="/docs/machines">Machines</a></li>
-            <li><a href="/docs/computers">Computers</a></li>
-            <li><a href="/docs/cli">Commands</a></li>
+          </ul>
+          <p class="docs-label">Start here</p>
+          <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/early-version">Try the early version</a></li>
+          </ul>
+          <p class="docs-label">Set up</p>
+          <ul>
+            <li><a href="/docs/machines">Connect a server</a></li>
+            <li><a href="/docs/setup">Install (beta)</a></li>
+            <li><a href="/docs/computers">Add another computer (beta)</a></li>
+          </ul>
+          <p class="docs-label">Use it</p>
+          <ul>
+            <li><a href="/docs/handoff">Close the lid and come back</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
+            <li><a href="/docs/modes">Choose where sessions run</a></li>
+            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
+            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+          </ul>
+          <p class="docs-label">Good to know</p>
+          <ul>
             <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/modes">Modes</a></li>
-            <li><a href="/docs/access">Access</a></li>
-            <li><a href="/docs/reliability">Reliability</a></li>
+            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/hosting">Costs and limits</a></li>
-            <li><a href="/docs/development">Development</a></li>
-            <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
-            <li><a href="/docs/faq" aria-current="page">FAQ</a></li>
+            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+          </ul>
+          <p class="docs-label">Help</p>
+          <ul>
+            <li><a href="/docs/troubleshooting">Fix a problem</a></li>
+            <li><a href="/docs/remove">Remove Lunafold</a></li>
+            <li><a href="/docs/faq" aria-current="page">Questions</a></li>
+          </ul>
+          <p class="docs-label">Reference</p>
+          <ul>
+            <li><a href="/docs/cli">Commands</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
@@ -88,113 +112,105 @@
           <button class="docs-copy" type="button" data-copy-url="/docs/faq.md">Copy page as Markdown</button>
         </div>
         <article class="docs-article" id="docs-content" tabindex="-1">
-<h1 id="faq">FAQ</h1>
+<h1 id="questions">Questions</h1>
 <blockquote>
-<p><strong>Status.</strong> Early version (0.1.3 for Macs, built from source): one Mac, one server and the web app; an answer without a mark describes it. Beta (planned for early 2027): install with one command, Linux and Windows computers, several servers and GPU access; those answers are marked (beta).</p>
+<p><strong>Status.</strong> Works today in the early version. The beta adds one-command setup, more computers and several
+servers.</p>
 </blockquote>
-<p>This page answers the questions developers ask before they try Lunafold, each in two or three sentences.</p>
-<p>The names on this page: a computer is a machine you work at, a server is a Linux machine with Docker that you
-connected, and a machine is either. The hub is the part of Lunafold that runs in your own Cloudflare account.</p>
-<h2 id="the-idea">The idea <a class="docs-anchor" href="#the-idea" aria-label="Link to this heading">#</a></h2>
-<p><strong>What is Lunafold?</strong> Lunafold keeps your Claude Code folder, conversation and context in sync across your laptop,
-your desktop, your servers and your phone, and moves a running session between them. Close the lid and Claude keeps
-working on a server you chose. Open the lid and switch the session back.</p>
-<p><strong>How is Lunafold different from SSH or tmux?</strong> SSH and tmux keep the work on one machine. Lunafold moves the
-session itself, with its files and context, so the machine you started on can be off.</p>
-<p><strong>Can I use Lunafold today?</strong> The early version runs on a Mac with macOS 13 or later, Node.js 22.19 or later and
-Claude Code 2.1.327 or later, with a Cloudflare account with R2. The package on npm only holds the name, so there is
-no one-command install until the beta: you build the early version from source and run setup from that checkout
-(<a href="/docs/setup">setup</a>). The public beta is planned for early 2027.</p>
-<p><strong>What do I need for a handoff?</strong> A server: any Linux machine with Docker. You also need an Anthropic API key for
-Claude on that server. Without a server, sessions pause while your computer sleeps.</p>
-<h2 id="what-moves-and-what-stays">What moves and what stays <a class="docs-anchor" href="#what-moves-and-what-stays" aria-label="Link to this heading">#</a></h2>
-<p><strong>What syncs?</strong> More than your source code: project files (uncommitted and untracked ones too), project <code>CLAUDE.md</code>
-files, the conversation, memory, plans and tasks sync both ways. Your global <code>CLAUDE.md</code>, settings with secrets
-removed, skills, slash commands, agents, plugins and MCP configuration go from your main computer to your other
-machines. <a href="/docs/what-syncs">What syncs</a> has the full list.</p>
-<p><strong>What never syncs?</strong> Logins, ever. Keys and <code>.env</code> files never sync as plain files: today an allowed file reaches
-your other computers only, and in the beta you pick which values a server gets, sent to it sealed. Files your
-<code>.gitignore</code> excludes do not sync either, with one exception: <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>.claude/</code> and
-<code>.mcp.json</code> always sync.</p>
-<p><strong>What happens to my git repo and uncommitted work?</strong> The repo moves as it is. Lunafold syncs the working folder,
-so there is nothing to commit or push first. For now, commit on one machine at a time.</p>
-<p><strong>What if two machines change the same file?</strong> Both versions are kept, and earlier versions of a synced file are kept
-for 30 days. Changes you make while a computer is offline sync when the computer reconnects.
-<a href="/docs/reliability">Reliability</a> says what is proven and lists the known gaps.</p>
-<p><strong>Can two machines run the same session at once?</strong> The hub lets one machine at a time hold a session, and takes the
-session&#39;s conversation from that machine only. A second Claude can still act for a while in known cases, such as a
-plain <code>claude</code> in a terminal after its session moved (<a href="/docs/reliability#known-gaps">reliability</a>).</p>
-<p><strong>What happens when I open my laptop again?</strong> A session on a server stays on the server, in case Claude is still
-working, until you choose <strong>Switch to laptop</strong>. The switch happens right away, or once Claude finishes its reply. In
-a terminal, start Claude with <code>lunafold claude</code>, so that a handoff can interrupt a running reply cleanly.</p>
-<p><strong>How do I choose where Claude runs?</strong> With a mode: Auto, the default, uses your computer while it is awake and your
-server while your computer sleeps. Laptop always runs on your computer, and Cloud always runs on your server.
-<a href="/docs/modes">Modes</a> has the details.</p>
-<div class="docs-code">
-<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh">lunafold mode auto
-lunafold mode laptop
-lunafold mode cloud
-</code></pre>
-</div>
-<h2 id="machines">Machines <a class="docs-anchor" href="#machines" aria-label="Link to this heading">#</a></h2>
-<p><strong>Which servers work?</strong> Any Linux machine with Docker, at any provider or at home, on x86 or ARM. A server connects
-out to your hub, so you open no ports, and Lunafold never creates, resizes, deletes or switches off a server.
-<a href="/docs/machines">Machines</a> explains how to connect one.</p>
-<p><strong>Can I use a machine with a GPU?</strong> In the beta a machine with a GPU connects like any other machine with Docker
-(beta). The machine needs an NVIDIA card with its driver and NVIDIA&#39;s Container Toolkit, and Lunafold tells you if
-one is missing. The early version has no GPU support.</p>
-<p><strong>Does Lunafold work on Linux or Windows?</strong> A server is always a Linux machine. The computer you work at must be a
-Mac in the early version. In the beta the computer can also be a Linux PC, or a Windows PC through WSL2 (beta).</p>
-<p><strong>Can I use several computers or several servers?</strong> In the beta you add a computer with <code>npx lunafold join</code>,
-approved on your phone, and you keep several servers connected, choose one per task, and pause and resume one
-(beta). The early version has one computer and one server: no command adds a second computer.</p>
-<p><strong>Can I check on Claude from my phone?</strong> Yes: a passkey-protected web app, served from your own Cloudflare account,
-shows each session&#39;s chat as messages arrive and lets you answer Claude&#39;s questions, send prompts and read your
-files. Text that appears while Claude writes is planned (beta), with a redesign. <a href="/docs/access">Access</a> has the details.</p>
-<p><strong>Does Lunafold work with other agents, such as Codex?</strong> Not today. Only Claude Code is built. Support for other
-agents is being designed, and that design decides whether other agents are in the beta or come after it.</p>
-<h2 id="cost-privacy-and-safety">Cost, privacy and safety <a class="docs-anchor" href="#cost-privacy-and-safety" aria-label="Link to this heading">#</a></h2>
+<p>Find quick answers about what Lunafold does, what it costs and what works today, each with a link to more.</p>
+<h2 id="before-you-try-it">Before you try it <a class="docs-anchor" href="#before-you-try-it" aria-label="Link to this heading">#</a></h2>
+<p><strong>What is Lunafold?</strong> Lunafold keeps your Claude Code folder, conversation and context in sync across your
+computers, your servers and your phone. Close the lid, and Claude keeps working on your server. Open it, and switch
+the session back. <a href="/docs/how-it-works">How it works</a></p>
+<p><strong>How is this different from SSH or tmux?</strong> Those keep the work on one machine. Lunafold moves the session itself,
+with its files and context, so the machine you started on can be off.</p>
+<p><strong>What happens to my git repo and uncommitted work?</strong> It moves as it is. Lunafold syncs the working folder, so
+there is nothing to commit or push first. For now, commit on one machine at a time.</p>
 <p><strong>Where does my code go?</strong> Into your own Cloudflare account and onto your own machines. There is no Lunafold server
-and no Lunafold account. <a href="/docs/security">Security</a> says who can read what.</p>
-<p><strong>Do I need an Anthropic API key?</strong> Yes, for now. The early version&#39;s setup also accepts a subscription token, but
-signing in with a Claude subscription on a server is being checked against Anthropic&#39;s terms.</p>
-<p><strong>What does Lunafold cost?</strong> Lunafold is free, and you pay your own providers: your server for as long as it
-exists, and Cloudflare. Its free plan has daily limits, and past them sync stops until midnight UTC. Whether a normal
-day stays inside them is being measured for the beta. By default, sessions on a server pause for the day after $25 of
-API spending. <a href="/docs/hosting">Costs and limits</a> has every number.</p>
-<p><strong>Is Cloudflare required?</strong> Yes, in the early version and in the beta. The hub, the part that connects your
-machines, runs in your own Cloudflare account. Running the hub on your own server is on the roadmap after launch.</p>
-<p><strong>How do I remove Lunafold?</strong> The command below removes Lunafold from your computer and prints how to delete the
-rest: the token in the Keychain, the hub, the bucket and the server&#39;s container (<a href="/docs/setup">setup</a> lists the
-lines). Your folder stays. An uninstall that removes the rest too is planned (beta).</p>
-<div class="docs-code">
-<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># early version, from a checkout (beta: npx lunafold uninstall)
-node setup/dist/cli.js uninstall
-</code></pre>
-</div>
+and no Lunafold account. <a href="/docs/security">Security</a></p>
+<p><strong>Do I need an Anthropic API key?</strong> Yes, for now, for Claude on your server. Signing in there with a Claude
+subscription is being checked against Anthropic&#39;s terms, so choose the API key when setup asks.</p>
+<p><strong>What does it cost?</strong> Lunafold is free. You pay your server&#39;s provider, for as long as the server exists,
+Cloudflare, and Anthropic for Claude on your server. Cloudflare&#39;s free plan has daily limits: past them, sync stops
+until midnight UTC. Whether a normal day stays inside them is being measured for the beta. By default, sessions on
+a server pause for the day after $25 of API spending. <a href="/docs/hosting">What it costs</a></p>
+<p><strong>Can I use it today?</strong> Yes, as the early version, on a Mac with macOS 13 or later. You also need Node.js 22.19 or
+later, Claude Code 2.1.327 or later, and a Cloudflare account with R2, Cloudflare&#39;s file storage. You build Lunafold
+from source until the beta. <a href="/docs/early-version">Try the early version</a></p>
+<p><strong>What do I need for a handoff?</strong> A handoff moves a session to another machine. It needs a server, which is any
+Linux machine with Docker, and an Anthropic API key for Claude there. Without a server, sessions pause while your
+computer sleeps. <a href="/docs/handoff">Close the lid and come back</a></p>
+<h2 id="your-work">Your work <a class="docs-anchor" href="#your-work" aria-label="Link to this heading">#</a></h2>
+<p><strong>What syncs?</strong> Both ways: your files, uncommitted and untracked ones too, your project&#39;s <code>CLAUDE.md</code> files, and
+Claude&#39;s context: the conversation, memory, plans and tasks. From your computer to your server: your global
+<code>CLAUDE.md</code>, settings without secrets, skills, slash commands, agents, plugins and MCP configuration. In the beta, a
+change to these on any of your computers also reaches your other computers. <a href="/docs/what-syncs">What syncs</a></p>
+<p><strong>What never syncs?</strong> Your logins: Claude, Cloudflare and SSH. <code>.env</code> files and keys stay on each machine, unless
+you allow one. Files that your <code>.gitignore</code> excludes do not sync either, except <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>,
+<code>.claude/</code> and <code>.mcp.json</code>. In the beta, Claude finds the secret values a project needs on a server. You approve
+them once for that server, or turn on full auto.</p>
+<p><strong>What if two machines change the same file?</strong> Lunafold keeps both versions: the second one becomes a conflict copy
+beside the first. Earlier versions are kept for 30 days. <a href="/docs/reliability">Reliability and known gaps</a></p>
+<p><strong>What happens when I open the lid again?</strong> A session on your server stays there, in case Claude is still working.
+Choose <strong>Switch to laptop</strong> to bring it back: right away, or once Claude finishes its reply.
+<a href="/docs/handoff">Close the lid and come back</a></p>
+<p><strong>Can two machines run one session at once?</strong> Your hub, the part of Lunafold in your Cloudflare account, lets one
+machine at a time run a session. A Claude Code that you start with <code>claude</code> instead of <code>lunafold claude</code> can still
+act for some seconds after its session moved. So start Claude with <code>lunafold claude</code>. In the beta, such a <code>claude</code>
+also stops when its session moves.</p>
+<p><strong>How do I choose where Claude runs?</strong> With a mode. Auto, the default, uses your computer while it is awake and your
+server while it sleeps. Laptop always uses your computer, and Cloud your server. <a href="/docs/modes">Choose where sessions run</a></p>
+<p><strong>Can I work on many projects, with several sessions at once?</strong> Today you link one folder, and every session works
+in it, on the same files. In the beta, one linked folder such as <code>~/dev</code> holds all your projects. In the beta, each
+extra session on a project gets its own copy, on its own git branch.
+<a href="/docs/projects">Projects and parallel sessions (beta)</a></p>
+<h2 id="your-machines">Your machines <a class="docs-anchor" href="#your-machines" aria-label="Link to this heading">#</a></h2>
+<p><strong>Which servers work?</strong> Any Linux machine with Docker, at any provider or at home, on x86 or ARM. A server connects
+out to your hub, so you open no ports. Today you connect one server during setup. It is tested only with a test
+server in Docker, not yet on a real one. <a href="/docs/machines">Connect a server</a></p>
+<p><strong>Can I pause, stop or start a server?</strong> Not today: your server is always on, and Lunafold never starts or stops
+it. In the beta, you pause, stop and start any server you connected. Lunafold never creates, resizes or deletes a
+server. <a href="/docs/manage-servers">Manage your servers (beta)</a></p>
+<p><strong>Can I use a machine with a GPU?</strong> Not today: the early version gives your server no GPU access. In the beta, a
+machine with an NVIDIA card and its driver connects like any other server. In the beta, Lunafold also sets up
+NVIDIA&#39;s Container Toolkit for you, or tells you what is missing.</p>
+<p><strong>Can I open an app that Claude runs on a server?</strong> Not with Lunafold today. In the beta, <code>lunafold ports</code> lists
+the ports that Claude&#39;s programs listen on, and <code>lunafold ports open 3000</code> opens one at <code>localhost:3000</code> on your
+computer.</p>
+<p><strong>Can I use several computers or servers?</strong> Today you use one Mac and one server. In the beta, you add a Mac, a
+Linux PC or a Windows PC through WSL2 with <code>npx lunafold join</code>. In the beta, you also keep several servers
+connected, and choose one for each task. <a href="/docs/computers">Add another computer (beta)</a></p>
+<p><strong>Can I check on Claude from my phone?</strong> Yes. A web app in your own Cloudflare account shows each session&#39;s chat,
+and you sign in with a passkey: your face, your fingerprint or your screen lock. You answer Claude, send prompts and
+read your files there. <a href="/docs/access">Follow Claude from your phone</a></p>
+<p><strong>Does Lunafold work with other agents?</strong> Lunafold works with Claude Code only.</p>
+<h2 id="cloudflare-removal-and-the-code">Cloudflare, removal and the code <a class="docs-anchor" href="#cloudflare-removal-and-the-code" aria-label="Link to this heading">#</a></h2>
+<p><strong>Is Cloudflare required?</strong> Yes. Your hub runs in your own Cloudflare account, and it connects your machines. In the
+beta, the hub still runs on Cloudflare.</p>
+<p><strong>How do I remove Lunafold?</strong> Run setup&#39;s <code>uninstall</code> on your computer, from your copy of the repository. It
+removes Lunafold there and prints the commands that remove the rest, such as your hub. Your folder stays. In the
+beta, one command removes everything. <a href="/docs/remove">Remove Lunafold</a></p>
 <p><strong>Is Lunafold open source?</strong> Yes, under Apache 2.0. To work on Lunafold itself, clone the repository and run
-<code>make test</code>, which builds and tests every part. <a href="/docs/development">Development</a> has the details.</p>
+<code>make test</code>: it builds and tests every part. <a href="/docs/development">Contribute</a></p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/setup">Setup</a>: install Lunafold and make your first handoff.</li>
-<li><a href="/docs/troubleshooting">Troubleshooting</a>: what to run when something does not work.</li>
+<li><a href="/docs/early-version">Try the early version</a>: run Lunafold on your Mac today.</li>
+<li><a href="/docs/troubleshooting">Fix a problem</a>: what to check when something does not work.</li>
 </ul>
         </article>
         <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/troubleshooting" rel="prev"><span class="docs-label">previous</span> Troubleshooting</a>
-          <a href="/docs/for-coding-agents" rel="next"><span class="docs-label">next</span> For coding agents</a>
+          <a href="/docs/remove" rel="prev"><span class="docs-label">previous</span> Remove Lunafold</a>
+          <a href="/docs/cli" rel="next"><span class="docs-label">next</span> Commands</a>
         </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#the-idea">The idea</a></li>
-          <li><a href="#what-moves-and-what-stays">What moves and what stays</a></li>
-          <li><a href="#machines">Machines</a></li>
-          <li><a href="#cost-privacy-and-safety">Cost, privacy and safety</a></li>
+          <li><a href="#before-you-try-it">Before you try it</a></li>
+          <li><a href="#your-work">Your work</a></li>
+          <li><a href="#your-machines">Your machines</a></li>
+          <li><a href="#cloudflare-removal-and-the-code">Cloudflare, removal and the code</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>

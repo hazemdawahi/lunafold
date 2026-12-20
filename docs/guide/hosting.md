@@ -1,120 +1,113 @@
-# Costs and limits
+# What it costs
 
-> **Status.** Early version (0.1.3 for Macs, built from source): every limit on this page is in the code, and the daily limit on API spending works. Beta: a warning before Cloudflare's free 10 GB of storage is used, pausing a server, and a test that a day of use stays inside Cloudflare's free limits.
+> **Status.** Works today in the early version. The beta adds stopping a server and a storage warning.
 
-This page answers what runs where, who bills you for it, what Cloudflare's free plan allows, and which limits stop
-a surprise bill.
+Lunafold is free: you pay your server's provider, Cloudflare for your hub, and Anthropic for Claude on your server.
+Lunafold has no server of its own. Your hub is the part of Lunafold that runs in your own Cloudflare account.
 
-The names on this page: a computer is a machine you work at, a server is a Linux machine with Docker that you
-connected, and a machine is either. The hub is the part of Lunafold that runs in your own Cloudflare account.
+## Who bills what
 
-## What runs where
+| What | Who bills it |
+| --- | --- |
+| Your server | Its provider, for as long as the server exists, whether Lunafold uses it or not |
+| Your hub and its storage | Cloudflare. The free plan has daily limits, and the first 10 GB of storage are free |
+| Claude on your server | Anthropic, through the API key you gave that server |
+| Claude on your computer | Anthropic, through that computer's own Claude sign-in |
 
-Lunafold is free and has no server of its own. You pay your own providers.
+Your hub keeps your files, `CLAUDE.md` files, the conversation, Claude's context and the file history in R2,
+Cloudflare's file storage. Today your server is always on: Lunafold never starts or stops it.
 
-| Part | Where it runs | Who bills it |
+## Stay inside Cloudflare's free plan
+
+Setup asks whether your Cloudflare account has the Workers Free or Paid plan. On the Free plan:
+
+- **Past the daily limits, sync stops until 00:00 UTC,** and nothing is billed. Your hub refuses changes with
+  `platform_quota_exceeded`, and your files wait on your machines. A handoff then can hang, or continue without the
+  latest conversation. The web app warns you when the limit is near.
+- **A first sync of about 100,000 files** fits in one day. A larger one goes on the next day.
+- **Keep free disk space on every machine.** A machine with a full disk asks your hub for the same data again and
+  again, and can use up a day's limit by itself.
+- **Not measured yet:** whether a normal day of use stays inside the free limits.
+
+The Workers Paid plan costs at least $5 a month, has no daily limits, and bills use past its included amounts.
+
+Storage is free for the first 10 GB, then $0.015 per GB a month, and downloads cost nothing. From January 1, 2027,
+new pay-as-you-go subscriptions pay $0.0185 per GB. Existing ones pay it from March 15, 2027. These are
+Cloudflare's prices as of December 2026.
+
+Your hub keeps the file history beside your files, so storage grows larger than your folder. Lunafold's storage
+budget is 100 GiB by default, far more than the 10 GB that Cloudflare stores for free. Nothing warns you yet when
+storage starts to bill, so check the stored size on the web app's **Status** tab. The Cloudflare dashboard shows
+what R2 bills.
+
+## The daily limit on API spending
+
+By default, sessions on your server pause for the day after $25 of API spending. So they cannot spend without end
+while you are away.
+
+- **What counts:** the cost that Claude Code reports for replies on your server billed to an API key, per UTC day.
+  It is Claude Code's own figure, not Anthropic's bill.
+- **What does not count:** sessions on your computer, and a server signed in with a subscription token.
+- **At the limit:** a running reply finishes. Then each session that needs your server pauses. In Auto mode, an
+  awake computer runs it instead.
+- **When it clears:** at 00:00 UTC, or when you raise the limit. In Laptop mode it never stops your sessions,
+  because they run on your computer.
+- **To change it:** set "API spend" in the web app's settings: whole dollars from 1 to 10,000, or 0 for no limit.
+
+The web app shows today's API cost on your server. `lunafold machine` prints it once it is above $0.
+
+```sh
+# today's API cost on your server
+lunafold machine
+# run sessions on your computer
+lunafold mode laptop
+```
+
+## Other limits
+
+A limit in quotes is a setting in the web app. The web app asks for your passkey before you change one.
+
+| Limit | Default | At the limit |
 | --- | --- | --- |
-| The hub (the code calls it the router): a Cloudflare Worker, which is the hub's program, with a Durable Object, which is the hub's database. The hub also serves the web app | Your Cloudflare account | Cloudflare. Its free plan has daily limits, and past them sync stops until 00:00 UTC |
-| Storage: an R2 bucket with your project files, your `CLAUDE.md` files, the conversation, Claude's context and the file history | Your Cloudflare account | Cloudflare. The first 10 GB are free |
-| `lunafold daemon`, the background service | Each computer | Nobody |
-| `lunafold runner`, in a Docker container | Each server | The server's provider |
-| Claude Code | The machine a session runs on | Anthropic. On a server: the API key you gave that server. On your computer: that computer's own Claude sign-in |
+| "Wait for an answer": a question or approval from Claude | 1 hour | It is cancelled, and the session waits for your next prompt |
+| "Longest cloud turn": one reply on a server | 4 hours | The reply is cancelled |
+| "Storage budget" | 100 GiB | A warning at 80%. At 100%, uploads from the web app, file apps and servers are refused, never from your computer |
+| "Keep file history" | 30 days, at most 500 versions of a file | Older versions can no longer be restored |
+| Uploads from the web app | 10 GiB a UTC day | More are refused until 00:00 UTC |
+| Uploads through one app password | 5 GiB a UTC day | More are refused until 00:00 UTC |
+| One upload from a file app | 8 MiB on Workers Free, 100 MB on Paid | A larger one fails |
+| One file | 5 GiB | It does not sync, and a warning names it |
 
-## Your server
+Today the web app cannot lower "Keep file history" when that would delete older versions. The setting "Machine run
+time" does nothing for a server you connected.
 
-Your provider bills a server for as long as the server exists, whether Lunafold uses it or not. Lunafold never
-creates, resizes, deletes or switches off a server, so Lunafold cannot run up a bill there. In the beta you can
-pause a server. Pausing stops Lunafold's use of the server, and the provider's bill goes on (beta).
+## In the beta
 
-The early version can also create a machine at Fly.io, which Fly.io bills. That path is being switched off.
+- **Stop and start.** You can pause, stop and start any server you connected. Stop powers it off. Pause stops
+  Lunafold's use of a server while it keeps running, so its provider's bill goes on.
+- **What stopping saves.** Lunafold tells you whether stopping saves money at your provider. AWS and Google Cloud
+  stop billing the computer, and Hetzner and DigitalOcean bill until you delete the server.
+- **Your servers stay yours.** Lunafold never creates, resizes or deletes a server:
+  [Manage your servers (beta)](manage-servers.md).
+- **A storage warning** comes before your storage passes Cloudflare's free 10 GB.
+- **A measured day.** The beta's release test measures whether a normal day of use stays inside the free limits.
 
-## Cloudflare's free limits
+## Details
 
-The numbers in this section are Cloudflare's at the time of writing, December 2026. Check Cloudflare's pages for
+Cloudflare's free allowances, as of December 2026. Check Cloudflare's pages for
 [Workers](https://developers.cloudflare.com/workers/platform/limits/),
 [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) and
 [R2](https://developers.cloudflare.com/r2/pricing/) before you rely on them.
 
-| What | Free allowance | Past the allowance |
+| What | Free | Past it |
 | --- | --- | --- |
-| Requests to the Worker | 100,000 a day | Requests fail until 00:00 UTC. Nothing is billed |
-| Requests to the Durable Object | 100,000 a day | Calls can fail until 00:00 UTC. Nothing is billed |
-| Rows the Durable Object writes | 100,000 a day | Calls can fail until 00:00 UTC. Nothing is billed |
-| R2 storage | 10 GB | Billed: $0.015 per GB a month |
-| R2 Class A operations (writes and lists) | 1 million a month | Billed: $4.50 per million |
-| R2 Class B operations (reads) | 10 million a month | Billed: $0.36 per million |
-
-R2 has no fee for downloads. The storage price rises to $0.0185 per GB a month for pay-as-you-go subscriptions
-started on or after January 1, 2027, and on March 15, 2027 for existing ones.
-
-Setup asks which Workers plan your account has, Free or Paid. On the Free plan:
-
-- The hub counts the rows it writes. At 80% of the day's allowance of rows the hub shows a warning. At 100% the hub
-  refuses changes with the error `platform_quota_exceeded` and a retry time. The hub keeps answering reads, except a
-  machine's download of small files, which is sent as a batch. The hub accepts changes again at 00:00 UTC. Your files
-  stay on your machines meanwhile, and their changes sync afterwards.
-- The hub is designed so that a first sync of about 100,000 files fits in one day's allowance of rows. A larger
-  first sync can use the allowance up: the hub then refuses changes until 00:00 UTC, and the sync goes on afterwards.
-  The Paid plan costs at least $5 a month, has no daily limits, and bills use past its included amounts.
-- One WebDAV upload is at most 8 MiB. On the Paid plan one WebDAV upload is at most 100 MB.
-
-Whether a normal day of use stays inside the free limits is not measured yet: that test is part of the beta's release
-test (beta). One known gap can use up a day's limit by itself: a machine with a full disk asks the hub for the same
-data again and again ([reliability](reliability.md#known-gaps)).
-
-## Lunafold's own limits
-
-A limit marked "setting" can be changed in the web app's settings, after a fresh passkey check.
-
-| Limit | Default | What happens at the limit |
-| --- | --- | --- |
-| API spending on servers in one UTC day (setting `apiSpendDailyMaxUsd`) | $25 | Sessions stop running on servers for the rest of the day. The section after this one explains the limit |
-| One reply on a server (setting `turnMaxDurationS`) | 4 hours | The reply is cancelled |
-| A question from Claude that nobody answers (setting `awaitingInputMaxS`) | 1 hour | The question is cancelled, and the session pauses until your next prompt |
-| Bytes stored in the bucket (setting `storageBudgetBytes`) | 100 GiB | A warning at 80%. At 100% uploads from the web app, WebDAV apps and servers are refused. Computers are never refused |
-| File history (setting `historyRetentionDays`) | 30 days, and 500 versions of one file | Older versions can no longer be restored. Lowering the number of days deletes the older history within the hour, and the web app does not ask first |
-| Uploads from the web app in one UTC day | 10 GiB | More uploads are refused until 00:00 UTC |
-| Uploads through one app password in one UTC day | 5 GiB | More uploads are refused until 00:00 UTC |
-| One file | 5 GiB | A larger file is not synced, and a warning names it |
-
-The early version also has a limit on a server's run time in one UTC day: 12 hours, the setting
-`machineDailyRunMaxS`. That limit counts only for a machine created at Fly.io. A server you connected is always on,
-and its run time is not counted.
-
-## The daily limit on API spending
-
-The limit stops sessions on a server from spending without end while you are away.
-
-- **What it counts.** The cost that Claude Code reports for replies that run on a server and are billed to an API
-  key, added up per UTC day. The figure is Claude Code's own report, not Anthropic's bill.
-- **What it does not count.** Sessions that run on your computer, and a server that is signed in with a
-  subscription token instead of an API key.
-- **At the limit.** A reply that is running finishes. Then each session that would need a server pauses with the
-  reason `budget_exceeded`. If the mode is Auto and your computer is awake, your computer runs the session instead.
-- **How it clears.** At 00:00 UTC, when you raise the limit, or when you switch to Laptop mode.
-- **How to change it.** In the web app's settings: whole dollars from 1 to 10,000, or 0 for no limit.
-
-The web app shows today's API cost for your server. This command on your computer prints the same figure once the
-figure is above $0:
-
-```sh
-lunafold machine
-```
-
-This command runs every session on your computer from now on, so nothing is spent on a server:
-
-```sh
-lunafold mode laptop
-```
-
-## Storage and Cloudflare's free 10 GB
-
-The bucket holds the file history next to your current files, so the bucket grows larger than your folder.
-Lunafold's storage budget is 100 GiB by default, far above Cloudflare's free 10 GB. In the early version nothing
-warns you when R2 starts to bill. The web app shows the stored size next to the storage budget, and the Cloudflare
-dashboard shows what R2 bills. A warning before 10 GB is planned (beta).
+| Requests to your hub | 100,000 a day | They fail until 00:00 UTC, and nothing is billed |
+| Requests to your hub's database, a Durable Object | 100,000 a day | They can fail until 00:00 UTC, and nothing is billed |
+| Rows that this database writes | 100,000 a day | Your hub refuses changes until 00:00 UTC |
+| R2 writes and lists (Class A) | 1 million a month | $4.50 per million |
+| R2 reads (Class B) | 10 million a month | $0.36 per million |
 
 ## Next
 
-- [Machines](machines.md): which server fits which work, and how to connect one.
-- [Troubleshooting](troubleshooting.md): what to check when a session is paused.
+- [Fix a problem](troubleshooting.md): what to check when a session is paused.
+- [Choose where sessions run](modes.md): keep sessions on your computer, so nothing is spent on a server.

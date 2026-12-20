@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lunafold docs</title>
-  <meta name="description" content="This page is the map of the Lunafold docs: which page answers which question, how a page marks what works today, and what each name means.">
+  <meta name="description" content="Lunafold keeps your Claude Code folder, conversation and context in sync across your computers, your servers and your phone.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Lunafold docs">
-  <meta property="og:description" content="This page is the map of the Lunafold docs: which page answers which question, how a page marks what works today, and what each name means.">
+  <meta property="og:description" content="Lunafold keeps your Claude Code folder, conversation and context in sync across your computers, your servers and your phone.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs">
@@ -62,21 +62,45 @@
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs" aria-current="page">Lunafold docs</a></li>
-            <li><a href="/docs/setup">Setup</a></li>
-            <li><a href="/docs/machines">Machines</a></li>
-            <li><a href="/docs/computers">Computers</a></li>
-            <li><a href="/docs/cli">Commands</a></li>
+          </ul>
+          <p class="docs-label">Start here</p>
+          <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/early-version">Try the early version</a></li>
+          </ul>
+          <p class="docs-label">Set up</p>
+          <ul>
+            <li><a href="/docs/machines">Connect a server</a></li>
+            <li><a href="/docs/setup">Install (beta)</a></li>
+            <li><a href="/docs/computers">Add another computer (beta)</a></li>
+          </ul>
+          <p class="docs-label">Use it</p>
+          <ul>
+            <li><a href="/docs/handoff">Close the lid and come back</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
+            <li><a href="/docs/modes">Choose where sessions run</a></li>
+            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
+            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+          </ul>
+          <p class="docs-label">Good to know</p>
+          <ul>
             <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/modes">Modes</a></li>
-            <li><a href="/docs/access">Access</a></li>
-            <li><a href="/docs/reliability">Reliability</a></li>
+            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/hosting">Costs and limits</a></li>
-            <li><a href="/docs/development">Development</a></li>
-            <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
-            <li><a href="/docs/faq">FAQ</a></li>
+            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+          </ul>
+          <p class="docs-label">Help</p>
+          <ul>
+            <li><a href="/docs/troubleshooting">Fix a problem</a></li>
+            <li><a href="/docs/remove">Remove Lunafold</a></li>
+            <li><a href="/docs/faq">Questions</a></li>
+          </ul>
+          <p class="docs-label">Reference</p>
+          <ul>
+            <li><a href="/docs/cli">Commands</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
@@ -90,103 +114,109 @@
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="lunafold-docs">Lunafold docs</h1>
 <blockquote>
-<p><strong>Status.</strong> Early version (works today): one Mac, one server and the web app on your phone, built from source (0.1.3). Beta (planned for early 2027): install with one command, more computers, several servers. Every page marks which is which.</p>
+<p><strong>Status.</strong> Works today in the early version, on a Mac. The beta adds one-command setup, more computers and
+several servers.</p>
 </blockquote>
-<p>This page is the map of the Lunafold docs: which page answers which question, how a page marks what works today, and
-what each name means.</p>
-<p>Lunafold keeps your Claude Code folder, conversation and context in sync across your laptop, your desktop, your
-servers and your phone. Your <code>CLAUDE.md</code> files and Claude&#39;s context are synced too. Close the laptop lid and Claude
-keeps working on a server you chose. Open the laptop and switch the session back.</p>
-<h2 id="find-your-page">Find your page <a class="docs-anchor" href="#find-your-page" aria-label="Link to this heading">#</a></h2>
+<p>Lunafold keeps your Claude Code folder, conversation and context in sync across your computers, your servers and
+your phone. Your <code>CLAUDE.md</code> files and Claude&#39;s context are synced too. Close the lid, and Claude keeps working on
+your server.</p>
+<p>Today Lunafold is an early version: it runs on one Mac, and you build it from source. A page or a section marked
+&quot;(beta)&quot; or &quot;In the beta&quot; is planned for the public beta, early 2027, and does not work yet.</p>
+<h2 id="start-here">Start here <a class="docs-anchor" href="#start-here" aria-label="Link to this heading">#</a></h2>
+<ol>
+<li><a href="/docs/how-it-works">How it works</a>: the idea, the parts and the names.</li>
+<li><a href="/docs/early-version">Try the early version</a>: run Lunafold on your Mac today, step by step.</li>
+</ol>
+<h2 id="set-up">Set up <a class="docs-anchor" href="#set-up" aria-label="Link to this heading">#</a></h2>
 <div class="docs-table">
 <table>
 <thead>
 <tr><th>You want to</th><th>Read</th></tr>
 </thead>
 <tbody>
-<tr><td>Install Lunafold and link your first folder</td><td data-label="Read"><a href="/docs/setup">Setup</a></td></tr>
-<tr><td>Connect a server. In the beta: several servers, and a machine with a GPU</td><td data-label="Read"><a href="/docs/machines">Machines</a></td></tr>
-<tr><td>Work in the same folder on another computer (beta)</td><td data-label="Read"><a href="/docs/computers">Computers</a></td></tr>
+<tr><td>Install Lunafold on your Mac today</td><td data-label="Read"><a href="/docs/early-version">Try the early version</a></td></tr>
+<tr><td>Connect a server, so Claude works while your computer sleeps</td><td data-label="Read"><a href="/docs/machines">Connect a server</a></td></tr>
+<tr><td>Install Lunafold with one command (beta)</td><td data-label="Read"><a href="/docs/setup">Install (beta)</a></td></tr>
+<tr><td>Use the same folder on another computer (beta)</td><td data-label="Read"><a href="/docs/computers">Add another computer (beta)</a></td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="use-it">Use it <a class="docs-anchor" href="#use-it" aria-label="Link to this heading">#</a></h2>
+<div class="docs-table">
+<table>
+<thead>
+<tr><th>You want to</th><th>Read</th></tr>
+</thead>
+<tbody>
+<tr><td>Close the lid while Claude works, then switch the session back</td><td data-label="Read"><a href="/docs/handoff">Close the lid and come back</a></td></tr>
+<tr><td>Read and answer Claude on your phone</td><td data-label="Read"><a href="/docs/access">Follow Claude from your phone</a></td></tr>
+<tr><td>Choose which machine runs your sessions</td><td data-label="Read"><a href="/docs/modes">Choose where sessions run</a></td></tr>
+<tr><td>Work on many projects, with several sessions at once (beta)</td><td data-label="Read"><a href="/docs/projects">Projects and parallel sessions (beta)</a></td></tr>
+<tr><td>Choose, pause, stop and start your servers (beta)</td><td data-label="Read"><a href="/docs/manage-servers">Manage your servers (beta)</a></td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="good-to-know">Good to know <a class="docs-anchor" href="#good-to-know" aria-label="Link to this heading">#</a></h2>
+<div class="docs-table">
+<table>
+<thead>
+<tr><th>You want to know</th><th>Read</th></tr>
+</thead>
+<tbody>
+<tr><td>What syncs, and what happens to your secrets</td><td data-label="Read"><a href="/docs/what-syncs">What syncs</a></td></tr>
+<tr><td>What you pay, and what stops a surprise bill</td><td data-label="Read"><a href="/docs/hosting">What it costs</a></td></tr>
+<tr><td>Who can reach your code and your machines</td><td data-label="Read"><a href="/docs/security">Security</a></td></tr>
+<tr><td>What is safe today, and what is not yet</td><td data-label="Read"><a href="/docs/reliability">Reliability and known gaps</a></td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="help">Help <a class="docs-anchor" href="#help" aria-label="Link to this heading">#</a></h2>
+<div class="docs-table">
+<table>
+<thead>
+<tr><th>You want to</th><th>Read</th></tr>
+</thead>
+<tbody>
+<tr><td>Fix something that does not work</td><td data-label="Read"><a href="/docs/troubleshooting">Fix a problem</a></td></tr>
+<tr><td>Remove Lunafold</td><td data-label="Read"><a href="/docs/remove">Remove Lunafold</a></td></tr>
+<tr><td>Read short answers</td><td data-label="Read"><a href="/docs/faq">Questions</a></td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="reference">Reference <a class="docs-anchor" href="#reference" aria-label="Link to this heading">#</a></h2>
+<div class="docs-table">
+<table>
+<thead>
+<tr><th>You want to</th><th>Read</th></tr>
+</thead>
+<tbody>
 <tr><td>Look up a command</td><td data-label="Read"><a href="/docs/cli">Commands</a></td></tr>
-<tr><td>Understand the parts and what happens when a session moves between machines</td><td data-label="Read"><a href="/docs/how-it-works">How it works</a></td></tr>
-<tr><td>Know which files sync, in which direction, and which never leave a machine</td><td data-label="Read"><a href="/docs/what-syncs">What syncs</a></td></tr>
-<tr><td>Choose which machine runs your sessions (Auto, Laptop or Cloud) and switch a session back</td><td data-label="Read"><a href="/docs/modes">Modes</a></td></tr>
-<tr><td>Follow and steer a session, and open your files, from your phone</td><td data-label="Read"><a href="/docs/access">Access</a></td></tr>
-<tr><td>Know what is proven when two sides change a file, the network drops or a machine is offline, and which gaps are known</td><td data-label="Read"><a href="/docs/reliability">Reliability</a></td></tr>
-<tr><td>Know who can reach your code and where each secret is kept</td><td data-label="Read"><a href="/docs/security">Security</a></td></tr>
-<tr><td>Know who bills you for what, and which limits stop a surprise bill</td><td data-label="Read"><a href="/docs/hosting">Costs and limits</a></td></tr>
-<tr><td>Build and test Lunafold from source</td><td data-label="Read"><a href="/docs/development">Development</a></td></tr>
-<tr><td>Find what to run when something does not work</td><td data-label="Read"><a href="/docs/troubleshooting">Troubleshooting</a></td></tr>
-<tr><td>Get short answers before you try Lunafold</td><td data-label="Read"><a href="/docs/faq">FAQ</a></td></tr>
-<tr><td>Start here if you are a coding agent</td><td data-label="Read"><a href="/docs/for-coding-agents">For coding agents</a></td></tr>
+<tr><td>Open your files in Finder or a file app</td><td data-label="Read"><a href="/docs/file-apps">Open files in a file app</a></td></tr>
+<tr><td>Help a person, as a coding agent</td><td data-label="Read"><a href="/docs/for-coding-agents">For coding agents</a></td></tr>
+<tr><td>Build and test Lunafold&#39;s code</td><td data-label="Read"><a href="/docs/development">Contribute</a></td></tr>
 </tbody>
 </table>
 </div>
-<h2 id="how-a-page-marks-status">How a page marks status <a class="docs-anchor" href="#how-a-page-marks-status" aria-label="Link to this heading">#</a></h2>
-<p>Right under its title, each page has one status line. It says what on that page works in the early version and what
-is planned for the beta. In the text, a planned thing carries the mark &quot;(beta)&quot; or the words &quot;in the beta&quot;.</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Mark</th><th>Meaning</th></tr>
-</thead>
-<tbody>
-<tr><td>Early version</td><td data-label="Meaning">It is in the code on <code>main</code> today, the code of tag v0.1.3. It runs on a Mac, and you build it from source: the package on npm only holds the name until the beta. A build from source does not carry the number: <code>lunafold version</code> prints <code>0.0.0-dev</code> and setup prints <code>0.1.0</code>.</td></tr>
-<tr><td>(beta), in the beta</td><td data-label="Meaning">It is planned for the public beta of early 2027. It is not built yet or not released yet. Do not rely on it today.</td></tr>
-<tr><td>After the beta</td><td data-label="Meaning">It is planned for a release after the beta&#39;s launch.</td></tr>
-</tbody>
-</table>
-</div>
-<p>Every command, flag, number and limit on a page comes from the code, from the contracts in the repository&#39;s
-<code>contracts/</code> folder, or from the plan in <code>docs/LAUNCH.md</code>. The code is the last word on what exists today.</p>
-<h2 id="names">Names <a class="docs-anchor" href="#names" aria-label="Link to this heading">#</a></h2>
-<p>Every page uses these names in the same way.</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Name</th><th>Meaning</th><th>Word in the code and in command output</th></tr>
-</thead>
-<tbody>
-<tr><td>computer</td><td data-label="Meaning">A machine you work at: a Mac in the early version. In the beta also a Linux PC, or a Windows PC through WSL2.</td><td data-label="Word in the code and in command output">laptop</td></tr>
-<tr><td>server</td><td data-label="Meaning">A Linux machine with Docker that you connected.</td><td data-label="Word in the code and in command output">cloud machine, own machine</td></tr>
-<tr><td>machine</td><td data-label="Meaning">A computer or a server.</td><td data-label="Word in the code and in command output">device</td></tr>
-<tr><td>hub</td><td data-label="Meaning">The part that runs in your own Cloudflare account. Every machine connects to the hub.</td><td data-label="Word in the code and in command output">router</td></tr>
-<tr><td>workspace</td><td data-label="Meaning">A linked folder with its conversation and context.</td><td data-label="Word in the code and in command output">space</td></tr>
-<tr><td>session</td><td data-label="Meaning">One conversation with the agent, Claude Code.</td><td data-label="Word in the code and in command output">session</td></tr>
-<tr><td>handoff</td><td data-label="Meaning">A session moving to another machine.</td><td data-label="Word in the code and in command output">handoff</td></tr>
-<tr><td>web app</td><td data-label="Meaning">The page your hub serves. You open it on your phone and sign in with a passkey.</td><td data-label="Word in the code and in command output">web page</td></tr>
-</tbody>
-</table>
-</div>
-<h2 id="how-commands-are-written">How commands are written <a class="docs-anchor" href="#how-commands-are-written" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li>A fenced block holds complete commands. A comment line above a command, starting with <code>#</code>, says what the command
-does. The comment says &quot;beta&quot; when the command is planned and does not work yet, and &quot;early version, from a
-checkout&quot; when the command runs only in a build from source.</li>
-<li><code>npx lunafold ...</code> is the beta&#39;s way to run setup. Until then the package on npm only holds the name: the command
-prints a short notice and changes nothing.</li>
-<li>A word in angle brackets, such as <code>&lt;name&gt;</code>, is a placeholder. Replace it with your own value.</li>
-<li>Square brackets, such as <code>[--json]</code>, mark a part you may leave out.</li>
-<li><code>user@host</code> is the SSH address of your server, for example the user <code>root</code> at the server&#39;s IP address.</li>
-</ul>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/setup">Setup</a>: install Lunafold on your first computer.</li>
-<li><a href="/docs/how-it-works">How it works</a>: the parts and how a session moves.</li>
+<li><a href="/docs/how-it-works">How it works</a>: the idea, and what you need.</li>
+<li><a href="/docs/early-version">Try the early version</a>: run it on your Mac today.</li>
 </ul>
         </article>
         <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/setup" rel="next"><span class="docs-label">next</span> Setup</a>
+          <a href="/docs/how-it-works" rel="next"><span class="docs-label">next</span> How it works</a>
         </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#find-your-page">Find your page</a></li>
-          <li><a href="#how-a-page-marks-status">How a page marks status</a></li>
-          <li><a href="#names">Names</a></li>
-          <li><a href="#how-commands-are-written">How commands are written</a></li>
+          <li><a href="#start-here">Start here</a></li>
+          <li><a href="#set-up">Set up</a></li>
+          <li><a href="#use-it">Use it</a></li>
+          <li><a href="#good-to-know">Good to know</a></li>
+          <li><a href="#help">Help</a></li>
+          <li><a href="#reference">Reference</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>

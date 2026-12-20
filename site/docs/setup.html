@@ -4,12 +4,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Setup | Lunafold docs</title>
-  <meta name="description" content="This page answers how you install Lunafold on your first computer: what you need, what setup asks, what setup creates, and how you run setup again, recover or remove Lunafold.">
+  <title>Install (beta) | Lunafold docs</title>
+  <meta name="description" content="One command installs Lunafold on your first computer and links the folder that holds your projects, such as ~/dev.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
-  <meta property="og:title" content="Setup | Lunafold docs">
-  <meta property="og:description" content="This page answers how you install Lunafold on your first computer: what you need, what setup asks, what setup creates, and how you run setup again, recover or remove Lunafold.">
+  <meta property="og:title" content="Install (beta) | Lunafold docs">
+  <meta property="og:description" content="One command installs Lunafold on your first computer and links the folder that holds your projects, such as ~/dev.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/setup">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/setup">
@@ -58,25 +58,49 @@
   <main class="band">
     <div class="wrap docs">
       <details class="docs-pages" id="docs-pages" open>
-        <summary><span class="docs-label">Docs</span> Setup</summary>
+        <summary><span class="docs-label">Docs</span> Install (beta)</summary>
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
-            <li><a href="/docs/setup" aria-current="page">Setup</a></li>
-            <li><a href="/docs/machines">Machines</a></li>
-            <li><a href="/docs/computers">Computers</a></li>
-            <li><a href="/docs/cli">Commands</a></li>
+          </ul>
+          <p class="docs-label">Start here</p>
+          <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/early-version">Try the early version</a></li>
+          </ul>
+          <p class="docs-label">Set up</p>
+          <ul>
+            <li><a href="/docs/machines">Connect a server</a></li>
+            <li><a href="/docs/setup" aria-current="page">Install (beta)</a></li>
+            <li><a href="/docs/computers">Add another computer (beta)</a></li>
+          </ul>
+          <p class="docs-label">Use it</p>
+          <ul>
+            <li><a href="/docs/handoff">Close the lid and come back</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
+            <li><a href="/docs/modes">Choose where sessions run</a></li>
+            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
+            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+          </ul>
+          <p class="docs-label">Good to know</p>
+          <ul>
             <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/modes">Modes</a></li>
-            <li><a href="/docs/access">Access</a></li>
-            <li><a href="/docs/reliability">Reliability</a></li>
+            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/hosting">Costs and limits</a></li>
-            <li><a href="/docs/development">Development</a></li>
-            <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
-            <li><a href="/docs/faq">FAQ</a></li>
+            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+          </ul>
+          <p class="docs-label">Help</p>
+          <ul>
+            <li><a href="/docs/troubleshooting">Fix a problem</a></li>
+            <li><a href="/docs/remove">Remove Lunafold</a></li>
+            <li><a href="/docs/faq">Questions</a></li>
+          </ul>
+          <p class="docs-label">Reference</p>
+          <ul>
+            <li><a href="/docs/cli">Commands</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
@@ -88,150 +112,114 @@
           <button class="docs-copy" type="button" data-copy-url="/docs/setup.md">Copy page as Markdown</button>
         </div>
         <article class="docs-article" id="docs-content" tabindex="-1">
-<h1 id="setup">Setup</h1>
+<h1 id="install-beta">Install (beta)</h1>
 <blockquote>
-<p><strong>Status.</strong> Early version: setup runs on a Mac, from a build from source, and asks six things. Beta: <code>npx lunafold init</code> from npm, four questions, on a Mac, a Linux PC or a Windows PC through WSL2, ending with a guided first handoff.</p>
+<p><strong>Status.</strong> Planned for the beta, early 2027. Today: build <a href="/docs/early-version">the early version</a> from source, on
+a Mac.</p>
 </blockquote>
-<p>This page answers how you install Lunafold on your first computer: what you need, what setup asks, what setup
-creates, and how you run setup again, recover or remove Lunafold.</p>
-<p>Setup links one folder as your first workspace: the folder with its conversation and context. From then on Lunafold
-syncs that folder, its conversation, your <code>CLAUDE.md</code> files and Claude&#39;s context to your other machines. Setup also
-creates the hub in your own Cloudflare account. The hub is the part of Lunafold that every machine connects to.</p>
-<h2 id="run-the-early-version-today">Run the early version today <a class="docs-anchor" href="#run-the-early-version-today" aria-label="Link to this heading">#</a></h2>
-<p>The code on <code>main</code> is an early version (0.1.3) for testers and contributors. It has no one-command install. You
-clone the repository, build the web app, the hub and the setup program, and run setup from that checkout:</p>
-<div class="docs-code">
-<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># early version, from a checkout: run the three build commands first
-node setup/dist/cli.js init --dev &quot;$PWD&quot;
-</code></pre>
-</div>
-<p>The three build commands are on the <a href="/docs/development#run-the-early-version-from-a-checkout">development</a> page.
-Lunafold&#39;s tests run this path against fakes only, never against a real account, so treat it as a contributor&#39;s path.</p>
-<p><code>npx lunafold</code> sets nothing up yet. The package on npm (version 0.0.1) only holds the name until the public beta: its
-command prints a short notice that the beta is planned for early 2027, and changes nothing on your computer.</p>
-<p>The early version needs:</p>
+<p>One command installs Lunafold on your first computer and links the folder that holds your projects, such as
+<code>~/dev</code>. That folder is your workspace.</p>
+<p>Setup also creates your hub: the part of Lunafold that runs in your own Cloudflare account. Every machine you add
+connects to it. From then on, Lunafold syncs your workspace to your other machines, with your <code>CLAUDE.md</code> files and
+Claude&#39;s context.</p>
+<h2 id="what-you-need">What you need <a class="docs-anchor" href="#what-you-need" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li>a Mac with macOS 13 or later, Apple silicon or Intel</li>
-<li>Node.js 22.19 or later, Claude Code 2.1.327 or later, and Go 1.27.5 for the build</li>
-<li>a Cloudflare account with R2 enabled (Cloudflare may ask for a payment method when you enable R2)</li>
-<li>optional: a server, which is any Linux machine with Docker (<a href="/docs/machines">machines</a>)</li>
+<li>A computer: a Mac, a Linux PC, or a Windows PC through WSL2.</li>
+<li>Node.js and Claude Code on that computer, with Claude Code signed in.</li>
+<li>A Cloudflare account with R2 turned on. R2 is Cloudflare&#39;s file storage, and it keeps your files. Cloudflare may
+ask for a payment method when you turn it on.</li>
+<li>Your phone. You sign in to Lunafold with a passkey: your face, your fingerprint or your screen lock.</li>
+<li>For a handoff, which moves a session to another machine: a server. A server is any Linux machine with Docker. You
+can add one later.</li>
+<li>For Claude on that server: an Anthropic API key. Signing in there with a Claude subscription is being checked
+against Anthropic&#39;s terms.</li>
 </ul>
-<p>Decide two things before the first run, because the early version&#39;s setup refuses to change them later. One install
-links one folder (error <code>folder_change_unsupported</code>). A server is connected only in the first setup: setup refuses
-to add one later, or to switch to no server (error <code>machine_change_unsupported</code>).</p>
-<h2 id="setup-in-the-beta-four-questions">Setup in the beta: four questions <a class="docs-anchor" href="#setup-in-the-beta-four-questions" aria-label="Link to this heading">#</a></h2>
-<p>In the beta you run one command in the folder you want to link:</p>
+<h2 id="install">Install <a class="docs-anchor" href="#install" aria-label="Link to this heading">#</a></h2>
+<ol>
+<li><p>Go to the folder that holds your projects, and run setup:</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># beta: until then this prints a short notice and changes nothing
-npx lunafold init
+<pre tabindex="0"><code class="language-sh"># beta: install, and link ~/dev
+cd ~/dev &amp;&amp; npx lunafold init
 </code></pre>
 </div>
-<p>Setup asks four things (beta). Everything else has a default.</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Question</th><th>Your answer</th></tr>
-</thead>
-<tbody>
-<tr><td>1. Cloudflare</td><td data-label="Your answer">Sign in. Your browser opens.</td></tr>
-<tr><td>2. Your server</td><td data-label="Your answer">Type its SSH address as <code>user@host</code>, or press Enter to connect a server later.</td></tr>
-<tr><td>3. How Claude signs in on the server</td><td data-label="Your answer">An Anthropic API key or a subscription token.</td></tr>
-<tr><td>4. The folder to link</td><td data-label="Your answer">Press Enter for the current folder.</td></tr>
-</tbody>
-</table>
-</div>
-<p>Before setup creates anything (beta), it checks the server (SSH, Linux, Docker, free disk, HTTPS going out), the
-storage in your Cloudflare account and Claude Code&#39;s sign-in, and offers to install Docker when Docker is missing.
-Setup ends with a code to scan with your phone: the web app then walks you through your first handoff (beta).</p>
-<p>The beta needs Node.js, a signed-in Claude Code, a Cloudflare account, your phone, and a server for a handoff.</p>
+</li>
+<li><p>Answer setup&#39;s questions. Have these answers ready:</p>
+<ul>
+<li><strong>The folder:</strong> Enter keeps the folder you are in.</li>
+<li><strong>Cloudflare:</strong> your browser opens, and you sign in.</li>
+<li><strong>Your server:</strong> its SSH address, <code>user@host</code>, or Enter to add a server later.</li>
+<li><strong>Claude on your server:</strong> your Anthropic API key.</li>
+</ul>
+<p>Setup checks everything before it creates anything. When your server has no Docker, setup offers to install it
+on Debian and Ubuntu.</p>
+</li>
+<li><p>Scan the QR code that setup shows with your phone, and make your passkey. Setup then asks whether that passkey
+is yours.</p>
+</li>
+<li><p>Follow your phone. The web app walks you through your first handoff: one move to your server, and back.</p>
+</li>
+</ol>
 <h2 id="what-setup-creates">What setup creates <a class="docs-anchor" href="#what-setup-creates" aria-label="Link to this heading">#</a></h2>
-<p>Everything is in your own accounts and on your own machines. The table shows what the early version creates.</p>
 <div class="docs-table">
 <table>
 <thead>
 <tr><th>Where</th><th>What setup creates</th></tr>
 </thead>
 <tbody>
-<tr><td>Your Cloudflare account</td><td data-label="What setup creates">The hub (a Cloudflare Worker) and a private R2 bucket that holds your files and their history.</td></tr>
-<tr><td>Your computer</td><td data-label="What setup creates">The <code>lunafold</code> program in <code>~/<wbr>.lunafold/<wbr>bin</code>, Claude&#39;s ACP adapter in <code>~/<wbr>.lunafold/<wbr>agents</code> (about 80 MB), a background service that syncs and starts at login, hooks in Claude Code&#39;s settings, and this computer&#39;s own token in the macOS Keychain.</td></tr>
-<tr><td>Your shell profile</td><td data-label="What setup creates">One marked line that puts <code>~/<wbr>.lunafold/<wbr>bin</code> on your <code>PATH</code>, for zsh and bash. With <code>--no-modify-path</code>, setup prints the line and leaves the profile alone.</td></tr>
-<tr><td>Your server, if you gave one</td><td data-label="What setup creates">One Docker container named <code>lunafold-machine</code> with one Docker volume (<a href="/docs/machines">machines</a>).</td></tr>
-<tr><td>Your phone</td><td data-label="What setup creates">Nothing is installed. You create a passkey and open the web app that your hub serves.</td></tr>
+<tr><td>Your Cloudflare account</td><td data-label="What setup creates">Your hub, at an address such as <code class="docs-wrap">lunafold-abc123.you.workers.dev</code>, and the storage for your files and their history</td></tr>
+<tr><td>This computer</td><td data-label="What setup creates">The <code>lunafold</code> command, Lunafold&#39;s hooks in Claude Code&#39;s settings, and a background program that syncs your workspace</td></tr>
+<tr><td>Your server, if you gave one</td><td data-label="What setup creates">One Docker container</td></tr>
+<tr><td>Your phone</td><td data-label="What setup creates">Nothing to install. You open the web app at your hub&#39;s address.</td></tr>
 </tbody>
 </table>
 </div>
-<h2 id="what-the-early-version-asks">What the early version asks <a class="docs-anchor" href="#what-the-early-version-asks" aria-label="Link to this heading">#</a></h2>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Step</th><th>What setup asks</th></tr>
-</thead>
-<tbody>
-<tr><td>1. Folder</td><td data-label="What setup asks">The folder to link and a name for the workspace. Setup refuses your home folder and the disk root. It warns about a folder in iCloud Drive, because iCloud can replace files with placeholders, which breaks the sync.</td></tr>
-<tr><td>2. Cloudflare</td><td data-label="What setup asks">Your Workers plan (Free or Paid), then sign-in in the browser, or a token in <code>CLOUDFLARE_<wbr>API_<wbr>TOKEN</code>. Then the hub&#39;s address: a <code>workers.dev</code> address or a custom domain of yours. Setup signs in with wrangler, Cloudflare&#39;s own tool, and asks at the end whether to stay signed in: a sign-in that setup made ends unless you answer yes.</td></tr>
-<tr><td>3. Server</td><td data-label="What setup asks">Your own Linux machine with Docker, a machine that setup creates at Fly.io, or no server. With no server, sessions pause while your computer sleeps. For your own server, setup installs over SSH or prints what to run on the server (<a href="/docs/machines">machines</a>).</td></tr>
-<tr><td>4. Claude&#39;s sign-in on the server</td><td data-label="What setup asks">An Anthropic API key, or a token from <code>claude setup-token</code>.</td></tr>
-<tr><td>5. Passkey</td><td data-label="What setup asks">Setup prints a link and a QR code. Scan the QR code with your phone and create a passkey. The link works once, for 10 minutes. Setup then shows the new passkey and asks &quot;Is this you?&quot;.</td></tr>
-<tr><td>6. App password (optional)</td><td data-label="What setup asks">A password for a file app that uses WebDAV (<a href="/docs/access">access</a>).</td></tr>
-</tbody>
-</table>
-</div>
-<p>Do not press Enter at steps 3 and 4. Their defaults are still the Fly.io machine, a path that is being switched off,
-and the subscription token. Pass <code>--machine own</code> or <code>--machine none</code>, and choose the API key: signing in with a
-Claude subscription on a server is being checked against Anthropic&#39;s terms. Every option of setup is on the
-<a href="/docs/cli#setup">commands</a> page.</p>
-<h2 id="run-setup-again-recover-remove">Run setup again, recover, remove <a class="docs-anchor" href="#run-setup-again-recover-remove" aria-label="Link to this heading">#</a></h2>
-<p>In the early version these commands run from your checkout. In the beta, <code>npx lunafold</code> takes the place of
-<code>node setup/dist/cli.js</code>, and <code>--dev &quot;$PWD&quot;</code> goes away.</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Command (early version, from a checkout)</th><th>What it does</th></tr>
-</thead>
-<tbody>
-<tr><td><code class="docs-wrap">node setup/dist/cli.js init --dev &quot;$PWD&quot;</code></td><td data-label="What it does">Running setup again is safe. Setup continues where the last run stopped: each finished step is recorded in <code>~/<wbr>.lunafold/<wbr>setup-state.json</code> and is not repeated. Running a newer released version of setup is also the update: setup installs that version&#39;s <code>lunafold</code> program, deploys its hub, and updates the server&#39;s image (beta, from npm).</td></tr>
-<tr><td><code class="docs-wrap">node setup/dist/cli.js init --dev &quot;$PWD&quot; --recover</code></td><td data-label="What it does">Takes your install back after you lost every passkey or suspect a takeover. Every earlier token, web session and app password stops working.</td></tr>
-<tr><td><code class="docs-wrap">node setup/dist/cli.js uninstall</code></td><td data-label="What it does">Removes Lunafold from this computer: the background service, the hooks, the program, Claude&#39;s ACP adapter and the <code>PATH</code> line. Your folder and the copy in your Cloudflare account stay. With <code>--purge</code>, uninstall also removes the rest of <code>~/<wbr>.lunafold</code>: your settings, the background service&#39;s state and its logs.</td></tr>
-</tbody>
-</table>
-</div>
-<p>Uninstall leaves the things below and prints the lines that remove them, with your own names filled in. In the
-beta, uninstall removes them itself and warns first when changes have not synced (beta).</p>
+<p>The background program starts when you log in. Setup also adds one marked line to your shell profile, so that your
+shell finds <code>lunafold</code>.</p>
+<h2 id="add-more-later">Add more later <a class="docs-anchor" href="#add-more-later" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><a href="/docs/machines">Connect a server</a>, so that Claude keeps working while your computer sleeps.</li>
+<li><a href="/docs/computers">Add another computer</a>: a Mac, a Linux PC or a Windows PC through WSL2.</li>
+<li><a href="/docs/projects">Link more folders</a>: one folder can hold many projects.</li>
+</ul>
+<h2 id="run-setup-again">Run setup again <a class="docs-anchor" href="#run-setup-again" aria-label="Link to this heading">#</a></h2>
+<p>Running setup again is safe: it continues where the last run stopped. To update, run setup again: a newer version
+updates the <code>lunafold</code> command, your hub and your server.</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># this computer's token in the macOS Keychain
-security delete-generic-password -s lunafold -a device-token
-# the hub, with your synced files and their history. Then empty and delete
-# the bucket, named lunafold-&lt;id&gt;, in the Cloudflare dashboard under R2
-npx wrangler delete --name &lt;worker name&gt;
-# on the server: the container, then its data and its settings
-docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down
-docker volume rm lunafold-data
-rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml
+<pre tabindex="0"><code class="language-sh"># beta: run setup again, or update
+npx lunafold init
+# beta: after you lost every passkey
+npx lunafold init --recover
 </code></pre>
 </div>
+<p>With <code>--recover</code>, every earlier sign-in stops working: your machines, browsers and file apps must sign in again.
+Your files stay. To remove Lunafold, see <a href="/docs/remove">Remove Lunafold</a>.</p>
+<h2 id="today">Today <a class="docs-anchor" href="#today" aria-label="Link to this heading">#</a></h2>
+<p>Today <code>npx lunafold</code> prints a short notice and changes nothing: the package on npm only holds the name until the
+beta. The early version runs on a Mac, and you build it from source. <a href="/docs/early-version">Try the early version</a> has
+every step, from the build to your first handoff.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/machines">Machines</a>: connect a server.</li>
-<li><a href="/docs/cli">Commands</a>: every command of setup and of the <code>lunafold</code> program.</li>
+<li><a href="/docs/early-version">Try the early version</a>: run Lunafold on your Mac today.</li>
+<li><a href="/docs/handoff">Close the lid and come back</a>: what a handoff does, step by step.</li>
 </ul>
         </article>
         <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs" rel="prev"><span class="docs-label">previous</span> Lunafold docs</a>
-          <a href="/docs/machines" rel="next"><span class="docs-label">next</span> Machines</a>
+          <a href="/docs/machines" rel="prev"><span class="docs-label">previous</span> Connect a server</a>
+          <a href="/docs/computers" rel="next"><span class="docs-label">next</span> Add another computer (beta)</a>
         </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#run-the-early-version-today">Run the early version today</a></li>
-          <li><a href="#setup-in-the-beta-four-questions">Setup in the beta: four questions</a></li>
+          <li><a href="#what-you-need">What you need</a></li>
+          <li><a href="#install">Install</a></li>
           <li><a href="#what-setup-creates">What setup creates</a></li>
-          <li><a href="#what-the-early-version-asks">What the early version asks</a></li>
-          <li><a href="#run-setup-again-recover-remove">Run setup again, recover, remove</a></li>
+          <li><a href="#add-more-later">Add more later</a></li>
+          <li><a href="#run-setup-again">Run setup again</a></li>
+          <li><a href="#today">Today</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>

@@ -4,12 +4,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Access | Lunafold docs</title>
-  <meta name="description" content="This page answers how you follow and steer a session, and open your files, from your phone or from a laptop where Lunafold is not installed.">
+  <title>Follow Claude from your phone | Lunafold docs</title>
+  <meta name="description" content="On your phone, open your hub's address and sign in with your passkey: you read each session's chat, answer Claude and send prompts.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
-  <meta property="og:title" content="Access | Lunafold docs">
-  <meta property="og:description" content="This page answers how you follow and steer a session, and open your files, from your phone or from a laptop where Lunafold is not installed.">
+  <meta property="og:title" content="Follow Claude from your phone | Lunafold docs">
+  <meta property="og:description" content="On your phone, open your hub's address and sign in with your passkey: you read each session's chat, answer Claude and send prompts.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/access">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/access">
@@ -58,25 +58,49 @@
   <main class="band">
     <div class="wrap docs">
       <details class="docs-pages" id="docs-pages" open>
-        <summary><span class="docs-label">Docs</span> Access</summary>
+        <summary><span class="docs-label">Docs</span> Follow Claude from your phone</summary>
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
-            <li><a href="/docs/setup">Setup</a></li>
-            <li><a href="/docs/machines">Machines</a></li>
-            <li><a href="/docs/computers">Computers</a></li>
-            <li><a href="/docs/cli">Commands</a></li>
+          </ul>
+          <p class="docs-label">Start here</p>
+          <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/early-version">Try the early version</a></li>
+          </ul>
+          <p class="docs-label">Set up</p>
+          <ul>
+            <li><a href="/docs/machines">Connect a server</a></li>
+            <li><a href="/docs/setup">Install (beta)</a></li>
+            <li><a href="/docs/computers">Add another computer (beta)</a></li>
+          </ul>
+          <p class="docs-label">Use it</p>
+          <ul>
+            <li><a href="/docs/handoff">Close the lid and come back</a></li>
+            <li><a href="/docs/access" aria-current="page">Follow Claude from your phone</a></li>
+            <li><a href="/docs/modes">Choose where sessions run</a></li>
+            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
+            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+          </ul>
+          <p class="docs-label">Good to know</p>
+          <ul>
             <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/modes">Modes</a></li>
-            <li><a href="/docs/access" aria-current="page">Access</a></li>
-            <li><a href="/docs/reliability">Reliability</a></li>
+            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/hosting">Costs and limits</a></li>
-            <li><a href="/docs/development">Development</a></li>
-            <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
-            <li><a href="/docs/faq">FAQ</a></li>
+            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+          </ul>
+          <p class="docs-label">Help</p>
+          <ul>
+            <li><a href="/docs/troubleshooting">Fix a problem</a></li>
+            <li><a href="/docs/remove">Remove Lunafold</a></li>
+            <li><a href="/docs/faq">Questions</a></li>
+          </ul>
+          <p class="docs-label">Reference</p>
+          <ul>
+            <li><a href="/docs/cli">Commands</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
@@ -88,128 +112,108 @@
           <button class="docs-copy" type="button" data-copy-url="/docs/access.md">Copy page as Markdown</button>
         </div>
         <article class="docs-article" id="docs-content" tabindex="-1">
-<h1 id="access">Access</h1>
+<h1 id="follow-claude-from-your-phone">Follow Claude from your phone</h1>
 <blockquote>
-<p><strong>Status.</strong> Early version (0.1.3 for Macs, built from source): the web app with passkey sign-in, laid out for a phone screen, and WebDAV with app passwords. Beta: a redesigned web app that also fits a tablet and a laptop screen, text that appears while Claude writes it, and Markdown documents shown as rendered pages.</p>
+<p><strong>Status.</strong> Works today in the early version, laid out for a phone. The beta adds a design that also fits
+tablets and computers.</p>
 </blockquote>
-<p>This page answers how you follow and steer a session, and open your files, from your phone or from a laptop where
-Lunafold is not installed.</p>
-<p>The names on this page: the hub is the part of Lunafold that runs in your own Cloudflare account. A session is one
-conversation with Claude, and a workspace is a folder you linked with Lunafold. A computer is a machine you work at,
-and a server is a Linux machine with Docker that you connected.</p>
-<h2 id="the-web-app">The web app <a class="docs-anchor" href="#the-web-app" aria-label="Link to this heading">#</a></h2>
-<p>Your hub serves the web app. There is nothing to install from an app store and no Lunafold account. You open your
-hub&#39;s address in a browser and sign in with a passkey, which your phone unlocks with your face, your fingerprint or
-its screen lock. Only you can sign in.</p>
-<ul>
-<li><strong>Address.</strong> <code class="docs-wrap">https://&lt;worker name&gt;.&lt;your subdomain&gt;.workers.dev</code>, or your own domain if you chose one during
-setup. The worker name is the name of the hub&#39;s Worker in your Cloudflare account. In the early version the worker
-name is <code>lunafold</code> unless you chose another name.</li>
-<li><strong>First sign-in.</strong> Setup prints a link and a QR code. Open the link on your phone and create a passkey. The link
-works once, for 10 minutes (<a href="/docs/setup">setup</a>).</li>
-<li><strong>Another phone or a laptop.</strong> In the web app, open the passkey settings and create a link for it. Open that
-link on the other phone or laptop and create a passkey there. That link also works only once.</li>
-<li><strong>Home Screen.</strong> You can add the web app to your phone&#39;s Home Screen and open the web app from there.</li>
-<li><strong>Staying signed in.</strong> A browser stays signed in for 7 days without use, and for 30 days at the most. Sensitive
-actions ask for your passkey again (<a href="/docs/security">security</a>).</li>
-</ul>
-<p>In the early version the web app is laid out for a phone. On a laptop the same web app works, as one narrow column.
-The web app sends no push notifications in the early version, so you open the web app to see whether Claude waits
-for an answer. This guide shows no picture of the web app, because the web app is being redesigned for the beta.</p>
-<h3 id="what-you-can-do-in-the-web-app">What you can do in the web app <a class="docs-anchor" href="#what-you-can-do-in-the-web-app" aria-label="Link to this heading">#</a></h3>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Area</th><th>What you can do in the early version</th></tr>
-</thead>
-<tbody>
-<tr><td>Sessions</td><td data-label="What you can do in the early version">Read each session&#39;s whole chat history, then see new messages as they arrive. Send prompts: a prompt waits in a queue while Claude is replying. Cancel a reply. Approve or deny tool calls, and answer Claude&#39;s questions. Start a new session or open a past session. Switch a session from the server to your computer.</td></tr>
-<tr><td>Files</td><td data-label="What you can do in the early version">Browse a workspace. View text and code, images, PDFs, audio, video, and spreadsheets as tables. Upload files, download a file, or download a folder as a zip. Open a file&#39;s history, restore an earlier version, and restore deleted files: Restore does not reach every kept version yet (<a href="/docs/reliability#known-gaps">reliability</a>). See conflict copies.</td></tr>
-<tr><td>Editing</td><td data-label="What you can do in the early version">Edit text and code files of up to 2 MiB in the browser. Saving checks the version you opened. If the file changed in the meantime, you get a merge view with three choices: overwrite, merge, or save as a conflict copy. The editor never overwrites a newer version silently.</td></tr>
-<tr><td>Other apps</td><td data-label="What you can do in the early version">Open a file in another app on your phone, then save the new version back with &quot;Replace with new version&quot;. The save is checked against the version you opened.</td></tr>
-<tr><td>Status and settings</td><td data-label="What you can do in the early version">Change the mode. See your machines and the warnings. Confirm or reject deletes that Lunafold held back. See today&#39;s API cost and set the daily limit. Manage passkeys, signed-in browsers, app passwords and machines.</td></tr>
-</tbody>
-</table>
-</div>
-<h3 id="planned-for-the-beta">Planned for the beta <a class="docs-anchor" href="#planned-for-the-beta" aria-label="Link to this heading">#</a></h3>
-<ul>
-<li><strong>A new design (beta)</strong> that fits a phone, a tablet and a laptop. On a laptop: workspaces and sessions in a
-sidebar, the chat in the middle, and a file open beside the chat.</li>
-<li><strong>Live text (beta).</strong> Text appears while Claude writes it, with a line that says what Claude is doing.</li>
-<li><strong>Rendered documents (beta).</strong> A Markdown file is shown as a rendered page. The early version shows a Markdown
-file as plain text.</li>
-<li><strong>More control over a session (beta).</strong> A button moves a session to the server, and you can change Claude&#39;s
-permission mode during a session. In the early version you pick the permission mode (Default, Accept edits or
-Plan) when you start a session.</li>
-</ul>
-<h2 id="webdav-a-workspace-as-a-network-folder">WebDAV: a workspace as a network folder <a class="docs-anchor" href="#webdav-a-workspace-as-a-network-folder" aria-label="Link to this heading">#</a></h2>
-<p>WebDAV lets a file app on your phone, or Finder on a Mac, open a workspace like a network folder. WebDAV is part of
-the early version. Connect with these values:</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Field</th><th>Value</th></tr>
-</thead>
-<tbody>
-<tr><td>Address</td><td data-label="Value"><code class="docs-wrap">https://<wbr>&lt;your hub's address&gt;/<wbr>dav/</code></td></tr>
-<tr><td>User name</td><td data-label="Value"><code>lunafold</code></td></tr>
-<tr><td>Password</td><td data-label="Value">An app password</td></tr>
-</tbody>
-</table>
+<p>On your phone, open your hub&#39;s address and sign in with your passkey: you read each session&#39;s chat, answer Claude
+and send prompts. Your hub is the part of Lunafold in your own Cloudflare account. It serves this web app, so there
+is no app to install and no Lunafold account.</p>
+<h2 id="open-the-web-app">Open the web app <a class="docs-anchor" href="#open-the-web-app" aria-label="Link to this heading">#</a></h2>
+<ol>
+<li>At the end of setup, scan its QR code with your phone, or open its link there. Make your passkey: your face,
+your fingerprint or your screen lock. The link works once, for 10 minutes.</li>
+<li>Later, open your hub&#39;s address and sign in with your passkey. Setup shows the address in its last lines, after
+<code>Router:</code>.</li>
+<li>Add the web app to your phone&#39;s Home Screen, so that it opens like an app.</li>
+</ol>
+<p>The address looks like <code class="docs-wrap">https://lunafold.you.workers.dev</code>, where <code>you</code> is your Cloudflare account&#39;s <code>workers.dev</code>
+name, unless you chose another name or your own domain. To see it again, run this on your computer:</p>
+<div class="docs-code">
+<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
+<pre tabindex="0"><code class="language-sh"># print your hub's address
+grep routerUrl ~/.lunafold/config.json
+</code></pre>
 </div>
 <ul>
-<li><strong>App passwords.</strong> Create one app password for each app, in the web app or when setup offers one. The app
-password is shown once. An app password can be read-only or limited to chosen workspaces. Deleting an app password
-in the web app ends its access at once.</li>
-<li><strong>Files only.</strong> An app password opens files. An app password cannot read sessions, change the mode or change
-settings.</li>
-<li><strong>The same safety rules, with one exception.</strong> A change made over WebDAV gets the same file history and mass-delete
-guard as every other change, and a direct save over a newer version becomes a conflict copy
-(<a href="/docs/reliability">reliability</a>). An app that saves through a temporary file and a rename replaces the newer version,
-which then stays in the file&#39;s history only.</li>
-<li><strong>Protected and secret files.</strong> An app password cannot change protected files such as <code>.claude/</code>, <code>.git/config</code>,
-<code>.mcp.json</code> or <code>.vscode/</code>, and cannot write a file on the never-synced list (<a href="/docs/what-syncs">what syncs</a>).</li>
-<li><strong>HTTPS only.</strong> An app password that is sent over plain <code>http://</code> is revoked at once.</li>
-<li><strong>Upload size.</strong> One upload is at most 8 MiB on Cloudflare&#39;s Workers Free plan and 100 MB on Workers Paid.</li>
+<li><strong>Another phone or a computer.</strong> In the web app, open <strong>More</strong>, then <strong>Passkeys</strong>, and choose <strong>Get a setup
+link</strong>. Open that link on the other phone or computer, and make a passkey there. The link works once.</li>
+<li><strong>Staying signed in.</strong> A browser stays signed in for 7 days without use, and for 30 days at most.</li>
+<li><strong>Your passkey again.</strong> Some actions ask for your passkey again, such as a change to your settings or your
+passkeys.</li>
 </ul>
-<h3 id="file-apps">File apps <a class="docs-anchor" href="#file-apps" aria-label="Link to this heading">#</a></h3>
-<p>The iPhone Files app&#39;s own &quot;Connect to Server&quot; speaks SMB, not WebDAV, so a phone needs one of the apps below. Not
-every app in this table has been tested with Lunafold yet.</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Device</th><th>App</th><th>What you get</th></tr>
-</thead>
-<tbody>
-<tr><td>iPhone, iPad</td><td data-label="App">Owlfiles, WebDAV Manager, FE File Explorer</td><td data-label="What you get">The workspace appears in the Files app, so other apps can open a file and save it in place</td></tr>
-<tr><td>iPhone, iPad</td><td data-label="App">Documents (Readdle)</td><td data-label="What you get">Browse and edit inside the app only</td></tr>
-<tr><td>Android</td><td data-label="App">Owlfiles, DAVx⁵</td><td data-label="What you get">Open and save from other apps. With DAVx⁵, an app that opens a file for reading and writing fails</td></tr>
-<tr><td>Android</td><td data-label="App">Solid Explorer</td><td data-label="What you get">Browse and edit inside the app only</td></tr>
-<tr><td>Mac</td><td data-label="App">Finder: Go, then Connect to Server</td><td data-label="What you get">Read and write</td></tr>
-<tr><td>Any computer</td><td data-label="App">rclone, Cyberduck</td><td data-label="What you get">Read and write. Use one of these two on Windows, where Explorer&#39;s own WebDAV support is deprecated</td></tr>
-</tbody>
-</table>
-</div>
-<p>If an app fails with Cloudflare error 1010 on a <code>workers.dev</code> address, serve the hub on your own domain, which setup
-offers. Then add a configuration rule in that domain&#39;s zone that turns off Browser Integrity Check for paths that
-start with <code>/dav/</code>. Passkeys are bound to the hub&#39;s address, so you register your passkeys again after the change.</p>
+<p>The web app is laid out for a phone. In a browser on a computer, it works too, as one narrow column.</p>
+<h2 id="follow-and-answer-a-session">Follow and answer a session <a class="docs-anchor" href="#follow-and-answer-a-session" aria-label="Link to this heading">#</a></h2>
+<p>The <strong>Sessions</strong> tab lists your sessions. A session is one conversation with Claude. Open one to:</p>
+<ul>
+<li>read its whole chat, then the new messages as they arrive;</li>
+<li>send a prompt, which waits its turn while Claude replies;</li>
+<li>cancel a reply;</li>
+<li>allow or deny a tool call, and answer Claude&#39;s questions;</li>
+<li>move it from your server back to your computer, with <strong>Switch to laptop</strong>.</li>
+</ul>
+<p>You also start a new session or open a past one there. For a new session, you choose Claude&#39;s permission mode:
+<strong>Ask before edits</strong> (the default), <strong>Accept edits</strong> or <strong>Plan only</strong>.</p>
+<ul>
+<li>Allowing a tool call that runs on your computer asks for your passkey, unless you used it in the last 15 minutes.</li>
+<li>While a session is open in a terminal on your awake computer, type there. A prompt from the web app waits, or is
+refused with a message.</li>
+<li>The web app sends no notifications. Open it to see whether Claude waits for you.</li>
+</ul>
+<h2 id="your-files">Your files <a class="docs-anchor" href="#your-files" aria-label="Link to this heading">#</a></h2>
+<p>The <strong>Files</strong> tab shows your workspace: the folder you linked, with your <code>CLAUDE.md</code> files.</p>
+<ul>
+<li>View text and code, images, PDFs, audio, video, and spreadsheets as tables. A Markdown file shows as plain text.</li>
+<li>Upload files. Download a file, or a folder as a zip.</li>
+<li>Edit text and code files of up to 2 MiB. If the file changed since you opened it, choose: overwrite, merge, or
+save a conflict copy beside it.</li>
+<li>Choose <strong>Open in app</strong> to edit a file in another app on your phone. Come back, then choose <strong>Replace with new
+version</strong>.</li>
+<li>Open a file&#39;s history to restore an earlier version, or restore a deleted file. Lunafold keeps each earlier
+version for 30 days, up to the newest 500 versions of a file. A restore is a new version, so you can undo it.</li>
+<li>See your conflict copies. When two machines change one file, the second change is saved beside it as a copy.</li>
+</ul>
+<p>Restore covers your files, <code>CLAUDE.md</code> files included, but not the conversation. To open your files in Finder or in
+a file app, see <a href="/docs/file-apps">Open files in a file app</a>.</p>
+<h2 id="status-and-settings">Status and settings <a class="docs-anchor" href="#status-and-settings" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><strong>Status</strong> tab: choose the mode, under &quot;Where sessions run&quot;. See your server, today&#39;s API cost, warnings and the
+size of your stored files. Lunafold holds a delete of many files until you confirm or reject it here.</li>
+<li><strong>More</strong> tab: <strong>Settings</strong>, such as the daily limit on API spending and how long file history stays. You also
+find <strong>Devices</strong>, <strong>Passkeys</strong>, <strong>Signed-in browsers</strong>, and <strong>Connect a file app</strong> for app passwords.</li>
+</ul>
+<h2 id="in-the-beta">In the beta <a class="docs-anchor" href="#in-the-beta" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li>A new design fits a phone, a tablet and a computer. On a computer, your workspaces and sessions sit in a sidebar,
+with the chat in the middle and a file beside it.</li>
+<li>Text appears while Claude writes it, with a line that says what Claude is doing.</li>
+<li>A Markdown file shows as a formatted page.</li>
+<li>A button moves a session to your server.</li>
+<li>You change Claude&#39;s permission mode during a session.</li>
+<li>The web app shows each linked folder, the projects in it, and their sessions with the machine each one runs on.
+It shows your machines with their state: online, sleeping or paused.</li>
+</ul>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/modes">Modes</a>: what Switch to laptop does and when a session moves.</li>
-<li><a href="/docs/security">Security</a>: passkeys, app passwords and protected files.</li>
+<li><a href="/docs/modes">Choose where sessions run</a>: Auto, Laptop and Cloud.</li>
+<li><a href="/docs/file-apps">Open files in a file app</a>: your workspace in Finder or on your phone.</li>
 </ul>
         </article>
         <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/modes" rel="prev"><span class="docs-label">previous</span> Modes</a>
-          <a href="/docs/reliability" rel="next"><span class="docs-label">next</span> Reliability</a>
+          <a href="/docs/handoff" rel="prev"><span class="docs-label">previous</span> Close the lid and come back</a>
+          <a href="/docs/modes" rel="next"><span class="docs-label">next</span> Choose where sessions run</a>
         </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#the-web-app">The web app</a></li>
-          <li><a href="#webdav-a-workspace-as-a-network-folder">WebDAV: a workspace as a network folder</a></li>
+          <li><a href="#open-the-web-app">Open the web app</a></li>
+          <li><a href="#follow-and-answer-a-session">Follow and answer a session</a></li>
+          <li><a href="#your-files">Your files</a></li>
+          <li><a href="#status-and-settings">Status and settings</a></li>
+          <li><a href="#in-the-beta">In the beta</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>
