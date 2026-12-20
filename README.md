@@ -73,8 +73,10 @@ Setup checks everything before it creates anything, then walks you through your 
 2. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-2-waxing-crescent.svg" width="20" height="20" align="absmiddle" alt="Waxing crescent"></picture> **Continue on another computer.** <kbd>beta</kbd> Add a Mac, a Linux PC or a Windows PC and download the folder there.
    It is a normal folder that stays in sync both ways, like a synced drive.
 3. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-3-first-quarter.svg" width="20" height="20" align="absmiddle" alt="First quarter"></picture> **Pick a server for the heavy work.** Close the lid and Claude keeps working there. In the beta you keep
-   several machines connected, choose one per task, pause one and resume it later, and Claude can install what
-   your project needs.
+   several machines connected, choose one per task, and pause one and resume it later. The first time a project
+   runs on a server, Claude makes it ready to work: it installs what the project needs, starts its database, and
+   puts in the secrets you picked for that server. It writes the steps into the project, so the next server is
+   ready with one tap.
 4. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-4-waxing-gibbous.svg" width="20" height="20" align="absmiddle" alt="Waxing gibbous"></picture> **Check in from your phone.** A passkey-protected web app, served from your own Cloudflare account, shows each
    session's chat and lets you answer Claude's questions, send prompts and read your files.
 5. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-5-full.svg" width="20" height="20" align="absmiddle" alt="Full moon"></picture> **Come back to your work.** Switch the session back to any computer. If two sides changed the same file, both
@@ -131,9 +133,6 @@ workspace.
 
 Lunafold never creates, resizes, deletes or switches off a server. Pausing a server <kbd>beta</kbd> stops Lunafold's
 use of it until you resume it. The server itself keeps running, so your provider keeps billing it, and Lunafold says so.
-
-The early version can also create a machine at Fly.io. That path is being switched off: from the beta on, you
-bring your own machine.
 
 ## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-5-full.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Three ways to work
 
