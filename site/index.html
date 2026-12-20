@@ -37,7 +37,7 @@
         <span class="brand-name">luna<span>fold</span></span>
       </a>
       <nav class="nav-links" aria-label="Sections">
-        <a href="#product">Product</a>
+        <a href="#product">How it works</a>
         <a href="#computers">Computers</a>
         <a href="#machines">Machines</a>
         <a href="#phone">Phone</a>
@@ -63,7 +63,7 @@
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
             Star on GitHub
           </a>
-          <a class="btn btn-ghost" href="#product">See what moves</a>
+          <a class="btn btn-ghost" href="#product">See how it works</a>
         </div>
       </div>
 
@@ -144,28 +144,91 @@
       </div>
     </section>
 
-    <!-- What moves -->
+    <!-- One task across every device: the picture stays in place while the steps scroll past -->
     <section id="product" class="section">
       <div class="container center reveal">
         <p class="eyebrow">One workspace</p>
-        <h2>Everything moves together</h2>
-        <p class="section-lead">A remote terminal only moves your keyboard. Lunafold moves the work itself, both ways, all the time.</p>
+        <h2>The same context on every device</h2>
+        <p class="section-lead">Your laptop, your desktop, your servers and your phone all open the same workspace. Scroll to follow one task across them.</p>
       </div>
-      <div class="flow reveal" aria-hidden="true">
-        <div class="lane lane-a"><div class="lane-in">
-          <span>project files</span><span>uncommitted changes</span><span>untracked files</span><span>the conversation</span><span>CLAUDE.md</span><span>memory</span><span>plans and tasks</span>
-          <span>project files</span><span>uncommitted changes</span><span>untracked files</span><span>the conversation</span><span>CLAUDE.md</span><span>memory</span><span>plans and tasks</span>
-          <span>project files</span><span>uncommitted changes</span><span>untracked files</span><span>the conversation</span><span>CLAUDE.md</span><span>memory</span><span>plans and tasks</span>
-          <span>project files</span><span>uncommitted changes</span><span>untracked files</span><span>the conversation</span><span>CLAUDE.md</span><span>memory</span><span>plans and tasks</span>
-        </div></div>
-        <div class="lane lane-b"><div class="lane-in">
-          <span>skills</span><span>plugins</span><span>agents</span><span>slash commands</span><span>settings, without secrets</span><span>MCP servers</span><span>file history</span>
-          <span>skills</span><span>plugins</span><span>agents</span><span>slash commands</span><span>settings, without secrets</span><span>MCP servers</span><span>file history</span>
-          <span>skills</span><span>plugins</span><span>agents</span><span>slash commands</span><span>settings, without secrets</span><span>MCP servers</span><span>file history</span>
-          <span>skills</span><span>plugins</span><span>agents</span><span>slash commands</span><span>settings, without secrets</span><span>MCP servers</span><span>file history</span>
-        </div></div>
+      <div class="container story">
+        <ol class="story-steps">
+          <li data-step="1" class="on">
+            <span class="step-n">1</span>
+            <h3>Start on your laptop</h3>
+            <p>Link a folder and use Claude Code as you do today. The folder, the conversation and Claude's setup become one workspace.</p>
+          </li>
+          <li data-step="2">
+            <span class="step-n">2</span>
+            <h3>Continue on your desktop</h3>
+            <p>Add another computer and download the folder there. Claude opens the same conversation and still knows everything it knew.</p>
+          </li>
+          <li data-step="3">
+            <span class="step-n">3</span>
+            <h3>Hand the heavy work to a server</h3>
+            <p>Close the lid, or pick a server yourself: a big one for builds, a GPU one for training. Claude keeps working there.</p>
+          </li>
+          <li data-step="4">
+            <span class="step-n">4</span>
+            <h3>Check in from your phone</h3>
+            <p>See what Claude is doing on that server, answer its questions and send the next prompt.</p>
+          </li>
+          <li data-step="5">
+            <span class="step-n">5</span>
+            <h3>Come back to any computer</h3>
+            <p>Switch the session back. The files, the chat and the context are already there.</p>
+          </li>
+        </ol>
+        <div class="story-visual">
+          <div class="hub" data-step="1" aria-hidden="true">
+            <svg class="wires" viewBox="0 0 100 80" preserveAspectRatio="none">
+              <line class="w w-laptop" x1="50" y1="38" x2="14" y2="16"/>
+              <line class="w w-desktop" x1="50" y1="38" x2="14" y2="62"/>
+              <line class="w w-server" x1="50" y1="38" x2="86" y2="16"/>
+              <line class="w w-gpu" x1="50" y1="38" x2="86" y2="62"/>
+              <line class="w w-phone" x1="50" y1="38" x2="50" y2="72"/>
+            </svg>
+            <div class="core">
+              <svg viewBox="0 0 64 64" width="34" height="34">
+                <path fill="#5a3ccc" d="M4 14a6 6 0 0 1 6-6h12.6a4 4 0 0 1 3.1 1.5L29 14h25a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
+                <path fill="#6b4bd8" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V50a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
+                <path fill="#f2c14e" d="M35.09 26.65A12.5 12.5 0 1 0 48.81 43.11A10.8 10.8 0 0 1 35.09 26.65Z"/>
+              </svg>
+              <b>One workspace</b>
+              <ul>
+                <li>your folder</li>
+                <li>the conversation</li>
+                <li>CLAUDE.md and memory</li>
+                <li>skills and plugins</li>
+              </ul>
+            </div>
+            <div class="node n-laptop">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
+              <span>Laptop</span>
+            </div>
+            <div class="node n-desktop">
+              <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+              <span>Desktop</span>
+            </div>
+            <div class="node n-server">
+              <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
+              <span>Server</span>
+            </div>
+            <div class="node n-gpu">
+              <svg class="icon" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>
+              <span>GPU server</span>
+            </div>
+            <div class="node n-phone">
+              <svg class="icon" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
+              <span>Phone</span>
+            </div>
+            <div class="marker">
+              <svg viewBox="0 0 24 24" width="12" height="12"><path fill="currentColor" d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+              Claude
+            </div>
+          </div>
+        </div>
       </div>
-      <p class="sr-only">What syncs: project files, uncommitted changes, untracked files, the conversation, CLAUDE.md, memory, plans and tasks, skills, plugins, agents, slash commands, settings without secrets, MCP servers and file history.</p>
     </section>
 
     <!-- Another computer -->
@@ -342,29 +405,6 @@
       </div>
     </section>
 
-    <!-- The rest, short -->
-    <section class="section section-tight">
-      <div class="container">
-        <div class="trio stagger">
-          <article class="card">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
-            <h3>Your accounts, your machines</h3>
-            <p>Storage lives in your own Cloudflare account and the work runs on your own machines. There is no Lunafold server in the middle.</p>
-          </article>
-          <article class="card">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-            <h3>Open source</h3>
-            <p>Apache-2.0. Read the code and the written contracts it is built from, and run all of it yourself.</p>
-          </article>
-          <article class="card">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
-            <h3>Cost guards</h3>
-            <p>A daily limit for API spend, and a warning before you pass a free limit at your provider.</p>
-          </article>
-        </div>
-      </div>
-    </section>
-
     <section id="faq" class="section">
       <div class="container narrow reveal">
         <p class="eyebrow">FAQ</p>
@@ -375,16 +415,20 @@
             <p>A Mac with macOS 13 or later and Claude Code, a Cloudflare account, and a Linux server with Docker at any provider. A second computer is optional. Linux and Windows computers are planned.</p>
           </details>
           <details>
+            <summary>What exactly stays in sync?</summary>
+            <p>Your project files, with uncommitted and untracked ones, the conversation, CLAUDE.md, memory, plans, skills, plugins, agents, slash commands, MCP servers and your settings without their secrets.</p>
+          </details>
+          <details>
+            <summary>Where does my data live?</summary>
+            <p>In your own Cloudflare account and on your own machines. There is no Lunafold server in the middle and no Lunafold account. The code is open source under Apache-2.0.</p>
+          </details>
+          <details>
             <summary>What does it cost?</summary>
-            <p>Lunafold is free and open source. You pay for your own server at your provider. Cloudflare's free plan covers typical use.</p>
+            <p>Lunafold is free. You pay for your own server at your provider, and Cloudflare's free plan covers typical use. A daily limit caps your API spend.</p>
           </details>
           <details>
             <summary>Can Lunafold stop my server to save money?</summary>
             <p>It can pause its own use of a server, and if you allow it, shut the server down. You start it again at your provider. Some providers keep billing a server that is powered off until you delete it, and Lunafold tells you so. It never deletes a server.</p>
-          </details>
-          <details>
-            <summary>Is this a remote terminal?</summary>
-            <p>No. A remote terminal needs your computer to stay on. Lunafold moves the session itself to another machine, so the work continues without your laptop.</p>
           </details>
           <details>
             <summary>How does Claude sign in on my server?</summary>
