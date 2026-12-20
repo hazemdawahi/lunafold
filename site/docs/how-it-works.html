@@ -154,7 +154,8 @@ session can move between a terminal, <code>lunafold daemon</code> and a server.<
 <h2 id="what-stays-on-each-machine">What stays on each machine <a class="docs-anchor" href="#what-stays-on-each-machine" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li><strong>Logins.</strong> Each machine keeps its own Claude sign-in, and Claude&#39;s sign-in never passes through the hub. Keys and
-<code>.env</code> files are never synced either, unless you allow a file (<a href="/docs/what-syncs">what syncs</a>).</li>
+<code>.env</code> files never sync as plain files; in the beta you pick which values a server gets
+(<a href="/docs/what-syncs">what syncs</a>).</li>
 <li><strong>No open ports.</strong> A server connects out to the hub, so you open no port on the server.</li>
 <li><strong>No storage keys.</strong> Machines and the web app never get credentials for the R2 bucket. Every read and every write
 goes through the hub.</li>

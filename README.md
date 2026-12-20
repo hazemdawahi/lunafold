@@ -92,11 +92,15 @@ conversation up where it was last saved.
 | Direction | What |
 | --- | --- |
 | **Both ways** | Project files (uncommitted and untracked ones too), project `CLAUDE.md` files, the conversation, memory, plans and tasks |
-| **From your main computer to your other machines** | Your global `CLAUDE.md`, settings with secrets removed, skills, slash commands, agents, plugins, MCP configuration |
-| **Never** | Logins, keys, `.env` files and files your `.gitignore` excludes, unless you allow them |
+| **From your computers to your servers** | Your global `CLAUDE.md`, settings with secrets removed, skills, slash commands, agents, plugins, MCP configuration. In the beta a change on any of your computers also reaches your other computers, merged |
+| **Your project's secrets** | `.env` files and keys never sync as plain files. To run the project on a server, you pick which ones that server gets <kbd>beta</kbd>: they go to that server only, sealed so the hub can't read them |
+| **Made on each machine** | What can't be copied is made where it runs <kbd>beta</kbd>: Claude installs the dependencies, and a database it starts on a server gets its own password and port, written only into that server's copy of `.env` |
+| **Never** | Your logins: Claude, Cloudflare and SSH. Each machine signs in on its own |
 
-`CLAUDE.md`, `CLAUDE.local.md`, `.claude/` and `.mcp.json` sync even when a `.gitignore` excludes them. What Claude
-changes in its own setup files on a server stays on that server, and is replaced when your computer's copy changes.
+Files your `.gitignore` excludes, such as `node_modules`, don't sync; `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` and
+`.mcp.json` sync even when it excludes them. In the early version a `.env` file you allow with
+`lunafold spaces allow-secret` reaches your other computers only, never a server. What Claude changes in its own
+setup files on a server stays on that server, and is replaced when your computer's copy changes.
 
 ## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-4-waxing-gibbous.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Your machines
 
@@ -118,7 +122,12 @@ Lunafold doesn't rent you a machine and has no server of its own. It connects to
 </table>
 
 A server connects out to your workspace, so you open no ports. To use a GPU <kbd>beta</kbd> it needs an NVIDIA card
-with its driver and NVIDIA's Container Toolkit, and Lunafold tells you if one is missing.
+with its driver and NVIDIA's Container Toolkit, and Lunafold sets the toolkit up for you or tells you what is
+missing.
+
+To see what Claude runs on a server <kbd>beta</kbd>, `lunafold ports` lists the ports its programs listen on, and
+`lunafold ports open 3000` makes one reachable at `localhost:3000` on your computer, for you only, through your
+workspace.
 
 Lunafold never creates, resizes, deletes or switches off a server. Pausing a server <kbd>beta</kbd> stops Lunafold's
 use of it until you resume it. The server itself keeps running, so your provider keeps billing it, and Lunafold says so.

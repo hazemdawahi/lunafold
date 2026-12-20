@@ -749,7 +749,8 @@ session can move between a terminal, `lunafold daemon` and a server.
 ## What stays on each machine
 
 - **Logins.** Each machine keeps its own Claude sign-in, and Claude's sign-in never passes through the hub. Keys and
-  `.env` files are never synced either, unless you allow a file ([what syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md)).
+  `.env` files never sync as plain files; in the beta you pick which values a server gets
+  ([what syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md)).
 - **No open ports.** A server connects out to the hub, so you open no port on the server.
 - **No storage keys.** Machines and the web app never get credentials for the R2 bucket. Every read and every write
   goes through the hub.
@@ -855,7 +856,16 @@ lunafold spaces allow-secret my-app .env.local
 starts with `spc_`. The pattern is one line in `.gitignore` syntax. The command lists the files that match and asks
 before the command changes anything, and `--yes` answers yes. An allowed file is stored in your hub and written to
 your computers only, never to a server. So today Lunafold brings no `.env` value to a server, and a session there
-runs without that file. A safe way to give a server its environment values is being designed for the beta.
+runs without that file.
+
+## Secrets and the environment on a server (beta)
+
+- **You pick what a server gets.** For each `.env` file, or each value in it, you choose the servers that get it.
+  It goes to that server only, sealed so that the hub stores bytes it cannot read. A server added later gets
+  nothing until you say so.
+- **Made on the server.** Claude installs the project's dependencies there, and a database it starts there gets
+  its own password and port. Those go into that server's copy of `.env` only: your computer's file never changes.
+- **What is missing.** The web app and the terminal list the values a machine still lacks.
 
 ## Secrets inside a conversation
 
@@ -1252,7 +1262,7 @@ Computers, servers and browsers never get the bucket's credentials: every byte p
 | --- | --- | --- |
 | Your project files, your `CLAUDE.md` files, the conversation and Claude's context | A private R2 bucket in your Cloudflare account, and every machine you connected | You, and whoever controls that Cloudflare account or one of those machines |
 | The hub (the code calls it the router) | A Worker in your Cloudflare account | Only you. The hub has one owner and no sign-up |
-| Logins, keys and `.env` files | Only on the machine they are on. A login is never synced. A key or a `.env` file is synced only when you allow that file | That machine |
+| Logins, keys and `.env` files | Only on the machine they are on. A login is never synced. Today a key or a `.env` file reaches your other computers only when you allow that file. In the beta, values you pick go to the server you pick, sealed so the hub cannot read them | That machine, and the servers you gave a value to |
 
 ## Who signs in with what
 
@@ -1764,8 +1774,10 @@ files, the conversation, memory, plans and tasks sync both ways. Your global `CL
 removed, skills, slash commands, agents, plugins and MCP configuration go from your main computer to your other
 machines. [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md) has the full list.
 
-**What never syncs?** Logins, ever. Keys and `.env` files, unless you allow a file. Files your `.gitignore` excludes
-do not sync either, with one exception: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` and `.mcp.json` always sync.
+**What never syncs?** Logins, ever. Keys and `.env` files never sync as plain files: today an allowed file reaches
+your other computers only, and in the beta you pick which values a server gets, sent to it sealed. Files your
+`.gitignore` excludes do not sync either, with one exception: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` and
+`.mcp.json` always sync.
 
 **What happens to my git repo and uncommitted work?** The repo moves as it is. Lunafold syncs the working folder,
 so there is nothing to commit or push first. For now, commit on one machine at a time.

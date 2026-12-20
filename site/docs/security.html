@@ -107,7 +107,7 @@ Computers, servers and browsers never get the bucket&#39;s credentials: every by
 <tbody>
 <tr><td>Your project files, your <code>CLAUDE.md</code> files, the conversation and Claude&#39;s context</td><td data-label="Where it is">A private R2 bucket in your Cloudflare account, and every machine you connected</td><td data-label="Who can read it">You, and whoever controls that Cloudflare account or one of those machines</td></tr>
 <tr><td>The hub (the code calls it the router)</td><td data-label="Where it is">A Worker in your Cloudflare account</td><td data-label="Who can read it">Only you. The hub has one owner and no sign-up</td></tr>
-<tr><td>Logins, keys and <code>.env</code> files</td><td data-label="Where it is">Only on the machine they are on. A login is never synced. A key or a <code>.env</code> file is synced only when you allow that file</td><td data-label="Who can read it">That machine</td></tr>
+<tr><td>Logins, keys and <code>.env</code> files</td><td data-label="Where it is">Only on the machine they are on. A login is never synced. Today a key or a <code>.env</code> file reaches your other computers only when you allow that file. In the beta, values you pick go to the server you pick, sealed so the hub cannot read them</td><td data-label="Who can read it">That machine, and the servers you gave a value to</td></tr>
 </tbody>
 </table>
 </div>

@@ -17,7 +17,7 @@ Computers, servers and browsers never get the bucket's credentials: every byte p
 | --- | --- | --- |
 | Your project files, your `CLAUDE.md` files, the conversation and Claude's context | A private R2 bucket in your Cloudflare account, and every machine you connected | You, and whoever controls that Cloudflare account or one of those machines |
 | The hub (the code calls it the router) | A Worker in your Cloudflare account | Only you. The hub has one owner and no sign-up |
-| Logins, keys and `.env` files | Only on the machine they are on. A login is never synced. A key or a `.env` file is synced only when you allow that file | That machine |
+| Logins, keys and `.env` files | Only on the machine they are on. A login is never synced. Today a key or a `.env` file reaches your other computers only when you allow that file. In the beta, values you pick go to the server you pick, sealed so the hub cannot read them | That machine, and the servers you gave a value to |
 
 ## Who signs in with what
 

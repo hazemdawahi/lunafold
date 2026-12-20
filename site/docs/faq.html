@@ -112,8 +112,10 @@ Claude on that server. Without a server, sessions pause while your computer slee
 files, the conversation, memory, plans and tasks sync both ways. Your global <code>CLAUDE.md</code>, settings with secrets
 removed, skills, slash commands, agents, plugins and MCP configuration go from your main computer to your other
 machines. <a href="/docs/what-syncs">What syncs</a> has the full list.</p>
-<p><strong>What never syncs?</strong> Logins, ever. Keys and <code>.env</code> files, unless you allow a file. Files your <code>.gitignore</code> excludes
-do not sync either, with one exception: <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>.claude/</code> and <code>.mcp.json</code> always sync.</p>
+<p><strong>What never syncs?</strong> Logins, ever. Keys and <code>.env</code> files never sync as plain files: today an allowed file reaches
+your other computers only, and in the beta you pick which values a server gets, sent to it sealed. Files your
+<code>.gitignore</code> excludes do not sync either, with one exception: <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>.claude/</code> and
+<code>.mcp.json</code> always sync.</p>
 <p><strong>What happens to my git repo and uncommitted work?</strong> The repo moves as it is. Lunafold syncs the working folder,
 so there is nothing to commit or push first. For now, commit on one machine at a time.</p>
 <p><strong>What if two machines change the same file?</strong> Both versions are kept, and earlier versions of a synced file are kept

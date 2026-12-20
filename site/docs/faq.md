@@ -31,8 +31,10 @@ files, the conversation, memory, plans and tasks sync both ways. Your global `CL
 removed, skills, slash commands, agents, plugins and MCP configuration go from your main computer to your other
 machines. [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md) has the full list.
 
-**What never syncs?** Logins, ever. Keys and `.env` files, unless you allow a file. Files your `.gitignore` excludes
-do not sync either, with one exception: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` and `.mcp.json` always sync.
+**What never syncs?** Logins, ever. Keys and `.env` files never sync as plain files: today an allowed file reaches
+your other computers only, and in the beta you pick which values a server gets, sent to it sealed. Files your
+`.gitignore` excludes do not sync either, with one exception: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` and
+`.mcp.json` always sync.
 
 **What happens to my git repo and uncommitted work?** The repo moves as it is. Lunafold syncs the working folder,
 so there is nothing to commit or push first. For now, commit on one machine at a time.

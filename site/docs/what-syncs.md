@@ -90,7 +90,16 @@ lunafold spaces allow-secret my-app .env.local
 starts with `spc_`. The pattern is one line in `.gitignore` syntax. The command lists the files that match and asks
 before the command changes anything, and `--yes` answers yes. An allowed file is stored in your hub and written to
 your computers only, never to a server. So today Lunafold brings no `.env` value to a server, and a session there
-runs without that file. A safe way to give a server its environment values is being designed for the beta.
+runs without that file.
+
+## Secrets and the environment on a server (beta)
+
+- **You pick what a server gets.** For each `.env` file, or each value in it, you choose the servers that get it.
+  It goes to that server only, sealed so that the hub stores bytes it cannot read. A server added later gets
+  nothing until you say so.
+- **Made on the server.** Claude installs the project's dependencies there, and a database it starts there gets
+  its own password and port. Those go into that server's copy of `.env` only: your computer's file never changes.
+- **What is missing.** The web app and the terminal list the values a machine still lacks.
 
 ## Secrets inside a conversation
 

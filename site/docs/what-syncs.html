@@ -178,7 +178,16 @@ lunafold spaces allow-secret my-app .env.local
 starts with <code>spc_</code>. The pattern is one line in <code>.gitignore</code> syntax. The command lists the files that match and asks
 before the command changes anything, and <code>--yes</code> answers yes. An allowed file is stored in your hub and written to
 your computers only, never to a server. So today Lunafold brings no <code>.env</code> value to a server, and a session there
-runs without that file. A safe way to give a server its environment values is being designed for the beta.</p>
+runs without that file.</p>
+<h2 id="secrets-and-the-environment-on-a-server-beta">Secrets and the environment on a server (beta) <a class="docs-anchor" href="#secrets-and-the-environment-on-a-server-beta" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><strong>You pick what a server gets.</strong> For each <code>.env</code> file, or each value in it, you choose the servers that get it.
+It goes to that server only, sealed so that the hub stores bytes it cannot read. A server added later gets
+nothing until you say so.</li>
+<li><strong>Made on the server.</strong> Claude installs the project&#39;s dependencies there, and a database it starts there gets
+its own password and port. Those go into that server&#39;s copy of <code>.env</code> only: your computer&#39;s file never changes.</li>
+<li><strong>What is missing.</strong> The web app and the terminal list the values a machine still lacks.</li>
+</ul>
 <h2 id="secrets-inside-a-conversation">Secrets inside a conversation <a class="docs-anchor" href="#secrets-inside-a-conversation" aria-label="Link to this heading">#</a></h2>
 <p>A conversation can contain a secret that Claude displayed, for example the output of <code>cat .env</code>. The transcript
 syncs as it is, because resuming a session needs the exact transcript. Two things limit the exposure:</p>
@@ -208,6 +217,7 @@ erase the file in the web app&#39;s list of recently deleted files.</p>
           <li><a href="#what-is-skipped">What is skipped</a></li>
           <li><a href="#what-never-syncs">What never syncs</a></li>
           <li><a href="#allow-a-secret-file">Allow a secret file</a></li>
+          <li><a href="#secrets-and-the-environment-on-a-server-beta">Secrets and the environment on a server (beta)</a></li>
           <li><a href="#secrets-inside-a-conversation">Secrets inside a conversation</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
