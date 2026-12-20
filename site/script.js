@@ -1,39 +1,41 @@
-// Four small things: sections come into place when they scroll into view, a thin line under the header shows
-// how far down the page you are, each command in the setup table can be copied, and the picture beside the
-// five steps changes with the step you are reading. Without this script everything is simply visible.
+// What the script adds. Without it everything is still on the page: the handoff drawing plays once as the page
+// loads, and the copy buttons are hidden.
+// 1. A thin line under the header shows how far down the page you are.
+// 2. Each command has a button that copies it.
+// 3. Blocks come into place as they scroll into view.
+// 4. The handoff drawing plays once when it comes into view. One button pauses it, plays it on, or plays it again.
 (function () {
   var root = document.documentElement;
+  var watch = 'IntersectionObserver' in window;
 
   function progress() {
     var max = root.scrollHeight - window.innerHeight;
-    root.style.setProperty('--p', max > 0 ? (window.scrollY / max).toFixed(4) : '0');
+    root.style.setProperty('--p', max > 0 ? Math.min(1, window.scrollY / max).toFixed(4) : '0');
   }
   window.addEventListener('scroll', progress, { passive: true });
   window.addEventListener('resize', progress);
   progress();
 
-  // The setup table: the button after each command copies that command. Where the browser has no clipboard
-  // to write to, the buttons are taken away rather than left doing nothing.
-  document.querySelectorAll('.qs-copy').forEach(function (button) {
+  // Each button holds the word "Copy", then a hidden name of its command for screen readers. Where the browser
+  // has no clipboard to write to, the buttons are taken away rather than left doing nothing.
+  var said = document.getElementById('copied');
+  document.querySelectorAll('[data-copy]').forEach(function (button) {
     if (!navigator.clipboard) {
       button.hidden = true;
       return;
     }
+    var word = button.firstChild;
     button.addEventListener('click', function () {
-      var command = button.parentNode.querySelector('code');
-      navigator.clipboard.writeText(command.textContent).then(function () {
-        button.textContent = 'copied';
-        setTimeout(function () { button.textContent = 'copy'; }, 1400);
+      var command = button.getAttribute('data-copy');
+      navigator.clipboard.writeText(command).then(function () {
+        word.nodeValue = 'Copied';
+        if (said) said.textContent = 'Copied: ' + command;
+        setTimeout(function () { word.nodeValue = 'Copy'; }, 1600);
       });
     });
   });
 
   var items = document.querySelectorAll('.reveal');
-  var steps = document.querySelectorAll('.story-steps > li');
-  var stage = document.querySelector('.stage');
-  var panes = stage ? stage.querySelectorAll('.pane') : [];
-  var watch = 'IntersectionObserver' in window;
-
   if (watch) {
     var seen = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
@@ -42,50 +44,57 @@
           seen.unobserve(entry.target);
         }
       });
-    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.1 });
+    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.06 });
     items.forEach(function (el) { seen.observe(el); });
   } else {
     items.forEach(function (el) { el.classList.add('in'); });
-    steps.forEach(function (el) { el.classList.add('on'); });
   }
 
-  // On a phone, upright or turned sideways, there is no room to pin the picture, so each pane moves under the
-  // step it belongs to. On a wider screen the panes are in the pinned plate, and the step that crosses the
-  // middle of the screen becomes the current one. A phone can turn at any moment, so this runs again then.
-  // styles.css uses the same query.
-  var phone = window.matchMedia('(max-width: 760px), (max-height: 500px)');
-  var current = null;
+  // The handoff. Its animations wait at their first frame (styles.css pauses them until data-state is
+  // "playing"), run once, and hold their last frame. With motion turned off they never run, and the drawing
+  // stands still at its telling moment, so there is nothing to play.
+  var handoff = document.querySelector('.handoff');
+  var scene = handoff && handoff.querySelector('.scene');
+  var button = handoff && handoff.querySelector('.replay');
+  var lid = handoff && handoff.querySelector('.lid');
+  var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!scene || !button || !lid || still) return;
 
-  function arrange() {
-    if (!stage) return;
-    panes.forEach(function (pane) {
-      var step = document.querySelector('.story-steps > li[data-step="' + pane.getAttribute('data-pane') + '"]');
-      var home = phone.matches && step ? step : stage;
-      if (pane.parentNode !== home) home.appendChild(pane);
-    });
-    if (!watch || !steps.length) return;
-    if (phone.matches) {
-      if (current) current.disconnect();
-      current = null;
-    } else if (!current) {
-      // The steps in the middle band of the screen, in the order they came in. The last one to come in is the
-      // current step; when it leaves, the one still there takes over.
-      var middle = [];
-      current = new IntersectionObserver(function (entries) {
-        entries.forEach(function (entry) {
-          var at = middle.indexOf(entry.target);
-          if (entry.isIntersecting && at < 0) middle.push(entry.target);
-          if (!entry.isIntersecting && at >= 0) middle.splice(at, 1);
-        });
-        var step = middle[middle.length - 1];
-        if (!step) return;
-        steps.forEach(function (el) { el.classList.toggle('on', el === step); });
-        stage.setAttribute('data-step', step.getAttribute('data-step'));
-      }, { rootMargin: '-46% 0px -46% 0px', threshold: 0 });
-      steps.forEach(function (el) { current.observe(el); });
+  var words = { ready: 'Play', playing: 'Pause', paused: 'Play', done: 'Replay' };
+  var label = button.querySelector('span');
+  function set(state) {
+    handoff.setAttribute('data-state', state);
+    label.textContent = words[state];
+  }
+  function play() {
+    if (handoff.getAttribute('data-state') === 'done') {
+      // Drop the finished animations, let the browser see that, then start them again from their first frame.
+      handoff.classList.add('reset');
+      void handoff.offsetWidth;
+      handoff.classList.remove('reset');
     }
+    set('playing');
   }
-  arrange();
-  if (phone.addEventListener) phone.addEventListener('change', arrange);
-  else if (phone.addListener) phone.addListener(arrange);   // Safari before 14
+
+  button.hidden = false;
+  set('ready');
+  button.addEventListener('click', function () {
+    if (handoff.getAttribute('data-state') === 'playing') set('paused');
+    else play();
+  });
+  lid.addEventListener('animationend', function (event) {
+    if (event.target === lid) set('done');
+  });
+
+  if (watch) {
+    var view = new IntersectionObserver(function (entries) {
+      if (entries[0].isIntersecting && handoff.getAttribute('data-state') === 'ready') {
+        view.disconnect();
+        play();
+      }
+    }, { threshold: 0.5 });
+    view.observe(scene);
+  } else {
+    play();
+  }
 })();

@@ -94,7 +94,7 @@ connected, and choose one for each task. [Add another computer (beta)](https://l
 and you sign in with a passkey: your face, your fingerprint or your screen lock. You answer Claude, send prompts and
 read your files there. [Follow Claude from your phone](https://lunafold-snowy.vercel.app/docs/access.md)
 
-**Does Lunafold work with other agents?** Lunafold works with Claude Code only.
+**Does Lunafold work with other agents?** Today, Lunafold works with Claude Code only. More agents are coming.
 
 ## Cloudflare, removal and the code
 
