@@ -1,6 +1,6 @@
 # Lunafold
 
-> Lunafold keeps a developer's Claude Code folder, conversation and context in sync across their computers, servers and phone. `CLAUDE.md` files and Claude's context are synced too. It also moves a running session between machines: close the laptop lid and Claude keeps working on a server the developer chose, then open the laptop and switch the session back. Open source, Apache 2.0. Status: an early version for Macs exists today, built from source; the public beta is planned for early 2027, and what the docs mark as planned does not work yet.
+> Lunafold keeps a developer's Claude Code folder, conversation and context in sync across their computers, servers and phone. `CLAUDE.md` files and Claude's context are synced too. So every machine is set up and ready, and the developer continues a session on any of them. In the planned beta, they pick the machine for each session, and nothing moves by itself. In today's early version, the default mode Auto moves a running session to their server while the Mac sleeps, and they switch it back later. Open source, Apache 2.0. Status: an early version for Macs exists today, built from source; the public beta is planned for early 2027, and what the docs mark as planned does not work yet.
 
 Status in full: Lunafold is being built in the open for a public beta planned for early 2027. The code on `main` of `github.com/hazemdawahi/lunafold` is an early version for Macs (0.1.3), built from source. On npm, `lunafold` only holds the name until the beta: `npx lunafold` prints a short notice and sets nothing up.
 

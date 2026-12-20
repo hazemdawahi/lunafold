@@ -1,6 +1,6 @@
 # Lunafold
 
-> Lunafold keeps a developer's Claude Code folder, conversation and context in sync across their computers, servers and phone. `CLAUDE.md` files and Claude's context are synced too. It also moves a running session between machines: close the laptop lid and Claude keeps working on a server the developer chose, then open the laptop and switch the session back. Open source, Apache 2.0. Status: an early version for Macs exists today, built from source; the public beta is planned for early 2027, and what the docs mark as planned does not work yet.
+> Lunafold keeps a developer's Claude Code folder, conversation and context in sync across their computers, servers and phone. `CLAUDE.md` files and Claude's context are synced too. So every machine is set up and ready, and the developer continues a session on any of them. In the planned beta, they pick the machine for each session, and nothing moves by itself. In today's early version, the default mode Auto moves a running session to their server while the Mac sleeps, and they switch it back later. Open source, Apache 2.0. Status: an early version for Macs exists today, built from source; the public beta is planned for early 2027, and what the docs mark as planned does not work yet.
 
 Status in full: Lunafold is being built in the open for a public beta planned for early 2027. The code on `main` of `github.com/hazemdawahi/lunafold` is an early version for Macs (0.1.3), built from source. On npm, `lunafold` only holds the name until the beta: `npx lunafold` prints a short notice and sets nothing up.
 
@@ -19,7 +19,7 @@ How to read these docs:
 
 ## Start here
 
-- [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): Lunafold keeps one folder, its Claude Code conversation and Claude's context in sync on all your machines, and moves a running session between them.
+- [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): Lunafold keeps your linked folder, its sessions and your agent's context the same on all your machines, so you can continue a session on any of them.
 - [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): Run today's early version on your Mac: you build it from source, and setup creates your hub and its storage in your own Cloudflare account.
 
 ## Set up
@@ -30,11 +30,11 @@ How to read these docs:
 
 ## Use it
 
-- [Close the lid and come back](https://lunafold-snowy.vercel.app/docs/handoff.md): Close the lid in the middle of a task: Claude keeps working on your server, and you switch the session back when you return.
+- [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md): Choose which machine runs a session: in the beta, you pick it when you start the session, and today a mode decides for all of them.
+- [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md): Continue a session on another machine: your files, your CLAUDE.md files and Claude's context are already there, so Claude goes on where it was.
 - [Follow Claude from your phone](https://lunafold-snowy.vercel.app/docs/access.md): On your phone, open your hub's address and sign in with your passkey: you read each session's chat, answer Claude and send prompts.
-- [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md): A mode decides which machine runs your sessions: Auto, Laptop or Cloud.
 - [Projects and parallel sessions (beta)](https://lunafold-snowy.vercel.app/docs/projects.md): Link one folder, such as ~/dev, and Lunafold finds every project in it by itself.
-- [Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md): Keep several servers connected, choose one for each task, and pause, stop or start each one.
+- [Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md): Keep several servers connected, choose one for each session, and pause, stop or start each one.
 
 ## Good to know
 

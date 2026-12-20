@@ -76,9 +76,9 @@
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/handoff">Close the lid and come back</a></li>
-            <li><a href="/docs/access">Follow Claude from your phone</a></li>
             <li><a href="/docs/modes">Choose where sessions run</a></li>
+            <li><a href="/docs/handoff">Continue on another machine</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
             <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
             <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
           </ul>
@@ -125,12 +125,12 @@ Claude&#39;s context.</p>
 <h2 id="what-you-need">What you need <a class="docs-anchor" href="#what-you-need" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>A computer: a Mac, a Linux PC, or a Windows PC through WSL2.</li>
-<li>Node.js and Claude Code on that computer, with Claude Code signed in.</li>
+<li>Node.js and your coding agent, such as Claude Code, on that computer.</li>
 <li>A Cloudflare account with R2 turned on. R2 is Cloudflare&#39;s file storage, and it keeps your files. Cloudflare may
 ask for a payment method when you turn it on.</li>
 <li>Your phone. You sign in to Lunafold with a passkey: your face, your fingerprint or your screen lock.</li>
-<li>For a handoff, which moves a session to another machine: a server. A server is any Linux machine with Docker. You
-can add one later.</li>
+<li>To keep working while your computer sleeps: a server. A server is any Linux machine with Docker. You can add one
+later.</li>
 <li>For Claude on that server: an Anthropic API key. Signing in there with a Claude subscription is being checked
 against Anthropic&#39;s terms.</li>
 </ul>
@@ -146,6 +146,7 @@ cd ~/dev &amp;&amp; npx lunafold init
 </li>
 <li><p>Answer setup&#39;s questions. Have these answers ready:</p>
 <ul>
+<li><strong>Your agent:</strong> the agent you use, such as Claude Code. Setup then opens that agent&#39;s own sign-in.</li>
 <li><strong>The folder:</strong> Enter keeps the folder you are in.</li>
 <li><strong>Cloudflare:</strong> your browser opens, and you sign in.</li>
 <li><strong>Your server:</strong> its SSH address, <code>user@host</code>, or Enter to add a server later.</li>
@@ -202,7 +203,7 @@ every step, from the build to your first handoff.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li><a href="/docs/early-version">Try the early version</a>: run Lunafold on your Mac today.</li>
-<li><a href="/docs/handoff">Close the lid and come back</a>: what a handoff does, step by step.</li>
+<li><a href="/docs/handoff">Continue on another machine</a>: what a handoff does, step by step.</li>
 </ul>
         </article>
         <nav class="docs-pager" aria-label="Previous and next page">

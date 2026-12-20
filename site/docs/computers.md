@@ -45,8 +45,8 @@ are synced too, so Claude on the new computer picks the conversation up where it
 - On a Windows PC, Lunafold is the Linux build, and it runs inside WSL2.
 - Keep your folder in the WSL file system. Lunafold refuses a folder on a Windows drive, under `/mnt/c`, and shows how
   to move it into WSL.
-- Windows gives WSL no warning before the PC sleeps. So a sleeping PC counts as a computer that went away: your server
-  takes over the session after a short wait.
+- Windows gives WSL no warning before the PC sleeps. A session there waits until the PC wakes, unless you turned on
+  its Auto switch. Then your server takes the session over after a short wait.
 
 ## Today
 

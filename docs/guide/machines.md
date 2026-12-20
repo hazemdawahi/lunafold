@@ -93,4 +93,4 @@ lunafold add user@host
 ## Next
 
 - [Choose where sessions run](modes.md): when a session runs on your server.
-- [Close the lid and come back](handoff.md): your first handoff, step by step.
+- [Continue on another machine](handoff.md): your first handoff, step by step.

@@ -85,5 +85,5 @@ a file app, see [Open files in a file app](file-apps.md).
 
 ## Next
 
-- [Choose where sessions run](modes.md): Auto, Laptop and Cloud.
+- [Choose where sessions run](modes.md): which machine runs a session.
 - [Open files in a file app](file-apps.md): your workspace in Finder or on your phone.

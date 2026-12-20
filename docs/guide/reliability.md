@@ -111,4 +111,4 @@ included, but not the conversation, Claude's memory or Claude's plans.
 ## Next
 
 - [Fix a problem](troubleshooting.md): what to do when a session pauses or sync stops.
-- [Close the lid and come back](handoff.md): what a handoff does, step by step.
+- [Continue on another machine](handoff.md): what a handoff does, step by step.

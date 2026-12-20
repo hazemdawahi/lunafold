@@ -85,5 +85,5 @@ a file app, see [Open files in a file app](https://lunafold-snowy.vercel.app/doc
 
 ## Next
 
-- [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md): Auto, Laptop and Cloud.
+- [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md): which machine runs a session.
 - [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md): your workspace in Finder or on your phone.

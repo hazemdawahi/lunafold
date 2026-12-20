@@ -1,11 +1,37 @@
 # Choose where sessions run
 
-> **Status.** Works today in the early version. The beta adds a choice among several servers.
+> **Status.** Works today in the early version, with one mode for all sessions. The beta adds the machine you pick
+> for each session.
+
+Choose which machine runs a session: in the beta, you pick it when you start the session, and today a mode decides
+for all of them. A session is one conversation with Claude. A server is a Linux machine with Docker that you
+connected.
+
+## Pick the machine (beta)
+
+When you start a session, you pick the project, the agent and its model, and the machine. There are no modes to
+learn.
+
+- The machine is one of your computers or servers. You can also set a default for new sessions.
+- The session stays on that machine until you pick another. Nothing moves by itself.
+- To keep Claude working while your computer sleeps, start the session on a server.
+- A session on a computer that sleeps waits, and goes on when the computer wakes.
+- Auto is a switch for one session, off by default. With it on, a running session moves to a server when your
+  computer sleeps.
+- You keep several servers connected, and pause, stop and start each one:
+  [Manage your servers (beta)](manage-servers.md).
+
+```sh
+# beta: list your machines
+lunafold machines
+# beta: choose a machine by its name
+lunafold use <name>
+```
+
+## Today: one mode for all sessions
 
 A mode decides which machine runs your sessions: Auto, Laptop or Cloud. One mode applies to all your sessions, and
-it never changes by itself. A session is one conversation with Claude.
-
-## The three modes
+it never changes by itself.
 
 | Mode | Where sessions run | When your computer sleeps |
 | --- | --- | --- |
@@ -13,10 +39,9 @@ it never changes by itself. A session is one conversation with Claude.
 | Laptop | Always on your computer | Sessions pause until your computer wakes |
 | Cloud | Always on your server, even while your computer is awake | Nothing moves |
 
-In these names, "Laptop" means your computer and "Cloud" means your server. A server is a Linux machine with Docker
-that you connected.
+In these names, "Laptop" means your computer and "Cloud" means your server.
 
-## Change the mode
+### Change the mode
 
 ```sh
 # print the mode
@@ -53,12 +78,7 @@ Two limits pause a session without a change of mode. Change both in the web app,
 - **A question nobody answers.** When nobody answers Claude's question or permission request for 1 hour, it is
   cancelled. The session then waits: send a prompt, or choose **Retry**. The setting is **Wait for an answer**.
 
-## In the beta
-
-- You keep several servers connected, and choose one for each session or as the default.
-- You pause, stop and start each server. [Manage your servers (beta)](manage-servers.md) has the details.
-
 ## Next
 
-- [Close the lid and come back](handoff.md): what Auto mode does when you close the lid.
+- [Continue on another machine](handoff.md): move a session, today and in the beta.
 - [What it costs](hosting.md): the daily limit on API spending.

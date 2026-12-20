@@ -13,12 +13,12 @@ Claude's context.
 ## What you need
 
 - A computer: a Mac, a Linux PC, or a Windows PC through WSL2.
-- Node.js and Claude Code on that computer, with Claude Code signed in.
+- Node.js and your coding agent, such as Claude Code, on that computer.
 - A Cloudflare account with R2 turned on. R2 is Cloudflare's file storage, and it keeps your files. Cloudflare may
   ask for a payment method when you turn it on.
 - Your phone. You sign in to Lunafold with a passkey: your face, your fingerprint or your screen lock.
-- For a handoff, which moves a session to another machine: a server. A server is any Linux machine with Docker. You
-  can add one later.
+- To keep working while your computer sleeps: a server. A server is any Linux machine with Docker. You can add one
+  later.
 - For Claude on that server: an Anthropic API key. Signing in there with a Claude subscription is being checked
   against Anthropic's terms.
 
@@ -32,6 +32,7 @@ Claude's context.
    ```
 
 2. Answer setup's questions. Have these answers ready:
+   - **Your agent:** the agent you use, such as Claude Code. Setup then opens that agent's own sign-in.
    - **The folder:** Enter keeps the folder you are in.
    - **Cloudflare:** your browser opens, and you sign in.
    - **Your server:** its SSH address, `user@host`, or Enter to add a server later.
@@ -86,4 +87,4 @@ every step, from the build to your first handoff.
 ## Next
 
 - [Try the early version](early-version.md): run Lunafold on your Mac today.
-- [Close the lid and come back](handoff.md): what a handoff does, step by step.
+- [Continue on another machine](handoff.md): what a handoff does, step by step.

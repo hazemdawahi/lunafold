@@ -76,9 +76,9 @@
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/handoff">Close the lid and come back</a></li>
-            <li><a href="/docs/access">Follow Claude from your phone</a></li>
             <li><a href="/docs/modes">Choose where sessions run</a></li>
+            <li><a href="/docs/handoff">Continue on another machine</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
             <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
             <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
           </ul>
@@ -136,8 +136,8 @@ It is tested only with a test server in Docker, not yet on a real one. The known
 <li><strong>The folder to link,</strong> such as <code>~/dev/my-app</code>, not your home folder and not a folder in iCloud Drive. All of it
 goes to your server, with your <code>CLAUDE.md</code> files and Claude&#39;s context. Sessions there pause when the folder is
 larger than 40% of the server&#39;s free disk.</li>
-<li><strong>A server or not.</strong> Setup connects a server only on its first run. Without one, sessions pause while your Mac
-sleeps.</li>
+<li><strong>A server or not.</strong> Setup connects a server only on its first run. With one, the default mode Auto moves a
+running session to your server while your Mac sleeps. Without one, sessions pause while your Mac sleeps.</li>
 <li><strong>Your hub&#39;s address.</strong> Without your own domain, your hub gets a <code>workers.dev</code> address. Some file apps need your
 own domain: see <a href="/docs/file-apps">Open files in a file app</a>.</li>
 </ol>
@@ -230,7 +230,7 @@ under each failed check, and <code>lunafold status</code> shows <code>router: co
 terminal in your linked folder, start Claude with <code>lunafold claude</code>, so that a handoff can move the session.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/handoff">Close the lid and come back</a>: your first handoff, step by step.</li>
+<li><a href="/docs/handoff">Continue on another machine</a>: your first handoff, step by step.</li>
 <li><a href="/docs/troubleshooting">Fix a problem</a>: what to check when a step fails.</li>
 </ul>
         </article>

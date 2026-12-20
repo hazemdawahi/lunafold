@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Choose where sessions run | Lunafold docs</title>
-  <meta name="description" content="A mode decides which machine runs your sessions: Auto, Laptop or Cloud.">
+  <meta name="description" content="Choose which machine runs a session: in the beta, you pick it when you start the session, and today a mode decides for all of them.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Choose where sessions run | Lunafold docs">
-  <meta property="og:description" content="A mode decides which machine runs your sessions: Auto, Laptop or Cloud.">
+  <meta property="og:description" content="Choose which machine runs a session: in the beta, you pick it when you start the session, and today a mode decides for all of them.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/modes">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/modes">
@@ -76,9 +76,9 @@
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/handoff">Close the lid and come back</a></li>
-            <li><a href="/docs/access">Follow Claude from your phone</a></li>
             <li><a href="/docs/modes" aria-current="page">Choose where sessions run</a></li>
+            <li><a href="/docs/handoff">Continue on another machine</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
             <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
             <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
           </ul>
@@ -114,11 +114,36 @@
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="choose-where-sessions-run">Choose where sessions run</h1>
 <blockquote>
-<p><strong>Status.</strong> Works today in the early version. The beta adds a choice among several servers.</p>
+<p><strong>Status.</strong> Works today in the early version, with one mode for all sessions. The beta adds the machine you pick
+for each session.</p>
 </blockquote>
+<p>Choose which machine runs a session: in the beta, you pick it when you start the session, and today a mode decides
+for all of them. A session is one conversation with Claude. A server is a Linux machine with Docker that you
+connected.</p>
+<h2 id="pick-the-machine-beta">Pick the machine (beta) <a class="docs-anchor" href="#pick-the-machine-beta" aria-label="Link to this heading">#</a></h2>
+<p>When you start a session, you pick the project, the agent and its model, and the machine. There are no modes to
+learn.</p>
+<ul>
+<li>The machine is one of your computers or servers. You can also set a default for new sessions.</li>
+<li>The session stays on that machine until you pick another. Nothing moves by itself.</li>
+<li>To keep Claude working while your computer sleeps, start the session on a server.</li>
+<li>A session on a computer that sleeps waits, and goes on when the computer wakes.</li>
+<li>Auto is a switch for one session, off by default. With it on, a running session moves to a server when your
+computer sleeps.</li>
+<li>You keep several servers connected, and pause, stop and start each one:
+<a href="/docs/manage-servers">Manage your servers (beta)</a>.</li>
+</ul>
+<div class="docs-code">
+<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
+<pre tabindex="0"><code class="language-sh"># beta: list your machines
+lunafold machines
+# beta: choose a machine by its name
+lunafold use &lt;name&gt;
+</code></pre>
+</div>
+<h2 id="today-one-mode-for-all-sessions">Today: one mode for all sessions <a class="docs-anchor" href="#today-one-mode-for-all-sessions" aria-label="Link to this heading">#</a></h2>
 <p>A mode decides which machine runs your sessions: Auto, Laptop or Cloud. One mode applies to all your sessions, and
-it never changes by itself. A session is one conversation with Claude.</p>
-<h2 id="the-three-modes">The three modes <a class="docs-anchor" href="#the-three-modes" aria-label="Link to this heading">#</a></h2>
+it never changes by itself.</p>
 <div class="docs-table">
 <table>
 <thead>
@@ -131,9 +156,8 @@ it never changes by itself. A session is one conversation with Claude.</p>
 </tbody>
 </table>
 </div>
-<p>In these names, &quot;Laptop&quot; means your computer and &quot;Cloud&quot; means your server. A server is a Linux machine with Docker
-that you connected.</p>
-<h2 id="change-the-mode">Change the mode <a class="docs-anchor" href="#change-the-mode" aria-label="Link to this heading">#</a></h2>
+<p>In these names, &quot;Laptop&quot; means your computer and &quot;Cloud&quot; means your server.</p>
+<h3 id="change-the-mode">Change the mode <a class="docs-anchor" href="#change-the-mode" aria-label="Link to this heading">#</a></h3>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
 <pre tabindex="0"><code class="language-sh"># print the mode
@@ -168,30 +192,24 @@ in a day. The day ends at 00:00 UTC, and only spending billed to an API key coun
 <li><strong>A question nobody answers.</strong> When nobody answers Claude&#39;s question or permission request for 1 hour, it is
 cancelled. The session then waits: send a prompt, or choose <strong>Retry</strong>. The setting is <strong>Wait for an answer</strong>.</li>
 </ul>
-<h2 id="in-the-beta">In the beta <a class="docs-anchor" href="#in-the-beta" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li>You keep several servers connected, and choose one for each session or as the default.</li>
-<li>You pause, stop and start each server. <a href="/docs/manage-servers">Manage your servers (beta)</a> has the details.</li>
-</ul>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/handoff">Close the lid and come back</a>: what Auto mode does when you close the lid.</li>
+<li><a href="/docs/handoff">Continue on another machine</a>: move a session, today and in the beta.</li>
 <li><a href="/docs/hosting">What it costs</a>: the daily limit on API spending.</li>
 </ul>
         </article>
         <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/access" rel="prev"><span class="docs-label">previous</span> Follow Claude from your phone</a>
-          <a href="/docs/projects" rel="next"><span class="docs-label">next</span> Projects and parallel sessions (beta)</a>
+          <a href="/docs/computers" rel="prev"><span class="docs-label">previous</span> Add another computer (beta)</a>
+          <a href="/docs/handoff" rel="next"><span class="docs-label">next</span> Continue on another machine</a>
         </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#the-three-modes">The three modes</a></li>
-          <li><a href="#change-the-mode">Change the mode</a></li>
+          <li><a href="#pick-the-machine-beta">Pick the machine (beta)</a></li>
+          <li><a href="#today-one-mode-for-all-sessions">Today: one mode for all sessions</a></li>
           <li><a href="#when-a-session-pauses-by-itself">When a session pauses by itself</a></li>
-          <li><a href="#in-the-beta">In the beta</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>

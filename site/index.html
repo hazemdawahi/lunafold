@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lunafold: one workspace on every machine you own</title>
-  <meta name="description" content="Lunafold keeps one workspace in sync across your computers and your own servers, with your CLAUDE.md files and your coding agent's context. Close your laptop, and the agent keeps working on a machine you choose. Works with Claude Code today; more agents are coming. Open source.">
+  <meta name="description" content="Lunafold keeps one workspace in sync across your computers and your own servers, with your CLAUDE.md files, your skills and your coding agent's context. Pick a machine and start: everything is already there. Works with Claude Code today; more agents are coming. Open source.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Lunafold: one workspace. Every machine you own.">
-  <meta property="og:description" content="One workspace, with your CLAUDE.md files and your agent's context, across your computers and your own cloud. Your coding agent keeps working on a machine you choose. Works with Claude Code today; more agents are coming. Open source.">
+  <meta property="og:description" content="One workspace, with your CLAUDE.md files, your skills and your agent's context, across your computers and your own cloud. Pick a machine and start: everything is already there. Works with Claude Code today; more agents are coming. Open source.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <meta property="og:image:width" content="1200">
@@ -52,7 +52,7 @@
       <!-- The docs pages link to /#handoff, /#setup, /#product and /#faq: all four stay on this page. -->
       <nav class="nav-links" aria-label="Sections">
         <a href="#product">How it works</a>
-        <a href="#setup">Machines</a>
+        <a href="#setup">Setup</a>
         <a href="#security">Security</a>
         <a href="#faq">FAQ</a>
         <a href="/docs">Docs</a>
@@ -141,7 +141,7 @@
         </div></div>
 
         <h1>One workspace.<br><em>Every machine <span class="nb">you own.</span></em></h1>
-        <p class="lead">Your coding agent keeps working on a machine you choose, with your files and its context. Works with Claude Code today; more agents are coming.</p>
+        <p class="lead">Pick a machine and start. Your projects, skills, <span class="nb">CLAUDE.md files</span> and your coding agent's context are already there. Works with Claude Code today; more agents are coming.</p>
 
         <div class="start">
           <div class="cmdline">
@@ -154,14 +154,15 @@
       </div>
     </section>
 
-    <!-- How it works: the handoff, told once. The drawing is the centerpiece: your laptop on the left, your
-         machines on the right, and the session moving between them. The three steps under it fill in time with it. -->
+    <!-- How it works: one task, told once. The drawing is the centerpiece: your laptop on the left, your
+         machines on the right, and the session going to the machine you pick, and back when you choose. Nothing
+         moves by itself. The three steps under it fill in time with it. -->
     <section id="product" class="band">
       <div class="wrap pad">
         <p class="label">How it works</p>
         <div class="head reveal">
           <h2>Change the machine.<br>Keep the <em>context.</em></h2>
-          <p class="section-lead">Follow one task from your laptop to a server and back.</p>
+          <p class="section-lead">Pick your agent and sign in, continue with Cloudflare, and add your machines. Then watch one task: start it on a server, close your laptop, and continue on the laptop when you want to. <span class="beta">Beta</span></p>
         </div>
 
         <!-- Demo video (docs/LAUNCH.md, item 17): when the 45-second video exists, its poster frame, a play button
@@ -169,16 +170,19 @@
              below tells the story. -->
 
         <div class="handoff plate reveal" id="handoff" data-state="ready">
-          <div class="scene" role="img" aria-label="Animation: you work on your laptop and close it. The session moves to build-box, one of your machines, and Claude keeps working there. You open your laptop and switch the session back.">
+          <div class="scene" role="img" aria-label="Animation: from your laptop, you start a session on build-box, one of your servers, then close your laptop. The agent keeps working on build-box until the work is ready for your review. You open your laptop, and the session stays on build-box until you pick your laptop. Then it continues there.">
             <div class="dev dev-mac">
               <div class="laptop">
                 <div class="lid">
                   <div class="screen">
                     <div class="bar"><i></i><i></i><i></i><span>~/dev/shop</span></div>
-                    <p class="t t1"><b>&gt;</b>add tests, fix what fails</p>
-                    <p class="t t2"><em></em>Writing checkout.test.ts</p>
-                    <p class="t t3"><em></em>Tests: 12 passed, 3 failed</p>
-                    <p class="t t4"><em></em>Back here. All 15 tests pass.</p>
+                    <p class="t t1"><b>&gt;</b>add tests, fix failures</p>
+                    <p class="t t2"><em></em>Started on build-box</p>
+                    <p class="t t3"><em></em>Same files and context</p>
+                    <div class="t-slot">
+                      <p class="t t4"><em></em>You picked this laptop</p>
+                      <p class="t t5"><em></em>Here now. Tests pass.</p>
+                    </div>
                   </div>
                 </div>
                 <div class="sleep">
@@ -200,8 +204,8 @@
               <p class="link-label">In sync</p>
             </div>
 
-            <!-- The machine picker. The session arrives at build-box, the middle row. The other two rows show a
-                 server that is off and one that is paused, each with the button that brings it back. -->
+            <!-- The machine picker. You pick build-box, the middle row, and the session starts there. The other two
+                 rows show a server that is off and one that is paused, each with the button that brings it back. -->
             <div class="dev dev-server">
               <div class="picker">
                 <div class="picker-head"><span>Your machines</span><span class="beta">Beta</span></div>
@@ -212,7 +216,7 @@
                 </div>
                 <div class="mach mach-run">
                   <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
-                  <span class="mach-name"><b>build-box</b><small class="feed"><span class="spec">Linux, 16 CPU, 64 GB</span><span class="s s1">Fixing cart totals</span><span class="s s2">All 15 tests pass</span><span class="s s3">Ready for your review</span></small></span>
+                  <span class="mach-name"><b>build-box</b><small class="feed"><span class="spec">Linux, 16 CPU, 64 GB</span><span class="s s1">Writing tests</span><span class="s s2">Fixing cart totals</span><span class="s s3">Ready for your review</span></small></span>
                   <span class="mach-side swap"><span class="tag st-idle">Ready</span><span class="tag tag-run st-busy">Working</span></span>
                 </div>
                 <div class="mach">
@@ -227,18 +231,18 @@
           <ol class="steps">
             <li class="step step-1">
               <span class="phase" aria-hidden="true"></span>
-              <h3>Work on your laptop</h3>
-              <p>Link a folder and use Claude Code as you do today.</p>
+              <h3>Start a session</h3>
+              <p>Pick the project, the agent and its model, and the machine: here, <span class="nb">build-box</span>, one of your servers.</p>
             </li>
             <li class="step step-2">
               <span class="phase" aria-hidden="true"></span>
-              <h3>Close your laptop</h3>
-              <p>Your session moves to your server, and Claude keeps working there. Follow it from your phone: read the chat, answer Claude's questions and send prompts.</p>
+              <h3>Same context everywhere</h3>
+              <p>Your files, workflow, plans, skills, CLAUDE.md files and the agent's context are the same on <span class="nb">build-box</span>. Close your laptop: the agent keeps working, and you follow it on your phone.</p>
             </li>
             <li class="step step-3">
               <span class="phase" aria-hidden="true"></span>
-              <h3>Switch back</h3>
-              <p>Open your laptop and switch the session back. Your files, your CLAUDE.md files and Claude's context are all there.</p>
+              <h3>Continue on any machine</h3>
+              <p>Open your laptop and pick it for the session. The session continues there with everything. Nothing moves by itself.</p>
             </li>
           </ol>
 
@@ -257,12 +261,14 @@
       </div>
     </section>
 
-    <!-- Your machines: one command per machine, then everything the beta adds, each said once. -->
+    <!-- Get started, in the order of the story: your agent and Cloudflare on your first computer, your other
+         machines with one command each, then a session, which needs no command. Then everything the beta adds,
+         each said once. -->
     <section id="setup" class="band">
       <div class="wrap pad">
-        <p class="label">Your machines</p>
+        <p class="label">Get started</p>
         <div class="head reveal">
-          <h2>One command per <em>machine.</em></h2>
+          <h2>Sign in, add your machines, <em>start.</em></h2>
           <p class="section-lead">Lunafold connects the machines you already have. It never creates, resizes or deletes a server.</p>
         </div>
 
@@ -274,7 +280,7 @@
                 <pre><b aria-hidden="true">$</b> <code>npx lunafold init</code></pre>
                 <button class="copy copy-line" type="button" data-copy="npx lunafold init">Copy<span class="sr-only"> npx lunafold init</span></button>
               </div>
-              <p>A Mac, a Linux PC or a Windows PC through WSL2. It sets up your hub in your own Cloudflare account and links a folder. It ends with a code you scan to make your passkey.</p>
+              <p>A Mac, a Linux PC or a Windows PC through WSL2. Pick your agent and sign in, then continue with Cloudflare, where your hub runs in your own account. It links a folder and ends with a QR code: scan it with your phone to make your passkey.</p>
             </li>
             <li>
               <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>Another computer</h3>
@@ -282,7 +288,7 @@
                 <pre><b aria-hidden="true">$</b> <code>npx lunafold join <span class="nb">lunafold-abc123.you.workers.dev</span></code></pre>
                 <button class="copy copy-line" type="button" data-copy="npx lunafold join lunafold-abc123.you.workers.dev">Copy<span class="sr-only"> npx lunafold join lunafold-abc123.you.workers.dev</span></button>
               </div>
-              <p>Your phone shows this line with your own address: copy it from there. The folder downloads with your CLAUDE.md files and Claude's context, then stays in sync both ways.</p>
+              <p>Your phone shows this line with your own address: copy it from there. The folder downloads with your CLAUDE.md files, skills and the agent's context, then stays in sync both ways.</p>
             </li>
             <li>
               <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>A server</h3>
@@ -292,8 +298,12 @@
               </div>
               <p>Any Linux machine with Docker, at any provider or at home. Run the command on any of your computers.</p>
             </li>
+            <li class="qs-session">
+              <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>A session</h3>
+              <p>Choose New session in the web app, on your phone or a computer, or start one in a terminal. Pick the project, the agent and its model, and the machine.</p>
+            </li>
           </ol>
-          <p class="qs-foot"><span class="beta">Beta</span> <span>These commands are for the public beta. Your phone approves each new machine. Setup checks everything before it creates anything, then guides you through your first handoff.</span></p>
+          <p class="qs-foot"><span class="beta">Beta</span> <span>These steps are for the public beta. Your phone approves each new machine. Setup checks everything before it creates anything. Then your phone walks you through one move of a session to your server and back.</span></p>
         </div>
 
         <h3 class="sub reveal">What the beta <em>adds.</em></h3>
@@ -301,27 +311,27 @@
           <li>
             <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/></svg>
             <h4>Pick a machine</h4>
-            <p>Choose where each session runs, on your phone or with <code>lunafold use &lt;name&gt;</code>.</p>
+            <p>Start each session where you choose, on your phone or with <code>lunafold use &lt;name&gt;</code>. It stays there until you pick another.</p>
           </li>
           <li>
-            <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M10 15V9M14 15V9"/></svg>
-            <h4>Pause and resume</h4>
-            <p>A paused server takes no sessions. It keeps running, and your provider still bills it.</p>
+            <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></svg>
+            <h4>Every session, everywhere</h4>
+            <p>Every session syncs to every machine: recent ones at once, older ones in the background. Continue any of them anywhere.</p>
+          </li>
+          <li>
+            <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73zM12 22V12M3.3 7l7.7 4.73a2 2 0 0 0 2 0L20.7 7M7.5 4.27l9 5.15"/></svg>
+            <h4>Ready on every machine</h4>
+            <p>A new computer gets your setup and is offered your tools. On a server, Claude installs what a project needs and starts its database, and the next server is ready with one tap.</p>
           </li>
           <li>
             <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
-            <h4>Stop and start</h4>
-            <p>Stop turns a server off. One Start button turns it on again. It can also stop when idle, if you turn that on.</p>
+            <h4>Pause, stop and start</h4>
+            <p>A paused server takes no sessions, and your provider still bills it. Stop turns it off, and one Start button turns it on again. It can also stop when idle, if you turn that on.</p>
           </li>
           <li>
             <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>
             <h4>A GPU, made ready</h4>
             <p>A server with an NVIDIA card and its driver joins like any other. Lunafold sets up NVIDIA's Container Toolkit.</p>
-          </li>
-          <li>
-            <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73zM12 22V12M3.3 7l7.7 4.73a2 2 0 0 0 2 0L20.7 7M7.5 4.27l9 5.15"/></svg>
-            <h4>Ready on every server</h4>
-            <p>On a new server, Claude installs what a project needs and starts its database. The next server is ready with one tap.</p>
           </li>
           <li>
             <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></svg>
@@ -414,17 +424,19 @@
               <li>Built from source on a Mac with macOS 13 or later.</li>
               <li>Needs Node.js 22.19 or later, Claude Code 2.1.327 or later, and a Cloudflare account with R2.</li>
               <li>One server, connected during setup, without GPU access, tested in Docker only.</li>
+              <li>In Auto, the default mode, a running session moves to your server when your Mac sleeps, and stays there until you switch it back.</li>
+              <li><code>lunafold mode laptop</code> keeps sessions on your Mac, and <code>lunafold mode cloud</code> keeps them on your server. In a terminal, start Claude with <code>lunafold claude</code>, so a handoff can stop a reply cleanly.</li>
               <li>A <code>.env</code> file you allow with <code>lunafold spaces allow-secret</code> reaches your other computers, never a server.</li>
               <li>Works with Claude Code. More coding agents are planned.</li>
             </ul>
-            <!-- When the docs rewrite merges, the early version's steps move to /docs/early-version: point this link there. -->
-            <a class="text-link" href="/docs/setup">Run the early version <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5"/></svg></a>
+            <a class="text-link" href="/docs/early-version">Run the early version <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5"/></svg></a>
           </div>
           <div class="today-col">
             <h3>Public beta, early 2027 <span class="beta">Beta</span></h3>
             <ul class="facts planned">
               <li>Setup in one command, on a Mac, a Linux PC or a Windows PC through WSL2.</li>
               <li>Several servers, with or without a GPU, each added with one command.</li>
+              <li>Each session runs on the machine you pick, until you pick another. Nothing moves by itself.</li>
               <li>Pause, stop and start any server you connected.</li>
               <li>Each server gets a project's secrets after you approve them once.</li>
             </ul>
@@ -443,18 +455,22 @@
           <div class="faq-col">
             <details>
               <summary>How is this different from SSH or tmux?</summary>
-              <p>Those keep the work on one machine. Lunafold moves the session itself, with its files and context, so the machine you started on can be off.</p>
+              <p>Those keep the work on one machine. Lunafold keeps your files and the agent's context on all your machines, so you continue on the one you pick, and the machine you started on can be off.</p>
             </details>
             <details>
               <summary>What happens to my git repo and uncommitted work?</summary>
-              <p>It moves as it is, so there is nothing to commit or push first. For now, commit on one machine at a time.</p>
+              <p>It syncs as it is, untracked files too, so there is nothing to commit or push before you continue on another machine. For now, commit on one machine at a time.</p>
             </details>
             <details>
               <summary>Where does a session run?</summary>
-              <p>In Auto, the default, it runs on your computer while it is awake and on your server while your computer sleeps. A session on the server stays there until you switch it back. <code>lunafold mode laptop</code> keeps sessions on your computer, and <code>lunafold mode cloud</code> keeps them on your server. In a terminal, start Claude with <code>lunafold claude</code>, so a handoff can stop a reply cleanly.</p>
+              <p>In the beta, on the machine you pick when you start it, until you pick another: nothing moves by itself. A session on a computer that sleeps waits, and goes on when it wakes. To keep working while your laptop is closed, start the session on a server, or turn on its Auto switch, which is off by default.</p>
             </details>
           </div>
           <div class="faq-col">
+            <details>
+              <summary>Is everything the same on every machine?</summary>
+              <p>Your files, CLAUDE.md files, skills, settings and the agent's context, with its conversation, memory and plans, sync to the machines you use. In the beta, every session is on every machine, and a new computer is offered your tools. Your logins stay on each machine, and your secrets too, unless you allow them.</p>
+            </details>
             <details>
               <summary>What does it cost?</summary>
               <p>Lunafold is free. You pay your server's provider at its price. When you stop a server in the beta, AWS and Google Cloud stop billing its computer. Hetzner and DigitalOcean bill until you delete it. On Cloudflare, storage past 10 GB is billed, and past the free plan's daily limits, sync stops until midnight UTC. By default, sessions on a server pause for the day after $25 of API spending.</p>

@@ -8,8 +8,9 @@ secret. Here "you" is the coding agent, and "the person" is the developer you he
 ## What Lunafold does
 
 Lunafold keeps the person's Claude Code folder, conversation and context in sync across their computers, their
-servers and their phone, `CLAUDE.md` files included. When the lid closes, a running session can move to a server,
-and the person switches it back later. The hub is the part of Lunafold in their own Cloudflare account. A workspace
+servers and their phone, `CLAUDE.md` files included. Today the default mode, Auto, moves a running session to the
+server when the Mac sleeps, and the person switches it back later. In the beta, they pick the machine for each
+session, and nothing moves by itself. The hub is the part of Lunafold in their own Cloudflare account. A workspace
 is a folder they linked. A computer is a machine they work at, and a server is a Linux machine with Docker that they
 connected. Command output says `router` for the hub, `space` for a workspace, `laptop` for a computer and
 `cloud machine` for a server.

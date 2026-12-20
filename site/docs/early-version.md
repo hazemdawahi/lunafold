@@ -25,8 +25,8 @@ Setup refuses to change them later.
 1. **The folder to link,** such as `~/dev/my-app`, not your home folder and not a folder in iCloud Drive. All of it
    goes to your server, with your `CLAUDE.md` files and Claude's context. Sessions there pause when the folder is
    larger than 40% of the server's free disk.
-2. **A server or not.** Setup connects a server only on its first run. Without one, sessions pause while your Mac
-   sleeps.
+2. **A server or not.** Setup connects a server only on its first run. With one, the default mode Auto moves a
+   running session to your server while your Mac sleeps. Without one, sessions pause while your Mac sleeps.
 3. **Your hub's address.** Without your own domain, your hub gets a `workers.dev` address. Some file apps need your
    own domain: see [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md).
 
@@ -113,5 +113,5 @@ terminal in your linked folder, start Claude with `lunafold claude`, so that a h
 
 ## Next
 
-- [Close the lid and come back](https://lunafold-snowy.vercel.app/docs/handoff.md): your first handoff, step by step.
+- [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md): your first handoff, step by step.
 - [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): what to check when a step fails.

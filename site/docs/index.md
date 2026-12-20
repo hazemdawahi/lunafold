@@ -4,15 +4,15 @@
 > several servers.
 
 Lunafold keeps your Claude Code folder, conversation and context in sync across your computers, your servers and
-your phone. Your `CLAUDE.md` files and Claude's context are synced too. Close the lid, and Claude keeps working on
-your server.
+your phone. Your `CLAUDE.md` files and Claude's context are synced too, so every machine is set up and ready, and you
+continue on any of them. In the beta, you choose where each session runs, and nothing moves by itself.
 
 Today Lunafold is an early version: it runs on one Mac, and you build it from source. A page or a section marked
 "(beta)" or "In the beta" is planned for the public beta, early 2027, and does not work yet.
 
 ## Start here
 
-1. [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): the idea, the parts and the names.
+1. [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): the five steps, the parts and the names.
 2. [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): run Lunafold on your Mac today, step by step.
 
 ## Set up
@@ -28,9 +28,9 @@ Today Lunafold is an early version: it runs on one Mac, and you build it from so
 
 | You want to | Read |
 | --- | --- |
-| Close the lid while Claude works, then switch the session back | [Close the lid and come back](https://lunafold-snowy.vercel.app/docs/handoff.md) |
+| Choose which machine runs a session | [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md) |
+| Continue a session on another computer or server | [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md) |
 | Read and answer Claude on your phone | [Follow Claude from your phone](https://lunafold-snowy.vercel.app/docs/access.md) |
-| Choose which machine runs your sessions | [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md) |
 | Work on many projects, with several sessions at once (beta) | [Projects and parallel sessions (beta)](https://lunafold-snowy.vercel.app/docs/projects.md) |
 | Choose, pause, stop and start your servers (beta) | [Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md) |
 

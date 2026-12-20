@@ -76,9 +76,9 @@
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/handoff">Close the lid and come back</a></li>
-            <li><a href="/docs/access">Follow Claude from your phone</a></li>
             <li><a href="/docs/modes">Choose where sessions run</a></li>
+            <li><a href="/docs/handoff">Continue on another machine</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
             <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
             <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
           </ul>
@@ -120,10 +120,10 @@ servers.</p>
 <p>Find quick answers about what Lunafold does, what it costs and what works today, each with a link to more.</p>
 <h2 id="before-you-try-it">Before you try it <a class="docs-anchor" href="#before-you-try-it" aria-label="Link to this heading">#</a></h2>
 <p><strong>What is Lunafold?</strong> Lunafold keeps your Claude Code folder, conversation and context in sync across your
-computers, your servers and your phone. Close the lid, and Claude keeps working on your server. Open it, and switch
-the session back. <a href="/docs/how-it-works">How it works</a></p>
-<p><strong>How is this different from SSH or tmux?</strong> Those keep the work on one machine. Lunafold moves the session itself,
-with its files and context, so the machine you started on can be off.</p>
+computers, your servers and your phone. Every machine is set up and ready, so you continue on any of them. In the
+beta, you choose where each session runs, and nothing moves by itself. <a href="/docs/how-it-works">How it works</a></p>
+<p><strong>How is this different from SSH or tmux?</strong> Those keep the work on one machine. Lunafold keeps your files and the
+agent&#39;s context on all your machines, so you continue on the one you pick, and the machine you started on can be off.</p>
 <p><strong>What happens to my git repo and uncommitted work?</strong> It moves as it is. Lunafold syncs the working folder, so
 there is nothing to commit or push first. For now, commit on one machine at a time.</p>
 <p><strong>Where does my code go?</strong> Into your own Cloudflare account and onto your own machines. There is no Lunafold server
@@ -137,9 +137,10 @@ a server pause for the day after $25 of API spending. <a href="/docs/hosting">Wh
 <p><strong>Can I use it today?</strong> Yes, as the early version, on a Mac with macOS 13 or later. You also need Node.js 22.19 or
 later, Claude Code 2.1.327 or later, and a Cloudflare account with R2, Cloudflare&#39;s file storage. You build Lunafold
 from source until the beta. <a href="/docs/early-version">Try the early version</a></p>
-<p><strong>What do I need for a handoff?</strong> A handoff moves a session to another machine. It needs a server, which is any
-Linux machine with Docker, and an Anthropic API key for Claude there. Without a server, sessions pause while your
-computer sleeps. <a href="/docs/handoff">Close the lid and come back</a></p>
+<p><strong>What do I need for a handoff?</strong> A handoff moves a session to another machine. Today, it needs a server, which is
+any Linux machine with Docker, and an Anthropic API key for Claude there. Without a server, sessions pause while
+your computer sleeps. In the beta, a session can also move to another of your computers.
+<a href="/docs/handoff">Continue on another machine</a></p>
 <h2 id="your-work">Your work <a class="docs-anchor" href="#your-work" aria-label="Link to this heading">#</a></h2>
 <p><strong>What syncs?</strong> Both ways: your files, uncommitted and untracked ones too, your project&#39;s <code>CLAUDE.md</code> files, and
 Claude&#39;s context: the conversation, memory, plans and tasks. From your computer to your server: your global
@@ -151,15 +152,19 @@ you allow one. Files that your <code>.gitignore</code> excludes do not sync eith
 them once for that server, or turn on full auto.</p>
 <p><strong>What if two machines change the same file?</strong> Lunafold keeps both versions: the second one becomes a conflict copy
 beside the first. Earlier versions are kept for 30 days. <a href="/docs/reliability">Reliability and known gaps</a></p>
-<p><strong>What happens when I open the lid again?</strong> A session on your server stays there, in case Claude is still working.
-Choose <strong>Switch to laptop</strong> to bring it back: right away, or once Claude finishes its reply.
-<a href="/docs/handoff">Close the lid and come back</a></p>
+<p><strong>What happens when I close the lid?</strong> In the beta, nothing moves by itself: a session on your computer waits, and
+goes on when you open the lid. In the beta, to keep your agent working, start the session on a server, or turn on
+the session&#39;s Auto switch. Today the default mode Auto moves a running session to your server, and
+<strong>Switch to laptop</strong> brings it back.
+<a href="/docs/handoff">Continue on another machine</a></p>
 <p><strong>Can two machines run one session at once?</strong> Your hub, the part of Lunafold in your Cloudflare account, lets one
 machine at a time run a session. A Claude Code that you start with <code>claude</code> instead of <code>lunafold claude</code> can still
 act for some seconds after its session moved. So start Claude with <code>lunafold claude</code>. In the beta, such a <code>claude</code>
 also stops when its session moves.</p>
-<p><strong>How do I choose where Claude runs?</strong> With a mode. Auto, the default, uses your computer while it is awake and your
-server while it sleeps. Laptop always uses your computer, and Cloud your server. <a href="/docs/modes">Choose where sessions run</a></p>
+<p><strong>How do I choose where Claude runs?</strong> In the beta, you pick the machine when you start a session, with the project,
+the agent and its model, and there are no modes to learn. Today a mode decides: Auto, the default, uses your computer
+while it is awake and your server while it sleeps. Laptop always uses your computer, and Cloud your server.
+<a href="/docs/modes">Choose where sessions run</a></p>
 <p><strong>Can I work on many projects, with several sessions at once?</strong> Today you link one folder, and every session works
 in it, on the same files. In the beta, one linked folder such as <code>~/dev</code> holds all your projects. In the beta, each
 extra session on a project gets its own copy, on its own git branch.
@@ -179,11 +184,12 @@ the ports that Claude&#39;s programs listen on, and <code>lunafold ports open 30
 computer.</p>
 <p><strong>Can I use several computers or servers?</strong> Today you use one Mac and one server. In the beta, you add a Mac, a
 Linux PC or a Windows PC through WSL2 with <code>npx lunafold join</code>. In the beta, you also keep several servers
-connected, and choose one for each task. <a href="/docs/computers">Add another computer (beta)</a></p>
+connected, and choose one for each session. <a href="/docs/computers">Add another computer (beta)</a></p>
 <p><strong>Can I check on Claude from my phone?</strong> Yes. A web app in your own Cloudflare account shows each session&#39;s chat,
 and you sign in with a passkey: your face, your fingerprint or your screen lock. You answer Claude, send prompts and
 read your files there. <a href="/docs/access">Follow Claude from your phone</a></p>
-<p><strong>Does Lunafold work with other agents?</strong> Today, Lunafold works with Claude Code only. More agents are coming.</p>
+<p><strong>Does Lunafold work with other agents?</strong> Today, Lunafold works with Claude Code only. More agents are coming. In the
+beta, you pick the agent when you start a session.</p>
 <h2 id="cloudflare-removal-and-the-code">Cloudflare, removal and the code <a class="docs-anchor" href="#cloudflare-removal-and-the-code" aria-label="Link to this heading">#</a></h2>
 <p><strong>Is Cloudflare required?</strong> Yes. Your hub runs in your own Cloudflare account, and it connects your machines. In the
 beta, the hub still runs on Cloudflare.</p>

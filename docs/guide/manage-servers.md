@@ -2,8 +2,8 @@
 
 > **Status.** Planned for the beta, early 2027. Today: one server, connected during setup and always on.
 
-Keep several servers connected, choose one for each task, and pause, stop or start each one. A server is any Linux
-machine with Docker that you connected.
+Keep several servers connected, choose one for each session, and pause, stop or start each one. A server is any
+Linux machine with Docker that you connected.
 
 ## See your servers
 
@@ -25,10 +25,11 @@ Choose a server for one session, or as the default, in the web app or in a termi
 lunafold use <name>
 ```
 
-- A session runs in one place at a time.
-- A session goes back to the server that last ran it.
-- When that server is offline or paused, the session runs on your awake computer, or waits. Lunafold moves it to
-  another server only when you choose one.
+- A session runs in one place at a time. It stays on the machine you chose until you choose another: nothing moves
+  by itself.
+- With Auto on, a running session moves to the server that last ran it while your computer sleeps. Auto is a switch
+  for each session, off by default.
+- When its server is offline, the session waits, and you can choose another machine.
 - When you choose a server that is offline, Lunafold says so, and the session stays where it is.
 
 ## Pause and resume
@@ -44,9 +45,17 @@ or in a terminal.
 ## Stop and start
 
 - **Stop** syncs everything, moves the sessions away, and then powers the server off.
-- **Start** runs your provider's own start command on your computer. Lunafold writes that command for you when you
-  connect the server. You sign in to your provider's tool, and that tool keeps the sign-in, not Lunafold.
+- **Start** is one button, and Lunafold picks the way. Your provider's own start command runs on a computer of yours
+  that is on, or else on another machine of yours that is on. Lunafold writes that command for you when you connect
+  the server. You sign in to your provider's tool, and that tool keeps the sign-in, not Lunafold.
 - **At home,** one of your computers wakes the machine over your network.
+- **When every machine is off,** your phone can start the server alone, with a key that can only start and stop it.
+  Lunafold offers this where your provider has such a key, such as AWS and Google Cloud, and not where every key can
+  also delete servers, such as Hetzner.
+- **With no way left,** the web app says "Open your laptop and the server starts by itself", or links to your
+  provider's own Start.
+- **Stop when idle** is off by default. Turn it on, and Lunafold stops the server after a time you choose with no
+  session, no program Claude started still running, and no forwarded port in use.
 
 Lunafold tells you whether stopping saves money at your provider:
 

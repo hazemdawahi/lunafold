@@ -93,4 +93,4 @@ lunafold add user@host
 ## Next
 
 - [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md): when a session runs on your server.
-- [Close the lid and come back](https://lunafold-snowy.vercel.app/docs/handoff.md): your first handoff, step by step.
+- [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md): your first handoff, step by step.

@@ -76,9 +76,9 @@
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/handoff">Close the lid and come back</a></li>
-            <li><a href="/docs/access">Follow Claude from your phone</a></li>
             <li><a href="/docs/modes">Choose where sessions run</a></li>
+            <li><a href="/docs/handoff">Continue on another machine</a></li>
+            <li><a href="/docs/access">Follow Claude from your phone</a></li>
             <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
             <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
           </ul>
@@ -161,8 +161,8 @@ the first.</li>
 <li>On a Windows PC, Lunafold is the Linux build, and it runs inside WSL2.</li>
 <li>Keep your folder in the WSL file system. Lunafold refuses a folder on a Windows drive, under <code>/mnt/c</code>, and shows how
 to move it into WSL.</li>
-<li>Windows gives WSL no warning before the PC sleeps. So a sleeping PC counts as a computer that went away: your server
-takes over the session after a short wait.</li>
+<li>Windows gives WSL no warning before the PC sleeps. A session there waits until the PC wakes, unless you turned on
+its Auto switch. Then your server takes the session over after a short wait.</li>
 </ul>
 <h2 id="today">Today <a class="docs-anchor" href="#today" aria-label="Link to this heading">#</a></h2>
 <p>Today Lunafold runs on one Mac, and you build it from source: see <a href="/docs/early-version">Try the early version</a>. Setup
@@ -182,7 +182,7 @@ lunafold devices
         </article>
         <nav class="docs-pager" aria-label="Previous and next page">
           <a href="/docs/setup" rel="prev"><span class="docs-label">previous</span> Install (beta)</a>
-          <a href="/docs/handoff" rel="next"><span class="docs-label">next</span> Close the lid and come back</a>
+          <a href="/docs/modes" rel="next"><span class="docs-label">next</span> Choose where sessions run</a>
         </nav>
       </div>
 

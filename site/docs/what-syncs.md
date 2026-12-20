@@ -86,6 +86,11 @@ delete it, then choose Erase for it under Recently deleted, in the web app.
 
 - **More machines.** Several computers and servers. A change to your Claude Code setup on any computer reaches your
   other computers, merged.
+- **Every session on every machine.** Every session syncs, not only recent ones: recent sessions at once, older ones
+  in the background, newest first and within the daily limits. The setting "Recent sessions" goes away.
+- **Your tools on a new computer.** A new computer is offered your global npm packages, your own setup script and
+  the project's setup steps, as a server is. Lunafold asks before it installs anything, and says what cannot run
+  there.
 - **Many projects, one folder.** A server gets only the projects you use there, with the `CLAUDE.md` files above
   them: [Projects and parallel sessions (beta)](https://lunafold-snowy.vercel.app/docs/projects.md).
 - **Large data stays put.** Datasets and model weights sync only when you allow their folder.
