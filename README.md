@@ -5,13 +5,13 @@
   </picture>
 </p>
 
-## Work locally. Continue anywhere. Never lose your context.
+## One workspace. Every machine you own.
 
-Lunafold keeps one Claude Code workspace in sync across your computers and your own servers. Close your laptop and
-Claude keeps working on your server. Follow it from your phone. Open the laptop again, or sit down at another
-computer, and everything is there: your folder, the conversation and Claude's context.
+Lunafold keeps your Claude Code folder, conversation and context in sync across your laptop, your desktop, your
+servers and your phone. Close the lid and Claude keeps working on the machine you choose. Open the laptop again,
+or sit down at another computer, and everything is there.
 
-**One workspace. Bring your own compute.** Open source. Your accounts, your machines.
+**Bring your own compute.** Open source. Your accounts, your machines.
 
 Website: https://lunafold-snowy.vercel.app
 
@@ -42,7 +42,8 @@ Lunafold makes your computers and your servers feel like one continuous workspac
 - **The same folder on every computer (beta).** Add another Mac, download your folder there and work on it. It is
   a normal folder that stays in sync both ways, like a synced drive, with or without Claude.
 - **Pick the machine for the job (beta).** Keep several machines connected and choose where each session runs: a
-  small server for everyday work, a bigger one for builds, a GPU server for training (experimental).
+  small server for everyday work, a bigger one for builds, a GPU server for training (experimental). Claude can
+  install what a project needs there.
 - **Follow it from your phone.** A passkey-protected web app, served from your own Cloudflare account, shows what
   Claude is doing. You can answer its questions, send prompts, start sessions and read or edit your files.
 - **Nothing gets lost.** When two sides change the same file, both versions are kept, and earlier versions of
@@ -177,7 +178,7 @@ Apache 2.0. Open source and free to run on your own accounts and machines.
 
 ---
 
-<p align="center"><b>Work locally. Continue anywhere. Never lose your context.</b></p>
+<p align="center"><b>One workspace. Every machine you own.</b></p>
 
 <br>
 
