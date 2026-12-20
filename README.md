@@ -42,8 +42,8 @@ Lunafold makes your computers and your servers feel like one continuous workspac
 - **The same folder on every computer (beta).** Add another Mac, download your folder there and work on it. It is
   a normal folder that stays in sync both ways, like a synced drive, with or without Claude.
 - **Pick the machine for the job (beta).** Keep several machines connected and choose where each session runs: a
-  small server for everyday work, a bigger one for builds, a GPU server for training (experimental). Claude can
-  install what a project needs there.
+  small server for everyday work, a bigger one for builds, a machine with a GPU for training. Claude can install
+  what a project needs there.
 - **Follow it from your phone.** A passkey-protected web app, served from your own Cloudflare account, shows what
   Claude is doing. You can answer its questions, send prompts, start sessions and read or edit your files.
 - **Nothing gets lost.** When two sides change the same file, both versions are kept, and earlier versions of
@@ -79,9 +79,16 @@ Lunafold doesn't rent you a machine and has no server of its own. It connects to
 | --- | --- | --- |
 | Your Mac | Setup, once | Early version |
 | More Macs | `npx lunafold join` on the new Mac, approved on your phone | Beta |
-| Any Linux server with Docker, at any provider | One command from your Mac, or one line pasted on the server | Early version; tested on real servers for the beta |
-| An NVIDIA GPU server | The same way | Beta, experimental |
-| Linux and Windows computers | | Planned |
+| Any Linux machine with Docker, with or without a GPU, at any provider or at home | One command from your Mac, or one line pasted on the machine | Early version; tested on real machines for the beta |
+| A Linux or Windows PC as the computer you work at | | Planned, after the beta |
+
+A machine with a GPU connects like any other. To use the GPU, it needs an NVIDIA card with its driver and NVIDIA's
+Container Toolkit, and Lunafold tells you if one of them is missing.
+
+Why Macs first: Lunafold's engine already runs on Linux, which is how it runs on your servers. What a computer
+you work at needs on top is specific to each system: noticing that the lid closed, running in the background,
+watching files and keeping tokens safe. That part exists for macOS today. Until it exists for Linux and Windows, a
+Linux PC with Docker can still join as a machine Claude runs on.
 
 **Use, pause, shut down (beta).** From your phone or terminal you pick the machine a session runs on. Pausing a
 server stops Lunafold's use of it: its sessions move back to your Mac or wait. Shutting it down powers the server
