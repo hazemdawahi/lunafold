@@ -43,6 +43,11 @@ type conn struct {
 	cancel  context.CancelFunc
 	writeMu sync.Mutex
 
+	// ahead are the frames send(ahead) queued: whoever takes writeMu next writes them before its
+	// own frame, so no frame asked for later goes out first (Client.Announce).
+	amu   sync.Mutex
+	ahead []aheadFrame
+
 	pmu     sync.Mutex
 	pending map[string]chan reply
 
@@ -450,6 +455,25 @@ func (cn *conn) resolve(id string, r reply) bool {
 }
 
 func (cn *conn) call(ctx context.Context, msg contract.Message) (json.RawMessage, error) {
+	wait, err := cn.send(ctx, msg, false)
+	if err != nil {
+		return nil, err
+	}
+	return wait()
+}
+
+// aheadFrame is a frame of send(ahead) waiting for the write lock.
+type aheadFrame struct {
+	id   string
+	data []byte
+}
+
+// send registers msg and writes it; wait waits for its ack. ahead: send queues the frame and does
+// not wait for the network; whoever takes the write lock next, a goroutine of its own or a later
+// frame's writer, writes it first, so every frame asked for after send returned goes out after it
+// (Client.Announce). Only a frame being written at that moment, which can hold the lock for
+// writeTimeout on a jammed socket, goes first; the caller is not held for it.
+func (cn *conn) send(ctx context.Context, msg contract.Message, ahead bool) (wait func() (json.RawMessage, error), err error) {
 	now := cn.now()
 	id := contract.NewULID(now)
 	data, err := contract.EncodeMessage(msg, id, now.UnixMilli())
@@ -468,26 +492,43 @@ func (cn *conn) call(ctx context.Context, msg contract.Message) (json.RawMessage
 		delete(cn.pending, id)
 		cn.pmu.Unlock()
 	}
-	if err := cn.write(data); err != nil {
+	if ahead {
+		select {
+		case <-cn.closed:
+			unregister()
+			return nil, unavailable("connection closed")
+		default:
+		}
+		cn.amu.Lock()
+		cn.ahead = append(cn.ahead, aheadFrame{id: id, data: data})
+		cn.amu.Unlock()
+		go func() {
+			cn.writeMu.Lock()
+			defer cn.writeMu.Unlock()
+			cn.writeAheadLocked()
+		}()
+	} else if err := cn.write(data); err != nil {
 		unregister()
 		return nil, unavailable("send failed")
 	}
 	t := cn.c.cfg.Clock.NewTimer(cn.c.cfg.AckTimeout)
-	defer t.Stop()
-	select {
-	case r := <-ch:
-		return r.result, r.err
-	case <-t.C():
-		unregister()
-		cn.closeWith(contract.CloseInvalidMessage, "invalid_message: no ack")
-		return nil, unavailable("no reply within ackTimeoutMs")
-	case <-cn.closed:
-		unregister()
-		return nil, unavailable("connection closed")
-	case <-ctx.Done():
-		unregister()
-		return nil, ctx.Err()
-	}
+	return func() (json.RawMessage, error) {
+		defer t.Stop()
+		select {
+		case r := <-ch:
+			return r.result, r.err
+		case <-t.C():
+			unregister()
+			cn.closeWith(contract.CloseInvalidMessage, "invalid_message: no ack")
+			return nil, unavailable("no reply within ackTimeoutMs")
+		case <-cn.closed:
+			unregister()
+			return nil, unavailable("connection closed")
+		case <-ctx.Done():
+			unregister()
+			return nil, ctx.Err()
+		}
+	}, nil
 }
 
 func (cn *conn) writeString(s string) error { return cn.write([]byte(s)) }
@@ -500,6 +541,26 @@ func (cn *conn) write(data []byte) error {
 	}
 	cn.writeMu.Lock()
 	defer cn.writeMu.Unlock()
+	cn.writeAheadLocked()
+	return cn.writeLocked(data)
+}
+
+// writeAheadLocked writes the queued frames of send(ahead), oldest first; a frame that could not be
+// written fails its call. The caller holds cn.writeMu.
+func (cn *conn) writeAheadLocked() {
+	cn.amu.Lock()
+	queued := cn.ahead
+	cn.ahead = nil
+	cn.amu.Unlock()
+	for _, f := range queued {
+		if err := cn.writeLocked(f.data); err != nil {
+			cn.resolve(f.id, reply{err: unavailable("send failed")})
+		}
+	}
+}
+
+// writeLocked writes one frame; the caller holds cn.writeMu.
+func (cn *conn) writeLocked(data []byte) error {
 	ctx, cancel := context.WithTimeout(cn.ctx, writeTimeout)
 	defer cancel()
 	if err := cn.ws.Write(ctx, websocket.MessageText, data); err != nil {

@@ -21,7 +21,10 @@ func TestNoPowerSourceUnderTestHooks(t *testing.T) {
 		e := newEnv(t)
 		var started atomic.Bool
 		e.opts.TestHooks = hooks
-		e.opts.StartPower = func(*power.Hub, time.Duration, *slog.Logger) error { started.Store(true); return nil }
+		e.opts.StartPower = func(*power.Hub, time.Duration, *slog.Logger) (power.Source, error) {
+			started.Store(true)
+			return power.Source{Name: "none"}, nil
+		}
 		c, done := e.start(t)
 		if err := c.Shutdown(context.Background()); err != nil {
 			t.Fatal(err)

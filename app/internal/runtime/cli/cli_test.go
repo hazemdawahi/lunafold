@@ -313,7 +313,8 @@ func TestDaemonCommandsEndToEnd(t *testing.T) {
 	if sl := fakews.OfType[*contract.PresenceSleepingMsg](r.router); len(sl) != 1 || sl[0].Reason != "user" {
 		t.Fatalf("presence.sleeping %+v", sl)
 	}
-	if code, _, errOut := r.run(t, "", "status"); code != exitError || !strings.Contains(errOut, "daemon is not running") {
+	// Every system starts it the same way (D-187): no launch agent to log out and in for on Linux.
+	if code, _, errOut := r.run(t, "", "status"); code != exitError || !strings.Contains(errOut, "daemon is not running (start it with `lunafold daemon start`)") {
 		t.Fatalf("status after stop: %d %s", code, errOut)
 	}
 }

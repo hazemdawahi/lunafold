@@ -25,16 +25,24 @@ desired-runner function are in modes.md; messages in stream.md. "Laptop" = the s
 | R3 | ACP: close the adapter's stdin, wait for the adapter and its `claude` child to exit, then kill the process group (SIGTERM, SIGKILL after 2 s) | `agentExitWaitMs` |
 | R4 | Final flush, no debounce, in this order (CR-7). Before (1), a holder whose latest `ok` renew is older than `leaseRenewIntervalMs`, or whose lease is suspended, renews once; unless the router confirms the same epoch it flushes no space change as the holder (it skips (1): `spaceComplete: false`), and a renew answered `ok: false` loses the lease, so the space edits made after the last acknowledged renew go through `Syncer.OnLeaseLost` (state.md §8.2; a device stalled past `revokeDeadlineMs` reads the revoke after the router has ended the lease). (1) the session's space: first the paths the cut turn touched (tool calls of the turn; Go: `Syncer.Flush(ctx, space, touched...)`), then every other pending change of the space; (2) S's resume set (state.md §13.3) with `epochs[S] = E`, plus changed lazy files of S up to `sessionLazyWarnBytes` in total (CR-9); (3) tail the transcript to its last complete line and send the remaining canonical events (wait for acks). The transcript cut never splits a compaction: between a `compact_boundary` record and its `isCompactSummary` record the flush waits up to 5 s for the summary, else commits only the prefix before the boundary (CR-8). A space change blocked by another principal's lock becomes a conflict copy listed in `continuation.pendingPaths` (CR-16); inside `.git` it stays pending instead (state.md §12.3) and is listed the same way (`Syncer.PendingPaths`) | rest of the budget |
 | R5 | Build ResumeFrom: `agentSeq` = the `seq` of H's last commit in the agent namespace (else H's applied seq); `spaceSeqs[space]` = same per space; `transcript` = the committed entry of `sessions/S/transcript.jsonl` (`version`, `size`, `contentId`) or null. After a successful resume-set flush H sends `session.register` with the `stateSync` it now has, before R6: a router still holding `metadata` would otherwise wait for an upload request a sleeping laptop may never answer (modes.md §4) | — |
-| R6 | Send `lease.release {sessionId: S, epoch: E, continuation, resumeFrom}`; resend until acked | — |
+| R6 | Send `lease.release {sessionId: S, epoch: E, continuation, resumeFrom}`; resend until acked. In a release for sleep, only once R2 and R3 have ended: the agent is gone. Under a sleep budget shorter than R2 and R3 together (`acpCancelWaitMs` + `agentExitWaitMs` + 2 s; logind's 4.5 s), R3 ends at the flush deadline with SIGKILL to the process group (D-185) | — |
 
 No turn cut: Continuation = `{needed: false, reason: <cause>, turnState: idle, turnId: null, cutAt: null, fromDeviceId: H}`.
-Budget: `sleepFlushBudgetMs` for sleep, `revokeDeadlineMs` for `lease.revoke {when: now}`, none for turn-end and idle
-releases. When the budget ends before R6, H stops; the lease then expires (§4) and the next holder starts from what H
-had committed.
+Budget: the sleep budget for sleep (`sleepFlushBudgetMs`, less where the system allows less: 4.5 s under logind's
+default, D-184), `sleepFlushBudgetMs` for a stop, `revokeDeadlineMs` for `lease.revoke {when: now}`, none for turn-end
+and idle releases. When the budget ends before R6, H stops; the lease then expires (§4, or at the deadline of an
+announced sleep, §3) and the next holder starts from what H had committed. In a release for sleep R6 never goes out while the agent runs: a
+release sent then would let the next holder start beside it (D-185). A sleep budget shorter than R2 and R3 together
+cannot wait for them: the computer sleeps when it ends and would freeze the agent mid-stop, to run on after the wake
+beside the next holder. So an agent still running at the flush deadline (2 s before the budget ends) is killed then
+(SIGKILL to its process group), and R6 follows once it is gone. When the budget still ends before R2 and R3 did, H
+sends no release and the router's sleep deadline ends the lease (§3); H forgets the lease as after a release, so edits
+its agent makes until it is gone are committed as ordinary edits, not conflict copies.
 
-Budget split (CR-40): R2 and R3 run in parallel with the space part of R4 and together get at most half the budget;
-H sends R6 no later than 2 s before the budget ends, with `continuation.spaceComplete: false` when the space flush did
-not finish. `pendingPaths` is the first 100 of: the cut turn's touched paths not yet committed (only when the flush did
+Budget split (CR-40): R2 and R3 run in parallel with the space part of R4; the session part of R4 waits for them at
+most half the budget; H sends R6 no later than 2 s before the budget ends, in a release for sleep not before R2 and R3
+ended, with
+`continuation.spaceComplete: false` when the space flush did not finish. `pendingPaths` is the first 100 of: the cut turn's touched paths not yet committed (only when the flush did
 not finish) plus `Syncer.PendingPaths(space)` (the flush's conflict copies and lock-blocked paths), so it can be set while
 `spaceComplete` is absent. The new holder tells the agent
 about those paths in the continuation prompt (§11) and treats them as possibly stale. Fencing covers session state
@@ -75,7 +83,8 @@ does not carry.
 ## 3. Laptop → cloud: graceful sleep
 
 Trigger: macOS will-sleep (IOKit `kIOMessageSystemWillSleep`; A3 replies with `IOAllowPowerChange` when done or when the
-budget ends), `lunafold daemon stop`, logout or shutdown.
+budget ends), Linux's `PrepareForSleep(true)` from logind (A3 holds a `delay` lock on `sleep` and lets it go when done or
+when the budget ends, D-184), `lunafold daemon stop`, logout or shutdown.
 
 ```mermaid
 sequenceDiagram
@@ -103,10 +112,21 @@ sequenceDiagram
   wakes (§9).
 - Idle sessions: released with `needed: false`; nothing moves; the machine is not started for them.
 - Release before acknowledgement of `presence.sleeping` is allowed; the router handles both orders.
+- `presence.sleeping` is written before any frame of the releases and takes no in-flight slot (stream.md §8.8): on
+  Linux NetworkManager takes the network down at the same signal, so the announcement often leaves and the releases do
+  not (D-185).
+- **Announced sleep (D-185):** the router ends the laptop's leases at `presence.sleeping` +
+  `max(min(flushBudgetMs, sleepFlushBudgetMs), acpCancelWaitMs + agentExitWaitMs + 2000)` + `sleepReleaseGraceMs`
+  (15 s on Linux, 23 s on a Mac) unless a release came first, with the expiry of §4 (modes.md §5.5). Until
+  `presence.awake` or a `hello` a renew does not move them past it; a woken laptop sends `presence.awake` before its
+  renew. A sleep that is called off ends like a wake: `PrepareForSleep(false)`, then the reconnect's `hello`. A3
+  closes its socket before it allows the sleep, so a suspend that fails at once, whose wake reconnects right away, does
+  not leave the laptop offline.
 
 ## 4. Laptop → cloud: ungraceful (lease expiry)
 
-Trigger: the laptop stops talking (lid closed without a will-sleep, crash, network loss, flush budget exceeded).
+Trigger: the laptop stops talking (lid closed without a will-sleep, a system that gives no warning before sleep: WSL 2,
+Linux without logind or with the lock refused (D-186), crash, network loss, flush budget exceeded).
 
 ```mermaid
 sequenceDiagram

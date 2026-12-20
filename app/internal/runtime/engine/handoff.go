@@ -372,10 +372,56 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		}
 		cont.PendingPaths = pendingPathsOf(pending)
 	}
-	// R6: send until acked or the budget ends.
-	e.sendRelease(s.id, epoch, cont, rf, start, budget)
+	// R6: send until acked or the budget ends. In a release for sleep only once R2 and R3 ended: a
+	// release sent while the agent still runs lets the next holder start beside it. A budget shorter
+	// than the agent's whole stop (logind's 4.5 s) ends that stop at the flush deadline with SIGKILL:
+	// the computer sleeps when the budget ends, and a sleep would freeze the agent mid-stop, to run
+	// on after the wake beside the next holder. When the budget still ends first, nothing is sent and
+	// the router's sleep deadline ends the lease (handoff.md §2.1, D-185).
+	if budget > 0 && base.Reason == contract.ContinuationSleep {
+		if ap != nil && budget < e.agentStopMax() && !e.waitUntil(stopDone, flushDeadline) {
+			e.log.Warn("the computer sleeps before the agent's stop can end; killing it now", "sessionId", s.id)
+			ap.stopping.Store(true)
+			_ = ap.proc.Kill()
+		}
+		if !e.waitUntil(stopDone, start.Add(budget)) {
+			e.log.Warn("the agent was still stopping when the release budget ended; no lease.release sent", "sessionId", s.id)
+		} else {
+			e.sendRelease(s.id, epoch, cont, rf, start, budget)
+		}
+	} else {
+		e.sendRelease(s.id, epoch, cont, rf, start, budget)
+	}
 	e.d.Leases.Released(s.id, epoch)
 	s.finish()
+}
+
+// agentStopMax is the longest R2 and R3 take: the cancel, the exit, then SIGKILL after the kill
+// grace (handoff.md §2.1).
+func (e *Engine) agentStopMax() time.Duration {
+	t := e.d.Timing
+	return t.AcpCancelWait + t.AgentExitWait + t.KillGrace
+}
+
+// waitUntil waits until ch is closed (true) or the engine's clock reaches end (false).
+func (e *Engine) waitUntil(ch <-chan struct{}, end time.Time) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+	}
+	d := end.Sub(e.now())
+	if d <= 0 {
+		return false
+	}
+	t := e.d.Clock.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ch:
+		return true
+	case <-t.C():
+		return false
+	}
 }
 
 // pendingPathsOf is continuation.pendingPaths: the first maxPendingPaths of the sorted set.

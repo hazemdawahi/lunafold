@@ -10,6 +10,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
 )
 
 // nodeMinVersion is the Node.js the ACP adapter needs (agents.md §4.6).
@@ -42,6 +43,8 @@ type DoctorInput struct {
 	DaemonUp   bool
 	// RouterErr is nil when the router is reachable with the Lunafold User-Agent.
 	RouterErr error
+	// SpaceFS says why linked folders are not synced: they are on a refused file system (D-190).
+	SpaceFS []string
 }
 
 // Doctor runs the checks of agents.md §4.6 plus config, Keychain, daemon and router.
@@ -62,9 +65,23 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 	for _, w := range in.ConfigWarn {
 		add("config.overrides", false, "warn", w, "")
 	}
-	if _, err := in.Secrets.Get(ctx, contract.KeychainDeviceToken); err != nil {
+	for _, msg := range in.SpaceFS {
+		add("space_fs", false, "error", msg, "")
+	}
+	file, private := in.Secrets.(secrets.FileStore)
+	private = private && file.Private
+	var exposed *secrets.ExposedError
+	switch _, err := in.Secrets.Get(ctx, contract.KeychainDeviceToken); {
+	case errors.As(err, &exposed):
+		// D-189: a token another user could open counts as leaked; a chmod does not undo a copy.
+		add("keychain", false, "error", exposed.Error(), "revoke this device in Lunafold (Devices), then set this computer up again")
+	case err != nil && private:
+		add("keychain", false, "error", "the device token is missing or unreadable in "+secrets.Where(in.Secrets), "lunafold keychain set device-token")
+	case err != nil:
 		add("keychain", false, "error", "the device-token Keychain item is missing or unreadable", "lunafold keychain set device-token")
-	} else {
+	case private:
+		add("keychain", true, "info", "the device token is in "+secrets.Where(in.Secrets)+", readable only by you", "")
+	default:
 		add("keychain", true, "info", "the device-token Keychain item is present", "")
 	}
 	out = append(out, agentChecks(ctx, in)...)
@@ -80,7 +97,7 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 	if in.DaemonUp {
 		add("daemon", true, "info", "the daemon is running", "")
 	} else {
-		add("daemon", false, "error", "the daemon is not running", "lunafold daemon (or log out and in to restart the launch agent)")
+		add("daemon", false, "error", "the daemon is not running", "lunafold daemon start")
 	}
 	if in.RouterErr != nil {
 		add("router", false, "error", "router unreachable: "+in.RouterErr.Error(), "check the network and routerUrl in ~/.lunafold/config.json")
@@ -202,7 +219,8 @@ func versionAtLeast(have, min string) bool {
 
 // doctor runs the checks with the daemon's own state.
 func (d *Daemon) doctor(ctx context.Context) []contract.DoctorCheck {
-	in := DoctorInput{ConfigWarn: d.warn, Secrets: d.opts.Secrets, Adapter: d.Node.Adapter, Probes: d.opts.Doctor, DaemonUp: true}
+	in := DoctorInput{ConfigWarn: d.warn, Secrets: d.opts.Secrets, Adapter: d.Node.Adapter, Probes: d.opts.Doctor, DaemonUp: true,
+		SpaceFS: d.refusals()}
 	if d.Node.WS.State() != contract.ConnReady {
 		pctx, cancel := context.WithTimeout(ctx, doctorStepTimeout)
 		_, err := d.Node.API.GetMode(pctx)

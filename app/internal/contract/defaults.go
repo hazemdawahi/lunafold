@@ -26,6 +26,9 @@ const (
 	LeaseIdleReleaseMs           = 30000
 	RevokeDeadlineMs             = 30000
 	SleepFlushBudgetMs           = 20000
+	SleepBudgetMarginMs          = 500
+	SleepReleaseGraceMs          = 3000
+	FreezeDetectMs               = 5000
 	AcpCancelWaitMs              = 5000
 	AgentExitWaitMs              = 5000
 	ContinuationDetectMs         = 5000
@@ -239,6 +242,9 @@ var Defaults = map[string]any{
 	"leaseIdleReleaseMs":           int64(LeaseIdleReleaseMs),
 	"revokeDeadlineMs":             int64(RevokeDeadlineMs),
 	"sleepFlushBudgetMs":           int64(SleepFlushBudgetMs),
+	"sleepBudgetMarginMs":          int64(SleepBudgetMarginMs),
+	"sleepReleaseGraceMs":          int64(SleepReleaseGraceMs),
+	"freezeDetectMs":               int64(FreezeDetectMs),
 	"acpCancelWaitMs":              int64(AcpCancelWaitMs),
 	"agentExitWaitMs":              int64(AgentExitWaitMs),
 	"continuationDetectMs":         int64(ContinuationDetectMs),

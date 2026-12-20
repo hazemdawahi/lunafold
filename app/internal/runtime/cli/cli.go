@@ -20,6 +20,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
 )
 
 // Env is everything a command touches; main fills it from the process and tests from fakes.
@@ -49,8 +50,8 @@ type Env struct {
 	HTTPClient *http.Client
 	// FlyAPI is the Fly Machines API origin (tests: an httptest server).
 	FlyAPI string
-	// StartPower starts the OS power source for the daemon (power.StartIOKit).
-	StartPower func(h *power.Hub, budget time.Duration, log *slog.Logger) error
+	// StartPower starts the OS power source for the daemon (power.Start).
+	StartPower func(h *power.Hub, budget time.Duration, log *slog.Logger) (power.Source, error)
 	Now        func() time.Time
 
 	in *bufio.Reader // stdin lines, shared by every prompt of one command
@@ -72,7 +73,7 @@ type command struct {
 
 func commands() map[string]command {
 	return map[string]command{
-		"daemon":     {"daemon [stop]", runDaemon},
+		"daemon":     {"daemon [start [--quiet]|stop]", runDaemon},
 		"runner":     {"runner [health]", runRunner},
 		"status":     {"status [--watch] [--json]", runStatus},
 		"mode":       {"mode [auto|laptop|cloud]", runMode},
@@ -169,7 +170,7 @@ var errSilent = errors.New("failed")
 
 func message(err error) string {
 	if errors.Is(err, control.ErrDaemonDown) {
-		return "the daemon is not running (start it with `lunafold daemon`, or log out and in to restart the launch agent)"
+		return "the daemon is not running (start it with `lunafold daemon start`)"
 	}
 	var ce *contract.Error
 	if errors.As(err, &ce) {
@@ -227,7 +228,7 @@ func (e *Env) api(ctx context.Context) (*routerapi.Client, contract.LaptopConfig
 		return nil, cfg, err
 	}
 	if _, err := e.Secrets.Get(ctx, contract.KeychainDeviceToken); err != nil {
-		return nil, cfg, errors.New("no device token in the Keychain: run `lunafold keychain set device-token`")
+		return nil, cfg, fmt.Errorf("no device token in %s: run `lunafold keychain set device-token`", secrets.Where(e.Secrets))
 	}
 	ua := contract.UserAgent(e.Version, hostOS(), hostArch(), contract.DeviceLaptop)
 	return &routerapi.Client{BaseURL: cfg.RouterURL, UserAgent: ua, HTTP: e.HTTPClient, Token: func(ctx context.Context) (string, error) {

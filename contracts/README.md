@@ -192,8 +192,10 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST ACP client and process lifecycle (agents.md §2.3–§2.4), tested against `fakes.ACPAgent`; prompt delivery,
   cancel, permission and elicitation relay (stream.md §5, §10); auth failures inside a turn pause the session and
   re-queue the prompt (agents.md §3.6).
-- MUST macOS will-sleep/did-wake → `presence.sleeping`/`presence.awake` within `sleepFlushBudgetMs`, with the split
-  budget (handoff.md §2.1, §3); presence only after a full wake, not a dark wake (modes.md §2).
+- MUST macOS will-sleep/did-wake and Linux's logind `PrepareForSleep` with a delay lock (D-184) →
+  `presence.sleeping`/`presence.awake` within the sleep budget, with the split budget and no release while the agent
+  runs (handoff.md §2.1, §3; D-185); presence only after a full wake, not a dark wake; on Linux the freeze watch for a
+  wake nobody announced (modes.md §2; D-186).
 - MUST runner mode: env, enrollment, SIGTERM, idle exit, Claude version install, health file (machine.md §1.4–§1.8);
   runner as root and agents as `luna`, not dumpable, device token in root-only `/data/state` (machine.md §1.2, D-81);
   the `/data` layout with owners and modes recreated at every start, `/.fly` locked, npm flags

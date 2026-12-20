@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -18,16 +21,132 @@ import (
 // stopWait bounds `lunafold daemon stop`: the flush budget plus the exit.
 const stopWait = time.Duration(contract.SleepFlushBudgetMs)*time.Millisecond + 10*time.Second
 
+// exitDaemonRunning is the status of `lunafold daemon` when another daemon runs (D-187): the
+// systemd unit names it in RestartPreventExitStatus=, and `lunafold daemon start` reads it as
+// "already running" (config.md §7).
+const exitDaemonRunning = 3
+
+// daemonStartWait bounds how long `lunafold daemon start` waits for the control socket.
+const daemonStartWait = 10 * time.Second
+
+// launchdLabel is the launchd agent setup installs on macOS (config.md §7).
+const launchdLabel = "com.github.hazemdawahi.lunafold"
+
 func runDaemon(ctx context.Context, e *Env, args []string) error {
 	switch {
 	case len(args) == 1 && args[0] == "stop":
 		return stopDaemon(ctx, e)
+	case len(args) == 1 && args[0] == "start", len(args) == 2 && args[0] == "start" && args[1] == "--quiet":
+		return startDaemon(ctx, e, len(args) == 2)
 	case len(args) != 0:
 		return usageError{"unexpected arguments"}
 	}
-	return daemon.Run(ctx, daemon.Options{Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Components: e.Components,
+	err := daemon.Run(ctx, daemon.Options{Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Components: e.Components,
 		Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, TestHooks: e.getenv(control.TestHooksEnv) == "1",
 		Review: e.Review, Env: e.Environ, Doctor: daemon.DoctorProbes{Command: e.Command}})
+	if contract.IsCode(err, contract.CodeAlreadyExists) {
+		fmt.Fprintf(e.Stderr, "lunafold: %s\n", message(err))
+		return exitStatus(exitDaemonRunning)
+	}
+	return err
+}
+
+// startDaemon is `lunafold daemon start [--quiet]` (D-187): a daemon that answers is enough; else
+// the service manager starts it (the launchd agent, the systemd user unit); else this command
+// starts `lunafold daemon` in a session of its own, input from /dev/null, output appended to
+// logs/daemon.out.log. It waits up to daemonStartWait for the control socket. --quiet prints
+// nothing unless the start fails.
+func startDaemon(ctx context.Context, e *Env, quiet bool) error {
+	say := func(format string, a ...any) {
+		if !quiet {
+			e.printf(format, a...)
+		}
+	}
+	if e.daemonUp(ctx) {
+		say("the daemon is already running\n")
+		return nil
+	}
+	exited := make(chan int, 1)
+	if !e.startManaged(ctx) {
+		if err := e.spawnDaemon(exited); err != nil {
+			return fmt.Errorf("the daemon did not start: %w", err)
+		}
+	}
+	deadline := time.Now().Add(daemonStartWait)
+	for !e.daemonUp(ctx) {
+		select {
+		case code := <-exited:
+			if code == exitDaemonRunning {
+				say("the daemon is already running\n")
+				return nil
+			}
+			return fmt.Errorf("the daemon stopped at once (exit status %d): see %s", code, e.paths().OutLog)
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the daemon did not answer within %s: see %s", daemonStartWait, e.paths().LogFile)
+		}
+	}
+	say("daemon started\n")
+	return nil
+}
+
+func (e *Env) daemonUp(ctx context.Context) bool {
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, err := e.client().Status(pctx)
+	return err == nil
+}
+
+// startManaged asks the service manager to start the daemon: launchd when its agent is installed
+// (macOS), the systemd user manager when the unit is (Linux). false: no such manager, or it failed.
+func (e *Env) startManaged(ctx context.Context) bool {
+	switch runtime.GOOS {
+	case "darwin":
+		if _, err := os.Stat(filepath.Join(e.Home, "Library", "LaunchAgents", launchdLabel+".plist")); err != nil {
+			return false
+		}
+		_, err := e.Command(ctx, "launchctl", "kickstart", "gui/"+strconv.Itoa(os.Getuid())+"/"+launchdLabel)
+		return err == nil
+	case "linux":
+		dir := e.getenv("XDG_CONFIG_HOME")
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(e.Home, ".config")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "systemd", "user", "lunafold.service")); err != nil {
+			return false
+		}
+		_, err := e.Command(ctx, "systemctl", "--user", "start", "lunafold.service")
+		return err == nil
+	}
+	return false
+}
+
+// spawnDaemon starts `lunafold daemon` detached from this terminal; exited gets its exit status
+// if it ends.
+func (e *Env) spawnDaemon(exited chan<- int) error {
+	p := e.paths()
+	if err := p.EnsureDirs(); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(p.OutLog, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	cmd := exec.Command(e.Executable, "daemon")
+	cmd.Stdout, cmd.Stderr, cmd.Dir, cmd.Env = out, out, e.Home, e.Environ
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		_ = cmd.Wait()
+		exited <- cmd.ProcessState.ExitCode()
+	}()
+	return nil
 }
 
 // stopDaemon is POST /v1/shutdown, then waits until the socket is gone.

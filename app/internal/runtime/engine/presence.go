@@ -18,16 +18,24 @@ func (e *Engine) AttachPower(p contract.PowerEvents) (cancel func()) {
 		switch ev.Kind {
 		case contract.PowerWillSleep:
 			e.Sleep(contract.ContinuationSleep, "system_sleep", e.d.Timing.SleepBudget)
+			// Offline before the sleep is allowed: a suspend that fails sends its wake at once (logind's
+			// PrepareForSleep(false)), and a close that came after that wake's reconnect would keep the
+			// device offline until its next sleep.
+			e.setOnline(false)
 			if ev.Allow != nil {
 				ev.Allow()
 			}
-			e.setOnline(false)
 		case contract.PowerWillShutdown:
 			e.Sleep(contract.ContinuationShutdown, "shutdown", e.d.Timing.SleepBudget)
 			if ev.Allow != nil {
 				ev.Allow()
 			}
 		case contract.PowerDidWake:
+			if ev.Unannounced {
+				// The freeze watch found a pause nobody announced (D-186): the socket is dead after it,
+				// and a frame sent on it would wait for an ack that never comes.
+				e.setOnline(false)
+			}
 			e.Wake(true)
 		case contract.PowerDarkWake:
 			e.Wake(false)
@@ -47,16 +55,18 @@ func (e *Engine) Sleep(cont contract.ContinuationReason, reason string, budget t
 	e.mu.Lock()
 	e.awake = false
 	e.mu.Unlock()
-	// presence.sleeping and the releases run together; both must finish before the caller allows
-	// the sleep or closes the socket.
+	// presence.sleeping is written before any frame of the releases and takes no in-flight slot: the
+	// network can be gone a moment after the signal, and the router's sleep deadline needs only this
+	// frame (D-185). Both must finish before the caller allows the sleep or closes the socket.
 	var wg sync.WaitGroup
 	if e.d.Role == contract.DeviceLaptop || reason == "shutdown" {
+		ctx, cancel := e.withTimeout(context.WithoutCancel(e.runCtx()), budget)
+		wait := e.announce(ctx, &contract.PresenceSleepingMsg{Reason: reason, FlushBudgetMs: budget.Milliseconds()})
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ctx, cancel := e.withTimeout(context.WithoutCancel(e.runCtx()), budget)
 			defer cancel()
-			if _, err := e.d.Router.Call(ctx, &contract.PresenceSleepingMsg{Reason: reason, FlushBudgetMs: budget.Milliseconds()}); err != nil {
+			if _, err := wait(); err != nil {
 				e.log.Info("presence.sleeping not acked", "code", string(contract.CodeOf(err)))
 			}
 		}()
@@ -93,14 +103,40 @@ func (e *Engine) Wake(full bool) {
 	e.mu.Unlock()
 	e.setOnline(true)
 	if e.d.Router.State() == contract.ConnReady {
+		// presence.awake goes out before the renew: until it arrives the router keeps the deadline
+		// of the sleep this device announced, whatever a renew says (D-185).
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), time.Duration(contract.AckTimeoutMs)*time.Millisecond)
+		wait := e.announce(ctx, &contract.PresenceAwakeMsg{})
 		go func() {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), time.Duration(contract.AckTimeoutMs)*time.Millisecond)
 			defer cancel()
-			_, _ = e.d.Router.Call(ctx, &contract.PresenceAwakeMsg{})
+			_, _ = wait()
 		}()
 		e.d.Leases.RenewNow()
 	}
 	e.kickStatus()
+}
+
+// announce writes msg ahead of every frame sent after it returns, where the client can
+// (contract.Announcer); elsewhere it is an ordinary call. wait returns the ack.
+func (e *Engine) announce(ctx context.Context, msg contract.Message) (wait func() (json.RawMessage, error)) {
+	if a, ok := e.d.Router.(contract.Announcer); ok {
+		w, err := a.Announce(ctx, msg)
+		if err != nil {
+			return func() (json.RawMessage, error) { return nil, err }
+		}
+		return w
+	}
+	done := make(chan struct{})
+	var raw json.RawMessage
+	var err error
+	go func() {
+		defer close(done)
+		raw, err = e.d.Router.Call(ctx, msg)
+	}()
+	return func() (json.RawMessage, error) {
+		<-done
+		return raw, err
+	}
 }
 
 // OnDisconnect suspends every lease when the socket drops (modes.md §5.5).

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -324,6 +325,75 @@ func TestInFlightLimitAndTooLarge(t *testing.T) {
 	big := &contract.SessionEventsMsg{SessionID: "s", Events: []contract.CanonicalEventInput{{EventKey: "k", Data: json.RawMessage(`"` + strings.Repeat("x", contract.WsMessageMaxBytes) + `"`)}}}
 	if _, err := c.Call(context.Background(), big); !contract.IsCode(err, contract.CodeTooLarge) {
 		t.Fatalf("too large: %v", err)
+	}
+}
+
+// presence.sleeping goes out through Announce (D-185): with every in-flight slot taken by calls the
+// router has not acked, it is still written at once, and its ack still reaches it.
+func TestAnnounceTakesNoInFlightSlot(t *testing.T) {
+	fr := newFakeRouter(t)
+	c := New(testConfig(fr))
+	start(t, c)
+	rc := fr.accept(t)
+	waitState(t, c, contract.ConnReady)
+	for i := 0; i < contract.WsMaxInFlight+1; i++ {
+		go func() { _, _ = c.Call(context.Background(), &contract.PresenceAwakeMsg{}) }()
+	}
+	for i := 0; i < contract.WsMaxInFlight; i++ {
+		rc.next(t)
+	}
+	wait, err := c.Announce(context.Background(), &contract.PresenceSleepingMsg{Reason: "system_sleep", FlushBudgetMs: 4500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := rc.next(t)
+	if f["type"] != "presence.sleeping" {
+		t.Fatalf("frame after the in-flight limit: %v", f)
+	}
+	rc.send(t, &contract.AckMsg{ReplyTo: f["id"].(string)}, "")
+	if _, err := wait(); err != nil {
+		t.Fatalf("ack of the announcement: %v", err)
+	}
+}
+
+// Only a frame being written when presence.sleeping is announced goes before it: a frame asked
+// for after Announce returned does not, even when its writer takes the write lock the moment the
+// first frame lets it go (D-185, stream.md §8.8).
+func TestAnnounceGoesAheadOfLaterFrames(t *testing.T) {
+	fr := newFakeRouter(t)
+	c := New(testConfig(fr))
+	start(t, c)
+	rc := fr.accept(t)
+	waitState(t, c, contract.ConnReady)
+	c.mu.Lock()
+	cn := c.cur
+	c.mu.Unlock()
+	cn.writeMu.Lock() // a frame is being written
+	wait, err := c.Announce(context.Background(), &contract.PresenceSleepingMsg{Reason: "system_sleep", FlushBudgetMs: 4500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond) // the announcement waits for the write lock
+	next, err := contract.EncodeMessage(&contract.DeviceStatusMsg{}, "", time.Now().UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One P: the writer that lets the lock go asks for its next frame before anything else runs.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	cn.writeMu.Unlock()
+	if err := cn.write(next); err != nil {
+		t.Fatal(err)
+	}
+	f := rc.next(t)
+	if f["type"] != "presence.sleeping" {
+		t.Fatalf("first frame %v, want presence.sleeping", f["type"])
+	}
+	if g := rc.next(t); g["type"] != "device.status" {
+		t.Fatalf("second frame %v, want device.status", g["type"])
+	}
+	rc.send(t, &contract.AckMsg{ReplyTo: f["id"].(string)}, "")
+	if _, err := wait(); err != nil {
+		t.Fatalf("ack of the announcement: %v", err)
 	}
 }
 

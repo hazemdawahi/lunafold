@@ -1,5 +1,6 @@
-// Package secrets implements contract.SecretStore: the macOS Keychain on the laptop (config.md §2)
-// and a root-only file store on the machine (machine.md §1.2). Values are never logged.
+// Package secrets implements contract.SecretStore: the macOS Keychain on a Mac, a file only the
+// owner may read on a Linux laptop (config.md §2), and a root-only file store on the machine
+// (machine.md §1.2). Values are never logged.
 package secrets
 
 import (
@@ -8,7 +9,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/zalando/go-keyring"
 
@@ -102,10 +105,71 @@ func ValidateDeviceToken(v string) error {
 	return nil
 }
 
-// FileStore keeps secrets as files named after the account in a root-only directory
-// (/data/state on the machine): directory 0700, files 0600.
+// Default is a laptop's device token store (config.md §2): the login Keychain on macOS; on Linux
+// the file device-token in dir (~/.lunafold/secrets), which only the owner may read (D-189; the
+// system keyring comes later).
+func Default(dir string) contract.SecretStore {
+	if runtime.GOOS == "darwin" {
+		return NewKeychain()
+	}
+	return FileStore{Dir: dir, Private: true}
+}
+
+// Where names the place of s's device token for messages: the file of a FileStore, else the
+// Keychain.
+func Where(s contract.SecretStore) string {
+	if f, ok := s.(FileStore); ok {
+		return filepath.Join(f.Dir, string(contract.KeychainDeviceToken))
+	}
+	return "the Keychain"
+}
+
+// FileStore keeps secrets as files named after the account in a directory of mode 0700, files
+// 0600: /data/state on the machine, ~/.lunafold/secrets on a Linux laptop.
 type FileStore struct {
 	Dir string
+	// Private refuses to read a file that another user could open, or one in such a folder, as ssh
+	// does with its keys (the Linux laptop, D-189).
+	Private bool
+}
+
+// ExposedError: the token file, or its folder, could be opened by another user. Such a token
+// counts as leaked: a chmod does not undo a copy (D-189).
+type ExposedError struct {
+	Path string
+	Why  string
+}
+
+func (e *ExposedError) Error() string {
+	return "secrets: " + e.Path + " " + e.Why + ": treat the device token as leaked. Revoke this device in Lunafold (Devices), " +
+		"then set this computer up again; the new token is written with mode 0600"
+}
+
+// checkPrivate refuses dir and file unless each is the owner's, not a link, and opens for no one
+// else.
+func checkPrivate(dir, file string) error {
+	for _, p := range []string{dir, file} {
+		st, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		why := ""
+		sys, _ := st.Sys().(*syscall.Stat_t)
+		switch {
+		case st.Mode()&os.ModeSymlink != 0:
+			why = "is a symbolic link"
+		case (p == dir) != st.IsDir() || p == file && !st.Mode().IsRegular():
+			why = "is not a regular file and folder"
+		case sys == nil || int(sys.Uid) != os.Getuid():
+			why = "belongs to another user"
+		case st.Mode().Perm()&0o077 != 0:
+			why = fmt.Sprintf("can be opened by other users (mode %04o)", st.Mode().Perm())
+		}
+		if why != "" {
+			return &ExposedError{Path: p, Why: why}
+		}
+	}
+	return nil
 }
 
 func (f FileStore) path(a contract.KeychainAccount) (string, error) {
@@ -119,6 +183,13 @@ func (f FileStore) Get(_ context.Context, a contract.KeychainAccount) (string, e
 	p, err := f.path(a)
 	if err != nil {
 		return "", err
+	}
+	if f.Private {
+		if err := checkPrivate(f.Dir, p); errors.Is(err, os.ErrNotExist) {
+			return "", contract.ErrSecretNotFound
+		} else if err != nil {
+			return "", err
+		}
 	}
 	data, err := os.ReadFile(p)
 	if errors.Is(err, os.ErrNotExist) {

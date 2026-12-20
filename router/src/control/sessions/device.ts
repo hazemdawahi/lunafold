@@ -364,6 +364,8 @@ export function onRenew(ss: Sessions, c: Conn, m: Record<string, unknown>, at: n
     }
     if (l.status === "granted") activate(ss, s!, c, at);
     l.expiresAt = at + DEFAULTS.leaseTtlMs;
+    // D-185: until presence.awake or a hello, a renew does not move a sleeping laptop's lease past its sleep deadline.
+    if (c.device.sleepDeadline != null) l.expiresAt = Math.min(l.expiresAt, c.device.sleepDeadline);
     ss.store.save(s!);
     out.push({ sessionId: id, epoch, ok: true, expiresAt: l.expiresAt });
   }
@@ -541,11 +543,32 @@ export function onSocketClosed(ss: Sessions, d: StoredDevice, at: number): void 
   }
 }
 
-/** `presence.sleeping` (CR-30): open inputs of the device's sessions close. */
+/** SIGKILL follows SIGTERM by 2 s when a device stops its agent (handoff.md §2.1 R3). */
+const AGENT_KILL_GRACE_MS = 2000;
+
+/**
+ * D-185: when the leases of a laptop that announced its sleep at `at` end: the budget it announced (at most
+ * `sleepFlushBudgetMs`), or its agent's longest stop when that is longer (the cancel, the exit, SIGKILL 2 s after
+ * SIGTERM; the device sends its release only once the agent is gone), plus `sleepReleaseGraceMs`.
+ */
+export function sleepDeadline(at: number, flushBudgetMs: unknown): number {
+  const announced = typeof flushBudgetMs === "number" && Number.isSafeInteger(flushBudgetMs) && flushBudgetMs >= 0 ? flushBudgetMs : DEFAULTS.sleepFlushBudgetMs;
+  const agentStop = DEFAULTS.acpCancelWaitMs + DEFAULTS.agentExitWaitMs + AGENT_KILL_GRACE_MS;
+  return at + Math.max(Math.min(announced, DEFAULTS.sleepFlushBudgetMs), agentStop) + DEFAULTS.sleepReleaseGraceMs;
+}
+
+/**
+ * `presence.sleeping` (CR-30): open inputs of the device's sessions close. A laptop's leases end at its
+ * `sleepDeadline` at the latest (D-185, modes.md §5.5).
+ */
 export function onSleeping(ss: Sessions, d: StoredDevice, at: number): boolean {
   let busy = false;
   for (const s of ss.store.list()) {
     if (s.lease?.holderDeviceId !== d.deviceId) continue;
+    if (d.sleepDeadline != null && s.lease.expiresAt > d.sleepDeadline) {
+      s.lease.expiresAt = d.sleepDeadline;
+      ss.store.save(s);
+    }
     if (ss.busy(s)) busy = true;
     if (s.permissions.length + s.elicitations.length > 0) {
       ss.closeInputs(s);

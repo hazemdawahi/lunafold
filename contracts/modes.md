@@ -23,7 +23,13 @@ in handoff.md. Timers and limits are config.md §9 names (§10 lists the ones us
   `wsCloseGraceMs` unless it reconnects (stream.md §3).
 - **awake** (laptops): `false` after `presence.sleeping`, `true` after `hello` or `presence.awake`. A laptop sends
   `presence.awake` only after a full wake (display on or user activity, not a maintenance/dark wake; the detection API
-  is an open question, DECISIONS.md); during a dark wake it may sync but does not claim presence (CR-36).
+  is an open question, DECISIONS.md); during a dark wake it may sync but does not claim presence (CR-36). Linux has no
+  dark wake: logind's `PrepareForSleep(false)` is a full wake (D-184). A Linux computer's freeze watch reads the
+  monotonic, boot and wall clocks every second; a tick `freezeDetectMs` late, or a boot or wall clock that ran that much
+  further than the monotonic one, is a wake nobody announced (D-186): the device closes its socket, which is dead after
+  such a pause, suspends its leases and reconnects at once. It cannot see a pause after which none of the three clocks
+  moved, which WSL 2 can do: the dead socket ends the stale leases then (§5.5), and until it does the agent on the woken
+  computer can go on for seconds beside the server, its edits committed as ordinary edits.
 - **Instances** (CR-4): every daemon/runner process start sends a new `hello.instanceId`. The router records the
   instance of the connection that acked each grant. A `hello` from a new instance of a device ends that device's leases
   held by any other instance with the expiry actions of §5.5 (the old process is gone or a duplicate). The newest
@@ -305,6 +311,13 @@ router grants it again at once (new epoch).
   cancelled (`by: router`), set `pendingContinuation = {needed: true, reason: lease_expired, turnState: mid_turn |
   awaiting_permission, turnId, cutAt: now, fromDeviceId}`; `resumeFrom` = current heads; send `lease.lost {reason:
   expired}` if the device is connected; evaluate §4.
+- **Announced sleep** (D-185): `presence.sleeping` from a laptop lowers `expiresAt` of each of its leases to
+  `receivedAt + max(min(flushBudgetMs, sleepFlushBudgetMs), acpCancelWaitMs + agentExitWaitMs + 2000) +
+  sleepReleaseGraceMs`, the laptop's sleep deadline. Until `presence.awake` or a `hello` from it, a renew is answered
+  `ok` but sets `expiresAt` to no later than that deadline. A machine's `presence.sleeping` changes no lease. Expiry
+  then follows the bullet above. The laptop sends no release while its agent runs, and under a sleep budget shorter
+  than the agent's stop it kills the agent at the flush deadline rather than let the sleep freeze it mid-stop
+  (handoff.md §2.1), so no agent the daemon runs is left to run on after the wake.
 - **Self-fence** (device): `fenceAt = sentAt + leaseTtlMs − selfFenceMarginMs`, where `sentAt` is when the device sent the
   latest renew (or grant ack) that the router answered `ok`. Deadlines use a clock that keeps running during system sleep
   (wall clock, with the monotonic clock as a sanity check: fence if either says the deadline passed). At `fenceAt` the
@@ -313,7 +326,7 @@ router grants it again at once (new epoch).
   commits space changes, a device fences every lease whose `fenceAt` passed, and a commit never carries a path under
   the cwd of a lease whose loss `Syncer.OnLeaseLost` has not handled yet: a process stopped past `fenceAt` (SIGSTOP, a
   paused VM) wakes with its uploads long due, and its late edits must become conflict copies (state.md §8.2).
-- After `did-wake` or any reconnect, a device treats all its leases as suspended until `welcome.leases` (or an `ok` renew
+- After `did-wake`, a wake found afterwards (§2) or any reconnect, a device treats all its leases as suspended until `welcome.leases` (or an `ok` renew
   sent after the wake or reconnect; one sent before answers for a time before it) confirms them; leases missing from
   `welcome.leases` are lost (handoff.md §9). A listed lease whose `expiresAt` is at most `selfFenceMarginMs` after
   the welcome's `serverTime` has reached its `fenceAt`: the welcome does not confirm it, the device self-fences it at
@@ -477,7 +490,7 @@ change to `auto` moves no session the machine has run, so it stops no running re
 
 `deviceHeartbeatIntervalMs`, `offlineAfterMs`, `wsCloseGraceMs`, `presenceCheckIntervalMs`, `leaseTtlMs`,
 `leaseRenewIntervalMs`, `selfFenceMarginMs`, `leaseGrantAckTimeoutMs`, `leaseIdleReleaseMs`, `revokeDeadlineMs`,
-`sleepFlushBudgetMs`, `handoffSyncStallMs`, `resumeRetryCount`, `resumeRetryDelayMs`, `machineStartTimeoutMs`,
+`sleepFlushBudgetMs`, `sleepReleaseGraceMs`, `freezeDetectMs`, `handoffSyncStallMs`, `resumeRetryCount`, `resumeRetryDelayMs`, `machineStartTimeoutMs`,
 `machineStartRetryDelaysMs`, `machineSetupTimeoutMs`, `idleExitS`, `promptQueueMax`, `promptMaxBytes`,
 `promptDeliveryAckTimeoutMs`,
 `awaitingInputMaxS`, `turnMaxDurationS`, `machineDailyRunMaxS`, `apiSpendDailyMaxUsd`, `machineSpaceMaxPercent`.

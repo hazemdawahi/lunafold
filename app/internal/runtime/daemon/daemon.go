@@ -23,6 +23,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
 )
 
@@ -41,8 +42,8 @@ type Options struct {
 	// Logger defaults to JSON lines in Paths.LogFile at config.json's logLevel.
 	Logger     *slog.Logger
 	HTTPClient *http.Client
-	// StartPower starts the OS power source (power.StartIOKit); nil starts none.
-	StartPower func(h *power.Hub, budget time.Duration, log *slog.Logger) error
+	// StartPower starts the OS power source (power.Start) with sleepFlushBudgetMs; nil starts none.
+	StartPower func(h *power.Hub, budget time.Duration, log *slog.Logger) (power.Source, error)
 	// TestHooks enables the control routes that simulate sleep, wake and network loss
 	// (LUNAFOLD_TEST_HOOKS=1, test-only).
 	TestHooks bool
@@ -54,6 +55,9 @@ type Options struct {
 	Env    []string
 	Timing engine.Timing
 	TuneWS func(*wsclient.Config)
+	// SpaceFS tells why a linked folder is not synced, "" when it is (D-190); nil: this system's
+	// mount table (Linux), none on macOS.
+	SpaceFS func(path string) string
 }
 
 // Daemon is one running laptop daemon.
@@ -77,6 +81,7 @@ type Daemon struct {
 	cmu     sync.Mutex
 	cfgMod  time.Time
 	cfgSize int64
+	refused map[string]string // spaceId → why its folder is not synced (D-190)
 }
 
 // ErrNotSetUp means config.json is missing.
@@ -91,6 +96,11 @@ func Run(ctx context.Context, opts Options) error {
 	if err := opts.Paths.EnsureDirs(); err != nil {
 		return err
 	}
+	release, err := lockDaemon(opts.Paths.Lock)
+	if err != nil {
+		return err
+	}
+	defer release()
 	cfg, warns, err := config.Load(opts.Paths.ConfigFile)
 	if err != nil {
 		return err
@@ -107,10 +117,11 @@ func Run(ctx context.Context, opts Options) error {
 	for _, w := range warns {
 		d.log.Warn("config warning", "warning", w)
 	}
+	d.checkSpaces(cfg.Spaces)
 	token, err := opts.Secrets.Get(ctx, contract.KeychainDeviceToken)
 	if err != nil {
 		if errors.Is(err, contract.ErrSecretNotFound) {
-			return errors.New("no device token in the Keychain: run `lunafold keychain set device-token`")
+			return fmt.Errorf("no device token in %s: run `lunafold keychain set device-token`", secrets.Where(opts.Secrets))
 		}
 		return err
 	}
@@ -139,13 +150,34 @@ func (d *Daemon) build() error {
 	if o.TestHooks {
 		d.netSwitch, httpClient = newTestNet(o.HTTPClient)
 	}
+	// The power source starts before the stack: it decides sleep_events and the sleep budget
+	// (D-184, D-186). An event before the engine subscribed delays nothing. Under test hooks only
+	// POST /v1/test/power moves the test laptop, never the real computer's sleep, and the laptop
+	// claims sleep_events as a Mac does.
+	d.Hub = power.NewHub(clock)
+	timing, announces := o.Timing, o.TestHooks
+	if o.StartPower != nil && !o.TestHooks {
+		src, err := o.StartPower(d.Hub, d.sleepBudget(), d.log.With("component", "power"))
+		if err != nil {
+			d.log.Warn("power events unavailable", "error", err.Error())
+		}
+		d.log.Info("power source", "source", src.Name, "sleepEvents", src.Announces, "budgetMs", src.Budget.Milliseconds())
+		announces = src.Announces
+		if src.Announces && src.Budget > 0 && timing.SleepBudget <= 0 {
+			timing.SleepBudget = src.Budget // a stop keeps sleepFlushBudgetMs (serve)
+		}
+	}
+	caps := []contract.Capability{contract.CapabilityACP, contract.CapabilityTUIHooks, contract.CapabilityWrapper}
+	if announces {
+		caps = append(caps, contract.CapabilitySleepEvents)
+	}
+	caps = append(caps, contract.CapabilityAgentMode)
 	n, err := node.New(node.Config{Role: contract.DeviceLaptop, Version: o.Version, RouterURL: c.RouterURL, Components: o.Components,
 		DeviceID: c.DeviceID, Token: d.currentToken, OnUnauthorized: d.reloadToken, Secrets: []string{d.token},
 		StateDir: o.Paths.StateDir, AgentLogDir: filepath.Join(o.Paths.LogDir, "agents"), Executable: exe, ConfigDir: cfgDir,
-		Profile: d.profile(), Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityTUIHooks,
-			contract.CapabilityWrapper, contract.CapabilitySleepEvents, contract.CapabilityAgentMode},
+		Profile: d.profile(), Capabilities: caps,
 		Spaces: d.spaces, RemoteModes: config.RemoteModes(c), Overrides: overrides(c), Clock: clock, Logger: d.log,
-		HTTPClient: httpClient, Timing: o.Timing, TuneWS: o.TuneWS})
+		HTTPClient: httpClient, Timing: timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
 	}
@@ -153,7 +185,6 @@ func (d *Daemon) build() error {
 		return fmt.Errorf("daemon: %w", err)
 	}
 	d.Node = n
-	d.Hub = power.NewHub(clock)
 	n.Engine.AttachPower(d.Hub)
 	d.watch = newBroadcaster()
 	n.Engine.OnStatusChange(d.watch.notify)
@@ -191,12 +222,6 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	go func() { srvDone <- srv.Serve(runCtx, ln) }()
 	nodeDone := make(chan error, 1)
 	go func() { nodeDone <- d.Node.Run(runCtx) }()
-	// Under test hooks only POST /v1/test/power moves the test laptop, never the real Mac's sleep.
-	if d.opts.StartPower != nil && !d.opts.TestHooks {
-		if err := d.opts.StartPower(d.Hub, d.sleepBudget(), d.log.With("component", "power")); err != nil {
-			d.log.Warn("power events unavailable", "error", err.Error())
-		}
-	}
 	if err := d.Node.StartSync(runCtx); err != nil {
 		d.log.Error("sync did not start", "code", string(contract.CodeOf(err)))
 	}
@@ -258,12 +283,18 @@ func (d *Daemon) reloadToken(ctx context.Context) bool {
 }
 
 // spaces are config.json's spaces, re-read when the file changed (`lunafold spaces allow-secret`
-// edits neverSyncOverrides while the daemon runs).
+// edits neverSyncOverrides while the daemon runs), less those on a refused file system (D-190).
 func (d *Daemon) spaces() []contract.LocalSpace {
 	d.reloadSpaces()
 	d.cmu.Lock()
 	defer d.cmu.Unlock()
-	return append([]contract.LocalSpace(nil), d.cfg.Spaces...)
+	out := make([]contract.LocalSpace, 0, len(d.cfg.Spaces))
+	for _, s := range d.cfg.Spaces {
+		if d.refused[s.SpaceID] == "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (d *Daemon) reloadSpaces() {
@@ -284,6 +315,7 @@ func (d *Daemon) reloadSpaces() {
 		d.log.Warn("config.json changed but is invalid; keeping the previous spaces", "error", err.Error())
 		return
 	}
+	d.checkSpaces(cfg.Spaces)
 	d.cmu.Lock()
 	d.cfg.Spaces = cfg.Spaces
 	d.cmu.Unlock()

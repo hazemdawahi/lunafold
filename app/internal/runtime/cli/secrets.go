@@ -29,7 +29,7 @@ func runKeychain(ctx context.Context, e *Env, args []string) error {
 	if err := e.Secrets.Set(ctx, contract.KeychainDeviceToken, v); err != nil {
 		return err
 	}
-	e.printf("device token saved in the Keychain\n")
+	e.printf("device token saved in %s\n", secrets.Where(e.Secrets))
 	return nil
 }
 

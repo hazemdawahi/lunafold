@@ -10,6 +10,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
 )
 
 func checksByID(cs []contract.DoctorCheck) map[string]contract.DoctorCheck {
@@ -47,6 +48,35 @@ func TestDoctorReportsEveryProblem(t *testing.T) {
 		if strings.Contains(c.Message, "lfd_") {
 			t.Fatalf("doctor printed a token: %s", c.Message)
 		}
+	}
+}
+
+// On a Linux computer the token is a file (D-189): doctor names it, and a file another user could
+// open is a leaked token whose fix is to revoke the device, not chmod or a new copy of the same
+// token (review R6).
+func TestDoctorNamesTheTokenFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "secrets")
+	store := secrets.FileStore{Dir: dir, Private: true}
+	file := filepath.Join(dir, string(contract.KeychainDeviceToken))
+	check := func() contract.DoctorCheck {
+		t.Helper()
+		in := DoctorInput{Secrets: store, Adapter: fakes.NewAdapter(), Probes: DoctorProbes{Command: func(context.Context, string, ...string) (string, error) { return "v22.22.0", nil }}}
+		return checksByID(Doctor(context.Background(), in))["keychain"]
+	}
+	if c := check(); c.OK || !strings.Contains(c.Message, file) || c.Fix == nil || *c.Fix != "lunafold keychain set device-token" {
+		t.Fatalf("no token file: %+v", c)
+	}
+	if err := store.Set(context.Background(), contract.KeychainDeviceToken, "lfd_FAKE-doctor-token"); err != nil {
+		t.Fatal(err)
+	}
+	if c := check(); !c.OK || !strings.Contains(c.Message, file) {
+		t.Fatalf("a private token file: %+v", c)
+	}
+	if err := os.Chmod(file, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c := check(); c.OK || c.Severity != "error" || !strings.Contains(c.Message, "leaked") || c.Fix == nil || !strings.HasPrefix(*c.Fix, "revoke this device") {
+		t.Fatalf("a token file others can read: %+v", c)
 	}
 }
 

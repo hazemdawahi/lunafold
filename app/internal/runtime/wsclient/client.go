@@ -114,7 +114,10 @@ type Client struct {
 	sem       chan struct{}
 }
 
-var _ contract.RouterClient = (*Client)(nil)
+var (
+	_ contract.RouterClient = (*Client)(nil)
+	_ contract.Announcer    = (*Client)(nil)
+)
 
 // New returns a Client; call Run to connect.
 func New(cfg Config) *Client {
@@ -259,6 +262,19 @@ func (c *Client) Call(ctx context.Context, msg contract.Message) (json.RawMessag
 		return nil, unavailable("router not connected")
 	}
 	return cur.call(ctx, msg)
+}
+
+// Announce implements contract.Announcer: msg takes no in-flight slot, and every frame asked for
+// after Announce returned is written after it (presence.sleeping, D-185).
+func (c *Client) Announce(ctx context.Context, msg contract.Message) (func() (json.RawMessage, error), error) {
+	c.mu.Lock()
+	cur := c.cur
+	ready := c.state == contract.ConnReady
+	c.mu.Unlock()
+	if cur == nil || !ready {
+		return nil, unavailable("router not connected")
+	}
+	return cur.send(ctx, msg, true)
 }
 
 // Send sends a message without id; unavailable while offline.

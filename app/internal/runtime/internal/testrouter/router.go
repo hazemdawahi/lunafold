@@ -16,6 +16,7 @@ type Router struct {
 	mu        sync.Mutex
 	respond   func(msg contract.Message) (any, error)
 	sent      []contract.Message
+	announced []contract.Message
 	handlers  map[string]contract.MessageHandler
 	state     contract.ConnState
 	welcome   *contract.DeviceWelcomeMsg
@@ -24,7 +25,10 @@ type Router struct {
 	notify    chan struct{}
 }
 
-var _ contract.RouterClient = (*Router)(nil)
+var (
+	_ contract.RouterClient = (*Router)(nil)
+	_ contract.Announcer    = (*Router)(nil)
+)
 
 // New returns a ready router whose calls are acked without result.
 func New() *Router {
@@ -76,6 +80,23 @@ func (r *Router) Call(ctx context.Context, msg contract.Message) (json.RawMessag
 		return raw, nil
 	}
 	return contract.Marshal(res)
+}
+
+// Announce implements contract.Announcer: msg is recorded before Announce returns, so it comes
+// before every message sent after that; Announced lists such messages.
+func (r *Router) Announce(ctx context.Context, msg contract.Message) (func() (json.RawMessage, error), error) {
+	r.mu.Lock()
+	r.announced = append(r.announced, msg)
+	r.mu.Unlock()
+	raw, err := r.Call(ctx, msg)
+	return func() (json.RawMessage, error) { return raw, err }, nil
+}
+
+// Announced lists the messages sent through Announce.
+func (r *Router) Announced() []contract.Message {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]contract.Message(nil), r.announced...)
 }
 
 // Send implements contract.RouterClient.

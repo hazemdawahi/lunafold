@@ -13,9 +13,12 @@ type Paths struct {
 	ConfigFile string // config.json (0600)
 	RunDir     string // run/ (0700)
 	Socket     string // run/daemon.sock
+	Lock       string // run/daemon.lock: held by the running daemon (D-187)
 	StateDir   string // state/ (0700)
 	LogDir     string // logs/
 	LogFile    string // logs/daemon.log
+	OutLog     string // logs/daemon.out.log: output of a daemon `lunafold daemon start` started itself
+	SecretsDir string // secrets/ (0700): the device token on Linux (D-189)
 }
 
 // PathsIn returns the layout under root.
@@ -25,9 +28,12 @@ func PathsIn(root string) Paths {
 		ConfigFile: filepath.Join(root, "config.json"),
 		RunDir:     filepath.Join(root, "run"),
 		Socket:     filepath.Join(root, "run", "daemon.sock"),
+		Lock:       filepath.Join(root, "run", "daemon.lock"),
 		StateDir:   filepath.Join(root, "state"),
 		LogDir:     filepath.Join(root, "logs"),
 		LogFile:    filepath.Join(root, "logs", "daemon.log"),
+		OutLog:     filepath.Join(root, "logs", "daemon.out.log"),
+		SecretsDir: filepath.Join(root, "secrets"),
 	}
 }
 

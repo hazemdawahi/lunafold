@@ -69,6 +69,15 @@ var (
 	activeMu sync.Mutex
 )
 
+// Start starts the IOKit source: macOS announces every sleep, and the budget is the whole
+// sleepFlushBudgetMs.
+func Start(h *Hub, budget time.Duration, log *slog.Logger) (Source, error) {
+	if err := StartIOKit(h, budget, log); err != nil {
+		return Source{Name: "none"}, err
+	}
+	return Source{Name: "iokit", Announces: true, Budget: budget}, nil
+}
+
 // StartIOKit registers for system power notifications (one per process). will-sleep is answered
 // with IOAllowPowerChange once every subscriber allowed it or budget passed; a wake is a full
 // wake (did_wake) when the main display is on, else dark_wake until the display comes on.

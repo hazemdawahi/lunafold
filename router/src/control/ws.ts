@@ -20,6 +20,7 @@ import {
   onRelease,
   onRenew,
   onSleeping,
+  sleepDeadline,
   onSocketClosed,
   onState,
   type Conn,
@@ -219,6 +220,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
           return;
         }
         d.awake = false;
+        d.sleepDeadline = sleepDeadline(at, m["flushBudgetMs"]);
         app.devices.save(d);
         const busy = onSleeping(ss, d, at);
         // modes.md §8: in auto mode a busy laptop going to sleep pre-starts the machine.
@@ -232,6 +234,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       app.run(() => {
         if (d.kind === "laptop") {
           d.awake = true;
+          d.sleepDeadline = null;
           d.lastSeenAt = at;
           app.devices.save(d);
           ss.evaluateAll(at);
@@ -305,6 +308,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     }
     d.instanceId = instanceId;
     d.awake = true;
+    d.sleepDeadline = null;
     d.closedAt = null;
     d.lastSeenAt = at;
     app.devices.save(d);

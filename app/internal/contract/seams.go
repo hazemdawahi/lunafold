@@ -546,6 +546,16 @@ type RouterClient interface {
 	OnState(fn func(ConnState)) (cancel func())
 }
 
+// Announcer is a RouterClient that can write one request ahead of everything else: outside the
+// WsMaxInFlight limit, before any frame asked for after Announce returns (only a frame being
+// written at that moment goes first), without holding the caller for the network. wait returns the
+// ack as Call does. A laptop sends presence.sleeping and presence.awake this way: the network may be
+// gone a moment after a sleep is announced, and the router's sleep deadline needs only that frame
+// (handoff.md §3, D-185).
+type Announcer interface {
+	Announce(ctx context.Context, msg Message) (wait func() (json.RawMessage, error), err error)
+}
+
 // CallResult calls msg and decodes the ack result into R.
 func CallResult[R any](ctx context.Context, c RouterClient, msg Message) (R, error) {
 	var r R
@@ -580,13 +590,18 @@ const (
 )
 
 // PowerEvent is one power transition. Allow is nil for PowerDidWake and safe to call twice.
+// Unannounced marks a PowerDidWake that no system event announced: Linux's freeze watch found
+// that the computer did not run for FreezeDetectMs (D-186). The socket is dead after such a
+// pause, so the device closes it before it reconnects.
 type PowerEvent struct {
-	Kind  PowerEventKind
-	At    time.Time
-	Allow func()
+	Kind        PowerEventKind
+	At          time.Time
+	Allow       func()
+	Unannounced bool
 }
 
-// PowerEvents delivers power transitions (IOKit on macOS; nothing on the machine).
+// PowerEvents delivers power transitions (IOKit on macOS; logind and the freeze watch on Linux;
+// nothing on the machine).
 type PowerEvents interface {
 	Subscribe(fn func(PowerEvent)) (cancel func())
 }

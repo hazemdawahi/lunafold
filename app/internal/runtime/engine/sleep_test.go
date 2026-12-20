@@ -1,0 +1,268 @@
+package engine
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
+)
+
+// linuxBudget is the sleep budget under logind's default limit of 5 s (D-184).
+const linuxBudget = 4500 * time.Millisecond
+
+// slowStopper makes every agent of h hold its prompt until session/cancel, then answer it
+// cancelAfter later on the fake clock (never when negative). exitOnClose: the agent ends when its
+// stdin closes; otherwise only SIGKILL ends it.
+func slowStopper(h *harness, cancelAfter time.Duration, exitOnClose bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.script = func(p *fakes.Process) {
+		s := &scripted{p: p}
+		var mu sync.Mutex
+		var prompt json.RawMessage
+		handle := basic(func(_ *scripted, m rpcIn) {
+			mu.Lock()
+			prompt = m.ID
+			mu.Unlock()
+		})
+		go func() {
+			r := bufio.NewReader(p.AgentIn())
+			for {
+				line, err := r.ReadBytes('\n')
+				var m rpcIn
+				if len(line) > 0 && json.Unmarshal(line, &m) == nil && m.Method != "" {
+					if m.Method == "session/cancel" && cancelAfter >= 0 {
+						go func() {
+							t := h.clk.NewTimer(cancelAfter)
+							<-t.C()
+							mu.Lock()
+							id := prompt
+							mu.Unlock()
+							s.reply(id, map[string]any{"stopReason": "cancelled"})
+						}()
+					}
+					go handle(s, m)
+				}
+				if err != nil {
+					if exitOnClose {
+						p.Exit(nil)
+					}
+					return
+				}
+			}
+		}()
+	}
+}
+
+// agentExited tells whether the first agent has exited; the fake clock does not move meanwhile.
+func (h *harness) agentExited() bool {
+	select {
+	case <-waitDone(h.proc(0)):
+		return true
+	case <-time.After(20 * time.Millisecond):
+		return false
+	}
+}
+
+// A sleep with logind's budget of 4.5 s and an agent that answers the cancel after 2.4 s, which the
+// contract allows (R1 of the review): presence.sleeping goes out first, through Announce, and
+// lease.release only once the agent is gone. Half the budget (2.25 s) used to send it while the
+// agent still ran, so the next holder started beside it (D-185).
+func TestSleepAnnouncesFirstAndReleasesOnceTheAgentIsGone(t *testing.T) {
+	h := newHarness(t)
+	slowStopper(h, 2400*time.Millisecond, true)
+	var running atomic.Int32
+	h.on("lease.release", func(contract.Message) (any, error) {
+		if !h.agentExited() {
+			running.Add(1)
+		}
+		return nil, nil
+	})
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "work")
+	h.waitFor("turn", func([]contract.Message) bool { return h.running(sidA) })
+	before := len(h.r.Sent())
+	start := h.clk.Now()
+	slept := make(chan struct{})
+	go func() {
+		h.e.Sleep(contract.ContinuationSleep, "system_sleep", linuxBudget)
+		close(slept)
+	}()
+	h.waitFor("presence.sleeping", func([]contract.Message) bool { return countType[*contract.PresenceSleepingMsg](h) == 1 })
+	if a := h.r.Announced(); len(a) != 1 || a[0].MsgType() != "presence.sleeping" {
+		t.Fatalf("presence.sleeping not written ahead of the releases: announced %v", a)
+	}
+	for _, m := range h.r.Sent()[before:] {
+		if _, ok := m.(*contract.PresenceSleepingMsg); ok {
+			break
+		}
+		switch m.(type) {
+		case *contract.LeaseReleaseMsg, *contract.SessionEventsMsg, *contract.LeaseRenewMsg, *contract.SessionRegisterMsg:
+			t.Fatalf("%s sent before presence.sleeping", m.MsgType())
+		}
+	}
+	h.advanceWithin("release", start, 100*time.Millisecond, 2400*time.Millisecond, linuxBudget, func() bool { return len(h.releases(sidA)) > 0 })
+	if running.Load() != 0 {
+		t.Fatal("lease.release sent while the agent was still running")
+	}
+	if c := h.releases(sidA)[0].Continuation; !c.Needed || c.Reason != contract.ContinuationSleep {
+		t.Fatalf("continuation %+v", c)
+	}
+	h.advance(time.Second, 100*time.Millisecond)
+	select {
+	case <-slept:
+	case <-time.After(waitMax):
+		t.Fatal("Sleep did not return")
+	}
+}
+
+// An agent that ignores the cancel and its closed input would outlast logind's budget, and the
+// computer sleeps when the budget ends: the sleep would freeze the agent mid-stop, to run on after
+// the wake beside the next holder (or beside a release sent once a failed suspend reconnects). It
+// is killed at the flush deadline, 2 s before the budget ends, and lease.release goes out only
+// after it is gone (D-185).
+func TestSleepKillsAnAgentThatWouldOutlastTheBudget(t *testing.T) {
+	h := newHarness(t)
+	slowStopper(h, -1, false)
+	var running atomic.Int32
+	h.on("lease.release", func(contract.Message) (any, error) {
+		if !h.agentExited() {
+			running.Add(1)
+		}
+		return nil, nil
+	})
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "work")
+	h.waitFor("turn", func([]contract.Message) bool { return h.running(sidA) })
+	start := h.clk.Now()
+	slept := make(chan struct{})
+	go func() {
+		h.e.Sleep(contract.ContinuationSleep, "system_sleep", linuxBudget)
+		close(slept)
+	}()
+	h.waitFor("presence.sleeping", func([]contract.Message) bool { return countType[*contract.PresenceSleepingMsg](h) == 1 })
+	exited := waitDone(h.proc(0))
+	h.advanceWithin("agent killed", start, 100*time.Millisecond, linuxBudget-2*time.Second, linuxBudget, func() bool {
+		select {
+		case <-exited:
+			return true
+		default:
+			return false
+		}
+	})
+	if !slices.Contains(h.proc(0).Signals(), os.Signal(os.Kill)) {
+		t.Fatalf("the agent ended without SIGKILL: %v", h.proc(0).Signals())
+	}
+	h.advance(linuxBudget, 100*time.Millisecond)
+	select {
+	case <-slept:
+	case <-time.After(waitMax):
+		t.Fatal("Sleep did not return at the end of its budget")
+	}
+	if n := len(h.releases(sidA)); n != 1 || running.Load() != 0 {
+		t.Fatalf("%d lease.release, %d of them while the agent ran", n, running.Load())
+	}
+	if _, held := h.leases.Held(sidA); held {
+		t.Fatal("lease still held here")
+	}
+}
+
+// A wake the freeze watch found (D-186) closes the socket before the wake's reconnect: it is dead
+// after such a pause. presence.awake is written ahead of the renew (D-185).
+func TestUnannouncedWakeClosesTheSocketFirst(t *testing.T) {
+	online := &onlineLog{}
+	h := newHarness(t, func(d *Deps) { d.SetOnline = online.set })
+	hub := power.NewHub(h.clk)
+	cancel := h.e.AttachPower(hub)
+	defer cancel()
+	h.ready(sidA, 2)
+	hub.DispatchUnannouncedWake()
+	h.waitFor("reconnect", func([]contract.Message) bool { return len(online.list()) == 2 })
+	if got := online.list(); !slices.Equal(got, []bool{false, true}) {
+		t.Fatalf("SetOnline calls %v, want [false true]", got)
+	}
+	hub.Dispatch(contract.PowerDidWake, 0)
+	h.waitFor("announced wake", func([]contract.Message) bool { return len(online.list()) == 3 })
+	if got := online.list(); got[2] != true {
+		t.Fatalf("an announced wake closed the socket: %v", got)
+	}
+}
+
+// A suspend that fails right after the sleep was allowed sends its wake at once (logind's
+// PrepareForSleep(false)): the socket is closed before the sleep is allowed, so the wake's
+// reconnect is the last word and the device stays online.
+func TestAFailedSuspendEndsOnline(t *testing.T) {
+	var mu sync.Mutex
+	var calls []bool
+	blocked, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h := newHarness(t, func(d *Deps) {
+		d.SetOnline = func(on bool) {
+			if !on {
+				once.Do(func() { close(blocked); <-release })
+			}
+			mu.Lock()
+			calls = append(calls, on)
+			mu.Unlock()
+		}
+	})
+	hub := power.NewHub(h.clk)
+	cancel := h.e.AttachPower(hub)
+	defer cancel()
+	h.ready(sidA, 2)
+	allowed := hub.Dispatch(contract.PowerWillSleep, linuxBudget)
+	<-blocked // the socket is being closed
+	select {
+	case <-allowed:
+		// The sleep was allowed with the socket still open: the failed suspend's wake comes now.
+		hub.Dispatch(contract.PowerDidWake, 0)
+		h.waitFor("the wake's reconnect", func([]contract.Message) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Contains(calls, true)
+		})
+		close(release)
+	case <-time.After(200 * time.Millisecond): // not allowed while the socket is still open
+		close(release)
+		<-allowed
+		hub.Dispatch(contract.PowerDidWake, 0)
+	}
+	h.waitFor("the wake's reconnect", func([]contract.Message) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(calls) == 2
+	})
+	settle()
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(calls, []bool{false, true}) {
+		t.Fatalf("SetOnline calls %v: the device ends offline", calls)
+	}
+}
+
+// After a wake presence.awake goes out before the renew, so the router lifts the deadline of the
+// announced sleep before it renews (D-185).
+func TestWakeAnnouncesAwakeBeforeTheRenew(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	before := len(h.r.Sent())
+	h.e.Wake(true)
+	if a := h.r.Announced(); len(a) != 1 || a[0].MsgType() != "presence.awake" {
+		t.Fatalf("presence.awake not written ahead: announced %v", a)
+	}
+	h.waitFor("renew", func([]contract.Message) bool { return countType[*contract.LeaseRenewMsg](h) > 0 })
+	sent := h.r.Sent()[before:]
+	awake := slices.IndexFunc(sent, func(m contract.Message) bool { _, ok := m.(*contract.PresenceAwakeMsg); return ok })
+	renew := slices.IndexFunc(sent, func(m contract.Message) bool { _, ok := m.(*contract.LeaseRenewMsg); return ok })
+	if awake < 0 || renew >= 0 && renew < awake {
+		t.Fatalf("presence.awake at %d, first renew at %d", awake, renew)
+	}
+}

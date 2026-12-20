@@ -1,5 +1,5 @@
-// Package power delivers system power transitions (contract.PowerEvents): IOKit on macOS, none on
-// Linux, and Dispatch for the test-only control routes.
+// Package power delivers system power transitions (contract.PowerEvents): IOKit on macOS, logind
+// and the freeze watch on Linux (D-184, D-186), and Dispatch for the test-only control routes.
 package power
 
 import (
@@ -13,9 +13,11 @@ import (
 type Hub struct {
 	clock contract.Clock
 
-	mu   sync.Mutex
-	subs map[int]func(contract.PowerEvent)
-	next int
+	mu       sync.Mutex
+	subs     map[int]func(contract.PowerEvent)
+	next     int
+	sleeping bool   // a will_sleep was dispatched and no did_wake since
+	wakes    uint64 // did_wake events dispatched
 }
 
 var _ contract.PowerEvents = (*Hub)(nil)
@@ -45,17 +47,42 @@ func (h *Hub) Subscribe(fn func(contract.PowerEvent)) (cancel func()) {
 // Dispatch delivers kind to every subscriber. For will_sleep and will_shutdown the returned
 // channel closes when every subscriber called Allow or budget passed; for other kinds at once.
 func (h *Hub) Dispatch(kind contract.PowerEventKind, budget time.Duration) <-chan struct{} {
+	return h.dispatch(kind, budget, false)
+}
+
+// DispatchUnannouncedWake delivers a did_wake that no system event announced: the freeze watch
+// found that the computer did not run (D-186).
+func (h *Hub) DispatchUnannouncedWake() {
+	h.dispatch(contract.PowerDidWake, 0, true)
+}
+
+// powerState tells whether a sleep was announced and not yet followed by a wake, and how many
+// wakes were dispatched so far.
+func (h *Hub) powerState() (sleeping bool, wakes uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.sleeping, h.wakes
+}
+
+func (h *Hub) dispatch(kind contract.PowerEventKind, budget time.Duration, unannounced bool) <-chan struct{} {
 	h.mu.Lock()
 	fns := make([]func(contract.PowerEvent), 0, len(h.subs))
 	for _, fn := range h.subs {
 		fns = append(fns, fn)
+	}
+	switch kind {
+	case contract.PowerWillSleep:
+		h.sleeping = true
+	case contract.PowerDidWake:
+		h.sleeping = false
+		h.wakes++
 	}
 	h.mu.Unlock()
 	done := make(chan struct{})
 	needAllow := kind == contract.PowerWillSleep || kind == contract.PowerWillShutdown
 	if !needAllow || len(fns) == 0 {
 		for _, fn := range fns {
-			go fn(contract.PowerEvent{Kind: kind, At: h.clock.Now()})
+			go fn(contract.PowerEvent{Kind: kind, At: h.clock.Now(), Unannounced: unannounced})
 		}
 		close(done)
 		return done

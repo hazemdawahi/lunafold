@@ -18,6 +18,11 @@ export interface StoredDevice {
   revokedAt: number | null;
   /** Laptop awake flag (presence.sleeping / presence.awake / hello). */
   awake: boolean;
+  /**
+   * Laptop: the end of the sleep it announced (`sleepDeadline`, D-185); its leases end then at the latest. Set by
+   * `presence.sleeping`, cleared by `presence.awake` and `hello`; null or absent when none.
+   */
+  sleepDeadline?: number | null;
   /** Socket closed at (wsCloseGraceMs keeps the device online for a while). */
   closedAt: number | null;
   runtime: DeviceRuntimeStatus | null;

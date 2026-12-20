@@ -1301,3 +1301,85 @@ database that refuses writes.
   When the wait cannot be stored and the instance is replaced after every run, it is one run a minute at worst,
   1,440 a day. A warning that could not be stored either is in the status only as long as the instance lives.
   Source: files-api.md §3.2; state.md §7.4.
+
+## 32. The computer you work at: sleep, service, token and disks on Linux (2026-12-20)
+
+Inputs: plan item 22 (docs/LAUNCH.md), its design and the review's faults R1 to R3 (notes/computers-design.md §2.2 to
+§2.7, §3.3, §10.2), and the owner's answers of Dec 19 (the plan's "Open questions for the owner": the token is a file
+on Linux; folders on `/mnt/c` are refused; one sleep rule for every computer). The numbers are the design's (D-182 to
+D-196); this section takes the engine's six. D-182, D-183, D-188 and D-191 to D-196 come with setup, the watcher and
+the release work.
+
+- **D-184 On Linux, sleep is logind's `PrepareForSleep` with a delay lock.** The daemon takes a `delay` lock on
+  `sleep` from `org.freedesktop.login1` on the system bus, lets it go once every subscriber of the power hub allowed the
+  sleep or the budget passed, and takes it again at `PrepareForSleep(false)`, which is a full wake (Linux has no dark
+  wake). Only logind's own signal counts: the bus matches the sender, and the daemon checks each signal's sender
+  against the owner of `org.freedesktop.login1` (followed through `NameOwnerChanged`), since any program on the bus may
+  send a signal to one connection alone, and a false `PrepareForSleep(true)` would keep the computer offline until its
+  next real wake. The budget is
+  `min(sleepFlushBudgetMs, InhibitDelayMaxUSec − sleepBudgetMarginMs)`, at least 1 s; a stop keeps
+  `sleepFlushBudgetMs`. A lost bus connection is made again (1 s, doubling to 30 s) with a new lock. Lunafold never
+  changes logind's limit. Why: no root (polkit says yes to a delay lock) and one signal for lid, menu, idle timer,
+  `systemctl suspend` and hibernate. Cost: 4.5 s by default where a Mac has 20 s. Source: handoff.md §3; modes.md §2.
+- **D-185 A laptop's leases end when the sleep it announced has passed, and its release waits for its agent.** On
+  `presence.sleeping` from a laptop the router lowers each of its leases' `expiresAt` to `receivedAt +
+  max(min(flushBudgetMs, sleepFlushBudgetMs), acpCancelWaitMs + agentExitWaitMs + 2000) + sleepReleaseGraceMs`: 15 s on
+  Linux, 23 s on a Mac. Until `presence.awake` or a `hello` a renew is answered `ok` but does not move a lease past that
+  deadline; a woken laptop writes `presence.awake` before its renew. The laptop writes `presence.sleeping` before any
+  frame of its releases and outside the in-flight limit, and sends `lease.release` only once its agent is gone. Under a
+  sleep budget shorter than the agent's whole stop (logind's 4.5 s against 12 s) an agent still running at the flush
+  deadline, 2 s before the budget ends, is killed with SIGKILL: the computer sleeps when the budget ends, and a sleep
+  would freeze the agent mid-stop, to run on after the wake beside the server (or beside the release a woken or
+  never-suspended laptop sends from its welcome). When the budget still ends first it sends no release and the
+  deadline does the rest. It forgets such a lease as after a release, so what its
+  agent writes until it is gone is committed as ordinary edits (today's outcome, chaos case P8a; making them conflict
+  copies is left for later). The rule holds for every computer (the owner, Dec 19). **Deviation:** such a lease lived
+  until `leaseTtlMs` after its last renew, every renew lifted it, and the release went out after half the budget
+  whether the agent had stopped or not. Why: NetworkManager takes the network down at the very signal, so a Linux
+  computer's announcement often leaves and its release does not; and with 4.5 s, half the budget (2.25 s) is shorter
+  than a cancel the contract allows, so the release let the server start beside a running agent (review R1). Cost: a
+  Mac whose release is more than 3 s late after its 20 s loses a lease it kept up to a minute before; the server is
+  granted 15 to 25 s after the announcement when the release does not arrive; on Linux an agent whose cancel takes
+  longer than 2.5 s is killed, not stopped. Source: handoff.md §2.1, §3; modes.md
+  §5.5; stream.md §5, §8.8.
+- **D-186 A computer that gets no warning moves its sessions by lease expiry, and notices the wakes it can.** Without
+  logind, with the lock refused, and always in WSL 2, the daemon leaves `sleep_events` out of `hello.capabilities`, says
+  so once in its log, and handoff.md §4 applies. On Linux a freeze watch reads the monotonic, boot and wall clocks every
+  second; a tick `freezeDetectMs` late, or a boot or wall clock that ran that much further than the monotonic one, is a
+  wake nobody announced, unless logind announced the sleep: the socket is closed, every lease suspended, the daemon
+  reconnects at once. It cannot see a pause after which no clock moved, which WSL 2 can do: the dead socket then ends the
+  stale leases (no ack within `ackTimeoutMs`, the heartbeat, the watchdog, at the latest the fence by the monotonic
+  clock), and until then the agent on the PC can go on for seconds beside the server (review R2). Why: Windows gives WSL 2
+  no signal. Cost: the owner waits 40 to 70 s, the last seconds of edits come back as conflict copies, and after a wake
+  WSL 2 can run a reply in two places for seconds; the measurement on a real PC (plan item 22.7) decides what the launch
+  says. Source: modes.md §2, §5.5; handoff.md §4.
+- **D-187 On Linux the daemon is a systemd user unit; one daemon at a time on every system.** `lunafold daemon` takes an
+  exclusive `flock` on `~/.lunafold/run/daemon.lock` before it touches the socket or the state, holds it for its life,
+  and exits with status 3 when it is taken. The unit (config.md §7): `WantedBy=default.target`, `Restart=on-failure`,
+  `RestartPreventExitStatus=3`, `KillMode=process`, `TimeoutStopSec=45`, the quoted `PATH` of the launchd agent, no
+  linger unless the owner turns it on. Where no systemd user manager answers, a shell line runs `lunafold daemon start
+  --quiet` in interactive shells only, both outputs to `/dev/null`, with a marker of its own. `lunafold daemon start`
+  starts the daemon through launchd, systemd or by itself, on every system, and reads status 3 as "already running".
+  Why: no root, and the control socket's dial, remove and listen let two daemons started at one moment both run; each
+  `hello` then ended the other's leases (review R3). Cost: without a user manager nothing restarts a crashed daemon
+  until a terminal opens; `Restart=on-failure` does not start a daemon stopped with `lunafold daemon stop`, unlike
+  launchd's `KeepAlive`. Source: config.md §1, §7.
+- **D-189 On Linux the device token is a file only the owner can read.** `~/.lunafold/secrets/device-token`, 0600 in a
+  0700 folder, written by `lunafold keychain set device-token`; every reader refuses it unless it and its folder are the
+  user's own, are not links and open for no one else, and the refusal says to revoke the device and set the computer up
+  again. Never a keyring: no prompt, no session bus started; the Secret Service comes later. **Deviation:** the design
+  used the Secret Service when it answers unlocked; the owner chose the file at launch (Dec 19). Why: go-keyring waits
+  for a prompt without limit and starts a bus daemon that stays, and Claude Code keeps its own login in such a file on
+  Linux. Cost: the token is in backups and on an unencrypted disk, and in WSL 2 every Windows program of the owner can
+  read it. Source: config.md §2; architecture.md §2.
+- **D-190 A linked folder is on a local Linux file system that keeps Unix permissions.** The daemon does not sync a
+  folder whose real path's mount (the longest mount point above it in `/proc/self/mountinfo`) is `9p` or `drvfs` (a
+  Windows drive such as `/mnt/c`), a network file system, FUSE (`fuse`, `fuseblk`, `fuse.*`), a virtual machine's
+  shared folder (`virtiofs`, `vboxsf`, `prl_fs`), FAT, exFAT or NTFS; its log and `lunafold doctor` (`space_fs`) say why
+  and how to move it. The rule is the laptop's only: a machine's folders may be on other file systems. The daemon
+  checks at its start and when `config.json` changes; a folder it cannot resolve then (an external disk not plugged
+  in) is left to the syncer's missing-root wait and is not checked again when it appears, until the next start: the
+  syncer, which opens the root, is where that check belongs (with the file-sync work). Setup refuses the same folders,
+  the home folder and Claude's config folder when it is rebuilt. Why: such a disk does not report
+  changes made elsewhere, shows every file as executable, or fails every move. Cost: no project on `/mnt/c`, on NFS or
+  on an NTFS data disk at launch. Source: config.md §1.

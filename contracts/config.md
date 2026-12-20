@@ -9,7 +9,8 @@ limit used anywhere in Lunafold is defined in **§9 Defaults** and nowhere else;
 - Directory `~/.lunafold/` mode 0700; file mode 0600; UTF-8 JSON; written atomically (temp file + rename) by `npx lunafold
   init` (C2) and by `lunafold` CLI subcommands (A3). Readers ignore unknown fields; a writer that rewrites the file keeps
   the unknown fields it read (a newer version may have written them).
-- Holds **no secrets**. Secrets live in the macOS Keychain (§2).
+- Holds **no secrets**. The device token lives in the macOS Keychain on a Mac and in `secrets/device-token` on a Linux
+  computer (§2).
 
 | Field | Type | Req | Allowed values / format | Notes |
 |---|---|---|---|---|
@@ -20,7 +21,7 @@ limit used anywhere in Lunafold is defined in **§9 Defaults** and nowhere else;
 | `deviceName` | string | yes | 1–32 chars `[A-Za-z0-9 _-]` | Used in conflict-copy names. |
 | `spaces` | array of LocalSpace | yes | 1+ entries (v1 creates one) | |
 | `spaces[].spaceId` | string | yes | `spc_<ulid>` | |
-| `spaces[].path` | string | yes | absolute path, as typed by the user (not resolved) | The device also records `realpath` at runtime. |
+| `spaces[].path` | string | yes | absolute path, as typed by the user (not resolved) | The device also records `realpath` at runtime. On Linux the daemon does not sync a folder whose real path is on a Windows drive (`9p`, `drvfs`), a network or FUSE file system, a virtual machine's shared folder, FAT, exFAT or NTFS; its log and `lunafold doctor` (`space_fs`) say why (D-190). It checks at its start and when this file changes; a folder that does not exist then is checked at the next start. |
 | `spaces[].name` | string | yes | 1–64 chars | Display name; equals the router's `Space.name`. |
 | `spaces[].neverSyncOverrides` | array of string | no | ≤ 100 gitignore patterns | Paths on the never-synced list (state.md §10.3) this laptop uploads anyway, as puts with `neverSyncOverride: true`. Changed only by `lunafold spaces allow-secret <space> <pattern>`, which lists the matching files and asks to confirm (SEC-7). Never a router setting. |
 | `agents` | object | yes | keys: agent kinds (`claude`) | |
@@ -39,6 +40,9 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | Path | Owner | Content |
 |---|---|---|
 | `run/daemon.sock` (dir `run/` 0700) | A3 | Control socket (§3). |
+| `run/daemon.lock` | A3 | Empty. `lunafold daemon` holds an exclusive `flock` on it for its whole life, taken before it touches the socket or the state; a second daemon that finds it taken exits with status 3 (§7, D-187). |
+| `secrets/device-token` (dir `secrets/` 0700) | A3 | Linux: the device token (§2, D-189). |
+| `logs/daemon.out.log` | A3 | Output of a daemon that `lunafold daemon start` started itself (§7). |
 | `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
 | `logs/daemon.log` | A3 | JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept. |
 | `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. |
@@ -62,6 +66,16 @@ signature (DECISIONS.md open questions).
 | Account | Content | Written by | Read by |
 |---|---|---|---|
 | `device-token` | this laptop's device token `lfd_…` | C2 (bootstrap, through `lunafold keychain set`), A3 (rotation) | A3 daemon and CLI |
+
+**Linux (D-189).** A Linux computer (a Windows PC through WSL 2 too) keeps the device token in the file
+`~/.lunafold/secrets/device-token`, mode 0600 in a folder of mode 0700, never in a keyring: no prompt, no D-Bus session
+bus started (the system keyring comes later). `lunafold keychain set device-token` writes it the same way, atomically,
+and says where. Every reader refuses the file unless it and its folder are the user's own, are not links and open for
+no one else (as ssh treats its keys); the refusal says to treat the token as leaked: revoke the device on the phone and
+set the computer up again, since a `chmod` does not undo a copy. The file is what the machine keeps
+(`/data/state/device-token`) and what Claude Code keeps for its own login on Linux; it adds two exposures over the
+Keychain, backups and an unencrypted disk, and in WSL 2 every Windows program of the owner can read it through
+`\\wsl.localhost`.
 
 ## 3. Local daemon control socket
 
@@ -97,7 +111,8 @@ signature (DECISIONS.md open questions).
 Test hooks (the E2E harness only; setup never sets them): with `LUNAFOLD_TEST_HOOKS=1` the binary keeps its secrets
 in files under the absolute directory `LUNAFOLD_TEST_SECRETS_DIR` instead of the login Keychain (the runner reads no
 secret store and may run without it; its store then refuses every access), trusts the PEM certificates in
-`LUNAFOLD_TEST_CA_FILE` besides the system roots, serves the test routes above, uses no IOKit power source, and lets
+`LUNAFOLD_TEST_CA_FILE` besides the system roots, serves the test routes above, starts no power source (IOKit, logind,
+the freeze watch) and claims `sleep_events` as a Mac does, and lets
 `POST /v1/test/network {online: false}` fail every router HTTP call; `lunafold version --json` lists `testHooks` only
 then. Without `LUNAFOLD_TEST_HOOKS=1` the other two variables are ignored with a warning.
 
@@ -303,11 +318,47 @@ until the owner has seen what goes:
 | Own machine: container `lunafold-machine` | owner's Linux host | machine.md §6. |
 | `~/.lunafold/config.json` | laptop | §1. |
 | ACP adapter `~/.lunafold/agents/claude-agent-acp/<claudeAgentAcpVersion>/` | laptop | agents.md §2.1 (D-111); about 80 MB. |
-| Keychain items | laptop | §2. |
+| Keychain items (Mac), `~/.lunafold/secrets/device-token` (Linux) | laptop | §2. |
 | launchd agent `~/Library/LaunchAgents/com.github.hazemdawahi.lunafold.plist` | laptop | Label `com.github.hazemdawahi.lunafold`; runs `lunafold daemon`; `KeepAlive` true; logs to `~/.lunafold/logs/`; `EnvironmentVariables`: `PATH` = `~/.lunafold/bin` followed by the owner's `PATH` at setup time (the daemon finds `claude` and `node` through it), and `CLAUDE_CONFIG_DIR` when the owner has it set. |
+| systemd user unit `${XDG_CONFIG_HOME:-~/.config}/systemd/user/lunafold.service` (0644) | Linux computer with a systemd user manager (`systemctl --user show-environment` exits 0) | D-187. The text below; then `systemctl --user daemon-reload` and `enable --now lunafold.service`, `restart` when the unit, the binary or the token changed. `Restart=on-failure` (not launchd's `KeepAlive`): `lunafold daemon stop` stays stopped, and every text that says "stop" names `lunafold daemon start`. `Environment=PATH=` is quoted, every `%` doubled, and in WSL 2 the `/mnt/*` entries are left out. |
+| Shell line (Linux without a systemd user manager) | `~/.bashrc` for bash, `${ZDOTDIR:-~}/.zshrc` for zsh; printed for other shells and under `--no-modify-path` | D-187: `case $- in *i*) [ -x "$HOME/.lunafold/bin/lunafold" ] && "$HOME/.lunafold/bin/lunafold" daemon start --quiet >/dev/null 2>&1;; esac # lunafold daemon start (added by lunafold setup)`. Only an interactive shell runs it (bash reads `~/.bashrc` for `ssh host command`, scp and rsync too), both outputs go to `/dev/null`, and its marker is its own, not D-126's PATH marker; uninstall removes it by that marker. Nothing restarts a daemon that crashed until the next terminal opens. |
 | Claude Code hooks | `~/.claude/settings.json` | agents.md §4.2. |
 | Passkey registration link + QR | terminal | `https://<host>/setup#code=<setupCode>` (auth.md §3). |
 | App password (optional step 7) | terminal (shown once) | WebDAV URL `https://<host>/dav/`, username `lunafold`, suggested apps (webdav.md §11). |
+
+The unit (D-187):
+
+```ini
+[Unit]
+Description=Lunafold daemon
+Documentation=https://github.com/hazemdawahi/lunafold
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=%h/.lunafold/bin/lunafold daemon
+WorkingDirectory=%h
+Environment="PATH=<~/.lunafold/bin, then the owner's PATH at setup time>"
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=3
+KillMode=process
+TimeoutStopSec=45
+
+[Install]
+WantedBy=default.target
+```
+
+`lunafold daemon` exits with status 3 when another daemon holds `run/daemon.lock`: the unit does not restart it then.
+`lunafold daemon start [--quiet]` returns at once when the control socket answers; else it asks the service manager
+(macOS: `launchctl kickstart gui/<uid>/com.github.hazemdawahi.lunafold` when the agent's plist is installed; Linux:
+`systemctl --user start lunafold.service` when the unit is), else it starts `lunafold daemon` itself, in a session of
+its own, input from `/dev/null`, output appended to `logs/daemon.out.log`. It waits up to 10 s for the socket; a daemon
+that exits with status 3 means one already runs. `--quiet` prints nothing unless the start fails. The user manager
+starts with the owner's first session and stops after the last; `loginctl enable-linger` keeps the daemon running
+without one (setup prints that line for a computer used over SSH). Every text that says the daemon is not running names
+`lunafold daemon start` (D-187).
 
 ## 8. Naming of plan caps
 
@@ -348,7 +399,10 @@ the same on both plans.
 | lease | `leaseGrantAckTimeoutMs` | 10000 | | L | B1 | grant not acked → re-evaluate |
 | lease | `leaseIdleReleaseMs` | 30000 | | L | A3 | holder releases an idle session with an empty queue |
 | lease | `revokeDeadlineMs` | 30000 | | L | B1 | after `lease.revoke`, the DO waits this long, then treats the lease as expired (modes.md §5.6) |
-| handoff | `sleepFlushBudgetMs` | 20000 | | L | A3 | DESIGN §15 |
+| handoff | `sleepFlushBudgetMs` | 20000 | | L | A3 | DESIGN §15; the most a sleep may be held, less where the system allows less (`sleepBudgetMarginMs`), and the whole budget of a stop (D-184) |
+| handoff | `sleepBudgetMarginMs` | 500 | | L | A3 | Linux: the sleep budget is `min(sleepFlushBudgetMs, InhibitDelayMaxUSec − sleepBudgetMarginMs)`, at least 1 s: 4500 with logind's default of 5 s (D-184) |
+| handoff | `sleepReleaseGraceMs` | 3000 | | L | B1 | a laptop's leases end at `presence.sleeping` + `max(min(flushBudgetMs, sleepFlushBudgetMs), acpCancelWaitMs + agentExitWaitMs + 2000)` + this, unless `presence.awake` or a `hello` comes first (modes.md §5.5, D-185) |
+| presence | `freezeDetectMs` | 5000 | | L | A3 | Linux: a computer that did not run this long by the tick, the boot clock or the wall clock had a wake nobody announced (modes.md §2, D-186) |
 | handoff | `acpCancelWaitMs` | 5000 | | L | A3 | wait for `stopReason: cancelled` |
 | handoff | `agentExitWaitMs` | 5000 | | L | A3 | then SIGKILL the process group (acp.md #1011); also the longest one piece (at most 64 KiB) of a write to the adapter's stdin may take, so a reader slower than about 13 KB/s counts as stuck (agents.md §2.3) |
 | handoff | `continuationDetectMs` | 5000 | | L | A3 | wait for a built-in continuation before sending Lunafold's prompt |

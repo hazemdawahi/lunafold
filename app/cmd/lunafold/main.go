@@ -16,6 +16,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/cli"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/power"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
 )
@@ -32,7 +33,7 @@ func main() {
 			exe = resolved
 		}
 	}
-	var store contract.SecretStore = secrets.NewKeychain()
+	var store contract.SecretStore = secrets.Default(config.PathsIn(filepath.Join(home, ".lunafold")).SecretsDir)
 	var client *http.Client
 	if len(os.Args) < 2 || os.Args[1] != "version" { // version reads no secret and no network
 		if store, client, err = testHooks(os.Environ(), os.Stderr, store, secretFreeCommand(os.Args[1:])); err != nil {
@@ -43,7 +44,7 @@ func main() {
 	env := cli.Env{Args: os.Args[1:], Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Environ: os.Environ(), Home: home,
 		Version: version, Executable: exe, Components: components(), Review: review(), HTTPClient: client,
 		Secrets: store, ReadSecret: readSecret, Interactive: term.IsTerminal(int(os.Stdin.Fd())),
-		Command: runCommand, RunInput: runInput, StartPower: power.StartIOKit}
+		Command: runCommand, RunInput: runInput, StartPower: power.Start}
 	code := cli.Run(ctx, env)
 	stop()
 	os.Exit(code)

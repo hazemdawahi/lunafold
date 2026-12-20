@@ -68,7 +68,7 @@ flowchart LR
 
 | Boundary | Credential | Rules |
 |---|---|---|
-| Device ↔ router | device token `lfd_…` (Keychain on the Mac; Fly secret or `/data/state/device-token` on the machine) | TLS only; the DO stores hashes; revocation closes the socket with `4401` (auth.md §4, §11) |
+| Device ↔ router | device token `lfd_…` (Keychain on a Mac; `~/.lunafold/secrets/device-token`, 0600, on a Linux computer, D-189; Fly secret or `/data/state/device-token` on the machine) | TLS only; the DO stores hashes; revocation closes the socket with `4401` (auth.md §4, §11) |
 | CLI, setup ↔ router | admin token `lfa_…`, minted per command through the device-authorization flow, valid `adminTokenTtlMs`, never written to disk or Keychain | HTTP only, never WebSockets; no space-file access; step-up routes refuse it (auth.md §4, §12) |
 | Browser ↔ router | passkey sign-in → cookie `__Host-lf_session` | Origin check and `Lunafold-Request: 1` on non-GET; CSP; user content only as an attachment or sandboxed inline (auth.md §8–§9) |
 | WebDAV app ↔ router | app password `lfp-…` (HTTP Basic) | per-space scope, optional read-only, revocable, failures rate-limited (auth.md §7, §10) |
