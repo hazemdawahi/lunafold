@@ -1,75 +1,106 @@
 /* Generated from tools/docs/docs.css by tools/docs/build.mjs. Edit that file, then rebuild. */
-/* Docs pages. The shell is tools/docs/template.html. Colors and faces come from the variables of /styles.css:
-   --bg, --panel, --line, --line-strong, --text, --muted, --faint, --lilac, --gold, --mono, --pixel.
+/* Docs pages, in the look of the landing page. The shell is tools/docs/template.html, with the landing page's
+   header and footer. Colours, faces and the ruler at the top of each band come from /styles.css: --bg, --panel,
+   --raised, --text, --muted, --faint, --line, --line-strong, --gold, --serif, --sans, --mono.
+   Long text is set to be read: the serif only for titles, a calm sans for the text, mono for code and for the
+   small labels in capitals, and gold only to mark things (the current page, the status line, a link's line).
    Every class of the docs starts with "docs", so nothing here meets a class of the landing page. */
-:root { --docs-top: 56px; } /* the height of the site header, which stays at the top */
+:root { --docs-top: 60px; } /* the height of the site header, which stays at the top */
 html { scroll-padding-top: calc(var(--docs-top) + 28px); }
 
-.nav-links a[aria-current] { color: var(--text); }
+.nav-links a[aria-current] { color: var(--text); text-decoration: underline; text-decoration-color: var(--gold); text-decoration-thickness: 1px; text-underline-offset: 7px; }
 .footer nav { flex-wrap: wrap; row-gap: 8px; }
 
 /* The first stop of the keyboard: a link past the header and the list of pages. It shows only while it has the focus. */
-.docs-skip { position: fixed; left: 16px; top: -60px; z-index: 1000; padding: 9px 13px; border: 1px dashed var(--line-strong); background: var(--panel); color: var(--text); font-family: var(--mono); font-size: 13px; }
-.docs-skip:focus { top: 10px; outline: 2px solid var(--lilac); outline-offset: 2px; }
+.docs-skip { position: fixed; left: 16px; top: -60px; z-index: 1000; padding: 9px 14px; border: 1px solid var(--line-strong); background: var(--raised); color: var(--text); font-family: var(--mono); font-size: 11.5px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
+.docs-skip:focus { top: 12px; outline: 2px solid var(--gold); outline-offset: 2px; }
 .docs-article:focus { outline: none; }
 
-.docs { display: grid; grid-template-columns: 216px minmax(0, 1fr) 196px; align-items: start; gap: 0 52px; padding-block: 44px 84px; min-height: 76vh; }
-.docs-label { margin: 0; color: var(--lilac); font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.1em; text-transform: uppercase; }
+.docs { display: grid; grid-template-columns: 216px minmax(0, 1fr) 196px; align-items: start; gap: 0 56px; padding-block: 52px 96px; min-height: 76vh; }
+/* A small label: mono capitals, as on the landing page */
+.docs-label { margin: 0; color: var(--muted); font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
 
-/* The list of all pages, and the list of this page's headings */
-.docs-pages, .docs-toc { position: sticky; top: calc(var(--docs-top) + 28px); max-height: calc(100vh - var(--docs-top) - 56px); overflow-y: auto; font-family: var(--mono); font-size: 13.5px; line-height: 1.45; }
+/* The list of all pages, and the list of this page's headings. Each hangs from a hairline; the current page is
+   marked on it in gold. A group's name follows a gold cross, like the name of a band on the landing page. */
+.docs-pages, .docs-toc { position: sticky; top: calc(var(--docs-top) + 28px); max-height: calc(100vh - var(--docs-top) - 56px); overflow-y: auto; font-size: 14px; line-height: 1.45; }
 .docs-pages > summary { display: none; }
-.docs-pages ul, .docs-toc ul { margin: 0 0 20px; padding: 0; list-style: none; }
-.docs-pages .docs-label, .docs-toc .docs-label { margin-bottom: 10px; }
-.docs-pages a, .docs-toc a { display: block; padding: 6px 12px; border-left: 1px dashed var(--line-strong); color: var(--muted); }
+.docs-pages ul, .docs-toc ul { margin: 0 0 24px; padding: 0; border-left: 1px solid var(--line); list-style: none; }
+.docs-pages .docs-label, .docs-toc .docs-label { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.docs-pages .docs-label::before, .docs-toc .docs-label::before {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 9px;
+  background:
+    linear-gradient(var(--gold), var(--gold)) center / 100% 1px no-repeat,
+    linear-gradient(var(--gold), var(--gold)) center / 1px 100% no-repeat;
+}
+.docs-pages a, .docs-toc a { display: block; margin-left: -1px; padding: 6px 12px 6px 15px; border-left: 1px solid transparent; color: var(--muted); transition: color 0.15s ease; }
 .docs-pages a:hover, .docs-toc a:hover { color: var(--text); }
-.docs-pages a:focus-visible, .docs-toc a:focus-visible { outline: 2px solid var(--lilac); outline-offset: -2px; } /* inside the link: the list clips what is outside */
-.docs-pages a[aria-current] { border-left: 2px solid var(--lilac); padding-left: 11px; background: var(--panel); color: var(--text); }
-.docs-toc a { padding-block: 5px; font-size: 12.5px; }
+.docs-pages a:focus-visible, .docs-toc a:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; border-radius: 0; } /* inside the link: the list clips what is outside */
+.docs-pages a[aria-current] { border-left-color: var(--gold); color: var(--text); }
+.docs-toc a { padding-block: 5px; font-size: 13px; }
 
 /* The page */
 .docs-main { min-width: 0; }
-.docs-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-bottom: 22px; }
-.docs-tools a, .docs-copy { padding: 6px 11px; border: 1px dashed var(--line-strong); border-radius: 2px; background: none; color: var(--muted); font-family: var(--mono); font-size: 12.5px; line-height: 1.4; text-transform: lowercase; cursor: pointer; }
-.docs-tools a:hover, .docs-copy:hover { background: var(--panel); color: var(--text); }
-.docs-copy:focus-visible { outline: 2px solid var(--lilac); outline-offset: 2px; }
+.docs-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 26px; margin-bottom: 30px; }
+.docs-tools a, .docs-copy {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  line-height: 1.6;
+  text-transform: uppercase;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 6px;
+  cursor: pointer;
+  transition: color 0.15s ease, text-decoration-color 0.15s ease;
+}
+.docs-tools a:hover, .docs-copy:hover { color: var(--gold); text-decoration-color: var(--gold); }
 html:not(.js) .docs-copy { display: none; }
 
-.docs-article { font-size: 16.5px; line-height: 1.7; overflow-wrap: break-word; }
-.docs-article h1 { margin: 0 0 22px; font-family: var(--pixel); font-size: clamp(2rem, 4.2vw, 2.8rem); line-height: 1.1; text-transform: none; }
-.docs-article h2, .docs-article h3, .docs-article h4 { font-family: inherit; letter-spacing: -0.01em; line-height: 1.25; text-transform: none; }
-.docs-article h2 { margin: 1.9em 0 0.8em; padding-top: 1.3em; border-top: 1px dashed var(--line); font-size: 1.45rem; font-weight: 650; }
-.docs-article h3 { margin: 1.8em 0 0.6em; font-size: 1.14rem; font-weight: 650; }
-.docs-article h4 { margin: 1.5em 0 0.5em; font-size: 1rem; font-weight: 650; }
+.docs-article { color: var(--muted); font-size: 16.5px; line-height: 1.72; overflow-wrap: break-word; }
+.docs-article h1 { margin: 0 0 26px; color: var(--text); font-family: var(--serif); font-size: clamp(2.6rem, 5vw, 3.5rem); font-weight: 400; line-height: 1.02; letter-spacing: -0.012em; text-transform: none; text-wrap: balance; }
+.docs-article h2, .docs-article h3, .docs-article h4 { color: var(--text); font-family: var(--sans); font-weight: 600; letter-spacing: -0.01em; line-height: 1.28; text-transform: none; text-wrap: balance; }
+.docs-article h2 { margin: 2.1em 0 0.8em; padding-top: 1.4em; border-top: 1px solid var(--line); font-size: 1.5rem; }
+.docs-article h3 { margin: 1.8em 0 0.6em; font-size: 1.15rem; }
+.docs-article h4 { margin: 1.5em 0 0.5em; font-size: 1rem; }
 .docs-article p, .docs-article ul, .docs-article ol, .docs-article blockquote, .docs-code, .docs-table, .docs-diagram { margin: 0 0 1.15em; }
 .docs-article ul, .docs-article ol { padding-left: 1.4em; }
 .docs-article li { margin: 0.35em 0; }
+.docs-article li::marker { color: var(--faint); }
 .docs-article li > ul, .docs-article li > ol { margin: 0.35em 0; }
-.docs-article a { color: var(--lilac); text-decoration: underline; text-underline-offset: 3px; }
-.docs-article a:hover { color: var(--text); }
-.docs-article strong { font-weight: 650; }
-.docs-article hr { margin: 2em 0; border: 0; border-top: 1px dashed var(--line); }
+.docs-article a { color: var(--text); text-decoration: underline; text-decoration-color: rgba(242, 193, 78, 0.5); text-decoration-thickness: 1px; text-underline-offset: 3px; transition: color 0.15s ease, text-decoration-color 0.15s ease; }
+.docs-article a:hover { color: var(--gold); text-decoration-color: var(--gold); }
+.docs-article strong { color: var(--text); font-weight: 600; }
+.docs-article hr { margin: 2em 0; border: 0; border-top: 1px solid var(--line); }
 .docs-article img { max-width: 100%; height: auto; }
-.docs-article .docs-anchor { margin-left: 6px; color: var(--faint); font-family: var(--mono); font-weight: 400; text-decoration: none; opacity: 0; }
+.docs-article .docs-anchor { margin-left: 8px; color: var(--faint); font-family: var(--mono); font-weight: 400; text-decoration: none; opacity: 0; }
+.docs-article .docs-anchor:hover { color: var(--gold); }
 .docs-article :hover > .docs-anchor, .docs-article .docs-anchor:focus { opacity: 1; }
 @media (hover: none) { .docs-article .docs-anchor { opacity: 1; } }
 
-/* The status line under the title, and any other quote */
-.docs-article blockquote { padding: 12px 16px; border-left: 2px solid var(--gold); background: var(--panel); color: var(--muted); font-size: 0.94em; }
+/* The status line under the title, and any other quote: a plate with a gold rule down its edge */
+.docs-article blockquote { padding: 14px 18px; border-left: 1px solid var(--gold); background: var(--panel); color: var(--muted); font-size: 0.95em; }
 .docs-article blockquote > :last-child { margin-bottom: 0; }
 .docs-article blockquote strong { color: var(--gold); }
 
 /* Code */
-.docs-article :not(pre) > code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); font-family: var(--mono); font-size: 0.87em; white-space: nowrap; }
+.docs-article :not(pre) > code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px; background: var(--raised); color: var(--text); font-family: var(--mono); font-size: 0.85em; white-space: nowrap; }
 .docs-article code.docs-wrap { white-space: normal; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.docs-code { border: 1px dashed var(--line-strong); background: var(--panel); }
-.docs-code-bar { display: flex; align-items: center; justify-content: space-between; min-height: 36px; padding: 0 6px 0 16px; border-bottom: 1px dashed var(--line); color: var(--muted); font-family: var(--mono); font-size: 12px; }
-.docs-code-bar .docs-copy { border-color: transparent; }
-.docs-code pre { margin: 0; padding: 14px 16px; overflow-x: auto; color: var(--text); font-family: var(--mono); font-size: 13.5px; line-height: 1.65; }
-.docs-code pre:focus-visible { outline: 2px solid var(--lilac); outline-offset: -2px; }
+.docs-code { border: 1px solid var(--line); background: var(--panel); }
+.docs-code-bar { display: flex; align-items: center; justify-content: space-between; min-height: 38px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--faint); font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
+.docs-code pre { margin: 0; padding: 16px 18px; overflow-x: auto; color: var(--text); font-family: var(--mono); font-size: 13.5px; line-height: 1.65; }
+.docs-code pre:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
 .docs-code pre code { font: inherit; }
 .docs-code pre:has(.language-text) { white-space: pre-wrap; } /* words, such as a prompt to paste: wrap them */
-.docs-diagram > summary { padding: 6px 0; color: var(--muted); font-family: var(--mono); font-size: 13px; cursor: pointer; }
+.docs-diagram > summary { padding: 6px 0; color: var(--muted); font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; }
 .docs-diagram .docs-code { margin: 8px 0 0; }
 
 /* Tables. A wide one scrolls inside its own box, so it never widens the page. A table of commands keeps room
@@ -77,11 +108,12 @@ html:not(.js) .docs-copy { display: none; }
    after a slash or an underscore, where build.mjs puts a <wbr>.
    A table needs a text column of about 600px. The widths in the media queries below follow from that: 664px (one
    column), 984px (the list of pages beside it) and 1240px (the list of headings too). */
-.docs-table { overflow-x: auto; border: 1px dashed var(--line-strong); }
+.docs-table { overflow-x: auto; border: 1px solid var(--line); }
 .docs-table td:not(:first-child) code { white-space: normal; }
-.docs-table table { width: 100%; border-collapse: collapse; font-size: 0.9em; line-height: 1.55; }
-.docs-table th, .docs-table td { padding: 10px 14px; border-bottom: 1px dashed var(--line); text-align: left; vertical-align: top; }
-.docs-table th { background: var(--panel); color: var(--muted); font-family: var(--mono); font-size: 12.5px; font-weight: 500; }
+.docs-table table { width: 100%; border-collapse: collapse; font-size: 0.92em; line-height: 1.55; }
+.docs-table th, .docs-table td { padding: 11px 16px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.docs-table th { background: var(--panel); color: var(--muted); font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
+.docs-table td:first-child { color: var(--text); }
 .docs-table tr:last-child td { border-bottom: 0; }
 @media (min-width: 664px) {
   .docs-table td:first-child code.docs-wrap { overflow-wrap: normal; }
@@ -94,37 +126,36 @@ html:not(.js) .docs-copy { display: none; }
   .docs-table { overflow: visible; border: 0; }
   .docs-table table, .docs-table tbody, .docs-table tr, .docs-table td { display: block; }
   .docs-table thead { display: none; }
-  .docs-table tr { margin-bottom: 10px; padding-block: 7px; border: 1px dashed var(--line-strong); }
-  .docs-table td { padding: 5px 14px; border: 0; }
-  .docs-table td:first-child { font-weight: 650; }
-  .docs-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-family: var(--mono); font-size: 11.5px; font-weight: 400; }
+  .docs-table tr { margin-bottom: 10px; padding-block: 8px; border: 1px solid var(--line); background: var(--panel); }
+  .docs-table td { padding: 5px 16px; border: 0; }
+  .docs-table td:first-child { font-weight: 600; }
+  .docs-table td[data-label]::before { content: attr(data-label); display: block; color: var(--faint); font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
 }
 
-/* Previous and next page */
-.docs-pager { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 60px; padding-top: 26px; border-top: 1px dashed var(--line); font-family: var(--mono); font-size: 14px; }
-.docs-pager a { display: grid; flex: 1 1 220px; gap: 6px; padding: 14px 16px; border: 1px dashed var(--line-strong); color: var(--text); }
-.docs-pager a:hover { background: var(--panel); }
+/* Previous and next page: each a plate with the page's title in the serif */
+.docs-pager { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 64px; padding-top: 28px; border-top: 1px solid var(--line); }
+.docs-pager a { display: grid; flex: 1 1 220px; gap: 8px; padding: 16px 18px 18px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-family: var(--serif); font-size: 1.5rem; line-height: 1.15; transition: border-color 0.15s ease, color 0.15s ease; }
+.docs-pager a:hover { border-color: rgba(242, 193, 78, 0.6); color: var(--gold); }
 .docs-pager a[rel="next"] { text-align: right; }
 
 /* Narrower: first without the list of headings, then with the list of pages folded under the header */
 @media (max-width: 1239px) {
-  .docs { grid-template-columns: 216px minmax(0, 1fr); gap: 0 44px; }
+  .docs { grid-template-columns: 216px minmax(0, 1fr); gap: 0 48px; }
   .docs-toc { display: none; }
 }
 @media (max-width: 983px) {
   html { scroll-padding-top: calc(var(--docs-top) + 70px); }
-  .docs { display: block; padding-top: 0; }
-  .docs-pages { top: var(--docs-top); z-index: 10; max-height: none; margin-bottom: 22px; overflow: visible; border-bottom: 1px dashed var(--line-strong); background: var(--bg); }
-  .docs-pages > summary { display: flex; align-items: baseline; gap: 10px; padding-block: 13px; color: var(--text); font-size: 14px; list-style: none; cursor: pointer; }
+  .docs { display: block; padding-top: 14px; }
+  .docs-pages { top: var(--docs-top); z-index: 10; max-height: none; margin-bottom: 26px; overflow: visible; border-bottom: 1px solid var(--line-strong); background: var(--bg); }
+  .docs-pages > summary { display: flex; align-items: baseline; gap: 12px; padding-block: 14px; color: var(--text); font-size: 15px; list-style: none; cursor: pointer; }
   .docs-pages > summary::-webkit-details-marker { display: none; }
-  .docs-pages > summary::after { content: "all pages +"; margin-left: auto; color: var(--lilac); font-size: 12.5px; white-space: nowrap; }
-  .docs-pages[open] > summary::after { content: "close \00d7"; }
-  .docs-pages > nav { position: absolute; left: 0; right: 0; max-height: calc(100vh - var(--docs-top) - 47px); max-height: calc(100dvh - var(--docs-top) - 47px); overflow-y: auto; padding: 8px 0 6px; border-block: 1px dashed var(--line-strong); background: var(--bg); }
-  .docs-pages a { padding-block: 11px; font-size: 14.5px; }
-  .docs-pages ul { margin-bottom: 12px; }
+  .docs-pages > summary::after { content: "All pages"; margin-left: auto; color: var(--gold); font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+  .docs-pages[open] > summary::after { content: "Close"; }
+  .docs-pages > nav { position: absolute; left: 0; right: 0; max-height: calc(100vh - var(--docs-top) - 50px); max-height: calc(100dvh - var(--docs-top) - 50px); overflow-y: auto; padding: 12px 0 6px; border-block: 1px solid var(--line-strong); background: var(--bg); }
+  .docs-pages a { padding-block: 11px; font-size: 15px; }
+  .docs-pages ul { margin-bottom: 14px; }
   html:not(.js) .docs-pages, html:not(.js) .docs-pages > nav { position: static; max-height: none; } /* no script: the open list lies in the page */
-  .docs-tools { justify-content: flex-start; gap: 6px; margin-bottom: 18px; }
-  .docs-tools a, .docs-tools .docs-copy { padding: 5px 8px; font-size: 12px; }
+  .docs-tools { justify-content: flex-start; gap: 6px 22px; margin-bottom: 22px; }
   .docs-article { font-size: 16px; }
   .docs-pager a[rel="next"] { text-align: left; }
 }

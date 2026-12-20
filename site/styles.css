@@ -805,145 +805,798 @@ html:not(.js) .pane { position: static; opacity: 1; transform: none; margin-bott
 }
 
 /* ==============================================================================================
-   Blueprint look: flat black, dashed lines, pixel headings, sharp corners.
+   Almanac look: a night-sky almanac for developers. Serif headings with one word of each in gold
+   italic, moonlight gold on indigo black, solid hairlines with ruler ticks, and the phases of the
+   moon to order the five steps. Every line is solid, no heading sits on a block of colour, and
+   sentences keep their capitals; only the small mono labels are set in capitals throughout.
    The rules above still supply the animations and the pictures; the rules below restyle them.
    ============================================================================================== */
-@font-face { font-family: "Geist Pixel Square"; src: url("/fonts/GeistPixel-Square.woff2") format("woff2"); font-display: swap; }
-@font-face { font-family: "Geist Pixel Circle"; src: url("/fonts/GeistPixel-Circle.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Instrument Serif"; src: url("/fonts/InstrumentSerif-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Instrument Serif"; src: url("/fonts/InstrumentSerif-Italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Instrument Sans"; src: url("/fonts/InstrumentSans-Variable.woff2") format("woff2"); font-weight: 400 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/fonts/JetBrainsMono-Variable.woff2") format("woff2"); font-weight: 100 800; font-style: normal; font-display: swap; }
 
 :root {
-  --bg: #07060b;
-  --panel: #0c0b13;
-  --line: rgba(255, 255, 255, 0.1);
-  --line-strong: rgba(255, 255, 255, 0.2);
-  --muted: rgba(255, 255, 255, 0.62);
-  --faint: rgba(255, 255, 255, 0.4);
-  --radius: 3px;
-  --pixel: "Geist Pixel Square", ui-monospace, Menlo, monospace;
-  --pixel-round: "Geist Pixel Circle", "Geist Pixel Square", ui-monospace, Menlo, monospace;
+  --bg: #090a14;                              /* near black with a breath of indigo */
+  --panel: #0d0e1b;                           /* a plate that holds a picture */
+  --raised: #131428;                          /* a card lying on a plate */
+  --text: #f1ecdf;                            /* moonlit ivory */
+  --muted: #b9b5c9;                           /* body copy: 9.8 to 1 on the page */
+  --faint: #8d89a3;                           /* fine print: 5.8 to 1 on the page */
+  --line: rgba(241, 236, 223, 0.12);
+  --line-strong: rgba(241, 236, 223, 0.22);
+  --orbit: #b3a8ee;                           /* the lines of the star chart: ivory with the night's violet in it */
+  --gold-ink: #17120a;                        /* ink on a gold button */
+  --star: rgba(255, 244, 207, 0.62) 0.6px, transparent 1.4px;       /* a star, written as the stops of a gradient */
+  --star-dim: rgba(241, 236, 223, 0.36) 0.5px, transparent 1.2px;   /* a fainter one */
+  --serif: "Instrument Serif", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
-body { background: var(--bg); }
 
-/* The frame: two dashed lines down the page, and one under each band */
-.wrap { width: min(1320px, 100% - 40px); margin-inline: auto; padding-inline: 40px; border-inline: 1px dashed var(--line); }
-.band { border-bottom: 1px dashed var(--line); }
-.pad { padding-block: 88px; }
+/* The page. The stars are kept to the three night skies (the title page, the handoff picture and the closing
+   banner), so that no stray point ever sits beside a line of text. */
+body { background: var(--bg); color: var(--text); font-family: var(--sans); }
+::selection { background: rgba(242, 193, 78, 0.32); color: #fff; }
+a:focus-visible, summary:focus-visible, button:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 4px; }
+html { scroll-padding-bottom: 12vh; }   /* a stop reached with the keyboard at the foot of the screen keeps its ring in view */
 
-/* Header */
-.nav { background: rgba(7, 6, 11, 0.88); border-bottom: 1px dashed var(--line); }
-.nav-row { height: 56px; }
-.progress { top: 56px; height: 1px; }
-.brand-mark { width: 24px; height: 24px; }
-.brand-name { font-family: var(--mono); font-size: 17px; font-weight: 500; letter-spacing: -0.02em; }
-.nav-links { gap: 28px; font-family: var(--mono); font-size: 13.5px; }
+/* The frame. No rails down the page: each band opens with a ruler instead, a hairline with a short tick
+   every 12 pixels and a longer one every 60, like the edge of a star chart. */
+.wrap { position: relative; width: min(1200px, 100% - 64px); margin-inline: auto; }
+.band { position: relative; }
+.pad { padding-block: 22px 116px; }
+.band:not(.hero) > .wrap::before, .footer > .wrap:first-child::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 9px;
+  background:
+    linear-gradient(var(--line-strong), var(--line-strong)) 0 0 / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, var(--line-strong) 0 1px, transparent 1px 60px) 0 0 / 100% 9px no-repeat,
+    repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 12px) 0 0 / 100% 5px no-repeat;
+  pointer-events: none;
+}
 
-/* Buttons and small type */
-.btn { height: 44px; padding: 0 18px; border-radius: 2px; font-family: var(--mono); font-size: 14px; font-weight: 500; text-transform: lowercase; }
+/* Small labels are mono capitals. The recipe is written once, here; further down each label only sets its
+   own size and colour. Nothing set this way is smaller than 11 pixels. */
+.label, .dateline, .btn, .text-cta, .text-link, .qs-copy, .sleep, .dev-label, .link-label, .token, .marker,
+.server-state, .core b, .node, .pc-head small, .panel-head, .tag, .ctl, .mini, .chip, .ask strong, .keep {
+  font-family: var(--mono);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* The name of a band: after a gold cross, hung just under the ruler */
+.label { display: flex; align-items: center; gap: 10px; margin: 0 0 78px; color: var(--muted); font-size: 11.5px; line-height: 1.6; }
+.label::before {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 9px;
+  background:
+    linear-gradient(var(--gold), var(--gold)) center / 100% 1px no-repeat,
+    linear-gradient(var(--gold), var(--gold)) center / 1px 100% no-repeat;
+}
+
+/* Header. It is solid: a large heading passing under a clear one shows through as a ghost. */
+.nav { background: var(--bg); border-bottom: 1px solid var(--line); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.nav-row { height: 60px; }
+.brand-logo { display: block; width: auto; height: 26px; }   /* the logo of the README: the folder with the moon, and the name */
+.nav-links { gap: 30px; font-size: 14px; }
+/* On a wide screen the links stand on the centre of the page, over the gold line of facts and the headline. */
+@media (min-width: 981px) {
+  .nav-row { display: grid; grid-template-columns: 1fr auto 1fr; }
+  .nav-row > .brand { justify-self: start; }
+  .nav-row > .btn { justify-self: end; }
+}
+
+/* The progress line spans the text column. The moon on it is a dark disc with a gold rim; its right half is
+   gold, and an ellipse in the middle (dark until half way, gold after) narrows and widens to make the phase.
+   At the very top of the page there is nothing to show yet, so the moon fades in with the first scroll. */
+.progress { top: 60px; left: max(32px, calc(50% - 600px)); right: max(32px, calc(50% - 600px)); z-index: 21; width: auto; height: 1px; background: none; transform: none; pointer-events: none; }
+.progress::before { content: ""; position: absolute; inset: 0; background: var(--gold); opacity: 0.55; transform: scaleX(var(--p, 0)); transform-origin: 0 50%; }
+.progress i {
+  position: absolute;
+  top: -6px;
+  left: calc(var(--p, 0) * (100% - 13px));
+  width: 13px;
+  height: 13px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--gold);
+  opacity: clamp(0, calc(var(--p, 0) * 60), 1);
+}
+.progress i::before { content: ""; position: absolute; inset: 0 0 0 50%; background: var(--gold); }
+.progress i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--bg) linear-gradient(var(--gold), var(--gold)) 0 0 / 100% clamp(0%, calc((var(--p, 0) - 0.5) * 100000%), 100%) no-repeat;
+  transform: scaleX(calc(1 - 2 * var(--p, 0)));
+}
+html:not(.js) .progress { display: none; }
+
+/* Buttons. The main action is a gold pill, the same shape and colour as the session that travels in the
+   handoff picture. Everything else that can be clicked is a plain underlined line of mono capitals. */
+.btn {
+  gap: 10px;
+  height: 46px;
+  padding: 0 24px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
 .btn:hover { transform: none; }
-.btn-primary { border: 1px dashed rgba(185, 166, 255, 0.55); background: var(--violet-deep); box-shadow: none; }
-.btn-primary:hover { background: var(--violet); box-shadow: none; }
-.btn-ghost { border: 1px dashed var(--line-strong); background: var(--panel); }
-.btn-ghost:hover { background: #14121f; }
-.btn-small { height: 36px; border-radius: 2px; font-size: 13px; }
-.label { color: var(--lilac); font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.1em; text-transform: uppercase; }
-.meta, .os { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--muted); font-family: var(--mono); font-size: 13px; text-transform: lowercase; }
-.meta span, .os span { color: var(--faint); }
-.sq { width: 8px; height: 8px; background: var(--gold); }
-.os { margin-top: 22px; color: var(--faint); font-size: 12.5px; }
-.under { text-decoration: underline; text-underline-offset: 4px; }
+.btn:focus-visible { border-radius: 999px; }
+.btn-primary { background: var(--gold); color: var(--gold-ink); box-shadow: 0 0 0 0 rgba(242, 193, 78, 0); }
+.btn-primary:hover { background: #f8d67a; box-shadow: 0 0 0 5px rgba(242, 193, 78, 0.16); }
+.btn-line { border-color: var(--line-strong); color: var(--text); }
+.btn-line:hover { border-color: var(--gold); color: var(--gold); }
+.btn-small { height: 36px; padding: 0 16px; border-radius: 999px; font-size: 11.5px; }
+.arrow { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.arrow-down { transform: rotate(90deg); }
+.text-cta, .text-link { color: var(--text); font-size: 12px; transition: color 0.15s ease, border-color 0.15s ease, text-decoration-color 0.15s ease; }
+.text-cta { display: inline-flex; align-items: center; gap: 9px; padding-bottom: 5px; border-bottom: 1px solid var(--line-strong); }
+.text-cta:hover { border-color: var(--gold); color: var(--gold); }
+/* The link under the last step may run over two lines in a narrow column, so it is underlined as running
+   text and its arrow follows the last word. */
+.text-link {
+  align-self: flex-start;
+  margin-top: 24px;
+  line-height: 2;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 6px;
+  text-wrap: balance;
+}
+.text-link:hover { color: var(--gold); text-decoration-color: var(--gold); }
+.text-link .arrow { display: inline-block; margin-left: 5px; vertical-align: -2px; }
+/* A link inside a sentence. The padding adds nothing to the line; it only makes the link easier to hit. */
+.under { padding: 6px 0; color: var(--text); text-decoration: underline; text-decoration-color: var(--gold); text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.under:hover { color: var(--gold); }
 
-/* Headings in the pixel face, lowercase */
-h1, h2, .story-steps h3, .banner-line { font-family: var(--pixel); font-weight: 400; letter-spacing: 0; text-transform: lowercase; }
-h1 { margin-top: 26px; font-family: var(--pixel-round); font-size: clamp(2.5rem, 5.1vw, 4.6rem); line-height: 1.02; }
-h2 { margin-top: 18px; font-size: clamp(2rem, 4vw, 3.3rem); line-height: 1.08; }
-.hl { color: var(--lilac); }
-.block { padding: 0 0.16em 0.04em; background: var(--violet-deep); color: #fff; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.lead, .section-lead, .story-steps > li p, .faq summary, .faq details p, .note, .qs-panel p, .fine, .text-link, .footer nav { text-transform: lowercase; }
-.lead { max-width: 34em; margin-top: 26px; color: var(--muted); font-size: 1.12rem; }
-.section-lead { color: var(--muted); }
-.text-link { font-family: var(--mono); font-size: 0.92rem; }
+/* Headings: serif, sentence case. In each heading one word is gold and italic: the thing that stays the
+   same while the machines change (Claude, the command, the context, the compute). The headline of the title
+   page gilds its whole second line, as the README's picture does, so the two read as one. */
+h1, h2, .story-steps h3, .banner-line { color: var(--text); font-family: var(--serif); font-weight: 400; }
+h1 em, h2 em, .banner-line em { color: var(--gold); font-style: italic; }
+.nb { white-space: nowrap; }
+/* svh: the height of the window with a phone browser's bars showing, where the browser knows it */
+h1 { margin-top: 0; font-size: clamp(2.9rem, min(6.6vw, 10.8vh), 6.1rem); font-size: clamp(2.9rem, min(6.6vw, 10.8svh), 6.1rem); line-height: 0.98; letter-spacing: -0.015em; text-wrap: balance; }
+h2 { margin-top: 0; font-size: clamp(2.3rem, 4.3vw, 3.75rem); line-height: 1.02; letter-spacing: -0.012em; text-wrap: balance; }
+.lead { max-width: 35em; margin-top: 24px; color: var(--muted); font-size: 1.12rem; line-height: 1.6; }
+.section-lead { margin-top: 22px; color: var(--muted); font-size: 1.06rem; }
+.note { color: var(--faint); font-size: 0.9rem; }
 
-/* Hero */
-.hero { padding: 0; }
-.hero-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); align-items: center; gap: 48px; padding-block: 76px; }
-.hero-copy { align-items: flex-start; text-align: left; }
-.cta-row { justify-content: flex-start; margin-top: 34px; }
+/* Hero: a title page, centred. A line of facts, the moon in its dial, the headline, the two actions.
+   --u is the size of one unit of the drawing. It follows the height of the window, so on a short screen
+   the moon gives room and the gold button stays on the first screen. */
+.hero {
+  --u: clamp(0.62px, calc(0.146vh - 0.315px), 1px);
+  padding: 0;
+  overflow: hidden;
+  /* The violet night of the README's pictures, deepest under the line of facts and gone by the two actions */
+  background: radial-gradient(120% 92% at 50% 0%, #1d1440, rgba(17, 11, 38, 0.86) 42%, rgba(9, 10, 20, 0) 86%);
+}
+.hero > .wrap { display: flex; flex-direction: column; align-items: center; padding-bottom: 88px; text-align: center; }
+.dateline {
+  position: relative;
+  z-index: 2;
+  align-self: stretch;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 2px 24px;
+  padding: 12px 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.dateline span:first-child { text-align: left; }
+.dateline span:nth-child(2) { color: var(--gold); }
+.dateline span:last-child { text-align: right; }
+.dateline i { color: var(--gold); font-style: normal; }
+/* The line of facts lies over the top of the chart, edge to edge, so the orbits rise from behind it. */
+.dateline::before { content: ""; position: absolute; z-index: -1; inset: 0 -100vw; border-bottom: 1px solid var(--line-strong); background: var(--bg); }
+.dateline::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: 9px;
+  background:
+    repeating-linear-gradient(90deg, var(--line-strong) 0 1px, transparent 1px 60px) 0 0 / 100% 9px no-repeat,
+    repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 12px) 0 0 / 100% 5px no-repeat;
+}
+.hero h1, .hero .lead, .hero .cta-row { position: relative; z-index: 1; }
+.cta-row { align-items: center; justify-content: center; gap: 16px 32px; margin-top: 30px; }
 
-/* Halftone pictures: a field of dots, shaped by masks */
-.dots { position: absolute; inset: 0; background-image: radial-gradient(circle, var(--c) var(--r), transparent calc(var(--r) + 0.7px)); background-size: 10px 10px; }
-.art-moon { position: relative; aspect-ratio: 1 / 1.04; overflow: hidden; }
-.art-moon .d1 { --c: rgba(126, 96, 238, 0.6); --r: 1px; -webkit-mask-image: radial-gradient(ellipse 62% 58% at 52% 48%, #000 25%, transparent 78%); mask-image: radial-gradient(ellipse 62% 58% at 52% 48%, #000 25%, transparent 78%); }
-.art-moon .d2 { --c: #8f73f6; --r: 2.3px; -webkit-mask-image: radial-gradient(circle at 53% 43%, transparent 32%, #000 35%, transparent 54%); mask-image: radial-gradient(circle at 53% 43%, transparent 32%, #000 35%, transparent 54%); animation: halo 6s ease-in-out infinite alternate; }
-@keyframes halo { from { opacity: 0.5; } to { opacity: 1; } }
-.moon { position: absolute; left: 24%; top: 14%; width: 58%; aspect-ratio: 1; overflow: hidden; border-radius: 50%; background-color: var(--bg); background-image: radial-gradient(circle, var(--gold) 2.7px, transparent 3.4px); background-size: 10px 10px; }
-.moon i { position: absolute; left: -26%; top: -18%; width: 100%; height: 100%; border-radius: 50%; background-color: var(--bg); background-image: radial-gradient(circle, rgba(242, 193, 78, 0.22) 1.3px, transparent 2px); background-size: 10px 10px; }
-.art-cap { position: absolute; left: 0; bottom: 0; padding: 4px 9px; border: 1px dashed var(--line); background: var(--panel); color: var(--faint); font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; }
+/* The chart behind the headline. The outer box (.chart) keeps room for the dial in the flow of the page; the
+   drawing inside it (.orrery) is far larger and spills out on every side, and the hero cuts it off. */
+.chart { position: relative; z-index: 0; width: 100%; height: calc(308 * var(--u)); pointer-events: none; }
+.orrery {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 6 * var(--u));   /* a little low in its room, clear of the ruler above */
+  width: calc(1400 * var(--u));
+  height: calc(1400 * var(--u));
+  margin: calc(-700 * var(--u)) 0 0 calc(-700 * var(--u));
+  /* The orbits fade out as they come down behind the headline, and are gone before the smaller text. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 60.5%, transparent 80%);
+  mask-image: linear-gradient(to bottom, #000 60.5%, transparent 80%);
+}
+.orrery svg { display: block; width: 100%; height: 100%; }
+.chart .ring { fill: none; stroke: var(--orbit); stroke-width: 1; }
+.chart .r1 { opacity: 0.3; }
+.chart .r2 { opacity: 0.24; }
+.chart .r3 { opacity: 0.18; }
+.chart .r4 { opacity: 0.14; }
+.chart .r5 { opacity: 0.1; }
+.chart .dial { stroke: var(--text); opacity: 0.45; }
+.chart .marks { fill: none; stroke: var(--text); opacity: 0.42; }
+.chart .marks.long { opacity: 0.7; }
+.chart .star { fill: none; stroke: var(--orbit); stroke-width: 1; opacity: 0.75; }
+.chart .dust { fill: none; stroke: var(--cream); stroke-width: 2.2; stroke-linecap: round; opacity: 0.6; }
+.chart .dust.dim { stroke: var(--orbit); stroke-width: 1.7; opacity: 0.5; }
+.chart .sparkle { fill: var(--cream); opacity: 0.9; }
+.chart .disc { fill: #151130; }   /* the night side: the violet of the logo's folder, nearly dark */
+.chart .glow { fill: none; stroke: var(--gold); stroke-width: 7; opacity: 0.5; }
+.chart .lit { fill: rgba(242, 193, 78, 0.12); }
+.chart .shade { fill: none; stroke: #8a80c8; stroke-width: 1; opacity: 0.26; }
+.chart .hatch { fill: none; stroke: var(--gold); stroke-width: 1.15; }
+.chart .hatch.inner { opacity: 0.62; }
+.chart .hatch.mid { opacity: 0.85; }
+.chart .hatch.outer { stroke-width: 1.5; }
+.chart .limb { fill: none; stroke: var(--text); stroke-width: 1; opacity: 0.26; }
+/* The bodies on the orbits. An arm is a point at the centre of the moon; it starts at the angle --a and makes
+   one turn in --t, carrying its body at the distance --r (in units of the drawing). Only these seven small
+   things move, so the large drawing behind them is painted once. The arms marked "back" turn the other way.
+   A body turns against its arm at the same speed, so the machines drawn in four of them stay upright. */
+.arm { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: rotate(var(--a)); animation: orbit var(--t) linear infinite; }
+.arm b {
+  position: absolute;
+  left: calc(var(--r) * var(--u));
+  top: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text);
+  transform: translate(-50%, -50%) rotate(calc(-1 * var(--a)));
+  animation: upright var(--t) linear infinite;
+}
+.arm.back, .arm.back b { animation-direction: reverse; }
+.arm .gold { background: var(--gold); }
+.arm .small { width: 6px; height: 6px; }
+.arm .machine { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid rgba(241, 236, 223, 0.5); background: var(--bg); }
+.arm .machine svg { width: 15px; height: 15px; fill: none; stroke: var(--text); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.arm .lit { border-color: var(--gold); box-shadow: 0 0 18px rgba(242, 193, 78, 0.3); }
+.arm .lit svg { stroke: var(--gold); }
+.a1 { --a: 196deg; --r: 200; --t: 260s; }
+.a2 { --a: 8deg; --r: 292; --t: 340s; }
+.a3 { --a: 163deg; --r: 404; --t: 460s; }
+.a4 { --a: 347deg; --r: 404; --t: 460s; }
+.a5 { --a: 350deg; --r: 540; --t: 600s; }
+.a6 { --a: 187deg; --r: 540; --t: 600s; }
+.a7 { --a: 171deg; --r: 690; --t: 760s; }
+@keyframes orbit { from { transform: rotate(var(--a)); } to { transform: rotate(calc(var(--a) + 360deg)); } }
+@keyframes upright {
+  from { transform: translate(-50%, -50%) rotate(calc(-1 * var(--a))); }
+  to { transform: translate(-50%, -50%) rotate(calc(-1 * var(--a) - 360deg)); }
+}
 
-/* The pictures, flattened */
-.scene { max-width: none; margin-top: 48px; padding: 44px 36px 34px; border: 1px dashed var(--line); border-radius: 0; background: var(--panel); }
-.lid { border-radius: 6px 6px 0 0; background: #15131f; box-shadow: none; }
-.screen { border-radius: 2px; background: var(--bg); }
-.closed { border-radius: 4px 4px 0 0; }
-.base, .pc-base { border-radius: 0 0 6px 6px; }
-.server, .panel, .window, .pc, .core, .hub { border-style: dashed; border-radius: 3px; background: var(--panel); box-shadow: none; }
-.hub { border-radius: 0; }
-.bigphone { border-style: dashed; border-radius: 16px; background: var(--panel); box-shadow: none; }
-.sleep, .tag, .chip, .mini, .cmd, .ask, .bp-msg, .mach, .core li, .files li, .token, .marker, .step-n, .icon, .node .icon, .bp-compose { border-radius: 2px; }
-.bp-compose span { border-radius: 2px; }
-.token, .marker { box-shadow: none; }
-.dev-label, .link-label, .server-state, .node, .core b, .panel-head, .tag, .mini, .step-n, .sleep { font-family: var(--mono); text-transform: lowercase; }
-.story { margin-top: 24px; }
-.story-steps h3 { font-size: clamp(1.5rem, 2.6vw, 2.1rem); line-height: 1.1; }
-.stage { top: 92px; }
+/* Plates: the boxes that hold a picture. A solid hairline, square corners, and a small cross on each corner
+   like the register marks of a printed chart. The crosses are eight short lines drawn by one layer. */
+.scene, .qs, .stage { border: 1px solid var(--line); border-radius: 0; background-color: var(--panel); }
+.scene::before, .qs::before, .stage::before {
+  --c: rgba(241, 236, 223, 0.55);
+  content: "";
+  position: absolute;
+  inset: -6px;
+  background:
+    linear-gradient(var(--c), var(--c)) 0 5px / 11px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) 5px 0 / 1px 11px no-repeat,
+    linear-gradient(var(--c), var(--c)) 100% 5px / 11px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) calc(100% - 5px) 0 / 1px 11px no-repeat,
+    linear-gradient(var(--c), var(--c)) 0 calc(100% - 5px) / 11px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) 5px 100% / 1px 11px no-repeat,
+    linear-gradient(var(--c), var(--c)) 100% calc(100% - 5px) / 11px 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) calc(100% - 5px) 100% / 1px 11px no-repeat;
+  pointer-events: none;
+}
 
-/* Two columns: words on one side, a box on the other */
-.split { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); align-items: start; gap: 56px; }
-.split-copy .section-lead { max-width: 24em; }
-.qs { border: 1px dashed var(--line-strong); background: var(--panel); }
-.qs-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px; border-bottom: 1px dashed var(--line); }
-.qs-tab, .qs-copy { padding: 8px 12px; border: 1px dashed transparent; background: none; color: var(--faint); font-family: var(--mono); font-size: 12.5px; text-transform: lowercase; cursor: pointer; }
-.qs-tab:hover { color: var(--text); }
-.qs-tab.on { border-bottom-color: var(--lilac); color: var(--lilac); }
-.qs-copy { margin-left: auto; border-color: var(--line-strong); color: var(--muted); }
-.qs-copy:hover { background: #14121f; color: var(--text); }
-.qs-panel { padding: 24px 20px 20px; }
-.qs-panel pre { margin: 0; overflow-x: auto; color: #e9e6f5; font-family: var(--mono); font-size: 15px; }
-.qs-panel pre b { margin-right: 6px; color: var(--lilac); font-weight: 400; }
-.qs-panel p { margin-top: 14px; color: var(--muted); font-size: 0.95rem; }
+/* The handoff picture: a chart folded down the middle. Your computer is on the left leaf, your server on the
+   right one, and the session crosses the fold. */
+.scene {
+  isolation: isolate;
+  grid-template-columns: minmax(0, 1.2fr) minmax(110px, 0.7fr) minmax(0, 1.2fr);
+  max-width: none;
+  margin-top: 56px;
+  padding: 58px 44px 42px;
+  /* A few stars in the upper part of the plate, then the night. The machines are drawn over them. */
+  background-image:
+    radial-gradient(circle at 4% 11%, var(--star)),
+    radial-gradient(circle at 16% 27%, var(--star-dim)),
+    radial-gradient(circle at 30% 9%, var(--star-dim)),
+    radial-gradient(circle at 43% 21%, var(--star)),
+    radial-gradient(circle at 57% 7%, var(--star-dim)),
+    radial-gradient(circle at 61% 33%, var(--star-dim)),
+    radial-gradient(circle at 66% 13%, var(--star)),
+    radial-gradient(circle at 81% 6%, var(--star-dim)),
+    radial-gradient(circle at 96% 17%, var(--star)),
+    radial-gradient(circle at 97% 44%, var(--star-dim)),
+    radial-gradient(620px 340px at 18% 0%, rgba(107, 75, 216, 0.22), transparent 70%),
+    radial-gradient(520px 300px at 84% 100%, rgba(242, 193, 78, 0.05), transparent 70%),
+    linear-gradient(135deg, rgba(29, 20, 64, 0.6), rgba(29, 20, 64, 0) 62%);
+}
+/* The fold: a hairline in a shallow valley of shade. The line stops short of the link and of the words
+   under it, so nothing is drawn through them. */
+.scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(var(--line-strong), var(--line-strong)) 50% 0 / 1px calc(50% - 15px) no-repeat,
+    linear-gradient(var(--line-strong), var(--line-strong)) 50% 100% / 1px calc(50% - 52px) no-repeat,
+    linear-gradient(90deg, transparent 32%, rgba(4, 3, 12, 0.3) 50%, transparent 68%);
+  pointer-events: none;
+}
+.lid { border-radius: 10px 10px 2px 2px; background: linear-gradient(180deg, #1e1b3f, #121126); box-shadow: 0 30px 60px rgba(0, 0, 0, 0.45); }
+.screen { border-radius: 4px; background: #06070e; }
+.bar span { font-size: 11px; }
+.t b { color: var(--gold); }
+.sleep { gap: 7px; padding: 0; border: 0; border-radius: 0; background: none; color: var(--muted); font-size: 11.5px; }
+.sleep svg { color: var(--gold); }
+.dev-label { gap: 9px; color: var(--muted); font-size: 11.5px; }
+.link-label { color: var(--muted); font-size: 11px; }
+/* The link: two fine rulers that slide past each other, one each way. */
+.track { top: 32px; height: 18px; }
+.track::before, .track::after {
+  height: 4px;
+  background-image: repeating-linear-gradient(90deg, rgba(241, 236, 223, 0.7) 0 1px, transparent 1px 14px);
+  background-size: 14px 100%;
+}
+.track::before { top: 2px; border-top: 1px solid rgba(241, 236, 223, 0.45); }
+.track::after { bottom: 2px; border-bottom: 1px solid rgba(241, 236, 223, 0.45); opacity: 0.7; }
+.token, .marker { font-size: 11px; font-weight: 700; box-shadow: 0 0 18px rgba(242, 193, 78, 0.45); }
+.token { --tw: 94px; background: var(--gold); color: var(--gold-ink); }
+.server { border-radius: 8px; background: var(--raised); }
+.server-state { font-size: 11px; }
+/* A wide plate: both machines are drawn a fifth larger, so that neither leaf of the chart is left half empty. */
+@media (min-width: 1181px) {
+  .scene { grid-template-columns: minmax(0, 1.3fr) minmax(110px, 0.5fr) minmax(0, 1.3fr); }
+  .dev { zoom: 1.2; }
+}
 
-/* Questions */
-.faq-split { grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr); }
-.faq { margin-top: 0; border-top: 1px dashed var(--line); }
-.faq details { border-bottom: 1px dashed var(--line); }
-.faq summary { padding: 22px 2px; font-family: var(--mono); font-size: 0.97rem; font-weight: 500; }
+/* Setup: the heading with its sentence beside it, then a table on a plate. One row per machine: the machine,
+   its one command with the word that copies it right after it, and what the command does. Nothing is hidden
+   behind a tab, so the table reads the same with or without the script. */
+.setup-head { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); align-items: end; gap: 22px 72px; }
+.setup-head .section-lead { max-width: 27em; margin: 0 0 2px; }
+.qs { position: relative; margin: 54px 0 0; padding: 0; list-style: none; }
+.qs li { display: grid; grid-template-columns: 236px 400px minmax(0, 1fr); align-items: center; gap: 8px 32px; padding: 27px 32px; }
+.qs li + li { border-top: 1px solid var(--line); }
+.qs li > *, .qs-cmd > * { min-width: 0; }   /* a long command may never push its row wider than the screen */
+.qs-cmd { display: flex; align-items: baseline; gap: 22px; }
+.qs h3 { display: flex; align-items: center; gap: 14px; color: var(--text); font-family: var(--serif); font-size: 1.5rem; font-weight: 400; letter-spacing: 0; line-height: 1.1; white-space: nowrap; }
+.qs .icon { width: 36px; height: 36px; padding: 9px; border-radius: 50%; }
+.qs pre { margin: 0; color: var(--text); font-family: var(--mono); font-size: 17px; line-height: 1.5; }
+.qs code { font: inherit; }
+.qs pre b { margin-right: 8px; color: var(--gold); font-weight: 400; }
+.qs p { color: var(--muted); font-size: 0.97rem; line-height: 1.55; }
+.qs-copy {
+  margin: -10px -8px;
+  padding: 10px 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 6px;
+  cursor: pointer;
+  transition: color 0.15s ease, text-decoration-color 0.15s ease;
+}
+.qs-copy:hover { color: var(--gold); text-decoration-color: var(--gold); }
+.table-note { margin-top: 18px; }
+html:not(.js) .qs-copy { display: none; }   /* copying needs the script; the commands can still be read and selected */
 
-/* Closing banner and footer */
-.banner { position: relative; }
-.banner-art { position: absolute; inset: 0; overflow: hidden; }
-.banner-art .b1 { --c: rgba(126, 96, 238, 0.45); --r: 1px; }
-.banner-art .b2 { --c: rgba(160, 140, 255, 0.85); --r: 2.2px; -webkit-mask-image: radial-gradient(ellipse 46% 130% at 76% 110%, #000 18%, transparent 70%); mask-image: radial-gradient(ellipse 46% 130% at 76% 110%, #000 18%, transparent 70%); }
-.banner-art .b3 { --c: rgba(242, 193, 78, 0.95); --r: 2.7px; -webkit-mask-image: radial-gradient(circle at 76% 118%, #000 0 15%, transparent 27%); mask-image: radial-gradient(circle at 76% 118%, #000 0 15%, transparent 27%); }
-.banner-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px; padding-block: 88px; }
-.banner-line { padding: 8px 16px; background: var(--bg); font-size: clamp(1.6rem, 3.4vw, 2.6rem); }
-.footer { margin-top: 0; padding: 26px 0 40px; border-top: 0; }
-.footer .wrap { border-inline-color: transparent; }
-.footer nav { font-family: var(--mono); }
+/* The five steps. Each is marked with a phase of the moon: new, crescent, half, gibbous, full. */
+.story { margin-top: 40px; }
+.step-n { display: flex; align-items: center; gap: 12px; width: auto; height: auto; border: 0; border-radius: 0; color: var(--gold); font-family: var(--mono); font-size: 12px; font-weight: 500; }
+.step-n::before { content: ""; flex: none; width: 20px; height: 20px; border: 1px solid rgba(242, 193, 78, 0.8); border-radius: 50%; }
+.step-n::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+li[data-step="2"] .step-n::before { background: radial-gradient(circle 9px at 5px 50%, var(--bg) 8.5px, var(--gold) 9px); }
+li[data-step="3"] .step-n::before { background: linear-gradient(90deg, var(--bg) 50%, var(--gold) 50%); }
+li[data-step="4"] .step-n::before { background: radial-gradient(circle 9px at 13px 50%, var(--gold) 8.5px, var(--bg) 9px); }
+li[data-step="5"] .step-n::before { background: var(--gold); }
+.story-steps h3 { margin-top: 22px; font-size: clamp(1.8rem, 2.8vw, 2.3rem); line-height: 1.06; letter-spacing: -0.01em; text-wrap: balance; }
+.story-steps p { margin-top: 14px; max-width: 26em; font-size: 1.04rem; }
+.story-steps .note { margin-top: 16px; padding-left: 14px; border-left: 1px solid rgba(242, 193, 78, 0.6); font-size: 0.95rem; }
+.js .story-steps > li:focus-within { opacity: 1; }   /* a link reached with the keyboard is never shown dimmed */
 
+/* The pinned picture: one plate, and the five pictures take turns inside it. Each picture is drawn at the
+   size of the plate: the hub and the two computers fill it, the list, the phone and the history are as tall
+   or as wide as it allows. */
+.stage { top: 92px; height: min(540px, 74vh); background-image: radial-gradient(58% 56% at 50% 46%, rgba(107, 75, 216, 0.14), transparent 72%); }
+.pane { padding: 28px 28px 44px; }
+.phases { position: absolute; left: 0; right: 0; bottom: 17px; z-index: 1; display: flex; justify-content: center; gap: 11px; pointer-events: none; }
+.phases i { width: 10px; height: 10px; border: 1px solid rgba(242, 193, 78, 0.85); border-radius: 50%; opacity: 0.28; transition: opacity 0.45s ease; }
+.phases i:nth-child(2) { background: radial-gradient(circle 4px at 2px 50%, var(--panel) 3.5px, var(--gold) 4px); }
+.phases i:nth-child(3) { background: linear-gradient(90deg, var(--panel) 50%, var(--gold) 50%); }
+.phases i:nth-child(4) { background: radial-gradient(circle 4px at 6px 50%, var(--gold) 3.5px, var(--panel) 4px); }
+.phases i:nth-child(5) { background: var(--gold); }
+.stage[data-step="1"] .phases i:nth-child(1), .stage[data-step="2"] .phases i:nth-child(2), .stage[data-step="3"] .phases i:nth-child(3),
+.stage[data-step="4"] .phases i:nth-child(4), .stage[data-step="5"] .phases i:nth-child(5) { opacity: 1; }
+html:not(.js) .stage { border: 0; background: none; }
+html:not(.js) .hub { --cut: var(--bg); }
+html:not(.js) .stage::before, html:not(.js) .phases { display: none; }
+html:not(.js) .pane { padding: 0; }
+/* Without the script nothing is pinned, so on a wide screen each picture is set beside its own step. */
+@media (min-width: 761px) and (min-height: 501px) {
+  html:not(.js) .story { grid-auto-flow: row dense; align-items: center; row-gap: 0; }
+  html:not(.js) .story-steps, html:not(.js) .stage { display: contents; }
+  html:not(.js) .story-steps > li { grid-column: 1; }
+  html:not(.js) .pane { grid-column: 2; margin: 0; padding: 24px 0; }
+}
+
+/* The pictures. Cards are slightly raised from the plate; small labels are mono capitals; a state is a dot
+   and a word, not a chip. */
+.panel, .pc, .core, .bigphone { background: var(--raised); }
+.panel, .pc { box-shadow: 0 26px 60px rgba(0, 0, 0, 0.42); }
+.cmd { border-radius: 6px; background: #06070e; }
+.dollar { color: var(--gold); }
+.mini { border-radius: 4px; font-size: 11px; font-weight: 600; }
+.mini-yes { background: var(--gold); color: var(--gold-ink); }
+
+/* 1: the hub. The devices are bodies on one orbit around the workspace. Each body and the card in the middle
+   wear a thin ring of the plate's own colour (--cut), which cuts the orbit and the spokes just short of them. */
+.hub { --cut: var(--panel); border: 0; border-radius: 0; background: none; }
+.stage .hub { width: min(100%, (min(540px, 74vh) - 72px) * 1.25); }   /* never taller than the plate it sits in */
+.wires { overflow: visible; }
+.wires .path { fill: none; stroke: var(--orbit); stroke-width: 1; opacity: 0.4; vector-effect: non-scaling-stroke; }
+.w { stroke: rgba(241, 236, 223, 0.3); stroke-width: 1; stroke-dasharray: none; vector-effect: non-scaling-stroke; animation: none; }
+.hub[data-step="1"] .w-laptop, .hub[data-step="5"] .w-laptop, .hub[data-step="2"] .w-desktop,
+.hub[data-step="3"] .w-server, .hub[data-step="4"] .w-server, .hub[data-step="4"] .w-phone { stroke-width: 1.5; }
+.core { border-color: rgba(242, 193, 78, 0.5); border-radius: 10px; box-shadow: 0 0 0 5px var(--cut), 0 0 70px rgba(242, 193, 78, 0.1); }
+.core b { margin-top: 5px; font-size: 11px; font-weight: 600; }
+.core ul { gap: 0; }
+.core li { padding: 5px 4px; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--muted); }
+.node { font-size: 11px; }
+.node .icon { border-color: var(--line-strong); border-radius: 50%; background-color: var(--raised); stroke: var(--text); box-shadow: 0 0 0 5px var(--cut); }
+.node span { position: absolute; top: 100%; left: 50%; margin-top: 8px; transform: translateX(-50%); }
+.n-phone { flex-direction: column; }   /* its name hangs under it like the others, clear of the orbit */
+.hub[data-step="4"] .n-phone .icon { border-color: var(--gold); box-shadow: 0 0 0 5px var(--cut), 0 0 32px rgba(242, 193, 78, 0.4); }
+.marker { background: var(--gold); color: var(--gold-ink); }
+
+/* 2: the folder on two computers, one above the other and a step apart, with the link running down
+   between them. The link is the same short line as before, turned a quarter. */
+.duo { grid-template-columns: minmax(0, 1fr); justify-items: center; width: min(500px, 100%); }
+.pc-wrap { width: 76%; justify-self: start; }
+.pc-wrap:last-child { justify-self: end; }
+.pc { border-radius: 8px 8px 2px 2px; }
+.pc-head { padding: 11px 13px; font-family: var(--mono); font-size: 13px; font-weight: 600; }
+.pc-head small { display: inline; color: var(--muted); font-size: 11px; }
+.files { min-height: 130px; padding: 8px 8px 10px; font-size: 12.5px; }
+.files li { padding: 5px 8px; border-radius: 4px; }
+.files li::before { background: rgba(241, 236, 223, 0.45); }
+.duo-link { width: 60px; margin: 10px 0; transform: rotate(90deg); }
+.duo-link::before { top: 20px; height: 1px; background: rgba(241, 236, 223, 0.4); }
+.pkt { border-radius: 50%; box-shadow: 0 0 12px rgba(242, 193, 78, 0.7); }
+
+/* 3: the machines. What you can do with the paused one is written as two plain underlined words. */
+.panel { width: min(520px, 100%); padding: 10px; border-radius: 10px; }
+.panel-head { align-items: center; padding: 12px 14px 14px; font-size: 11.5px; }
+.panel-head span { color: var(--muted); font-size: 11px; }
+.panel-head b { font-size: 15px; letter-spacing: 0; text-transform: none; }
+.mach { gap: 14px; padding: 14px; border-radius: 8px; }
+.mach b { font-size: 15.5px; }
+.mach small { font-size: 13px; }
+.mach-on { border-color: rgba(242, 193, 78, 0.45); background: rgba(242, 193, 78, 0.06); }
+.icon { border-color: var(--line-strong); border-radius: 8px; background: rgba(241, 236, 223, 0.04); stroke: var(--text); }
+.mach-on .icon { border-color: rgba(242, 193, 78, 0.55); stroke: var(--gold); }
+.tag { display: inline-flex; align-items: center; gap: 7px; padding: 0; border: 0; border-radius: 0; background: none; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.tag.tag-run { border: 0; background: none; animation: none; }
+.tag.tag-run::before { animation: pulse 2.4s ease-in-out infinite; }
+.tag-ok, .tag-swap .tag-ok { border: 0; background: none; }
+.tag-swap { width: 80px; height: 18px; }
+/* One state fades out before the other fades in, so the two words are never read on top of each other. */
+@keyframes swap-a { 0%, 55% { opacity: 1; } 57.5%, 97.5% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes swap-b { 0%, 57.5% { opacity: 0; } 60%, 95% { opacity: 1; } 97.5%, 100% { opacity: 0; } }
+.ctl { gap: 22px; padding: 0 14px 14px 68px; color: var(--muted); font-size: 11px; }
+.ctl span { text-decoration: underline; text-decoration-color: var(--line-strong); text-decoration-thickness: 1px; text-underline-offset: 5px; }
+.ctl-press { animation: press 8s infinite; }
+@keyframes press {
+  0%, 46% { color: var(--muted); text-decoration-color: var(--line-strong); }
+  50%, 55% { color: var(--gold); text-decoration-color: var(--gold); }
+  59%, 100% { color: var(--muted); text-decoration-color: var(--line-strong); }
+}
+.cmd { margin: 6px 4px 4px; padding: 15px 16px; font-size: 13.5px; }
+
+/* 4: the phone, as tall as the plate allows. On a wide plate the request for approval is wider than the
+   phone and sticks out of its right side: the one thing you are asked to do is the largest thing drawn. */
+.bigphone { display: flex; flex-direction: column; width: min(304px, 100%); min-height: 436px; border-radius: 30px; box-shadow: 0 30px 70px rgba(0, 0, 0, 0.48), 0 0 0 6px rgba(241, 236, 223, 0.03); }
+.bp-title { font-family: var(--mono); font-size: 14px; font-weight: 600; }
+.chip { display: inline-flex; align-items: center; gap: 7px; padding: 0; border: 0; border-radius: 0; background: none; font-size: 11px; font-weight: 600; }
+.chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.chip-cloud { border: 0; background: none; }
+.bp-user { margin-left: 20px; background: #2b2466; color: var(--text); }   /* night violet, so gold stays the one bright colour */
+.bp-ai { background: rgba(241, 236, 223, 0.06); color: var(--text); }
+.ask { border-color: rgba(242, 193, 78, 0.5); border-radius: 10px; background: #201c22; }
+.bigphone .ask { animation: none; }   /* the request is always on the screen, so the picture is whole at any moment */
+.ask p { color: var(--text); }
+.ask code { margin-right: -0.2em; }   /* the padding of the command is not read as a space before the question mark */
+.ask strong { color: var(--gold); font-size: 11px; font-weight: 600; }
+.bp-compose { margin-top: auto; }
+.bp-compose span { background: var(--gold); color: var(--gold-ink); }
+
+/* 5: the history of one file */
+.file-card { width: min(520px, 100%); }
+.versions { padding: 4px 14px 12px; }
+.versions li { gap: 14px; padding: 14px 0 14px 26px; color: var(--text); font-size: 15px; }
+.versions i { top: 21px; }
+.versions li:first-child::before { top: 22px; }
+.versions li:last-child::before { bottom: calc(100% - 22px); }
+.versions time { font-size: 13px; }
+.file-foot { align-items: center; padding: 14px 14px 10px; }
+.file-foot .mini { padding: 10px 16px; }
+.keep { color: var(--muted); font-size: 11px; }
+
+/* Questions: two columns across the page, like the index of an almanac. The mark stands before each
+   question: a ring while it is closed, a gold moon when it is open. The answer folds down from under its
+   question, the one place where the page does what its name says. */
+.faq { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 0 72px; margin-top: 56px; border-top: 0; }
+.faq-col { border-top: 1px solid var(--line-strong); }
+.faq details { border-bottom: 1px solid var(--line); }
+.faq summary {
+  align-items: flex-start;   /* the mark stays beside the first line of a question that runs over two */
+  justify-content: flex-start;
+  gap: 18px;
+  padding: 21px 2px;
+  color: var(--text);
+  font-family: var(--serif);
+  font-size: 1.55rem;
+  font-weight: 400;
+  line-height: 1.2;
+  transition: color 0.15s ease;
+}
+.faq summary:hover { color: var(--gold); }
+.faq summary::before {
+  content: "";
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-top: calc((1.2em - 13px) / 2);
+  border: 1px solid var(--gold);
+  border-radius: 50%;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+.faq summary::after { content: none; }
+.faq details[open] summary::before { background: var(--gold); box-shadow: 0 0 12px rgba(242, 193, 78, 0.55); }
+.faq details p { max-width: 36em; padding: 0 2px 24px 33px; color: var(--muted); transform-origin: 50% 0; }
+.faq details[open] p { animation: fold-down 0.4s ease-out; }
+@keyframes fold-down { from { opacity: 0; transform: perspective(700px) rotateX(-34deg); } }
+.faq-more { margin-top: 44px; color: var(--muted); font-size: 1.06rem; text-align: center; }
+
+/* Closing banner: centred, like the title page, over a full moon rising */
+.banner {
+  overflow: hidden;
+  background-image:
+    radial-gradient(circle at 5% 34%, var(--star)),
+    radial-gradient(circle at 11% 66%, var(--star-dim)),
+    radial-gradient(circle at 17% 19%, var(--star-dim)),
+    radial-gradient(circle at 20% 56%, var(--star)),
+    radial-gradient(circle at 31% 12%, var(--star-dim)),
+    radial-gradient(circle at 69% 14%, var(--star-dim)),
+    radial-gradient(circle at 81% 52%, var(--star)),
+    radial-gradient(circle at 83% 23%, var(--star-dim)),
+    radial-gradient(circle at 89% 61%, var(--star-dim)),
+    radial-gradient(circle at 95% 31%, var(--star)),
+    radial-gradient(52% 58% at 50% 40%, rgba(107, 75, 216, 0.16), transparent 72%),   /* the night, as behind the crescent */
+    radial-gradient(120% 100% at 50% 100%, #1d1440, rgba(17, 11, 38, 0.86) 45%, rgba(9, 10, 20, 0) 88%);   /* and the README's violet */
+}
+.banner-row { display: flex; flex-direction: column; align-items: center; gap: 36px; padding: 124px 0 236px; text-align: center; }
+.banner-line { font-size: clamp(2.7rem, 6.2vw, 5.6rem); line-height: 1; letter-spacing: -0.015em; }
+.moonrise { position: absolute; left: 0; right: 0; bottom: 0; height: 172px; background: radial-gradient(46% 120% at 50% 100%, rgba(242, 193, 78, 0.1), transparent 70%); pointer-events: none; }
+.moonrise svg { display: block; width: 100%; height: 100%; }
+.moonrise .glow { fill: none; stroke: var(--gold); stroke-width: 7; opacity: 0.4; }
+.moonrise .disc { fill: var(--bg); }
+.moonrise .hatch { fill: none; stroke: url(#rise); stroke-width: 1.1; }
+
+/* Footer */
+.footer { margin-top: 0; padding: 0 0 46px; border-top: 0; }
+.footer-row { padding-top: 36px; }
+.footer-brand { margin: 0; }
+.footer-brand .brand-logo { height: 24px; }
+.footer nav { gap: 28px; font-size: 14px; }
+.footer nav a { padding: 6px 0; }
+.fine { max-width: 64em; margin-top: 20px; color: var(--faint); font-size: 12.5px; line-height: 1.65; }
+
+/* Blocks come into place by folding down from the ruler above them. */
+.js .reveal { transform: perspective(1400px) rotateX(-9deg) translateY(14px); transform-origin: 50% 0; }
+.js .reveal:focus-within { opacity: 1; transform: none; }   /* a block reached with the keyboard shows at once */
+
+/* With motion off nothing folds, and the handoff picture stands still at its telling moment: the lid is
+   closed, the session has reached the server, and Claude is working there. */
+@media (prefers-reduced-motion: reduce) {
+  .js .reveal { transform: none; }
+  .lid { opacity: 0; }
+  .closed, .sleep, .token { opacity: 1; }
+  .token { left: calc(100% - var(--tw)); }
+  .track::after { background-position: 7px 7px; }   /* the two rulers stand half a step apart, not tick on tick */
+  .s2, .s3 { visibility: hidden; }
+  .server { border-color: rgba(242, 193, 78, 0.6); box-shadow: 0 0 0 1px rgba(242, 193, 78, 0.22), 0 24px 80px rgba(242, 193, 78, 0.2); }
+  .lamp-server { background: var(--gold); box-shadow: 0 0 10px var(--gold); }
+}
+
+/* A wide plate: the request for approval sticks out of the phone, and the two together sit in the middle. */
+@media (min-width: 1181px) {
+  .stage .bigphone { margin-right: 132px; }
+  .stage .bigphone .ask { width: calc(100% + 132px); padding: 16px; box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5); font-size: 15px; }
+  .stage .bigphone .mini { padding: 10px 0; }
+}
+
+/* A short window: the lead and the actions draw closer to the headline, and the pictures in the pinned plate
+   are drawn a little smaller, so each still fits its plate. */
+@media (min-width: 761px) and (max-height: 740px) {
+  .lead { margin-top: 16px; }
+  .cta-row { margin-top: 22px; }
+  .stage .pane > :not(.hub) { transform: scale(0.84); }
+}
+
+/* Smaller screens. Under 1180 pixels the sentence of each table row moves under its command; under 980 the
+   two columns of the setup heading and of the questions become one. */
+@media (max-width: 1180px) {
+  .qs li { grid-template-columns: 236px minmax(0, 1fr); }
+  .qs p { grid-column: 2; grid-row: 2; }
+}
 @media (max-width: 980px) {
-  .nav-links { gap: 16px; font-size: 12.5px; white-space: nowrap; }
-  .hero-grid { grid-template-columns: 1fr; gap: 28px; padding-block: 56px; }
-  .art-moon { width: 100%; max-width: 360px; margin-inline: auto; }
-  .split, .faq-split { grid-template-columns: 1fr; gap: 32px; }
+  .nav-links { gap: 18px; }   /* five links and the button still fit beside the logo at 761 pixels */
+  .brand-logo { height: 24px; }
+  .setup-head, .faq { grid-template-columns: minmax(0, 1fr); }
+  .setup-head .section-lead { margin-bottom: 0; }
+  .faq-col + .faq-col { border-top: 0; }
+  /* The machines are narrower here: their lines are set smaller and the laptop's edges come in, so that
+     every line still fits whole. */
+  .scene { grid-template-columns: minmax(0, 1.3fr) minmax(104px, 0.6fr) minmax(0, 1.1fr); padding: 44px 20px 32px; }
+  .laptop { padding: 0 14px; }
+  .base { margin: 0 -14px; }
+  .closed { left: 14px; right: 14px; }
+  .screen, .server-head, .server-body { font-size: 10.5px; }
+  .t { padding: 3px 9px; }
+  .qs pre { font-size: 15px; }   /* the longest command and its copy word share one line from 761 pixels up */
+  .pane { padding: 10px 10px 34px; }
+  .core { width: 46%; }
+  .core li { padding: 3px 4px; font-size: 11px; line-height: 1.4; white-space: normal; }
+  .dateline { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 26px; }
 }
 @media (max-width: 760px) {
-  .wrap { width: min(1320px, 100% - 24px); padding-inline: 18px; }
-  .pad { padding-block: 60px; }
-  .scene { padding: 28px 16px 24px; }
-  .hero { padding-top: 0; }
+  .wrap { width: min(1200px, 100% - 40px); }
+  .pad { padding-block: 20px 76px; }
+  .label { margin-bottom: 50px; }
+  .faq { margin-top: 40px; }
+  .progress { left: 20px; right: 20px; }
+  /* The title page of a phone: a smaller moon, which shrinks further on a short screen, and the phone
+     joins the laptop on the innermost orbit, the only one that fits the width. */
+  .hero { --u: clamp(0.42px, calc(0.13vh - 0.44px), 0.66px); }
+  .hero > .wrap { padding-bottom: 64px; }
+  .chart { margin-top: 8px; }   /* the small dial keeps clear of the ruler above it */
+  .dateline { gap: 2px 14px; font-size: 11px; letter-spacing: 0.05em; }
+  .a2 { --a: 14deg; --r: 200; --t: 260s; }
+  .arm.a2, .arm.a2 b { animation-direction: normal; }
+  .lead { margin-top: 20px; }
+  .cta-row { margin-top: 26px; }
+  /* The handoff picture stands upright, so its fold runs across, through the middle of the link. */
+  .scene { grid-template-columns: minmax(0, 1fr); margin-top: 40px; padding: 36px 16px 28px; }
+  .scene::after { display: none; }
+  .link { width: auto; margin-inline: -16px; background: linear-gradient(180deg, transparent, rgba(4, 3, 12, 0.3) 50%, transparent); }
+  .link::before, .link::after { content: ""; position: absolute; top: 50%; width: calc(50% - 62px); height: 1px; background: var(--line-strong); }
+  .link::before { left: 0; }
+  .link::after { right: 0; }
+  .track { top: 0; left: calc(50% - 9px); width: 18px; height: auto; }
+  .track::before, .track::after {
+    top: 0;
+    bottom: 0;
+    width: 4px;
+    height: auto;
+    border: 0;
+    background-image: repeating-linear-gradient(180deg, rgba(241, 236, 223, 0.7) 0 1px, transparent 1px 14px);
+    background-size: 100% 14px;
+  }
+  .track::before { left: 2px; border-left: 1px solid rgba(241, 236, 223, 0.45); }
+  .track::after { right: 2px; border-right: 1px solid rgba(241, 236, 223, 0.45); }
+  .token { left: calc(50% - 47px); }
+  .link-label { top: 60px; left: calc(50% + 64px); }
+  .core { width: 46%; }
+  /* A machine's state goes on the line of its name, and its details get the whole width under them. */
+  .mach { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 12px; }
+  .mach > div { display: contents; }
+  .mach .icon { grid-row: 1 / span 2; }
+  .mach b { grid-column: 2; grid-row: 1; }
+  .mach small { grid-column: 2 / -1; grid-row: 2; }
+  .mach .tag, .mach .tag-swap { grid-column: 3; grid-row: 1; }
+  .ctl { padding-left: 64px; }
+  .cmd { font-size: 12px; }
+  /* The table: the machine and its copy button, then the command, then the sentence. */
+  .qs { margin-top: 40px; }
+  .qs-cmd { display: contents; }
+  .qs li { grid-template-columns: minmax(0, 1fr) auto; gap: 12px 16px; padding: 22px 18px 24px; }
+  .qs h3 { grid-column: 1; grid-row: 1; }
+  .qs-copy { grid-column: 2; grid-row: 1; }
+  .qs pre { grid-column: 1 / -1; grid-row: 2; font-size: 15px; }
+  .qs p { grid-column: 1 / -1; grid-row: 3; }
+  .faq summary { gap: 14px; font-size: 1.35rem; }
+  .faq details p { padding-left: 29px; }
+  .faq-more { margin-top: 36px; }
+  .banner-row { padding: 88px 0 190px; }
+  /* On a narrow screen the words fill the width, so the banner's stars keep to the sky above them and the two edges. */
+  .banner {
+    background-image:
+      radial-gradient(circle at 8% 10%, var(--star)),
+      radial-gradient(circle at 27% 15%, var(--star-dim)),
+      radial-gradient(circle at 50% 7%, var(--star-dim)),
+      radial-gradient(circle at 71% 14%, var(--star)),
+      radial-gradient(circle at 91% 9%, var(--star-dim)),
+      radial-gradient(circle at 4% 46%, var(--star-dim)),
+      radial-gradient(circle at 96% 54%, var(--star)),
+      radial-gradient(90% 50% at 50% 36%, rgba(107, 75, 216, 0.16), transparent 72%);
+  }
+}
+/* A phone, upright or turned sideways, and any window too short to pin the picture: each picture lies under
+   its own step (script.js moves it there, with the same query), every step is at full strength, and the
+   plate is gone. */
+@media (max-width: 760px), (max-height: 500px) {
+  .story { grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: 10px; }
+  .stage { position: static; height: auto; border: 0; background: none; }
+  .stage::before, .phases { display: none; }
+  .pane { position: static; padding: 0; opacity: 1; transform: none; pointer-events: auto; }
+  .story-steps .pane { margin-top: 26px; }
+  .js .story-steps > li { min-height: 0; opacity: 1; padding: 34px 0; }
+  .hub { --cut: var(--bg); margin: 22px 0 26px; }
+  .story-steps .hub { width: min(100%, 560px); }
+}
+@media (prefers-reduced-motion: reduce) and (max-width: 760px) {
+  .token { top: calc(100% - 28px); }   /* the still, upright: the session has reached the server below */
 }
 @media (max-width: 560px) {
-  h1 { font-size: 10vw; }
-  h2 { font-size: 8.2vw; }
-  .banner-row { padding-block: 60px; }
-  .qs-copy { margin-left: 0; }
+  .lead { font-size: 1.06rem; }
+  .btn { width: auto; }   /* the pill keeps its own width on a phone too, so the second action can sit beside it */
+  .cta-row { gap: 18px 26px; }
+}
+@media (max-width: 400px) {
+  /* The narrowest phones: the facts and the two actions are set a little closer so each still makes one
+     row, the header button loses its arrow, and the commands step down so the longest fits on one line. */
+  .dateline { gap: 2px 10px; letter-spacing: 0; }
+  .cta-row { gap: 14px 18px; }
+  .btn-primary { padding: 0 20px; }
+  .btn-small { padding: 0 13px; }
+  .btn-small .arrow { display: none; }
+  .brand-logo { height: 23px; }
+  .qs pre { font-size: 14px; }
+  .link-label { left: auto; right: 6px; letter-spacing: 0.04em; }   /* clear of the plate's right edge */
+}
+@media (max-width: 340px) {
+  .qs pre { font-size: 12px; }
+  .screen { font-size: 9.5px; }
+}
+
+/* The moon and the headline follow the height of the window. Where the browser knows it, that is the height
+   with a phone browser's bars showing (svh), so the gold button is never under them. */
+@supports (height: 1svh) {
+  .hero { --u: clamp(0.62px, calc(0.146svh - 0.315px), 1px); }
+  @media (max-width: 760px) {
+    .hero { --u: clamp(0.42px, calc(0.13svh - 0.44px), 0.66px); }
+  }
 }

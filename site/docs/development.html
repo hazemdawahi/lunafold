@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Development | Lunafold docs</title>
   <meta name="description" content="This page answers how to build and test Lunafold from source, how to run the early version from a checkout, where each part lives in the repository, and which rules a change must follow.">
-  <meta name="theme-color" content="#07060b">
+  <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Development | Lunafold docs">
   <meta property="og:description" content="This page answers how to build and test Lunafold from source, how to run the early version from a checkout, where each part lives in the repository, and which rules a change must follow.">
@@ -16,38 +16,49 @@
   <link rel="alternate" type="text/markdown" href="/docs/development.md" title="This page as Markdown">
   <link rel="describedby" href="/llms.txt" title="llms.txt: the docs for coding agents">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="/fonts/GeistPixel-Square.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/InstrumentSerif-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/JetBrainsMono-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/docs/docs.css">
   <script src="/docs/docs.js" defer></script>
 </head>
 <body>
-  <a class="docs-skip" href="#docs-content">skip to the page</a>
+  <a class="docs-skip" href="#docs-content">Skip to the page</a>
+  <!-- The header and the footer of the landing page, with "Docs" as the current link -->
   <header class="nav">
     <div class="wrap nav-row">
       <a class="brand" href="/" aria-label="Lunafold home">
-        <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
-          <path fill="#5a3ccc" d="M4 14a6 6 0 0 1 6-6h12.6a4 4 0 0 1 3.1 1.5L29 14h25a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
-          <path fill="#6b4bd8" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V50a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
-          <path fill="#7e60ee" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V26H4z"/>
-          <path fill="#f2c14e" d="M35.09 26.65A12.5 12.5 0 1 0 48.81 43.11A10.8 10.8 0 0 1 35.09 26.65Z"/>
-          <path fill="#fff4cf" d="M18.5 28Q18.5 33 23.5 33Q18.5 33 18.5 38Q18.5 33 13.5 33Q18.5 33 18.5 28Z"/>
+        <svg class="brand-logo" viewBox="0 0 425 70" aria-hidden="true" focusable="false">
+          <g transform="translate(-5.5 -9) scale(1.375)">
+            <path fill="#5a3ccc" d="M4 14a6 6 0 0 1 6-6h12.6a4 4 0 0 1 3.1 1.5L29 14h25a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
+            <path fill="#6b4bd8" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V50a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
+            <path fill="#7e60ee" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V26H4z"/>
+            <path fill="#f2c14e" d="M35.09 26.65A12.5 12.5 0 1 0 48.81 43.11A10.8 10.8 0 0 1 35.09 26.65Z"/>
+            <path fill="#fff4cf" d="M18.5 28Q18.5 33 23.5 33Q18.5 33 18.5 38Q18.5 33 13.5 33Q18.5 33 18.5 28Z"/>
+          </g>
+          <g transform="translate(97 4)" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+            <path stroke="#ece9f5" d="M4.5 8.5V59.5H30M41.5 28.5V44A16 16 0 0 0 73.5 44M73.5 28.5V59.5M92.5 28.5V59.5M92.5 44A16 16 0 0 1 124.5 44V59.5M173.5 44A16 16 0 1 1 141.5 44A16 16 0 1 1 173.5 44M173.5 28.5V59.5"/>
+            <path stroke="#9d84ff" d="M198.5 59.5V22A13.5 13.5 0 0 1 212 8.5H215.5M189.5 28.5H212.5M257.5 44A16 16 0 1 1 225.5 44A16 16 0 1 1 257.5 44M274.5 8.5V59.5M323.5 44A16 16 0 1 1 291.5 44A16 16 0 1 1 323.5 44M323.5 8.5V59.5"/>
+          </g>
         </svg>
-        <span class="brand-name">lunafold</span>
       </a>
-      <nav class="nav-links" aria-label="Site">
-        <a href="/">home</a>
-        <a href="/docs" aria-current="true">docs</a>
+      <nav class="nav-links" aria-label="Sections">
+        <a href="/#handoff">The handoff</a>
+        <a href="/#setup">Setup</a>
+        <a href="/#product">How it works</a>
+        <a href="/#faq">FAQ</a>
+        <a href="/docs" aria-current="true">Docs</a>
       </nav>
-      <a class="btn btn-primary btn-small" href="https://github.com/hazemdawahi/lunafold">star on github <span aria-hidden="true">&rarr;</span></a>
+      <a class="btn btn-line btn-small" href="https://github.com/hazemdawahi/lunafold">Star on GitHub <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5"/></svg></a>
     </div>
   </header>
 
   <main class="band">
     <div class="wrap docs">
       <details class="docs-pages" id="docs-pages" open>
-        <summary><span class="docs-label">docs</span> Development</summary>
+        <summary><span class="docs-label">Docs</span> Development</summary>
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
@@ -73,8 +84,8 @@
 
       <div class="docs-main">
         <div class="docs-tools">
-          <a href="/docs/development.md">view as markdown</a>
-          <button class="docs-copy" type="button" data-copy-url="/docs/development.md">copy page as markdown</button>
+          <a href="/docs/development.md">View as Markdown</a>
+          <button class="docs-copy" type="button" data-copy-url="/docs/development.md">Copy page as Markdown</button>
         </div>
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="development">Development</h1>
@@ -210,7 +221,7 @@ owner asks. A release follows <code>docs/RELEASING.md</code>, and only the owner
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
-        <p class="docs-label">on this page</p>
+        <p class="docs-label">On this page</p>
         <ul>
           <li><a href="#build-and-test">Build and test</a></li>
           <li><a href="#run-the-early-version-from-a-checkout">Run the early version from a checkout</a></li>
@@ -225,17 +236,31 @@ owner asks. A release follows <code>docs/RELEASING.md</code>, and only the owner
 
   <footer class="footer">
     <div class="wrap footer-row">
-      <p class="brand-name">lunafold</p>
+      <p class="footer-brand">
+        <svg class="brand-logo" viewBox="0 0 425 70" role="img" aria-label="Lunafold" focusable="false">
+          <g transform="translate(-5.5 -9) scale(1.375)">
+            <path fill="#5a3ccc" d="M4 14a6 6 0 0 1 6-6h12.6a4 4 0 0 1 3.1 1.5L29 14h25a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
+            <path fill="#6b4bd8" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V50a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
+            <path fill="#7e60ee" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V26H4z"/>
+            <path fill="#f2c14e" d="M35.09 26.65A12.5 12.5 0 1 0 48.81 43.11A10.8 10.8 0 0 1 35.09 26.65Z"/>
+            <path fill="#fff4cf" d="M18.5 28Q18.5 33 23.5 33Q18.5 33 18.5 38Q18.5 33 13.5 33Q18.5 33 18.5 28Z"/>
+          </g>
+          <g transform="translate(97 4)" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+            <path stroke="#ece9f5" d="M4.5 8.5V59.5H30M41.5 28.5V44A16 16 0 0 0 73.5 44M73.5 28.5V59.5M92.5 28.5V59.5M92.5 44A16 16 0 0 1 124.5 44V59.5M173.5 44A16 16 0 1 1 141.5 44A16 16 0 1 1 173.5 44M173.5 28.5V59.5"/>
+            <path stroke="#9d84ff" d="M198.5 59.5V22A13.5 13.5 0 0 1 212 8.5H215.5M189.5 28.5H212.5M257.5 44A16 16 0 1 1 225.5 44A16 16 0 1 1 257.5 44M274.5 8.5V59.5M323.5 44A16 16 0 1 1 291.5 44A16 16 0 1 1 323.5 44M323.5 8.5V59.5"/>
+          </g>
+        </svg>
+      </p>
       <nav aria-label="Footer">
-        <a href="/docs">docs</a>
+        <a href="/docs">Docs</a>
         <a href="/llms.txt">llms.txt</a>
-        <a href="https://github.com/hazemdawahi/lunafold">github</a>
-        <a href="https://github.com/hazemdawahi/lunafold/blob/main/LICENSE">license</a>
-        <a href="https://github.com/hazemdawahi/lunafold/blob/main/docs/LAUNCH.md">plan</a>
+        <a href="https://github.com/hazemdawahi/lunafold">GitHub</a>
+        <a href="https://github.com/hazemdawahi/lunafold/blob/main/LICENSE">License</a>
+        <a href="https://github.com/hazemdawahi/lunafold/blob/main/docs/LAUNCH.md">Plan</a>
       </nav>
     </div>
     <div class="wrap">
-      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic. Headings are set in Geist Pixel, under the SIL Open Font License.</p>
+      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic. Headings are set in Instrument Serif, text in Instrument Sans and code in JetBrains Mono, all under the SIL Open Font License.</p>
     </div>
   </footer>
 </body>
