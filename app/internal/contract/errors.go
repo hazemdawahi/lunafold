@@ -216,6 +216,7 @@ const (
 	WarnTreesNotPersistent     WarningCode = "trees_not_persistent"
 	WarnMachineSetupSlow       WarningCode = "machine_setup_slow"
 	WarnLeaseLostEdits         WarningCode = "lease_lost_edits"
+	WarnDeleteKept             WarningCode = "delete_kept"
 	WarnConflictBranch         WarningCode = "conflict_branch"
 	WarnAgentAuthFailed        WarningCode = "agent_auth_failed"
 	WarnProtectedChangePending WarningCode = "protected_change_pending"
@@ -236,7 +237,7 @@ var WarningCodes = []WarningCode{
 	WarnHooksDisabled, WarnClaudeVersionSkew, WarnAgentTokenExpiring, WarnAPIKeyBilling, WarnFreePlanQuota,
 	WarnBICBlocked, WarnMultipleCredentials, WarnMirrorUnavailable, WarnToolInstallFailed, WarnMachineSetupFailed,
 	WarnTreesNotPersistent, WarnMachineSetupSlow,
-	WarnLeaseLostEdits, WarnConflictBranch, WarnAgentAuthFailed, WarnProtectedChangePending, WarnProjectFileSecret,
+	WarnLeaseLostEdits, WarnDeleteKept, WarnConflictBranch, WarnAgentAuthFailed, WarnProtectedChangePending, WarnProjectFileSecret,
 	WarnSecurityEvent, WarnUnsafePath, WarnGitdirOutsideSpace, WarnAuthFailuresHigh, WarnAppPasswordExposed,
 	WarnStorageOverBudget, WarnCleanupFailing,
 }

@@ -300,6 +300,30 @@ const parentOf = (path: RelPathOrRoot): RelPathOrRoot => {
 const isAncestor = (a: RelPathOrRoot, b: RelPathOrRoot) => (a === "" ? b !== "" : b.startsWith(a + "/"));
 const inSubtree = (root: RelPathOrRoot, p: RelPathOrRoot) => p === root || isAncestor(root, p);
 
+/** `KeptEntries.paths` lists at most this many paths, as a guard's `samplePaths` does (state.md §4.3). */
+export const KEPT_PATHS_MAX = 20;
+
+/**
+ * What a recursive delete of `root` with `seenSeq` leaves in place (state.md §4.1), null when the writer had seen every
+ * entry of `tree` (`root` and everything below it). `stay` are the entries written after `seenSeq` and every directory
+ * above them up to `root`; `kept` are those of them with nothing that stays below, in the order of `tree`: what
+ * `KeptEntries` counts and lists.
+ */
+export function unseenBy(tree: readonly Entry[], root: RelPath, seenSeq: number): { kept: RelPath[]; stay: Set<RelPath> } | null {
+  const stay = new Set<RelPath>();
+  const above = new Set<RelPath>();
+  for (const e of tree) {
+    if (e.version <= seenSeq) continue;
+    for (let a = e.path; !stay.has(a); a = parentOf(a)) {
+      stay.add(a);
+      if (a === root) break;
+      above.add(parentOf(a));
+    }
+  }
+  if (stay.size === 0) return null;
+  return { kept: tree.map((e) => e.path).filter((p) => stay.has(p) && !above.has(p)), stay };
+}
+
 /** Code point order (not UTF-16 unit order). */
 function compareCodePoints(a: string, b: string): number {
   const x = Array.from(a);
@@ -936,7 +960,8 @@ export class InMemoryFilesService implements FilesService {
         touched.push({ path: c.to, recursive: true });
         if (c.op === "move") touched.push({ path: c.from, recursive: true });
       } else {
-        touched.push({ path: c.path, recursive: c.op === "delete" });
+        // A delete covers its subtree only when it says so: a directory's entries and then the directory are one commit.
+        touched.push({ path: c.path, recursive: c.op === "delete" && c.recursive === true });
       }
     }
     for (let i = 0; i < touched.length; i++) {
@@ -1095,11 +1120,27 @@ export class InMemoryFilesService implements FilesService {
         if (!previous) throw new FilesError("not_found", "nothing to delete", { path: c.path });
         const tree = subtree(c.path);
         if (previous.kind === "dir" && tree.length > 1 && !c.recursive) throw new FilesError("dir_not_empty", "the directory is not empty", { path: c.path });
-        for (const e of tree) if (e.kind !== "dir") deletedFiles.push(e.path);
-        remove(c.path);
-        droppedLockRoots.push(c.path);
-        results.push({ op: "delete", path: c.path, entry: null, previous: withoutChunks(previous), affected: tree.length });
-        affectedTotal += tree.length;
+        const kept = c.recursive === true && c.seenSeq !== undefined ? unseenBy(tree, c.path, c.seenSeq) : null;
+        if (kept === null) {
+          for (const e of tree) if (e.kind !== "dir") deletedFiles.push(e.path);
+          remove(c.path);
+          droppedLockRoots.push(c.path);
+          results.push({ op: "delete", path: c.path, entry: null, previous: withoutChunks(previous), affected: tree.length });
+          affectedTotal += tree.length;
+        } else {
+          // state.md §4.1: what the writer had not seen stays, with the directories above it.
+          const gone = tree.filter((e) => !kept.stay.has(e.path));
+          for (const e of gone) {
+            if (e.kind !== "dir") deletedFiles.push(e.path);
+            w.delete(e.path);
+            if (props(e.path)) propMoves.set(e.path, null);
+            items.push({ path: e.path, op: "delete", entry: null, movedFrom: null });
+            if (kept.stay.has(parentOf(e.path))) droppedLockRoots.push(e.path);
+          }
+          const stays = withoutChunks(previous);
+          results.push({ op: "delete", path: c.path, entry: stays, previous: stays, affected: gone.length, kept: { count: kept.kept.length, paths: kept.kept.slice(0, KEPT_PATHS_MAX) } });
+          affectedTotal += gone.length;
+        }
       } else {
         const source = w.get(c.from);
         if (!source) throw new FilesError("not_found", "the source does not exist", { path: c.from });

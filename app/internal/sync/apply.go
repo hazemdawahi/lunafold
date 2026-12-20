@@ -97,6 +97,9 @@ func (e *engine) pull(ctx context.Context) (err error) {
 			e.feedPos = max(e.feedPos, page.Head)
 		}
 		e.advanceApplied()
+		if !page.HasMore {
+			e.keptAfterPull()
+		}
 		e.persist()
 		e.publish()
 		if !page.HasMore {

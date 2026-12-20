@@ -1,0 +1,39 @@
+{
+  "seq": 59,
+  "committedAt": 1797431405000,
+  "results": [
+    {
+      "op": "delete",
+      "path": "notes/old",
+      "entry": {
+        "path": "notes/old",
+        "kind": "dir",
+        "version": 12,
+        "size": 0,
+        "mtimeMs": 1797400000000,
+        "exec": false,
+        "etag": null,
+        "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+        "deviceName": "Studio MacBook",
+        "committedAt": 1797400000000,
+        "conflictOf": null
+      },
+      "previous": {
+        "path": "notes/old",
+        "kind": "dir",
+        "version": 12,
+        "size": 0,
+        "mtimeMs": 1797400000000,
+        "exec": false,
+        "etag": null,
+        "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+        "deviceName": "Studio MacBook",
+        "committedAt": 1797400000000,
+        "conflictOf": null
+      },
+      "affected": 30,
+      "kept": { "count": 1, "paths": ["notes/old/summary.md"] }
+    }
+  ],
+  "conflictCopy": null
+}

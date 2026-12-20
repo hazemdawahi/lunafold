@@ -103,6 +103,8 @@ type EntriesPage struct {
 	Entries    []Entry `json:"entries"`
 	Locks      []Lock  `json:"locks"`
 	NextCursor *string `json:"nextCursor"`
+	// AsOfSeq is the namespace head the page was read at (absent from older routers).
+	AsOfSeq *int64 `json:"asOfSeq,omitzero"`
 }
 
 // LocksResponse is GET /v1/ns/{ns}/locks.

@@ -1,0 +1,7 @@
+{
+  "idempotencyKey": "01m9zn0q2c8kqxw7m2v5t3h9jb",
+  "changes": [
+    { "op": "delete", "path": "notes/old", "base": { "version": 12 }, "recursive": true, "seenSeq": 57 }
+  ],
+  "options": { "autoParents": true }
+}

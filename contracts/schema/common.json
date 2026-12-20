@@ -81,7 +81,7 @@
         "claude_version_skew", "agent_token_expiring", "api_key_billing", "free_plan_quota", "bic_blocked",
         "multiple_credentials", "mirror_unavailable", "tool_install_failed", "machine_setup_failed",
         "trees_not_persistent", "machine_setup_slow",
-        "lease_lost_edits", "conflict_branch", "agent_auth_failed", "protected_change_pending",
+        "lease_lost_edits", "delete_kept", "conflict_branch", "agent_auth_failed", "protected_change_pending",
         "project_file_contains_secret", "security_event", "unsafe_path", "gitdir_outside_space", "auth_failures_high",
         "app_password_exposed", "storage_over_budget", "cleanup_failing"
       ]

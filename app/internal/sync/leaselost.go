@@ -97,7 +97,7 @@ func (e *engine) leaseLost(ctx context.Context, cwd string, lastAck time.Time) {
 			}
 			paths = append(paths, c.path)
 		case contract.OpDelete:
-			e.restoreTree(c.path)
+			e.restoreTree(c.path, nil)
 			paths = append(paths, c.path)
 		}
 	}

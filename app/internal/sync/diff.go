@@ -37,6 +37,10 @@ type change struct {
 	counted int64
 	// affected: index entries a recursive delete removes, itself included (commitMaxAffectedEntries).
 	affected int
+	// seen: the feed position a recursive delete of a folder gone from the disk was made at; the
+	// router leaves what was written after it (state.md §4.1). nil: the whole subtree goes (the
+	// reject of a held folder, review.go).
+	seen *int64
 }
 
 // affectedEntries is what the change counts against commitMaxAffectedEntries (state.md §4.2 step 7).
@@ -230,8 +234,42 @@ func (e *engine) adopt(p string, it *localItem) {
 	e.setRec(p, &r)
 }
 
+// unwritten lists the paths of the remote changes this device read from the feed and did not write
+// to its disk: those that wait to be applied, those a laptop holds for review (state.md §10.4) and
+// those this disk refused (unsafe_path). The local tree does not show them, so a delete of a
+// folder above one must not name it as seen.
+func (e *engine) unwritten() []string {
+	var out []string
+	for q := range e.deferred {
+		out = append(out, q)
+	}
+	for q, r := range e.meta.Reviews {
+		if r.Kind == reviewProtected {
+			out = append(out, q)
+		}
+	}
+	return append(out, e.warnedKeys(contract.WarnUnsafePath)...)
+}
+
+// holdsAny reports whether one of paths is p or below it.
+func holdsAny(p string, paths []string) bool {
+	for _, q := range paths {
+		if isUnder(q, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // shapeDeletes orders deletes deepest first. When the device is caught up with the feed, a deleted
-// directory whose recorded subtree is entirely deleted becomes one recursive delete.
+// directory whose recorded subtree is entirely deleted becomes one recursive delete of what this
+// device saw: it names the feed position, and the router leaves what was written after it
+// (state.md §4.1). A directory above a remote change this device read and did not write (unwritten)
+// is not folded: the feed position would name that change as seen. Nor is one with a record newer
+// than the feed position (a version taken from the index or from a conflict, whose commit the
+// pull has not read): the router would keep that entry, which this device had and its owner
+// deleted, and bring it back. Otherwise the entries and the directory go as separate deletes, each
+// with its own base, and the router answers dir_not_empty when something else is inside.
 func (e *engine) shapeDeletes(deletes []change) []change {
 	if len(deletes) == 0 {
 		return nil
@@ -244,9 +282,16 @@ func (e *engine) shapeDeletes(deletes []change) []change {
 	}
 	if hasDir && e.feedPos >= e.headSeq() {
 		total, gone, files := map[string]int{}, map[string]int{}, map[string]int64{}
+		newer := map[string]bool{} // a record at or below the path is newer than the feed position
 		for q, r := range e.recs {
+			if r.Version > e.feedPos {
+				newer[q] = true
+			}
 			for a := parentOf(q); ; a = parentOf(a) {
 				total[a]++
+				if r.Version > e.feedPos {
+					newer[a] = true
+				}
 				if deleted[q] {
 					gone[a]++
 					if r.Kind != contract.EntryDir && !inGit(q) {
@@ -259,6 +304,7 @@ func (e *engine) shapeDeletes(deletes []change) []change {
 			}
 		}
 		sort.Slice(deletes, func(i, j int) bool { return deletes[i].path < deletes[j].path })
+		unwritten := e.unwritten()
 		var collapsed []string
 		var kept []change
 		for _, c := range deletes {
@@ -274,8 +320,10 @@ func (e *engine) shapeDeletes(deletes []change) []change {
 			}
 			// A subtree above commitMaxAffectedEntries stays per-entry deletes; its smaller child
 			// subtrees may still collapse (state.md §4.2 step 7 answers 413 too_large otherwise).
-			if c.kind == contract.EntryDir && total[c.path] == gone[c.path] && total[c.path]+1 <= contract.CommitMaxAffectedEntries {
-				c.recursive = total[c.path] > 0
+			if c.kind == contract.EntryDir && total[c.path] == gone[c.path] && total[c.path]+1 <= contract.CommitMaxAffectedEntries &&
+				!holdsAny(c.path, unwritten) && !newer[c.path] {
+				seen := e.feedPos
+				c.recursive, c.seen = total[c.path] > 0, &seen
 				c.counted = files[c.path]
 				c.affected = total[c.path] + 1
 				collapsed = append(collapsed, c.path)

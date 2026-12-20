@@ -11,6 +11,36 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
+// A held folder delete the owner confirms from the laptop may leave what was written into the folder while it
+// waited (state.md §4.1, §9): the confirm says which entries stayed.
+func TestSyncConfirmNamesWhatAHeldDeleteKept(t *testing.T) {
+	r := newRig(t, true)
+	r.router.Handle("POST /v1/admin-token-requests", func(w http.ResponseWriter, req *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(contract.AdminTokenRequest{RequestID: "atr_1", UserCode: "ABCD-EFGH", VerifyURL: "https://x/approve#atr_1", State: "pending"})
+	})
+	r.router.Handle("GET /v1/admin-token-requests/atr_1", func(w http.ResponseWriter, req *http.Request) {
+		_ = json.NewEncoder(w).Encode(contract.AdminTokenRequest{RequestID: "atr_1", State: "delivered", Token: "lfa_FAKE-admin"})
+	})
+	held := contract.GuardConfirmation{ConfirmationID: "cnf_kept", Namespace: "fs_work", State: contract.GuardPending, DeleteCount: 60}
+	r.router.Handle("GET /v1/guards", func(w http.ResponseWriter, req *http.Request) {
+		_ = json.NewEncoder(w).Encode(contract.GuardsResponse{Guards: []contract.GuardConfirmation{held}})
+	})
+	r.router.Handle("POST /v1/guards/{id}/confirm", func(w http.ResponseWriter, req *http.Request) {
+		done := held
+		done.State = contract.GuardConfirmed
+		dir := &contract.Entry{Path: "bulk", Kind: contract.EntryDir, Version: 7}
+		_ = json.NewEncoder(w).Encode(contract.GuardConfirmResponse{Guard: done, Result: contract.CommitResult{Seq: 43, Results: []contract.CommitResultItem{
+			{Op: contract.OpDelete, Path: "bulk", Entry: dir, Previous: dir, Affected: 60, Kept: &contract.KeptEntries{Count: 1, Paths: []string{"bulk/late.txt"}}},
+		}}})
+	})
+	code, out, errOut := r.run(t, "", "sync", "confirm", "cnf_kept")
+	if code != exitOK || !strings.Contains(out, "confirmed cnf_kept: the held changes on fs_work are applied (seq 43)") ||
+		!strings.Contains(out, "bulk was not removed: 1 entry written into it while the delete waited stays (bulk/late.txt)") {
+		t.Fatalf("confirm: %d %q %q", code, out, errOut)
+	}
+}
+
 func TestSyncConfirmWithAdminToken(t *testing.T) {
 	r := newRig(t, true)
 	var mu sync.Mutex

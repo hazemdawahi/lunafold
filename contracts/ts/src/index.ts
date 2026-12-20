@@ -448,6 +448,7 @@ export const WARNING_CODES = [
   "trees_not_persistent",
   "machine_setup_slow",
   "lease_lost_edits",
+  "delete_kept",
   "conflict_branch",
   "agent_auth_failed",
   "protected_change_pending",
@@ -742,6 +743,8 @@ export interface DeleteChange {
   path: RelPath;
   base: Base;
   recursive?: boolean;
+  /** With `recursive: true`: the namespace seq the writer had applied; entries written after it stay (state.md §4.1). */
+  seenSeq?: Seq;
 }
 export interface MoveChange {
   op: "move";
@@ -774,6 +777,13 @@ export interface CommitResultItem {
   entry: Entry | null;
   previous: Entry | null;
   affected: Count;
+  /** A recursive delete with `seenSeq` only, when it left entries in place (state.md §4.3). */
+  kept?: KeptEntries;
+}
+/** The entries a recursive delete left because they were written after its `seenSeq`: how many, and the first 20 paths. */
+export interface KeptEntries {
+  count: Count;
+  paths: RelPath[];
 }
 export interface ConflictCopy {
   requestedPath: RelPath;
@@ -2202,6 +2212,8 @@ export interface EntriesPage {
   entries: Entry[];
   locks: Lock[];
   nextCursor: Cursor;
+  /** The namespace head the page was read at: the `seenSeq` of a folder delete made from it (files-api.md §7.2). */
+  asOfSeq?: Seq;
 }
 export interface LocksResponse {
   locks: Lock[];

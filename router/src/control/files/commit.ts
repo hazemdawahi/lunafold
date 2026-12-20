@@ -17,6 +17,8 @@ import {
   foldPath,
   isNeverSyncedIn,
   isProtectedIn,
+  KEPT_PATHS_MAX,
+  unseenBy,
   type FilesPrincipal,
 } from "../../../../contracts/ts/src/files-service.ts";
 import { DAY_MS } from "../../lib/clock.ts";
@@ -532,10 +534,30 @@ function stage(
       const tree = w.subtree(c.path);
       if (previous.kind === "dir" && tree.length > 1 && c.recursive !== true) throw new FilesError("dir_not_empty", "the directory is not empty", { path: c.path });
       if (tree.length > 1) plan.wideRoots.push(c.path);
-      remove(c.path, "delete", true);
-      plan.droppedLockRoots.push(c.path);
-      plan.results.push({ op: "delete", path: c.path, entry: null, previous: withoutChunks(previous), affected: tree.length });
-      affected += tree.length;
+      const kept = c.recursive === true && c.seenSeq !== undefined ? unseenBy(tree, c.path, c.seenSeq) : null;
+      if (kept === null) {
+        remove(c.path, "delete", true);
+        plan.droppedLockRoots.push(c.path);
+        plan.results.push({ op: "delete", path: c.path, entry: null, previous: withoutChunks(previous), affected: tree.length });
+        affected += tree.length;
+      } else {
+        // state.md §4.1 (D-327): the writer had not seen these entries, so they stay, with the directories above
+        // them. Locks and dead properties go with the removed subtrees only.
+        const gone = tree.filter((e) => !kept.stay.has(e.path));
+        for (const e of [...gone].reverse()) {
+          if (counted(e)) plan.deleted.push({ path: e.path, contentId: e.contentId ?? "" });
+          put(e.path, null, "delete", "delete", null);
+        }
+        for (const e of gone) {
+          if (!kept.stay.has(parentOf(e.path))) continue;
+          plan.propOps.push({ type: "drop", from: e.path, to: e.path });
+          plan.droppedLockRoots.push(e.path);
+        }
+        const item: CommitResultItem = { op: "delete", path: c.path, entry: withoutChunks(previous), previous: withoutChunks(previous), affected: gone.length };
+        item.kept = { count: kept.kept.length, paths: kept.kept.slice(0, KEPT_PATHS_MAX) };
+        plan.results.push(item);
+        affected += gone.length;
+      }
     } else {
       const source = w.get(c.from);
       if (source === null) throw new FilesError("not_found", "the source does not exist", { path: c.from });

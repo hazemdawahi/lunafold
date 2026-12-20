@@ -424,6 +424,9 @@ func (s *Storage) commitLocked(ns string, req contract.CommitRequest, body strin
 	if err := s.checkPaths(ns, req); err != nil {
 		return contract.CommitResult{}, err
 	}
+	if err := checkOverlaps(req.Changes); err != nil {
+		return contract.CommitResult{}, err
+	}
 	key := s.holder.ID + "\n" + ns + "\n" + req.IdempotencyKey
 	if rec, ok := s.idem[key]; ok {
 		if rec.body != body {
@@ -585,6 +588,45 @@ func (s *Storage) checkPaths(ns string, req contract.CommitRequest) error {
 		}
 	}
 	return nil
+}
+
+// checkOverlaps applies state.md §4.1 as the router does (422 invalid_request, reason
+// overlapping_changes): a path appears in at most one change, and no other change lies below a
+// recursive delete, a move's source or the target of a move or copy. A delete without recursive
+// covers only its own path, so a directory's entries and then the directory are one commit.
+func checkOverlaps(changes []contract.Change) error {
+	seen := map[string]bool{}
+	var paths, subtrees []string
+	for _, c := range changes {
+		switch c.Op {
+		case contract.OpMove, contract.OpCopy:
+			paths = append(paths, c.From, c.To)
+			subtrees = append(subtrees, c.To)
+			if c.Op == contract.OpMove {
+				subtrees = append(subtrees, c.From)
+			}
+		default:
+			paths = append(paths, c.Path)
+			if c.Op == contract.OpDelete && c.Recursive != nil && *c.Recursive {
+				subtrees = append(subtrees, c.Path)
+			}
+		}
+	}
+	overlap := false
+	for _, p := range paths {
+		overlap = overlap || seen[p]
+		seen[p] = true
+	}
+	for _, root := range subtrees {
+		for _, p := range paths {
+			overlap = overlap || strings.HasPrefix(p, root+"/")
+		}
+	}
+	if !overlap {
+		return nil
+	}
+	return contract.NewError(contract.CodeInvalidRequest, "invalid commit: changes overlapping_changes").
+		WithDetails(map[string]any{"field": "changes", "reason": "overlapping_changes"})
 }
 
 // checkEpochs fences sessions/<sid>/** writes in agent namespaces (modes.md §5.3 rules a–c, without
@@ -812,15 +854,45 @@ func (s *Storage) apply(work map[string]contract.Entry, c contract.Change, seq, 
 			return res, nil, contract.NewError(contract.CodeNotFound, c.Path).WithDetails(map[string]any{"path": c.Path})
 		}
 		paths := subtree(work, c.Path)
-		if len(paths) > 1 && (c.Recursive == nil || !*c.Recursive) {
+		recursive := c.Recursive != nil && *c.Recursive
+		if len(paths) > 1 && !recursive {
 			return res, nil, contract.NewError(contract.CodeDirNotEmpty, c.Path).WithDetails(map[string]any{"path": c.Path})
 		}
+		// A recursive delete with seenSeq leaves the entries written after it and the directories
+		// above them (state.md §4.1); kept lists those with nothing that stays below (§4.3).
+		stay, above := map[string]bool{}, map[string]bool{}
+		if recursive && c.SeenSeq != nil {
+			for _, p := range paths {
+				if work[p].Version <= *c.SeenSeq {
+					continue
+				}
+				for a := p; !stay[a]; a = path.Dir(a) {
+					stay[a] = true
+					if a == c.Path {
+						break
+					}
+					above[path.Dir(a)] = true
+				}
+			}
+		}
+		var kept []string
 		for _, p := range paths {
+			if stay[p] {
+				if !above[p] {
+					kept = append(kept, p)
+				}
+				continue
+			}
 			removed := work[p]
 			delete(work, p)
 			out = append(out, change{item: contract.ChangeItem{Path: p, Op: contract.OpDelete}, histOp: contract.HistoryDelete, removed: &removed})
+			res.Affected++
 		}
-		res.Previous, res.Affected = old, int64(len(paths))
+		res.Previous = old
+		if len(kept) > 0 {
+			res.Entry = old
+			res.Kept = &contract.KeptEntries{Count: int64(len(kept)), Paths: kept[:min(len(kept), contract.KeptPathsMax)]}
+		}
 	case contract.OpMove, contract.OpCopy:
 		old := prev(c.From)
 		if old == nil {

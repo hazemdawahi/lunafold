@@ -1,0 +1,10 @@
+{
+  "idempotencyKey": "01m9zn0q2c8kqxw7m2v5t3h9jc",
+  "changes": [
+    { "op": "delete", "path": "pkg/src/main.go", "base": { "version": 31 } },
+    { "op": "delete", "path": "pkg/a.txt", "base": { "version": 30 } },
+    { "op": "delete", "path": "pkg/src", "base": { "version": 30 } },
+    { "op": "delete", "path": "pkg", "base": { "version": 30 } }
+  ],
+  "options": { "autoParents": true }
+}

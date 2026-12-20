@@ -90,6 +90,11 @@ type engine struct {
 	runCtx context.Context
 	// first are the paths a running Flush commits first (CR-7); nil otherwise.
 	first []string
+	// confirmed are the held commits the owner confirmed whose commit the pull has not read yet,
+	// and keptRefresh the folders refused with dir_not_empty since the last pull: their delete_kept
+	// warnings name what is in them once a pull is through (keptAfterPull).
+	confirmed   []confirmedGuard
+	keptRefresh []string
 	// noSpace are the waiting remote versions whose last write failed on a full disk.
 	noSpace map[string]bool
 	// lostPending counts, per session folder, the lease losses OnLeaseLost queued whose conflict

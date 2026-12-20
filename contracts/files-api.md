@@ -204,7 +204,14 @@ sync, state.md §13.5; details `{count, bytes, reasons, paths}`), `duplicate_ins
 mount its trees from the volume, so its next start copies them again, machine.md §1.3; details `{reason}`),
 `machine_setup_slow` (router: a runner's set-up took longer than `machineSetupTimeoutMs`, so the machine was called
 ready before it ended, modes.md §8), `lease_lost_edits` (edits made after an
-involuntary lease loss became conflict copies, state.md §8.2; details `{spaceId, cwd, paths}`), `conflict_branch` (a git ref conflict was kept under
+involuntary lease loss became conflict copies, state.md §8.2; details `{spaceId, cwd, paths}`), `delete_kept` (a
+delete made on a device did not remove everything: entries that another writer added or changed, or that the device
+does not sync, were kept and the folder is back, state.md §4.1; the message names the path, up to five kept entries
+and why; details `{spaceId, path, kept, count, reason}` with `kept` at most 20 of the `count` kept paths the device
+knows and `reason` `newer` (another device wrote them after the device last received changes), `not_synced` (some
+are not on the device's disk: ignored or never synced there, waiting for review, or refused by its disk) or
+`changed` (the deleted entry itself changed on another device and is back; one warning per entry, at most 20 for one
+answer of the router, the 20th naming the rest of that answer with their `count`)), `conflict_branch` (a git ref conflict was kept under
 `refs/lunafold/conflicts/`, state.md §12; or a session transcript diverged into a conflict branch, handoff.md §11),
 `agent_auth_failed`, `protected_change_pending` (a protected-path change
 waits for review on a laptop, state.md §10.4), `project_file_contains_secret` (`.mcp.json`, `.git/config` or a
@@ -305,9 +312,12 @@ string|null }`, ordered by path (byte order of UTF-8). Pages are not a snapshot:
 ### 7.2 Directory listing (web page, devices)
 
 `GET /v1/ns/{ns}/entries?path=<dir>&cursor=&limit=` → `{ "dir": Entry, "entries": [Entry without chunks], "locks":
-[Lock] (locks on the dir and its direct children), "nextCursor" }`; directories first, then by name (code point order).
-`path=""` = root (the root has no stored version: its `Entry.version` is the namespace's `headSeq`). `404 not_found`
-if `dir` is missing or not a directory.
+[Lock] (locks on the dir and its direct children), "nextCursor", "asOfSeq": int }`; directories first, then by name
+(code point order). `path=""` = root (the root has no stored version: its `Entry.version` is the namespace's
+`headSeq`). `404 not_found` if `dir` is missing or not a directory. `asOfSeq` is the namespace head the page was read
+at (absent from a router older than D-327). When the owner deletes a folder from a listing, the web page sends that
+listing's `asOfSeq` as the delete's `seenSeq`, so whatever was written into the folder after the page loaded stays
+(state.md §4.1); the page shows what the commit result's `kept` names.
 
 ### 7.3 One entry
 
@@ -371,15 +381,16 @@ is an ordinary commit (delete the copy, or move it over the original with a `bas
 | Route | Request | Response |
 |---|---|---|
 | `GET /v1/guards?state=pending\|all` | — | `{ "guards": [GuardConfirmation] }` |
-| `POST /v1/guards/{id}/confirm` | `{}` | `200 { "guard": GuardConfirmation, "result": CommitResult }`; `409 already_resolved`; `410 expired`; bases no longer hold → guard `failed` and `409 conflict` |
+| `POST /v1/guards/{id}/confirm` | `{}` | `200 { "guard": GuardConfirmation, "result": CommitResult }` (`result.results[].kept` names what a held folder delete left because it was written while the delete waited, state.md §4.1, §9); `409 already_resolved`; `410 expired`; bases no longer hold → guard `failed` and `409 conflict` |
 | `POST /v1/guards/{id}/reject` | `{}` | `200 { "guard" }` |
 
 `reject` by the writing device is used by `lunafold sync reject <confirmationId>` on that laptop (the CLI path for a
 mistaken local mass delete); the device then re-downloads the affected paths. `confirm` from a laptop is
 `lunafold sync confirm <confirmationId>`: it looks the guard up with the device token (`GET /v1/guards?state=all`)
 and only for a `pending` one gets an admin token from the device-authorization flow (auth.md §4.1); it prints the
-answer (confirmed, also for `409 already_resolved` with `resolvedBy: confirmed`, as when the answer to its own confirm
-was lost and the retry got that; nothing to confirm for an unknown id, `404` or another `409 already_resolved`;
+answer (confirmed, with a line per folder the confirmed delete left and the entries its `kept` names; confirmed also
+for `409 already_resolved` with `resolvedBy: confirmed`, as when the answer to its own confirm was lost and the retry
+got that; nothing to confirm for an unknown id, `404` or another `409 already_resolved`;
 expired; not applied for `409 conflict`; or the router offline). Plain `lunafold status` shows the pending ids of this
 laptop's guards.
 

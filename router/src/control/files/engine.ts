@@ -172,8 +172,11 @@ export class FilesEngine {
     return e ?? null;
   }
 
-  /** files-api.md §7.2 order: directories first, then by name in code point order. */
-  listDir(n: NsRow, dir: string, cursor: string | null, limit: number): { dir: Entry; entries: Entry[]; nextCursor: string | null } {
+  /**
+   * files-api.md §7.2 order: directories first, then by name in code point order. `asOfSeq` is the head the page was
+   * read at: what a folder delete made from this listing sends as `seenSeq` (state.md §4.1).
+   */
+  listDir(n: NsRow, dir: string, cursor: string | null, limit: number): { dir: Entry; entries: Entry[]; nextCursor: string | null; asOfSeq: number } {
     validatePath(dir, true);
     const d = dir === "" ? this.rootEntry(n) : this.tree.get(n.id, dir);
     if (d === null || d.kind !== "dir") throw new FilesError("not_found", "no such directory", { path: dir });
@@ -188,7 +191,7 @@ export class FilesEngine {
     }
     const page = kids.slice(start, start + limit);
     const more = start + limit < kids.length;
-    return { dir: withoutChunks(d), entries: page.map(withoutChunks), nextCursor: more ? page[page.length - 1]!.path : null };
+    return { dir: withoutChunks(d), entries: page.map(withoutChunks), nextCursor: more ? page[page.length - 1]!.path : null, asOfSeq: n.head_seq };
   }
 
   /** Full index in UTF-8 byte (code point) order, `cursor` = last path returned (files-api.md §7.1). */

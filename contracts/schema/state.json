@@ -149,7 +149,8 @@
         "op": { "const": "delete" },
         "path": { "$ref": "common.json#/$defs/RelPath" },
         "base": { "$ref": "#/$defs/Base" },
-        "recursive": { "type": "boolean", "default": false }
+        "recursive": { "type": "boolean", "default": false },
+        "seenSeq": { "$ref": "common.json#/$defs/Seq", "description": "with recursive: true: the namespace seq the writer had applied; entries written after it stay (state.md §4.1)" }
       },
       "unevaluatedProperties": false
     },
@@ -208,7 +209,18 @@
         "path": { "$ref": "common.json#/$defs/RelPath" },
         "entry": { "anyOf": [ { "$ref": "#/$defs/Entry" }, { "type": "null" } ] },
         "previous": { "anyOf": [ { "$ref": "#/$defs/Entry" }, { "type": "null" } ] },
-        "affected": { "$ref": "common.json#/$defs/Count" }
+        "affected": { "$ref": "common.json#/$defs/Count" },
+        "kept": { "$ref": "#/$defs/KeptEntries" }
+      },
+      "unevaluatedProperties": false
+    },
+    "KeptEntries": {
+      "description": "what a recursive delete with seenSeq left in place: the entries written after seenSeq (state.md §4.3)",
+      "type": "object",
+      "required": ["count", "paths"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "paths": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "common.json#/$defs/RelPath" } }
       },
       "unevaluatedProperties": false
     },

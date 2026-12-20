@@ -170,7 +170,8 @@
         "dir": { "$ref": "state.json#/$defs/Entry" },
         "entries": { "type": "array", "items": { "$ref": "state.json#/$defs/Entry" } },
         "locks": { "type": "array", "items": { "$ref": "state.json#/$defs/Lock" } },
-        "nextCursor": { "$ref": "#/$defs/Cursor" }
+        "nextCursor": { "$ref": "#/$defs/Cursor" },
+        "asOfSeq": { "$ref": "common.json#/$defs/Seq", "description": "the namespace head the page was read at: the seenSeq of a folder delete made from it (files-api.md §7.2)" }
       },
       "unevaluatedProperties": false
     },

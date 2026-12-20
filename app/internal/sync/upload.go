@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"path"
 	"slices"
@@ -75,6 +76,9 @@ func (c change) contract() contract.Change {
 		return ch
 	case contract.OpMkdir:
 		return contract.Mkdir(c.path, c.base, mtime)
+	}
+	if c.recursive && c.seen != nil {
+		return contract.DeleteSeen(c.path, c.base, *c.seen)
 	}
 	return contract.Delete(c.path, c.base, c.recursive)
 }
@@ -565,10 +569,15 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 		}
 		switch c.op {
 		case contract.OpDelete:
-			if c.recursive {
+			switch {
+			case i < len(res.Results) && res.Results[i].Kept != nil:
+				e.deleteKept(c.path, res.Results[i].Kept)
+			case c.recursive:
 				e.delTree(c.path)
-			} else {
+				e.clearPathWarns(contract.WarnDeleteKept, c.path)
+			default:
 				e.delRec(c.path)
+				e.clearPathWarns(contract.WarnDeleteKept, c.path)
 			}
 		default:
 			r := &record{Local: c.st}
@@ -639,6 +648,7 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 		}
 		handled := map[string]bool{}
 		var retry []change
+		var lost []string // deletes outside .git that lost to a newer version (delete_kept, reason changed)
 		for _, ci := range items {
 			i := idx(ci.Path)
 			if i < 0 {
@@ -647,8 +657,11 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 			handled[ci.Path] = true
 			if c, ok := e.resolveConflict(ctx, batch[i], ci.Current); ok {
 				retry = append(retry, c)
+			} else if batch[i].op == contract.OpDelete && ci.Current != nil && !inGit(ci.Path) {
+				lost = append(lost, ci.Path)
 			}
 		}
+		e.warnChanged(lost)
 		if len(handled) == 0 {
 			return batch, err
 		}
@@ -692,19 +705,35 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 	case contract.CodeParentNotDir, contract.CodeParentMissing, contract.CodeDirNotEmpty:
 		blocking := detailString(d, "blockingPath")
 		e.pullForced = true
-		dropped := without(func(c change) bool {
-			hit := c.path == p || (blocking != "" && isUnder(c.path, blocking))
-			if hit && c.op == contract.OpDelete {
-				e.restoreTree(c.path)
-			} else if hit {
-				e.retryLater(c.path)
-			}
-			return hit
-		})
-		if len(dropped) == len(batch) {
+		hit := func(c change) bool { return c.path == p || (blocking != "" && isUnder(c.path, blocking)) }
+		rest := without(hit)
+		if len(rest) == len(batch) {
 			return batch, err
 		}
-		return dropped, nil
+		// The deletes that are sent again stay deletes: a folder that was refused comes back
+		// without the entries the owner deleted, also when the commit sent again fails.
+		again := map[string]bool{}
+		for _, c := range rest {
+			if c.op == contract.OpDelete {
+				again[c.path] = true
+			}
+		}
+		for _, c := range batch {
+			switch {
+			case !hit(c):
+			case c.op == contract.OpDelete:
+				if contract.IsCode(err, contract.CodeDirNotEmpty) {
+					// What kept the folder may come with the next pull: the warning names it then.
+					newer, unsynced := e.keptBelow(c.path)
+					e.warnKept(c.path, newer, int64(len(newer)), unsynced, int64(len(unsynced)))
+					e.keptRefresh = append(e.keptRefresh, c.path)
+				}
+				e.restoreTree(c.path, again)
+			default:
+				e.retryLater(c.path)
+			}
+		}
+		return rest, nil
 	case contract.CodeNotFound:
 		if i := idx(p); i >= 0 && batch[i].op == contract.OpDelete {
 			e.delTree(p)
@@ -729,6 +758,28 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 		}
 		e.gitLoser(ctx, batch[i])
 		return without(func(c change) bool { return c.path == p }), nil
+	case contract.CodeInvalidRequest:
+		// A router from before D-328 takes every delete as covering its subtree: it refuses a
+		// folder's entries and the folder as plain deletes in one commit. The entries go now, the
+		// folders in a later round, by themselves (state.md §4.1).
+		if detailString(d, "reason") != "overlapping_changes" {
+			return batch, err
+		}
+		above := func(c change) bool {
+			return c.op == contract.OpDelete && !c.recursive && slices.ContainsFunc(batch, func(o change) bool {
+				return o.path != c.path && isUnder(o.path, c.path)
+			})
+		}
+		rest := without(above)
+		if len(rest) == len(batch) {
+			return batch, err
+		}
+		for _, c := range batch {
+			if above(c) {
+				e.retryLater(c.path)
+			}
+		}
+		return rest, nil
 	}
 	return batch, err
 }
@@ -771,7 +822,8 @@ func (e *engine) resolveConflict(ctx context.Context, c change, current *contrac
 			c.base = contract.BaseAny()
 			return c, true
 		}
-		e.restoreTree(c.path)
+		// Outside .git the owner is told (commitFailed, warnChanged).
+		e.restoreTree(c.path, nil)
 		return change{}, false
 	}
 	if inGit(c.path) {
@@ -802,10 +854,11 @@ func (e *engine) adoptEntry(c change, en *contract.Entry) {
 }
 
 // restoreTree marks p and the observed paths below it that are missing locally for download from
-// the index (a delete the router did not take).
-func (e *engine) restoreTree(p string) {
+// the index (a delete the router did not take). again: the paths whose deletes are sent again
+// (commitFailed); those below p, and what is below them, stay as they are.
+func (e *engine) restoreTree(p string, again map[string]bool) {
 	for q, r := range e.recs {
-		if !isUnder(q, p) || !r.observed() {
+		if !isUnder(q, p) || !r.observed() || sentAgain(q, p, again) {
 			continue
 		}
 		if st, err := e.lstatPath(q); err == nil && st.Kind != kindNone {
@@ -815,6 +868,213 @@ func (e *engine) restoreTree(p string) {
 		c.Local, c.LocalName = localStat{}, ""
 		e.setRec(q, &c)
 		e.refetch[q] = false
+	}
+}
+
+// sentAgain reports whether q, a path at or below p, is one of the paths of again or below one
+// that lies below p.
+func sentAgain(q, p string, again map[string]bool) bool {
+	for len(again) > 0 && q != p && q != "" {
+		if again[q] {
+			return true
+		}
+		q = parentOf(q)
+	}
+	return false
+}
+
+// deleteKept handles a recursive delete the router applied in part (state.md §4.1): what another
+// writer added or changed after this device's last pull stays, with the folders above it. The
+// files and symlinks below p are forgotten, as after a delete that took everything: what stayed
+// comes with the pull as the other writer's change, and a file the owner put back on the disk in
+// the meantime is a new local file, which the next scan uploads. With its record kept, this
+// device's own delete coming back through the feed would remove it (D-331). The folders are
+// looked up in the index again, which makes those that stayed and drops those that went.
+func (e *engine) deleteKept(p string, kept *contract.KeptEntries) {
+	e.warnKept(p, kept.Paths, kept.Count, nil, 0)
+	for q, r := range e.recs {
+		switch {
+		case !isUnder(q, p):
+		case r.Kind != contract.EntryDir:
+			e.delRec(q)
+		default:
+			c := *r
+			c.Local, c.LocalName = localStat{}, ""
+			e.setRec(q, &c)
+			e.refetch[q] = false
+		}
+	}
+	e.pullForced = true
+}
+
+// Reasons of the warning delete_kept (details.reason, files-api.md §3.2).
+const (
+	// keptNewer: another device wrote the entries, and this device had not received them when it
+	// deleted the folder.
+	keptNewer = "newer"
+	// keptNotSynced: some of the entries are not on this device's disk (ignored or never synced
+	// here, waiting for review, refused by this disk); the message names both kinds.
+	keptNotSynced = "not_synced"
+	// keptChanged: the deleted entry itself changed on another device; its newer version is back.
+	keptChanged = "changed"
+)
+
+// keptNamesMax is how many paths a delete_kept message names; details.kept lists KeptPathsMax.
+const keptNamesMax = 5
+
+// keptBelow lists the files and symlinks below folder p that keep it after a delete, in two
+// groups. newer: entries another device wrote that are on this disk or on their way to it (a
+// download that waits, a path fetched again after a conflict). unsynced: entries this device does
+// not keep on its disk (ignored or never synced here, held for review, refused by this disk).
+// Not listed: entries the owner deleted here whose deletes are still to go (their records are
+// observed, the disk has nothing), and entries this device wrote and has on its disk, which are
+// the owner's own, put there after the delete.
+func (e *engine) keptBelow(p string) (newer, unsynced []string) {
+	self := e.deviceID()
+	group := map[string]bool{} // path → not on this disk
+	below := func(q string) bool { return q != p && isUnder(q, p) }
+	for q, r := range e.recs {
+		if !below(q) || r.Kind == contract.EntryDir {
+			continue
+		}
+		_, coming := e.refetch[q]
+		if r.observed() && !coming {
+			if st, err := e.lstatPath(q); r.Writer == self || err == nil && st.Kind == kindNone {
+				continue
+			}
+		}
+		group[q] = !r.observed() && !coming
+	}
+	for q, it := range e.deferred {
+		if below(q) && it.op != contract.OpDelete && !it.isDir() && !group[q] {
+			group[q] = false
+		}
+	}
+	for q, r := range e.meta.Reviews {
+		if below(q) && r.Kind == reviewProtected && r.Entry != nil && r.Entry.Kind != contract.EntryDir {
+			group[q] = true
+		}
+	}
+	for _, q := range e.warnedKeys(contract.WarnUnsafePath) {
+		if below(q) {
+			group[q] = true
+		}
+	}
+	for q, off := range group {
+		if off {
+			unsynced = append(unsynced, q)
+		} else {
+			newer = append(newer, q)
+		}
+	}
+	sort.Strings(newer)
+	sort.Strings(unsynced)
+	return newer, unsynced
+}
+
+// warnKept tells the owner that deleting folder p left entries in place (delete_kept, state.md
+// §4.1): which ones and why, in the message (what the status page shows) and in the details.
+// newer and unsynced are the two groups of keptBelow (the router's kept list is all newer); nNewer
+// and nUnsynced count them, the lists may be shorter. The warning stays until a later delete of p
+// goes through or p is gone everywhere.
+func (e *engine) warnKept(p string, newer []string, nNewer int64, unsynced []string, nUnsynced int64) {
+	kept := append(append([]string{}, newer...), unsynced...)
+	sort.Strings(kept)
+	kept = kept[:min(len(kept), contract.KeptPathsMax)]
+	reason := keptNewer
+	if nUnsynced > 0 {
+		reason = keptNotSynced
+	}
+	const off = "ignored or never synced here, waiting for your review, or refused by this disk"
+	var msg string
+	switch {
+	case nNewer+nUnsynced == 0:
+		msg = fmt.Sprintf("Deleting %s did not remove the folder: another device put something in it that this device had not received yet. The folder is back here.", p)
+	case nUnsynced == 0:
+		msg = fmt.Sprintf("Deleting %s left %s in place that another device wrote and this device had not received when it deleted the folder: %s. The folder is back here with them; delete it again to remove them.",
+			p, entriesText(nNewer), namesText(newer, nNewer))
+	case nNewer == 0:
+		msg = fmt.Sprintf("Deleting %s left %s in place that this device does not sync (%s): %s. Delete them on a device that has them, or on the web page.",
+			p, entriesText(nUnsynced), off, namesText(unsynced, nUnsynced))
+	default:
+		msg = fmt.Sprintf("Deleting %s left %s in place. Another device wrote %s that this device had not received when it deleted the folder: %s. This device does not sync %s (%s): %s. The folder is back here.",
+			p, entriesText(nNewer+nUnsynced), entriesText(nNewer), namesText(newer, nNewer), entriesText(nUnsynced), off, namesText(unsynced, nUnsynced))
+	}
+	e.warn(contract.WarnDeleteKept, p, msg, map[string]any{"path": p, "kept": kept, "count": nNewer + nUnsynced, "reason": reason})
+	e.log.Warn("a delete left entries in place", "path", p, "kept", kept, "count", nNewer+nUnsynced, "reason", reason)
+}
+
+// warnChanged tells the owner that the deletes of paths, one answer of the router, lost to newer
+// versions another device wrote (delete_kept, reason changed): the newer versions are materialized
+// again. Each gets a warning of its own, up to KeptPathsMax per answer: one answer may name up to
+// commitMaxChanges of them, and the router drops a device.status over 256 KiB. The last of those
+// warnings then names the rest (files-api.md §3.2).
+func (e *engine) warnChanged(paths []string) {
+	sort.Strings(paths)
+	for i, p := range paths {
+		rest := paths[i:]
+		if i < contract.KeptPathsMax-1 || len(rest) == 1 {
+			msg := fmt.Sprintf("Deleting %s did not go through: another device changed it after this device last synced, and its newer version is back here.", p)
+			e.warn(contract.WarnDeleteKept, p, msg, map[string]any{"path": p, "kept": []string{p}, "count": int64(1), "reason": keptChanged})
+			e.log.Warn("a delete lost to a newer version", "path", p)
+			continue
+		}
+		n := int64(len(rest))
+		msg := fmt.Sprintf("Deleting %s did not go through: another device changed them after this device last synced, and their newer versions are back here.", namesText(rest, n))
+		e.warn(contract.WarnDeleteKept, p, msg, map[string]any{"path": p, "kept": rest[:min(len(rest), contract.KeptPathsMax)], "count": n, "reason": keptChanged})
+		e.log.Warn("deletes lost to newer versions", "paths", rest, "count", n)
+		return
+	}
+}
+
+func entriesText(n int64) string {
+	if n == 1 {
+		return "1 entry"
+	}
+	return fmt.Sprintf("%d entries", n)
+}
+
+// namesText names the first keptNamesMax of n paths (list may hold fewer than n).
+func namesText(list []string, n int64) string {
+	shown := list[:min(len(list), keptNamesMax)]
+	out := strings.Join(shown, ", ")
+	if rest := n - int64(len(shown)); rest > 0 {
+		out += fmt.Sprintf(" and %d more", rest)
+	}
+	return out
+}
+
+// keptAfterPull runs once a pull is through and keeps delete_kept in step with what it brought
+// (state.md §4.1, §9). A folder the router refused with dir_not_empty, and a folder whose held
+// delete the owner confirmed and that is still there at its old version once the confirming
+// commit is pulled, name the entries that are in them now: what another device added shows only
+// after the pull. A warning whose entry is gone everywhere goes.
+func (e *engine) keptAfterPull() {
+	refresh := e.keptRefresh
+	e.keptRefresh = nil
+	rest := e.confirmed[:0]
+	for _, g := range e.confirmed {
+		if e.feedPos < g.seq {
+			rest = append(rest, g)
+			continue
+		}
+		for _, p := range g.paths {
+			if r := e.recs[p]; r != nil && r.Kind == contract.EntryDir && r.Version < g.seq {
+				refresh = append(refresh, p)
+			}
+		}
+	}
+	e.confirmed = rest
+	for _, p := range refresh {
+		if r := e.recs[p]; r != nil && r.Kind == contract.EntryDir {
+			newer, unsynced := e.keptBelow(p)
+			e.warnKept(p, newer, int64(len(newer)), unsynced, int64(len(unsynced)))
+		}
+	}
+	for _, p := range e.warnedKeys(contract.WarnDeleteKept) {
+		if e.recs[p] == nil {
+			e.clearWarn(contract.WarnDeleteKept, p)
+		}
 	}
 }
 

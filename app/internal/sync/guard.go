@@ -61,6 +61,15 @@ func (e *engine) guardHeldBelow(p string) bool {
 	return false
 }
 
+// confirmedGuard is a held commit the owner confirmed: the router applied it as commit seq. A
+// folder of its paths that is still there at its old version once the pull read seq was kept by
+// the router with what another device wrote into it while the delete waited (state.md §9): the
+// owner is told which entries those are (keptAfterPull).
+type confirmedGuard struct {
+	seq   int64
+	paths []string
+}
+
 // guardResolved handles guard.resolved: confirmed → the router applied the held commit, which
 // arrives through the feed; rejected, expired or failed → the deleted paths are restored locally
 // from the index and the held puts are committed again (state.md §9).
@@ -84,10 +93,13 @@ func (e *engine) guardResolved(ctx context.Context, msg contract.GuardResolvedMs
 	e.metaDirty = true
 	if msg.Decision == string(contract.GuardConfirmed) {
 		e.meta.DeleteMarks = append(e.meta.DeleteMarks, deleteMark{At: e.s.id.now().UnixMilli(), Count: g.DeleteCount})
+		if msg.Seq != nil {
+			e.confirmed = append(e.confirmed, confirmedGuard{seq: *msg.Seq, paths: g.Paths})
+		}
 		return
 	}
 	for _, p := range g.Paths {
-		e.restoreTree(p)
+		e.restoreTree(p, nil)
 		e.markDirty(p)
 	}
 	e.log.Info("mass delete not confirmed; restoring the files", "confirmationId", g.ConfirmationID, "decision", msg.Decision)

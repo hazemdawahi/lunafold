@@ -1,0 +1,33 @@
+{
+  "dir": {
+    "path": "notes",
+    "kind": "dir",
+    "version": 7,
+    "size": 0,
+    "mtimeMs": 1797390000000,
+    "exec": false,
+    "etag": null,
+    "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "deviceName": "Studio MacBook",
+    "committedAt": 1797390000000,
+    "conflictOf": null
+  },
+  "entries": [
+    {
+      "path": "notes/old",
+      "kind": "dir",
+      "version": 12,
+      "size": 0,
+      "mtimeMs": 1797400000000,
+      "exec": false,
+      "etag": null,
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "Studio MacBook",
+      "committedAt": 1797400000000,
+      "conflictOf": null
+    }
+  ],
+  "locks": [],
+  "nextCursor": null,
+  "asOfSeq": 57
+}

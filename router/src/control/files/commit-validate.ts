@@ -105,7 +105,13 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
         break;
       case "delete": {
         if (c["recursive"] !== undefined && typeof c["recursive"] !== "boolean") throw bad(`${f}.recursive`, "type");
-        changes.push({ op: "delete", path: path(c["path"], `${f}.path`), base: base(c["base"], `${f}.base`, false)!, recursive: c["recursive"] === true });
+        const change: Change = { op: "delete", path: path(c["path"], `${f}.path`), base: base(c["base"], `${f}.base`, false)!, recursive: c["recursive"] === true };
+        // seenSeq counts for a recursive delete only (state.md §4.1); a plain delete has its base and dir_not_empty.
+        if (c["seenSeq"] !== undefined) {
+          const seen = int(c["seenSeq"], `${f}.seenSeq`);
+          if (change.recursive === true) change.seenSeq = seen;
+        }
+        changes.push(change);
         break;
       }
       case "move":
@@ -173,7 +179,11 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
   return req;
 }
 
-/** Each path appears in at most one change; recursive subtrees do not overlap other changes (state.md §4.1). */
+/**
+ * Each path appears in at most one change; recursive subtrees do not overlap other changes (state.md §4.1). A delete
+ * covers its subtree only when it says `recursive: true`: a commit may delete a directory's entries and then the
+ * directory itself, which is what a device sends when it does not fold a folder into one recursive delete.
+ */
 export function checkOverlaps(req: CommitRequest): void {
   if (req.options?.onConflict === "conflict_copy" && (req.changes.length !== 1 || req.changes[0]!.op !== "put")) {
     throw bad("options.onConflict", "conflict_copy_needs_one_put");
@@ -185,7 +195,7 @@ export function checkOverlaps(req: CommitRequest): void {
       touched.push({ path: c.to, recursive: true });
       touched.push({ path: c.from, recursive: c.op === "move" });
     } else {
-      touched.push({ path: c.path, recursive: c.op === "delete" });
+      touched.push({ path: c.path, recursive: c.op === "delete" && c.recursive === true });
     }
   }
   const sorted = [...touched].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

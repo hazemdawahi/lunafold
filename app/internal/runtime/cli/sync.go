@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
@@ -92,6 +93,11 @@ func confirmGuard(ctx context.Context, e *Env, id string) error {
 	switch {
 	case err == nil:
 		e.printf("confirmed %s: the held changes on %s are applied (seq %d)\n", id, out.Guard.Namespace, out.Result.Seq)
+		for _, r := range out.Result.Results {
+			if r.Kept != nil {
+				e.printf("%s\n", keptLine(r.Path, r.Kept))
+			}
+		}
 		return nil
 	case routerapi.Unreachable(err) || contract.IsCode(err, contract.CodeUnavailable):
 		return fmt.Errorf("the router did not answer, so %s may not be confirmed: %s (run the command again to see)", id, message(err))
@@ -111,6 +117,20 @@ func confirmGuard(ctx context.Context, e *Env, id string) error {
 		return fmt.Errorf("not applied: the files changed after these changes were held, so %s failed", id)
 	}
 	return err
+}
+
+// keptLine says what a confirmed folder delete left: the entries written into the folder while it waited stay
+// (state.md §4.1, §9; the router names at most KeptPathsMax of them).
+func keptLine(p string, k *contract.KeptEntries) string {
+	what := "1 entry written into it while the delete waited stays"
+	if k.Count != 1 {
+		what = fmt.Sprintf("%d entries written into it while the delete waited stay", k.Count)
+	}
+	names := strings.Join(k.Paths[:min(len(k.Paths), 5)], ", ")
+	if rest := k.Count - int64(min(len(k.Paths), 5)); rest > 0 {
+		names += fmt.Sprintf(" and %d more", rest)
+	}
+	return fmt.Sprintf("%s was not removed: %s (%s); delete it again to remove them", p, what, names)
 }
 
 // guardSettled reports a guard that is no longer pending: already confirmed is success, anything else an error.

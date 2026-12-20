@@ -1460,3 +1460,93 @@ before it. U1 needs no decision of its own: `TestAHookLeaseOnAStoredTranscriptSt
   every `reconnectMaxMs`); a line at `warn` says
   what failed and why, not for which file: the file is in the warning the status carries, or in the log at
   `debug`. Source: architecture.md §5.3; config.md §1; machine.md §1.8.
+
+## 34. Folder deletes (2026-12-19)
+
+Inputs: the reliability audit of 2026-12-19, gaps 14 and 37 (two ends of one race). One device deletes a folder
+while another has just added a file inside it. Sent as one recursive delete, the folder's base was the only thing
+checked, so the new file was deleted on every device and nobody was told. Sent entry by entry, which a device does
+whenever it is behind the feed, the router refused the commit for good. Tests: `router/test/folder-delete.test.ts`,
+`app/internal/sync/folder_delete_sync_test.go`, `e2e/chaos/folders.test.ts`.
+
+- **D-327 A folder delete removes what its writer saw.** A `delete` with `recursive: true` may carry `seenSeq`, the
+  namespace seq its writer had applied: a device's feed position, or for the web page the `asOfSeq` of the listing
+  the owner deleted from. The router removes the entries of the subtree whose `version` is at most `seenSeq` and
+  leaves the entries written after it, with every directory above them up to the deleted path. The commit is
+  applied and its result names what stayed (`kept: {count, paths}`, the first 20 paths; `entry` is the directory).
+  A held delete keeps its `seenSeq`, so what was written into the folder while it waited stays when the owner
+  confirms. A device sends `seenSeq` with every folder it folds into one recursive delete. Its feed position
+  covers every change it read, so it does not fold a folder above a remote change that it read and that is not
+  on its disk: one that waits to be applied, one that waits for review on a laptop, or one its disk refused
+  (`unsafe_path`). Such a folder goes entry by entry (D-328) and stays with what the device never had. Nor does
+  it fold a folder with a record newer than its feed position (a version taken from the index or from a conflict
+  whose commit the pull has not read): the router would keep that entry, which the device had and the owner
+  deleted, and bring it back; entry by entry, each delete names its own version.
+  **Deviation:** state.md §4.1 and §9 before this decision (a recursive delete removed the whole subtree as it was
+  when the commit was applied, also a held one confirmed days later). Why: a directory's version does not change
+  when its children change, so the base said nothing about what was inside; the window ran from the deleting
+  side's pull to its commit, and for a held delete to the owner's confirmation. Cost: a folder can stay behind
+  with only the new entries in it, and the owner deletes it again; a recursive delete without `seenSeq` (WebDAV
+  under its own guard, the reject of a held directory, clients from before this decision, the web page until it
+  sends the field) behaves as before; inside `.git`, a newer remote version that a device left unwritten beside
+  its own changed file (§12.3) counts as seen; so does a remote entry its disk refused once a daemon restart has
+  dropped the `unsafe_path` warning, the only place the device remembers it. Source: state.md §4.1, §4.3, §9;
+  files-api.md §7.2, §8.8.
+- **D-328 A folder's entries and the folder itself may be deleted as separate changes of one commit.** In the
+  overlap rule of state.md §4.1 a `delete` covers its subtree only with `recursive: true`. Changes are staged in
+  request order, so a directory whose entries the same commit deleted is empty, and a directory that still holds
+  an entry the writer did not name answers `409 dir_not_empty`. **Deviation:** none from the text of state.md
+  §4.1, which said "recursive subtrees"; the router and the reference code (`contracts/ts/src/files-service.ts`)
+  treated every delete as recursive and answered `422 invalid_request`, which no device retries, so the commit
+  and every other change in it stayed unsent. Why: this is the form a device sends when it is behind the feed (a
+  paused machine that still uploads always is), when a folder holds an entry the device does not keep on disk,
+  and above `commitMaxAffectedEntries`. The Go fake (`app/internal/contract/fakes`) now makes the same check, so
+  device tests see what the router answers. A device that meets a router from before this decision (`422
+  invalid_request`, reason `overlapping_changes`) sends the commit again without the directory deletes that have
+  other changes below them and deletes those directories by themselves in a later round (the git-lock retry tick),
+  so the rest of the commit is not held (`TestSyncFolderDeleteOnAnOlderRouter`); such a router still takes a
+  recursive delete's whole subtree, as it ignores `seenSeq`. Cost: `409 dir_not_empty` names one directory, so each
+  directory that holds an entry the writer did not name costs the device one more attempt; when more than the eight
+  attempts of one commit are needed (a device behind the feed deletes a tree with new entries in many subfolders),
+  the rest of that commit waits for a later scan of its folders, after the pull that brings those entries (the
+  watcher sees what that pull writes; without a watcher, the full rescan). A device whose own count holds a delete
+  sends the directory deletes above it after the owner's decision; when the router holds a commit of this form by
+  its count and the directory gets a new entry while it waits, the confirmation fails (`409 dir_not_empty`, guard
+  `failed`) and the device restores the files it deleted, as when a base moved (state.md §9); the owner deletes
+  them again. Source: state.md §4.1, §4.2.
+- **D-329 A device tells the owner when a delete did not remove everything, which entries and why.** Warning
+  `delete_kept {path, kept, count, reason}`: raised when the router's result names kept entries, when the router
+  answers `409 dir_not_empty` for a folder the device deleted, when the delete of one entry outside `.git` lost to
+  a newer version (reason `changed`), and when a folder whose held delete the owner confirmed is still there after
+  the device pulled the confirming commit. The message, which is what the status page shows, names the folder, up
+  to five of the entries and why: another device wrote them and this device had not received them (reason
+  `newer`), or this device does not sync them, being ignored or never synced there, waiting for review or refused
+  by its disk (reason `not_synced`, the message then names both groups). After `dir_not_empty` and a confirmed
+  hold the device names the entries once its next pull is through: what another device added is unknown to it
+  before. Entries the owner deleted there whose deletes are still to go, and the owner's own files put back
+  after the delete, are not listed. The folder or the entry is materialized again; the warning goes when a later
+  delete of the path goes through or the path is gone everywhere. One answer of the router gives at most 20
+  warnings with reason `changed`, the 20th naming the rest: an answer may name up to `commitMaxChanges` deletes
+  that lost, and the router drops a `device.status` over 256 KiB (`TestSyncLostDeletesAreWarnedWithinALimit`). `lunafold sync confirm` prints a line per folder
+  the confirmed delete left, with the entries its `kept` names. Why: before, a delete that the router did not
+  take came back on the disk without a word, and the page shows only a warning's message. Cost: the warning lives
+  in the device's memory, like `lease_lost_edits`, so a daemon restart drops it. Source: state.md §4.1;
+  files-api.md §3.2.
+- **D-330 The directory listing names the seq it was read at.** `GET /v1/ns/{ns}/entries` answers `asOfSeq`, the
+  namespace head. Why: the web page deletes a folder from a listing the owner may have looked at for minutes, and
+  needs a seq to send as `seenSeq` (D-327); only the root listing carried one, as the root's `version`. Cost:
+  none; older routers leave the field out, and the page then sends no `seenSeq`. Source: files-api.md §7.2.
+- **D-331 A folder delete that was applied in part or refused does not touch what the owner did meanwhile.** After
+  a folded delete whose result names kept entries, a device forgets the files and symlinks it knew below the
+  folder, as after a delete that took everything, and looks up only the folders again. What stayed arrives through
+  the feed as the other writer's change. After `409 dir_not_empty` it takes back the folder only: the deletes of
+  the entries it named are sent again and stay deletes. **Deviation:** none; this fixes what a device does with the
+  two answers of D-327 and D-328. Why: (1) a file the owner put back on the disk while the delete was on its way
+  (an undo in the file manager returns the same files) still matches the record the device kept of it, so the
+  device's own delete, read back from the feed, would remove it from the disk. Without a record it is a new local
+  file and is uploaded again, as after a full delete. (2) If the device marked every entry of a refused folder
+  for download, a commit that failed right after `dir_not_empty` (the router away, its daily budget spent) would
+  fetch back the files the owner had deleted. Tests: `TestSyncFolderDeleteTakenBackKeepsTheLocalFiles`,
+  `TestSyncFolderDeleteRefusedKeepsItsOtherDeletes`. Cost: a file that is on the disk again while the router kept
+  a newer version of it becomes a conflict copy; an entry whose delete waits outside the refused commit (behind a
+  lock, or in a later commit of the same round) is still fetched back with the folder. Source: state.md §4.1.

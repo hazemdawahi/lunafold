@@ -149,6 +149,51 @@ describe("InMemoryFilesService", () => {
     expect(await fs.stat(laptop, SPACE, "dst/a.txt", { atSeq: moved.seq - 1 })).toBeNull();
   });
 
+  it("takes a directory's entries and then the directory as plain deletes in one commit (state.md §4.1)", async () => {
+    const { fs } = setup();
+    await putText(fs, laptop, "pkg/a.txt", "a");
+    await putText(fs, laptop, "pkg/dist/app.js", "built");
+    const del = (path: string, recursive?: true): Change => ({ op: "delete", path, base: { any: true }, ...(recursive ? { recursive } : {}) });
+    const commit = (changes: Change[]) => fs.commit(laptop, SPACE, { idempotencyKey: key(), changes });
+    // Something the writer did not name is inside: the directory answers dir_not_empty, not invalid_request.
+    expect(await code(commit([del("pkg/a.txt"), del("pkg")]))).toBe("dir_not_empty");
+    expect(await fs.stat(laptop, SPACE, "pkg/a.txt")).not.toBeNull();
+    const res = await commit([del("pkg/dist/app.js"), del("pkg/a.txt"), del("pkg/dist"), del("pkg")]);
+    expect(res.results.map((r) => r.affected)).toEqual([1, 1, 1, 1]);
+    expect(await fs.stat(laptop, SPACE, "pkg")).toBeNull();
+    // A recursive subtree still may not overlap another change, and a path appears once.
+    await putText(fs, laptop, "pkg/a.txt", "a");
+    expect(await code(commit([del("pkg", true), del("pkg/a.txt")]))).toBe("invalid_request");
+    expect(await code(commit([del("pkg/a.txt"), del("pkg/a.txt")]))).toBe("invalid_request");
+  });
+
+  it("a recursive delete with seenSeq leaves what was written after it, and names it (state.md §4.1, §4.3)", async () => {
+    const { fs } = setup();
+    await putText(fs, laptop, "d/a.txt", "a0");
+    await putText(fs, laptop, "d/b.txt", "b0");
+    const seen = (await putText(fs, laptop, "d/sub/c.txt", "c0")).seq;
+    const base = { version: (await fs.stat(laptop, SPACE, "d"))!.version };
+    await putText(fs, filesApp, "d/new.txt", "new");
+    const edit = await putText(fs, filesApp, "d/a.txt", "a1", { any: true });
+    const del = (seenSeq?: number): CommitRequest => ({ idempotencyKey: key(), changes: [{ op: "delete", path: "d", base, recursive: true, ...(seenSeq === undefined ? {} : { seenSeq }) }] });
+    const res = await fs.commit(laptop, SPACE, del(seen));
+    expect(res.results[0]).toMatchObject({ op: "delete", path: "d", affected: 3, kept: { count: 2, paths: ["d/a.txt", "d/new.txt"] } });
+    expect(res.results[0]!.entry).toMatchObject({ path: "d", version: base.version });
+    expect(fs.changeLog(SPACE).at(-1)!.items.map((i) => [i.op, i.path])).toEqual([
+      ["delete", "d/b.txt"],
+      ["delete", "d/sub"],
+      ["delete", "d/sub/c.txt"],
+    ]);
+    expect((await fs.stat(laptop, SPACE, "d/a.txt"))!.version).toBe(edit.seq);
+    expect(await fs.stat(laptop, SPACE, "d/new.txt")).not.toBeNull();
+    expect(await fs.stat(laptop, SPACE, "d/sub")).toBeNull();
+    // Without seenSeq, or once the writer has seen everything, the whole subtree goes.
+    const all = await fs.commit(laptop, SPACE, del(res.seq));
+    expect(all.results[0]).toMatchObject({ entry: null, affected: 3 });
+    expect(all.results[0]!.kept).toBeUndefined();
+    expect(await fs.stat(laptop, SPACE, "d")).toBeNull();
+  });
+
   it("lists directories first, then by code point", async () => {
     const { fs } = setup();
     for (const path of ["b.txt", "A.txt", "z/x.txt", "é.txt"]) await putText(fs, laptop, path, path);

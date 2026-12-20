@@ -106,7 +106,7 @@ for laptop and web uploads of the same bytes; the `go-cdc-chunkers` pin was remo
 | Field | Type | Req | Notes |
 |---|---|---|---|
 | `idempotencyKey` | string | yes | 16–128 chars `[A-Za-z0-9_-]`; a ULID per logical commit; reused verbatim on retries |
-| `changes` | [Change] | yes | 1..`commitMaxChanges`; each path appears in at most one change (as `path`, `from` or `to`), and recursive subtrees do not overlap other changes → `422 invalid_request` |
+| `changes` | [Change] | yes | 1..`commitMaxChanges`; each path appears in at most one change (as `path`, `from` or `to`), and recursive subtrees do not overlap other changes → `422 invalid_request`. A recursive subtree is that of a `delete` with `recursive: true`, of a `move`'s `from` and `to` and of a `copy`'s `to`; a `delete` without `recursive` covers only its own path (D-328) |
 | `epochs` | {sessionId: integer} | conditional | required when any change touches `sessions/<sid>/…` in an agent namespace (§13.4) |
 | `options` | CommitOptions | no | |
 | `message` | string ≤ 200 chars | no | shown in history (e.g. `WebDAV PUT`, `restore`, `web edit`) |
@@ -128,13 +128,60 @@ Change (discriminated by `op`):
 |---|---|---|
 | `put` | `path`, `base`, `kind` (`file`\|`symlink`), `size`, `chunks` (file), `crc32` (file), `contentId`, `exec` (default false), `mtimeMs`, `target` (symlink), `conflictOf` (optional), `neverSyncOverride` (optional `true`, laptops only, §10.3) | create or replace a file or symlink; replacing a `dir` → `409 conflict` |
 | `mkdir` | `path`, `base`, `mtimeMs` | create a directory |
-| `delete` | `path`, `base`, `recursive` (default false) | delete; a non-empty directory needs `recursive: true` → else `409 dir_not_empty` |
+| `delete` | `path`, `base`, `recursive` (default false), `seenSeq` (optional integer ≥ 0, read with `recursive: true` only) | delete; a non-empty directory needs `recursive: true` → else `409 dir_not_empty`. With `seenSeq` a recursive delete leaves what was written after that seq (see "Folder deletes" below) |
 | `move` | `from`, `to`, `base` (on `from`), `toBase` (on `to`, default `{absent: true}`), `mtimeMs` (optional) | atomic rename of a file, symlink or whole directory subtree; dead properties move with entries; locks on the old paths are dropped. If `to` exists and `toBase` is not `absent`, the destination (with its whole subtree) is replaced in the same commit |
 | `copy` | `from`, `to`, `base` (on `from`, default `{any: true}`), `toBase` (default `{absent: true}`) | atomic copy of a file, symlink or subtree (chunks shared, dead properties copied, locks not copied); destination replacement as for `move` |
 
 `Base` (exactly one key): `{ "version": int }` (entry version must equal) \| `{ "etag": string }` (entry etag must
 equal) \| `{ "absent": true }` (path must not exist) \| `{ "any": true }` (no precondition). Devices use `version` or
 `absent`; `any` only for restores, config-class writes and the `.git` authority overwrite (§12); every use is recorded.
+
+**Folder deletes: a delete removes what its writer saw** (D-327, D-328). The `base` of a delete covers the deleted
+path only, and a directory's `version` does not change when its children change (§3). A writer that deletes a
+directory therefore also says what it had seen inside it, in one of two forms:
+
+- **Folded**: one `delete` with `recursive: true` and `seenSeq`, the namespace seq the writer had applied when it
+  decided the delete: a device's feed position, or for the web page the `asOfSeq` of the listing the owner deleted
+  from (files-api.md §7.2). The router removes the entries of the subtree whose `version` is at most `seenSeq`. An
+  entry written after `seenSeq` (created, changed, moved in or restored) stays, and so does every directory above it
+  up to and including `path`. This is not an error: the commit is applied, and its result names what stayed (§4.3
+  `kept`). Locks and dead properties go with the removed entries only.
+- **Entry by entry**: a `delete` of each entry the writer knows, each with its own `base`, deepest first, and then a
+  `delete` of the directory without `recursive`, all in one commit. An entry that changed fails its base (`409
+  conflict`): the writer keeps that entry and sends the rest again. An entry the writer did not name leaves the
+  directory non-empty (`409 dir_not_empty`): the writer keeps the directory and sends the rest again.
+
+Both forms end the same way: what the writer saw is gone, and what it had not seen is still there, in its directory.
+A device folds a directory when it is caught up with the feed, every entry it knows below the directory is gone from
+its disk, the subtree is within `commitMaxAffectedEntries`, no remote change at or below the directory was read
+from the feed without reaching its disk (one that waits to be applied, one that waits for review on a laptop (§10.4),
+or one its disk refused, `unsafe_path`), and no record at or below the directory is newer than its feed position (a
+version it took from the index or from a conflict before its pull read that commit: the router would keep that
+entry, which the device had, and bring it back). Otherwise it deletes entry by entry (a device that is behind the
+feed, or a directory with an entry the device does not keep on disk, such as one its ignore rules exclude).
+
+What a device does with the answer (D-331). After a folded delete that left entries, the device forgets the files
+and symlinks it knew below the directory, as after a delete that took everything. What stayed arrives through the
+feed as the other writer's change. A file the owner put back on the disk in the meantime is then a new local file,
+which is uploaded again: the device's own delete, read back from the feed, never removes it. A directory that stays
+is materialized again on the device, and so is an entry whose delete lost to a newer version. After `409
+dir_not_empty` the device takes back the directory only: the deletes of the entries it named are sent again and stay
+deletes, also when that commit fails. The device then reports warning `delete_kept {path, kept, count, reason}`
+(files-api.md §3.2): its message names the directory, up to five of the entries that stayed and why (another device
+wrote them and the device had not received them, or the device does not sync them), and `kept` lists up to 20 of the
+`count` entries. After `dir_not_empty`, and after a held delete the owner confirmed (§9), the device names the
+entries once its next pull is through, since what another device added arrives with it. An entry whose own delete
+lost to a newer version is reported with reason `changed`, one warning per entry and at most 20 for one answer of
+the router: the 20th names the rest of that answer. The warning goes when a later delete of `path` goes through or
+`path` is gone everywhere.
+
+A router from before this rule answers the entry-by-entry form with `422 invalid_request` (`overlapping_changes`):
+the device sends the commit again without the directory deletes that have other changes below them, and deletes those
+directories by themselves in a later round. Such a router ignores `seenSeq`.
+
+A `delete` with `recursive: true` and no `seenSeq` removes the whole subtree as it is when the commit is applied.
+WebDAV sends that under the recent-other-writer guard (§9), a laptop sends it to reject a held directory (§10.4), and
+so do clients from before this rule.
 
 ### 4.2 Evaluation (router)
 
@@ -163,8 +210,10 @@ or not at all. Order of checks and their errors:
 6. Base preconditions: every failing change is collected → `409 conflict` with `details.conflicts: [{path, expected:
    Base, current: Entry|null}]` (all of them, not only the first). A `.git/**` change with `base: {any: true}` from a
    device that is not the git authority → `409 not_git_authority` (§12).
-7. Structure: parent missing without `autoParents` → `409 parent_missing`; an ancestor that is a file or symlink →
-   `409 parent_not_dir` (§5.4); non-empty dir delete → `409 dir_not_empty`;
+7. Structure, with the changes applied in request order: parent missing without `autoParents` → `409 parent_missing`;
+   an ancestor that is a file or symlink → `409 parent_not_dir` (§5.4); delete of a non-empty dir without `recursive`
+   → `409 dir_not_empty` (a dir whose entries earlier changes of the same commit deleted is empty; a recursive delete
+   with `seenSeq` leaves the entries written after it and is applied, §4.1);
    case collision (§5.3) → `409 case_conflict` `{path, existingPath}`; replacing a dir by a file or vice versa →
    `409 conflict`; affected entries > `commitMaxAffectedEntries` → `413 too_large`.
 8. Guards (§9: mass delete, mass change, recent other writer) → `409 mass_delete_guard`; storage budget (files-api.md
@@ -181,7 +230,7 @@ Platform quota errors (Free daily row writes, `SQLITE_FULL`) → `503 platform_q
 |---|---|---|
 | `seq` | integer | the new head |
 | `committedAt` | integer | |
-| `results` | [{`op`, `path`, `entry`: Entry\|null, `previous`: Entry\|null, `affected`: int}] | in change order; `path` = the target path (`to` for move/copy); `entry` without `chunks`; `affected` counts subtree entries |
+| `results` | [{`op`, `path`, `entry`: Entry\|null, `previous`: Entry\|null, `affected`: int, `kept`?: {`count`, `paths`}}] | in change order; `path` = the target path (`to` for move/copy); `entry` without `chunks`; `affected` counts subtree entries (for a delete: the entries removed). `kept` is present only when a recursive delete with `seenSeq` left entries in place (§4.1): `count` of the entries that stayed, not counting the directories above them, and `paths`, the first 20 of them in code point order; `entry` is then the directory, which stays (for any other delete it is `null`) |
 | `conflictCopy` | {`requestedPath`, `path`}\|null | when `onConflict: conflict_copy` triggered |
 
 ## 5. Path rules
@@ -488,7 +537,10 @@ Re-sending the same changes while pending returns the same `confirmationId` (key
 commit is not added to the guard window, so it does not trigger the guard again at once. The owner
 confirms (`POST /v1/guards/{id}/confirm`, web page or `lunafold sync confirm`) → the router re-validates (bases must still
 hold, else state `failed`) and applies the stored commit itself, then sends `guard.resolved {decision: confirmed, seq}` to
-the writing device. Reject (`POST /v1/guards/{id}/reject`), expiry or failure → `guard.resolved {decision: rejected |
+the writing device. A held recursive delete keeps its `seenSeq`: what another writer put into the directory while
+the delete waited stays when the owner confirms. The confirm answer names it (`result.results[].kept`, §4.1,
+D-327), and the writing device reports `delete_kept` once it has pulled the confirming commit and still finds the
+directory. Reject (`POST /v1/guards/{id}/reject`), expiry or failure → `guard.resolved {decision: rejected |
 expired | failed, seq: null}`; the writing device then restores the deleted paths locally from the index. Web and WebDAV
 writers simply see the files still there. `guard.resolved` carries an `id`, is acked and re-sent from the router's
 outbox until acked (CR-10). While its guard is pending the device keeps syncing every path outside the held commit; the

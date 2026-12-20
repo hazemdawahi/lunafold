@@ -46,7 +46,8 @@ func TestVerifyGuardThresholdCountsGitFiles(t *testing.T) {
 // delete (the router refuses it with 413 too_large, state.md §4.2 step 7), and no commit the
 // planner builds affects more entries than the cap.
 func TestVerifyHugeDirectoryDeleteStaysUnderAffectedCap(t *testing.T) {
-	e := &engine{recs: map[string]*record{}}
+	// The device has pulled the commit (version 1) its records come from.
+	e := &engine{recs: map[string]*record{}, feedPos: 1}
 	observed := localStat{Kind: kindFile, Size: 1, MtimeNs: 1, Ino: 1}
 	addDir := func(p string) {
 		e.recs[p] = &record{Kind: contract.EntryDir, Version: 1, Local: localStat{Kind: kindDir, Ino: 2}}

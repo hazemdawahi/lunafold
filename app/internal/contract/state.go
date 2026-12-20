@@ -134,6 +134,9 @@ type Change struct {
 	Target     string      `json:"target,omitempty"`
 	ConflictOf *ConflictOf `json:"conflictOf,omitzero"`
 	Recursive  *bool       `json:"recursive,omitzero"`
+	// SeenSeq (recursive delete): the namespace seq the writer had applied; entries written after
+	// it stay (state.md §4.1).
+	SeenSeq *int64 `json:"seenSeq,omitzero"`
 	// NeverSyncOverride (put, laptops only): state.md §10.3.
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
 }
@@ -172,6 +175,14 @@ func Delete(path string, base *Base, recursive bool) Change {
 	return c
 }
 
+// DeleteSeen returns a recursive delete of what its writer saw: entries written after seenSeq, the
+// namespace seq the writer had applied, stay with the directories above them (state.md §4.1).
+func DeleteSeen(path string, base *Base, seenSeq int64) Change {
+	c := Delete(path, base, true)
+	c.SeenSeq = &seenSeq
+	return c
+}
+
 // Move returns a move change; toBase may be nil.
 func Move(from, to string, base, toBase *Base) Change {
 	return Change{Op: OpMove, From: from, To: to, Base: base, ToBase: toBase}
@@ -199,7 +210,20 @@ type CommitResultItem struct {
 	Entry    *Entry   `json:"entry"`
 	Previous *Entry   `json:"previous"`
 	Affected int64    `json:"affected"`
+	// Kept: a recursive delete with seenSeq that left entries in place (then Entry is the
+	// directory, which stays).
+	Kept *KeptEntries `json:"kept,omitzero"`
 }
+
+// KeptEntries are the entries a recursive delete left because they were written after its seenSeq
+// (state.md §4.3): how many, and at most KeptPathsMax of their paths.
+type KeptEntries struct {
+	Count int64    `json:"count"`
+	Paths []string `json:"paths"`
+}
+
+// KeptPathsMax is the most paths KeptEntries lists.
+const KeptPathsMax = 20
 
 // ConflictCopy reports where an onConflict: conflict_copy commit wrote the file.
 type ConflictCopy struct {
