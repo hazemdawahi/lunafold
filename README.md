@@ -73,7 +73,7 @@ Setup checks everything before it creates anything, then walks you through your 
 2. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-2-waxing-crescent.svg" width="20" height="20" align="absmiddle" alt="Waxing crescent"></picture> **Continue on another computer.** <kbd>beta</kbd> Add a Mac, a Linux PC or a Windows PC and download the folder there.
    It is a normal folder that stays in sync both ways, like a synced drive.
 3. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-3-first-quarter.svg" width="20" height="20" align="absmiddle" alt="First quarter"></picture> **Pick a server for the heavy work.** Close the lid and Claude keeps working there. In the beta you keep
-   several machines connected, choose one per task, and pause one and resume it later. The first time a project
+   several machines connected, choose one per task, and pause, stop or start one. The first time a project
    runs on a server, Claude makes it ready to work: it installs what the project needs, starts its database, and
    puts in the secrets you picked for that server. It writes the steps into the project, so the next server is
    ready with one tap.
@@ -131,8 +131,12 @@ To see what Claude runs on a server <kbd>beta</kbd>, `lunafold ports` lists the 
 `lunafold ports open 3000` makes one reachable at `localhost:3000` on your computer, for you only, through your
 workspace.
 
-Lunafold never creates, resizes, deletes or switches off a server. Pausing a server <kbd>beta</kbd> stops Lunafold's
-use of it until you resume it. The server itself keeps running, so your provider keeps billing it, and Lunafold says so.
+You can pause, stop and start any server you connected <kbd>beta</kbd>. Pause stops Lunafold's use of it while it
+keeps running. Stop powers it off. Start runs your provider's own command on your computer (Lunafold fills it in
+when you connect the server, and your provider's tool keeps the sign-in), or wakes a machine at home over your
+network. Lunafold tells you whether stopping saves money at your provider: AWS and Google Cloud stop billing the
+computer, Hetzner and DigitalOcean bill until you delete the server. Lunafold never creates, resizes or deletes a
+server.
 
 ## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-5-full.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Three ways to work
 
