@@ -181,9 +181,9 @@ your computers only, never to a server. So today Lunafold brings no <code>.env</
 runs without that file.</p>
 <h2 id="secrets-and-the-environment-on-a-server-beta">Secrets and the environment on a server (beta) <a class="docs-anchor" href="#secrets-and-the-environment-on-a-server-beta" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>You pick what a server gets.</strong> For each <code>.env</code> file, or each value in it, you choose the servers that get it.
-It goes to that server only, sealed so that the hub stores bytes it cannot read. A server added later gets
-nothing until you say so.</li>
+<li><strong>Claude finds what a server needs, you approve once.</strong> When it prepares a project on a server, Claude works out
+which values the project needs, and your phone asks once for that project and server. The values go to that
+server only, sealed so that the hub stores bytes it cannot read. With full auto on, they go without asking.</li>
 <li><strong>Made on the server.</strong> Claude installs the project&#39;s dependencies there, and a database it starts there gets
 its own password and port. Those go into that server&#39;s copy of <code>.env</code> only: your computer&#39;s file never changes.</li>
 <li><strong>What is missing.</strong> The web app and the terminal list the values a machine still lacks.</li>

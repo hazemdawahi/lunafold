@@ -95,7 +95,7 @@ conversation up where it was last saved.
 | --- | --- |
 | **Both ways** | Project files (uncommitted and untracked ones too), project `CLAUDE.md` files, the conversation, memory, plans and tasks |
 | **From your computers to your servers** | Your global `CLAUDE.md`, settings with secrets removed, skills, slash commands, agents, plugins, MCP configuration. In the beta a change on any of your computers also reaches your other computers, merged |
-| **Your project's secrets** | `.env` files and keys never sync as plain files. To run the project on a server, you pick which ones that server gets <kbd>beta</kbd>: they go to that server only, sealed so the hub can't read them |
+| **Your project's secrets** | `.env` files and keys never sync as plain files. When a project runs on a server, Claude finds the values it needs and you approve them once for that server <kbd>beta</kbd>, or turn on full auto. They go to that server only, sealed so the hub can't read them |
 | **Made on each machine** | What can't be copied is made where it runs <kbd>beta</kbd>: Claude installs the dependencies, and a database it starts on a server gets its own password and port, written only into that server's copy of `.env` |
 | **Never** | Your logins: Claude, Cloudflare and SSH. Each machine signs in on its own |
 

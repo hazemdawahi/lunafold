@@ -94,9 +94,9 @@ runs without that file.
 
 ## Secrets and the environment on a server (beta)
 
-- **You pick what a server gets.** For each `.env` file, or each value in it, you choose the servers that get it.
-  It goes to that server only, sealed so that the hub stores bytes it cannot read. A server added later gets
-  nothing until you say so.
+- **Claude finds what a server needs, you approve once.** When it prepares a project on a server, Claude works out
+  which values the project needs, and your phone asks once for that project and server. The values go to that
+  server only, sealed so that the hub stores bytes it cannot read. With full auto on, they go without asking.
 - **Made on the server.** Claude installs the project's dependencies there, and a database it starts there gets
   its own password and port. Those go into that server's copy of `.env` only: your computer's file never changes.
 - **What is missing.** The web app and the terminal list the values a machine still lacks.
