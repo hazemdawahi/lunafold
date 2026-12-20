@@ -1,0 +1,36 @@
+# Lunafold
+
+> Lunafold keeps a developer's Claude Code folder, conversation and context in sync across their laptop, desktop, servers and phone. `CLAUDE.md` files and Claude's context are synced too. It also moves a running session between machines: close the laptop lid and Claude keeps working on a server the developer chose, then open the laptop and switch the session back. Open source, Apache 2.0. Status: an early version for Macs exists today, built from source; the public beta is planned for early 2027, and what the docs mark "(beta)" does not work yet.
+
+Status in full: Lunafold is being built in the open for a public beta planned for early 2027. The code on `main` of `github.com/hazemdawahi/lunafold` is an early version for Macs (0.1.3), built from source. On npm, `lunafold` only holds the name until the beta: `npx lunafold` prints a short notice and sets nothing up.
+
+How to read these docs:
+
+- To help a person use Lunafold, start with [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): which commands exist, how to check a setup, and what an agent must never do.
+- Every docs page is also served as plain Markdown at its address plus `.md`.
+- Right under its title, each page has one status line. It says what on that page works in the early version and what is planned for the beta.
+- A thing marked "(beta)" or "in the beta" is planned. It does not work in the early version, so never present it as working.
+- The pages use these names: a "computer" is a machine you work at, a "server" is a Linux machine with Docker that you connected, a "machine" is either, the "hub" is the part that runs in your own Cloudflare account, a "workspace" is a linked folder with its conversation and context, a "session" is one conversation with the agent, and a "handoff" is a session moving to another machine.
+
+## Docs
+
+- [Lunafold docs](https://lunafold-snowy.vercel.app/docs.md): The map of the Lunafold docs: which page answers which question, how a page marks what works today, and what each name means.
+- [Setup](https://lunafold-snowy.vercel.app/docs/setup.md): How you install Lunafold on your first computer: what you need, what setup asks, what setup creates, and how you run setup again, recover or remove Lunafold.
+- [Machines](https://lunafold-snowy.vercel.app/docs/machines.md): How you bring your own machines to Lunafold: what a server needs, the three ways to connect one, how you use several servers in the beta, what Lunafold never does to a server, and who bills what.
+- [Computers](https://lunafold-snowy.vercel.app/docs/computers.md): How you get the same folder on another computer and work there: a Mac, a Linux PC, or a Windows PC through WSL2.
+- [Commands](https://lunafold-snowy.vercel.app/docs/cli.md): Lists every Lunafold command, says what each one does, and marks each one as early version or beta.
+- [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): Which parts Lunafold has, where each part runs, and what happens when a session moves from one machine to another.
+- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): Which files Lunafold copies between your machines, in which direction, and which files never leave a machine.
+- [Modes](https://lunafold-snowy.vercel.app/docs/modes.md): On which machine a session runs, when a session moves to another machine, and how you bring a session back.
+- [Access](https://lunafold-snowy.vercel.app/docs/access.md): How you follow and steer a session, and open your files, from your phone or from a laptop where Lunafold is not installed.
+- [Reliability](https://lunafold-snowy.vercel.app/docs/reliability.md): What happens to your files and your conversation when two sides change the same file, the network drops, the lid closes in the middle of a reply or a machine is offline: what is proven, and which gaps are known.
+- [Security](https://lunafold-snowy.vercel.app/docs/security.md): Who can reach your code and your machines when you use Lunafold, where each secret is kept, and what Lunafold does not protect you from.
+- [Costs and limits](https://lunafold-snowy.vercel.app/docs/hosting.md): What runs where, who bills you for it, what Cloudflare's free plan allows, and which limits stop a surprise bill.
+- [Development](https://lunafold-snowy.vercel.app/docs/development.md): How to build and test Lunafold from source, how to run the early version from a checkout, where each part lives in the repository, and which rules a change must follow.
+- [Troubleshooting](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): What to run when something does not work, what each result means, and which limits are known.
+- [FAQ](https://lunafold-snowy.vercel.app/docs/faq.md): The questions developers ask before they try Lunafold, each in two or three sentences.
+- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): What a coding agent needs to help a person use Lunafold: what works today, where the facts are, which commands exist, how to check a setup, and what an agent must never do.
+
+## All pages in one file
+
+- [llms-full.txt](https://lunafold-snowy.vercel.app/llms-full.txt): every page above in one file, each under its title and its address

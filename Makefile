@@ -8,6 +8,9 @@
 #                      (dist/darwin-<arch>/lunafold); the fake ACP agent for this host (bin/fake-acp-agent)
 #   make web-build     the web page (router/web/dist)
 #   make image         the local machine image $(IMAGE) with the real linux binary
+#   make docs          the website's docs (site/docs/, site/llms.txt, site/llms-full.txt) from docs/guide/
+#   make docs-check    writes nothing; fails when a generated file is stale, a link is broken or a page breaks a
+#                      writing rule (tools/docs/build.mjs). CI runs it; make test does not
 #
 # Variables: VERSION (main.version of the binaries, version label of the image), IMAGE, LUNAFOLD_TEST_IMAGE and
 # LUNAFOLD_TEST_PREFIX (Docker names the machine and deploy tests use), GO, GOFMT, NPM, DOCKER.
@@ -39,10 +42,11 @@ GO_LDFLAGS := -s -w -X main.version=$(VERSION)
 gofmt_check = files=$$($(GOFMT) -l $(1)) && \
 	if [ -n "$$files" ]; then printf 'gofmt: not formatted:\n%s\n' "$$files" >&2; exit 1; fi
 
-NODE_PACKAGES := contracts/ts router router/web providers setup e2e
+NODE_PACKAGES := contracts/ts router router/web providers setup e2e tools/docs
 
 .PHONY: test contracts contracts-go contracts-ts app app-fmt app-vet app-test app-build router web web-build providers \
-	machine machine-image-test deploy-test setup e2e chaos binaries binaries-darwin binaries-linux fake-acp-agent image
+	machine machine-image-test deploy-test setup e2e chaos binaries binaries-darwin binaries-linux fake-acp-agent image \
+	docs docs-check
 
 test: contracts app router web providers machine setup e2e
 
@@ -131,6 +135,13 @@ e2e: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json 
 # 17 minutes, so make test leaves it out. Same ports and variables as e2e.
 chaos: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json web-build
 	cd e2e && $(NPM) run test:chaos
+
+# The website's docs, generated from docs/guide/ by tools/docs/build.mjs (one pinned dependency, marked).
+docs: tools/docs/node_modules/.package-lock.json
+	node tools/docs/build.mjs
+
+docs-check: tools/docs/node_modules/.package-lock.json
+	node tools/docs/build.mjs --check
 
 ifeq ($(HOST_OS),Darwin)
 binaries: binaries-darwin binaries-linux fake-acp-agent

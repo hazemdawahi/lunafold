@@ -1,95 +1,120 @@
 # Setup
 
-Setup runs on your Mac, takes about 5 minutes and creates everything in your own accounts.
+> **Status.** Early version: setup runs on a Mac, from a build from source, and asks six things. Beta: `npx lunafold init` from npm, four questions, on a Mac, a Linux PC or a Windows PC through WSL2, ending with a guided first handoff.
 
-## What you need
+This page answers how you install Lunafold on your first computer: what you need, what setup asks, what setup
+creates, and how you run setup again, recover or remove Lunafold.
 
-- A Mac with macOS 13 or later (Apple silicon or Intel), Node.js 22.19 or later and Claude Code 2.1.327 or later.
-- A Cloudflare account with R2 enabled. In the dashboard, open Storage & databases → R2; the checkout may ask for a
-  payment method.
-- For the cloud machine, a Fly.io account or your own Linux machine with Docker. You can also run without a cloud
-  machine; sessions then pause while the Mac sleeps ([hosting choices](hosting.md#cloud-machine)).
-- For the cloud machine, a Claude subscription or an Anthropic API key. With a subscription, setup can run
-  `claude setup-token` for you.
-- Optional: the GitHub CLI (`gh`), signed in, so setup also verifies the release's GitHub attestation.
+Setup links one folder as your first workspace: the folder with its conversation and context. From then on Lunafold
+syncs that folder, its conversation, your `CLAUDE.md` files and Claude's context to your other machines. Setup also
+creates the hub in your own Cloudflare account. The hub is the part of Lunafold that every machine connects to.
 
-## Run it
+## Run the early version today
 
-In the folder you want to sync, run:
+The code on `main` is an early version (0.1.3) for testers and contributors. It has no one-command install. You
+clone the repository, build the web app, the hub and the setup program, and run setup from that checkout:
 
 ```sh
-npx lunafold@<version> init
+# early version, from a checkout: run the three build commands first
+node setup/dist/cli.js init --dev "$PWD"
 ```
 
-`<version>` is the exact version of a release, such as `0.1.3`. To sync another folder, pass
-`--folder <path>`.
+The three build commands are on the [development](development.md#run-the-early-version-from-a-checkout) page.
+Lunafold's tests run this path against fakes only, never against a real account, so treat it as a contributor's path.
 
-## The steps
+`npx lunafold` sets nothing up yet. The package on npm (version 0.0.1) only holds the name until the public beta: its
+command prints a short notice that the beta is planned for early 2027, and changes nothing on your computer.
 
-1. **Pick your folder.** Use one outside iCloud Drive, such as `~/lunafold`: iCloud can swap its files for
-   placeholders, which breaks the sync. Setup asks first for a folder in iCloud Drive, which includes Desktop and
-   Documents when iCloud syncs them.
-2. **Cloudflare.** Sign in through Wrangler (kept in the macOS keyring) or with a scoped token in
-   `CLOUDFLARE_API_TOKEN`. Choose Workers Free or Paid; on Paid, setup asks you to set spending limits in the
-   dashboard. Choose the address: your `workers.dev` subdomain or a custom domain. Setup creates a private R2 bucket.
-3. **Cloud machine.**
-   - Fly.io: setup needs an org token for a few minutes and never stores it. At a terminal `flyctl` makes it by
-     default: setup installs `flyctl` with Homebrew when it is missing and Homebrew is installed (it stays installed),
-     then signs you in in the browser if needed. Without `flyctl` and Homebrew you paste a token, and you can always
-     paste one instead; setup also asks for one when a step fails or the sign-in takes more than 10 minutes. Without
-     a terminal setup neither installs `flyctl` nor signs you in. Setup creates the app, an encrypted volume and the
-     machine in the nearest region, and gives the router one app-scoped Fly token with an expiry.
-   - Your own machine: setup installs the container over SSH, or prints a command to paste on the host.
-4. **Connect your agent.** A token from `claude setup-token` or an API key goes from memory straight into the cloud
-   machine's secrets; it is not stored on the Mac. Setup then:
-   - installs the `lunafold` app on the Mac, checked against the SHA-256 digests shipped in the npm package, and with
-     `gh attestation verify` when `gh` is available
-   - installs Claude's ACP adapter with npm (about 80 MB, in `~/.lunafold/agents/`) from the lockfile the cloud machine
-     uses. Through it your Mac runs, with your own Claude Code, the sessions you start from your phone and those you
-     switch back from the cloud machine. Without npm or a network connection setup warns and goes on; run setup again
-     to install it. Behind a proxy, setup passes `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and `NODE_EXTRA_CA_CERTS` on
-     to npm, and none of your npm settings
-   - deploys the router
-   - keeps the Mac's device token in the Keychain
-   - installs the Claude Code hooks and a launchd agent
-5. **Set your passkey.** Setup prints a link and a QR code. Scan it with your phone and create a passkey (Face ID,
-   Touch ID or fingerprint). Setup then shows the new passkey and asks "Is this you?".
-6. **Add the page to your phone's Home Screen** and sign in there with the passkey ([access](access.md)).
-7. **Optional: an app password** for a WebDAV file app. Setup shows the address, the user name `lunafold` and the
-   password (once).
+The early version needs:
 
-At the end, unless `~/.lunafold/bin` is on your `PATH` already, setup puts the `lunafold` command there without
-asking: it adds one line, marked `# added by lunafold setup`, to your shell profile (`~/.zprofile` for zsh, or the
-one in `$ZDOTDIR`; for bash the profile a login shell reads) and names the file; uninstall removes the line. With
-`--no-modify-path` it leaves the profile alone and prints the line to add; `~/.lunafold/setup-state.json` keeps that
-choice, so later runs do the same. If you comment out setup's line, setup leaves it so and adds no other. Then it
-signs out of the Wrangler and Fly logins it made, unless you choose to stay signed in, and runs `lunafold doctor`. A
-login you had before setup that setup used stays, unless you choose to sign out.
+- a Mac with macOS 13 or later, Apple silicon or Intel
+- Node.js 22.19 or later, Claude Code 2.1.327 or later, and Go 1.27.5 for the build
+- a Cloudflare account with R2 enabled (Cloudflare may ask for a payment method when you enable R2)
+- optional: a server, which is any Linux machine with Docker ([machines](machines.md))
 
-## Run it again
+Decide two things before the first run, because the early version's setup refuses to change them later. One install
+links one folder (error `folder_change_unsupported`). A server is connected only in the first setup: setup refuses
+to add one later, or to switch to no server (error `machine_change_unsupported`).
 
-Re-running `init` is safe. Each step is recorded, so a re-run continues where a run stopped and repeats nothing that
-is done.
+## Setup in the beta: four questions
 
-## Options
+In the beta you run one command in the folder you want to link:
 
-- `--folder <path>`: the folder to sync (default: the current folder)
-- `--dry-run`: print every step, change nothing
-- `--machine fly|own|none`: the cloud machine
-- `--plan free|paid`: the Cloudflare Workers plan
-- `--domain <host>`: serve Lunafold on a custom domain of a zone in your account
-- `--region <code>`: the Fly region (default: the nearest)
-- `--storage s3`: use R2 through its S3 API ([storage](hosting.md#storage))
-- `--no-modify-path`: leave your shell profile alone; setup prints the line that puts `lunafold` on your `PATH`
+```sh
+# beta: until then this prints a short notice and changes nothing
+npx lunafold init
+```
 
-`npx lunafold@<version> --help` lists them all.
+Setup asks four things (beta). Everything else has a default.
 
-## Recover or uninstall
+| Question | Your answer |
+| --- | --- |
+| 1. Cloudflare | Sign in. Your browser opens. |
+| 2. Your server | Type its SSH address as `user@host`, or press Enter to connect a server later. |
+| 3. How Claude signs in on the server | An Anthropic API key or a subscription token. |
+| 4. The folder to link | Press Enter for the current folder. |
 
-- `npx lunafold@<version> init --recover` takes the deployment back after lost passkeys or a suspected takeover.
-  Every earlier device token, web session and app password stops working.
-- `lunafold setup --adapter` (`npx lunafold@<version> init --adapter`) installs or repairs only Claude's ACP adapter on
-  the Mac, the fix `lunafold doctor` names when it is missing: no question, no other step.
-- `npx lunafold@<version> uninstall [--purge]` removes Lunafold from the Mac: the daemon, the hooks, the app and
-  Claude's ACP adapter, and the line setup added to your shell profile (a profile setup created for it goes too). The
-  rest of `~/.lunafold` (your settings, the daemon's state and logs) stays unless you pass `--purge`.
+Before setup creates anything (beta), it checks the server (SSH, Linux, Docker, free disk, HTTPS going out), the
+storage in your Cloudflare account and Claude Code's sign-in, and offers to install Docker when Docker is missing.
+Setup ends with a code to scan with your phone: the web app then walks you through your first handoff (beta).
+
+The beta needs Node.js, a signed-in Claude Code, a Cloudflare account, your phone, and a server for a handoff.
+
+## What setup creates
+
+Everything is in your own accounts and on your own machines. The table shows what the early version creates.
+
+| Where | What setup creates |
+| --- | --- |
+| Your Cloudflare account | The hub (a Cloudflare Worker) and a private R2 bucket that holds your files and their history. |
+| Your computer | The `lunafold` program in `~/.lunafold/bin`, Claude's ACP adapter in `~/.lunafold/agents` (about 80 MB), a background service that syncs and starts at login, hooks in Claude Code's settings, and this computer's own token in the macOS Keychain. |
+| Your shell profile | One marked line that puts `~/.lunafold/bin` on your `PATH`, for zsh and bash. With `--no-modify-path`, setup prints the line and leaves the profile alone. |
+| Your server, if you gave one | One Docker container named `lunafold-machine` with one Docker volume ([machines](machines.md)). |
+| Your phone | Nothing is installed. You create a passkey and open the web app that your hub serves. |
+
+## What the early version asks
+
+| Step | What setup asks |
+| --- | --- |
+| 1. Folder | The folder to link and a name for the workspace. Setup refuses your home folder and the disk root. It warns about a folder in iCloud Drive, because iCloud can replace files with placeholders, which breaks the sync. |
+| 2. Cloudflare | Your Workers plan (Free or Paid), then sign-in in the browser, or a token in `CLOUDFLARE_API_TOKEN`. Then the hub's address: a `workers.dev` address or a custom domain of yours. Setup signs in with wrangler, Cloudflare's own tool, and asks at the end whether to stay signed in: a sign-in that setup made ends unless you answer yes. |
+| 3. Server | Your own Linux machine with Docker, a machine that setup creates at Fly.io, or no server. With no server, sessions pause while your computer sleeps. For your own server, setup installs over SSH or prints what to run on the server ([machines](machines.md)). |
+| 4. Claude's sign-in on the server | An Anthropic API key, or a token from `claude setup-token`. |
+| 5. Passkey | Setup prints a link and a QR code. Scan the QR code with your phone and create a passkey. The link works once, for 10 minutes. Setup then shows the new passkey and asks "Is this you?". |
+| 6. App password (optional) | A password for a file app that uses WebDAV ([access](access.md)). |
+
+Do not press Enter at steps 3 and 4. Their defaults are still the Fly.io machine, a path that is being switched off,
+and the subscription token. Pass `--machine own` or `--machine none`, and choose the API key: signing in with a
+Claude subscription on a server is being checked against Anthropic's terms. Every option of setup is on the
+[commands](cli.md#setup) page.
+
+## Run setup again, recover, remove
+
+In the early version these commands run from your checkout. In the beta, `npx lunafold` takes the place of
+`node setup/dist/cli.js`, and `--dev "$PWD"` goes away.
+
+| Command (early version, from a checkout) | What it does |
+| --- | --- |
+| `node setup/dist/cli.js init --dev "$PWD"` | Running setup again is safe. Setup continues where the last run stopped: each finished step is recorded in `~/.lunafold/setup-state.json` and is not repeated. Running a newer released version of setup is also the update: setup installs that version's `lunafold` program, deploys its hub, and updates the server's image (beta, from npm). |
+| `node setup/dist/cli.js init --dev "$PWD" --recover` | Takes your install back after you lost every passkey or suspect a takeover. Every earlier token, web session and app password stops working. |
+| `node setup/dist/cli.js uninstall` | Removes Lunafold from this computer: the background service, the hooks, the program, Claude's ACP adapter and the `PATH` line. Your folder and the copy in your Cloudflare account stay. With `--purge`, uninstall also removes the rest of `~/.lunafold`: your settings, the background service's state and its logs. |
+
+Uninstall leaves the things below and prints the lines that remove them, with your own names filled in. In the
+beta, uninstall removes them itself and warns first when changes have not synced (beta).
+
+```sh
+# this computer's token in the macOS Keychain
+security delete-generic-password -s lunafold -a device-token
+# the hub, with your synced files and their history. Then empty and delete
+# the bucket, named lunafold-<id>, in the Cloudflare dashboard under R2
+npx wrangler delete --name <worker name>
+# on the server: the container, then its data and its settings
+docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down
+docker volume rm lunafold-data
+rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml
+```
+
+## Next
+
+- [Machines](machines.md): connect a server.
+- [Commands](cli.md): every command of setup and of the `lunafold` program.

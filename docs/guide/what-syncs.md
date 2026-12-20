@@ -1,62 +1,110 @@
 # What syncs
 
-Your folder and Claude Code's state sync live to a bucket in your Cloudflare account.
+> **Status.** Early version (0.1.3 for Macs, built from source): everything in the table on this page syncs between one Mac, your hub and one server, and the `.lunafoldignore` file and the command that allows a secret file work. Beta: the same sync between several computers and several servers, and large data files that stay where they are.
 
-| What | Details |
-|---|---|
-| Your folder | every file, including uncommitted work and the `.git` directory; `.gitignore` and `.lunafoldignore` apply; caches such as `node_modules/`, `.venv/` and `__pycache__/` are skipped |
-| Session history | each Claude Code session whose working directory is inside the folder: transcript (including compaction summaries), tool results, file checkpoints, subagent and workflow files; sessions active in the last 14 days first, older ones on demand |
-| Instructions and memory | `CLAUDE.md` files, project and agent memory |
-| To-dos and plans | Claude Code's task lists and plans |
-| Your Claude Code setup | copied from the Mac to the cloud machine: settings (secrets removed), skills, slash commands, agents, output styles, rules, plugins, MCP server configuration |
-| Your tools | the list of your global npm packages, installed on the cloud machine, and your own `~/.lunafold/machine-setup.sh`, run there at every start ([below](#your-setup-script)) |
+This page answers which files Lunafold copies between your machines, in which direction, and which files never
+leave a machine.
 
-Paths are rewritten per machine ([how it works](how-it-works.md)).
+Lunafold syncs more than your source code. Your `CLAUDE.md` files and Claude's context are synced too, so Claude
+picks the conversation up on another machine where it was last saved. Syncing runs all the time while a machine is
+connected, and changes you make offline sync when the machine reconnects.
 
-## Your setup script
+The names on this page: a workspace is a folder you linked with Lunafold. A computer is a machine you work at, and
+a server is a Linux machine with Docker that you connected. The hub is the part of Lunafold that runs in your own
+Cloudflare account and stores what is synced.
 
-`~/.lunafold/machine-setup.sh` runs on the cloud machine at every start of the machine, as its user `luna`, in the
-background for at most 15 minutes, with its output in `/data/logs/machine-setup.log` there (each run starts with a
-line giving its start time and the script's SHA-256; once the log is over 10 MB it becomes `machine-setup.log.1` at the
-next run); if it still runs at the time limit or when the machine stops, it and what it started get a stop signal and
-are killed at most 4 seconds later if still running (a program it starts in a process group of its own, with
-`setsid`, is not stopped). Behind a proxy it gets the cloud machine's `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and
-`NODE_EXTRA_CA_CERTS`, as npm there does. A failure shows as a warning on the web page's status screen. A Fly machine
-starts from a fresh copy of its image every time (your own machine at every image update), so what the script
-installed is gone and it installs it again: write it so it is safe to run again, for example
-`command -v rg >/dev/null || …`. A session that starts as soon as the machine is up may
-run before the script has finished. Your global npm packages stay on the machine's volume and are installed only when
-missing.
+## What syncs, and in which direction
 
-## Never synced
+| Direction | What | Details |
+| --- | --- | --- |
+| Both ways | Workspace files | Every file in the linked folder, uncommitted and untracked files too, and the `.git` folder with the repository's history. Empty folders, the executable bit and symlinks (kept as links, never followed) are kept. |
+| Both ways | Project instructions | `CLAUDE.md`, `CLAUDE.local.md`, the `.claude/` folder and `.mcp.json` in the workspace. These files sync even when a `.gitignore` excludes them. |
+| Both ways | The conversation | Every Claude Code session whose working folder is inside the workspace: the transcript with its compaction summaries, tool results and file checkpoints, then subagent and workflow files. |
+| Both ways | Memory, plans and tasks | Claude's project memory, agent memory, plans and task lists. |
+| From your main computer to your other machines | Your Claude Code setup | Your global `CLAUDE.md`, settings with secrets removed, rules, skills, slash commands, agents, output styles, workflows, plugins and MCP server configuration. |
+| From your main computer to your server | Your tools | The list of your global npm packages, which the server installs, and your own script `~/.lunafold/machine-setup.sh`, which the server runs at every start. |
 
-- **Logins and secrets as files.** Claude Code's credentials, Lunafold's own tokens, and secret files in your folder:
-  `.env` and `.env.*` (except `.env.example`, `.env.sample` and `.env.template`), keys and certificates (`*.pem`,
-  `*.key`, `*.p12`, `id_rsa*` and others), `.npmrc`, `.netrc`, `.aws/`, `.ssh/`, `credentials.json`, Terraform state
-  and variables, and the rest of the list in
-  [contracts/state.md §10.3](../../contracts/state.md#103-never-synced-project-files). The router refuses these paths
-  too, and `.git/hooks/` never syncs.
-- **Each machine keeps its own login:** the Mac in the Keychain, a Fly machine in Fly's encrypted app secrets, your
-  own machine in an env file only its owner can read (mode 0600).
-- **Secret-looking settings.** Environment entries in Claude Code settings, and MCP server environment entries and
-  headers, whose name or value looks like a secret are removed before upload. The web page lists them by name as
-  "needs a secret on the cloud machine".
-- **Device-local Claude Code state:** caches, shell snapshots, IDE files, telemetry, and anything Lunafold does not
-  know.
+Your main computer is the one computer of the early version. Which computer is the main one when you have several is
+being decided for the beta. What Claude changes in its own setup files on a server stays on that server, and is
+replaced when your computer's copy changes.
 
-To sync a file from the never-synced list anyway, run `lunafold spaces allow-secret <space> <pattern>` on the Mac.
-Such files are stored in your bucket but written only to laptops, never to the cloud machine.
+Sessions that you used in the last 14 days sync right away. An older session is listed, and its conversation
+uploads when the session is needed, as long as the computer that has the conversation is online.
 
-## Secrets in transcripts
+## What is skipped
 
-Secrets are never synced as files, but agent transcripts can contain secrets an agent displayed (for example the
-output of `cat .env`). Transcripts are uploaded byte for byte, because resuming a session needs them exact. Two things
-narrow this:
+A skipped file stays on the machine where it is. Lunafold neither uploads nor downloads a skipped file.
 
-- Each device replaces its own secrets (its Lunafold token, its Claude credential) with placeholders before upload.
-- The chat shown on the web page is redacted before it leaves the device. Text that matches known secret patterns
-  (API keys such as `sk-ant-…` or `ghp_…`, AWS keys, private keys, JWTs and others) becomes `[redacted:…]`, and tool
-  calls on never-synced files show `[never-synced file]`.
+- **Files your `.gitignore` excludes.** Every `.gitignore` in the workspace counts, and so does `.git/info/exclude`.
+  Your global gitignore does not count.
+- **Caches and system files.** For example `node_modules/`, `.venv/`, `venv/`, `__pycache__/`, `.next/cache/`,
+  `.DS_Store` and editor swap files.
+- **Anything a `.lunafoldignore` file excludes.** A `.lunafoldignore` file uses the syntax of `.gitignore` and can
+  sit in any folder of the workspace. A line that starts with `!` syncs a file again that a `.gitignore` excluded.
+  As in git, a file cannot be synced again while its parent folder is excluded.
+- **A file larger than 5 GiB.** Lunafold skips the file and shows a warning.
+- **Datasets and model weights (beta).** In the beta, large data files do not sync by default, and you allow a
+  folder when you want its files synced.
 
-A file that synced by mistake can be purged from its history on the web page. More on credentials:
-[security](security.md#security-model).
+```gitignore
+# .lunafoldignore in the workspace root
+# Do not sync this folder:
+data/raw/
+# Sync this file although a .gitignore line such as *.log excludes it:
+!notes.log
+```
+
+Because caches are skipped, a server starts without your `node_modules/` or your virtual environment, and the
+project's dependencies have to be installed on the server again. In the beta, Claude can install what your project
+needs on a server, and the web app shows what is synced, what is skipped, and why.
+
+## What never syncs
+
+- **Logins.** Each machine keeps its own Claude sign-in. Claude Code's credentials and Lunafold's own tokens never
+  sync.
+- **Secret files in the workspace.** `.env` and `.env.*` (except `.env.example`, `.env.sample` and
+  `.env.template`); key and certificate files such as `*.pem`, `*.key`, `*.p12`, `id_rsa*` and `id_ed25519*`;
+  credential files such as `.npmrc`, `.netrc`, `.git-credentials`, `credentials.json` and `service-account*.json`;
+  the folders `.aws/`, `.ssh/`, `.gnupg/`, `.kube/` and `.terraform/`; Terraform state and variables (`*.tfstate`,
+  `*.tfvars`); and `secrets.yml`, `secrets.yaml` and `secrets.json`. The patterns match in every folder of the
+  workspace, and the hub refuses these files too. The complete list is `NeverSyncedPatterns` in
+  [`pathrules.go`](../../app/internal/contract/pathrules.go).
+- **Git hooks.** The folder `.git/hooks/` never syncs.
+- **Secrets inside settings.** Before upload, Lunafold removes every entry whose name or value looks like a secret
+  from the `env` part of your Claude Code settings and from the `env` and headers of your MCP servers. A project's
+  `.claude/settings.json` or `.claude/settings.local.json` is not uploaded while its `env` part holds such an entry,
+  and Lunafold shows a warning. A hook or an MCP server that needs a removed value does not get it on a server.
+- **Machine-local Claude Code files.** Caches, shell snapshots, IDE files, telemetry, and every file that Lunafold
+  does not know.
+
+## Allow a secret file
+
+To sync a file from the never-synced list anyway, run this command on your computer:
+
+```sh
+# form: lunafold spaces allow-secret <workspace> <pattern> [--yes]
+lunafold spaces allow-secret my-app .env.local
+```
+
+`my-app` stands for your workspace's name. The workspace's id works too: `lunafold status` prints the id, which
+starts with `spc_`. The pattern is one line in `.gitignore` syntax. The command lists the files that match and asks
+before the command changes anything, and `--yes` answers yes. An allowed file is stored in your hub and written to
+your computers only, never to a server. So today Lunafold brings no `.env` value to a server, and a session there
+runs without that file. A safe way to give a server its environment values is being designed for the beta.
+
+## Secrets inside a conversation
+
+A conversation can contain a secret that Claude displayed, for example the output of `cat .env`. The transcript
+syncs as it is, because resuming a session needs the exact transcript. Two things limit the exposure:
+
+- Each machine replaces its own secrets (its Lunafold token and its Claude sign-in) with placeholders before upload.
+- The chat that the web app shows is redacted before the chat leaves the machine. Text that matches a known secret
+  pattern becomes `[redacted:...]`, and a tool call on a never-synced file shows `[never-synced file]`.
+
+A file that synced by mistake can be erased from your hub together with its whole history: delete the file, then
+erase the file in the web app's list of recently deleted files.
+
+## Next
+
+- [Reliability](reliability.md): what is proven when two machines change the same file, and the known gaps.
+- [Security](security.md): where each login and token is kept.

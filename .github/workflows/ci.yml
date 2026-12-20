@@ -183,6 +183,23 @@ jobs:
           cache-dependency-path: setup/package-lock.json
       - run: make setup
 
+  # The website's docs are generated from docs/guide/ (tools/docs/build.mjs): fails when a generated file is stale,
+  # a link is broken or a page breaks a writing rule.
+  docs:
+    name: docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: tools/docs/package-lock.json
+      - run: make docs-check
+
   e2e:
     name: e2e
     runs-on: ubuntu-24.04

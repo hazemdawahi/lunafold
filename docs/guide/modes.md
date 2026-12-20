@@ -1,73 +1,120 @@
-# Modes and handoff
+# Modes
 
-| Mode | Sessions run on |
-|---|---|
-| **Auto** (default) | the Mac while it is on and awake, the cloud machine otherwise; a session on the cloud machine stays there until you switch it back |
-| **Laptop** | always the Mac; while it sleeps, sessions pause instead of using the cloud |
-| **Cloud machine** | always the cloud machine (on Fly.io you can resize it for heavy work); prompts typed into `claude` on the Mac are blocked with a message |
+> **Status.** Early version (0.1.3 for Macs, built from source): the three modes, the handoff when your computer sleeps and Switch to laptop work with one Mac and one server. Beta: the same on a Linux PC and on a Windows PC through WSL2, a pick among several servers with pause and resume, and a handoff that shows what it is waiting for.
 
-Switch at any time on the web page or with `lunafold mode auto`, `lunafold mode laptop` or `lunafold mode cloud`.
-The mode never changes by itself.
+This page answers on which machine a session runs, when a session moves to another machine, and how you bring a
+session back.
 
-## Auto mode
+The names on this page: a session is one conversation with Claude. A computer is a machine you work at, and a
+server is a Linux machine with Docker that you connected. A handoff is a session moving to another machine. The web
+app is the page that your own hub serves, which you open on your phone.
 
-- **The Mac goes to sleep** (lid closed, sleep, shutdown or logout). The daemon has up to 20 seconds to upload the
-  folder's changes and the session's state, then releases the session. The router starts the cloud machine, which
-  syncs up to that point and resumes the session from where it was. A reply that was cut off is continued.
-- **The Mac wakes up.** A session on the cloud machine stays there, since it may be working on a task there. Its page
-  on the web and its `lunafold claude` terminal offer **Switch to laptop**. While the cloud machine works on a reply,
-  you choose: switch when this reply ends, or stop the reply and switch now, and the Mac continues it. Until you
-  switch, prompts from the web page or your phone run on the cloud machine. You can also switch with
-  `lunafold bring-back <sessionId>` (when the reply ends; `--now` stops it there and continues it here) or
-  `lunafold claude --resume <sessionId>`, or move every session with `lunafold mode laptop`. If the cloud machine
-  cannot run the session (it failed to start, your own server is offline, a budget is reached or it has no Claude
-  sign-in), the Mac runs it.
-- **The cloud machine stops** after 10 idle minutes, or when you stop it. Then no session stays there: a session open
-  in a `lunafold claude` terminal comes back into that terminal by itself, and the next prompt of any session runs on
-  the Mac while it is awake. Resizing the cloud machine keeps its sessions there. Your own server never stops by
-  itself, so its sessions stay until you switch them or choose laptop mode.
-- **The Mac drops off without sleeping** (crash, network loss). Its hold on the session expires after a minute and the
-  cloud machine takes over. Edits the Mac makes in that session's folder after that become conflict copies. It then
-  stays there until you switch it.
+## The three modes
+
+A mode says which machine runs your sessions. One mode applies to all your sessions, and the mode never changes by
+itself.
+
+| Mode | Where sessions run | When your computer sleeps |
+| --- | --- | --- |
+| Auto (default) | On your computer while your computer is awake, on your server while your computer sleeps | A running session moves to the server |
+| Laptop | Always on your computer | Sessions pause, and continue when your computer wakes |
+| Cloud | Always on your server, even while your computer is awake | Nothing moves |
+
+```sh
+# print the current mode
+lunafold mode
+# set the mode
+lunafold mode auto
+lunafold mode laptop
+lunafold mode cloud
+```
+
+You can also change the mode in the web app. A change to Laptop or to Cloud moves running sessions at once: a
+running reply stops and continues on the other machine. If you choose Laptop while your computer sleeps, the reply
+stops on the server and continues when your computer wakes. A change to Auto stops no running reply. In Cloud mode,
+a prompt that you type into Claude Code in a terminal on your computer is blocked with a message.
+
+## Auto mode, step by step
+
+1. **You close the lid.** The same happens when your computer sleeps or shuts down, or when you log out. Lunafold
+   has up to 20 seconds to upload the workspace's changes, your `CLAUDE.md` files among them, and the conversation
+   with Claude's context. Then your computer gives the session up, and the server downloads what was uploaded and
+   resumes the session where it was last saved. A reply that was cut off is continued on the server.
+2. **The server works.** You follow the session in the [web app](access.md). You send prompts and answer Claude's
+   questions in the web app.
+3. **You open the lid.** The session stays on the server, because Claude may still be working there. A running
+   reply goes on, and prompts that you send meanwhile run on the server.
+4. **You choose Switch to laptop.** If Claude is in the middle of a reply, you choose one of two ways: switch when
+   the reply ends, or switch now. With "now", the reply stops on the server and continues on your computer.
+
+Three cases differ from these steps:
+
+- **An idle session.** A session is idle while Claude is not replying. A session that is idle when you close the
+  lid does not move. If you then send a prompt from the web app, the session runs on the server.
+- **A server that cannot run the session.** When the server is offline, a daily limit is reached or Claude is not
+  signed in on the server, an awake computer runs the session instead. With no server connected, sessions pause
+  while your computer sleeps.
+- **A computer that vanishes.** When your computer crashes or loses the network, the server takes over after about
+  a minute. [Reliability](reliability.md) has the details.
+
+A server you connected never stops by itself. A machine that the early version created at Fly.io stops after
+10 idle minutes, and its sessions then follow Auto mode again. The Fly.io path is being switched off.
+
+## Switch to laptop
+
+"Laptop" in this name means your computer. The switch needs your computer awake and connected, and a mode other than
+Cloud. You can switch in three places:
+
+| Where | How |
+| --- | --- |
+| Web app | Open the session and choose **Switch to laptop** |
+| A `lunafold claude` terminal that has the session open | When your computer wakes, the terminal asks `Switch to laptop now? [y/N]`: y switches, Enter keeps the session on the server. While Claude is replying, the terminal offers 1 (when this reply ends), 2 (now) or Enter (keep the session on the server) |
+| Command line | `lunafold bring-back <sessionId>` |
+
+```sh
+# list your sessions: id, state, where each one is, title
+lunafold sessions
+# switch when the current reply ends
+lunafold bring-back <sessionId>
+# stop the reply on the server and continue it on this computer
+lunafold bring-back <sessionId> --now
+# open the session in this terminal; asks to switch if it is on the server
+lunafold claude --resume <sessionId>
+# move every session to this computer
+lunafold mode laptop
+```
 
 ## Claude Code in a terminal
 
-`lunafold claude` runs Claude Code so that a handoff can interrupt a running reply cleanly. When the Mac wakes and a
-session open in `lunafold claude` is on the cloud machine, the terminal says so and asks "Switch to laptop now?
-[y/N]": y switches it, Enter keeps it on the cloud machine (**Switch to laptop** on the web page still brings it back
-into this terminal later). While the cloud machine works on a reply, the terminal asks instead: 1 switches when this
-reply ends, 2 switches now (the reply stops there and continues here), Enter keeps it on the cloud machine. When a
-session open in `lunafold claude` comes back to the Mac (you switched it, the cloud machine stopped, the mode changed,
-or in laptop mode after the Mac slept), Lunafold restarts Claude Code in that terminal with `--resume`, and a reply
-that was cut off is continued. Meanwhile the terminal says "this session continued on the cloud machine; continuing here
-with its work": wait a moment, Claude Code comes back by itself (if you exit instead, the session continues in
-Lunafold's daemon). When the Mac sleeps in laptop mode, no other device takes the session, so the terminal says "this
-terminal no longer runs this session", then "continuing this session here" once the Mac wakes. Prompts from the web
-page or your phone that are still waiting when the session comes back run in Lunafold's daemon instead, and the
-terminal tells you how to continue there. A session that no terminal has open continues in the daemon, and once you
-close the terminal, new prompts from the web page or your phone run there too.
+- **`lunafold claude`** runs Claude Code with the same arguments as `claude`. Lunafold can then stop Claude Code
+  for a handoff and start Claude Code again in the same terminal when the session comes back. Start Claude this way.
+- **Plain `claude`** works too, with a known gap. Lunafold follows the session through Claude Code's hooks but cannot
+  interrupt or restart Claude Code. When the session has moved to another machine, the terminal says so and blocks
+  new prompts, but not at once: for some seconds after your computer wakes, and while your computer cannot reach the
+  hub, a plain `claude` can go on beside the other machine. Exit, then run `lunafold claude --resume <sessionId>`.
+- **One place to type.** While a session is open in a terminal on your awake computer, you type prompts in that
+  terminal. A prompt that you send to that session from the web app waits or is refused with a message.
 
-Plain `claude` works too: Lunafold follows it through hooks, but cannot restart it. A plain `claude` still open on a
-session that comes back keeps the session paused until you close it. Once you exit a plain `claude`, new prompts from
-the web page or your phone run in Lunafold's daemon. To continue in a terminal, or when a terminal says its session
-moved elsewhere, run `lunafold claude --resume <sessionId>`. While a session stays on the cloud machine, a plain
-`claude` cannot take it: it says so and names both ways to switch, **Switch to laptop** on the web page or
-`lunafold claude --resume <sessionId>`, which asks to switch it (yes by default, or the reply choices above while the
-cloud machine works on one).
+## When a session pauses by itself
 
-## Other commands on the Mac
+Two limits pause a session without a change of mode. You change both limits in the web app's settings, and
+[costs and limits](hosting.md) lists every limit.
 
-- `lunafold status`: connection, mode, sync and held deletes
-- `lunafold sync confirm <id>`: applies deletes the mass-delete guard holds back, once you approve the request on the
-  web page; `lunafold sync reject <id>` drops them and the files come back. `lunafold status` shows the id
-  ([safety](security.md#safety))
-- `lunafold sessions`: lists your sessions
-- `lunafold machine`: the cloud machine's state. `lunafold machine size` lists the sizes with their prices;
-  `lunafold machine size small|medium|large`, `lunafold machine start` and `lunafold machine stop` do what the
-  Status screen's machine card does, once you approve the request on the web page. If Claude is working, a resize or
-  stop asks first (`--yes` answers yes in scripts).
-- `lunafold review`: accept or reject the cloud machine's changes to protected files ([safety](security.md#safety))
-- `lunafold doctor`: checks the install (config, Keychain, daemon, router, hooks, Node.js, Claude Code and its
-  sign-in, the ACP adapter)
+- **API spending on a server.** By default, sessions on a server pause for the rest of the day (UTC) once Claude's
+  API spending on the server reaches $25. The limit counts only spending that is billed to an API key.
+- **A question nobody answers.** A question or a permission request from Claude that nobody answers for 1 hour is
+  cancelled, and the reply stops. The session continues with your next prompt.
 
-How the router picks the device for each session: [how it works](how-it-works.md).
+## Planned for the beta
+
+- **Several servers (beta).** You keep several servers connected, pick one for a session or as the default, and
+  pause or resume a server. [Machines](machines.md) has the details.
+- **Linux and Windows computers (beta).** Windows gives WSL2 no warning before the PC sleeps, so a sleeping Windows
+  PC is handled like a computer that went away: the server takes over after a short wait.
+- **A handoff that explains itself (beta).** A handoff shows what it is waiting for, and the session goes back to
+  your computer after a time limit.
+
+## Next
+
+- [Reliability](reliability.md): what happens when a handoff is interrupted.
+- [Access](access.md): follow and steer a session from your phone.

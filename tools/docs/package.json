@@ -1,0 +1,17 @@
+{
+  "name": "@lunafold/docs-tools",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Builds the website's docs (site/docs/, site/docs.md, site/llms.txt, site/llms-full.txt) from docs/guide/*.md",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node build.mjs --check"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "dependencies": {
+    "marked": "18.4.2"
+  }
+}

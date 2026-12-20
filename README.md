@@ -66,8 +66,8 @@ Setup checks everything before it creates anything, then walks you through your 
 3. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-3-first-quarter.svg" width="20" height="20" align="absmiddle" alt="First quarter"></picture> **Pick a server for the heavy work.** Close the lid and Claude keeps working there. In the beta you keep
    several machines connected, choose one per task, pause one and resume it later, and Claude can install what
    your project needs.
-4. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-4-waxing-gibbous.svg" width="20" height="20" align="absmiddle" alt="Waxing gibbous"></picture> **Check in from your phone.** A passkey-protected web app, served from your own Cloudflare account, shows what
-   Claude is doing and lets you answer its questions, send prompts and read your files.
+4. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-4-waxing-gibbous.svg" width="20" height="20" align="absmiddle" alt="Waxing gibbous"></picture> **Check in from your phone.** A passkey-protected web app, served from your own Cloudflare account, shows each
+   session's chat and lets you answer Claude's questions, send prompts and read your files.
 5. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-5-full.svg" width="20" height="20" align="absmiddle" alt="Full moon"></picture> **Come back to your work.** Switch the session back to any computer. If two sides changed the same file, both
    versions are kept, and earlier versions of a synced file are kept for 30 days.
 
@@ -86,8 +86,8 @@ conversation up where it was last saved.
 | **From your main computer to your other machines** | Your global `CLAUDE.md`, settings with secrets removed, skills, slash commands, agents, plugins, MCP configuration |
 | **Never** | Logins, keys, `.env` files and files your `.gitignore` excludes, unless you allow them |
 
-What Claude changes in its own setup files on a server stays on that server, and is replaced when your computer's
-copy changes.
+`CLAUDE.md`, `CLAUDE.local.md`, `.claude/` and `.mcp.json` sync even when a `.gitignore` excludes them. What Claude
+changes in its own setup files on a server stays on that server, and is replaced when your computer's copy changes.
 
 ## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-4-waxing-gibbous.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Your machines
 
@@ -96,7 +96,7 @@ Lunafold doesn't rent you a machine and has no server of its own. It connects to
 <table>
   <tr>
     <td align="center" valign="top" width="55"><picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machine-laptop.svg" width="28" height="28" alt="A laptop"></picture></td>
-    <td><b>Your Mac.</b> <kbd>early version</kbd><br><code>npx lunafold init</code></td>
+    <td><b>Your Mac.</b> <kbd>early version</kbd> Setup runs from a build of the source.<br><code>npx lunafold init</code> <kbd>beta</kbd></td>
   </tr>
   <tr>
     <td align="center" valign="top" width="55"><picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machine-desktop.svg" width="28" height="28" alt="A desktop computer"></picture></td>
@@ -104,15 +104,15 @@ Lunafold doesn't rent you a machine and has no server of its own. It connects to
   </tr>
   <tr>
     <td align="center" valign="top" width="55"><picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machine-server.svg" width="28" height="28" alt="A server"></picture></td>
-    <td><b>Any Linux machine with Docker,</b> with or without a GPU, at any provider or at home. <kbd>early version</kbd> It&nbsp;gets tested on real machines for the beta.<br><code>lunafold add user@host</code>, or one line pasted on the machine.</td>
+    <td><b>Any Linux machine with Docker,</b> with or without a GPU, at any provider or at home. <kbd>early version</kbd> One server, connected during setup, without GPU access, tested in Docker only.<br><code>lunafold add user@host</code> or one line pasted on the machine, several servers, GPU access and pause. <kbd>beta</kbd></td>
   </tr>
 </table>
 
-A server connects out to your workspace, so you open no ports. To use a GPU it needs an NVIDIA card with its
-driver and NVIDIA's Container Toolkit, and Lunafold tells you if one is missing.
+A server connects out to your workspace, so you open no ports. To use a GPU <kbd>beta</kbd> it needs an NVIDIA card
+with its driver and NVIDIA's Container Toolkit, and Lunafold tells you if one is missing.
 
-Lunafold never creates, resizes, deletes or switches off a server. Pausing a server stops Lunafold's use of it until
-you resume it. The server itself keeps running, so your provider keeps billing it, and Lunafold says so.
+Lunafold never creates, resizes, deletes or switches off a server. Pausing a server <kbd>beta</kbd> stops Lunafold's
+use of it until you resume it. The server itself keeps running, so your provider keeps billing it, and Lunafold says so.
 
 The early version can also create a machine at Fly.io. That path is being switched off: from the beta on, you
 bring your own machine.
@@ -168,8 +168,7 @@ Yes, for now. Signing in with a Claude subscription on a server is being checked
 
 Lunafold is free. You pay your own providers: your server for as long as it exists, and Cloudflare. Its free plan
 has daily limits, and past them sync stops until midnight UTC; whether a normal day stays inside them is being
-measured for the beta. By default, sessions on a server pause for the day after 12 hours of run time or $25 of API
-spending.
+measured for the beta. By default, sessions on a server pause for the day after $25 of API spending.
 
 </details>
 
@@ -181,6 +180,13 @@ account with R2. The package on npm only holds the name, so there is no one-comm
 on Lunafold itself, clone the repository and run `make test`. It builds and tests every part.
 
 </details>
+
+## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-6-waning-gibbous.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Docs
+
+The guide is in [docs/guide](docs/guide), with its map at [docs/guide/README.md](docs/guide/README.md). The same pages
+are on the website at <https://lunafold-snowy.vercel.app/docs>, each also as Markdown, with
+<https://lunafold-snowy.vercel.app/llms.txt> for coding agents. An agent that works on the code starts with
+[AGENTS.md](AGENTS.md).
 
 ## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-8-waning-crescent.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;License
 
