@@ -93,9 +93,10 @@ and link more folders later if you like. Lunafold finds the projects in it by it
 every folder where a session ran. Nothing is set up per project.
 
 A session works on the folder you start it in, as Claude Code does. On your phone, **New session** asks which
-project, and a project's page has **New session here**. Several sessions can work on one project, even on
-different machines at the same time. Each has its own conversation, and when sessions on two machines change the
-same file, both versions are kept.
+project, and a project's page has **New session here**. Several sessions can work on one project at the same time,
+even on different machines. One session at a time works in the project's folder itself. Every other session on
+that project gets its own copy, on its own git branch, so no session changes files under another. When one is
+done, you review its changes and the results of its checks, then merge it into the project.
 
 Your computers keep the whole folder. A server gets only the projects you use there, with the `CLAUDE.md` files
 above them, and Claude makes each project ready once per server.
