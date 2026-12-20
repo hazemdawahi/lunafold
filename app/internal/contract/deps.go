@@ -3,6 +3,7 @@ package contract
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 )
 
 // Wiring between builders (architecture.md §5): A3 constructs every component through these
@@ -29,6 +30,9 @@ type SyncDeps struct {
 	// Owner is set by a machine runner that runs as root: the agent user, owner of every file and
 	// directory the Syncer creates (machine.md §1.2). nil keeps the process's own.
 	Owner *FileOwner
+	// Logger receives the Syncer's log lines (paths and codes, never file contents or tokens): the
+	// daemon's or the runner's log, with the component set (D-324). nil discards them.
+	Logger *slog.Logger
 }
 
 // FileOwner is the uid and gid A1 and A2 give the files and directories they create below the
@@ -57,6 +61,8 @@ type AgentDeps struct {
 	Overrides Overrides
 	// Owner as in SyncDeps, for what agent state materializes on the device.
 	Owner *FileOwner
+	// Logger as in SyncDeps, for the agent state sync's log lines (codes and logical paths).
+	Logger *slog.Logger
 }
 
 // NewAgentStateSync is A2's constructor.

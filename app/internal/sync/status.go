@@ -98,6 +98,19 @@ func (e *engine) publish() {
 	for _, c := range e.pending {
 		pending = append(pending, c.path)
 	}
+	// One warning per space while remote versions wait for room on the disk (D-320): it names the
+	// first of them and says how many wait.
+	if n := len(e.noSpace); n > 0 {
+		first := ""
+		for p := range e.noSpace {
+			if first == "" || p < first {
+				first = p
+			}
+		}
+		e.warn(contract.WarnUnsafePath, diskFullKey, skipMessages["disk_full"], map[string]any{"path": first, "rule": "disk_full", "count": n})
+	} else {
+		e.clearWarn(contract.WarnUnsafePath, diskFullKey)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.st.guards, e.st.reviews, e.st.pending = guards, reviews, pending
@@ -145,6 +158,50 @@ func (e *engine) setLastError(err error) {
 
 func warnKey(code contract.WarningCode, key string) string { return string(code) + "\x00" + key }
 
+// diskFullKey is the key of the one unsafe_path warning that says the disk is full. It is no valid
+// path, so it is neither fetched again at full rescans (retryUnsafe) nor kept with the state.
+const diskFullKey = "\x00disk_full"
+
+// skippedChange is a remote change that was not written here and that full rescans try again: the
+// rule and the message of its unsafe_path warning. The engine keeps them with its state
+// (spaceMeta.Skipped), so a restarted daemon still reports them and its first scan tries them
+// again; in memory only, a restart would leave the file as it is with no sign (D-320).
+type skippedChange struct {
+	Rule    string `json:"rule,omitempty"`
+	Message string `json:"message"`
+}
+
+// skippedChanges are the unsafe_path warnings keyed by a valid path.
+func (e *engine) skippedChanges() map[string]skippedChange {
+	prefix := string(contract.WarnUnsafePath) + "\x00"
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out map[string]skippedChange
+	for k, w := range e.st.warnings {
+		p, ok := strings.CutPrefix(k, prefix)
+		if !ok || pathRule(p) != "" {
+			continue
+		}
+		if out == nil {
+			out = map[string]skippedChange{}
+		}
+		rule, _ := w.Details["rule"].(string)
+		out[p] = skippedChange{Rule: rule, Message: w.Message}
+	}
+	return out
+}
+
+// restoreSkipped raises the warnings of the changes a previous run did not write.
+func (e *engine) restoreSkipped() {
+	for p, s := range e.meta.Skipped {
+		details := map[string]any{"path": p}
+		if s.Rule != "" {
+			details["rule"] = s.Rule
+		}
+		e.warn(contract.WarnUnsafePath, p, s.Message, details)
+	}
+}
+
 // warn sets a warning (replacing one with the same code and key).
 func (e *engine) warn(code contract.WarningCode, key, message string, details map[string]any) {
 	e.mu.Lock()
@@ -168,6 +225,21 @@ func (e *engine) clearWarn(code contract.WarningCode, key string) {
 			delete(e.st.warnings, k)
 		}
 	}
+}
+
+// dropWarn removes the warning of code with exactly this key, the empty one too.
+func (e *engine) dropWarn(code contract.WarningCode, key string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.st.warnings, warnKey(code, key))
+}
+
+// warned reports whether a warning of code with key is set.
+func (e *engine) warned(code contract.WarningCode, key string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, ok := e.st.warnings[warnKey(code, key)]
+	return ok
 }
 
 // warnedKeys lists the keys of the warnings of code.

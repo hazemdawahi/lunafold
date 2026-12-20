@@ -90,6 +90,8 @@ type spaceMeta struct {
 	OwnRules     map[string]ownRule             `json:"ownRules,omitempty"`
 	ConflictOf   map[string]contract.ConflictOf `json:"conflictOf,omitempty"`
 	Retry        map[string]int64               `json:"retry,omitempty"`
+	// Skipped are the remote changes not written here that full rescans try again (skippedChange).
+	Skipped map[string]skippedChange `json:"skipped,omitempty"`
 }
 
 // store is the local sync database: one bbolt file in the state directory (config.md §1
@@ -155,6 +157,11 @@ func (s *store) load(space string) (map[string]*record, spaceMeta, error) {
 
 // save writes changed records (nil = deleted) and the meta in one transaction.
 func (s *store) save(space string, recs map[string]*record, meta *spaceMeta) error {
+	if fsTrace != nil {
+		for p := range recs {
+			fsTrace("save", p)
+		}
+	}
 	return s.db.Update(func(tx *bolt.Tx) error {
 		sb, err := tx.CreateBucketIfNotExists([]byte(space))
 		if err != nil {

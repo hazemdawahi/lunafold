@@ -3,6 +3,7 @@
 package logsafe
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -26,6 +27,14 @@ func Err(err error) string {
 	var se *os.SyscallError
 	if errors.As(err, &se) {
 		return se.Error()
+	}
+	var ce *contract.Error
+	switch {
+	case errors.As(err, &ce):
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline exceeded"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
 	}
 	return string(contract.CodeOf(err))
 }

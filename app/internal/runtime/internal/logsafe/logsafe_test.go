@@ -1,6 +1,7 @@
 package logsafe
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,6 +24,8 @@ func TestErrNamesNoPath(t *testing.T) {
 		{os.NewSyscallError("prctl", os.ErrPermission), "prctl: permission denied"},
 		{contract.NewError(contract.CodeUnavailable, "router at "+dir+" down"), "unavailable"},
 		{fmt.Errorf("plain %s", dir), "internal"},
+		{fmt.Errorf("storage GET %s: %w", dir, context.DeadlineExceeded), "deadline exceeded"},
+		{fmt.Errorf("reading %s: %w", dir, context.Canceled), "canceled"},
 		{nil, ""},
 	} {
 		got := Err(tc.err)

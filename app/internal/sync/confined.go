@@ -6,8 +6,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -81,6 +83,21 @@ func IsUnsafePath(err error) bool {
 
 // Close releases the directory handle.
 func (d *ConfinedDir) Close() error { return d.l.Close() }
+
+// Changed returns, once, the directories whose entries were changed through this handle (a file or
+// symlink written, an entry removed, a directory made), relative to its directory ("" is the
+// directory itself). Their entries are not on disk until SyncDir flushed them: a caller that keeps
+// a record of what it wrote flushes them before it saves that record (state.md §5.4, D-323).
+func (d *ConfinedDir) Changed() []string {
+	d.l.dmu.Lock()
+	defer d.l.dmu.Unlock()
+	dirs := slices.Sorted(maps.Keys(d.l.dirty))
+	d.l.dirty = nil
+	return dirs
+}
+
+// SyncDir flushes the entries of directory rel to disk; no component is followed.
+func (d *ConfinedDir) SyncDir(rel string) error { return d.l.syncDir(rel) }
 
 // WriteFile creates or replaces rel with data; missing parents are created.
 func (d *ConfinedDir) WriteFile(rel string, data []byte, exec bool) error {
@@ -170,6 +187,7 @@ func (d *ConfinedDir) RenameOut(rel, to string) error {
 	if err := renameNoReplace(pfd, baseOf(rel), tfd, filepath.Base(to)); err != nil {
 		return &os.PathError{Op: "rename", Path: rel, Err: err}
 	}
+	d.l.changed("remove", rel)
 	return nil
 }
 

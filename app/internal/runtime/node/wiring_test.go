@@ -1,8 +1,11 @@
 package node
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -90,6 +93,33 @@ func TestOwnerReachesTheComponents(t *testing.T) {
 	want := contract.FileOwner{UID: 1000, GID: 1000}
 	if syncDeps.Owner == nil || *syncDeps.Owner != want || agentDeps.Owner == nil || *agentDeps.Owner != want {
 		t.Fatalf("owner: sync %+v agent %+v", syncDeps.Owner, agentDeps.Owner)
+	}
+}
+
+// D-324 (reliability audit, gap 47): A1 and A2 log into the node's log, each under its component.
+func TestLoggerReachesTheSyncComponents(t *testing.T) {
+	var out bytes.Buffer
+	var syncDeps contract.SyncDeps
+	var agentDeps contract.AgentDeps
+	_, _ = newNode(t, func(c *Config) {
+		c.Logger = slog.New(slog.NewTextHandler(&out, nil))
+		syncer, agent := c.Components.Syncer, c.Components.AgentSync
+		c.Components.Syncer = func(d contract.SyncDeps) (contract.Syncer, error) { syncDeps = d; return syncer(d) }
+		c.Components.AgentSync = func(d contract.AgentDeps) (contract.AgentStateSync, error) { agentDeps = d; return agent(d) }
+	})
+	if syncDeps.Logger == nil || agentDeps.Logger == nil {
+		t.Fatalf("loggers: sync %v agent %v", syncDeps.Logger, agentDeps.Logger)
+	}
+	syncDeps.Logger.Warn("a line of the file sync", "path", "secret-project/notes.md", "namespace", "spc_1")
+	agentDeps.Logger.Warn("a line of the agent state sync")
+	for _, want := range []string{`msg="a line of the file sync" component=sync namespace=spc_1`, `msg="a line of the agent state sync" component=agentstate`} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("the node's log lacks %q:\n%s", want, out.String())
+		}
+	}
+	// machine.md §1.8 (SEC-24): no file path in a line at info or above.
+	if strings.Contains(out.String(), "secret-project") {
+		t.Fatalf("a path reached the node's log at warn level:\n%s", out.String())
 	}
 }
 

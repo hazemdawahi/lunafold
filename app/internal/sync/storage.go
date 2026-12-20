@@ -135,6 +135,8 @@ type attemptError struct {
 // response of an accepted status; the caller closes its body. unknownBefore reports whether an
 // earlier attempt may have been processed by the router.
 func (s *HTTPStorage) do(ctx context.Context, req request) (resp *http.Response, unknownBefore bool, err error) {
+	limit, limited := ctx.Value(retryLimitKey{}).(time.Duration)
+	var failing time.Time // the first failed attempt (retryLimitKey)
 	for attempt := 0; ; attempt++ {
 		resp, aerr := s.attempt(ctx, req)
 		if aerr == nil {
@@ -152,6 +154,15 @@ func (s *HTTPStorage) do(ctx context.Context, req request) (resp *http.Response,
 		if dl, ok := ctx.Deadline(); ok && time.Until(dl) < wait {
 			return nil, unknownBefore, e
 		}
+		if limited {
+			now := s.clock.Now()
+			if failing.IsZero() {
+				failing = now
+			}
+			if now.Add(wait).Sub(failing) > limit {
+				return nil, unknownBefore, e
+			}
+		}
 		if err := s.pause(ctx, wait); err != nil {
 			if errors.Is(err, errPullDue) {
 				return nil, unknownBefore, e
@@ -168,6 +179,17 @@ type retryWaitsKey struct{}
 
 func withRetryWaits(ctx, waits context.Context) context.Context {
 	return context.WithValue(ctx, retryWaitsKey{}, waits)
+}
+
+// retryLimitKey: in the context of a blob upload (engine.putMissing), how long a request that keeps
+// failing is sent again, counted from its first failed attempt. An upload has no deadline for all
+// its pieces (D-99, D-322), so without this limit a router that is away would hold the round, and
+// with it every pull and every call of the runtime, for as long as it is away. An attempt that
+// makes progress is never cut by it.
+type retryLimitKey struct{}
+
+func withRetryLimit(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, retryLimitKey{}, d)
 }
 
 // errPullDue ends a wait between attempts (retryWaitsKey).

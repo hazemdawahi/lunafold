@@ -1383,3 +1383,80 @@ the release work.
   the home folder and Claude's config folder when it is rebuilt. Why: such a disk does not report
   changes made elsewhere, shows every file as executable, or fails every move. Cost: no project on `/mnt/c`, on NFS or
   on an NTFS data disk at launch. Source: config.md §1.
+
+## 33. Reliability audit: the device's loops and losses (2026-12-19)
+
+Inputs: the reliability audit of December 19 (six promises checked against the contracts, the code and the tests),
+its gaps 15, 33, 34 and 47 and its unproven finding U1. Each decision below has a test that failed on the code
+before it. U1 needs no decision of its own: `TestAHookLeaseOnAStoredTranscriptStillUploads` failed on that code
+(nothing of a terminal's second lease reached the router while the lease was held) and passes with D-146.
+
+- **D-320 A remote change a device cannot write does not make it ask the router without end.** state.md §8.1 sorts
+  a failed write by what can end the failure. No permission (EACCES, EPERM, a read-only volume): reported at once as
+  `unsafe_path {path, rule: no_permission}`, AppliedSeq moves on, full rescans try again. The router or the link
+  (`unavailable`, `rate_limited`, `platform_quota_exceeded`, a request out of time): the round ends and comes again
+  after its backoff or the router's `retryAfterMs`. Anything else, such as a chunk the router does not have: tried
+  again after `gitLockRetryMs` doubled with every failure, and after the fifth failure reported like the first kind
+  (`blob_missing`, `write_failed`). A full disk: the version waits and holds AppliedSeq, the status carries
+  `insufficient_storage` and one `unsafe_path {rule: disk_full, path, count}` per space, and the router is asked
+  again only when the disk has room for the file, after one `fullRescanIntervalS`, at the owner's rescan, or for a
+  newer version; meanwhile the rest of the round goes on. When a full scan fetched a version from the index and it
+  waits, and the feed brings the same version later, the waiting copy holds AppliedSeq from then on and the pull is
+  done, not failed (else it read the same page again after every backoff while the disk stayed full). The reported
+  changes are kept with the sync state, so a restart neither hides them nor ends their tries. A retry that ends early
+  keeps every change it did not get to.
+  **Deviation:** state.md §8.1 and D-137 before this decision. A failed download, or a failed read ahead of a `.git`
+  ref, `packed-refs`, index or `.git` file, waited `gitLockRetryMs` and was fetched again, for ever, holding AppliedSeq; a full disk failed every round, which fetched the same chunks again
+  after its backoff and uploaded nothing; `platform_quota_exceeded` on a batch read was not an answer that ends a
+  round; a retry of several waiting changes that met a router that was away kept the first and forgot the rest, and
+  AppliedSeq passed them (found while writing the tests). Why: every request is one Durable Object request, and the
+  Free plan has 100,000 a day for the whole deployment. One stuck file cost 43,200 a day and a full disk more; past
+  the limit the router fails for every device until 00:00 UTC. A held AppliedSeq also failed every move to that
+  device with `sync_timeout`, and named no file. Cost: a device can run a session without a file it reported (the
+  warning names it). A file left to the full rescans arrives up to `fullRescanIntervalS` after its cause is gone,
+  unless the owner runs `lunafold sync rescan`; on a disk with a user quota a freed quota is noticed after at most
+  that long. A remote delete the disk refuses still waits and is tried every `gitLockRetryMs`: it asks the router
+  nothing. No new warning code: the schema's list is closed, so the rule travels in `details`. Source: state.md
+  §8.1; files-api.md §3.2, §5.
+- **D-322 The blob uploads of a commit have no time limit together.** The file sync gives the missing check its
+  2 minutes and runs the puts under the sync round's context, where each request has the no-progress limit of D-99.
+  An upload request that keeps failing is given up 2 minutes after its first failed attempt, so a router that is
+  away still ends the round. An upload that took longer than `blobRecheckAfterMs` by the wall clock runs the
+  missing check again, and stores what the router no longer has, before the commit. **Deviation:** none in the
+  text: D-99 ruled out an overall timeout and state.md §2.2 had the re-check; the code put the check and every put
+  of a batch under one 2 minute limit and never checked again. Why: on an uplink of about 1 Mbit per second none of
+  the 4 parallel puts of 4 MiB ends in 2 minutes, the router stores nothing of a request that was cut, and the
+  round started the same pieces again, for ever; on any link an upload of more than 2 minutes landed in pieces
+  across rounds while the status read `error` (reliability audit, gap 34 and U11). Cost: a background round now
+  lasts as long as its upload; until it ends, that folder pulls nothing and a flush waits for it (before, 2 minutes
+  at most). A retry round still gives way to a flush, as before, and the chunks it stored are not sent again. The
+  first failed attempt of a put starts a limit that a later slow attempt does not extend. Source: files-api.md §1,
+  §5; state.md §2.2.
+- **D-323 A device flushes the folders it changed before it saves its records.** Before the file sync saves its
+  database and before the agent state sync saves its state file, every folder whose entries the device changed since
+  the last save (a file renamed into place, an entry removed, a folder made) is forced to disk with `fsync` on the
+  directory, once per folder. **Deviation:** state.md §5.4 before this decision named the temp file and the rename
+  only; the code forced the temp file and the database to disk and never a folder (the function for it had no
+  caller). Why: on a journaling file system a forced write of one file does not force a younger rename of another.
+  After a power cut the saved record could say "seen here at the new version" while the folder still held the old
+  file or none; the first scan then committed the old bytes, or a delete, with a fresh base, and the router took
+  it for every device. A remote delete applied just before the cut came back the same way (reliability audit, gap
+  15). Cost: one more `fsync` per changed folder and save (not per file); it does not prove the disk state after a
+  real power cut, which only the release test on a real server can show (audit U2), and on macOS `fsync` does not
+  empty the drive's own cache, as for the database. Source: state.md §5.4.
+- **D-324 The file sync and the agent state sync log into the device's log.** `SyncDeps` and `AgentDeps` carry a
+  `Logger`; the runtime passes its own with `component` `sync` and `agentstate`. The file sync logs as before (a
+  failed round with its namespace and the wait before the next, a full disk, a remote change it could not write, a
+  state it could not save); the agent state sync logs one line when a pass starts to fail or fails for another
+  reason, then at most one a minute, not one per pass. The file sync's lines name file paths, which a device's log
+  may hold only at `debug` (machine.md §1.8, SEC-24): the runtime's logger drops the path attributes (`path`,
+  `root`, `cwd`, `mount`, `dir`, `file`) from the lines of both components at `info` and above and writes an error
+  as its operation and cause, or its code. The same on laptops, whose log goes into bug reports. **Deviation:** none
+  in the contracts; architecture.md §5.3 listed no logger, the syncer was built with a discard handler and the
+  agent state sync had none. Why: a sync
+  database that cannot be saved left the status at `idle` and no trace, and the one log file a bug report carries
+  (plan item 7) held nothing from sync (reliability audit, gap 47). Cost: more lines in `logs/daemon.log` while the
+  router is away (one per failed round of each folder: a few in its first minute as the backoff grows, then one
+  every `reconnectMaxMs`); a line at `warn` says
+  what failed and why, not for which file: the file is in the warning the status carries, or in the log at
+  `debug`. Source: architecture.md §5.3; config.md §1; machine.md §1.8.

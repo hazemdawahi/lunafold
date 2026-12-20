@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	gosync "sync"
@@ -21,6 +22,10 @@ type ioWriter = io.Writer
 
 // gitRetry is how often deferred .git changes are tried again (gitLockRetryMs).
 const gitRetry = contract.GitLockRetryMs * time.Millisecond
+
+// applyTriesMax is how many times in a row the write of one remote version may fail before the
+// version is reported (unsafe_path, rule write_failed) and left to the full rescans (D-320).
+const applyTriesMax = 5
 
 // applyItem is one remote change to make local.
 type applyItem struct {
@@ -38,6 +43,12 @@ type applyItem struct {
 	refetch bool
 	// initial: from the initial materialization.
 	initial bool
+	// tries, next and need belong to a version whose write failed and that waits for another try
+	// (waits, D-320): the failures so far, the time of the next try, and for a version that found
+	// the disk full the free bytes it waits for (0: it waits for next only).
+	tries int
+	next  time.Time
+	need  int64
 }
 
 func (it applyItem) isDir() bool { return it.entry != nil && it.entry.Kind == contract.EntryDir }
@@ -110,6 +121,11 @@ func (e *engine) advanceApplied() {
 func (e *engine) materialize(ctx context.Context) error {
 	if !e.s.id.known() {
 		return errNoWelcome
+	}
+	if e.spaceWaits() {
+		// Files of this first copy found the disk full and none is due for a try: the index is not
+		// listed again for them (D-320).
+		return e.noSpaceError()
 	}
 	if err := e.relist(ctx, true); err != nil {
 		return err
@@ -279,7 +295,11 @@ func (e *engine) fetchPaths(ctx context.Context) error {
 		items = append(items, applyItem{seq: en.Version, path: p, op: op, entry: en, writer: en.DeviceID, force: force, refetch: true})
 	}
 	clear(e.refetch)
-	return e.applyItems(ctx, items)
+	err := e.applyItems(ctx, items)
+	if err != nil {
+		e.keepWaiting(items)
+	}
+	return err
 }
 
 // reviewable reports whether a change by writer to p waits for review here: a laptop holds a
@@ -296,7 +316,9 @@ func (e *engine) reviewable(ctx context.Context, p, writer string) bool {
 	return !strings.HasPrefix(writer, contract.IDPrefixDevice) && !contract.IsProtectedIn(p, e.s.id.caseInsensitive(e.ns))
 }
 
-// retryDeferred tries waiting items again every gitLockRetryMs.
+// retryDeferred tries waiting items again every gitLockRetryMs. A version whose write failed is
+// tried when its own wait is over (waits); until then it stays as it is and nothing is asked of
+// the router for it.
 func (e *engine) retryDeferred(ctx context.Context) error {
 	now := e.clock().Now()
 	if e.deferAt.IsZero() || now.Before(e.deferAt) {
@@ -311,12 +333,21 @@ func (e *engine) retryDeferred(ctx context.Context) error {
 		return nil
 	}
 	items := make([]applyItem, 0, len(e.deferred))
-	for _, it := range e.deferred {
+	for p, it := range e.deferred {
+		if e.waits(it) {
+			continue
+		}
 		items = append(items, it)
+		delete(e.deferred, p)
+	}
+	if len(e.deferred) > 0 {
+		e.deferAt = now.Add(gitRetry) // the ones that wait are looked at again then
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].seq < items[j].seq })
-	clear(e.deferred)
 	err := e.applyItems(ctx, items)
+	if err != nil {
+		e.keepWaiting(items)
+	}
 	e.advanceApplied()
 	return err
 }
@@ -325,6 +356,92 @@ func (e *engine) deferItem(it applyItem) {
 	e.deferred[it.path] = it
 	if e.deferAt.IsZero() {
 		e.deferAt = e.clock().Now().Add(gitRetry)
+	}
+}
+
+// keepWaiting puts back the items an apply took from the waiting ones and did not get to because it
+// ended early (the router away, the caller gone, an earlier .git phase failed). Without it they
+// would be forgotten and the applied position would pass changes that were never written. An item
+// that was applied is put back too when its record does not show it; its next try finds nothing to do.
+func (e *engine) keepWaiting(items []applyItem) {
+	for _, it := range items {
+		if _, waiting := e.deferred[it.path]; waiting || it.path == "" {
+			continue
+		}
+		if r := e.recs[it.path]; it.op != contract.OpDelete && !it.refetch && r != nil && r.Version >= it.seq {
+			continue
+		}
+		e.deferItem(it)
+	}
+}
+
+// waits reports whether a remote version whose write failed is not due for another try yet
+// (D-320). One that found the disk full, with less room than it needs, waits until the disk has
+// that room: the free space is read, the router is not asked. Every such version is tried at its
+// next time whatever the free space says: one full rescan interval after a full disk the free
+// space explains, else after a wait that doubles from gitLockRetryMs.
+func (e *engine) waits(it applyItem) bool {
+	if it.tries == 0 {
+		return false
+	}
+	if it.need > 0 {
+		if free, err := diskFree(e.fs); err == nil && free >= it.need {
+			return false
+		}
+	}
+	return e.clock().Now().Before(it.next)
+}
+
+// tryLater is it after one more failed write, waiting gitLockRetryMs doubled with every failure,
+// at most the full rescan interval.
+func (e *engine) tryLater(it applyItem) applyItem {
+	it.tries++
+	wait := e.s.opts.FullRescanInterval
+	if shift := it.tries - 1; shift < 16 {
+		wait = min(wait, gitRetry<<shift)
+	}
+	it.next, it.need = e.clock().Now().Add(wait), 0
+	return it
+}
+
+// spaceHold is it after a write that found the disk full. When the disk has less room than the
+// file needs it waits for that room, and is tried regardless one full rescan interval later (the
+// free space may not tell the whole truth). A full disk the free space does not show, such as a
+// user quota, waits like any failed write (tryLater).
+func (e *engine) spaceHold(it applyItem) applyItem {
+	if free, err := diskFree(e.fs); err == nil && it.entry != nil && free < it.entry.Size {
+		it.tries++
+		it.next, it.need = e.clock().Now().Add(e.s.opts.FullRescanInterval), it.entry.Size
+		return it
+	}
+	return e.tryLater(it)
+}
+
+// spaceWaits reports whether versions wait for room on the disk and none of them is due for a try.
+func (e *engine) spaceWaits() bool {
+	waiting := false
+	for p := range e.noSpace {
+		it, ok := e.deferred[p]
+		if !ok {
+			continue
+		}
+		if !e.waits(it) {
+			return false
+		}
+		waiting = true
+	}
+	return waiting
+}
+
+// tryWaitingNow makes every version that waits after a failed write due, and the next retry with
+// it: the owner asked for a rescan.
+func (e *engine) tryWaitingNow() {
+	for p, it := range e.deferred {
+		if it.tries > 0 {
+			it.next, it.need = time.Time{}, 0
+			e.deferred[p] = it
+			e.deferAt = e.clock().Now()
+		}
 	}
 }
 
@@ -337,6 +454,10 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 	for i, it := range items {
 		last[it.path] = i
 	}
+	// full: a change that is not from the feed (the first copy, a version fetched again) still waits
+	// for room on the disk, so this apply fails like the one whose write found the disk full. A
+	// change from the feed holds the applied position while it waits and needs no failure.
+	full := false
 	phases := make([][]applyItem, applyPhases)
 	for i, it := range items {
 		if last[it.path] != i || it.path == "" {
@@ -355,7 +476,23 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 			if old.seq > it.seq {
 				continue
 			}
+			if old.seq == it.seq && e.waits(old) {
+				// The same version, read again from the feed or the index before its wait is over:
+				// it is not fetched again (D-320). Read from the feed, the waiting copy holds the
+				// applied position from now on, and the pull is done: failing it would read the same
+				// page again after every backoff while the copy waits.
+				if it.block && !old.block {
+					old.block = true
+					e.deferred[it.path] = old
+				}
+				full = full || (e.noSpace[it.path] && !old.block)
+				continue
+			}
 			delete(e.deferred, it.path)
+			if old.seq == it.seq {
+				it.tries, it.next, it.need = old.tries, old.next, old.need
+				it.block = it.block || old.block // the feed's copy of this version still holds the position
+			}
 			// A newer remote version still replaces the losing .git file gitLoser kept, unless
 			// it is a change that waits for review itself.
 			it.force = it.force || (old.force && inGit(it.path) && !e.reviewable(ctx, it.path, it.writer))
@@ -367,6 +504,9 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 		if err := e.applyPhase(ctx, ph, list); err != nil {
 			return err
 		}
+	}
+	if full {
+		return e.noSpaceError()
 	}
 	return nil
 }
@@ -442,12 +582,12 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 			jobs = append(jobs, j)
 		}
 	}
-	jobs, err := e.preload(ctx, phase, jobs)
+	jobs, unread, err := e.preload(ctx, phase, jobs)
 	if err != nil {
 		return err
 	}
 	e.runJobs(ctx, jobs)
-	if err := e.finishJobs(ctx, jobs); err != nil {
+	if err := e.finishJobs(ctx, slices.Concat(jobs, unread)); err != nil {
 		return err
 	}
 	for _, it := range gitDeletes {
@@ -845,9 +985,10 @@ func (e *engine) localMatches(name string, cur localStat, en *contract.Entry) (b
 
 // preload reads ahead the content of .git refs, packed-refs and index (deferred until the objects
 // they name exist locally, state.md §12.2) and of .git files (materialized only when their gitdir
-// is inside a synced space, §12.1).
-func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) ([]*dlJob, error) {
-	out := jobs[:0]
+// is inside a synced space, §12.1). A job whose content could not be read comes back in unread with
+// its error, for finishJobs to sort like a failed download (D-320).
+func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) (out, unread []*dlJob, err error) {
+	out = jobs[:0]
 	for _, j := range jobs {
 		g, inner, inside := gitDirOf(j.it.path)
 		gitFile := baseOf(j.it.path) == ".git" && j.it.entry.Kind == contract.EntryFile
@@ -859,9 +1000,10 @@ func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) ([]*dlJo
 		var buf bytes.Buffer
 		if err := e.writeChunks(ctx, &buf, j.it.entry.Chunks); err != nil {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, nil, ctx.Err()
 			}
-			e.deferItem(j.it)
+			j.err = err
+			unread = append(unread, j)
 			continue
 		}
 		j.data = buf.Bytes()
@@ -888,7 +1030,7 @@ func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) ([]*dlJo
 		}
 		out = append(out, j)
 	}
-	return out, nil
+	return out, unread, nil
 }
 
 // gitdirInside reports whether a .git file's `gitdir:` resolves inside a synced space here.
@@ -1070,16 +1212,42 @@ func (e *engine) writeChunks(ctx context.Context, w io.Writer, chunks []contract
 	return nil
 }
 
-// diskRefused reports a write the local disk refuses for good (EILSEQ: APFS does not assign a code
-// point of the name; ENAMETOOLONG): the remote change is not materialized, with warning unsafe_path
-// {path, rule: disk_refused}, and full rescans retry it.
+// skipMessages are the unsafe_path messages of the rules under which a remote change is not
+// written here beyond keepMessages (state.md §8.1).
+var skipMessages = map[string]string{
+	"disk_refused":  "the local disk refuses this name; the remote change was not materialized",
+	"no_permission": "this device may not write here (no permission, or a read-only disk); the remote change was not materialized",
+	"blob_missing":  "a piece of this file is missing on the router; the file was not materialized",
+	"write_failed":  "writing the remote change failed again and again; it was not materialized",
+	"disk_full":     "the disk is full; remote changes wait until there is room",
+}
+
+// diskRefused reports a write the local disk refuses: for good (EILSEQ: APFS does not assign a code
+// point of the name; ENAMETOOLONG; rule disk_refused), or until the owner changes something
+// (EACCES, EPERM, EROFS: a folder this user may not write, a read-only volume; rule no_permission,
+// D-320). The remote change is not materialized, with warning unsafe_path {path, rule}, and full
+// rescans retry it.
 func (e *engine) diskRefused(p string, err error) bool {
-	if !errors.Is(err, unix.EILSEQ) && !errors.Is(err, unix.ENAMETOOLONG) {
+	rule := ""
+	switch {
+	case errors.Is(err, unix.EILSEQ), errors.Is(err, unix.ENAMETOOLONG):
+		rule = "disk_refused"
+	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM), errors.Is(err, unix.EROFS):
+		rule = "no_permission"
+	default:
 		return false
 	}
-	e.warn(contract.WarnUnsafePath, p, "the local disk refuses this name; the remote change was not materialized",
-		map[string]any{"path": p, "rule": "disk_refused"})
+	e.warn(contract.WarnUnsafePath, p, skipMessages[rule], map[string]any{"path": p, "rule": rule})
 	return true
+}
+
+// endsRound reports whether a failed download speaks for the router or the link as a whole: the
+// router is away, asks for time or has no budget left today (platform_quota_exceeded), or the
+// request ran out of time. The round then ends, and its backoff or the router's retryAfterMs sets
+// the time of the next one (D-320).
+func endsRound(err error) bool {
+	return contract.IsCode(err, contract.CodeUnavailable) || contract.IsCode(err, contract.CodeRateLimited) ||
+		contract.IsCode(err, contract.CodePlatformQuotaExceeded) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // noSpace reports a local write that failed because the disk (or the user's quota) is full.
@@ -1095,6 +1263,15 @@ func (e *engine) noSpaceError() error {
 	return contract.NewError(contract.CodeInsufficientStorage, "sync: no space left on the disk for "+e.ns).WithDetails(details)
 }
 
+// waitingForSpace is insufficient_storage while a remote version waits for room on the disk, nil
+// otherwise.
+func (e *engine) waitingForSpace() error {
+	if len(e.noSpace) == 0 {
+		return nil
+	}
+	return e.noSpaceError()
+}
+
 // pruneNoSpace forgets full-disk failures of paths that no longer wait to be written.
 func (e *engine) pruneNoSpace() {
 	for p := range e.noSpace {
@@ -1105,13 +1282,23 @@ func (e *engine) pruneNoSpace() {
 }
 
 // finishJobs records written files. A path that changed during the download is decided again
-// once (conflict copy, then write); other failures wait for the next retry. A full disk fails the
-// apply with insufficient_storage once every job is recorded.
+// once (conflict copy, then write). What failed is sorted by what can end the failure (D-320):
+//   - the router or the link (endsRound), or the caller gone: the file waits and the apply fails
+//     with that error once every job is recorded, so nothing it took is forgotten;
+//   - a full disk: the file waits for room (spaceHold). An apply that is not the feed's (the first
+//     copy, a version fetched again) fails with insufficient_storage; a change from the feed holds
+//     the applied position instead and its page is done;
+//   - a name the disk refuses, a folder this device may not write: reported at once (unsafe_path)
+//     and left to the full rescans, the applied position moves on;
+//   - anything else (a chunk the router does not have, a read error of the disk): tried again
+//     after a wait that doubles (tryLater), reported like the above after applyTriesMax failures.
+//     A path already reported gets one try per rescan.
 func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
+	var ended error
 	full := false
 	defer e.pruneNoSpace()
 	for _, j := range jobs {
-		if errors.Is(j.err, errLocalChanged) {
+		if ended == nil && errors.Is(j.err, errLocalChanged) {
 			j2, err := e.prepare(ctx, j.it)
 			if err != nil {
 				return err
@@ -1126,27 +1313,47 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 		if j.err == nil || !noSpace(j.err) {
 			delete(e.noSpace, j.it.path)
 		}
+		p := j.it.path
 		switch {
 		case j.err == nil:
-			e.recordEntry(j.it.path, j.it.entry, j.st, j.name)
+			e.recordEntry(p, j.it.entry, j.st, j.name)
 			e.afterApply(j.it)
-		case e.unsafePath(j.it.path, j.err), e.diskRefused(j.it.path, j.err):
+		case e.unsafePath(p, j.err), e.diskRefused(p, j.err):
 		case ctx.Err() != nil:
-			return ctx.Err()
-		case contract.IsCode(j.err, contract.CodeUnavailable), contract.IsCode(j.err, contract.CodeRateLimited):
 			e.deferItem(j.it)
-			return j.err
+			if ended == nil {
+				ended = ctx.Err()
+			}
+		case endsRound(j.err):
+			e.deferItem(j.it)
+			if ended == nil {
+				ended = j.err
+			}
+		case errors.Is(j.err, errLocalChanged):
+			e.deferItem(j.it) // the round ended before it was decided again: no failed try
 		case noSpace(j.err):
-			e.log.Warn("the disk is full", "path", j.it.path, "err", j.err)
-			e.noSpace[j.it.path] = true
-			e.deferItem(j.it)
-			full = true
+			e.log.Warn("the disk is full", "path", p, "err", j.err)
+			e.noSpace[p] = true
+			e.deferItem(e.spaceHold(j.it))
+			full = full || !j.it.block
 		default:
-			e.log.Warn("applying a remote change", "path", j.it.path, "err", j.err)
-			e.deferItem(j.it)
+			e.log.Warn("applying a remote change", "path", p, "err", j.err)
+			it := e.tryLater(j.it)
+			if it.tries < applyTriesMax && !e.warned(contract.WarnUnsafePath, p) {
+				e.deferItem(it)
+				break
+			}
+			rule := "write_failed"
+			if contract.IsCode(j.err, contract.CodeNotFound) {
+				rule = "blob_missing" // the router has no such chunk (404), also in a batch read
+			}
+			e.warn(contract.WarnUnsafePath, p, skipMessages[rule], map[string]any{"path": p, "rule": rule})
 		}
 	}
-	if full {
+	switch {
+	case ended != nil:
+		return ended
+	case full:
 		return e.noSpaceError()
 	}
 	return nil

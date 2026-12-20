@@ -3,6 +3,7 @@ package agentstate
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -19,6 +20,8 @@ type Sync struct {
 	ns    string
 	dir   string
 	clock contract.Clock
+	// log is deps.Logger (the daemon's log): codes and paths, never file contents or tokens.
+	log *slog.Logger
 	// debounce is transcriptSyncDebounceMs and conc uploadConcurrency (parallel blob downloads),
 	// both after deps.Overrides.
 	debounce time.Duration
@@ -66,6 +69,15 @@ type Sync struct {
 
 	// name is the device name of the last welcome, still used while the socket is down.
 	name atomic.Pointer[string]
+
+	// changedDirs are the device folders whose entries were changed since the last save, by the
+	// directory they live under (noteChanged, flushChanged).
+	dirMu       sync.Mutex
+	changedDirs map[string]map[string]struct{}
+
+	// loggedCode and loggedAt are the last failure fail wrote to the log, and when (under mu).
+	loggedCode contract.ErrorCode
+	loggedAt   time.Time
 }
 
 var (
@@ -98,7 +110,10 @@ func NewSync(deps contract.AgentDeps) (*Sync, error) {
 	if deps.Adapter != nil {
 		kind = deps.Adapter.Kind()
 	}
-	s := &Sync{deps: deps, ns: contract.AgentNamespace(kind), dir: filepath.Join(deps.StateDir, "agentstate"),
+	if deps.Logger == nil {
+		deps.Logger = slog.New(slog.DiscardHandler)
+	}
+	s := &Sync{deps: deps, ns: contract.AgentNamespace(kind), dir: filepath.Join(deps.StateDir, "agentstate"), log: deps.Logger,
 		clock: deps.Clock, adapter: deps.Adapter, tok: deps.Tokenizer, leases: deps.Leases, events: deps.Events,
 		remote: map[string]contract.Entry{}, seen: map[string]bool{}, wake: make(chan struct{}, 1),
 		debounce: contract.TranscriptSyncDebounceMs * time.Millisecond, conc: contract.UploadConcurrency}
@@ -234,6 +249,14 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 	return s.fail(errors.Join(errs...))
 }
 
+// logf is the logger; a Sync built without NewSync (tests of single steps) has none and discards.
+func (s *Sync) logf() *slog.Logger {
+	if s.log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return s.log
+}
+
 // fail records err as the namespace's last error (nil clears it) and returns it.
 func (s *Sync) fail(err error) error {
 	s.mu.Lock()
@@ -249,8 +272,17 @@ func (s *Sync) fail(err error) error {
 	} else {
 		s.lastErr = &contract.ErrorBody{Code: contract.CodeInternal, Message: err.Error()}
 	}
+	// One line when a failure begins or changes, then at most one a minute: a pass runs every
+	// debounce, and on a slow link single passes fail between passes that work.
+	if now := s.clock.Now(); s.loggedCode != s.lastErr.Code || now.Sub(s.loggedAt) >= failureLogEvery {
+		s.loggedCode, s.loggedAt = s.lastErr.Code, now
+		s.logf().Warn("agent state sync failed", "namespace", s.ns, "code", string(s.lastErr.Code), "err", err)
+	}
 	return err
 }
+
+// failureLogEvery is the least time between two log lines of the same failure (fail).
+const failureLogEvery = time.Minute
 
 func ctxError(ctx context.Context) error {
 	return contract.Errorf(contract.CodeUnavailable, "agent state: %v", ctx.Err())

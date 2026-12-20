@@ -282,9 +282,13 @@ backoff), the same `idempotencyKey` on every retry.
 | `OnLeaseLost(spaceID, cwd string, lastAck time.Time)` | edits under `cwd` after `lastAck` become conflict copies (`lease_lost_edits`) | state.md §8.2 |
 
 A3 builds it with `contract.NewSyncer(SyncDeps{Storage, Router, Clock, Leases, Role, StateDir, Settings, Spaces,
-Overrides, Owner})` (`deps.go`). `Owner` (`FileOwner{UID, GID}`) is set by a root machine runner to the agent user:
+Overrides, Owner, Logger})` (`deps.go`). `Owner` (`FileOwner{UID, GID}`) is set by a root machine runner to the agent user:
 A1 and A2 give every file, symlink and directory they create that owner, on the new entry's own descriptor (machine.md
-§1.2).
+§1.2). `Logger` is A3's own log (`logs/daemon.log` on a laptop, the runner's log on a machine) with `component` set
+to `sync` for A1 and `agentstate` for A2 (`AgentDeps.Logger`): what they log reaches the one log a bug report
+carries (D-324). A1 and A2 log codes, namespaces and paths, never file contents or tokens; A3's logger takes the
+paths out of their lines at `info` and above (machine.md §1.8, SEC-24, on laptops too), so a path shows at `debug`
+only and an error shows as its operation and cause or its code.
 
 ### 5.4 `AgentStateSync` (A2 implements; A3 uses)
 

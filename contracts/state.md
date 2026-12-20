@@ -241,6 +241,13 @@ does, and one in a folder the rules of both directions ignore is not asked.
   `openat(…, O_NOFOLLOW|O_DIRECTORY)` from an open handle of the space root); deletes and renames use `unlinkat` and
   `renameat` on those handles. A local parent that is a symlink, or a path that would leave the space root → the change
   is skipped and the device reports warning `unsafe_path {path}`.
+- What a device changed on its disk is on disk before the device saves that it changed it (D-323). The temp file is
+  forced to disk before its rename. A rename, a removal and a new folder are on disk only once their folder is, so
+  before a device saves its records (the file sync's database, the agent state sync's state file) it forces every
+  folder it changed since the last save to disk (`fsync` of the directory, once per folder and save). A power cut then
+  cannot leave a record that says "this remote change is applied here" beside a folder that does not show it: the next
+  scan would take the old file for a local change, a missing file for a local delete, or a file whose removal was lost
+  for a new one, and commit it with a fresh base on every device. A folder the disk cannot flush does not stop the save.
 - A scan removes a `.lunafold-tmp-*` file last modified before the device's current process started its syncer: an
   earlier process left it when it died between writing and renaming (power loss, crash). These names are never synced
   (§10.2).
@@ -383,6 +390,35 @@ a rule file there the laptop's own (§10.1, D-125). Nor does it take such a fold
 the disk has `ios/`; rule `name_collision`): the remote delete would remove `ios/` (D-125). The remote change
 is then not materialized: the device reports `unsafe_path {path, rule}`, AppliedSeq moves past it, and full rescans try
 it again. A name the local disk refuses for good (EILSEQ, ENAMETOOLONG) is handled the same way, rule `disk_refused`.
+
+A remote change whose write fails never makes a device ask the router for the same bytes without end (D-320):
+
+- **No permission.** A file or folder the device may not write (EACCES, EPERM, a read-only volume) is handled like a
+  refused name, at the first failure, rule `no_permission`.
+- **The router or the link.** A failed read that speaks for the router or the link as a whole (`unavailable`,
+  `rate_limited`, `platform_quota_exceeded`, a request that ran out of time) ends the round. The file waits, and the
+  next round comes after the round's backoff (`reconnectBaseMs` to `reconnectMaxMs`) or the router's `retryAfterMs`.
+- **Any other failure** (a chunk the router does not have: `404` on the blob, or a hash left out of a batch read, also
+  for a `.git` ref, `packed-refs`, index or `.git` file whose content is read before it is written; a local read or
+  write error) is tried again after `gitLockRetryMs`, doubled with every failure. After the fifth
+  failure in a row it is handled like a refused name: rule `blob_missing` for an absent chunk, `write_failed`
+  otherwise. A path that is already reported gets one try per full rescan.
+- **A full disk** (ENOSPC, EDQUOT). The version waits. While it waits, AppliedSeq stays below it when the feed brought
+  it, also when a fetch from the index met the full disk first and the feed brings the same version later (the pull is
+  then done, not failed), `Apply` and `WaitApplied` fail at once with `insufficient_storage`, the space's status carries that error, and
+  the device reports one `unsafe_path {rule: "disk_full", path, count}` per space: the first waiting path and how many
+  wait. The device does not ask the router for a waiting version again until one of these: the disk has room for the
+  file (the device reads its free space), one `fullRescanIntervalS` has passed, the owner runs `lunafold sync rescan`,
+  or the path gets a newer version. When the free space already showed room for the file as the write failed (a user
+  quota), the wait doubles from `gitLockRetryMs` up to `fullRescanIntervalS` instead. The rest of the round goes on:
+  other changes are applied and the device's own changes are uploaded. The first copy of a space does not finish while
+  one of its files waits for room, and it does not list the index again before one of them is due.
+- **A remote file delete** the device may not carry out (no permission) waits and is tried again every
+  `gitLockRetryMs`. It asks the router nothing, and while it waits it holds AppliedSeq and counts as a pending download.
+- **Kept across a restart.** The changes reported under `unsafe_path` are kept with the device's sync state. A
+  restarted device still reports them, and its first full scan tries them again.
+- **Nothing forgotten.** A retry of waiting changes that ends early (the router away, a caller that gave up) keeps
+  every change it did not get to; AppliedSeq never passes one of them.
 
 ### 8.2 Edits after an involuntary lease loss (CR-7)
 

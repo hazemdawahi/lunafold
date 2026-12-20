@@ -826,8 +826,9 @@ func (e *engine) retryLater(p string) {
 	}
 }
 
-// uploadBlobs uploads the chunks the router lacks. A file that changed since it was hashed
-// (digest_mismatch) leaves the batch and is scanned again.
+// uploadBlobs uploads the chunks the router lacks (putMissing: the puts have no time limit
+// together, D-322). A file that changed since it was hashed (digest_mismatch) leaves the batch and
+// is scanned again.
 func (e *engine) uploadBlobs(ctx context.Context, batch []change) ([]change, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		var hashes []string
@@ -850,16 +851,7 @@ func (e *engine) uploadBlobs(ctx context.Context, batch []change) ([]change, err
 		if len(hashes) == 0 {
 			return batch, nil
 		}
-		cctx, cancel := context.WithTimeout(ctx, opTimeout)
-		missing, err := e.s.deps.Storage.MissingBlobs(cctx, hashes)
-		if err == nil && len(missing) > 0 {
-			list := make([]contract.BlobSource, 0, len(missing))
-			for _, h := range missing {
-				list = append(list, srcs[h])
-			}
-			err = e.s.deps.Storage.PutBlobs(cctx, list)
-		}
-		cancel()
+		err := e.putMissing(ctx, hashes, srcs)
 		if err == nil {
 			return batch, nil
 		}

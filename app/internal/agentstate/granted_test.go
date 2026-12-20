@@ -148,3 +148,65 @@ func TestAGrantedSessionWaitsForItsPreparation(t *testing.T) {
 		t.Fatalf("last event under epoch %d", evs[len(evs)-1].Epoch)
 	}
 }
+
+// Reliability audit U1: a plain `claude` in a terminal gets every lease through a hook's
+// lease.request. The router answers with the lease alone, no lease.granted and no resumeFrom
+// (modes.md §6), so the engine records the grant (Engine.RequestLease) and no A2–A3 prepares the
+// session. From the terminal's second lease on, after its first sleep, the stored transcript is
+// one this device wrote under an earlier epoch. The turns of the new lease still reach the router
+// while it is held, not only with its release flush, which a laptop that loses power never sends
+// (handoff.md §2.2, D-146).
+func TestAHookLeaseOnAStoredTranscriptStillUploads(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+	// The first prompt: the hook asks, the router grants epoch 1, the transcript uploads (nothing
+	// of the session is stored yet).
+	w.storage.SetSessionLease(sid, 1, laptopID, "", "")
+	lap.leases.Grant(sid, 1)
+	m1 := prompt(t, "u1", lap.space, 1, "build it")
+	m2 := reply(t, "a1", "msg_1", lap.space, 2, text("built"))
+	lap.writeTranscript(t, m1, m2)
+	lap.run(t)
+	first, ok := w.storage.Entry(ns, transcriptLP)
+	if !ok || first.DeviceID != laptopID {
+		t.Fatalf("the first turn was not uploaded: %+v", first)
+	}
+	// The lid closes with the session idle: the release flush, then the lease is given back.
+	if _, err := lap.s.FlushSession(ctx, sid, 1); err != nil {
+		t.Fatal(err)
+	}
+	w.storage.SetSessionLease(sid, 1, "", laptopID, "")
+	lap.leases.Release(sid)
+	first, _ = w.storage.Entry(ns, transcriptLP)
+	events := len(w.events.Stored(sid))
+
+	// The lid opens. The next prompt in the same terminal gets epoch 2 through the hook.
+	w.storage.SetSessionLease(sid, 2, laptopID, laptopID, "")
+	lap.leases.Grant(sid, 2)
+	m3 := prompt(t, "u2", lap.space, 3, "test it")
+	m4 := reply(t, "a2", "msg_2", lap.space, 4, text("tested"))
+	lap.appendTranscript(t, m3, m4)
+	lap.run(t)
+	e, _ := w.storage.Entry(ns, transcriptLP)
+	if e.Version <= first.Version {
+		t.Fatalf("the second turn was not uploaded while the lease is held: the stored transcript is still v%d of epoch 1, and %d events were sent",
+			e.Version, len(w.events.Stored(sid))-events)
+	}
+	if got, _ := w.stored(t, transcriptLP); got != lap.logical(t, m1+m2+m3+m4) {
+		t.Fatalf("stored transcript = %q", got)
+	}
+	evs := w.events.Stored(sid)
+	if len(evs) <= events || evs[len(evs)-1].Epoch != 2 {
+		t.Fatalf("events of the second turn: %d new, the last under epoch %d", len(evs)-events, evs[len(evs)-1].Epoch)
+	}
+	if r := retracts(t, evs); len(r) != 0 {
+		t.Fatalf("retracts = %+v", r)
+	}
+	// A third turn under the same lease goes up with the next pass.
+	lap.appendTranscript(t, prompt(t, "u3", lap.space, 5, "ship it"), reply(t, "a3", "msg_3", lap.space, 6, text("shipped")))
+	lap.run(t)
+	if e3, _ := w.storage.Entry(ns, transcriptLP); e3.Version <= e.Version {
+		t.Fatalf("the third turn was not uploaded: still v%d", e3.Version)
+	}
+}

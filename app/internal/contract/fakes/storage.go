@@ -199,6 +199,14 @@ func (s *Storage) AddBlob(data []byte) string {
 	return sha
 }
 
+// DropBlob removes a stored blob, as the router's GC does with one that no entry names for
+// gcGraceDays (state.md §7.4).
+func (s *Storage) DropBlob(sha256 string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.blobs, sha256)
+}
+
 // Blob returns a stored blob.
 func (s *Storage) Blob(sha256 string) ([]byte, bool) {
 	s.mu.Lock()

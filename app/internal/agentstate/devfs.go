@@ -4,8 +4,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -66,11 +68,62 @@ func (s *Sync) inRoots(roots []string, dp string, op func(d *lfsync.ConfinedDir,
 		var d *lfsync.ConfinedDir
 		if d, err = lfsync.OpenConfinedDir(root, s.deps.Role == contract.DeviceMachine, s.deps.Owner); err == nil {
 			err = op(d, filepath.ToSlash(rel))
+			s.noteChanged(root, d.Changed())
 			d.Close()
 		}
 		break
 	}
 	return err
+}
+
+// noteChanged remembers the folders below root whose entries an operation changed, until save
+// flushes them (flushChanged). It has its own lock: inRoots also runs with work released.
+func (s *Sync) noteChanged(root string, dirs []string) {
+	if len(dirs) == 0 {
+		return
+	}
+	s.dirMu.Lock()
+	defer s.dirMu.Unlock()
+	if s.changedDirs == nil {
+		s.changedDirs = map[string]map[string]struct{}{}
+	}
+	if s.changedDirs[root] == nil {
+		s.changedDirs[root] = map[string]struct{}{}
+	}
+	for _, d := range dirs {
+		s.changedDirs[root][d] = struct{}{}
+	}
+}
+
+// flushChanged flushes to disk the entries of every device folder changed since the last save
+// (state.md §5.4, D-323): a rename, a removal or a new folder is on disk only once its folder is,
+// and the state that is saved next says they happened. A folder that is gone needs none, and one
+// that cannot be flushed does not stop the save.
+func (s *Sync) flushChanged() {
+	s.dirMu.Lock()
+	changed := s.changedDirs
+	s.changedDirs = nil
+	s.dirMu.Unlock()
+	for _, root := range slices.Sorted(maps.Keys(changed)) {
+		if _, err := os.Lstat(root); err != nil {
+			continue
+		}
+		d, err := lfsync.OpenConfinedDir(root, s.deps.Role == contract.DeviceMachine, s.deps.Owner)
+		if err != nil {
+			s.logf().Warn("flushing changed folders to disk", "err", err)
+			continue
+		}
+		for _, rel := range slices.Sorted(maps.Keys(changed[root])) {
+			err := d.SyncDir(rel)
+			switch {
+			case err == nil && diskTrace != nil:
+				diskTrace("syncdir", filepath.Join(root, filepath.FromSlash(rel)))
+			case err != nil && !errors.Is(err, fs.ErrNotExist):
+				s.logf().Warn("flushing a changed folder to disk", "err", err)
+			}
+		}
+		d.Close()
+	}
 }
 
 // devReadHead reads at most n leading bytes of the regular file dp.

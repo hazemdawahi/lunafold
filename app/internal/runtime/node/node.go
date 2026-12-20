@@ -17,6 +17,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/events"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/leases"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
@@ -259,12 +260,13 @@ func New(cfg Config) (*Node, error) {
 	n.Events = events.New(events.Config{Router: n.WS, Leases: n.Leases, Storage: n.Storage, Keys: n.API, Clock: cfg.Clock,
 		Redact: n.Redactor, Logger: cfg.Logger.With("component", "events"), StateDir: cfg.StateDir})
 	if n.Syncer, err = cfg.Components.Syncer(contract.SyncDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
-		Role: cfg.Role, StateDir: cfg.StateDir, Settings: n.Settings, Spaces: n.laptopSpaces, Overrides: cfg.Overrides, Owner: cfg.Owner}); err != nil {
+		Role: cfg.Role, StateDir: cfg.StateDir, Settings: n.Settings, Spaces: n.laptopSpaces, Overrides: cfg.Overrides, Owner: cfg.Owner,
+		Logger: componentLog(cfg.Logger, "sync")}); err != nil {
 		return nil, wrap("syncer", err)
 	}
 	if n.Agent, err = cfg.Components.AgentSync(contract.AgentDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
 		Events: n.Events, Tokenizer: n.Tokenizer, Adapter: n.Adapter, Role: cfg.Role, StateDir: cfg.StateDir, Overrides: cfg.Overrides,
-		Owner: cfg.Owner}); err != nil {
+		Owner: cfg.Owner, Logger: componentLog(cfg.Logger, "agentstate")}); err != nil {
 		return nil, wrap("agent state sync", err)
 	}
 	n.Engine = engine.New(engine.Deps{Role: cfg.Role, Version: cfg.Version, DeviceID: n.DeviceID, Router: n.WS, Leases: n.Leases,
@@ -298,6 +300,13 @@ func checkComponents(cfg Config) error {
 		return contract.NewError(contract.CodeInvalidRequest, "runtime: router URL and token are required")
 	}
 	return nil
+}
+
+// componentLog is the node's log for A1 or A2 (D-324). They log file paths, which this device's
+// log takes only below info (machine.md §1.8, SEC-24: a machine's log leaves the machine, a
+// laptop's goes into bug reports): logsafe drops them from the lines at info and above.
+func componentLog(log *slog.Logger, component string) *slog.Logger {
+	return slog.New(logsafe.Handler(log.Handler())).With("component", component)
 }
 
 func wrap(what string, err error) error {

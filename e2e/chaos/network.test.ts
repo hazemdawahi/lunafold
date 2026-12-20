@@ -4,7 +4,7 @@
 // fault, checks it landed there, and checks the invariants after recovery: no lost or partial file, every event once
 // and in order on every side, one runner, convergence.
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Binaries } from "../src/binaries.ts";
@@ -336,6 +336,53 @@ describe.skipIf(gate.binaries === null)("chaos network: the laptop's link to the
       expect(files.has("notes/n7-up.bin") && files.has("notes/n7-down.bin")).toBe(true);
     });
   });
+
+  // Reliability audit, gap 34 (D-322, files-api.md §1): the blob uploads of a commit have no time limit together.
+  // Before, the missing check and every put of a batch shared 2 minutes. The proxy slows each link by itself, and the
+  // daemon sends up to uploadConcurrency (4) pieces of 4 MiB at a time, each on a link of its own: at 300 kB per
+  // second the 50 pieces of this file go up in 13 waves of about 14 s. At 2 minutes the waves in flight were cut, the
+  // router stores nothing of a cut request, the space read `error`, and the file landed in pieces across rounds; a
+  // link slow enough for one piece to need 2 minutes started the same pieces again, for ever (the unit tests in
+  // app/internal/sync/blobput_sync_test.go show that one). Not slower here: a link of this proxy on loopback buffers
+  // more than offlineAfterMs of data at 60 kB per second, and the client's no-progress limit (D-99) then gives up a
+  // put while its last bytes drain, after the router stored it.
+  it("N11: an upload that needs more than 2 minutes (200 MiB at 300 kB per second per link) lands in one pass, and the status never reads error", async () => {
+    const { stack: s, laptopProxy } = rig();
+    const laptop = s.laptop;
+    if (laptop === null) throw new Error("no laptop");
+    const upBytes = () => laptopProxy.links().reduce((n, l) => n + l.bytes.up, 0);
+    const big = randomBytes(200 * 1024 * 1024);
+    const path = "notes/n11-slow.bin";
+    const states: string[] = [];
+    try {
+      // The case also runs alone: the first rounds of a new laptop fail until the router's welcome.
+      await waitFor("the laptop's space reads idle", async () => ((await laptop.control.status()).spaces[0]?.state === "idle" ? true : undefined), { timeoutMs: 60_000, intervalMs: 500 });
+      await step("a 200 MiB file goes up at 300 kB per second per link and lands within 6 minutes", "A1 upload (state.md §2.2, files-api.md §1); D-322", async () => {
+        laptopProxy.slow(300_000, "up");
+        const before = upBytes();
+        mkdirSync(join(laptop.spacePath, "notes"), { recursive: true }); // the case also runs alone
+        writeFileSync(join(laptop.spacePath, path), big);
+        const entry = await waitFor("the router has the whole file", async (seen) => {
+          const st = await laptop.control.status();
+          const state = st.spaces[0]?.state ?? "none";
+          states.push(state);
+          seen.value = { state, sentMiB: Math.round((upBytes() - before) / 104857.6) / 10 };
+          if (state === "error") throw new Error(`the space reads error after ${states.length} s of a working upload, ${upBytes() - before} bytes sent`);
+          const e = (await s.phone.tree(s.spaceNs)).get(path);
+          return e !== undefined && e.size === big.length ? e : undefined;
+        }, { timeoutMs: 360_000, intervalMs: 1_000 });
+        expect(entry.size).toBe(big.length);
+        expect(states.filter((x) => x === "error"), "status samples that read error").toEqual([]);
+        // The audit's bound. A piece can be sent twice: the last bytes of a put wait in the socket buffers while the
+        // client waits for the answer, and the client's no-progress limit (D-99) can give the put up just before it.
+        console.log(`[e2e] N11: ${((upBytes() - before) / big.length).toFixed(2)} times the file sent up`);
+        expect(upBytes() - before, "bytes sent up").toBeLessThan(1.3 * big.length);
+      });
+    } finally {
+      laptopProxy.setFlow("both", { mode: "pass" });
+    }
+    expect(sha256(await s.phone.download(s.spaceNs, path)), "the router's copy").toBe(sha256(big));
+  }, 480_000); // the 6 minute wait above, the idle wait before it and the download after it: past the suite's 5 minutes
 
   it("N5: the phone's viewer socket is reset, stalled and half-open mid-turn; it resumes from its cursor with no gap and no duplicate; a prompt whose answer is cut runs once", async () => {
     const { stack: s, phoneProxy } = rig();

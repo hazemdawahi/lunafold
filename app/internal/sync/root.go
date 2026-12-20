@@ -38,7 +38,9 @@ func (e *engine) ensureRoot() error {
 			e.rootIssue = "missing"
 			return errRootMissing
 		}
-		e.clearWarn(contract.WarnUnsafePath, "")
+		// The root's own warning only: the remote changes not written here keep theirs, so the full
+		// scan that follows tries them again (clearWarn with "" would drop every one of them).
+		e.dropWarn(contract.WarnUnsafePath, "")
 		fs.owner = e.s.deps.Owner
 		id, err := fs.identity()
 		if err != nil {

@@ -136,6 +136,11 @@ type testStorage struct {
 	onChanges func() // runs after each change feed page is read
 	// onCommitCtx runs before onCommit with the request's context (a request that waits on it).
 	onCommitCtx func(ctx context.Context, req contract.CommitRequest) error
+	// onPutBlobs runs after the blobs of a PutBlobs call are stored, with the call's context: the
+	// time the upload still takes, or its failure.
+	onPutBlobs func(ctx context.Context, blobs []contract.BlobSource) error
+	// indexes and missingCalls count the index page requests and the missing checks.
+	indexes, missingCalls int
 }
 
 func (s *testStorage) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
@@ -143,14 +148,42 @@ func (s *testStorage) PutBlobs(ctx context.Context, blobs []contract.BlobSource)
 	for _, b := range blobs {
 		s.putBytes += b.Size
 	}
+	hook := s.onPutBlobs
 	s.mu.Unlock()
-	return s.Storage.PutBlobs(ctx, blobs)
+	if err := s.Storage.PutBlobs(ctx, blobs); err != nil {
+		return err
+	}
+	if hook != nil {
+		return hook(ctx, blobs)
+	}
+	return nil
+}
+
+func (s *testStorage) MissingBlobs(ctx context.Context, hashes []string) ([]string, error) {
+	s.mu.Lock()
+	s.missingCalls++
+	s.mu.Unlock()
+	return s.Storage.MissingBlobs(ctx, hashes)
+}
+
+// missingChecks is the number of missing checks made so far.
+func (s *testStorage) missingChecks() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.missingCalls
 }
 
 func (s *testStorage) uploaded() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.putBytes
+}
+
+// indexCalls is the number of index page requests made so far.
+func (s *testStorage) indexCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.indexes
 }
 
 func (s *testStorage) Devices(ctx context.Context) ([]contract.Device, error) {
@@ -216,6 +249,9 @@ func (s *testStorage) Changes(ctx context.Context, ns string, since int64, opts 
 }
 
 func (s *testStorage) Index(ctx context.Context, ns string, opts contract.IndexOptions) (contract.IndexPage, error) {
+	s.mu.Lock()
+	s.indexes++
+	s.mu.Unlock()
 	page, err := s.Storage.Index(ctx, ns, opts)
 	for i := range page.Entries {
 		page.Entries[i].Path = s.c.served(page.Entries[i].Path)
@@ -281,10 +317,28 @@ type batchStorage struct {
 
 	bmu    gosync.Mutex
 	single []string
+	calls  int          // batch-get calls, the refused ones too
+	refuse func() error // runs before every batch-get; an error is the router's answer to it
 }
 
 func (b *batchStorage) BatchGet(ctx context.Context, hashes []string, fn func(sha string, data []byte) error) ([]string, error) {
+	b.bmu.Lock()
+	b.calls++
+	refuse := b.refuse
+	b.bmu.Unlock()
+	if refuse != nil {
+		if err := refuse(); err != nil {
+			return nil, err
+		}
+	}
 	return b.batch.BatchGet(ctx, hashes, fn)
+}
+
+// batchCalls is the number of batch-get calls made so far, the refused ones too.
+func (b *batchStorage) batchCalls() int {
+	b.bmu.Lock()
+	defer b.bmu.Unlock()
+	return b.calls
 }
 
 func (b *batchStorage) GetBlob(ctx context.Context, sha string, r *contract.ByteRange) (io.ReadCloser, error) {

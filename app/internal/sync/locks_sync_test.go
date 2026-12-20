@@ -43,9 +43,10 @@ func TestSyncLockedPathsWait(t *testing.T) {
 	eventually(t, 10*time.Second, "the unlocked change to be committed", func() bool {
 		return c.remoteContent("locked.txt") == "alpha edit"
 	})
-	if st := a.s.Status()[0]; st.PendingUploads != 0 {
-		t.Fatalf("status %+v", st)
-	}
+	// The router holds the commit before the engine publishes the status of the round that sent it.
+	eventually(t, 10*time.Second, "no pending upload in the status once the change is committed", func() bool {
+		return a.s.Status()[0].PendingUploads == 0
+	})
 
 	// A flush turns a lock-blocked change into a conflict copy listed in pendingPaths (CR-16).
 	if _, err := other.AcquireLock(ctx, testNS, contract.CreateLockRequest{Path: "locked.txt", Reason: contract.LockReasonUser}); err != nil {

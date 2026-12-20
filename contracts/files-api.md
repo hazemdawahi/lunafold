@@ -30,6 +30,13 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
   spends between its reads of a response body does not count. A connection that goes silent without a FIN or an RST
   (a half-open path) would otherwise hold the request, and whatever waits on it, for as long as the operating system
   keeps the socket; stream.md §3 applies the same limit to device sockets.
+- **No overall time limit for transfers (devices).** A device that bounds a router operation in time (the file sync:
+  2 minutes for one operation with its retries) does not put the blob uploads of a commit under one such limit: every
+  `PUT /v1/blobs/…` and blob batch of the upload gets the no-progress limit above and nothing shorter, so a large
+  file on a slow link lands in one pass (D-99, D-322). The missing check before them is one operation. An upload
+  request that keeps failing is given up 2 minutes after its first failed attempt, which ends the sync round with
+  that error; a request that makes progress is never given up. An upload that took longer than `blobRecheckAfterMs`
+  by the wall clock (a device that slept in the middle) runs the missing check again before its commit (§5).
 - **Pagination**: list routes take `limit` (default and max `pageMax` unless stated) and `cursor` (opaque string) and
   return `nextCursor` (null at the end). Feed-like routes use their own position fields (`since`, `beforeSeq`, `afterSeq`).
 - Every response carries `Cache-Control: no-store` unless stated, and the security headers of auth.md §9. No CORS
@@ -205,7 +212,10 @@ similar project file holds a credential, state.md §10.3; names only, the file s
 token or device token was created, approved or rotated, auth.md §11; or details `{event: "machine_image_mismatch",
 expected, actual}`: a runner `hello` reported a `ProviderStatus.image` other than `LUNAFOLD_MACHINE_IMAGE`, config.md
 §4), `unsafe_path` (materialization refused a path,
-state.md §5.4), `gitdir_outside_space` (a `.git` file points outside the space, state.md §12), `auth_failures_high`
+state.md §5.4, or a remote change was not written on the device, state.md §8.1; details `{path, rule}`: `rule` says
+why, such as `name_collision`, `kept_local`, `disk_refused`, `no_permission`, `blob_missing`, `write_failed` or the path
+rule an invalid remote path breaks, and is absent for a path under a symlink; one warning per space has rule
+`disk_full`, the first path that waits for room and `count`, the number of versions that wait, D-320), `gitdir_outside_space` (a `.git` file points outside the space, state.md §12), `auth_failures_high`
 (router: failed authentications above `authFailuresWarnPerWindow`), `app_password_exposed` (an app password was sent
 over plain HTTP and revoked, webdav.md §2), `storage_over_budget` (router: bucket estimate above `storageWarnPercent`
 of `storageBudgetBytes`, details `{limitName: "storageBudgetBytes", percent}`; or the DO's own database,
@@ -262,8 +272,11 @@ Rules:
   `batch-get`, in groups of distinct hashes planned to fit one response (at most `blobBatchMaxCount` hashes and
   `blobBatchMaxBytes` with the framing), at most `uploadConcurrency` requests at a time; larger files use `GET
   /v1/blobs/{sha256}` per chunk. A hash missing from the manifest is absent: the file fails for that pass and is
-  tried again in the next one (D-137). One `batch-get` is one Durable Object request and at most `blobBatchMaxCount`
-  R2 reads, inside the Free plan's limits (config.md §9).
+  tried again with a wait that doubles, and after its fifth failure in a row reported and left to the full rescans (D-137,
+  D-320, state.md §8.1). A `batch-get` the router refuses with `platform_quota_exceeded` (it is a POST, and the
+  day's row budget is spent) ends the device's round, which comes again after `retryAfterMs` (D-320). One
+  `batch-get` is one Durable Object request and at most `blobBatchMaxCount` R2 reads, inside the Free plan's limits
+  (config.md §9).
 
 ## 6. Spaces
 

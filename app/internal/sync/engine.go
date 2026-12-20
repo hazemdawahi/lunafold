@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	gosync "sync"
@@ -16,8 +17,9 @@ import (
 // opTimeout bounds one background router operation; the Storage client retries inside it. A round
 // that failed with a retryable error, ran out of time or lost its caller scans again what it took
 // after the backoff (scanRound); a commit it sends again unchanged keeps its idempotency key, and
-// CR-39 covers one that changed.
-const opTimeout = 2 * time.Minute
+// CR-39 covers one that changed. The puts of an upload are not one operation: see putMissing.
+// (A variable so tests can shorten it.)
+var opTimeout = 2 * time.Minute
 
 // rootPollInterval is how often a missing space root is looked for again.
 const rootPollInterval = 5 * time.Second
@@ -256,6 +258,7 @@ func (e *engine) init() {
 		e.metaDirty = true
 	}
 	e.recs, e.meta = recs, meta
+	e.restoreSkipped()
 	e.feedPos = meta.Applied
 	head := max(meta.Head, meta.Applied)
 	// The welcome's heads stand for the commits that landed while this device was away (state.md
@@ -403,6 +406,9 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 	e.setPulled(false)
 	if err := e.ensureRoot(); err != nil {
 		return err
+	}
+	if kind == stepRescan {
+		e.tryWaitingNow() // the owner's rescan tries what waits after a failed write at once (D-320)
 	}
 	if !e.meta.Materialized {
 		if err := e.materialize(ctx); err != nil {
@@ -618,7 +624,9 @@ func (e *engine) noteResult(err error) {
 	case err == nil:
 		e.backoff, e.hinted, e.pullsOn = 0, false, false
 		e.retryAt = time.Time{}
-		e.setLastError(nil)
+		// A round that was fine while remote versions wait for room on the disk leaves the status
+		// at insufficient_storage: the owner sees why downloads wait (D-320).
+		e.setLastError(e.waitingForSpace())
 	case errors.Is(err, errRootMissing):
 		e.retryAt = e.clock().Now().Add(rootPollInterval)
 		e.pullsOn = false
@@ -683,8 +691,18 @@ func (e *engine) persist() {
 		e.meta.Applied, e.meta.Head = applied, head
 		e.metaDirty = true
 	}
+	if skipped := e.skippedChanges(); !maps.Equal(skipped, e.meta.Skipped) {
+		e.meta.Skipped, e.metaDirty = skipped, true
+	}
 	if len(e.dirtyRecs) == 0 && !e.metaDirty {
 		return
+	}
+	// The folders this round changed go to disk before the records that say so (syncDirs). A
+	// folder that cannot be flushed (a disk that does not take the call) does not stop the save.
+	if e.fs != nil {
+		if err := e.fs.syncDirs(); err != nil {
+			e.log.Warn("flushing changed folders to disk", "err", err)
+		}
 	}
 	out := make(map[string]*record, len(e.dirtyRecs))
 	for p := range e.dirtyRecs {

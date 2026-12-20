@@ -131,10 +131,18 @@ func (s *Sync) load() error {
 	return nil
 }
 
+// diskTrace, when a test sets it, sees in order the device folders save flushes ("syncdir") and the
+// state file it then writes ("save").
+var diskTrace func(op, path string)
+
 func (s *Sync) save() error {
 	data, err := json.Marshal(s.st)
 	if err != nil {
 		return contract.Errorf(contract.CodeInternal, "agent state: %v", err)
+	}
+	s.flushChanged() // what the state is about to say was written must be on disk first
+	if diskTrace != nil {
+		diskTrace("save", s.statePath())
 	}
 	if err := writeAtomic(s.statePath(), data, 0o600); err != nil {
 		return contract.Errorf(contract.CodeInternal, "agent state: %v", err)

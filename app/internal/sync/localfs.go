@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	gosync "sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -70,6 +73,9 @@ type localFS struct {
 	// owner, when set, owns every file, symlink and directory this handle creates (a root machine
 	// runner gives them to the agent user, machine.md §1.2).
 	owner *contract.FileOwner
+	// dirty are the directories whose entries this handle changed since the last syncDirs.
+	dmu   gosync.Mutex
+	dirty map[string]struct{}
 }
 
 // chownNew gives the entry fd, which this handle just created, its owner.
@@ -275,6 +281,9 @@ func (l *localFS) openDir(rel string, create bool) (int, error) {
 				return -1, &os.PathError{Op: "mkdir", Path: next, Err: merr}
 			}
 			created = merr == nil
+			if created {
+				l.changed("mkdir", next)
+			}
 			nfd, err = unix.Openat(fd, seg, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		}
 		if err == nil && created {
@@ -524,7 +533,28 @@ func (l *localFS) replace(pfd int, tmp, rel string, check func(localStat) error,
 		cleanup()
 		return localStat{}, &os.PathError{Op: "rename", Path: rel, Err: err}
 	}
+	l.changed("rename", rel)
 	return statAt(pfd, name)
+}
+
+// fsTrace, when set, sees in order what this package puts on the disk: "rename", "remove" and
+// "mkdir" with the local path they made or removed, "syncdir" with a directory whose entries were
+// flushed, and "save" with each record path of a database save. Tests set it once, before any
+// engine runs.
+var fsTrace func(op, path string)
+
+// changed notes that op made or removed the entry rel: the entries of its directory are not on disk
+// until that directory is flushed (syncDirs).
+func (l *localFS) changed(op, rel string) {
+	if fsTrace != nil {
+		fsTrace(op, rel)
+	}
+	l.dmu.Lock()
+	if l.dirty == nil {
+		l.dirty = map[string]struct{}{}
+	}
+	l.dirty[parentOf(rel)] = struct{}{}
+	l.dmu.Unlock()
 }
 
 // mkdir creates directory rel and its missing parents.
@@ -558,9 +588,13 @@ func (l *localFS) remove(rel string, dir bool) error {
 	if dir {
 		flags = unix.AT_REMOVEDIR
 	}
-	if err := unix.Unlinkat(pfd, baseOf(rel), flags); err != nil && !errors.Is(err, unix.ENOENT) {
+	if err := unix.Unlinkat(pfd, baseOf(rel), flags); err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return nil
+		}
 		return &os.PathError{Op: "remove", Path: rel, Err: err}
 	}
+	l.changed("remove", rel)
 	return nil
 }
 
@@ -584,6 +618,8 @@ func (l *localFS) rename(from, to string) error {
 	if err := renameNoReplace(ffd, baseOf(from), tfd, baseOf(to)); err != nil {
 		return &os.PathError{Op: "rename", Path: from, Err: err}
 	}
+	l.changed("remove", from)
+	l.changed("rename", to)
 	return nil
 }
 
@@ -594,7 +630,33 @@ func (l *localFS) syncDir(rel string) error {
 		return err
 	}
 	defer unix.Close(fd)
-	return unix.Fsync(fd)
+	if err := unix.Fsync(fd); err != nil {
+		return &os.PathError{Op: "fsync", Path: rel, Err: err}
+	}
+	if fsTrace != nil {
+		fsTrace("syncdir", rel)
+	}
+	return nil
+}
+
+// syncDirs flushes the entries of every directory this handle changed since the last call
+// (state.md §5.4, D-323). A file is forced to disk before its rename, but the rename itself, a
+// removal and a new directory are on disk only once their directory is: a record saved before that
+// can survive a power cut that the rename does not, and the next scan then takes the old file for
+// a local change, or the missing one for a local delete. It returns the first failure; a directory
+// that is gone needs none (its own removal marked its parent).
+func (l *localFS) syncDirs() error {
+	l.dmu.Lock()
+	dirs := l.dirty
+	l.dirty = nil
+	l.dmu.Unlock()
+	var first error
+	for _, rel := range slices.Sorted(maps.Keys(dirs)) {
+		if err := l.syncDir(rel); err != nil && !isNotExist(err) && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // readDirNames lists a directory fd's entry names. It reads through a new open of "." so the

@@ -5,10 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -91,6 +94,104 @@ func TestLastSyncAtComesFromTheSyncReport(t *testing.T) {
 	}
 	if at, ok := c.LastSyncAt(s)[space.SpaceID]; !ok || at < before {
 		t.Fatalf("lastSyncAt %d %v", at, ok)
+	}
+}
+
+// lockedBuffer is a log file several goroutines write.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) lines() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Split(l.b.String(), "\n")
+}
+
+// Reliability audit, gap 47 (D-324): what the file sync and the agent state sync log reaches the
+// daemon's log, marked with their component. The router refuses every request: the file sync's
+// round fails (no welcome) and the agent state sync's pass fails at its first read. Before, the
+// syncer wrote to a discard handler, the agent state sync had no logger, and a bug report held
+// nothing from either.
+func TestSyncErrorsReachTheDaemonLog(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(contract.ErrorResponse{Error: contract.ErrorBody{Code: contract.CodeForbidden, Message: "refused"}})
+	}))
+	defer srv.Close()
+	var out lockedBuffer
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := filepath.Join(home, "proj")
+	if err := os.Mkdir(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	space := contract.LocalSpace{SpaceID: "spc_1", Path: proj, Name: "proj"}
+	// The agent CLI is a path with nothing behind it.
+	n, err := node.New(node.Config{Role: contract.DeviceLaptop, Version: "0.0.0-test", RouterURL: srv.URL, DeviceID: "dev_a",
+		Token:    func(context.Context) (string, error) { return "lfd_FAKE-token-for-tests", nil },
+		StateDir: filepath.Join(home, ".lunafold", "state"), AgentLogDir: filepath.Join(home, "logs"),
+		Executable: filepath.Join(home, "no-claude-here"), ConfigDir: filepath.Join(home, ".claude"),
+		Profile: contract.PathProfile{Home: home, Spaces: map[string]string{space.SpaceID: proj}, TmpRoot: filepath.Join(home, "tmp"),
+			ClaudeConfigDir: filepath.Join(home, ".claude"), UID: 501},
+		Spaces:     func() []contract.LocalSpace { return []contract.LocalSpace{space} },
+		Components: components(), Logger: slog.New(slog.NewTextHandler(&out, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := n.StartSync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		stop, done := context.WithTimeout(context.Background(), 20*time.Second)
+		defer done()
+		_ = n.Syncer.Stop(stop)
+		if ended := n.Agent.Stopped(); ended != nil {
+			select {
+			case <-ended:
+			case <-stop.Done():
+			}
+		}
+	})
+	logged := func(component string, more ...string) bool {
+	next:
+		for _, line := range out.lines() {
+			if !strings.Contains(line, "component="+component) {
+				continue
+			}
+			for _, m := range more {
+				if !strings.Contains(line, m) {
+					continue next
+				}
+			}
+			return true
+		}
+		return false
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !logged("sync", "namespace=spc_1", "sync round failed") || !logged("agentstate", "agent state sync failed", "code=forbidden") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the daemon log lacks the failed round of the file sync or the failed pass of the agent state sync:\n%s",
+				strings.Join(out.lines(), "\n"))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, line := range out.lines() {
+		if strings.Contains(line, home) {
+			t.Fatalf("a line of the daemon log names a path of this device: %s", line)
+		}
 	}
 }
 

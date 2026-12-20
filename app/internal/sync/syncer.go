@@ -21,7 +21,7 @@ type Options struct {
 	UploadConcurrency int
 	// NoWatcher disables FSEvents/inotify (scans then come from Rescan, Flush and the interval).
 	NoWatcher bool
-	// Logger receives sync logs (paths and codes, never file contents or tokens).
+	// Logger receives sync logs (paths and codes, never file contents or tokens); nil: SyncDeps.Logger.
 	Logger *slog.Logger
 }
 
@@ -103,6 +103,9 @@ func NewWithOptions(deps contract.SyncDeps, opts Options) (*Syncer, error) {
 	}
 	if deps.Clock == nil {
 		deps.Clock = contract.SystemClock
+	}
+	if opts.Logger == nil {
+		opts.Logger = deps.Logger // the daemon's log (D-324); with neither, the lines are discarded
 	}
 	opts = opts.withOverrides(deps.Overrides).withDefaults()
 	s := &Syncer{deps: deps, opts: opts, log: opts.Logger, engines: map[string]*engine{}, born: time.Now()}
