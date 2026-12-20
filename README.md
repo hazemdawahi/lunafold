@@ -127,21 +127,6 @@ of run time or $25 of API spending.
 2.1.327+, with a Cloudflare account with R2. It is not on npm, so there is no one-command install until the beta.
 To work on Lunafold itself, clone the repository and run `make test`. It builds and tests every part.
 
-## The phone page
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/router/web/screenshots/dark-02-sessions.png">
-    <img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/router/web/screenshots/light-02-sessions.png" width="260" alt="The phone page's session list: three sessions wait for an answer, each marked laptop or cloud">
-  </picture>
-  &nbsp;
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/router/web/screenshots/dark-03-chat-permission.png">
-    <img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/router/web/screenshots/light-03-chat-permission.png" width="260" alt="A session on the cloud machine asks to run go test, with Allow, Always allow and Reject">
-  </picture>
-</p>
-<p align="center"><sub>The phone page of the early version, shown with sample data. The beta brings a new design for phones and laptops.</sub></p>
-
 ## License
 
 Apache 2.0. Open source and free to run on your own accounts and machines.
