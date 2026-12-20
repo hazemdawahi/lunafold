@@ -12,6 +12,27 @@
   window.addEventListener('resize', progress);
   progress();
 
+  // The setup box: pick a machine, see its one command, copy it.
+  var tabs = document.querySelectorAll('.qs-tab');
+  var panels = document.querySelectorAll('.qs-panel');
+  tabs.forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      tabs.forEach(function (t) { t.classList.toggle('on', t === tab); });
+      panels.forEach(function (p) { p.hidden = p.getAttribute('data-panel') !== tab.getAttribute('data-tab'); });
+    });
+  });
+  var copy = document.querySelector('.qs-copy');
+  if (copy && navigator.clipboard) {
+    copy.addEventListener('click', function () {
+      var open = document.querySelector('.qs-panel:not([hidden]) code');
+      if (!open) return;
+      navigator.clipboard.writeText(open.textContent).then(function () {
+        copy.textContent = 'copied';
+        setTimeout(function () { copy.textContent = 'copy'; }, 1400);
+      });
+    });
+  }
+
   var items = document.querySelectorAll('.reveal');
   var steps = document.querySelectorAll('.story-steps > li');
   var stage = document.querySelector('.stage');

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lunafold: one Claude Code workspace on every machine you own</title>
   <meta name="description" content="Lunafold keeps one Claude Code workspace in sync across your computers and your own servers. Close your laptop and Claude keeps working. Open source.">
-  <meta name="theme-color" content="#0c0919">
+  <meta name="theme-color" content="#07060b">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Lunafold: one workspace. Every machine you own.">
   <meta property="og:description" content="One Claude Code workspace on every machine you own: laptop, desktop, servers and phone. Close the lid and Claude keeps working. Open source.">
@@ -16,16 +16,17 @@
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/GeistPixel-Circle.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/GeistPixel-Square.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/styles.css">
   <script src="/script.js" defer></script>
 </head>
 <body>
-  <div class="sky" aria-hidden="true"></div>
   <div class="progress" aria-hidden="true"></div>
 
   <header class="nav">
-    <div class="container nav-row">
+    <div class="wrap nav-row">
       <a class="brand" href="/" aria-label="Lunafold home">
         <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
           <path fill="#5a3ccc" d="M4 14a6 6 0 0 1 6-6h12.6a4 4 0 0 1 3.1 1.5L29 14h25a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
@@ -34,37 +35,46 @@
           <path fill="#f2c14e" d="M35.09 26.65A12.5 12.5 0 1 0 48.81 43.11A10.8 10.8 0 0 1 35.09 26.65Z"/>
           <path fill="#fff4cf" d="M18.5 28Q18.5 33 23.5 33Q18.5 33 18.5 38Q18.5 33 13.5 33Q18.5 33 18.5 28Z"/>
         </svg>
-        <span class="brand-name">luna<span>fold</span></span>
+        <span class="brand-name">lunafold</span>
       </a>
       <nav class="nav-links" aria-label="Sections">
-        <a href="#product">How it works</a>
-        <a href="#setup">Setup</a>
-        <a href="#faq">FAQ</a>
+        <a href="#handoff">the handoff</a>
+        <a href="#setup">setup</a>
+        <a href="#product">how it works</a>
+        <a href="#faq">faq</a>
       </nav>
-      <a class="btn btn-ghost btn-small" href="https://github.com/hazemdawahi/lunafold">
-        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-        GitHub
-      </a>
+      <a class="btn btn-primary btn-small" href="https://github.com/hazemdawahi/lunafold">star on github <span aria-hidden="true">&rarr;</span></a>
     </div>
   </header>
 
   <main>
-    <!-- Hero: the handoff, animated -->
-    <section class="hero">
-      <div class="container hero-copy">
-        <p class="pill"><span class="dot"></span>Public beta planned for early 2027</p>
-        <h1>One workspace.<br><span class="grad">Every machine you own.</span></h1>
-        <p class="lead">Lunafold keeps your Claude Code folder, conversation and context in sync across your laptop, your desktop, your servers and your phone. Close the lid, and Claude keeps working on the machine you choose.</p>
-        <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/hazemdawahi/lunafold">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-            Star on GitHub
-          </a>
-          <a class="btn btn-ghost" href="#product">See how it works</a>
+    <!-- Hero -->
+    <section class="band hero">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="meta"><i class="sq"></i>open source, apache 2.0 <span>/</span> public beta early 2027</p>
+          <h1>One workspace.<br>Every machine <span class="hl">you own.</span></h1>
+          <p class="lead">Lunafold keeps your Claude Code folder, conversation and context in sync across your laptop, your desktop, your servers and your phone. Close the lid, and Claude keeps working on the machine you choose.</p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/hazemdawahi/lunafold">star on github <span aria-hidden="true">&rarr;</span></a>
+            <a class="btn btn-ghost" href="#handoff">see it move <span aria-hidden="true">&rarr;</span></a>
+          </div>
+          <p class="os">mac <span>/</span> linux <span>/</span> windows <span>/</span> any server with docker</p>
+        </div>
+        <div class="art-moon" aria-hidden="true">
+          <i class="dots d1"></i>
+          <i class="dots d2"></i>
+          <div class="moon"><i></i></div>
+          <span class="art-cap">fig. 00 / luna</span>
         </div>
       </div>
+    </section>
 
-      <div class="container">
+    <!-- 00: the handoff, animated -->
+    <section id="handoff" class="band">
+      <div class="wrap pad">
+        <p class="label">00 / the handoff</p>
+        <h2>Close the lid.<br><span class="block">Claude keeps working.</span></h2>
         <div class="scene" role="img" aria-label="Animation: you work on your Mac and close the lid. The session moves to your server and keeps running there, then moves back when you open the lid.">
           <div class="dev dev-mac">
             <div class="laptop">
@@ -84,7 +94,7 @@
               <div class="closed"></div>
               <div class="base"></div>
             </div>
-            <p class="dev-label"><span class="lamp lamp-mac"></span>Your Mac</p>
+            <p class="dev-label"><span class="lamp lamp-mac"></span>your computer</p>
           </div>
 
           <div class="link">
@@ -109,228 +119,237 @@
                 <p class="s s3"><em></em>Pushed to origin/main</p>
               </div>
               <div class="server-state">
-                <span class="st st-idle">Standing by</span>
-                <span class="st st-busy">Claude is working here</span>
+                <span class="st st-idle">standing by</span>
+                <span class="st st-busy">claude is working here</span>
               </div>
             </div>
-            <p class="dev-label"><span class="lamp lamp-server"></span>Your server</p>
+            <p class="dev-label"><span class="lamp lamp-server"></span>your server</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- One task across every device: the picture stays in place and changes while the steps scroll past -->
-    <section id="product" class="section">
-      <div class="container center reveal">
-        <p class="eyebrow">How it works</p>
-        <h2>The same context on every device</h2>
-        <p class="section-lead">Scroll to follow one task across a laptop, a second computer, a server and a phone.</p>
-      </div>
-      <div class="container story">
-        <ol class="story-steps">
-          <li data-step="1" class="on">
-            <span class="step-n">1</span>
-            <h3>Start on your laptop</h3>
-            <p>Link a folder and use Claude Code as you do today. From then on your computers, your servers and your phone all open that one workspace.</p>
-          </li>
-          <li data-step="2">
-            <span class="step-n">2</span>
-            <h3>Continue on another computer</h3>
-            <p>Add another Mac, Linux PC or Windows PC and download the folder there. It is a normal folder that stays in sync both ways, like a synced drive, and Claude still knows everything it knew.</p>
-          </li>
-          <li data-step="3">
-            <span class="step-n">3</span>
-            <h3>Pick a server for the heavy work</h3>
-            <p>Connect any Linux machine with Docker, small or huge, with or without a GPU, with one line. Keep several connected, choose one per task, and pause or shut one down when you're done. Claude can install what your project needs there.</p>
-            <p class="note">Lunafold never rents, resizes or deletes a machine.</p>
-          </li>
-          <li data-step="4">
-            <span class="step-n">4</span>
-            <h3>Check in from your phone</h3>
-            <p>Open the workspace in any browser. Replies appear as Claude writes them, and one tap approves or denies a command.</p>
-          </li>
-          <li data-step="5">
-            <span class="step-n">5</span>
-            <h3>Come back with nothing lost</h3>
-            <p>Switch the session back to any computer. If two sides changed a file, both versions are kept, and every file can be restored for 30 days.</p>
-            <a class="text-link" href="https://github.com/hazemdawahi/lunafold/blob/main/docs/chaos/REPORT.md">See how we tested it by breaking it</a>
-          </li>
-        </ol>
-
-        <div class="stage" data-step="1" aria-hidden="true">
-          <!-- 1: every device around one workspace -->
-          <div class="pane pane-1" data-pane="1">
-            <div class="hub" data-step="1">
-              <svg class="wires" viewBox="0 0 100 80" preserveAspectRatio="none">
-                <line class="w w-laptop" x1="50" y1="38" x2="14" y2="16"/>
-                <line class="w w-desktop" x1="50" y1="38" x2="14" y2="62"/>
-                <line class="w w-server" x1="50" y1="38" x2="86" y2="16"/>
-                <line class="w w-gpu" x1="50" y1="38" x2="86" y2="62"/>
-                <line class="w w-phone" x1="50" y1="38" x2="50" y2="72"/>
-              </svg>
-              <div class="core">
-                <svg viewBox="0 0 64 64" width="34" height="34">
-                  <path fill="#5a3ccc" d="M4 14a6 6 0 0 1 6-6h12.6a4 4 0 0 1 3.1 1.5L29 14h25a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
-                  <path fill="#6b4bd8" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V50a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
-                  <path fill="#f2c14e" d="M35.09 26.65A12.5 12.5 0 1 0 48.81 43.11A10.8 10.8 0 0 1 35.09 26.65Z"/>
-                </svg>
-                <b>Your workspace</b>
-                <ul>
-                  <li>the folder</li>
-                  <li>the conversation</li>
-                  <li>CLAUDE.md and memory</li>
-                  <li>skills and plugins</li>
-                </ul>
-              </div>
-              <div class="node n-laptop">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
-                <span>Mac</span>
-              </div>
-              <div class="node n-desktop">
-                <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
-                <span>Windows PC</span>
-              </div>
-              <div class="node n-server">
-                <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
-                <span>Servers</span>
-              </div>
-              <div class="node n-gpu">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
-                <span>Linux PC</span>
-              </div>
-              <div class="node n-phone">
-                <svg class="icon" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
-                <span>Phone</span>
-              </div>
-              <div class="marker">
-                <svg viewBox="0 0 24 24" width="12" height="12"><path fill="currentColor" d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-                Claude
-              </div>
-            </div>
-          </div>
-
-          <!-- 2: the folder on two computers -->
-          <div class="pane pane-2" data-pane="2">
-            <div class="duo">
-              <div class="pc-wrap">
-                <div class="pc">
-                  <div class="pc-head"><span class="fold"></span>shop<small>MacBook Pro</small></div>
-                  <ul class="files">
-                    <li class="dir">src/</li>
-                    <li class="fa-edit">cart.ts</li>
-                    <li>checkout.test.ts</li>
-                    <li class="fa-new">notes.md</li>
-                  </ul>
-                </div>
-                <div class="pc-base"></div>
-              </div>
-              <div class="duo-link"><span class="pkt pkt-a"></span><span class="pkt pkt-b"></span></div>
-              <div class="pc-wrap">
-                <div class="pc">
-                  <div class="pc-head"><span class="fold"></span>shop<small>Linux PC</small></div>
-                  <ul class="files">
-                    <li class="dir g1">src/</li>
-                    <li class="g2 fb-edit">cart.ts</li>
-                    <li class="g3">checkout.test.ts</li>
-                    <li class="fb-new">notes.md</li>
-                  </ul>
-                </div>
-                <div class="pc-base"></div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 3: several machines, pick one, pause it, shut it down -->
-          <div class="pane pane-3" data-pane="3">
-            <div class="panel">
-              <div class="panel-head">Your machines<span>pick one per task</span></div>
-              <div class="mach">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
-                <div><b>MacBook Pro</b><small>this Mac</small></div>
-                <span class="tag">ready</span>
-              </div>
-              <div class="mach mach-on">
-                <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
-                <div><b>build-box</b><small>Linux, 16 CPU, 64 GB</small></div>
-                <span class="tag tag-run">running Claude</span>
-              </div>
-              <div class="mach">
-                <svg class="icon" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>
-                <div><b>big-box</b><small>Linux, 64 CPU, NVIDIA GPU</small></div>
-                <span class="tag-swap"><span class="tag tag-pause">paused</span><span class="tag tag-ok">ready</span></span>
-              </div>
-              <div class="ctl"><span class="mini">Use</span><span class="mini mini-press">Resume</span><span class="mini">Shut down</span></div>
-              <div class="cmd"><span class="dollar">$</span><span class="cmd-text">lunafold add ubuntu@big-box</span></div>
-            </div>
-          </div>
-
-          <!-- 4: the phone -->
-          <div class="pane pane-4" data-pane="4">
-            <div class="bigphone">
-              <div class="bp-top"><span class="bp-title">shop</span><span class="chip chip-cloud">on build-box</span></div>
-              <div class="bp-msg bp-user">ship it when the checks are green</div>
-              <div class="bp-msg bp-ai">
-                <span class="type type1">Every check is green.</span>
-                <span class="type type2">I need your OK to push.</span>
-              </div>
-              <div class="ask">
-                <p><strong>Needs you</strong><br>Allow <code>git push</code>?</p>
-                <div class="ask-row"><span class="mini mini-yes">Allow once</span><span class="mini">Deny</span></div>
-              </div>
-              <div class="bp-compose">Message Claude<span>&uarr;</span></div>
-            </div>
-          </div>
-
-          <!-- 5: nothing lost -->
-          <div class="pane pane-5" data-pane="5">
-            <div class="panel file-card">
-              <div class="panel-head"><b>cart.ts</b><span>3 versions today</span></div>
-              <ol class="versions">
-                <li><i class="v-mac"></i><time>10:02</time>edited on your Mac</li>
-                <li><i class="v-srv"></i><time>10:14</time>edited by Claude on build-box</li>
-                <li class="v-both"><i></i><time>10:20</time>changed on both sides: both kept</li>
-              </ol>
-              <div class="file-foot"><span class="mini mini-yes">Restore a version</span><span class="keep">kept for 30 days</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Setup -->
-    <section id="setup" class="section">
-      <div class="container row">
-        <div class="row-art reveal">
-          <div class="window setup" aria-hidden="true">
-            <div class="window-bar"><i></i><i></i><i></i><span>setup</span></div>
-            <div class="window-body">
-              <p class="prompt"><b>$</b>npx lunafold init</p>
-              <p class="ok o1">Cloudflare account connected</p>
-              <p class="ok o2">Server ubuntu@build-box connected</p>
-              <p class="ok o3">Folder ~/projects/shop linked</p>
-              <p class="ok o4">Scan the code to open it on your phone</p>
-            </div>
-          </div>
-        </div>
-        <div class="row-copy reveal">
-          <p class="eyebrow">Setup</p>
-          <h2>One command, a few questions</h2>
+    <!-- 01: setup -->
+    <section id="setup" class="band">
+      <div class="wrap pad split">
+        <div class="split-copy reveal">
+          <p class="label">01 / setup</p>
+          <h2>One command per machine.</h2>
           <p class="section-lead">Setup checks everything before it creates anything, then walks you through your first handoff.</p>
-          <ul class="ticks stagger">
-            <li>Run it on your Mac and sign in to Cloudflare</li>
-            <li>Give it your server's address, or paste one line on the server</li>
-            <li>Scan a code with your phone</li>
-          </ul>
-          <p class="note">Setup as planned for the public beta.</p>
+          <p class="note">Commands as planned for the public beta.</p>
+        </div>
+        <div class="qs reveal">
+          <div class="qs-tabs" role="tablist">
+            <button class="qs-tab on" type="button" role="tab" data-tab="first">first computer</button>
+            <button class="qs-tab" type="button" role="tab" data-tab="join">another computer</button>
+            <button class="qs-tab" type="button" role="tab" data-tab="server">a server</button>
+            <button class="qs-copy" type="button">copy</button>
+          </div>
+          <div class="qs-panel" data-panel="first">
+            <pre><b>&gt;</b> <code>npx lunafold init</code></pre>
+            <p>Signs in to Cloudflare, links your folder, and ends with a code to scan with your phone.</p>
+          </div>
+          <div class="qs-panel" data-panel="join" hidden>
+            <pre><b>&gt;</b> <code>npx lunafold join</code></pre>
+            <p>Run it on a Mac, a Linux PC or a Windows PC through WSL2, approve it on your phone, and download the folder.</p>
+          </div>
+          <div class="qs-panel" data-panel="server" hidden>
+            <pre><b>&gt;</b> <code>lunafold add user@your-server</code></pre>
+            <p>Any Linux machine with Docker, small or huge, with or without a GPU. It connects out, so you open no ports.</p>
+          </div>
         </div>
       </div>
     </section>
 
-    <section id="faq" class="section">
-      <div class="container narrow reveal">
-        <p class="eyebrow">FAQ</p>
-        <h2>Questions people ask first</h2>
-        <div class="faq">
+    <!-- 02: one context on every device; the picture stays in place while the steps scroll past -->
+    <section id="product" class="band">
+      <div class="wrap pad">
+        <div class="reveal">
+          <p class="label">02 / one context</p>
+          <h2>Change the machine.<br><span class="block">Keep the context.</span></h2>
+          <p class="section-lead">Scroll to follow one task across a laptop, a second computer, a server and a phone.</p>
+        </div>
+        <div class="story">
+          <ol class="story-steps">
+            <li data-step="1" class="on">
+              <span class="step-n">1</span>
+              <h3>Start on your laptop</h3>
+              <p>Link a folder and use Claude Code as you do today. From then on your computers, your servers and your phone all open that one workspace.</p>
+            </li>
+            <li data-step="2">
+              <span class="step-n">2</span>
+              <h3>Continue on another computer</h3>
+              <p>Add another Mac, Linux PC or Windows PC and download the folder there. It is a normal folder that stays in sync both ways, like a synced drive, and Claude still knows everything it knew.</p>
+            </li>
+            <li data-step="3">
+              <span class="step-n">3</span>
+              <h3>Pick a server for the heavy work</h3>
+              <p>Keep several machines connected, choose one per task, and pause or shut one down when you're done. Claude can install what your project needs there.</p>
+              <p class="note">Lunafold never rents, resizes or deletes a machine.</p>
+            </li>
+            <li data-step="4">
+              <span class="step-n">4</span>
+              <h3>Check in from your phone</h3>
+              <p>Open the workspace in any browser. Replies appear as Claude writes them, and one tap approves or denies a command.</p>
+            </li>
+            <li data-step="5">
+              <span class="step-n">5</span>
+              <h3>Come back with nothing lost</h3>
+              <p>Switch the session back to any computer. If two sides changed a file, both versions are kept, and every file can be restored for 30 days.</p>
+              <a class="text-link" href="https://github.com/hazemdawahi/lunafold/blob/main/docs/chaos/REPORT.md">see how we tested it by breaking it &rarr;</a>
+            </li>
+          </ol>
+
+          <div class="stage" data-step="1" aria-hidden="true">
+            <!-- 1: every device around one workspace -->
+            <div class="pane pane-1" data-pane="1">
+              <div class="hub" data-step="1">
+                <svg class="wires" viewBox="0 0 100 80" preserveAspectRatio="none">
+                  <line class="w w-laptop" x1="50" y1="38" x2="14" y2="16"/>
+                  <line class="w w-desktop" x1="50" y1="38" x2="14" y2="62"/>
+                  <line class="w w-server" x1="50" y1="38" x2="86" y2="16"/>
+                  <line class="w w-gpu" x1="50" y1="38" x2="86" y2="62"/>
+                  <line class="w w-phone" x1="50" y1="38" x2="50" y2="72"/>
+                </svg>
+                <div class="core">
+                  <svg viewBox="0 0 64 64" width="34" height="34">
+                    <path fill="#5a3ccc" d="M4 14a6 6 0 0 1 6-6h12.6a4 4 0 0 1 3.1 1.5L29 14h25a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
+                    <path fill="#6b4bd8" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V50a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
+                    <path fill="#f2c14e" d="M35.09 26.65A12.5 12.5 0 1 0 48.81 43.11A10.8 10.8 0 0 1 35.09 26.65Z"/>
+                  </svg>
+                  <b>your workspace</b>
+                  <ul>
+                    <li>the folder</li>
+                    <li>the conversation</li>
+                    <li>CLAUDE.md and memory</li>
+                    <li>skills and plugins</li>
+                  </ul>
+                </div>
+                <div class="node n-laptop">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
+                  <span>mac</span>
+                </div>
+                <div class="node n-desktop">
+                  <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+                  <span>windows pc</span>
+                </div>
+                <div class="node n-server">
+                  <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
+                  <span>servers</span>
+                </div>
+                <div class="node n-gpu">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
+                  <span>linux pc</span>
+                </div>
+                <div class="node n-phone">
+                  <svg class="icon" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
+                  <span>phone</span>
+                </div>
+                <div class="marker">
+                  <svg viewBox="0 0 24 24" width="12" height="12"><path fill="currentColor" d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                  claude
+                </div>
+              </div>
+            </div>
+
+            <!-- 2: the folder on two computers -->
+            <div class="pane pane-2" data-pane="2">
+              <div class="duo">
+                <div class="pc-wrap">
+                  <div class="pc">
+                    <div class="pc-head"><span class="fold"></span>shop<small>MacBook Pro</small></div>
+                    <ul class="files">
+                      <li class="dir">src/</li>
+                      <li class="fa-edit">cart.ts</li>
+                      <li>checkout.test.ts</li>
+                      <li class="fa-new">notes.md</li>
+                    </ul>
+                  </div>
+                  <div class="pc-base"></div>
+                </div>
+                <div class="duo-link"><span class="pkt pkt-a"></span><span class="pkt pkt-b"></span></div>
+                <div class="pc-wrap">
+                  <div class="pc">
+                    <div class="pc-head"><span class="fold"></span>shop<small>Linux PC</small></div>
+                    <ul class="files">
+                      <li class="dir g1">src/</li>
+                      <li class="g2 fb-edit">cart.ts</li>
+                      <li class="g3">checkout.test.ts</li>
+                      <li class="fb-new">notes.md</li>
+                    </ul>
+                  </div>
+                  <div class="pc-base"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3: several machines, pick one, pause it, shut it down -->
+            <div class="pane pane-3" data-pane="3">
+              <div class="panel">
+                <div class="panel-head">your machines<span>pick one per task</span></div>
+                <div class="mach">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
+                  <div><b>MacBook Pro</b><small>this computer</small></div>
+                  <span class="tag">ready</span>
+                </div>
+                <div class="mach mach-on">
+                  <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
+                  <div><b>build-box</b><small>Linux, 16 CPU, 64 GB</small></div>
+                  <span class="tag tag-run">running claude</span>
+                </div>
+                <div class="mach">
+                  <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
+                  <div><b>big-box</b><small>Linux, 64 CPU, NVIDIA GPU</small></div>
+                  <span class="tag-swap"><span class="tag tag-pause">paused</span><span class="tag tag-ok">ready</span></span>
+                </div>
+                <div class="ctl"><span class="mini">use</span><span class="mini mini-press">resume</span><span class="mini">shut down</span></div>
+                <div class="cmd"><span class="dollar">$</span><span class="cmd-text">lunafold add ubuntu@big-box</span></div>
+              </div>
+            </div>
+
+            <!-- 4: the phone -->
+            <div class="pane pane-4" data-pane="4">
+              <div class="bigphone">
+                <div class="bp-top"><span class="bp-title">shop</span><span class="chip chip-cloud">on build-box</span></div>
+                <div class="bp-msg bp-user">ship it when the checks are green</div>
+                <div class="bp-msg bp-ai">
+                  <span class="type type1">Every check is green.</span>
+                  <span class="type type2">I need your OK to push.</span>
+                </div>
+                <div class="ask">
+                  <p><strong>Needs you</strong><br>Allow <code>git push</code>?</p>
+                  <div class="ask-row"><span class="mini mini-yes">Allow once</span><span class="mini">Deny</span></div>
+                </div>
+                <div class="bp-compose">Message Claude<span>&uarr;</span></div>
+              </div>
+            </div>
+
+            <!-- 5: nothing lost -->
+            <div class="pane pane-5" data-pane="5">
+              <div class="panel file-card">
+                <div class="panel-head"><b>cart.ts</b><span>3 versions today</span></div>
+                <ol class="versions">
+                  <li><i class="v-mac"></i><time>10:02</time>edited on your Mac</li>
+                  <li><i class="v-srv"></i><time>10:14</time>edited by Claude on build-box</li>
+                  <li class="v-both"><i></i><time>10:20</time>changed on both sides: both kept</li>
+                </ol>
+                <div class="file-foot"><span class="mini mini-yes">Restore a version</span><span class="keep">kept for 30 days</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03: faq -->
+    <section id="faq" class="band">
+      <div class="wrap pad split faq-split">
+        <div class="split-copy reveal">
+          <p class="label">03 / faq</p>
+          <h2>FAQ</h2>
+          <p class="section-lead">Still have a question? <a class="under" href="https://github.com/hazemdawahi/lunafold/issues">Open an issue</a>.</p>
+        </div>
+        <div class="faq reveal">
           <details>
             <summary>How is this different from SSH or tmux?</summary>
             <p>Those keep the work on one machine. Lunafold moves the session itself, with its files and context, so the machine you started on can be off.</p>
@@ -367,30 +386,27 @@
       </div>
     </section>
 
-    <section class="section section-tight">
-      <div class="container">
-        <div class="final reveal">
-          <h2>Bring your own compute</h2>
-          <p>Lunafold is open source and runs on your accounts and your machines. Star the repository to hear about the public beta first.</p>
-          <a class="btn btn-primary" href="https://github.com/hazemdawahi/lunafold">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-            Star on GitHub
-          </a>
-        </div>
+    <!-- Closing banner -->
+    <section class="band banner">
+      <div class="banner-art" aria-hidden="true"><i class="dots b1"></i><i class="dots b2"></i><i class="dots b3"></i></div>
+      <div class="wrap banner-row">
+        <p class="banner-line">Bring your own compute.</p>
+        <a class="btn btn-primary" href="https://github.com/hazemdawahi/lunafold">star on github <span aria-hidden="true">&rarr;</span></a>
       </div>
     </section>
   </main>
 
   <footer class="footer">
-    <div class="container footer-row">
-      <p class="brand-name small">luna<span>fold</span></p>
+    <div class="wrap footer-row">
+      <p class="brand-name">lunafold</p>
       <nav aria-label="Footer">
-        <a href="https://github.com/hazemdawahi/lunafold">GitHub</a>
-        <a href="https://github.com/hazemdawahi/lunafold/blob/main/LICENSE">License</a>
+        <a href="https://github.com/hazemdawahi/lunafold">github</a>
+        <a href="https://github.com/hazemdawahi/lunafold/blob/main/LICENSE">license</a>
+        <a href="https://github.com/hazemdawahi/lunafold/blob/main/docs/LAUNCH.md">plan</a>
       </nav>
     </div>
-    <div class="container">
-      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.</p>
+    <div class="wrap">
+      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic. Headings are set in Geist Pixel, under the SIL Open Font License.</p>
     </div>
   </footer>
 </body>
