@@ -18,8 +18,8 @@ servers and your phone. Close the lid and Claude keeps working on the machine yo
 or sit down at another computer, and everything is there.
 
 > **Status.** Lunafold is being built in the open for a public beta planned for early 2027. The code on `main` is
-> an early version for Macs (0.1.3) and is not on npm yet. Parts marked **beta** are planned for that beta and are
-> not in the early version.
+> an early version for Macs (0.1.3). On npm, `lunafold` only holds the name for now. Parts marked **beta** are
+> planned for that beta and are not in the early version.
 
 <!-- Demo video (docs/PLAN.md "Launch"): put its https://github.com/user-attachments/assets/<id> link on its own line
 here, and under it:
@@ -28,7 +28,8 @@ here, and under it:
 
 ## Quick start
 
-One command per machine. These are the commands of the public beta.
+One command per machine. These are the commands of the public beta. Until then `npx lunafold` prints a short
+notice and changes nothing.
 
 ```sh
 # on your first computer: signs in to Cloudflare, links your folder,
@@ -123,7 +124,8 @@ Cloudflare, whose free plan covers typical use. By default, sessions on a server
 of run time or $25 of API spending.
 
 **Can I use it today?** The early version runs on a Mac with macOS 13 or later, Node.js 22.19+ and Claude Code
-2.1.327+, with a Cloudflare account with R2. It is not on npm, so there is no one-command install until the beta.
+2.1.327+, with a Cloudflare account with R2. The package on npm only holds the name, so there is no one-command
+install until the beta.
 To work on Lunafold itself, clone the repository and run `make test`. It builds and tests every part.
 
 ## License

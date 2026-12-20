@@ -4,20 +4,91 @@ A pushed tag `v<version>` runs [release.yml](../.github/workflows/release.yml): 
 GitHub Release `v<version>`, which also carries the npm package CI built, `lunafold-<version>.tgz`. The package holds
 README.md and LICENSE as they are at the tag, and npm shows that README until the next version. The npm publish job
 runs only when the repository variable `NPM_TRUSTED_PUBLISHING` is `true`. npm sets up trusted publishing only for a
-package that exists, so the first version is published by hand.
+package that exists. The package exists since December 20, 2026 (UTC): version 0.0.1 holds the name.
 
-## First release: 0.1.3
+## The name on npm: 0.0.1
+
+The owner published `lunafold@0.0.1` by hand from his npm account (`hazemdawahi`), with his sign-in and his second
+factor. It holds the name so that nobody else can take it before the public beta. Its command prints a short notice
+that the beta is planned for early 2027. It installs nothing and changes nothing. `--version`, `--help` and no
+arguments exit with 0; any real command, such as `init`, prints the notice and exits with 1, because it did not run.
+
+0.1.3 was not published in its place: its setup still creates a machine at Fly.io by default, which the owner dropped
+on December 19, and its test with real accounts (step 7 below) was never run.
+
+What this changes below: the name can no longer be taken, and the first real version can go out through the release
+run ("Before the next release") instead of by hand.
+
+<details>
+<summary>The two files of 0.0.1, to build it again (it also carried a short README and the LICENSE)</summary>
+
+`package.json`:
+
+```json
+{
+  "name": "lunafold",
+  "version": "0.0.1",
+  "description": "One workspace. Every machine you own. This version only holds the name: the public beta is planned for early 2027.",
+  "license": "Apache-2.0",
+  "homepage": "https://lunafold-snowy.vercel.app",
+  "repository": { "type": "git", "url": "git+https://github.com/hazemdawahi/lunafold.git" },
+  "bugs": { "url": "https://github.com/hazemdawahi/lunafold/issues" },
+  "keywords": ["claude-code", "sync", "handoff", "workspace", "remote-development"],
+  "bin": { "lunafold": "bin/lunafold.js" },
+  "files": ["bin", "README.md", "LICENSE"],
+  "engines": { "node": ">=18" }
+}
+```
+
+`bin/lunafold.js`:
+
+```js
+#!/usr/bin/env node
+'use strict';
+
+// This version of the package only holds the name "lunafold" on npm until the public beta.
+// It installs nothing, reads nothing and changes nothing on your computer.
+
+const version = require('../package.json').version;
+const args = process.argv.slice(2);
+
+if (args[0] === '--version' || args[0] === '-v' || args[0] === 'version') {
+  console.log(version);
+  process.exit(0);
+}
+
+console.log([
+  '',
+  '  Lunafold: one workspace, every machine you own.',
+  '',
+  '  This version only holds the name on npm. Nothing was installed or changed.',
+  '  The public beta is planned for early 2027.',
+  '',
+  '  Follow it, or try the early version for Macs:',
+  '  https://github.com/hazemdawahi/lunafold',
+  '',
+].join('\n'));
+
+// Asking for help or nothing at all is fine. Any real command did not run, so say so with the exit code.
+const asksNothing = args.length === 0 || args[0] === '--help' || args[0] === '-h' || args[0] === 'help';
+process.exit(asksNothing ? 0 : 1);
+```
+
+</details>
+
+## A release published by hand (written for 0.1.3, which was not published)
 
 v0.1.0, v0.1.1 and v0.1.2 were tagged and have GitHub Releases, but none was published to npm: each failed its test
-with real accounts (step 7). 0.1.3 is the first version there.
+with real accounts (step 7). 0.1.3 was to be the first version there. The steps stay here because a version can
+still be published by hand this way.
 
 1. README.md's setup command names the version to tag (`npx lunafold@0.1.3 init`). The pre-release text in README.md,
    docs/guide/setup.md and docs/guide/development.md is already replaced.
 2. CI is green on the commit to tag, and its message has no `[skip ci]` (release.yml would not start).
 3. Tag it and push the tag: `git tag v0.1.3 <commit>`, then `git push origin v0.1.3`.
 4. Wait for the release run (Actions → release) to finish, then go on to step 8 without a break: until the publish,
-   anyone could take the npm name `lunafold`, and the release's `lunafold setup` runs `npx lunafold@0.1.3 init`. The
-   run's npm publish job is skipped; its summary repeats steps 5 to 8, with the file's SHA-256.
+   the release's `lunafold setup` runs `npx lunafold@0.1.3 init`, which is not on npm yet. The run's npm publish job
+   is skipped; its summary repeats steps 5 to 8, with the file's SHA-256.
 5. Download the package CI built: `gh release download v0.1.3 -R hazemdawahi/lunafold -p lunafold-0.1.3.tgz`. Check
    that it is the file the run built (a release asset can be replaced): the summary's
    `echo '<sha256>  lunafold-0.1.3.tgz' | shasum -a 256 -c` prints `lunafold-0.1.3.tgz: OK`.
@@ -32,9 +103,9 @@ with real accounts (step 7). 0.1.3 is the first version there.
    unchanged), so a retest would not run the fix.
 8. In that folder, signed in to npm (`npm login`; `npm whoami` shows your user), in an interactive terminal:
    `npm publish ./lunafold-0.1.3.tgz --access public --tag latest`. For 2FA, npm prints "Authenticate your account
-   at:" and a URL: press Enter, then approve with your security key in the browser (npm 10.9.4 and later do this). If
-   npm answers that you may not publish `lunafold` (someone else took the name), delete the release and its tag as in
-   step 7.
+   at:" and a URL: press Enter, then approve in the browser with your security key or the code from your
+   authenticator (npm 10.9.4 and later do this, and only in an interactive terminal: without one, npm stops with
+   `EOTP`).
 9. Wait for npm's malware scan (about 5 minutes, sometimes 15 or more). Until it ends, the version cannot be installed.
 10. Check: `npx lunafold@0.1.3 --version` prints `0.1.3`.
 
