@@ -211,7 +211,7 @@
         <p class="label">Setup</p>
         <div class="setup-head reveal">
           <h2>One <em>command</em> per machine.</h2>
-          <p class="section-lead">Setup checks everything before it creates anything, then walks you through your first handoff.</p>
+          <p class="section-lead">Your Lunafold lives in your own Cloudflare account. Every computer and server you add joins it, and your phone approves each one.</p>
         </div>
         <ol class="qs reveal">
           <li>
@@ -220,7 +220,7 @@
               <pre><b>$</b> <code>npx lunafold init</code></pre>
               <button class="qs-copy" type="button" aria-label="Copy the command for your first computer">copy</button>
             </div>
-            <p>Signs in to Cloudflare, links your folder, and ends with a code to scan with your phone.</p>
+            <p>Creates your Lunafold, links your folder, and ends with a code you scan with your phone.</p>
           </li>
           <li>
             <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>Another computer</h3>
@@ -228,7 +228,7 @@
               <pre><b>$</b> <code>npx lunafold join</code></pre>
               <button class="qs-copy" type="button" aria-label="Copy the command for another computer">copy</button>
             </div>
-            <p>Run it on a Mac, a Linux PC or a Windows PC through WSL2, approve it on your phone, and download the folder.</p>
+            <p>On a Mac, a Linux PC or a Windows PC through WSL2. Your phone shows this command with your address. Approve the code there, and your folder downloads and stays in sync.</p>
           </li>
           <li>
             <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>A server</h3>
@@ -236,10 +236,18 @@
               <pre><b>$</b> <code>lunafold add user@your-server</code></pre>
               <button class="qs-copy" type="button" aria-label="Copy the command for a server">copy</button>
             </div>
-            <p>Any Linux machine with Docker, small or huge, with or without a GPU. It connects out, so you open no ports.</p>
+            <p>Any Linux machine with Docker, with or without a GPU, from any of your computers. Approve it on your phone. It connects out, so you open no ports.</p>
+          </li>
+          <li>
+            <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>See it all</h3>
+            <div class="qs-cmd">
+              <pre><b>$</b> <code>lunafold machines</code></pre>
+              <button class="qs-copy" type="button" aria-label="Copy the command that lists your machines">copy</button>
+            </div>
+            <p>Your workspaces with their sessions, and your machines with their state, on your phone, your laptop or here.</p>
           </li>
         </ol>
-        <p class="note table-note reveal">Commands as planned for the public beta.</p>
+        <p class="note table-note reveal">Commands as planned for the public beta. Setup checks everything before it creates anything, then walks you through your first handoff.</p>
       </div>
     </section>
 

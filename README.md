@@ -27,27 +27,36 @@ here, and under it:
 
 ## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-1-new.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Quick start
 
-One command per machine. These are the commands of the public beta. Until then `npx lunafold` prints a short
-notice and changes nothing.
+Your Lunafold is yours alone: a hub in your own Cloudflare account. Every computer and server you add joins it,
+and your phone approves each one. There is no account to make. These are the commands of the public beta; until
+then `npx lunafold` prints a short notice and changes nothing.
 
-1. **On your first computer.** The command signs in to Cloudflare, links your folder, and ends with a code to scan
-   with your phone.
+1. **Your first computer.** Creates your Lunafold, links your folder as a workspace, and ends with a code you
+   scan with your phone to make your passkey.
 
    ```sh
    npx lunafold init
    ```
 
-2. **On another computer:** Mac, Linux, or Windows through WSL2.
+2. **Another computer:** a Mac, a Linux PC, or a Windows PC through WSL2. Your phone shows this command with your
+   Lunafold's address, under Settings, "Add a computer". Type the code it prints on your phone, and your folder
+   downloads and stays in sync both ways.
 
    ```sh
-   npx lunafold join
+   npx lunafold join lunafold-abc123.you.workers.dev
    ```
 
-3. **To connect a server:** any Linux machine with Docker, with or without a GPU.
+3. **A server:** any Linux machine with Docker, with or without a GPU, from any of your computers. It checks the
+   server over SSH, installs Lunafold there, asks your OK on your phone, and gives the server its own Claude
+   sign-in over SSH. A server you can't reach over SSH gets one line from your phone to paste on it.
 
    ```sh
    lunafold add user@your-server
    ```
+
+4. **See it all.** On your phone or laptop, the web app lists your workspaces with their sessions and the
+   machine each one runs on, and your machines with their state: online, sleeping or paused. In a terminal,
+   `lunafold machines` shows the same.
 
 Setup checks everything before it creates anything, then walks you through your first handoff.
 
