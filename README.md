@@ -15,7 +15,7 @@
 
 Lunafold keeps your Claude Code folder, conversation and context in sync across your laptop, your desktop, your
 servers and your phone. Close the lid and Claude keeps working on the machine you choose. Open the laptop again,
-or sit down at another computer, and everything is there.
+or sit down at another computer, and your work is there.
 
 > **Status.** Lunafold is being built in the open for a public beta planned for early 2027. The code on `main` is
 > an early version for Macs (0.1.3). On npm, `lunafold` only holds the name for now. Parts marked **beta** are
@@ -55,22 +55,26 @@ Setup checks everything before it creates anything, then walks you through your 
    your project needs.
 4. **Check in from your phone.** A passkey-protected web app, served from your own Cloudflare account, shows what
    Claude is doing and lets you answer its questions, send prompts and read your files.
-5. **Come back with nothing lost.** Switch the session back to any computer. If two sides changed a file, both
-   versions are kept, and every file can be restored for 30 days.
+5. **Come back to your work.** Switch the session back to any computer. If two sides changed the same file, both
+   versions are kept, and earlier versions of a synced file are kept for 30 days.
 
 When you open your laptop, a session on a server stays there, in case Claude is still working, until you choose
-**Switch to laptop**: right away, or once Claude finishes its reply.
+**Switch to laptop**: right away, or once Claude finishes its reply. In a terminal, start Claude with
+`lunafold claude`, so that a handoff can interrupt a running reply cleanly.
 
 ## What syncs
 
-More than your source code. Your `CLAUDE.md` files and Claude's context are synced too, so Claude continues with
-everything it already knew.
+More than your source code. Your `CLAUDE.md` files and Claude's context are synced too, so Claude picks the
+conversation up where it was last saved.
 
 | Direction | What |
 | --- | --- |
 | Both ways | Project files (uncommitted and untracked ones too), project `CLAUDE.md` files, the conversation, memory, plans and tasks |
-| From your computer to your other machines | Your global `CLAUDE.md`, settings with secrets removed, skills, slash commands, agents, plugins, MCP configuration |
+| From your main computer to your other machines | Your global `CLAUDE.md`, settings with secrets removed, skills, slash commands, agents, plugins, MCP configuration |
 | Never | Logins, keys, `.env` files and files your `.gitignore` excludes, unless you allow them |
+
+What Claude changes in its own setup files on a server stays on that server, and is replaced when your computer's
+copy changes.
 
 ## Your machines
 
@@ -111,7 +115,7 @@ lunafold mode cloud
 with its files and context, so the machine you started on can be off.
 
 **What happens to my git repo and uncommitted work?** It moves as it is. Lunafold syncs the working folder, so
-there is nothing to commit or push first.
+there is nothing to commit or push first. For now, commit on one machine at a time.
 
 **Where does my code go?** Into your own Cloudflare account and onto your own machines. There is no Lunafold
 server and no Lunafold account.
@@ -120,7 +124,8 @@ server and no Lunafold account.
 checked against Anthropic's terms.
 
 **What does it cost?** Lunafold is free. You pay your own providers: your server for as long as it exists, and
-Cloudflare, whose free plan covers typical use. By default, sessions on a server pause for the day after 12 hours
+Cloudflare. Its free plan has daily limits, and past them sync stops until midnight UTC; whether a normal day stays
+inside them is being measured for the beta. By default, sessions on a server pause for the day after 12 hours
 of run time or $25 of API spending.
 
 **Can I use it today?** The early version runs on a Mac with macOS 13 or later, Node.js 22.19+ and Claude Code
