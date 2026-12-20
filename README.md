@@ -50,8 +50,8 @@ Setup checks everything before it creates anything, then walks you through your 
 2. **Continue on another computer (beta).** Add a Mac, a Linux PC or a Windows PC and download the folder there.
    It is a normal folder that stays in sync both ways, like a synced drive.
 3. **Pick a server for the heavy work.** Close the lid and Claude keeps working there. In the beta you keep
-   several machines connected, choose one per task, pause one or shut it down, and Claude can install what your
-   project needs.
+   several machines connected, choose one per task, pause one and resume it later, and Claude can install what
+   your project needs.
 4. **Check in from your phone.** A passkey-protected web app, served from your own Cloudflare account, shows what
    Claude is doing and lets you answer its questions, send prompts and read your files.
 5. **Come back with nothing lost.** Switch the session back to any computer. If two sides changed a file, both
@@ -84,9 +84,8 @@ Lunafold doesn't rent you a machine and has no server of its own. It connects to
 A server connects out to your workspace, so you open no ports. To use a GPU it needs an NVIDIA card with its
 driver and NVIDIA's Container Toolkit, and Lunafold tells you if one is missing.
 
-Lunafold never creates, resizes or deletes a server. Pausing a server stops Lunafold's use of it. Shutting it down
-powers it off, if you allowed that when you connected it, and you start it again at your provider. Some providers
-keep billing a server that is powered off until you delete it, and Lunafold tells you when that is the case.
+Lunafold never creates, resizes, deletes or switches off a server. Pausing a server stops Lunafold's use of it until
+you resume it. The server itself keeps running, so your provider keeps billing it, and Lunafold says so.
 
 The early version can also create a machine at Fly.io. That path is being switched off: from the beta on, you
 bring your own machine.
