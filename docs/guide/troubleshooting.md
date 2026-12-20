@@ -75,7 +75,8 @@ holds, then read `lunafold status`:
 ## The server takes no sessions
 
 1. On your computer, run `lunafold machine`. It prints your server's state, such as `cloud machine: offline`.
-2. If the server is offline, run these on the server. Lunafold's container there is `lunafold-machine`.
+2. If the server is offline, run these on the server. Lunafold's container there is `lunafold-machine`. If your user
+   may not run Docker there, put `sudo` before each `docker`.
 
    ```sh
    # is the container up?
@@ -107,8 +108,8 @@ Two fixes that `lunafold doctor` prints work differently in the early version:
   node setup/dist/cli.js init --dev "$PWD" --adapter
   ```
 
-Your computer's log is `~/.lunafold/logs/daemon.log`. It holds no prompts, tokens or request bodies, and the sync
-does not write to it yet. Read a log before you share it.
+Your computer's log is `~/.lunafold/logs/daemon.log`. The sync writes there too, without file paths at the default
+log level. The log holds no prompts, tokens or request bodies. Read a log before you share it.
 
 ## Next
 

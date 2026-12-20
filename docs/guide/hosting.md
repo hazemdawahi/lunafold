@@ -25,8 +25,6 @@ Setup asks whether your Cloudflare account has the Workers Free or Paid plan. On
   `platform_quota_exceeded`, and your files wait on your machines. A handoff then can hang, or continue without the
   latest conversation. The web app warns you when the limit is near.
 - **A first sync of about 100,000 files** fits in one day. A larger one goes on the next day.
-- **Keep free disk space on every machine.** A machine with a full disk asks your hub for the same data again and
-  again, and can use up a day's limit by itself.
 - **Not measured yet:** whether a normal day of use stays inside the free limits.
 
 The Workers Paid plan costs at least $5 a month, has no daily limits, and bills use past its included amounts.

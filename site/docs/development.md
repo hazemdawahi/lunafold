@@ -7,7 +7,8 @@ To change Lunafold's code, clone the repository and run `make test`: it builds a
 
 ## Build and test
 
-You need Go 1.27.5, Node.js 22.19 or later, `openssl`, and Docker for the server image's tests. On a Mac or on Linux:
+You need Go 1.27.5, Node.js 22.19 or later, `openssl`, and Docker for the server image's tests, plus `ssh` and
+`ssh-keygen` for the own-server test. On a Mac or on Linux:
 
 ```sh
 # get the code, and go into your copy
@@ -26,7 +27,8 @@ Chromium and WebKit. Each part also has its own target:
 | `make router` | The hub: type check and tests |
 | `make web` | The web app: type check, unit tests, build, then browser tests |
 | `make providers` | The machine providers |
-| `make machine` | The server image and the installer `deploy/install.sh`, in Docker |
+| `make machine` | The server image and the installer `deploy/install.sh`, in Docker, with the own-server test below. `LUNAFOLD_TEST_OWN_SERVER=0` leaves that test out |
+| `make machine-server-test` | The own-server test alone, about five minutes: setup installs Lunafold over SSH on a Linux server in Docker, then updates and removes it |
 | `make setup` | The setup program |
 | `make e2e` | End to end: the real `lunafold` daemon and runner, a local hub, and a fake agent |
 | `make chaos` | The end to end stack with faults injected. About 17 minutes, and not part of `make test` |
@@ -35,8 +37,11 @@ Chromium and WebKit. Each part also has its own target:
 
 ## Tests stay on your machine
 
-- Tests listen on 127.0.0.1 only, on fixed ports from 18510 to 18961. [AGENTS.md](https://github.com/hazemdawahi/lunafold/blob/main/AGENTS.md) lists the ports
-  and the variables that move them.
+- Apart from the own-server test, tests listen on 127.0.0.1 only, on fixed ports from 18510 to 18961.
+  [AGENTS.md](https://github.com/hazemdawahi/lunafold/blob/main/AGENTS.md) lists the ports and the variables that move them.
+- The own-server test uses ports the system picks and, on Linux, Docker's bridge address, which only your computer
+  reaches. It runs on Docker Desktop, or on a Linux Docker engine with the containerd image store. Elsewhere it
+  skips itself and says why.
 - Tests never touch a real account or your own Claude Code. They use fakes, temporary home folders, and a fake agent
   in place of `claude`.
 - The tests cover one Mac and one server. They do not cover a second computer, real sleep, or the real Claude Code.

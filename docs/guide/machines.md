@@ -11,7 +11,10 @@ from the last saved point.
 ## What a server needs
 
 - **Linux with Docker.** A virtual machine or bare metal, x86-64 or ARM64. Docker is installed, and your user can run
-  it. A machine that is itself a container without Docker of its own, such as a RunPod pod, does not work.
+  it, or run it with `sudo`. Over SSH, `sudo` must work without a password. At a terminal on the server, it may ask
+  for yours. When the installer needs `sudo`, it never adds your user to the `docker` group, so your own `docker`
+  commands there need `sudo` too. A machine that is itself a container without Docker of its own, such as a
+  RunPod pod, does not work.
 - **A way in.** SSH from your computer. Without SSH: a terminal on the server where you can paste a line, and a way
   to copy one file there. The pasted line needs `sha256sum` on the server.
 - **HTTPS going out.** The server connects out to your hub, so you open no port. It also downloads its image and

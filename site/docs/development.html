@@ -119,7 +119,8 @@ real computers.</p>
 </blockquote>
 <p>To change Lunafold&#39;s code, clone the repository and run <code>make test</code>: it builds and tests every part on your machine.</p>
 <h2 id="build-and-test">Build and test <a class="docs-anchor" href="#build-and-test" aria-label="Link to this heading">#</a></h2>
-<p>You need Go 1.27.5, Node.js 22.19 or later, <code>openssl</code>, and Docker for the server image&#39;s tests. On a Mac or on Linux:</p>
+<p>You need Go 1.27.5, Node.js 22.19 or later, <code>openssl</code>, and Docker for the server image&#39;s tests, plus <code>ssh</code> and
+<code>ssh-keygen</code> for the own-server test. On a Mac or on Linux:</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
 <pre tabindex="0"><code class="language-sh"># get the code, and go into your copy
@@ -141,7 +142,8 @@ Chromium and WebKit. Each part also has its own target:</p>
 <tr><td><code>make router</code></td><td data-label="What it builds and tests">The hub: type check and tests</td></tr>
 <tr><td><code>make web</code></td><td data-label="What it builds and tests">The web app: type check, unit tests, build, then browser tests</td></tr>
 <tr><td><code>make providers</code></td><td data-label="What it builds and tests">The machine providers</td></tr>
-<tr><td><code>make machine</code></td><td data-label="What it builds and tests">The server image and the installer <code>deploy/<wbr>install.sh</code>, in Docker</td></tr>
+<tr><td><code>make machine</code></td><td data-label="What it builds and tests">The server image and the installer <code>deploy/<wbr>install.sh</code>, in Docker, with the own-server test below. <code>LUNAFOLD_<wbr>TEST_<wbr>OWN_<wbr>SERVER=0</code> leaves that test out</td></tr>
+<tr><td><code>make machine-server-test</code></td><td data-label="What it builds and tests">The own-server test alone, about five minutes: setup installs Lunafold over SSH on a Linux server in Docker, then updates and removes it</td></tr>
 <tr><td><code>make setup</code></td><td data-label="What it builds and tests">The setup program</td></tr>
 <tr><td><code>make e2e</code></td><td data-label="What it builds and tests">End to end: the real <code>lunafold</code> daemon and runner, a local hub, and a fake agent</td></tr>
 <tr><td><code>make chaos</code></td><td data-label="What it builds and tests">The end to end stack with faults injected. About 17 minutes, and not part of <code>make test</code></td></tr>
@@ -152,8 +154,11 @@ Chromium and WebKit. Each part also has its own target:</p>
 </div>
 <h2 id="tests-stay-on-your-machine">Tests stay on your machine <a class="docs-anchor" href="#tests-stay-on-your-machine" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li>Tests listen on 127.0.0.1 only, on fixed ports from 18510 to 18961. <a href="https://github.com/hazemdawahi/lunafold/blob/main/AGENTS.md">AGENTS.md</a> lists the ports
-and the variables that move them.</li>
+<li>Apart from the own-server test, tests listen on 127.0.0.1 only, on fixed ports from 18510 to 18961.
+<a href="https://github.com/hazemdawahi/lunafold/blob/main/AGENTS.md">AGENTS.md</a> lists the ports and the variables that move them.</li>
+<li>The own-server test uses ports the system picks and, on Linux, Docker&#39;s bridge address, which only your computer
+reaches. It runs on Docker Desktop, or on a Linux Docker engine with the containerd image store. Elsewhere it
+skips itself and says why.</li>
 <li>Tests never touch a real account or your own Claude Code. They use fakes, temporary home folders, and a fake agent
 in place of <code>claude</code>.</li>
 <li>The tests cover one Mac and one server. They do not cover a second computer, real sleep, or the real Claude Code.</li>

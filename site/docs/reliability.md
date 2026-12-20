@@ -29,8 +29,8 @@ Tests show these today, on one Mac with a test server, a stand-in for Claude Cod
   within 10 minutes, Lunafold holds the delete. Decide in the web app, or with the commands that `lunafold status`
   prints. Unanswered for 7 days, the delete is dropped, and the files come back.
 
-The crash case is tested for sessions that Lunafold runs itself, such as one started from the web app. It is not
-tested yet for a session open in a terminal. Two rules are in the code but not tested yet:
+The crash case is tested for sessions that Lunafold runs itself, such as one started from the web app. For a session
+open in a terminal, one case is tested: a power loss after a sleep. Two rules are in the code but not tested yet:
 
 - When your server is offline, an awake computer runs the session in Auto mode. Otherwise the session pauses.
 - When the workspace folder is missing or empty, Lunafold syncs no deletes and pauses. A disk plugged in again may
@@ -48,31 +48,29 @@ Each rule works around a known gap: keep it until that gap is closed.
    commands and change files. Those late changes upload as normal versions, with no conflict copy.
 3. **Check a file in the web app before you rely on it.** `lunafold status` can read `idle (0 up, 0 down)` while
    files still move or syncing is paused. The web app shows what your hub holds.
-4. **Delete a folder while no other machine adds files to it.** A folder delete also removes a file that another
-   machine added a moment before, everywhere. Restore that file from Recently deleted, in the web app. A held mass
-   delete that you confirm also removes files written into its folders after it was held.
+4. **Delete a folder in the web app or a file app only while no other machine adds or changes files in it.** Such
+   a delete also removes a file that another machine added or changed a moment before, everywhere. Restore that file
+   from Recently deleted, in the web app. If such a delete is held and you confirm it, it also removes files written
+   into its folders while it waited. A folder delete on a machine keeps those files, and warns you.
 5. **Keep folders that Lunafold cannot read out of the workspace,** such as a database's folder that another user
    owns. Such a folder makes Lunafold's scans fail, and the last upload before a handoff too, while the status reads
    `idle`. On a server, it also stops watching for changes. A `.lunafoldignore` line for the folder ends the failed
    scans, but changes on that server then upload only once an hour.
-6. **Keep free disk space on every machine.** A machine with a full disk, or a folder it may not write to, asks your
-   hub for the same data again and again. It can use up the day's free limit. Sync then stops everywhere until
-   00:00 UTC, and a handoff can hang or continue without the latest conversation.
-7. **After a long network cut, check your files.** When a computer is cut off for more than 45 seconds during a
+6. **After a long network cut, check your files.** When a computer is cut off for more than 45 seconds during a
    session, your hand edits become conflict copies, and files you deleted come back. Keep the versions you want.
-8. **Make each server with its own install.** A server cloned from a snapshot of a connected server has the same
+7. **Make each server with its own install.** A server cloned from a snapshot of a connected server has the same
    identity. The two then take a running reply from each other without end.
-9. **Restart the background service after a refused connection.** In a company network that inspects connections,
+8. **Restart the background service after a refused connection.** In a company network that inspects connections,
    one refusal stops that machine's sync. Run `lunafold daemon stop`, then `lunafold daemon start`. Running sessions
    move when the service stops, as when you close the lid.
 
 These gaps have no workaround yet:
 
 - Updating Lunafold on your server replaces its container, and files that it had not uploaded are lost.
-- On a slow link, a large file may never finish uploading.
-- Your hub can refuse a folder delete and never accept it, for example for a folder with more than 10,000 entries.
-  The changes sent with that delete then never upload.
 - After "switch now", a server that cannot reach your hub can go on with its reply for some seconds.
+- A terminal that takes over a session right after another machine ran it uploads the conversation only when it
+  gives the session up. If that upload fails, for example because the battery died, the next machine continues
+  without the terminal's turns.
 
 ## Conflict copies, git and the conversation
 
@@ -102,10 +100,12 @@ included, but not the conversation, Claude's memory or Claude's plans.
 ## Details
 
 - **One more gap:** a prompt sent from the web app can show twice when its machine dies. No work is lost.
-- **Not tested yet:** two computers or servers, terminal sessions, a real sleep, the real Claude Code and git
-  commands. Nor hours offline (only about 70 seconds), history older than 30 days, a slow link or a power cut.
-- **After a power cut,** a machine may roll back or delete a file it had just downloaded. That change then reaches
-  your other machines.
+- **Not tested yet:** two computers or servers, a real sleep, the real Claude Code, git commands, and terminal
+  sessions apart from one case (a sleep, then a power loss). Nor hours offline (only about 70 seconds), history
+  older than 30 days, a link slower than 300 kB/s per connection, or a real power cut.
+- **After a real power cut,** a machine may still roll back or delete a file it had just downloaded. That change
+  then reaches your other machines. Lunafold forces each folder it changed to disk before it saves its records, but
+  no test shows yet what a real disk keeps. On a Mac, forcing to disk does not empty the drive's own cache.
 - The full report is [docs/chaos/REPORT.md](https://github.com/hazemdawahi/lunafold/blob/main/docs/chaos/REPORT.md).
 
 ## Next
