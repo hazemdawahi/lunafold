@@ -136,14 +136,13 @@
           <li data-step="2">
             <span class="step-n">2</span>
             <h3>Continue on another computer</h3>
-            <p>Add a second Mac and download the folder there. It is a normal folder that stays in sync both ways, like a synced drive, and Claude still knows everything it knew.</p>
-            <p class="note">Macs first. Linux and Windows computers come next.</p>
+            <p>Add another Mac, Linux PC or Windows PC and download the folder there. It is a normal folder that stays in sync both ways, like a synced drive, and Claude still knows everything it knew.</p>
           </li>
           <li data-step="3">
             <span class="step-n">3</span>
             <h3>Pick a server for the heavy work</h3>
-            <p>Connect any Linux server with Docker, at any provider, with one line. Keep several connected, choose one per task, and pause it or shut it down when you're done. Claude can install what your project needs there.</p>
-            <p class="note">A machine with a GPU connects the same way. Lunafold never rents, resizes or deletes a machine.</p>
+            <p>Connect any Linux machine with Docker, small or huge, with or without a GPU, with one line. Keep several connected, choose one per task, and pause or shut one down when you're done. Claude can install what your project needs there.</p>
+            <p class="note">Lunafold never rents, resizes or deletes a machine.</p>
           </li>
           <li data-step="4">
             <span class="step-n">4</span>
@@ -185,19 +184,19 @@
               </div>
               <div class="node n-laptop">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
-                <span>Laptop</span>
+                <span>Mac</span>
               </div>
               <div class="node n-desktop">
                 <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
-                <span>Desktop</span>
+                <span>Windows PC</span>
               </div>
               <div class="node n-server">
                 <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
-                <span>Server</span>
+                <span>Servers</span>
               </div>
               <div class="node n-gpu">
-                <svg class="icon" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>
-                <span>GPU server</span>
+                <svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
+                <span>Linux PC</span>
               </div>
               <div class="node n-phone">
                 <svg class="icon" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
@@ -228,7 +227,7 @@
               <div class="duo-link"><span class="pkt pkt-a"></span><span class="pkt pkt-b"></span></div>
               <div class="pc-wrap">
                 <div class="pc">
-                  <div class="pc-head"><span class="fold"></span>shop<small>Mac mini</small></div>
+                  <div class="pc-head"><span class="fold"></span>shop<small>Linux PC</small></div>
                   <ul class="files">
                     <li class="dir g1">src/</li>
                     <li class="g2 fb-edit">cart.ts</li>
@@ -257,11 +256,11 @@
               </div>
               <div class="mach">
                 <svg class="icon" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>
-                <div><b>gpu-box</b><small>NVIDIA GPU</small></div>
+                <div><b>big-box</b><small>Linux, 64 CPU, NVIDIA GPU</small></div>
                 <span class="tag-swap"><span class="tag tag-pause">paused</span><span class="tag tag-ok">ready</span></span>
               </div>
               <div class="ctl"><span class="mini">Use</span><span class="mini mini-press">Resume</span><span class="mini">Shut down</span></div>
-              <div class="cmd"><span class="dollar">$</span><span class="cmd-text">lunafold add ubuntu@gpu-box</span></div>
+              <div class="cmd"><span class="dollar">$</span><span class="cmd-text">lunafold add ubuntu@big-box</span></div>
             </div>
           </div>
 
@@ -333,36 +332,36 @@
         <h2>Questions people ask first</h2>
         <div class="faq">
           <details>
-            <summary>What do I need?</summary>
-            <p>A Mac with macOS 13 or later and Claude Code, a Cloudflare account, and a Linux machine with Docker, with or without a GPU, at any provider or at home. A second computer is optional.</p>
+            <summary>How is this different from SSH or tmux?</summary>
+            <p>Those keep the work on one machine. Lunafold moves the session itself, with its files and context, so the machine you started on can be off.</p>
           </details>
           <details>
-            <summary>Does it work on Linux and Windows?</summary>
-            <p>As a machine Claude runs on: yes, any Linux machine with Docker, and a GPU machine connects the same way. As the computer you work at: Macs first, with Linux and Windows next.</p>
+            <summary>What happens to my git repo and uncommitted work?</summary>
+            <p>It moves as it is. Lunafold syncs the working folder, so there is nothing to commit or push first.</p>
           </details>
           <details>
-            <summary>What exactly stays in sync?</summary>
-            <p>Your project files, with uncommitted and untracked ones, the conversation, CLAUDE.md, memory, plans, skills, plugins, agents, slash commands, MCP servers and your settings without their secrets.</p>
+            <summary>Are secrets and .env files synced?</summary>
+            <p>No. Keys, logins, .env files and anything your .gitignore excludes stay on the machine unless you allow them.</p>
           </details>
           <details>
-            <summary>Where does my data live?</summary>
-            <p>In your own Cloudflare account and on your own machines. There is no Lunafold server in the middle and no Lunafold account. The code is open source under Apache-2.0.</p>
+            <summary>What does a server need?</summary>
+            <p>Linux and Docker. It connects out to your workspace, so you open no ports. To use a GPU it also needs NVIDIA's Container Toolkit.</p>
           </details>
           <details>
-            <summary>What does it cost?</summary>
-            <p>Lunafold is free. You pay for your own server at your provider, and Cloudflare's free plan covers typical use. A daily limit caps your API spend.</p>
+            <summary>Which systems can I work on?</summary>
+            <p>macOS, Linux, and Windows through WSL2.</p>
           </details>
           <details>
-            <summary>Does shutting a server down stop its bill?</summary>
-            <p>Only at providers that don't charge for a stopped server. Some keep billing a server that is powered off until you delete it, and Lunafold tells you which case you are in. You start the server again at your provider.</p>
+            <summary>Where does my code go?</summary>
+            <p>Into your own Cloudflare account and onto your own machines. There is no Lunafold server and no Lunafold account.</p>
           </details>
           <details>
-            <summary>How does Claude sign in on my server?</summary>
-            <p>With your own Anthropic API key, sent straight to your server. Signing in with a Claude subscription is being checked against Anthropic's terms before the beta.</p>
+            <summary>Do I need an Anthropic API key?</summary>
+            <p>Yes, for now. Signing in with a Claude subscription on a server is being checked against Anthropic's terms.</p>
           </details>
           <details>
             <summary>Can I use it today?</summary>
-            <p>An early version for macOS is on GitHub. The public beta is planned for early 2027.</p>
+            <p>There is an early version for macOS on GitHub. The public beta is planned for early 2027.</p>
           </details>
         </div>
       </div>
