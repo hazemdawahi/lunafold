@@ -31,8 +31,8 @@ Your Lunafold is yours alone: a hub in your own Cloudflare account. Every comput
 and your phone approves each one. There is no account to make. These are the commands of the public beta; until
 then `npx lunafold` prints a short notice and changes nothing.
 
-1. **Your first computer.** Creates your Lunafold, links your folder as a workspace, and ends with a code you
-   scan with your phone to make your passkey.
+1. **Your first computer.** Creates your Lunafold, links the folder that holds your projects, such as `~/dev`, as
+   your workspace, and ends with a code you scan with your phone to make your passkey.
 
    ```sh
    npx lunafold init
@@ -54,9 +54,9 @@ then `npx lunafold` prints a short notice and changes nothing.
    lunafold add user@your-server
    ```
 
-4. **See it all.** On your phone or laptop, the web app lists your workspaces with their sessions and the
-   machine each one runs on, and your machines with their state: online, sleeping or paused. In a terminal,
-   `lunafold machines` shows the same.
+4. **See it all.** On your phone or laptop, the web app shows each linked folder, the projects in it and their
+   sessions with the machine each one runs on, and your machines with their state: online, sleeping or paused.
+   In a terminal, `lunafold machines` lists your machines.
 
 Setup checks everything before it creates anything, then walks you through your first handoff.
 
@@ -85,6 +85,20 @@ Setup checks everything before it creates anything, then walks you through your 
 When you open your laptop, a session on a server stays there, in case Claude is still working, until you choose
 **Switch to laptop**: right away, or once Claude finishes its reply. In a terminal, start Claude with
 `lunafold claude`, so that a handoff can interrupt a running reply cleanly.
+
+### One folder, many projects <kbd>beta</kbd>
+
+You set up each computer once. Link the folder that holds your projects, such as `~/dev`, or a single repository,
+and link more folders later if you like. Lunafold finds the projects in it by itself: every git repository, and
+every folder where a session ran. Nothing is set up per project.
+
+A session works on the folder you start it in, as Claude Code does. On your phone, **New session** asks which
+project, and a project's page has **New session here**. Several sessions can work on one project, even on
+different machines at the same time. Each has its own conversation, and when sessions on two machines change the
+same file, both versions are kept.
+
+Your computers keep the whole folder. A server gets only the projects you use there, with the `CLAUDE.md` files
+above them, and Claude makes each project ready once per server.
 
 ## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-3-first-quarter.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;What syncs
 

@@ -220,7 +220,7 @@
               <pre><b>$</b> <code>npx lunafold init</code></pre>
               <button class="qs-copy" type="button" aria-label="Copy the command for your first computer">copy</button>
             </div>
-            <p>Creates your Lunafold, links your folder, and ends with a code you scan with your phone.</p>
+            <p>Creates your Lunafold, links the folder that holds your projects, such as ~/dev, and ends with a code you scan with your phone.</p>
           </li>
           <li>
             <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>Another computer</h3>
@@ -244,7 +244,7 @@
               <pre><b>$</b> <code>lunafold machines</code></pre>
               <button class="qs-copy" type="button" aria-label="Copy the command that lists your machines">copy</button>
             </div>
-            <p>Your workspaces with their sessions, and your machines with their state, on your phone, your laptop or here.</p>
+            <p>On your phone or laptop: each linked folder, its projects and their sessions, and your machines with their state. In a terminal, this lists your machines.</p>
           </li>
         </ol>
         <p class="note table-note reveal">Commands as planned for the public beta. Setup checks everything before it creates anything, then walks you through your first handoff.</p>
@@ -453,6 +453,10 @@
               <p>It moves as it is. Lunafold syncs the working folder, so there is nothing to commit or push first.</p>
             </details>
             <details>
+              <summary>Do I set up each project?</summary>
+              <p>No. You set up each computer once and link the folder that holds your projects, such as ~/dev. Lunafold finds every git repository in it, a session works on the folder you start it in, and a server gets only the projects you use there.</p>
+            </details>
+            <details>
               <summary>Are secrets and .env files synced?</summary>
               <p>Not as files. Claude finds the .env values a server needs and you approve them once, or turn on full auto. They go to that server only, sealed. A database Claude starts there gets its own password and port. Your logins never sync: each machine signs in on its own.</p>
             </details>
@@ -465,6 +469,10 @@
             <details>
               <summary>Which systems can I work on?</summary>
               <p>macOS, Linux, and Windows through WSL2.</p>
+            </details>
+            <details>
+              <summary>Can several sessions work on one project?</summary>
+              <p>Yes, even on different machines at the same time. Each has its own conversation, and when sessions on two machines change the same file, both versions are kept.</p>
             </details>
             <details>
               <summary>Where does my code go?</summary>
