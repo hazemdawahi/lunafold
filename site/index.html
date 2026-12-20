@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lunafold: close your laptop, Claude keeps working</title>
-  <meta name="description" content="Lunafold moves your Claude Code session to your own server when you leave and back when you return. Files, conversation and context stay in sync. Open source.">
+  <meta name="description" content="Lunafold keeps one Claude Code workspace in sync across your computers and your own servers. Close your laptop and Claude keeps working. Open source.">
   <meta name="theme-color" content="#0c0919">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Lunafold: one workspace. Bring your own compute.">
@@ -22,6 +22,7 @@
 </head>
 <body>
   <div class="sky" aria-hidden="true"></div>
+  <div class="progress" aria-hidden="true"></div>
 
   <header class="nav">
     <div class="container nav-row">
@@ -37,8 +38,9 @@
       </a>
       <nav class="nav-links" aria-label="Sections">
         <a href="#product">Product</a>
-        <a href="#phone">Phone</a>
+        <a href="#computers">Computers</a>
         <a href="#machines">Machines</a>
+        <a href="#phone">Phone</a>
         <a href="#setup">Setup</a>
         <a href="#faq">FAQ</a>
       </nav>
@@ -55,7 +57,7 @@
       <div class="container hero-copy">
         <p class="pill"><span class="dot"></span>Public beta planned for early 2027</p>
         <h1>Close your laptop.<br><span class="grad">Claude keeps working.</span></h1>
-        <p class="lead">Lunafold moves your Claude Code session to your own server when you leave, and back when you return. Your files, the conversation and Claude's context stay in sync the whole time.</p>
+        <p class="lead">Lunafold moves your Claude Code session to your own server when you leave, and back when you return. Your folder, the conversation and Claude's context stay in sync on every computer and server you connect.</p>
         <div class="cta-row">
           <a class="btn btn-primary" href="https://github.com/hazemdawahi/lunafold">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
@@ -166,12 +168,97 @@
       <p class="sr-only">What syncs: project files, uncommitted changes, untracked files, the conversation, CLAUDE.md, memory, plans and tasks, skills, plugins, agents, slash commands, settings without secrets, MCP servers and file history.</p>
     </section>
 
+    <!-- Another computer -->
+    <section id="computers" class="section">
+      <div class="container row">
+        <div class="row-art reveal">
+          <div class="duo" aria-hidden="true">
+            <div class="pc-wrap">
+              <div class="pc">
+                <div class="pc-head"><span class="fold"></span>shop<small>MacBook Pro</small></div>
+                <ul class="files">
+                  <li class="dir">src/</li>
+                  <li class="fa-edit">cart.ts</li>
+                  <li>checkout.test.ts</li>
+                  <li class="fa-new">notes.md</li>
+                </ul>
+              </div>
+              <div class="pc-base"></div>
+            </div>
+            <div class="duo-link"><span class="pkt pkt-a"></span><span class="pkt pkt-b"></span></div>
+            <div class="pc-wrap">
+              <div class="pc">
+                <div class="pc-head"><span class="fold"></span>shop<small>Mac mini</small></div>
+                <ul class="files">
+                  <li class="dir g1">src/</li>
+                  <li class="g2 fb-edit">cart.ts</li>
+                  <li class="g3">checkout.test.ts</li>
+                  <li class="fb-new">notes.md</li>
+                </ul>
+              </div>
+              <div class="pc-base"></div>
+            </div>
+          </div>
+        </div>
+        <div class="row-copy reveal">
+          <p class="eyebrow">Every computer</p>
+          <h2>The same folder on every computer</h2>
+          <p class="section-lead">Add another computer and download your workspace there. It is a normal folder, so you can open it in any editor, and every change travels to your other machines.</p>
+          <ul class="ticks stagger">
+            <li>Download a workspace on another Mac with one command</li>
+            <li>Work there with or without Claude</li>
+            <li>Changes sync both ways, like a synced drive</li>
+          </ul>
+          <p class="note">Macs first. Linux and Windows computers are planned.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Machines -->
+    <section id="machines" class="section">
+      <div class="container row row-flip">
+        <div class="row-art reveal">
+          <div class="panel" aria-hidden="true">
+            <div class="panel-head">Your machines<span>pick one per task</span></div>
+            <div class="mach">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
+              <div><b>MacBook Pro</b><small>this Mac</small></div>
+              <span class="tag">ready</span>
+            </div>
+            <div class="mach mach-on">
+              <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
+              <div><b>build-box</b><small>Linux, 16 CPU, 64 GB</small></div>
+              <span class="tag tag-run">running Claude</span>
+            </div>
+            <div class="mach">
+              <svg class="icon" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>
+              <div><b>gpu-box</b><small>NVIDIA GPU, experimental</small></div>
+              <span class="tag-swap"><span class="tag tag-pause">paused</span><span class="tag tag-ok">ready</span></span>
+            </div>
+            <div class="ctl"><span class="mini">Use</span><span class="mini mini-press">Resume</span><span class="mini">Shut down</span></div>
+            <div class="cmd"><span class="dollar">$</span><span class="cmd-text">lunafold add ubuntu@gpu-box</span></div>
+          </div>
+        </div>
+        <div class="row-copy reveal">
+          <p class="eyebrow">Bring your own compute</p>
+          <h2>Pick the machine for the job</h2>
+          <p class="section-lead">Keep several machines connected and choose where each session runs. Lunafold connects to machines you bring. It never rents, resizes or deletes one.</p>
+          <ul class="ticks stagger">
+            <li>Any Linux server with Docker, at any provider, added with one line</li>
+            <li>Use it, pause it or shut it down from your phone</li>
+            <li>A GPU server for training and data work <em class="soft">experimental</em></li>
+          </ul>
+          <p class="note">Shutting a server down stops its bill only at providers that don't charge for a stopped server. Lunafold tells you which case you are in.</p>
+        </div>
+      </div>
+    </section>
+
     <!-- Phone -->
     <section id="phone" class="section">
       <div class="container row">
         <div class="row-art reveal">
           <div class="bigphone" aria-hidden="true">
-            <div class="bp-top"><span class="bp-title">shop</span><span class="chip chip-cloud">on your server</span></div>
+            <div class="bp-top"><span class="bp-title">shop</span><span class="chip chip-cloud">on build-box</span></div>
             <div class="bp-msg bp-user">add checkout tests and fix what fails</div>
             <div class="bp-msg bp-ai">
               <span class="type type1">I found 3 failing cart tests.</span>
@@ -189,7 +276,7 @@
           <p class="eyebrow">Phone and laptop</p>
           <h2>Watch it work. Answer from anywhere.</h2>
           <p class="section-lead">Open your workspace in any browser. You see what Claude is doing right now, and it never waits long for you.</p>
-          <ul class="ticks">
+          <ul class="ticks stagger">
             <li>Replies appear as Claude writes them</li>
             <li>Approve or deny a command with one tap</li>
             <li>Read your files and docs, and send the next prompt</li>
@@ -198,46 +285,9 @@
       </div>
     </section>
 
-    <!-- Machines -->
-    <section id="machines" class="section">
-      <div class="container row row-flip">
-        <div class="row-art reveal">
-          <div class="panel" aria-hidden="true">
-            <div class="panel-head">Your machines</div>
-            <div class="mach">
-              <svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
-              <div><b>MacBook Pro</b><small>this Mac</small></div>
-              <span class="tag tag-live">active</span>
-            </div>
-            <div class="mach">
-              <svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
-              <div><b>Mac mini</b><small>your second Mac</small></div>
-              <span class="tag">ready</span>
-            </div>
-            <div class="mach mach-new">
-              <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
-              <div><b>your-server</b><small>Linux, 16 CPU, 64 GB</small></div>
-              <span class="tag tag-ok">connected</span>
-            </div>
-            <div class="cmd"><span class="dollar">$</span><span class="cmd-text">lunafold add ubuntu@your-server</span></div>
-          </div>
-        </div>
-        <div class="row-copy reveal">
-          <p class="eyebrow">Bring your own compute</p>
-          <h2>Use the machine you like</h2>
-          <p class="section-lead">Lunafold doesn't rent you a machine. You connect your own, with one command, and it works the same everywhere.</p>
-          <ul class="ticks">
-            <li>Any Linux server with Docker, at any provider</li>
-            <li>A second Mac picks up the same session</li>
-            <li>A GPU server for training and data work <em class="soft">experimental</em></li>
-          </ul>
-        </div>
-      </div>
-    </section>
-
     <!-- Safety -->
     <section class="section">
-      <div class="container row">
+      <div class="container row row-flip">
         <div class="row-art reveal">
           <div class="panel file-card" aria-hidden="true">
             <div class="panel-head"><b>cart.ts</b><span>3 versions today</span></div>
@@ -253,7 +303,7 @@
           <p class="eyebrow">Safe by design</p>
           <h2>Nothing gets lost</h2>
           <p class="section-lead">Moving work between machines is only useful if you can trust it. So we tested it by breaking it on purpose.</p>
-          <ul class="ticks">
+          <ul class="ticks stagger">
             <li>When two sides change a file, both versions are kept</li>
             <li>Every file can be restored for 30 days</li>
             <li>A session runs in one place at a time</li>
@@ -265,14 +315,14 @@
 
     <!-- Setup -->
     <section id="setup" class="section">
-      <div class="container row row-flip">
+      <div class="container row">
         <div class="row-art reveal">
           <div class="window setup" aria-hidden="true">
             <div class="window-bar"><i></i><i></i><i></i><span>setup</span></div>
             <div class="window-body">
               <p class="prompt"><b>$</b>npx lunafold init</p>
               <p class="ok o1">Cloudflare account connected</p>
-              <p class="ok o2">Server ubuntu@your-server connected</p>
+              <p class="ok o2">Server ubuntu@build-box connected</p>
               <p class="ok o3">Folder ~/projects/shop linked</p>
               <p class="ok o4">Scan the code to open it on your phone</p>
             </div>
@@ -282,7 +332,7 @@
           <p class="eyebrow">Setup</p>
           <h2>One command, a few questions</h2>
           <p class="section-lead">Setup checks everything before it creates anything, then walks you through your first handoff.</p>
-          <ul class="ticks">
+          <ul class="ticks stagger">
             <li>Run one command on your Mac</li>
             <li>Give it your server's address, or paste one line on the server</li>
             <li>Scan a code to open your workspace on your phone</li>
@@ -295,18 +345,18 @@
     <!-- The rest, short -->
     <section class="section section-tight">
       <div class="container">
-        <div class="trio">
-          <article class="card reveal">
+        <div class="trio stagger">
+          <article class="card">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
             <h3>Your accounts, your machines</h3>
             <p>Storage lives in your own Cloudflare account and the work runs on your own machines. There is no Lunafold server in the middle.</p>
           </article>
-          <article class="card reveal">
+          <article class="card">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
             <h3>Open source</h3>
             <p>Apache-2.0. Read the code and the written contracts it is built from, and run all of it yourself.</p>
           </article>
-          <article class="card reveal">
+          <article class="card">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
             <h3>Cost guards</h3>
             <p>A daily limit for API spend, and a warning before you pass a free limit at your provider.</p>
@@ -322,11 +372,15 @@
         <div class="faq">
           <details>
             <summary>What do I need?</summary>
-            <p>A Mac with Apple Silicon and Claude Code, a Cloudflare account, and a Linux server with Docker at any provider. Linux and Windows computers are planned.</p>
+            <p>A Mac with macOS 13 or later and Claude Code, a Cloudflare account, and a Linux server with Docker at any provider. A second computer is optional. Linux and Windows computers are planned.</p>
           </details>
           <details>
             <summary>What does it cost?</summary>
             <p>Lunafold is free and open source. You pay for your own server at your provider. Cloudflare's free plan covers typical use.</p>
+          </details>
+          <details>
+            <summary>Can Lunafold stop my server to save money?</summary>
+            <p>It can pause its own use of a server, and if you allow it, shut the server down. You start it again at your provider. Some providers keep billing a server that is powered off until you delete it, and Lunafold tells you so. It never deletes a server.</p>
           </details>
           <details>
             <summary>Is this a remote terminal?</summary>

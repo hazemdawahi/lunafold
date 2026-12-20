@@ -1,6 +1,17 @@
-// Fades each section in when it scrolls into view. Without this script everything is simply visible.
+// Two small things: sections animate in when they scroll into view, and a thin line under the header
+// shows how far down the page you are. Without this script everything is simply visible.
 (function () {
-  var items = document.querySelectorAll('.reveal');
+  var root = document.documentElement;
+
+  function progress() {
+    var max = root.scrollHeight - window.innerHeight;
+    root.style.setProperty('--p', max > 0 ? (window.scrollY / max).toFixed(4) : '0');
+  }
+  window.addEventListener('scroll', progress, { passive: true });
+  window.addEventListener('resize', progress);
+  progress();
+
+  var items = document.querySelectorAll('.reveal, .trio.stagger');
   if (!('IntersectionObserver' in window)) {
     items.forEach(function (el) { el.classList.add('in'); });
     return;
