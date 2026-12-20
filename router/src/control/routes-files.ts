@@ -164,12 +164,18 @@ async function restore(req: Req) {
     }
     changesOut.push(restoreChange(e, to, base));
   } else {
-    if (seq + 1 < oldest) throw new FilesError("not_found", "that seq is outside retained history", { path });
+    // state.md §7.3 (D-332): a path that is gone comes back as the delete that removed it found it. `seq` names the
+    // entry that stood there, at any commit from the one that wrote it to the one before that delete. A folder's own
+    // entry is written once, when the folder is made, so "as it was right after `seq`" would bring back the folder of
+    // that day: without the files added later and with the old content of the ones changed since.
+    const removed = app.files.tree.get(n.id, path) === null ? app.files.log.removedAt(n.id, path, seq, oldest) : null;
+    const asOf = removed === null ? seq : removed - 1;
+    if (asOf + 1 < oldest) throw new FilesError("not_found", "that seq is outside retained history", { path });
     const current = app.files.subtree(n, path, DEFAULTS.commitMaxAffectedEntries, (actual) => {
       throw new FilesError("too_large", "the subtree is too large to restore at once", { limitName: "commitMaxAffectedEntries", limit: DEFAULTS.commitMaxAffectedEntries, actual });
     });
     // Versions beyond historyMaxVersionsPerPath are gone (state.md §7.2): those paths keep their current entry.
-    const state = [...app.files.log.subtreeAt(n.id, path, seq, current).values()]
+    const state = [...app.files.log.subtreeAt(n.id, path, asOf, current).values()]
       .filter((e) => !app.files.log.hidden(n.id, n.head_seq, e))
       .sort((x, y) => cmpCodePoints(x.path, y.path));
     if (state.length === 0) throw new FilesError("not_found", "the path did not exist at that seq", { path });

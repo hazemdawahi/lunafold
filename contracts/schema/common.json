@@ -83,7 +83,7 @@
         "trees_not_persistent", "machine_setup_slow",
         "lease_lost_edits", "conflict_branch", "agent_auth_failed", "protected_change_pending",
         "project_file_contains_secret", "security_event", "unsafe_path", "gitdir_outside_space", "auth_failures_high",
-        "app_password_exposed", "storage_over_budget"
+        "app_password_exposed", "storage_over_budget", "cleanup_failing"
       ]
     },
     "ErrorBody": {

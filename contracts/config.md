@@ -251,7 +251,7 @@ Stored in the DO; read with `GET /v1/settings`, changed with `PATCH /v1/settings
 | `sessionRecentDays` | integer | §9 | 1–365 |
 | `massDeleteMinFiles` | integer | §9 | 1–100000 |
 | `massDeletePercent` | integer | §9 | 1–100 |
-| `historyRetentionDays` | integer | §9 | 1–365 |
+| `historyRetentionDays` | integer | §9 | 1–365; a lower value needs a confirmation (below) |
 | `webdavLockTimeoutDefaultS` | integer | §9 | 1–`webdavLockTimeoutMaxS` |
 | `storageBudgetBytes` | integer | §9 | 1073741824–1099511627776; bucket budget (files-api.md §3.3) |
 | `awaitingInputMaxS` | integer | §9 | 60–86400; an unanswered permission/elicitation is cancelled after this (modes.md §11) |
@@ -260,6 +260,35 @@ Stored in the DO; read with `GET /v1/settings`, changed with `PATCH /v1/settings
 | `apiSpendDailyMaxUsd` | integer | §9 | 0 (no limit) or 1–10000; reported API cost per UTC day, only for `api_key` billing (modes.md §11) |
 | `machineSize` | string | `small` | a `SizeOption.id` (machine.md §2) (changed through `POST /v1/machine/resize`) |
 | `machineRegion` | string \| null | the Worker var `FLY_REGION`, else null | Fly region code (informational; setup sets it through `FLY_REGION`, an admin token cannot PATCH settings); null without a Fly machine |
+
+**Lowering `historyRetentionDays`** (D-334). With a lower value the next hourly prune deletes every log record older
+than the new value, in every namespace (state.md §7.2). The earlier versions and the deleted files of that time cannot
+be restored afterwards, and raising the value again brings nothing back. So the router does not save such a change
+until the owner has seen what goes:
+
+- When the new value is lower than the stored one and a space holds log records older than the new value,
+  `PATCH /v1/settings` saves nothing of the request (no other field either) and answers `422 invalid_request` with
+  these `details`:
+
+  | Field | Meaning |
+  |---|---|
+  | `field`, `reason` | `"historyRetentionDays"`, `"confirmation_required"` |
+  | `from`, `to` | the stored and the asked value, in days |
+  | `cutoffAt` | records committed before this time go (the time of the request minus `to` days) |
+  | `versions` | history entries of the spaces older than `cutoffAt`: one for each path a commit changed |
+  | `deletedPaths` | rows of the spaces' deleted lists whose delete is older than `cutoffAt`: they leave the list for good |
+  | `oldestAt` | the commit time of the oldest of those records |
+
+- The same request with the query `confirmHistoryRetentionDays=<to>`, the new value once more, is saved. Another
+  number there confirms nothing.
+- The web page asks before it sends the confirmation. Its question names the two values, `versions`, `deletedPaths`
+  and the date of `cutoffAt`, and says that this is deleted for good within the hour and cannot be undone. The button
+  that confirms names the act ("Delete older history"), and the other one keeps the stored value.
+- A lower value that deletes nothing (no record of a space is older than it) is saved without a question, like a
+  higher one. The numbers count the spaces only: the history of the agent namespace is pruned by the same value, and
+  no client restores from it.
+- The prune runs up to an hour later and deletes what is older than the new value at that time, so slightly more than
+  the numbers of the answer.
 
 ## 7. Setup outputs (C2 writes, everyone else reads)
 

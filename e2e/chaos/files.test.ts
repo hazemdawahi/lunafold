@@ -31,6 +31,7 @@ import {
   removeAt,
   routerIds,
   runnerProcess,
+  sameMap,
   Sampler,
   SYNC_MS,
   daemonProcess,
@@ -50,11 +51,13 @@ import {
   allGuardIds,
   confirmGuard,
   deleteThreshold,
+  deletedRows,
   deletedUnder,
   holdsExactly,
   newPendingGuard,
   rejectGuard,
   restoreBefore,
+  restoreDeletedRow,
   writePool,
   type Pool,
 } from "./lib/files-guard.ts";
@@ -512,6 +515,45 @@ describe.skipIf(gate.binaries === null)("mass deletes around the guard threshold
     }
     expect(await trackedFiles(w)).toBe(120);
     expect(await guardList(w, "pending")).toEqual([]);
+  });
+});
+
+describe.skipIf(gate.binaries === null)("restore from Recently deleted (state.md §7.3)", () => {
+  // A stack of its own: the deletes of this case must not count into the guard windows of D1 to D6 (massDeleteWindowMs).
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
+  recoverAfterFailure(stack, { then: settledAfterFailure });
+
+  it("D7 a deleted folder restored with the web page's request holds every file as it was before the delete", async () => {
+    const w = world(stack());
+    await machineOnline(w);
+    const holds = (want: Record<string, string>) => (t: Map<string, string>) =>
+      sameMap(new Map([...t].filter(([p]) => p.startsWith("d7/"))), new Map(Object.entries(want).map(([p, text]) => [p, idOf(text)])));
+    // A file beside the folder: a space root that is suddenly empty pauses the laptop's sync (state.md §9).
+    writeAt(w.laptopRoot, "seed.txt", "seed\n");
+    // Three commits: the folder is made with its first file, a second file is added, the first one is changed.
+    writeAt(w.laptopRoot, "d7/a.txt", "a v1\n");
+    await converged(w, "D7 a.txt written", holds({ "d7/a.txt": "a v1\n" }));
+    writeAt(w.laptopRoot, "d7/b.txt", "b v1\n");
+    await converged(w, "D7 b.txt added", holds({ "d7/a.txt": "a v1\n", "d7/b.txt": "b v1\n" }));
+    writeAt(w.laptopRoot, "d7/a.txt", "a v2\n");
+    const before = { "d7/a.txt": "a v2\n", "d7/b.txt": "b v1\n" };
+    await converged(w, "D7 a.txt changed", holds(before));
+    removeAt(w.laptopRoot, "d7");
+    await converged(w, "D7 the folder is gone", holds({}));
+    const row = await step("proven point: the folder and both files are listed as deleted", "files-api.md §8.5", async () => {
+      const rows = await deletedRows(w, "d7");
+      expect(rows.map((r) => r.path).sort()).toEqual(["d7", "d7/a.txt", "d7/b.txt"]);
+      const folder = rows.find((r) => r.path === "d7");
+      if (folder === undefined) throw new Error("the folder has no row");
+      // The folder's own entry was written by the commit that made it: before b.txt came and a.txt changed.
+      expect(folder.lastEntry.kind).toBe("dir");
+      expect(folder.lastEntry.version).toBeLessThan(folder.deletedSeq - 2);
+      return folder;
+    });
+    const back = await step("the owner restores the folder's row from the phone", "router restore of a deleted path (state.md §7.3)", () => restoreDeletedRow(w, row));
+    expect(back.results.map((r) => r.path)).toEqual(["d7", "d7/a.txt", "d7/b.txt"]);
+    await converged(w, "D7 restored", holds(before));
+    expect(await deletedRows(w, "d7")).toEqual([]);
   });
 });
 

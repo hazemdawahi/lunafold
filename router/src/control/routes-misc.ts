@@ -1,7 +1,8 @@
 // Devices, enrollment, machine, settings, mode, status and health (files-api.md §12–§14).
-import type { Mode } from "../../../contracts/ts/src/index.ts";
+import type { Mode, SettingsPatch } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
-import { DEVICE_NAME, bodyOf, forbid, invalid, isAdmin, isDevice, isWeb, notFound, optBool, optStr, reply, requireStepUp, route, str, type Req, type Route } from "./http.ts";
+import { DAY_MS } from "../lib/clock.ts";
+import { DEVICE_NAME, bodyOf, forbid, invalid, isAdmin, isDevice, isWeb, notFound, optBool, optStr, queryInt, reply, requireStepUp, route, str, type Req, type Route } from "./http.ts";
 import { mintEnrollmentCode, takeCode } from "./routes-auth.ts";
 import { onDeviceRevoked } from "./sessions/device.ts";
 import { parseSettingsPatch } from "./settings.ts";
@@ -148,10 +149,42 @@ function getSettings(req: Req) {
   return reply(200, req.app.settings());
 }
 
+/**
+ * config.md §6 (D-334): with a lower historyRetentionDays the next hourly prune deletes every log record older than
+ * the new value, for good. The owner must have seen what goes first: the change is refused with the numbers until the
+ * request repeats the new value in `confirmHistoryRetentionDays`. A change that deletes nothing asks nothing.
+ */
+function confirmHistoryLoss(req: Req, patch: SettingsPatch): void {
+  const to = patch.historyRetentionDays;
+  const from = req.app.settings().historyRetentionDays;
+  if (to === undefined || to >= from || queryInt(req.query, "confirmHistoryRetentionDays") === to) return;
+  const files = req.app.files;
+  const cutoffAt = req.at - to * DAY_MS;
+  let versions = 0;
+  let deletedPaths = 0;
+  let oldestAt: number | null = null;
+  for (const n of files.namespaces()) {
+    if (n.kind !== "space") continue;
+    const old = files.log.olderThan(n.id, cutoffAt);
+    if (old.versions === 0) continue;
+    versions += old.versions;
+    oldestAt = oldestAt === null ? old.oldestAt : Math.min(oldestAt, old.oldestAt);
+    const gone = files.log.deleted(n.id, "", (p) => files.tree.get(n.id, p) !== null, null, Number.MAX_SAFE_INTEGER).items;
+    deletedPaths += gone.filter((i) => i.deletedAt < cutoffAt).length;
+  }
+  if (versions === 0) return;
+  throw new FilesError(
+    "invalid_request",
+    `keeping history for ${to} days instead of ${from} deletes ${versions} earlier versions for good within the hour; repeat the new value in confirmHistoryRetentionDays once the owner has seen this`,
+    { field: "historyRetentionDays", reason: "confirmation_required", from, to, cutoffAt, versions, deletedPaths, oldestAt },
+  );
+}
+
 function patchSettings(req: Req) {
   requireStepUp(req);
   // bodyOf: malformed JSON or a wrong Content-Type is refused (400/415) instead of being read as an empty patch.
   const patch = parseSettingsPatch(bodyOf(req));
+  confirmHistoryLoss(req, patch);
   const settings = req.app.updateSettings(patch, req.at);
   req.app.warnings.security("settings_changed", { fields: Object.keys(patch) }, req.at);
   return reply(200, settings);

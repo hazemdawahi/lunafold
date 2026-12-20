@@ -191,6 +191,22 @@ export class CommitLog {
         }
       }
     }
+    // state.md §7.2 (D-333): the version the path had before its oldest retained change is still stored, as the earlier
+    // entry of that change, and can be read and restored. It is the last row, after every retained change.
+    const earlier = more ? null : (this.firstAfter(ns, path, 0)?.item.v ?? null);
+    if (earlier !== null && earlier.version < beforeSeq && newer + versions.length < cap) {
+      if (versions.length < limit) {
+        versions.push({
+          seq: earlier.version,
+          op: earlier.kind === "dir" ? "mkdir" : "put",
+          entry: withoutChunks(earlier),
+          deviceId: earlier.deviceId,
+          deviceName: earlier.deviceName,
+          committedAt: earlier.committedAt,
+          message: null,
+        });
+      } else more = true;
+    }
     const last = versions[versions.length - 1];
     return { versions, nextBeforeSeq: more && last !== undefined ? last.seq : null };
   }
@@ -231,6 +247,21 @@ export class CommitLog {
     }
   }
 
+  /** The first retained item of `path` in a commit after `seq`, with that commit's seq. */
+  private firstAfter(ns: string, path: string, seq: number): { seq: number; item: LogItem } | null {
+    const rows = this.db.all<LogRow>(
+      "SELECT seq, part, at, writer, writer_name, message, items FROM log WHERE ns = ? AND seq > ? AND instr(items, ?) > 0 ORDER BY seq, part LIMIT 16",
+      ns,
+      seq,
+      `"p":${JSON.stringify(path)}`,
+    );
+    for (const r of this.rowsToRecords(rows)) {
+      const item = r.items.find((i) => i.p === path);
+      if (item !== undefined) return { seq: r.seq, item };
+    }
+    return null;
+  }
+
   /**
    * The entry at `path` right after commit `seq` (with chunks), or null when absent then. `current` is today's entry.
    * Undefined when `seq` is older than the retained log and the answer cannot be known.
@@ -248,17 +279,25 @@ export class CommitLog {
       const last = hits[hits.length - 1];
       if (last !== undefined) return last.e;
     }
-    const next = this.db.all<LogRow>(
-      "SELECT seq, part, at, writer, writer_name, message, items FROM log WHERE ns = ? AND seq > ? AND instr(items, ?) > 0 ORDER BY seq, part LIMIT 16",
-      ns,
-      seq,
-      needle,
-    );
-    for (const r of this.rowsToRecords(next)) {
-      const first = r.items.find((i) => i.p === path);
-      if (first !== undefined) return seq + 1 < oldestSeq ? undefined : first.v;
+    const next = this.firstAfter(ns, path, seq);
+    if (next !== null) {
+      // Every commit after `seq` is retained: the entry this change replaced is the answer.
+      if (seq + 1 >= oldestSeq) return next.item.v;
+      // Commits between `seq` and this change were pruned. The entry it replaced still answers when it was written at
+      // or before `seq`: the change itself shows that nothing touched the path in between (state.md §7.2).
+      return next.item.v !== null && next.item.v.version <= seq ? next.item.v : undefined;
     }
     return seq + 1 < oldestSeq && current !== null && current.version > seq ? undefined : current;
+  }
+
+  /**
+   * The seq of the delete that removed the entry which stood at `path` right after commit `seq`. Null when the path
+   * was absent then, when it was written again before it was deleted, or when the retained log cannot tell.
+   */
+  removedAt(ns: string, path: string, seq: number, oldestSeq: number): number | null {
+    const next = this.firstAfter(ns, path, seq);
+    if (next === null || next.item.o !== "delete" || next.item.v === null) return null;
+    return seq + 1 >= oldestSeq || next.item.v.version <= seq ? next.seq : null;
   }
 
   /** Every path under `root` as it was right after `seq`, from today's entries rolled back through newer commits. */
@@ -329,6 +368,12 @@ export class CommitLog {
       this.db.run("UPDATE log SET items = ? WHERE ns = ? AND seq = ? AND part = ?", JSON.stringify(kept), ns, row.seq, row.part);
     }
     return { versions, entries: removed };
+  }
+
+  /** What `prune` would drop at `cutoffAt`: the history entries (one for each changed path of a commit) and the time of the oldest. */
+  olderThan(ns: string, cutoffAt: number): { versions: number; oldestAt: number } {
+    const r = this.db.one<{ n: number | null; oldest: number | null }>("SELECT sum(json_array_length(items)) AS n, min(at) AS oldest FROM log WHERE ns = ? AND at < ?", ns, cutoffAt);
+    return { versions: r?.n ?? 0, oldestAt: r?.oldest ?? cutoffAt };
   }
 
   /** Drops records older than `cutoffAt` (state.md §7.2). */

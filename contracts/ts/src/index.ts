@@ -455,6 +455,7 @@ export const WARNING_CODES = [
   "auth_failures_high",
   "app_password_exposed",
   "storage_over_budget",
+  "cleanup_failing",
 ] as const;
 export type WarningCode = (typeof WARNING_CODES)[number];
 

@@ -77,19 +77,36 @@ export interface DeletedItem {
   deletedSeq: number;
   deletedAt: number;
   deviceName: string;
+  /** The entry the delete removed; `version` is the commit that wrote it. */
+  lastEntry: { kind: "file" | "dir" | "symlink"; version: number };
 }
 
-/** Recently deleted paths strictly below the folder `dir` (files-api.md §8.5: `prefix` is a path; its subtree is listed). */
-export async function deletedUnder(w: World, dir: string): Promise<DeletedItem[]> {
+/** The rows of Recently deleted for `dir` and everything below it (files-api.md §8.5: `prefix` is a path; its subtree is listed). */
+export async function deletedRows(w: World, dir: string): Promise<DeletedItem[]> {
   const out: DeletedItem[] = [];
   let cursor: string | null = null;
   do {
     const q: string = `prefix=${encodeURIComponent(dir)}&limit=1000${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
     const page: { items: DeletedItem[]; nextCursor: string | null } = (await w.phone.web<{ items: DeletedItem[]; nextCursor: string | null }>("GET", `/v1/ns/${w.ns}/deleted?${q}`)).body;
-    out.push(...page.items.filter((i) => i.path.startsWith(`${dir}/`)));
+    out.push(...page.items);
     cursor = page.nextCursor ?? null;
   } while (cursor !== null);
   return out;
+}
+
+/** Recently deleted paths strictly below the folder `dir`. */
+export async function deletedUnder(w: World, dir: string): Promise<DeletedItem[]> {
+  return (await deletedRows(w, dir)).filter((i) => i.path.startsWith(`${dir}/`));
+}
+
+/**
+ * Restore on one row of Recently deleted, with the request the web page sends (restoreDeleted in
+ * router/web/src/ui/files/DeletedScreen.tsx): the seq of the row's last entry, only while the path is free, and
+ * recursively for a folder. The answer lists what came back (state.md §7.3).
+ */
+export async function restoreDeletedRow(w: World, row: DeletedItem): Promise<{ seq: number; results: { op: string; path: string }[] }> {
+  const body = { idempotencyKey: idempotencyKey(), path: row.path, seq: row.lastEntry.version, base: { absent: true }, recursive: row.lastEntry.kind === "dir" };
+  return (await w.phone.web<{ seq: number; results: { op: string; path: string }[] }>("POST", `/v1/ns/${w.ns}/restore`, body)).body;
 }
 
 /** Restores `path` (recursively) as it was right before commit `deletedSeq` (state.md §7.3). */

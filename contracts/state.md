@@ -273,6 +273,14 @@ does, and one in a folder the rules of both directions ignore is not asked.
 "delete"|"move_in"|"move_out"|"copy_in"|"restore", "entry": Entry|null, "deviceId", "deviceName", "committedAt",
 "message" } ], "nextBeforeSeq": int|null }`, newest first.
 
+The list holds one version for each retained log record that changed the path. After them, as the last row of the
+last page, comes the version the path had before the oldest of those records, when it had one and it is still one of
+the newest `historyMaxVersionsPerPath` versions (§7.2, D-333): its
+`seq`, `deviceId`, `deviceName` and `committedAt` are those of the commit that wrote it, taken from its entry; its `op`
+is `put` (`mkdir` for a directory) whatever kind of change wrote it, and its `message` is null, because the record of
+that commit is pruned. Every listed version with an `entry` can be read with `atSeq` (files-api.md §7.3, §9) and
+restored (§7.3) with its `seq`.
+
 ### 7.2 Retention
 
 Log records older than `historyRetentionDays` are pruned (alarm), except that the current version of each path is always
@@ -280,13 +288,40 @@ kept (it is in the index). Pruning never removes chunks of retained versions (§
 newest `historyMaxVersionsPerPath` are not listed or restorable; the router applies that cap when it serves history and
 does not prune those records before `historyRetentionDays`.
 
+A log record holds, for each path it changed, the entry it wrote and the entry it replaced or deleted. So a version
+stays stored, listed (§7.1) and restorable until `historyRetentionDays` after the commit that **replaced or deleted**
+it, however long before that it was written (D-333): a file that nobody touched for a year and that was overwritten or
+deleted today can be restored for `historyRetentionDays` from today. A read with `atSeq` or a restore that names a `seq`
+older than the oldest retained record is answered from that replaced entry when it was written at or before `seq` (the
+record shows that nothing changed the path in between), and with `404 not_found` when the retained records cannot
+tell.
+
+A lower `historyRetentionDays` lets the next hourly prune delete every record older than the new value. The router
+saves such a change only after a confirmation (config.md §6, D-334).
+
 ### 7.3 Restore
 
 `POST /v1/ns/{ns}/restore` `{ idempotencyKey, path, seq, to?: string, recursive?: bool, base?: Base }` creates a **new
 commit** that puts the entry (or, with `recursive`, every entry of the subtree) as it was right after commit `seq`, at
-`to` (default `path`). `base` applies to the destination (default `{any: true}`). Deleted paths are restored the same way
-(pick a `seq` before the delete). `GET /v1/ns/{ns}/deleted?prefix=&limit=` lists paths whose latest log record is a
-delete within retention (for "recently deleted" and recovery after a mass delete).
+`to` (default `path`). `base` applies to the destination (default `{any: true}`). A restore only puts entries: a path
+made after `seq` stays, and with `recursive` an entry below `path` that already is as it was is left alone. The
+`results` of the answer hold one item for each entry of the restored state that the commit put (a missing parent
+directory it had to make again is not listed), so a client can say what came back.
+
+**Deleted paths** (D-332). `GET /v1/ns/{ns}/deleted?prefix=&limit=` lists paths whose latest log record is a delete
+within retention (for "recently deleted" and recovery after a mass delete), each with `deletedSeq`, the commit of that
+delete, and `lastEntry`, the entry it removed. A path that does not exist now is restored as that delete found it:
+`seq` names the removed entry, and may be any commit at which it stood at `path`, from `lastEntry.version` (the commit
+that wrote it) to `deletedSeq − 1`. With `recursive`, a directory comes back as its subtree was right before that
+delete, whichever of those commits `seq` is, and not as the subtree was right after `seq`: a directory's own entry is
+written once, when the directory is made, so its `version` says nothing about what was added or changed in it later.
+An entry that an earlier commit deleted from the directory is not part of it: it has its own row in the deleted list
+and is restored by itself. A directory that exists is restored as its subtree was right after `seq`; to get a deleted
+directory as it was at an earlier commit, restore it and then restore it again with that `seq`. A `seq` from before
+the path was deleted and made again names the entry of that time: it comes back as its own delete found it while the
+record of that delete is retained, and the answer is `404 not_found` once it is pruned. What a later delete removed
+never comes back in its place. A deleted path can be restored until the record of its delete is pruned,
+`historyRetentionDays` after the delete (§7.2).
 
 ### 7.4 Blob GC
 
@@ -295,6 +330,17 @@ delete within retention (for "recently deleted" and recovery after a mass delete
   confirmation; an event `truncated.ref` or image `lunafold-blob:` ref in a retained session event; or
   `now − max(uploaded, touchedAt) < gcGraceDays` (R2 `uploaded`, `touchedAt` from §2.2, CR-14). Only non-live blobs are
   deleted; blobs queued by a purge (files-api.md §8.9) get no grace.
+- A maintenance run that fails (the bucket answers with an error, a platform limit is hit) is tried again after a wait
+  and not at the next alarm: 1 minute, doubled for each failure in a row, at most 1 hour (D-335). Until then no part
+  of the maintenance runs (the hourly prune, GC, checkpoints). The parts that were done before the failure keep their
+  next time, and a GC run goes on from its cursor. The wait holds also when it cannot be stored because the database
+  is what fails (the Free plan's daily rows are used up, the database is full): the router keeps it in memory, and
+  when its instance is replaced meanwhile, the wait starts again at 1 minute, so a failing run comes once a minute at
+  most. From the third failure in a row on (about 3 minutes in), the status carries the warning `cleanup_failing`
+  with the part that failed, the error, the time of the first failure and the time of the next try (files-api.md
+  §3.2, D-336). It goes with the first run that works. While it stands, the part that fails and the parts after it do
+  not run (the order is prune, GC, checkpoints): with a failing GC, unused blobs stay in the bucket (a purge's too)
+  and no checkpoint is written.
 - COULD (setup): an R2 bucket lock on prefix `blobs/` with age `gcGraceDays` as a safety net against GC bugs.
 
 ### 7.5 Checkpoints

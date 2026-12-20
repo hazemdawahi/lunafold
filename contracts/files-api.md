@@ -158,7 +158,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `zip_too_large` | 413 | no | zip over `zipMaxEntries` or `zipMaxChunkReads` | `{limitName, limit, actual}` |
 | `unsupported_media_type` | 415 | no | wrong `Content-Type`, MKCOL body | — |
 | `range_not_satisfiable` | 416 | no | | `{size}` |
-| `invalid_request` | 422 | no | semantically invalid field | `{field, reason}` |
+| `invalid_request` | 422 | no | semantically invalid field; also a lower `historyRetentionDays` without its confirmation (`reason: "confirmation_required"`, §14) | `{field, reason}`; with `confirmation_required` also `{from, to, cutoffAt, versions, deletedPaths, oldestAt}` |
 | `idempotency_mismatch` | 422 | no | key reused with another body | — |
 | `idempotency_expired` | 422 | no | `Idempotency-Key` ULID time older than `idempotencyTtlMs` (§1): rebuild the request against the current state | — |
 | `digest_mismatch` | 422 | no | blob bytes do not hash to the name (R2 10037) | `{sha256}` |
@@ -211,7 +211,11 @@ over plain HTTP and revoked, webdav.md §2), `storage_over_budget` (router: buck
 of `storageBudgetBytes`, details `{limitName: "storageBudgetBytes", percent}`; or the DO's own database,
 `ctx.storage.sql.databaseSize`, above 50 % and again above 80 % of 10 GB, details `{limitName: "doStorage", percent}`;
 SEC-10. Research cloudflare.md found 10 GB and 1 GB for Free on the same page, so on Free the router also warns at
-50 % and 80 % of 1 GB). A device's space sync warnings carry `details.spaceId` (equal warnings of two spaces stay
+50 % and 80 % of 1 GB), `cleanup_failing` (router: the alarm's maintenance, that is the hourly prune, blob GC or the
+index checkpoints, failed 3 times in a row; details `{part: "prune"|"gc"|"checkpoints"|"state", failures, since,
+retryAt, error}` with the part that failed (`state`: the router could not store the maintenance's own state), the
+times of the first failure and of the next try and the error text of the last one; it goes when a run works again,
+state.md §7.4, D-336). A device's space sync warnings carry `details.spaceId` (equal warnings of two spaces stay
 apart); an agent-state `unsafe_path` carries `details.path`, the device path in tokenized form (state.md §15.1).
 
 ### 3.3 Storage and upload budgets (B1)
@@ -312,17 +316,26 @@ may not write the agent `config` class (state.md §13.1).
 
 ### 8.3 History
 
-`GET /v1/ns/{ns}/history?path=&beforeSeq=&limit=` (limit ≤ `historyPageMax`) → state.md §7.1.
+`GET /v1/ns/{ns}/history?path=&beforeSeq=&limit=` (limit ≤ `historyPageMax`) → state.md §7.1. The last row of the last
+page is the version the path had before its oldest retained change: a file that was not touched for longer than
+`historyRetentionDays` and was overwritten today lists two versions, not one (state.md §7.2).
 
 ### 8.4 Restore
 
 `POST /v1/ns/{ns}/restore` `{ "idempotencyKey", "path", "seq", "to"?, "recursive"?: bool, "base"?: Base }`, idem →
 `200 CommitResult`. Goes through the same checks as a commit (locks, guard does not apply: restores add files).
+`results` holds one item for each entry the restore put back (state.md §7.3): a client says what came back from it,
+not from the request it sent. `404 not_found` when the path did not exist at `seq`, or when `seq` is older than the
+retained history and no retained record shows the entry (state.md §7.2).
 
 ### 8.5 Recently deleted
 
 `GET /v1/ns/{ns}/deleted?prefix=&cursor=&limit=` → `{ "items": [ { "path", "deletedSeq", "deletedAt", "deviceName",
-"lastEntry": Entry } ], "nextCursor" }` (within `historyRetentionDays`).
+"lastEntry": Entry } ], "nextCursor" }` (within `historyRetentionDays` of the delete). To bring a row back as its delete
+found it: `POST restore { path, seq: deletedSeq − 1, base: {absent: true}, recursive: true for a directory }`;
+`seq: lastEntry.version` names the same state (state.md §7.3). A directory and each entry that was deleted with it are
+rows of their own, and so is an entry that was deleted from the directory before: the directory's row brings back
+what its own delete removed.
 
 ### 8.6 Locks
 
@@ -627,6 +640,10 @@ Fly machine through the provider; the runner's SIGTERM handling turns running tu
 
 - `GET /v1/settings` → `Settings` (config.md §6). `PATCH /v1/settings` (partial) → `Settings`; invalid values →
   `422 invalid_request {field}`; `mode` and `machineSize` are not patchable here.
+- A PATCH that lowers `historyRetentionDays` while a space holds history older than the new value changes nothing and
+  answers `422 invalid_request` with `details` `{ "field": "historyRetentionDays", "reason": "confirmation_required",
+  "from", "to", "cutoffAt", "versions", "deletedPaths", "oldestAt" }`, until it is sent again as
+  `PATCH /v1/settings?confirmHistoryRetentionDays=<to>` (config.md §6, D-334).
 - `GET /v1/mode` → `{ "mode", "changedAt" }`. `PUT /v1/mode` `{ "mode": "auto"|"laptop"|"cloud" }` → `{ "mode",
   "changedAt" }`; effects in modes.md §9.
 

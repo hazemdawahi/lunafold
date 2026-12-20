@@ -10,6 +10,14 @@ const SHA_IN_JSON = /"sha256":"([0-9a-f]{64})"/g;
 const BLOB_URI = /lunafold-blob:([0-9a-f]{64})/g;
 const CHECKPOINT_PART_MAX = 4 * 1024 * 1024;
 const CHECKPOINTS_KEPT = 3;
+/** state.md §7.4: the wait after a failed run, doubled for each failure in a row up to the maximum. */
+const RETRY_FIRST_MS = 60_000;
+const RETRY_MAX_MS = HOUR_MS;
+/** Failures in a row after which the status says so (warning `cleanup_failing`, files-api.md §3.2): about 3 minutes in. */
+const WARN_AFTER_FAILURES = 3;
+const PART_TEXT = { prune: "pruning old records", gc: "removing unused data", checkpoints: "writing index checkpoints", state: "storing its own state" } as const;
+type Part = keyof typeof PART_TEXT;
+type Wait = Required<Pick<MaintState, "failures" | "retryAt" | "failingSince">>;
 
 interface MaintState {
   nextPrune: number;
@@ -19,22 +27,36 @@ interface MaintState {
   gcRunning: boolean;
   nextCheckpoint: number;
   checkpoints: Record<string, number>;
+  /**
+   * Runs in a row that ended in an error, the time before which nothing runs again, and the time of the first of those
+   * failures. Absent or 0 after a good run.
+   */
+  failures?: number;
+  retryAt?: number;
+  failingSince?: number;
 }
 
 export class Maintenance {
+  /**
+   * The wait after a failure whose state could not be stored. When the database is what fails (the Free plan's daily
+   * rows are used up, the disk is full), the write that stores the wait fails too, and without this copy the next
+   * alarm, 100 ms later, would run the same failing part again. It is lost with the instance: then the stored times
+   * are due once more, the run fails once more, and the wait starts at its first step.
+   */
+  private unsaved: Wait | null = null;
+
   constructor(private readonly app: App) {}
 
   private state(at: number): MaintState {
-    return (
-      this.app.db.getMeta<MaintState>("maint") ?? {
-        nextPrune: at + HOUR_MS,
-        nextGc: at + DEFAULTS.gcIntervalHours * HOUR_MS,
-        gcCursor: null,
-        gcRunning: false,
-        nextCheckpoint: at + DEFAULTS.indexCheckpointIntervalHours * HOUR_MS,
-        checkpoints: {},
-      }
-    );
+    const s = this.app.db.getMeta<MaintState>("maint") ?? {
+      nextPrune: at + HOUR_MS,
+      nextGc: at + DEFAULTS.gcIntervalHours * HOUR_MS,
+      gcCursor: null,
+      gcRunning: false,
+      nextCheckpoint: at + DEFAULTS.indexCheckpointIntervalHours * HOUR_MS,
+      checkpoints: {},
+    };
+    return this.unsaved === null ? s : { ...s, ...this.unsaved };
   }
 
   private save(s: MaintState): void {
@@ -43,30 +65,71 @@ export class Maintenance {
 
   nextDeadline(at: number): number {
     const s = this.state(at);
-    return Math.min(s.nextPrune, s.gcRunning ? at + 1000 : s.nextGc, s.nextCheckpoint);
+    return Math.max(Math.min(s.nextPrune, s.gcRunning ? at + 1000 : s.nextGc, s.nextCheckpoint), s.retryAt ?? 0);
   }
 
-  /** Runs whatever is due; each part is bounded so one alarm stays short. */
+  /**
+   * Runs whatever is due; each part is bounded so one alarm stays short. A part that fails (the bucket answers with an
+   * error, a limit is hit) is tried again after a wait, not at the next alarm: what is due stays due, and the parts
+   * that were done before it keep their next time (state.md §7.4). From the third failure in a row on, the status
+   * carries the warning `cleanup_failing` with the part and the error, until a run works again.
+   */
   async run(at: number): Promise<void> {
     const s = this.state(at);
-    if (at >= s.nextPrune) {
-      this.prune(at);
-      s.nextPrune = at + HOUR_MS;
-    }
-    if (s.gcRunning || at >= s.nextGc) {
-      s.gcRunning = true;
-      const done = await this.gcStep(at, s);
-      if (done) {
-        s.gcRunning = false;
-        s.gcCursor = null;
-        s.nextGc = at + DEFAULTS.gcIntervalHours * HOUR_MS;
+    if (at < (s.retryAt ?? 0)) return;
+    let part: Part = "prune";
+    try {
+      if (at >= s.nextPrune) {
+        this.prune(at);
+        s.nextPrune = at + HOUR_MS;
       }
+      part = "gc";
+      if (s.gcRunning || at >= s.nextGc) {
+        s.gcRunning = true;
+        const done = await this.gcStep(at, s);
+        if (done) {
+          s.gcRunning = false;
+          s.gcCursor = null;
+          s.nextGc = at + DEFAULTS.gcIntervalHours * HOUR_MS;
+        }
+      }
+      part = "checkpoints";
+      if (at >= s.nextCheckpoint) {
+        await this.checkpoints(at, s);
+        s.nextCheckpoint = at + DEFAULTS.indexCheckpointIntervalHours * HOUR_MS;
+      }
+      part = "state";
+      if ((s.failures ?? 0) >= WARN_AFTER_FAILURES) this.app.warnings.clear("cleanup_failing");
+      this.save({ ...s, failures: 0, retryAt: 0, failingSince: 0 });
+      this.unsaved = null;
+    } catch (err) {
+      const failures = (s.failures ?? 0) + 1;
+      const wait: Wait = {
+        failures,
+        retryAt: at + Math.min(RETRY_FIRST_MS * 2 ** (failures - 1), RETRY_MAX_MS),
+        failingSince: failures === 1 ? at : (s.failingSince ?? at),
+      };
+      // In memory first: the two writes below fail too when the database is what failed.
+      this.unsaved = wait;
+      try {
+        if (failures >= WARN_AFTER_FAILURES) {
+          // The reason as the platform gave it, cut short: it is shown to the owner.
+          const error = (err instanceof Error ? err.message : String(err)).slice(0, 200);
+          this.app.warnings.raise(
+            "cleanup_failing",
+            `The router's cleanup keeps failing while ${PART_TEXT[part]}: ${error}`,
+            { part, failures, since: wait.failingSince, retryAt: wait.retryAt, error },
+            at,
+            { key: "cleanup_failing" },
+          );
+        }
+        this.save({ ...s, ...wait });
+        this.unsaved = null;
+      } catch (notStored) {
+        console.error("the maintenance state was not stored; its wait holds in memory", notStored);
+      }
+      throw err;
     }
-    if (at >= s.nextCheckpoint) {
-      await this.checkpoints(at, s);
-      s.nextCheckpoint = at + DEFAULTS.indexCheckpointIntervalHours * HOUR_MS;
-    }
-    this.save(s);
   }
 
   /** Expired rows of every table, history retention (state.md §7.2) and per-day counters. */

@@ -1218,3 +1218,86 @@ could be picked only when a session was created. The web page of round 1 has a m
   answer to `lease.request` does not carry them. That stays open for a requested lease that follows another
   device's epoch: it waits as before, and its messages arrive with the release flush. Cost: one more field in the
   device's session record. Source: handoff.md §2.2.
+
+## 31. File history after the retention time (2026-12-19)
+
+Inputs: the reliability audit of 2026-12-19, gaps 12, 19, 3 and 38 (restore of deleted paths, the version before the
+oldest retained change, lowering the retention, a cleanup run that fails). Each was shown by a router test before
+it was changed. `router/test/history-retention.test.ts` runs a log older than `historyRetentionDays` on the fake
+clock, which no test did before; `router/test/maintenance.test.ts` runs a bucket that answers with errors and a
+database that refuses writes.
+
+- **D-332 A deleted path comes back as its delete found it.** A restore of a path that does not exist now takes
+  `seq` as the name of the entry the delete removed: any commit at which that entry stood, from `lastEntry.version`
+  to `deletedSeq − 1`. With `recursive` the subtree is put as it was right before that delete. A path that exists is
+  restored as it was right after `seq`, as before. A `seq` from before the path was deleted and made again names the
+  entry of that time, which comes back as its own delete found it, or `404` once that delete's record is pruned.
+  **Deviation:** state.md §7.3 before this decision ("as it was
+  right after commit `seq`" for a deleted directory too, and "pick a `seq` before the delete" without saying which).
+  Why: a directory's entry is written once, when the directory is made. The web page sends `lastEntry.version` for a
+  row of Recently deleted, so a deleted folder came back as it was on its first day: without the files added later,
+  with the old content of the changed ones, or empty, and the page said "Restored."; a folder made more than
+  `historyRetentionDays` ago was refused with `404`. The page's mock restores the last version for that request,
+  which is what its author meant; both requests mean that now. Cost: a deleted directory cannot be put back as it
+  was at an earlier commit in one request (restore it, then restore again with that `seq`). What earlier commits
+  deleted from a directory does not come back with it: when a folder is emptied file by file before it is deleted
+  (some WebDAV apps do that, and a device whose delete goes up in more than one commit would too), each file is a
+  row of its own, and the folder's row brings back only what its own delete removed. The answer's `results` say what
+  came back, and the page must say that, not a bare "Restored.". Source: state.md §7.3; files-api.md §8.4, §8.5.
+- **D-333 A version stays listed and restorable until `historyRetentionDays` after it was replaced or deleted.**
+  The history of a path ends with the version it had before its oldest retained change, built from the entry that
+  change replaced; it counts into `historyMaxVersionsPerPath` like every other version. A read with `atSeq` or a
+  restore whose `seq` is older than the oldest retained record is answered from that entry when it was written at or
+  before `seq`, and with `404` otherwise: a newer version is never handed out for an older `seq`. **Deviation:** state.md §7.1, §7.2 before this decision
+  (silent; the router listed only versions written inside the retention time and answered `404` for every `seq`
+  below its oldest record). Why: the log record of a change holds the entry it replaced, and blob GC keeps its
+  chunks, so the bytes were there all along and only a hand-made request reached them. A file that was fine for
+  months and was overwritten today showed one version, the bad one. Restore on a file deleted today failed with
+  `404` when its last change was older than the retention time, which is most files of a deployment from its second
+  month on, and `lunafold review reject` failed the same way. Cost: the added row has no message, and its `op` is
+  `put` or `mkdir` whatever wrote it; one more log query at the end of a history. A file that was not changed inside
+  the retention time still lists no version, though its current one is kept. Source: state.md §7.1, §7.2;
+  files-api.md §8.3.
+- **D-334 A lower `historyRetentionDays` is saved only after a confirmation that the router checks.** When the new
+  value is lower and a space holds log records older than it, `PATCH /v1/settings` saves nothing and answers `422
+  invalid_request` with `reason: "confirmation_required"` and what would go (`from`, `to`, `cutoffAt`, `versions`,
+  `deletedPaths`, `oldestAt`). The same request with `?confirmHistoryRetentionDays=<to>` is saved. The web page
+  shows those numbers and asks before it sends the confirmation. A lower value that deletes nothing is saved without
+  a question. **Deviation:** files-api.md §14 before this decision (any value from 1 to 365 was saved after a
+  step-up). Why: the next hourly prune deletes every older record for good, a typing slip (3 for 30) is enough, and
+  the storage warning sends the owner to this field. The question lives in the router so that no client can skip it
+  by not knowing the rule: a page from before this decision gets the refusal and marks the field. The confirmation
+  repeats the new value, so a confirmed 20 cannot save a 2. It is a query parameter and an existing error code
+  because the body stays a partial `Settings`, and one field is no reason for a new error code (D-1, D-5). Cost: two
+  requests and one more dialog for the owner. The numbers are those of the request's time, and the prune, up to an
+  hour later, takes slightly more. They count the spaces, not the agent namespace. Source: config.md §6;
+  files-api.md §3.2, §14; state.md §7.2.
+- **D-335 A failed maintenance run waits before it runs again.** The alarm's maintenance saves its state also when a
+  part fails, with a time before which nothing of it runs again: 1 minute after the first failure, doubled for each
+  failure in a row, at most 1 hour. The parts done before the failure keep their next time, and a GC run keeps its
+  cursor. The wait is kept in memory too, so it holds when the failing part is the database itself and the state
+  cannot be stored (the Free plan's daily rows used up, a full database); when the instance is replaced meanwhile,
+  the wait starts again at 1 minute. **Deviation:** state.md §7.4 before this decision (silent; the state was saved
+  only at the end of a run without an error, so after a failed GC step or checkpoint every due time stayed in the
+  past and the alarm came back 100 ms later, each time with the prune and a read of the whole index and log before it
+  reached the bucket). Why: a bucket incident of ten minutes cost about 6,000 runs, and a day of it 864,000 alarms,
+  more than the 100,000 requests a day of the Free plan, which stops the whole router. A database that refuses writes
+  did the same from the first due prune on, because the state could not be saved at all (shown by a test with a
+  database that refuses every write; not measured on a real account whose daily rows are used up). Cost: after an
+  incident the hourly prune, GC and the checkpoints are up to an hour late. Not changed: one step still looks up
+  every blob that a purge queued in one go. Source: state.md §7.4.
+- **D-336 A cleanup that keeps failing is a status warning.** From the third failed maintenance run in a row on, the
+  router raises the warning `cleanup_failing` with `details` `{part, failures, since, retryAt, error}`: the part that
+  failed (`prune`, `gc`, `checkpoints`, or `state` when the maintenance could not store its own state), the count,
+  the time of the first failure, the time of the next try and the error text of the last one (at most 200 characters). Each further failure renews it, and the first run that works
+  takes it back. **Deviation:** files-api.md §3.2 and state.md §7.4 before this decision (a failed run was only
+  written to the Worker's log). Why: with D-335 a failing cleanup no longer makes noise, it waits. A bucket that
+  answers with errors for a day, or a GC step that hits a platform limit every time, means that for as long as it
+  lasts unused blobs stay in the bucket (those of a purge too) and no checkpoint is written, and nothing told the
+  owner. The warning comes after 3 failures (about 3 minutes) so that a short incident says nothing. Cost: one more
+  warning code in the schema and in both type sets; the page shows it as it shows any warning, by its code and
+  message. A day of failures is at most 29 runs (6 in the first hour, then one an hour), each one alarm, a few
+  written rows and, when the bucket is what fails, the one read of the index and the log that every GC step makes.
+  When the wait cannot be stored and the instance is replaced after every run, it is one run a minute at worst,
+  1,440 a day. A warning that could not be stored either is in the status only as long as the instance lives.
+  Source: files-api.md §3.2; state.md §7.4.

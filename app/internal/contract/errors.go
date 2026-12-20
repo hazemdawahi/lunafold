@@ -226,6 +226,7 @@ const (
 	WarnAuthFailuresHigh       WarningCode = "auth_failures_high"
 	WarnAppPasswordExposed     WarningCode = "app_password_exposed"
 	WarnStorageOverBudget      WarningCode = "storage_over_budget"
+	WarnCleanupFailing         WarningCode = "cleanup_failing"
 )
 
 // WarningCodes lists every warning code in schema order.
@@ -237,7 +238,7 @@ var WarningCodes = []WarningCode{
 	WarnTreesNotPersistent, WarnMachineSetupSlow,
 	WarnLeaseLostEdits, WarnConflictBranch, WarnAgentAuthFailed, WarnProtectedChangePending, WarnProjectFileSecret,
 	WarnSecurityEvent, WarnUnsafePath, WarnGitdirOutsideSpace, WarnAuthFailuresHigh, WarnAppPasswordExposed,
-	WarnStorageOverBudget,
+	WarnStorageOverBudget, WarnCleanupFailing,
 }
 
 // Error is the error type of every seam (architecture.md §5.1): router errors verbatim, local

@@ -1,0 +1,17 @@
+{
+  "error": {
+    "code": "invalid_request",
+    "message": "keeping history for 7 days instead of 30 deletes 1234 earlier versions for good within the hour; repeat the new value in confirmHistoryRetentionDays once the owner has seen this",
+    "retryable": false,
+    "details": {
+      "field": "historyRetentionDays",
+      "reason": "confirmation_required",
+      "from": 30,
+      "to": 7,
+      "cutoffAt": 1796826605000,
+      "versions": 1234,
+      "deletedPaths": 56,
+      "oldestAt": 1794839405000
+    }
+  }
+}
