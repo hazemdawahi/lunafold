@@ -1,24 +1,23 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/lunafold-logo-dark.svg">
-    <img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/lunafold-logo-light.svg" alt="Lunafold" width="340">
+    <source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/hero-narrow.svg">
+    <img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/hero.svg" width="100%" alt="Lunafold. One workspace. Every machine you own. A crescent moon with a laptop, a phone, a desktop and a server circling it.">
   </picture>
 </p>
 
-<p align="center"><b>One workspace. Every machine you own.</b></p>
-
 <p align="center">
-  <a href="https://lunafold-snowy.vercel.app"><img src="https://img.shields.io/badge/website-lunafold-6b4bd8?style=for-the-badge" alt="Website"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-6b4bd8?style=for-the-badge" alt="Apache 2.0"></a>
-  <a href="https://github.com/hazemdawahi/lunafold"><img src="https://img.shields.io/github/stars/hazemdawahi/lunafold?style=for-the-badge&logo=github&logoColor=white&label=star&labelColor=6b4bd8&color=f2c14e" alt="Star Lunafold on GitHub"></a>
+  <a href="https://lunafold-snowy.vercel.app"><picture><img src="https://img.shields.io/badge/website-lunafold-6b4bd8?style=flat&labelColor=1d1533&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2YyYzE0ZSIgZD0iTTEwLjQ3IDIuMTJBMTAgMTAgMCAxIDAgMjEuNDUgMTUuMjkgOC42NCA4LjY0IDAgMCAxIDEwLjQ3IDIuMTJaIi8%2BPC9zdmc%2B" alt="Website"></picture></a>
+  <a href="LICENSE"><picture><img src="https://img.shields.io/badge/license-Apache_2.0-6b4bd8?style=flat&labelColor=1d1533" alt="Apache 2.0"></picture></a>
+  <a href="https://github.com/hazemdawahi/lunafold"><picture><img src="https://img.shields.io/badge/star-f2c14e?style=flat&logo=github&logoColor=1d1533" alt="Star Lunafold on GitHub"></picture></a>
 </p>
 
 Lunafold keeps your Claude Code folder, conversation and context in sync across your laptop, your desktop, your
 servers and your phone. Close the lid and Claude keeps working on the machine you choose. Open the laptop again,
 or sit down at another computer, and your work is there.
 
-> **Status.** Lunafold is being built in the open for a public beta planned for early 2027. The code on `main` is
-> an early version for Macs (0.1.3). On npm, `lunafold` only holds the name for now. Parts marked **beta** are
+> [!IMPORTANT]
+> Lunafold is being built in the open for a public beta planned for early 2027. The code on `main` is an early
+> version for Macs (0.1.3). On npm, `lunafold` only holds the name for now. Parts marked <kbd>beta</kbd> are
 > planned for that beta and are not in the early version.
 
 <!-- Demo video (docs/PLAN.md "Launch"): put its https://github.com/user-attachments/assets/<id> link on its own line
@@ -26,65 +25,88 @@ here, and under it:
 <p align="center"><sub><a href="https://github.com/user-attachments/assets/<id>">Watch the demo</a>: close the lid and your server takes over; open it and switch the session back.</sub></p>
 -->
 
-## Quick start
+## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-1-new.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Quick start
 
 One command per machine. These are the commands of the public beta. Until then `npx lunafold` prints a short
 notice and changes nothing.
 
-```sh
-# on your first computer: signs in to Cloudflare, links your folder,
-# and ends with a code to scan with your phone
-npx lunafold init
+1. **On your first computer.** The command signs in to Cloudflare, links your folder, and ends with a code to scan
+   with your phone.
 
-# on another computer (Mac, Linux, or Windows through WSL2)
-npx lunafold join
+   ```sh
+   npx lunafold init
+   ```
 
-# connect a server: any Linux machine with Docker, with or without a GPU
-lunafold add user@your-server
-```
+2. **On another computer:** Mac, Linux, or Windows through WSL2.
+
+   ```sh
+   npx lunafold join
+   ```
+
+3. **To connect a server:** any Linux machine with Docker, with or without a GPU.
+
+   ```sh
+   lunafold add user@your-server
+   ```
 
 Setup checks everything before it creates anything, then walks you through your first handoff.
 
-## How it works
+## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-2-waxing-crescent.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;How it works
 
-1. **Start on your laptop.** Link a folder and use Claude Code as you do today.
-2. **Continue on another computer (beta).** Add a Mac, a Linux PC or a Windows PC and download the folder there.
+<p align="center">
+  <picture>
+    <source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/handoff-narrow.svg">
+    <img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/handoff.svg" width="100%" alt="Animation: you work on your laptop and close the lid. The session moves to your server, and Claude keeps working there. You open the lid and switch the session back.">
+  </picture>
+</p>
+
+1. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-1-new.svg" width="20" height="20" align="absmiddle" alt="New moon"></picture> **Start on your laptop.** Link a folder and use Claude Code as you do today.
+2. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-2-waxing-crescent.svg" width="20" height="20" align="absmiddle" alt="Waxing crescent"></picture> **Continue on another computer.** <kbd>beta</kbd> Add a Mac, a Linux PC or a Windows PC and download the folder there.
    It is a normal folder that stays in sync both ways, like a synced drive.
-3. **Pick a server for the heavy work.** Close the lid and Claude keeps working there. In the beta you keep
+3. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-3-first-quarter.svg" width="20" height="20" align="absmiddle" alt="First quarter"></picture> **Pick a server for the heavy work.** Close the lid and Claude keeps working there. In the beta you keep
    several machines connected, choose one per task, pause one and resume it later, and Claude can install what
    your project needs.
-4. **Check in from your phone.** A passkey-protected web app, served from your own Cloudflare account, shows what
+4. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-4-waxing-gibbous.svg" width="20" height="20" align="absmiddle" alt="Waxing gibbous"></picture> **Check in from your phone.** A passkey-protected web app, served from your own Cloudflare account, shows what
    Claude is doing and lets you answer its questions, send prompts and read your files.
-5. **Come back to your work.** Switch the session back to any computer. If two sides changed the same file, both
+5. <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-5-full.svg" width="20" height="20" align="absmiddle" alt="Full moon"></picture> **Come back to your work.** Switch the session back to any computer. If two sides changed the same file, both
    versions are kept, and earlier versions of a synced file are kept for 30 days.
 
 When you open your laptop, a session on a server stays there, in case Claude is still working, until you choose
 **Switch to laptop**: right away, or once Claude finishes its reply. In a terminal, start Claude with
 `lunafold claude`, so that a handoff can interrupt a running reply cleanly.
 
-## What syncs
+## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-3-first-quarter.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;What syncs
 
 More than your source code. Your `CLAUDE.md` files and Claude's context are synced too, so Claude picks the
 conversation up where it was last saved.
 
 | Direction | What |
 | --- | --- |
-| Both ways | Project files (uncommitted and untracked ones too), project `CLAUDE.md` files, the conversation, memory, plans and tasks |
-| From your main computer to your other machines | Your global `CLAUDE.md`, settings with secrets removed, skills, slash commands, agents, plugins, MCP configuration |
-| Never | Logins, keys, `.env` files and files your `.gitignore` excludes, unless you allow them |
+| **Both ways** | Project files (uncommitted and untracked ones too), project `CLAUDE.md` files, the conversation, memory, plans and tasks |
+| **From your main computer to your other machines** | Your global `CLAUDE.md`, settings with secrets removed, skills, slash commands, agents, plugins, MCP configuration |
+| **Never** | Logins, keys, `.env` files and files your `.gitignore` excludes, unless you allow them |
 
 What Claude changes in its own setup files on a server stays on that server, and is replaced when your computer's
 copy changes.
 
-## Your machines
+## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-4-waxing-gibbous.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Your machines
 
 Lunafold doesn't rent you a machine and has no server of its own. It connects to the machines you bring.
 
-| Machine | How you connect it | Available |
-| --- | --- | --- |
-| Your Mac | `npx lunafold init` | Early version |
-| More computers: a Mac, a Linux PC, or a Windows PC through WSL2 | `npx lunafold join`, approved on your phone | Beta |
-| Any Linux machine with Docker, with or without a GPU, at any provider or at home | `lunafold add user@host`, or one line pasted on the machine | Early version; tested on real machines for the beta |
+<table>
+  <tr>
+    <td align="center" valign="top" width="55"><picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machine-laptop.svg" width="28" height="28" alt="A laptop"></picture></td>
+    <td><b>Your Mac.</b> <kbd>early version</kbd><br><code>npx lunafold init</code></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="55"><picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machine-desktop.svg" width="28" height="28" alt="A desktop computer"></picture></td>
+    <td><b>More computers:</b> a Mac, a Linux PC, or a Windows PC through WSL2. <kbd>beta</kbd><br><code>npx lunafold join</code>, approved on your phone.</td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="55"><picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machine-server.svg" width="28" height="28" alt="A server"></picture></td>
+    <td><b>Any Linux machine with Docker,</b> with or without a GPU, at any provider or at home. <kbd>early version</kbd> It&nbsp;gets tested on real machines for the beta.<br><code>lunafold add user@host</code>, or one line pasted on the machine.</td>
+  </tr>
+</table>
 
 A server connects out to your workspace, so you open no ports. To use a GPU it needs an NVIDIA card with its
 driver and NVIDIA's Container Toolkit, and Lunafold tells you if one is missing.
@@ -95,13 +117,13 @@ you resume it. The server itself keeps running, so your provider keeps billing i
 The early version can also create a machine at Fly.io. That path is being switched off: from the beta on, you
 bring your own machine.
 
-## Three ways to work
+## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-5-full.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Three ways to work
 
 | Mode | Behavior |
 | --- | --- |
-| Auto (default) | Use your computer while it's awake and your server while it sleeps. A session on the server stays there until you switch it back. |
-| Laptop | Always run locally. Sessions wait when your computer sleeps. |
-| Cloud | Always run on your server, even when your computer is awake. |
+| **Auto** (default) | Use your computer while it's awake and your server while it sleeps. A session on the server stays there until you switch it back. |
+| **Laptop** | Always run locally. Sessions wait when your computer sleeps. |
+| **Cloud** | Always run on your server, even when your computer is awake. |
 
 ```sh
 lunafold mode auto
@@ -109,34 +131,64 @@ lunafold mode laptop
 lunafold mode cloud
 ```
 
-## FAQ
+## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-6-waning-gibbous.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Questions
 
-**How is this different from SSH or tmux?** Those keep the work on one machine. Lunafold moves the session itself,
-with its files and context, so the machine you started on can be off.
+<details>
+<summary><b>How is this different from SSH or tmux?</b></summary>
 
-**What happens to my git repo and uncommitted work?** It moves as it is. Lunafold syncs the working folder, so
-there is nothing to commit or push first. For now, commit on one machine at a time.
+Those keep the work on one machine. Lunafold moves the session itself, with its files and context, so the machine
+you started on can be off.
 
-**Where does my code go?** Into your own Cloudflare account and onto your own machines. There is no Lunafold
-server and no Lunafold account.
+</details>
 
-**Do I need an Anthropic API key?** Yes, for now. Signing in with a Claude subscription on a server is being
-checked against Anthropic's terms.
+<details>
+<summary><b>What happens to my git repo and uncommitted work?</b></summary>
 
-**What does it cost?** Lunafold is free. You pay your own providers: your server for as long as it exists, and
-Cloudflare. Its free plan has daily limits, and past them sync stops until midnight UTC; whether a normal day stays
-inside them is being measured for the beta. By default, sessions on a server pause for the day after 12 hours
-of run time or $25 of API spending.
+It moves as it is. Lunafold syncs the working folder, so there is nothing to commit or push first. For now, commit
+on one machine at a time.
 
-**Can I use it today?** The early version runs on a Mac with macOS 13 or later, Node.js 22.19+ and Claude Code
-2.1.327+, with a Cloudflare account with R2. The package on npm only holds the name, so there is no one-command
-install until the beta.
-To work on Lunafold itself, clone the repository and run `make test`. It builds and tests every part.
+</details>
 
-## License
+<details>
+<summary><b>Where does my code go?</b></summary>
 
-Apache 2.0. Open source and free to run on your own accounts and machines.
+Into your own Cloudflare account and onto your own machines. There is no Lunafold server and no Lunafold account.
 
----
+</details>
 
-<p align="center"><b>Bring your own compute.</b></p>
+<details>
+<summary><b>Do I need an Anthropic API key?</b></summary>
+
+Yes, for now. Signing in with a Claude subscription on a server is being checked against Anthropic's terms.
+
+</details>
+
+<details>
+<summary><b>What does it cost?</b></summary>
+
+Lunafold is free. You pay your own providers: your server for as long as it exists, and Cloudflare. Its free plan
+has daily limits, and past them sync stops until midnight UTC; whether a normal day stays inside them is being
+measured for the beta. By default, sessions on a server pause for the day after 12 hours of run time or $25 of API
+spending.
+
+</details>
+
+<details>
+<summary><b>Can I use it today?</b></summary>
+
+The early version runs on a Mac with macOS 13 or later, Node.js 22.19+ and Claude Code 2.1.327+, with a Cloudflare
+account with R2. The package on npm only holds the name, so there is no one-command install until the beta. To work
+on Lunafold itself, clone the repository and run `make test`. It builds and tests every part.
+
+</details>
+
+## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-8-waning-crescent.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;License
+
+[Apache 2.0](LICENSE). Open source and free to run on your own accounts and machines.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/closing-narrow.svg">
+    <img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/closing.svg" width="100%" alt="Bring your own compute. The moon's eight phases in a row, from new moon to waning crescent.">
+  </picture>
+</p>
