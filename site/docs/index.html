@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lunafold docs</title>
-  <meta name="description" content="Lunafold keeps your Claude Code folder, conversation and context in sync across your computers, your servers and your phone.">
+  <meta name="description" content="Your coding agent, set up and ready on all your machines.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Lunafold docs">
-  <meta property="og:description" content="Lunafold keeps your Claude Code folder, conversation and context in sync across your computers, your servers and your phone.">
+  <meta property="og:description" content="Your coding agent, set up and ready on all your machines.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs">
@@ -45,9 +45,9 @@
         </svg>
       </a>
       <nav class="nav-links" aria-label="Sections">
-        <a href="/#handoff">The handoff</a>
-        <a href="/#setup">Setup</a>
         <a href="/#product">How it works</a>
+        <a href="/#setup">Setup</a>
+        <a href="/#security">Security</a>
         <a href="/#faq">FAQ</a>
         <a href="/docs" aria-current="true">Docs</a>
       </nav>
@@ -63,160 +63,83 @@
           <ul>
             <li><a href="/docs" aria-current="page">Lunafold docs</a></li>
           </ul>
-          <p class="docs-label">Start here</p>
+          <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/setup">Set up (beta)</a></li>
             <li><a href="/docs/early-version">Try the early version</a></li>
-          </ul>
-          <p class="docs-label">Set up</p>
-          <ul>
-            <li><a href="/docs/machines">Connect a server</a></li>
-            <li><a href="/docs/setup">Install (beta)</a></li>
-            <li><a href="/docs/computers">Add another computer (beta)</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/modes">Choose where sessions run</a></li>
-            <li><a href="/docs/handoff">Continue on another machine</a></li>
-            <li><a href="/docs/access">Follow Claude from your phone</a></li>
-            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
-            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+            <li><a href="/docs/machines">Add your machines (beta)</a></li>
+            <li><a href="/docs/sessions">Sessions</a></li>
+            <li><a href="/docs/what-syncs">What syncs</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
           </ul>
           <p class="docs-label">Good to know</p>
           <ul>
-            <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+            <li><a href="/docs/costs">What it costs</a></li>
           </ul>
           <p class="docs-label">Help</p>
           <ul>
             <li><a href="/docs/troubleshooting">Fix a problem</a></li>
-            <li><a href="/docs/remove">Remove Lunafold</a></li>
-            <li><a href="/docs/faq">Questions</a></li>
-          </ul>
-          <p class="docs-label">Reference</p>
-          <ul>
             <li><a href="/docs/cli">Commands</a></li>
-            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
-            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
       <script>if (matchMedia('(max-width: 983px)').matches) document.getElementById('docs-pages').open = false;</script>
 
       <div class="docs-main">
+        <article class="docs-article" id="docs-content" tabindex="-1">
+<h1 id="lunafold-docs">Lunafold docs</h1>
+<p>Your coding agent, set up and ready on all your machines. Start a session on one machine, and continue it on
+another.</p>
+<p>Anything marked beta is planned for the public beta, early 2027. The rest works today in the
+<a href="/docs/early-version">early version</a>.</p>
+<h2 id="start">Start <a class="docs-anchor" href="#start" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><a href="/docs/how-it-works">How it works</a>: the five steps, and what runs where.</li>
+<li><a href="/docs/setup">Set up (beta)</a>: one command on your first computer.</li>
+<li><a href="/docs/early-version">Try the early version</a>: Lunafold on your Mac today, built from source.</li>
+</ul>
+<h2 id="use-it">Use it <a class="docs-anchor" href="#use-it" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><a href="/docs/machines">Add your machines (beta)</a>: another computer or a server, and how to stop and start it.</li>
+<li><a href="/docs/sessions">Sessions</a>: start one, and follow it from your phone.</li>
+<li><a href="/docs/what-syncs">What syncs</a>: what each machine gets, what stays on each machine, and file history.</li>
+<li><a href="/docs/file-apps">Open files in a file app</a>: your folder in Finder, or in a file app on your phone.</li>
+</ul>
+<h2 id="good-to-know">Good to know <a class="docs-anchor" href="#good-to-know" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><a href="/docs/security">Security</a>: where your code lives, and who can reach it.</li>
+<li><a href="/docs/costs">What it costs</a>: what you pay, and the limits that keep the bill small.</li>
+</ul>
+<h2 id="help">Help <a class="docs-anchor" href="#help" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><a href="/docs/troubleshooting">Fix a problem</a>: start with <code>lunafold doctor</code>.</li>
+<li><a href="/docs/cli">Commands</a>: every <code>lunafold</code> command.</li>
+<li><a href="/docs/for-coding-agents">For coding agents</a>: what an agent may run, and a prompt to paste.</li>
+</ul>
+<h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><a href="/docs/how-it-works">How it works</a>: start here.</li>
+</ul>
+        </article>
         <div class="docs-tools">
           <a href="/docs.md">View as Markdown</a>
           <button class="docs-copy" type="button" data-copy-url="/docs.md">Copy page as Markdown</button>
         </div>
-        <article class="docs-article" id="docs-content" tabindex="-1">
-<h1 id="lunafold-docs">Lunafold docs</h1>
-<blockquote>
-<p><strong>Status.</strong> Works today in the early version, on a Mac. The beta adds one-command setup, more computers and
-several servers.</p>
-</blockquote>
-<p>Lunafold keeps your Claude Code folder, conversation and context in sync across your computers, your servers and
-your phone. Your <code>CLAUDE.md</code> files and Claude&#39;s context are synced too, so every machine is set up and ready, and you
-continue on any of them. In the beta, you choose where each session runs, and nothing moves by itself.</p>
-<p>Today Lunafold is an early version: it runs on one Mac, and you build it from source. A page or a section marked
-&quot;(beta)&quot; or &quot;In the beta&quot; is planned for the public beta, early 2027, and does not work yet.</p>
-<h2 id="start-here">Start here <a class="docs-anchor" href="#start-here" aria-label="Link to this heading">#</a></h2>
-<ol>
-<li><a href="/docs/how-it-works">How it works</a>: the five steps, the parts and the names.</li>
-<li><a href="/docs/early-version">Try the early version</a>: run Lunafold on your Mac today, step by step.</li>
-</ol>
-<h2 id="set-up">Set up <a class="docs-anchor" href="#set-up" aria-label="Link to this heading">#</a></h2>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>You want to</th><th>Read</th></tr>
-</thead>
-<tbody>
-<tr><td>Install Lunafold on your Mac today</td><td data-label="Read"><a href="/docs/early-version">Try the early version</a></td></tr>
-<tr><td>Connect a server, so Claude works while your computer sleeps</td><td data-label="Read"><a href="/docs/machines">Connect a server</a></td></tr>
-<tr><td>Install Lunafold with one command (beta)</td><td data-label="Read"><a href="/docs/setup">Install (beta)</a></td></tr>
-<tr><td>Use the same folder on another computer (beta)</td><td data-label="Read"><a href="/docs/computers">Add another computer (beta)</a></td></tr>
-</tbody>
-</table>
-</div>
-<h2 id="use-it">Use it <a class="docs-anchor" href="#use-it" aria-label="Link to this heading">#</a></h2>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>You want to</th><th>Read</th></tr>
-</thead>
-<tbody>
-<tr><td>Choose which machine runs a session</td><td data-label="Read"><a href="/docs/modes">Choose where sessions run</a></td></tr>
-<tr><td>Continue a session on another computer or server</td><td data-label="Read"><a href="/docs/handoff">Continue on another machine</a></td></tr>
-<tr><td>Read and answer Claude on your phone</td><td data-label="Read"><a href="/docs/access">Follow Claude from your phone</a></td></tr>
-<tr><td>Work on many projects, with several sessions at once (beta)</td><td data-label="Read"><a href="/docs/projects">Projects and parallel sessions (beta)</a></td></tr>
-<tr><td>Choose, pause, stop and start your servers (beta)</td><td data-label="Read"><a href="/docs/manage-servers">Manage your servers (beta)</a></td></tr>
-</tbody>
-</table>
-</div>
-<h2 id="good-to-know">Good to know <a class="docs-anchor" href="#good-to-know" aria-label="Link to this heading">#</a></h2>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>You want to know</th><th>Read</th></tr>
-</thead>
-<tbody>
-<tr><td>What syncs, and what happens to your secrets</td><td data-label="Read"><a href="/docs/what-syncs">What syncs</a></td></tr>
-<tr><td>What you pay, and what stops a surprise bill</td><td data-label="Read"><a href="/docs/hosting">What it costs</a></td></tr>
-<tr><td>Who can reach your code and your machines</td><td data-label="Read"><a href="/docs/security">Security</a></td></tr>
-<tr><td>What is safe today, and what is not yet</td><td data-label="Read"><a href="/docs/reliability">Reliability and known gaps</a></td></tr>
-</tbody>
-</table>
-</div>
-<h2 id="help">Help <a class="docs-anchor" href="#help" aria-label="Link to this heading">#</a></h2>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>You want to</th><th>Read</th></tr>
-</thead>
-<tbody>
-<tr><td>Fix something that does not work</td><td data-label="Read"><a href="/docs/troubleshooting">Fix a problem</a></td></tr>
-<tr><td>Remove Lunafold</td><td data-label="Read"><a href="/docs/remove">Remove Lunafold</a></td></tr>
-<tr><td>Read short answers</td><td data-label="Read"><a href="/docs/faq">Questions</a></td></tr>
-</tbody>
-</table>
-</div>
-<h2 id="reference">Reference <a class="docs-anchor" href="#reference" aria-label="Link to this heading">#</a></h2>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>You want to</th><th>Read</th></tr>
-</thead>
-<tbody>
-<tr><td>Look up a command</td><td data-label="Read"><a href="/docs/cli">Commands</a></td></tr>
-<tr><td>Open your files in Finder or a file app</td><td data-label="Read"><a href="/docs/file-apps">Open files in a file app</a></td></tr>
-<tr><td>Help a person, as a coding agent</td><td data-label="Read"><a href="/docs/for-coding-agents">For coding agents</a></td></tr>
-<tr><td>Build and test Lunafold&#39;s code</td><td data-label="Read"><a href="/docs/development">Contribute</a></td></tr>
-</tbody>
-</table>
-</div>
-<h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li><a href="/docs/how-it-works">How it works</a>: the idea, and what you need.</li>
-<li><a href="/docs/early-version">Try the early version</a>: run it on your Mac today.</li>
-</ul>
-        </article>
-        <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/how-it-works" rel="next"><span class="docs-label">next</span> How it works</a>
-        </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#start-here">Start here</a></li>
-          <li><a href="#set-up">Set up</a></li>
+          <li><a href="#start">Start</a></li>
           <li><a href="#use-it">Use it</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
           <li><a href="#help">Help</a></li>
-          <li><a href="#reference">Reference</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>
@@ -249,7 +172,7 @@ continue on any of them. In the beta, you choose where each session runs, and no
       </nav>
     </div>
     <div class="wrap">
-      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic. Headings are set in Instrument Serif, text in Instrument Sans and code in JetBrains Mono, all under the SIL Open Font License.</p>
+      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.</p>
     </div>
   </footer>
 </body>

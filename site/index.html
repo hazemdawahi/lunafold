@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lunafold: one workspace on every machine you own</title>
-  <meta name="description" content="Lunafold keeps one workspace in sync across your computers and your own servers, with your CLAUDE.md files, your skills and your coding agent's context. Pick a machine and start: everything is already there. Works with Claude Code today; more agents are coming. Open source.">
+  <meta name="description" content="Your coding agent, set up and ready on all your machines. Works with Claude Code today; more agents are coming. Open source.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Lunafold: one workspace. Every machine you own.">
-  <meta property="og:description" content="One workspace, with your CLAUDE.md files, your skills and your agent's context, across your computers and your own cloud. Pick a machine and start: everything is already there. Works with Claude Code today; more agents are coming. Open source.">
+  <meta property="og:description" content="Your coding agent, set up and ready on all your machines. Works with Claude Code today; more agents are coming. Open source.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <meta property="og:image:width" content="1200">
@@ -141,15 +141,14 @@
         </div></div>
 
         <h1>One workspace.<br><em>Every machine <span class="nb">you own.</span></em></h1>
-        <p class="lead">Pick a machine and start. Your projects, skills, <span class="nb">CLAUDE.md files</span> and your coding agent's context are already there. Works with Claude Code today; more agents are coming.</p>
+        <p class="lead">Pick a machine and start a session. Your code, your <span class="nb">CLAUDE.md files</span> and the agent's context are already there. Works with Claude Code today; more agents are coming.</p>
 
         <div class="start">
           <div class="cmdline">
-            <span class="beta">Beta</span>
             <pre><b aria-hidden="true">$</b> <code>npx lunafold init</code></pre>
             <button class="btn btn-primary copy" type="button" data-copy="npx lunafold init">Copy<span class="sr-only"> npx lunafold init</span></button>
           </div>
-          <p class="start-note">Planned for the public beta in early 2027, like everything marked Beta. Until then, this command only prints a notice. <a class="under" href="/docs/early-version">What works today</a></p>
+          <p class="start-note">Until the beta, it only prints a notice. <a class="under" href="/docs/early-version">Try the early version</a> on a Mac.</p>
         </div>
       </div>
     </section>
@@ -163,7 +162,6 @@
         <p class="label">How it works</p>
         <div class="head reveal">
           <h2>Change the machine.<br>Keep the <em>context.</em></h2>
-          <p class="section-lead">Pick your agent and sign in, continue with Cloudflare, and add your machines. Then watch one task: start it on your laptop, tap to move it to a server, follow it on your phone, and tap to bring it back. <span class="beta">Beta</span></p>
         </div>
 
         <!-- Demo video (docs/LAUNCH.md, item 17): when the 45-second video exists, its poster frame, a play button
@@ -226,7 +224,7 @@
                  online. -->
             <div class="dev dev-server">
               <div class="picker">
-                <div class="picker-head"><span>Your machines</span><span class="beta">Beta</span></div>
+                <div class="picker-head"><span>Your machines</span></div>
                 <div class="mach">
                   <svg class="icon" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>
                   <span class="mach-name"><b>gpu-box</b><small>Linux, NVIDIA GPU</small></span>
@@ -250,17 +248,17 @@
             <li class="step step-1">
               <span class="phase" aria-hidden="true"></span>
               <h3>Start a session</h3>
-              <p>Pick the project, the agent and its model, and start it on your laptop. Then tap Move to <span class="nb">build-box</span>, one of your servers.</p>
+              <p>Start on your laptop, then tap Move to <span class="nb">build-box</span>, one of your servers.</p>
             </li>
             <li class="step step-2">
               <span class="phase" aria-hidden="true"></span>
               <h3>Same context everywhere</h3>
-              <p>Your files, workflow, plans, skills, CLAUDE.md files and the agent's context are the same on <span class="nb">build-box</span>. Close your laptop: the agent keeps working, and you follow it on your phone.</p>
+              <p>Your code and the agent's context are on <span class="nb">build-box</span> too. Close your laptop and follow on your phone.</p>
             </li>
             <li class="step step-3">
               <span class="phase" aria-hidden="true"></span>
               <h3>Continue on any machine</h3>
-              <p>Open your laptop and tap Move to this laptop. The session continues there with everything. Nothing moves by itself.</p>
+              <p>Back at your laptop? Tap Move to this laptop, and the session continues there. Nothing moves by itself.</p>
             </li>
           </ol>
 
@@ -279,15 +277,14 @@
       </div>
     </section>
 
-    <!-- Get started, in the order of the story: your agent and Cloudflare on your first computer, your other
-         machines with one command each, then a session, which needs no command. Then everything the beta adds,
-         each said once. -->
+    <!-- Get started, in the order of the story: your agent and Cloudflare on your first computer, then your other
+         machines, one command each. Then more you can do, each said once. -->
     <section id="setup" class="band">
       <div class="wrap pad">
         <p class="label">Get started</p>
         <div class="head reveal">
           <h2>Sign in, add your machines, <em>start.</em></h2>
-          <p class="section-lead">Lunafold connects the machines you already have. It never creates, resizes or deletes a server. <span class="beta">Beta</span></p>
+          <p class="section-lead">Use the machines you already have. Your phone approves each new computer.</p>
         </div>
 
         <div class="qs-plate plate reveal">
@@ -298,7 +295,7 @@
                 <pre><b aria-hidden="true">$</b> <code>npx lunafold init</code></pre>
                 <button class="copy copy-line" type="button" data-copy="npx lunafold init">Copy<span class="sr-only"> npx lunafold init</span></button>
               </div>
-              <p>A Mac, a Linux PC or a Windows PC through WSL2. Pick your agent and sign in, then continue with Cloudflare, where your hub runs in your own account. It links a folder and ends with a QR code: scan it with your phone to make your passkey.</p>
+              <p>A Mac, a Linux PC or a Windows PC through WSL2. Pick your agent, sign in, continue with Cloudflare, then scan the QR code with your phone.</p>
             </li>
             <li>
               <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>Another computer</h3>
@@ -306,7 +303,7 @@
                 <pre><b aria-hidden="true">$</b> <code>npx lunafold join <span class="nb">lunafold-abc123.you.workers.dev</span></code></pre>
                 <button class="copy copy-line" type="button" data-copy="npx lunafold join lunafold-abc123.you.workers.dev">Copy<span class="sr-only"> npx lunafold join lunafold-abc123.you.workers.dev</span></button>
               </div>
-              <p>Your phone shows this line with your own address: copy it from there. The folder downloads with your CLAUDE.md files, skills and the agent's context, then stays in sync both ways.</p>
+              <p>Copy this line from your phone. Your folder downloads, then stays in sync.</p>
             </li>
             <li>
               <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>A server</h3>
@@ -314,56 +311,42 @@
                 <pre><b aria-hidden="true">$</b> <code>lunafold add user@your-server</code></pre>
                 <button class="copy copy-line" type="button" data-copy="lunafold add user@your-server">Copy<span class="sr-only"> lunafold add user@your-server</span></button>
               </div>
-              <p>Any Linux machine with Docker, at any provider or at home. Run the command on any of your computers.</p>
-            </li>
-            <li class="qs-session">
-              <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>A session</h3>
-              <p>Choose New session in the web app, on your phone or a computer, or start one in a terminal. Pick the project, the agent and its model, and the machine.</p>
+              <p>Any Linux machine with Docker, at any provider or at home.</p>
             </li>
           </ol>
         </div>
 
-        <h3 class="sub reveal">What the beta <em>adds.</em></h3>
+        <h3 class="sub reveal">More you can <em>do.</em></h3>
         <ul class="abilities plate reveal">
-          <li>
-            <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/></svg>
-            <h4>Pick a machine</h4>
-            <p>Start each session where you choose, on your phone or with <code>lunafold use &lt;name&gt;</code>. It stays there until you pick another.</p>
-          </li>
-          <li>
-            <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></svg>
-            <h4>Every session, everywhere</h4>
-            <p>Every session syncs to every machine: recent ones at once, older ones in the background. Continue any of them anywhere.</p>
-          </li>
           <li>
             <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73zM12 22V12M3.3 7l7.7 4.73a2 2 0 0 0 2 0L20.7 7M7.5 4.27l9 5.15"/></svg>
             <h4>Ready on every machine</h4>
-            <p>A new computer gets your setup and is offered your tools. On a server, Claude installs what a project needs and starts its database, and the next server is ready with one tap.</p>
+            <p>Claude sets up each project on a server. Your phone asks once for its secrets.</p>
           </li>
           <li>
             <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
             <h4>Stop and start</h4>
-            <p>Stop turns a server off, and one Start button turns it on again. It can also stop when idle, if you turn that on.</p>
+            <p>One button, or let it stop when idle.</p>
           </li>
           <li>
             <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>
             <h4>A GPU, made ready</h4>
-            <p>A server with an NVIDIA card and its driver joins like any other. Lunafold sets up NVIDIA's Container Toolkit.</p>
+            <p>Install the NVIDIA driver, and Lunafold does the rest.</p>
           </li>
           <li>
             <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></svg>
-            <h4>See what runs</h4>
-            <p><code>lunafold ports</code> lists the ports a server's programs listen on. <code>lunafold ports open 3000</code> makes one reachable at localhost:3000 on your computer, for you only.</p>
+            <h4>Open a port</h4>
+            <p><code>lunafold ports open 3000</code> puts a server's app on localhost:3000, for you only.</p>
           </li>
           <li>
             <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
             <h4>One folder, many projects</h4>
-            <p>Link a folder such as <code>~/dev</code> once. Lunafold finds every git repository in it. Nothing is set up per project.</p>
+            <p>Link <code>~/dev</code> once. Lunafold finds every git repository in it.</p>
           </li>
           <li>
             <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v12M18 9a9 9 0 0 1-9 9"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></svg>
             <h4>Parallel sessions</h4>
-            <p>Each extra session on a project gets its own copy and git branch. You merge it after its checks and your review.</p>
+            <p>Each works on its own branch. Lunafold runs the checks and merges after your OK.</p>
           </li>
         </ul>
       </div>
@@ -375,7 +358,7 @@
         <p class="label">Security and sync</p>
         <div class="head reveal">
           <h2>Your code stays <em>yours.</em></h2>
-          <p class="section-lead">There is no Lunafold server and no Lunafold account. Your hub runs in your own Cloudflare account, and only your machines and your phone connect to it.</p>
+          <p class="section-lead">No Lunafold server, no Lunafold account.</p>
         </div>
 
         <div class="trust reveal">
@@ -396,31 +379,28 @@
             <span class="map-node map-phone"><svg class="icon" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><b>Your phone</b></span>
           </div>
           <ul class="ticks">
-            <li>Your servers open the connection to your hub, so you open no ports on them.</li>
-            <li>Your phone opens your hub with a passkey.</li>
-            <li><code>.env</code> files and keys never sync as plain files. Claude finds what a server needs, and you approve it once per project and server, or turn on full auto. <span class="beta">Beta</span></li>
+            <li>Servers connect out, so you open no ports.</li>
+            <li>Your phone signs in with a passkey.</li>
           </ul>
         </div>
 
         <div class="syncs reveal">
           <h3 class="sub">What syncs: more than your <em>code.</em></h3>
-          <p class="sub-lead">Your <code>CLAUDE.md</code> files and Claude's context sync too, so Claude continues the conversation where it was last saved.</p>
           <dl class="sync-table plate">
             <div>
               <dt>Both ways</dt>
-              <dd>Project files, uncommitted and untracked ones too. Project <code>CLAUDE.md</code> files, the conversation, memory, plans and tasks.</dd>
+              <dd>Your files, uncommitted work included, your <code>CLAUDE.md</code> files and the agent's context.</dd>
             </div>
             <div>
-              <dt>From your computers to your servers</dt>
-              <dd>Your global <code>CLAUDE.md</code>, settings with secrets removed, skills, slash commands, agents, plugins and MCP configuration.</dd>
+              <dt>To your servers</dt>
+              <dd>Your Claude Code setup, without secrets.</dd>
             </div>
             <div>
-              <dt>Not synced</dt>
-              <dd>Your logins to Claude, Cloudflare and SSH: each machine signs in on its own. By default, also the files your <code>.gitignore</code> excludes, such as <code>node_modules</code>.</dd>
+              <dt>Stays on each machine</dt>
+              <dd>Your logins, <code>.env</code> files and keys, and what <code>.gitignore</code> skips, such as <code>node_modules</code>.</dd>
             </div>
           </dl>
-          <p class="note"><code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>.claude/</code> and <code>.mcp.json</code> always sync, even when <code>.gitignore</code> excludes them.</p>
-          <p class="note">If two machines change the same file, both versions are kept. Earlier versions are kept for 30 days, up to the newest 500 of each file.</p>
+          <p class="note">Two machines changed one file? You keep both. Each file keeps 30 days of history, up to its newest 500 versions.</p>
           <a class="text-link" href="https://github.com/hazemdawahi/lunafold/blob/main/docs/chaos/REPORT.md">See how we tested it by breaking it <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5"/></svg></a>
         </div>
       </div>
@@ -435,29 +415,25 @@
           <div class="faq-col">
             <details>
               <summary>How is this different from SSH or tmux?</summary>
-              <p>Those keep the work on one machine. Lunafold keeps your files and the agent's context on all your machines, so you continue on the one you pick, and the machine you started on can be off.</p>
+              <p>They keep you on one machine. Lunafold puts your work and the agent's context on all of them, so you can close one and continue on another.</p>
             </details>
             <details>
-              <summary>What happens to my git repo and uncommitted work?</summary>
-              <p>It syncs as it is, untracked files too, so there is nothing to commit or push before you continue on another machine. For now, commit on one machine at a time.</p>
+              <summary>Do I need to commit first?</summary>
+              <p>No. Uncommitted and untracked files sync as they are. For now, commit on one machine at a time.</p>
             </details>
             <details>
               <summary>Where does a session run?</summary>
-              <p>In the beta, on the machine you pick when you start it, until you pick another: nothing moves by itself. A session on a computer that sleeps waits, and goes on when it wakes. To keep working while your laptop is closed, start the session on a server, or move it there from your phone with one tap.</p>
+              <p>On the machine you pick. If your laptop sleeps, your phone offers to move the session to a server.</p>
             </details>
           </div>
           <div class="faq-col">
             <details>
-              <summary>Is everything the same on every machine?</summary>
-              <p>Your files, CLAUDE.md files, skills, settings and the agent's context, with its conversation, memory and plans, sync to the machines you use. In the beta, every session is on every machine, and a new computer is offered your tools. Your logins stay on each machine, and your secrets too, unless you allow them.</p>
-            </details>
-            <details>
               <summary>What does it cost?</summary>
-              <p>Lunafold is free. You pay your server's provider at its price. When you stop a server in the beta, AWS and Google Cloud stop billing its computer. Hetzner and DigitalOcean bill until you delete it. On Cloudflare, storage past 10 GB is billed, and past the free plan's daily limits, sync stops until midnight UTC. By default, sessions on a server pause for the day after $25 of API spending.</p>
+              <p>Lunafold is free. You pay for your servers, for Claude on a server, and for Cloudflare past its free plan. By default, a server's sessions pause after $25 of API use in a day.</p>
             </details>
             <details>
               <summary>Do I need an Anthropic API key?</summary>
-              <p>Yes, on a server, for now. Whether a server may use your Claude subscription is a question for Anthropic. If they agree, Claude on the server signs in through Claude's own sign-in.</p>
+              <p>On a server, yes, for now. On your computer, Claude Code keeps its own sign-in.</p>
             </details>
           </div>
         </div>
@@ -468,7 +444,7 @@
     <!-- Closing banner: the page began under a crescent and ends with a full moon rising -->
     <section class="band banner">
       <div class="wrap banner-row">
-        <p class="banner-line">Bring your own <em>compute.</em></p>
+        <p class="banner-line">Bring your own <em>machines.</em></p>
         <p class="banner-sub">Your computers, your servers, your Cloudflare account.</p>
         <div class="banner-actions">
           <a class="btn btn-primary" href="https://github.com/hazemdawahi/lunafold">Star on GitHub <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5"/></svg></a>
@@ -528,7 +504,7 @@
       </nav>
     </div>
     <div class="wrap">
-      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic. Headings are set in Instrument Serif, text in Instrument Sans and code in JetBrains Mono, all under the SIL Open Font License.</p>
+      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.</p>
     </div>
   </footer>
   <p class="sr-only" aria-live="polite" id="copied"></p>

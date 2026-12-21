@@ -1,60 +1,41 @@
 # Lunafold
 
-> Lunafold keeps a developer's Claude Code folder, conversation and context in sync across their computers, servers and phone. `CLAUDE.md` files and Claude's context are synced too. So every machine is set up and ready, and the developer continues a session on any of them. In the planned beta, they pick the machine for each session, and nothing moves by itself. In today's early version, the default mode Auto moves a running session to their server while the Mac sleeps, and they switch it back later. Open source, Apache 2.0. Status: an early version for Macs exists today, built from source; the public beta is planned for early 2027, and what the docs mark as planned does not work yet.
+> Lunafold keeps a developer's Claude Code folder, conversation and context in sync across their computers, servers and phone, `CLAUDE.md` files included. Every machine is set up and ready, and a session continues on any of them. Open source, Apache 2.0. The public beta is planned for early 2027. Today there is an early version for Macs, built from source.
 
-Status in full: Lunafold is being built in the open for a public beta planned for early 2027. The code on `main` of `github.com/hazemdawahi/lunafold` is an early version for Macs (0.1.3), built from source. On npm, `lunafold` only holds the name until the beta: `npx lunafold` prints a short notice and sets nothing up.
-
-How to read these docs:
-
-- To help a person use Lunafold, start with [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): which commands exist, how to check a setup, and what an agent must never do.
-- Every docs page is also served as plain Markdown at its address plus `.md`.
-- Right under its title, each page has one status line in one of two forms. "Works today" means the page describes the early version. "Planned for the beta" means nothing on the page works yet, except its section "Today".
-- On a page that works today, a planned thing is marked in these places: a page title, a heading or a row of the map that ends with "(beta)"; a heading, a table column or the start of a sentence that says "In the beta"; a code block whose first line is a comment `# beta: ...`. Never present a planned thing as working.
-- The steps that run the early version today, on a Mac, are on the page "Try the early version".
-- The pages use these names: a "computer" is a machine you work at, a "server" is a Linux machine with Docker that you connected, a "machine" is either, the "hub" is the part that runs in your own Cloudflare account, a "workspace" is a linked folder with its conversation and context, a "project" is a git repository or a folder where a session ran, inside a workspace (planned for the beta), a "session" is one conversation with the agent, and a "handoff" is a session moving to another machine.
+- **Today.** The early version is the code on `main` of `github.com/hazemdawahi/lunafold` (0.1.3). It runs on one Mac and, if wanted, one server, with setup run from a checkout as `node setup/dist/cli.js`. By default (the mode Auto), a running session moves to the server while the Mac sleeps. Every step is on [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
+- **On npm**, `lunafold` only holds the name until the beta: `npx lunafold` prints a notice and sets nothing up.
+- **The beta.** The developer picks the machine for each session. Nothing moves by itself.
+- **Beta marks.** Everything unmarked works today. A planned thing has one mark: a page title, a heading or a line of the map that ends with "(beta)"; a heading that starts with "In the beta"; or a code block whose first line is `# beta: ...`. A planned page also has the status line "Planned for the beta" under its title, and only its section "Today" works now. The README and the website describe the beta, and say so once at the top. Never present a planned thing as working.
+- **Start here.** To help a person use Lunafold, read [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md) first: the commands, how to check a setup, and what an agent must never do. Every page is also plain Markdown at its address plus `.md`.
+- **Names.** A "computer" is a machine you work at, a "server" is a Linux machine with Docker that you connected, and a "machine" is either. The "hub" runs in the developer's own Cloudflare account. A "workspace" is a linked folder with its conversation and context. A "project" (beta) is a git repository, or a folder where a session ran, inside a workspace. A "session" is one conversation with the agent.
 
 ## Docs
 
-- [Lunafold docs](https://lunafold-snowy.vercel.app/docs.md): Lunafold keeps your Claude Code folder, conversation and context in sync across your computers, your servers and your phone.
+- [Lunafold docs](https://lunafold-snowy.vercel.app/docs.md): Your coding agent, set up and ready on all your machines.
 
-## Start here
+## Start
 
-- [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): Lunafold keeps your linked folder, its sessions and your agent's context the same on all your machines, so you can continue a session on any of them.
-- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): Run today's early version on your Mac: you build it from source, and setup creates your hub and its storage in your own Cloudflare account.
-
-## Set up
-
-- [Connect a server](https://lunafold-snowy.vercel.app/docs/machines.md): Connect any Linux machine with Docker, and Claude keeps working there while your computer sleeps.
-- [Install (beta)](https://lunafold-snowy.vercel.app/docs/setup.md): One command installs Lunafold on your first computer and links the folder that holds your projects, such as ~/dev.
-- [Add another computer (beta)](https://lunafold-snowy.vercel.app/docs/computers.md): Add a Mac, a Linux PC or a Windows PC through WSL2, and your folder stays in sync on it both ways.
+- [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): Lunafold keeps your code, your CLAUDE.md files and the agent's context the same on all your machines.
+- [Set up (beta)](https://lunafold-snowy.vercel.app/docs/setup.md): Set up your first computer with one command, then add your other machines.
+- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): Run Lunafold today on one Mac, plus one server if you want, built from source.
 
 ## Use it
 
-- [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md): Choose which machine runs a session: in the beta, you pick it when you start the session, and today a mode decides for all of them.
-- [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md): Continue a session on another machine: your files, your CLAUDE.md files and Claude's context are already there, so Claude goes on where it was.
-- [Follow Claude from your phone](https://lunafold-snowy.vercel.app/docs/access.md): On your phone, open your hub's address and sign in with your passkey: you read each session's chat, answer Claude and send prompts.
-- [Projects and parallel sessions (beta)](https://lunafold-snowy.vercel.app/docs/projects.md): Link one folder, such as ~/dev, and Lunafold finds every project in it by itself.
-- [Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md): Keep several servers connected, choose one for each session, and pause, stop or start each one.
+- [Add your machines (beta)](https://lunafold-snowy.vercel.app/docs/machines.md): Add another computer with one line from your phone, and a server with one command.
+- [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): Start a session, follow it from your phone, and continue it on another machine.
+- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): Your linked folder syncs both ways, uncommitted work included, with your CLAUDE.md files and the agent's context.
+- [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md): Open your linked folder, such as ~/dev, in Finder or in a file app on your phone, like a network drive.
 
 ## Good to know
 
-- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): Lunafold syncs your whole linked folder both ways, uncommitted work and .git included, with your CLAUDE.md files and Claude's context.
-- [What it costs](https://lunafold-snowy.vercel.app/docs/hosting.md): Lunafold is free: you pay your server's provider, Cloudflare for your hub, and Anthropic for Claude on your server.
-- [Security](https://lunafold-snowy.vercel.app/docs/security.md): Your code, CLAUDE.md files and Claude's context live only in your Cloudflare account and on your machines: there is no Lunafold server.
-- [Reliability and known gaps](https://lunafold-snowy.vercel.app/docs/reliability.md): When two machines change the same file, Lunafold keeps both versions, and earlier versions stay in your hub for 30 days.
+- [Security](https://lunafold-snowy.vercel.app/docs/security.md): Your code and the agent's context stay in your own Cloudflare account and on your own machines.
+- [What it costs](https://lunafold-snowy.vercel.app/docs/costs.md): Lunafold is free.
 
 ## Help
 
-- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): Run lunafold doctor on your computer first: it checks your setup and prints a fix under each failed check.
-- [Remove Lunafold](https://lunafold-snowy.vercel.app/docs/remove.md): Remove Lunafold from your computer, your server and your Cloudflare account; your folder stays.
-- [Questions](https://lunafold-snowy.vercel.app/docs/faq.md): Find quick answers about what Lunafold does, what it costs and what works today, each with a link to more.
-
-## Reference
-
-- [Commands](https://lunafold-snowy.vercel.app/docs/cli.md): Most days you need four commands: lunafold claude, lunafold status, lunafold mode and lunafold bring-back.
-- [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md): Open a workspace in Finder or in a file app on your phone, as a network folder.
-- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): Help a person use Lunafold: check their setup with read-only commands, promise nothing planned, and never print a secret.
-- [Contribute](https://lunafold-snowy.vercel.app/docs/development.md): To change Lunafold's code, clone the repository and run make test: it builds and tests every part on your machine.
+- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): Run lunafold doctor first: it checks your Mac and prints a fix under each failed check.
+- [Commands](https://lunafold-snowy.vercel.app/docs/cli.md): Most days you need two commands: lunafold claude to start Claude, and lunafold status to see the sync.
+- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): Help a person use Lunafold: check their setup with commands that only read, promise nothing planned, and never print a secret.
 
 ## All pages in one file
 

@@ -45,9 +45,9 @@
         </svg>
       </a>
       <nav class="nav-links" aria-label="Sections">
-        <a href="/#handoff">The handoff</a>
-        <a href="/#setup">Setup</a>
         <a href="/#product">How it works</a>
+        <a href="/#setup">Setup</a>
+        <a href="/#security">Security</a>
         <a href="/#faq">FAQ</a>
         <a href="/docs" aria-current="true">Docs</a>
       </nav>
@@ -66,16 +66,13 @@
       <script>if (matchMedia('(max-width: 983px)').matches) document.getElementById('docs-pages').open = false;</script>
 
       <div class="docs-main">
+        <article class="docs-article" id="docs-content" tabindex="-1">
+{{content}}
+        </article>
         <div class="docs-tools">
           <a href="{{markdown_url}}">View as Markdown</a>
           <button class="docs-copy" type="button" data-copy-url="{{markdown_url}}">Copy page as Markdown</button>
         </div>
-        <article class="docs-article" id="docs-content" tabindex="-1">
-{{content}}
-        </article>
-        <nav class="docs-pager" aria-label="Previous and next page">
-{{pager}}
-        </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page"{{toc_hidden}}>
@@ -113,7 +110,7 @@
       </nav>
     </div>
     <div class="wrap">
-      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic. Headings are set in Instrument Serif, text in Instrument Sans and code in JetBrains Mono, all under the SIL Open Font License.</p>
+      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.</p>
     </div>
   </footer>
 </body>

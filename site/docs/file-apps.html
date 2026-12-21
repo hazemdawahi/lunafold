@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Open files in a file app | Lunafold docs</title>
-  <meta name="description" content="Open a workspace in Finder or in a file app on your phone, as a network folder.">
+  <meta name="description" content="Open your linked folder, such as ~/dev, in Finder or in a file app on your phone, like a network drive.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Open files in a file app | Lunafold docs">
-  <meta property="og:description" content="Open a workspace in Finder or in a file app on your phone, as a network folder.">
+  <meta property="og:description" content="Open your linked folder, such as ~/dev, in Finder or in a file app on your phone, like a network drive.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/file-apps">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/file-apps">
@@ -45,9 +45,9 @@
         </svg>
       </a>
       <nav class="nav-links" aria-label="Sections">
-        <a href="/#handoff">The handoff</a>
-        <a href="/#setup">Setup</a>
         <a href="/#product">How it works</a>
+        <a href="/#setup">Setup</a>
+        <a href="/#security">Security</a>
         <a href="/#faq">FAQ</a>
         <a href="/docs" aria-current="true">Docs</a>
       </nav>
@@ -63,149 +63,80 @@
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
           </ul>
-          <p class="docs-label">Start here</p>
+          <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/setup">Set up (beta)</a></li>
             <li><a href="/docs/early-version">Try the early version</a></li>
-          </ul>
-          <p class="docs-label">Set up</p>
-          <ul>
-            <li><a href="/docs/machines">Connect a server</a></li>
-            <li><a href="/docs/setup">Install (beta)</a></li>
-            <li><a href="/docs/computers">Add another computer (beta)</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/modes">Choose where sessions run</a></li>
-            <li><a href="/docs/handoff">Continue on another machine</a></li>
-            <li><a href="/docs/access">Follow Claude from your phone</a></li>
-            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
-            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+            <li><a href="/docs/machines">Add your machines (beta)</a></li>
+            <li><a href="/docs/sessions">Sessions</a></li>
+            <li><a href="/docs/what-syncs">What syncs</a></li>
+            <li><a href="/docs/file-apps" aria-current="page">Open files in a file app</a></li>
           </ul>
           <p class="docs-label">Good to know</p>
           <ul>
-            <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+            <li><a href="/docs/costs">What it costs</a></li>
           </ul>
           <p class="docs-label">Help</p>
           <ul>
             <li><a href="/docs/troubleshooting">Fix a problem</a></li>
-            <li><a href="/docs/remove">Remove Lunafold</a></li>
-            <li><a href="/docs/faq">Questions</a></li>
-          </ul>
-          <p class="docs-label">Reference</p>
-          <ul>
             <li><a href="/docs/cli">Commands</a></li>
-            <li><a href="/docs/file-apps" aria-current="page">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
-            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
       <script>if (matchMedia('(max-width: 983px)').matches) document.getElementById('docs-pages').open = false;</script>
 
       <div class="docs-main">
+        <article class="docs-article" id="docs-content" tabindex="-1">
+<h1 id="open-files-in-a-file-app">Open files in a file app</h1>
+<p>Open your linked folder, such as <code>~/dev</code>, in Finder or in a file app on your phone, like a network drive.</p>
+<h2 id="make-an-app-password">Make an app password <a class="docs-anchor" href="#make-an-app-password" aria-label="Link to this heading">#</a></h2>
+<ol>
+<li>In the web app, open <strong>More</strong>, then <strong>Connect a file app</strong>.</li>
+<li>Add an app password for one app, named after it, such as &quot;iPhone Owlfiles&quot;. Turn on <strong>Read only</strong> if it only reads.</li>
+<li>Choose <strong>Create</strong>, confirm with your passkey, and copy the password. It&#39;s shown only once.</li>
+</ol>
+<h2 id="connect">Connect <a class="docs-anchor" href="#connect" aria-label="Link to this heading">#</a></h2>
+<p>Use three values: the server <code>https://&lt;hub-address&gt;/dav/</code>, the user name <code>lunafold</code>, and your app password.</p>
+<ul>
+<li><strong>Mac:</strong> in Finder, choose <strong>Go</strong>, then <strong>Connect to Server</strong>, and type the server address.</li>
+<li><strong>iPhone or iPad:</strong> add a WebDAV server in Owlfiles, WebDAV Manager or FE File Explorer, then turn on its Files
+integration. Other apps can then open and save your files in place. The Files app&#39;s own <strong>Connect to Server</strong>
+speaks SMB, so it can&#39;t connect.</li>
+<li><strong>Android or another computer:</strong> Owlfiles or DAVx⁵ on Android, and rclone or Cyberduck anywhere.</li>
+</ul>
+<h2 id="good-to-know">Good to know <a class="docs-anchor" href="#good-to-know" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li>Use <code>https://</code> only. An app password sent over <code>http://</code> is revoked right away.</li>
+<li>An app password opens files only. It can&#39;t change protected files, such as <code>.claude/</code> or <code>.git/config</code>, or write
+<code>.env</code> files.</li>
+<li>Saving over a newer version keeps both, as a conflict copy. Apps that save by renaming a new file replace the newer
+version instead: restore it from the file&#39;s history.</li>
+<li>One upload is at most 8 MiB on Cloudflare&#39;s Workers Free plan, and 100 MB on Workers Paid.</li>
+<li>To end an app&#39;s access right away, revoke its password in the web app.</li>
+</ul>
+<h2 id="if-an-app-shows-error-1010">If an app shows error 1010 <a class="docs-anchor" href="#if-an-app-shows-error-1010" aria-label="Link to this heading">#</a></h2>
+<p>Cloudflare can block some file apps on a <code>workers.dev</code> address. Your own domain fixes it:</p>
+<ol>
+<li>In your first setup, answer yes to &quot;Serve Lunafold on a custom domain of yours instead of workers.dev?&quot;. The
+domain must already be in your Cloudflare account. Your passkeys belong to that address, so it can&#39;t change later.</li>
+<li>In Cloudflare, add a configuration rule that turns off Browser Integrity Check for paths that start with
+<code>/dav/</code>. Setup prints a link to Cloudflare&#39;s guide.</li>
+</ol>
+<h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><a href="/docs/security">Security</a>: passkeys, app passwords and protected files.</li>
+</ul>
+        </article>
         <div class="docs-tools">
           <a href="/docs/file-apps.md">View as Markdown</a>
           <button class="docs-copy" type="button" data-copy-url="/docs/file-apps.md">Copy page as Markdown</button>
         </div>
-        <article class="docs-article" id="docs-content" tabindex="-1">
-<h1 id="open-files-in-a-file-app">Open files in a file app</h1>
-<blockquote>
-<p><strong>Status.</strong> Works today in the early version. The beta keeps it as it is.</p>
-</blockquote>
-<p>Open a workspace in Finder or in a file app on your phone, as a network folder. A workspace is the folder that you
-linked, with your <code>CLAUDE.md</code> files in it.</p>
-<p>Your hub serves it over WebDAV, a standard way for file apps to open files on a server. The hub is the part of
-Lunafold in your own Cloudflare account. A file app signs in with an app password: a password for that one app.</p>
-<h2 id="make-an-app-password">Make an app password <a class="docs-anchor" href="#make-an-app-password" aria-label="Link to this heading">#</a></h2>
-<ol>
-<li>In the web app, open <strong>More</strong>, then <strong>Connect a file app</strong>.</li>
-<li>Add a new app password. Name it after the app, such as &quot;iPhone Owlfiles&quot;.</li>
-<li>Turn on <strong>Read only</strong> if the app only reads files.</li>
-<li>Choose <strong>Create</strong>, and confirm with your passkey: your face, your fingerprint or your screen lock.</li>
-<li>Copy the password now. The web app shows it only once.</li>
-</ol>
-<p>Make one app password for each app, so that you can revoke one alone. Setup also offers to make one.</p>
-<h2 id="connect">Connect <a class="docs-anchor" href="#connect" aria-label="Link to this heading">#</a></h2>
-<p>The web app shows these values beside the new password:</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Field</th><th>Value</th></tr>
-</thead>
-<tbody>
-<tr><td>Server</td><td data-label="Value"><code>https://<wbr>&lt;hub-address&gt;/<wbr>dav/</code>, with your hub&#39;s address</td></tr>
-<tr><td>User name</td><td data-label="Value"><code>lunafold</code></td></tr>
-<tr><td>Password</td><td data-label="Value">The app password</td></tr>
-</tbody>
-</table>
-</div>
-<p>In Finder on a Mac:</p>
-<ol>
-<li>Choose <strong>Go</strong>, then <strong>Connect to Server</strong>.</li>
-<li>Type the server address, then sign in with the user name and the app password.</li>
-</ol>
-<p>On a phone:</p>
-<ol>
-<li>Install a file app that speaks WebDAV, such as Owlfiles.</li>
-<li>In that app, add a WebDAV server with the three values.</li>
-<li>On an iPhone, turn on the app&#39;s Files integration. Other apps can then open and save your files in place.</li>
-</ol>
-<p>The iPhone Files app&#39;s own <strong>Connect to Server</strong> speaks SMB, not WebDAV, so it cannot open your workspace.</p>
-<h2 id="what-is-safe">What is safe <a class="docs-anchor" href="#what-is-safe" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li>An app password opens files only. It cannot read sessions, change the mode or change settings.</li>
-<li>A change from a file app gets the same file history as any other change. A delete of many files at once waits
-for your OK.</li>
-<li>A save over a newer version becomes a conflict copy, so you keep both. Some apps save by writing a new file and
-renaming it: such a save replaces the newer version, with no conflict copy. Get it back from the file&#39;s history.</li>
-<li>An app password cannot change protected files, such as <code>.claude/</code>, <code>.git/config</code>, <code>.mcp.json</code> or <code>.vscode/</code>. It
-cannot write a file that never syncs, such as <code>.env</code>.</li>
-<li>Use <code>https://</code> only. An app password sent over plain <code>http://</code> is revoked at once.</li>
-<li>One upload is at most 8 MiB on Cloudflare&#39;s Workers Free plan, and 100 MB on Workers Paid.</li>
-<li>To end an app&#39;s access, revoke its app password in the web app. The app loses access at once.</li>
-</ul>
-<h2 id="file-apps">File apps <a class="docs-anchor" href="#file-apps" aria-label="Link to this heading">#</a></h2>
-<p>Not every app in this table is tested with Lunafold yet.</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Phone or computer</th><th>App</th><th>What you get</th></tr>
-</thead>
-<tbody>
-<tr><td>iPhone, iPad</td><td data-label="App">Owlfiles, WebDAV Manager, FE File Explorer</td><td data-label="What you get">Your files in the Files app, so other apps open and save them in place</td></tr>
-<tr><td>iPhone, iPad</td><td data-label="App">Documents (Readdle)</td><td data-label="What you get">Browse and edit inside the app only</td></tr>
-<tr><td>Android</td><td data-label="App">Owlfiles, DAVx⁵</td><td data-label="What you get">Other apps open and save. With DAVx⁵, an app cannot open a file for reading and writing at once</td></tr>
-<tr><td>Android</td><td data-label="App">Solid Explorer</td><td data-label="What you get">Browse and edit inside the app only</td></tr>
-<tr><td>Mac</td><td data-label="App">Finder</td><td data-label="What you get">Read and write</td></tr>
-<tr><td>Any computer</td><td data-label="App">rclone, Cyberduck</td><td data-label="What you get">Read and write</td></tr>
-</tbody>
-</table>
-</div>
-<h2 id="if-an-app-shows-error-1010">If an app shows error 1010 <a class="docs-anchor" href="#if-an-app-shows-error-1010" aria-label="Link to this heading">#</a></h2>
-<p>Cloudflare can block some file apps on a <code>workers.dev</code> address, with error 1010. The fix is your own domain for
-the hub:</p>
-<ol>
-<li>In setup, answer yes to &quot;Serve Lunafold on a custom domain of yours instead of workers.dev?&quot;. The domain must
-already be in your Cloudflare account.</li>
-<li>In Cloudflare, add a configuration rule to that domain that turns off Browser Integrity Check for paths that
-start with <code>/dav/</code>. Setup prints a link to Cloudflare&#39;s guide.</li>
-</ol>
-<p>Choose the domain in your first setup. Setup cannot change the address of a hub that already runs, because your
-passkeys belong to it.</p>
-<h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li><a href="/docs/access">Follow Claude from your phone</a>: the web app on your phone.</li>
-<li><a href="/docs/security">Security</a>: passkeys, app passwords and protected files.</li>
-</ul>
-        </article>
-        <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/cli" rel="prev"><span class="docs-label">previous</span> Commands</a>
-          <a href="/docs/for-coding-agents" rel="next"><span class="docs-label">next</span> For coding agents</a>
-        </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
@@ -213,8 +144,7 @@ passkeys belong to it.</p>
         <ul>
           <li><a href="#make-an-app-password">Make an app password</a></li>
           <li><a href="#connect">Connect</a></li>
-          <li><a href="#what-is-safe">What is safe</a></li>
-          <li><a href="#file-apps">File apps</a></li>
+          <li><a href="#good-to-know">Good to know</a></li>
           <li><a href="#if-an-app-shows-error-1010">If an app shows error 1010</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
@@ -248,7 +178,7 @@ passkeys belong to it.</p>
       </nav>
     </div>
     <div class="wrap">
-      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic. Headings are set in Instrument Serif, text in Instrument Sans and code in JetBrains Mono, all under the SIL Open Font License.</p>
+      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.</p>
     </div>
   </footer>
 </body>

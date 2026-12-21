@@ -4,12 +4,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Connect a server | Lunafold docs</title>
-  <meta name="description" content="Connect any Linux machine with Docker, and Claude keeps working there while your computer sleeps.">
+  <title>Add your machines (beta) | Lunafold docs</title>
+  <meta name="description" content="Add another computer with one line from your phone, and a server with one command.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
-  <meta property="og:title" content="Connect a server | Lunafold docs">
-  <meta property="og:description" content="Connect any Linux machine with Docker, and Claude keeps working there while your computer sleeps.">
+  <meta property="og:title" content="Add your machines (beta) | Lunafold docs">
+  <meta property="og:description" content="Add another computer with one line from your phone, and a server with one command.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/machines">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/machines">
@@ -45,9 +45,9 @@
         </svg>
       </a>
       <nav class="nav-links" aria-label="Sections">
-        <a href="/#handoff">The handoff</a>
-        <a href="/#setup">Setup</a>
         <a href="/#product">How it works</a>
+        <a href="/#setup">Setup</a>
+        <a href="/#security">Security</a>
         <a href="/#faq">FAQ</a>
         <a href="/docs" aria-current="true">Docs</a>
       </nav>
@@ -58,161 +58,116 @@
   <main class="band">
     <div class="wrap docs">
       <details class="docs-pages" id="docs-pages" open>
-        <summary><span class="docs-label">Docs</span> Connect a server</summary>
+        <summary><span class="docs-label">Docs</span> Add your machines (beta)</summary>
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
           </ul>
-          <p class="docs-label">Start here</p>
+          <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/setup">Set up (beta)</a></li>
             <li><a href="/docs/early-version">Try the early version</a></li>
-          </ul>
-          <p class="docs-label">Set up</p>
-          <ul>
-            <li><a href="/docs/machines" aria-current="page">Connect a server</a></li>
-            <li><a href="/docs/setup">Install (beta)</a></li>
-            <li><a href="/docs/computers">Add another computer (beta)</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/modes">Choose where sessions run</a></li>
-            <li><a href="/docs/handoff">Continue on another machine</a></li>
-            <li><a href="/docs/access">Follow Claude from your phone</a></li>
-            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
-            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+            <li><a href="/docs/machines" aria-current="page">Add your machines (beta)</a></li>
+            <li><a href="/docs/sessions">Sessions</a></li>
+            <li><a href="/docs/what-syncs">What syncs</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
           </ul>
           <p class="docs-label">Good to know</p>
           <ul>
-            <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+            <li><a href="/docs/costs">What it costs</a></li>
           </ul>
           <p class="docs-label">Help</p>
           <ul>
             <li><a href="/docs/troubleshooting">Fix a problem</a></li>
-            <li><a href="/docs/remove">Remove Lunafold</a></li>
-            <li><a href="/docs/faq">Questions</a></li>
-          </ul>
-          <p class="docs-label">Reference</p>
-          <ul>
             <li><a href="/docs/cli">Commands</a></li>
-            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
-            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
       <script>if (matchMedia('(max-width: 983px)').matches) document.getElementById('docs-pages').open = false;</script>
 
       <div class="docs-main">
+        <article class="docs-article" id="docs-content" tabindex="-1">
+<h1 id="add-your-machines-beta">Add your machines (beta)</h1>
+<blockquote>
+<p><strong>Status.</strong> Planned for the beta, early 2027. Today: <a href="/docs/early-version">the early version</a>.</p>
+</blockquote>
+<p>Add another computer with one line from your phone, and a server with one command.</p>
+<h2 id="another-computer">Another computer <a class="docs-anchor" href="#another-computer" aria-label="Link to this heading">#</a></h2>
+<ol>
+<li>On your phone, choose <strong>Add a computer</strong>, and copy the line it shows.</li>
+<li>On the new computer, with Node.js and Claude Code signed in, run that line:<div class="docs-code">
+<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
+<pre tabindex="0"><code class="language-sh"># beta: add this computer
+npx lunafold join lunafold-abc123.you.workers.dev
+</code></pre>
+</div>
+</li>
+<li>Type the code it prints on your phone.</li>
+</ol>
+<p>Your folder downloads with your <code>CLAUDE.md</code> files and the agent&#39;s context, then stays in sync. On a Windows PC,
+keep your folder in the WSL file system.</p>
+<h2 id="a-server">A server <a class="docs-anchor" href="#a-server" aria-label="Link to this heading">#</a></h2>
+<p>Any Linux machine with Docker works, at any provider or at home, on x86 or ARM. Add it from your computer:</p>
+<div class="docs-code">
+<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
+<pre tabindex="0"><code class="language-sh"># beta: add a server with your SSH keys and an Anthropic API key
+lunafold add user@your-server
+</code></pre>
+</div>
+<ul>
+<li><strong>No SSH?</strong> Lunafold gives you one line to paste on the server, or to use as its startup script. It needs <code>curl</code>.</li>
+<li><strong>Docker:</strong> your SSH user can run Docker, or use <code>sudo</code> without a password. On Debian and Ubuntu, Lunafold offers
+to install it.</li>
+<li><strong>A GPU?</strong> An NVIDIA card with its driver is enough: Lunafold sets up NVIDIA&#39;s Container Toolkit. A RunPod pod
+won&#39;t work, since it has no Docker of its own.</li>
+<li><strong>Size:</strong> 2 CPUs and 4 GB of memory for most projects, 8 CPUs and 16 GB for big builds.</li>
+</ul>
+<h2 id="stop-and-start-a-server">Stop and start a server <a class="docs-anchor" href="#stop-and-start-a-server" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><strong>Stop</strong> syncs everything, moves your sessions away, then powers the server off.</li>
+<li><strong>Start</strong> is one button. One of your machines that is on starts the server with your provider&#39;s tool, such as
+<code>aws</code>, so sign in to that tool.</li>
+<li><strong>At home,</strong> one of your computers wakes the server over your network.</li>
+<li><strong>All off?</strong> On AWS or Google Cloud, your phone can start the server with a key that can only start and stop it.</li>
+<li><strong>Stop when idle</strong> is off by default. It stops a server where nothing has run for a time you choose.</li>
+<li><strong>The bill:</strong> AWS and Google Cloud stop billing a stopped server&#39;s computing time. Hetzner and DigitalOcean bill
+until you delete it.</li>
+<li><strong>Never by itself:</strong> Lunafold never creates, resizes or deletes a server.</li>
+</ul>
+<h2 id="open-an-app-that-runs-on-a-server">Open an app that runs on a server <a class="docs-anchor" href="#open-an-app-that-runs-on-a-server" aria-label="Link to this heading">#</a></h2>
+<div class="docs-code">
+<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
+<pre tabindex="0"><code class="language-sh"># beta: list the ports that programs listen on
+lunafold ports
+# open port 3000 at localhost:3000, for you only
+lunafold ports open 3000
+</code></pre>
+</div>
+<h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><a href="/docs/sessions">Sessions</a>: pick the machine for each session.</li>
+<li><a href="/docs/what-syncs">What syncs</a>: what each machine gets.</li>
+</ul>
+        </article>
         <div class="docs-tools">
           <a href="/docs/machines.md">View as Markdown</a>
           <button class="docs-copy" type="button" data-copy-url="/docs/machines.md">Copy page as Markdown</button>
         </div>
-        <article class="docs-article" id="docs-content" tabindex="-1">
-<h1 id="connect-a-server">Connect a server</h1>
-<blockquote>
-<p><strong>Status.</strong> Works today in the early version, during setup only. The beta adds <code>lunafold add</code>, at any time.</p>
-</blockquote>
-<p>Connect any Linux machine with Docker, and Claude keeps working there while your computer sleeps.</p>
-<p>Lunafold has no server of its own and rents you none: you bring a server, at any provider or at home. Your server
-gets your linked folder with its conversation, your <code>CLAUDE.md</code> files and Claude&#39;s context, so Claude continues there
-from the last saved point.</p>
-<h2 id="what-a-server-needs">What a server needs <a class="docs-anchor" href="#what-a-server-needs" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li><strong>Linux with Docker.</strong> A virtual machine or bare metal, x86-64 or ARM64. Docker is installed, and your user can run
-it, or run it with <code>sudo</code>. Over SSH, <code>sudo</code> must work without a password. At a terminal on the server, it may ask
-for yours. When the installer needs <code>sudo</code>, it never adds your user to the <code>docker</code> group, so your own <code>docker</code>
-commands there need <code>sudo</code> too. A machine that is itself a container without Docker of its own, such as a
-RunPod pod, does not work.</li>
-<li><strong>A way in.</strong> SSH from your computer. Without SSH: a terminal on the server where you can paste a line, and a way
-to copy one file there. The pasted line needs <code>sha256sum</code> on the server.</li>
-<li><strong>HTTPS going out.</strong> The server connects out to your hub, so you open no port. It also downloads its image and
-Claude Code.</li>
-<li><strong>Free disk.</strong> The image takes about 1.5 GB. Add room for your folder.</li>
-<li><strong>Claude&#39;s sign-in.</strong> An Anthropic API key. Each server keeps its own copy.</li>
-</ul>
-<p>For most coding, 2 CPUs and 4 GB of memory are enough. Big builds want 8 CPUs and 16 GB, and data work more memory.</p>
-<h2 id="connect-a-server-today">Connect a server today <a class="docs-anchor" href="#connect-a-server-today" aria-label="Link to this heading">#</a></h2>
-<p>Today you connect a server only while you run setup for the first time. Setup refuses to add one later, with the error
-<code>machine_change_unsupported</code>. <a href="/docs/early-version">Try the early version</a> has the commands. Setup connects the server
-in one of two ways:</p>
-<ol>
-<li><strong>Over SSH,</strong> with <code>--own-host user@host</code>. Setup installs Lunafold on the server through your SSH connection.</li>
-<li><strong>With a line to paste,</strong> with <code>--own-one-liner</code>, when your Mac cannot reach the server over SSH. Setup prints
-two steps: copy the file <code>deploy/install.sh</code> from your copy to the server, then run the line it prints there.</li>
-</ol>
-<p>So the second way still needs some way to copy one file to the server. Setup&#39;s example uses <code>scp</code>, which needs SSH:
-when you have SSH, use <code>--own-host</code>. Paste the line within one hour: its code works once. The installer asks for Claude&#39;s sign-in, and
-hides what you type. When the line has finished on the server, press Enter in setup.</p>
-<p>Lunafold&#39;s tests connect a test server that runs in Docker. No real server has been tested yet. The server&#39;s
-container gets no access to a GPU.</p>
-<h2 id="claudes-sign-in-on-a-server">Claude&#39;s sign-in on a server <a class="docs-anchor" href="#claudes-sign-in-on-a-server" aria-label="Link to this heading">#</a></h2>
-<p>Use an Anthropic API key. Setup also offers a token from <code>claude setup-token</code>, and offers it first. A Claude
-subscription on a server is being checked against Anthropic&#39;s terms, so choose the API key for now. Your sign-in
-never passes through your hub.</p>
-<p>To change the key later, run this on your computer. It asks for the key, hides it, and writes it to your server over
-SSH.</p>
-<div class="docs-code">
-<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># change Claude's key on your server
-lunafold agent auth set \
-  --ssh user@host --now
-</code></pre>
-</div>
-<p><code>--now</code> restarts the container with the new key, which needs Docker&#39;s Compose plugin on the server. Without Compose,
-the server uses the new key from its next restart.</p>
-<h2 id="what-lunafold-puts-on-a-server">What Lunafold puts on a server <a class="docs-anchor" href="#what-lunafold-puts-on-a-server" aria-label="Link to this heading">#</a></h2>
-<p>The installer writes two files into <code>~/.lunafold</code> on the server, <code>machine.env</code> and <code>compose.yaml</code>, and only your user
-can read them. It pulls the image and starts one container, <code>lunafold-machine</code>, with one Docker volume,
-<code>lunafold-data</code>.</p>
-<p>Inside the container, Claude runs as a normal user, not as root, so it cannot install system packages. The file
-<code>machine.env</code> holds Claude&#39;s sign-in, and anyone who can run Docker on the server can read it: connect only a
-server you trust.</p>
-<h2 id="in-the-beta">In the beta <a class="docs-anchor" href="#in-the-beta" aria-label="Link to this heading">#</a></h2>
-<div class="docs-code">
-<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># beta: connect a server at any time
-lunafold add user@host
-</code></pre>
-</div>
-<ul>
-<li><code>lunafold add</code> checks the server over SSH, installs Lunafold there, asks your OK on your phone, and gives the
-server its own Claude sign-in over SSH.</li>
-<li>A server you cannot reach over SSH gets one line from your phone to paste on it. That line also needs <code>curl</code>.</li>
-<li>The same line can be your provider&#39;s startup script, so a new server connects itself on its first boot. You add
-Claude&#39;s sign-in afterwards, from your computer over SSH or at a prompt on the server.</li>
-<li>When your server has no Docker, Lunafold offers to install it on Debian and Ubuntu.</li>
-<li>A machine with a GPU connects like any other. It needs an NVIDIA card with its driver and NVIDIA&#39;s Container
-Toolkit: Lunafold sets the toolkit up for you, or tells you what is missing.</li>
-<li>A job you start in the background, for example with <code>nohup</code>, keeps running when the session moves back.</li>
-<li>A server gets only the projects you use there, with the <code>CLAUDE.md</code> files above them. Claude makes each project
-ready once per server.</li>
-<li>You keep several servers connected, and pause, stop or start each one: see
-<a href="/docs/manage-servers">Manage your servers (beta)</a>.</li>
-</ul>
-<h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li><a href="/docs/modes">Choose where sessions run</a>: when a session runs on your server.</li>
-<li><a href="/docs/handoff">Continue on another machine</a>: your first handoff, step by step.</li>
-</ul>
-        </article>
-        <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/early-version" rel="prev"><span class="docs-label">previous</span> Try the early version</a>
-          <a href="/docs/setup" rel="next"><span class="docs-label">next</span> Install (beta)</a>
-        </nav>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#what-a-server-needs">What a server needs</a></li>
-          <li><a href="#connect-a-server-today">Connect a server today</a></li>
-          <li><a href="#claudes-sign-in-on-a-server">Claude's sign-in on a server</a></li>
-          <li><a href="#what-lunafold-puts-on-a-server">What Lunafold puts on a server</a></li>
-          <li><a href="#in-the-beta">In the beta</a></li>
+          <li><a href="#another-computer">Another computer</a></li>
+          <li><a href="#a-server">A server</a></li>
+          <li><a href="#stop-and-start-a-server">Stop and start a server</a></li>
+          <li><a href="#open-an-app-that-runs-on-a-server">Open an app that runs on a server</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>
@@ -245,7 +200,7 @@ ready once per server.</li>
       </nav>
     </div>
     <div class="wrap">
-      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic. Headings are set in Instrument Serif, text in Instrument Sans and code in JetBrains Mono, all under the SIL Open Font License.</p>
+      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.</p>
     </div>
   </footer>
 </body>

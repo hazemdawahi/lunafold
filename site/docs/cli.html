@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Commands | Lunafold docs</title>
-  <meta name="description" content="Most days you need four commands: lunafold claude, lunafold status, lunafold mode and lunafold bring-back.">
+  <meta name="description" content="Most days you need two commands: lunafold claude to start Claude, and lunafold status to see the sync.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Commands | Lunafold docs">
-  <meta property="og:description" content="Most days you need four commands: lunafold claude, lunafold status, lunafold mode and lunafold bring-back.">
+  <meta property="og:description" content="Most days you need two commands: lunafold claude to start Claude, and lunafold status to see the sync.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/cli">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/cli">
@@ -45,9 +45,9 @@
         </svg>
       </a>
       <nav class="nav-links" aria-label="Sections">
-        <a href="/#handoff">The handoff</a>
-        <a href="/#setup">Setup</a>
         <a href="/#product">How it works</a>
+        <a href="/#setup">Setup</a>
+        <a href="/#security">Security</a>
         <a href="/#faq">FAQ</a>
         <a href="/docs" aria-current="true">Docs</a>
       </nav>
@@ -63,71 +63,38 @@
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
           </ul>
-          <p class="docs-label">Start here</p>
+          <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/setup">Set up (beta)</a></li>
             <li><a href="/docs/early-version">Try the early version</a></li>
-          </ul>
-          <p class="docs-label">Set up</p>
-          <ul>
-            <li><a href="/docs/machines">Connect a server</a></li>
-            <li><a href="/docs/setup">Install (beta)</a></li>
-            <li><a href="/docs/computers">Add another computer (beta)</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/modes">Choose where sessions run</a></li>
-            <li><a href="/docs/handoff">Continue on another machine</a></li>
-            <li><a href="/docs/access">Follow Claude from your phone</a></li>
-            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
-            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+            <li><a href="/docs/machines">Add your machines (beta)</a></li>
+            <li><a href="/docs/sessions">Sessions</a></li>
+            <li><a href="/docs/what-syncs">What syncs</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
           </ul>
           <p class="docs-label">Good to know</p>
           <ul>
-            <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+            <li><a href="/docs/costs">What it costs</a></li>
           </ul>
           <p class="docs-label">Help</p>
           <ul>
             <li><a href="/docs/troubleshooting">Fix a problem</a></li>
-            <li><a href="/docs/remove">Remove Lunafold</a></li>
-            <li><a href="/docs/faq">Questions</a></li>
-          </ul>
-          <p class="docs-label">Reference</p>
-          <ul>
             <li><a href="/docs/cli" aria-current="page">Commands</a></li>
-            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
-            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
       <script>if (matchMedia('(max-width: 983px)').matches) document.getElementById('docs-pages').open = false;</script>
 
       <div class="docs-main">
-        <div class="docs-tools">
-          <a href="/docs/cli.md">View as Markdown</a>
-          <button class="docs-copy" type="button" data-copy-url="/docs/cli.md">Copy page as Markdown</button>
-        </div>
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="commands">Commands</h1>
-<blockquote>
-<p><strong>Status.</strong> Works today in the early version. The beta adds <code>join</code>, <code>add</code>, <code>machines</code>, <code>use</code>, <code>ports</code> and
-<code>link</code>.</p>
-</blockquote>
-<p>Most days you need four commands: <code>lunafold claude</code>, <code>lunafold status</code>, <code>lunafold mode</code> and <code>lunafold bring-back</code>.
-Setup installs <code>lunafold</code> in <code>~/.lunafold/bin</code> on your computer, and the same program runs on your server.</p>
-<h2 id="how-to-read-a-command">How to read a command <a class="docs-anchor" href="#how-to-read-a-command" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li><strong><code>&lt;sessionId&gt;</code>, <code>&lt;name&gt;</code>:</strong> a placeholder. Type your own value, without the angle brackets.</li>
-<li><strong><code>user@host</code>:</strong> your server&#39;s SSH address, such as <code>root@203.0.113.7</code>.</li>
-<li><strong><code>--json</code>:</strong> JSON output for a script or an agent, from <code>status</code>, <code>sessions</code>, <code>doctor</code>, <code>machine</code> and <code>version</code>.</li>
-<li><strong>Words in the output,</strong> such as <code>router</code> for your hub: <a href="/docs/troubleshooting">Fix a problem</a> explains them.</li>
-<li><strong>Exit codes:</strong> 0 on success, 1 on failure, 2 on wrong usage. The exceptions: <code>lunafold claude</code> passes on Claude
-Code&#39;s own exit code, and <code>lunafold daemon</code> exits with 3 when another one already runs.</li>
-</ul>
+<p>Most days you need two commands: <code>lunafold claude</code> to start Claude, and <code>lunafold status</code> to see the sync.</p>
 <h2 id="every-day">Every day <a class="docs-anchor" href="#every-day" aria-label="Link to this heading">#</a></h2>
 <div class="docs-table">
 <table>
@@ -135,79 +102,31 @@ Code&#39;s own exit code, and <code>lunafold daemon</code> exits with 3 when ano
 <tr><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><code>lunafold claude</code></td><td data-label="What it does">Starts Claude Code in this terminal, with <code>claude</code>&#39;s arguments. Lunafold can then stop and resume it when the session moves</td></tr>
-<tr><td><code class="docs-wrap">lunafold claude --resume &lt;sessionId&gt;</code></td><td data-label="What it does">Opens a session in this terminal. If it runs on your server, Lunafold asks to switch it here</td></tr>
-<tr><td><code>lunafold status</code></td><td data-label="What it does">Shows the hub connection, the mode, the sync state of each workspace, and held deletes. <code>--watch</code> prints it at each change</td></tr>
+<tr><td><code>lunafold claude</code></td><td data-label="What it does">Starts Claude Code here, with <code>claude</code>&#39;s arguments. <code>--resume &lt;sessionId&gt;</code> opens a session</td></tr>
+<tr><td><code>lunafold status</code></td><td data-label="What it does">Your hub, the mode, each workspace&#39;s sync and held deletes. <code>--watch</code> prints each change</td></tr>
+<tr><td><code>lunafold sessions</code></td><td data-label="What it does">Your sessions: id, state, where each runs, and title</td></tr>
 <tr><td><code>lunafold mode</code></td><td data-label="What it does">Prints the mode. <code>lunafold mode auto</code>, <code>lunafold mode laptop</code> or <code>lunafold mode cloud</code> sets it</td></tr>
-<tr><td><code>lunafold sessions</code></td><td data-label="What it does">Lists your sessions: id, state, where each one runs (<code>laptop</code>, <code>cloud</code> or <code>none</code>), and title</td></tr>
-<tr><td><code class="docs-wrap">lunafold bring-back &lt;sessionId&gt;</code></td><td data-label="What it does">Moves a session from your server to this computer when its reply ends. <code>--now</code> moves it at once</td></tr>
-<tr><td><code>lunafold doctor</code></td><td data-label="What it does">Checks the setup of this computer, and prints a fix under each failed check. It exits with 1 on an error</td></tr>
-<tr><td><code>lunafold version</code>, <code>lunafold help</code></td><td data-label="What it does">Prints the version, or the list of commands</td></tr>
+<tr><td><code class="docs-wrap">lunafold bring-back &lt;sessionId&gt;</code></td><td data-label="What it does">Moves a session from your server to this Mac when its reply ends. <code>--now</code> moves it right away. Not in Cloud mode</td></tr>
+<tr><td><code>lunafold doctor</code></td><td data-label="What it does">Checks this Mac, and prints a fix under each failed check</td></tr>
+<tr><td><code>lunafold machine</code></td><td data-label="What it does">Your server&#39;s state, its Claude Code version and today&#39;s API cost</td></tr>
+<tr><td><code>lunafold devices</code></td><td data-label="What it does">Your machines, with their ids and whether each is online</td></tr>
+<tr><td><code>lunafold version</code>, <code>lunafold help</code></td><td data-label="What it does">The version, or every command</td></tr>
 </tbody>
 </table>
 </div>
-<p>A workspace is the folder that you linked. Its sync state can read <code>idle (0 up, 0 down)</code> while files still move, or
-while syncing is paused. To check a file, open it in the web app: it shows what your hub holds.</p>
-<h2 id="sync-and-safety">Sync and safety <a class="docs-anchor" href="#sync-and-safety" aria-label="Link to this heading">#</a></h2>
-<p>Lunafold syncs by itself: your files, your <code>CLAUDE.md</code> files, the conversation and Claude&#39;s context. These commands
-act on the files of your workspace.</p>
+<h2 id="sync-and-access">Sync and access <a class="docs-anchor" href="#sync-and-access" aria-label="Link to this heading">#</a></h2>
 <div class="docs-table">
 <table>
 <thead>
 <tr><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><code>lunafold sync flush</code></td><td data-label="What it does">Uploads every pending change now</td></tr>
-<tr><td><code>lunafold sync pause</code>, <code>lunafold sync resume</code></td><td data-label="What it does">Stops syncing files here, then starts again. A restart of Lunafold&#39;s service also ends a pause, and nothing shows a pause</td></tr>
-<tr><td><code>lunafold sync rescan</code></td><td data-label="What it does">Scans the folders again now</td></tr>
-<tr><td><code class="docs-wrap">lunafold sync confirm &lt;confirmationId&gt;</code></td><td data-label="What it does">Applies a held delete, after you approve it with your passkey</td></tr>
-<tr><td><code class="docs-wrap">lunafold sync reject &lt;confirmationId&gt;</code></td><td data-label="What it does">Drops a held delete, and the files come back</td></tr>
-<tr><td><code>lunafold review</code></td><td data-label="What it does">Lists the changes a server made to protected files, and asks you to accept or reject each one</td></tr>
-<tr><td><code class="docs-wrap">lunafold spaces allow-secret &lt;workspace&gt; &lt;pattern&gt;</code></td><td data-label="What it does">Lets files sync that look like secrets. <code>&lt;pattern&gt;</code> is one <code>.gitignore</code> line. It lists the matches and asks; <code>--yes</code> answers yes</td></tr>
-</tbody>
-</table>
-</div>
-<ul>
-<li><strong>A held delete</strong> is a delete of more than 50 files, and of more than 30% of the workspace, within 10 minutes. Its
-confirmation id is in <code>lunafold status</code>. Unanswered for 7 days, the delete is dropped, and the files come back.</li>
-<li><strong>A workspace&#39;s id</strong> is in <code>lunafold status</code>. Add it to <code>pause</code>, <code>resume</code> or <code>rescan</code> for that workspace only,
-and use it or the workspace&#39;s name as <code>&lt;workspace&gt;</code>.</li>
-<li><strong>Protected files,</strong> such as <code>.claude/</code> and <code>.mcp.json</code>, can make tools run code. From a script, answer one change
-with <code class="docs-wrap">lunafold review accept &lt;namespace&gt; &lt;path&gt;</code> or <code class="docs-wrap">lunafold review reject &lt;namespace&gt; &lt;path&gt;</code>. <code>&lt;namespace&gt;</code> and
-<code>&lt;path&gt;</code> are the first two columns that <code>lunafold review</code> prints.</li>
-</ul>
-<h2 id="your-server-and-your-machines">Your server and your machines <a class="docs-anchor" href="#your-server-and-your-machines" aria-label="Link to this heading">#</a></h2>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Command</th><th>What it does</th></tr>
-</thead>
-<tbody>
-<tr><td><code>lunafold machine</code></td><td data-label="What it does">Shows your server: its state, the Claude Code version there, and today&#39;s API cost</td></tr>
-<tr><td><code>lunafold devices</code></td><td data-label="What it does">Lists your machines: id, kind (<code>laptop</code> or <code>machine</code>), name, and <code>online</code>, <code>sleeping</code> or <code>offline</code></td></tr>
-<tr><td><code class="docs-wrap">lunafold devices revoke &lt;deviceId&gt;</code></td><td data-label="What it does">Ends a machine&#39;s access, after you approve it with your passkey</td></tr>
-<tr><td><code class="docs-wrap">lunafold agent auth set --ssh user@host</code></td><td data-label="What it does">Sets Claude&#39;s sign-in on your server over SSH, and asks for the key. <code>--now</code> also restarts the server&#39;s container</td></tr>
-</tbody>
-</table>
-</div>
-<p><code>--now</code> needs Docker&#39;s Compose plugin on the server. Without <code>--now</code> or without Compose, the server uses the new key
-from its next restart. Add <code>--dir &lt;dir&gt;</code> when the server keeps <code>machine.env</code> outside <code>~/.lunafold</code>. To approve
-<code>lunafold devices revoke</code> or <code>lunafold sync confirm</code>, open the link it prints in the web app. Type the code it
-prints, and confirm with your passkey. That approval covers one command.</p>
-<h2 id="setup-from-your-copy-of-the-repository">Setup, from your copy of the repository <a class="docs-anchor" href="#setup-from-your-copy-of-the-repository" aria-label="Link to this heading">#</a></h2>
-<p>Today you run setup in your copy of the Lunafold repository. Keep <code>--dev &quot;$PWD&quot;</code> on every <code>init</code>: it builds
-<code>lunafold</code> from your copy. <a href="/docs/early-version">Try the early version</a> has every step.</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Command</th><th>What it does</th></tr>
-</thead>
-<tbody>
-<tr><td><code class="docs-wrap">node setup/dist/cli.js init --dev &quot;$PWD&quot;</code></td><td data-label="What it does">Sets up this computer, with <code>--folder &lt;folder&gt;</code> and <code>--machine none</code> or <code>--machine own</code>. Running it again is safe: it continues where it stopped</td></tr>
-<tr><td><code class="docs-wrap">node setup/dist/cli.js init --dev &quot;$PWD&quot; --recover</code></td><td data-label="What it does">After you lost every passkey. Every earlier sign-in stops working, and your files stay</td></tr>
-<tr><td><code class="docs-wrap">node setup/dist/cli.js init --dev &quot;$PWD&quot; --adapter</code></td><td data-label="What it does">Reinstalls only the adapter that runs Claude</td></tr>
-<tr><td><code class="docs-wrap">node setup/dist/cli.js uninstall</code></td><td data-label="What it does">Removes Lunafold from this computer. <code>--purge</code> also removes the rest of <code>~/<wbr>.lunafold</code></td></tr>
-<tr><td><code class="docs-wrap">node setup/dist/cli.js --help</code></td><td data-label="What it does">Lists every option, such as <code>--dry-run</code>, which changes nothing, and <code>--worker-name</code>, <code>--domain</code> and <code>--no-modify-path</code>. <code>--version</code> prints setup&#39;s version</td></tr>
+<tr><td><code>lunafold sync flush</code>, <code>lunafold sync pause</code>, <code>lunafold sync resume</code>, <code>lunafold sync rescan</code></td><td data-label="What it does">Uploads now, stops or restarts file sync here, or scans the folder again</td></tr>
+<tr><td><code class="docs-wrap">lunafold sync confirm &lt;confirmationId&gt;</code>, <code class="docs-wrap">lunafold sync reject &lt;confirmationId&gt;</code></td><td data-label="What it does">Applies or drops a held delete. A confirm prints a link: approve it with your passkey</td></tr>
+<tr><td><code>lunafold review</code></td><td data-label="What it does">Asks you to accept or reject each change a server made to a protected file</td></tr>
+<tr><td><code class="docs-wrap">lunafold spaces allow-secret &lt;workspace&gt; &lt;pattern&gt;</code></td><td data-label="What it does">Lets matching secret files sync to your computers. It asks first</td></tr>
+<tr><td><code class="docs-wrap">lunafold devices revoke &lt;deviceId&gt;</code></td><td data-label="What it does">Ends a machine&#39;s access. It prints a link: approve it with your passkey</td></tr>
+<tr><td><code class="docs-wrap">lunafold agent auth set --ssh user@host</code></td><td data-label="What it does">Asks for Claude&#39;s API key and writes it to your server. <code>--now</code> restarts its container</td></tr>
 </tbody>
 </table>
 </div>
@@ -218,55 +137,37 @@ prints, and confirm with your passkey. That approval covers one command.</p>
 <tr><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td><code>npx lunafold init</code></td><td data-label="What it does">Installs Lunafold with one command</td></tr>
-<tr><td><code class="docs-wrap">npx lunafold join &lt;hub-address&gt;</code></td><td data-label="What it does">Adds another computer. Your phone shows this command under Settings, &quot;Add a computer&quot;</td></tr>
-<tr><td><code>lunafold add user@host</code></td><td data-label="What it does">Connects a server over SSH, with your SSH keys</td></tr>
-<tr><td><code>lunafold machines</code></td><td data-label="What it does">Lists your machines with their name, CPU, memory, disk, GPU and state</td></tr>
-<tr><td><code>lunafold use &lt;name&gt;</code></td><td data-label="What it does">Chooses a server, for one session or as the default</td></tr>
-<tr><td><code>lunafold ports</code></td><td data-label="What it does">Lists the ports that Claude&#39;s programs listen on. <code>lunafold ports open 3000</code> opens one at <code>localhost:3000</code> on your computer</td></tr>
-<tr><td><code>lunafold link</code></td><td data-label="What it does">Links one more folder, which can hold many projects</td></tr>
+<tr><td><code class="docs-wrap">npx lunafold join &lt;hub-address&gt;</code></td><td data-label="What it does">Adds another computer. Your phone shows this line</td></tr>
+<tr><td><code class="docs-wrap">lunafold add user@your-server</code></td><td data-label="What it does">Connects a server over SSH, with your SSH keys</td></tr>
+<tr><td><code>lunafold machines</code></td><td data-label="What it does">Lists your machines with their CPU, memory, disk, GPU and state</td></tr>
+<tr><td><code>lunafold use &lt;name&gt;</code></td><td data-label="What it does">Picks a machine, for one session or as the default</td></tr>
+<tr><td><code>lunafold ports</code></td><td data-label="What it does">Lists a server&#39;s listening ports. <code>lunafold ports open 3000</code> opens one at <code>localhost:3000</code></td></tr>
 </tbody>
 </table>
 </div>
-<p><code>lunafold doctor</code> also checks your server. You pause, stop and start a server too: see
-<a href="/docs/manage-servers">Manage your servers (beta)</a>.</p>
 <h2 id="details">Details <a class="docs-anchor" href="#details" aria-label="Link to this heading">#</a></h2>
-<p>You rarely type these: setup, Lunafold&#39;s service and Claude Code&#39;s hooks run them.</p>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Command</th><th>What it does</th></tr>
-</thead>
-<tbody>
-<tr><td><code>lunafold daemon</code></td><td data-label="What it does">Lunafold&#39;s background service on your computer. It starts when you log in</td></tr>
-<tr><td><code>lunafold daemon start</code></td><td data-label="What it does">Starts the service when it does not run. With <code>--quiet</code>, it prints only a failure</td></tr>
-<tr><td><code>lunafold daemon stop</code></td><td data-label="What it does">Uploads pending changes and stops the service. Running sessions move, as when you close the lid</td></tr>
-<tr><td><code>lunafold runner</code></td><td data-label="What it does">The service in your server&#39;s container. <code>lunafold runner health</code> prints <code>healthy</code>, or <code>unhealthy:</code> and why</td></tr>
-<tr><td><code>lunafold hooks install</code></td><td data-label="What it does">Adds Lunafold&#39;s hooks to Claude Code&#39;s settings. <code>lunafold hooks uninstall</code> removes them</td></tr>
-<tr><td><code>lunafold setup</code>, <code>lunafold tray</code></td><td data-label="What it does">Not available in a build from source</td></tr>
-</tbody>
-</table>
-</div>
+<p>For a script, add <code>--json</code> to <code>status</code>, <code>sessions</code>, <code>doctor</code>, <code>machine</code> or <code>version</code>. Exit codes: 0 when it works,
+1 when it fails, 2 on wrong usage. <code>lunafold claude</code> passes on Claude Code&#39;s own exit code.</p>
+<p>You rarely type these: <code>lunafold daemon start</code> and <code>lunafold daemon stop</code>, <code>lunafold runner health</code> on a server, and
+<code>lunafold hooks install</code> or <code>lunafold hooks uninstall</code>. <code>lunafold setup</code> and <code>lunafold tray</code> don&#39;t work in a build
+from source. Setup&#39;s own commands are on <a href="/docs/early-version">Try the early version</a>.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/troubleshooting">Fix a problem</a>: what to check when something does not work.</li>
+<li><a href="/docs/troubleshooting">Fix a problem</a>: what to do when a check fails.</li>
 <li><a href="/docs/for-coding-agents">For coding agents</a>: which commands an agent may run.</li>
 </ul>
         </article>
-        <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/faq" rel="prev"><span class="docs-label">previous</span> Questions</a>
-          <a href="/docs/file-apps" rel="next"><span class="docs-label">next</span> Open files in a file app</a>
-        </nav>
+        <div class="docs-tools">
+          <a href="/docs/cli.md">View as Markdown</a>
+          <button class="docs-copy" type="button" data-copy-url="/docs/cli.md">Copy page as Markdown</button>
+        </div>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#how-to-read-a-command">How to read a command</a></li>
           <li><a href="#every-day">Every day</a></li>
-          <li><a href="#sync-and-safety">Sync and safety</a></li>
-          <li><a href="#your-server-and-your-machines">Your server and your machines</a></li>
-          <li><a href="#setup-from-your-copy-of-the-repository">Setup, from your copy of the repository</a></li>
+          <li><a href="#sync-and-access">Sync and access</a></li>
           <li><a href="#in-the-beta">In the beta</a></li>
           <li><a href="#details">Details</a></li>
           <li><a href="#next">Next</a></li>
@@ -301,7 +202,7 @@ prints, and confirm with your passkey. That approval covers one command.</p>
       </nav>
     </div>
     <div class="wrap">
-      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic. Headings are set in Instrument Serif, text in Instrument Sans and code in JetBrains Mono, all under the SIL Open Font License.</p>
+      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.</p>
     </div>
   </footer>
 </body>

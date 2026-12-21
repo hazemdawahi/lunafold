@@ -5,11 +5,12 @@
 //   node tools/docs/build.mjs --check   writes nothing and exits 1 when a generated file is stale, a link does not
 //                                       resolve, a page has no Markdown copy, or a page breaks a writing rule
 //
-// The writing rules the script knows (AGENTS.md has all of them): a short status line right under the title, in one
-// of two forms; "(beta)" at the end of a planned page's title; a first sentence about the reader, not about the
-// page; at most MAX_SENTENCE_WORDS words a sentence, MAX_CELL_WORDS a table cell, MAX_PAGE_LINES lines a page and
-// MAX_CODE_CHARS characters a code line; a language on every code block, and "# beta" on the first line of a code
-// block in a planned part; "## Next" with one or two links at the end; no em dash, no banned word, no emoji.
+// The writing rules the script knows (AGENTS.md has all of them): a planned page ends its title with "(beta)" and
+// has a status line "Planned for the beta" right under it, and any other status line starts with "Works today"; a
+// first sentence about the reader, not about the page; at most MAX_SENTENCE_WORDS words a sentence, MAX_CELL_WORDS a
+// table cell, MAX_PAGE_LINES lines a page and MAX_CODE_CHARS characters a code line; a language on every code block,
+// and "# beta" on the first line of a code block in a planned part; "## Next" with one or two links at the end; no
+// em dash, no banned word, no emoji. A page that works today needs no status line, and no page has a minimum length.
 // A build with a problem still writes the files, so that the pages can be looked at, and exits 1 as the check does.
 //
 // Every docs/guide/<name>.md becomes site/docs/<name>.html, which the host serves at /docs/<name> (site/vercel.json
@@ -30,9 +31,8 @@ const SITE = 'https://lunafold-snowy.vercel.app';
 const REPO = 'https://github.com/hazemdawahi/lunafold';
 const BRANCH = 'main';
 // The place of a page that the map does not list: the reading order of the map.
-const ORDER = ['how-it-works', 'early-version', 'setup', 'machines', 'computers', 'handoff', 'access', 'modes',
-  'projects', 'manage-servers', 'what-syncs', 'hosting', 'security', 'reliability', 'troubleshooting', 'remove', 'faq',
-  'cli', 'file-apps', 'for-coding-agents', 'development'];
+const ORDER = ['how-it-works', 'setup', 'early-version', 'machines', 'sessions', 'what-syncs', 'file-apps', 'security',
+  'costs', 'troubleshooting', 'cli', 'for-coding-agents'];
 const IMAGE = /\.(png|jpe?g|gif|svg|webp|avif)$/i;
 const OTHER_SITE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 const EM_DASH = new RegExp(`${String.fromCharCode(0x2014)}|&mdash;|&#8212;|&#x2014;`, 'i'); // the character is not typed here
@@ -41,11 +41,11 @@ const EM_DASH = new RegExp(`${String.fromCharCode(0x2014)}|&mdash;|&#8212;|&#x20
 const BANNED = new RegExp([['self', 'hosted'].join('[- ]?'), ['GPU', 'servers?'].join('[- ]'), ['experi', 'mental'].join(''),
   `\\b${['F', 'ly'].join('')}\\b`].join('|'), 'i');
 const EMOJI = new RegExp(`\\p{Emoji_Presentation}|${String.fromCharCode(0xfe0f)}`, 'u'); // the sign that turns a character into an emoji
-const MAX_PAGE_LINES = 120;
+const MAX_PAGE_LINES = 60; // most pages need 20 to 45 lines; there is no minimum
 const MAX_CODE_CHARS = 80; // a code block shows about 84 characters on a wide screen; a longer line is cut
 // Lengths a reader of English as a second language takes in at once. A piece of inline code counts as one word.
 const MAX_STATUS_WORDS = 25; // after "Status."
-const MAX_SENTENCE_WORDS = 30;
+const MAX_SENTENCE_WORDS = 25; // most stay under 15
 const MAX_CELL_WORDS = 25;
 // The two forms of a status line, as the check suggests them.
 const STATUS_FORMS = '"> **Status.** Works today in the early version. The beta adds <a few words>." or ' +
@@ -174,7 +174,6 @@ function describe(page) {
   page.planned = /^planned for the beta\b/i.test(page.status);
   if (!page.made) {
     if (at < 0) note(page.src, 'no "# Title" line: the file name stands in for the title');
-    if (!status) problem(page.src, `no status line right under the title: write ${STATUS_FORMS}`);
   }
   page.url = page.isMap ? '/docs' : `/docs/${page.slug}`;
   page.md = `${page.url}.md`;
@@ -357,10 +356,6 @@ function renderPage(page, { map, groups, sequence, template }) {
     },
   });
   const content = marked.parser(page.tokens).trimEnd();
-  const at = sequence.indexOf(page);
-  const pager = [['prev', 'previous', sequence[at - 1]], ['next', 'next', sequence[at + 1]]]
-    .filter(([, , other]) => other)
-    .map(([rel, label, other]) => `          <a href="${other.url}" rel="${rel}"><span class="docs-label">${label}</span> ${esc(other.title)}</a>`);
   const toc = headings.filter((heading) => heading.depth === 2);
   return fill(template, {
     source: page.made ? `the pages of ${GUIDE}` : page.src,
@@ -372,7 +367,6 @@ function renderPage(page, { map, groups, sequence, template }) {
     markdown_url: page.md,
     pages: pageList(map, groups, page),
     content,
-    pager: pager.join('\n'),
     toc: toc.map((heading) => `          <li><a href="#${heading.id}">${esc(heading.text)}</a></li>`).join('\n'),
     toc_hidden: toc.length < 2 ? ' hidden' : '',
   });
@@ -497,7 +491,7 @@ function verify(out, { map, sequence, template }) {
   // The other writing rules, for the pages of the guide.
   for (const page of sequence.filter((p) => !p.made)) {
     const lines = page.source.trimEnd().split('\n');
-    if (lines.length > MAX_PAGE_LINES) problem(page.src, `${lines.length} lines: a page has at most ${MAX_PAGE_LINES}`);
+    if (lines.length > MAX_PAGE_LINES) problem(page.src, `${lines.length} lines, at most ${MAX_PAGE_LINES}: cut what the reader can't act on`);
     lines.forEach((line, i) => {
       const word = BANNED.exec(line)?.[0];
       if (word) problem(`${page.src}:${i + 1}`, `"${word}": the docs never use this word`);
@@ -523,10 +517,10 @@ function lineOf(page, text) {
   return at < 0 ? '' : `:${page.source.slice(0, at).split('\n').length}`;
 }
 
-// The writing rules of a page that a script can count: the status line, the title of a planned page, the first
-// sentence, the length of each sentence and table cell, each code block's language and its "# beta" line in a planned
-// part, and the "## Next" at the end. A planned part is a whole page whose status line says "Planned for the beta",
-// except its section "## Today", or a section headed "In the beta" or ending with "(beta)".
+// The writing rules of a page that a script can count: the status line where there is one, the title of a planned
+// page, the first sentence, the length of each sentence and table cell, each code block's language and its "# beta"
+// line in a planned part, and the "## Next" at the end. A planned part is a whole page whose status line says
+// "Planned for the beta", except its section "## Today", or a section headed "In the beta" or ending with "(beta)".
 function checkShape(page) {
   const blocks = page.tokens.filter((token) => token.type !== 'space');
   if (page.status && !STATUS_START.test(page.status)) {
@@ -537,7 +531,10 @@ function checkShape(page) {
   }
   const betaTitle = /\(beta\)$/i.test(page.title);
   if (page.planned && !betaTitle) problem(page.src, 'the status line says "Planned for the beta": end the title with "(beta)"');
-  if (betaTitle && !page.planned) problem(page.src, 'the title ends with "(beta)": start the status line with "Planned for the beta"');
+  if (betaTitle && !page.planned) {
+    problem(page.src, 'the title ends with "(beta)": right under it, write ' +
+      '"> **Status.** Planned for the beta, early 2027. Today: [the early version](early-version.md)."');
+  }
   if (/^this (?:page|guide|section)\b/i.test(page.summary)) {
     problem(page.src, `the first sentence is about the page (${shown(page.summary)}): say what the reader gets instead`);
   }
@@ -649,7 +646,7 @@ if (problems.size) {
     : `docs built with ${problems.size} problem(s): node ${TOOLS}/build.mjs --check fails until they are fixed`);
   process.exitCode = 1;
 } else if (check) {
-  console.log(`docs check passed: ${pages} pages, ${out.size} files up to date, every link resolves, every page has its Markdown copy ` +
-    'and its status line, and no page breaks a writing rule');
+  console.log(`docs check passed: ${pages} pages, ${out.size} files up to date, every link resolves, every page has its Markdown copy, ` +
+    'and no page breaks a writing rule');
 }
 if (!check) console.log(`docs built: ${pages} pages, ${out.size} files (${changed.length} written, ${leftover.length} removed, ${out.size - changed.length} unchanged)`);

@@ -4,12 +4,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Install (beta) | Lunafold docs</title>
-  <meta name="description" content="One command installs Lunafold on your first computer and links the folder that holds your projects, such as ~/dev.">
+  <title>Set up (beta) | Lunafold docs</title>
+  <meta name="description" content="Set up your first computer with one command, then add your other machines.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
-  <meta property="og:title" content="Install (beta) | Lunafold docs">
-  <meta property="og:description" content="One command installs Lunafold on your first computer and links the folder that holds your projects, such as ~/dev.">
+  <meta property="og:title" content="Set up (beta) | Lunafold docs">
+  <meta property="og:description" content="Set up your first computer with one command, then add your other machines.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/setup">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/setup">
@@ -45,9 +45,9 @@
         </svg>
       </a>
       <nav class="nav-links" aria-label="Sections">
-        <a href="/#handoff">The handoff</a>
-        <a href="/#setup">Setup</a>
         <a href="/#product">How it works</a>
+        <a href="/#setup">Setup</a>
+        <a href="/#security">Security</a>
         <a href="/#faq">FAQ</a>
         <a href="/docs" aria-current="true">Docs</a>
       </nav>
@@ -58,169 +58,93 @@
   <main class="band">
     <div class="wrap docs">
       <details class="docs-pages" id="docs-pages" open>
-        <summary><span class="docs-label">Docs</span> Install (beta)</summary>
+        <summary><span class="docs-label">Docs</span> Set up (beta)</summary>
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
           </ul>
-          <p class="docs-label">Start here</p>
+          <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
+            <li><a href="/docs/setup" aria-current="page">Set up (beta)</a></li>
             <li><a href="/docs/early-version">Try the early version</a></li>
-          </ul>
-          <p class="docs-label">Set up</p>
-          <ul>
-            <li><a href="/docs/machines">Connect a server</a></li>
-            <li><a href="/docs/setup" aria-current="page">Install (beta)</a></li>
-            <li><a href="/docs/computers">Add another computer (beta)</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/modes">Choose where sessions run</a></li>
-            <li><a href="/docs/handoff">Continue on another machine</a></li>
-            <li><a href="/docs/access">Follow Claude from your phone</a></li>
-            <li><a href="/docs/projects">Projects and parallel sessions (beta)</a></li>
-            <li><a href="/docs/manage-servers">Manage your servers (beta)</a></li>
+            <li><a href="/docs/machines">Add your machines (beta)</a></li>
+            <li><a href="/docs/sessions">Sessions</a></li>
+            <li><a href="/docs/what-syncs">What syncs</a></li>
+            <li><a href="/docs/file-apps">Open files in a file app</a></li>
           </ul>
           <p class="docs-label">Good to know</p>
           <ul>
-            <li><a href="/docs/what-syncs">What syncs</a></li>
-            <li><a href="/docs/hosting">What it costs</a></li>
             <li><a href="/docs/security">Security</a></li>
-            <li><a href="/docs/reliability">Reliability and known gaps</a></li>
+            <li><a href="/docs/costs">What it costs</a></li>
           </ul>
           <p class="docs-label">Help</p>
           <ul>
             <li><a href="/docs/troubleshooting">Fix a problem</a></li>
-            <li><a href="/docs/remove">Remove Lunafold</a></li>
-            <li><a href="/docs/faq">Questions</a></li>
-          </ul>
-          <p class="docs-label">Reference</p>
-          <ul>
             <li><a href="/docs/cli">Commands</a></li>
-            <li><a href="/docs/file-apps">Open files in a file app</a></li>
             <li><a href="/docs/for-coding-agents">For coding agents</a></li>
-            <li><a href="/docs/development">Contribute</a></li>
           </ul>
         </nav>
       </details>
       <script>if (matchMedia('(max-width: 983px)').matches) document.getElementById('docs-pages').open = false;</script>
 
       <div class="docs-main">
-        <div class="docs-tools">
-          <a href="/docs/setup.md">View as Markdown</a>
-          <button class="docs-copy" type="button" data-copy-url="/docs/setup.md">Copy page as Markdown</button>
-        </div>
         <article class="docs-article" id="docs-content" tabindex="-1">
-<h1 id="install-beta">Install (beta)</h1>
+<h1 id="set-up-beta">Set up (beta)</h1>
 <blockquote>
-<p><strong>Status.</strong> Planned for the beta, early 2027. Today: build <a href="/docs/early-version">the early version</a> from source, on
-a Mac.</p>
+<p><strong>Status.</strong> Planned for the beta, early 2027. Today: <a href="/docs/early-version">the early version</a>.</p>
 </blockquote>
-<p>One command installs Lunafold on your first computer and links the folder that holds your projects, such as
-<code>~/dev</code>. That folder is your workspace.</p>
-<p>Setup also creates your hub: the part of Lunafold that runs in your own Cloudflare account. Every machine you add
-connects to it. From then on, Lunafold syncs your workspace to your other machines, with your <code>CLAUDE.md</code> files and
-Claude&#39;s context.</p>
-<h2 id="what-you-need">What you need <a class="docs-anchor" href="#what-you-need" aria-label="Link to this heading">#</a></h2>
+<p>Set up your first computer with one command, then add your other machines.</p>
+<h2 id="you-need">You need <a class="docs-anchor" href="#you-need" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li>A computer: a Mac, a Linux PC, or a Windows PC through WSL2.</li>
-<li>Node.js and your coding agent, such as Claude Code, on that computer.</li>
-<li>A Cloudflare account with R2 turned on. R2 is Cloudflare&#39;s file storage, and it keeps your files. Cloudflare may
-ask for a payment method when you turn it on.</li>
-<li>Your phone. You sign in to Lunafold with a passkey: your face, your fingerprint or your screen lock.</li>
-<li>To keep working while your computer sleeps: a server. A server is any Linux machine with Docker. You can add one
-later.</li>
-<li>For Claude on that server: an Anthropic API key. Signing in there with a Claude subscription is being checked
-against Anthropic&#39;s terms.</li>
+<li>A Mac, a Linux PC or a Windows PC through WSL2, with Node.js and Claude Code.</li>
+<li>A Cloudflare account with R2 file storage turned on. Cloudflare may ask for a payment method.</li>
+<li>Your phone.</li>
 </ul>
-<h2 id="install">Install <a class="docs-anchor" href="#install" aria-label="Link to this heading">#</a></h2>
+<h2 id="run-setup">Run setup <a class="docs-anchor" href="#run-setup" aria-label="Link to this heading">#</a></h2>
 <ol>
-<li><p>Go to the folder that holds your projects, and run setup:</p>
-<div class="docs-code">
+<li>Go to the folder that holds your projects, and run setup:<div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># beta: install, and link ~/dev
+<pre tabindex="0"><code class="language-sh"># beta: set up, and link ~/dev
 cd ~/dev &amp;&amp; npx lunafold init
 </code></pre>
 </div>
 </li>
-<li><p>Answer setup&#39;s questions. Have these answers ready:</p>
-<ul>
-<li><strong>Your agent:</strong> the agent you use, such as Claude Code. Setup then opens that agent&#39;s own sign-in.</li>
-<li><strong>The folder:</strong> Enter keeps the folder you are in.</li>
-<li><strong>Cloudflare:</strong> your browser opens, and you sign in.</li>
-<li><strong>Your server:</strong> its SSH address, <code>user@host</code>, or Enter to add a server later.</li>
-<li><strong>Claude on your server:</strong> your Anthropic API key.</li>
-</ul>
-<p>Setup checks everything before it creates anything. When your server has no Docker, setup offers to install it
-on Debian and Ubuntu.</p>
-</li>
-<li><p>Scan the QR code that setup shows with your phone, and make your passkey. Setup then asks whether that passkey
-is yours.</p>
-</li>
-<li><p>Follow your phone. The web app walks you through your first handoff: one move to your server, and back.</p>
-</li>
+<li>Pick your agent and sign in, then continue with Cloudflare in the browser that opens.</li>
+<li>Scan the QR code with your phone, and confirm with Face ID or your fingerprint.</li>
 </ol>
-<h2 id="what-setup-creates">What setup creates <a class="docs-anchor" href="#what-setup-creates" aria-label="Link to this heading">#</a></h2>
-<div class="docs-table">
-<table>
-<thead>
-<tr><th>Where</th><th>What setup creates</th></tr>
-</thead>
-<tbody>
-<tr><td>Your Cloudflare account</td><td data-label="What setup creates">Your hub, at an address such as <code class="docs-wrap">lunafold-abc123.you.workers.dev</code>, and the storage for your files and their history</td></tr>
-<tr><td>This computer</td><td data-label="What setup creates">The <code>lunafold</code> command, Lunafold&#39;s hooks in Claude Code&#39;s settings, and a background program that syncs your workspace</td></tr>
-<tr><td>Your server, if you gave one</td><td data-label="What setup creates">One Docker container</td></tr>
-<tr><td>Your phone</td><td data-label="What setup creates">Nothing to install. You open the web app at your hub&#39;s address.</td></tr>
-</tbody>
-</table>
-</div>
-<p>The background program starts when you log in. Setup also adds one marked line to your shell profile, so that your
-shell finds <code>lunafold</code>.</p>
-<h2 id="add-more-later">Add more later <a class="docs-anchor" href="#add-more-later" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li><a href="/docs/machines">Connect a server</a>, so that Claude keeps working while your computer sleeps.</li>
-<li><a href="/docs/computers">Add another computer</a>: a Mac, a Linux PC or a Windows PC through WSL2.</li>
-<li><a href="/docs/projects">Link more folders</a>: one folder can hold many projects.</li>
-</ul>
-<h2 id="run-setup-again">Run setup again <a class="docs-anchor" href="#run-setup-again" aria-label="Link to this heading">#</a></h2>
-<p>Running setup again is safe: it continues where the last run stopped. To update, run setup again: a newer version
-updates the <code>lunafold</code> command, your hub and your server.</p>
+<h2 id="update-recover-or-remove">Update, recover or remove <a class="docs-anchor" href="#update-recover-or-remove" aria-label="Link to this heading">#</a></h2>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># beta: run setup again, or update
+<pre tabindex="0"><code class="language-sh"># beta: update, or pick up where setup stopped
 npx lunafold init
-# beta: after you lost every passkey
+# after you lost every passkey
 npx lunafold init --recover
+# remove Lunafold, your hub and your server's container
+npx lunafold uninstall
 </code></pre>
 </div>
-<p>With <code>--recover</code>, every earlier sign-in stops working: your machines, browsers and file apps must sign in again.
-Your files stay. To remove Lunafold, see <a href="/docs/remove">Remove Lunafold</a>.</p>
-<h2 id="today">Today <a class="docs-anchor" href="#today" aria-label="Link to this heading">#</a></h2>
-<p>Today <code>npx lunafold</code> prints a short notice and changes nothing: the package on npm only holds the name until the
-beta. The early version runs on a Mac, and you build it from source. <a href="/docs/early-version">Try the early version</a> has
-every step, from the build to your first handoff.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/early-version">Try the early version</a>: run Lunafold on your Mac today.</li>
-<li><a href="/docs/handoff">Continue on another machine</a>: what a handoff does, step by step.</li>
+<li><a href="/docs/machines">Add your machines (beta)</a>: add a computer or a server after setup.</li>
+<li><a href="/docs/sessions">Start a session</a>: pick the project, agent, model and machine.</li>
 </ul>
         </article>
-        <nav class="docs-pager" aria-label="Previous and next page">
-          <a href="/docs/machines" rel="prev"><span class="docs-label">previous</span> Connect a server</a>
-          <a href="/docs/computers" rel="next"><span class="docs-label">next</span> Add another computer (beta)</a>
-        </nav>
+        <div class="docs-tools">
+          <a href="/docs/setup.md">View as Markdown</a>
+          <button class="docs-copy" type="button" data-copy-url="/docs/setup.md">Copy page as Markdown</button>
+        </div>
       </div>
 
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#what-you-need">What you need</a></li>
-          <li><a href="#install">Install</a></li>
-          <li><a href="#what-setup-creates">What setup creates</a></li>
-          <li><a href="#add-more-later">Add more later</a></li>
-          <li><a href="#run-setup-again">Run setup again</a></li>
-          <li><a href="#today">Today</a></li>
+          <li><a href="#you-need">You need</a></li>
+          <li><a href="#run-setup">Run setup</a></li>
+          <li><a href="#update-recover-or-remove">Update, recover or remove</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>
@@ -253,7 +177,7 @@ every step, from the build to your first handoff.</p>
       </nav>
     </div>
     <div class="wrap">
-      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic. Headings are set in Instrument Serif, text in Instrument Sans and code in JetBrains Mono, all under the SIL Open Font License.</p>
+      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.</p>
     </div>
   </footer>
 </body>

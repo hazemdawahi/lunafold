@@ -784,11 +784,10 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 @keyframes lit3 { 0%, 68.6% { box-shadow: none; } 70.4%, 100% { box-shadow: 0 0 0 4px rgba(242, 193, 78, 0.14), 0 0 18px rgba(242, 193, 78, 0.45); } }
 
 /* ---------------------------------------------------------------------------------------------------------
-   Get started: the commands, then what the beta adds
+   Get started: the commands, then more you can do
    --------------------------------------------------------------------------------------------------------- */
 
-/* One row per machine: the machine, its one command with the button that copies it, and what it does. The last
-   row, a session, needs no command: its sentence takes the command's place too. */
+/* One row per machine: the machine, its one command with the button that copies it, and what it does. */
 .qs-plate { margin-top: 52px; }
 .qs { margin: 0; padding: 0; list-style: none; }
 .qs li { display: grid; grid-template-columns: 250px 410px minmax(0, 1fr); align-items: center; gap: 8px 32px; padding: 26px 32px; }
@@ -801,14 +800,13 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 .qs pre b { margin-right: 8px; color: var(--gold); font-weight: 400; }
 .qs code { font: inherit; }
 .qs p { color: var(--muted); font-size: 0.97rem; line-height: 1.55; }
-.qs-session p { grid-column: 2 / -1; }
 .copy-line { flex: none; height: 30px; padding: 0 13px; border: 1px solid var(--line-strong); border-radius: 999px; background: none; color: var(--muted); font: 600 13px/1 var(--sans); cursor: pointer; transition: border-color 0.15s ease, color 0.15s ease; }
 .copy-line:hover { border-color: var(--gold); color: var(--gold); }
 .copy-line:focus-visible { border-radius: 999px; }
 
-/* What the beta adds: a grid of eight, drawn as one plate ruled into cells. The heading marks them all as
+/* More you can do: a grid of six, drawn as one plate ruled into cells. The section's label marks them all as
    planned, so no cell needs its own Beta chip. */
-.abilities { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 34px 0 0; padding: 0; list-style: none; background-color: var(--line); background-clip: padding-box; }
+.abilities { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 34px 0 0; padding: 0; list-style: none; background-color: var(--line); background-clip: padding-box; }
 .abilities li { display: flex; flex-direction: column; gap: 10px; padding: 26px 26px 30px; background: var(--panel); }
 .ab-icon { flex: none; width: 24px; height: 24px; margin-bottom: 6px; fill: none; stroke: var(--gold); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .abilities h4 { color: var(--text); font-size: 1.06rem; font-weight: 600; line-height: 1.3; }
@@ -855,7 +853,6 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 /* What syncs: three rows */
 .syncs { margin-top: 104px; }
 .syncs .sub { margin-top: 0; }
-.sub-lead { max-width: 40em; margin-top: 14px; color: var(--muted); font-size: 1.05rem; }
 .sync-table { margin: 32px 0 0; }
 .sync-table > div { display: grid; grid-template-columns: 320px minmax(0, 1fr); align-items: baseline; gap: 8px 40px; padding: 24px 32px; }
 .sync-table > div + div { border-top: 1px solid var(--line); }
@@ -967,8 +964,7 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 @media (max-width: 1180px) {
   .qs li { grid-template-columns: 250px minmax(0, 1fr); }
   .qs p { grid-column: 2; grid-row: 2; }
-  .qs-session p { grid-row: 1; }
-  .abilities { grid-template-columns: repeat(2, minmax(0, 1fr)); }   /* four cells would be too narrow for a command */
+  .abilities { grid-template-columns: repeat(2, minmax(0, 1fr)); }   /* three cells would be too narrow for a command */
 }
 /* Under 981 pixels the two columns of each heading, of security and of the questions become one, and the
    drawing of the handoff stands upright: your laptop above, your machines below. */
@@ -1007,7 +1003,8 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
   .label { margin-bottom: 26px; }
   .footer nav { gap: 8px 22px; }
   .progress { left: 20px; right: 20px; }
-  .nav-links { display: none; }
+  .nav-links { margin-left: auto; }
+  .nav-links a:not(:last-child) { display: none; }   /* a phone keeps Docs, the last link, beside the button */
   /* The first screen of a phone: a smaller moon, which shrinks further on a short screen, and the phone and the
      server join the laptop on the innermost orbit, the only one that fits the width. The server comes down from
      above, behind the phone, so the two never cross. */
@@ -1043,7 +1040,7 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
   .qs .copy-line { grid-column: 2; grid-row: 1; height: 38px; padding: 0 16px; }
   .qs pre { grid-column: 1 / -1; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: calc(1.2em + 8px); text-indent: calc(-1.2em - 8px); }
   .qs p { grid-column: 1 / -1; grid-row: auto; }
-  /* What the beta adds: each part with its mark beside its name, and the sentence under it */
+  /* More you can do: each part with its mark beside its name, and the sentence under it */
   .abilities li { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 6px 14px; padding: 20px 18px 22px; }
   .ab-icon { margin: 0; }
   .abilities p { grid-column: 2; }
@@ -1075,7 +1072,7 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
       radial-gradient(90% 50% at 50% 36%, rgba(107, 75, 216, 0.16), transparent 72%);
   }
 }
-/* A phone: what the beta adds is one column of short paragraphs. Each part's name, in bold, runs into its
+/* A phone: More you can do is one column of short paragraphs. Each part's name, in bold, runs into its
    sentence, and its mark hangs beside it. */
 @media (max-width: 600px) {
   .abilities { grid-template-columns: minmax(0, 1fr); }
@@ -1098,13 +1095,13 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
   .qs .icon { width: 34px; height: 34px; padding: 8px; }
   .btn-small { padding: 0 13px; }
   .btn-small .arrow { display: none; }
-  .brand-logo { height: 23px; }
+  .nav-row { gap: 12px; }
+  .brand-logo { height: clamp(17px, calc((100vw - 224px) / 6.1), 23px); }   /* the logo, Docs and the button fit */
   .link-label { left: calc(50% + 58px); letter-spacing: 0.04em; }
 }
 @media (max-width: 350px) {
   .mach .mini { display: none; }   /* the narrowest phones: each machine keeps its state, and drops its button */
-  .nav-row { gap: 12px; }
-  .brand-logo { height: 20px; }
+  .brand-logo { height: clamp(16px, calc((100vw - 216px) / 6.1), 20px); }
   .btn-small { padding: 0 12px; font-size: 13px; }
   .cmdline pre { font-size: 12.5px; }
   .qs pre { font-size: 12px; }

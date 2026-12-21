@@ -1,17 +1,13 @@
 # Lunafold
 
-> Lunafold keeps a developer's Claude Code folder, conversation and context in sync across their computers, servers and phone. `CLAUDE.md` files and Claude's context are synced too. So every machine is set up and ready, and the developer continues a session on any of them. In the planned beta, they pick the machine for each session, and nothing moves by itself. In today's early version, the default mode Auto moves a running session to their server while the Mac sleeps, and they switch it back later. Open source, Apache 2.0. Status: an early version for Macs exists today, built from source; the public beta is planned for early 2027, and what the docs mark as planned does not work yet.
+> Lunafold keeps a developer's Claude Code folder, conversation and context in sync across their computers, servers and phone, `CLAUDE.md` files included. Every machine is set up and ready, and a session continues on any of them. Open source, Apache 2.0. The public beta is planned for early 2027. Today there is an early version for Macs, built from source.
 
-Status in full: Lunafold is being built in the open for a public beta planned for early 2027. The code on `main` of `github.com/hazemdawahi/lunafold` is an early version for Macs (0.1.3), built from source. On npm, `lunafold` only holds the name until the beta: `npx lunafold` prints a short notice and sets nothing up.
-
-How to read these docs:
-
-- To help a person use Lunafold, start with [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): which commands exist, how to check a setup, and what an agent must never do.
-- Every docs page is also served as plain Markdown at its address plus `.md`.
-- Right under its title, each page has one status line in one of two forms. "Works today" means the page describes the early version. "Planned for the beta" means nothing on the page works yet, except its section "Today".
-- On a page that works today, a planned thing is marked in these places: a page title, a heading or a row of the map that ends with "(beta)"; a heading, a table column or the start of a sentence that says "In the beta"; a code block whose first line is a comment `# beta: ...`. Never present a planned thing as working.
-- The steps that run the early version today, on a Mac, are on the page "Try the early version".
-- The pages use these names: a "computer" is a machine you work at, a "server" is a Linux machine with Docker that you connected, a "machine" is either, the "hub" is the part that runs in your own Cloudflare account, a "workspace" is a linked folder with its conversation and context, a "project" is a git repository or a folder where a session ran, inside a workspace (planned for the beta), a "session" is one conversation with the agent, and a "handoff" is a session moving to another machine.
+- **Today.** The early version is the code on `main` of `github.com/hazemdawahi/lunafold` (0.1.3). It runs on one Mac and, if wanted, one server, with setup run from a checkout as `node setup/dist/cli.js`. By default (the mode Auto), a running session moves to the server while the Mac sleeps. Every step is on [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
+- **On npm**, `lunafold` only holds the name until the beta: `npx lunafold` prints a notice and sets nothing up.
+- **The beta.** The developer picks the machine for each session. Nothing moves by itself.
+- **Beta marks.** Everything unmarked works today. A planned thing has one mark: a page title, a heading or a line of the map that ends with "(beta)"; a heading that starts with "In the beta"; or a code block whose first line is `# beta: ...`. A planned page also has the status line "Planned for the beta" under its title, and only its section "Today" works now. The README and the website describe the beta, and say so once at the top. Never present a planned thing as working.
+- **Start here.** To help a person use Lunafold, read [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md) first: the commands, how to check a setup, and what an agent must never do. Every page is also plain Markdown at its address plus `.md`.
+- **Names.** A "computer" is a machine you work at, a "server" is a Linux machine with Docker that you connected, and a "machine" is either. The "hub" runs in the developer's own Cloudflare account. A "workspace" is a linked folder with its conversation and context. A "project" (beta) is a git repository, or a folder where a session ran, inside a workspace. A "session" is one conversation with the agent.
 
 Every page of the Lunafold docs follows, one after another. Each page starts with its title and its address. The list of the pages, one line each, is https://lunafold-snowy.vercel.app/llms.txt
 
@@ -21,116 +17,59 @@ Every page of the Lunafold docs follows, one after another. Each page starts wit
 
 Address: https://lunafold-snowy.vercel.app/docs/for-coding-agents.md
 
-> **Status.** Works today in the early version. The beta adds `join`, `add`, `machines`, `use`, `ports` and `link`.
+Help a person use Lunafold: check their setup with commands that only read, promise nothing planned, and never print
+a secret. Today Lunafold is an early version for one Mac and one optional server, built from source, and
+`npx lunafold` only prints a notice. Its default mode, Auto, moves a running session to the server when the Mac sleeps.
 
-Help a person use Lunafold: check their setup with read-only commands, promise nothing planned, and never print a
-secret. Here "you" is the coding agent, and "the person" is the developer you help.
+## Today or planned
 
-## What Lunafold does
+Unmarked means it works today. A planned thing has a title, heading or map line ending with "(beta)", or a heading
+starting with "In the beta". A planned code block starts with `# beta: ...`. On a page whose status line says
+"Planned for the beta", only the section "Today" works now. The README and the website describe the beta, and say so
+once at the top. Every page is also Markdown at its address plus `.md`, and the code is the last word.
 
-Lunafold keeps the person's Claude Code folder, conversation and context in sync across their computers, their
-servers and their phone, `CLAUDE.md` files included. Today the default mode, Auto, moves a running session to the
-server when the Mac sleeps, and the person switches it back later. In the beta, they pick the machine for each
-session, and nothing moves by itself. The hub is the part of Lunafold in their own Cloudflare account. A workspace
-is a folder they linked. A computer is a machine they work at, and a server is a Linux machine with Docker that they
-connected. Command output says `router` for the hub, `space` for a workspace, `laptop` for a computer and
-`cloud machine` for a server.
+## Run freely
 
-<https://lunafold-snowy.vercel.app/llms.txt> links every page, and `llms-full.txt` beside it holds them all. Any
-docs address plus `.md` gives that page as Markdown. The code is the last word on what exists today.
+These only read. Their output says `router` for the hub, `space` for a workspace, `laptop` for a computer and
+`cloud machine` for a server. If the shell can't find `lunafold`, use `~/.lunafold/bin/lunafold`.
 
-## Today and in the beta
+- `lunafold doctor --json`: `checks`, each with `id`, `ok`, `severity`, `message` and `fix`.
+- `lunafold status --json`: `router`, `mode`, `spaces`, `leases` and `guards` (a held delete or a missing folder).
+- `lunafold sessions --json`: `sessions`. A paused one has a `pausedReason`, a failed one an `errorReason`.
+- `lunafold machine`, `lunafold devices`, `lunafold mode` and `lunafold version`.
+- On a server: `docker exec lunafold-machine lunafold runner health`.
 
-| Part | Today, in the early version | In the beta |
-| --- | --- | --- |
-| Install | A build from source on a Mac, with setup run as `node setup/dist/cli.js`: [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md) | `npx lunafold init`. Until then, the npm package only holds the name |
-| Computers | One Mac with macOS 13 or later | More with `npx lunafold join <hub-address>`: a Mac, a Linux PC, or a Windows PC through WSL2 |
-| Servers | One, connected during the first setup | `lunafold add user@host` at any time, several servers, and pause, stop and start |
-| Projects | One linked folder, and every session works in it | One folder with many projects. `lunafold link` links more folders |
-| Ports | No command | `lunafold ports` lists them, and `lunafold ports open 3000` opens one on the computer |
+Tell the person each failed check and its `fix`. `idle` doesn't prove that everything synced: ask them to check the
+file in the web app. Pass on today's rules, such as committing on one machine at a time.
 
-A planned thing has "(beta)" at the end of its title, heading or row of the map. Or "In the beta" starts its
-heading, its table column or its sentence. Or its code block starts with `# beta: ...`. Everything else works today.
+## Ask first
 
-## Commands that only read
+Every other command changes something: [Commands](https://lunafold-snowy.vercel.app/docs/cli.md) lists them. Explain it, and run it once the person agrees.
+Leave these to the person: `lunafold sync confirm`, `lunafold review accept`, `lunafold devices revoke`, setup with
+`--recover` and uninstall with `--purge`. For `lunafold agent auth set`, the person types the key.
 
-Run these on the person's computer without asking. If the shell does not find `lunafold`, use its full path,
-`~/.lunafold/bin/lunafold`.
+## Never
 
-| Command | What it shows |
-| --- | --- |
-| `lunafold doctor` | The setup of this computer, with a fix under each failed check |
-| `lunafold status` | The hub connection, the mode, each workspace's sync state and held changes. `idle` does not prove that all synced |
-| `lunafold sessions` | Each session's id, state, place and title |
-| `lunafold machine` | The server's state and today's API cost |
-| `lunafold devices` | The person's machines: id, kind, name and whether each is online |
-| `lunafold mode`, `lunafold version` | The mode (`auto`, `laptop` or `cloud`), or the version |
+- Print a token, a key or a password, such as an API key, setup's links and codes, or a server's `machine.env`.
+- Edit `~/.lunafold`, Lunafold's hooks, or a server's `machine.env` and `compose.yaml` by hand.
+  `lunafold hooks install` puts the hooks back. Only `~/.lunafold/machine-setup.sh` is the person's to edit.
+- Promise a planned thing. Say it's planned, and give today's way.
 
-## Commands that change something: ask first
+## In the beta
 
-| Command | What it does |
-| --- | --- |
-| `lunafold mode auto`, `lunafold mode laptop`, `lunafold mode cloud` | Sets where sessions run |
-| `lunafold claude` | Runs Claude Code so that a handoff can stop and resume it. `--resume <sessionId>` continues a session |
-| `lunafold bring-back <sessionId>` | Switches a session back to this computer when its reply ends, or at once with `--now` |
-| `lunafold sync flush`, `lunafold sync rescan`, `lunafold sync pause`, `lunafold sync resume` | Uploads now, scans again, or pauses or resumes the sync of workspace files |
-| `lunafold sync confirm <confirmationId>`, `lunafold sync reject <confirmationId>` | Applies or drops held changes, such as a mass delete. The person approves a confirm in the web app |
-| `lunafold review` | Lists a server's changes to protected files. The person accepts or rejects each |
-| `lunafold spaces allow-secret <workspace> <pattern>` | Lets files that look like secrets sync, to computers only |
-| `lunafold devices revoke <deviceId>` | Ends a machine's access. The person approves in the web app |
-| `lunafold agent auth set --ssh user@host` | Sets Claude's sign-in on the server. The person types the key at its prompt, not you |
-
-In the beta, `lunafold machines` and `lunafold use <name>` come too. All options: [Commands](https://lunafold-snowy.vercel.app/docs/cli.md).
-
-## Check a setup
-
-Run the read-only commands with `--json`, and read these fields:
-
-- `lunafold doctor --json` holds a list `checks`, each with `id`, `ok`, `severity`, `message` and `fix`. Tell the
-  person each failed check and its `fix`, and run a fix only when they agree.
-- `lunafold status --json` holds `version`, `deviceId`, `router`, `mode`, `awake`, `spaces`, `leases` (the
-  sessions that this computer runs now) and `guards`. A `guard` means that a mass delete or a missing folder waits
-  for the person.
-- `lunafold sessions --json` holds a list `sessions`. A paused one has a `pausedReason`. One in the state `error` has
-  an `errorMessage` and an `errorReason`, such as `sync_timeout` or `agent_crashed`. Retry is in the web app.
-- On a server, `docker exec lunafold-machine lunafold runner health` prints `healthy`, or `unhealthy:` and why.
-
-## What you must never do
-
-- **Never print a token, a key or a password.** That covers the computer's token in the Keychain, app passwords,
-  API keys, `claude setup-token` tokens, `CLOUDFLARE_API_TOKEN`, and setup's links and codes. It also covers
-  `~/.lunafold/machine.env` on a server, which holds Claude's sign-in in plain text.
-- **Never edit Lunafold's own files by hand:** `~/.lunafold` on a computer, Lunafold's hooks in Claude Code's
-  settings, and `machine.env` and `compose.yaml` on a server. `lunafold hooks install` puts the hooks back. One file
-  there is the person's: `~/.lunafold/machine-setup.sh`, the script that their server runs at every start.
-- **Never promise a planned thing.** Say that it is planned, and give today's way.
-- **Pass on today's rules.** Until the known gaps close, the person commits in a synced repository on one machine
-  at a time. To check a file, ask the person to open it in the web app, rather than trust `idle`.
-- **Never decide for the person.** `lunafold sync confirm`, `lunafold review accept`, `lunafold devices revoke`,
-  setup with `--recover` and uninstall with `--purge` delete files, accept risky changes or end access. Explain
-  each, and let the person run it.
+There's no Auto mode that moves sessions: the person picks the machine for each session, and nothing moves by itself.
 
 ## A prompt to paste
 
-The person can paste this prompt into their coding agent, and add a question on the last line.
-
 ```text
-Help me with Lunafold. Read https://lunafold-snowy.vercel.app/llms.txt
-first, then the pages it links that fit my question, as Markdown.
-Lunafold is an early version for Macs, built from source, and
-"npx lunafold" sets nothing up until the beta. What the docs mark as
-planned does not work yet: tell me so, and do not promise it.
-First run "lunafold doctor --json" and "lunafold status --json", tell
-me what they show, and ask me before you change anything. Never print
-a token, a key or a password. Never edit ~/.lunafold or Lunafold's
-hooks by hand.
+Help me with Lunafold. Read https://lunafold-snowy.vercel.app/llms.txt first, then the pages that fit my question, as Markdown. Lunafold is an early version for Macs, built from source, and "npx lunafold" sets nothing up until the beta. If the docs mark something as planned, tell me it doesn't work yet.
+First run "lunafold doctor --json" and "lunafold status --json", tell me what they show, and ask me before you change anything. Never print a token, a key or a password, and never edit ~/.lunafold or Lunafold's hooks by hand.
 My question:
 ```
 
 ## Next
 
-- [Commands](https://lunafold-snowy.vercel.app/docs/cli.md): every command and its options.
-- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): what each check and each paused reason means.
+- [Commands](https://lunafold-snowy.vercel.app/docs/cli.md): every command and what it does.
 
 ---
 
@@ -138,70 +77,39 @@ My question:
 
 Address: https://lunafold-snowy.vercel.app/docs.md
 
-> **Status.** Works today in the early version, on a Mac. The beta adds one-command setup, more computers and
-> several servers.
+Your coding agent, set up and ready on all your machines. Start a session on one machine, and continue it on
+another.
 
-Lunafold keeps your Claude Code folder, conversation and context in sync across your computers, your servers and
-your phone. Your `CLAUDE.md` files and Claude's context are synced too, so every machine is set up and ready, and you
-continue on any of them. In the beta, you choose where each session runs, and nothing moves by itself.
+Anything marked beta is planned for the public beta, early 2027. The rest works today in the
+[early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
 
-Today Lunafold is an early version: it runs on one Mac, and you build it from source. A page or a section marked
-"(beta)" or "In the beta" is planned for the public beta, early 2027, and does not work yet.
+## Start
 
-## Start here
-
-1. [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): the five steps, the parts and the names.
-2. [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): run Lunafold on your Mac today, step by step.
-
-## Set up
-
-| You want to | Read |
-| --- | --- |
-| Install Lunafold on your Mac today | [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md) |
-| Connect a server, so Claude works while your computer sleeps | [Connect a server](https://lunafold-snowy.vercel.app/docs/machines.md) |
-| Install Lunafold with one command (beta) | [Install (beta)](https://lunafold-snowy.vercel.app/docs/setup.md) |
-| Use the same folder on another computer (beta) | [Add another computer (beta)](https://lunafold-snowy.vercel.app/docs/computers.md) |
+- [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): the five steps, and what runs where.
+- [Set up (beta)](https://lunafold-snowy.vercel.app/docs/setup.md): one command on your first computer.
+- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): Lunafold on your Mac today, built from source.
 
 ## Use it
 
-| You want to | Read |
-| --- | --- |
-| Choose which machine runs a session | [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md) |
-| Continue a session on another computer or server | [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md) |
-| Read and answer Claude on your phone | [Follow Claude from your phone](https://lunafold-snowy.vercel.app/docs/access.md) |
-| Work on many projects, with several sessions at once (beta) | [Projects and parallel sessions (beta)](https://lunafold-snowy.vercel.app/docs/projects.md) |
-| Choose, pause, stop and start your servers (beta) | [Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md) |
+- [Add your machines (beta)](https://lunafold-snowy.vercel.app/docs/machines.md): another computer or a server, and how to stop and start it.
+- [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): start one, and follow it from your phone.
+- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what each machine gets, what stays on each machine, and file history.
+- [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md): your folder in Finder, or in a file app on your phone.
 
 ## Good to know
 
-| You want to know | Read |
-| --- | --- |
-| What syncs, and what happens to your secrets | [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md) |
-| What you pay, and what stops a surprise bill | [What it costs](https://lunafold-snowy.vercel.app/docs/hosting.md) |
-| Who can reach your code and your machines | [Security](https://lunafold-snowy.vercel.app/docs/security.md) |
-| What is safe today, and what is not yet | [Reliability and known gaps](https://lunafold-snowy.vercel.app/docs/reliability.md) |
+- [Security](https://lunafold-snowy.vercel.app/docs/security.md): where your code lives, and who can reach it.
+- [What it costs](https://lunafold-snowy.vercel.app/docs/costs.md): what you pay, and the limits that keep the bill small.
 
 ## Help
 
-| You want to | Read |
-| --- | --- |
-| Fix something that does not work | [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md) |
-| Remove Lunafold | [Remove Lunafold](https://lunafold-snowy.vercel.app/docs/remove.md) |
-| Read short answers | [Questions](https://lunafold-snowy.vercel.app/docs/faq.md) |
-
-## Reference
-
-| You want to | Read |
-| --- | --- |
-| Look up a command | [Commands](https://lunafold-snowy.vercel.app/docs/cli.md) |
-| Open your files in Finder or a file app | [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md) |
-| Help a person, as a coding agent | [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md) |
-| Build and test Lunafold's code | [Contribute](https://lunafold-snowy.vercel.app/docs/development.md) |
+- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): start with `lunafold doctor`.
+- [Commands](https://lunafold-snowy.vercel.app/docs/cli.md): every `lunafold` command.
+- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): what an agent may run, and a prompt to paste.
 
 ## Next
 
-- [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): the idea, and what you need.
-- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): run it on your Mac today.
+- [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): start here.
 
 ---
 
@@ -209,113 +117,76 @@ Today Lunafold is an early version: it runs on one Mac, and you build it from so
 
 Address: https://lunafold-snowy.vercel.app/docs/how-it-works.md
 
-> **Status.** Works today in the early version, on one Mac. The beta adds more computers and servers, and you pick
-> one for each session.
+> **Status.** Works today in the early version. The beta adds more machines, and you pick one per session.
 
-Lunafold keeps your linked folder, its sessions and your agent's context the same on all your machines, so you can
-continue a session on any of them.
+Lunafold keeps your code, your `CLAUDE.md` files and the agent's context the same on all your machines. Start a
+session on one, and continue on another. It works with Claude Code today, and more agents are coming.
 
-## The idea (beta)
+## Five steps (beta)
 
-In the beta, you use Lunafold in five steps:
+1. **Pick your agent** and sign in.
+2. **Continue with Cloudflare.** Your hub, which links your machines, runs in your own account.
+3. **Add your machines:** laptops, desktops and servers.
+4. **Start a session:** pick the project, agent, model and machine.
+5. **Everything is the same and ready** on every machine.
 
-1. **Pick your agent and sign in.** Setup asks which agent you use, then opens that agent's own sign-in. Today that
-   is Claude Code, and more agents are coming.
-2. **Continue with Cloudflare.** You sign in once, in your browser, and setup creates your hub in your own
-   Cloudflare account. The hub connects your machines and serves the web app.
-3. **Add your machines.** Your computers: a Mac, a Linux PC or a Windows PC through WSL2. Your servers: any Linux
-   machine with Docker, at any provider or at home.
-4. **Start a session.** Pick the project, the agent and its model, and the machine, in the web app or in a terminal.
-5. **Continue on any machine.** Your files, workflow, plans, skills, `CLAUDE.md` files and the agent's context are
-   the same and ready on every machine. You choose where a session runs, and nothing moves by itself.
+You choose where each session runs. Nothing moves by itself: [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md) shows how you pick.
 
-In the beta, a session on a computer that sleeps waits, and goes on when the computer wakes. To keep your agent
-working while your computer sleeps, start the session on a server. [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md) has the
-details.
+## What runs where
 
-## The same on every machine
+Your hub runs in your Cloudflare account, and your computers, servers and phone connect to it. Your phone opens it
+in the browser, with nothing to install.
 
-Lunafold syncs your files and Claude Code's own files: the conversation, memory, plans, tasks, your `CLAUDE.md` files
-and your Claude Code setup. So Claude's context is synced too, and Claude continues where it was last saved.
+## Can I use it today?
 
-One machine at a time runs a session. When two machines change the same file, Lunafold keeps both versions. Earlier
-versions stay 30 days in your hub: the part of Lunafold in your own Cloudflare account.
-
-## What you need
-
-- A computer. Today that is a Mac, and you build Lunafold from source: see [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
-- A Cloudflare account with R2, Cloudflare's file storage, turned on. Your hub runs there.
-- Your phone, to follow and answer Claude.
-- To keep working while your computer sleeps: a server, and an Anthropic API key for Claude there. Without a server,
-  sessions pause while your computer sleeps.
-
-## The parts
-
-Lunafold runs no service of its own, and you make no Lunafold account. Every part runs on your machines or in your
-own accounts.
-
-| Part | Where it runs | What it does |
-| --- | --- | --- |
-| Computer | The machine you work at | Runs Claude Code, and a background program that syncs your workspace |
-| Hub | Your own Cloudflare account | Keeps every file and its history, decides which machine runs each session, and serves the web app |
-| Server | A Linux machine with Docker that you connected | Runs Lunafold in one container, and Claude Code when a session runs there |
-| Web app | The browser on your phone | Shows your sessions, sends your prompts and answers, and opens your files |
-
-The hub keeps your files in R2. A server connects out to your hub, so you open no port on it. Each machine keeps its
-own Claude sign-in, and that sign-in never passes through the hub. Keys and `.env` files stay on each machine,
-unless you allow one to sync.
-
-## Today, in the early version
-
-The early version runs on one Mac, and you build it from source: see [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
-
-- **Your agent** is Claude Code, signed in on your Mac. A server needs an Anthropic API key.
-- **Your machines** are your Mac and, if you want, one server, connected during setup.
-- **A session** starts in your linked folder, with `lunafold claude` in a terminal or **New session** in the web
-  app. With `lunafold claude`, a handoff can interrupt a running reply cleanly.
-- **A mode decides where sessions run.** Auto is the default: a session runs on your computer while it is awake, and
-  on your server while it sleeps.
-
-When you close the lid in Auto mode, your computer has up to 20 seconds to upload what changed. Your server then
-resumes the same conversation. When you open the lid, the session stays on the server until you switch it back.
-[Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md) has the three modes.
-
-## Names
-
-| Name | What it means |
-| --- | --- |
-| computer | A machine you work at. Today that is a Mac |
-| server | A Linux machine with Docker that you connected |
-| machine | A computer or a server |
-| hub | The part of Lunafold in your own Cloudflare account. Every machine connects to it |
-| workspace | A folder you linked, with its conversation and context |
-| project | In the beta: a folder inside a workspace, such as a git repository or a folder where you started a session |
-| session | One conversation with your agent (today, Claude Code) |
-| handoff | A session moving to another machine |
-| web app | The page your hub serves. You open it on your phone |
-| passkey | How you sign in to the web app: your face, your fingerprint or your screen lock |
-| early version | What you can run today: one Mac and, if you want, one server, built from source |
-| beta | The public release planned for early 2027 |
-
-## In the beta
-
-- **More computers:** a Mac, a Linux PC or a Windows PC through WSL2. Your folder downloads there and stays in sync
-  both ways: [Add another computer (beta)](https://lunafold-snowy.vercel.app/docs/computers.md).
-- **Several servers:** you choose one for each session, and pause, stop or start each one. Lunafold never creates,
-  resizes or deletes a server: [Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md).
-- **Many projects:** link one folder, such as `~/dev`, and Lunafold finds the projects in it by itself. Several
-  sessions can work on one project at once, each extra one in its own copy, on its own git branch:
-  [Projects and parallel sessions (beta)](https://lunafold-snowy.vercel.app/docs/projects.md).
-- **A project ready on a server:** the first time a project runs on a server, Claude installs what it needs and starts
-  its database. It writes the steps into the project, so the next server is ready with one tap.
-- **Secrets for a server:** Claude finds the values a project needs, and you approve them once for that server. Or you
-  turn on full auto, a mode in which nothing asks. The values go to that server only, sealed so the hub cannot read
-  them.
+Yes: the [early version](https://lunafold-snowy.vercel.app/docs/early-version.md) runs on a Mac, built from source.
 
 ## Next
 
-- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): run Lunafold on your Mac today.
-- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what is copied between your machines, and what never is.
+- [Set up (beta)](https://lunafold-snowy.vercel.app/docs/setup.md): one command on your first computer.
+- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): run it on your Mac today.
+
+---
+
+# Set up (beta)
+
+Address: https://lunafold-snowy.vercel.app/docs/setup.md
+
+> **Status.** Planned for the beta, early 2027. Today: [the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
+
+Set up your first computer with one command, then add your other machines.
+
+## You need
+
+- A Mac, a Linux PC or a Windows PC through WSL2, with Node.js and Claude Code.
+- A Cloudflare account with R2 file storage turned on. Cloudflare may ask for a payment method.
+- Your phone.
+
+## Run setup
+
+1. Go to the folder that holds your projects, and run setup:
+   ```sh
+   # beta: set up, and link ~/dev
+   cd ~/dev && npx lunafold init
+   ```
+2. Pick your agent and sign in, then continue with Cloudflare in the browser that opens.
+3. Scan the QR code with your phone, and confirm with Face ID or your fingerprint.
+
+## Update, recover or remove
+
+```sh
+# beta: update, or pick up where setup stopped
+npx lunafold init
+# after you lost every passkey
+npx lunafold init --recover
+# remove Lunafold, your hub and your server's container
+npx lunafold uninstall
+```
+
+## Next
+
+- [Add your machines (beta)](https://lunafold-snowy.vercel.app/docs/machines.md): add a computer or a server after setup.
+- [Start a session](https://lunafold-snowy.vercel.app/docs/sessions.md): pick the project, agent, model and machine.
 
 ---
 
@@ -323,867 +194,192 @@ resumes the same conversation. When you open the lid, the session stays on the s
 
 Address: https://lunafold-snowy.vercel.app/docs/early-version.md
 
-> **Status.** Works today in the early version, on a Mac. The beta adds one command that replaces these steps.
+Run Lunafold today on one Mac, plus one server if you want, built from source. You need:
 
-Run today's early version on your Mac: you build it from source, and setup creates your hub and its storage in your
-own Cloudflare account. Your hub is the part of Lunafold that runs there. Until the beta, `npx lunafold` prints a
-notice and changes nothing.
+- macOS 13 or later, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.
+- A Cloudflare account with R2 turned on, and your phone.
+- For a server: Linux with Docker that your SSH user can run, or `sudo` without a password, and an Anthropic API
+  key. It has no GPU, and runs an image older than your build, untested with it. No real server has been tested yet.
 
-Today Lunafold runs on one Mac and, if you want, one server, connected during setup. That server gets no GPU access.
-It is tested only with a test server in Docker, not yet on a real one. The known gaps are on
-[Reliability and known gaps](https://lunafold-snowy.vercel.app/docs/reliability.md).
-
-## What you need
-
-- A Mac with macOS 13 or later, Apple silicon or Intel.
-- Node.js 22.19 or later, Claude Code 2.1.327 or later and signed in, and Go 1.27.5 for the build.
-- A Cloudflare account with R2, Cloudflare's file storage, turned on. Cloudflare may ask for a payment method.
-- Your phone, for your passkey: your face, your fingerprint or your screen lock.
-- For a handoff: a server, which is any Linux machine with Docker, and an Anthropic API key for Claude there.
-
-## Decide three things first
-
-Setup refuses to change them later.
-
-1. **The folder to link,** such as `~/dev/my-app`, not your home folder and not a folder in iCloud Drive. All of it
-   goes to your server, with your `CLAUDE.md` files and Claude's context. Sessions there pause when the folder is
-   larger than 40% of the server's free disk.
-2. **A server or not.** Setup connects a server only on its first run. With one, the default mode Auto moves a
-   running session to your server while your Mac sleeps. Without one, sessions pause while your Mac sleeps.
-3. **Your hub's address.** Without your own domain, your hub gets a `workers.dev` address. Some file apps need your
-   own domain: see [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md).
-
-## 1. Build it
+## Build and set up
 
 ```sh
-# get the code, and go into your copy
 git clone https://github.com/hazemdawahi/lunafold.git && cd lunafold
-# build the web app
 make web-build
-# install the hub's packages
-cd router && npm ci
-# build the hub with setup's version, 0.1.0
-./node_modules/.bin/wrangler deploy --dry-run --outdir dist \
-  --define 'LUNAFOLD_ROUTER_VERSION:"0.1.0"'
-# install the setup program's packages
+# build the hub; --dry-run uploads nothing
+cd router && npm ci && ./node_modules/.bin/wrangler deploy --dry-run \
+  --outdir dist --define 'LUNAFOLD_ROUTER_VERSION:"0.1.0"'
 cd ../setup && npm ci --ignore-scripts
-# build setup, then go back to the root of your copy
 npm run build && npm run package-assets && cd ..
-```
-
-`--dry-run` uploads nothing. 0.1.0 is the version in `setup/package.json`. With another version, setup stops with
-`router_version_mismatch`. Keep this copy of the repository: you run setup and uninstall from it.
-
-## 2. Run setup
-
-Run one of these two commands from the root of your copy.
-
-```sh
-# early version: no server
-node setup/dist/cli.js init --dev "$PWD" \
-  --folder <folder> --machine none
-```
-
-```sh
-# early version: with a server, over SSH
-node setup/dist/cli.js init --dev "$PWD" \
-  --folder <folder> --machine own \
+# set up without a server
+node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
+# or with one, over SSH; without SSH, use --own-one-liner instead of --own-host
+node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app \
   --own-host user@host --image <ref>
 ```
 
-| In the command | What it means |
-| --- | --- |
-| `--dev "$PWD"` | Builds the `lunafold` command from your copy, with Go. Keep it on every run |
-| `<folder>` | The folder to link, such as `~/dev/my-app`. Always pass it: without it, setup offers your copy of Lunafold |
-| `user@host` | Your server's SSH address, such as `root@203.0.113.7`, or an alias from `~/.ssh/config`. Setup uses your SSH keys |
-| `<ref>` | The server image. Copy `image.reference` from `release-digests.json` in the newest release at `github.com/hazemdawahi/lunafold/releases` |
-| `--own-one-liner` | Replaces `--own-host user@host` when your Mac cannot reach the server over SSH: see [Connect a server](https://lunafold-snowy.vercel.app/docs/machines.md) |
+- Pick a folder such as `~/dev/my-app`, not your home folder or iCloud Drive. Setup can't change the folder, the
+  server or your hub's address later.
+- `<ref>` is `image.reference` in `release-digests.json`, from the newest GitHub release.
+- For the server's sign-in, choose "With an Anthropic API key". Then scan the QR code with your phone.
+- If setup stops, run the same command again. Then, in a new terminal, run `lunafold doctor` to check it all.
 
-No image is built from `main` yet, so the release's image holds older code than your build. No test has tried the
-two together yet. Running setup again is safe: run the same command, and setup continues where it stopped.
+## How it works today
 
-## 3. Answer setup's questions
+- Start Claude with `lunafold claude` in your folder, so its session can move.
+- Auto, the default mode, moves a running session to your server when your Mac sleeps. An idle one stays on your Mac.
+- Back at your Mac, tap **Switch to laptop** in the web app to bring the session back.
+- `lunafold mode laptop` keeps sessions on your Mac, and `lunafold mode cloud` keeps them on your server.
+- Commit on one machine at a time. Delete a folder only while no other machine changes files in it.
+- Before you rely on a file, check it in the web app. `lunafold status` can say `idle` while files still move.
+- Keep folders Lunafold can't read out of your folder: they make its scans fail, while status still says `idle`.
+- After a network cut of over 45 seconds in a session, hand edits become conflict copies and deleted files come back.
+- Updating Lunafold on your server loses the files it hadn't uploaded yet.
 
-| Setup asks | Your answer |
-| --- | --- |
-| "Name for this space" | Enter keeps the folder's name. The web app shows it |
-| "Which Cloudflare Workers plan does your account have?" | Your account's plan: Free, the default, or Paid. Then sign in, in the browser that opens |
-| "Have you set the Cloudflare spending limits?" | Asked on the Paid plan only. Set them where setup shows, then answer yes |
-| "Serve Lunafold on a custom domain ...?" | Enter, for no: your hub gets a `workers.dev` address. Answer yes only with a domain already in your Cloudflare account |
-| "workers.dev subdomain" | Asked when your account has no `workers.dev` subdomain yet. Enter keeps the suggested name, which becomes part of your hub's address |
-| "How should the cloud machine sign in to Claude?" | Asked for a server over SSH only. Choose "With an Anthropic API key", not the default, then paste the key |
-| A QR code, then "Open the link on this Mac instead?" | Enter, for no. Scan the code with your phone, make your passkey, then answer yes to "Is this you?" |
-| "Create an app password ...?" | Enter, for no. An app password lets a file app open your folder |
-| "Stay signed in to Cloudflare ...?" | Enter. If setup signed you in, Enter signs you out: any program that runs as you could use that sign-in |
-
-The cloud machine is your server. The QR code's link works once, for 10 minutes.
-
-## 4. Check it
+## Repair or remove
 
 ```sh
-# in a new terminal: check this Mac
-lunafold doctor
-# see your hub and your workspace
-lunafold status
+# lost every passkey, or doctor fails keychain
+node setup/dist/cli.js init --dev "$PWD" --recover
+# doctor fails adapter
+node setup/dist/cli.js init --dev "$PWD" --adapter
+# remove it from this Mac; --purge also deletes ~/.lunafold
+node setup/dist/cli.js uninstall
 ```
 
-A new terminal finds `lunafold`, because setup added it to your shell's `PATH`. Then `lunafold doctor` prints a fix
-under each failed check, and `lunafold status` shows `router: connected` when your Mac reaches your hub. Here
-`router` is the command's word for your hub. A build from source prints `lunafold 0.0.0-dev` as its version.
-
-On your phone, open your hub's address, which setup printed at the end, and sign in with your passkey. Then, in a
-terminal in your linked folder, start Claude with `lunafold claude`, so that a handoff can move the session.
+Check first that your last change synced. Uninstall then prints the commands that remove your server and your hub.
 
 ## Next
 
-- [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md): your first handoff, step by step.
-- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): what to check when a step fails.
+- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): when a step or a session fails.
 
 ---
 
-# Connect a server
+# Add your machines (beta)
 
 Address: https://lunafold-snowy.vercel.app/docs/machines.md
 
-> **Status.** Works today in the early version, during setup only. The beta adds `lunafold add`, at any time.
+> **Status.** Planned for the beta, early 2027. Today: [the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
 
-Connect any Linux machine with Docker, and Claude keeps working there while your computer sleeps.
+Add another computer with one line from your phone, and a server with one command.
 
-Lunafold has no server of its own and rents you none: you bring a server, at any provider or at home. Your server
-gets your linked folder with its conversation, your `CLAUDE.md` files and Claude's context, so Claude continues there
-from the last saved point.
+## Another computer
 
-## What a server needs
-
-- **Linux with Docker.** A virtual machine or bare metal, x86-64 or ARM64. Docker is installed, and your user can run
-  it, or run it with `sudo`. Over SSH, `sudo` must work without a password. At a terminal on the server, it may ask
-  for yours. When the installer needs `sudo`, it never adds your user to the `docker` group, so your own `docker`
-  commands there need `sudo` too. A machine that is itself a container without Docker of its own, such as a
-  RunPod pod, does not work.
-- **A way in.** SSH from your computer. Without SSH: a terminal on the server where you can paste a line, and a way
-  to copy one file there. The pasted line needs `sha256sum` on the server.
-- **HTTPS going out.** The server connects out to your hub, so you open no port. It also downloads its image and
-  Claude Code.
-- **Free disk.** The image takes about 1.5 GB. Add room for your folder.
-- **Claude's sign-in.** An Anthropic API key. Each server keeps its own copy.
-
-For most coding, 2 CPUs and 4 GB of memory are enough. Big builds want 8 CPUs and 16 GB, and data work more memory.
-
-## Connect a server today
-
-Today you connect a server only while you run setup for the first time. Setup refuses to add one later, with the error
-`machine_change_unsupported`. [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md) has the commands. Setup connects the server
-in one of two ways:
-
-1. **Over SSH,** with `--own-host user@host`. Setup installs Lunafold on the server through your SSH connection.
-2. **With a line to paste,** with `--own-one-liner`, when your Mac cannot reach the server over SSH. Setup prints
-   two steps: copy the file `deploy/install.sh` from your copy to the server, then run the line it prints there.
-
-So the second way still needs some way to copy one file to the server. Setup's example uses `scp`, which needs SSH:
-when you have SSH, use `--own-host`. Paste the line within one hour: its code works once. The installer asks for Claude's sign-in, and
-hides what you type. When the line has finished on the server, press Enter in setup.
-
-Lunafold's tests connect a test server that runs in Docker. No real server has been tested yet. The server's
-container gets no access to a GPU.
-
-## Claude's sign-in on a server
-
-Use an Anthropic API key. Setup also offers a token from `claude setup-token`, and offers it first. A Claude
-subscription on a server is being checked against Anthropic's terms, so choose the API key for now. Your sign-in
-never passes through your hub.
-
-To change the key later, run this on your computer. It asks for the key, hides it, and writes it to your server over
-SSH.
-
-```sh
-# change Claude's key on your server
-lunafold agent auth set \
-  --ssh user@host --now
-```
-
-`--now` restarts the container with the new key, which needs Docker's Compose plugin on the server. Without Compose,
-the server uses the new key from its next restart.
-
-## What Lunafold puts on a server
-
-The installer writes two files into `~/.lunafold` on the server, `machine.env` and `compose.yaml`, and only your user
-can read them. It pulls the image and starts one container, `lunafold-machine`, with one Docker volume,
-`lunafold-data`.
-
-Inside the container, Claude runs as a normal user, not as root, so it cannot install system packages. The file
-`machine.env` holds Claude's sign-in, and anyone who can run Docker on the server can read it: connect only a
-server you trust.
-
-## In the beta
-
-```sh
-# beta: connect a server at any time
-lunafold add user@host
-```
-
-- `lunafold add` checks the server over SSH, installs Lunafold there, asks your OK on your phone, and gives the
-  server its own Claude sign-in over SSH.
-- A server you cannot reach over SSH gets one line from your phone to paste on it. That line also needs `curl`.
-- The same line can be your provider's startup script, so a new server connects itself on its first boot. You add
-  Claude's sign-in afterwards, from your computer over SSH or at a prompt on the server.
-- When your server has no Docker, Lunafold offers to install it on Debian and Ubuntu.
-- A machine with a GPU connects like any other. It needs an NVIDIA card with its driver and NVIDIA's Container
-  Toolkit: Lunafold sets the toolkit up for you, or tells you what is missing.
-- A job you start in the background, for example with `nohup`, keeps running when the session moves back.
-- A server gets only the projects you use there, with the `CLAUDE.md` files above them. Claude makes each project
-  ready once per server.
-- You keep several servers connected, and pause, stop or start each one: see
-  [Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md).
-
-## Next
-
-- [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md): when a session runs on your server.
-- [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md): your first handoff, step by step.
-
----
-
-# Install (beta)
-
-Address: https://lunafold-snowy.vercel.app/docs/setup.md
-
-> **Status.** Planned for the beta, early 2027. Today: build [the early version](https://lunafold-snowy.vercel.app/docs/early-version.md) from source, on
-> a Mac.
-
-One command installs Lunafold on your first computer and links the folder that holds your projects, such as
-`~/dev`. That folder is your workspace.
-
-Setup also creates your hub: the part of Lunafold that runs in your own Cloudflare account. Every machine you add
-connects to it. From then on, Lunafold syncs your workspace to your other machines, with your `CLAUDE.md` files and
-Claude's context.
-
-## What you need
-
-- A computer: a Mac, a Linux PC, or a Windows PC through WSL2.
-- Node.js and your coding agent, such as Claude Code, on that computer.
-- A Cloudflare account with R2 turned on. R2 is Cloudflare's file storage, and it keeps your files. Cloudflare may
-  ask for a payment method when you turn it on.
-- Your phone. You sign in to Lunafold with a passkey: your face, your fingerprint or your screen lock.
-- To keep working while your computer sleeps: a server. A server is any Linux machine with Docker. You can add one
-  later.
-- For Claude on that server: an Anthropic API key. Signing in there with a Claude subscription is being checked
-  against Anthropic's terms.
-
-## Install
-
-1. Go to the folder that holds your projects, and run setup:
-
-   ```sh
-   # beta: install, and link ~/dev
-   cd ~/dev && npx lunafold init
-   ```
-
-2. Answer setup's questions. Have these answers ready:
-   - **Your agent:** the agent you use, such as Claude Code. Setup then opens that agent's own sign-in.
-   - **The folder:** Enter keeps the folder you are in.
-   - **Cloudflare:** your browser opens, and you sign in.
-   - **Your server:** its SSH address, `user@host`, or Enter to add a server later.
-   - **Claude on your server:** your Anthropic API key.
-
-   Setup checks everything before it creates anything. When your server has no Docker, setup offers to install it
-   on Debian and Ubuntu.
-
-3. Scan the QR code that setup shows with your phone, and make your passkey. Setup then asks whether that passkey
-   is yours.
-4. Follow your phone. The web app walks you through your first handoff: one move to your server, and back.
-
-## What setup creates
-
-| Where | What setup creates |
-| --- | --- |
-| Your Cloudflare account | Your hub, at an address such as `lunafold-abc123.you.workers.dev`, and the storage for your files and their history |
-| This computer | The `lunafold` command, Lunafold's hooks in Claude Code's settings, and a background program that syncs your workspace |
-| Your server, if you gave one | One Docker container |
-| Your phone | Nothing to install. You open the web app at your hub's address. |
-
-The background program starts when you log in. Setup also adds one marked line to your shell profile, so that your
-shell finds `lunafold`.
-
-## Add more later
-
-- [Connect a server](https://lunafold-snowy.vercel.app/docs/machines.md), so that Claude keeps working while your computer sleeps.
-- [Add another computer](https://lunafold-snowy.vercel.app/docs/computers.md): a Mac, a Linux PC or a Windows PC through WSL2.
-- [Link more folders](https://lunafold-snowy.vercel.app/docs/projects.md): one folder can hold many projects.
-
-## Run setup again
-
-Running setup again is safe: it continues where the last run stopped. To update, run setup again: a newer version
-updates the `lunafold` command, your hub and your server.
-
-```sh
-# beta: run setup again, or update
-npx lunafold init
-# beta: after you lost every passkey
-npx lunafold init --recover
-```
-
-With `--recover`, every earlier sign-in stops working: your machines, browsers and file apps must sign in again.
-Your files stay. To remove Lunafold, see [Remove Lunafold](https://lunafold-snowy.vercel.app/docs/remove.md).
-
-## Today
-
-Today `npx lunafold` prints a short notice and changes nothing: the package on npm only holds the name until the
-beta. The early version runs on a Mac, and you build it from source. [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md) has
-every step, from the build to your first handoff.
-
-## Next
-
-- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): run Lunafold on your Mac today.
-- [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md): what a handoff does, step by step.
-
----
-
-# Add another computer (beta)
-
-Address: https://lunafold-snowy.vercel.app/docs/computers.md
-
-> **Status.** Planned for the beta, early 2027. Today: Lunafold runs on one Mac.
-
-Add a Mac, a Linux PC or a Windows PC through WSL2, and your folder stays in sync on it both ways.
-
-On every computer your workspace is a normal folder, like a synced drive. Your `CLAUDE.md` files and Claude's context
-are synced too, so Claude on the new computer picks the conversation up where it was last saved.
-
-## What you need
-
-- The new computer: a Mac, a Linux PC (x86 or ARM), or a Windows PC through WSL2.
-- Node.js and Claude Code on it, with Claude Code signed in. Logins never sync, so each computer signs in on its own.
-- Your phone, signed in to the web app with your passkey.
-
-## Add a computer
-
-1. On your phone, open Settings and choose "Add a computer". Your phone shows a command with your hub's address.
-2. On the new computer, run that command:
-
+1. On your phone, choose **Add a computer**, and copy the line it shows.
+2. On the new computer, with Node.js and Claude Code signed in, run that line:
    ```sh
    # beta: add this computer
-   npx lunafold join <hub-address>
+   npx lunafold join lunafold-abc123.you.workers.dev
    ```
+3. Type the code it prints on your phone.
 
-   `<hub-address>` is your hub's address, such as `lunafold-abc123.you.workers.dev`.
-3. On your phone, type the code that the command prints.
-4. Your folder downloads. From then on it stays in sync both ways: you work in it with or without Claude, and your
-   changes show up on your other computers.
+Your folder downloads with your `CLAUDE.md` files and the agent's context, then stays in sync. On a Windows PC,
+keep your folder in the WSL file system.
 
-## Good to know
+## A server
 
-- **Your sessions.** You switch a session between your computers and your servers, from the web app or the terminal.
-  A session runs in one place at a time.
-- **Paths.** Each computer keeps its own folder path and user name, such as `/Users/you/app` on a Mac and
-  `/home/you/app` on a Linux PC. Lunafold rewrites the paths in the conversation for each machine.
-- **Secrets.** Keys, `.env` files and logins stay on each computer, unless you allow a file to sync.
-- **File names.** A Mac's disk cannot hold two names that differ only by case, such as `Notes.md` and `notes.md`.
-  Lunafold then keeps both files: it gives the second one a new name. That is a conflict copy: a second file beside
-  the first.
-
-## Linux and Windows through WSL2
-
-- Lunafold for Linux is built for x86 and ARM.
-- On a Windows PC, Lunafold is the Linux build, and it runs inside WSL2.
-- Keep your folder in the WSL file system. Lunafold refuses a folder on a Windows drive, under `/mnt/c`, and shows how
-  to move it into WSL.
-- Windows gives WSL no warning before the PC sleeps. A session there waits until the PC wakes, or until you
-  move it to a server from your phone.
-
-## Today
-
-Today Lunafold runs on one Mac, and you build it from source: see [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md). Setup
-refuses a computer that is not a Mac, and no command adds a second computer. To see your machines:
+Any Linux machine with Docker works, at any provider or at home, on x86 or ARM. Add it from your computer:
 
 ```sh
-# list your computer and your server
-lunafold devices
+# beta: add a server with your SSH keys and an Anthropic API key
+lunafold add user@your-server
 ```
 
-[Security](https://lunafold-snowy.vercel.app/docs/security.md) shows how to remove a machine's access.
+- **No SSH?** Lunafold gives you one line to paste on the server, or to use as its startup script. It needs `curl`.
+- **Docker:** your SSH user can run Docker, or use `sudo` without a password. On Debian and Ubuntu, Lunafold offers
+  to install it.
+- **A GPU?** An NVIDIA card with its driver is enough: Lunafold sets up NVIDIA's Container Toolkit. A RunPod pod
+  won't work, since it has no Docker of its own.
+- **Size:** 2 CPUs and 4 GB of memory for most projects, 8 CPUs and 16 GB for big builds.
 
-## Next
+## Stop and start a server
 
-- [Connect a server](https://lunafold-snowy.vercel.app/docs/machines.md): so Claude keeps working while every computer sleeps.
-- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what reaches your other computers, and what never does.
+- **Stop** syncs everything, moves your sessions away, then powers the server off.
+- **Start** is one button. One of your machines that is on starts the server with your provider's tool, such as
+  `aws`, so sign in to that tool.
+- **At home,** one of your computers wakes the server over your network.
+- **All off?** On AWS or Google Cloud, your phone can start the server with a key that can only start and stop it.
+- **Stop when idle** is off by default. It stops a server where nothing has run for a time you choose.
+- **The bill:** AWS and Google Cloud stop billing a stopped server's computing time. Hetzner and DigitalOcean bill
+  until you delete it.
+- **Never by itself:** Lunafold never creates, resizes or deletes a server.
 
----
-
-# Choose where sessions run
-
-Address: https://lunafold-snowy.vercel.app/docs/modes.md
-
-> **Status.** Works today in the early version, with one mode for all sessions. The beta adds the machine you pick
-> for each session.
-
-Choose which machine runs a session: in the beta, you pick it when you start the session, and today a mode decides
-for all of them. A session is one conversation with Claude. A server is a Linux machine with Docker that you
-connected.
-
-## Pick the machine (beta)
-
-When you start a session, you pick the project, the agent and its model, and the machine. There are no modes to
-learn.
-
-- The machine is one of your computers or servers. You can also set a default for new sessions.
-- The session stays on that machine until you pick another. Nothing moves by itself.
-- To keep Claude working while your computer sleeps, start the session on a server.
-- A session on a computer that sleeps waits, and goes on when the computer wakes.
-- When your computer sleeps with a session on it, your phone offers to continue it on a server. Nothing moves
-  until you tap.
-- You keep several servers connected, and pause, stop and start each one:
-  [Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md).
+## Open an app that runs on a server
 
 ```sh
-# beta: list your machines
-lunafold machines
-# beta: choose a machine by its name
-lunafold use <name>
-```
-
-## Today: one mode for all sessions
-
-A mode decides which machine runs your sessions: Auto, Laptop or Cloud. One mode applies to all your sessions, and
-it never changes by itself.
-
-| Mode | Where sessions run | When your computer sleeps |
-| --- | --- | --- |
-| Auto (default) | On your computer while it is awake, on your server while it sleeps | A running session moves to your server, and stays there until you switch it back |
-| Laptop | Always on your computer | Sessions pause until your computer wakes |
-| Cloud | Always on your server, even while your computer is awake | Nothing moves |
-
-In these names, "Laptop" means your computer and "Cloud" means your server.
-
-### Change the mode
-
-```sh
-# print the mode
-lunafold mode
-# Auto: your computer while awake
-lunafold mode auto
-# Laptop: always your computer
-lunafold mode laptop
-# Cloud: always your server
-lunafold mode cloud
-```
-
-In the web app, you change it on the **Status** tab, under "Where sessions run". What a change does to running
-sessions:
-
-- **To Laptop:** sessions that run on your server move to your computer now. A running reply stops, and continues
-  after the move.
-- **To Cloud:** sessions that run on your computer move to your server now. A running reply stops, and continues
-  after the move.
-- **To Laptop while your computer sleeps:** a running reply stops on your server, and continues when your computer
-  wakes.
-- **To Auto:** a running reply finishes where it is.
-
-In Cloud mode, a prompt that you type into Claude Code in a terminal on your computer is blocked with a message.
-
-## When a session pauses by itself
-
-Two limits pause a session without a change of mode. Change both in the web app, under **More**, then
-**Settings**.
-
-- **API spending on a server.** By default, sessions on a server pause once Claude's API spending there reaches $25
-  in a day. The day ends at 00:00 UTC, and only spending billed to an API key counts. The setting is **API spend**.
-  [What it costs](https://lunafold-snowy.vercel.app/docs/hosting.md) says what happens at the limit.
-- **A question nobody answers.** When nobody answers Claude's question or permission request for 1 hour, it is
-  cancelled. The session then waits: send a prompt, or choose **Retry**. The setting is **Wait for an answer**.
-
-## Next
-
-- [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md): move a session, today and in the beta.
-- [What it costs](https://lunafold-snowy.vercel.app/docs/hosting.md): the daily limit on API spending.
-
----
-
-# Continue on another machine
-
-Address: https://lunafold-snowy.vercel.app/docs/handoff.md
-
-> **Status.** Works today in the early version, with one Mac and one server. The beta adds the choice of machine
-> for each session.
-
-Continue a session on another machine: your files, your `CLAUDE.md` files and Claude's context are already there,
-so Claude goes on where it was. A session is one conversation with Claude. A handoff is a session moving to another
-machine.
-
-## You choose where it runs (beta)
-
-- **It stays where you start it.** When you start a session, you pick the machine: one of your computers or
-  servers. The session stays there until you pick another. Nothing moves by itself.
-- **While your computer sleeps.** To keep Claude working, start the session on a server: a Linux machine with
-  Docker that you connected. A session on a computer that sleeps waits, and goes on when the computer wakes.
-- **Continue somewhere else.** Pick another machine for the session, in the web app or in a terminal. Unless you
-  choose right away, Lunafold waits for the end of Claude's current step. It saves and syncs everything, then moves
-  the session.
-- **A computer that wakes** never takes a session back by itself.
-- **One tap to continue.** When your computer sleeps with a session on it, your phone offers to continue it on a
-  server. Nothing moves until you tap.
-- **Never stuck.** The web app shows what a handoff waits for. If a move does not finish within a time limit, it
-  stops, and the session goes back to your computer.
-- **Every computer.** A handoff also works from a Linux PC, and from a Windows PC through WSL2.
-
-## Today, in the early version
-
-Today one mode decides where all your sessions run, and Auto is the default. A session runs on your computer while
-it is awake. When your computer sleeps, a running session moves to your server, and stays there until you switch it
-back. Without a server, your sessions pause while your computer sleeps: see [Connect a server](https://lunafold-snowy.vercel.app/docs/machines.md).
-
-In your linked folder, start Claude Code with `lunafold claude`, which takes the same arguments as `claude`.
-Lunafold can then stop Claude for a handoff, and start it again when the session comes back.
-
-```sh
-# set Auto mode, if it is not set
-lunafold mode auto
-# in your linked folder: start Claude
-lunafold claude
-```
-
-### Close the lid
-
-1. Close the lid while Claude works. Sleep, shutdown and logging out work the same way.
-2. On your phone, open the web app and the session. The chat shows "Moved to the cloud machine": that is your
-   server.
-3. Follow Claude there: read the chat, answer its questions and send prompts.
-
-Your computer has up to 20 seconds to upload what changed: your files, your `CLAUDE.md` files, and the conversation
-with Claude's context. Your server then downloads it, and continues the session where it was last saved. A reply
-that was cut off continues on the server.
-
-If 20 seconds are not enough, the server starts from what arrived. The rest uploads when your computer wakes, as
-new versions or as conflict copies. A conflict copy is a second file beside the first, so that you keep both.
-
-A session does not move in these cases:
-
-- **An idle session stays.** A session is idle while Claude is not replying. If you send it a prompt from the web
-  app, it then runs on your server.
-- **Laptop mode.** Your sessions pause until your computer wakes.
-- **Cloud mode.** Your sessions already run on your server, so nothing moves.
-- **The server cannot run Claude.** The session pauses until your computer wakes, or until the server can run it.
-  This happens when the server is offline, when Claude is not signed in there, or when the day's limit on API
-  spending is reached.
-
-### Open the lid and switch back
-
-When you open the lid, the session stays on your server, in case Claude is still working. A running reply goes on
-there, and new prompts run there too. To bring the session back, choose **Switch to laptop**: "laptop" means your
-computer.
-
-1. In the web app, open the session and choose **Switch to laptop**.
-2. While Claude replies, choose **Switch when this reply ends** or **Stop and switch now**. With "now", the reply
-   stops on the server and continues on your computer.
-
-A `lunafold claude` terminal that has the session open also asks you, when your computer wakes:
-`Switch to laptop now? [y/N]`. Type `y` to switch, or press Enter to keep the session on the server. While Claude
-replies, it offers `1` for when this reply ends, and `2` for now.
-
-From any terminal on your computer:
-
-```sh
-# list your sessions with their ids
-lunafold sessions
-# switch when the reply ends
-lunafold bring-back <sessionId>
-# stop the reply, continue it here
-lunafold bring-back <sessionId> --now
-```
-
-To switch, your computer must be awake and connected. In Cloud mode, change to Auto first, with
-`lunafold mode auto`.
-
-### If your computer crashes
-
-In Auto mode, when your computer crashes or loses the network during a reply, your server takes over after about a
-minute. It continues from what your computer uploaded last. When your computer comes back, the session stays on the
-server. The files that your computer changed after it lost the session become conflict copies.
-
-### Claude in a terminal
-
-- **A plain `claude` works too, with a gap.** A plain `claude` is one you start with `claude`, not with
-  `lunafold claude`: a handoff cannot interrupt it. After its session moved, it can keep changing files for some
-  seconds after your computer wakes. It also goes on while your computer cannot reach your hub, the part of
-  Lunafold in your Cloudflare account. Then it says that the session moved, and blocks new prompts. Exit it, then
-  run `lunafold claude --resume <sessionId>`. In the beta, it stops as soon as its session moves.
-- **One place to type.** While a session is open in a terminal on your awake computer, type your prompts there. A
-  prompt from the web app waits until that terminal closes, or is refused with a message.
-- **"Lunafold cannot drive".** When the web app says this, a plain `claude` has the session open. Close it, then
-  run `lunafold claude --resume <sessionId>`.
-
-## Next
-
-- [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md): which machine runs a session.
-- [Follow Claude from your phone](https://lunafold-snowy.vercel.app/docs/access.md): read, answer and steer a session.
-
----
-
-# Follow Claude from your phone
-
-Address: https://lunafold-snowy.vercel.app/docs/access.md
-
-> **Status.** Works today in the early version, on a phone, tablet or computer. The beta adds a button that moves
-> a session to your server.
-
-On your phone, open your hub's address and sign in with your passkey: you read each session's chat, answer Claude
-and send prompts. Your hub is the part of Lunafold in your own Cloudflare account. It serves this web app, so there
-is no app to install and no Lunafold account.
-
-## Open the web app
-
-1. At the end of setup, scan its QR code with your phone, or open its link there. Make your passkey: your face,
-   your fingerprint or your screen lock. The link works once, for 10 minutes.
-2. Later, open your hub's address and sign in with your passkey. Setup shows the address in its last lines, after
-   `Router:`.
-3. Add the web app to your phone's Home Screen, so that it opens like an app.
-
-The address looks like `https://lunafold.you.workers.dev`, where `you` is your Cloudflare account's `workers.dev`
-name, unless you chose another name or your own domain. To see it again, run this on your computer:
-
-```sh
-# print your hub's address
-grep routerUrl ~/.lunafold/config.json
-```
-
-- **Another phone or a computer.** In the web app, open **More**, then **Passkeys**, and choose **Get a setup
-  link**. Open that link on the other phone or computer, and make a passkey there. The link works once.
-- **Staying signed in.** A browser stays signed in for 7 days without use, and for 30 days at most.
-- **Your passkey again.** Some actions ask for your passkey again, such as a change to your settings or your
-  passkeys.
-
-On a phone, the web app shows one screen at a time, with the tabs **Sessions**, **Files**, **Status** and **More**
-at the bottom. On a computer, a sidebar lists your workspaces with their sessions, and the same tabs sit at its foot.
-In a narrower window, such as on a tablet, the sidebar starts folded to icons. A file that you open, such as one
-that Claude links in the chat, shows beside the screen or over it.
-
-## Follow and answer a session
-
-The **Sessions** tab lists your sessions. A session is one conversation with Claude. Open one to:
-
-- read its whole chat, then each reply as Claude writes it, with a line that says what Claude is doing;
-- send a prompt, which waits its turn while Claude replies;
-- cancel a reply;
-- allow or deny a tool call, and answer Claude's questions;
-- move it from your server back to your computer, with **Switch to laptop**.
-
-You also start a new session or open a past one there. For a new session, you choose Claude's permission mode:
-**Ask before edits** (the default), **Accept edits** or **Plan only**. During a session, you change it at the top of
-the chat. A session open in a terminal keeps the mode it has there.
-
-- Allowing a tool call that runs on your computer asks for your passkey, unless you used it in the last 15 minutes.
-  Choosing **Accept edits** for a session on your computer asks for it too.
-- While a session is open in a terminal on your awake computer, type there. A prompt from the web app waits, or is
-  refused with a message.
-- The web app sends no notifications. Open it to see whether Claude waits for you.
-
-## Your files
-
-The **Files** tab shows your workspace: the folder you linked, with your `CLAUDE.md` files.
-
-- View text and code, images, PDFs, audio, video, spreadsheets as tables, and Markdown files as formatted pages.
-- Upload files. Download a file, or a folder as a zip.
-- Edit text and code files of up to 2 MiB. If the file changed since you opened it, choose: overwrite, merge, or
-  save a conflict copy beside it.
-- Choose **Open in app** to edit a file in another app on your phone. Come back, then choose **Replace with new
-  version**.
-- Open a file's history to restore an earlier version, or restore a deleted file. Lunafold keeps each earlier
-  version for 30 days, up to the newest 500 versions of a file. A restore is a new version, so you can undo it.
-- See your conflict copies. When two machines change one file, the second change is saved beside it as a copy.
-
-Restore covers your files, `CLAUDE.md` files included, but not the conversation. To open your files in Finder or in
-a file app, see [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md).
-
-## Status and settings
-
-- **Status** tab: choose the mode, under "Where sessions run". See your server, today's API cost, warnings and the
-  size of your stored files. Lunafold holds a delete of many files until you confirm or reject it here.
-- **More** tab: **Settings**, such as the daily limit on API spending and how long file history stays. You also
-  find **Devices**, **Passkeys**, **Signed-in browsers**, and **Connect a file app** for app passwords.
-
-## In the beta
-
-- A button moves a session to your server.
-- The web app shows the projects in each linked folder, with their sessions, and whether a server is paused.
-
-## Next
-
-- [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md): which machine runs a session.
-- [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md): your workspace in Finder or on your phone.
-
----
-
-# Projects and parallel sessions (beta)
-
-Address: https://lunafold-snowy.vercel.app/docs/projects.md
-
-> **Status.** Planned for the beta, early 2027. Today: one linked folder, and every session works in it.
-
-Link one folder, such as `~/dev`, and Lunafold finds every project in it by itself. Several sessions can work on
-one project at once, each in its own copy.
-
-## One folder, many projects
-
-You set up each computer once. You link the folder that holds your projects, such as `~/dev`, or a single
-repository. That folder is your workspace. It stays in sync on your machines, with your `CLAUDE.md` files and
-Claude's context.
-
-Lunafold finds the projects in it by itself: every git repository, and every folder where you started a session.
-Nothing is set up per project. You can link more folders later:
-
-```sh
-# beta: link one more folder
-lunafold link
-```
-
-## Start a session
-
-A session is one conversation with Claude. It works on the folder that you start it in, as Claude Code does.
-
-- **In a terminal:** start Claude in the project's folder.
-- **On your phone:** **New session** asks which project. A project's page has **New session here**.
-- **Outside every linked folder:** a new session offers to link its folder.
-- **At the top of the linked folder:** a new session asks which project you mean.
-
-The web app shows each linked folder, then its projects, then their sessions, each with the machine it runs on.
-
-## Several sessions on one project
-
-Several sessions can work on one project at the same time, even on different machines.
-
-1. Start each session as usual. The first one works in the project's folder itself.
-2. Lunafold gives every other session its own copy of the project, on its own git branch. So no session changes the
-   files that another session works on.
-3. When a session is done, Lunafold brings its copy up to date with the project, and runs the project's checks.
-4. Lunafold shows you the changes and the results of the checks. It merges them into the project after your OK.
-
-## What a server gets
-
-Your computers keep the whole folder. A server gets only the projects that you use there, with the `CLAUDE.md`
-files above them. A server is a Linux machine with Docker that you connected.
-
-The first time a project runs on a server, Claude makes it ready. It installs what the project needs, starts its
-database, and puts in the secrets that you approved for that server. It writes the steps into the project, so the
-next server is ready with one tap.
-
-## Today
-
-- Setup links one folder, and you cannot link another folder later.
-- Every session works in that folder. To start another one, run `lunafold claude` in a second terminal, or choose
-  **New session** in the web app.
-- Nothing keeps sessions apart: they change the same files. When two machines change the same file, Lunafold keeps
-  both versions. The second one becomes a conflict copy beside the first.
-- Commit on one machine at a time. When two machines commit on one branch at once, one commit can drop off the
-  branch with no warning.
-- Your server gets the whole folder, with its `CLAUDE.md` files and Claude's context.
-- A session pauses on your server when the folder is larger than 40% of the server's free disk space. Free some
-  space there, then choose **Retry** in the web app.
-
-## Next
-
-- [Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md): choose, pause, stop and start your servers.
-- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what each machine gets, and what happens to secrets.
-
----
-
-# Manage your servers (beta)
-
-Address: https://lunafold-snowy.vercel.app/docs/manage-servers.md
-
-> **Status.** Planned for the beta, early 2027. Today: one server, connected during setup and always on.
-
-Keep several servers connected, choose one for each session, and pause, stop or start each one. A server is any
-Linux machine with Docker that you connected.
-
-## See your servers
-
-The web app shows your machines with their state: online, sleeping or paused. In a terminal:
-
-```sh
-# beta: list your machines
-lunafold machines
-```
-
-It lists each machine with its name, CPU, memory, disk, GPU and state.
-
-## Choose a server
-
-Choose a server for one session, or as the default, in the web app or in a terminal:
-
-```sh
-# beta: choose a server by its name
-lunafold use <name>
-```
-
-- A session runs in one place at a time. It stays on the machine you chose until you choose another: nothing moves
-  by itself.
-- With Auto on, a running session moves to the server that last ran it while your computer sleeps. Auto is a switch
-  for each session, off by default.
-- When its server is offline, the session waits, and you can choose another machine.
-- When you choose a server that is offline, Lunafold says so, and the session stays where it is.
-
-## Pause and resume
-
-Pause stops Lunafold's use of a server, while the server keeps running. You pause and resume a server in the web app
-or in a terminal.
-
-- A paused server takes no sessions. What ran there moves back to your computer, or waits.
-- A paused server still uploads what its programs wrote.
-- Your provider still bills a paused server, and Lunafold says so.
-- When you resume it, the server takes sessions again.
-
-## Stop and start
-
-- **Stop** syncs everything, moves the sessions away, and then powers the server off.
-- **Start** is one button, and Lunafold picks the way. Your provider's own start command runs on a computer of yours
-  that is on, or else on another machine of yours that is on. Lunafold writes that command for you when you connect
-  the server. You sign in to your provider's tool, and that tool keeps the sign-in, not Lunafold.
-- **At home,** one of your computers wakes the machine over your network.
-- **When every machine is off,** your phone can start the server alone, with a key that can only start and stop it.
-  Lunafold offers this where your provider has such a key, such as AWS and Google Cloud, and not where every key can
-  also delete servers, such as Hetzner.
-- **With no way left,** the web app says "Open your laptop and the server starts by itself", or links to your
-  provider's own Start.
-- **Stop when idle** is off by default. Turn it on, and Lunafold stops the server after a time you choose with no
-  session, no program Claude started still running, and no forwarded port in use.
-
-Lunafold tells you whether stopping saves money at your provider:
-
-| Provider | While the server is stopped |
-| --- | --- |
-| AWS, Google Cloud | They stop billing its computing time |
-| Hetzner, DigitalOcean | They bill until you delete the server |
-
-Lunafold never creates, resizes or deletes a server.
-
-## See what runs on a server
-
-```sh
-# beta: list the listening ports
+# beta: list the ports that programs listen on
 lunafold ports
-# beta: open port 3000 here
+# open port 3000 at localhost:3000, for you only
 lunafold ports open 3000
 ```
 
-The first command lists the ports that Claude's programs listen on. An open port works at `localhost:3000` on your
-computer, for you only, through your hub. The hub is the part of Lunafold in your own Cloudflare account. The
-server opens no port to the internet, and the web app lists its ports too.
+## Next
 
-## Today
+- [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): pick the machine for each session.
+- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what each machine gets.
 
-- You connect one server, during setup only. You cannot add or change a server later.
-- Your server is always on. Lunafold never starts or stops it, and it never stops by itself, so a session never
-  waits for it to start.
-- `lunafold machine` shows your server: its state, the Claude Code version there, and today's API cost.
-- `lunafold machine start` and `lunafold machine stop` do not apply: they answer that the server is always on.
+---
+
+# Sessions
+
+Address: https://lunafold-snowy.vercel.app/docs/sessions.md
+
+> **Status.** Works today in the early version. The beta adds picking the machine, projects and parallel sessions.
+
+Start a session, follow it from your phone, and continue it on another machine.
+
+## Start a session
+
+In a folder you linked, start Claude Code like this, or choose **New session** on your phone:
 
 ```sh
-# show your server
-lunafold machine
+# takes the same arguments as claude
+lunafold claude
 ```
+
+Today a mode picks the machine: see [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
+
+## Follow it from your phone
+
+Open your hub's address, sign in with your passkey, and add it to your Home Screen.
+
+- Read the chat, send prompts, answer the agent, and allow or deny its tool calls.
+- While the session is open in a terminal, type there: prompts from your phone wait until you close it.
+- On another phone, sign in with a setup link from **Passkeys**.
+
+## Pick the machine (beta)
+
+Pick the project, agent, model and machine as you start. To move a session, tap its machine at the top.
+
+- The session stays on its machine until you pick another.
+- A move waits for the agent's current step to end, then syncs everything, unless you choose right away.
+- To keep working with your laptop closed, start the session on a server.
+- If your laptop sleeps with a session on it, the session waits. Your phone offers to continue it on a server.
+
+```sh
+# beta: pick a machine by its name
+lunafold use build-box
+```
+
+## Projects and parallel sessions (beta)
+
+- Lunafold finds every git repository in your linked folder, and every folder where a session ran.
+- A session started outside your folder asks once to add it.
+- A server gets only the projects you use there, and Claude sets each one up.
+- Several sessions can work on one project together. Each extra one works in its own copy and git branch.
+- Lunafold runs the project's checks, shows you the changes, and merges after your OK.
+
+## Details
+
+Change these two timers in the web app's settings:
+
+- **Wait for an answer**, 1 hour: then the agent's open question is cancelled, and the session waits for your prompt.
+- **Longest cloud turn**, 4 hours: then a reply on a server is cancelled.
 
 ## Next
 
-- [Connect a server](https://lunafold-snowy.vercel.app/docs/machines.md): what a server needs, and how to connect it.
-- [What it costs](https://lunafold-snowy.vercel.app/docs/hosting.md): who bills what.
+- [Add your machines (beta)](https://lunafold-snowy.vercel.app/docs/machines.md): a server keeps working while your laptop sleeps.
+- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what each machine gets.
 
 ---
 
@@ -1191,941 +387,58 @@ lunafold machine
 
 Address: https://lunafold-snowy.vercel.app/docs/what-syncs.md
 
-> **Status.** Works today in the early version. The beta adds secrets for your servers, approved once.
-
-Lunafold syncs your whole linked folder both ways, uncommitted work and `.git` included, with your `CLAUDE.md` files
-and Claude's context. That folder is your workspace. Today it syncs between your Mac, your hub and your server, all
-the time while a machine is connected. Your hub is the part of Lunafold in your own Cloudflare account. Changes you
-make offline sync when the machine connects again.
+Your linked folder syncs both ways, uncommitted work included, with your `CLAUDE.md` files and the agent's context.
+Changes you make offline sync when you're back online.
 
 ## Both ways
 
-- **Your files.** Every file in the folder, uncommitted and untracked files too, and the `.git` folder with its
-  history. Empty folders, the executable bit and symlinks are kept, and a symlink is never followed.
-- **Claude's project files:** `CLAUDE.md`, `CLAUDE.local.md`, the `.claude/` folder and `.mcp.json`, even when a
-  `.gitignore` excludes them.
-- **The conversation** of every session that works in the workspace: its transcript, compaction summaries, tool
-  results, file checkpoints, and subagent and workflow files.
-- **Claude's context:** project memory, agent memory, plans and task lists.
+- Every file in the folder, untracked ones and `.git` too.
+- `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` and `.mcp.json`, even when `.gitignore` skips them.
+- Claude's memory, plans and tasks, and each session's conversation. A secret Claude printed there syncs too.
+- To open a session older than 14 days on another machine, keep its computer online.
 
-## From your computer to your server
+## To your servers
 
-- **Your Claude Code setup:** your global `CLAUDE.md`, settings with secrets removed, rules, skills, slash commands,
-  agents, output styles, workflows, plugins and MCP server configuration.
-- **Your tools.** The server installs your global npm packages from their list. It also runs a script you can
-  write, `~/.lunafold/machine-setup.sh`, at every start.
+Your Claude Code setup goes to your servers, without secrets: your global `CLAUDE.md`, skills, plugins and the rest.
+Your computer's copy wins: a change made on a server lasts until that file changes on your computer. A server also
+installs your global npm packages. If you write `~/.lunafold/machine-setup.sh` on your computer, your server runs it
+at every start.
 
-When it sends your Claude Code setup to a server, Lunafold skips `.git` folders, Mac programs and files over 16 MiB.
-A warning names them. What Claude changes in its own setup on a server stays there, and is replaced when your
-computer's copy changes. Permission rules are the exception: see [Security](https://lunafold-snowy.vercel.app/docs/security.md).
+## What stays on each machine
 
-## What is skipped
+- Your logins to Claude, Cloudflare and SSH. Each machine signs in on its own.
+- Secret files, such as `.env`, `*.pem` and `.aws/`, and the secrets in your Claude Code settings.
+- What `.gitignore` skips, caches such as `node_modules/`, and any file over 5 GiB.
 
-A skipped file stays on its machine: Lunafold neither uploads nor downloads it.
+So a new server has no `node_modules/`: ask Claude to install them there. Your global gitignore doesn't count. To
+skip more, add a `.lunafoldignore`. It works like `.gitignore`, and a `!` line syncs a file that `.gitignore` skips.
 
-- **Files a `.gitignore` excludes,** in any folder, and files in `.git/info/exclude`. Your global gitignore does
-  not count.
-- **Caches and system files,** such as `node_modules/`, `.venv/`, `venv/`, `__pycache__/`, `.next/cache/`,
-  `.DS_Store` and editor swap files.
-- **Files a `.lunafoldignore` excludes.** It has the syntax of `.gitignore`, in any folder. A line that starts with
-  `!` syncs a file again that a `.gitignore` excluded, unless the file's folder is excluded.
-- **A file larger than 5 GiB.** Lunafold skips it and shows a warning.
-
-```gitignore
-# skip this folder
-data/raw/
-# sync this file again
-!notes.log
-```
-
-Because caches are skipped, a server starts without your `node_modules/` or your virtual environment. Install them
-there again, for example by asking Claude in a session on the server.
-
-## What never syncs
-
-- **Your logins:** Claude, Cloudflare and SSH. Each machine signs in on its own and keeps its own Lunafold token.
-- **Secret files,** in every folder, and your hub refuses them too. They include `.env` and `.env.*` but not
-  `.env.example`, `.env.sample` or `.env.template`. Keys such as `*.pem` and `id_rsa*`, credential files such as
-  `.npmrc` and `credentials.json`, and folders such as `.aws/` and `.ssh/` never sync either.
-- **Git hooks:** the folder `.git/hooks/`.
-- **Secrets in your settings.** Before upload, Lunafold removes each `env` entry that looks like a secret from your
-  Claude Code settings and your MCP servers. A project's `.claude/settings.json` or `.claude/settings.local.json`
-  that holds one stays on its machine, and you get a warning.
-
-## Allow a secret file
-
-Run this on your computer, with your workspace's name and the file's pattern in `.gitignore` syntax. `spaces` is the
-command's word for workspaces. The command lists the files that match and asks first. `--yes` answers yes for you.
+To let a secret file sync to your computers, never to a server:
 
 ```sh
-# allow .env.local in my-app
-lunafold spaces allow-secret \
-  my-app .env.local
+# let .env.local sync in the workspace my-app
+lunafold spaces allow-secret my-app .env.local
 ```
 
-The workspace's id works too: `lunafold status` prints it, and it starts with `spc_`. An allowed file goes to your
-computers only, never to a server. With one Mac today, it goes only to your hub, with its file history. So today no
-`.env` value reaches a server.
+## Conflicts and history
 
-## Secrets in a conversation
-
-A conversation syncs as it is, because resuming a session needs the exact transcript. So a secret that Claude
-printed, for example with `cat .env`, syncs with it. To erase a file that synced by mistake, with all its history,
-delete it, then choose Erase for it under Recently deleted, in the web app.
+- A file changed on two machines? You keep both. The second is saved next to it as a conflict copy, such as
+  `report (conflict from MacBook 2026-12-16 143005).xlsx`. Keep the one you want.
+- Each change is kept as a version for 30 days, up to the newest 500 of a file. Restore one from the file's
+  **History** in the web app.
+- A deleted file waits under **Recently deleted**. Choose **Erase** there to remove it forever, history included.
+- A big delete, over 50 files and 30% of the folder, waits for your OK. If you don't answer within 7 days, the files
+  come back.
 
 ## In the beta
 
-- **More machines.** Several computers and servers. A change to your Claude Code setup on any computer reaches your
-  other computers, merged.
-- **Every session on every machine.** Every session syncs, not only recent ones: recent sessions at once, older ones
-  in the background, newest first and within the daily limits. The setting "Recent sessions" goes away.
-- **Your tools on a new computer.** A new computer is offered your global npm packages, your own setup script and
-  the project's setup steps, as a server is. Lunafold asks before it installs anything, and says what cannot run
-  there.
-- **Many projects, one folder.** A server gets only the projects you use there, with the `CLAUDE.md` files above
-  them: [Projects and parallel sessions (beta)](https://lunafold-snowy.vercel.app/docs/projects.md).
-- **Large data stays put.** Datasets and model weights sync only when you allow their folder.
-- **Secrets for a server.** When a project runs on a server, Claude finds the values it needs, and you approve them
-  once for that server. Or you turn on full auto, a setting in which nothing asks you, off by default. The values
-  go to that server only, sealed: your hub stores them but cannot read them.
-- **Made on the server.** Claude installs the dependencies there. A database it starts there gets its own password
-  and port, written only into that server's copy of `.env`.
-- **What is missing.** The web app and the terminal list the values a machine still lacks. The web app also shows
-  what is synced, what is skipped, and why.
-
-## Details
-
-- **Older sessions.** Sessions you used in the last 14 days sync at once. An older one uploads when it is needed, if
-  the computer that has it is online. The setting "Recent sessions" in the web app changes the 14 days.
-- **Files that stay on each machine:** Claude Code's caches, shell snapshots, IDE files, telemetry, and every file
-  that Lunafold does not know.
-- **Before upload,** each machine replaces its own Lunafold token and Claude sign-in in the conversation with
-  placeholders. The web app shows text that looks like a known secret as `[redacted:...]`.
+- Every session syncs, older ones too. A change to your setup on one computer reaches the others.
+- On a server, Claude finds the secrets a project needs. You approve them once for that server, and your hub can't
+  read them.
 
 ## Next
 
-- [Security](https://lunafold-snowy.vercel.app/docs/security.md): where each login and token is kept.
-- [Reliability and known gaps](https://lunafold-snowy.vercel.app/docs/reliability.md): what happens when two machines change one file.
-
----
-
-# What it costs
-
-Address: https://lunafold-snowy.vercel.app/docs/hosting.md
-
-> **Status.** Works today in the early version. The beta adds stopping a server and a storage warning.
-
-Lunafold is free: you pay your server's provider, Cloudflare for your hub, and Anthropic for Claude on your server.
-Lunafold has no server of its own. Your hub is the part of Lunafold that runs in your own Cloudflare account.
-
-## Who bills what
-
-| What | Who bills it |
-| --- | --- |
-| Your server | Its provider, for as long as the server exists, whether Lunafold uses it or not |
-| Your hub and its storage | Cloudflare. The free plan has daily limits, and the first 10 GB of storage are free |
-| Claude on your server | Anthropic, through the API key you gave that server |
-| Claude on your computer | Anthropic, through that computer's own Claude sign-in |
-
-Your hub keeps your files, `CLAUDE.md` files, the conversation, Claude's context and the file history in R2,
-Cloudflare's file storage. Today your server is always on: Lunafold never starts or stops it.
-
-## Stay inside Cloudflare's free plan
-
-Setup asks whether your Cloudflare account has the Workers Free or Paid plan. On the Free plan:
-
-- **Past the daily limits, sync stops until 00:00 UTC,** and nothing is billed. Your hub refuses changes with
-  `platform_quota_exceeded`, and your files wait on your machines. A handoff then can hang, or continue without the
-  latest conversation. The web app warns you when the limit is near.
-- **A first sync of about 100,000 files** fits in one day. A larger one goes on the next day.
-- **Not measured yet:** whether a normal day of use stays inside the free limits.
-
-The Workers Paid plan costs at least $5 a month, has no daily limits, and bills use past its included amounts.
-
-Storage is free for the first 10 GB, then $0.015 per GB a month, and downloads cost nothing. From January 1, 2027,
-new pay-as-you-go subscriptions pay $0.0185 per GB. Existing ones pay it from March 15, 2027. These are
-Cloudflare's prices as of December 2026.
-
-Your hub keeps the file history beside your files, so storage grows larger than your folder. Lunafold's storage
-budget is 100 GiB by default, far more than the 10 GB that Cloudflare stores for free. Nothing warns you yet when
-storage starts to bill, so check the stored size on the web app's **Status** tab. The Cloudflare dashboard shows
-what R2 bills.
-
-## The daily limit on API spending
-
-By default, sessions on your server pause for the day after $25 of API spending. So they cannot spend without end
-while you are away.
-
-- **What counts:** the cost that Claude Code reports for replies on your server billed to an API key, per UTC day.
-  It is Claude Code's own figure, not Anthropic's bill.
-- **What does not count:** sessions on your computer, and a server signed in with a subscription token.
-- **At the limit:** a running reply finishes. Then each session that needs your server pauses. In Auto mode, an
-  awake computer runs it instead.
-- **When it clears:** at 00:00 UTC, or when you raise the limit. In Laptop mode it never stops your sessions,
-  because they run on your computer.
-- **To change it:** set "API spend" in the web app's settings: whole dollars from 1 to 10,000, or 0 for no limit.
-
-The web app shows today's API cost on your server. `lunafold machine` prints it once it is above $0.
-
-```sh
-# today's API cost on your server
-lunafold machine
-# run sessions on your computer
-lunafold mode laptop
-```
-
-## Other limits
-
-A limit in quotes is a setting in the web app. The web app asks for your passkey before you change one.
-
-| Limit | Default | At the limit |
-| --- | --- | --- |
-| "Wait for an answer": a question or approval from Claude | 1 hour | It is cancelled, and the session waits for your next prompt |
-| "Longest cloud turn": one reply on a server | 4 hours | The reply is cancelled |
-| "Storage budget" | 100 GiB | A warning at 80%. At 100%, uploads from the web app, file apps and servers are refused, never from your computer |
-| "Keep file history" | 30 days, at most 500 versions of a file | Older versions can no longer be restored |
-| Uploads from the web app | 10 GiB a UTC day | More are refused until 00:00 UTC |
-| Uploads through one app password | 5 GiB a UTC day | More are refused until 00:00 UTC |
-| One upload from a file app | 8 MiB on Workers Free, 100 MB on Paid | A larger one fails |
-| One file | 5 GiB | It does not sync, and a warning names it |
-
-When a lower "Keep file history" would delete older versions, the web app asks first. It names what is then deleted
-for good: the earlier versions and the items in Recently deleted from before a date. The setting "Machine run time"
-does nothing for a server you connected.
-
-## In the beta
-
-- **Stop and start.** You can pause, stop and start any server you connected. Stop powers it off. Pause stops
-  Lunafold's use of a server while it keeps running, so its provider's bill goes on.
-- **What stopping saves.** Lunafold tells you whether stopping saves money at your provider. AWS and Google Cloud
-  stop billing the computer, and Hetzner and DigitalOcean bill until you delete the server.
-- **Your servers stay yours.** Lunafold never creates, resizes or deletes a server:
-  [Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md).
-- **A storage warning** comes before your storage passes Cloudflare's free 10 GB.
-- **A measured day.** The beta's release test measures whether a normal day of use stays inside the free limits.
-
-## Details
-
-Cloudflare's free allowances, as of December 2026. Check Cloudflare's pages for
-[Workers](https://developers.cloudflare.com/workers/platform/limits/),
-[Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) and
-[R2](https://developers.cloudflare.com/r2/pricing/) before you rely on them.
-
-| What | Free | Past it |
-| --- | --- | --- |
-| Requests to your hub | 100,000 a day | They fail until 00:00 UTC, and nothing is billed |
-| Requests to your hub's database, a Durable Object | 100,000 a day | They can fail until 00:00 UTC, and nothing is billed |
-| Rows that this database writes | 100,000 a day | Your hub refuses changes until 00:00 UTC |
-| R2 writes and lists (Class A) | 1 million a month | $4.50 per million |
-| R2 reads (Class B) | 10 million a month | $0.36 per million |
-
-## Next
-
-- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): what to check when a session is paused.
-- [Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md): keep sessions on your computer, so nothing is spent on a server.
-
----
-
-# Security
-
-Address: https://lunafold-snowy.vercel.app/docs/security.md
-
-> **Status.** Works today in the early version. The beta adds secrets for your servers, approved once.
-
-Your code, `CLAUDE.md` files and Claude's context live only in your Cloudflare account and on your machines: there
-is no Lunafold server.
-
-## Where your data lives
-
-- **No Lunafold account.** Your hub, the part of Lunafold in your own Cloudflare account, has one owner, you, and
-  no sign-up.
-- **Your files,** `CLAUDE.md` files, the conversation and Claude's context are in your hub's private storage and on
-  each machine you connected. Whoever controls your Cloudflare account or one of those machines can read them.
-- **Your Cloudflare account is the root of trust.** Whoever controls it can read your storage and take over your
-  hub. Lunafold does not encrypt your files with a key of your own.
-- **Secrets stay put.** Logins, keys and `.env` files stay on their machine: see [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md).
-
-## How each part signs in
-
-| Who | Signs in with | Kept in | Ends |
-| --- | --- | --- | --- |
-| Your computer | Its own token | The macOS Keychain | When you revoke the computer |
-| Your server | Its own token | A file that only root can read, in Lunafold's container | When you revoke the server |
-| You, in the web app | A passkey: your face, your fingerprint or your screen lock | Your phone or your password manager | After 7 days without use, 30 days at most |
-| A file app | An app password, one per app | That app | When you delete the app password |
-
-Setup connects your first passkey and your server with codes that work once. The passkey's code works for 10
-minutes. When you have made the passkey, setup asks "Is this you?". The server's code works for one hour. Every
-machine connects out to your hub, encrypted.
-
-## When the web app asks for your passkey again
-
-Unless you used your passkey in the last 5 minutes, the web app asks for it again before a risky step. Such steps
-change your passkeys, app passwords, settings, machines, browsers or protected files. Confirming a mass delete,
-erasing a file and approving a request from the `lunafold` command are risky steps too. To allow a tool call for a session on your computer, your passkey check must
-be from the last 15 minutes.
-
-## What a server can do
-
-- **It opens no port.** A server connects out to your hub, and nothing connects in.
-- **Claude's sign-in skips your hub.** Setup sends it over SSH, or you type it at a prompt on the server. The server
-  keeps it in plain text in `~/.lunafold/machine.env`, which only the user who installed Lunafold can read.
-- **Claude is not root.** On a server, Claude runs as the normal user `luna`. Only root can read Lunafold's token.
-- **Your permission rules come along.** A command you allowed in Claude Code on your computer runs on the server
-  without asking, and your hooks run there too. A server keeps the rules it has and adds yours. So a rule you
-  remove on your computer stays allowed on a server that has it.
-- **Risky changes wait for you.** A server's change to a protected file, such as `.claude/`, `.mcp.json`,
-  `.git/config` or `.vscode/`, waits until you accept it with `lunafold review` on your computer.
-- **Treat your server as sensitive.** Anyone in its `docker` group is root there and can read Claude's sign-in.
-  Claude can read it too.
-
-## Risks to know
-
-- **No sandbox.** Claude runs with its user's rights and Claude Code's permission modes. Lunafold adds nothing.
-- **Text can steer Claude.** `CLAUDE.md` files and Claude's memory stay writable from the web app and from servers,
-  because Claude needs them everywhere. Text placed there can steer later replies.
-- **Secrets in a conversation.** A secret that Claude prints, for example with `cat .env`, syncs with the
-  conversation.
-- **Other programs.** Any program that runs as you can read your computer's token in the Keychain.
-
-## If a machine or a passkey is lost
-
-1. Revoke the lost machine in the web app, under Devices, or with these commands. The second one prints a link and
-   a code: approve it in the web app. Your hub closes the machine's connection at once.
-
-   ```sh
-   # your machines and their ids
-   lunafold devices
-   # end a machine's access
-   lunafold devices revoke <deviceId>
-   ```
-
-2. If you lost every passkey, or think someone else got in, run setup again with `--recover`. Run it in the folder
-   where you cloned Lunafold:
-
-   ```sh
-   # take your Lunafold back
-   node setup/dist/cli.js init \
-     --dev "$PWD" --recover
-   ```
-
-Recovery uses your Cloudflare sign-in as proof that you are the owner. It ends every token, web session, app
-password and unused code, gives this computer a new token, and asks which passkeys are yours. Your files, their
-history and your sessions stay. Your browsers and file apps must sign in again.
-
-For a server over SSH, setup asks for Claude's sign-in again and installs the server again. For a server you
-connected with a pasted line, setup prints the steps again: run them on the server.
-
-## In the beta
-
-- **Another computer.** You run `npx lunafold join <hub-address>` on it, then type on your phone the code that it
-  prints.
-- **A Linux computer** keeps its token in a file that only you can read.
-- **Secrets for a server.** Claude finds the values a project needs, and you approve them once for that server. Or
-  you turn on full auto: a mode in which nothing asks, off by default, and turned on with your passkey. The values
-  go to that server only, sealed so that your hub cannot read them.
-
-## Details
-
-- **No direct access to storage.** Machines and browsers never get your storage's credentials. Every read and write
-  goes through your hub.
-- **Hashes only.** Your hub stores a SHA-256 hash of each token and app password, and the public key of each passkey.
-- **Wrong tries are limited.** After 20 failed sign-ins, 10 wrong codes or 10 wrong app passwords from one address in
-  15 minutes, your hub refuses more wrong tries from that address. A correct one still passes.
-- **Pinned software.** The server image is pinned by its digest and holds no Anthropic software. A server installs
-  Claude Code from npm at its first start, from a lockfile with a hash for each package.
-- **Reviews.** No outside audit yet. The rules are in [`contracts/auth.md`](https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md).
-
-## Next
-
-- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what is synced, and what never leaves a machine.
-- [Reliability and known gaps](https://lunafold-snowy.vercel.app/docs/reliability.md): what happens to your work when something fails.
-
----
-
-# Reliability and known gaps
-
-Address: https://lunafold-snowy.vercel.app/docs/reliability.md
-
-> **Status.** Works today in the early version, tested with one Mac and one server. The beta closes the known gaps.
-
-When two machines change the same file, Lunafold keeps both versions, and earlier versions stay in your hub for
-30 days. Your hub is the part of Lunafold in your own Cloudflare account. Your `CLAUDE.md` files, memory, plans and
-tasks follow the same conflict rules as your files. The conversation has rules of its own.
-
-## What you can count on
-
-Tests show these today, on one Mac with a test server, a stand-in for Claude Code and a simulated lid close:
-
-- **No half-written files.** A cut upload or download never leaves half a file, in your hub or on disk. A cut upload
-  goes on where it stopped.
-- **No silent overwrite.** When two machines change the same file, the first change keeps the name. The other
-  becomes a conflict copy beside it. If one machine edits a file while another deletes or renames it, the edit wins.
-- **A network drop is only a delay.** The session stays where it is, and the chat arrives once and in order. Back
-  online, a computer downloads what it missed and uploads what you changed.
-- **Closing the lid in the middle of a reply.** In Auto mode, Lunafold has up to 20 seconds to upload your changes
-  and the conversation. The reply then continues on your server, and late files upload when your computer wakes.
-- **A crash.** In Auto mode, when your computer crashes or loses the network in the middle of a reply, your server
-  takes over after about a minute. You lose about the last 1 to 2 seconds of work.
-- **When that computer comes back,** the session stays on the server. The computer's own copy of the conversation is
-  saved aside in your hub, with a warning, and its later file changes become conflict copies.
-- **If Lunafold stops on your server,** the session continues when Lunafold runs there again. Conversation that the
-  server had not uploaded is lost.
-- **After a compaction,** the other machine resumes the same compacted conversation.
-- **A mass delete waits for you.** When more than 50 files, and more than 30% of a workspace's files, are deleted
-  within 10 minutes, Lunafold holds the delete. Decide in the web app, or with the commands that `lunafold status`
-  prints. Unanswered for 7 days, the delete is dropped, and the files come back.
-
-The crash case is tested for sessions that Lunafold runs itself, such as one started from the web app. For a session
-open in a terminal, one case is tested: a power loss after a sleep. Two rules are in the code but not tested yet:
-
-- When your server is offline, an awake computer runs the session in Auto mode. Otherwise the session pauses.
-- When the workspace folder is missing or empty, Lunafold syncs no deletes and pauses. A disk plugged in again may
-  be taken for a new folder: files changed elsewhere then become conflict copies, and files deleted elsewhere come
-  back.
-
-## Rules to follow today
-
-Each rule works around a known gap: keep it until that gap is closed.
-
-1. **Commit on one machine at a time.** When two machines commit on the same branch at once, one branch pointer
-   replaces the other, with no warning.
-2. **Start Claude with `lunafold claude`.** A plain `claude`, one you start with `claude` instead, can go on after its
-   session moved. For some seconds after your computer wakes, and while it cannot reach your hub, it can run
-   commands and change files. Those late changes upload as normal versions, with no conflict copy.
-3. **Check a file in the web app before you rely on it.** `lunafold status` can read `idle (0 up, 0 down)` while
-   files still move or syncing is paused. The web app shows what your hub holds.
-4. **Delete a folder in the web app or a file app only while no other machine adds or changes files in it.** Such
-   a delete also removes a file that another machine added or changed a moment before, everywhere. Restore that file
-   from Recently deleted, in the web app. If such a delete is held and you confirm it, it also removes files written
-   into its folders while it waited. A folder delete on a machine keeps those files, and warns you.
-5. **Keep folders that Lunafold cannot read out of the workspace,** such as a database's folder that another user
-   owns. Such a folder makes Lunafold's scans fail, and the last upload before a handoff too, while the status reads
-   `idle`. On a server, it also stops watching for changes. A `.lunafoldignore` line for the folder ends the failed
-   scans, but changes on that server then upload only once an hour.
-6. **After a long network cut, check your files.** When a computer is cut off for more than 45 seconds during a
-   session, your hand edits become conflict copies, and files you deleted come back. Keep the versions you want.
-7. **Make each server with its own install.** A server cloned from a snapshot of a connected server has the same
-   identity. The two then take a running reply from each other without end.
-8. **Restart the background service after a refused connection.** In a company network that inspects connections,
-   one refusal stops that machine's sync. Run `lunafold daemon stop`, then `lunafold daemon start`. Running sessions
-   move when the service stops, as when you close the lid.
-
-These gaps have no workaround yet:
-
-- Updating Lunafold on your server replaces its container, and files that it had not uploaded are lost.
-- After "switch now", a server that cannot reach your hub can go on with its reply for some seconds.
-- A terminal that takes over a session right after another machine ran it uploads the conversation only when it
-  gives the session up. If that upload fails, for example because the battery died, the next machine continues
-  without the terminal's turns.
-
-## Conflict copies, git and the conversation
-
-- **A conflict copy** sits beside the original, with the machine and the time in UTC in its name:
-  `report (conflict from MacBook 2026-12-16 143005).xlsx`. The web app lists them under Conflict copies. To resolve
-  one, keep the version you want: delete the copy, or move it over the original.
-- **Inside `.git`** there are no conflict copies: the machine that last ran a session in that repository wins.
-- **The conversation** is never merged. A copy that changed on two machines is saved aside in your hub, and you get
-  a warning.
-- **Your Claude Code setup** goes one way, and your computer's copy wins. What Claude changes in its own setup on a
-  server stays there, without history, until your computer's copy changes. Permission rules are the exception: see
-  [Security](https://lunafold-snowy.vercel.app/docs/security.md).
-
-## File history and restore
-
-Every change is a version in your hub, and so is a delete. Earlier versions stay 30 days, up to the newest 500
-versions of a file. To restore one, open the file's History in the web app, or Recently deleted for a deleted file
-or folder. A restore is a new version, so you can undo it. Restore covers workspace files, `CLAUDE.md` files
-included, but not the conversation, Claude's memory or Claude's plans.
-
-## In the beta
-
-- **The known gaps close.** The plan closes them before the beta.
-- **Parallel sessions** each work in their own copy: [Projects and parallel sessions (beta)](https://lunafold-snowy.vercel.app/docs/projects.md).
-- **Your Claude Code setup** from any of your computers reaches your other computers, merged.
-
-## Details
-
-- **One more gap:** a prompt sent from the web app can show twice when its machine dies. No work is lost.
-- **Not tested yet:** two computers or servers, a real sleep, the real Claude Code, git commands, and terminal
-  sessions apart from one case (a sleep, then a power loss). Nor hours offline (only about 70 seconds), history
-  older than 30 days, a link slower than 300 kB/s per connection, or a real power cut.
-- **After a real power cut,** a machine may still roll back or delete a file it had just downloaded. That change
-  then reaches your other machines. Lunafold forces each folder it changed to disk before it saves its records, but
-  no test shows yet what a real disk keeps. On a Mac, forcing to disk does not empty the drive's own cache.
-- The full report is [docs/chaos/REPORT.md](https://github.com/hazemdawahi/lunafold/blob/main/docs/chaos/REPORT.md).
-
-## Next
-
-- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): what to do when a session pauses or sync stops.
-- [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md): what a handoff does, step by step.
-
----
-
-# Fix a problem
-
-Address: https://lunafold-snowy.vercel.app/docs/troubleshooting.md
-
-> **Status.** Works today in the early version. The beta adds server checks and a log for bug reports.
-
-Run `lunafold doctor` on your computer first: it checks your setup and prints a fix under each failed check.
-
-Run these on your computer. Add `--json` to any of them for output that a script can read. If your shell does not
-find `lunafold`, open a new terminal, or use its full path: `~/.lunafold/bin/lunafold`.
-
-```sh
-# checks your setup, prints fixes
-lunafold doctor
-# your hub, the mode, the sync
-lunafold status
-# your sessions and their state
-lunafold sessions
-```
-
-In the output, `router` is your hub, the part of Lunafold in your Cloudflare account, and `space` is a workspace, a
-folder you linked. Your computer shows as `laptop`, your server as `cloud machine` or `own machine`, and any machine
-as `device`.
-
-## A session did not move to your server
-
-1. Check the mode: `lunafold mode` prints it. In Laptop mode, a session pauses while your computer sleeps.
-2. Check that the session was running. An idle session stays where it is when you close the lid, and a prompt from
-   the web app then runs it on your server.
-
-## A session is paused
-
-The web app says why, and has **Retry**: no command retries. `lunafold sessions --json` gives the same reason, in
-`pausedReason`.
-
-| The web app says | What to do | `pausedReason` |
-| --- | --- | --- |
-| "Laptop mode: waiting for your laptop to wake up." | Wake your computer, or choose Auto mode | `laptop_away` |
-| "No cloud machine is set up." | You set up without a server, and setup cannot add one later. Wake your computer, or leave Cloud mode | `machine_not_configured` |
-| "Your own machine is not connected." | Check your server, as "The server takes no sessions" says | `machine_offline` |
-| "The runner has no Claude credential." or "Claude rejected the credential." | Set Claude's sign-in on your server with the command after this table, then choose Retry | `agent_auth_missing`, `agent_auth_failed` |
-| "Today's cloud budget is used up" | Wait for 00:00 UTC, or raise "API spend" in the settings: see [What it costs](https://lunafold-snowy.vercel.app/docs/hosting.md) | `budget_exceeded` |
-| "A question went unanswered for too long." | Send a prompt: Claude's question was cancelled after 1 hour | `input_timeout` |
-| "Open in a terminal on your laptop that Lunafold cannot drive." | Close that terminal, and start Claude with `lunafold claude` next time | `open_in_stale_terminal` |
-| "The folder is too large for the cloud machine's disk." | It needs over 40% of the server's free disk. Free space there, then choose Retry | `space_too_large` |
-| "This session's state is only on your laptop" | Wake that computer or connect it, then choose Retry | `state_unavailable` |
-
-```sh
-# Claude's sign-in on your server
-lunafold agent auth set \
-  --ssh user@host --now
-```
-
-It asks for Claude's sign-in, such as your Anthropic API key, and writes it to the server over SSH, at `user@host`.
-
-## Nothing syncs, or a file is missing
-
-Caches and secret files never sync: see [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md). Open a file in the web app to see what your hub
-holds, then read `lunafold status`:
-
-| What you see | What to do |
-| --- | --- |
-| `router: not connected: <message> (<code>)` | Check the network. `lunafold doctor` checks your hub too |
-| A `space` line that reads `error` | Wait: Lunafold tries most failures again. Past Cloudflare's free daily limit, sync waits until 00:00 UTC |
-| `guard <id>: root_missing, 12 deletes held` | Your linked folder is missing or empty. Put it back, then run `lunafold sync rescan`. A rescan of an empty folder deletes its files |
-| `guard <id>: <reason>, 75 deletes held` | A mass delete waits for you. Decide in the web app, or run a command that the next line prints |
-| `idle (0 up, 0 down)`, and nothing moves | Syncing may be paused, which no line shows. Run `lunafold sync resume`, then `lunafold sync flush` |
-| `syncing (1 up, 0 down)` that never changes | Your hub refused that upload and will not take it. No line says why. Check the file in the web app |
-| Nothing moves, in a company network that inspects connections | Run `lunafold daemon stop`, then `lunafold daemon start`. Running sessions move, as when you close the lid |
-
-## You cannot sign in to the web app
-
-- **A new phone or browser:** on one that is signed in, open More, then Passkeys, and choose Get a setup link. Open
-  that link on the new one. It works once.
-- **Every passkey lost:** run setup again with `--recover`, as [Security](https://lunafold-snowy.vercel.app/docs/security.md) shows.
-
-## The server takes no sessions
-
-1. On your computer, run `lunafold machine`. It prints your server's state, such as `cloud machine: offline`.
-2. If the server is offline, run these on the server. Lunafold's container there is `lunafold-machine`. If your user
-   may not run Docker there, put `sudo` before each `docker`.
-
-   ```sh
-   # is the container up?
-   docker ps --filter name=lunafold-machine
-   # its last 100 log lines, in JSON
-   docker logs --tail 100 lunafold-machine
-   # healthy, or unhealthy: and why
-   docker exec lunafold-machine \
-     lunafold runner health
-   ```
-
-At its first start, a server installs Claude Code from npm. While npm cannot be reached, it tries again.
-
-## In the beta
-
-`lunafold doctor` also checks your server. One log file for bug reports leaves out keys, tokens, environment values,
-chats and file contents.
-
-## Details
-
-Two fixes that `lunafold doctor` prints work differently in the early version:
-
-- **`keychain`:** the printed fix needs a token that only setup had. Run setup again with `--recover` instead.
-- **`claude_agent_acp`,** the adapter through which Lunafold runs Claude Code: a build from source refuses the
-  printed fix. In the folder where you cloned Lunafold, reinstall the adapter:
-
-  ```sh
-  # reinstall only the adapter
-  node setup/dist/cli.js init --dev "$PWD" --adapter
-  ```
-
-Your computer's log is `~/.lunafold/logs/daemon.log`. The sync writes there too, without file paths at the default
-log level. The log holds no prompts, tokens or request bodies. Read a log before you share it.
-
-## Next
-
-- [Reliability and known gaps](https://lunafold-snowy.vercel.app/docs/reliability.md): what is safe today, and the rules to follow.
-- [Questions](https://lunafold-snowy.vercel.app/docs/faq.md): short answers to common questions.
-
----
-
-# Remove Lunafold
-
-Address: https://lunafold-snowy.vercel.app/docs/remove.md
-
-> **Status.** Works today in the early version. The beta adds one command that removes everything.
-
-Remove Lunafold from your computer, your server and your Cloudflare account; your folder stays.
-
-Uninstall removes Lunafold from the computer you run it on. It also prints the commands that remove the rest, with
-your own names filled in: keep that output for steps 3 and 4. Do the four steps in their order.
-
-## 1. Check that your work synced
-
-Step 4 deletes your hub, with your synced files and their history. So first open the file you changed last in the web
-app on your phone, and check that it shows your change. The web app is the proof: `lunafold status` can read `idle`
-while changes still wait.
-
-## 2. On your computer
-
-From the root of your copy of the Lunafold repository, run one of these two commands. It asks first: answer yes.
-
-```sh
-# early version: remove Lunafold, keep its settings
-node setup/dist/cli.js uninstall
-```
-
-```sh
-# early version: remove Lunafold and all of ~/.lunafold
-node setup/dist/cli.js uninstall --purge
-```
-
-Both stop Lunafold's background program. They remove the `lunafold` command, its line in your shell profile, its
-hooks in Claude Code's settings, and the Claude Code adapter that setup installed. Your folder stays. Without
-`--purge`, the rest of `~/.lunafold` stays too: your settings, the background program's state and its logs.
-
-Then delete this computer's token from the macOS Keychain:
-
-```sh
-# delete this Mac's token
-security delete-generic-password \
-  -s lunafold -a device-token
-```
-
-## 3. On your server
-
-Sign in to your server, for example over SSH, and run these commands there. They stop and remove the container, then
-delete its data and its settings.
-
-```sh
-# on the server: stop and remove the container
-docker compose --project-directory ~/.lunafold \
-  -f ~/.lunafold/compose.yaml down
-# on the server: delete its data
-docker volume rm lunafold-data
-# on the server: delete its settings
-rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml
-```
-
-Without Docker Compose, use these two commands in place of the first one:
-
-```sh
-# on the server, without Compose: stop the container
-docker stop -t 30 lunafold-machine
-# on the server, without Compose: remove it
-docker rm lunafold-machine
-```
-
-## 4. In Cloudflare
-
-These two steps delete your hub, your synced files and their history.
-
-1. Delete your hub. If setup signed you out of Cloudflare at its end, sign in again first:
-
-   ```sh
-   # sign in to Cloudflare, in your browser
-   npx wrangler login
-   # delete your hub
-   npx wrangler delete --name <worker-name>
-   ```
-
-   `<worker-name>` is your hub's name in Cloudflare: `lunafold`, unless you chose another in setup.
-2. In the Cloudflare dashboard, open R2, then the bucket `lunafold-<id>` that uninstall named. Empty the bucket,
-   then delete it.
-
-## In the beta
-
-One command removes everything: Lunafold on your computer, your hub, its storage and your server's container. It warns
-you first when changes have not synced.
-
-```sh
-# beta: remove everything
-npx lunafold uninstall
-```
-
-## Next
-
-- [Questions](https://lunafold-snowy.vercel.app/docs/faq.md): short answers about Lunafold.
-
----
-
-# Questions
-
-Address: https://lunafold-snowy.vercel.app/docs/faq.md
-
-> **Status.** Works today in the early version. The beta adds one-command setup, more computers and several
-> servers.
-
-Find quick answers about what Lunafold does, what it costs and what works today, each with a link to more.
-
-## Before you try it
-
-**What is Lunafold?** Lunafold keeps your Claude Code folder, conversation and context in sync across your
-computers, your servers and your phone. Every machine is set up and ready, so you continue on any of them. In the
-beta, you choose where each session runs, and nothing moves by itself. [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md)
-
-**How is this different from SSH or tmux?** Those keep the work on one machine. Lunafold keeps your files and the
-agent's context on all your machines, so you continue on the one you pick, and the machine you started on can be off.
-
-**What happens to my git repo and uncommitted work?** It moves as it is. Lunafold syncs the working folder, so
-there is nothing to commit or push first. For now, commit on one machine at a time.
-
-**Where does my code go?** Into your own Cloudflare account and onto your own machines. There is no Lunafold server
-and no Lunafold account. [Security](https://lunafold-snowy.vercel.app/docs/security.md)
-
-**Do I need an Anthropic API key?** Yes, for now, for Claude on your server. Signing in there with a Claude
-subscription is being checked against Anthropic's terms, so choose the API key when setup asks.
-
-**What does it cost?** Lunafold is free. You pay your server's provider, for as long as the server exists,
-Cloudflare, and Anthropic for Claude on your server. Cloudflare's free plan has daily limits: past them, sync stops
-until midnight UTC. Whether a normal day stays inside them is being measured for the beta. By default, sessions on
-a server pause for the day after $25 of API spending. [What it costs](https://lunafold-snowy.vercel.app/docs/hosting.md)
-
-**Can I use it today?** Yes, as the early version, on a Mac with macOS 13 or later. You also need Node.js 22.19 or
-later, Claude Code 2.1.327 or later, and a Cloudflare account with R2, Cloudflare's file storage. You build Lunafold
-from source until the beta. [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md)
-
-**What do I need for a handoff?** A handoff moves a session to another machine. Today, it needs a server, which is
-any Linux machine with Docker, and an Anthropic API key for Claude there. Without a server, sessions pause while
-your computer sleeps. In the beta, a session can also move to another of your computers.
-[Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md)
-
-## Your work
-
-**What syncs?** Both ways: your files, uncommitted and untracked ones too, your project's `CLAUDE.md` files, and
-Claude's context: the conversation, memory, plans and tasks. From your computer to your server: your global
-`CLAUDE.md`, settings without secrets, skills, slash commands, agents, plugins and MCP configuration. In the beta, a
-change to these on any of your computers also reaches your other computers. [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md)
-
-**What never syncs?** Your logins: Claude, Cloudflare and SSH. `.env` files and keys stay on each machine, unless
-you allow one. Files that your `.gitignore` excludes do not sync either, except `CLAUDE.md`, `CLAUDE.local.md`,
-`.claude/` and `.mcp.json`. In the beta, Claude finds the secret values a project needs on a server. You approve
-them once for that server, or turn on full auto.
-
-**What if two machines change the same file?** Lunafold keeps both versions: the second one becomes a conflict copy
-beside the first. Earlier versions are kept for 30 days. [Reliability and known gaps](https://lunafold-snowy.vercel.app/docs/reliability.md)
-
-**What happens when I close the lid?** In the beta, nothing moves by itself: a session on your computer waits, and
-goes on when you open the lid. In the beta, to keep your agent working, start the session on a server, or move it
-there from your phone with one tap. Today the default mode Auto moves a running session to your server, and
-**Switch to laptop** brings it back.
-[Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md)
-
-**Can two machines run one session at once?** Your hub, the part of Lunafold in your Cloudflare account, lets one
-machine at a time run a session. A Claude Code that you start with `claude` instead of `lunafold claude` can still
-act for some seconds after its session moved. So start Claude with `lunafold claude`. In the beta, such a `claude`
-also stops when its session moves.
-
-**How do I choose where Claude runs?** In the beta, you pick the machine when you start a session, with the project,
-the agent and its model, and there are no modes to learn. Today a mode decides: Auto, the default, uses your computer
-while it is awake and your server while it sleeps. Laptop always uses your computer, and Cloud your server.
-[Choose where sessions run](https://lunafold-snowy.vercel.app/docs/modes.md)
-
-**Can I work on many projects, with several sessions at once?** Today you link one folder, and every session works
-in it, on the same files. In the beta, one linked folder such as `~/dev` holds all your projects. In the beta, each
-extra session on a project gets its own copy, on its own git branch.
-[Projects and parallel sessions (beta)](https://lunafold-snowy.vercel.app/docs/projects.md)
-
-## Your machines
-
-**Which servers work?** Any Linux machine with Docker, at any provider or at home, on x86 or ARM. A server connects
-out to your hub, so you open no ports. Today you connect one server during setup. It is tested only with a test
-server in Docker, not yet on a real one. [Connect a server](https://lunafold-snowy.vercel.app/docs/machines.md)
-
-**Can I pause, stop or start a server?** Not today: your server is always on, and Lunafold never starts or stops
-it. In the beta, you pause, stop and start any server you connected. Lunafold never creates, resizes or deletes a
-server. [Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md)
-
-**Can I use a machine with a GPU?** Not today: the early version gives your server no GPU access. In the beta, a
-machine with an NVIDIA card and its driver connects like any other server. In the beta, Lunafold also sets up
-NVIDIA's Container Toolkit for you, or tells you what is missing.
-
-**Can I open an app that Claude runs on a server?** Not with Lunafold today. In the beta, `lunafold ports` lists
-the ports that Claude's programs listen on, and `lunafold ports open 3000` opens one at `localhost:3000` on your
-computer.
-
-**Can I use several computers or servers?** Today you use one Mac and one server. In the beta, you add a Mac, a
-Linux PC or a Windows PC through WSL2 with `npx lunafold join`. In the beta, you also keep several servers
-connected, and choose one for each session. [Add another computer (beta)](https://lunafold-snowy.vercel.app/docs/computers.md)
-
-**Can I check on Claude from my phone?** Yes. A web app in your own Cloudflare account shows each session's chat,
-and you sign in with a passkey: your face, your fingerprint or your screen lock. You answer Claude, send prompts and
-read your files there. [Follow Claude from your phone](https://lunafold-snowy.vercel.app/docs/access.md)
-
-**Does Lunafold work with other agents?** Today, Lunafold works with Claude Code only. More agents are coming. In the
-beta, you pick the agent when you start a session.
-
-## Cloudflare, removal and the code
-
-**Is Cloudflare required?** Yes. Your hub runs in your own Cloudflare account, and it connects your machines. In the
-beta, the hub still runs on Cloudflare.
-
-**How do I remove Lunafold?** Run setup's `uninstall` on your computer, from your copy of the repository. It
-removes Lunafold there and prints the commands that remove the rest, such as your hub. Your folder stays. In the
-beta, one command removes everything. [Remove Lunafold](https://lunafold-snowy.vercel.app/docs/remove.md)
-
-**Is Lunafold open source?** Yes, under Apache 2.0. To work on Lunafold itself, clone the repository and run
-`make test`: it builds and tests every part. [Contribute](https://lunafold-snowy.vercel.app/docs/development.md)
-
-## Next
-
-- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): run Lunafold on your Mac today.
-- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): what to check when something does not work.
-
----
-
-# Commands
-
-Address: https://lunafold-snowy.vercel.app/docs/cli.md
-
-> **Status.** Works today in the early version. The beta adds `join`, `add`, `machines`, `use`, `ports` and
-> `link`.
-
-Most days you need four commands: `lunafold claude`, `lunafold status`, `lunafold mode` and `lunafold bring-back`.
-Setup installs `lunafold` in `~/.lunafold/bin` on your computer, and the same program runs on your server.
-
-## How to read a command
-
-- **`<sessionId>`, `<name>`:** a placeholder. Type your own value, without the angle brackets.
-- **`user@host`:** your server's SSH address, such as `root@203.0.113.7`.
-- **`--json`:** JSON output for a script or an agent, from `status`, `sessions`, `doctor`, `machine` and `version`.
-- **Words in the output,** such as `router` for your hub: [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md) explains them.
-- **Exit codes:** 0 on success, 1 on failure, 2 on wrong usage. The exceptions: `lunafold claude` passes on Claude
-  Code's own exit code, and `lunafold daemon` exits with 3 when another one already runs.
-
-## Every day
-
-| Command | What it does |
-| --- | --- |
-| `lunafold claude` | Starts Claude Code in this terminal, with `claude`'s arguments. Lunafold can then stop and resume it when the session moves |
-| `lunafold claude --resume <sessionId>` | Opens a session in this terminal. If it runs on your server, Lunafold asks to switch it here |
-| `lunafold status` | Shows the hub connection, the mode, the sync state of each workspace, and held deletes. `--watch` prints it at each change |
-| `lunafold mode` | Prints the mode. `lunafold mode auto`, `lunafold mode laptop` or `lunafold mode cloud` sets it |
-| `lunafold sessions` | Lists your sessions: id, state, where each one runs (`laptop`, `cloud` or `none`), and title |
-| `lunafold bring-back <sessionId>` | Moves a session from your server to this computer when its reply ends. `--now` moves it at once |
-| `lunafold doctor` | Checks the setup of this computer, and prints a fix under each failed check. It exits with 1 on an error |
-| `lunafold version`, `lunafold help` | Prints the version, or the list of commands |
-
-A workspace is the folder that you linked. Its sync state can read `idle (0 up, 0 down)` while files still move, or
-while syncing is paused. To check a file, open it in the web app: it shows what your hub holds.
-
-## Sync and safety
-
-Lunafold syncs by itself: your files, your `CLAUDE.md` files, the conversation and Claude's context. These commands
-act on the files of your workspace.
-
-| Command | What it does |
-| --- | --- |
-| `lunafold sync flush` | Uploads every pending change now |
-| `lunafold sync pause`, `lunafold sync resume` | Stops syncing files here, then starts again. A restart of Lunafold's service also ends a pause, and nothing shows a pause |
-| `lunafold sync rescan` | Scans the folders again now |
-| `lunafold sync confirm <confirmationId>` | Applies a held delete, after you approve it with your passkey |
-| `lunafold sync reject <confirmationId>` | Drops a held delete, and the files come back |
-| `lunafold review` | Lists the changes a server made to protected files, and asks you to accept or reject each one |
-| `lunafold spaces allow-secret <workspace> <pattern>` | Lets files sync that look like secrets. `<pattern>` is one `.gitignore` line. It lists the matches and asks; `--yes` answers yes |
-
-- **A held delete** is a delete of more than 50 files, and of more than 30% of the workspace, within 10 minutes. Its
-  confirmation id is in `lunafold status`. Unanswered for 7 days, the delete is dropped, and the files come back.
-- **A workspace's id** is in `lunafold status`. Add it to `pause`, `resume` or `rescan` for that workspace only,
-  and use it or the workspace's name as `<workspace>`.
-- **Protected files,** such as `.claude/` and `.mcp.json`, can make tools run code. From a script, answer one change
-  with `lunafold review accept <namespace> <path>` or `lunafold review reject <namespace> <path>`. `<namespace>` and
-  `<path>` are the first two columns that `lunafold review` prints.
-
-## Your server and your machines
-
-| Command | What it does |
-| --- | --- |
-| `lunafold machine` | Shows your server: its state, the Claude Code version there, and today's API cost |
-| `lunafold devices` | Lists your machines: id, kind (`laptop` or `machine`), name, and `online`, `sleeping` or `offline` |
-| `lunafold devices revoke <deviceId>` | Ends a machine's access, after you approve it with your passkey |
-| `lunafold agent auth set --ssh user@host` | Sets Claude's sign-in on your server over SSH, and asks for the key. `--now` also restarts the server's container |
-
-`--now` needs Docker's Compose plugin on the server. Without `--now` or without Compose, the server uses the new key
-from its next restart. Add `--dir <dir>` when the server keeps `machine.env` outside `~/.lunafold`. To approve
-`lunafold devices revoke` or `lunafold sync confirm`, open the link it prints in the web app. Type the code it
-prints, and confirm with your passkey. That approval covers one command.
-
-## Setup, from your copy of the repository
-
-Today you run setup in your copy of the Lunafold repository. Keep `--dev "$PWD"` on every `init`: it builds
-`lunafold` from your copy. [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md) has every step.
-
-| Command | What it does |
-| --- | --- |
-| `node setup/dist/cli.js init --dev "$PWD"` | Sets up this computer, with `--folder <folder>` and `--machine none` or `--machine own`. Running it again is safe: it continues where it stopped |
-| `node setup/dist/cli.js init --dev "$PWD" --recover` | After you lost every passkey. Every earlier sign-in stops working, and your files stay |
-| `node setup/dist/cli.js init --dev "$PWD" --adapter` | Reinstalls only the adapter that runs Claude |
-| `node setup/dist/cli.js uninstall` | Removes Lunafold from this computer. `--purge` also removes the rest of `~/.lunafold` |
-| `node setup/dist/cli.js --help` | Lists every option, such as `--dry-run`, which changes nothing, and `--worker-name`, `--domain` and `--no-modify-path`. `--version` prints setup's version |
-
-## In the beta
-
-| Command | What it does |
-| --- | --- |
-| `npx lunafold init` | Installs Lunafold with one command |
-| `npx lunafold join <hub-address>` | Adds another computer. Your phone shows this command under Settings, "Add a computer" |
-| `lunafold add user@host` | Connects a server over SSH, with your SSH keys |
-| `lunafold machines` | Lists your machines with their name, CPU, memory, disk, GPU and state |
-| `lunafold use <name>` | Chooses a server, for one session or as the default |
-| `lunafold ports` | Lists the ports that Claude's programs listen on. `lunafold ports open 3000` opens one at `localhost:3000` on your computer |
-| `lunafold link` | Links one more folder, which can hold many projects |
-
-`lunafold doctor` also checks your server. You pause, stop and start a server too: see
-[Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md).
-
-## Details
-
-You rarely type these: setup, Lunafold's service and Claude Code's hooks run them.
-
-| Command | What it does |
-| --- | --- |
-| `lunafold daemon` | Lunafold's background service on your computer. It starts when you log in |
-| `lunafold daemon start` | Starts the service when it does not run. With `--quiet`, it prints only a failure |
-| `lunafold daemon stop` | Uploads pending changes and stops the service. Running sessions move, as when you close the lid |
-| `lunafold runner` | The service in your server's container. `lunafold runner health` prints `healthy`, or `unhealthy:` and why |
-| `lunafold hooks install` | Adds Lunafold's hooks to Claude Code's settings. `lunafold hooks uninstall` removes them |
-| `lunafold setup`, `lunafold tray` | Not available in a build from source |
-
-## Next
-
-- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): what to check when something does not work.
-- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): which commands an agent may run.
+- [Security](https://lunafold-snowy.vercel.app/docs/security.md): where your files and logins live, and who can read them.
 
 ---
 
@@ -2133,186 +446,255 @@ You rarely type these: setup, Lunafold's service and Claude Code's hooks run the
 
 Address: https://lunafold-snowy.vercel.app/docs/file-apps.md
 
-> **Status.** Works today in the early version. The beta keeps it as it is.
-
-Open a workspace in Finder or in a file app on your phone, as a network folder. A workspace is the folder that you
-linked, with your `CLAUDE.md` files in it.
-
-Your hub serves it over WebDAV, a standard way for file apps to open files on a server. The hub is the part of
-Lunafold in your own Cloudflare account. A file app signs in with an app password: a password for that one app.
+Open your linked folder, such as `~/dev`, in Finder or in a file app on your phone, like a network drive.
 
 ## Make an app password
 
 1. In the web app, open **More**, then **Connect a file app**.
-2. Add a new app password. Name it after the app, such as "iPhone Owlfiles".
-3. Turn on **Read only** if the app only reads files.
-4. Choose **Create**, and confirm with your passkey: your face, your fingerprint or your screen lock.
-5. Copy the password now. The web app shows it only once.
-
-Make one app password for each app, so that you can revoke one alone. Setup also offers to make one.
+2. Add an app password for one app, named after it, such as "iPhone Owlfiles". Turn on **Read only** if it only reads.
+3. Choose **Create**, confirm with your passkey, and copy the password. It's shown only once.
 
 ## Connect
 
-The web app shows these values beside the new password:
+Use three values: the server `https://<hub-address>/dav/`, the user name `lunafold`, and your app password.
 
-| Field | Value |
-| --- | --- |
-| Server | `https://<hub-address>/dav/`, with your hub's address |
-| User name | `lunafold` |
-| Password | The app password |
+- **Mac:** in Finder, choose **Go**, then **Connect to Server**, and type the server address.
+- **iPhone or iPad:** add a WebDAV server in Owlfiles, WebDAV Manager or FE File Explorer, then turn on its Files
+  integration. Other apps can then open and save your files in place. The Files app's own **Connect to Server**
+  speaks SMB, so it can't connect.
+- **Android or another computer:** Owlfiles or DAVx⁵ on Android, and rclone or Cyberduck anywhere.
 
-In Finder on a Mac:
+## Good to know
 
-1. Choose **Go**, then **Connect to Server**.
-2. Type the server address, then sign in with the user name and the app password.
-
-On a phone:
-
-1. Install a file app that speaks WebDAV, such as Owlfiles.
-2. In that app, add a WebDAV server with the three values.
-3. On an iPhone, turn on the app's Files integration. Other apps can then open and save your files in place.
-
-The iPhone Files app's own **Connect to Server** speaks SMB, not WebDAV, so it cannot open your workspace.
-
-## What is safe
-
-- An app password opens files only. It cannot read sessions, change the mode or change settings.
-- A change from a file app gets the same file history as any other change. A delete of many files at once waits
-  for your OK.
-- A save over a newer version becomes a conflict copy, so you keep both. Some apps save by writing a new file and
-  renaming it: such a save replaces the newer version, with no conflict copy. Get it back from the file's history.
-- An app password cannot change protected files, such as `.claude/`, `.git/config`, `.mcp.json` or `.vscode/`. It
-  cannot write a file that never syncs, such as `.env`.
-- Use `https://` only. An app password sent over plain `http://` is revoked at once.
+- Use `https://` only. An app password sent over `http://` is revoked right away.
+- An app password opens files only. It can't change protected files, such as `.claude/` or `.git/config`, or write
+  `.env` files.
+- Saving over a newer version keeps both, as a conflict copy. Apps that save by renaming a new file replace the newer
+  version instead: restore it from the file's history.
 - One upload is at most 8 MiB on Cloudflare's Workers Free plan, and 100 MB on Workers Paid.
-- To end an app's access, revoke its app password in the web app. The app loses access at once.
-
-## File apps
-
-Not every app in this table is tested with Lunafold yet.
-
-| Phone or computer | App | What you get |
-| --- | --- | --- |
-| iPhone, iPad | Owlfiles, WebDAV Manager, FE File Explorer | Your files in the Files app, so other apps open and save them in place |
-| iPhone, iPad | Documents (Readdle) | Browse and edit inside the app only |
-| Android | Owlfiles, DAVx⁵ | Other apps open and save. With DAVx⁵, an app cannot open a file for reading and writing at once |
-| Android | Solid Explorer | Browse and edit inside the app only |
-| Mac | Finder | Read and write |
-| Any computer | rclone, Cyberduck | Read and write |
+- To end an app's access right away, revoke its password in the web app.
 
 ## If an app shows error 1010
 
-Cloudflare can block some file apps on a `workers.dev` address, with error 1010. The fix is your own domain for
-the hub:
+Cloudflare can block some file apps on a `workers.dev` address. Your own domain fixes it:
 
-1. In setup, answer yes to "Serve Lunafold on a custom domain of yours instead of workers.dev?". The domain must
-   already be in your Cloudflare account.
-2. In Cloudflare, add a configuration rule to that domain that turns off Browser Integrity Check for paths that
-   start with `/dav/`. Setup prints a link to Cloudflare's guide.
-
-Choose the domain in your first setup. Setup cannot change the address of a hub that already runs, because your
-passkeys belong to it.
+1. In your first setup, answer yes to "Serve Lunafold on a custom domain of yours instead of workers.dev?". The
+   domain must already be in your Cloudflare account. Your passkeys belong to that address, so it can't change later.
+2. In Cloudflare, add a configuration rule that turns off Browser Integrity Check for paths that start with
+   `/dav/`. Setup prints a link to Cloudflare's guide.
 
 ## Next
 
-- [Follow Claude from your phone](https://lunafold-snowy.vercel.app/docs/access.md): the web app on your phone.
 - [Security](https://lunafold-snowy.vercel.app/docs/security.md): passkeys, app passwords and protected files.
 
 ---
 
-# Contribute
+# Security
 
-Address: https://lunafold-snowy.vercel.app/docs/development.md
+Address: https://lunafold-snowy.vercel.app/docs/security.md
 
-> **Status.** Works today in the early version: build and test on a Mac or on Linux. The beta adds release tests on
-> real computers.
+Your code and the agent's context stay in your own Cloudflare account and on your own machines. There's no Lunafold
+server and no Lunafold account. So whoever controls that account, or one of your machines, can read your files.
 
-To change Lunafold's code, clone the repository and run `make test`: it builds and tests every part on your machine.
+## How each part signs in
 
-## Build and test
+| Who | Signs in with | Until |
+| --- | --- | --- |
+| Your computer | Its own token, in the macOS Keychain | You revoke it |
+| Your server | Its own token, which only root can read | You revoke it |
+| You, in the web app | Your passkey | 7 days without use, and 30 days at most |
+| A file app | Its own app password | You delete that password |
 
-You need Go 1.27.5, Node.js 22.19 or later, `openssl`, and Docker for the server image's tests, plus `ssh` and
-`ssh-keygen` for the own-server test. On a Mac or on Linux:
+## On a server
 
-```sh
-# get the code, and go into your copy
-git clone https://github.com/hazemdawahi/lunafold.git && cd lunafold
-# build and test every part
-make test
-```
+- Lunafold runs in one container, `lunafold-machine`. It connects out to your hub, encrypted, and opens no port.
+- Claude runs as a normal user, not root. Your allowed commands and your hooks are copied from your computer.
+- A server also keeps the rules it has, so a rule you remove on your computer stays allowed there.
+- Claude's API key stays in plain text in `~/.lunafold/machine.env`, and never passes through your hub. Anyone who
+  can run Docker there can read it, and so can Claude. Connect only a server you trust.
+- Changes Claude makes there to protected files, such as `.mcp.json`, wait for `lunafold review` on your computer.
 
-`make test` installs each part's npm packages when they are missing. The web app's tests download Playwright's
-Chromium and WebKit. Each part also has its own target:
+## Know the risks
 
-| Command | What it builds and tests |
-| --- | --- |
-| `make contracts` | The Go and TypeScript types, the JSON Schemas and their examples |
-| `make app` | The `lunafold` program: format check, `go vet` for macOS and Linux, race tests, build |
-| `make router` | The hub: type check and tests |
-| `make web` | The web app: type check, unit tests, build, then browser tests |
-| `make providers` | The machine providers |
-| `make machine` | The server image and the installer `deploy/install.sh`, in Docker, with the own-server test below. `LUNAFOLD_TEST_OWN_SERVER=0` leaves that test out |
-| `make machine-server-test` | The own-server test alone, about five minutes: setup installs Lunafold over SSH on a Linux server in Docker, then updates and removes it |
-| `make setup` | The setup program |
-| `make e2e` | End to end: the real `lunafold` daemon and runner, a local hub, and a fake agent |
-| `make chaos` | The end to end stack with faults injected. About 17 minutes, and not part of `make test` |
-| `make binaries` | `lunafold` for Linux, and for macOS on a Mac, plus the fake agent |
-| `make image` | The server image `lunafold-machine:dev`, with the Linux build inside |
+- There's no sandbox: Claude runs with its user's rights and Claude Code's permission modes.
+- Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both.
+- Any program that runs as you can read your computer's token.
+- There's no outside audit yet. The rules are in [`contracts/auth.md`](https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md).
 
-## Tests stay on your machine
+## Lost a machine or a passkey
 
-- Apart from the own-server test, tests listen on 127.0.0.1 only, on fixed ports from 18510 to 18961.
-  [AGENTS.md](https://github.com/hazemdawahi/lunafold/blob/main/AGENTS.md) lists the ports and the variables that move them.
-- The own-server test uses ports the system picks and, on Linux, Docker's bridge address, which only your computer
-  reaches. It runs on Docker Desktop, or on a Linux Docker engine with the containerd image store. Elsewhere it
-  skips itself and says why.
-- Tests never touch a real account or your own Claude Code. They use fakes, temporary home folders, and a fake agent
-  in place of `claude`.
-- The tests cover one Mac and one server. They do not cover a second computer, real sleep, or the real Claude Code.
-
-CI runs every `make test` target, `make chaos` and `make docs-check` on each push and pull request. It runs the `app`
-tests on Linux and on macOS, and it uses no secrets.
-
-## Try your change
-
-[Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md) runs your build with your own accounts: setup then creates a real hub and
-its storage in your Cloudflare account. A `lunafold` that you run by hand uses your own `~/.lunafold`, Claude Code
-settings and Keychain. So give it a temporary `HOME`, as [AGENTS.md](https://github.com/hazemdawahi/lunafold/blob/main/AGENTS.md) shows.
-
-## Change the docs
-
-The guide is `docs/guide/*.md`. The website's docs, `llms.txt` and `llms-full.txt` are made from it: change the guide,
-never those files. Then build them and check them:
+Revoke a lost machine in the web app, under **Devices**. Or do it in a terminal, and approve with the link it prints:
 
 ```sh
-# build the website's docs from the guide
-make docs
-# check them; this writes nothing
-make docs-check
+# find the machine's id, then end its access
+lunafold devices
+lunafold devices revoke <deviceId>
 ```
 
-The check fails on a stale file, a broken link or a broken writing rule. The writing rules are in
-[AGENTS.md](https://github.com/hazemdawahi/lunafold/blob/main/AGENTS.md), under "Writing rules for docs".
-
-## Rules for changes
-
-1. **The plan decides what is built.** `docs/LAUNCH.md` holds the beta's feature list. The list is frozen, and a new
-   idea goes to the roadmap after launch.
-2. **The contract changes first.** A change that two parts share starts in `contracts/`, with its decision in
-   `contracts/DECISIONS.md`. Protocol v1 only grows.
-3. **One home for every number:** section 9 of `contracts/config.md`, mirrored in `app/internal/contract/defaults.go`.
-4. **Done means `make test` passes.** No test needs a real account, a real server or the real `claude`. Installs use
-   lockfiles, and GitHub Actions are pinned by commit.
-5. **The owner releases.** An agent commits, pushes or publishes only when the owner asks.
-
-[AGENTS.md](https://github.com/hazemdawahi/lunafold/blob/main/AGENTS.md) has the layout of the repository and every rule in full.
+Lost every passkey? Run setup again with `--recover`, as on [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md). It asks you to
+sign in to Cloudflare, then signs out every machine, browser and file app. Your files stay.
 
 ## In the beta
 
-- Release tests on a real Linux PC, and on a real Windows PC through WSL2.
-- A test of the whole `lunafold add` path over SSH, on a local Linux machine in Docker, on every change.
+A new computer joins only once you approve it on your phone.
 
 ## Next
 
-- [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): how the parts fit together.
-- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): how an agent helps a person use Lunafold.
+- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what leaves a machine, and what never does.
+
+---
+
+# What it costs
+
+Address: https://lunafold-snowy.vercel.app/docs/costs.md
+
+> **Status.** Works today in the early version. The beta adds stopping a server and a warning before 10 GB.
+
+Lunafold is free. You pay your server's provider, and Anthropic for Claude on a server. Cloudflare bills only past
+its free plan.
+
+## Cloudflare's free plan
+
+- Past its daily limits, sync waits until midnight UTC, and nothing is billed. The web app warns you first.
+- A first sync of about 100,000 files fits in one day. A bigger one continues the next day.
+- Storage is free up to 10 GB, then $0.015 per GB a month. From January 1, 2027, new pay-as-you-go
+  subscriptions pay $0.0185, and existing ones from March 15.
+- File history counts too: see the total on the web app's **Status** tab.
+- The Workers Paid plan costs at least $5 a month, and has no daily limits.
+- These are Cloudflare's prices as of December 2026. Check its pages for
+  [Workers](https://developers.cloudflare.com/workers/platform/limits/),
+  [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) and
+  [R2](https://developers.cloudflare.com/r2/pricing/).
+
+## The daily limit on API use
+
+By default, a server's sessions pause for the day after $25 of API use, as Claude Code reports it. The web app
+shows today's cost.
+
+- At the limit, a running reply finishes. Then the server's sessions pause until midnight UTC, or until you raise the
+  limit.
+- To change it, set **API spend** in the web app's settings: whole dollars up to 10,000, or 0 for no limit.
+
+## Your storage budget
+
+By default, the **Storage budget** in the web app's settings is 100 GiB. You get a warning at 80%. Past it, uploads
+from the web app, file apps and servers stop.
+
+## Next
+
+- [Add your machines (beta)](https://lunafold-snowy.vercel.app/docs/machines.md): stop a server you don't need.
+- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): what to check when a session is paused.
+
+---
+
+# Fix a problem
+
+Address: https://lunafold-snowy.vercel.app/docs/troubleshooting.md
+
+Run `lunafold doctor` first: it checks your Mac and prints a fix under each failed check. Shell can't find it? Open a
+new terminal, or use `~/.lunafold/bin/lunafold`.
+
+```sh
+lunafold doctor
+```
+
+## A session is paused
+
+The web app says why. Fix the cause, then tap **Retry**.
+
+| The web app says | Do this |
+| --- | --- |
+| "Laptop mode: waiting for your laptop to wake up." | Wake your Mac, or pick **Auto** under Where sessions run, on the web app's **Status** tab |
+| "No cloud machine is set up." | Pick **Laptop** under Where sessions run, on the web app's **Status** tab |
+| "Your own machine is not connected." | Check your server, as below |
+| "The runner has no Claude credential." or "Claude rejected the credential." | Run `lunafold agent auth set --ssh user@host --now` |
+| "Today's cloud budget is used up" | Wait until midnight UTC, or raise **API spend** in the web app's settings |
+| "The folder is too large for the cloud machine's disk." | Free space on the server: the folder may fill 40% of its free disk |
+
+To check your server, run `lunafold machine` on your Mac. If it's offline, look on the server, with `sudo` if needed:
+
+```sh
+docker ps --filter name=lunafold-machine
+docker logs --tail 100 lunafold-machine
+docker exec lunafold-machine lunafold runner health
+```
+
+## Nothing syncs
+
+Open the file in the web app: it shows what your hub holds. Then check `lunafold status`:
+
+- `error`: wait, as Lunafold retries. Past Cloudflare's free daily limit, sync waits until midnight UTC.
+- `root_missing`: your folder is missing or empty. Put it back before you run `lunafold sync rescan`, or the rescan
+  deletes its files.
+- `deletes held`: a big delete waits for your OK in the web app.
+- `idle`, but nothing moves: run `lunafold sync resume`, then `lunafold sync flush`.
+- In a company network that inspects connections: run `lunafold daemon stop`, then `lunafold daemon start`.
+
+## You can't sign in
+
+On a signed-in phone, choose **Get a setup link** under **Passkeys**. Lost every passkey? See [Security](https://lunafold-snowy.vercel.app/docs/security.md).
+
+## Report a bug
+
+Your Mac's log is `~/.lunafold/logs/daemon.log`. It holds no prompts or tokens, but read it before you share it.
+
+## Next
+
+- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): today's rules, and how to repair setup.
+
+---
+
+# Commands
+
+Address: https://lunafold-snowy.vercel.app/docs/cli.md
+
+Most days you need two commands: `lunafold claude` to start Claude, and `lunafold status` to see the sync.
+
+## Every day
+
+| Command | What it does |
+| --- | --- |
+| `lunafold claude` | Starts Claude Code here, with `claude`'s arguments. `--resume <sessionId>` opens a session |
+| `lunafold status` | Your hub, the mode, each workspace's sync and held deletes. `--watch` prints each change |
+| `lunafold sessions` | Your sessions: id, state, where each runs, and title |
+| `lunafold mode` | Prints the mode. `lunafold mode auto`, `lunafold mode laptop` or `lunafold mode cloud` sets it |
+| `lunafold bring-back <sessionId>` | Moves a session from your server to this Mac when its reply ends. `--now` moves it right away. Not in Cloud mode |
+| `lunafold doctor` | Checks this Mac, and prints a fix under each failed check |
+| `lunafold machine` | Your server's state, its Claude Code version and today's API cost |
+| `lunafold devices` | Your machines, with their ids and whether each is online |
+| `lunafold version`, `lunafold help` | The version, or every command |
+
+## Sync and access
+
+| Command | What it does |
+| --- | --- |
+| `lunafold sync flush`, `lunafold sync pause`, `lunafold sync resume`, `lunafold sync rescan` | Uploads now, stops or restarts file sync here, or scans the folder again |
+| `lunafold sync confirm <confirmationId>`, `lunafold sync reject <confirmationId>` | Applies or drops a held delete. A confirm prints a link: approve it with your passkey |
+| `lunafold review` | Asks you to accept or reject each change a server made to a protected file |
+| `lunafold spaces allow-secret <workspace> <pattern>` | Lets matching secret files sync to your computers. It asks first |
+| `lunafold devices revoke <deviceId>` | Ends a machine's access. It prints a link: approve it with your passkey |
+| `lunafold agent auth set --ssh user@host` | Asks for Claude's API key and writes it to your server. `--now` restarts its container |
+
+## In the beta
+
+| Command | What it does |
+| --- | --- |
+| `npx lunafold join <hub-address>` | Adds another computer. Your phone shows this line |
+| `lunafold add user@your-server` | Connects a server over SSH, with your SSH keys |
+| `lunafold machines` | Lists your machines with their CPU, memory, disk, GPU and state |
+| `lunafold use <name>` | Picks a machine, for one session or as the default |
+| `lunafold ports` | Lists a server's listening ports. `lunafold ports open 3000` opens one at `localhost:3000` |
+
+## Details
+
+For a script, add `--json` to `status`, `sessions`, `doctor`, `machine` or `version`. Exit codes: 0 when it works,
+1 when it fails, 2 on wrong usage. `lunafold claude` passes on Claude Code's own exit code.
+
+You rarely type these: `lunafold daemon start` and `lunafold daemon stop`, `lunafold runner health` on a server, and
+`lunafold hooks install` or `lunafold hooks uninstall`. `lunafold setup` and `lunafold tray` don't work in a build
+from source. Setup's own commands are on [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
+
+## Next
+
+- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): what to do when a check fails.
+- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): which commands an agent may run.

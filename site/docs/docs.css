@@ -43,7 +43,7 @@ html { scroll-padding-top: calc(var(--docs-top) + 28px); }
 
 /* The page */
 .docs-main { min-width: 0; }
-.docs-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 26px; margin-bottom: 30px; }
+.docs-tools { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--line); }
 .docs-tools a, .docs-copy {
   padding: 4px 0;
   border: 0;
@@ -132,12 +132,6 @@ html:not(.js) .docs-copy { display: none; }
   .docs-table td[data-label]::before { content: attr(data-label); display: block; color: var(--faint); font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
 }
 
-/* Previous and next page: each a plate with the page's title in the serif */
-.docs-pager { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 64px; padding-top: 28px; border-top: 1px solid var(--line); }
-.docs-pager a { display: grid; flex: 1 1 220px; gap: 8px; padding: 16px 18px 18px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-family: var(--serif); font-size: 1.5rem; line-height: 1.15; transition: border-color 0.15s ease, color 0.15s ease; }
-.docs-pager a:hover { border-color: rgba(242, 193, 78, 0.6); color: var(--gold); }
-.docs-pager a[rel="next"] { text-align: right; }
-
 /* Narrower: first without the list of headings, then with the list of pages folded under the header */
 @media (max-width: 1239px) {
   .docs { grid-template-columns: 216px minmax(0, 1fr); gap: 0 48px; }
@@ -155,7 +149,6 @@ html:not(.js) .docs-copy { display: none; }
   .docs-pages a { padding-block: 11px; font-size: 15px; }
   .docs-pages ul { margin-bottom: 14px; }
   html:not(.js) .docs-pages, html:not(.js) .docs-pages > nav { position: static; max-height: none; } /* no script: the open list lies in the page */
-  .docs-tools { justify-content: flex-start; gap: 6px 22px; margin-bottom: 22px; }
+  .docs-tools { gap: 6px 22px; margin-top: 44px; }
   .docs-article { font-size: 16px; }
-  .docs-pager a[rel="next"] { text-align: left; }
 }

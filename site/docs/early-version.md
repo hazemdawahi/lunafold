@@ -1,117 +1,60 @@
 # Try the early version
 
-> **Status.** Works today in the early version, on a Mac. The beta adds one command that replaces these steps.
+Run Lunafold today on one Mac, plus one server if you want, built from source. You need:
 
-Run today's early version on your Mac: you build it from source, and setup creates your hub and its storage in your
-own Cloudflare account. Your hub is the part of Lunafold that runs there. Until the beta, `npx lunafold` prints a
-notice and changes nothing.
+- macOS 13 or later, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.
+- A Cloudflare account with R2 turned on, and your phone.
+- For a server: Linux with Docker that your SSH user can run, or `sudo` without a password, and an Anthropic API
+  key. It has no GPU, and runs an image older than your build, untested with it. No real server has been tested yet.
 
-Today Lunafold runs on one Mac and, if you want, one server, connected during setup. That server gets no GPU access.
-It is tested only with a test server in Docker, not yet on a real one. The known gaps are on
-[Reliability and known gaps](https://lunafold-snowy.vercel.app/docs/reliability.md).
-
-## What you need
-
-- A Mac with macOS 13 or later, Apple silicon or Intel.
-- Node.js 22.19 or later, Claude Code 2.1.327 or later and signed in, and Go 1.27.5 for the build.
-- A Cloudflare account with R2, Cloudflare's file storage, turned on. Cloudflare may ask for a payment method.
-- Your phone, for your passkey: your face, your fingerprint or your screen lock.
-- For a handoff: a server, which is any Linux machine with Docker, and an Anthropic API key for Claude there.
-
-## Decide three things first
-
-Setup refuses to change them later.
-
-1. **The folder to link,** such as `~/dev/my-app`, not your home folder and not a folder in iCloud Drive. All of it
-   goes to your server, with your `CLAUDE.md` files and Claude's context. Sessions there pause when the folder is
-   larger than 40% of the server's free disk.
-2. **A server or not.** Setup connects a server only on its first run. With one, the default mode Auto moves a
-   running session to your server while your Mac sleeps. Without one, sessions pause while your Mac sleeps.
-3. **Your hub's address.** Without your own domain, your hub gets a `workers.dev` address. Some file apps need your
-   own domain: see [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md).
-
-## 1. Build it
+## Build and set up
 
 ```sh
-# get the code, and go into your copy
 git clone https://github.com/hazemdawahi/lunafold.git && cd lunafold
-# build the web app
 make web-build
-# install the hub's packages
-cd router && npm ci
-# build the hub with setup's version, 0.1.0
-./node_modules/.bin/wrangler deploy --dry-run --outdir dist \
-  --define 'LUNAFOLD_ROUTER_VERSION:"0.1.0"'
-# install the setup program's packages
+# build the hub; --dry-run uploads nothing
+cd router && npm ci && ./node_modules/.bin/wrangler deploy --dry-run \
+  --outdir dist --define 'LUNAFOLD_ROUTER_VERSION:"0.1.0"'
 cd ../setup && npm ci --ignore-scripts
-# build setup, then go back to the root of your copy
 npm run build && npm run package-assets && cd ..
-```
-
-`--dry-run` uploads nothing. 0.1.0 is the version in `setup/package.json`. With another version, setup stops with
-`router_version_mismatch`. Keep this copy of the repository: you run setup and uninstall from it.
-
-## 2. Run setup
-
-Run one of these two commands from the root of your copy.
-
-```sh
-# early version: no server
-node setup/dist/cli.js init --dev "$PWD" \
-  --folder <folder> --machine none
-```
-
-```sh
-# early version: with a server, over SSH
-node setup/dist/cli.js init --dev "$PWD" \
-  --folder <folder> --machine own \
+# set up without a server
+node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
+# or with one, over SSH; without SSH, use --own-one-liner instead of --own-host
+node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app \
   --own-host user@host --image <ref>
 ```
 
-| In the command | What it means |
-| --- | --- |
-| `--dev "$PWD"` | Builds the `lunafold` command from your copy, with Go. Keep it on every run |
-| `<folder>` | The folder to link, such as `~/dev/my-app`. Always pass it: without it, setup offers your copy of Lunafold |
-| `user@host` | Your server's SSH address, such as `root@203.0.113.7`, or an alias from `~/.ssh/config`. Setup uses your SSH keys |
-| `<ref>` | The server image. Copy `image.reference` from `release-digests.json` in the newest release at `github.com/hazemdawahi/lunafold/releases` |
-| `--own-one-liner` | Replaces `--own-host user@host` when your Mac cannot reach the server over SSH: see [Connect a server](https://lunafold-snowy.vercel.app/docs/machines.md) |
+- Pick a folder such as `~/dev/my-app`, not your home folder or iCloud Drive. Setup can't change the folder, the
+  server or your hub's address later.
+- `<ref>` is `image.reference` in `release-digests.json`, from the newest GitHub release.
+- For the server's sign-in, choose "With an Anthropic API key". Then scan the QR code with your phone.
+- If setup stops, run the same command again. Then, in a new terminal, run `lunafold doctor` to check it all.
 
-No image is built from `main` yet, so the release's image holds older code than your build. No test has tried the
-two together yet. Running setup again is safe: run the same command, and setup continues where it stopped.
+## How it works today
 
-## 3. Answer setup's questions
+- Start Claude with `lunafold claude` in your folder, so its session can move.
+- Auto, the default mode, moves a running session to your server when your Mac sleeps. An idle one stays on your Mac.
+- Back at your Mac, tap **Switch to laptop** in the web app to bring the session back.
+- `lunafold mode laptop` keeps sessions on your Mac, and `lunafold mode cloud` keeps them on your server.
+- Commit on one machine at a time. Delete a folder only while no other machine changes files in it.
+- Before you rely on a file, check it in the web app. `lunafold status` can say `idle` while files still move.
+- Keep folders Lunafold can't read out of your folder: they make its scans fail, while status still says `idle`.
+- After a network cut of over 45 seconds in a session, hand edits become conflict copies and deleted files come back.
+- Updating Lunafold on your server loses the files it hadn't uploaded yet.
 
-| Setup asks | Your answer |
-| --- | --- |
-| "Name for this space" | Enter keeps the folder's name. The web app shows it |
-| "Which Cloudflare Workers plan does your account have?" | Your account's plan: Free, the default, or Paid. Then sign in, in the browser that opens |
-| "Have you set the Cloudflare spending limits?" | Asked on the Paid plan only. Set them where setup shows, then answer yes |
-| "Serve Lunafold on a custom domain ...?" | Enter, for no: your hub gets a `workers.dev` address. Answer yes only with a domain already in your Cloudflare account |
-| "workers.dev subdomain" | Asked when your account has no `workers.dev` subdomain yet. Enter keeps the suggested name, which becomes part of your hub's address |
-| "How should the cloud machine sign in to Claude?" | Asked for a server over SSH only. Choose "With an Anthropic API key", not the default, then paste the key |
-| A QR code, then "Open the link on this Mac instead?" | Enter, for no. Scan the code with your phone, make your passkey, then answer yes to "Is this you?" |
-| "Create an app password ...?" | Enter, for no. An app password lets a file app open your folder |
-| "Stay signed in to Cloudflare ...?" | Enter. If setup signed you in, Enter signs you out: any program that runs as you could use that sign-in |
-
-The cloud machine is your server. The QR code's link works once, for 10 minutes.
-
-## 4. Check it
+## Repair or remove
 
 ```sh
-# in a new terminal: check this Mac
-lunafold doctor
-# see your hub and your workspace
-lunafold status
+# lost every passkey, or doctor fails keychain
+node setup/dist/cli.js init --dev "$PWD" --recover
+# doctor fails adapter
+node setup/dist/cli.js init --dev "$PWD" --adapter
+# remove it from this Mac; --purge also deletes ~/.lunafold
+node setup/dist/cli.js uninstall
 ```
 
-A new terminal finds `lunafold`, because setup added it to your shell's `PATH`. Then `lunafold doctor` prints a fix
-under each failed check, and `lunafold status` shows `router: connected` when your Mac reaches your hub. Here
-`router` is the command's word for your hub. A build from source prints `lunafold 0.0.0-dev` as its version.
-
-On your phone, open your hub's address, which setup printed at the end, and sign in with your passkey. Then, in a
-terminal in your linked folder, start Claude with `lunafold claude`, so that a handoff can move the session.
+Check first that your last change synced. Uninstall then prints the commands that remove your server and your hub.
 
 ## Next
 
-- [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md): your first handoff, step by step.
-- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): what to check when a step fails.
+- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): when a step or a session fails.

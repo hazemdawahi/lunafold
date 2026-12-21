@@ -83,7 +83,7 @@ with real accounts (step 7). 0.1.3 was to be the first version there. The steps 
 still be published by hand this way.
 
 1. README.md's setup command names the version to tag (`npx lunafold@0.1.3 init`). The pre-release text in README.md,
-   docs/guide/setup.md and docs/guide/development.md is already replaced.
+   AGENTS.md, site/index.html, tools/docs/llms-head.md and docs/guide/ is already replaced.
 2. CI is green on the commit to tag, and its message has no `[skip ci]` (release.yml would not start).
 3. Tag it and push the tag: `git tag v0.1.3 <commit>`, then `git push origin v0.1.3`.
 4. Wait for the release run (Actions → release) to finish, then go on to step 8 without a break: until the publish,
