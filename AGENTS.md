@@ -4,8 +4,8 @@ Lunafold keeps a developer's Claude Code folder, conversation and context in syn
 servers and phone, and moves a running session between them. The repository holds one Go program (`lunafold`: the
 daemon on a computer, the runner on a server, and the command line), the hub (a Cloudflare Worker in the user's own
 account, which serves the web app), the setup program (the npm package `lunafold`) and the server image. The code on
-`main` is an early version for Macs (0.1.3, built from source), and `docs/LAUNCH.md` is the plan for the public beta
-of early 2027. Until then the package on npm (0.0.1) only holds the name: its command prints a notice and changes
+`main` is an early version for Macs (0.1.3, built from source), and the owner's plan for the public beta of early
+2027 is private: it lives only on the owner's computer, never in this repository. Until then the package on npm (0.0.1) only holds the name: its command prints a notice and changes
 nothing. This file is for an agent that changes the repository. To help a person use Lunafold, read
 `docs/guide/for-coding-agents.md` instead.
 
@@ -20,7 +20,7 @@ nothing. This file is for an agent that changes the repository. To help a person
 | `setup/` | The npm package `lunafold`: `init` and `uninstall` |
 | `contracts/` | The specification: one Markdown file per topic, `schema/`, `examples/`, `ts/` and `DECISIONS.md` |
 | `e2e/` | The end to end harness (`src/`, `test/`) and the chaos suite (`chaos/`) |
-| `docs/` | `LAUNCH.md` (the plan), `guide/` (the user docs), `DESIGN.md`, and reports in `build/`, `integration/`, `chaos/` |
+| `docs/` | `guide/` (the user docs), `DESIGN.md`, and reports in `build/`, `integration/`, `chaos/` |
 | `site/` | The website: plain static files, deployed as they are. Its docs are generated |
 | `tools/docs/` | The script that builds the website's docs from `docs/guide/` |
 
@@ -141,7 +141,7 @@ may read English as a second language. A coding agent reads the Markdown alone.
   a tap such as "Move to build-box" moves it. A Windows PC works natively or through WSL2 (item 28 of the plan): say "a
   Windows PC", and name WSL2 only where a step differs. Claude Code is the only agent named. One thing, one name,
   everywhere.
-- **Facts** come only from the code, `contracts/` and `docs/LAUNCH.md`: never invent a command, a flag, a number or
+- **Facts** come only from the code, `contracts/` and the owner's plan: never invent a command, a flag, a number or
   a limit. The guide, `README.md` and the site agree. Where syncing comes up, say once that `CLAUDE.md` files and
   Claude's conversations sync too: to a reader, "context" is the context window.
 - **A guide page** is one task in 20 to 45 lines, 60 at most. Its first sentence says what the reader gets, never
@@ -155,7 +155,7 @@ may read English as a second language. A coding agent reads the Markdown alone.
 - **Never** an em dash, an emoji, "self-hosted", "GPU server", "experimental", Fly or Fly.io, or a picture of the web
   app. Never edit a generated file: change `docs/guide/` or `tools/docs/`, then run `make docs`.
 
-**The beta.** `README.md`, the website and the guide describe the public beta of `docs/LAUNCH.md`, and only
+**The beta.** `README.md`, the website and the guide describe the public beta of the owner's plan, and only
 `early-version.md` describes today. Each place says so once. No "(beta)", status line, `# beta:` comment or badge
 repeats it.
 

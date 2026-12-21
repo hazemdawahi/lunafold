@@ -34,7 +34,7 @@ Until the public beta in early 2027, `npx lunafold` only prints a notice.
 
 You choose where each session runs, and one tap moves it. Nothing moves by itself.
 
-<!-- Demo video (docs/PLAN.md "Launch"): put its https://github.com/user-attachments/assets/<id> link on its own line
+<!-- Demo video: put its https://github.com/user-attachments/assets/<id> link on its own line
 here, and under it:
 <p align="center"><sub><a href="https://github.com/user-attachments/assets/<id>">Watch the demo</a>: start a session on the machine you pick, then continue on another one.</sub></p>
 -->

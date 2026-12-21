@@ -3,7 +3,7 @@
 The shared interfaces of Lunafold, protocol v1. Eight builders implement them in parallel without talking to each
 other: A1 sync, A2 state + Claude adapter + fake ACP agent, A3 runtime, B1 router, B2 web page, B3 WebDAV endpoint,
 C1 machine image + providers + deploy, C2 setup. The schema agent turns these files into JSON Schemas, examples and
-Go/TypeScript types. Scope comes from docs/PLAN.md; decisions and deviations are in DECISIONS.md.
+Go/TypeScript types. Scope comes from the owner's plan, which is private; decisions and deviations are in DECISIONS.md.
 
 ## 1. Index
 

@@ -1,7 +1,7 @@
 # Decisions and deviations
 
 Each decision has an id that other files cite (`D-n`), the rule, the reason and the sources. **Deviation** names the
-earlier text a decision overrides. Precedence: docs/PLAN.md sets scope; docs/DESIGN.md §16 decisions are followed;
+earlier text a decision overrides. Precedence: the owner's plan (private) sets scope; docs/DESIGN.md §16 decisions are followed;
 elsewhere research (docs/research/*.md, retrieved 2026-12-16) beats the brief. "research x.md" means
 docs/research/x.md.
 

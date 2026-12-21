@@ -3,7 +3,7 @@
 Written by the orchestrator on 2026-12-16, before research. The contracts phase turns this into `contracts/`.
 Items marked **VERIFY** must be checked against primary sources (results go in `docs/research/`). Where research
 contradicts this brief, research wins and the change is recorded in `contracts/DECISIONS.md`.
-Scope comes from `docs/PLAN.md`; nothing here may drop a plan item.
+Scope comes from the owner's plan, which is private; nothing here may drop a plan item.
 Updated 2026-12-16 after the owner's plan change ("Access everywhere": WebDAV with per-device app passwords, in-browser
 editing, open in app, setup step 7): see §1, §2, §4, §9, §9a and §11–§15.
 
@@ -56,7 +56,7 @@ editing, open in app, setup step 7): see §1, §2, §4, §9, §9a and §11–§1
 ## 2. Components and repo layout
 
 ```
-docs/          PLAN.md, DESIGN.md, research/, reviews/
+docs/          DESIGN.md, research/, reviews/
 contracts/     specs (md), schema/ (JSON Schema 2020-12), examples/, ts/ (TS types + conformance tests)
 app/           Go module github.com/hazemdawahi/lunafold/app — one binary `lunafold`:
                laptop daemon + CLI + tray + cloud runner
