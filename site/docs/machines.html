@@ -4,12 +4,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Add your machines (beta) | Lunafold docs</title>
-  <meta name="description" content="Add another computer with one line from your phone, and a server with one command.">
+  <title>Add your machines | Lunafold docs</title>
+  <meta name="description" content="Add a computer or a server any time after setup, with one line from your phone.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
-  <meta property="og:title" content="Add your machines (beta) | Lunafold docs">
-  <meta property="og:description" content="Add another computer with one line from your phone, and a server with one command.">
+  <meta property="og:title" content="Add your machines | Lunafold docs">
+  <meta property="og:description" content="Add a computer or a server any time after setup, with one line from your phone.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/machines">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/machines">
@@ -58,7 +58,7 @@
   <main class="band">
     <div class="wrap docs">
       <details class="docs-pages" id="docs-pages" open>
-        <summary><span class="docs-label">Docs</span> Add your machines (beta)</summary>
+        <summary><span class="docs-label">Docs</span> Add your machines</summary>
         <nav aria-label="All pages">
           <ul>
             <li><a href="/docs">Lunafold docs</a></li>
@@ -66,12 +66,12 @@
           <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
-            <li><a href="/docs/setup">Set up (beta)</a></li>
+            <li><a href="/docs/setup">Set up</a></li>
             <li><a href="/docs/early-version">Try the early version</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/machines" aria-current="page">Add your machines (beta)</a></li>
+            <li><a href="/docs/machines" aria-current="page">Add your machines</a></li>
             <li><a href="/docs/sessions">Sessions</a></li>
             <li><a href="/docs/what-syncs">What syncs</a></li>
             <li><a href="/docs/file-apps">Open files in a file app</a></li>
@@ -93,59 +93,57 @@
 
       <div class="docs-main">
         <article class="docs-article" id="docs-content" tabindex="-1">
-<h1 id="add-your-machines-beta">Add your machines (beta)</h1>
-<blockquote>
-<p><strong>Status.</strong> Planned for the beta, early 2027. Today: <a href="/docs/early-version">the early version</a>.</p>
-</blockquote>
-<p>Add another computer with one line from your phone, and a server with one command.</p>
+<h1 id="add-your-machines">Add your machines</h1>
+<p class="docs-beta">This guide is for the public beta, coming in early 2027. Today, <a href="/docs/early-version">try the early version</a>.</p>
+<p>Add a computer or a server any time after setup, with one line from your phone.</p>
 <h2 id="another-computer">Another computer <a class="docs-anchor" href="#another-computer" aria-label="Link to this heading">#</a></h2>
 <ol>
-<li>On your phone, choose <strong>Add a computer</strong>, and copy the line it shows.</li>
-<li>On the new computer, with Node.js and Claude Code signed in, run that line:<div class="docs-code">
+<li>On your phone, choose <strong>Add machine</strong>. It shows one line.</li>
+<li>On the new computer, install Node.js 22.19 or later, sign in to Claude Code, and type that line:<div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># beta: add this computer
-npx lunafold join lunafold-abc123.you.workers.dev
+<pre tabindex="0"><code class="language-sh">npx lunafold join lunafold-abc123.you.workers.dev
 </code></pre>
 </div>
 </li>
-<li>Type the code it prints on your phone.</li>
+<li>On your phone, type the code it prints, and confirm with your face, fingerprint or screen lock.</li>
 </ol>
-<p>Your folder downloads with your <code>CLAUDE.md</code> files and the agent&#39;s context, then stays in sync. On a Windows PC,
-keep your folder in the WSL file system.</p>
+<p>Your folder downloads with your <code>CLAUDE.md</code> files and Claude&#39;s conversations, then stays in sync. In WSL2, keep it in
+the WSL file system, not under <code>/mnt/c</code>.</p>
 <h2 id="a-server">A server <a class="docs-anchor" href="#a-server" aria-label="Link to this heading">#</a></h2>
-<p>Any Linux machine with Docker works, at any provider or at home, on x86 or ARM. Add it from your computer:</p>
+<p>Any Linux machine with Docker works, at any provider or at home, on x86 or ARM. Choose <strong>Add machine</strong> on your phone,
+run its line on the server, then tap yes when your phone asks <strong>Is this your server?</strong> The line needs <code>curl</code>, and also
+works as the startup script of a new server.</p>
+<p>Or add it from your computer, with your SSH keys:</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># beta: add a server with your SSH keys and an Anthropic API key
-lunafold add user@your-server
+<pre tabindex="0"><code class="language-sh">lunafold add user@your-server
 </code></pre>
 </div>
 <ul>
-<li><strong>No SSH?</strong> Lunafold gives you one line to paste on the server, or to use as its startup script. It needs <code>curl</code>.</li>
-<li><strong>Docker:</strong> your SSH user can run Docker, or use <code>sudo</code> without a password. On Debian and Ubuntu, Lunafold offers
-to install it.</li>
-<li><strong>A GPU?</strong> An NVIDIA card with its driver is enough: Lunafold sets up NVIDIA&#39;s Container Toolkit. A RunPod pod
-won&#39;t work, since it has no Docker of its own.</li>
+<li><strong>Claude there</strong> needs an Anthropic API key, for now. Type it when Lunafold asks, or set it later from your computer
+with <code class="docs-wrap">lunafold agent auth set <span>--ssh</span> user@your-server</code>. It never passes through your hub.</li>
+<li><strong>Docker:</strong> the user you connect as must be able to run it, or to use <code>sudo</code> without a password. On Debian and
+Ubuntu, Lunafold offers to install it.</li>
+<li><strong>A GPU?</strong> An NVIDIA card with its driver is enough: Lunafold sets up the Container Toolkit. RunPod pods won&#39;t work.</li>
 <li><strong>Size:</strong> 2 CPUs and 4 GB of memory for most projects, 8 CPUs and 16 GB for big builds.</li>
 </ul>
 <h2 id="stop-and-start-a-server">Stop and start a server <a class="docs-anchor" href="#stop-and-start-a-server" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>Stop</strong> syncs everything, moves your sessions away, then powers the server off.</li>
-<li><strong>Start</strong> is one button. One of your machines that is on starts the server with your provider&#39;s tool, such as
-<code>aws</code>, so sign in to that tool.</li>
-<li><strong>At home,</strong> one of your computers wakes the server over your network.</li>
-<li><strong>All off?</strong> On AWS or Google Cloud, your phone can start the server with a key that can only start and stop it.</li>
+<li><strong>Stop</strong> syncs everything, then powers the server off. Its sessions wait until you start it again or move them.</li>
+<li><strong>Start</strong> is one button. Another of your machines runs your provider&#39;s tool, such as <code>aws</code>, so stay signed in to it
+there. At home, one of your computers wakes the server over your network.</li>
+<li><strong>Every machine off?</strong> On AWS or Google Cloud, your phone can start it with a key that can only start and stop it.</li>
 <li><strong>Stop when idle</strong> is off by default. It stops a server where nothing has run for a time you choose.</li>
 <li><strong>The bill:</strong> AWS and Google Cloud stop billing a stopped server&#39;s computing time. Hetzner and DigitalOcean bill
-until you delete it.</li>
-<li><strong>Never by itself:</strong> Lunafold never creates, resizes or deletes a server.</li>
+until you delete it. Lunafold never creates, resizes or deletes a server.</li>
 </ul>
 <h2 id="open-an-app-that-runs-on-a-server">Open an app that runs on a server <a class="docs-anchor" href="#open-an-app-that-runs-on-a-server" aria-label="Link to this heading">#</a></h2>
+<p>Only you can open it, and the server opens no port to the internet:</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># beta: list the ports that programs listen on
+<pre tabindex="0"><code class="language-sh"># list the ports that programs listen on
 lunafold ports
-# open port 3000 at localhost:3000, for you only
+# open port 3000 at localhost:3000
 lunafold ports open 3000
 </code></pre>
 </div>

@@ -1,58 +1,57 @@
 # Sessions
 
-> **Status.** Works today in the early version. The beta adds picking the machine, projects and parallel sessions.
-
-Start a session, follow it from your phone, and continue it on another machine.
+Start a session, move it to another machine with a tap, and follow it from your phone.
 
 ## Start a session
 
-In a folder you linked, start Claude Code like this, or choose **New session** on your phone:
+On your phone, choose **New session**, then pick the project, agent, model and machine. Or start Claude Code in a
+terminal, in your linked folder:
 
 ```sh
 # takes the same arguments as claude
 lunafold claude
 ```
 
-Today a mode picks the machine: see [Try the early version](early-version.md).
-
-## Follow it from your phone
-
-Open your hub's address, sign in with your passkey, and add it to your Home Screen.
-
-- Read the chat, send prompts, answer the agent, and allow or deny its tool calls.
-- While the session is open in a terminal, type there: prompts from your phone wait until you close it.
-- On another phone, sign in with a setup link from **Passkeys**.
-
-## Pick the machine (beta)
-
-Pick the project, agent, model and machine as you start. To move a session, tap its machine at the top.
-
-- The session stays on its machine until you pick another.
-- A move waits for the agent's current step to end, then syncs everything, unless you choose right away.
-- To keep working with your laptop closed, start the session on a server.
-- If your laptop sleeps with a session on it, the session waits. Your phone offers to continue it on a server.
+A terminal can also pick the machine for new sessions, by its name:
 
 ```sh
-# beta: pick a machine by its name
+# new sessions start on build-box
 lunafold use build-box
 ```
 
-## Projects and parallel sessions (beta)
+## Move it with a tap
 
-- Lunafold finds every git repository in your linked folder, and every folder where a session ran.
-- A session started outside your folder asks once to add it.
+Tap the machine at the top of the session, then **Move to build-box**, or any other machine.
+
+- Nothing moves by itself.
+- A move waits for the agent's current step to end, then syncs and moves. You can also move right away.
+- To keep Claude working with your laptop closed, move the session to a server first, or start it there.
+- If your laptop sleeps with a session on it, the session waits. Your phone offers to continue it on a server, with
+  one tap.
+
+## Follow it from your phone
+
+Open the web app at your hub's address, sign in with your face, fingerprint or screen lock, and add it to your Home
+Screen.
+
+- Send prompts, answer the agent, and allow or deny its tool calls.
+- While the session is open in a terminal, type there: your phone can't send prompts until you close it.
+- To add another phone, choose **Get a setup link** in the web app's settings, and open that link on the phone.
+
+## Projects and parallel sessions
+
+- Every git repository in your linked folder is a project, and so is every folder where a session ran.
+- A session started outside your folder asks once whether to add it.
 - A server gets only the projects you use there, and Claude sets each one up.
 - Several sessions can work on one project together. Each extra one works in its own copy and git branch.
 - Lunafold runs the project's checks, shows you the changes, and merges after your OK.
 
 ## Details
 
-Change these two timers in the web app's settings:
-
-- **Wait for an answer**, 1 hour: then the agent's open question is cancelled, and the session waits for your prompt.
-- **Longest cloud turn**, 4 hours: then a reply on a server is cancelled.
+Claude's question waits 1 hour for your answer. After that it's cancelled, and the session waits for your prompt. A
+reply on a server can run for 4 hours. Change both times in the web app's settings.
 
 ## Next
 
-- [Add your machines (beta)](machines.md): a server keeps working while your laptop sleeps.
+- [Add your machines](machines.md): a server keeps working while your laptop sleeps.
 - [What syncs](what-syncs.md): what each machine gets.

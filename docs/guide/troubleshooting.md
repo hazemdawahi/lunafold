@@ -1,7 +1,7 @@
 # Fix a problem
 
-Run `lunafold doctor` first: it checks your Mac and prints a fix under each failed check. Shell can't find it? Open a
-new terminal, or use `~/.lunafold/bin/lunafold`.
+Run `lunafold doctor` first: it checks your computer and prints a fix under each failed check. Shell can't find it?
+Open a new terminal, or use `~/.lunafold/bin/lunafold`.
 
 ```sh
 lunafold doctor
@@ -13,14 +13,13 @@ The web app says why. Fix the cause, then tap **Retry**.
 
 | The web app says | Do this |
 | --- | --- |
-| "Laptop mode: waiting for your laptop to wake up." | Wake your Mac, or pick **Auto** under Where sessions run, on the web app's **Status** tab |
-| "No cloud machine is set up." | Pick **Laptop** under Where sessions run, on the web app's **Status** tab |
 | "Your own machine is not connected." | Check your server, as below |
 | "The runner has no Claude credential." or "Claude rejected the credential." | Run `lunafold agent auth set --ssh user@host --now` |
 | "Today's cloud budget is used up" | Wait until midnight UTC, or raise **API spend** in the web app's settings |
-| "The folder is too large for the cloud machine's disk." | Free space on the server: the folder may fill 40% of its free disk |
+| "The folder is too large for the cloud machine's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |
 
-To check your server, run `lunafold machine` on your Mac. If it's offline, look on the server, with `sudo` if needed:
+To check your server, run `lunafold machine` on your computer. If it's offline, look on the server, with `sudo` if
+needed:
 
 ```sh
 docker ps --filter name=lunafold-machine
@@ -37,16 +36,19 @@ Open the file in the web app: it shows what your hub holds. Then check `lunafold
   deletes its files.
 - `deletes held`: a big delete waits for your OK in the web app.
 - `idle`, but nothing moves: run `lunafold sync resume`, then `lunafold sync flush`.
-- In a company network that inspects connections: run `lunafold daemon stop`, then `lunafold daemon start`.
+- On a company network, restart Lunafold: run `lunafold daemon stop`, then `lunafold daemon start`. Some of these
+  networks inspect connections, and that can stop the sync.
 
 ## You can't sign in
 
-On a signed-in phone, choose **Get a setup link** under **Passkeys**. Lost every passkey? See [Security](security.md).
+On a phone that's signed in, choose **Get a setup link** in the web app's settings, and open the link on the other
+one. Can't sign in anywhere? See [Security](security.md).
 
 ## Report a bug
 
-Your Mac's log is `~/.lunafold/logs/daemon.log`. It holds no prompts or tokens, but read it before you share it.
+Your computer's log is `~/.lunafold/logs/daemon.log`. It holds no prompts or tokens, but read it before you share it.
 
 ## Next
 
-- [Try the early version](early-version.md): today's rules, and how to repair setup.
+- [Security](security.md): get back in, or end a lost machine's access.
+- [Commands](cli.md): every command and what it does.

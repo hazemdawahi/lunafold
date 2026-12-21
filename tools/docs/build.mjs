@@ -5,12 +5,14 @@
 //   node tools/docs/build.mjs --check   writes nothing and exits 1 when a generated file is stale, a link does not
 //                                       resolve, a page has no Markdown copy, or a page breaks a writing rule
 //
-// The writing rules the script knows (AGENTS.md has all of them): a planned page ends its title with "(beta)" and
-// has a status line "Planned for the beta" right under it, and any other status line starts with "Works today"; a
-// first sentence about the reader, not about the page; at most MAX_SENTENCE_WORDS words a sentence, MAX_CELL_WORDS a
-// table cell, MAX_PAGE_LINES lines a page and MAX_CODE_CHARS characters a code line; a language on every code block,
-// and "# beta" on the first line of a code block in a planned part; "## Next" with one or two links at the end; no
-// em dash, no banned word, no emoji. A page that works today needs no status line, and no page has a minimum length.
+// The guide describes the public beta, and only early-version.md describes today. The build says so once a page: it
+// puts BETA_LINE under the title of every page but that one, in the HTML and in the Markdown copy.
+//
+// The writing rules the script knows (AGENTS.md has all of them): no page marks the beta itself, with "(beta)", a
+// status line or a "# beta" comment, and only the page about today uses the word; a first sentence about the reader,
+// not about the page; at most MAX_SENTENCE_WORDS words a sentence, MAX_CELL_WORDS a table cell, MAX_PAGE_LINES lines a
+// page and MAX_CODE_CHARS characters a code line; a language on every code block; "## Next" with one or two links at
+// the end of every page but the map; no em dash, no banned word, no emoji. No page has a minimum length.
 // A build with a problem still writes the files, so that the pages can be looked at, and exits 1 as the check does.
 //
 // Every docs/guide/<name>.md becomes site/docs/<name>.html, which the host serves at /docs/<name> (site/vercel.json
@@ -44,15 +46,15 @@ const EMOJI = new RegExp(`\\p{Emoji_Presentation}|${String.fromCharCode(0xfe0f)}
 const MAX_PAGE_LINES = 60; // most pages need 20 to 45 lines; there is no minimum
 const MAX_CODE_CHARS = 80; // a code block shows about 84 characters on a wide screen; a longer line is cut
 // Lengths a reader of English as a second language takes in at once. A piece of inline code counts as one word.
-const MAX_STATUS_WORDS = 25; // after "Status."
 const MAX_SENTENCE_WORDS = 25; // most stay under 15
 const MAX_CELL_WORDS = 25;
-// The two forms of a status line, as the check suggests them.
-const STATUS_FORMS = '"> **Status.** Works today in the early version. The beta adds <a few words>." or ' +
-  '"> **Status.** Planned for the beta, early 2027. Today: <the way today>."';
-const STATUS_START = /^(?:works today|planned for the beta)\b/i;
-// A heading of a planned part of a page: "In the beta", or a heading that ends with "(beta)".
-const BETA_HEADING = /^in the beta\b|\(beta\)$/i;
+// The one line about the beta, and the page about today, which goes without it.
+const BETA_LINE = 'This guide is for the public beta, coming in early 2027. Today, [try the early version](early-version.md).';
+const TODAY_PAGE = 'early-version';
+// The page that may use the word: the one about today. The others call it "planned" where they must tell them apart.
+const MAY_SAY_BETA = [TODAY_PAGE];
+// What no page carries: "(beta)", a "# beta" comment, or a line that starts with "Status." or "**Status:**".
+const BETA_MARK = /\(beta\)|^\s*(?:#|\/\/)\s*beta\b|^\s*(?:>\s*)?(?:\*\*)?status(?:\*\*)?[.:]/i;
 
 const args = process.argv.slice(2);
 const check = args.includes('--check');
@@ -158,20 +160,15 @@ const sentence = (text) => /^.*?[.?!](?=\s+["'`(]?[A-Z]|$)/.exec(text)?.[0] ?? t
 
 // ---------------------------------------------------------------------------------------------- The pages
 
-// Reads what the site needs to know about a page: its title, whether it has a status line, what it answers.
+// Reads what the site needs to know about a page: its title and what it answers.
 function describe(page) {
   page.tokens = lexer.lexer(page.source);
   const blocks = page.tokens.filter((token) => token.type !== 'space');
   const at = blocks.findIndex((token) => token.type === 'heading' && token.depth === 1);
   page.title = at < 0 ? page.slug : words(blocks[at].tokens);
-  const rest = blocks.slice(at + 1);
-  const status = ['blockquote', 'paragraph'].includes(rest[0]?.type) && /^status\b/i.test(words([rest[0]]));
-  const first = rest.slice(status ? 1 : 0).find((token) => token.type === 'paragraph');
+  const first = blocks.slice(at + 1).find((token) => token.type === 'paragraph');
   page.summary = first ? sentence(words([first])) : '';
-  // What the status line says after "Status.", and how many words that is.
-  page.status = status ? words([rest[0]]).replace(/^status\b\.?\s*/i, '') : '';
-  page.statusWords = status ? wordCount(countable([rest[0]])) - 1 : 0;
-  page.planned = /^planned for the beta\b/i.test(page.status);
+  page.betaLine = page.slug !== TODAY_PAGE;
   if (!page.made) {
     if (at < 0) note(page.src, 'no "# Title" line: the file name stands in for the title');
   }
@@ -334,28 +331,33 @@ function renderPage(page, { map, groups, sequence, template }) {
         // A diagram is not drawn, which would take a library. The page's words carry the meaning.
         return name === 'mermaid' ? `<details class="docs-diagram">\n<summary>Diagram source (Mermaid)</summary>\n${block}</details>\n` : block;
       },
-      // A short piece of code stays on one line. A long one may wrap.
+      // A short piece of code stays on one line. A long one may wrap, but never inside a flag such as --recover.
       codespan({ text }) {
-        return `<code${text.length > 28 ? ' class="docs-wrap"' : ''}>${esc(text)}</code>`;
+        if (text.length <= 28) return `<code>${esc(text)}</code>`;
+        return `<code class="docs-wrap">${esc(text).replace(/(^|\s)(-[\w-]+)/g, '$1<span>$2</span>')}</code>`;
       },
-      // Each cell carries its column's name, so that a narrow screen can show a row as a box instead of a row.
+      // A narrow screen shows a row as a box instead of a row. In a table of three columns or more, each cell after
+      // the first then carries its column's name; in one of two columns, that name would only repeat on every box.
       // After the first column a long piece of code may wrap (docs.css): it then breaks after a slash or an
       // underscore, and not inside a word. A short one stays on one line, so a flag never breaks at its hyphen.
       table({ header, rows }) {
-        const soft = (html) => html.replace(/(<code[^>]*>)([^<]*)(<\/code>)/g,
-          (all, open, inner, close) => open + inner.replace(/([/_])(?=[^/_])/g, '$1<wbr>') + close);
-        const cell = (tag, { tokens, align }, label) => {
+        const soft = (html) => html.replace(/<code[^>]*>.*?<\/code>/gs,
+          (code) => code.replace(/<[^>]*>|[/_](?=[^/_<])/g, (part) => (part[0] === '<' ? part : `${part}<wbr>`)));
+        const cell = (tag, { tokens, align }, label, wraps) => {
           const inner = this.parser.parseInline(tokens);
-          return `<${tag}${align ? ` align="${align}"` : ''}${label ? ` data-label="${esc(label)}"` : ''}>${label ? soft(inner) : inner}</${tag}>`;
+          return `<${tag}${align ? ` align="${align}"` : ''}${label ? ` data-label="${esc(label)}"` : ''}>${wraps ? soft(inner) : inner}</${tag}>`;
         };
-        const labels = header.map((column) => words(column.tokens));
+        const labels = header.length > 2 ? header.map((column) => words(column.tokens)) : [];
         const head = `<tr>${header.map((column) => cell('th', column)).join('')}</tr>`;
-        const body = rows.map((row) => `<tr>${row.map((c, i) => cell('td', c, i ? labels[i] : '')).join('')}</tr>`);
+        const body = rows.map((row) => `<tr>${row.map((c, i) => cell('td', c, i ? labels[i] : '', i > 0)).join('')}</tr>`);
         return `<div class="docs-table">\n<table>\n<thead>\n${head}\n</thead>\n<tbody>\n${body.join('\n')}\n</tbody>\n</table>\n</div>\n`;
       },
     },
   });
-  const content = marked.parser(page.tokens).trimEnd();
+  // The title, then the line about the beta (template.html), then the rest of the page.
+  const at = page.tokens.findIndex((token) => token.type === 'heading' && token.depth === 1);
+  const heading = marked.parser(page.tokens.slice(0, at + 1)).trimEnd();
+  const content = marked.parser(page.tokens.slice(at + 1)).trimEnd();
   const toc = headings.filter((heading) => heading.depth === 2);
   return fill(template, {
     source: page.made ? `the pages of ${GUIDE}` : page.src,
@@ -366,13 +368,19 @@ function renderPage(page, { map, groups, sequence, template }) {
     url: page.url,
     markdown_url: page.md,
     pages: pageList(map, groups, page),
+    heading,
+    beta_line: page.betaLine ? `<p class="docs-beta">${marked.parseInline(BETA_LINE)}</p>` : '',
     content,
     toc: toc.map((heading) => `          <li><a href="#${heading.id}">${esc(heading.text)}</a></li>`).join('\n'),
     toc_hidden: toc.length < 2 ? ' hidden' : '',
   });
 }
 
-const markdownCopy = (page) => `${rewriteLinks(page.source, (href) => linkFor(href, page, 'md')).trimEnd()}\n`;
+// The page as Markdown, with the line about the beta under its title, as in the HTML.
+function markdownCopy(page) {
+  const source = page.betaLine ? page.source.replace(/^# .*\n/, (title) => `${title}\n${BETA_LINE}\n`) : page.source;
+  return `${rewriteLinks(source, (href) => linkFor(href, page, 'md')).trimEnd()}\n`;
+}
 
 // ---------------------------------------------------------------------------------------------- llms.txt
 
@@ -488,6 +496,16 @@ function verify(out, { map, sequence, template }) {
   }
   if (!dashes) for (const [rel, body] of out) if (typeof body === 'string' && EM_DASH.test(body)) problem(`site/${rel}`, 'an em dash');
 
+  // The line about the beta: once in the HTML and once in the Markdown copy of each page, and not on the page about today.
+  for (const page of sequence) {
+    for (const ext of ['.html', '.md']) {
+      const count = out.get(page.file + ext).split(BETA_LINE.split('[')[0]).length - 1;
+      if (count === (page.betaLine ? 1 : 0)) continue;
+      problem(page.src, `site/${page.file}${ext} says the line about the beta ${count} times: start the page with its "# Title", ` +
+        `and leave that line to ${TOOLS}/build.mjs`);
+    }
+  }
+
   // The other writing rules, for the pages of the guide.
   for (const page of sequence.filter((p) => !p.made)) {
     const lines = page.source.trimEnd().split('\n');
@@ -496,6 +514,10 @@ function verify(out, { map, sequence, template }) {
       const word = BANNED.exec(line)?.[0];
       if (word) problem(`${page.src}:${i + 1}`, `"${word}": the docs never use this word`);
       if (EMOJI.test(line)) problem(`${page.src}:${i + 1}`, 'an emoji');
+      if (BETA_MARK.test(line) || (/\bbeta\b/i.test(line) && !MAY_SAY_BETA.includes(page.slug))) {
+        problem(`${page.src}:${i + 1}`, 'the page marks the beta itself: the line under its title says it once, and what holds only ' +
+          `today goes to ${GUIDE}/${TODAY_PAGE}.md`);
+      }
     });
     // A block of words, such as a prompt to paste, wraps on the page (docs.css), so its lines may be long.
     for (const token of walk(page.tokens)) {
@@ -517,45 +539,19 @@ function lineOf(page, text) {
   return at < 0 ? '' : `:${page.source.slice(0, at).split('\n').length}`;
 }
 
-// The writing rules of a page that a script can count: the status line where there is one, the title of a planned
-// page, the first sentence, the length of each sentence and table cell, each code block's language and its "# beta"
-// line in a planned part, and the "## Next" at the end. A planned part is a whole page whose status line says
-// "Planned for the beta", except its section "## Today", or a section headed "In the beta" or ending with "(beta)".
+// The writing rules of a page that a script can count: the first sentence, the length of each sentence and table cell,
+// each code block's language, and the "## Next" at the end.
 function checkShape(page) {
   const blocks = page.tokens.filter((token) => token.type !== 'space');
-  if (page.status && !STATUS_START.test(page.status)) {
-    problem(page.src, `the status line starts with neither "Works today" nor "Planned for the beta": write ${STATUS_FORMS}`);
-  }
-  if (page.statusWords > MAX_STATUS_WORDS) {
-    problem(page.src, `a status line of ${page.statusWords} words, at most ${MAX_STATUS_WORDS}: say whether it works today, and what the beta adds`);
-  }
-  const betaTitle = /\(beta\)$/i.test(page.title);
-  if (page.planned && !betaTitle) problem(page.src, 'the status line says "Planned for the beta": end the title with "(beta)"');
-  if (betaTitle && !page.planned) {
-    problem(page.src, 'the title ends with "(beta)": right under it, write ' +
-      '"> **Status.** Planned for the beta, early 2027. Today: [the early version](early-version.md)."');
-  }
   if (/^this (?:page|guide|section)\b/i.test(page.summary)) {
     problem(page.src, `the first sentence is about the page (${shown(page.summary)}): say what the reader gets instead`);
   }
 
-  let sectionPlanned = page.planned; // the section the walk is in, under its "##" heading
-  let partPlanned = page.planned; // the same, under a "###" heading too
   for (const block of blocks) {
-    if (block.type === 'heading') {
-      const text = words(block.tokens);
-      if (block.depth === 2) partPlanned = sectionPlanned = page.planned ? !/^today\b/i.test(text) : BETA_HEADING.test(text);
-      else if (block.depth > 2) partPlanned = sectionPlanned || BETA_HEADING.test(text);
-      continue;
-    }
     for (const token of walk([block])) {
       if (token.type === 'code') {
-        const lang = (token.lang ?? '').trim().split(/\s+/)[0];
         const where = page.src + lineOf(page, token.text);
-        if (!lang) problem(where, `a code block without its language: name it after the three backticks, such as sh (${shown(token.text)})`);
-        if (partPlanned && !['text', 'mermaid'].includes(lang) && !/^\s*(?:#|\/\/)\s*beta\b/i.test(token.text)) {
-          problem(where, `a code block in a planned part: start it with a comment line "# beta: <what it does>" (${shown(token.text)})`);
-        }
+        if (!(token.lang ?? '').trim()) problem(where, `a code block without its language: name it after the three backticks, such as sh (${shown(token.text)})`);
       } else if (token.type === 'table') {
         for (const cell of [...token.header, ...token.rows.flat()]) {
           const count = wordCount(countable(cell.tokens));
@@ -580,6 +576,7 @@ function checkShape(page) {
     }
   }
 
+  if (page.isMap) return; // the map is a list of links already
   const ends = blocks.map((token, i) => [token, i]).filter(([token]) => token.type === 'heading' && token.depth === 2).pop();
   if (!ends || !/^next$/i.test(words(ends[0].tokens))) {
     problem(page.src, 'the page does not end with "## Next": end it with that heading and one or two links');

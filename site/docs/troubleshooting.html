@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fix a problem | Lunafold docs</title>
-  <meta name="description" content="Run lunafold doctor first: it checks your Mac and prints a fix under each failed check.">
+  <meta name="description" content="Run lunafold doctor first: it checks your computer and prints a fix under each failed check.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Fix a problem | Lunafold docs">
-  <meta property="og:description" content="Run lunafold doctor first: it checks your Mac and prints a fix under each failed check.">
+  <meta property="og:description" content="Run lunafold doctor first: it checks your computer and prints a fix under each failed check.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/troubleshooting">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/troubleshooting">
@@ -66,12 +66,12 @@
           <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
-            <li><a href="/docs/setup">Set up (beta)</a></li>
+            <li><a href="/docs/setup">Set up</a></li>
             <li><a href="/docs/early-version">Try the early version</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/machines">Add your machines (beta)</a></li>
+            <li><a href="/docs/machines">Add your machines</a></li>
             <li><a href="/docs/sessions">Sessions</a></li>
             <li><a href="/docs/what-syncs">What syncs</a></li>
             <li><a href="/docs/file-apps">Open files in a file app</a></li>
@@ -94,8 +94,9 @@
       <div class="docs-main">
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="fix-a-problem">Fix a problem</h1>
-<p>Run <code>lunafold doctor</code> first: it checks your Mac and prints a fix under each failed check. Shell can&#39;t find it? Open a
-new terminal, or use <code>~/.lunafold/bin/lunafold</code>.</p>
+<p class="docs-beta">This guide is for the public beta, coming in early 2027. Today, <a href="/docs/early-version">try the early version</a>.</p>
+<p>Run <code>lunafold doctor</code> first: it checks your computer and prints a fix under each failed check. Shell can&#39;t find it?
+Open a new terminal, or use <code>~/.lunafold/bin/lunafold</code>.</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
 <pre tabindex="0"><code class="language-sh">lunafold doctor
@@ -109,16 +110,15 @@ new terminal, or use <code>~/.lunafold/bin/lunafold</code>.</p>
 <tr><th>The web app says</th><th>Do this</th></tr>
 </thead>
 <tbody>
-<tr><td>&quot;Laptop mode: waiting for your laptop to wake up.&quot;</td><td data-label="Do this">Wake your Mac, or pick <strong>Auto</strong> under Where sessions run, on the web app&#39;s <strong>Status</strong> tab</td></tr>
-<tr><td>&quot;No cloud machine is set up.&quot;</td><td data-label="Do this">Pick <strong>Laptop</strong> under Where sessions run, on the web app&#39;s <strong>Status</strong> tab</td></tr>
-<tr><td>&quot;Your own machine is not connected.&quot;</td><td data-label="Do this">Check your server, as below</td></tr>
-<tr><td>&quot;The runner has no Claude credential.&quot; or &quot;Claude rejected the credential.&quot;</td><td data-label="Do this">Run <code class="docs-wrap">lunafold agent auth set --ssh user@host --now</code></td></tr>
-<tr><td>&quot;Today&#39;s cloud budget is used up&quot;</td><td data-label="Do this">Wait until midnight UTC, or raise <strong>API spend</strong> in the web app&#39;s settings</td></tr>
-<tr><td>&quot;The folder is too large for the cloud machine&#39;s disk.&quot;</td><td data-label="Do this">Free space on the server: the folder may fill 40% of its free disk</td></tr>
+<tr><td>&quot;Your own machine is not connected.&quot;</td><td>Check your server, as below</td></tr>
+<tr><td>&quot;The runner has no Claude credential.&quot; or &quot;Claude rejected the credential.&quot;</td><td>Run <code class="docs-wrap">lunafold agent auth set <span>--ssh</span> user@host <span>--now</span></code></td></tr>
+<tr><td>&quot;Today&#39;s cloud budget is used up&quot;</td><td>Wait until midnight UTC, or raise <strong>API spend</strong> in the web app&#39;s settings</td></tr>
+<tr><td>&quot;The folder is too large for the cloud machine&#39;s disk.&quot;</td><td>Free up disk space on the server: your folder may use at most 40% of what&#39;s free</td></tr>
 </tbody>
 </table>
 </div>
-<p>To check your server, run <code>lunafold machine</code> on your Mac. If it&#39;s offline, look on the server, with <code>sudo</code> if needed:</p>
+<p>To check your server, run <code>lunafold machine</code> on your computer. If it&#39;s offline, look on the server, with <code>sudo</code> if
+needed:</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
 <pre tabindex="0"><code class="language-sh">docker ps --filter name=lunafold-machine
@@ -134,15 +134,18 @@ docker exec lunafold-machine lunafold runner health
 deletes its files.</li>
 <li><code>deletes held</code>: a big delete waits for your OK in the web app.</li>
 <li><code>idle</code>, but nothing moves: run <code>lunafold sync resume</code>, then <code>lunafold sync flush</code>.</li>
-<li>In a company network that inspects connections: run <code>lunafold daemon stop</code>, then <code>lunafold daemon start</code>.</li>
+<li>On a company network, restart Lunafold: run <code>lunafold daemon stop</code>, then <code>lunafold daemon start</code>. Some of these
+networks inspect connections, and that can stop the sync.</li>
 </ul>
 <h2 id="you-cant-sign-in">You can&#39;t sign in <a class="docs-anchor" href="#you-cant-sign-in" aria-label="Link to this heading">#</a></h2>
-<p>On a signed-in phone, choose <strong>Get a setup link</strong> under <strong>Passkeys</strong>. Lost every passkey? See <a href="/docs/security">Security</a>.</p>
+<p>On a phone that&#39;s signed in, choose <strong>Get a setup link</strong> in the web app&#39;s settings, and open the link on the other
+one. Can&#39;t sign in anywhere? See <a href="/docs/security">Security</a>.</p>
 <h2 id="report-a-bug">Report a bug <a class="docs-anchor" href="#report-a-bug" aria-label="Link to this heading">#</a></h2>
-<p>Your Mac&#39;s log is <code>~/.lunafold/logs/daemon.log</code>. It holds no prompts or tokens, but read it before you share it.</p>
+<p>Your computer&#39;s log is <code>~/.lunafold/logs/daemon.log</code>. It holds no prompts or tokens, but read it before you share it.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/early-version">Try the early version</a>: today&#39;s rules, and how to repair setup.</li>
+<li><a href="/docs/security">Security</a>: get back in, or end a lost machine&#39;s access.</li>
+<li><a href="/docs/cli">Commands</a>: every command and what it does.</li>
 </ul>
         </article>
         <div class="docs-tools">

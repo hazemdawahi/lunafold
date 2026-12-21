@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Try the early version | Lunafold docs</title>
-  <meta name="description" content="Run Lunafold today on one Mac, plus one server if you want, built from source.">
+  <meta name="description" content="Run Lunafold today from source, on one Mac and, if you want, one server.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Try the early version | Lunafold docs">
-  <meta property="og:description" content="Run Lunafold today on one Mac, plus one server if you want, built from source.">
+  <meta property="og:description" content="Run Lunafold today from source, on one Mac and, if you want, one server.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/early-version">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/early-version">
@@ -66,12 +66,12 @@
           <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
-            <li><a href="/docs/setup">Set up (beta)</a></li>
+            <li><a href="/docs/setup">Set up</a></li>
             <li><a href="/docs/early-version" aria-current="page">Try the early version</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/machines">Add your machines (beta)</a></li>
+            <li><a href="/docs/machines">Add your machines</a></li>
             <li><a href="/docs/sessions">Sessions</a></li>
             <li><a href="/docs/what-syncs">What syncs</a></li>
             <li><a href="/docs/file-apps">Open files in a file app</a></li>
@@ -94,12 +94,14 @@
       <div class="docs-main">
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="try-the-early-version">Try the early version</h1>
-<p>Run Lunafold today on one Mac, plus one server if you want, built from source. You need:</p>
+
+<p>Run Lunafold today from source, on one Mac and, if you want, one server. The other pages describe the public beta.
+Not here yet: projects, more machines, picking one per session, parallel sessions, ports, server secrets, stop and start.</p>
 <ul>
-<li>macOS 13 or later, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.</li>
-<li>A Cloudflare account with R2 turned on, and your phone.</li>
-<li>For a server: Linux with Docker that your SSH user can run, or <code>sudo</code> without a password, and an Anthropic API
-key. It has no GPU, and runs an image older than your build, untested with it. No real server has been tested yet.</li>
+<li><strong>Your Mac:</strong> macOS 13 or later, Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.</li>
+<li><strong>Cloudflare:</strong> an account with R2 turned on, which can need a card. You also need your phone.</li>
+<li><strong>A server, if you want one:</strong> Linux with Docker that your SSH user can run, or <code>sudo</code> without a password, and an
+Anthropic API key. It can&#39;t use a GPU yet. It runs an older image, untested with your build and on any real server.</li>
 </ul>
 <h2 id="build-and-set-up">Build and set up <a class="docs-anchor" href="#build-and-set-up" aria-label="Link to this heading">#</a></h2>
 <div class="docs-code">
@@ -111,17 +113,20 @@ cd router &amp;&amp; npm ci &amp;&amp; ./node_modules/.bin/wrangler deploy --dry
   --outdir dist --define 'LUNAFOLD_ROUTER_VERSION:&quot;0.1.0&quot;'
 cd ../setup &amp;&amp; npm ci --ignore-scripts
 npm run build &amp;&amp; npm run package-assets &amp;&amp; cd ..
-# set up without a server
-node setup/dist/cli.js init --dev &quot;$PWD&quot; --folder ~/dev/my-app --machine none
-# or with one, over SSH; without SSH, use --own-one-liner instead of --own-host
-node setup/dist/cli.js init --dev &quot;$PWD&quot; --folder ~/dev/my-app \
-  --own-host user@host --image &lt;ref&gt;
+</code></pre>
+</div>
+<p>Keep this folder: setup, repair and removal run from it. Choose now, because setup can&#39;t change these later: the folder
+to sync, and a server or none. Pick a folder such as <code>~/dev/my-app</code>, not your home folder or iCloud Drive. With a
+server, over SSH, replace <code>--machine none</code> with <code class="docs-wrap"><span>--own-host</span> user@host <span>--image</span> &lt;ref&gt;</code>. Without one, sessions pause while
+your Mac sleeps:</p>
+<div class="docs-code">
+<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
+<pre tabindex="0"><code class="language-sh">node setup/dist/cli.js init --dev &quot;$PWD&quot; --folder ~/dev/my-app --machine none
 </code></pre>
 </div>
 <ul>
-<li>Pick a folder such as <code>~/dev/my-app</code>, not your home folder or iCloud Drive. Setup can&#39;t change the folder, the
-server or your hub&#39;s address later.</li>
 <li><code>&lt;ref&gt;</code> is <code>image.reference</code> in <code>release-digests.json</code>, from the newest GitHub release.</li>
+<li>No SSH to the server? Use <code>--own-one-liner</code> instead of <code>--own-host user@host</code>, and follow the steps it prints.</li>
 <li>For the server&#39;s sign-in, choose &quot;With an Anthropic API key&quot;. Then scan the QR code with your phone.</li>
 <li>If setup stops, run the same command again. Then, in a new terminal, run <code>lunafold doctor</code> to check it all.</li>
 </ul>
@@ -129,26 +134,23 @@ server or your hub&#39;s address later.</li>
 <ul>
 <li>Start Claude with <code>lunafold claude</code> in your folder, so its session can move.</li>
 <li>Auto, the default mode, moves a running session to your server when your Mac sleeps. An idle one stays on your Mac.</li>
-<li>Back at your Mac, tap <strong>Switch to laptop</strong> in the web app to bring the session back.</li>
-<li><code>lunafold mode laptop</code> keeps sessions on your Mac, and <code>lunafold mode cloud</code> keeps them on your server.</li>
+<li>Back at your Mac, tap <strong>Switch to laptop</strong> in the web app or run <code class="docs-wrap">lunafold bring-back &lt;sessionId&gt;</code>. Not in Cloud mode.</li>
+<li><code>lunafold mode laptop</code> keeps sessions on your Mac, <code>lunafold mode cloud</code> on your server. The web app can switch too.</li>
+<li>A session unused for 14 days moves only while your Mac is online.</li>
+<li>On your server, ask Claude to install what the project needs, such as <code>node_modules/</code>. It can&#39;t install system packages.</li>
+<li>Before you update Lunafold on the server, check in the web app that its files arrived: the update loses the rest.</li>
 <li>Commit on one machine at a time. Delete a folder only while no other machine changes files in it.</li>
-<li>Before you rely on a file, check it in the web app. <code>lunafold status</code> can say <code>idle</code> while files still move.</li>
-<li>Keep folders Lunafold can&#39;t read out of your folder: they make its scans fail, while status still says <code>idle</code>.</li>
+<li>Check a file in the web app before you rely on it: <code>lunafold status</code> can say <code>idle</code> while files still move.</li>
+<li>If Lunafold can&#39;t read a subfolder, its scans fail while status still says <code>idle</code>. Move that subfolder out.</li>
 <li>After a network cut of over 45 seconds in a session, hand edits become conflict copies and deleted files come back.</li>
-<li>Updating Lunafold on your server loses the files it hadn&#39;t uploaded yet.</li>
 </ul>
 <h2 id="repair-or-remove">Repair or remove <a class="docs-anchor" href="#repair-or-remove" aria-label="Link to this heading">#</a></h2>
-<div class="docs-code">
-<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># lost every passkey, or doctor fails keychain
-node setup/dist/cli.js init --dev &quot;$PWD&quot; --recover
-# doctor fails adapter
-node setup/dist/cli.js init --dev &quot;$PWD&quot; --adapter
-# remove it from this Mac; --purge also deletes ~/.lunafold
-node setup/dist/cli.js uninstall
-</code></pre>
-</div>
-<p>Check first that your last change synced. Uninstall then prints the commands that remove your server and your hub.</p>
+<ul>
+<li>Can&#39;t sign in anywhere, or <code>lunafold doctor</code> fails <code>keychain</code>? Run <code class="docs-wrap">node setup/dist/cli.js init <span>--dev</span> &quot;$PWD&quot; <span>--recover</span></code>.
+With a server, add <code>--image &lt;ref&gt;</code>. It signs out every device, then gives you a new sign-in link.</li>
+<li><code>lunafold doctor</code> fails <code>claude_agent_acp</code>? Run <code class="docs-wrap">node setup/dist/cli.js init <span>--dev</span> &quot;$PWD&quot; <span>--adapter</span></code>.</li>
+<li>Remove it once everything synced: <code class="docs-wrap">node setup/dist/cli.js uninstall</code> also prints how to remove your server and hub.</li>
+</ul>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li><a href="/docs/troubleshooting">Fix a problem</a>: when a step or a session fails.</li>

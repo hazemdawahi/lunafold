@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sessions | Lunafold docs</title>
-  <meta name="description" content="Start a session, follow it from your phone, and continue it on another machine.">
+  <meta name="description" content="Start a session, move it to another machine with a tap, and follow it from your phone.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Sessions | Lunafold docs">
-  <meta property="og:description" content="Start a session, follow it from your phone, and continue it on another machine.">
+  <meta property="og:description" content="Start a session, move it to another machine with a tap, and follow it from your phone.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/sessions">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/sessions">
@@ -66,12 +66,12 @@
           <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
-            <li><a href="/docs/setup">Set up (beta)</a></li>
+            <li><a href="/docs/setup">Set up</a></li>
             <li><a href="/docs/early-version">Try the early version</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/machines">Add your machines (beta)</a></li>
+            <li><a href="/docs/machines">Add your machines</a></li>
             <li><a href="/docs/sessions" aria-current="page">Sessions</a></li>
             <li><a href="/docs/what-syncs">What syncs</a></li>
             <li><a href="/docs/file-apps">Open files in a file app</a></li>
@@ -94,57 +94,55 @@
       <div class="docs-main">
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="sessions">Sessions</h1>
-<blockquote>
-<p><strong>Status.</strong> Works today in the early version. The beta adds picking the machine, projects and parallel sessions.</p>
-</blockquote>
-<p>Start a session, follow it from your phone, and continue it on another machine.</p>
+<p class="docs-beta">This guide is for the public beta, coming in early 2027. Today, <a href="/docs/early-version">try the early version</a>.</p>
+<p>Start a session, move it to another machine with a tap, and follow it from your phone.</p>
 <h2 id="start-a-session">Start a session <a class="docs-anchor" href="#start-a-session" aria-label="Link to this heading">#</a></h2>
-<p>In a folder you linked, start Claude Code like this, or choose <strong>New session</strong> on your phone:</p>
+<p>On your phone, choose <strong>New session</strong>, then pick the project, agent, model and machine. Or start Claude Code in a
+terminal, in your linked folder:</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
 <pre tabindex="0"><code class="language-sh"># takes the same arguments as claude
 lunafold claude
 </code></pre>
 </div>
-<p>Today a mode picks the machine: see <a href="/docs/early-version">Try the early version</a>.</p>
-<h2 id="follow-it-from-your-phone">Follow it from your phone <a class="docs-anchor" href="#follow-it-from-your-phone" aria-label="Link to this heading">#</a></h2>
-<p>Open your hub&#39;s address, sign in with your passkey, and add it to your Home Screen.</p>
-<ul>
-<li>Read the chat, send prompts, answer the agent, and allow or deny its tool calls.</li>
-<li>While the session is open in a terminal, type there: prompts from your phone wait until you close it.</li>
-<li>On another phone, sign in with a setup link from <strong>Passkeys</strong>.</li>
-</ul>
-<h2 id="pick-the-machine-beta">Pick the machine (beta) <a class="docs-anchor" href="#pick-the-machine-beta" aria-label="Link to this heading">#</a></h2>
-<p>Pick the project, agent, model and machine as you start. To move a session, tap its machine at the top.</p>
-<ul>
-<li>The session stays on its machine until you pick another.</li>
-<li>A move waits for the agent&#39;s current step to end, then syncs everything, unless you choose right away.</li>
-<li>To keep working with your laptop closed, start the session on a server.</li>
-<li>If your laptop sleeps with a session on it, the session waits. Your phone offers to continue it on a server.</li>
-</ul>
+<p>A terminal can also pick the machine for new sessions, by its name:</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># beta: pick a machine by its name
+<pre tabindex="0"><code class="language-sh"># new sessions start on build-box
 lunafold use build-box
 </code></pre>
 </div>
-<h2 id="projects-and-parallel-sessions-beta">Projects and parallel sessions (beta) <a class="docs-anchor" href="#projects-and-parallel-sessions-beta" aria-label="Link to this heading">#</a></h2>
+<h2 id="move-it-with-a-tap">Move it with a tap <a class="docs-anchor" href="#move-it-with-a-tap" aria-label="Link to this heading">#</a></h2>
+<p>Tap the machine at the top of the session, then <strong>Move to build-box</strong>, or any other machine.</p>
 <ul>
-<li>Lunafold finds every git repository in your linked folder, and every folder where a session ran.</li>
-<li>A session started outside your folder asks once to add it.</li>
+<li>Nothing moves by itself.</li>
+<li>A move waits for the agent&#39;s current step to end, then syncs and moves. You can also move right away.</li>
+<li>To keep Claude working with your laptop closed, move the session to a server first, or start it there.</li>
+<li>If your laptop sleeps with a session on it, the session waits. Your phone offers to continue it on a server, with
+one tap.</li>
+</ul>
+<h2 id="follow-it-from-your-phone">Follow it from your phone <a class="docs-anchor" href="#follow-it-from-your-phone" aria-label="Link to this heading">#</a></h2>
+<p>Open the web app at your hub&#39;s address, sign in with your face, fingerprint or screen lock, and add it to your Home
+Screen.</p>
+<ul>
+<li>Send prompts, answer the agent, and allow or deny its tool calls.</li>
+<li>While the session is open in a terminal, type there: your phone can&#39;t send prompts until you close it.</li>
+<li>To add another phone, choose <strong>Get a setup link</strong> in the web app&#39;s settings, and open that link on the phone.</li>
+</ul>
+<h2 id="projects-and-parallel-sessions">Projects and parallel sessions <a class="docs-anchor" href="#projects-and-parallel-sessions" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li>Every git repository in your linked folder is a project, and so is every folder where a session ran.</li>
+<li>A session started outside your folder asks once whether to add it.</li>
 <li>A server gets only the projects you use there, and Claude sets each one up.</li>
 <li>Several sessions can work on one project together. Each extra one works in its own copy and git branch.</li>
 <li>Lunafold runs the project&#39;s checks, shows you the changes, and merges after your OK.</li>
 </ul>
 <h2 id="details">Details <a class="docs-anchor" href="#details" aria-label="Link to this heading">#</a></h2>
-<p>Change these two timers in the web app&#39;s settings:</p>
-<ul>
-<li><strong>Wait for an answer</strong>, 1 hour: then the agent&#39;s open question is cancelled, and the session waits for your prompt.</li>
-<li><strong>Longest cloud turn</strong>, 4 hours: then a reply on a server is cancelled.</li>
-</ul>
+<p>Claude&#39;s question waits 1 hour for your answer. After that it&#39;s cancelled, and the session waits for your prompt. A
+reply on a server can run for 4 hours. Change both times in the web app&#39;s settings.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/machines">Add your machines (beta)</a>: a server keeps working while your laptop sleeps.</li>
+<li><a href="/docs/machines">Add your machines</a>: a server keeps working while your laptop sleeps.</li>
 <li><a href="/docs/what-syncs">What syncs</a>: what each machine gets.</li>
 </ul>
         </article>
@@ -158,9 +156,9 @@ lunafold use build-box
         <p class="docs-label">On this page</p>
         <ul>
           <li><a href="#start-a-session">Start a session</a></li>
+          <li><a href="#move-it-with-a-tap">Move it with a tap</a></li>
           <li><a href="#follow-it-from-your-phone">Follow it from your phone</a></li>
-          <li><a href="#pick-the-machine-beta">Pick the machine (beta)</a></li>
-          <li><a href="#projects-and-parallel-sessions-beta">Projects and parallel sessions (beta)</a></li>
+          <li><a href="#projects-and-parallel-sessions">Projects and parallel sessions</a></li>
           <li><a href="#details">Details</a></li>
           <li><a href="#next">Next</a></li>
         </ul>

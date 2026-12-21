@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>For coding agents | Lunafold docs</title>
-  <meta name="description" content="Help a person use Lunafold: check their setup with commands that only read, promise nothing planned, and never print a secret.">
+  <meta name="description" content="Help a person use Lunafold: check their setup with commands that only read, promise nothing that isn't there yet, and never print a secret.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="For coding agents | Lunafold docs">
-  <meta property="og:description" content="Help a person use Lunafold: check their setup with commands that only read, promise nothing planned, and never print a secret.">
+  <meta property="og:description" content="Help a person use Lunafold: check their setup with commands that only read, promise nothing that isn't there yet, and never print a secret.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/for-coding-agents">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/for-coding-agents">
@@ -66,12 +66,12 @@
           <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
-            <li><a href="/docs/setup">Set up (beta)</a></li>
+            <li><a href="/docs/setup">Set up</a></li>
             <li><a href="/docs/early-version">Try the early version</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/machines">Add your machines (beta)</a></li>
+            <li><a href="/docs/machines">Add your machines</a></li>
             <li><a href="/docs/sessions">Sessions</a></li>
             <li><a href="/docs/what-syncs">What syncs</a></li>
             <li><a href="/docs/file-apps">Open files in a file app</a></li>
@@ -94,14 +94,19 @@
       <div class="docs-main">
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="for-coding-agents">For coding agents</h1>
-<p>Help a person use Lunafold: check their setup with commands that only read, promise nothing planned, and never print
-a secret. Today Lunafold is an early version for one Mac and one optional server, built from source, and
-<code>npx lunafold</code> only prints a notice. Its default mode, Auto, moves a running session to the server when the Mac sleeps.</p>
-<h2 id="today-or-planned">Today or planned <a class="docs-anchor" href="#today-or-planned" aria-label="Link to this heading">#</a></h2>
-<p>Unmarked means it works today. A planned thing has a title, heading or map line ending with &quot;(beta)&quot;, or a heading
-starting with &quot;In the beta&quot;. A planned code block starts with <code># beta: ...</code>. On a page whose status line says
-&quot;Planned for the beta&quot;, only the section &quot;Today&quot; works now. The README and the website describe the beta, and say so
-once at the top. Every page is also Markdown at its address plus <code>.md</code>, and the code is the last word.</p>
+<p class="docs-beta">This guide is for the public beta, coming in early 2027. Today, <a href="/docs/early-version">try the early version</a>.</p>
+<p>Help a person use Lunafold: check their setup with commands that only read, promise nothing that isn&#39;t there yet, and
+never print a secret.</p>
+<h2 id="what-works-today">What works today <a class="docs-anchor" href="#what-works-today" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li>Only <a href="/docs/early-version">Try the early version</a> describes what runs today: one Mac and one optional server, built from
+source. When you answer from another page, the README or the website, say it&#39;s planned.</li>
+<li><code>lunafold help</code> lists the commands this install has. A command that isn&#39;t there isn&#39;t out yet.</li>
+<li><code>npx lunafold</code> only prints a notice for now.</li>
+<li>Today&#39;s default mode, Auto, moves a running session to the server when the Mac sleeps. That mode goes away: the
+person will pick the machine, and nothing will move by itself.</li>
+<li>Every page is also Markdown at its address plus <code>.md</code>, and the code is the last word.</li>
+</ul>
 <h2 id="run-freely">Run freely <a class="docs-anchor" href="#run-freely" aria-label="Link to this heading">#</a></h2>
 <p>These only read. Their output says <code>router</code> for the hub, <code>space</code> for a workspace, <code>laptop</code> for a computer and
 <code>cloud machine</code> for a server. If the shell can&#39;t find <code>lunafold</code>, use <code>~/.lunafold/bin/lunafold</code>.</p>
@@ -115,9 +120,10 @@ once at the top. Every page is also Markdown at its address plus <code>.md</code
 <p>Tell the person each failed check and its <code>fix</code>. <code>idle</code> doesn&#39;t prove that everything synced: ask them to check the
 file in the web app. Pass on today&#39;s rules, such as committing on one machine at a time.</p>
 <h2 id="ask-first">Ask first <a class="docs-anchor" href="#ask-first" aria-label="Link to this heading">#</a></h2>
-<p>Every other command changes something: <a href="/docs/cli">Commands</a> lists them. Explain it, and run it once the person agrees.
-Leave these to the person: <code>lunafold sync confirm</code>, <code>lunafold review accept</code>, <code>lunafold devices revoke</code>, setup with
-<code>--recover</code> and uninstall with <code>--purge</code>. For <code>lunafold agent auth set</code>, the person types the key.</p>
+<p>Every other command changes something. <a href="/docs/cli">Commands</a> lists them, and <a href="/docs/early-version">Try the early version</a> has
+the ones that work only today. Explain it, and run it once the person agrees. Leave these to the person:
+<code>lunafold sync confirm</code>, <code>lunafold review accept</code>, <code>lunafold devices revoke</code>, setup with <code>--recover</code> and uninstall
+with <code>--purge</code>. For <code>lunafold agent auth set</code>, the person types the key.</p>
 <h2 id="never">Never <a class="docs-anchor" href="#never" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>Print a token, a key or a password, such as an API key, setup&#39;s links and codes, or a server&#39;s <code>machine.env</code>.</li>
@@ -125,12 +131,10 @@ Leave these to the person: <code>lunafold sync confirm</code>, <code>lunafold re
 <code>lunafold hooks install</code> puts the hooks back. Only <code>~/.lunafold/machine-setup.sh</code> is the person&#39;s to edit.</li>
 <li>Promise a planned thing. Say it&#39;s planned, and give today&#39;s way.</li>
 </ul>
-<h2 id="in-the-beta">In the beta <a class="docs-anchor" href="#in-the-beta" aria-label="Link to this heading">#</a></h2>
-<p>There&#39;s no Auto mode that moves sessions: the person picks the machine for each session, and nothing moves by itself.</p>
 <h2 id="a-prompt-to-paste">A prompt to paste <a class="docs-anchor" href="#a-prompt-to-paste" aria-label="Link to this heading">#</a></h2>
 <div class="docs-code">
 <div class="docs-code-bar"><span>text</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-text">Help me with Lunafold. Read https://lunafold-snowy.vercel.app/llms.txt first, then the pages that fit my question, as Markdown. Lunafold is an early version for Macs, built from source, and &quot;npx lunafold&quot; sets nothing up until the beta. If the docs mark something as planned, tell me it doesn't work yet.
+<pre tabindex="0"><code class="language-text">Help me with Lunafold. Read https://lunafold-snowy.vercel.app/llms.txt first, then the pages that fit my question, as Markdown. Only the page &quot;Try the early version&quot; works today, on a Mac, built from source. The other pages describe what's planned, and &quot;npx lunafold&quot; sets nothing up yet. Tell me when something isn't there yet.
 First run &quot;lunafold doctor --json&quot; and &quot;lunafold status --json&quot;, tell me what they show, and ask me before you change anything. Never print a token, a key or a password, and never edit ~/.lunafold or Lunafold's hooks by hand.
 My question:
 </code></pre>
@@ -149,11 +153,10 @@ My question:
       <nav class="docs-toc" aria-label="On this page">
         <p class="docs-label">On this page</p>
         <ul>
-          <li><a href="#today-or-planned">Today or planned</a></li>
+          <li><a href="#what-works-today">What works today</a></li>
           <li><a href="#run-freely">Run freely</a></li>
           <li><a href="#ask-first">Ask first</a></li>
           <li><a href="#never">Never</a></li>
-          <li><a href="#in-the-beta">In the beta</a></li>
           <li><a href="#a-prompt-to-paste">A prompt to paste</a></li>
           <li><a href="#next">Next</a></li>
         </ul>

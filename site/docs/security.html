@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Security | Lunafold docs</title>
-  <meta name="description" content="Your code and the agent's context stay in your own Cloudflare account and on your own machines.">
+  <meta name="description" content="Your code and Claude's conversations stay in your own Cloudflare account and on your own machines.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Security | Lunafold docs">
-  <meta property="og:description" content="Your code and the agent's context stay in your own Cloudflare account and on your own machines.">
+  <meta property="og:description" content="Your code and Claude's conversations stay in your own Cloudflare account and on your own machines.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/security">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/security">
@@ -66,12 +66,12 @@
           <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
-            <li><a href="/docs/setup">Set up (beta)</a></li>
+            <li><a href="/docs/setup">Set up</a></li>
             <li><a href="/docs/early-version">Try the early version</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/machines">Add your machines (beta)</a></li>
+            <li><a href="/docs/machines">Add your machines</a></li>
             <li><a href="/docs/sessions">Sessions</a></li>
             <li><a href="/docs/what-syncs">What syncs</a></li>
             <li><a href="/docs/file-apps">Open files in a file app</a></li>
@@ -94,8 +94,10 @@
       <div class="docs-main">
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="security">Security</h1>
-<p>Your code and the agent&#39;s context stay in your own Cloudflare account and on your own machines. There&#39;s no Lunafold
-server and no Lunafold account. So whoever controls that account, or one of your machines, can read your files.</p>
+<p class="docs-beta">This guide is for the public beta, coming in early 2027. Today, <a href="/docs/early-version">try the early version</a>.</p>
+<p>Your code and Claude&#39;s conversations stay in your own Cloudflare account and on your own machines. There&#39;s no Lunafold
+server and no Lunafold account. Claude Code still sends what it reads to Anthropic, as it does now. Whoever controls
+your Cloudflare account, or one of your machines, can read your files.</p>
 <h2 id="how-each-part-signs-in">How each part signs in <a class="docs-anchor" href="#how-each-part-signs-in" aria-label="Link to this heading">#</a></h2>
 <div class="docs-table">
 <table>
@@ -103,42 +105,45 @@ server and no Lunafold account. So whoever controls that account, or one of your
 <tr><th>Who</th><th>Signs in with</th><th>Until</th></tr>
 </thead>
 <tbody>
-<tr><td>Your computer</td><td data-label="Signs in with">Its own token, in the macOS Keychain</td><td data-label="Until">You revoke it</td></tr>
-<tr><td>Your server</td><td data-label="Signs in with">Its own token, which only root can read</td><td data-label="Until">You revoke it</td></tr>
-<tr><td>You, in the web app</td><td data-label="Signs in with">Your passkey</td><td data-label="Until">7 days without use, and 30 days at most</td></tr>
+<tr><td>You, in the web app</td><td data-label="Signs in with">Your face, fingerprint or screen lock</td><td data-label="Until">7 days without use, and 30 days at most</td></tr>
+<tr><td>A computer</td><td data-label="Signs in with">Its own token, in the Keychain on a Mac, or in a file only you can read on Linux</td><td data-label="Until">You revoke it</td></tr>
+<tr><td>A server</td><td data-label="Signs in with">Its own token, which only root can read</td><td data-label="Until">You revoke it</td></tr>
 <tr><td>A file app</td><td data-label="Signs in with">Its own app password</td><td data-label="Until">You delete that password</td></tr>
 </tbody>
 </table>
 </div>
+<p>A new computer joins only once you approve it on your phone.</p>
 <h2 id="on-a-server">On a server <a class="docs-anchor" href="#on-a-server" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>Lunafold runs in one container, <code>lunafold-machine</code>. It connects out to your hub, encrypted, and opens no port.</li>
-<li>Claude runs as a normal user, not root. Your allowed commands and your hooks are copied from your computer.</li>
-<li>A server also keeps the rules it has, so a rule you remove on your computer stays allowed there.</li>
+<li>Claude can install what a project needs, in an area of its own. Lunafold&#39;s token stays out of its reach. Lunafold asks
+you once per server, because its container then runs with fewer of Docker&#39;s protections.</li>
+<li>Your allowed commands and hooks are copied from your computer. A command you remove there stays allowed on the server.</li>
 <li>Claude&#39;s API key stays in plain text in <code>~/.lunafold/machine.env</code>, and never passes through your hub. Anyone who
 can run Docker there can read it, and so can Claude. Connect only a server you trust.</li>
-<li>Changes Claude makes there to protected files, such as <code>.mcp.json</code>, wait for <code>lunafold review</code> on your computer.</li>
+<li>Every program there can read the project secrets you approved for that server. Your hub can&#39;t.</li>
+<li>Some files can run code or steer the agent, such as <code>.mcp.json</code>. A change Claude makes to one there waits for
+<code>lunafold review</code> on your computer.</li>
 </ul>
 <h2 id="know-the-risks">Know the risks <a class="docs-anchor" href="#know-the-risks" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li>There&#39;s no sandbox: Claude runs with its user&#39;s rights and Claude Code&#39;s permission modes.</li>
+<li>There&#39;s no sandbox on your computer: Claude runs with your rights and Claude Code&#39;s permission modes.</li>
 <li>Text in a <code>CLAUDE.md</code> file or in Claude&#39;s memory can steer later replies, and every machine can change both.</li>
 <li>Any program that runs as you can read your computer&#39;s token.</li>
 <li>There&#39;s no outside audit yet. The rules are in <a href="https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md"><code>contracts/auth.md</code></a>.</li>
 </ul>
-<h2 id="lost-a-machine-or-a-passkey">Lost a machine or a passkey <a class="docs-anchor" href="#lost-a-machine-or-a-passkey" aria-label="Link to this heading">#</a></h2>
+<h2 id="lost-a-machine-or-your-phone">Lost a machine or your phone <a class="docs-anchor" href="#lost-a-machine-or-your-phone" aria-label="Link to this heading">#</a></h2>
 <p>Revoke a lost machine in the web app, under <strong>Devices</strong>. Or do it in a terminal, and approve with the link it prints:</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># find the machine's id, then end its access
+<pre tabindex="0"><code class="language-sh"># find its id, then end its access
 lunafold devices
 lunafold devices revoke &lt;deviceId&gt;
 </code></pre>
 </div>
-<p>Lost every passkey? Run setup again with <code>--recover</code>, as on <a href="/docs/early-version">Try the early version</a>. It asks you to
-sign in to Cloudflare, then signs out every machine, browser and file app. Your files stay.</p>
-<h2 id="in-the-beta">In the beta <a class="docs-anchor" href="#in-the-beta" aria-label="Link to this heading">#</a></h2>
-<p>A new computer joins only once you approve it on your phone.</p>
+<p>For a lost phone, delete its passkey in the web app, under <strong>Passkeys</strong>.</p>
+<p>Can&#39;t sign in anywhere? Run <code>npx lunafold init --recover</code>. It asks you to sign in to Cloudflare, then signs out every
+machine, browser and file app. Your files stay.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li><a href="/docs/what-syncs">What syncs</a>: what leaves a machine, and what never does.</li>
@@ -156,8 +161,7 @@ sign in to Cloudflare, then signs out every machine, browser and file app. Your 
           <li><a href="#how-each-part-signs-in">How each part signs in</a></li>
           <li><a href="#on-a-server">On a server</a></li>
           <li><a href="#know-the-risks">Know the risks</a></li>
-          <li><a href="#lost-a-machine-or-a-passkey">Lost a machine or a passkey</a></li>
-          <li><a href="#in-the-beta">In the beta</a></li>
+          <li><a href="#lost-a-machine-or-your-phone">Lost a machine or your phone</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>

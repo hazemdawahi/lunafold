@@ -5,11 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>What syncs | Lunafold docs</title>
-  <meta name="description" content="Your linked folder syncs both ways, uncommitted work included, with your CLAUDE.md files and the agent's context.">
+  <meta name="description" content="Your linked folder syncs both ways, uncommitted work included, with your CLAUDE.md files and Claude's conversations.">
   <meta name="theme-color" content="#090a14">
   <meta property="og:type" content="article">
   <meta property="og:title" content="What syncs | Lunafold docs">
-  <meta property="og:description" content="Your linked folder syncs both ways, uncommitted work included, with your CLAUDE.md files and the agent's context.">
+  <meta property="og:description" content="Your linked folder syncs both ways, uncommitted work included, with your CLAUDE.md files and Claude's conversations.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/what-syncs">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/what-syncs">
@@ -66,12 +66,12 @@
           <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
-            <li><a href="/docs/setup">Set up (beta)</a></li>
+            <li><a href="/docs/setup">Set up</a></li>
             <li><a href="/docs/early-version">Try the early version</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/machines">Add your machines (beta)</a></li>
+            <li><a href="/docs/machines">Add your machines</a></li>
             <li><a href="/docs/sessions">Sessions</a></li>
             <li><a href="/docs/what-syncs" aria-current="page">What syncs</a></li>
             <li><a href="/docs/file-apps">Open files in a file app</a></li>
@@ -94,33 +94,36 @@
       <div class="docs-main">
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="what-syncs">What syncs</h1>
-<p>Your linked folder syncs both ways, uncommitted work included, with your <code>CLAUDE.md</code> files and the agent&#39;s context.
+<p class="docs-beta">This guide is for the public beta, coming in early 2027. Today, <a href="/docs/early-version">try the early version</a>.</p>
+<p>Your linked folder syncs both ways, uncommitted work included, with your <code>CLAUDE.md</code> files and Claude&#39;s conversations.
 Changes you make offline sync when you&#39;re back online.</p>
 <h2 id="both-ways">Both ways <a class="docs-anchor" href="#both-ways" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>Every file in the folder, untracked ones and <code>.git</code> too.</li>
 <li><code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>.claude/</code> and <code>.mcp.json</code>, even when <code>.gitignore</code> skips them.</li>
-<li>Claude&#39;s memory, plans and tasks, and each session&#39;s conversation. A secret Claude printed there syncs too.</li>
-<li>To open a session older than 14 days on another machine, keep its computer online.</li>
+<li>Claude&#39;s memory, plans and tasks, and every session&#39;s conversation. A secret Claude printed there syncs too.</li>
 </ul>
-<h2 id="to-your-servers">To your servers <a class="docs-anchor" href="#to-your-servers" aria-label="Link to this heading">#</a></h2>
-<p>Your Claude Code setup goes to your servers, without secrets: your global <code>CLAUDE.md</code>, skills, plugins and the rest.
-Your computer&#39;s copy wins: a change made on a server lasts until that file changes on your computer. A server also
-installs your global npm packages. If you write <code>~/.lunafold/machine-setup.sh</code> on your computer, your server runs it
-at every start.</p>
+<h2 id="your-claude-code-setup">Your Claude Code setup <a class="docs-anchor" href="#your-claude-code-setup" aria-label="Link to this heading">#</a></h2>
+<p>Your global <code>CLAUDE.md</code>, skills, plugins and the rest go to all your machines, without secrets. A change on one
+computer reaches the others. On a server your computers&#39; copy wins: a change made there lasts until that file
+changes on a computer.</p>
+<p>A server also installs your global npm packages. If you write <code>~/.lunafold/machine-setup.sh</code> on your computer, your
+server runs it at every start.</p>
 <h2 id="what-stays-on-each-machine">What stays on each machine <a class="docs-anchor" href="#what-stays-on-each-machine" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>Your logins to Claude, Cloudflare and SSH. Each machine signs in on its own.</li>
 <li>Secret files, such as <code>.env</code>, <code>*.pem</code> and <code>.aws/</code>, and the secrets in your Claude Code settings.</li>
-<li>What <code>.gitignore</code> skips, caches such as <code>node_modules/</code>, and any file over 5 GiB.</li>
+<li>What <code>.gitignore</code> skips, caches such as <code>node_modules/</code>, datasets and model weights unless you allow their folder, and
+any file over 5 GiB.</li>
 </ul>
-<p>So a new server has no <code>node_modules/</code>: ask Claude to install them there. Your global gitignore doesn&#39;t count. To
-skip more, add a <code>.lunafoldignore</code>. It works like <code>.gitignore</code>, and a <code>!</code> line syncs a file that <code>.gitignore</code> skips.</p>
-<p>To let a secret file sync to your computers, never to a server:</p>
+<p>When Claude sets up a project on a server, it installs what&#39;s missing, such as <code>node_modules/</code>. It also finds the
+secrets the project needs. You approve them once for that server, on your phone, and your hub can&#39;t read them.</p>
+<p>Your global gitignore doesn&#39;t count. To skip more, add a <code>.lunafoldignore</code>. It works like <code>.gitignore</code>, and a <code>!</code> line
+syncs a file that <code>.gitignore</code> skips. To let a secret file sync to your computers, never to a server:</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># let .env.local sync in the workspace my-app
-lunafold spaces allow-secret my-app .env.local
+<pre tabindex="0"><code class="language-sh"># dev is the name of your linked folder
+lunafold spaces allow-secret dev my-app/.env.local
 </code></pre>
 </div>
 <h2 id="conflicts-and-history">Conflicts and history <a class="docs-anchor" href="#conflicts-and-history" aria-label="Link to this heading">#</a></h2>
@@ -132,12 +135,6 @@ lunafold spaces allow-secret my-app .env.local
 <li>A deleted file waits under <strong>Recently deleted</strong>. Choose <strong>Erase</strong> there to remove it forever, history included.</li>
 <li>A big delete, over 50 files and 30% of the folder, waits for your OK. If you don&#39;t answer within 7 days, the files
 come back.</li>
-</ul>
-<h2 id="in-the-beta">In the beta <a class="docs-anchor" href="#in-the-beta" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li>Every session syncs, older ones too. A change to your setup on one computer reaches the others.</li>
-<li>On a server, Claude finds the secrets a project needs. You approve them once for that server, and your hub can&#39;t
-read them.</li>
 </ul>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
@@ -154,10 +151,9 @@ read them.</li>
         <p class="docs-label">On this page</p>
         <ul>
           <li><a href="#both-ways">Both ways</a></li>
-          <li><a href="#to-your-servers">To your servers</a></li>
+          <li><a href="#your-claude-code-setup">Your Claude Code setup</a></li>
           <li><a href="#what-stays-on-each-machine">What stays on each machine</a></li>
           <li><a href="#conflicts-and-history">Conflicts and history</a></li>
-          <li><a href="#in-the-beta">In the beta</a></li>
           <li><a href="#next">Next</a></li>
         </ul>
       </nav>

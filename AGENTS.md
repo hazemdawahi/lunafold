@@ -105,8 +105,8 @@ python3 -m http.server 18781 --bind 127.0.0.1 --directory site   # to look at th
 
 The two targets run `node tools/docs/build.mjs` and `node tools/docs/build.mjs --check`. The check counts what a
 script can: at most 25 words a sentence or a table cell, 60 lines a page and 80 characters a code line, a code
-block's language, the beta marks below, the first sentence, the closing `## Next`, the em dash, the banned words and
-emoji. It sets no minimum length.
+block's language, the one line about the beta (below), the first sentence, the closing `## Next`, the em dash, the
+banned words and emoji. It sets no minimum length.
 
 The page shell is `tools/docs/template.html`, with `docs.css`, `docs.js` and `llms-head.md` (the top of `llms.txt`)
 beside it. `site/` has no `package.json` and stays a folder of plain static files: the host deploys it as it is. Only
@@ -122,10 +122,11 @@ may read English as a second language. A coding agent reads the Markdown alone.
 2. **Action first.** The step or the command comes first. One short line after it says what happens.
 3. **Say it once.** In the guide, each fact lives on one page. `README.md` and the site give one line and a link.
 4. **No noun piles.** Name the group ("your Claude Code setup") and three examples at most.
-5. **Define only what the reader acts on,** once. No gloss for SSH, Docker, a passkey or the hub on every page.
+5. **Define only what the reader acts on,** once. No gloss for SSH, Docker or the hub on every page. Say Face ID, or
+   "your face, fingerprint or screen lock", where the reader does it: only `setup.md` explains the word passkey.
 6. **Show, don't narrate.** No words for what a picture, the animation or the app already shows: add a picture or cut.
 7. **Skip the tour.** Never list tabs, buttons or screens. Say what the reader can do.
-8. **Mark the beta once,** with the marks below. Never once per sentence.
+8. **Say the beta once per place,** as below, and never on a title or a heading.
 9. **Early version on one page.** The build, `node setup/dist/cli.js`, the modes and today's gaps live in
    `early-version.md`.
 10. **Cut what the reader can't act on:** test setups, "being checked", the code's words (router, space, cloud
@@ -135,31 +136,33 @@ may read English as a second language. A coding agent reads the Markdown alone.
     only when it changes what you do.
 
 - **Names.** A computer is a machine you work at. A server is a Linux machine with Docker that you connected. A
-  machine is either. The hub runs in your own Cloudflare account. A workspace is a linked folder, and a project (beta)
-  is a git repository, or a folder where a session ran, inside it. A session is one conversation with the agent.
-  Windows is "a Windows PC through WSL2". Claude Code is the only agent named. One thing, one name, everywhere.
+  machine is either. The hub runs in your own Cloudflare account. A workspace is the one folder you link, and a project
+  is a git repository, or a folder where a session ran, inside it. A session is one conversation with the agent, and
+  a tap such as "Move to build-box" moves it. A Windows PC works natively or through WSL2 (item 28 of the plan): say "a
+  Windows PC", and name WSL2 only where a step differs. Claude Code is the only agent named. One thing, one name,
+  everywhere.
 - **Facts** come only from the code, `contracts/` and `docs/LAUNCH.md`: never invent a command, a flag, a number or
-  a limit. The guide, `README.md` and the site agree. Where syncing comes up, say once that `CLAUDE.md` files and the
-  agent's context sync too.
+  a limit. The guide, `README.md` and the site agree. Where syncing comes up, say once that `CLAUDE.md` files and
+  Claude's conversations sync too: to a reader, "context" is the context window.
 - **A guide page** is one task in 20 to 45 lines, 60 at most. Its first sentence says what the reader gets, never
   "This page ...": the site shows it as the summary. Steps are numbered, one action each. Headings are in sentence
-  case. A table only compares, 25 words a cell at most. The page ends with `## Next` and one or two relative links,
-  such as `setup.md`.
-- **Commands** are complete, each in a fenced block with its language. A comment goes on its own line above its
-  command. A code line has at most 80 characters, and a phone shows about 35.
+  case. A table only compares, 25 words a cell at most. Every page but the map ends with `## Next` and one or two
+  relative links, such as `setup.md`.
+- **Commands** are complete, in a fenced block with its language. A rare one may stand in its sentence instead.
+  Unrelated commands, above all one that deletes or signs out, never share a block: one Copy button would run them all.
+  A comment goes on its own line above its command, without an apostrophe, which zsh reads as the start of a quote. A
+  code line has at most 80 characters, and a phone shows about 35.
 - **Never** an em dash, an emoji, "self-hosted", "GPU server", "experimental", Fly or Fly.io, or a picture of the web
   app. Never edit a generated file: change `docs/guide/` or `tools/docs/`, then run `make docs`.
 
-**Beta marks.** A planned thing is never written as if it works. It has one of these marks, and everything unmarked
-works today. `for-coding-agents.md` and `tools/docs/llms-head.md` give coding agents the same list.
+**The beta.** `README.md`, the website and the guide describe the public beta of `docs/LAUNCH.md`, and only
+`early-version.md` describes today. Each place says so once. No "(beta)", status line, `# beta:` comment or badge
+repeats it.
 
-- A page title, a heading or a line of the map that ends with "(beta)", or a heading that starts with "In the beta".
-- Right under a planned page's title, the status line
-  `> **Status.** Planned for the beta, early 2027. Today: [the early version](early-version.md).` Only a section
-  `## Today` on that page works now.
-- A code block in a planned part starts with a comment line `# beta: <what it does>`.
-- `README.md` and the site describe the beta and say so once: one line at the top of `README.md`, and the site's
-  top line and the note under its command.
-
-A page that works today needs no status line. Where the beta adds to its task, one line may say so:
-`> **Status.** Works today in the early version. The beta adds <a few words>.`
+- **`README.md`:** one line at the top. **The website:** its top line, and the note under the install command.
+- **A guide page:** one line under its title, which `tools/docs/build.mjs` adds to the page and to its Markdown copy
+  (`BETA_LINE`). The page itself never says "beta".
+- **`early-version.md`** goes without that line. What is true only today goes there: the modes, their commands, the
+  gaps.
+- **`tools/docs/llms-head.md`** says it once, at the top of `llms.txt`. `for-coding-agents.md` tells coding agents which
+  is which with the word "planned".

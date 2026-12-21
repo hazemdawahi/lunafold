@@ -1,15 +1,19 @@
 # For coding agents
 
-Help a person use Lunafold: check their setup with commands that only read, promise nothing planned, and never print
-a secret. Today Lunafold is an early version for one Mac and one optional server, built from source, and
-`npx lunafold` only prints a notice. Its default mode, Auto, moves a running session to the server when the Mac sleeps.
+This guide is for the public beta, coming in early 2027. Today, [try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
 
-## Today or planned
+Help a person use Lunafold: check their setup with commands that only read, promise nothing that isn't there yet, and
+never print a secret.
 
-Unmarked means it works today. A planned thing has a title, heading or map line ending with "(beta)", or a heading
-starting with "In the beta". A planned code block starts with `# beta: ...`. On a page whose status line says
-"Planned for the beta", only the section "Today" works now. The README and the website describe the beta, and say so
-once at the top. Every page is also Markdown at its address plus `.md`, and the code is the last word.
+## What works today
+
+- Only [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md) describes what runs today: one Mac and one optional server, built from
+  source. When you answer from another page, the README or the website, say it's planned.
+- `lunafold help` lists the commands this install has. A command that isn't there isn't out yet.
+- `npx lunafold` only prints a notice for now.
+- Today's default mode, Auto, moves a running session to the server when the Mac sleeps. That mode goes away: the
+  person will pick the machine, and nothing will move by itself.
+- Every page is also Markdown at its address plus `.md`, and the code is the last word.
 
 ## Run freely
 
@@ -27,9 +31,10 @@ file in the web app. Pass on today's rules, such as committing on one machine at
 
 ## Ask first
 
-Every other command changes something: [Commands](https://lunafold-snowy.vercel.app/docs/cli.md) lists them. Explain it, and run it once the person agrees.
-Leave these to the person: `lunafold sync confirm`, `lunafold review accept`, `lunafold devices revoke`, setup with
-`--recover` and uninstall with `--purge`. For `lunafold agent auth set`, the person types the key.
+Every other command changes something. [Commands](https://lunafold-snowy.vercel.app/docs/cli.md) lists them, and [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md) has
+the ones that work only today. Explain it, and run it once the person agrees. Leave these to the person:
+`lunafold sync confirm`, `lunafold review accept`, `lunafold devices revoke`, setup with `--recover` and uninstall
+with `--purge`. For `lunafold agent auth set`, the person types the key.
 
 ## Never
 
@@ -38,14 +43,10 @@ Leave these to the person: `lunafold sync confirm`, `lunafold review accept`, `l
   `lunafold hooks install` puts the hooks back. Only `~/.lunafold/machine-setup.sh` is the person's to edit.
 - Promise a planned thing. Say it's planned, and give today's way.
 
-## In the beta
-
-There's no Auto mode that moves sessions: the person picks the machine for each session, and nothing moves by itself.
-
 ## A prompt to paste
 
 ```text
-Help me with Lunafold. Read https://lunafold-snowy.vercel.app/llms.txt first, then the pages that fit my question, as Markdown. Lunafold is an early version for Macs, built from source, and "npx lunafold" sets nothing up until the beta. If the docs mark something as planned, tell me it doesn't work yet.
+Help me with Lunafold. Read https://lunafold-snowy.vercel.app/llms.txt first, then the pages that fit my question, as Markdown. Only the page "Try the early version" works today, on a Mac, built from source. The other pages describe what's planned, and "npx lunafold" sets nothing up yet. Tell me when something isn't there yet.
 First run "lunafold doctor --json" and "lunafold status --json", tell me what they show, and ask me before you change anything. Never print a token, a key or a password, and never edit ~/.lunafold or Lunafold's hooks by hand.
 My question:
 ```

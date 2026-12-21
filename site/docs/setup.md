@@ -1,37 +1,49 @@
-# Set up (beta)
+# Set up
 
-> **Status.** Planned for the beta, early 2027. Today: [the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
+This guide is for the public beta, coming in early 2027. Today, [try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
 
-Set up your first computer with one command, then add your other machines.
+Set up your first computer with one command, then open Lunafold on your phone.
 
 ## You need
 
-- A Mac, a Linux PC or a Windows PC through WSL2, with Node.js and Claude Code.
-- A Cloudflare account with R2 file storage turned on. Cloudflare may ask for a payment method.
+- A Mac, a Linux PC or a Windows PC, with Node.js 22.19 or later and Claude Code.
+- A Cloudflare account. A free one works, and setup never asks for a card.
 - Your phone.
 
 ## Run setup
 
-1. Go to the folder that holds your projects, and run setup:
+1. In your projects folder, such as `~/dev`, run one command:
    ```sh
-   # beta: set up, and link ~/dev
-   cd ~/dev && npx lunafold init
+   npx lunafold init
    ```
-2. Pick your agent and sign in, then continue with Cloudflare in the browser that opens.
-3. Scan the QR code with your phone, and confirm with Face ID or your fingerprint.
+   In your home folder, it picks the folder that holds the projects where you used Claude. It tells you which folder it
+   links.
+2. Sign in to Claude Code if you're signed out, then to Cloudflare, and choose **Allow** there.
+3. Scan the QR code with your phone, and confirm with your face, fingerprint or screen lock. That makes your passkey:
+   it signs you in from then on, without a password.
 
-## Update, recover or remove
+Every project in that folder shows up on its own. Add servers and other computers later, with one line from your
+phone.
+
+## Update or remove
+
+To update Lunafold, or to pick up where setup stopped, run setup again:
 
 ```sh
-# beta: update, or pick up where setup stopped
 npx lunafold init
-# after you lost every passkey
-npx lunafold init --recover
-# remove Lunafold, your hub and your server's container
+```
+
+To remove Lunafold, your hub and the container on your server:
+
+```sh
 npx lunafold uninstall
 ```
 
+The folder on your computers stays. Your hub's copy goes, with the history of your files.
+
+Lost every passkey? [Security](https://lunafold-snowy.vercel.app/docs/security.md) has the way back in.
+
 ## Next
 
-- [Add your machines (beta)](https://lunafold-snowy.vercel.app/docs/machines.md): add a computer or a server after setup.
-- [Start a session](https://lunafold-snowy.vercel.app/docs/sessions.md): pick the project, agent, model and machine.
+- [Add your machines](https://lunafold-snowy.vercel.app/docs/machines.md): another computer or a server.
+- [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): start one, and move it with a tap.

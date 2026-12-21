@@ -66,12 +66,12 @@
           <p class="docs-label">Start</p>
           <ul>
             <li><a href="/docs/how-it-works">How it works</a></li>
-            <li><a href="/docs/setup">Set up (beta)</a></li>
+            <li><a href="/docs/setup">Set up</a></li>
             <li><a href="/docs/early-version">Try the early version</a></li>
           </ul>
           <p class="docs-label">Use it</p>
           <ul>
-            <li><a href="/docs/machines">Add your machines (beta)</a></li>
+            <li><a href="/docs/machines">Add your machines</a></li>
             <li><a href="/docs/sessions">Sessions</a></li>
             <li><a href="/docs/what-syncs">What syncs</a></li>
             <li><a href="/docs/file-apps" aria-current="page">Open files in a file app</a></li>
@@ -94,12 +94,15 @@
       <div class="docs-main">
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="open-files-in-a-file-app">Open files in a file app</h1>
+<p class="docs-beta">This guide is for the public beta, coming in early 2027. Today, <a href="/docs/early-version">try the early version</a>.</p>
 <p>Open your linked folder, such as <code>~/dev</code>, in Finder or in a file app on your phone, like a network drive.</p>
+<p>Cloudflare can block some file apps on a <code>workers.dev</code> address. If you plan to use one, set up with your own domain
+from the start, as under &quot;If an app shows error 1010&quot; below.</p>
 <h2 id="make-an-app-password">Make an app password <a class="docs-anchor" href="#make-an-app-password" aria-label="Link to this heading">#</a></h2>
 <ol>
 <li>In the web app, open <strong>More</strong>, then <strong>Connect a file app</strong>.</li>
 <li>Add an app password for one app, named after it, such as &quot;iPhone Owlfiles&quot;. Turn on <strong>Read only</strong> if it only reads.</li>
-<li>Choose <strong>Create</strong>, confirm with your passkey, and copy the password. It&#39;s shown only once.</li>
+<li>Choose <strong>Create</strong>, confirm with your face, fingerprint or screen lock, and copy the password. It&#39;s shown only once.</li>
 </ol>
 <h2 id="connect">Connect <a class="docs-anchor" href="#connect" aria-label="Link to this heading">#</a></h2>
 <p>Use three values: the server <code>https://&lt;hub-address&gt;/dav/</code>, the user name <code>lunafold</code>, and your app password.</p>
@@ -107,7 +110,7 @@
 <li><strong>Mac:</strong> in Finder, choose <strong>Go</strong>, then <strong>Connect to Server</strong>, and type the server address.</li>
 <li><strong>iPhone or iPad:</strong> add a WebDAV server in Owlfiles, WebDAV Manager or FE File Explorer, then turn on its Files
 integration. Other apps can then open and save your files in place. The Files app&#39;s own <strong>Connect to Server</strong>
-speaks SMB, so it can&#39;t connect.</li>
+can&#39;t open it.</li>
 <li><strong>Android or another computer:</strong> Owlfiles or DAVx⁵ on Android, and rclone or Cyberduck anywhere.</li>
 </ul>
 <h2 id="good-to-know">Good to know <a class="docs-anchor" href="#good-to-know" aria-label="Link to this heading">#</a></h2>
@@ -115,22 +118,28 @@ speaks SMB, so it can&#39;t connect.</li>
 <li>Use <code>https://</code> only. An app password sent over <code>http://</code> is revoked right away.</li>
 <li>An app password opens files only. It can&#39;t change protected files, such as <code>.claude/</code> or <code>.git/config</code>, or write
 <code>.env</code> files.</li>
-<li>Saving over a newer version keeps both, as a conflict copy. Apps that save by renaming a new file replace the newer
-version instead: restore it from the file&#39;s history.</li>
+<li>Saving over a newer version keeps both, as a conflict copy. Some apps replace the newer version instead: restore it
+from the file&#39;s history.</li>
 <li>One upload is at most 8 MiB on Cloudflare&#39;s Workers Free plan, and 100 MB on Workers Paid.</li>
 <li>To end an app&#39;s access right away, revoke its password in the web app.</li>
 </ul>
 <h2 id="if-an-app-shows-error-1010">If an app shows error 1010 <a class="docs-anchor" href="#if-an-app-shows-error-1010" aria-label="Link to this heading">#</a></h2>
-<p>Cloudflare can block some file apps on a <code>workers.dev</code> address. Your own domain fixes it:</p>
+<p>Your own domain fixes it. It must already be in your Cloudflare account, and your hub&#39;s address can&#39;t change later:</p>
 <ol>
-<li>In your first setup, answer yes to &quot;Serve Lunafold on a custom domain of yours instead of workers.dev?&quot;. The
-domain must already be in your Cloudflare account. Your passkeys belong to that address, so it can&#39;t change later.</li>
+<li>Give setup your domain on its first run:<div class="docs-code">
+<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
+<pre tabindex="0"><code class="language-sh">npx lunafold init --domain lunafold.example.com
+</code></pre>
+</div>
+</li>
 <li>In Cloudflare, add a configuration rule that turns off Browser Integrity Check for paths that start with
 <code>/dav/</code>. Setup prints a link to Cloudflare&#39;s guide.</li>
 </ol>
+<p>Already set up without it? Remove Lunafold first, as on <a href="/docs/setup">Set up</a>, then set it up with your domain. That
+deletes your files&#39; history.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><a href="/docs/security">Security</a>: passkeys, app passwords and protected files.</li>
+<li><a href="/docs/security">Security</a>: app passwords and protected files.</li>
 </ul>
         </article>
         <div class="docs-tools">

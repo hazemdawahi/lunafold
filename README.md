@@ -12,22 +12,27 @@
 </p>
 
 <p align="center"><b>Your coding agent, set up and ready on all your machines.</b><br>
-Works with Claude Code today. More agents are coming.</p>
+For Claude Code first. More agents are coming.</p>
 
 Until the public beta in early 2027, `npx lunafold` only prints a notice.
-[Try the early version](docs/guide/early-version.md) on a Mac, built from source.
+[Try the early version](https://lunafold-snowy.vercel.app/docs/early-version) on a Mac, built from source.
 
 ## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-1-new.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;How it works
 
-<p align="center"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/how-it-works.gif" width="100%" alt="From your laptop, you start a session on build-box, one of your servers, close the laptop and follow it on your phone. Later you pick your laptop, and the session continues there."></p>
+<p align="center">
+  <picture>
+    <source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/how-it-works-narrow.gif">
+    <img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/how-it-works.gif" width="100%" alt="You start a session on your laptop and tap Move to build-box, one of your servers. You close the laptop and follow the session on your phone. Back at the laptop, you tap Move to this laptop, and the session continues there.">
+  </picture>
+</p>
 
 1. **Pick your agent** and sign in.
 2. **Continue with Cloudflare.** Your hub, which links your machines, runs in your own account.
 3. **Add your machines:** laptops, desktops and servers.
 4. **Start a session:** pick the project, agent, model and machine.
-5. **Everything is the same and ready** on every machine: your code, your `CLAUDE.md` files and the agent's context.
+5. **Continue on any machine.** Your code, your `CLAUDE.md` files and the whole conversation are already there.
 
-You choose where each session runs. Nothing moves by itself.
+You choose where each session runs, and one tap moves it. Nothing moves by itself.
 
 <!-- Demo video (docs/PLAN.md "Launch"): put its https://github.com/user-attachments/assets/<id> link on its own line
 here, and under it:
@@ -36,43 +41,52 @@ here, and under it:
 
 ## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-2-waxing-crescent.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Get started
 
+On your first computer, a Mac, a Linux PC or a Windows PC, run one command:
+
 ```sh
-# your first computer
 npx lunafold init
-# another computer: line from your phone
-npx lunafold join lunafold-abc123.you.workers.dev
-# a server: Linux with Docker
-lunafold add user@your-server
 ```
 
-A computer is a Mac, a Linux PC or a Windows PC through WSL2. Your phone approves each new computer. More in
-[Set up](docs/guide/setup.md).
+It finds your projects folder by itself. Sign in to Cloudflare, scan the QR code with your phone, and use Face ID.
+Your phone needs no app: Lunafold opens in the browser. More in [Set up](https://lunafold-snowy.vercel.app/docs/setup).
+
+Add other machines later, with one line from your phone. On another computer, it looks like this:
+
+```sh
+npx lunafold join lunafold-abc123.you.workers.dev
+```
+
+Your phone approves each new computer. For a server (any Linux machine with Docker), paste your phone's line on it.
+Or add it from your computer, over SSH: `lunafold add user@your-server`. More in
+[Add your machines](https://lunafold-snowy.vercel.app/docs/machines).
 
 ## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-3-first-quarter.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;What syncs
 
-Your files sync both ways, uncommitted work too. Your servers also get your Claude Code setup, without secrets.
-Logins, `.env` files and keys stay on each machine. Each file keeps 30 days of history, up to its newest 500
-versions. More in [What syncs](docs/guide/what-syncs.md).
+Your files, your `CLAUDE.md` files and the whole conversation sync both ways, uncommitted work too. All your machines
+get your Claude Code setup, without secrets. Logins, `.env` files and keys stay on each machine. Each file keeps 30
+days of history, up to its newest 500 versions. More in [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs).
 
 ## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-5-full.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Questions
 
 <details><summary><b>How is this different from SSH or tmux?</b></summary>
 
-They keep you on one machine. Lunafold puts your work and the agent's context on all of them, so you can close one
+They keep you on one machine. Lunafold puts your work and the whole conversation on all of them, so you can close one
 and continue on another.
 </details>
 <details><summary><b>Do I need to commit or push first?</b></summary>
 
-No. For now, commit on one machine at a time.
+No. Uncommitted and untracked files sync as they are.
 </details>
 <details><summary><b>Where does my code go?</b></summary>
 
-Only to your own Cloudflare account and your own machines. There's no Lunafold server and no Lunafold account.
+Only to your own Cloudflare account and your own machines. There's no Lunafold server and no Lunafold account. Claude
+Code still sends what it reads to Anthropic, as it does now.
 </details>
 <details><summary><b>What does it cost?</b></summary>
 
-Lunafold is free. You pay for your servers, for Claude on a server (an API key, for now), and for Cloudflare storage
-past 10 GB. Cloudflare's free plan has daily limits: past them, sync waits until midnight UTC.
+Lunafold is free, and up to about 3.5 GB you need no card. You pay for your servers, for Claude on a server (an API
+key, for now), and for Cloudflare past its free plan. More in
+[What it costs](https://lunafold-snowy.vercel.app/docs/costs).
 </details>
 
 ## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-8-waning-crescent.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Docs
