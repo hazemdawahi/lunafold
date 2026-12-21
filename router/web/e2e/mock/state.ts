@@ -31,7 +31,7 @@ import type {
   Space,
 } from "../../src/contract.ts";
 import { makePdf, makePng, makeXlsx } from "./content.ts";
-import { S_ELICIT, S_ERROR, S_LAPTOP, S_LONG, S_MAIN, S_PAUSED, SETUP_CODE, TEST_CREDENTIAL_ID } from "./ids.ts";
+import { MOCK_T0, S_ELICIT, S_ERROR, S_LAPTOP, S_LONG, S_MAIN, S_PAUSED, SETUP_CODE, TEST_CREDENTIAL_ID } from "./ids.ts";
 import { clone, hashContent, NS, NS2 } from "./util.ts";
 
 // The mock router's state, seeded from contracts/examples.
@@ -122,7 +122,7 @@ export interface State {
 export { S_ELICIT, S_ERROR, S_LAPTOP, S_LONG, S_MAIN, S_PAUSED } from "./ids.ts";
 if (detailExample.sessionId !== S_MAIN || pausedSummary.sessionId !== S_PAUSED) throw new Error("ids.ts no longer matches contracts/examples");
 
-const T0 = 1_797_431_000_000;
+const T0 = MOCK_T0;
 
 function ev(sessionId: string, seq: number, eventKey: string, type: string, data: Record<string, unknown>, ts = T0 + seq * 1000): CanonicalEvent {
   return { seq, eventKey, type, ts, contentHash: `${sessionId.slice(0, 8)}-${seq}`, data, deviceId: "dev_01m3f0e8y8fyaaajtar921sh8d", epoch: 4 } as unknown as CanonicalEvent;

@@ -6,6 +6,9 @@ export const TEST_USER_HANDLE = Buffer.from("dep_01m1kd33y8hkhye7qrcdejqwks").to
 /** An obviously fake setup code in the `lfs_` + 43 characters shape. */
 export const SETUP_CODE = `lfs_${"Q".repeat(20)}${"7".repeat(23)}`;
 
+/** When the mock's demo files were made, in milliseconds (2026-12-16 14:23 UTC). Tests that read an age set the page's clock from it. */
+export const MOCK_T0 = 1_797_431_000_000;
+
 export const NS = "spc_01m4ct3ve8hmpcbsmmqz5y9jyz";
 export const NS2 = "spc_01m5aksdy83s8z8vrksxg7ecky";
 

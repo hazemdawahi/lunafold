@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { formatBytes } from "../src/lib/format.ts";
 import { expect, leaveApp, openSignedIn, type MockClient } from "./fixtures.ts";
 import { contrast, edgeContrast, linesOf, settled } from "./kit-cases.ts";
-import { NS, S_DEMO } from "./mock/ids.ts";
+import { MOCK_T0, NS, S_DEMO } from "./mock/ids.ts";
 import { kept, mark, type Size } from "./shell-cases.ts";
 
 // The Files place and the editor in the new look, in cases that hold on a phone and on a laptop: files.look.spec.ts
@@ -187,6 +187,8 @@ export async function menuGivesTheFocusBack(page: Page, mock: MockClient): Promi
 
 /** On a laptop the folder stays beside the open file, its row marked, its list narrowed to the room it has. */
 export async function folderBesideTheFile(page: Page, mock: MockClient, laptop: Size, tablet: Size): Promise<void> {
+  // The rows below say how old a file is: hold the page's clock 4 days after the mock's files, whatever today is.
+  await page.clock.setFixedTime(MOCK_T0 + 4 * 86_400_000);
   await page.setViewportSize(laptop);
   await openSignedIn(page, mock, folder("docs"));
   const head = page.locator('[data-slot="list-head"]');
