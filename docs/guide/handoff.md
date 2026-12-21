@@ -17,8 +17,8 @@ machine.
   choose right away, Lunafold waits for the end of Claude's current step. It saves and syncs everything, then moves
   the session.
 - **A computer that wakes** never takes a session back by itself.
-- **Auto** is a switch for one session, off by default. With it on, a running session moves to a server when your
-  computer sleeps.
+- **One tap to continue.** When your computer sleeps with a session on it, your phone offers to continue it on a
+  server. Nothing moves until you tap.
 - **Never stuck.** The web app shows what a handoff waits for. If a move does not finish within a time limit, it
   stops, and the session goes back to your computer.
 - **Every computer.** A handoff also works from a Linux PC, and from a Windows PC through WSL2.

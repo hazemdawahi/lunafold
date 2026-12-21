@@ -371,8 +371,9 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 /* ---------------------------------------------------------------------------------------------------------
    How it works: the handoff. One clock of --d seconds runs the drawing and the three steps under it.
    Without the motion, or before it starts, each part below is drawn at the telling moment: your laptop is
-   closed, and the session runs on build-box, the machine you picked, where the agent is working. The animations
-   hold their first frame until the drawing comes into view (script.js), play once, and hold their last frame.
+   closed, your phone stands in its place, and the session runs on build-box, the machine you picked, where the
+   agent is working. The animations hold their first frame until the drawing comes into view (script.js), play
+   once, and hold their last frame.
    --------------------------------------------------------------------------------------------------------- */
 
 .handoff { --d: 18s; margin-top: 56px; }
@@ -430,9 +431,16 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 }
 .dev-label { display: inline-flex; align-items: center; gap: 9px; color: var(--muted); font-size: 11.5px; }
 .lamp { width: 8px; height: 8px; border-radius: 50%; background: rgba(241, 236, 223, 0.2); animation: lamp var(--d) both; }
+/* The name under the device follows what stands there: your laptop, or your phone in its place. */
+.who { display: grid; }
+.who > span { grid-area: 1 / 1; }
+.who-mac { opacity: 0; animation: who-mac var(--d) both; }
+.who-phone { animation: who-phone var(--d) both; }
 
-/* Your laptop. Its lid folds shut on its hinge, then opens again. */
-.laptop { position: relative; width: 100%; max-width: 370px; padding: 0 22px; perspective: 1300px; perspective-origin: 50% calc(100% - 13px); }
+/* Your laptop. Its lid folds shut on its hinge, then opens again. While it is closed, it gives its place to your
+   phone, so the still drawing shows the phone. */
+.spot { position: relative; width: 100%; max-width: 370px; }
+.laptop { position: relative; width: 100%; max-width: 370px; padding: 0 22px; perspective: 1300px; perspective-origin: 50% calc(100% - 13px); opacity: 0; transform-origin: 50% 100%; animation: laptop var(--d) both; }
 .lid {
   aspect-ratio: 16 / 10.2;
   padding: 9px;
@@ -474,11 +482,59 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 .base { position: relative; height: 13px; margin: 0 -22px; border: 1px solid var(--line-strong); border-radius: 3px 3px 15px 15px; background: linear-gradient(180deg, #3d3566, #1c1637); }
 .base::after { content: ""; position: absolute; left: 50%; top: 0; width: 66px; height: 4px; border-radius: 0 0 6px 6px; background: rgba(0, 0, 0, 0.4); transform: translateX(-50%); }
 
+/* Your phone, in the laptop's place: as tall as the laptop and about half as wide. --ph is that width, worked
+   out from the laptop's height, which is its lid (16 by 10.2) and its base of 13 pixels. It is never under 88
+   pixels, so that on the narrowest screens each line on the phone still takes two rows at most. */
+.dev-mac { --ph: max(88px, calc(0.53 * ((min(100%, 370px) - 44px) * 0.6375 + 13px))); }
+.phone {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: var(--ph);
+  margin-inline: auto;
+  container-type: inline-size;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #1e1b3f, #121126);
+  box-shadow: 0 30px 60px rgba(0, 0, 0, 0.45);
+  transform-origin: 50% 100%;
+  animation: phone var(--d) both;
+}
+/* Its screen: the camera, the folder of the session, then one line for each step of the work on build-box.
+   The type follows the width of the phone, so that 11 letters fit on a line. */
+.phone-screen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  padding: 0 0.5em;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--ink);
+  font-family: var(--mono);
+  font-size: 9px;
+  font-size: clamp(8px, calc((100cqw - 2px) / 8.8), 11px);
+  line-height: 1.3;
+  text-align: left;
+}
+.phone-screen::before { content: ""; flex: none; align-self: center; width: 32%; height: 0.6em; margin: 0.55em 0 0.2em; border-radius: 999px; background: #000; box-shadow: 0 0 0 1px var(--line); }
+.phone-screen::after { content: ""; flex: none; align-self: center; width: 36%; height: 2px; margin: auto 0 0.5em; border-radius: 2px; background: rgba(241, 236, 223, 0.3); }
+.ph-bar { display: flex; align-items: center; gap: 0.4em; margin: 0 0 0.2em; padding: 0.3em 0 0.5em; border-bottom: 1px solid var(--line); color: var(--faint); font-size: 0.9em; white-space: nowrap; }
+.ph-bar svg { flex: none; width: 1.1em; height: 1.1em; color: var(--gold); }
+.pt { display: grid; grid-template-columns: 0.55em minmax(0, 1fr); gap: 0 0.5em; margin: 0; padding-top: 0.45em; color: #d6d1ea; }
+.pt em { width: 0.55em; height: 0.55em; margin-top: 0.375em; border-radius: 50%; background: var(--lilac); }
+.pt1 { animation: pt1 var(--d) both; }
+.pt2 { animation: pt2 var(--d) both; }
+.pt3 { color: var(--cream); opacity: 0; animation: pt3 var(--d) both; }
+.pt3 em { background: var(--gold); }
+
 /* The link: two fine rulers that slide past each other while the drawing plays, and the session crossing. It
    is set a little low, level with build-box, the middle row of your machines. */
 .link { position: relative; height: 84px; margin-top: 40px; }
-.track { position: absolute; left: 0; right: 0; top: 32px; height: 18px; }
-.track::before, .track::after {
+.track, .reach { position: absolute; top: 32px; height: 18px; }
+.track { left: 0; right: 0; }
+.track::before, .track::after, .reach::before, .reach::after {
   content: "";
   position: absolute;
   left: 0;
@@ -488,8 +544,13 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
   background-size: 14px 100%;
 }
 /* Each ruler slides one step (from --f0 to --f1) twenty times: 18 seconds, the length of the drawing. */
-.track::before { --f0: 0 0; --f1: 14px 0; top: 2px; border-top: 1px solid rgba(241, 236, 223, 0.45); background-position: var(--f0); animation: flow 0.9s linear 20 both; }
-.track::after { --f0: 7px 0; --f1: -7px 0; bottom: 2px; border-bottom: 1px solid rgba(241, 236, 223, 0.45); opacity: 0.7; background-position: var(--f0); animation: flow 0.9s linear 20 both; }
+.track::before, .reach::before { --f0: 0 0; --f1: 14px 0; top: 2px; border-top: 1px solid rgba(241, 236, 223, 0.45); background-position: var(--f0); animation: flow 0.9s linear 20 both; }
+.track::after, .reach::after { --f0: 7px 0; --f1: -7px 0; bottom: 2px; border-bottom: 1px solid rgba(241, 236, 223, 0.45); opacity: 0.7; background-position: var(--f0); animation: flow 0.9s linear 20 both; }
+/* While your phone has the laptop's place, the two rulers reach on to it: from the end of the link to behind
+   the phone, which is narrower than the laptop. Their marks are counted from the link, so the two run on as one. */
+.reach { right: 100%; width: calc(100% + 30px); animation: reach var(--d) both; }
+.reach::before { --f0: 100% 0; --f1: calc(100% + 14px) 0; }
+.reach::after { --f0: calc(100% + 7px) 0; --f1: calc(100% - 7px) 0; }
 /* Where the session starts (x0, y0) and where it docks (x1, y1). The upright drawing changes these, never the
    animation itself, so a window that changes size mid-way never restarts the session's trip. */
 .token {
@@ -547,8 +608,8 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 .feed > span { position: absolute; inset: 0; overflow: hidden; text-overflow: ellipsis; }
 .feed .spec { opacity: 0; animation: spec var(--d) both; }
 .feed .s { color: var(--cream); opacity: 0; }
-.feed .s1 { opacity: 1; animation: s1 var(--d) both; }
-.feed .s2 { animation: s2 var(--d) both; }
+.feed .s1 { animation: s1 var(--d) both; }
+.feed .s2 { opacity: 1; animation: s2 var(--d) both; }
 .feed .s3 { animation: s3 var(--d) both; }
 
 /* The three steps under the drawing. A gold line over each one fills while the drawing tells that step, and
@@ -597,9 +658,10 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 .handoff[data-state="ready"] .i-play, .handoff[data-state="done"] .i-again { display: block; }
 
 /* The clock. Nothing moves by itself: you pick build-box at 5 to 7 percent, and the session crosses to it at 9
-   to 15.5. Your laptop closes at 26 to 32 percent, and the work on build-box is ready for your review at 55. Your
-   laptop opens again at 60 to 66, and the session stays on build-box until you pick your laptop at 70 to 74.5. It
-   crosses back at 77.5 to 84. Each keyframe set holds its last frame. */
+   to 15.5. Your laptop closes at 26 to 32 percent and says so until 38, and your phone takes its place at 38 to
+   41. The phone follows the work on build-box, which is ready for your review at 50, and gives the place back at
+   57 to 59.5. Your laptop opens again at 60 to 66, and the session stays on build-box until you pick your laptop
+   at 70 to 74.5. It crosses back at 77.5 to 84. Each keyframe set holds its last frame. */
 @keyframes lid {
   0%, 26% { transform: rotateX(0deg); opacity: 1; animation-timing-function: cubic-bezier(0.6, 0, 0.7, 1); }
   31.3% { opacity: 1; }
@@ -613,13 +675,29 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 @keyframes t4 { 0%, 70% { opacity: 0; transform: translateY(5px); } 72.5%, 84% { opacity: 1; transform: none; } 85.5%, 100% { opacity: 0; transform: translateY(-5px); } }
 @keyframes t5 { 0%, 85.5% { opacity: 0; transform: translateY(5px); } 88%, 100% { opacity: 1; transform: none; } }
 @keyframes closed { 0%, 31% { opacity: 0; } 32.5%, 59.5% { opacity: 1; } 61%, 100% { opacity: 0; } }
+/* Your laptop says it is closed, then gives its place to your phone. The phone follows the session on build-box,
+   one line for each step there, and gives the place back just before the lid opens. */
 @keyframes sleep {
-  0%, 33% { opacity: 0; transform: translate(-50%, 8px); }
-  36% { opacity: 1; transform: translate(-50%, 0); }
-  46% { opacity: 1; transform: translate(-50%, -5px); }
-  56% { opacity: 1; transform: translate(-50%, 0); }
-  59%, 100% { opacity: 0; transform: translate(-50%, 8px); }
+  0%, 32% { opacity: 0; transform: translate(-50%, 8px); }
+  34%, 38% { opacity: 1; transform: translate(-50%, 0); }
+  39%, 100% { opacity: 0; transform: translate(-50%, 0); }
 }
+@keyframes laptop {
+  0%, 38% { opacity: 1; transform: none; }
+  40%, 57.5% { opacity: 0; transform: scale(0.95); }
+  59.5%, 100% { opacity: 1; transform: none; }
+}
+@keyframes phone {
+  0%, 38.5% { opacity: 0; transform: scale(0.94); }
+  41%, 57% { opacity: 1; transform: none; }
+  59%, 100% { opacity: 0; transform: scale(0.94); }
+}
+@keyframes who-mac { 0%, 38% { opacity: 1; } 39.5%, 58% { opacity: 0; } 59.5%, 100% { opacity: 1; } }
+@keyframes who-phone { 0%, 39% { opacity: 0; } 40.5%, 57% { opacity: 1; } 58.5%, 100% { opacity: 0; } }
+@keyframes reach { 0%, 41% { opacity: 0; } 42.5%, 56% { opacity: 1; } 57%, 100% { opacity: 0; } }
+@keyframes pt1 { 0%, 40.5% { opacity: 0; transform: translateY(4px); } 42%, 100% { opacity: 1; transform: none; } }
+@keyframes pt2 { 0%, 42.5% { opacity: 0; transform: translateY(4px); } 44%, 100% { opacity: 1; transform: none; } }
+@keyframes pt3 { 0%, 49% { opacity: 0; transform: translateY(4px); } 50.5%, 100% { opacity: 1; transform: none; } }
 /* The lamp beside your laptop lights when you pick it for the session. */
 @keyframes lamp {
   0%, 72.5% { background: rgba(241, 236, 223, 0.2); box-shadow: none; }
@@ -644,12 +722,12 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
   7%, 78% { border-color: rgba(242, 193, 78, 0.6); stroke: var(--gold); }
   80%, 100% { border-color: var(--line-strong); stroke: var(--text); }
 }
-@keyframes st-idle { 0%, 15.5% { opacity: 1; } 18%, 53% { opacity: 0; } 55.5%, 100% { opacity: 1; } }
-@keyframes st-busy { 0%, 15.5% { opacity: 0; } 18%, 53% { opacity: 1; } 55.5%, 100% { opacity: 0; } }
+@keyframes st-idle { 0%, 15.5% { opacity: 1; } 18%, 48% { opacity: 0; } 50.5%, 100% { opacity: 1; } }
+@keyframes st-busy { 0%, 15.5% { opacity: 0; } 18%, 48% { opacity: 1; } 50.5%, 100% { opacity: 0; } }
 @keyframes spec { 0%, 17% { opacity: 1; } 19%, 80% { opacity: 0; } 82%, 100% { opacity: 1; } }
-@keyframes s1 { 0%, 18% { opacity: 0; transform: translateY(5px); } 20%, 36% { opacity: 1; transform: none; } 38%, 100% { opacity: 0; transform: translateY(-5px); } }
-@keyframes s2 { 0%, 37% { opacity: 0; transform: translateY(5px); } 39%, 52% { opacity: 1; transform: none; } 54%, 100% { opacity: 0; transform: translateY(-5px); } }
-@keyframes s3 { 0%, 53% { opacity: 0; transform: translateY(5px); } 55%, 79% { opacity: 1; transform: none; } 81%, 100% { opacity: 0; transform: translateY(-5px); } }
+@keyframes s1 { 0%, 18% { opacity: 0; transform: translateY(5px); } 20%, 41% { opacity: 1; transform: none; } 43%, 100% { opacity: 0; transform: translateY(-5px); } }
+@keyframes s2 { 0%, 42% { opacity: 0; transform: translateY(5px); } 44%, 47% { opacity: 1; transform: none; } 49%, 100% { opacity: 0; transform: translateY(-5px); } }
+@keyframes s3 { 0%, 48% { opacity: 0; transform: translateY(5px); } 50%, 79% { opacity: 1; transform: none; } 81%, 100% { opacity: 0; transform: translateY(-5px); } }
 @keyframes bar1 { 0% { transform: scaleX(0); } 25%, 100% { transform: scaleX(1); } }
 @keyframes bar2 { 0%, 25% { transform: scaleX(0); } 60%, 100% { transform: scaleX(1); } }
 @keyframes bar3 { 0%, 60% { transform: scaleX(0); } 100% { transform: scaleX(1); } }
@@ -742,20 +820,6 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 .syncs .text-link { margin-top: 16px; }
 
 /* ---------------------------------------------------------------------------------------------------------
-   Where it stands
-   --------------------------------------------------------------------------------------------------------- */
-
-.today { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr); margin-top: 52px; }
-.today-col { display: flex; flex-direction: column; align-items: flex-start; padding: 34px 36px 36px; }
-.today-col + .today-col { border-left: 1px solid var(--line); background: radial-gradient(90% 80% at 100% 0%, rgba(242, 193, 78, 0.07), transparent 70%); }
-.today h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 22px; color: var(--text); font-family: var(--serif); font-size: 1.7rem; font-weight: 400; line-height: 1.1; }
-/* Today's facts follow a plain dot. The parts of the beta follow a gold ring: a moon that has not risen yet. */
-.facts { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
-.facts li { position: relative; padding-left: 26px; color: var(--muted); line-height: 1.55; }
-.facts li::before { content: ""; position: absolute; left: 4px; top: calc(0.775em - 3.5px); width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
-.facts.planned li::before { left: 2px; top: calc(0.775em - 5.5px); width: 11px; height: 11px; border: 1px solid var(--gold); background: none; }
-
-/* ---------------------------------------------------------------------------------------------------------
    Questions: two columns, like the index of an almanac. A ring stands before a closed question and a gold moon
    before the open one; the answer folds down from under it.
    --------------------------------------------------------------------------------------------------------- */
@@ -840,6 +904,13 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 @media (min-width: 1181px) {
   .dev { zoom: 1.2; }
   .link { margin-top: 48px; }
+  /* Under zoom, Safari counts container units in zoomed pixels, so the phone's type has a set size here: the
+     largest that fits 11 letters on a line of the narrowest phone in this range. */
+  .phone-screen { font-size: 8.4px; }
+}
+/* From 1264 pixels the page is at its full width, and so is the phone. */
+@media (min-width: 1264px) {
+  .phone-screen { font-size: 9.3px; }
 }
 /* A short window: the lead and the command draw closer to the headline. */
 @media (min-width: 761px) and (max-height: 760px) {
@@ -853,21 +924,21 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
   .qs-session p { grid-row: 1; }
   .abilities { grid-template-columns: repeat(2, minmax(0, 1fr)); }   /* four cells would be too narrow for a command */
 }
-/* Under 981 pixels the two columns of each heading, of security, of today and of the questions become one, and
-   the drawing of the handoff stands upright: your laptop above, your machines below. */
+/* Under 981 pixels the two columns of each heading, of security and of the questions become one, and the
+   drawing of the handoff stands upright: your laptop above, your machines below. */
 @media (max-width: 980px) {
   .nav-links { gap: 18px; }   /* five links and the button still fit beside the logo at 761 pixels */
   .brand-logo { height: 24px; }
   .dateline { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 26px; }
-  .head, .trust, .today, .faq { grid-template-columns: minmax(0, 1fr); }
+  .head, .trust, .faq { grid-template-columns: minmax(0, 1fr); }
   .head .section-lead { margin-bottom: 0; }
-  .today-col + .today-col { border-left: 0; border-top: 1px solid var(--line); }
   .faq-col + .faq-col { border-top: 0; }
   .scene { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 8px; padding: 64px 20px 36px; }
   .scene::after { display: none; }
   .dev-mac, .dev-server { width: min(100%, 400px); }
   .link { width: 100%; height: 96px; margin-top: 0; }
   .track { top: 0; bottom: 0; left: calc(50% - 9px); right: auto; width: 18px; height: auto; }
+  .reach { display: none; }   /* upright, the phone stands right over the link, as the laptop does */
   .track::before, .track::after {
     top: 0;
     bottom: 0;
@@ -909,7 +980,7 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
   .start-note { font-size: 0.94rem; }
   .sub, .syncs { margin-top: 64px; }
   .syncs .sub { margin-top: 0; }
-  .handoff, .qs-plate, .trust, .today { margin-top: 36px; }
+  .handoff, .qs-plate, .trust { margin-top: 36px; }
   /* The steps: one under the other, each moon beside its heading */
   .steps { grid-template-columns: minmax(0, 1fr); }
   .step { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; gap: 8px 14px; padding: 18px 20px 20px; }
@@ -944,7 +1015,6 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
   .map-node small { font-size: 12px; }
   .hub-mark { width: 34px; height: 34px; }
   .sync-table > div { grid-template-columns: minmax(0, 1fr); padding: 20px 18px; }
-  .today-col { padding: 26px 20px 28px; }
   .faq summary { gap: 14px; font-size: 1.32rem; }
   .faq details p { padding-left: 29px; }
   .banner-row { padding: 88px 0 190px; }

@@ -53,8 +53,8 @@ them once for that server, or turn on full auto.
 beside the first. Earlier versions are kept for 30 days. [Reliability and known gaps](https://lunafold-snowy.vercel.app/docs/reliability.md)
 
 **What happens when I close the lid?** In the beta, nothing moves by itself: a session on your computer waits, and
-goes on when you open the lid. In the beta, to keep your agent working, start the session on a server, or turn on
-the session's Auto switch. Today the default mode Auto moves a running session to your server, and
+goes on when you open the lid. In the beta, to keep your agent working, start the session on a server, or move it
+there from your phone with one tap. Today the default mode Auto moves a running session to your server, and
 **Switch to laptop** brings it back.
 [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md)
 

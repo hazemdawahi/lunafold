@@ -686,8 +686,8 @@ are synced too, so Claude on the new computer picks the conversation up where it
 - On a Windows PC, Lunafold is the Linux build, and it runs inside WSL2.
 - Keep your folder in the WSL file system. Lunafold refuses a folder on a Windows drive, under `/mnt/c`, and shows how
   to move it into WSL.
-- Windows gives WSL no warning before the PC sleeps. A session there waits until the PC wakes, unless you turned on
-  its Auto switch. Then your server takes the session over after a short wait.
+- Windows gives WSL no warning before the PC sleeps. A session there waits until the PC wakes, or until you
+  move it to a server from your phone.
 
 ## Today
 
@@ -728,8 +728,8 @@ learn.
 - The session stays on that machine until you pick another. Nothing moves by itself.
 - To keep Claude working while your computer sleeps, start the session on a server.
 - A session on a computer that sleeps waits, and goes on when the computer wakes.
-- Auto is a switch for one session, off by default. With it on, a running session moves to a server when your
-  computer sleeps.
+- When your computer sleeps with a session on it, your phone offers to continue it on a server. Nothing moves
+  until you tap.
 - You keep several servers connected, and pause, stop and start each one:
   [Manage your servers (beta)](https://lunafold-snowy.vercel.app/docs/manage-servers.md).
 
@@ -818,8 +818,8 @@ machine.
   choose right away, Lunafold waits for the end of Claude's current step. It saves and syncs everything, then moves
   the session.
 - **A computer that wakes** never takes a session back by itself.
-- **Auto** is a switch for one session, off by default. With it on, a running session moves to a server when your
-  computer sleeps.
+- **One tap to continue.** When your computer sleeps with a session on it, your phone offers to continue it on a
+  server. Nothing moves until you tap.
 - **Never stuck.** The web app shows what a handoff waits for. If a move does not finish within a time limit, it
   stops, and the session goes back to your computer.
 - **Every computer.** A handoff also works from a Linux PC, and from a Windows PC through WSL2.
@@ -1941,8 +1941,8 @@ them once for that server, or turn on full auto.
 beside the first. Earlier versions are kept for 30 days. [Reliability and known gaps](https://lunafold-snowy.vercel.app/docs/reliability.md)
 
 **What happens when I close the lid?** In the beta, nothing moves by itself: a session on your computer waits, and
-goes on when you open the lid. In the beta, to keep your agent working, start the session on a server, or turn on
-the session's Auto switch. Today the default mode Auto moves a running session to your server, and
+goes on when you open the lid. In the beta, to keep your agent working, start the session on a server, or move it
+there from your phone with one tap. Today the default mode Auto moves a running session to your server, and
 **Switch to laptop** brings it back.
 [Continue on another machine](https://lunafold-snowy.vercel.app/docs/handoff.md)
 

@@ -16,8 +16,8 @@ learn.
 - The session stays on that machine until you pick another. Nothing moves by itself.
 - To keep Claude working while your computer sleeps, start the session on a server.
 - A session on a computer that sleeps waits, and goes on when the computer wakes.
-- Auto is a switch for one session, off by default. With it on, a running session moves to a server when your
-  computer sleeps.
+- When your computer sleeps with a session on it, your phone offers to continue it on a server. Nothing moves
+  until you tap.
 - You keep several servers connected, and pause, stop and start each one:
   [Manage your servers (beta)](manage-servers.md).
 

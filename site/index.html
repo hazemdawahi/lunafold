@@ -149,20 +149,21 @@
             <pre><b aria-hidden="true">$</b> <code>npx lunafold init</code></pre>
             <button class="btn btn-primary copy" type="button" data-copy="npx lunafold init">Copy<span class="sr-only"> npx lunafold init</span></button>
           </div>
-          <p class="start-note">Planned for the public beta in early 2027. Until then, this command only prints a notice. <a class="under" href="#status">What works today</a></p>
+          <p class="start-note">Planned for the public beta in early 2027, like everything marked Beta. Until then, this command only prints a notice. <a class="under" href="/docs/early-version">What works today</a></p>
         </div>
       </div>
     </section>
 
     <!-- How it works: one task, told once. The drawing is the centerpiece: your laptop on the left, your
-         machines on the right, and the session going to the machine you pick, and back when you choose. Nothing
-         moves by itself. The three steps under it fill in time with it. -->
+         machines on the right, and the session going to the machine you pick, and back when you choose. While
+         your laptop is closed, your phone takes its place. Nothing moves by itself. The three steps under it fill
+         in time with it. -->
     <section id="product" class="band">
       <div class="wrap pad">
         <p class="label">How it works</p>
         <div class="head reveal">
           <h2>Change the machine.<br>Keep the <em>context.</em></h2>
-          <p class="section-lead">Pick your agent and sign in, continue with Cloudflare, and add your machines. Then watch one task: start it on a server, close your laptop, and continue on the laptop when you want to. <span class="beta">Beta</span></p>
+          <p class="section-lead">Pick your agent and sign in, continue with Cloudflare, and add your machines. Then watch one task: start it on a server, close your laptop, follow it on your phone, and continue on the laptop when you want to. <span class="beta">Beta</span></p>
         </div>
 
         <!-- Demo video (docs/LAUNCH.md, item 17): when the 45-second video exists, its poster frame, a play button
@@ -170,32 +171,45 @@
              below tells the story. -->
 
         <div class="handoff plate reveal" id="handoff" data-state="ready">
-          <div class="scene" role="img" aria-label="Animation: from your laptop, you start a session on build-box, one of your servers, then close your laptop. The agent keeps working on build-box until the work is ready for your review. You open your laptop, and the session stays on build-box until you pick your laptop. Then it continues there.">
+          <div class="scene" role="img" aria-label="Animation: from your laptop, you start a session on build-box, one of your servers, then close your laptop. While your laptop is closed, you follow the session on your phone. The agent keeps working on build-box until the work is ready for your review. You open your laptop, and the session stays on build-box until you pick your laptop. Then it continues there.">
+            <!-- Your laptop and your phone share one place. While the laptop is closed, the phone takes its place
+                 and follows the session on build-box, one line for each step of the work there. -->
             <div class="dev dev-mac">
-              <div class="laptop">
-                <div class="lid">
-                  <div class="screen">
-                    <div class="bar"><i></i><i></i><i></i><span>~/dev/shop</span></div>
-                    <p class="t t1"><b>&gt;</b>add tests, fix failures</p>
-                    <p class="t t2"><em></em>Started on build-box</p>
-                    <p class="t t3"><em></em>Same files and context</p>
-                    <div class="t-slot">
-                      <p class="t t4"><em></em>You picked this laptop</p>
-                      <p class="t t5"><em></em>Here now. Tests pass.</p>
+              <div class="spot">
+                <div class="laptop">
+                  <div class="lid">
+                    <div class="screen">
+                      <div class="bar"><i></i><i></i><i></i><span>~/dev/shop</span></div>
+                      <p class="t t1"><b>&gt;</b>add tests, fix failures</p>
+                      <p class="t t2"><em></em>Started on build-box</p>
+                      <p class="t t3"><em></em>Same files and context</p>
+                      <div class="t-slot">
+                        <p class="t t4"><em></em>You picked this laptop</p>
+                        <p class="t t5"><em></em>Here now. Tests pass.</p>
+                      </div>
                     </div>
                   </div>
+                  <div class="sleep">
+                    <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                    Laptop closed
+                  </div>
+                  <div class="closed"></div>
+                  <div class="base"></div>
                 </div>
-                <div class="sleep">
-                  <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-                  Laptop closed
+                <div class="phone">
+                  <div class="phone-screen">
+                    <p class="ph-bar"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>~/dev/shop</p>
+                    <p class="pt pt1"><em></em><span>Working on build-box</span></p>
+                    <p class="pt pt2"><em></em><span>Fixing cart totals</span></p>
+                    <p class="pt pt3"><em></em><span>Ready for your review</span></p>
+                  </div>
                 </div>
-                <div class="closed"></div>
-                <div class="base"></div>
               </div>
-              <p class="dev-label"><span class="lamp"></span>Your laptop</p>
+              <p class="dev-label"><span class="lamp"></span><span class="who"><span class="who-mac">Your laptop</span><span class="who-phone">Your phone</span></span></p>
             </div>
 
             <div class="link">
+              <div class="reach"></div>
               <div class="track"></div>
               <div class="token">
                 <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
@@ -409,43 +423,6 @@
       </div>
     </section>
 
-    <!-- Where it stands: the one home of today's limits. Everything planned is marked Beta where it is said. -->
-    <section id="status" class="band">
-      <div class="wrap pad">
-        <p class="label">Where it stands</p>
-        <div class="head reveal">
-          <h2>What works <em>today.</em></h2>
-          <p class="section-lead">The code on GitHub is an early version for Macs. Everything marked Beta on this page is planned for the public beta in early 2027.</p>
-        </div>
-        <div class="today plate reveal">
-          <div class="today-col">
-            <h3>Today: early version 0.1.3</h3>
-            <ul class="facts">
-              <li>Built from source on a Mac with macOS 13 or later.</li>
-              <li>Needs Node.js 22.19 or later, Claude Code 2.1.327 or later, and a Cloudflare account with R2.</li>
-              <li>One server, connected during setup, without GPU access, tested in Docker only.</li>
-              <li>In Auto, the default mode, a running session moves to your server when your Mac sleeps, and stays there until you switch it back.</li>
-              <li><code>lunafold mode laptop</code> keeps sessions on your Mac, and <code>lunafold mode cloud</code> keeps them on your server. In a terminal, start Claude with <code>lunafold claude</code>, so a handoff can stop a reply cleanly.</li>
-              <li>A <code>.env</code> file you allow with <code>lunafold spaces allow-secret</code> reaches your other computers, never a server.</li>
-              <li>Works with Claude Code. More coding agents are planned.</li>
-            </ul>
-            <a class="text-link" href="/docs/early-version">Run the early version <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5"/></svg></a>
-          </div>
-          <div class="today-col">
-            <h3>Public beta, early 2027 <span class="beta">Beta</span></h3>
-            <ul class="facts planned">
-              <li>Setup in one command, on a Mac, a Linux PC or a Windows PC through WSL2.</li>
-              <li>Several servers, with or without a GPU, each added with one command.</li>
-              <li>Each session runs on the machine you pick, until you pick another. Nothing moves by itself.</li>
-              <li>Pause, stop and start any server you connected.</li>
-              <li>Each server gets a project's secrets after you approve them once.</li>
-            </ul>
-            <a class="text-link" href="https://github.com/hazemdawahi/lunafold/blob/main/docs/LAUNCH.md">Read the plan <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5"/></svg></a>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <!-- Questions: only what the page does not already say. A ring marks a closed question and a gold moon the open one. -->
     <section id="faq" class="band">
       <div class="wrap pad">
@@ -463,7 +440,7 @@
             </details>
             <details>
               <summary>Where does a session run?</summary>
-              <p>In the beta, on the machine you pick when you start it, until you pick another: nothing moves by itself. A session on a computer that sleeps waits, and goes on when it wakes. To keep working while your laptop is closed, start the session on a server, or turn on its Auto switch, which is off by default.</p>
+              <p>In the beta, on the machine you pick when you start it, until you pick another: nothing moves by itself. A session on a computer that sleeps waits, and goes on when it wakes. To keep working while your laptop is closed, start the session on a server, or move it there from your phone with one tap.</p>
             </details>
           </div>
           <div class="faq-col">
