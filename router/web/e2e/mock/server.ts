@@ -140,6 +140,10 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
   switch (url.pathname) {
     case "/__mock/health":
       return reply({ ok: true });
+    case "/__mock/blank":
+      // An empty page on the app's origin with the shell's headers, COOP included: the tests' way off the app
+      // (fixtures.ts, leaveApp).
+      return send(res, { status: 200, bytes: Buffer.from("<!doctype html><title>blank</title>"), headers: { "Content-Type": "text/html; charset=utf-8" } }, { ...SECURITY, "Cache-Control": "no-store" });
     case "/__mock/reset":
       stopTimers();
       viewers.closeAll(1001, "reset");

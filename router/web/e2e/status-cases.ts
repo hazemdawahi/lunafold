@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { confirmStepUp, expect, openSignedIn, type MockClient } from "./fixtures.ts";
+import { confirmStepUp, expect, leaveApp, openSignedIn, type MockClient } from "./fixtures.ts";
 import { contrast, dotsEndTheirLine, edgeContrast, linesOf, settled, tabKey } from "./kit-cases.ts";
 import { NS } from "./mock/ids.ts";
 
@@ -541,7 +541,7 @@ export async function headerActionWords(page: Page, mock: MockClient): Promise<v
     ["/#/more/app-passwords", "New app password", null, '[data-slot="card"]'],
   ] as const) {
     await page.emulateMedia({ colorScheme: "light" });
-    await page.goto("about:blank");
+    await leaveApp(page);
     await page.goto(route);
     const header = page.locator('[data-slot="screen-header"]');
     const button = header.getByRole("button", { name, exact: true });

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { expect, openSignedIn, type MockClient } from "./fixtures.ts";
+import { expect, leaveApp, openSignedIn, type MockClient } from "./fixtures.ts";
 import { ADMIN_REQUEST_ID, ADMIN_USER_CODE, S_MAIN, SETUP_CODE } from "./mock/ids.ts";
 
 // The shared parts (src/ui/kit.tsx) and the screens before sign-in (src/ui/auth), in cases that hold at phone size and
@@ -460,7 +460,7 @@ export async function mainButtonLook(page: Page, mock: MockClient, size: Size): 
   for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     // A fresh page each time: the same address again would only change its hash.
-    await page.goto("about:blank");
+    await leaveApp(page);
     await page.goto(`/approve#${ADMIN_REQUEST_ID}`);
     await page.getByLabel("Code shown in your terminal").fill(ADMIN_USER_CODE);
     await page.getByRole("button", { name: "Approve" }).click();

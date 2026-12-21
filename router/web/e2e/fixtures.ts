@@ -190,6 +190,17 @@ export async function openSignedIn(page: Page, mock: MockClient, path = "/", opt
   await expect(page.getByRole("button", { name: "Sign in with passkey" })).toHaveCount(0);
 }
 
+/**
+ * Leaves the app for an empty page on its origin, which the mock serves with the shell's headers (/__mock/blank): the
+ * next goto then loads the app anew, where the same address again would only change its hash. Never about:blank: it
+ * has another origin and no Cross-Origin-Opener-Policy, so WebKit moves each load of the app from it into another
+ * process, and it sometimes cancels that load in a race that Playwright never reports: the goto then waits for "load"
+ * until the test times out.
+ */
+export async function leaveApp(page: Page): Promise<void> {
+  await page.goto("/__mock/blank");
+}
+
 /** Confirms the step-up sheet with the passkey. */
 export async function confirmStepUp(page: Page): Promise<void> {
   const sheet = page.getByRole("dialog", { name: "Confirm it is you" });

@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { formatBytes } from "../src/lib/format.ts";
-import { expect, openSignedIn, type MockClient } from "./fixtures.ts";
+import { expect, leaveApp, openSignedIn, type MockClient } from "./fixtures.ts";
 import { contrast, edgeContrast, linesOf, settled } from "./kit-cases.ts";
 import { NS, S_DEMO } from "./mock/ids.ts";
 import { kept, mark, type Size } from "./shell-cases.ts";
@@ -242,7 +242,7 @@ export async function markedRowReadable(page: Page, mock: MockClient): Promise<v
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     for (const path of ["docs/hello.txt", ".claude/settings.json"]) {
-      await page.goto("about:blank");
+      await leaveApp(page);
       await page.goto(file(path));
       await expect(page.locator('[data-slot="doc-panel"]')).toHaveAttribute("data-mode", "beside");
       const marked = page.locator('a[data-slot="file-row"][aria-current="true"]');
@@ -299,7 +299,7 @@ export async function readableEverywhere(page: Page, mock: MockClient): Promise<
     await page.emulateMedia({ colorScheme: scheme });
     for (const s of SCREENS) {
       const what = `${s.name}, ${scheme}`;
-      await page.goto("about:blank");
+      await leaveApp(page);
       await page.goto(s.route);
       await s.ready(page);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), what).toBeLessThanOrEqual(0);
@@ -470,7 +470,7 @@ export async function pagesSayWhatTheyAreFor(page: Page, mock: MockClient): Prom
     [`/#/locks/${NS}?prefix=`, "An app or a device locks a file while it writes it. A lock ends by itself: release one only if it is stuck.", /since [A-Z][a-z]{2}\s\d.*\s·\sended/],
   ] as const) {
     await page.emulateMedia({ colorScheme: "light" });
-    await page.goto("about:blank");
+    await leaveApp(page);
     await page.goto(route);
     await expect(listRows(page).first()).toBeVisible();
     const line = page.locator('[data-slot="purpose"]');
@@ -513,7 +513,7 @@ export async function emptyListsFramed(page: Page, mock: MockClient): Promise<vo
     [`/#/deleted/${NS}?prefix=docs`, "Nothing was deleted recently."],
   ] as const) {
     await page.emulateMedia({ colorScheme: "light" });
-    await page.goto("about:blank");
+    await leaveApp(page);
     await page.goto(route);
     const hint = page.locator('[data-slot="hint"]');
     await expect(hint).toHaveText(said);

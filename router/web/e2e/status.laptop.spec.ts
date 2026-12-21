@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { confirmStepUp, expect, openSignedIn, test, type MockClient } from "./fixtures.ts";
+import { confirmStepUp, expect, leaveApp, openSignedIn, test, type MockClient } from "./fixtures.ts";
 import {
   cleanupFailing,
   cleanupWarning,
@@ -118,7 +118,7 @@ async function pictures(page: Page, mock: MockClient, overlay: StatusOverlay, si
     overlay.machine(null);
     overlay.warnings(null);
     // Off the app first: the same address again would not load the page anew.
-    await page.goto("about:blank");
+    await leaveApp(page);
     await mock.reset();
     await page.context().clearCookies();
     await page.setViewportSize(size);
