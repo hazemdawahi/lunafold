@@ -371,12 +371,12 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 /* ---------------------------------------------------------------------------------------------------------
    How it works: the handoff. One clock of --d seconds runs the drawing and the three steps under it.
    Without the motion, or before it starts, each part below is drawn at the telling moment: your laptop is
-   closed, your phone stands in its place, and the session runs on build-box, the machine you picked, where the
-   agent is working. The animations hold their first frame until the drawing comes into view (script.js), play
-   once, and hold their last frame.
+   closed, your phone stands in its place, and the session runs on build-box, where you moved it with one tap
+   and where the agent is working. The animations hold their first frame until the drawing comes into view
+   (script.js), play once, and hold their last frame.
    --------------------------------------------------------------------------------------------------------- */
 
-.handoff { --d: 18s; margin-top: 56px; }
+.handoff { --d: 20s; margin-top: 56px; }
 .js .handoff:not([data-state="playing"]) *,
 .js .handoff:not([data-state="playing"]) *::before,
 .js .handoff:not([data-state="playing"]) *::after { animation-play-state: paused; }
@@ -454,7 +454,7 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
   animation: lid var(--d) both;
 }
 .screen { height: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: 4px; background: var(--ink); font-family: var(--mono); font-size: 11.5px; text-align: left; }
-.bar { display: flex; align-items: center; gap: 5px; margin-bottom: 5px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.bar { display: flex; align-items: center; gap: 5px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .bar i { width: 7px; height: 7px; border-radius: 50%; background: rgba(241, 236, 223, 0.16); }
 .bar span { margin-left: 6px; color: var(--faint); font-size: 11px; }
 .t { display: flex; align-items: center; gap: 7px; margin: 0; padding: 4px 11px; overflow: hidden; color: #d6d1ea; white-space: nowrap; opacity: 0; }
@@ -464,11 +464,41 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 .t2 { animation: t2 var(--d) both; }
 .t3 { animation: t3 var(--d) both; }
 .t4 { animation: t4 var(--d) both; }
-.t4 em { background: var(--gold); }
-.t5 { animation: t5 var(--d) both; }
-/* The last line first says that you picked this laptop, then, once the session is here, what it found. */
+/* Each of the last two lines first holds a button that you press, then what came of the press. */
 .t-slot { display: grid; grid-template-columns: minmax(0, 1fr); }
 .t-slot > .t { grid-area: 1 / 1; }
+/* The buttons: Move to build-box, then Move to this laptop. Each is pressed once, for about a second: a tap ring
+   shows on it, and it darkens. Its negative margins keep its line as tall as a line of text, so the screen still
+   holds four lines. */
+.t-btn { overflow: visible; }
+.t-btn span {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-block: -2px;
+  padding: 2px 0.85em;
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--gold-ink);
+  font-weight: 700;
+  animation: press var(--d) both;
+}
+.t-btn span::after {
+  content: "";
+  position: absolute;
+  left: 82%;
+  top: 50%;
+  width: 1.7em;
+  height: 1.7em;
+  margin: -0.85em 0 0 -0.85em;
+  border: 2px solid var(--cream);
+  border-radius: 50%;
+  background: rgba(255, 244, 207, 0.3);
+  opacity: 0;
+  animation: ring var(--d) both;
+}
+.tap1 { animation: tap1 var(--d) both; }
+.tap2 { animation: tap2 var(--d) both; }
 /* A small laptop (where three columns share the plate below about 1300 pixels, and on the narrowest phones): the
    lines on its screen draw closer, so the last one still shows. */
 .lid { container-type: inline-size; }
@@ -543,9 +573,9 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
   background-image: repeating-linear-gradient(90deg, rgba(241, 236, 223, 0.7) 0 1px, transparent 1px 14px);
   background-size: 14px 100%;
 }
-/* Each ruler slides one step (from --f0 to --f1) twenty times: 18 seconds, the length of the drawing. */
-.track::before, .reach::before { --f0: 0 0; --f1: 14px 0; top: 2px; border-top: 1px solid rgba(241, 236, 223, 0.45); background-position: var(--f0); animation: flow 0.9s linear 20 both; }
-.track::after, .reach::after { --f0: 7px 0; --f1: -7px 0; bottom: 2px; border-bottom: 1px solid rgba(241, 236, 223, 0.45); opacity: 0.7; background-position: var(--f0); animation: flow 0.9s linear 20 both; }
+/* Each ruler slides one step (from --f0 to --f1) twenty times: 20 seconds, the length of the drawing. */
+.track::before, .reach::before { --f0: 0 0; --f1: 14px 0; top: 2px; border-top: 1px solid rgba(241, 236, 223, 0.45); background-position: var(--f0); animation: flow 1s linear 20 both; }
+.track::after, .reach::after { --f0: 7px 0; --f1: -7px 0; bottom: 2px; border-bottom: 1px solid rgba(241, 236, 223, 0.45); opacity: 0.7; background-position: var(--f0); animation: flow 1s linear 20 both; }
 /* While your phone has the laptop's place, the two rulers reach on to it: from the end of the link to behind
    the phone, which is narrower than the laptop. Their marks are counted from the link, so the two run on as one. */
 .reach { right: 100%; width: calc(100% + 30px); animation: reach var(--d) both; }
@@ -592,12 +622,13 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 .tag { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: 0.07em; white-space: nowrap; }
 .tag::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .tag-off { color: var(--faint); }
-.tag-pause { color: var(--lilac); }
+.tag-on { color: var(--green); }
 .tag-run { color: var(--gold); }
 .st-idle { color: var(--green); }
 .mini { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--text); font-size: 10.5px; font-weight: 600; letter-spacing: 0.07em; }
-/* build-box, the machine you pick: its row lights up when you pick it, its state turns from Ready to Working when
-   the session arrives, and the line under its name shows what the agent does there, one line at a time. */
+/* build-box, where you move the session: its row lights up when you tap Move to build-box, its state turns from
+   Online to Working when the session arrives, and the line under its name shows what the agent does there, one
+   line at a time. */
 .mach-run { border-color: rgba(242, 193, 78, 0.5); background: rgba(242, 193, 78, 0.07); animation: row var(--d) both; }
 .mach-run .icon { border-color: rgba(242, 193, 78, 0.6); stroke: var(--gold); animation: row-icon var(--d) both; }
 .swap { display: grid; }
@@ -657,83 +688,100 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 .handoff[data-state="playing"] .i-pause, .handoff[data-state="paused"] .i-play,
 .handoff[data-state="ready"] .i-play, .handoff[data-state="done"] .i-again { display: block; }
 
-/* The clock. Nothing moves by itself: you pick build-box at 5 to 7 percent, and the session crosses to it at 9
-   to 15.5. Your laptop closes at 26 to 32 percent and says so until 38, and your phone takes its place at 38 to
-   41. The phone follows the work on build-box, which is ready for your review at 50, and gives the place back at
-   57 to 59.5. Your laptop opens again at 60 to 66, and the session stays on build-box until you pick your laptop
-   at 70 to 74.5. It crosses back at 77.5 to 84. Each keyframe set holds its last frame. */
+/* The clock: 20 seconds, so 1 percent is a fifth of a second. Nothing moves by itself. The session starts on
+   your laptop at 6.5 to 9 percent. You tap Move to build-box at 16.5 to 22.5, and the session crosses to it at
+   23 to 29.5. Your laptop closes at 38 to 43.4 percent and says so until 49.7, and your phone takes its place
+   at 48.8 to 51.5. The phone follows the work on build-box, which is ready for your review at 60, and gives
+   the place back at 65.9 to 68.2. Your laptop opens again at 68.6 to 74, and the session stays on build-box
+   until you tap Move to this laptop at 79.5 to 85.5. It crosses back at 86 to 92.5. Each keyframe set holds
+   its last frame. */
 @keyframes lid {
-  0%, 26% { transform: rotateX(0deg); opacity: 1; animation-timing-function: cubic-bezier(0.6, 0, 0.7, 1); }
-  31.3% { opacity: 1; }
-  32%, 60% { transform: rotateX(-90deg); opacity: 0; animation-timing-function: cubic-bezier(0.3, 0, 0.4, 1); }
-  60.7% { opacity: 1; }
-  66%, 100% { transform: rotateX(0deg); opacity: 1; }
+  0%, 38% { transform: rotateX(0deg); opacity: 1; animation-timing-function: cubic-bezier(0.6, 0, 0.7, 1); }
+  42.8% { opacity: 1; }
+  43.4%, 68.6% { transform: rotateX(-90deg); opacity: 0; animation-timing-function: cubic-bezier(0.3, 0, 0.4, 1); }
+  69.2% { opacity: 1; }
+  74%, 100% { transform: rotateX(0deg); opacity: 1; }
 }
 @keyframes t1 { 0%, 2% { opacity: 0; transform: translateY(5px); } 4.5%, 100% { opacity: 1; transform: none; } }
-@keyframes t2 { 0%, 15.5% { opacity: 0; transform: translateY(5px); } 18%, 100% { opacity: 1; transform: none; } }
-@keyframes t3 { 0%, 19.5% { opacity: 0; transform: translateY(5px); } 22%, 100% { opacity: 1; transform: none; } }
-@keyframes t4 { 0%, 70% { opacity: 0; transform: translateY(5px); } 72.5%, 84% { opacity: 1; transform: none; } 85.5%, 100% { opacity: 0; transform: translateY(-5px); } }
-@keyframes t5 { 0%, 85.5% { opacity: 0; transform: translateY(5px); } 88%, 100% { opacity: 1; transform: none; } }
-@keyframes closed { 0%, 31% { opacity: 0; } 32.5%, 59.5% { opacity: 1; } 61%, 100% { opacity: 0; } }
+@keyframes t2 { 0%, 6.5% { opacity: 0; transform: translateY(5px); } 9%, 100% { opacity: 1; transform: none; } }
+@keyframes t3 { 0%, 29% { opacity: 0; transform: translateY(5px); } 31.5%, 100% { opacity: 1; transform: none; } }
+@keyframes t4 { 0%, 92% { opacity: 0; transform: translateY(5px); } 94.5%, 100% { opacity: 1; transform: none; } }
+/* The two buttons on your laptop's screen. Each one shows, is pressed, and gives its place to the line after it. */
+@keyframes tap1 { 0%, 10% { opacity: 0; transform: translateY(5px); } 12%, 23% { opacity: 1; transform: none; } 24.5%, 100% { opacity: 0; transform: translateY(-5px); } }
+@keyframes tap2 { 0%, 74% { opacity: 0; transform: translateY(5px); } 76%, 86% { opacity: 1; transform: none; } 87.5%, 100% { opacity: 0; transform: translateY(-5px); } }
+/* A press, the same for both buttons: at 16.5 to 22.5 percent for the first and 79.5 to 85.5 for the second.
+   Each button shows only around its own press. */
+@keyframes press {
+  0%, 16.5%, 22.5%, 79.5%, 85.5%, 100% { background: var(--gold); box-shadow: none; transform: none; }
+  17.5%, 21.5%, 80.5%, 84.5% { background: #a87d28; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.45); transform: scale(0.93); }
+}
+@keyframes ring {
+  0%, 16.5%, 79.5% { opacity: 0; transform: scale(0.5); }
+  17.5%, 80.5% { opacity: 1; transform: scale(0.8); }
+  21.5%, 84.5% { opacity: 0.9; transform: scale(1.15); }
+  23%, 86%, 100% { opacity: 0; transform: scale(1.3); }
+}
+@keyframes closed { 0%, 42.5% { opacity: 0; } 43.9%, 68.2% { opacity: 1; } 69.5%, 100% { opacity: 0; } }
 /* Your laptop says it is closed, then gives its place to your phone. The phone follows the session on build-box,
    one line for each step there, and gives the place back just before the lid opens. */
 @keyframes sleep {
-  0%, 32% { opacity: 0; transform: translate(-50%, 8px); }
-  34%, 38% { opacity: 1; transform: translate(-50%, 0); }
-  39%, 100% { opacity: 0; transform: translate(-50%, 0); }
+  0%, 43.4% { opacity: 0; transform: translate(-50%, 8px); }
+  45.2%, 48.8% { opacity: 1; transform: translate(-50%, 0); }
+  49.7%, 100% { opacity: 0; transform: translate(-50%, 0); }
 }
 @keyframes laptop {
-  0%, 38% { opacity: 1; transform: none; }
-  40%, 57.5% { opacity: 0; transform: scale(0.95); }
-  59.5%, 100% { opacity: 1; transform: none; }
+  0%, 48.8% { opacity: 1; transform: none; }
+  50.6%, 66.4% { opacity: 0; transform: scale(0.95); }
+  68.2%, 100% { opacity: 1; transform: none; }
 }
 @keyframes phone {
-  0%, 38.5% { opacity: 0; transform: scale(0.94); }
-  41%, 57% { opacity: 1; transform: none; }
-  59%, 100% { opacity: 0; transform: scale(0.94); }
+  0%, 49.3% { opacity: 0; transform: scale(0.94); }
+  51.5%, 65.9% { opacity: 1; transform: none; }
+  67.7%, 100% { opacity: 0; transform: scale(0.94); }
 }
-@keyframes who-mac { 0%, 38% { opacity: 1; } 39.5%, 58% { opacity: 0; } 59.5%, 100% { opacity: 1; } }
-@keyframes who-phone { 0%, 39% { opacity: 0; } 40.5%, 57% { opacity: 1; } 58.5%, 100% { opacity: 0; } }
-@keyframes reach { 0%, 41% { opacity: 0; } 42.5%, 56% { opacity: 1; } 57%, 100% { opacity: 0; } }
-@keyframes pt1 { 0%, 40.5% { opacity: 0; transform: translateY(4px); } 42%, 100% { opacity: 1; transform: none; } }
-@keyframes pt2 { 0%, 42.5% { opacity: 0; transform: translateY(4px); } 44%, 100% { opacity: 1; transform: none; } }
-@keyframes pt3 { 0%, 49% { opacity: 0; transform: translateY(4px); } 50.5%, 100% { opacity: 1; transform: none; } }
-/* The lamp beside your laptop lights when you pick it for the session. */
+@keyframes who-mac { 0%, 48.8% { opacity: 1; } 50.2%, 66.8% { opacity: 0; } 68.2%, 100% { opacity: 1; } }
+@keyframes who-phone { 0%, 49.7% { opacity: 0; } 51.1%, 65.9% { opacity: 1; } 67.3%, 100% { opacity: 0; } }
+@keyframes reach { 0%, 51.5% { opacity: 0; } 52.9%, 65% { opacity: 1; } 65.9%, 100% { opacity: 0; } }
+@keyframes pt1 { 0%, 51.1% { opacity: 0; transform: translateY(4px); } 52.4%, 100% { opacity: 1; transform: none; } }
+@keyframes pt2 { 0%, 52.9% { opacity: 0; transform: translateY(4px); } 54.2%, 100% { opacity: 1; transform: none; } }
+@keyframes pt3 { 0%, 58.7% { opacity: 0; transform: translateY(4px); } 60.1%, 100% { opacity: 1; transform: none; } }
+/* The lamp beside your laptop is lit while the session is there: from the start until it leaves, and again from
+   the tap that brings it back. */
 @keyframes lamp {
-  0%, 72.5% { background: rgba(241, 236, 223, 0.2); box-shadow: none; }
-  74.5%, 100% { background: var(--gold); box-shadow: 0 0 10px var(--gold); }
+  0%, 6.5%, 25%, 81% { background: rgba(241, 236, 223, 0.2); box-shadow: none; }
+  9%, 23%, 83%, 100% { background: var(--gold); box-shadow: 0 0 10px var(--gold); }
 }
 @keyframes flow { from { background-position: var(--f0); } to { background-position: var(--f1); } }
-/* The session waits, docked beside build-box, until you pick another machine. */
+/* The session starts beside your laptop. It moves only when you tap: to build-box, where it waits, docked, and
+   back to your laptop. */
 @keyframes token {
-  0%, 7.5% { opacity: 0; left: var(--x0); top: var(--y0); }
-  9% { opacity: 1; left: var(--x0); top: var(--y0); animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); }
-  15.5%, 77.5% { opacity: 1; left: var(--x1); top: var(--y1); animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); }
-  84% { opacity: 1; left: var(--x0); top: var(--y0); }
-  85.5%, 100% { opacity: 0; left: var(--x0); top: var(--y0); }
+  0%, 6.5% { opacity: 0; left: var(--x0); top: var(--y0); }
+  9%, 23% { opacity: 1; left: var(--x0); top: var(--y0); animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); }
+  29.5%, 86% { opacity: 1; left: var(--x1); top: var(--y1); animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); }
+  92.5%, 100% { opacity: 1; left: var(--x0); top: var(--y0); }
 }
 @keyframes row {
-  0%, 5% { border-color: transparent; background: transparent; }
-  7%, 78% { border-color: rgba(242, 193, 78, 0.5); background: rgba(242, 193, 78, 0.07); }
-  80%, 100% { border-color: transparent; background: transparent; }
+  0%, 18% { border-color: transparent; background: transparent; }
+  20%, 86.5% { border-color: rgba(242, 193, 78, 0.5); background: rgba(242, 193, 78, 0.07); }
+  88.5%, 100% { border-color: transparent; background: transparent; }
 }
 @keyframes row-icon {
-  0%, 5% { border-color: var(--line-strong); stroke: var(--text); }
-  7%, 78% { border-color: rgba(242, 193, 78, 0.6); stroke: var(--gold); }
-  80%, 100% { border-color: var(--line-strong); stroke: var(--text); }
+  0%, 18% { border-color: var(--line-strong); stroke: var(--text); }
+  20%, 86.5% { border-color: rgba(242, 193, 78, 0.6); stroke: var(--gold); }
+  88.5%, 100% { border-color: var(--line-strong); stroke: var(--text); }
 }
-@keyframes st-idle { 0%, 15.5% { opacity: 1; } 18%, 48% { opacity: 0; } 50.5%, 100% { opacity: 1; } }
-@keyframes st-busy { 0%, 15.5% { opacity: 0; } 18%, 48% { opacity: 1; } 50.5%, 100% { opacity: 0; } }
-@keyframes spec { 0%, 17% { opacity: 1; } 19%, 80% { opacity: 0; } 82%, 100% { opacity: 1; } }
-@keyframes s1 { 0%, 18% { opacity: 0; transform: translateY(5px); } 20%, 41% { opacity: 1; transform: none; } 43%, 100% { opacity: 0; transform: translateY(-5px); } }
-@keyframes s2 { 0%, 42% { opacity: 0; transform: translateY(5px); } 44%, 47% { opacity: 1; transform: none; } 49%, 100% { opacity: 0; transform: translateY(-5px); } }
-@keyframes s3 { 0%, 48% { opacity: 0; transform: translateY(5px); } 50%, 79% { opacity: 1; transform: none; } 81%, 100% { opacity: 0; transform: translateY(-5px); } }
-@keyframes bar1 { 0% { transform: scaleX(0); } 25%, 100% { transform: scaleX(1); } }
-@keyframes bar2 { 0%, 25% { transform: scaleX(0); } 60%, 100% { transform: scaleX(1); } }
-@keyframes bar3 { 0%, 60% { transform: scaleX(0); } 100% { transform: scaleX(1); } }
-@keyframes lit1 { 0%, 24% { box-shadow: 0 0 0 4px rgba(242, 193, 78, 0.14), 0 0 18px rgba(242, 193, 78, 0.45); } 26%, 100% { box-shadow: none; } }
-@keyframes lit2 { 0%, 25% { box-shadow: none; } 27%, 59% { box-shadow: 0 0 0 4px rgba(242, 193, 78, 0.14), 0 0 18px rgba(242, 193, 78, 0.45); } 61%, 100% { box-shadow: none; } }
-@keyframes lit3 { 0%, 60% { box-shadow: none; } 62%, 100% { box-shadow: 0 0 0 4px rgba(242, 193, 78, 0.14), 0 0 18px rgba(242, 193, 78, 0.45); } }
+@keyframes st-idle { 0%, 29.5% { opacity: 1; } 32%, 57.8% { opacity: 0; } 60.1%, 100% { opacity: 1; } }
+@keyframes st-busy { 0%, 29.5% { opacity: 0; } 32%, 57.8% { opacity: 1; } 60.1%, 100% { opacity: 0; } }
+@keyframes spec { 0%, 31% { opacity: 1; } 33%, 88.5% { opacity: 0; } 90.5%, 100% { opacity: 1; } }
+@keyframes s1 { 0%, 32% { opacity: 0; transform: translateY(5px); } 34%, 51.5% { opacity: 1; transform: none; } 53.3%, 100% { opacity: 0; transform: translateY(-5px); } }
+@keyframes s2 { 0%, 52.4% { opacity: 0; transform: translateY(5px); } 54.2%, 56.9% { opacity: 1; transform: none; } 58.7%, 100% { opacity: 0; transform: translateY(-5px); } }
+@keyframes s3 { 0%, 57.8% { opacity: 0; transform: translateY(5px); } 59.6%, 87.5% { opacity: 1; transform: none; } 89.5%, 100% { opacity: 0; transform: translateY(-5px); } }
+@keyframes bar1 { 0% { transform: scaleX(0); } 37%, 100% { transform: scaleX(1); } }
+@keyframes bar2 { 0%, 37% { transform: scaleX(0); } 68.6%, 100% { transform: scaleX(1); } }
+@keyframes bar3 { 0%, 68.6% { transform: scaleX(0); } 100% { transform: scaleX(1); } }
+@keyframes lit1 { 0%, 36.2% { box-shadow: 0 0 0 4px rgba(242, 193, 78, 0.14), 0 0 18px rgba(242, 193, 78, 0.45); } 38%, 100% { box-shadow: none; } }
+@keyframes lit2 { 0%, 37% { box-shadow: none; } 38.9%, 67.7% { box-shadow: 0 0 0 4px rgba(242, 193, 78, 0.14), 0 0 18px rgba(242, 193, 78, 0.45); } 69.5%, 100% { box-shadow: none; } }
+@keyframes lit3 { 0%, 68.6% { box-shadow: none; } 70.4%, 100% { box-shadow: 0 0 0 4px rgba(242, 193, 78, 0.14), 0 0 18px rgba(242, 193, 78, 0.45); } }
 
 /* ---------------------------------------------------------------------------------------------------------
    Get started: the commands, then what the beta adds
@@ -757,8 +805,6 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
 .copy-line { flex: none; height: 30px; padding: 0 13px; border: 1px solid var(--line-strong); border-radius: 999px; background: none; color: var(--muted); font: 600 13px/1 var(--sans); cursor: pointer; transition: border-color 0.15s ease, color 0.15s ease; }
 .copy-line:hover { border-color: var(--gold); color: var(--gold); }
 .copy-line:focus-visible { border-radius: 999px; }
-.qs-foot { display: flex; align-items: baseline; gap: 12px; padding: 16px 32px 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.95rem; }
-.qs-foot .beta { flex: none; }
 
 /* What the beta adds: a grid of eight, drawn as one plate ruled into cells. The heading marks them all as
    planned, so no cell needs its own Beta chip. */
@@ -997,8 +1043,6 @@ html:not(.js) .copy { display: none; }   /* copying needs the script; the comman
   .qs .copy-line { grid-column: 2; grid-row: 1; height: 38px; padding: 0 16px; }
   .qs pre { grid-column: 1 / -1; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: calc(1.2em + 8px); text-indent: calc(-1.2em - 8px); }
   .qs p { grid-column: 1 / -1; grid-row: auto; }
-  .qs-foot { display: block; padding: 14px 18px 16px; }   /* the chip runs into the sentence, which gets the full width */
-  .qs-foot .beta { margin-right: 8px; }
   /* What the beta adds: each part with its mark beside its name, and the sentence under it */
   .abilities li { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 6px 14px; padding: 20px 18px 22px; }
   .ab-icon { margin: 0; }

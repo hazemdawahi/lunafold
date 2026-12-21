@@ -163,7 +163,7 @@
         <p class="label">How it works</p>
         <div class="head reveal">
           <h2>Change the machine.<br>Keep the <em>context.</em></h2>
-          <p class="section-lead">Pick your agent and sign in, continue with Cloudflare, and add your machines. Then watch one task: start it on a server, close your laptop, follow it on your phone, and continue on the laptop when you want to. <span class="beta">Beta</span></p>
+          <p class="section-lead">Pick your agent and sign in, continue with Cloudflare, and add your machines. Then watch one task: start it on your laptop, tap to move it to a server, follow it on your phone, and tap to bring it back. <span class="beta">Beta</span></p>
         </div>
 
         <!-- Demo video (docs/LAUNCH.md, item 17): when the 45-second video exists, its poster frame, a play button
@@ -171,7 +171,7 @@
              below tells the story. -->
 
         <div class="handoff plate reveal" id="handoff" data-state="ready">
-          <div class="scene" role="img" aria-label="Animation: from your laptop, you start a session on build-box, one of your servers, then close your laptop. While your laptop is closed, you follow the session on your phone. The agent keeps working on build-box until the work is ready for your review. You open your laptop, and the session stays on build-box until you pick your laptop. Then it continues there.">
+          <div class="scene" role="img" aria-label="Animation: you start a session on your laptop, then tap Move to build-box, and the session moves to build-box, one of your servers. You close your laptop. While it is closed, you follow the session on your phone. The agent keeps working on build-box until the work is ready for your review. You open your laptop, and the session stays on build-box until you tap Move to this laptop. Then it continues there. Each move is one tap.">
             <!-- Your laptop and your phone share one place. While the laptop is closed, the phone takes its place
                  and follows the session on build-box, one line for each step of the work there. -->
             <div class="dev dev-mac">
@@ -181,11 +181,14 @@
                     <div class="screen">
                       <div class="bar"><i></i><i></i><i></i><span>~/dev/shop</span></div>
                       <p class="t t1"><b>&gt;</b>add tests, fix failures</p>
-                      <p class="t t2"><em></em>Started on build-box</p>
-                      <p class="t t3"><em></em>Same files and context</p>
+                      <p class="t t2"><em></em>Working on this laptop</p>
                       <div class="t-slot">
-                        <p class="t t4"><em></em>You picked this laptop</p>
-                        <p class="t t5"><em></em>Here now. Tests pass.</p>
+                        <p class="t t-btn tap1"><span>Move to build-box</span></p>
+                        <p class="t t3"><em></em>Moved to build-box</p>
+                      </div>
+                      <div class="t-slot">
+                        <p class="t t-btn tap2"><span>Move to this laptop</span></p>
+                        <p class="t t4"><em></em>Here now. Tests pass.</p>
                       </div>
                     </div>
                   </div>
@@ -218,8 +221,9 @@
               <p class="link-label">In sync</p>
             </div>
 
-            <!-- The machine picker. You pick build-box, the middle row, and the session starts there. The other two
-                 rows show a server that is off and one that is paused, each with the button that brings it back. -->
+            <!-- The machine picker. The session comes to build-box, the middle row, when you tap Move to build-box on
+                 your laptop. The other two rows show a server that is off, with its Start button, and one that is
+                 online. -->
             <div class="dev dev-server">
               <div class="picker">
                 <div class="picker-head"><span>Your machines</span><span class="beta">Beta</span></div>
@@ -231,12 +235,12 @@
                 <div class="mach mach-run">
                   <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
                   <span class="mach-name"><b>build-box</b><small class="feed"><span class="spec">Linux, 16 CPU, 64 GB</span><span class="s s1">Writing tests</span><span class="s s2">Fixing cart totals</span><span class="s s3">Ready for your review</span></small></span>
-                  <span class="mach-side swap"><span class="tag st-idle">Ready</span><span class="tag tag-run st-busy">Working</span></span>
+                  <span class="mach-side swap"><span class="tag st-idle">Online</span><span class="tag tag-run st-busy">Working</span></span>
                 </div>
                 <div class="mach">
                   <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
                   <span class="mach-name"><b>home-box</b><small>Linux, at home</small></span>
-                  <span class="mach-side"><span class="tag tag-pause">Paused</span><span class="mini">Resume</span></span>
+                  <span class="mach-side"><span class="tag tag-on">Online</span></span>
                 </div>
               </div>
             </div>
@@ -246,7 +250,7 @@
             <li class="step step-1">
               <span class="phase" aria-hidden="true"></span>
               <h3>Start a session</h3>
-              <p>Pick the project, the agent and its model, and the machine: here, <span class="nb">build-box</span>, one of your servers.</p>
+              <p>Pick the project, the agent and its model, and start it on your laptop. Then tap Move to <span class="nb">build-box</span>, one of your servers.</p>
             </li>
             <li class="step step-2">
               <span class="phase" aria-hidden="true"></span>
@@ -256,7 +260,7 @@
             <li class="step step-3">
               <span class="phase" aria-hidden="true"></span>
               <h3>Continue on any machine</h3>
-              <p>Open your laptop and pick it for the session. The session continues there with everything. Nothing moves by itself.</p>
+              <p>Open your laptop and tap Move to this laptop. The session continues there with everything. Nothing moves by itself.</p>
             </li>
           </ol>
 
@@ -283,7 +287,7 @@
         <p class="label">Get started</p>
         <div class="head reveal">
           <h2>Sign in, add your machines, <em>start.</em></h2>
-          <p class="section-lead">Lunafold connects the machines you already have. It never creates, resizes or deletes a server.</p>
+          <p class="section-lead">Lunafold connects the machines you already have. It never creates, resizes or deletes a server. <span class="beta">Beta</span></p>
         </div>
 
         <div class="qs-plate plate reveal">
@@ -317,7 +321,6 @@
               <p>Choose New session in the web app, on your phone or a computer, or start one in a terminal. Pick the project, the agent and its model, and the machine.</p>
             </li>
           </ol>
-          <p class="qs-foot"><span class="beta">Beta</span> <span>These steps are for the public beta. Your phone approves each new machine. Setup checks everything before it creates anything. Then your phone walks you through one move of a session to your server and back.</span></p>
         </div>
 
         <h3 class="sub reveal">What the beta <em>adds.</em></h3>
@@ -339,8 +342,8 @@
           </li>
           <li>
             <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
-            <h4>Pause, stop and start</h4>
-            <p>A paused server takes no sessions, and your provider still bills it. Stop turns it off, and one Start button turns it on again. It can also stop when idle, if you turn that on.</p>
+            <h4>Stop and start</h4>
+            <p>Stop turns a server off, and one Start button turns it on again. It can also stop when idle, if you turn that on.</p>
           </li>
           <li>
             <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>
