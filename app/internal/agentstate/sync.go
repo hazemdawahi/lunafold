@@ -215,6 +215,11 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 	full := now.Sub(s.lastPull) >= contract.FullRescanIntervalS*time.Second
 	if err := s.pull(ctx, full); err != nil {
 		errs = append(errs, err)
+		if ctx.Err() == nil {
+			// In the log and the status now, not when the pass ends: a laptop's pass still runs the owner's npm
+			// (Generator), which takes seconds on a busy computer and may never answer.
+			_ = s.fail(err)
+		}
 	} else if full {
 		s.lastPull = now
 	}

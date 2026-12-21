@@ -362,7 +362,7 @@ describe("downloads (files-api.md §9.1)", () => {
     const whole = new Uint8Array(await (await call("GET", `/v1/ns/${ns}/file?path=dl/big.bin`, laptop)).arrayBuffer());
     expect(whole.byteLength).toBe(big.byteLength);
     expect(await sha256Hex(whole)).toBe(await sha256Hex(big));
-  }, 30_000); // 4 MiB+ through hashing and two blob writes: slow when the shared machine is loaded
+  });
 
   it("refuses directories and missing files", async () => {
     const e = await fails(call("GET", `/v1/ns/${ns}/file?path=dl/sub`, laptop), 422, "invalid_request");

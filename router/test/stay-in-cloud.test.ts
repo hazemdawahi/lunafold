@@ -252,7 +252,7 @@ describe("the machine is lost while a session stays (D-129, modes.md §4.1)", ()
     expect(await flag(id)).toBe(false);
     await idleRelease(laptop, id, next);
     expect((await session(id)).canSwitchToLaptop).toBeUndefined();
-  }, 20_000);
+  });
 });
 
 describe("while a session stays on the machine (modes.md §4.1, §6)", () => {

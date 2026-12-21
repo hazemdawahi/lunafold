@@ -119,8 +119,16 @@ func (l *lockedBuffer) lines() []string {
 // daemon's log, marked with their component. The router refuses every request: the file sync's
 // round fails (no welcome) and the agent state sync's pass fails at its first read. Before, the
 // syncer wrote to a discard handler, the agent state sync had no logger, and a bug report held
-// nothing from either.
+// nothing from either. That pass goes on to the laptop's npm (the tool manifest), and this one does
+// not answer before the test ends: the failed read is in the log all the same.
 func TestSyncErrorsReachTheDaemonLog(t *testing.T) {
+	tools := t.TempDir()
+	for name, script := range map[string]string{"node": "#!/bin/sh\necho v22.19.0\n", "npm": "#!/bin/sh\nexec sleep 60\n"} {
+		if err := os.WriteFile(filepath.Join(tools, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", tools+":/usr/bin:/bin")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)

@@ -24,5 +24,10 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts", "src/**/*.test.ts"],
     exclude: [...configDefaults.exclude, "web/**"],
+    // Vitest's own limits (5 s a test, 10 s a hook) fail good tests on a busy machine: some tests reach a real limit of
+    // the contracts with hundreds of requests, and the first request of a file, usually in its beforeAll, loads the
+    // whole Worker. A test that needs more sets its own limit.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
   },
 });
