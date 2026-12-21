@@ -19,6 +19,7 @@ The web app says why. Fix the cause, then tap **Retry**.
 | "The runner has no Claude credential." or "Claude rejected the credential." | Run `lunafold agent auth set --ssh user@host --now` |
 | "Today's cloud budget is used up" | Wait until midnight UTC, or raise **API spend** in the web app's settings |
 | "The folder is too large for the cloud machine's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |
+| "Trust what is new in my-app?", with your folder's name | Read what it lists, then tap **Trust with passkey** |
 
 To check your server, run `lunafold machine` on your computer. If it's offline, look on the server, with `sudo` if
 needed:

@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "type": "session.create_failed",
+  "id": "m-000052",
+  "ts": 1797431407000,
+  "requestId": "req_01m9zm4gyv9t3s6w2k0q8hn5c1",
+  "error": {
+    "code": "trust_required",
+    "message": "the folder's own files can run commands that you have not trusted",
+    "retryable": false,
+    "details": {
+      "items": [
+        { "group": "hooks", "name": "PostToolUse", "digest": "d466b24526b344e516ce6d979b187fffa89b031ca146046ed83e6ebeaaabd32b" },
+        { "group": "hooks", "name": "PreToolUse", "digest": "70d11feb665efb2b15b1332c56b6b20b75d9e60c42bd96ad3fd4ea9054c7919a" },
+        { "group": "mcp", "name": "github", "digest": "520659dec4a882933422d8ca587ed5824210b59458a1e20cb32a7f73b3544617" },
+        { "group": "mcp", "name": "postgres", "digest": "a07f61eed2257b9651aa9ec36acf15946b6d418e127cf9ea4a64689b20be0e32" },
+        { "group": "skills", "name": "deploy", "digest": "a589b795783099dae9da5d5c633ef87684e45d2ac15b252ab4303e854908a914" }
+      ],
+      "agentTrusted": false
+    }
+  }
+}

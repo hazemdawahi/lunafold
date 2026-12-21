@@ -39,7 +39,7 @@ export function SessionChip({
   countWaiting = false,
   className,
 }: {
-  s: Pick<SessionSummary, "state" | "pendingInputs">;
+  s: Pick<SessionSummary, "state" | "pendingInputs"> & Partial<Pick<SessionSummary, "pausedReason">>;
   showIdle?: boolean;
   countWaiting?: boolean;
   className?: string;
@@ -48,6 +48,12 @@ export function SessionChip({
     return (
       <Chip tone="gold" className={className}>
         {s.pendingInputs} waiting
+      </Chip>
+    );
+  if (s.pausedReason === "trust_needed")
+    return (
+      <Chip tone="gold" className={className}>
+        {STATE_LABEL.awaiting_permission}
       </Chip>
     );
   if (s.state === "idle" && !showIdle) return null;

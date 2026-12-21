@@ -4,13 +4,13 @@ import errorSummary from "../../../contracts/examples/stream/SessionSummary.erro
 import pausedSummary from "../../../contracts/examples/stream/SessionSummary.paused.json";
 import runningSummary from "../../../contracts/examples/stream/SessionSummary.running.json";
 import sessionsChanged from "../../../contracts/examples/stream/SessionsChangedMsg.json";
-import { D, type AcpElicitationSchema, type SessionSummary } from "../src/contract.ts";
+import { D, type AcpElicitationSchema, type SessionRequest, type SessionSummary } from "../src/contract.ts";
 import { ApiError } from "../src/api/errors.ts";
 import { captureSetupLink, normalizeUserCode, parseApproveId } from "../src/auth/links.ts";
 import { guessPasskeyName, PasskeyCancelled, passkeyError } from "../src/auth/passkeys.ts";
 import { completeStepUp, requestStepUp, StepUpCancelled, stepUpFresh, stepUpState, withStepUp } from "../src/auth/stepUp.ts";
 import { serverClock } from "../src/lib/clock.ts";
-import { app, onViewerMessage, onViewerState } from "../src/state/app.ts";
+import { app, leaveRequest, onViewerMessage, onViewerState } from "../src/state/app.ts";
 import { buildContent, initialValues, parseSchema } from "../src/state/elicitation.ts";
 import { promptBytes, promptPreview, promptProblem, textPrompt } from "../src/state/prompt.ts";
 import { applySessionsChanged, canRetry, errorText, mergeSessionsPage, PAUSED_TEXT, pausedText, sessionTitle, sortedSessions } from "../src/state/sessions.ts";
@@ -360,6 +360,35 @@ describe("sessions snapshot marker (stream.md §6)", () => {
     onViewerState({ kind: "connecting" });
     page(["b"], { done: true });
     expect(held()).toEqual(["b"]);
+  });
+});
+
+describe("requests that wait for their folder's trust (stream.md §6, D-344)", () => {
+  const r = (requestId: string) => ({ requestId }) as unknown as SessionRequest;
+  const push = (requests?: SessionRequest[]) => onViewerMessage({ v: 1, type: "sessions.changed", ts: 1, sessions: [], removed: [], ...(requests ? { requests } : {}) });
+  const state = () => [app.get().requests.map((x) => x.requestId), app.get().openRequest?.requestId ?? null];
+  afterEach(() => app.set({ requests: [], openRequest: null }));
+
+  it("keeps the list a message brings, and leaves it when a message brings none", () => {
+    push([r("req_1"), r("req_2")]);
+    push();
+    expect(state()).toEqual([["req_1", "req_2"], null]);
+    push([]);
+    expect(state()).toEqual([[], null]);
+  });
+
+  it("opens the question of a request whose sheet closed during its start, once", () => {
+    leaveRequest("req_1");
+    push([r("req_2")]);
+    expect(state()).toEqual([["req_2"], null]);
+    push([r("req_2"), r("req_1")]);
+    expect(state()).toEqual([["req_2", "req_1"], "req_1"]);
+    app.set({ openRequest: null });
+    push([r("req_1")]);
+    expect(state()).toEqual([["req_1"], null]);
+    // The list was faster than the sheet's own poll.
+    leaveRequest("req_1");
+    expect(state()).toEqual([["req_1"], "req_1"]);
   });
 });
 

@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "type": "session.trust_needed",
+  "id": "m-000071",
+  "ts": 1797431506000,
+  "sessionId": "7d2e9f4a-1b6c-4d8e-9f0a-3c5b7d9e1f2a",
+  "epoch": 3,
+  "trust": {
+    "items": [
+      { "group": "hooks", "name": "PostToolUse", "digest": "d466b24526b344e516ce6d979b187fffa89b031ca146046ed83e6ebeaaabd32b" },
+      { "group": "mcp", "name": "github", "digest": "520659dec4a882933422d8ca587ed5824210b59458a1e20cb32a7f73b3544617" }
+    ],
+    "agentTrusted": false
+  }
+}

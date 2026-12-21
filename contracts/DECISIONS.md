@@ -1167,7 +1167,8 @@ could be picked only when a session was created. The web page of round 1 has a m
      no hook sets it.
   Cost: one more message, one more capability and two optional summary fields; a pick made while no device holds the
   session shows as wanted, not as the mode, until the next prompt. Source: files-api.md §10.9; stream.md §5, §7.1,
-  §8.4; modes.md §6, §7; auth.md §4.4, §12; agents.md §2.4.
+  §8.4; modes.md §6, §7; auth.md §4.4, §12; agents.md §2.4. **Superseded in part by D-342 and D-343:** a machine checks
+  its own list too, and every device puts a resumed session into a mode of its list.
 - **D-144 Dropped live events are counted on both sides.** A `session.ephemeral` frame is dropped without an answer
   by the device (socket not welcomed, lease suspended or fenced, buffer full, too large, send failed) and by the
   router (another epoch, another holder or instance, an unknown session, a bad frame). Each side now counts the drops
@@ -1647,3 +1648,148 @@ shadcn/ui, in the look of the landing page (docs/LAUNCH.md item 14).
   and approve, the sidebar, the screen, the tabs, an open document, the toasts, the dialogs and the passkey
   sheet. Source: docs/LAUNCH.md item 14; docs/build/B2.md "Framework choice";
   router/web/components.json, src/index.css, scripts/check-build.mjs.
+
+## 37. Explicit modes and folder trust for Claude (2026-12-20)
+
+Inputs: anyagent-easy-design 5.3 "Permission questions" (rule D-486) and 5.4 "Folder trust" (rule D-487), the Claude
+profile's modes there (phone default `default`; list `default`, `acceptEdits`, `plan`), a reading of the pinned
+adapter (claude-agent-acp 0.118.1: `dist/session-mode.js`, `dist/v1/acp-agent.js`, `dist/permissions/`,
+`dist/plugin-command.js`), Claude Code's pages (permissions.md "What runs before you trust a folder",
+permission-modes.md, settings.md, hooks.md, mcp.md, skills.md, sub-agents.md, worktrees.md, memory.md, fetched
+2026-12-20), and three reviews of the first version (security, the repository's rules, smart and silent). The owner's
+rule: smart and silent. Lunafold never answers a permission question for the owner.
+
+- **D-341 A session from the web always starts in a mode that asks.** From D-486 (design 5.3 points 2 and 6).
+  `POST /v1/sessions` with no `agentModeId` stores and sends `DEFAULT_SESSION_MODE` (`default`: Claude asks before it
+  edits a file or runs a command), so `session.create` always names a mode; the field stays `string|null`, and a
+  device takes `null`, from an older router, as `default`. The device always sends `session/set_mode` after
+  `session/new` and keeps the mode as the lease's. The New session sheet offers no "Agent default"; it starts on the
+  mode the owner started his last session in on that browser, at first Ask before edits. Why: with no mode the
+  adapter starts in Auto, where a model approves actions, wherever the model offers it, or in the
+  `permissions.defaultMode` of a settings file, a repository's `.claude/settings.json` included, which can name
+  `bypassPermissions`. Cost: one more `session/set_mode` per new session. **Deviation:** stream.md §5 "null = the
+  agent's default". Source: stream.md §5; files-api.md §10.3; agents.md §2.4, §3.2; adapter `session-mode.js` (start
+  mode), `acp-agent.js` (`permissions.defaultMode`); router/src/control/routes-sessions.ts;
+  router/web/src/ui/sessions/NewSessionSheet.tsx.
+- **D-342 Every device checks its list, a machine too, and no list holds a mode in which a model or nothing
+  answers.** From D-486 (design 5.3 points 4, 5 and 10). A machine's list is `DEFAULT_REMOTE_SESSION_MODES`;
+  `default` is on every list; `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`) are on none: the
+  router refuses them at create and at a change (`422 invalid_request {field: "agentModeId", reason: "not_allowed"}`,
+  before `not_offered`), every device refuses them (`mode_not_allowed`), and a laptop drops them from
+  `remoteSessionModes` with no warning and adds `default` when it is missing. The device leaves the options into a
+  mode outside its list out of a question (`exit-plan-auto`, `exit-plan-bypass`; "allow all edits" of an edit question
+  where it does not take `acceptEdits`) and refuses an answer that names one. In their place the plan-exit question
+  offers "Yes, and accept edits": the agent gets its own "Yes", then the runner sets Accept edits. It answers nothing
+  itself, so the owner picks. A conformance test checks that the default is on the list and asks, and that no list or
+  default holds one of the three. Why: a machine took `auto` and `bypassPermissions` from the web with no check and
+  no step-up, and the plan-exit question led into them on every device with one tap. Cost: a laptop list that names
+  one of the three loses it. A change that offers one of the three by choice widens `modeAllowed` on the router and on
+  the device, only for the sessions the owner picked it for. **Deviation:** modes.md §6 "The
+  machine has no such list"; supersedes D-143 in part (its point 3: a laptop's list only). Source: modes.md §6;
+  config.md §1; files-api.md §10.3, §10.9; agents.md §2.4; adapter `permissions/options/tools.js` and
+  `permissions/effects.js`; app/internal/runtime/engine/handlers.go, turns.go `offered`.
+- **D-343 After every resume the device puts the session into its mode before any prompt.** From D-486 (design 5.3
+  point 3). After `session/resume` (a grant, a handoff, an agent started again after a crash) the wanted mode is the
+  lease's pick; else the mode the agent reports, when the device takes it; else the mode the router knew, when this
+  device ran the session last; else, on a machine, Accept edits when the last prompt ran in Auto or Bypass
+  permissions; else `default`. An agent that reports another mode, or none, gets `session/set_mode`, and a set to a mode
+  other than the lease's is recorded as a canonical `current_mode_update`. A failed set, asked twice, stops that agent
+  with `resume_failed`: the session stops with an error and Retry, and no prompt runs in another mode. An agent that
+  goes by itself to a mode the device does not take is put back. A session that ran in Auto in a terminal and went on
+  in Accept edits on a machine opens in Auto again in that terminal (`claude --permission-mode auto -r`). Lunafold never
+  calls `session/load` (D-20), so the rule covers `session/resume`. Why: the adapter resumes in the mode of the
+  transcript's last reply, so a chat last used in Auto or Bypass permissions in a terminal came back in it on the
+  device the phone uses. Accept edits on a machine: Claude Code starts terminals in Auto, where edits need no question
+  either, so a closed lid goes on working and commands ask; a laptop keeps Ask before edits, since an allow needs the
+  passkey there. Cost: one `session/set_mode` on such a resume, and a session whose mode cannot be set does not
+  start. **Deviation:** D-143 point 5, "not for the mode a session resumes or starts in by itself", for the modes
+  outside a device's list. Source: agents.md §2.4, §3.2; stream.md §8.4; adapter `session-mode.js` (resume mode);
+  permission-modes.md; app/internal/runtime/engine/mode.go `ensureMode`, `fallbackMode`.
+- **D-344 A folder's own commands wait for one passkey tap before the first web session there.** From D-487 (design
+  5.4 points 1 and 4). Before an agent starts, the device lists, by group, name and digest, what the session folder's
+  own files can make Claude run, or do without asking, in an SDK session: the hooks, `env` keys, helper commands and
+  plugins of its settings files, `autoMemoryDirectory`, the allow rules of a `settings.local.json`, the servers of
+  every `.mcp.json` up to `/`, skills and commands whose front matter has `hooks` or `allowed-tools`, and subagents
+  with a `permissionMode` of their own (agents.md §3.9). A list that nobody trusted answers `session.create_failed
+  {trust_required}`; the request waits as `paused(trust_needed)` with a card of names and counts, never values or
+  digests, and `POST /v1/session-requests/{id}/trust` with a step-up within `stepUpMaxAgeMs` records the items and
+  sends the create again with their digests. The tap names the list it was shown for (`listedAt`). Without trust nothing
+  starts there from the web: no smaller start with `settingSources: ["user"]`, which would also drop the project's
+  `CLAUDE.md` and skills (design 5.4 point 4). Why: an SDK session runs all of that with no question, so a pulled
+  commit or another session's edit ran commands from the phone unasked. Cost: one tap per folder that lists something, a
+  route, a table `folder_trust`, an error code, a paused reason, the optional fields `trust` of `session.create`,
+  `lease.granted`, the registration, `SessionRequest` and `SessionDetail`, and the limits `trust*` of config.md §9. A
+  script that a listed command names is not compared, only the command. **Deviation:** design 5.4's list (`hooks`,
+  `env`, `apiKeyHelper`, `.mcp.json`, a skill's hooks and `allowed-tools`) grows as above; its "per linked project"
+  record is per session folder, since today's code has no project list. Source: Claude Code permissions.md, hooks.md
+  (SDK sessions treat the folder as trusted), memory.md, sub-agents.md; adapter `acp-agent.js` (`settingSources:
+  ["user", "project", "local"]`); agents.md §3.9; files-api.md §10.3; app/internal/agents/claude/trust.go;
+  router/src/control/trust.ts.
+- **D-345 What Lunafold can decide about trust stays silent.** From D-487 (design 5.4 points 2 and 3). No card for a
+  folder that lists nothing, for a change that only removes, for what a record of another folder of the space holds
+  already, on a laptop where Claude Code trusts the folder (`projects[<repository root or
+  folder>].hasTrustDialogAccepted`), or for a machine's first start in a folder Claude trusts on the laptop (the synced
+  flag counts while no record exists). What Claude Code uses only once it trusts a folder is listed only where it does,
+  and what runs nothing not at all: an `env` limit, a terminal's status line. A laptop sends its list of each
+  folder Claude trusts there with its registrations, so the record follows the owner's own edits and a machine asks
+  only about what a machine or the web changed; an allow rule that his own "don't ask again" wrote never asks. The card
+  names only what is new. A cut reply that moves never waits, since its files ran with it: the holder shows one grey
+  line, once per change. The question outlives its sheet: it opens by itself when the sheet was closed during the
+  start, and waits in the list of what needs an answer. The tap raises no warning. Why: the owner's rule "smart and
+  silent", and a card for nothing that can run would teach the owner to tap without reading. Cost: on a laptop that
+  Claude trusts, a pulled hook runs from the phone as it would in the terminal, and its list covers a machine too; a
+  reply that moves runs a changed hook with one line. **Deviation:** design 5.4 point 3 asks again on every changed
+  hash; here not on a laptop that Claude trusts, nor for a removal. Source: agents.md §3.9 items 3 to 5; files-api.md §10.3; stream.md §6, §8.4; router/web/src/state/trustCard.ts.
+- **D-346 The device enforces folder trust; the router checks the passkey.** From D-487 point 1 and auth.md §4.4. The
+  device computes the list on its own disk, the files that run, and on a laptop reads Claude's own trust from a file
+  the router never writes there. The router alone verifies the step-up, as for every step-up today. A router someone
+  took over can still send a record that names the device's digests, as it can already change the files a session runs;
+  the tap stops a stolen web session without the passkey and a repository or a session that adds commands. Lunafold's
+  tap never writes `hasTrustDialogAccepted`, which would switch on what waits for Claude's own trust; only the config
+  sync copies the laptop's own flag to a machine (state.md §14.2). A device older than this change ignores `trust` and
+  starts as before. A router older than it marks a `trust_required` request as failed and never answers
+  `session.trust_needed` with a result: a newer device then starts no web session in a folder that lists something, and
+  says why. Setup updates the router and the devices together. Why: the device runs the files and holds no passkey key
+  or verifier. Cost: those residual risks, until laptops pin the owner's passkey keys and verify an assertion over
+  (space, folder, kind, digests), a later step. Source: auth.md §4.4; agents.md §3.9 item 6; stream.md §5;
+  router/src/control/routes-sessions.ts `trustFolder`; app/internal/runtime/engine/create.go, trust.go.
+- **D-347 Auto and Bypass permissions are off inside every agent that Lunafold starts.** From D-486 (design 5.3 points
+  4 and 10). `session/new` and `session/resume` carry `_meta` with `allowDangerouslySkipPermissions: false` and the
+  settings `disableAutoMode` and `disableBypassPermissionsMode` (agents.md §2.4). Why: a check of mode names is not
+  enough. In Plan mode Claude Code sends shell commands and web fetches to Auto's model wherever Auto is available; a
+  repository's subagent file can name `permissionMode: auto`; a resumed turn that Claude Code goes on with by itself
+  runs in the transcript's mode before any `session/set_mode` arrives; a hook can switch the mode. Cost: in Plan mode
+  commands that are not read-only ask the owner; the adapter still names Auto among its modes, and the page offers only
+  its own list. Auto and Bypass permissions by choice leave the keys out for the sessions the owner picked them for.
+  Source: permission-modes.md; sub-agents.md; the Agent SDK's permissions page; adapter `acp-agent.js` (`settings`,
+  `allowDangerouslySkipPermissions`); app/internal/agents/claude/adapter.go `sessionMeta`.
+- **D-348 A prompt to a session at rest waits for trust as a new session does.** From D-487 (design 5.4 points 1 and
+  3). A `lease.granted` whose continuation is not needed passes the gate of D-344 before its agent starts: a folder that
+  lists something nobody trusted makes the device send `session.trust_needed` and release; the session waits as
+  `paused(trust_needed)` with its prompt, the chat asks as the card does, and `POST /v1/sessions/{id}/trust` goes on. A
+  new prompt, or another device that would run the session, lists the folder again. Why: a holder gives an idle session
+  back after `leaseIdleReleaseMs`, so nearly every prompt starts a new agent on the files as they are now; a pulled
+  hook ran first and one line followed. "The session already runs with those files" holds for a reply that was cut. Cost:
+  a message, a route, one listing per grant (0.15 s for 100,000 files); hooks and servers that change while an agent
+  runs count at its next start. **Deviation:** design 5.4 point 3 "A handoff never asks", for a grant that continues no
+  reply. Source: Claude Code settings.md (a running session takes edited settings); stream.md §5; modes.md §3.2, §4;
+  handoff.md §2.2 A5; app/internal/runtime/engine/handoff.go `acquire`; router/src/control/sessions/device.ts
+  `onTrustNeeded`.
+- **D-349 What a machine lists never counts on a laptop, and a digest names its folder.** From D-487 point 3. The
+  router keeps the records per kind of device that made the list, and takes a list only from the tap, from the
+  registration of the request that the device holds, and from a laptop whose agent trusts the folder. A laptop gets
+  only what laptops listed; a machine gets both. The digest covers the folder of the file, relative to the space's
+  folder, so a record counts in the whole space and the same file elsewhere is another item; a worktree's folder is its
+  main checkout's. Why: a machine someone took over could write the digests that a laptop honours, under any name; a
+  nested clone with the same hook was covered by its parent's record; and the top folder of a workspace asked again for
+  every skill of a folder below that was trusted already. Cost: a folder the owner trusted for a server asks once more
+  on a laptop where Claude does not trust it; records only grow, so an item that was removed and comes back unchanged
+  asks nothing. Source: files-api.md §10.3; stream.md §7.5; router/src/control/trust.ts; app/internal/contract/trust.go
+  `TrustDigest`.
+- **D-350 A prompt that changes plugins needs the passkey.** From D-486 (design 5.3 point 5). A prompt that is one text
+  block starting with `/plugin`, `/plugins` or `/marketplace`, in `POST /v1/sessions` and `POST
+  /v1/sessions/{id}/prompt`, needs a step-up within `stepUpMaxAgeMs` from a web session, on every device, since a queued
+  prompt can move. Why: the adapter runs those itself, installs what they name and loads it into the session, and a
+  plugin's hooks run without a question: an unlocked phone was enough to run code. Cost: the passkey also for `/plugin
+  list`; the router alone checks it, as every step-up. Source: adapter `plugin-command.js`, `adapter-command.js`;
+  files-api.md §10.6; auth.md §4.4; router/src/control/routes-sessions.ts `guardPlugins`.

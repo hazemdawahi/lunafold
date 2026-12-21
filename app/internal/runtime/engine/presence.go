@@ -210,8 +210,14 @@ func (e *Engine) syncRegistrations(ctx context.Context) {
 		e.log.Info("registrations unavailable", "code", string(contract.CodeOf(err)))
 		return
 	}
-	for _, r := range regs {
-		e.sendRegistration(ctx, r)
+	send := func() {
+		for _, r := range e.attachLists(regs) {
+			e.sendRegistration(ctx, r)
+		}
+	}
+	send() // before the folders are read, which can take a while
+	if e.readLists(ctx, regs) {
+		send()
 	}
 }
 
@@ -226,7 +232,7 @@ func (e *Engine) registerSession(ctx context.Context, sid string) {
 		e.log.Info("registrations unavailable", "sessionId", sid, "code", string(contract.CodeOf(err)))
 		return
 	}
-	for _, r := range regs {
+	for _, r := range e.attachLists(regs) {
 		if r.SessionID == sid {
 			e.sendRegistration(ctx, r)
 		}

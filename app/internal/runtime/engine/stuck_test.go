@@ -37,7 +37,7 @@ func stopsReading(p *fakes.Process) {
 			case "initialize":
 				s.reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}})
 			case "session/resume":
-				s.reply(m.ID, map[string]any{})
+				s.reply(m.ID, resumed("default"))
 			case "session/prompt":
 				return
 			}
@@ -649,7 +649,7 @@ func TestTheNewAgentsContinuationStartsBeforeItsCancel(t *testing.T) {
 				case "initialize":
 					s.reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}})
 				case "session/resume":
-					s.reply(m.ID, map[string]any{})
+					s.reply(m.ID, resumed("default"))
 					return
 				}
 			}

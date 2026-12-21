@@ -79,9 +79,30 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 			return
 		}
 	}
+	if !granted.Needed {
+		// D-348: no cut reply goes on, so the agent starts on the folder's files as they are now, as a new session's does:
+		// what nobody trusted waits for the owner, before any agent.
+		ft, err := e.folderTrust(ctx, s.spaceID, s.cwdAbs)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if !e.trustStarts(ft, s.grantTrust) {
+			if err := s.waitForTrust(ctx, ft); err != nil {
+				fail(err)
+				return
+			}
+			s.releaseWithFrom(granted, &from)
+			return
+		}
+	}
 	if _, err := s.resumeAgent(ctx); err != nil {
 		fail(err)
 		return
+	}
+	if granted.Needed {
+		// Beside the start, not before it: reading the folder never delays a reply that moves.
+		go s.noteTrust(ctx)
 	}
 	s.mu.Lock()
 	ready := s.phase == phaseAcquiring
@@ -93,6 +114,7 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 	if !ready {
 		return
 	}
+	s.takesWork()
 	if revoked {
 		// lease.revoke {turn_end} arrived while acquiring: hand the granted continuation on.
 		s.releaseWithFrom(granted, &from)
@@ -223,6 +245,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	touched := append([]string(nil), s.touched...)
 	granted, stateSent, grantedFrom := s.grantCont, s.stateSent, s.resumeFrom
 	s.mu.Unlock()
+	s.takesWork() // a question waiting for the start ends
 	me := e.deviceID()
 	cont := base
 	if !stateSent && granted != nil && granted.Needed {
@@ -531,6 +554,7 @@ func (s *session) stopDriving(fenced bool) {
 		s.phase = phaseDone
 	}
 	s.mu.Unlock()
+	s.takesWork()
 	if ap != nil {
 		_ = ap.acp.Cancel(s.id)
 		go s.stopAgent(ap)
@@ -701,3 +725,7 @@ func cwdAbs(root, rel string) string {
 	}
 	return filepath.Join(root, filepath.FromSlash(rel))
 }
+
+// insideSpace reports whether a session folder the router names is the space's folder or one below it: "../x" and an
+// absolute path would start an agent outside what the owner linked.
+func insideSpace(rel string) bool { return rel == "" || filepath.IsLocal(filepath.FromSlash(rel)) }

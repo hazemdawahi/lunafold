@@ -60,7 +60,7 @@ in handoff.md. Timers and limits are config.md §9 names (§10 lists the ones us
 | State | Condition (first match wins) |
 |---|---|
 | `error` | `session.errorReason` is set (sticky until the owner retries, §3.3, or a new grant is acked and the holder reports a state) |
-| `paused` | needs a runner (§4) and `desiredRunner` returns `paused(reason)` |
+| `paused` | waits for the owner to trust its folder while it has work (`trust_needed`, §3.2), or needs a runner (§4) and `desiredRunner` returns `paused(reason)` |
 | `handoff` | needs a runner and either no lease is `active`, or the lease is `granted`/`revoking`, or the `active` holder has not yet sent a `session.state` for this epoch |
 | `awaiting_permission` | the holder's last `session.state` is `awaiting_permission` (≥ 1 unresolved permission or elicitation) |
 | `running` | the holder's last `session.state` is `running` |
@@ -85,6 +85,7 @@ one.
 | `agent_auth_failed` | the agent rejected its credential during a turn (CR-18) | the device reports `AgentAuthStatus.ok: true` again (`lunafold agent auth set`) |
 | `input_timeout` | a permission or elicitation stayed unanswered `awaitingInputMaxS` (§11) | owner retry or a new prompt |
 | `budget_exceeded` | `machineDailyRunMaxS` or `apiSpendDailyMaxUsd` reached for the UTC day (§11) | next UTC day, owner raises the limit, or `laptop` mode |
+| `trust_needed` | the device that would run it started no agent, since the folder lists something of its own that nobody trusted (agents.md §3.9): a session request (`trust_required`, D-344), or a session with a prompt waiting (`session.trust_needed`, D-348). It is granted to no one meanwhile | the owner's tap with a step-up (files-api.md §10.3), or a record that covers the list; a new prompt, or a desired runner (§4) that is another device: it lists the folder on its own disk; the request's cancel. An owner retry does not clear it |
 
 | ErrorReason | When | Set by |
 |---|---|---|
@@ -128,7 +129,9 @@ not an ErrorReason is sent as `internal` with `details.cause = <code>`. One exce
 **needsRunner(s)** is true when any of: `s.queue` non-empty; a continuation with `needed: true` is pending; a web
 `session.create` request is pending; an active lease's holder last reported `running` or `awaiting_permission`; a
 `turn_end` revoke with reason `return_to_laptop` or `bring_back` is pending (the move must still happen after the turn,
-IM-12, D-129); a `bring_back` or `return_to_laptop` revoke ended the lease and the new grant is not made yet.
+IM-12, D-129); a `bring_back` or `return_to_laptop` revoke ended the lease and the new grant is not made yet. While it
+waits for folder trust (`trust_needed`, §3.2) only the last one counts; the router still runs `desiredRunner` for it, and
+a device other than the one that listed the folder ends the wait.
 Sessions that do not need a runner hold no lease (§5.7) and never start the machine. A machine in `draining` or
 `stopping` is not available to `machineTarget()` (CR-23).
 
@@ -401,11 +404,24 @@ takes a lease the router did not give it. Kind switches follow §5.2 item 7.
   unwrapped terminal there (the agent's session file names a live pid), it registers the session again with `attached
   {kind: tui, wrapped: false, pid}` (`session.register`), then releases with the granted continuation; the router then
   derives `paused(open_in_stale_terminal)` (§3.2, §4) instead of granting the laptop again.
-- **Remote modes** (SEC-6): a laptop refuses `session.create` and `session.set_mode` (stream.md §5) with an
-  `agentModeId` outside its `remoteSessionModes` (config.md §1): `session.create_failed {code: mode_not_allowed}`, and
-  for `session.set_mode` the answer `error mode_not_allowed` after a canonical `notice` with title `Mode not changed`
-  (D-143). The web page cannot read that setting: it offers the agent default plus `DEFAULT_REMOTE_SESSION_MODES` and
-  shows the device's refusal. The machine has no such list: the agent's own `availableModes` bound it there.
+- **Remote modes** (SEC-6, D-341, D-342, D-343): every device, a machine too, refuses `session.create` and
+  `session.set_mode` (stream.md §5) with an `agentModeId` outside its list: a laptop's `remoteSessionModes` (config.md
+  §1), a machine's `DEFAULT_REMOTE_SESSION_MODES`. `DEFAULT_SESSION_MODE` (`default`) is on every list, and a mode of
+  `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`: a model or nothing answers a permission
+  question) on none; the router refuses those already (`422 not_allowed`, files-api.md §10.3, §10.9). A refusal is
+  `session.create_failed {code: mode_not_allowed}`, and for `session.set_mode` the answer `error mode_not_allowed`
+  after a canonical `notice` with title `Mode not changed` (D-143). A session the web starts with no mode starts in
+  `DEFAULT_SESSION_MODE`. After every `session/resume`, before any prompt, the device puts the agent into the
+  session's mode; it turns Auto and Bypass permissions off inside the agent, and leaves the options into a mode outside
+  its list out of a question (agents.md §2.4). The web page cannot read a laptop's setting: it offers
+  `DEFAULT_REMOTE_SESSION_MODES`, starting on the mode the owner started his last session in on that browser, at first
+  `DEFAULT_SESSION_MODE`, and shows the device's refusal.
+- **Folder trust** (D-344 to D-346, D-348): next to its mode list, every device checks the session's folder on its own
+  disk before it starts an agent, for `session.create` and for a `lease.granted` that continues no cut reply (agents.md
+  §3.9). A folder whose own files can run commands or let the agent act without asking starts only when the `trust` it
+  got covers them, or where the agent itself trusts the folder (on a laptop always; on a machine while the router holds
+  no record). Else the request or session waits as `paused(trust_needed)` for the owner's tap (files-api.md §10.3). A
+  cut reply never waits: it shows one `notice` for what is new.
 
 ## 7. Prompt queue
 

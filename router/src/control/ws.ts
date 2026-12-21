@@ -23,9 +23,9 @@ import {
   sleepDeadline,
   onSocketClosed,
   onState,
+  onTrustNeeded,
   type Conn,
 } from "./sessions/device.ts";
-import { detailOf } from "./sessions/model.ts";
 import type { AuthInput } from "./types.ts";
 
 const TYPE = /^[a-z][a-z_]*(\.[a-z][a-z_]*)*$/;
@@ -275,6 +275,8 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
     case "session.create_failed":
       app.run(() => onCreateFailed(ss, c, m, at));
       return ack(app, ws, needId(id));
+    case "session.trust_needed":
+      return ack(app, ws, needId(id), app.run(() => onTrustNeeded(ss, c, m, at)));
     default:
       if (id !== null) ack(app, ws, id);
   }
@@ -468,7 +470,7 @@ function sessionSubscribe(app: App, ws: WebSocket, info: SocketInfo, m: Record<s
     cursor = last.seq;
   }
   s.derived = app.sessions.derive(s, at);
-  app.hub.send(ws, { type: "session.changed", session: detailOf(s) });
+  app.hub.send(ws, { type: "session.changed", session: app.sessions.detail(s) });
   for (const msg of app.sessions.bufferedEphemeral(sid, at)) app.hub.send(ws, msg);
 }
 

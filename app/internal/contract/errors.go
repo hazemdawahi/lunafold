@@ -82,6 +82,7 @@ const (
 	CodeAgentAuthMissing            ErrorCode = "agent_auth_missing"
 	CodeAgentAuthFailed             ErrorCode = "agent_auth_failed"
 	CodeModeNotAllowed              ErrorCode = "mode_not_allowed"
+	CodeTrustRequired               ErrorCode = "trust_required"
 	CodeProtectedPath               ErrorCode = "protected_path"
 	CodeStepUpRequired              ErrorCode = "step_up_required"
 	CodeBootstrapDisabled           ErrorCode = "bootstrap_disabled"
@@ -179,6 +180,7 @@ var ErrorCodes = map[ErrorCode]ErrorInfo{
 	CodeAgentAuthMissing:            {0, false},
 	CodeAgentAuthFailed:             {0, false},
 	CodeModeNotAllowed:              {0, false},
+	CodeTrustRequired:               {0, false},
 	CodeProtectedPath:               {403, false},
 	CodeStepUpRequired:              {403, false},
 	CodeBootstrapDisabled:           {403, false},

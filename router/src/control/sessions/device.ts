@@ -1,5 +1,6 @@
 // Device → router session messages (stream.md §5; modes.md §5.2–§5.6, §6, §7).
 import {
+  DEFAULT_SESSION_MODE,
   DEFAULTS,
   EPHEMERAL_SESSION_UPDATES,
   TERMINAL_LIVE_UPDATES,
@@ -15,6 +16,7 @@ import { FilesError, validatePath } from "../../../../contracts/ts/src/files-ser
 import { isRecord } from "../../lib/json.ts";
 import type { StoredDevice } from "../devices.ts";
 import type { OutMsg } from "../hub.ts";
+import { parseFolderTrust } from "../trust.ts";
 import { parseEventInput } from "./events.ts";
 import { leaseView, newSessionRec, type SessionRec } from "./model.ts";
 import type { Sessions } from "./sessions.ts";
@@ -134,11 +136,20 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   if (attached !== null && !(isRecord(attached) && attached["kind"] === "tui" && typeof attached["wrapped"] === "boolean")) throw badMessage("session.attached");
   const requestId = r["requestId"];
   if (requestId !== undefined && requestId !== null && (typeof requestId !== "string" || !REQ.test(requestId))) throw badMessage("session.requestId");
+  const trust = r["trust"] === undefined ? null : parseFolderTrust(r["trust"]);
+  if (r["trust"] !== undefined && trust === null) throw badMessage("session.trust");
 
   const d = c.device;
   let s = ss.get(sessionId);
   const created = s === null;
   const req = typeof requestId === "string" ? ss.get(requestId) : null;
+  // D-344, D-345: what a created session started with, and on a laptop what is in a folder that the agent itself trusts
+  // there, becomes the record of the folder. Any other list is one that nobody trusted, so it is not recorded (D-349).
+  const started = req?.request != null && req.lease?.holderDeviceId === d.deviceId && req.spaceId === spaceId && req.cwd === cwd;
+  const recorded =
+    trust !== null &&
+    (started || (d.kind === "laptop" && trust.agentTrusted)) &&
+    ss.trust.record(spaceId, cwd, agent, d.kind, trust.items, trust.agentTrusted ? "claude" : "start", at);
   if (req?.request != null && req.lease?.holderDeviceId === d.deviceId) {
     // session.create answered: the lease moves from the request id to the agent's session id (stream.md §5).
     s ??= newSessionRec(sessionId, at, { agent, spaceId, cwd, createdFrom: req.sessionId, createdAt: createdAt ?? at });
@@ -150,7 +161,7 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
     s.holderInstanceId = req.holderInstanceId ?? c.instanceId;
     s.homeLaptopId = req.homeLaptopId;
     s.resumeFrom = req.resumeFrom;
-    s.agentModeId = req.request.agentModeId;
+    s.agentModeId = req.request.agentModeId ?? DEFAULT_SESSION_MODE; // the mode session.create named (D-341)
     s.createdFrom = req.sessionId;
     const prompt = req.request.prompt;
     if (prompt !== null && !s.queue.some((q) => q.promptId === prompt.promptId)) {
@@ -197,6 +208,7 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   if (s.staleWrapper?.deviceId === d.deviceId) s.staleWrapper = null;
   ss.touch(s, at);
   ss.evaluate(s, at);
+  if (recorded) ss.settleTrust(spaceId, agent, at);
   return { sessionId, created };
 }
 
@@ -431,10 +443,34 @@ export function onCreateFailed(ss: Sessions, c: Conn, m: Record<string, unknown>
   if (s?.request == null || s.lease?.holderDeviceId !== c.device.deviceId) return;
   if (s.lease.grantMsgId !== null) ss.dropOutbox(c.device.deviceId, s.lease.grantMsgId);
   s.lease = null;
+  const ft = e["code"] === "trust_required" ? parseFolderTrust(e["details"]) : null;
+  if (ft !== null && ft.items.length > 0) {
+    // D-344: the folder's own files can run commands nobody trusted, so the request waits for the owner's tap.
+    s.request.state = "pending";
+    s.request.updatedAt = at;
+    ss.waitForTrust(s, c.device, ft.items, at);
+    ss.evaluate(s, at);
+    return;
+  }
   s.request.state = "failed";
   s.request.error = { code: e["code"], message: typeof e["message"] === "string" ? e["message"].slice(0, 1000) : e["code"], retryable: e["retryable"] === true } as ErrorBody;
   s.request.updatedAt = at;
   ss.touch(s, at);
+}
+
+/**
+ * D-348: the holder of a granted session did not start its agent, since the folder lists commands that nobody trusted.
+ * The session waits for the owner; the holder releases the lease with the continuation it was granted.
+ */
+export function onTrustNeeded(ss: Sessions, c: Conn, m: Record<string, unknown>, at: number): { paused: true } {
+  const id = sid(m);
+  const epoch = epochOf(m);
+  const ft = parseFolderTrust(m["trust"]);
+  if (ft === null) throw badMessage("trust");
+  const s = known(ss, id);
+  if (!fenced(s, c, epoch, "state")) throw staleEpoch(s, id);
+  ss.waitForTrust(s, c.device, ft.items, at);
+  return { paused: true };
 }
 
 // -- acks and refusals of router messages ---------------------------------------------------------

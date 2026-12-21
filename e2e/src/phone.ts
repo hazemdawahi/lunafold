@@ -73,6 +73,17 @@ export interface SessionRequest {
   pausedReason: string | null;
   sessionId: string | null;
   error: { code: string; message: string } | null;
+  /** While the request waits for the owner to trust its folder. */
+  trust?: TrustCard;
+}
+
+/** files-api.md §10.3 (D-344, D-348): what a folder that waits for trust can run, by name. */
+export interface TrustCard {
+  spaceId: string;
+  cwd: string;
+  listedAt: number;
+  groups: { group: string; count: number; names: string[] }[];
+  changes: { group: string; name: string; change: string }[];
 }
 
 export interface CanonicalEvent {
@@ -265,6 +276,18 @@ export class Phone {
 
   async sessionRequest(requestId: string): Promise<SessionRequest> {
     return (await this.web<SessionRequest>("GET", `/v1/session-requests/${requestId}`)).body;
+  }
+
+  /** Trust on a folder's card (files-api.md §10.3, D-344): a passkey step-up, then the tap on the list that was shown. */
+  async trustRequest(requestId: string, card: TrustCard): Promise<SessionRequest> {
+    await this.stepUp();
+    return (await this.web<SessionRequest>("POST", `/v1/session-requests/${requestId}/trust`, { listedAt: card.listedAt })).body;
+  }
+
+  /** The same for a session whose prompt waits (D-348). */
+  async trustSession(sessionId: string, card: TrustCard): Promise<void> {
+    await this.stepUp();
+    await this.web("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/trust`, { listedAt: card.listedAt }, [202]);
   }
 
   async session(sessionId: string): Promise<SessionSummary & Record<string, unknown>> {

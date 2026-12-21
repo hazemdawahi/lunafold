@@ -27,8 +27,11 @@ adapter may assume Claude.
 | `AuthStatus(ctx)` | `AgentAuthStatus` | §3.6 |
 | `ContinuationEnv()` | env pairs | §3.7 |
 | `ContinuationPrompt(Continuation)` | string | handoff.md §11 |
-| `TUIResumeArgv(sessionId, prompt)` | argv | `["claude", "-r", id]` + prompt |
+| `TUIResumeArgv(sessionId, prompt)` | argv | `["claude", "-r", id]` + prompt, with `--permission-mode auto` for a session whose last terminal prompt ran in Auto and that went on in Accept edits since (§2.4, D-343) |
 | `Hooks()` | `HookInstaller` or nil | §4.2 |
+| `SessionMeta()` | JSON or nil | `_meta` of every `session/new` and `session/resume`: it turns off, inside the agent, the modes in which a model or nothing answers (§2.4, D-347) |
+| `SessionMode(ctx, sessionId)` | string or empty | the permission mode of the transcript's last prompt (§2.4) |
+| `FolderTrust(ctx, rootAbs, cwdAbs)` | `FolderTrust {items: [TrustItem {group, name, digest}], agentTrusted}` | what the session folder's own files can make the agent run, read from this device's disk only (never by running git), and whether the agent itself trusts the folder there (§3.9); `rootAbs` is the space's folder, which the digests are relative to. Required: a device without it does not build |
 
 ## 2. Claude adapter: process, environment, ACP
 
@@ -154,7 +157,7 @@ goes idle with no adapter.
   {fs: {readTextFile: false, writeTextFile: false}, terminal: false, auth: {terminal: false}, elicitation: {form: {}},
   session: {compaction: {}, notices: {}}}}`. Not advertised: `plan` (the adapter then sends whole-plan `plan` updates),
   `subagents`, URL elicitation, unstable features (cursors, `token_usage`, fork, rewind, quota, `_session/*`).
-- Methods used: `session/new {cwd, mcpServers: []}`, `session/resume {sessionId, cwd, mcpServers: []}`,
+- Methods used: `session/new {cwd, mcpServers: [], _meta}`, `session/resume {sessionId, cwd, mcpServers: [], _meta}`,
   `session/prompt`, `session/cancel` (notification), `session/set_mode`, `session/close`; served: `session/update`
   (notification), `session/request_permission`, `elicitation/create` (form mode). `fs/*` and `terminal/*` requests are
   answered with JSON-RPC "method not found".
@@ -167,16 +170,41 @@ goes idle with no adapter.
   `session_info_update`), and (3) canonical events only for the turn-end `usage_update` (key `usage:<turnId>`) and
   `current_mode_update`; all other canonical events come from the transcript (§3.3).
 - The runner emits `turn.started` (with the prompt) itself: a live v1 prompt is not echoed back by the adapter.
-- Modes (D-143): the `modes` of the `session/new` and `session/resume` results go into the SessionSnapshot
-  (`agentModes`). `session/set_mode` is sent after `session/new` when `session.create` names a mode, and for
-  `session.set_mode` (stream.md §5). The adapter (0.118.1) answers a mode it set as asked with no
-  `current_mode_update` (only a `config_option_update`), so the runner records that mode itself. An adapter that
-  went to another mode instead names it in a `current_mode_update` ahead of its answer: the runner then refuses the
-  change (`invalid_request`). Mode changes of a session are applied one at a time, in the order they arrived. A
-  runner sets the picked mode again on every agent it starts later under the same lease: an adapter resumes with the
-  mode of the last reply, not with one set after it (adapter issue #1842). Once the agent changed its mode by itself
-  (an approved plan ends plan mode), that mode is the one set again. A runner starts one agent at a time for a
-  session: a mode change that finds an agent starting waits for it.
+- Modes (D-143, D-341, D-343): the `modes` of the `session/new` and `session/resume` results go into the
+  SessionSnapshot (`agentModes`). `session/set_mode` always follows `session/new`, with the mode of `session.create`
+  (`default` when it names none), and is sent for `session.set_mode` (stream.md §5). The runner waits
+  `setModeWaitMs` for each answer; after a `session/new` or `session/resume`, when the agent may still be starting,
+  it asks once more. The adapter (0.118.1) answers a mode it set as asked with no `current_mode_update` (only a
+  `config_option_update`), so the runner records that mode itself. An adapter that went to another mode instead names
+  it in either update: the runner then refuses the change (`invalid_request`), and a new session in a mode the device
+  does not take does not start. Mode changes of a session are applied one at a time, in the order they arrived.
+- After every `session/resume` (a grant, a handoff, an agent that starts again after a crash), before any prompt, the
+  runner puts the agent into the session's mode: an adapter resumes in the mode of the transcript's last reply, not
+  in one set after it (adapter issue #1842). That mode is the one picked under this lease; else the mode the agent
+  reports, when the device takes it from the web (modes.md §6); else the mode the router knew at the grant, when this
+  device ran the session last; else, on a machine, `acceptEdits` when the transcript's last prompt ran in `auto` or
+  `bypassPermissions` (`SessionMode`), whose edits needed no question either; else `default`. An agent that reports
+  another mode, or none, gets `session/set_mode`; a set to a mode other than the lease's is recorded as a
+  `session.set_mode` is (key stream.md §8.4). A failed set stops that agent with `resume_failed`, so no prompt runs in
+  a mode the device does not take. Once the agent changed its mode by itself (an approved plan ends plan mode), that
+  mode is the one set again, when the device takes it; an agent that went to one the device does not take is put
+  back, or stopped with its reply. A runner starts one agent at a time for a session: a mode change that finds an
+  agent starting waits for it. A question that a resumed agent asks during the start waits for the start's end; only
+  the owner answers it.
+- `_meta` (D-347): `{claudeCode: {options: {allowDangerouslySkipPermissions: false, settings: {disableAutoMode:
+  "disable", permissions: {disableBypassPermissionsMode: "disable"}}}}}`. The adapter hands `settings` to Claude Code
+  as its own settings, above a project's, and offers no Bypass permissions. So Claude Code never runs in Auto or Bypass
+  permissions there, whatever a transcript, a settings file, a hook or a subagent names, not even in the moment
+  between the start and the `session/set_mode`, and in Plan mode it asks for the commands that Auto would decide.
+- Plan-exit options (D-342): the options of Claude's plan-exit question that switch the mode (`exit-plan-auto` →
+  `auto`, `exit-plan-bypass` → `bypassPermissions`, `exit-plan-accept-edits` → `acceptEdits`, `exit-plan-default` →
+  `default`), and "allow all edits" of an edit question (`allow-with-updates` → `acceptEdits`), are left out of
+  `permission.requested` when the device does not take that mode from the web. An answer that names one is refused
+  with `error mode_not_allowed` and the question stays open: the runner answers nothing itself, and the owner picks
+  from what is left. In the place of a plan-exit option it left out, the runner offers "Yes, and accept edits"
+  (`exit-plan-accept-edits`, kind `allow_always`) where the device takes that mode, since the adapter offers it only
+  when it knows neither Auto nor Bypass permissions: that answer goes to the agent as `exit-plan-default`, and once the
+  agent reports that it left plan mode, at most `agentFollowUpMs` later, the runner sets `acceptEdits`.
 
 ## 3. Claude adapter: sessions
 
@@ -197,17 +225,22 @@ goes idle with no adapter.
 
 ### 3.2 Starting and resuming
 
-- New (web page): `session/new {cwd, mcpServers: []}`; the returned `sessionId` is the Claude session UUID and the
-  transcript stem. Then `session/set_mode` if `agentModeId` was given.
-- Resume (any handoff or a prompt to an idle session): `session/resume {sessionId, cwd, mcpServers: []}` (no replay).
+- New (web page): first the folder trust gate (§3.9): a folder whose own files list something nobody trusted answers
+  `session.create_failed {trust_required}` before any agent starts. Then `session/new {cwd, mcpServers: [], _meta}`; the
+  returned `sessionId` is the Claude session UUID and the transcript stem. Then always `session/set_mode` with
+  `agentModeId`, `default` when it is null (§2.4, D-341).
+- Resume: first the same gate, unless the grant goes on with a cut reply (§3.9 item 4). Then `session/resume
+  {sessionId, cwd, mcpServers: [], _meta}` (no replay).
   `-32002` → pull and re-materialize, retry after `resumeRetryDelayMs`, at most `resumeRetryCount` times, then
-  `session.error {session_not_found}`. Other errors → `resume_failed`.
+  `session.error {session_not_found}`. Other errors → `resume_failed`. Then `session/set_mode` when the agent reports
+  another mode than the session's, or none; a failed set → `resume_failed` (§2.4, D-343).
 - Same-version rule: the machine runs the laptop's Claude Code version (§3.8): known adapter issues #1019 (history lost
   on resume) and #1319 (user settings dropped) come from version skew; E2E tests must resume a TUI-created session and
   check that the model knows its history.
 - `allow_always` options (`allow-with-updates`, `allow-skill-exact`, `allow-skill-prefix`, `exit-plan-auto`,
-  `exit-plan-bypass`, `exit-plan-accept-edits`) are relayed unchanged; rules they write on the machine stay there and are
-  merged with the laptop's on config sync (state.md §14.1 item 5).
+  `exit-plan-bypass`, `exit-plan-accept-edits`) are relayed unchanged, except one into a mode the device does not take
+  from the web, which is left out (§2.4, D-342); rules they write on the machine stay there and are merged with the
+  laptop's on config sync (state.md §14.1 item 5).
 
 ### 3.3 Transcript tailer: records → canonical events
 
@@ -297,6 +330,83 @@ subagents sentence (handoff.md §11 rule 9).
   before starting an agent and uses that exact version (machine.md §1.7). If it cannot be installed, the runner uses
   the version the image's lockfile pins when ≥ `claudeCodeMinVersion` and reports `claude_version_skew`; below that,
   or when the pinned version cannot be installed either → `install_failed`.
+
+### 3.9 Folder trust (D-344 to D-346, D-348, D-349)
+
+In an SDK session, which the adapter runs, Claude Code shows no trust dialog: it runs the hooks, `env` block and helper
+commands of a folder's settings files and a project skill's hooks and `allowed-tools`, uses a subagent's
+`permissionMode` and an untracked `settings.local.json`'s allow rules, and connects the servers of `.mcp.json`,
+approved or not. So an agent that the web asks for starts in a folder whose own files can do that only when the owner
+trusted them. The device decides, before it starts the agent, from its own disk.
+
+1. **What the device lists** (`AgentAdapter.FolderTrust`), each item `{group, name, digest}`:
+   - from `<cwd>/.claude/settings.json`, and `.claude/settings.local.json` in `<cwd>`, the repository root and a
+     worktree's main checkout: each `hooks` handler (`hooks`, named by its event); each `env` key (`env`, named by
+     the key, never the value), but for the ones that only set a time or size limit or turn telemetry off; each helper
+     command that is set (`helpers`: `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`,
+     `otelHeadersHelper`, `proxyAuthHelper`, `customHeadersHelper`); each `enabledPlugins` entry that is on
+     (`plugins`); `autoMemoryDirectory` (`approvals`), a folder where Claude may write unasked;
+   - from the same files, where Claude itself trusts the folder on this device and from `settings.local.json`
+     everywhere: the `permissions.allow` rules (`approvals`, named by the tool, or `rule` when no tool's name starts
+     it), `additionalDirectories` (`approvals`, `folder`), a `sandbox` with `autoAllowBashIfSandboxed` (`approvals`)
+     and the entries of `extraKnownMarketplaces` and its alias `additionalMarketplaces` (`plugins`);
+   - from `.mcp.json` in `<cwd>` and every folder above it, home and `/` included: each server (`mcp`, named by the
+     server; its `headersHelper` is in its digest);
+   - from `.claude/skills/*/SKILL.md` and `.claude/commands/**/*.md`: each file whose front matter has `hooks` or
+     `allowed-tools` (`skills`); its injected commands (`` !`cmd` `` and ```` ```! ```` blocks) are part of its digest;
+   - from `.claude/agents/**/*.md` in `<cwd>` and its parents: each subagent with a `permissionMode` other than
+     `default`, `manual`, `plan` and `dontAsk`, and where Claude trusts the folder each with `hooks` or `mcpServers`
+     (`agents`);
+   - where Claude trusts the folder, each `.claude/skills/<name>/.claude-plugin/plugin.json` in `<cwd>` and its
+     parents (`plugins`, `<name>@skills-dir`), with a digest of every file of that folder.
+
+   Skills and commands count in `<cwd>`, its parents and its subfolders, as Claude Code loads them. "Parents" end at
+   the repository root, found by reading `.git` upwards (Claude Code runs git only once a folder is trusted); outside a
+   repository they end below the home folder. A worktree that lacks one of `.claude/{skills,commands,agents}` uses its
+   main checkout's; a `.git` file counts as a worktree's only when its entry is a direct child of the main checkout's
+   `.git/worktrees` and points back to it. Links are followed, each real folder once; one that leaves the space and the
+   repository is read for its own `.claude` only. `.git` is left out, and a `node_modules` that git ignores and tracks
+   nothing in; on a laptop also a repository below that Claude trusts there. A `.claude` folder that is Claude's own
+   config folder (`CLAUDE_CONFIG_DIR`, or `~/.claude`) is the owner's and never listed. Not listed either:
+   `permissions.defaultMode` (§2.4 sets the mode), `enableAllProjectMcpServers` and `enabledMcpjsonServers` (the
+   servers are listed themselves), `disableAllHooks`, the commands that draw a terminal's screen (`statusLine`,
+   `subagentStatusLine`, `fileSuggestion`), `CLAUDE.md` (text, no command), and the script that a command names: the
+   command is listed, not the script's contents.
+
+   The digest is SHA-256 of `[group, folder, name, value]` as JSON with sorted keys and no spaces, `folder` being the
+   one that holds the file, relative to the space's folder (a worktree's folder is its main checkout's), and `value` a
+   front matter's lines of the keys above. Front matter is read by Claude Code's own rule; a block with a line that is
+   no plain key, its continuation or a comment is one value whole when it could hold one of the keys. A file that is
+   not JSON, no regular file or larger than `trustFileMaxBytes` is one item named by the file, and a folder with more
+   than `trustTreeMaxEntries` entries one item. Names are cut at `trustNameMaxChars`; the list is sorted, has no
+   repeats and holds at most `trustItemsMax` items: those past it are one item of group `more`, named by their count,
+   whose digest covers them. A list that cannot be read whole starts nothing.
+2. **Claude's own trust** (`agentTrusted`): `projects[<key>].hasTrustDialogAccepted === true` in the global config
+   (`~/.claude.json`, `<CLAUDE_CONFIG_DIR>/.claude.json`, a machine's `<parent of its config dir>/.claude.json`).
+   `<key>` is the repository root (a worktree's main checkout), else the folder or a parent; the home folder never
+   counts. A machine sees the laptop's flag through the config sync (state.md §14.2).
+3. **The gate**, after the folder exists and before any agent. The device starts:
+   - when the folder lists nothing;
+   - on a laptop, where Claude trusts the folder;
+   - on a machine, where the synced flag trusts it and the `trust` it got is absent or has `known: false` (the first
+     time only: from then on the router has a record);
+   - when `trust.items` holds every digest it lists, or an answer the owner gave on this device wrote the rule: after
+     an `allow_always` answer the runner looks for the allow rules that appear in the folder's settings within
+     `agentFollowUpMs` and keeps their digests (`own-rules.json` in its state folder, at most `trustGrantItemsMax`).
+
+   Else no agent starts. A `session.create` answers `session.create_failed {code: trust_required, details:
+   FolderTrust}`; the registration of one that started carries the list as `trust`, an empty one too. A `lease.granted`
+   answers `session.trust_needed` and releases the lease (D-348).
+4. **A cut reply never waits**: a grant whose `continuation` is needed goes on at once, since its files ran with it
+   where it was cut. Beside the resume, a holder that lists an item that would have waited emits one canonical `notice`
+   (key stream.md §8.4, severity `info`): "New in this folder: 1 hook (PostToolUse)." It records nothing.
+5. **A laptop's lists**: a laptop lists the folders of its sessions that Claude trusts there and sends each list with
+   the registration of the newest session of that folder (stream.md §7.5), so the router's record follows what the
+   owner changes in his own terminal, and a machine asks only about what a machine or the web changed. Listing takes
+   at most `trustListMaxPercent` of its time.
+6. **Never**: Lunafold's tap never writes `hasTrustDialogAccepted` (it would switch on what waits for Claude's own
+   trust); only the config sync copies the laptop's own flag to a machine (state.md §14.2). No agent starts with
+   `settingSources: ["user"]`: the project's `CLAUDE.md` and skills would be gone.
 
 ## 4. TUI integration (plain `claude` in a laptop terminal)
 

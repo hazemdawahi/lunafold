@@ -95,6 +95,7 @@ const (
 	PausedAgentAuthFailed      PausedReason = "agent_auth_failed"
 	PausedInputTimeout         PausedReason = "input_timeout"
 	PausedBudgetExceeded       PausedReason = "budget_exceeded"
+	PausedTrustNeeded          PausedReason = "trust_needed"
 )
 
 // ErrorReason (stream.json ErrorReason, modes.md §3.2).
@@ -426,6 +427,8 @@ type SessionDetail struct {
 	AgentModes        AcpSessionModeState      `json:"agentModes"`
 	AvailableCommands []AcpAvailableCommand    `json:"availableCommands"`
 	ConfigOptions     []AcpSessionConfigOption `json:"configOptions"`
+	// Trust is set while the session waits for the owner to trust its folder (pausedReason trust_needed, D-348).
+	Trust *TrustCard `json:"trust,omitempty"`
 }
 
 // SessionSnapshot is the ACP-derived state in session.state; absent fields are unchanged, null
@@ -460,6 +463,10 @@ type SessionRegistration struct {
 	StateBytes *int64                `json:"stateBytes"`
 	// RequestID links a web-created session to its session.create.
 	RequestID Optional[string] `json:"requestId,omitzero"`
+	// Trust is what the folder's own files can run (agents.md §3.9): the list a session.create started with, an empty
+	// one too, and on a laptop the list of a folder the agent itself trusts there, so the router's record follows the
+	// owner's own edits (D-345). The router merges it into its record of the folder.
+	Trust *FolderTrust `json:"trust,omitempty"`
 }
 
 // NamespaceSyncStatus is one namespace in device.status.

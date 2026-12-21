@@ -73,6 +73,7 @@ export const PAUSED_TEXT: Record<PausedReason, string> = {
   agent_auth_failed: "Claude rejected the credential. Run `lunafold agent auth set` on your laptop, then retry.",
   input_timeout: "A question went unanswered for too long. Send a prompt or retry to continue.",
   budget_exceeded: "Today's cloud budget is used up (machine time or API spend).",
+  trust_needed: "Waiting for you to trust this folder's commands.",
 };
 
 export const ERROR_TEXT: Record<ErrorReason, string> = {
@@ -98,6 +99,11 @@ export function errorText(reason: string | null, message?: string | null): strin
 export function sessionTitle(s: Pick<SessionSummary, "title" | "cwd" | "sessionId">): string {
   if (s.title && s.title.trim()) return s.title;
   return s.cwd ? `Session in ${s.cwd}` : `Session ${s.sessionId.slice(0, 8)}`;
+}
+
+/** A session that waits for the owner: a question of its agent, or its folder's trust (D-348). */
+export function needsOwner(s: Pick<SessionSummary, "pendingInputs" | "pausedReason">): boolean {
+  return s.pendingInputs > 0 || s.pausedReason === "trust_needed";
 }
 
 /** The paused reasons an owner retry clears (modes.md §3.3); the router answers any other `409 invalid_state`. */

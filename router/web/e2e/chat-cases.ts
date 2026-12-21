@@ -198,8 +198,11 @@ export async function newSessionDialog(page: Page, mock: MockClient, size: Size)
   for (const control of [space, folder, mode, start]) expect(await height(control)).toBe(size === "phone" ? 44 : 40);
   expect(await css(start, "background-color")).toBe(VIOLET);
   expect(await css(start, "color")).toBe(WHITE);
-  // The mode's hint is the chat's mode picker's wording, and promises no silence.
-  await expect(mode).toHaveAccessibleDescription("Claude starts in the mode it is set up with.");
+  // The mode's hint is the chat's mode picker's wording, and promises no silence. The sheet starts on the mode that
+  // asks and offers no "Agent default", so starting a session stays one tap (D-341).
+  await expect(mode).toHaveValue("default");
+  await expect(mode.locator("option")).toHaveText(["Ask before edits", "Accept edits", "Plan only"]);
+  await expect(mode).toHaveAccessibleDescription("Claude asks before it edits a file or runs a command.");
   await mode.selectOption("acceptEdits");
   await expect(mode).toHaveAccessibleDescription("Approves edits and simple file commands. Anything new still asks on your phone.");
   for (const scheme of SCHEMES) {
@@ -553,7 +556,7 @@ export async function modeOnItsMachine(page: Page, mock: MockClient, size: Size,
   await expect(mode).toHaveAccessibleName("Mode: Plan only. Change mode");
   expect(await states()).toEqual(["", "changing", ""]);
   expect(await modeCalls(mock, S_DEMO)).toEqual([{ agentModeId: "plan" }]);
-  await expect(messages(page)).toContainText("Agent mode: plan");
+  await expect(messages(page)).toContainText("Mode: Plan only");
   // The device refuses the next pick: the mode stays, and its word is in the chat and in a toast (the chat may be
   // scrolled far from its end).
   await mock.patchSession(S_DEMO, { mockRefuseAgentMode: 'The agent went to the mode "plan", not "acceptEdits".' });
@@ -641,7 +644,7 @@ export async function modeWithTheNextMessage(page: Page, mock: MockClient): Prom
   await pickMode(page, "Plan only");
   await expect(toastWith(page, "Plan only applies with the next message.")).toBeVisible();
   await expect(mode).toHaveAccessibleName("Mode: Plan only, applies with the next message. Change mode");
-  await expect(messages(page)).not.toContainText("Agent mode: plan");
+  await expect(messages(page)).not.toContainText("Mode: Plan only");
   await mode.click();
   const menu = page.getByRole("menu");
   await settled(menu);
@@ -651,7 +654,7 @@ export async function modeWithTheNextMessage(page: Page, mock: MockClient): Prom
   // The next message takes it before its prompt runs.
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Plan the next step");
   await page.getByRole("button", { name: "Send" }).click();
-  await expect(messages(page)).toContainText("Agent mode: plan");
+  await expect(messages(page)).toContainText("Mode: Plan only");
   await expect(mode).toHaveAccessibleName("Mode: Plan only. Change mode");
 }
 

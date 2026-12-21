@@ -27,6 +27,8 @@ export interface MockClient {
   /** Removes a session without telling the viewers, as if it went while this page was offline. */
   forgetSession(sessionId: string): Promise<void>;
   staleStepUp(): Promise<void>;
+  /** D-344: a folder of the first space whose own files can run commands: a new session there waits for trust. */
+  folderCommands(cwd: string, card: { groups: unknown[]; changes: unknown[] } | null): Promise<void>;
 }
 
 function mockClient(request: APIRequestContext, baseURL: string): MockClient {
@@ -56,6 +58,7 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     demo: async () => void (await post("demo")),
     forgetSession: async (sessionId) => void (await post("forget-session", { sessionId })),
     staleStepUp: async () => void (await post("stale-step-up")),
+    folderCommands: async (cwd, card) => void (await post("folder-commands", { cwd, card })),
   };
 }
 

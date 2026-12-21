@@ -185,6 +185,8 @@ describe("web sessions onto the machine (modes.md §8, machine.md §2)", () => {
     const create = await peer.next("session.create");
     expect(create.requestId).toBe(requestId);
     expect(create.prompt.content ?? create.prompt).toBeTruthy();
+    // D-341: the request named no mode, so the router names the one that asks.
+    expect(create.agentModeId).toBe("default");
     peer.send({ type: "ack", replyTo: create.id });
     const sid = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
     const reg = await peer.request({ type: "session.register", session: registration(sid, { kind: "acp", stateSync: "full", requestId }) });
@@ -192,6 +194,7 @@ describe("web sessions onto the machine (modes.md §8, machine.md §2)", () => {
     const req = await ok(call("GET", `/v1/session-requests/${requestId}`, { cookie: web.cookie }));
     expect(req.state).toBe("created");
     expect(req.sessionId).toBe(sid);
+    expect((await ok(call("GET", `/v1/sessions/${sid}`, { cookie: web.cookie }))).agentModeId).toBe("default");
 
     // A running turn makes a plain stop refuse (files-api.md §13).
     await peer.request({ type: "session.state", sessionId: sid, epoch: create.lease.epoch, state: "running" });
@@ -217,5 +220,13 @@ describe("web sessions onto the machine (modes.md §8, machine.md §2)", () => {
     const listed = await ok(call("GET", `/v1/session-requests/${created.requestId}`, { cookie: web.cookie }));
     expect(["pending", "starting"]).toContain(listed.state);
     again.peer.close();
+  });
+
+  it("refuses a new session in a mode in which a model or nothing answers (D-342)", async () => {
+    for (const agentModeId of ["auto", "bypassPermissions", "dontAsk"]) {
+      const body = { idempotencyKey: nextKey(), agent: "claude", spaceId, cwd: "", prompt: null, agentModeId };
+      const err = await fails(call("POST", "/v1/sessions", { cookie: web.cookie }, body), 422, "invalid_request");
+      expect(err.details).toMatchObject({ field: "agentModeId", reason: "not_allowed" });
+    }
   });
 });

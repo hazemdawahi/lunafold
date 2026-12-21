@@ -74,6 +74,9 @@ type Adapter struct {
 	cwdScan     map[string]cwdScan
 	manifest    []byte // last generated tooling/manifest.json
 	manifestAt  time.Time
+	// projects are the folders Claude trusts here, of the global config whose size and time are projectsStamp.
+	projects      map[string]bool
+	projectsStamp string
 }
 
 var (
@@ -248,9 +251,33 @@ func (a *Adapter) ContinuationEnv() []string {
 	return []string{"CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1", "CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS=1"}
 }
 
-// TUIResumeArgv is ["claude", "-r", id] plus the prompt when given.
+// sessionMeta turns Auto and Bypass permissions off in the agent (D-347). The ACP adapter (claude-agent-acp) drops Bypass
+// permissions from the session's modes for allowDangerouslySkipPermissions false, and hands settings to Claude Code as
+// its --settings, which outrank a project's files. With Auto off, a transcript or a settings file that names it starts
+// in Manual, Plan mode asks for its commands instead of a model, and a subagent cannot ask for Auto either.
+var sessionMeta = json.RawMessage(`{"claudeCode":{"options":{"allowDangerouslySkipPermissions":false,` +
+	`"settings":{"disableAutoMode":"disable","permissions":{"disableBypassPermissionsMode":"disable"}}}}}`)
+
+// SessionMeta is the `_meta` of session/new and session/resume (agents.md §2.4).
+func (a *Adapter) SessionMeta() json.RawMessage { return sessionMeta }
+
+// SessionMode is the permission mode on the transcript's last prompt: each prompt records its own.
+func (a *Adapter) SessionMode(ctx context.Context, sessionID string) string {
+	m, err := a.Meta(ctx, sessionID)
+	if err != nil {
+		return ""
+	}
+	return m.Mode
+}
+
+// TUIResumeArgv is ["claude", "-r", id] plus the prompt when given. Claude resumes in the mode of the last prompt: a
+// session that ran in Auto in a terminal and went on in Accept edits on a server (D-343) gets Auto back there.
 func (a *Adapter) TUIResumeArgv(sessionID, prompt string) []string {
-	argv := []string{"claude", "-r", sessionID}
+	argv := []string{"claude"}
+	if m, err := a.Meta(context.Background(), sessionID); err == nil && m.TerminalMode == "auto" && m.Mode == contract.AcceptEditsMode {
+		argv = append(argv, "--permission-mode", "auto")
+	}
+	argv = append(argv, "-r", sessionID)
 	if prompt != "" {
 		argv = append(argv, prompt)
 	}

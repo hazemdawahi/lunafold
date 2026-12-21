@@ -4,15 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
 )
 
-// setModeWait bounds the agent's own session/set_mode: the router holds the next prompt until the
-// mode change is answered.
-const setModeWait = 30 * time.Second
+// setModeWait bounds one session/set_mode to the agent (setModeWaitMs): the router holds the next
+// prompt until a mode change is answered.
+const setModeWait = contract.SetModeWaitMs * time.Millisecond
 
 // onSetMode applies the owner's mode change to a running session (stream.md §5, D-143). The ack
 // goes out once the agent's own session/set_mode returned. A session that is not running here
@@ -82,17 +83,15 @@ func (s *session) setMode(reqID, mode string) error {
 
 func (s *session) applyMode(reqID, mode string) error {
 	e := s.e
-	if !e.modeAllowed(&mode) {
-		return contract.Errorf(contract.CodeModeNotAllowed,
-			"This laptop does not take the mode %q from the web. Its remoteSessionModes setting lists the modes it takes.", mode)
+	if !e.modeAllowed(mode) {
+		return contract.NewError(contract.CodeModeNotAllowed, e.modeRefusal(mode))
 	}
 	ap, err := s.ensureAgent(s.ctx)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	seen := s.modeUpdates
-	s.mu.Unlock()
+	seen := s.modeCall(1)
+	defer s.modeCall(-1)
 	ctx, cancel := e.withTimeout(s.ctx, setModeWait)
 	err = ap.acp.SetMode(ctx, s.id, mode)
 	timedOut := ctx.Err() != nil && s.ctx.Err() == nil
@@ -107,51 +106,155 @@ func (s *session) applyMode(reqID, mode string) error {
 	default:
 		return err
 	}
-	s.mu.Lock()
-	reported := s.modeUpdates != seen
-	inEffect := mode
-	if reported {
-		inEffect = s.modeNow // the agent named the mode it is in during the call
-	}
-	s.modeWanted = inEffect
-	s.mu.Unlock()
+	inEffect, recorded := s.modeAfter(seen, mode)
 	if inEffect != mode {
 		// The adapter reports a mode only when it is not the one asked for (claude-agent-acp 0.118.1
 		// setSessionMode: a fallback, or the mode Claude Code names in its answer). The agent's own
 		// update is the record of the mode in effect; the change the owner asked for did not happen.
 		return contract.Errorf(contract.CodeInvalidRequest, "The agent went to the mode %q, not %q.", inEffect, mode)
 	}
-	if !reported {
+	if !recorded {
 		// The adapter said nothing, so the device records the change itself.
-		u, _ := contract.Marshal(map[string]string{"sessionUpdate": "current_mode_update", "currentModeId": mode})
-		s.update(u, contract.ModeEventKey([]byte(reqID+":"+mode)))
+		s.recordMode(mode, contract.ModeEventKey([]byte(reqID+":"+mode)))
 	}
 	return nil
 }
 
-// reapplyMode puts a newly started agent of this lease back into the mode the owner picked: an
-// adapter resumes with the mode of the last reply, not with one set after it (adapter issue #1842).
-func (s *session) reapplyMode(ctx context.Context, ap *agentProc) {
+// modeRefusal is why this device does not take mode from the web, for the owner.
+func (e *Engine) modeRefusal(mode string) string {
+	return "Your " + e.deviceWord() + " does not take " + contract.SessionModeName(mode) + " from the web app."
+}
+
+// modeCall counts the session/set_mode calls under way, so that the agent's own updates during one are not taken for a
+// change it made by itself (leaveMode), and returns the updates seen so far.
+func (s *session) modeCall(n int) (seen modeSeen) {
 	s.mu.Lock()
-	mode := s.modeWanted
+	defer s.mu.Unlock()
+	s.modeCalls += n
+	return s.modes
+}
+
+// modeAfter is the mode the agent is in after it answered a session/set_mode to asked, and whether an update of its own
+// recorded that mode during the call; the mode becomes the lease's. The agent names a mode in a current_mode_update (one
+// it went to instead, or a late report of an earlier one) and in the config option of every change it makes: the last
+// one named counts.
+func (s *session) modeAfter(seen modeSeen, asked string) (inEffect string, recorded bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	inEffect = asked
+	if s.modes.named != seen.named {
+		inEffect = s.modes.now
+	}
+	s.modeWanted = inEffect
+	return inEffect, s.modes.updates != seen.updates && s.modes.recorded == inEffect
+}
+
+// recordMode makes the canonical current_mode_update of a mode the device set (agents.md §2.4).
+func (s *session) recordMode(mode, key string) {
+	u, _ := contract.Marshal(map[string]string{"sessionUpdate": "current_mode_update", "currentModeId": mode})
+	s.update(u, key)
+}
+
+// askMode sends session/set_mode, and once more when the agent did not answer in time: it is busy starting.
+func (e *Engine) askMode(ctx context.Context, ap *agentProc, sid, mode string) error {
+	for again := false; ; again = true {
+		cctx, cancel := e.withTimeout(ctx, setModeWait)
+		err := ap.acp.SetMode(cctx, sid, mode)
+		late := cctx.Err() != nil && ctx.Err() == nil
+		cancel()
+		if err == nil || !late || again {
+			return err
+		}
+		e.log.Info("the agent did not answer session/set_mode; asking once more", "sessionId", sid)
+	}
+}
+
+// ensureMode puts an agent that resumed the session, or went to a mode by itself, into the session's mode before any
+// prompt runs in another (D-343): pick, the mode of this lease; else the mode the agent reports when this device takes it
+// from the web; else fallbackMode. An adapter resumes in the mode of the transcript's last reply, not in one set after it
+// (adapter issue #1842), so a chat last used in Auto in a terminal comes back in Auto. An agent that reports another
+// mode, or none, is set to it; the set is recorded as a session.set_mode's is (applyMode), unless the router knows the
+// mode as this lease's. A failed set is resume_failed: no prompt runs in a mode this device does not take.
+func (s *session) ensureMode(ctx context.Context, ap *agentProc, pick, reported string, known bool) error {
+	e := s.e
+	wanted := pick
+	if wanted == "" || !e.modeAllowed(wanted) {
+		wanted, known = reported, false
+		if reported == "" || !e.modeAllowed(reported) {
+			wanted = s.fallbackMode(ctx)
+		}
+	}
+	if reported == wanted {
+		return nil
+	}
+	seen := s.modeCall(1)
+	defer s.modeCall(-1)
+	if err := e.askMode(ctx, ap, s.id, wanted); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		e.log.Warn("session/set_mode failed", "sessionId", s.id, "mode", wanted, "error", err.Error())
+		return modeNotTaken(contract.CodeResumeFailed, wanted)
+	}
+	inEffect, recorded := s.modeAfter(seen, wanted)
+	switch {
+	case !e.modeAllowed(inEffect):
+		return modeNotTaken(contract.CodeResumeFailed, wanted)
+	case recorded || inEffect != wanted:
+	case known:
+		// The session was in this mode under this lease before, and its record says so: only the snapshot changes.
+		s.mu.Lock()
+		s.snapshot.AgentModes = contract.Some(withCurrentMode(s.snapshot.AgentModes, wanted))
+		s.mu.Unlock()
+	default:
+		s.recordMode(wanted, contract.ModeEventKey([]byte("resume:"+contract.NewULID(e.now())+":"+wanted)))
+	}
+	return nil
+}
+
+// modeNotTaken is the error of an agent that did not go to a mode before its first prompt.
+func modeNotTaken(code contract.ErrorCode, mode string) error {
+	return contract.Errorf(code, "The agent did not go to the mode %s, so nothing ran.", contract.SessionModeName(mode))
+}
+
+// fallbackMode is the mode of a session whose agent resumed in one this device does not take, or named none: the
+// session's last mode when this device ran it last, which a transcript does not hold until a prompt ran in it; on a
+// machine Accept edits after Auto or Bypass permissions, where its edits needed no question either, so that a session
+// goes on when a lid closes (on a laptop that mode needs the owner's passkey); else the mode that asks (D-343).
+func (s *session) fallbackMode(ctx context.Context) string {
+	e := s.e
+	if s.lastHolder && s.grantMode != "" && e.modeAllowed(s.grantMode) {
+		return s.grantMode
+	}
+	if e.d.Role == contract.DeviceMachine && slices.Contains(contract.UnaskedEditModes, e.d.Adapter.SessionMode(ctx, s.id)) {
+		return contract.AcceptEditsMode
+	}
+	return contract.DefaultSessionMode
+}
+
+// leaveMode puts an agent that went by itself to a mode this device does not take (a hook's answer can ask for one) back
+// into the lease's. One that does not go is stopped with the reply it runs.
+func (s *session) leaveMode() {
+	before, done := s.modeTurn()
+	<-before
+	defer done()
+	s.mu.Lock()
+	ap, now, pick, ready := s.agent, s.modes.now, s.modeWanted, s.phase == phaseReady
 	s.mu.Unlock()
-	if mode == "" {
+	if !ready || ap == nil || s.e.modeAllowed(now) {
 		return
 	}
-	cctx, cancel := s.e.withTimeout(ctx, setModeWait)
-	defer cancel()
-	if err := ap.acp.SetMode(cctx, s.id, mode); err != nil {
-		s.e.log.Warn("the picked mode was not set again after the agent restarted", "sessionId", s.id, "code", string(contract.CodeOf(err)))
-		return
+	s.e.log.Warn("the agent went to a mode this device does not take from the web", "sessionId", s.id, "mode", now)
+	if err := s.ensureMode(s.ctx, ap, pick, now, false); err != nil && s.ctx.Err() == nil {
+		s.e.sessionError(s.ctx, s.id, s.currentEpoch(), err)
+		s.release(contract.ContinuationNone, 0, true)
 	}
-	s.mu.Lock()
-	s.snapshot.AgentModes = contract.Some(withCurrentMode(s.snapshot.AgentModes, mode))
-	s.mu.Unlock()
 }
 
 // noteModes records the modes of a session/new or session/resume result ({currentModeId,
-// availableModes}) in the snapshot, so viewers and the router know what the agent offers.
-func (s *session) noteModes(result json.RawMessage) {
+// availableModes}) in the snapshot, so viewers and the router know what the agent offers, and
+// returns the agent's current mode ("" when it named none).
+func (s *session) noteModes(result json.RawMessage) string {
 	var r struct {
 		Modes json.RawMessage `json:"modes"`
 	}
@@ -159,9 +262,27 @@ func (s *session) noteModes(result json.RawMessage) {
 		CurrentModeID string `json:"currentModeId"`
 	}
 	if json.Unmarshal(result, &r) != nil || json.Unmarshal(r.Modes, &st) != nil || st.CurrentModeID == "" {
-		return
+		return ""
 	}
 	s.mu.Lock()
 	s.snapshot.AgentModes = contract.Some(contract.AcpSessionModeState(r.Modes))
 	s.mu.Unlock()
+	return st.CurrentModeID
+}
+
+// modeOption is the session's mode in the config options of an agent (ACP category "mode"); "" when they hold none.
+func modeOption(options json.RawMessage) string {
+	var list []struct {
+		Category     string `json:"category"`
+		CurrentValue any    `json:"currentValue"`
+	}
+	if json.Unmarshal(options, &list) != nil {
+		return ""
+	}
+	for _, o := range list {
+		if mode, ok := o.CurrentValue.(string); ok && o.Category == "mode" {
+			return mode
+		}
+	}
+	return ""
 }

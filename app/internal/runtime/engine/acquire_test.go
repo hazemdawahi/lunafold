@@ -2,7 +2,11 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -342,6 +346,193 @@ func TestGrantForUnknownSpaceIsReleased(t *testing.T) {
 	}
 	if lastOf[*contract.SessionErrorData](t, h, sidA, contract.EventSessionError).Error.Code != contract.CodeSessionNotFound {
 		t.Fatal("no session.error")
+	}
+}
+
+// resumeAs is how a scripted agent of resumeAgents resumes: in mode, and failing every session/set_mode with refuse.
+type resumeAs struct {
+	mode   string
+	refuse bool
+}
+
+// resumeAgents makes the agents h spawns from now on scripted ones: the n-th (from 0) resumes as scripts[n], the last
+// script serving the agents after it, and answers prompts with end_turn. calls lists their requests in order as
+// "<n>:<method>", a set_mode with its mode: "0:session/set_mode default".
+func resumeAgents(h *harness, scripts ...resumeAs) (calls func() []string) {
+	var mu sync.Mutex
+	var list []string
+	procs := 0
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.script = func(p *fakes.Process) { // spawn holds h.mu
+		n := procs
+		procs++
+		sc := scripts[min(n, len(scripts)-1)]
+		serveScripted(p, func(s *scripted, m rpcIn) {
+			call := fmt.Sprintf("%d:%s", n, m.Method)
+			if m.Method == "session/set_mode" {
+				var prm struct {
+					ModeID string `json:"modeId"`
+				}
+				_ = json.Unmarshal(m.Params, &prm)
+				call += " " + prm.ModeID
+			}
+			mu.Lock()
+			list = append(list, call)
+			mu.Unlock()
+			switch {
+			case m.Method == "session/resume":
+				s.reply(m.ID, resumed(sc.mode))
+			case m.Method == "session/set_mode" && sc.refuse:
+				s.fail(m.ID, -32603, "Internal error")
+			default:
+				basic(func(s *scripted, m rpcIn) { s.reply(m.ID, map[string]any{"stopReason": "end_turn"}) })(s, m)
+			}
+		})
+	}
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(list)
+	}
+}
+
+// D-343 (from design rule D-486, 5.3 point 3): an agent that resumes a session in a mode this device does not take
+// from the web (the adapter takes the mode of the transcript, so a chat last used in Auto or Bypass permissions in a
+// terminal comes back in it) is put into the default mode before any prompt runs, on a laptop and on a machine. The
+// device records that mode, and its first session.state says it.
+//
+// On a machine a chat whose last prompt ran in Auto or Bypass permissions goes on in Accept edits: a closed lid then does
+// not stop it at its first edit, and an edit needed no question before either. The adapter names Auto also for a session
+// whose mode it cannot tell, so the transcript's own mode decides.
+func TestResumeInAModeOffTheListIsSetBackBeforeAnyPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		role                       contract.DeviceKind
+		reported, transcript, want string
+	}{
+		{contract.DeviceLaptop, "auto", "auto", contract.DefaultSessionMode},
+		{contract.DeviceLaptop, "bypassPermissions", "bypassPermissions", contract.DefaultSessionMode},
+		{contract.DeviceMachine, "auto", "auto", contract.AcceptEditsMode},
+		{contract.DeviceMachine, "auto", "bypassPermissions", contract.AcceptEditsMode},
+		{contract.DeviceMachine, "auto", "plan", contract.DefaultSessionMode},
+		{contract.DeviceMachine, "auto", "", contract.DefaultSessionMode},
+	} {
+		t.Run(string(tc.role)+"/"+tc.reported+"/"+tc.transcript, func(t *testing.T) {
+			h := newHarness(t, func(d *Deps) { d.Role = tc.role })
+			h.adapter.SetMode(sidA, tc.transcript)
+			calls := resumeAgents(h, resumeAs{mode: tc.reported})
+			h.ready(sidA, 2)
+			h.mustPrompt(sidA, 2, "prm_1", "go on")
+			h.waitEvent(sidA, contract.EventTurnEnded, nil)
+			want := []string{"0:initialize", "0:session/resume", "0:session/set_mode " + tc.want, "0:session/prompt"}
+			if got := calls(); !slices.Equal(got, want) {
+				t.Fatalf("the agent was asked %v, want %v", got, want)
+			}
+			if evs := h.modeEvents(sidA); len(evs) != 1 || evs[0][1] != tc.want || !strings.HasPrefix(evs[0][0], "mode:") {
+				t.Fatalf("mode events %v, want %s once", evs, tc.want)
+			}
+			if st := h.states(sidA); snapshotMode(st[0]) != tc.want {
+				t.Fatalf("first session.state %+v", st[0].Snapshot)
+			}
+		})
+	}
+}
+
+// A transcript does not hold a mode picked after its last prompt, such as Accept edits at the end of a plan: a device that
+// ran the session last goes on in the mode the router knows. Another device does not: Accept edits picked on a server
+// must not reach a laptop without the passkey it needs there.
+func TestResumeGoesOnInTheSessionsLastMode(t *testing.T) {
+	for _, tc := range []struct {
+		last  bool
+		known string
+		want  string
+	}{{true, "acceptEdits", "acceptEdits"}, {true, "auto", "default"}, {true, "", "default"}, {false, "acceptEdits", "default"}} {
+		h := newHarness(t)
+		s := h.e.newSession(sidA, 2, spaceID, "", h.root)
+		s.lastHolder, s.grantMode = tc.last, tc.known
+		if got := s.fallbackMode(context.Background()); got != tc.want {
+			t.Errorf("%+v: %s", tc, got)
+		}
+	}
+}
+
+// D-347: every agent that Lunafold starts gets the adapter's `_meta`, which turns Auto and Bypass permissions off inside
+// it, with session/new and with session/resume, before a cut reply can go on by itself.
+func TestEveryAgentStartsWithTheAdaptersMeta(t *testing.T) {
+	h := newHarness(t)
+	var mu sync.Mutex
+	metas := map[string]string{}
+	h.script = func(p *fakes.Process) {
+		serveScripted(p, func(s *scripted, m rpcIn) {
+			var prm struct {
+				Meta json.RawMessage `json:"_meta"`
+			}
+			_ = json.Unmarshal(m.Params, &prm)
+			mu.Lock()
+			metas[m.Method] += string(prm.Meta)
+			mu.Unlock()
+			basic(func(s *scripted, m rpcIn) { s.reply(m.ID, map[string]any{"stopReason": "end_turn"}) })(s, m)
+		})
+	}
+	h.ready(sidA, 2)
+	h.mustAck(h.createMsg("req_1", "", "hello"))
+	h.waitEvent(sidB, contract.EventTurnEnded, nil)
+	mu.Lock()
+	defer mu.Unlock()
+	want := string(h.adapter.SessionMeta())
+	if metas["session/new"] != want || metas["session/resume"] != want || metas["session/prompt"] != "" {
+		t.Fatalf("_meta %v", metas)
+	}
+}
+
+// D-343: an agent that resumes in a mode this device takes, with no mode picked under this lease, keeps it: no
+// session/set_mode, no record.
+func TestResumeInAListedModeKeepsIt(t *testing.T) {
+	h := newHarness(t)
+	calls := resumeAgents(h, resumeAs{mode: "acceptEdits"})
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "go on")
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	if got, want := calls(), []string{"0:initialize", "0:session/resume", "0:session/prompt"}; !slices.Equal(got, want) {
+		t.Fatalf("the agent was asked %v, want %v", got, want)
+	}
+	if evs := h.modeEvents(sidA); len(evs) != 0 {
+		t.Fatalf("mode events %v", evs)
+	}
+	if st := h.states(sidA); snapshotMode(st[0]) != "acceptEdits" {
+		t.Fatalf("first session.state %+v", st[0].Snapshot)
+	}
+}
+
+// D-343: when the mode cannot be set, the start fails with resume_failed and the prompt never reaches the agent: here
+// the agent of an idle session ended, and the one a prompt starts resumes in Auto and refuses session/set_mode. The
+// session stops with session.error and its lease goes back.
+func TestResumeWhoseModeCannotBeSetFailsBeforeThePrompt(t *testing.T) {
+	h := newHarness(t)
+	calls := resumeAgents(h, resumeAs{mode: "default"}, resumeAs{mode: "auto", refuse: true})
+	h.ready(sidA, 2)
+	h.endAgent(sidA, 0)
+	d, err := h.prompt(sidA, 2, "prm_1", "go on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := answerOf(t, d); !contract.IsCode(err, contract.CodeResumeFailed) {
+		t.Fatalf("session.prompt answered %v, want resume_failed", err)
+	}
+	h.waitEvent(sidA, contract.EventSessionError, func(d contract.EventData) bool {
+		return d.(*contract.SessionErrorData).Error.Code == contract.CodeResumeFailed
+	})
+	h.waitRelease(sidA)
+	if got, want := calls(), []string{"0:initialize", "0:session/resume", "1:initialize", "1:session/resume", "1:session/set_mode default"}; !slices.Equal(got[:min(len(got), len(want))], want) || slices.Contains(got, "1:session/prompt") {
+		t.Fatalf("the agents were asked %v, want %v and no prompt", got, want)
+	}
+	if len(h.eventsOf(sidA, contract.EventTurnStarted)) != 0 {
+		t.Fatal("a turn started")
+	}
+	select {
+	case <-waitDone(h.proc(1)):
+	case <-time.After(waitMax):
+		t.Fatal("the agent whose mode could not be set still runs")
 	}
 }
 

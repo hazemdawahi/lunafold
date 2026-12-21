@@ -173,7 +173,7 @@ export class Viewers {
     const list = [...st.sessions.values()].filter((s) => !s.archived).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     for (let i = 0; i < Math.max(list.length, 1); i += D.sessionsChangedPageMax) {
       const done = i + D.sessionsChangedPageMax >= list.length;
-      this.send(conn, { type: "sessions.changed", sessions: list.slice(i, i + D.sessionsChangedPageMax).map(summary), removed: [], snapshot: { done } });
+      this.send(conn, { type: "sessions.changed", sessions: list.slice(i, i + D.sessionsChangedPageMax).map(summary), removed: [], snapshot: { done }, ...(done ? { requests: waitingRequests(st) } : {}) });
     }
   }
 
@@ -196,6 +196,11 @@ export class Viewers {
   sessionChanged(detail: SessionDetail): void {
     for (const c of this.conns) if (c.sessions.has(detail.sessionId)) this.send(c, { type: "session.changed", session: detail });
     this.topic("sessions", { type: "sessions.changed", sessions: [summary(detail)], removed: [] });
+  }
+
+  /** The requests that wait for the owner to trust their folder, whenever that list changed (stream.md §6). */
+  requestsChanged(): void {
+    this.topic("sessions", { type: "sessions.changed", sessions: [], removed: [], requests: waitingRequests(this.state()) });
   }
 
   sessionsRemoved(ids: string[]): void {
@@ -228,7 +233,9 @@ export class Viewers {
   }
 }
 
-const DETAIL_ONLY = ["queue", "permissions", "elicitations", "currentTurn", "agentModes", "availableCommands", "configOptions"];
+const waitingRequests = (st: State) => [...st.requests.values()].filter((r) => r.pausedReason === "trust_needed");
+
+const DETAIL_ONLY = ["queue", "permissions", "elicitations", "currentTurn", "agentModes", "availableCommands", "configOptions", "trust"];
 
 export function summary(d: SessionDetail): Record<string, unknown> {
   const out: Record<string, unknown> = { ...d };

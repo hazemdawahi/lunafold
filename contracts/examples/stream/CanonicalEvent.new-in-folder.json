@@ -1,0 +1,21 @@
+{
+  "seq": 120,
+  "eventKey": "notice:trust:e92a947772a18663",
+  "type": "acp.update",
+  "ts": 1797431507000,
+  "contentHash": "dbd25e3fd9daf127edc0dc0112c6f37f795a7ff8525895fc864bbf3f3be77711",
+  "data": {
+    "update": {
+      "sessionUpdate": "notice",
+      "severity": "info",
+      "title": "New in this folder",
+      "description": "1 hook (PostToolUse)."
+    },
+    "source": "runner",
+    "promptId": null,
+    "recordUuid": null,
+    "truncated": null
+  },
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "epoch": 6
+}

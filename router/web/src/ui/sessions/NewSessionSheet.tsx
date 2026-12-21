@@ -1,36 +1,70 @@
 import { useEffect, useRef, useState } from "react";
-import { DEFAULT_REMOTE_SESSION_MODES, type CreateSessionRequest, type SessionRequest } from "../../contract.ts";
+import { DEFAULT_REMOTE_SESSION_MODES, DEFAULT_SESSION_MODE, type CreateSessionRequest, type SessionRequest } from "../../contract.ts";
 import { describeError, isApiError } from "../../api/errors.ts";
 import { sessionsApi } from "../../api/routes.ts";
+import { StepUpCancelled, withStepUp } from "../../auth/stepUp.ts";
 import { pathProblem, ruleText } from "../../files/paths.ts";
 import { idempotencyKey } from "../../lib/ulid.ts";
-import { escapeRemote } from "../../render/remoteText.tsx";
+import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
+import { app, leaveRequest } from "../../state/app.ts";
 import { AGENT_MODES } from "../../state/agentMode.ts";
 import { promptProblem, textPrompt } from "../../state/prompt.ts";
 import { pausedText } from "../../state/sessions.ts";
+import { trustText, trustTitle } from "../../state/trustCard.ts";
 import { ActionButton, Button, Field, Input, Modal, ModalActions, Notice, Select, Spinner, Textarea } from "../kit.tsx";
 import { useSpaces } from "../hooks.ts";
 import { navigate } from "../router.ts";
+import { TrustButton } from "./TrustButton.tsx";
 
-// New session (files-api.md §10.3): a request the router turns into a session once a runner registers it.
+// New session (files-api.md §10.3): a request the router turns into a session once a runner registers it. With
+// `asked` it opens on the question of a request that waits for its folder's trust (D-344), from the list or by itself.
 
 const POLL_MS = 1500;
 
-const MODE_LABEL: Record<string, string> = { default: "Ask before edits (default)", acceptEdits: "Accept edits", plan: "Plan only" };
+/** The modes a session starts in, in the words of the chat's mode picker. */
+const START_MODES = AGENT_MODES.filter((m) => (DEFAULT_REMOTE_SESSION_MODES as readonly string[]).includes(m.id));
 
-/** What the chosen mode does, in the words of the chat's mode picker (state/agentMode.ts). */
-function modeHint(mode: string): string {
-  if (!mode) return "Claude starts in the mode it is set up with.";
-  return AGENT_MODES.find((m) => m.id === mode)?.hint ?? "";
+const MODE_KEY = "lunafold.startMode";
+
+/** The mode the owner started his last session in, on this browser; the one that asks until he picks another (D-341). */
+function lastMode(): string {
+  try {
+    const m = localStorage.getItem(MODE_KEY);
+    return START_MODES.find((x) => x.id === m)?.id ?? DEFAULT_SESSION_MODE;
+  } catch {
+    return DEFAULT_SESSION_MODE;
+  }
 }
 
-export function NewSessionSheet({ onClose, defaultSpaceId }: { onClose(): void; defaultSpaceId?: string }) {
+function keepMode(mode: string): void {
+  try {
+    localStorage.setItem(MODE_KEY, mode);
+  } catch {
+    // private mode
+  }
+}
+
+interface Form {
+  spaceId: string;
+  cwd: string;
+  mode: string;
+  text: string;
+}
+
+/** What the owner typed for each request of this page, so that "Not now" gives it back. */
+const forms = new Map<string, Form>();
+app.subscribe((s) => {
+  if (s.auth === "signed_out") forms.clear();
+});
+
+export function NewSessionSheet({ onClose, defaultSpaceId, asked }: { onClose(): void; defaultSpaceId?: string; asked?: SessionRequest }) {
   const spaces = useSpaces();
-  const [spaceId, setSpaceId] = useState(defaultSpaceId ?? spaces[0]?.spaceId ?? "");
-  const [cwd, setCwd] = useState("");
-  const [mode, setMode] = useState("");
-  const [text, setText] = useState("");
-  const [request, setRequest] = useState<SessionRequest | null>(null);
+  const [form] = useState(() => (asked ? forms.get(asked.requestId) : undefined));
+  const [spaceId, setSpaceId] = useState(form?.spaceId ?? defaultSpaceId ?? spaces[0]?.spaceId ?? "");
+  const [cwd, setCwd] = useState(form?.cwd ?? "");
+  const [mode, setMode] = useState<string>(() => form?.mode ?? lastMode());
+  const [text, setText] = useState(form?.text ?? "");
+  const [request, setRequest] = useState<SessionRequest | null>(asked ?? null);
   const [error, setError] = useState<string | null>(null);
   const [pollFailures, setPollFailures] = useState(0);
   const [cancelling, setCancelling] = useState(false);
@@ -58,10 +92,19 @@ export function NewSessionSheet({ onClose, defaultSpaceId }: { onClose(): void; 
 
   useEffect(() => {
     if (request?.state === "created" && request.sessionId) {
+      forms.delete(request.requestId);
       onClose();
       navigate(`#/s/${encodeURIComponent(request.sessionId)}`);
     }
   }, [request, onClose]);
+
+  // What the owner is asked, or that it still starts. Closed during the start, in any way, the sheet comes back by itself
+  // when the folder needs him.
+  const card = request?.state === "pending" && request.pausedReason === "trust_needed" ? (request.trust ?? null) : null;
+  const waiting = !!request && !card && (request.state === "pending" || request.state === "starting");
+  const left = useRef<string | null>(null);
+  left.current = waiting ? request.requestId : null;
+  useEffect(() => () => void (left.current && leaveRequest(left.current)), []);
 
   const cleanCwd = cwd.trim().replace(/^\/+|\/+$/g, "");
   const cwdProblem = cleanCwd ? pathProblem(cleanCwd) : null;
@@ -77,35 +120,74 @@ export function NewSessionSheet({ onClose, defaultSpaceId }: { onClose(): void; 
       spaceId,
       cwd: cleanCwd,
       prompt: text.trim() ? textPrompt(text) : null,
-      ...(mode ? { agentModeId: mode } : {}),
+      agentModeId: mode,
     };
     const sig = JSON.stringify(body);
     if (!keyRef.current || keyRef.current.sig !== sig) keyRef.current = { sig, key: idempotencyKey() };
+    const { key } = keyRef.current;
     try {
-      setRequest(await sessionsApi.create({ idempotencyKey: keyRef.current.key, ...body }));
+      // Only a prompt that changes plugins needs the passkey (files-api.md §10.6).
+      const made = await withStepUp(() => sessionsApi.create({ idempotencyKey: key, ...body }), { reason: "Change Claude's plugins", precheck: false });
+      keepMode(mode);
+      forms.set(made.requestId, { spaceId, cwd, mode, text });
+      setRequest(made);
     } catch (e) {
+      if (e instanceof StepUpCancelled) return;
       if (isApiError(e, "not_found", "parent_not_dir", "invalid_request")) setError(`“${cleanCwd || "/"}” is not a folder in this space.`);
       else setError(describeError(e));
     }
   };
 
   // Busy without a spinner of its own: the line above it is the dialog's one status.
-  const cancelRequest = async () => {
-    if (!request || cancelling) return;
+  const cancelRequest = async (): Promise<boolean> => {
+    if (!request || cancelling) return false;
     setCancelling(true);
     try {
       setRequest(await sessionsApi.cancelRequest(request.requestId));
+      return true;
     } catch (e) {
       if (isApiError(e, "invalid_state")) setError("The session is already starting.");
       else setError(describeError(e));
+      return false;
     } finally {
       setCancelling(false);
     }
   };
 
+  // "Not now": the request is gone, and the owner is back in his form with his words in it, where this page has them.
+  const notNow = async () => {
+    if (!(await cancelRequest())) return;
+    keyRef.current = null;
+    if (asked && !form) onClose();
+    else setRequest(null);
+  };
+
   // Both steps are the same dialog: the form, then the wait for the session it asked for.
   if (request) {
-    const waiting = request.state === "pending" || request.state === "starting";
+    if (card) {
+      // D-344: what the folder's own files can run, by name and count; nothing starts until the owner trusts it.
+      return (
+        <Modal title={escapeRemote(trustTitle(card, spaces))} onClose={onClose}>
+          <div data-slot="trust-card" className="flex flex-col gap-3">
+            <p role="status">
+              <RemoteText text={trustText(card)} />
+            </p>
+            {error ? <Notice tone="error">{error}</Notice> : null}
+          </div>
+          <ModalActions>
+            <TrustButton
+              variant="default"
+              card={card}
+              trust={async (listedAt) => setRequest(await sessionsApi.trustRequest(request.requestId, listedAt))}
+              reload={async () => setRequest(await sessionsApi.request(request.requestId))}
+            />
+            <Button variant="outline" busy={cancelling} onClick={() => void notNow()}>
+              Not now
+            </Button>
+          </ModalActions>
+        </Modal>
+      );
+    }
     return (
       <Modal title="Starting a session" onClose={onClose}>
         <div data-slot="new-session-progress" className="flex flex-col gap-3">
@@ -164,12 +246,11 @@ export function NewSessionSheet({ onClose, defaultSpaceId }: { onClose(): void; 
         <Field label="Folder" hint="A folder inside the space, for example projects/app." error={cwdProblem ? ruleText(cwdProblem, "path") : undefined}>
           <Input value={cwd} onChange={(e) => setCwd(e.currentTarget.value)} placeholder="Space root" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
         </Field>
-        <Field label="Agent permissions" hint={modeHint(mode)}>
+        <Field label="Agent permissions" hint={START_MODES.find((m) => m.id === mode)?.hint}>
           <Select value={mode} onChange={(e) => setMode(e.currentTarget.value)}>
-            <option value="">Agent default</option>
-            {DEFAULT_REMOTE_SESSION_MODES.map((m) => (
-              <option key={m} value={m}>
-                {MODE_LABEL[m] ?? m}
+            {START_MODES.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
               </option>
             ))}
           </Select>

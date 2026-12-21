@@ -1,0 +1,18 @@
+{
+  "requestId": "req_01m9zm4gyv9t3s6w2k0q8hn5c1",
+  "state": "pending",
+  "pausedReason": "trust_needed",
+  "sessionId": null,
+  "error": null,
+  "createdAt": 1797431406000,
+  "updatedAt": 1797431407000,
+  "trust": {
+    "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+    "cwd": "projects/app",
+    "listedAt": 1797431407000,
+    "groups": [{ "group": "hooks", "count": 1, "names": ["PostToolUse"] }],
+    "changes": [
+      { "group": "hooks", "name": "PostToolUse", "change": "added", "digest": "d466b24526b344e516ce6d979b187fffa89b031ca146046ed83e6ebeaaabd32b" }
+    ]
+  }
+}

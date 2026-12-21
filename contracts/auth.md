@@ -122,16 +122,20 @@ A **step-up** is a passkey assertion with user verification on the same web sess
 web actions need `now − stepUpAt ≤ stepUpMaxAgeMs`, else `403 step_up_required`: adding a passkey with an existing
 session, deleting a passkey, revoking another web session, creating an app password, minting a setup code, changing
 settings, deleting a device, confirming a mass-delete guard, purging (files-api.md §8.9), writing protected
-paths (state.md §10.4) and approving an admin-token request. Answering an `allow_*` permission option of a session
-running on a laptop needs `now − stepUpAt ≤ stepUpApproveMaxAgeMs`. So does changing the agent mode of a session a
-laptop runs, or would run, to a mode that approves by itself (files-api.md §10.9, D-143): such a mode is a standing
-allow for everything it covers. A change to a mode in which the agent asks before every change
+paths (state.md §10.4), approving an admin-token request, sending a prompt that changes plugins (files-api.md §10.6,
+D-350) and trusting a folder's own commands (`POST /v1/session-requests/{id}/trust`, `POST /v1/sessions/{id}/trust`,
+files-api.md §10.3, D-344): only the router checks the assertion, and the device still compares the folder's files with
+what was trusted (agents.md §3.9, D-346). Answering an `allow_*` permission option of a session running on a laptop
+needs `now − stepUpAt ≤ stepUpApproveMaxAgeMs`. So does changing the agent mode of a session a laptop runs, or would
+run, to a mode that approves by itself (files-api.md §10.9, D-143): such a mode is a standing allow for everything it
+covers. A change to a mode in which the agent asks before every change
 (`ASK_FIRST_AGENT_MODES`: `default`, `plan`) grants nothing and needs no step-up; a mode the router does not know
 counts as one that approves by itself. A change asked for a session on the cloud machine needs no step-up, and the
 mode does not follow the session to a laptop unless the request had one of that age: the router ends such a wish
 when it grants the session to a laptop (files-api.md §10.9). Every such action, and every passkey, app
 password, admin token and device token created, approved or rotated, raises status warning `security_event` (shown on
-the web page and as a laptop notification through the daemon).
+the web page and as a laptop notification through the daemon). Trusting a folder and a prompt raise none: the folder's
+record and the session show them.
 
 ## 5. Web sessions and cookies
 
@@ -269,7 +273,8 @@ outstanding enrollment code, setup code and open WebAuthn ceremony (sec-router F
 | Agent namespace: write `config` class | yes | no | no | no | no |
 | Full index listing, event keys | yes | yes | no | no | no |
 | Sessions: list, read, events | yes | yes | yes | yes | no |
-| Sessions: new, prompt, cancel, answers, retry, agent mode, PATCH | no | no | yes (on a laptop, `allow_*` answers and a change to a mode that approves by itself: step-up) | yes | no |
+| Sessions: new, prompt, cancel, answers, retry, agent mode, PATCH | no | no | yes (on a laptop, `allow_*` answers and a change to a mode that approves by itself: step-up; a prompt that changes plugins: step-up) | yes | no |
+| Sessions and session requests: trust the folder | no | no | yes (step-up) | no | no |
 | Sessions: bring back | its own home sessions (§4.3) | no | yes | yes | no |
 | Mode: change | yes | no | yes | yes | no |
 | Settings: change; passkeys: delete; web sessions: revoke | no | no | yes (step-up) | no (SEC-5); passkeys: delete with a recovery admin token (§6) | no |

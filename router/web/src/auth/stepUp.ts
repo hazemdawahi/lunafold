@@ -48,6 +48,8 @@ export function completeStepUp(ok: boolean): void {
 
 export interface StepUpOptions {
   reason: string;
+  /** Runs the passkey in the sheet's place, for a button that says so itself. */
+  confirm?: () => Promise<void>;
   /** Default `stepUpMaxAgeMs`; `stepUpApproveMaxAgeMs` for allow answers on laptop sessions. */
   maxAgeMs?: number;
   /** Ask before the first attempt when the last step-up is too old (default true). */
@@ -57,12 +59,13 @@ export interface StepUpOptions {
 /** Runs `action`; asks for a step-up first when needed and once more on `403 step_up_required`. */
 export async function withStepUp<T>(action: () => Promise<T>, opts: StepUpOptions): Promise<T> {
   const maxAge = opts.maxAgeMs ?? D.stepUpMaxAgeMs;
-  if (opts.precheck !== false && !stepUpFresh(maxAge)) await requestStepUp(opts.reason);
+  const confirm = opts.confirm ?? (() => requestStepUp(opts.reason));
+  if (opts.precheck !== false && !stepUpFresh(maxAge)) await confirm();
   try {
     return await action();
   } catch (e) {
     if (!isApiError(e, "step_up_required")) throw e;
-    await requestStepUp(opts.reason);
+    await confirm();
     return action();
   }
 }

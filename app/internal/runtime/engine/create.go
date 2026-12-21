@@ -71,8 +71,13 @@ func (e *Engine) onCreate(_ context.Context, m *contract.SessionCreateMsg) (any,
 		go e.createFailed(m, contract.Errorf(contract.CodeNotSupported, "agent %q is not available on this device", m.Agent))
 		return nil, nil
 	}
-	if !e.modeAllowed(m.AgentModeID) {
-		go e.createFailed(m, contract.Errorf(contract.CodeModeNotAllowed, "agent mode %q is not allowed from the web on this laptop", *m.AgentModeID))
+	mode, ok := e.allowedMode(m.AgentModeID)
+	if !ok {
+		go e.createFailed(m, contract.NewError(contract.CodeModeNotAllowed, e.modeRefusal(mode)))
+		return nil, nil
+	}
+	if !insideSpace(m.Cwd) {
+		go e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "the folder %q is not in its space", m.Cwd))
 		return nil, nil
 	}
 	if e.creatingNow(m.RequestID) {
@@ -108,7 +113,7 @@ func (e *Engine) onCreate(_ context.Context, m *contract.SessionCreateMsg) (any,
 			delete(e.creating, m.RequestID)
 			e.mu.Unlock()
 		}()
-		e.create(m)
+		e.create(m, mode)
 	}()
 	return nil, nil
 }
@@ -191,9 +196,9 @@ func (e *Engine) reRegister(m *contract.SessionCreateMsg, rec *createRecord) {
 	}
 }
 
-// create starts the agent with session/new, registers the session (re-keying the lease from the
-// request id) and delivers the prompt.
-func (e *Engine) create(m *contract.SessionCreateMsg) {
+// create starts the agent with session/new in mode, registers the session (re-keying the lease from
+// the request id) and delivers the prompt.
+func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 	ctx := e.runCtx()
 	if _, ok := e.spaceRoot(m.SpaceID); !ok {
 		e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "space %s is not on this device", m.SpaceID))
@@ -230,6 +235,18 @@ func (e *Engine) create(m *contract.SessionCreateMsg) {
 		e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "cwd: %v", err))
 		return
 	}
+	// D-344: the folder's own files run in the session, so they start only with trust (agents.md §3.9). This device
+	// lists them on its own disk; with none trusted no agent starts and the router shows the owner what they are.
+	ft, err := e.d.Adapter.FolderTrust(ctx, root, cwd)
+	if err != nil {
+		e.createFailed(m, err)
+		return
+	}
+	if !e.trustStarts(ft, m.Trust) {
+		e.createFailed(m, contract.NewError(contract.CodeTrustRequired, trustRequiredText).
+			WithDetails(map[string]any{"items": ft.Items, "agentTrusted": ft.AgentTrusted}))
+		return
+	}
 	rec := createRecord{RequestID: m.RequestID, SpaceID: m.SpaceID, Cwd: m.Cwd}
 	if err := e.saveCreate(rec); err != nil {
 		e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "state dir: %v", err))
@@ -258,22 +275,26 @@ func (e *Engine) create(m *contract.SessionCreateMsg) {
 	if err := e.saveCreate(rec); err != nil {
 		e.log.Warn("could not record the created session id", "requestId", m.RequestID)
 	}
-	if m.AgentModeID != nil {
-		if err := ap.acp.SetMode(ctx, sid, *m.AgentModeID); err != nil {
-			ap.stopping.Store(true)
-			_ = ap.acp.Close()
-			e.createFailed(m, contract.Errorf(contract.CodeCreateFailed, "session/set_mode: %v", err))
-			return
-		}
+	// Always, the default mode too: with none the adapter starts in Auto, or in the mode a settings file names (D-341).
+	h.mode.Store(nil)
+	err = e.askMode(ctx, ap, sid, mode)
+	inEffect := mode
+	if named := h.mode.Load(); named != nil {
+		inEffect = *named // the mode the agent named last during the call is the one it is in
+	}
+	if err != nil || !e.modeAllowed(inEffect) {
+		e.log.Warn("session/set_mode failed", "requestId", m.RequestID, "mode", mode, "inEffect", inEffect, "code", string(contract.CodeOf(err)))
+		ap.stopping.Store(true)
+		_ = ap.acp.Close()
+		e.createFailed(m, modeNotTaken(contract.CodeCreateFailed, mode))
+		return
 	}
 	bound = e.newSession(sid, m.Lease.Epoch, m.SpaceID, m.Cwd, cwd)
 	bound.agent = ap
 	bound.noteModes(created)
-	if m.AgentModeID != nil {
-		// The mode of this lease: an agent that restarts under it gets it again (mode.go).
-		bound.modeWanted = *m.AgentModeID
-		bound.snapshot.AgentModes = contract.Some(withCurrentMode(bound.snapshot.AgentModes, *m.AgentModeID))
-	}
+	// The mode of this lease: an agent that restarts under it gets it again (mode.go ensureMode).
+	bound.modeWanted = inEffect
+	bound.snapshot.AgentModes = contract.Some(withCurrentMode(bound.snapshot.AgentModes, inEffect))
 	h.s.Store(bound)
 	e.d.Leases.Rekey(m.RequestID, sid)
 	e.mu.Lock()
@@ -281,13 +302,15 @@ func (e *Engine) create(m *contract.SessionCreateMsg) {
 	e.mu.Unlock()
 	now := e.now().UnixMilli()
 	reg := contract.SessionRegistration{SessionID: sid, Agent: m.Agent, SpaceID: m.SpaceID, Cwd: m.Cwd, CreatedAt: &now, UpdatedAt: now,
-		Kind: contract.RunnerACP, StateSync: contract.StateSyncFull, RequestID: contract.Some(m.RequestID)}
+		Kind: contract.RunnerACP, StateSync: contract.StateSyncFull, RequestID: contract.Some(m.RequestID),
+		Trust: &ft} // what the session started with, also nothing: the router's record of the folder (D-344)
 	if _, err := e.d.Router.Call(ctx, &contract.SessionRegisterMsg{Session: reg}); err != nil {
 		e.log.Warn("session.register after create failed", "requestId", m.RequestID, "code", string(contract.CodeOf(err)))
 	}
 	bound.mu.Lock()
 	bound.phase = phaseReady
 	bound.mu.Unlock()
+	bound.takesWork()
 	bound.sendState()
 	// From here a move of the space's folder releases the session like the others there (ReleaseSpaces). A move that
 	// waited for this create releases it now: its prompt does not run in the old folder but goes back to the queue,

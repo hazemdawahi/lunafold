@@ -1,4 +1,4 @@
-import { S_ELICIT, S_ERROR, S_LAPTOP, S_LONG, S_MAIN, S_PAUSED } from "./mock/ids.ts";
+import { NS, S_ELICIT, S_ERROR, S_LAPTOP, S_LONG, S_MAIN, S_PAUSED } from "./mock/ids.ts";
 import { confirmStepUp, expect, openSignedIn, test, type MockClient } from "./fixtures.ts";
 import type { Page } from "@playwright/test";
 
@@ -343,6 +343,125 @@ test("starts a session and opens it once created; a failed poll does not end the
   const log = await mock.log();
   const posts = log.filter((r) => r.method === "POST" && r.path === "/v1/sessions");
   expect(posts).toHaveLength(1);
-  expect(posts[0]!.body).toMatchObject({ agent: "claude", cwd: "", prompt: [{ type: "text", text: "Summarise the plan" }] });
+  expect(posts[0]!.body).toMatchObject({ agent: "claude", cwd: "", prompt: [{ type: "text", text: "Summarise the plan" }], agentModeId: "default" });
   expect(log.filter((r) => r.method === "GET" && r.path.startsWith("/v1/session-requests/")).length).toBeGreaterThan(3);
+});
+
+const HOOKS = { group: "hooks", count: 2, names: ["PreToolUse", "PostToolUse"] };
+const SERVERS = { group: "mcp", count: 3, names: ["github", "postgres", "sentry"] };
+
+/** Fills the New session sheet for the folder `docs` and starts it. */
+async function startInDocs(page: Page, prompt = "Tidy the notes"): Promise<void> {
+  await page.getByRole("button", { name: "New session" }).click();
+  const sheet = page.getByRole("dialog", { name: "New session" });
+  await sheet.getByLabel("Folder").fill("docs");
+  await sheet.getByLabel("First prompt").fill(prompt);
+  await sheet.getByRole("button", { name: "Start session" }).click();
+}
+
+const question = (page: Page, name = "Trust docs for Claude?") => page.getByRole("dialog", { name });
+const trusts = async (mock: MockClient) => (await mock.log()).filter((r) => r.method === "POST" && r.path.endsWith("/trust"));
+
+test("a folder whose files run commands waits for one tap with the passkey, then the session opens (D-344)", async ({ page, mock, authenticator }) => {
+  await mock.folderCommands("docs", { groups: [HOOKS, SERVERS], changes: [] });
+  await openSignedIn(page, mock, "/#/sessions");
+  await startInDocs(page);
+  // The question is the dialog: its title, one line, and two buttons beside the X.
+  const card = question(page);
+  await expect(card.getByRole("status")).toHaveText("It can run commands: 2 hooks (PreToolUse, PostToolUse), 3 MCP servers (github, postgres, ...).");
+  await expect(card.getByRole("button")).toHaveText(["Trust with passkey", "Not now", ""]);
+  // Nothing starts while it waits.
+  await page.waitForTimeout(1500);
+  await expect(page).toHaveURL(/#\/sessions$/);
+  // One tap: the button runs the passkey itself, with no sheet between, before the router hears it.
+  const before = (await authenticator.calls()).get;
+  await card.getByRole("button", { name: "Trust with passkey" }).click();
+  await expect(page).toHaveURL(/#\/s\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect(page.getByRole("dialog", { name: "Confirm it is you" })).toHaveCount(0);
+  expect((await authenticator.calls()).get).toBe(before + 1);
+  const paths = (await mock.log()).map((r) => `${r.method} ${r.path}`);
+  expect(paths.findIndex((p) => /^POST \/v1\/session-requests\/req_[^/]+\/trust$/.test(p))).toBeGreaterThan(paths.indexOf("POST /v1/auth/login/verify"));
+  expect((await trusts(mock)).map((r) => r.body)).toEqual([{ listedAt: expect.any(Number) }]);
+});
+
+test("a folder trusted before asks only about what is new, and a tap that came late reads the list again", async ({ page, mock }) => {
+  await mock.folderCommands("docs", { groups: [{ group: "hooks", count: 1, names: ["SessionStart"] }], changes: [{ group: "hooks", name: "SessionStart", change: "added" }] });
+  await openSignedIn(page, mock, "/#/sessions", { stepUp: true });
+  await startInDocs(page);
+  const card = question(page, "Trust what is new in docs?");
+  await expect(card.getByRole("status")).toHaveText("New: 1 hook (SessionStart).");
+  await mock.fail({ method: "POST", path: "/v1/session-requests/*", status: 409, code: "invalid_state", details: { state: "pending" } });
+  await card.getByRole("button", { name: "Trust with passkey" }).click();
+  await expect.poll(async () => (await trusts(mock)).length).toBe(1);
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator('[data-slot="toast"]')).toHaveCount(0);
+  await card.getByRole("button", { name: "Trust with passkey" }).click();
+  await expect(page).toHaveURL(/#\/s\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+});
+
+test("Not now gives the form back with its words, and starts nothing", async ({ page, mock }) => {
+  await mock.folderCommands("docs", { groups: [{ group: "env", count: 1, names: ["ANTHROPIC_BASE_URL"] }], changes: [] });
+  await openSignedIn(page, mock, "/#/sessions");
+  await startInDocs(page, "Write the release notes");
+  await expect(question(page)).toContainText("1 environment variable (ANTHROPIC_BASE_URL)");
+  await question(page).getByRole("button", { name: "Not now" }).click();
+  const sheet = page.getByRole("dialog", { name: "New session" });
+  await expect(sheet.getByLabel("Folder")).toHaveValue("docs");
+  await expect(sheet.getByLabel("First prompt")).toHaveValue("Write the release notes");
+  expect(await trusts(mock)).toEqual([]);
+  expect((await mock.log()).filter((r) => r.method === "DELETE").length).toBe(1);
+  // Another start is another request, not the cancelled one again.
+  await sheet.getByRole("button", { name: "Start session" }).click();
+  await expect(question(page)).toBeVisible();
+});
+
+test("a sheet closed during the start comes back when the folder needs the owner, and the list keeps the question", async ({ page, mock }) => {
+  await mock.folderCommands("docs", { groups: [HOOKS], changes: [] });
+  await openSignedIn(page, mock, "/#/sessions");
+  await startInDocs(page);
+  await page.getByRole("dialog", { name: "Starting a session" }).getByRole("button", { name: "Close", exact: true }).first().click();
+  await expect(question(page)).toBeVisible();
+  // Closed again it waits in the list, also after a reload, until it is answered.
+  await question(page).getByRole("button", { name: "Close" }).click();
+  await expect(question(page)).toHaveCount(0);
+  const row = page.locator('[data-slot="sessions-waiting"]').getByRole("button", { name: /^New session in docs/ });
+  await expect(row).toContainText("Needs you");
+  await page.reload();
+  await row.click();
+  await question(page).getByRole("button", { name: "Trust with passkey" }).click();
+  await expect(page).toHaveURL(/#\/s\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await page.goto("/#/sessions");
+  await expect(page.locator('[data-slot="request-row"]')).toHaveCount(0);
+});
+
+test("a prompt that waits for its folder's trust asks in the chat, and runs after the tap (D-348)", async ({ page, mock }) => {
+  const queue = [{ promptId: "prm_01m9zm4d4rancj3y4msgagehn7", content: [{ type: "text", text: "Run the checks" }], from: { kind: "web_session", id: "w" }, queuedAt: 1, state: "queued" }];
+  const trust = { spaceId: NS, cwd: "docs", listedAt: 7, groups: [{ group: "hooks", count: 1, names: ["Stop"] }], changes: [{ group: "hooks", name: "Stop", change: "added" }] };
+  await mock.patchSession(S_LONG, { state: "paused", pausedReason: "trust_needed", queue, trust });
+  await openSignedIn(page, mock, "/#/sessions");
+  await expect(page.locator('[data-slot="sessions-waiting"] [data-slot="session-row"]', { hasText: "Long refactor" })).toContainText("Needs you");
+  await page.goto(chat(S_LONG));
+  const banner = page.locator('[data-slot="session-banner"]');
+  await expect(banner).toContainText("Trust what is new in docs? New: 1 hook (Stop).");
+  await banner.getByRole("button", { name: "Trust with passkey" }).click();
+  await expect(page.locator('[data-slot="chat"]')).toContainText("Done: Run the checks.");
+  expect((await trusts(mock)).map((r) => [r.path, r.body])).toEqual([[`/v1/sessions/${S_LONG}/trust`, { listedAt: 7 }]]);
+});
+
+test("a new session starts in the mode of the last one, and a plugin prompt asks for the passkey", async ({ page, mock }) => {
+  await openSignedIn(page, mock, "/#/sessions");
+  await page.getByRole("button", { name: "New session" }).click();
+  const sheet = page.getByRole("dialog", { name: "New session" });
+  await expect(sheet.getByLabel("Agent permissions")).toHaveValue("default");
+  await sheet.getByLabel("Agent permissions").selectOption("acceptEdits");
+  await sheet.getByRole("button", { name: "Start session" }).click();
+  await expect(page).toHaveURL(/#\/s\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("/plugin install notes@market");
+  await page.getByRole("button", { name: "Send" }).click();
+  await confirmStepUp(page);
+  await expect(page.locator('[data-slot="chat"]')).toContainText("/plugin install notes@market");
+  await page.goto("/#/sessions");
+  await page.getByRole("button", { name: "New session" }).click();
+  await expect(sheet.getByLabel("Agent permissions")).toHaveValue("acceptEdits");
 });

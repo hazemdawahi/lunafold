@@ -1,4 +1,4 @@
-import { ASK_FIRST_AGENT_MODES, D, MODE_NOT_CHANGED_TITLE, type CanonicalEvent, type SessionDetail } from "../../src/contract.ts";
+import { ASK_FIRST_AGENT_MODES, D, MODE_NOT_CHANGED_TITLE, NEVER_REMOTE_SESSION_MODES, type CanonicalEvent, type SessionDetail, type TrustCard } from "../../src/contract.ts";
 import { requireApproveStepUp, requireStepUp } from "./auth.ts";
 import { later } from "./clock.ts";
 import type { State, WebSessionRec } from "./state.ts";
@@ -50,6 +50,17 @@ const wishes = new WeakMap<State, Map<string, { mode: string; laptopOk: boolean 
 const refusals = new WeakMap<State, Map<string, string>>();
 /** Sessions whose device announces `agent_mode` (D-143): the ones the seed or a test marked with `canSetAgentMode`. */
 const modeDevices = new WeakSet<Detail>();
+/** D-344: folders whose own files list commands (`folderCommands(cwd, card)`), by `<spaceId>/<cwd>`, and the trusted ones. */
+const folderCards = new WeakMap<State, Map<string, TrustCard>>();
+const trustedFolders = new WeakMap<State, Map<string, boolean>>();
+
+/** A test's folder whose own files can run commands: its create waits for trust until the owner's tap. */
+export function setFolderCommands(st: State, spaceId: string, cwd: string, card: Pick<TrustCard, "groups" | "changes"> | null): void {
+  const key = `${spaceId}/${cwd}`;
+  if (card === null) perState(folderCards, st).delete(key);
+  else perState(folderCards, st).set(key, { spaceId, cwd, listedAt: 0, ...card });
+  perState(trustedFolders, st).delete(key);
+}
 
 function changed(st: State, viewers: Viewers, s: Detail, patch: Partial<Detail> & { mockRefuseAgentMode?: string }): void {
   const { mockRefuseAgentMode: refuse, ...rest } = patch;
@@ -215,6 +226,38 @@ function invalidField(schema: Schema, content: Record<string, unknown> | undefin
   return null;
 }
 
+/** How a request waiting for trust starts after the tap: the same start its create would have made. */
+const trustStarts = new WeakMap<object, () => void>();
+
+/** The runner registered the session of a create request: the request is `created` and its prompt runs. */
+function start(st: State, viewers: Viewers, req: { state: string; sessionId: string | null; updatedAt: number }, body: Record<string, unknown>, now: number): void {
+  if (req.state !== "starting") return;
+  const id = crypto.randomUUID();
+  const base = [...st.sessions.values()][0]!;
+  const s = {
+    ...structuredClone(base),
+    sessionId: id,
+    title: null,
+    cwd: String(body.cwd ?? ""),
+    spaceId: String(body.spaceId ?? base.spaceId),
+    state: "idle",
+    where: "cloud",
+    queue: [],
+    permissions: [],
+    elicitations: [],
+    currentTurn: null,
+    lastSeq: 0,
+    createdAt: now,
+    lastActivityAt: Date.now(),
+  } as unknown as Detail;
+  st.sessions.set(id, s);
+  st.events.set(id, []);
+  Object.assign(req, { state: "created", sessionId: id, updatedAt: Date.now() });
+  viewers.sessionChanged(s);
+  const prompt = Array.isArray(body.prompt) ? (body.prompt as Array<{ type: string; text?: string }>) : [];
+  if (prompt.length) runTurn(st, viewers, s, `prm_${ulid()}`, prompt.map((b) => b.text ?? "").join(" "));
+}
+
 function getSession(st: State, id: string): Detail {
   const s = st.sessions.get(id);
   if (!s) fail(404, "session_not_found");
@@ -240,6 +283,8 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     if (!space) fail(422, "invalid_request", { field: "spaceId" });
     const cwd = String(body.cwd ?? "");
     if (cwd && space!.files.get(cwd)?.entry.kind !== "dir") fail(422, "invalid_request", { field: "cwd" });
+    // D-342: as the router, no new session in a mode in which a model or nothing answers.
+    if ((NEVER_REMOTE_SESSION_MODES as readonly unknown[]).includes(body.agentModeId)) fail(422, "invalid_request", { field: "agentModeId", reason: "not_allowed" });
     const seen = st.prompts.get(`new:${key}`);
     if (seen) {
       if (seen.body !== JSON.stringify(body)) fail(422, "idempotency_mismatch");
@@ -247,48 +292,61 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     }
     const now = Date.now();
     const requestId = `req_${ulid(now)}`;
-    const req = { requestId, state: "pending", pausedReason: null, sessionId: null as string | null, error: null, createdAt: now, updatedAt: now };
+    const req = { requestId, state: "pending", pausedReason: null as string | null, sessionId: null as string | null, error: null, createdAt: now, updatedAt: now } as {
+      requestId: string;
+      state: string;
+      pausedReason: string | null;
+      sessionId: string | null;
+      error: null;
+      createdAt: number;
+      updatedAt: number;
+      trust?: TrustCard;
+    };
     st.requests.set(requestId, req as never);
     st.prompts.set(`new:${key}`, { body: JSON.stringify(body), response: requestId });
+    trustStarts.set(req, () => start(st, viewers, req, body, now));
     later(500, () => {
       if (req.state === "pending") Object.assign(req, { state: "starting", updatedAt: Date.now() });
     });
     later(1200, () => {
       if (req.state !== "starting") return;
-      const id = crypto.randomUUID();
-      const base = [...st.sessions.values()][0]!;
-      const s = {
-        ...structuredClone(base),
-        sessionId: id,
-        title: null,
-        cwd: String(body.cwd ?? ""),
-        spaceId: String(body.spaceId ?? base.spaceId),
-        state: "idle",
-        where: "cloud",
-        queue: [],
-        permissions: [],
-        elicitations: [],
-        currentTurn: null,
-        lastSeq: 0,
-        createdAt: now,
-        lastActivityAt: Date.now(),
-      } as unknown as Detail;
-      st.sessions.set(id, s);
-      st.events.set(id, []);
-      Object.assign(req, { state: "created", sessionId: id, updatedAt: Date.now() });
-      viewers.sessionChanged(s);
-      const prompt = Array.isArray(body.prompt) ? (body.prompt as Array<{ type: string; text?: string }>) : [];
-      if (prompt.length) runTurn(st, viewers, s, `prm_${ulid()}`, prompt.map((b) => b.text ?? "").join(" "));
+      // D-344: as the device answers trust_required, a folder whose files list commands waits for the owner's tap.
+      const folder = `${space!.id}/${cwd}`;
+      const card = perState(folderCards, st).get(folder);
+      if (card && !perState(trustedFolders, st).get(folder)) {
+        Object.assign(req, { state: "pending", pausedReason: "trust_needed", trust: { ...structuredClone(card), listedAt: Date.now() }, updatedAt: Date.now() });
+        viewers.requestsChanged();
+        return;
+      }
+      start(st, viewers, req, body, now);
     });
     return ok(req, 202);
   }
-  let m = /^\/v1\/session-requests\/([^/]+)$/.exec(r.path);
+  let m = /^\/v1\/session-requests\/([^/]+)\/trust$/.exec(r.path);
+  if (m && r.method === "POST") {
+    // files-api.md §10.3: the list the owner read, a passkey step-up within stepUpMaxAgeMs, then it starts.
+    const req = st.requests.get(decodeURIComponent(m[1]!)) as unknown as Record<string, unknown> | undefined;
+    if (!req) fail(404, "not_found");
+    const card = req!.trust as TrustCard | undefined;
+    if (!card || card.listedAt !== body.listedAt) fail(409, "invalid_state", { state: req!.state });
+    requireStepUp(ws);
+    perState(trustedFolders, st).set(`${card!.spaceId}/${card!.cwd}`, true);
+    Object.assign(req!, { state: "starting", pausedReason: null, updatedAt: Date.now() });
+    delete req!.trust;
+    viewers.requestsChanged();
+    const go = trustStarts.get(req!);
+    later(700, () => go?.());
+    return ok(req);
+  }
+  m = /^\/v1\/session-requests\/([^/]+)$/.exec(r.path);
   if (m) {
     const req = st.requests.get(decodeURIComponent(m[1]!)) as unknown as Record<string, unknown> | undefined;
     if (!req) fail(404, "not_found");
     if (r.method === "DELETE") {
       if (req!.state !== "pending") fail(409, "invalid_state");
-      Object.assign(req!, { state: "cancelled", updatedAt: Date.now() });
+      Object.assign(req!, { state: "cancelled", pausedReason: null, updatedAt: Date.now() });
+      delete req!.trust;
+      viewers.requestsChanged();
     }
     return ok(req);
   }
@@ -337,6 +395,15 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
       hasMoreAfter: page.length > 0 && lastSeq < (events[events.length - 1]?.seq ?? 0),
     });
   }
+  if (sub === "trust" && r.method === "POST") {
+    // files-api.md §10.3 (D-348): the prompt of a session at rest waits for its folder; after the tap it runs.
+    if (!s.trust || s.trust.listedAt !== body.listedAt) fail(409, "invalid_state", { state: s.state });
+    requireStepUp(ws);
+    const next = s.queue[0];
+    changed(st, viewers, s, { state: "handoff", pausedReason: null, trust: undefined, queue: s.queue.slice(1) } as Partial<Detail>);
+    later(600, () => (next ? runTurn(st, viewers, s, next.promptId, next.content.map((b) => (b.type === "text" ? b.text : "")).join(" ")) : changed(st, viewers, s, { state: "idle" })));
+    return ok({ session: summary(s) }, 202);
+  }
   if (sub === "prompt" && r.method === "POST") {
     const key = String(body.idempotencyKey ?? "");
     const raw = JSON.stringify(body);
@@ -348,6 +415,8 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     const content = Array.isArray(body.content) ? (body.content as Array<{ type: string; text?: string }>) : [];
     if (content.length === 0 || content.some((b) => b.type !== "text" || typeof b.text !== "string")) fail(422, "invalid_request", { field: "content" });
     if (Buffer.byteLength(JSON.stringify(content)) > 65536) fail(413, "too_large", { limit: 65536 });
+    // D-350: a prompt that changes plugins needs the passkey.
+    if (/^\/(plugins?|marketplace)(\s|$)/.test(content[0]!.text!.trim())) requireStepUp(ws);
     if ((s.queue?.length ?? 0) >= 20) fail(409, "queue_full", { limit: 20 });
     const prompt = { promptId: `prm_${ulid()}`, content, from: { kind: "web_session", id: ws?.webSessionId ?? "" }, queuedAt: Date.now(), state: "queued" };
     const busy = s.state !== "idle";
@@ -405,10 +474,12 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     return ok({ session: summary(s) }, 202);
   }
   if (sub === "agent-mode" && r.method === "POST") {
-    // files-api.md §10.9 (D-143), checked in the router's order: the body, the agent's modes, the session, the step-up.
+    // files-api.md §10.9 (D-143), checked in the router's order: the body, the modes the web never picks (D-342), the
+    // agent's modes, the session, the step-up.
     const raw = body.agentModeId;
     if (typeof raw !== "string" || raw.length < 1 || raw.length > 64) fail(422, "invalid_request", { field: "agentModeId", reason: "format" });
     const mode = raw as string;
+    if ((NEVER_REMOTE_SESSION_MODES as readonly string[]).includes(mode)) fail(422, "invalid_request", { field: "agentModeId", reason: "not_allowed" });
     const offered = (s.agentModes?.availableModes ?? []).map((m) => m.id);
     if (offered.length > 0 && !offered.includes(mode)) fail(422, "invalid_request", { field: "agentModeId", reason: "not_offered" });
     if (s.canSetAgentMode !== true) fail(409, "invalid_state", { state: s.state });

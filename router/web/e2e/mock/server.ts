@@ -5,7 +5,7 @@ import { authRoutes, COOKIE, createWebSession, reqSession } from "./auth.ts";
 import { stopTimers } from "./clock.ts";
 import { seedDemo } from "./demo.ts";
 import { filesRoutes, remoteWrite } from "./files.ts";
-import { emitEvent, forgetSession, sessionChanged, sessionsRoutes } from "./sessions.ts";
+import { emitEvent, forgetSession, sessionChanged, sessionsRoutes, setFolderCommands } from "./sessions.ts";
 import { createState, type Failure, type State } from "./state.ts";
 import { statusRoutes } from "./status.ts";
 import { errorBody, HttpError, readBody, send, type ApiReq, type Out } from "./util.ts";
@@ -196,6 +196,12 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
     }
     case "/__mock/demo":
       return reply({ sessionId: seedDemo(state, viewers).sessionId });
+    case "/__mock/folder-commands": {
+      // D-344: a folder whose own files list commands (the card a device's trust_required gives), or none with no card.
+      const spaceId = String(body.spaceId ?? [...state.ns.keys()][0] ?? "");
+      setFolderCommands(state, spaceId, String(body.cwd ?? ""), (body.card ?? null) as never);
+      return reply(null);
+    }
     case "/__mock/forget-session":
       if (!forgetSession(state, String(body.sessionId))) return send(res, { status: 404, body: { error: "no session" } }, {});
       return reply(null);

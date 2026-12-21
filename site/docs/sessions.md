@@ -37,6 +37,8 @@ Open the web app at your hub's address, sign in with your face, fingerprint or s
 Screen.
 
 - Send prompts, answer the agent, and allow or deny its tool calls.
+- Claude asks before it edits a file or runs a command, unless you pick another mode.
+- A folder can hold commands of its own, such as hooks. The first session there lists them: tap **Trust with passkey**.
 - While the session is open in a terminal, type there: your phone can't send prompts until you close it.
 - To add another phone, choose **Get a setup link** in the web app's settings, and open that link on the phone.
 

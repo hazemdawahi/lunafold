@@ -1,5 +1,7 @@
 package contract
 
+import "strconv"
+
 // Types of contracts/schema/config.json (config.md).
 
 // Mode is the deployment mode (modes.md §2).
@@ -99,8 +101,38 @@ type LocalSpace struct {
 	NeverSyncOverrides []string `json:"neverSyncOverrides,omitempty"`
 }
 
-// DefaultRemoteSessionModes is the default of LaptopConfig.RemoteSessionModes (config.md §1).
+// DefaultRemoteSessionModes is the default of LaptopConfig.RemoteSessionModes (config.md §1) and the list of a
+// machine (modes.md §6, D-342).
 var DefaultRemoteSessionModes = []string{"default", "acceptEdits", "plan"}
+
+// DefaultSessionMode is the mode of a session the web starts with none: the agent asks before it edits a file or runs
+// a command. Every device's list holds it (modes.md §6, D-341).
+const DefaultSessionMode = "default"
+
+// NeverRemoteSessionModes are the agent modes in which a model or nothing answers a permission question (Claude's
+// Auto, Bypass permissions and Don't ask). No list and no default holds one, and neither the router nor a device takes
+// one from the web (modes.md §6, D-342).
+var NeverRemoteSessionModes = []string{"auto", "bypassPermissions", "dontAsk"}
+
+// AcceptEditsMode is the mode in which file edits need no question and commands still do. A machine continues a session
+// in it whose last prompt ran in one of UnaskedEditModes (D-343).
+const AcceptEditsMode = "acceptEdits"
+
+// UnaskedEditModes are the modes of NeverRemoteSessionModes in which an agent edits files with no question.
+var UnaskedEditModes = []string{"auto", "bypassPermissions"}
+
+// SessionModeName is a mode as the web app names it (router/web/src/state/agentMode.ts); another mode is its quoted id.
+func SessionModeName(id string) string {
+	switch id {
+	case DefaultSessionMode:
+		return "Ask before edits"
+	case AcceptEditsMode:
+		return "Accept edits"
+	case "plan":
+		return "Plan only"
+	}
+	return strconv.Quote(id)
+}
 
 // ClaudeAgentConfig (config.md §1).
 type ClaudeAgentConfig struct {
@@ -142,7 +174,8 @@ type LaptopConfig struct {
 	Hooks        *HooksConfig `json:"hooks,omitzero"`
 	Overrides    *Overrides   `json:"overrides,omitzero"`
 	// RemoteSessionModes are the agent modes remotely started or switched sessions may use on
-	// this laptop; nil means DefaultRemoteSessionModes.
+	// this laptop; nil means DefaultRemoteSessionModes. DefaultSessionMode is always taken, and a
+	// mode of NeverRemoteSessionModes never (D-342).
 	RemoteSessionModes []string `json:"remoteSessionModes,omitempty"`
 }
 

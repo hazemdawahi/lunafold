@@ -65,6 +65,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/ns/{ns}/file`, `GET /v1/ns/{ns}/zip` | device, web | 9 |
 | `GET /v1/sessions`, `GET /v1/sessions/{id}`, `PATCH /v1/sessions/{id}` | GET owner, device; PATCH owner | 10.1, 10.2 |
 | `POST /v1/sessions`, `GET /v1/session-requests/{requestId}`, `DELETE /v1/session-requests/{requestId}` | owner | 10.3 |
+| `POST /v1/session-requests/{requestId}/trust`, `POST /v1/sessions/{id}/trust` | web (step-up) | 10.3 |
 | `GET /v1/sessions/{id}/events` | owner, device | 10.4 |
 | `GET /v1/sessions/{id}/event-keys` | device (lease holder) | 10.4 |
 | `POST /v1/sessions/{id}/resume` | owner | 10.5 |
@@ -191,9 +192,11 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 
 Codes that appear only inside events (`session.error`, `session.create_failed`) and statuses: `resume_failed`,
 `sync_timeout`, `agent_start_failed`, `agent_crashed`, `install_failed`, `create_failed`, `agent_auth_missing`,
-`agent_auth_failed` (the agent rejected its credential during a turn, modes.md §3.2), `mode_not_allowed` (a laptop
-refused an agent mode outside its `remoteSessionModes`, config.md §1; also its `error` answer to `session.set_mode`,
-stream.md §5). WebSocket-only codes: stream.md §11. Warning
+`agent_auth_failed` (the agent rejected its credential during a turn, modes.md §3.2), `mode_not_allowed` (a device
+refused an agent mode it does not take from the web, modes.md §6; also its `error` answer to `session.set_mode` and
+`session.permission_response`, stream.md §5), `trust_required` (a device's `session.create_failed` for a folder that
+lists something nobody trusted; the request waits for the owner, §10.3, agents.md §3.9). WebSocket-only codes: stream.md
+§11. Warning
 codes (in `device.status` and `GET /v1/status` warnings, never HTTP errors): `invalid_name` (a local name the space
 cannot hold; details `{path, rule}` with `rule` a state.md §5 rule, `maxFileBytes`, or the error code the router
 answered), `git_locked`,
@@ -471,13 +474,41 @@ agent's title.
 - `POST /v1/sessions` `{ "idempotencyKey", "agent": "claude", "spaceId", "cwd": string (relative, `""` = space root,
   must be an existing directory), "prompt": [ContentBlock] | null, "agentModeId"?: string }`, idem →
   `202 SessionRequest`.
+- An absent `agentModeId` is `DEFAULT_SESSION_MODE` (`default`: the agent asks before it edits a file or runs a
+  command), which the router stores and sends with `session.create` (D-341). `422 invalid_request {field:
+  "agentModeId", reason}`: `format` (not a string of 1–64 characters), or `not_allowed` for a mode of
+  `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`: a model or nothing answers, D-342). The
+  device that starts the session checks its own list (modes.md §6).
 - `SessionRequest` = `{ "requestId": "req_…", "state": "pending"|"starting"|"created"|"failed"|"cancelled",
-  "pausedReason": string|null, "sessionId": string|null, "error": ErrorBody|null, "createdAt", "updatedAt" }`.
-- The router treats a pending request as a session that needs a runner (modes.md §4), grants with `session.create`
-  (`starting`), and marks it `created` when the device's `session.register {requestId}` arrives (the `prompt` is then
-  queued as the first QueuedPrompt) or `failed` on `session.create_failed`.
-- `GET /v1/session-requests/{requestId}` → `SessionRequest`; `DELETE` (only while `pending`) → `200` with `cancelled`;
-  otherwise `409 invalid_state`.
+  "pausedReason": string|null, "sessionId": string|null, "error": ErrorBody|null, "createdAt", "updatedAt",
+  "trust"?: TrustCard }`.
+- The router treats a pending request as a session that needs a runner (modes.md §4), unless it waits for folder trust
+  (below), grants with `session.create` (`starting`), and marks it `created` when the device's `session.register
+  {requestId}` arrives (the `prompt` is then queued as the first QueuedPrompt) or `failed` on `session.create_failed`.
+- **Folder trust** (D-344, D-348, agents.md §3.9). A device that starts no agent, since the folder lists something of
+  its own that nobody trusted, says so with its list: `session.create_failed {trust_required}` for a request,
+  `session.trust_needed` for a session (stream.md §5). The request stays `pending`, or the session waits with its
+  prompt, both with `pausedReason: trust_needed`, and `trust` of the `SessionRequest` or `SessionDetail` is the TrustCard
+  `{ "spaceId", "cwd", "listedAt", "groups": [{ "group", "count", "names": [string] }], "changes": [{ "group", "name",
+  "change": "added"|"changed" }] }`: what of the list no record holds, by group, and when the folder or a parent has a
+  record, what of that is new or changed since (`changes` is empty with none). Names and counts only, never digests or
+  values. The router grants it again only after the tap, or when modes.md §3.2 ends the wait.
+- **Records** (D-345, D-349) are kept per (space, folder, agent kind, kind of device that made the list): the newest
+  `trustItemsMax` items, their hash, the source and the time of the last change. An item gets there by the owner's tap
+  (`tap`), by the registration of a created session with the list it started with (`start`, or `claude` when the
+  agent itself trusts the folder there), or by a laptop's registration with the list of a folder the agent trusts
+  there (`claude`); a list merges into its folder's record, an empty one makes a record too, and the router takes no
+  other list. `session.create` and `lease.granted` carry what counts for their device (`trust`, stream.md §7.5): the
+  digests of the whole space, since a digest names its file's folder, those of the session's folder and its parents
+  first, at most `trustGrantItemsMax`. A laptop gets only what laptops listed; a machine gets both.
+- `POST /v1/session-requests/{requestId}/trust` → `200 SessionRequest` and `POST /v1/sessions/{id}/trust` → `202
+  SessionActionResponse` (web only), body `{ "listedAt": int }`: the owner trusts the list whose card he read. Needs a
+  step-up within `stepUpMaxAgeMs` (`403 step_up_required`, auth.md §4.4). `409 invalid_state` when it does not wait for
+  trust or the card has another `listedAt`: the page reads it again. The router records the whole list and grants again,
+  this one and every other request and session whose list is trusted now; each device checks its own list against the
+  record before any agent starts. No warning follows: the owner knows what he tapped.
+- `GET /v1/session-requests/{requestId}` → `SessionRequest`; `DELETE` (only while `pending`, a request that waits for
+  trust too) → `200` with `cancelled`; otherwise `409 invalid_state`.
 
 ### 10.4 Events and event keys
 
@@ -502,7 +533,11 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
 - `POST /v1/sessions/{id}/prompt` `{ "idempotencyKey", "content": [ContentBlock] }`, idem → `202 { "prompt":
   QueuedPrompt, "position": int (0 = next) }`. Content: `text` blocks MUST; `image` blocks with `uri:
   "lunafold-blob:<sha256>"` and `data: ""` COULD (else `422 invalid_request`). Errors: `409 open_in_terminal`,
-  `409 queue_full`, `413 too_large` (`promptMaxBytes`).
+  `409 queue_full`, `413 too_large` (`promptMaxBytes`), `403 step_up_required` (below). A prompt to a session that waits
+  for folder trust ends that wait: its runner lists the folder again (§10.3).
+- A prompt that is one text block starting with `/plugin`, `/plugins` or `/marketplace`, here and in `POST
+  /v1/sessions`, needs a step-up within `stepUpMaxAgeMs` from a web session (D-350): the Claude adapter runs those
+  itself, and the code of a plugin they install runs without a question.
 - `DELETE /v1/sessions/{id}/queue/{promptId}` → `204`; `409 invalid_state` while `delivering`; `404 not_found`.
 
 ### 10.7 Cancel, bring back, retry
@@ -531,9 +566,10 @@ picks the agent's permission mode (ACP `session/set_mode`), not the deployment m
 - **Offered** when the session's `canSetAgentMode` is `true` (stream.md §7.1); otherwise `409 invalid_state {state}`:
   a session a terminal runs (it keeps its own mode), one that is `paused`, in `error` or in a `handoff`, one whose
   lease is being revoked, and one whose runner does not announce capability `agent_mode`.
-- `422 invalid_request {field: "agentModeId", reason}`: `format` (not a string of 1–64 characters), or `not_offered`
-  when the session's `agentModes.availableModes` is known and does not list the mode. A laptop's own list
-  (`remoteSessionModes`, config.md §1) is not known to the router: the laptop refuses there (below).
+- `422 invalid_request {field: "agentModeId", reason}`: `format` (not a string of 1–64 characters), `not_allowed` for
+  a mode of `NEVER_REMOTE_SESSION_MODES` on any device, checked before the agent's modes (D-342), or `not_offered`
+  when the session's `agentModes.availableModes` is known and does not list the mode. A device's own list
+  (`remoteSessionModes` on a laptop, config.md §1) is not known to the router: the device refuses there (below).
 - **Right**: owner, as for answering a permission request. A mode other than `ASK_FIRST_AGENT_MODES` (`default`,
   `plan`: the agent asks before every change) for a session a laptop runs, or would run, needs a web step-up within
   `stepUpApproveMaxAgeMs` (`403 step_up_required`, auth.md §4.4). A mode the router does not know counts as one that
@@ -748,6 +784,8 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `GET /v1/sessions/{id}` | — | `stream.json` `SessionDetail` |
 | `PATCH /v1/sessions/{id}` | `UpdateSessionRequest` | `stream.json` `SessionSummary` |
 | `POST /v1/sessions`; `GET`, `DELETE /v1/session-requests/{requestId}` | `CreateSessionRequest` | `SessionRequest` |
+| `POST /v1/session-requests/{requestId}/trust` | `TrustFolderRequest` | `SessionRequest` |
+| `POST /v1/sessions/{id}/trust` | `TrustFolderRequest` | `SessionActionResponse` |
 | `GET /v1/sessions/{id}/events` | — | `EventsPage` |
 | `GET /v1/sessions/{id}/event-keys` | — | `EventKeysPage` |
 | `POST /v1/sessions/{id}/resume` | `{}` | `ResumeSessionResponse` |

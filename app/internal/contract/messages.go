@@ -31,6 +31,7 @@ const (
 	TypeSessionEphemeral           = "session.ephemeral"
 	TypeSessionCreate              = "session.create"
 	TypeSessionCreateFailed        = "session.create_failed"
+	TypeSessionTrustNeeded         = "session.trust_needed"
 	TypeSessionPrompt              = "session.prompt"
 	TypeSessionCancel              = "session.cancel"
 	TypeSessionSetMode             = "session.set_mode"
@@ -130,6 +131,7 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeSessionEphemeral:           func() Message { return new(SessionEphemeralMsg) },
 		TypeSessionCreate:              func() Message { return new(SessionCreateMsg) },
 		TypeSessionCreateFailed:        func() Message { return new(SessionCreateFailedMsg) },
+		TypeSessionTrustNeeded:         func() Message { return new(SessionTrustNeededMsg) },
 		TypeSessionPrompt:              func() Message { return new(SessionPromptMsg) },
 		TypeSessionCancel:              func() Message { return new(SessionCancelMsg) },
 		TypeSessionSetMode:             func() Message { return new(SessionSetModeMsg) },
@@ -317,6 +319,11 @@ type LeaseGrantedMsg struct {
 	ResumeFrom   *ResumeFrom    `json:"resumeFrom"`
 	Continuation *Continuation  `json:"continuation"`
 	Session      SessionSummary `json:"session"`
+	// Trust is what the router's records hold for this device; absent with none. A grant that continues a cut reply
+	// never waits for trust: the holder shows one notice for an item it lists that the records do not hold. Any other
+	// starts a new agent, so it starts only as a session.create does, else the holder answers session.trust_needed
+	// (agents.md §3.9, D-345, D-348).
+	Trust *TrustGrant `json:"trust,omitempty"`
 }
 
 // LeaseRenewMsg renews every lease the device holds.
@@ -392,7 +399,8 @@ type SessionEphemeralMsg struct {
 }
 
 // SessionCreateMsg asks a device to start a new session; Lease.SessionID is the RequestID until
-// session.register.
+// session.register. The router always names AgentModeID; nil, from an older router, means
+// DefaultSessionMode (D-341).
 type SessionCreateMsg struct {
 	Envelope
 	RequestID   string        `json:"requestId"`
@@ -402,6 +410,10 @@ type SessionCreateMsg struct {
 	AgentModeID *string       `json:"agentModeId"`
 	Lease       Lease         `json:"lease"`
 	Prompt      *QueuedPrompt `json:"prompt"`
+	// Trust is what the router's records hold for this device; absent with none. The device starts only when its own
+	// list of the folder's commands is covered (agents.md §3.9, D-344), else it answers session.create_failed
+	// trust_required.
+	Trust *TrustGrant `json:"trust,omitempty"`
 }
 
 // SessionCreateFailedMsg reports a failed session.create.
@@ -409,6 +421,22 @@ type SessionCreateFailedMsg struct {
 	Envelope
 	RequestID string    `json:"requestId"`
 	Error     ErrorBody `json:"error"`
+}
+
+// SessionTrustNeededMsg is a holder that did not start the agent of a granted session: its folder lists commands that
+// the grant's trust does not cover (agents.md §3.9, D-348). The router keeps the list, and the session waits as
+// paused(trust_needed) for the owner's tap; the holder then releases the lease with what it was granted.
+type SessionTrustNeededMsg struct {
+	Envelope
+	SessionID string      `json:"sessionId"`
+	Epoch     int64       `json:"epoch"`
+	Trust     FolderTrust `json:"trust"`
+}
+
+// SessionTrustNeededResult is the ack result of session.trust_needed. Without Paused (a router older than the message,
+// which acks it unread) the holder sends session.error instead, so the session stops and is not granted again.
+type SessionTrustNeededResult struct {
+	Paused bool `json:"paused"`
 }
 
 // SessionPromptMsg delivers a queued prompt to the holder.
@@ -537,6 +565,9 @@ type SessionsChangedMsg struct {
 	Removed  []string         `json:"removed"`
 	// Snapshot is set only on the snapshot pages after subscribe; Done on the last page.
 	Snapshot *ReplayInfo `json:"snapshot,omitempty"`
+	// Requests are all session requests that wait for the owner to trust their folder (D-344): sent with the last
+	// snapshot page and whenever that list changed; absent, it did not.
+	Requests []SessionRequest `json:"requests,omitzero"`
 }
 
 // StatusChangedMsg pushes the deployment status.
@@ -608,6 +639,7 @@ func (*SessionEventsMsg) MsgType() string              { return TypeSessionEvent
 func (*SessionEphemeralMsg) MsgType() string           { return TypeSessionEphemeral }
 func (*SessionCreateMsg) MsgType() string              { return TypeSessionCreate }
 func (*SessionCreateFailedMsg) MsgType() string        { return TypeSessionCreateFailed }
+func (*SessionTrustNeededMsg) MsgType() string         { return TypeSessionTrustNeeded }
 func (*SessionPromptMsg) MsgType() string              { return TypeSessionPrompt }
 func (*SessionCancelMsg) MsgType() string              { return TypeSessionCancel }
 func (*SessionSetModeMsg) MsgType() string             { return TypeSessionSetMode }

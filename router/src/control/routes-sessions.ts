@@ -1,12 +1,13 @@
 // Session routes (files-api.md §10; modes.md §6–§7; handoff.md §6; stream.md §10).
 import {
   ASK_FIRST_AGENT_MODES,
+  DEFAULT_SESSION_MODE,
   DEFAULTS,
+  NEVER_REMOTE_SESSION_MODES,
   type AcpPermissionOption,
   type PausedReason,
   type PromptContentBlock,
   type QueuedPrompt,
-  type SessionRequest,
 } from "../../../contracts/ts/src/index.ts";
 import { FilesError, validatePath } from "../../../contracts/ts/src/files-service.ts";
 import { sha256Hex } from "../lib/crypto.ts";
@@ -15,10 +16,20 @@ import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import { AGENT_NS } from "./files/engine.ts";
 import { bodyOf, forbid, idemKey, invalid, isDevice, optBool, pageLimit, queryBool, queryInt, reply, requireStepUp, route, steppedUp, type Req, type Route } from "./http.ts";
 import { idemLookup, idemStore } from "./idem.ts";
-import { detailOf, newSessionRec, summaryOf, type SessionRec } from "./sessions/model.ts";
+import { newSessionRec, summaryOf, type SessionRec } from "./sessions/model.ts";
 import type { Sessions } from "./sessions/sessions.ts";
 
 const BLOB_URI = /^lunafold-blob:[0-9a-f]{64}$/;
+/** Prompts that the Claude adapter runs itself (its plugin-command.js): a plugin's code then runs without a question. */
+const PLUGIN_PROMPT = /^\/(?:plugins?|marketplace)(?:\s|$)/;
+
+/**
+ * D-342 (modes.md §6): the web never picks a mode in which a model or nothing answers a permission question, on any
+ * device; a device checks its own list too. Full auto widens this later, where the owner turned it on.
+ */
+function modeAllowed(mode: string): boolean {
+  return !(NEVER_REMOTE_SESSION_MODES as readonly string[]).includes(mode);
+}
 /** modes.md §3.3: the pauses an owner retry clears; every other pause clears on its own. */
 const RETRYABLE = new Set<PausedReason>(["machine_start_failed", "input_timeout", "agent_auth_failed", "space_too_large", "state_unavailable"]);
 
@@ -66,6 +77,12 @@ export function parsePromptContent(v: unknown, field = "content"): PromptContent
   return out;
 }
 
+/** files-api.md §10.6 (D-350): a prompt that changes the plugins of a device needs the passkey. */
+function guardPlugins(req: Req, content: PromptContentBlock[] | null): void {
+  const [first] = content ?? [];
+  if (content?.length === 1 && first?.type === "text" && PLUGIN_PROMPT.test(first.text.trim())) requireStepUp(req);
+}
+
 // -- list, read, update, delete ---------------------------------------------------------------------
 
 function list(req: Req) {
@@ -94,7 +111,7 @@ function list(req: Req) {
 }
 
 function get(req: Req) {
-  return reply(200, detailOf(load(req)));
+  return reply(200, sessionsOf(req).detail(load(req)));
 }
 
 function patch(req: Req) {
@@ -130,20 +147,6 @@ async function remove(req: Req) {
 
 // -- new sessions (files-api.md §10.3) -------------------------------------------------------------------
 
-export function requestView(ss: Sessions, s: SessionRec, at: number): SessionRequest {
-  const r = s.request!;
-  const d = r.state === "pending" ? ss.derive(s, at) : null;
-  return {
-    requestId: s.sessionId,
-    state: r.state,
-    pausedReason: d?.state === "paused" ? d.pausedReason : null,
-    sessionId: r.sessionId,
-    error: r.error,
-    createdAt: r.createdAt,
-    updatedAt: r.updatedAt,
-  };
-}
-
 async function create(req: Req) {
   const b = bodyOf(req);
   const ss = sessionsOf(req);
@@ -157,8 +160,12 @@ async function create(req: Req) {
   validatePath(cwd, true);
   if (cwd !== "" && req.app.files.tree.get(space.id, cwd)?.kind !== "dir") throw invalid("cwd", "not_a_directory");
   const content = b["prompt"] === null || b["prompt"] === undefined ? null : parsePromptContent(b["prompt"], "prompt");
-  const agentModeId = b["agentModeId"];
-  if (agentModeId !== undefined && (typeof agentModeId !== "string" || agentModeId.length < 1 || agentModeId.length > 64)) throw invalid("agentModeId", "format");
+  const asked = b["agentModeId"];
+  if (asked !== undefined && (typeof asked !== "string" || asked.length < 1 || asked.length > 64)) throw invalid("agentModeId", "format");
+  // D-341: a session always starts in a named mode, the one that asks when the request names none.
+  const agentModeId = (asked as string | undefined) ?? DEFAULT_SESSION_MODE;
+  if (!modeAllowed(agentModeId)) throw invalid("agentModeId", "not_allowed");
+  guardPlugins(req, content);
   return idempotent(req, "POST /v1/sessions", b, () => {
     const at = req.at;
     const requestId = newId("req_", at);
@@ -168,11 +175,11 @@ async function create(req: Req) {
       spaceId: space.id,
       cwd,
       homeLaptopId: req.app.devices.primaryLaptop()?.deviceId ?? null,
-      request: { requestId, state: "pending", prompt, agentModeId: (agentModeId as string | undefined) ?? null, error: null, sessionId: null, createdAt: at, updatedAt: at },
+      request: { requestId, state: "pending", prompt, agentModeId, error: null, sessionId: null, createdAt: at, updatedAt: at },
     });
     ss.touch(s, at);
     ss.evaluate(s, at);
-    return { status: 202, body: requestView(ss, s, at) };
+    return { status: 202, body: ss.requestView(s, at) };
   });
 }
 
@@ -183,17 +190,53 @@ function loadRequest(req: Req): SessionRec {
 }
 
 function getRequest(req: Req) {
-  return reply(200, requestView(sessionsOf(req), loadRequest(req), req.at));
+  return reply(200, sessionsOf(req).requestView(loadRequest(req), req.at));
 }
 
 function cancelRequest(req: Req) {
+  const ss = sessionsOf(req);
   const s = loadRequest(req);
   const r = s.request!;
   if (r.state !== "pending") throw new FilesError("invalid_state", "only a pending request can be cancelled", { state: r.state });
   r.state = "cancelled";
   r.updatedAt = req.at;
-  sessionsOf(req).touch(s, req.at);
-  return reply(200, requestView(sessionsOf(req), s, req.at));
+  ss.endTrustWait(s, req.at);
+  ss.touch(s, req.at);
+  return reply(200, ss.requestView(s, req.at));
+}
+
+// -- folder trust (files-api.md §10.3, D-344, D-348) -----------------------------------------------------
+
+/**
+ * The owner trusts the folder that `s` waits for: one tap with a passkey step-up within `stepUpMaxAgeMs` (auth.md §4.4).
+ * It names the list he read (`listedAt`), and the router records just that one. What waits for the same files starts;
+ * each device checks its own list against the record before any agent (D-346).
+ */
+function trustFolder(req: Req, s: SessionRec): void {
+  const ss = sessionsOf(req);
+  const listedAt = bodyOf(req)["listedAt"];
+  if (typeof listedAt !== "number" || !Number.isSafeInteger(listedAt)) throw invalid("listedAt", "type");
+  const w = s.trustWait ?? null;
+  if (w === null || w.at !== listedAt) throw new FilesError("invalid_state", "the folder is not waiting for trust in this list", { state: s.request?.state ?? ss.derive(s, req.at).state });
+  requireStepUp(req);
+  ss.trust.record(s.spaceId, s.cwd, s.agent, w.device, w.items, "tap", req.at);
+  if (s.request !== null) s.request.updatedAt = req.at;
+  ss.endTrustWait(s, req.at);
+  ss.evaluate(s, req.at);
+  ss.settleTrust(s.spaceId, s.agent, req.at);
+}
+
+function trustRequest(req: Req) {
+  const s = loadRequest(req);
+  trustFolder(req, s);
+  return reply(200, sessionsOf(req).requestView(s, req.at));
+}
+
+function trustSession(req: Req) {
+  const s = load(req);
+  trustFolder(req, s);
+  s.derived = sessionsOf(req).derive(s, req.at);
+  return reply(202, { session: summaryOf(s) });
 }
 
 // -- events (files-api.md §10.4) -----------------------------------------------------------------------
@@ -250,12 +293,14 @@ async function prompt(req: Req) {
   const s = load(req);
   const b = bodyOf(req);
   const content = parsePromptContent(b["content"]);
+  guardPlugins(req, content);
   return idempotent(req, `POST /v1/sessions/${s.sessionId}/prompt`, b, () => {
     if (attachedBlocks(req, s, req.at)) throw new FilesError("open_in_terminal", "the session is open in a terminal on the laptop");
     if (s.queue.length >= DEFAULTS.promptQueueMax) throw new FilesError("queue_full", "the prompt queue is full", { limit: DEFAULTS.promptQueueMax });
     const entry: QueuedPrompt = { promptId: newId("prm_", req.at), content, from: from(req), queuedAt: req.at, state: "queued" };
     s.queue.push(entry);
     if (s.stickyPause === "input_timeout") s.stickyPause = null;
+    ss.endTrustWait(s, req.at); // the runner lists the folder again: it may have changed since (D-348)
     s.lastActivityAt = Math.max(s.lastActivityAt, req.at);
     ss.touch(s, req.at);
     ss.evaluate(s, req.at);
@@ -347,7 +392,8 @@ function setAgentMode(req: Req) {
   const s = load(req);
   const mode = bodyOf(req)["agentModeId"];
   if (typeof mode !== "string" || mode.length < 1 || mode.length > 64) throw invalid("agentModeId", "format");
-  // The modes the session's agent last offered; a laptop's own list (remoteSessionModes) is checked there.
+  if (!modeAllowed(mode)) throw invalid("agentModeId", "not_allowed");
+  // The modes the session's agent last offered; a device's own list (remoteSessionModes on a laptop) is checked there.
   const offered = isRecord(s.agentModes) && Array.isArray(s.agentModes["availableModes"]) ? s.agentModes["availableModes"].filter(isRecord).map((m) => m["id"]) : [];
   if (offered.length > 0 && !offered.includes(mode)) throw invalid("agentModeId", "not_offered");
   const runner = s.derived?.canSetAgentMode === true ? ss.agentModeRunner(s, req.at) : null;
@@ -472,8 +518,10 @@ export function sessionRoutes(): Route[] {
     route("DELETE", "/v1/sessions/{id}", ["web"], remove),
     route("GET", "/v1/session-requests/{requestId}", [...owner], getRequest),
     route("DELETE", "/v1/session-requests/{requestId}", [...owner], cancelRequest),
+    route("POST", "/v1/session-requests/{requestId}/trust", ["web"], trustRequest),
     route("GET", "/v1/sessions/{id}/events", [...readers], events),
     route("GET", "/v1/sessions/{id}/event-keys", ["laptop", "machine"], eventKeys),
+    route("POST", "/v1/sessions/{id}/trust", ["web"], trustSession),
     route("POST", "/v1/sessions/{id}/resume", [...owner], resume),
     route("POST", "/v1/sessions/{id}/prompt", [...owner], prompt),
     route("DELETE", "/v1/sessions/{id}/queue/{promptId}", [...owner], deleteQueued),

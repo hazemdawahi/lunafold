@@ -2,8 +2,9 @@ import { ASK_FIRST_AGENT_MODES, DEFAULT_REMOTE_SESSION_MODES, type SessionDetail
 import { isApiError } from "../api/errors.ts";
 
 // The agent's permission mode of an open session (files-api.md §10.9, D-143). The mode is the agent's (ACP
-// `currentModeId`, stream.md §7.1), not the deployment mode. The page offers the modes a laptop accepts from a remote
-// session (modes.md §6, SEC-6: `DEFAULT_REMOTE_SESSION_MODES`); a device may still refuse one.
+// `currentModeId`, stream.md §7.1), not the deployment mode. The page offers the modes every device takes from the web
+// (modes.md §6, SEC-6, D-342: `DEFAULT_REMOTE_SESSION_MODES`), and a new session starts in `DEFAULT_SESSION_MODE`
+// (D-341); a laptop with a shorter `remoteSessionModes` may still refuse one.
 
 export interface AgentMode {
   id: string;

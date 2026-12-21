@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -463,8 +464,8 @@ func (e *Engine) inputLimit() time.Duration {
 	return time.Duration(contract.AwaitingInputMaxS) * time.Second
 }
 
-func (s *session) openInput(kind, id string) (*input, int64, bool) {
-	in := &input{id: id, kind: kind, answer: make(chan json.RawMessage, 1), done: make(chan struct{})}
+func (s *session) openInput(kind, id string, refused ...string) (*input, int64, bool) {
+	in := &input{id: id, kind: kind, answer: make(chan json.RawMessage, 1), done: make(chan struct{}), refused: refused}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.phase != phaseReady {
@@ -484,19 +485,23 @@ func (s *session) closeInput(id string) {
 	s.mu.Unlock()
 }
 
-// answerInput delivers a viewer's answer; false when the request is unknown.
-func (s *session) answerInput(id string, answer json.RawMessage) bool {
+// answerInput delivers a viewer's answer; false when the request is unknown. An answer that names
+// an option askPermission left out is refused, and the question stays open.
+func (s *session) answerInput(id string, answer json.RawMessage) (bool, error) {
 	s.mu.Lock()
 	in, ok := s.inputs[id]
 	s.mu.Unlock()
 	if !ok {
-		return false
+		return false, nil
+	}
+	if chosen := optionID(answer); chosen != "" && slices.Contains(in.refused, chosen) {
+		return false, contract.Errorf(contract.CodeModeNotAllowed, "the option %q switches to a mode this %s does not take from the web", chosen, s.e.deviceWord())
 	}
 	select {
 	case in.answer <- answer:
 	default:
 	}
-	return true
+	return true, nil
 }
 
 // waitInput waits for an answer, a cancellation (ctx) or the awaitingInputMaxS limit.
@@ -535,22 +540,134 @@ func (s *session) resolvedCancelled(in *input, epoch int64) {
 		RequestID: in.id, Response: contract.AcpCreateElicitationResponse(`{"action":"cancel"}`), By: contract.ResolvedByRunner}))
 }
 
+// Option ids of claude-agent-acp 0.118.1 (permissions/options/shared.js and effects.js).
+const (
+	planExitDefault     = "exit-plan-default"
+	planExitAcceptEdits = "exit-plan-accept-edits"
+	allowWithUpdates    = "allow-with-updates"
+)
+
+// planExitModes are the options of Claude's plan-exit question that switch the session's mode, with that mode.
+var planExitModes = map[string]string{"exit-plan-auto": "auto", "exit-plan-bypass": "bypassPermissions",
+	planExitAcceptEdits: contract.AcceptEditsMode, planExitDefault: contract.DefaultSessionMode}
+
+// question is a permission question as the owner gets it.
+type question struct {
+	opts    []contract.AcpPermissionOption
+	refused []string        // the options left out: they switch to a mode this device does not take from the web
+	always  map[string]bool // the options that make the agent keep an allow rule
+	// acceptEdits: the runner put planExitAcceptEdits there, which this agent did not offer.
+	acceptEdits bool
+}
+
+// offered makes the owner's question of the agent's (D-342): without the options that switch to a mode this device does
+// not take from the web, "allow all edits" of an edit question among them where it does not take Accept edits. In the
+// place of the ones left out, the plan-exit question gets "Yes, and accept edits", which the adapter offers only when it
+// has neither Auto nor Bypass permissions. Lunafold answers nothing itself: the owner picks.
+func (e *Engine) offered(tc contract.AcpToolCallUpdate, opts []contract.AcpPermissionOption) question {
+	var call struct {
+		Kind string `json:"kind"`
+	}
+	_ = json.Unmarshal(tc, &call)
+	q := question{opts: make([]contract.AcpPermissionOption, 0, len(opts)), always: map[string]bool{}}
+	gap, asksPlan := -1, false
+	for _, o := range opts {
+		var head struct {
+			OptionID string `json:"optionId"`
+			Kind     string `json:"kind"`
+		}
+		_ = json.Unmarshal(o, &head)
+		mode, exit := planExitModes[head.OptionID]
+		if head.OptionID == allowWithUpdates && call.Kind == "edit" {
+			mode = contract.AcceptEditsMode
+		}
+		if mode != "" && !e.modeAllowed(mode) {
+			q.refused = append(q.refused, head.OptionID)
+			if exit && gap < 0 {
+				gap = len(q.opts)
+			}
+			continue
+		}
+		asksPlan = asksPlan || head.OptionID == planExitDefault
+		q.always[head.OptionID] = head.Kind == "allow_always" && !exit
+		q.opts = append(q.opts, o)
+	}
+	if gap >= 0 && asksPlan && e.modeAllowed(contract.AcceptEditsMode) && !slices.ContainsFunc(opts, func(o contract.AcpPermissionOption) bool { return optionID(o) == planExitAcceptEdits }) {
+		o, _ := contract.Marshal(map[string]string{"optionId": planExitAcceptEdits, "name": "Yes, and accept edits", "kind": "allow_always"})
+		q.opts, q.acceptEdits = slices.Insert(q.opts, gap, contract.AcpPermissionOption(o)), true
+	}
+	return q
+}
+
+// optionID is the optionId of a permission option or of an answer.
+func optionID(raw []byte) string {
+	var o struct {
+		OptionID string `json:"optionId"`
+	}
+	_ = json.Unmarshal(raw, &o)
+	return o.OptionID
+}
+
 func (s *session) askPermission(ctx context.Context, tc contract.AcpToolCallUpdate, opts []contract.AcpPermissionOption) (contract.AcpRequestPermissionOutcome, error) {
 	id := contract.NewID(contract.IDPrefixPermissionRequest, s.e.now())
-	in, epoch, ok := s.openInput("permission", id)
+	q := s.e.offered(tc, opts)
+	s.awaitStart(ctx)
+	in, epoch, ok := s.openInput("permission", id, q.refused...)
 	if !ok {
 		return nil, contract.NewError(contract.CodeInvalidState, "session not running")
 	}
-	if opts == nil {
-		opts = []contract.AcpPermissionOption{}
-	}
-	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.PermissionEventKey(id), &contract.PermissionRequestedData{RequestID: id, ToolCall: tc, Options: opts, Source: "acp"}))
+	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.PermissionEventKey(id), &contract.PermissionRequestedData{RequestID: id, ToolCall: tc, Options: q.opts, Source: "acp"}))
 	go s.sendState()
 	ans, ok := s.waitInput(ctx, in, epoch)
 	if !ok {
 		return nil, context.Canceled
 	}
+	switch chosen := optionID(ans); {
+	case q.acceptEdits && chosen == planExitAcceptEdits:
+		s.mu.Lock()
+		seen := s.modes
+		s.mu.Unlock()
+		go s.acceptEditsAfterPlan(id, seen)
+		return contract.AcpRequestPermissionOutcome(`{"outcome":"selected","optionId":"` + planExitDefault + `"}`), nil
+	case q.always[chosen]:
+		if before := s.rules(ctx); before != nil {
+			go s.learnRules(before)
+		}
+	}
 	return contract.AcpRequestPermissionOutcome(ans), nil
+}
+
+// awaitStart waits until the session takes work or ends: a reply that the agent goes on with by itself can ask while the
+// session still starts, and only the owner answers.
+func (s *session) awaitStart(ctx context.Context) {
+	select {
+	case <-s.taking:
+	case <-ctx.Done():
+	}
+}
+
+// agentFollowUp bounds the wait for what the agent does right after an answer: its report that it left Plan mode, or the
+// allow rule it writes (learnRules).
+const agentFollowUp = contract.AgentFollowUpMs * time.Millisecond
+
+// acceptEditsAfterPlan carries out the answer "Yes, and accept edits" (question reqID): the agent got its own "Yes", which
+// takes it to the mode that asks, and goes to Accept edits once it reported that mode.
+func (s *session) acceptEditsAfterPlan(reqID string, seen modeSeen) {
+	const step = 50 * time.Millisecond
+	for range agentFollowUp / step {
+		s.mu.Lock()
+		named := s.modes.named
+		s.mu.Unlock()
+		if named != seen.named || s.e.sleep(s.ctx, step) != nil {
+			break
+		}
+	}
+	before, done := s.modeTurn()
+	<-before
+	defer done()
+	if err := s.setMode(reqID, contract.AcceptEditsMode); err != nil {
+		s.e.log.Info("Accept edits not set after the plan", "sessionId", s.id, "code", string(contract.CodeOf(err)))
+	}
 }
 
 func (s *session) askElicitation(ctx context.Context, params json.RawMessage) (contract.AcpCreateElicitationResponse, error) {
@@ -564,6 +681,7 @@ func (s *session) askElicitation(ctx context.Context, params json.RawMessage) (c
 		return contract.AcpCreateElicitationResponse(`{"action":"decline"}`), nil
 	}
 	id := contract.NewID(contract.IDPrefixElicitationRequest, s.e.now())
+	s.awaitStart(ctx)
 	in, epoch, ok := s.openInput("elicitation", id)
 	if !ok {
 		return nil, contract.NewError(contract.CodeInvalidState, "session not running")

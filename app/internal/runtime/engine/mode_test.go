@@ -3,9 +3,11 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -146,7 +148,7 @@ func TestSetModeRefusedByTheLaptop(t *testing.T) {
 	}
 	h.waitFor("the notice", func([]contract.Message) bool { return len(h.notices(sidA)) == 1 })
 	n := h.notices(sidA)[0]
-	if n[0] != "notice:r7" || n[1] != contract.ModeNotChangedTitle || !strings.Contains(n[2], "acceptEdits") {
+	if n[0] != "notice:r7" || n[1] != contract.ModeNotChangedTitle || n[2] != "Your laptop does not take Accept edits from the web app." {
 		t.Fatalf("notice %v", n)
 	}
 	if len(h.modeEvents(sidA)) != 0 {
@@ -162,8 +164,23 @@ func TestSetModeRefusedByTheLaptop(t *testing.T) {
 // holder.
 func TestSetModeRefusedByTheAgentAndOtherEpochs(t *testing.T) {
 	h := newHarness(t)
+	// The agent does not offer acceptEdits, a mode this device takes: it refuses it as the adapter does.
+	var mu sync.Mutex
+	asked := 0
+	h.script = func(p *fakes.Process) {
+		serveScripted(p, func(sc *scripted, m rpcIn) {
+			if m.Method == "session/set_mode" {
+				mu.Lock()
+				asked++
+				mu.Unlock()
+				sc.fail(m.ID, -32602, "Invalid params")
+				return
+			}
+			basic(func(sc *scripted, m rpcIn) { sc.reply(m.ID, map[string]any{"stopReason": "end_turn"}) })(sc, m)
+		})
+	}
 	h.ready(sidA, 1)
-	if err := h.setMode("r1", sidA, 1, "bypassPermissions"); !contract.IsCode(err, contract.CodeInvalidRequest) {
+	if err := h.setMode("r1", sidA, 1, "acceptEdits"); !contract.IsCode(err, contract.CodeInvalidRequest) {
 		t.Fatalf("error %v, want invalid_request", err)
 	}
 	h.waitFor("the notice", func([]contract.Message) bool { return len(h.notices(sidA)) == 1 })
@@ -177,8 +194,50 @@ func TestSetModeRefusedByTheAgentAndOtherEpochs(t *testing.T) {
 	if n := h.notices(sidA); len(n) != 1 || len(h.notices(sidB)) != 0 {
 		t.Fatalf("notices %v", n)
 	}
-	if h.received(0, "session/set_mode") != 1 {
+	mu.Lock()
+	defer mu.Unlock()
+	if asked != 1 {
 		t.Fatal("the agent was asked for another epoch")
+	}
+}
+
+// D-342 (from design rule D-486): a machine checks its list too (DEFAULT_REMOTE_SESSION_MODES), and no device takes a
+// mode in which a model or nothing answers from the web, not even a laptop whose remoteSessionModes names one. The
+// notice names the device; the agent is not asked, and a listed mode still changes.
+func TestSetModeRefusesTheModesThatDoNotAsk(t *testing.T) {
+	for _, tc := range []struct {
+		role  contract.DeviceKind
+		list  []string
+		modes []string
+		word  string
+	}{
+		{contract.DeviceMachine, nil, []string{"auto", "bypassPermissions", "dontAsk", "someNewMode"}, "server"},
+		{contract.DeviceLaptop, []string{"default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"}, []string{"auto", "bypassPermissions", "dontAsk"}, "laptop"},
+	} {
+		t.Run(tc.word, func(t *testing.T) {
+			h := newHarness(t, func(d *Deps) { d.Role, d.RemoteModes = tc.role, tc.list })
+			h.ready(sidA, 1)
+			for i, mode := range tc.modes {
+				if err := h.setMode(fmt.Sprintf("r%d", i), sidA, 1, mode); !contract.IsCode(err, contract.CodeModeNotAllowed) {
+					t.Fatalf("%s: error %v, want mode_not_allowed", mode, err)
+				}
+			}
+			h.waitFor("the notices", func([]contract.Message) bool { return len(h.notices(sidA)) == len(tc.modes) })
+			for _, n := range h.notices(sidA) {
+				if n[1] != contract.ModeNotChangedTitle || !strings.HasPrefix(n[2], "Your "+tc.word+" does not take ") || !strings.HasSuffix(n[2], " from the web app.") {
+					t.Fatalf("notice %v", n)
+				}
+			}
+			if n := h.received(0, "session/set_mode"); n != 0 {
+				t.Fatalf("the agent was asked %d times", n)
+			}
+			if len(h.modeEvents(sidA)) != 0 {
+				t.Fatal("a mode event for a refused mode")
+			}
+			if err := h.setMode("r9", sidA, 1, "acceptEdits"); err != nil {
+				t.Fatalf("a listed mode: %v", err)
+			}
+		})
 	}
 }
 
@@ -197,6 +256,99 @@ func TestSetModeAgainOnANewAgent(t *testing.T) {
 			t.Fatalf("the new agent was not put into the mode; sent: %s", h.summary())
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// An agent that goes to Auto by itself (a hook's answer can ask for it) is put back into the lease's mode, and the record
+// says so; going to a mode this device takes is the agent's right (an approved plan).
+func TestAnAgentThatGoesToAutoByItselfIsPutBack(t *testing.T) {
+	h := newHarness(t, func(d *Deps) { d.Role = contract.DeviceMachine })
+	var agent atomic.Pointer[scripted]
+	asked := modeAgents(h, func(sc *scripted, _ int, _ string) { agent.Store(sc) })
+	h.ready(sidA, 1)
+	if err := h.setMode("r1", sidA, 1, "acceptEdits"); err != nil {
+		t.Fatal(err)
+	}
+	agent.Load().update(sidA, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+	h.waitFor("the plan mode", func([]contract.Message) bool { return len(h.modeEvents(sidA)) == 2 })
+	agent.Load().update(sidA, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "auto"})
+	h.waitFor("the way back", func([]contract.Message) bool {
+		evs := h.modeEvents(sidA)
+		return len(evs) == 4 && evs[3][1] == "plan"
+	})
+	if got := asked(); !slices.Equal(got, []string{"0:acceptEdits", "0:plan"}) {
+		t.Fatalf("the agent was asked for %v", got)
+	}
+}
+
+// The mode an agent names last while it answers session/set_mode is the one it is in. The adapter names it in the config
+// option of every change; a current_mode_update before that can be a late report of an earlier mode.
+func TestTheModeNamedLastCounts(t *testing.T) {
+	late := map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "default"}
+	option := func(mode string) map[string]any {
+		return map[string]any{"sessionUpdate": "config_option_update", "configOptions": []map[string]any{{"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": mode, "options": []any{}}}}
+	}
+	for _, sid := range []string{sidA, sidB} { // a running session, and one being created
+		h := newHarness(t)
+		modeAgents(h, func(sc *scripted, _ int, mode string) {
+			sc.update(sid, late)
+			sc.update(sid, option(mode))
+		})
+		if sid == sidA {
+			h.ready(sidA, 1)
+			if err := h.setMode("r1", sidA, 1, "acceptEdits"); err != nil {
+				t.Fatalf("session.set_mode: %v", err)
+			}
+		} else {
+			h.mustAck(h.createMsg("req_1", "acceptEdits", ""))
+		}
+		h.waitFor("the mode", func([]contract.Message) bool {
+			st := h.states(sid)
+			return len(st) > 0 && snapshotMode(st[len(st)-1]) == "acceptEdits"
+		})
+	}
+	// An agent that goes to Auto instead starts nothing.
+	h := newHarness(t)
+	modeAgents(h, func(sc *scripted, _ int, _ string) {
+		sc.update(sidB, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "auto"})
+	})
+	h.mustAck(h.createMsg("req_2", "", "hello"))
+	h.waitFor("the failure", func([]contract.Message) bool { return len(h.createFailures()) == 1 })
+	if f := h.createFailures()[0]; f.Error.Code != contract.CodeCreateFailed || f.Error.Message != "The agent did not go to the mode Ask before edits, so nothing ran." {
+		t.Fatalf("failure %+v", f.Error)
+	}
+}
+
+// A start can keep the agent busy past the first wait: it is asked once more before the session fails.
+func TestASlowAgentIsAskedForTheModeOnceMore(t *testing.T) {
+	h := newHarness(t, func(d *Deps) { d.Role = contract.DeviceMachine })
+	hold := make(chan struct{})
+	calls := 0
+	var mu sync.Mutex
+	h.script = func(p *fakes.Process) {
+		serveScripted(p, func(s *scripted, m rpcIn) {
+			switch m.Method {
+			case "session/resume":
+				s.reply(m.ID, resumed("auto"))
+			case "session/set_mode":
+				mu.Lock()
+				calls++
+				first := calls == 1
+				mu.Unlock()
+				if first {
+					<-hold
+				}
+				s.reply(m.ID, map[string]any{})
+			default:
+				basic(func(*scripted, rpcIn) {})(s, m)
+			}
+		})
+	}
+	defer close(hold)
+	h.grant(sidA, 2)
+	h.advanceUntil("the second try", 5*time.Second, 2*setModeWait, func() bool { return len(h.states(sidA)) > 0 })
+	if st := h.states(sidA)[0]; snapshotMode(st) != contract.DefaultSessionMode {
+		t.Fatalf("session.state %+v", st.Snapshot)
 	}
 }
 

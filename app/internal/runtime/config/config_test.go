@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,27 @@ func TestSaveLoadRoundTripAndModes(t *testing.T) {
 	}
 	if got.DeviceName != cfg.DeviceName || got.Spaces[0].Path != cfg.Spaces[0].Path {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// config.md §1, D-342: remoteSessionModes never holds a mode in which a model or nothing answers, and always holds the
+// default mode; such a list is no error.
+func TestRemoteModesDropTheModesThatDoNotAskAndKeepTheDefault(t *testing.T) {
+	cases := []struct{ list, want []string }{
+		{nil, []string{"default", "acceptEdits", "plan"}},
+		{[]string{"plan"}, []string{"default", "plan"}},
+		{[]string{"auto", "bypassPermissions", "dontAsk"}, []string{"default"}},
+		{[]string{"acceptEdits", "auto", "default", "plan", "bypassPermissions"}, []string{"default", "acceptEdits", "plan"}},
+	}
+	for _, c := range cases {
+		cfg := validConfig()
+		cfg.RemoteSessionModes = c.list
+		if err := Validate(cfg); err != nil {
+			t.Errorf("%v: %v", c.list, err)
+		}
+		if got := RemoteModes(cfg); !slices.Equal(got, c.want) {
+			t.Errorf("RemoteModes(%v) = %v, want %v", c.list, got, c.want)
+		}
 	}
 }
 

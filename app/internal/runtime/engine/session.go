@@ -50,6 +50,7 @@ type session struct {
 	snapshot   contract.SessionSnapshot
 	state      contract.HolderState
 	grantCont  *contract.Continuation
+	grantTrust *contract.TrustGrant // lease.granted's trust: the router's records of the folder (nil: none)
 	fenceCut   *contract.Continuation
 	touched    []string
 	lastUsage  json.RawMessage
@@ -60,14 +61,18 @@ type session struct {
 	resumeFrom contract.ResumeFrom
 	lastHolder bool
 	stateSent  bool // a session.state of this epoch was acked (the continuation is consumed)
-	// modeUpdates counts the current_mode_update notifications and modeNow is the mode of the latest
-	// one. modeWanted is the mode the owner picked under this lease (session.create,
-	// session.set_mode), or the mode the agent went to by itself since; it is set again on an agent
-	// that starts later. modeTail ends when the newest queued session.set_mode ended (mode.go).
-	modeUpdates int
-	modeNow     string
-	modeWanted  string
-	modeTail    chan struct{}
+	// taking is closed once the session takes work or ends: a question its agent asks before waits for it.
+	taking     chan struct{}
+	takingOnce sync.Once
+	// modes is what the agent's updates say of its mode, modeCalls the session/set_mode calls under way. modeWanted is
+	// the mode of this lease (session.create, session.set_mode, the one ensureMode set after a resume), or a mode this
+	// device takes that the agent went to by itself since; it is set again on an agent that starts later. grantMode is
+	// the mode the router knew at the grant. modeTail ends when the newest queued session.set_mode ended (mode.go).
+	modes      modeSeen
+	modeCalls  int
+	modeWanted string
+	grantMode  string
+	modeTail   chan struct{}
 	// startMu lets one caller at a time start the agent: a turn, a restart and a mode change can
 	// each find none running (ensureAgent).
 	startMu sync.Mutex
@@ -75,6 +80,14 @@ type session struct {
 	// sendMu orders session.state sends: each one reads the state current when its turn comes,
 	// so a send that waited (suspended lease, reconnect) never lands after a newer state.
 	sendMu sync.Mutex
+}
+
+// modeSeen is what an agent's updates said of its mode so far.
+type modeSeen struct {
+	named    int    // updates that named a mode: a current_mode_update, or a config option
+	now      string // the last mode named
+	updates  int    // the current_mode_update among them: the records the router gets
+	recorded string // the last of those
 }
 
 type agentProc struct {
@@ -100,13 +113,18 @@ type input struct {
 	kind   string // permission, elicitation
 	answer chan json.RawMessage
 	done   chan struct{} // closed when waitInput returns, after any *.resolved it sent
+	// refused are the option ids the question left out (offeredOptions); an answer naming one is refused.
+	refused []string
 }
 
 func (e *Engine) newSession(sid string, epoch int64, spaceID, cwdRel, cwdAbs string) *session {
 	ctx, cancel := context.WithCancel(e.runCtx())
-	return &session{e: e, id: sid, ctx: ctx, cancel: cancel, done: make(chan struct{}), epoch: epoch, spaceID: spaceID,
+	return &session{e: e, id: sid, ctx: ctx, cancel: cancel, done: make(chan struct{}), taking: make(chan struct{}), epoch: epoch, spaceID: spaceID,
 		cwdRel: cwdRel, cwdAbs: cwdAbs, inputs: map[string]*input{}, started: map[string]bool{}, state: contract.HolderIdle}
 }
+
+// takesWork marks the end of the session's start (taking).
+func (s *session) takesWork() { s.takingOnce.Do(func() { close(s.taking) }) }
 
 func (s *session) currentEpoch() int64 {
 	s.mu.Lock()
@@ -120,6 +138,7 @@ func (s *session) finish() {
 	s.phase = phaseDone
 	s.stopIdleLocked()
 	s.mu.Unlock()
+	s.takesWork()
 	s.cancel()
 	select {
 	case <-s.done:
@@ -162,7 +181,7 @@ func (e *Engine) spawnAgent(ctx context.Context, logID, cwd string, h *acpHandle
 		return nil, contract.Errorf(contract.CodeAgentStartFailed, "spawn: %v", err)
 	}
 	ap := &agentProc{proc: proc, exited: make(chan struct{})}
-	ap.acp = acp.New(proc.Stdin(), proc.Stdout(), h, e.log, acp.WithWriteTimeout(e.d.Timing.AgentExitWait))
+	ap.acp = acp.New(proc.Stdin(), proc.Stdout(), h, e.log, acp.WithWriteTimeout(e.d.Timing.AgentExitWait), acp.WithSessionMeta(e.d.Adapter.SessionMeta()))
 	go func() {
 		_ = proc.Wait()
 		close(ap.exited)
@@ -201,26 +220,35 @@ func (s *session) startAgent(ctx context.Context) (*agentProc, error) {
 	return ap, nil
 }
 
-// resumeAgent starts the agent and resumes the session, retrying -32002 (handoff.md A5).
+// resumeAgent starts the agent and resumes the session, retrying -32002 (handoff.md A5), then puts
+// the agent into the session's mode (ensureMode).
 func (s *session) resumeAgent(ctx context.Context) (*agentProc, error) {
 	ap, err := s.startAgent(ctx)
 	if err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	pick := s.modeWanted // before the resume: the agent's own updates during it are no pick
+	s.mu.Unlock()
+	drop := func() {
+		go s.stopAgent(ap)
+		s.mu.Lock()
+		if s.agent == ap {
+			s.agent = nil
+		}
+		s.mu.Unlock()
+	}
 	for attempt := 0; ; attempt++ {
 		res, err := ap.acp.ResumeSession(ctx, s.id, s.cwdAbs)
 		if err == nil {
-			s.noteModes(res)
-			s.reapplyMode(ctx, ap)
+			if err := s.ensureMode(ctx, ap, pick, s.noteModes(res), true); err != nil {
+				drop()
+				return nil, err
+			}
 			return ap, nil
 		}
 		if !isResourceNotFound(err) || attempt >= s.e.d.Timing.ResumeRetries {
-			go s.stopAgent(ap)
-			s.mu.Lock()
-			if s.agent == ap {
-				s.agent = nil
-			}
-			s.mu.Unlock()
+			drop()
 			if isResourceNotFound(err) {
 				return nil, contract.Errorf(contract.CodeSessionNotFound, "session/resume: %v", err)
 			}
@@ -317,12 +345,31 @@ func (s *session) onAgentExit(ap *agentProc) {
 // ---- ACP handler ----
 
 // acpHandler serves the agent side for the session it is bound to; before binding (session.create
-// before session/new returned) updates are dropped and requests answered cancelled.
-type acpHandler struct{ s atomic.Pointer[session] }
+// before session/new returned) updates are dropped, but for the mode they name, and requests
+// answered cancelled.
+type acpHandler struct {
+	s    atomic.Pointer[session]
+	mode atomic.Pointer[string] // the last mode an update named before binding
+}
 
 func (h *acpHandler) SessionUpdate(_ string, u contract.AcpSessionUpdate) {
 	if s := h.s.Load(); s != nil {
 		s.onUpdate(u)
+		return
+	}
+	var head updateHead
+	if json.Unmarshal(u, &head) != nil {
+		return
+	}
+	mode := ""
+	switch head.SessionUpdate {
+	case "current_mode_update":
+		mode = head.CurrentModeID
+	case "config_option_update":
+		mode = modeOption(head.ConfigOptions)
+	}
+	if mode != "" {
+		h.mode.Store(&mode)
 	}
 }
 
@@ -367,7 +414,7 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 	s.mu.Lock()
 	epoch := s.epoch
 	s.lastUpdate = now
-	snapChanged := false
+	snapChanged, leave := false, false
 	switch h.SessionUpdate {
 	case "available_commands_update":
 		var cmds []contract.AcpAvailableCommand
@@ -381,11 +428,18 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 			s.snapshot.ConfigOptions = contract.Some(opts)
 			snapChanged = true
 		}
+		if mode := modeOption(h.ConfigOptions); mode != "" {
+			s.modes.named++
+			s.modes.now = mode
+		}
 	case "current_mode_update":
 		s.snapshot.AgentModes = contract.Some(withCurrentMode(s.snapshot.AgentModes, h.CurrentModeID))
-		s.modeUpdates++
-		s.modeNow = h.CurrentModeID
-		if modeKey == "" && s.modeWanted != "" {
+		s.modes = modeSeen{named: s.modes.named + 1, now: h.CurrentModeID, updates: s.modes.updates + 1, recorded: h.CurrentModeID}
+		switch taken := s.e.modeAllowed(h.CurrentModeID); {
+		case modeKey != "":
+		case !taken:
+			leave = s.phase == phaseReady && s.modeCalls == 0
+		case s.modeWanted != "":
 			// The agent left the picked mode by itself (an approved plan ends plan mode): an agent
 			// that starts again is put into this mode, not back into the picked one.
 			s.modeWanted = h.CurrentModeID
@@ -438,6 +492,9 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 		} else {
 			go func() { _ = s.e.emit(s.ctx, s.id, epoch, ev) }()
 		}
+	}
+	if leave {
+		go s.leaveMode()
 	}
 	if snapChanged && idle {
 		go s.sendState()

@@ -141,12 +141,31 @@ describe("changing the agent mode of a running session (files-api.md §10.9)", (
     const epoch = await hold(peer, sid);
     const agentModes = { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan Mode" }] };
     await peer.request({ type: "session.state", sessionId: sid, epoch, state: "idle", snapshot: { agentModes } });
-    const err = await fails(setMode(sid, "bypassPermissions"), 422, "invalid_request");
+    const err = await fails(setMode(sid, "acceptEdits"), 422, "invalid_request");
     expect(err.details).toMatchObject({ field: "agentModeId", reason: "not_offered" });
     expect(await arrives(peer, "session.set_mode")).toBe(false);
     await ok(setMode(sid, "plan"), 202);
     expect((await peer.next("session.set_mode")).agentModeId).toBe("plan");
     peer.close();
+  });
+
+  it("answers 422 not_allowed for a mode in which a model or nothing answers, on a laptop and on the machine (D-342)", async () => {
+    const sessions = { laptop: "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1", machine: "f2f2f2f2-f2f2-4f2f-8f2f-f2f2f2f2f2f2" };
+    for (const kind of ["laptop", "machine"] as const) {
+      const sid = sessions[kind];
+      const { peer } = await device(kind === "laptop" ? dep.laptop.token : dep.machine.token, kind, { capabilities: MODES });
+      const epoch = await hold(peer, sid);
+      // The agent offers Auto and Bypass permissions (the adapter does where it is not root): the refusal comes first.
+      const availableModes = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"].map((id) => ({ id, name: id }));
+      await peer.request({ type: "session.state", sessionId: sid, epoch, state: "idle", snapshot: { agentModes: { currentModeId: "default", availableModes } } });
+      for (const mode of ["auto", "bypassPermissions", "dontAsk"]) {
+        const err = await fails(setMode(sid, mode), 422, "invalid_request");
+        expect(err.details, `${kind} ${mode}`).toMatchObject({ field: "agentModeId", reason: "not_allowed" });
+      }
+      expect(await arrives(peer, "session.set_mode")).toBe(false);
+      expect((await session(sid)).wantedAgentModeId).toBeUndefined();
+      peer.close();
+    }
   });
 
   it("does not send a laptop a mode that approves by itself and was picked without the laptop's step-up", async () => {

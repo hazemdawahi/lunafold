@@ -13,6 +13,7 @@ import type {
   SessionDetail,
   SessionState,
   SessionSummary,
+  TrustItem,
 } from "../../../../contracts/ts/src/index.ts";
 import type { Db } from "../db.ts";
 
@@ -111,6 +112,12 @@ export interface SessionRec {
    * it existed (false).
    */
   staysInCloud?: boolean;
+  /**
+   * agents.md §3.9 (D-344, D-348): what a device listed in the session's folder when it did not start the agent there,
+   * since nobody trusted it, and when. While it has work the session is `paused(trust_needed)`, and it is granted to no
+   * one until the owner's tap, a new prompt or another runner ends the wait. Absent in records written before it existed.
+   */
+  trustWait?: { items: TrustItem[]; device: "laptop" | "machine"; deviceId: string; at: number } | null;
 }
 
 export function newSessionRec(sessionId: string, at: number, init: Partial<SessionRec>): SessionRec {

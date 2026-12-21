@@ -150,7 +150,7 @@ export async function modePicker(page: Page, mock: MockClient): Promise<void> {
   expect(sent.map((r) => r.body)).toEqual([{ agentModeId: "acceptEdits" }]);
   expect(sent[0]!.csrf).toBe("1");
   // The runner's report of the new mode is part of the history.
-  await expect(messages(page)).toContainText("Agent mode: acceptEdits");
+  await expect(messages(page)).toContainText("Mode: Accept edits");
 }
 
 // The one layout (src/ui/shell/AppShell.tsx): the screen is the same element at every width, with the sidebar, the

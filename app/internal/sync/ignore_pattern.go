@@ -1,6 +1,8 @@
 package sync
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -215,6 +217,30 @@ func (p pattern) match(rel string, isDir bool) bool {
 		rel = baseOf(rel)
 	}
 	return p.re.MatchString(rel)
+}
+
+// GitIgnores reports whether the .gitignore files between root and the folder rel (relative to root, with "/") ignore
+// rel or a folder above it. It reads only those files: not .git/info/exclude or the owner's own ignore file, and not
+// the index, so a folder it calls ignored can still hold files that git tracks.
+func GitIgnores(root, rel string) bool {
+	var ps []pattern
+	dir := ""
+	for _, seg := range strings.Split(rel, "/") {
+		p := filepath.Join(root, filepath.FromSlash(dir), ".gitignore")
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Size() <= contract.TrustFileMaxBytes {
+			if data, err := os.ReadFile(p); err == nil {
+				ps = append(ps, parsePatterns(data, dir)...)
+			}
+		}
+		if dir != "" {
+			dir += "/"
+		}
+		dir += seg
+		if lastMatch(ps, dir, true) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // lastMatch returns the decision of the last matching pattern: 1 exclude, -1 include, 0 none.

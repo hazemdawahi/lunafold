@@ -1,19 +1,19 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { ChevronRight, CircleCheck, CircleDashed, Cloud, Laptop, Plus, RefreshCw } from "lucide-react";
-import type { SessionSummary } from "../../contract.ts";
+import type { SessionRequest, SessionSummary } from "../../contract.ts";
 import { describeError } from "../../api/errors.ts";
 import { sessionsApi } from "../../api/routes.ts";
 import { relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { app, loadSessions } from "../../state/app.ts";
-import { mergeSessionsPage, sessionTitle, sortedSessions } from "../../state/sessions.ts";
+import { mergeSessionsPage, needsOwner, sessionTitle, sortedSessions, STATE_LABEL } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
 import { ActionButton, Spinner, useAsync } from "../kit.tsx";
 import { useNow, useSpaces } from "../hooks.ts";
 import { href } from "../router.ts";
 import { HEADER_ICON, ScreenHeader } from "../shell/ScreenHeader.tsx";
 import { NewSessionSheet } from "./NewSessionSheet.tsx";
-import { COMPACT_CHIP, SessionChip } from "./SessionChip.tsx";
+import { Chip, COMPACT_CHIP, SessionChip } from "./SessionChip.tsx";
 import { whereText } from "./where.ts";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -44,6 +44,8 @@ const ROW = [
   FOCUS,
 ].join(" ");
 const CELL = "truncate text-sm leading-5 text-muted-foreground";
+/** The tile at the start of a line. */
+const MARK = "grid size-10 shrink-0 place-items-center rounded-xl border border-brand-violet/25 bg-brand-violet/10 text-brand-violet-deep dark:border-brand-lilac/30 dark:bg-brand-violet/15 dark:text-[#c3b4ff]";
 
 function SessionRow({ s, now, spaceName }: { s: SessionSummary; now: number; spaceName: string | null }) {
   const Where = s.where === "cloud" ? Cloud : Laptop;
@@ -52,7 +54,7 @@ function SessionRow({ s, now, spaceName }: { s: SessionSummary; now: number; spa
   return (
     <a data-slot="session-row" href={href(["s", s.sessionId])} className={ROW}>
       <span className="flex min-w-0 flex-1 items-center gap-3">
-        <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-xl border border-brand-violet/25 bg-brand-violet/10 text-brand-violet-deep dark:border-brand-lilac/30 dark:bg-brand-violet/15 dark:text-[#c3b4ff]">
+        <span aria-hidden="true" className={MARK}>
           {s.where === "none" ? (
             // On no machine. In the table, beside the words that say so, the mark names no machine either. The card
             // has no words for it and keeps the laptop, as the sidebar does.
@@ -102,6 +104,44 @@ function SessionRow({ s, now, spaceName }: { s: SessionSummary; now: number; spa
       </span>
       <ChevronRight aria-hidden="true" className="hidden size-4 text-muted-foreground @2xl:block" />
     </a>
+  );
+}
+
+/** A new session that waits for the owner to trust its folder (files-api.md §10.3, D-344): the line opens the question. */
+function RequestRow({ r, now, spaceName }: { r: SessionRequest; now: number; spaceName: string | null }) {
+  const place = r.trust?.cwd || spaceName;
+  const asked = relativeTime(r.updatedAt, Math.max(now, r.updatedAt));
+  return (
+    <button type="button" data-slot="request-row" className={cn(ROW, "w-full text-left")} onClick={() => app.set({ openRequest: r })}>
+      <span className="flex min-w-0 flex-1 items-center gap-3">
+        <span aria-hidden="true" className={MARK}>
+          <Plus className="size-5" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[15px] leading-5 font-semibold">
+            New session
+            {place ? (
+              <>
+                {" in "}
+                <RemoteText text={place} />
+              </>
+            ) : null}
+          </span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
+            <Chip tone="gold" className={cn(COMPACT_CHIP, "shrink-0 @2xl:hidden")}>
+              {STATE_LABEL.awaiting_permission}
+            </Chip>
+            <span className="block min-w-0 truncate text-[13px] leading-5 text-muted-foreground @4xl:hidden">{asked}</span>
+          </span>
+        </span>
+      </span>
+      <span className={cn(CELL, "hidden @2xl:block")} />
+      <span className={cn(CELL, "hidden @4xl:block")}>{asked}</span>
+      <span className="hidden @2xl:flex @2xl:justify-end">
+        <Chip tone="gold">{STATE_LABEL.awaiting_permission}</Chip>
+      </span>
+      <ChevronRight aria-hidden="true" className="hidden size-4 text-muted-foreground @2xl:block" />
+    </button>
   );
 }
 
@@ -155,7 +195,8 @@ export function SessionsScreen() {
   const [spaceId, setSpaceId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const list = useMemo(() => sortedSessions(sessions, { archived: false, spaceId }), [sessions, spaceId]);
-  const waiting = list.filter((s) => s.pendingInputs > 0 || s.state === "awaiting_permission");
+  const asked = useStore(app, (s) => s.requests).filter((r) => spaceId === null || r.trust?.spaceId === spaceId);
+  const waiting = list.filter((s) => needsOwner(s) || s.state === "awaiting_permission");
   const rest = list.filter((s) => !waiting.includes(s));
   const spaceName = (id: string) => (spaces.length > 1 ? (spaces.find((x) => x.spaceId === id)?.name ?? null) : null);
   const pick = "min-h-9 rounded-full border px-3.5 text-sm font-medium transition-colors aria-pressed:border-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground";
@@ -206,7 +247,7 @@ export function SessionsScreen() {
             <Hint>
               <Spinner />
             </Hint>
-          ) : list.length === 0 ? (
+          ) : list.length + asked.length === 0 ? (
             <Hint>
               No sessions yet.
               <div className="mt-4">
@@ -215,10 +256,13 @@ export function SessionsScreen() {
             </Hint>
           ) : (
             <>
-              {waiting.length ? (
+              {waiting.length + asked.length ? (
                 <section data-slot="sessions-waiting" className="flex flex-col gap-2">
                   <SectionTitle gold>Needs your answer</SectionTitle>
                   <div data-slot="session-list" className={cn(LIST, "@2xl:border-amber-600/35 dark:@2xl:border-brand-gold/35")}>
+                    {asked.map((r) => (
+                      <RequestRow key={r.requestId} r={r} now={now} spaceName={spaces.find((x) => x.spaceId === r.trust?.spaceId)?.name ?? null} />
+                    ))}
                     {waiting.map((s) => (
                       <SessionRow key={s.sessionId} s={s} now={now} spaceName={spaceName(s.spaceId)} />
                     ))}
@@ -236,7 +280,7 @@ export function SessionsScreen() {
               )}
               {rest.length ? (
                 <section data-slot="sessions-recent" className="flex flex-col gap-2">
-                  <SectionTitle className={waiting.length ? undefined : "hidden @2xl:block"}>Recent</SectionTitle>
+                  <SectionTitle className={waiting.length + asked.length ? undefined : "hidden @2xl:block"}>Recent</SectionTitle>
                   <div data-slot="session-list" className={LIST}>
                     {rest.map((s) => (
                       <SessionRow key={s.sessionId} s={s} now={now} spaceName={spaceName(s.spaceId)} />

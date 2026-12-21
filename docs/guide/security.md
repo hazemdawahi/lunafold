@@ -30,6 +30,8 @@ A new computer joins only once you approve it on your phone.
 ## Know the risks
 
 - There's no sandbox on your computer: Claude runs with your rights and Claude Code's permission modes.
+- Your phone asks you to trust a folder's hooks and MCP servers, unless Claude Code already trusts that folder on your
+  computer. It asks again when one is new or changed. It compares the commands, not the scripts they start.
 - Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both.
 - Any program that runs as you can read your computer's token.
 - There's no outside audit yet. The rules are in [`contracts/auth.md`](../../contracts/auth.md).

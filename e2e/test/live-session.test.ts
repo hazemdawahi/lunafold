@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { idempotencyKey } from "../src/http.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { ManagedProcess } from "../src/proc.ts";
 import { eventsOf, findTranscript, step } from "../src/scenario.ts";
@@ -33,7 +34,7 @@ if (gate.binaries === null) {
 
 type Update = { sessionUpdate?: string; currentModeId?: string; messageId?: string; content?: { type?: string; text?: string } };
 const framesOf = (frames: Frame[], type: string, sessionId: string) => frames.filter((f) => f.type === type && f.sessionId === sessionId);
-const eventsIn = (f: Frame) => (f.events ?? []) as { seq?: number; type?: string; eventKey?: string; deviceId?: string; n?: number; data?: { update?: Update; turnId?: string }; update?: Update }[];
+const eventsIn = (f: Frame) => (f.events ?? []) as { seq?: number; type?: string; eventKey?: string; deviceId?: string; n?: number; ts?: number; data?: { update?: Update; turnId?: string }; update?: Update }[];
 
 describe.skipIf(gate.binaries === null)("a running session on the phone: live text and the mode picker", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
@@ -73,7 +74,9 @@ describe.skipIf(gate.binaries === null)("a running session on the phone: live te
       const isEnd = (f: Frame) => f.type === "session.events" && f.sessionId === sessionId && eventsIn(f).some((e) => e.type === "turn.ended" && e.data?.turnId === turnId);
       const end = await v.waitForFrame("turn.ended of the streamed reply at the viewer", isEnd, 60_000);
       const endAt = v.frames.indexOf(end);
-      const live = framesOf(v.frames.slice(mark, endAt), "session.ephemeral", sessionId);
+      // A subscription also replays the live text the hub still holds (stream.md §8.1). On a busy computer the short
+      // reply before this one is in it, so only what the laptop sent from this turn on counts.
+      const live = framesOf(v.frames.slice(mark, endAt), "session.ephemeral", sessionId).filter((f) => eventsIn(f).every((e) => Number(e.ts) >= Number(started.ts)));
       const chunks = live.flatMap((f) => eventsIn(f)).filter((e) => e.update?.sessionUpdate === "agent_message_chunk");
       const text = chunks.map((e) => e.update?.content?.text ?? "").join("");
       const whole = Array.from({ length: CHUNKS }, (_, i) => `chunk ${i + 1} `).join("");
@@ -113,15 +116,22 @@ describe.skipIf(gate.binaries === null)("a running session on the phone: live te
         seen.value = x;
         return x.state === "running" && x.canSetAgentMode === true ? x : undefined;
       }, { timeoutMs: 30_000 });
-      expect([ss.where, ss.runnerDeviceId, ss.agentModeId], "the laptop runs it in the agent's default mode").toEqual(["laptop", laptopId, "default"]);
+      expect([ss.where, ss.runnerDeviceId, ss.agentModeId], "the laptop runs it in the mode the hub filled in").toEqual(["laptop", laptopId, "default"]);
       const modes = ss.agentModes as { availableModes?: { id: string }[] } | null;
       expect(modes?.availableModes?.map((m) => m.id), "the agent's modes reached the router").toEqual(["default", "acceptEdits", "plan"]);
       return String(started.data.turnId);
     });
 
     await step("a mode the agent does not offer is refused at once", "files-api.md §10.9: 422 invalid_request", async () => {
-      const res = await phone.setAgentMode(sessionId, "bypassPermissions", [422]);
+      const res = await phone.setAgentMode(sessionId, "someNewMode", [422]);
       expect([res.status, res.body.error?.code, res.body.error?.details?.reason]).toEqual([422, "invalid_request", "not_offered"]);
+    });
+
+    await step("a mode in which a model or nothing answers is refused, for this session and for a new one", "files-api.md §10.3, §10.9: 422 not_allowed (D-342)", async () => {
+      type Refusal = { error?: { code: string; details?: Record<string, unknown> } };
+      const changed = await phone.setAgentMode(sessionId, "bypassPermissions", [422]);
+      const created = await phone.web<Refusal>("POST", "/v1/sessions", { idempotencyKey: idempotencyKey(), agent: "claude", spaceId: s.space.spaceId, cwd: "", prompt: null, agentModeId: "bypassPermissions" }, [422]);
+      for (const res of [changed, created]) expect([res.status, res.body.error?.code, res.body.error?.details?.reason]).toEqual([422, "invalid_request", "not_allowed"]);
     });
 
     await step("the phone picks Accept edits; the mode event and agentModeId follow", "router POST agent-mode, session.set_mode (stream.md §5); daemon onSetMode, ACP session/set_mode", async () => {

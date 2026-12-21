@@ -100,6 +100,19 @@ export class Laptop {
     }
   }
 
+  /**
+   * Marks `dir` trusted in Claude Code on this laptop, as accepting its trust dialog does (agents.md §3.9):
+   * `projects[dir].hasTrustDialogAccepted` in the global config the daemon's adapter reads, `<home>/.claude.json`
+   * (CLAUDE_CONFIG_DIR is the default `<home>/.claude`). This instance's file, never the owner's.
+   */
+  trustInClaude(dir: string): void {
+    const p = join(this.home, ".claude.json");
+    const cfg = (existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : {}) as { projects?: Record<string, Record<string, unknown>> };
+    cfg.projects ??= {};
+    cfg.projects[dir] = { ...(cfg.projects[dir] ?? {}), hasTrustDialogAccepted: true };
+    writeFileSync(p, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
+  }
+
   /** The laptop's current device token from its test secret store (the daemon keeps a rotated token there). */
   deviceToken(): string {
     return readFileSync(join(this.secretsDir, "device-token"), "utf8").trim();

@@ -11,6 +11,7 @@ import type {
   TurnEndedData,
   TurnStartedData,
 } from "../contract.ts";
+import { modeLabel } from "./agentMode.ts";
 import type { LiveState, RenderItem } from "./timeline.ts";
 
 // Groups the render map into chat blocks (pure; stream.md §8.3–§8.6, agents.md §3.3).
@@ -231,7 +232,7 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
             break;
           }
           case "current_mode_update":
-            out.push({ kind: "info", key: e.eventKey, ts: e.ts, text: `Agent mode: ${String(u.currentModeId ?? "")}` });
+            out.push({ kind: "info", key: e.eventKey, ts: e.ts, text: `Mode: ${modeLabel(String(u.currentModeId ?? "")) ?? ""}` });
             break;
           case "session_info_update":
             if (typeof u.title === "string") out.push({ kind: "info", key: e.eventKey, ts: e.ts, text: `Title: ${u.title}` });

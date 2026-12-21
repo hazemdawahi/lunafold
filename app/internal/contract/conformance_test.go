@@ -103,6 +103,7 @@ var registry = map[string]func() any{
 	"stream/SessionEphemeralMsg":           ctor[SessionEphemeralMsg](),
 	"stream/SessionCreateMsg":              ctor[SessionCreateMsg](),
 	"stream/SessionCreateFailedMsg":        ctor[SessionCreateFailedMsg](),
+	"stream/SessionTrustNeededMsg":         ctor[SessionTrustNeededMsg](),
 	"stream/SessionPromptMsg":              ctor[SessionPromptMsg](),
 	"stream/SessionCancelMsg":              ctor[SessionCancelMsg](),
 	"stream/SessionSetModeMsg":             ctor[SessionSetModeMsg](),
@@ -129,6 +130,7 @@ var registry = map[string]func() any{
 	"stream/LeaseRenewResult":              ctor[LeaseRenewResult](),
 	"stream/LeaseReleaseResult":            ctor[LeaseReleaseResult](),
 	"stream/SessionRegisterResult":         ctor[SessionRegisterResult](),
+	"stream/SessionTrustNeededResult":      ctor[SessionTrustNeededResult](),
 	"stream/SessionEventsResult":           ctor[SessionEventsResult](),
 	"stream/SessionSubscribeResult":        ctor[SessionSubscribeResult](),
 	"stream/SessionSummary":                ctor[SessionSummary](),
@@ -169,6 +171,7 @@ var registry = map[string]func() any{
 	"files-api/BringBackRequest":            ctor[BringBackRequest](),
 	"files-api/BringBackUnchangedResponse":  ctor[BringBackUnchangedResponse](),
 	"files-api/SetAgentModeRequest":         ctor[SetAgentModeRequest](),
+	"files-api/TrustFolderRequest":          ctor[TrustFolderRequest](),
 	"files-api/PermissionAnswerRequest":     ctor[PermissionAnswerRequest](),
 	"files-api/ElicitationAnswerRequest":    ctor[ElicitationAnswerRequest](),
 	"files-api/AnswerResponse":              ctor[AnswerResponse](),
@@ -1082,6 +1085,13 @@ func TestCodesAndEnumsMatchSchemas(t *testing.T) {
 	if got := enumOf(t, s.def("stream/EventType")); !slices.Equal(got, events) {
 		t.Errorf("EventTypes %v, schema %v", events, got)
 	}
+	var groups []string
+	for _, g := range TrustGroups {
+		groups = append(groups, string(g))
+	}
+	if got := enumOf(t, s.def("stream/TrustGroup")); !slices.Equal(got, groups) {
+		t.Errorf("TrustGroups %v, schema %v", groups, got)
+	}
 	for def, want := range map[string][]string{
 		"stream/CanonicalSessionUpdate": CanonicalSessionUpdates,
 		"stream/EphemeralSessionUpdate": EphemeralSessionUpdates,
@@ -1240,6 +1250,82 @@ func TestDefaultsMatchConfigTable(t *testing.T) {
 	}
 	if c := CapsFor(PlanFree); c.WorkerCPUMs != 10 || c.WebdavPutMaxBytes != FreeWebdavPutMaxBytes {
 		t.Errorf("CapsFor(free) = %+v", c)
+	}
+}
+
+// D-342 (from design rule D-486, 5.3 point 10): the default mode asks and is on the list a device takes from the web;
+// no list and no default holds a mode in which a model or nothing answers; contracts/ts says the same.
+func TestSessionModesAsk(t *testing.T) {
+	if !slices.Contains(DefaultRemoteSessionModes, DefaultSessionMode) || !slices.Contains(AskFirstAgentModes, DefaultSessionMode) {
+		t.Errorf("DefaultSessionMode %q: not on DefaultRemoteSessionModes %v or AskFirstAgentModes %v", DefaultSessionMode, DefaultRemoteSessionModes, AskFirstAgentModes)
+	}
+	for _, m := range NeverRemoteSessionModes {
+		if m == DefaultSessionMode || slices.Contains(DefaultRemoteSessionModes, m) || slices.Contains(AskFirstAgentModes, m) {
+			t.Errorf("%q of NeverRemoteSessionModes is a default or on a list", m)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(contractsDir, "ts", "src", "index.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][]string{"DEFAULT_REMOTE_SESSION_MODES": DefaultRemoteSessionModes, "NEVER_REMOTE_SESSION_MODES": NeverRemoteSessionModes, "ASK_FIRST_AGENT_MODES": AskFirstAgentModes} {
+		m := regexp.MustCompile(`(?m)^export const ` + name + ` = (\[[^\]]*\]) as const;`).FindSubmatch(raw)
+		var got []string
+		if m == nil || json.Unmarshal(m[1], &got) != nil || !slices.Equal(got, want) {
+			t.Errorf("index.ts %s: %s, Go %v", name, m, want)
+		}
+	}
+	if m := regexp.MustCompile(`(?m)^export const DEFAULT_SESSION_MODE = "([^"]*)";`).FindSubmatch(raw); m == nil || string(m[1]) != DefaultSessionMode {
+		t.Errorf("index.ts DEFAULT_SESSION_MODE: %s, Go %q", m, DefaultSessionMode)
+	}
+}
+
+// D-344, D-345: the trust groups and the handoff notice's title are the same in Go and contracts/ts, and a device's
+// list is sorted, without repeats, with names cut and at most trustItemsMax items.
+func TestFolderTrustList(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(contractsDir, "ts", "src", "index.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var groups []TrustGroup
+	if m := regexp.MustCompile(`(?m)^export const TRUST_GROUPS = (\[[^\]]*\]) as const;`).FindSubmatch(raw); m == nil || json.Unmarshal(m[1], &groups) != nil || !slices.Equal(groups, TrustGroups) {
+		t.Errorf("index.ts TRUST_GROUPS: %v, Go %v", groups, TrustGroups)
+	}
+	if m := regexp.MustCompile(`(?m)^export const TRUST_NOTICE_TITLE = "([^"]*)";`).FindSubmatch(raw); m == nil || string(m[1]) != TrustNoticeTitle {
+		t.Errorf("index.ts TRUST_NOTICE_TITLE: %s, Go %q", m, TrustNoticeTitle)
+	}
+	long := strings.Repeat("é", TrustNameMaxChars+5)
+	items := []TrustItem{
+		{Group: TrustMCP, Name: "github", Digest: TrustDigest(TrustMCP, ".", "github", map[string]any{"command": "npx"})},
+		{Group: TrustHooks, Name: long, Digest: TrustDigest(TrustHooks, ".", long, "x")},
+		{Group: TrustMCP, Name: "github", Digest: TrustDigest(TrustMCP, ".", "github", map[string]any{"command": "npx"})},
+	}
+	ft := NewFolderTrust(items, true)
+	if len(ft.Items) != 2 || ft.Items[0].Group != TrustHooks || len([]rune(ft.Items[0].Name)) != TrustNameMaxChars || !ft.AgentTrusted {
+		t.Fatalf("list %+v", ft)
+	}
+	if TrustDigest(TrustEnv, ".", "A", map[string]any{"b": 1, "a": 2}) != TrustDigest(TrustEnv, ".", "A", map[string]any{"a": 2, "b": 1}) {
+		t.Fatal("digest depends on key order")
+	}
+	if TrustDigest(TrustEnv, ".", "A", "1") == TrustDigest(TrustEnv, "sub", "A", "1") {
+		t.Fatal("the same item of two folders has one digest")
+	}
+	var many []TrustItem
+	for i := range TrustItemsMax + 10 {
+		n := fmt.Sprintf("K%03d", i)
+		many = append(many, TrustItem{Group: TrustEnv, Name: n, Digest: TrustDigest(TrustEnv, ".", n, i)})
+	}
+	big := NewFolderTrust(many, false)
+	last := big.Items[len(big.Items)-1]
+	if len(big.Items) != TrustItemsMax || last.Group != TrustMore || last.Name != "11" {
+		t.Fatalf("%d items, last %+v", len(big.Items), last)
+	}
+	many[len(many)-1].Digest = TrustDigest(TrustEnv, ".", "K265", "changed")
+	if NewFolderTrust(many, false).Items[TrustItemsMax-1].Digest == last.Digest {
+		t.Fatal("a change past trustItemsMax keeps the folded digest")
+	}
+	if got := TrustSummary(big.Items[TrustItemsMax-3:]); got != "2 environment variables (K253, K254), 11 more" {
+		t.Fatalf("summary %q", got)
 	}
 }
 

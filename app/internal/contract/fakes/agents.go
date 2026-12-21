@@ -426,6 +426,10 @@ type Adapter struct {
 	Processes   []*Process
 	nextPID     int
 	ProjectDirs map[string]string
+	// FolderTrustFunc answers FolderTrust; nil lists nothing (agents.md §3.9).
+	FolderTrustFunc func(ctx context.Context, cwdAbs string) (contract.FolderTrust, error)
+	// Modes are the SessionMode answers by session id.
+	Modes map[string]string
 }
 
 var _ contract.AgentAdapter = (*Adapter)(nil)
@@ -435,7 +439,7 @@ func NewAdapter() *Adapter {
 	caps, _ := contract.Marshal(contract.NewAcpInitializeParams("0.0.0").ClientCapabilities)
 	return &Adapter{KindValue: "claude", ClientCaps: caps, Files: map[string]contract.SessionFiles{},
 		States: map[string][]contract.StateFile{}, TurnStates: map[string]contract.TurnState{}, Titles: map[string]string{},
-		ProjectDirs: map[string]string{}, nextPID: 1000, Installer: NewHookInstaller(),
+		ProjectDirs: map[string]string{}, Modes: map[string]string{}, nextPID: 1000, Installer: NewHookInstaller(),
 		Caps: contract.AgentCaps{ACPResume: true, ACPLoad: true, ACPList: true, ElicitationForm: true, TUIHooks: true, BuiltInContinuation: true}}
 }
 
@@ -675,4 +679,39 @@ func (a *Adapter) TUIResumeArgv(sessionID, prompt string) []string {
 		argv = append(argv, prompt)
 	}
 	return argv
+}
+
+// SessionMeta is a `_meta` that names nothing of an agent.
+func (a *Adapter) SessionMeta() json.RawMessage { return json.RawMessage(`{"fake":true}`) }
+
+// SessionMode returns Modes[sessionID].
+func (a *Adapter) SessionMode(_ context.Context, sessionID string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.Modes[sessionID]
+}
+
+// SetMode makes SessionMode answer mode for a session (race-free while the engine runs).
+func (a *Adapter) SetMode(sessionID, mode string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.Modes[sessionID] = mode
+}
+
+// FolderTrust returns FolderTrustFunc's result; without one the folder lists nothing.
+func (a *Adapter) FolderTrust(ctx context.Context, _, cwdAbs string) (contract.FolderTrust, error) {
+	a.mu.Lock()
+	fn := a.FolderTrustFunc
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, cwdAbs)
+	}
+	return contract.NewFolderTrust(nil, false), nil
+}
+
+// SetFolderTrust makes FolderTrust return ft (race-free while the engine runs).
+func (a *Adapter) SetFolderTrust(ft contract.FolderTrust) {
+	a.mu.Lock()
+	a.FolderTrustFunc = func(context.Context, string) (contract.FolderTrust, error) { return ft, nil }
+	a.mu.Unlock()
 }

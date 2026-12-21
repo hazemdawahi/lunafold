@@ -162,7 +162,8 @@ type UpdateSessionRequest struct {
 	Pinned   *bool            `json:"pinned,omitzero"`
 }
 
-// CreateSessionRequest is POST /v1/sessions.
+// CreateSessionRequest is POST /v1/sessions; with no AgentModeID the session starts in
+// DefaultSessionMode (files-api.md §10.3, D-341).
 type CreateSessionRequest struct {
 	IdempotencyKey string               `json:"idempotencyKey"`
 	Agent          string               `json:"agent"`
@@ -181,6 +182,8 @@ type SessionRequest struct {
 	Error        *ErrorBody    `json:"error"`
 	CreatedAt    int64         `json:"createdAt"`
 	UpdatedAt    int64         `json:"updatedAt"`
+	// Trust is set while the request waits for the owner to trust its folder (pausedReason trust_needed, D-344).
+	Trust *TrustCard `json:"trust,omitempty"`
 }
 
 // EventsPage is GET /v1/sessions/{id}/events; FirstSeq and LastSeq are 0 when empty.

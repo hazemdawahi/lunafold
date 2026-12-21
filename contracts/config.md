@@ -32,7 +32,7 @@ limit used anywhere in Lunafold is defined in **§9 Defaults** and nowhere else;
 | `plan` | string | yes | `free` \| `paid` | Cloudflare Workers plan; selects plan caps (§9). |
 | `logLevel` | string | no | `debug` \| `info` \| `warn` \| `error`; default `info` | |
 | `hooks.installed` | boolean | no | | Set by `lunafold hooks install`. |
-| `remoteSessionModes` | array of string | no | agent mode ids; default `DEFAULT_REMOTE_SESSION_MODES` = `["default", "acceptEdits", "plan"]` | Modes this laptop takes for sessions created or switched from the web (`session.create`, `session.set_mode`); other modes are refused with `mode_not_allowed` (modes.md §6, SEC-6). Changed only on the laptop. |
+| `remoteSessionModes` | array of string | no | agent mode ids; default `DEFAULT_REMOTE_SESSION_MODES` = `["default", "acceptEdits", "plan"]` | Modes this laptop takes for sessions created or switched from the web (`session.create`, `session.set_mode`); other modes are refused with `mode_not_allowed` (modes.md §6, SEC-6). `DEFAULT_SESSION_MODE` (`default`) is always taken; a mode of `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`) is left out, with no warning (D-342). A machine takes `DEFAULT_REMOTE_SESSION_MODES`. Changed only on the laptop. |
 | `overrides` | object | no | keys = defaults names from §9 marked "laptop-overridable" | Local overrides; unknown keys ignored with a warning. |
 
 Other files in `~/.lunafold/` (all 0600 unless noted):
@@ -546,6 +546,15 @@ the same on both plans.
 | agents | `claudeCodeMinVersion` | 2.1.327 | | P | A2, C1 | `CLAUDE_CODE_EXECUTABLE` floor (acp.md §2) |
 | agents | `acpProtocolVersion` | 1 | | L | A3 | `CLAUDE_AGENT_ACP_PROTOCOL=v1` |
 | agents | `claudeAgentAcpVersion` | 0.118.1 | | L | A2, C1 | exact pin |
+| agents | `setModeWaitMs` | 30000 | | L | A3 | how long a runner waits for the agent's answer to ACP `session/set_mode`: a mode change, a new session, a resume, which tries once more (agents.md §2.4, §3.2, D-343) |
+| agents | `agentFollowUpMs` | 5000 | | L | A3 | how long a runner waits for what the agent does right after an answer: its report that it left plan mode (agents.md §2.4), the allow rule it writes (agents.md §3.9) |
+| agents | `trustItemsMax` | 256 | | L | A2, A3, B1 | items a device lists for a session folder's own commands, and the router keeps in one record of a folder; those past it are folded into one item of group `more` (agents.md §3.9, D-344) |
+| agents | `trustNameMaxChars` | 64 | | L | A2, B1, B2 | a folder trust item's name is cut at this many characters (agents.md §3.9) |
+| agents | `trustNamesShown` | 2 | | L | A3, B2 | names the trust card and the "New in this folder" line show per group before "..." (agents.md §3.9) |
+| agents | `trustFileMaxBytes` | 1048576 | | L | A2 | a device reads at most this much of a file it lists; a larger one is one item named by the file (agents.md §3.9) |
+| agents | `trustTreeMaxEntries` | 10000 | | L | A2 | entries a device reads of one `commands`, `agents` or skill plugin folder; past it the folder is one item (agents.md §3.9) |
+| agents | `trustGrantItemsMax` | 4096 | | L | B1 | digests of a `trust` in `session.create` and `lease.granted`: the folder's and its parents' records first, then the newest others of the space (files-api.md §10.3) |
+| agents | `trustListMaxPercent` | 1 | | L | A3 | the most of a laptop's time that listing the folders Claude trusts there may take (agents.md §3.9) |
 | laptop | `controlBodyMaxBytes` | 16777216 | | L | A3 | control socket request body (§3); larger → `413 too_large` (hooks fail open) |
 | laptop | `wrapperBringBackPollMs` | 1000 | | L | A3 | after a bring-back, `lunafold claude` polls the session's lease at this interval |
 | laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine; no limit while the switch waits for the cloud machine's reply to end (`switchAtTurnEnd`, D-129): the wait counts from that reply's end |

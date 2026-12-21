@@ -257,6 +257,8 @@ func (h *harness) respond(msg contract.Message) (any, error) {
 		return res, nil
 	case *contract.SessionRegisterMsg:
 		return contract.SessionRegisterResult{SessionID: m.Session.SessionID}, nil
+	case *contract.SessionTrustNeededMsg:
+		return contract.SessionTrustNeededResult{Paused: true}, nil
 	}
 	return nil, nil
 }
@@ -628,13 +630,25 @@ func (s *scripted) update(sid string, u map[string]any) {
 	s.write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": sid, "update": u}})
 }
 
-// basic answers initialize, session/resume, set_mode and close; prompt handles session/prompt.
+// resumed is a session/resume result in mode: like the adapter, it names the session's modes (agents.md §2.4). The
+// runner sets the session's mode on an agent that names another one, or none (ensureMode).
+func resumed(mode string) map[string]any {
+	list := []map[string]any{{"id": "default", "name": "Default"}, {"id": "acceptEdits", "name": "Accept Edits"}, {"id": "plan", "name": "Plan Mode"}}
+	if !slices.Contains([]string{"default", "acceptEdits", "plan"}, mode) {
+		list = append(list, map[string]any{"id": mode, "name": mode}) // the adapter offers Auto and Bypass permissions too
+	}
+	return map[string]any{"modes": map[string]any{"currentModeId": mode, "availableModes": list}}
+}
+
+// basic answers initialize, session/resume (in the default mode), set_mode and close; prompt handles session/prompt.
 func basic(prompt func(s *scripted, m rpcIn)) func(s *scripted, m rpcIn) {
 	return func(s *scripted, m rpcIn) {
 		switch m.Method {
 		case "initialize":
 			s.reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}})
-		case "session/resume", "session/set_mode", "session/close":
+		case "session/resume":
+			s.reply(m.ID, resumed("default"))
+		case "session/set_mode", "session/close":
 			s.reply(m.ID, map[string]any{})
 		case "session/new":
 			s.reply(m.ID, map[string]any{"sessionId": sidB})

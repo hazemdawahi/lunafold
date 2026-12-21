@@ -1,4 +1,4 @@
-import type { DeploymentStatus, MeResponse, RouterToViewerMsg, SessionSummary, Topic } from "../contract.ts";
+import type { DeploymentStatus, MeResponse, RouterToViewerMsg, SessionRequest, SessionSummary, Topic } from "../contract.ts";
 import { isApiError } from "../api/errors.ts";
 import { onUnauthorized } from "../api/http.ts";
 import { authApi, sessionsApi, statusApi } from "../api/routes.ts";
@@ -24,6 +24,10 @@ export interface AppState {
   status: DeploymentStatus | null;
   sessions: SessionMap;
   sessionsLoaded: boolean;
+  /** Session requests that wait for the owner to trust their folder (`sessions.changed.requests`, D-344). */
+  requests: SessionRequest[];
+  /** The one of them whose question is open: the shell shows its sheet, whatever the screen. */
+  openRequest: SessionRequest | null;
   toasts: Toast[];
   theme: Theme;
 }
@@ -47,6 +51,8 @@ export const app = createStore<AppState>({
   status: null,
   sessions: {},
   sessionsLoaded: false,
+  requests: [],
+  openRequest: null,
   toasts: [],
   theme: initialTheme(),
 });
@@ -97,6 +103,21 @@ export function getViewer(): ViewerClient | null {
   return viewer;
 }
 
+/** Requests whose sheet was closed while they were starting. */
+const leftStarting = new Set<string>();
+
+/** The New session sheet closed before the session was there: if its folder then needs the owner, the question opens by itself, once. */
+export function leaveRequest(requestId: string): void {
+  const waiting = app.get().requests.find((r) => r.requestId === requestId);
+  if (waiting) app.set({ openRequest: waiting });
+  else leftStarting.add(requestId);
+}
+
+function requestsChanged(requests: SessionRequest[]): void {
+  const left = requests.find((r) => leftStarting.delete(r.requestId));
+  app.set((s) => ({ requests, openRequest: s.openRequest ?? left ?? null }));
+}
+
 export function onViewerMessage(msg: RouterToViewerMsg): void {
   switch (msg.type) {
     case "sessions.changed":
@@ -104,6 +125,7 @@ export function onViewerMessage(msg: RouterToViewerMsg): void {
         sessions: sessionsSnapshot.apply(s.sessions, Array.isArray(msg.sessions) ? msg.sessions : [], Array.isArray(msg.removed) ? msg.removed : [], msg.snapshot),
         sessionsLoaded: true,
       }));
+      if (Array.isArray(msg.requests)) requestsChanged(msg.requests);
       return;
     case "status.changed":
       if (msg.status) {
@@ -159,7 +181,8 @@ function stopViewer(): void {
 
 export function signedOut(): void {
   stopViewer();
-  app.set({ auth: "signed_out", me: null, stepUpAt: null, status: null, sessions: {}, sessionsLoaded: false });
+  leftStarting.clear();
+  app.set({ auth: "signed_out", me: null, stepUpAt: null, status: null, sessions: {}, sessionsLoaded: false, requests: [], openRequest: null });
 }
 
 export async function refreshStatus(): Promise<void> {

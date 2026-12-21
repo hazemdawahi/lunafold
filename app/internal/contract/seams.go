@@ -363,6 +363,18 @@ type AgentAdapter interface {
 	TUIResumeArgv(sessionID, prompt string) []string
 	// Hooks returns nil when the agent has no TUI hooks.
 	Hooks() HookInstaller
+	// SessionMeta is the `_meta` of ACP session/new and session/resume, nil for none. It turns off, inside the agent,
+	// every mode in which a model or nothing answers a permission question (NeverRemoteSessionModes), whatever a
+	// transcript, a settings file or a subagent names (agents.md §2.4, D-347). Full auto later leaves it out for the
+	// sessions the owner turned it on for.
+	SessionMeta() json.RawMessage
+	// SessionMode is the permission mode the session's last prompt ran in, from its transcript; "" when that is unknown.
+	SessionMode(ctx context.Context, sessionID string) string
+	// FolderTrust lists what the files of the session folder cwdAbs can make the agent run, read from this device's disk
+	// only (it never runs git), and whether the agent itself trusts the folder here (agents.md §3.9, D-344). rootAbs is
+	// the space's folder, which a digest's folder is relative to. Required: a device without it cannot start a session
+	// from the web.
+	FolderTrust(ctx context.Context, rootAbs, cwdAbs string) (FolderTrust, error)
 }
 
 // ToolSetup is implemented by adapters that install the laptop's tools on the machine (agents.md

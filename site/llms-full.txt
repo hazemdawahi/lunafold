@@ -233,7 +233,7 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 
 ## How it works today
 
-- Start Claude with `lunafold claude` in your folder, so its session can move.
+- Start Claude with `lunafold claude` in your folder, so it can move. On a server, Claude's Auto becomes Accept edits.
 - Auto, the default mode, moves a running session to your server when your Mac sleeps. An idle one stays on your Mac.
 - Back at your Mac, tap **Switch to laptop** in the web app or run `lunafold bring-back <sessionId>`. Not in Cloud mode.
 - `lunafold mode laptop` keeps sessions on your Mac, `lunafold mode cloud` on your server. The web app can switch too.
@@ -366,6 +366,8 @@ Open the web app at your hub's address, sign in with your face, fingerprint or s
 Screen.
 
 - Send prompts, answer the agent, and allow or deny its tool calls.
+- Claude asks before it edits a file or runs a command, unless you pick another mode.
+- A folder can hold commands of its own, such as hooks. The first session there lists them: tap **Trust with passkey**.
 - While the session is open in a terminal, type there: your phone can't send prompts until you close it.
 - To add another phone, choose **Get a setup link** in the web app's settings, and open that link on the phone.
 
@@ -540,6 +542,8 @@ A new computer joins only once you approve it on your phone.
 ## Know the risks
 
 - There's no sandbox on your computer: Claude runs with your rights and Claude Code's permission modes.
+- Your phone asks you to trust a folder's hooks and MCP servers, unless Claude Code already trusts that folder on your
+  computer. It asks again when one is new or changed. It compares the commands, not the scripts they start.
 - Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both.
 - Any program that runs as you can read your computer's token.
 - There's no outside audit yet. The rules are in [`contracts/auth.md`](https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md).
@@ -631,6 +635,7 @@ The web app says why. Fix the cause, then tap **Retry**.
 | "The runner has no Claude credential." or "Claude rejected the credential." | Run `lunafold agent auth set --ssh user@host --now` |
 | "Today's cloud budget is used up" | Wait until midnight UTC, or raise **API spend** in the web app's settings |
 | "The folder is too large for the cloud machine's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |
+| "Trust what is new in my-app?", with your folder's name | Read what it lists, then tap **Trust with passkey** |
 
 To check your server, run `lunafold machine` on your computer. If it's offline, look on the server, with `sudo` if
 needed:

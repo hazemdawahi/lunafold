@@ -3,9 +3,11 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -108,6 +110,64 @@ func TestSessionCreateWithFakeAgentSetsMode(t *testing.T) {
 		t.Fatalf("ACP requests %v", got)
 	}
 	h.waitState(h.registrations()[0].Session.SessionID, contract.HolderIdle)
+}
+
+// D-341 (from design rule D-486, 5.3 point 2): a create that names no mode (an older router) starts in the default
+// mode, which asks, on a laptop and on a machine: session/set_mode follows session/new, and the mode is this lease's,
+// set again on an agent that starts later.
+func TestSessionCreateWithNoModeSetsTheDefault(t *testing.T) {
+	for _, role := range []contract.DeviceKind{contract.DeviceLaptop, contract.DeviceMachine} {
+		t.Run(string(role), func(t *testing.T) {
+			h := newHarness(t, func(d *Deps) { d.Role = role })
+			asked := modeAgents(h, nil)
+			h.mustAck(h.createMsg("req_2", "", ""))
+			h.waitState(sidB, contract.HolderIdle)
+			if got := asked(); !slices.Equal(got, []string{"0:" + contract.DefaultSessionMode}) {
+				t.Fatalf("the agent was asked for %v, want [0:default]", got)
+			}
+			if st := h.states(sidB); snapshotMode(st[len(st)-1]) != contract.DefaultSessionMode {
+				t.Fatalf("session.state %+v", st[len(st)-1].Snapshot)
+			}
+			s := h.e.session(sidB)
+			s.mu.Lock()
+			wanted := s.modeWanted
+			s.mu.Unlock()
+			if wanted != contract.DefaultSessionMode {
+				t.Fatalf("the mode of the lease is %q", wanted)
+			}
+		})
+	}
+}
+
+// D-342: no device takes a mode in which a model or nothing answers from the web: not a machine, whose list is
+// DEFAULT_REMOTE_SESSION_MODES (an unlisted mode is refused there too), and not a laptop whose remoteSessionModes
+// names one. The refusal names the device; no agent starts.
+func TestSessionCreateRefusesTheModesThatDoNotAsk(t *testing.T) {
+	for _, tc := range []struct {
+		role  contract.DeviceKind
+		list  []string
+		modes []string
+		word  string
+	}{
+		{contract.DeviceMachine, nil, []string{"auto", "bypassPermissions", "dontAsk", "someNewMode"}, "server"},
+		{contract.DeviceLaptop, []string{"default", "auto", "bypassPermissions", "dontAsk"}, []string{"auto", "bypassPermissions", "dontAsk"}, "laptop"},
+	} {
+		t.Run(tc.word, func(t *testing.T) {
+			h := newHarness(t, func(d *Deps) { d.Role, d.RemoteModes = tc.role, tc.list })
+			for i, mode := range tc.modes {
+				h.mustAck(h.createMsg(fmt.Sprintf("req_%d", i), mode, "hi"))
+			}
+			h.waitFor("the refusals", func([]contract.Message) bool { return len(h.createFailures()) == len(tc.modes) })
+			for _, f := range h.createFailures() {
+				if f.Error.Code != contract.CodeModeNotAllowed || !strings.HasPrefix(f.Error.Message, "Your "+tc.word+" does not take ") {
+					t.Fatalf("failure %+v", f)
+				}
+			}
+			if h.spawns() != 0 {
+				t.Fatal("agent started for a refused create")
+			}
+		})
+	}
 }
 
 func TestSessionCreateRefusals(t *testing.T) {

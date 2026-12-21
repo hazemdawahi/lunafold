@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -190,6 +191,235 @@ func TestElicitationRelay(t *testing.T) {
 	h.waitEvent(sidA, contract.EventTurnEnded, nil)
 	if ans := h.acpAgent(0).Answers(); len(ans) != 1 || !bytes.Contains(ans[0], []byte(`"Ada"`)) {
 		t.Fatalf("agent answers %s", ans)
+	}
+}
+
+// planExitAgent makes the agents of h ask Claude's plan-exit question on every prompt, with the options named, and go to
+// the mode that asks at "Yes, manually approve edits", as the adapter reports it (questionAgent).
+func planExitAgent(h *harness, offered []string) (answers func() []string) {
+	names := map[string][2]string{
+		"exit-plan-auto":         {"Yes, and use auto mode", "allow_always"},
+		"exit-plan-bypass":       {"Yes, and bypass permissions", "allow_always"},
+		"exit-plan-accept-edits": {"Yes, auto-accept edits", "allow_always"},
+		"exit-plan-default":      {"Yes, manually approve edits", "allow_once"},
+		"reject":                 {"No, keep planning", "reject_once"},
+	}
+	var options []map[string]any
+	for _, id := range offered {
+		options = append(options, map[string]any{"optionId": id, "name": names[id][0], "kind": names[id][1]})
+	}
+	return questionAgent(h, map[string]any{"toolCallId": "tc_plan", "title": "Ready to code?", "kind": "switch_mode", "status": "pending"}, options, func(s *scripted, chosen string) {
+		if chosen == "exit-plan-default" {
+			s.update(sidA, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "default"})
+		}
+	})
+}
+
+// questionAgent makes the agents of h ask one permission question on every prompt and end the turn once it is answered,
+// after answered. answers lists what the agents got: the option ids, and "mode <id>" for a session/set_mode.
+func questionAgent(h *harness, toolCall map[string]any, options []map[string]any, answered func(s *scripted, chosen string)) (answers func() []string) {
+	var mu sync.Mutex
+	var got []string
+	note := func(s string) {
+		mu.Lock()
+		got = append(got, s)
+		mu.Unlock()
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.script = func(p *fakes.Process) { // spawn holds h.mu
+		s := &scripted{p: p}
+		go func() {
+			r := bufio.NewReader(p.AgentIn())
+			var prompt json.RawMessage
+			for {
+				line, err := r.ReadBytes('\n')
+				if err != nil {
+					p.Exit(nil)
+					return
+				}
+				var m struct {
+					rpcIn
+					Result struct {
+						Outcome struct {
+							OptionID string `json:"optionId"`
+						} `json:"outcome"`
+					} `json:"result"`
+				}
+				if json.Unmarshal(line, &m) != nil {
+					continue
+				}
+				switch m.Method {
+				case "": // the answer to the question
+					note(m.Result.Outcome.OptionID)
+					if answered != nil {
+						answered(s, m.Result.Outcome.OptionID)
+					}
+					s.reply(prompt, map[string]any{"stopReason": "end_turn"})
+				case "session/prompt":
+					prompt = m.ID
+					s.write(map[string]any{"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": map[string]any{"sessionId": sidA,
+						"toolCall": toolCall, "options": options}})
+				case "session/set_mode":
+					var prm struct {
+						ModeID string `json:"modeId"`
+					}
+					_ = json.Unmarshal(m.Params, &prm)
+					note("mode " + prm.ModeID)
+					s.reply(m.ID, map[string]any{})
+				default:
+					basic(func(*scripted, rpcIn) {})(s, m.rpcIn)
+				}
+			}
+		}()
+	}
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
+}
+
+// D-342 (agents.md §2.4): the plan-exit question loses the options that switch to a mode this device does not take
+// from the web: Auto and Bypass permissions everywhere, and Accept edits on a laptop whose list leaves it out. An
+// answer naming one is refused and the question stays open. In their place stands "Yes, and accept edits" where the
+// agent did not offer it and the device takes that mode. Lunafold answers nothing itself: the owner's answer from what is
+// left reaches the agent; for that option it is the agent's own "Yes", and Accept edits is set once Plan mode ended.
+func TestPlanExitOptionsIntoModesOffTheListAreLeftOut(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		role    contract.DeviceKind
+		list    []string
+		offered []string
+		kept    []string
+		answer  string
+		got     []string
+	}{
+		{"machine", contract.DeviceMachine, nil, []string{"exit-plan-auto", "exit-plan-bypass", "exit-plan-default", "reject"},
+			[]string{"exit-plan-accept-edits", "exit-plan-default", "reject"}, "exit-plan-accept-edits", []string{"exit-plan-default", "mode acceptEdits"}},
+		{"the agent offers it itself", contract.DeviceMachine, nil, []string{"exit-plan-auto", "exit-plan-accept-edits", "exit-plan-default", "reject"},
+			[]string{"exit-plan-accept-edits", "exit-plan-default", "reject"}, "exit-plan-accept-edits", []string{"exit-plan-accept-edits"}},
+		{"laptop without Accept edits", contract.DeviceLaptop, []string{"default", "plan"}, []string{"exit-plan-auto", "exit-plan-accept-edits", "exit-plan-default", "reject"},
+			[]string{"exit-plan-default", "reject"}, "exit-plan-default", []string{"exit-plan-default"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, func(d *Deps) { d.Role, d.RemoteModes = tc.role, tc.list })
+			answers := planExitAgent(h, tc.offered)
+			h.ready(sidA, 2)
+			h.mustPrompt(sidA, 2, "prm_1", "plan the change")
+			h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+			req := lastOf[*contract.PermissionRequestedData](t, h, sidA, contract.EventPermissionRequested)
+			var ids []string
+			for _, o := range req.Options {
+				ids = append(ids, optionID(o))
+			}
+			if !slices.Equal(ids, tc.kept) {
+				t.Fatalf("options %v, want %v", ids, tc.kept)
+			}
+			answer := func(optionID string) error {
+				_, err := h.deliver(&contract.SessionPermissionResponseMsg{SessionID: sidA, Epoch: 2, RequestID: req.RequestID,
+					Outcome: contract.AcpRequestPermissionOutcome(`{"outcome":"selected","optionId":"` + optionID + `"}`)})
+				return err
+			}
+			if err := answer("exit-plan-auto"); !contract.IsCode(err, contract.CodeModeNotAllowed) {
+				t.Fatalf("an answer naming Auto: %v, want mode_not_allowed", err)
+			}
+			settle()
+			if got := answers(); len(got) != 0 {
+				t.Fatalf("the agent got %v", got)
+			}
+			if err := answer(tc.answer); err != nil {
+				t.Fatalf("an offered option: %v", err)
+			}
+			h.waitEvent(sidA, contract.EventTurnEnded, nil)
+			h.advanceUntil("the agent's answers", 50*time.Millisecond, agentFollowUp, func() bool { return slices.Equal(answers(), tc.got) })
+			if tc.got[len(tc.got)-1] == "mode acceptEdits" {
+				h.waitFor("the mode's record", func([]contract.Message) bool {
+					evs := h.modeEvents(sidA)
+					return len(evs) == 2 && evs[1][1] == contract.AcceptEditsMode
+				})
+			}
+		})
+	}
+}
+
+// "Yes, allow all edits during this session" is Accept edits under another name: a laptop that does not take that mode
+// from the web leaves it out of an edit's question. Another question's "don't ask again" stays.
+func TestAllowAllEditsIsLeftOutWhereAcceptEditsIs(t *testing.T) {
+	opt := func(id, kind string) contract.AcpPermissionOption {
+		return contract.AcpPermissionOption(`{"optionId":"` + id + `","name":"` + id + `","kind":"` + kind + `"}`)
+	}
+	opts := []contract.AcpPermissionOption{opt("allow-once", "allow_once"), opt(allowWithUpdates, "allow_always"), opt("reject", "reject_once")}
+	for _, tc := range []struct {
+		list []string
+		call string
+		kept int
+	}{{[]string{"default", "plan"}, "edit", 2}, {[]string{"default", "plan"}, "execute", 3}, {nil, "edit", 3}} {
+		e := &Engine{d: Deps{Role: contract.DeviceLaptop, RemoteModes: tc.list}}
+		if q := e.offered(contract.AcpToolCallUpdate(`{"toolCallId":"t","kind":"`+tc.call+`"}`), opts); len(q.opts) != tc.kept || len(q.refused) != 3-tc.kept || q.acceptEdits {
+			t.Errorf("%v %s: %d options, refused %v", tc.list, tc.call, len(q.opts), q.refused)
+		}
+	}
+}
+
+// A reply that the agent goes on with by itself can ask before the session is ready here. The question waits for that:
+// answered at once it would be Lunafold's answer, a cancelled one that ends the reply.
+func TestAQuestionDuringTheStartWaitsForTheOwner(t *testing.T) {
+	h := newHarness(t, func(d *Deps) { d.Role = contract.DeviceMachine })
+	asked, answered := make(chan struct{}), make(chan string, 1)
+	h.script = func(p *fakes.Process) {
+		s := &scripted{p: p}
+		go func() {
+			r := bufio.NewReader(p.AgentIn())
+			for {
+				line, err := r.ReadBytes('\n')
+				if err != nil {
+					p.Exit(nil)
+					return
+				}
+				var m struct {
+					rpcIn
+					Result struct {
+						Outcome json.RawMessage `json:"outcome"`
+					} `json:"result"`
+				}
+				if json.Unmarshal(line, &m) != nil {
+					continue
+				}
+				switch m.Method {
+				case "":
+					answered <- string(m.Result.Outcome)
+				case "session/resume":
+					s.write(map[string]any{"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": map[string]any{"sessionId": sidA,
+						"toolCall": map[string]any{"toolCallId": "tc_1", "title": "rm -rf build", "kind": "execute"}, "options": []map[string]any{{"optionId": "allow-once", "name": "Yes", "kind": "allow_once"}}}})
+					go func() {
+						<-asked
+						s.reply(m.ID, resumed("default"))
+					}()
+				default:
+					basic(func(*scripted, rpcIn) {})(s, m.rpcIn)
+				}
+			}
+		}()
+	}
+	h.grant(sidA, 2, cutReply)
+	settle()
+	select {
+	case a := <-answered:
+		t.Fatalf("answered %s while the session starts", a)
+	default:
+	}
+	close(asked)
+	h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+	req := lastOf[*contract.PermissionRequestedData](t, h, sidA, contract.EventPermissionRequested)
+	h.mustAck(&contract.SessionPermissionResponseMsg{SessionID: sidA, Epoch: 2, RequestID: req.RequestID, Outcome: contract.AcpRequestPermissionOutcome(`{"outcome":"selected","optionId":"allow-once"}`)})
+	select {
+	case a := <-answered:
+		if !strings.Contains(a, "allow-once") {
+			t.Fatalf("the agent got %s", a)
+		}
+	case <-time.After(waitMax):
+		t.Fatal("the owner's answer never reached the agent")
 	}
 }
 

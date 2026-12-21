@@ -13,7 +13,7 @@
     { "$ref": "#/$defs/SessionRequest" }, { "$ref": "#/$defs/EventsPage" }, { "$ref": "#/$defs/EventKeysPage" },
     { "$ref": "#/$defs/ResumeSessionResponse" }, { "$ref": "#/$defs/PromptRequest" }, { "$ref": "#/$defs/PromptResponse" },
     { "$ref": "#/$defs/CancelResponse" }, { "$ref": "#/$defs/SessionActionResponse" }, { "$ref": "#/$defs/BringBackRequest" }, { "$ref": "#/$defs/BringBackUnchangedResponse" },
-    { "$ref": "#/$defs/SetAgentModeRequest" },
+    { "$ref": "#/$defs/SetAgentModeRequest" }, { "$ref": "#/$defs/TrustFolderRequest" },
     { "$ref": "#/$defs/PermissionAnswerRequest" }, { "$ref": "#/$defs/ElicitationAnswerRequest" }, { "$ref": "#/$defs/AnswerResponse" },
     { "$ref": "#/$defs/Device" }, { "$ref": "#/$defs/DevicesResponse" }, { "$ref": "#/$defs/CreateDeviceRequest" },
     { "$ref": "#/$defs/DeviceTokenResponse" }, { "$ref": "#/$defs/UpdateDeviceRequest" }, { "$ref": "#/$defs/TokenResponse" },
@@ -243,12 +243,49 @@
         "sessionId": { "anyOf": [ { "$ref": "common.json#/$defs/SessionId" }, { "type": "null" } ] },
         "error": { "anyOf": [ { "$ref": "common.json#/$defs/ErrorBody" }, { "type": "null" } ] },
         "createdAt": { "$ref": "common.json#/$defs/TimestampMs" },
-        "updatedAt": { "$ref": "common.json#/$defs/TimestampMs" }
+        "updatedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "trust": { "$ref": "#/$defs/TrustCard", "description": "set while the request waits for the owner to trust its folder (pausedReason trust_needed, §10.3)" }
       },
       "allOf": [
         { "if": { "properties": { "state": { "const": "created" } }, "required": ["state"] }, "then": { "properties": { "sessionId": { "$ref": "common.json#/$defs/SessionId" } } } },
         { "if": { "properties": { "state": { "const": "failed" } }, "required": ["state"] }, "then": { "properties": { "error": { "$ref": "common.json#/$defs/ErrorBody" } } } }
       ],
+      "unevaluatedProperties": false
+    },
+    "TrustCard": {
+      "description": "§10.3 (D-344): what a folder that waits for trust can run and nobody trusted yet, by group, and against the record of the folder what of it is new. Names and counts only, never digests or contents",
+      "type": "object", "required": ["spaceId", "cwd", "listedAt", "groups", "changes"],
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "cwd": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "listedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the router got the list; the tap names it, so it never trusts a list that was not shown" },
+        "groups": { "type": "array", "items": { "$ref": "#/$defs/TrustCardGroup" } },
+        "changes": { "type": "array", "items": { "$ref": "#/$defs/TrustCardChange" }, "description": "against the record of the folder or a parent; empty with none" }
+      },
+      "unevaluatedProperties": false
+    },
+    "TrustFolderRequest": {
+      "description": "POST /v1/session-requests/{requestId}/trust and POST /v1/sessions/{id}/trust",
+      "type": "object", "required": ["listedAt"],
+      "properties": { "listedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "TrustCard.listedAt of the card the owner read" } },
+      "unevaluatedProperties": false
+    },
+    "TrustCardGroup": {
+      "type": "object", "required": ["group", "count", "names"],
+      "properties": {
+        "group": { "$ref": "stream.json#/$defs/TrustGroup" },
+        "count": { "type": "integer", "minimum": 1 },
+        "names": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 64 } }
+      },
+      "unevaluatedProperties": false
+    },
+    "TrustCardChange": {
+      "type": "object", "required": ["group", "name", "change"],
+      "properties": {
+        "group": { "$ref": "stream.json#/$defs/TrustGroup" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "change": { "enum": ["added", "changed"] }
+      },
       "unevaluatedProperties": false
     },
     "EventsPage": {

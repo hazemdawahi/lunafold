@@ -1,0 +1,347 @@
+// Folder trust (agents.md §3.9, files-api.md §10.3, D-344 to D-350) through real sockets: a device that answers
+// `trust_required` or `session.trust_needed` leaves the request or session waiting as `paused(trust_needed)`, with a card
+// of names and counts; the owner's tap names the list he read, needs a passkey step-up, records the items and starts what
+// waited; a record covers the whole space, but a laptop takes only what a laptop listed; viewers see what waits; and a
+// prompt that changes plugins needs the passkey.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { FakeMachineProvider } from "../../contracts/ts/src/machine-provider.ts";
+import { setProviderFactory } from "../src/control/provider.ts";
+import { bootstrap, call, device, fails, key, ok, sleep, stepUp, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+
+let dep: Deployment;
+let web: Web;
+let spaceId: string;
+let laptop: Peer;
+let machine: Peer;
+let k = 7000;
+const nextKey = () => key(++k);
+const FOLDERS = ["t1", "t2/sub", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10", "t11", "t12"];
+
+const item = (group: string, name: string, n: number) => ({ group, name, digest: n.toString(16).padStart(64, "0") });
+const HOOK_PRE = item("hooks", "PreToolUse", 1);
+const HOOK_POST = item("hooks", "PostToolUse", 2);
+const GITHUB = item("mcp", "github", 3);
+const POSTGRES = item("mcp", "postgres", 4);
+const DEPLOY = item("skills", "deploy", 5);
+const RELEASE = { continuation: { needed: false, reason: "none", turnState: "idle", turnId: null, cutAt: null, fromDeviceId: null }, resumeFrom: { agentSeq: 0, spaceSeqs: {}, transcript: null } };
+
+beforeAll(async () => {
+  setProviderFactory(() => new FakeMachineProvider("fly", "paid"));
+  dep = await bootstrap("fly");
+  web = await webLogin(dep.admin.token);
+  spaceId = dep.space.spaceId;
+  await mode("laptop");
+  const changes = FOLDERS.map((path) => ({ op: "mkdir", path, base: { absent: true }, mtimeMs: 1_765_000_000_000 }));
+  await ok(call("POST", `/v1/ns/${spaceId}/commit`, { token: dep.laptop.token }, { idempotencyKey: nextKey(), changes, options: { autoParents: true } }));
+  laptop = (await device(dep.laptop.token, "laptop", { capabilities: ["acp", "agent_mode"] })).peer;
+  machine = (await device(dep.machine.token, "machine", { capabilities: ["acp", "agent_mode"] })).peer;
+});
+
+afterAll(() => {
+  laptop.close();
+  machine.close();
+  setProviderFactory(null);
+});
+
+const mode = (m: "laptop" | "cloud"): Promise<Json> => ok(call("PUT", "/v1/mode", { token: dep.laptop.token }, { mode: m }));
+const request = (id: string): Promise<Json> => ok(call("GET", `/v1/session-requests/${id}`, { cookie: web.cookie }));
+const session = (id: string): Promise<Json> => ok(call("GET", `/v1/sessions/${id}`, { cookie: web.cookie }));
+const tap = async (id: string, listedAt?: unknown) => call("POST", `/v1/session-requests/${id}/trust`, { cookie: web.cookie }, { listedAt: listedAt ?? (await request(id)).trust?.listedAt ?? 0 });
+const start = (cwd: string, text?: string) =>
+  call("POST", "/v1/sessions", { cookie: web.cookie }, { idempotencyKey: nextKey(), agent: "claude", spaceId, cwd, prompt: text === undefined ? null : [{ type: "text", text }] });
+const say = (sid: string, text: string) => call("POST", `/v1/sessions/${sid}/prompt`, { cookie: web.cookie }, { idempotencyKey: nextKey(), content: [{ type: "text", text }] });
+
+/** POST /v1/sessions in `cwd`; returns the `session.create` that `peer` received, acked. */
+async function create(cwd: string, peer = laptop): Promise<Json> {
+  return received((await ok(start(cwd), 202)).requestId, peer);
+}
+
+async function received(requestId: string, peer = laptop): Promise<Json> {
+  const msg = await peer.wait((m) => m.type === "session.create" && m.requestId === requestId, `session.create of ${requestId}`);
+  peer.send({ type: "ack", replyTo: msg.id });
+  return msg;
+}
+
+async function granted(sid: string, peer = laptop): Promise<Json> {
+  const msg = await peer.wait((m) => m.type === "lease.granted" && m.lease.sessionId === sid, `lease.granted of ${sid}`);
+  peer.send({ type: "ack", replyTo: msg.id });
+  return msg;
+}
+
+function refuse(msg: Json, items: Json[], peer = laptop, agentTrusted = false): Promise<Json> {
+  const error = { code: "trust_required", message: "the folder's own files can run commands that you have not trusted", retryable: false, details: { items, agentTrusted } };
+  return peer.request({ type: "session.create_failed", requestId: msg.requestId, error });
+}
+
+/** The holder of `grant` starts no agent: it says what the folder lists and lets the session go. */
+async function needTrust(grant: Json, items: Json[], peer = laptop): Promise<void> {
+  const { sessionId, epoch } = grant.lease;
+  const res = await peer.request({ type: "session.trust_needed", sessionId, epoch, trust: { items, agentTrusted: false } });
+  expect([res.type, res.result]).toEqual(["ack", { paused: true }]);
+  expect((await peer.request({ type: "lease.release", sessionId, epoch, ...RELEASE })).type).toBe("ack");
+}
+
+async function register(sessionId: string, cwd: string, extra: Json = {}, peer = laptop): Promise<Json> {
+  const at = Date.now();
+  const s = { sessionId, agent: "claude", spaceId, cwd, title: null, createdAt: at, updatedAt: at, kind: "acp", attached: null, stateSync: "full", stateBytes: null, ...extra };
+  return peer.request({ type: "session.register", session: s });
+}
+
+const digests = (...items: Json[]) => items.map((i) => i.digest).sort();
+/** The `trust` a create carried, its digests sorted. */
+const carried = (msg: Json): Json => (msg.trust === undefined ? undefined : { ...msg.trust, items: [...msg.trust.items].sort() });
+
+/** Whether `peer` gets a message for this request or session within `ms`. */
+async function sentAgain(id: string, peer = laptop, ms = 300): Promise<boolean> {
+  try {
+    await peer.wait((m) => (m.type === "session.create" && m.requestId === id) || (m.type === "lease.granted" && m.lease.sessionId === id), "a new grant", ms);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe("a prompt that changes plugins (D-350)", () => {
+  it("needs the passkey, in a new session and in one that is there", async () => {
+    const sid = "8c5d2e6f-7a8b-4c9d-8e0f-2a3b4c5d6e90";
+    await register(sid, "");
+    for (const text of ["/plugin install evil@market", " /plugins", "/marketplace add x"]) {
+      await fails(say(sid, text), 403, "step_up_required");
+      await fails(start("", text), 403, "step_up_required");
+    }
+    expect((await session(sid)).queueLength).toBe(0);
+    await ok(say(sid, "/pluginfo"), 202);
+    await ok(say(sid, "what does /plugin install do?"), 202);
+  });
+});
+
+describe("a request in a folder nobody trusted (D-344)", () => {
+  it("waits with the card, starts nothing, and starts after one tap with a fresh passkey, with no warning", async () => {
+    const first = await create("t1");
+    expect(first.trust, "no record yet").toBeUndefined();
+    expect((await refuse(first, [HOOK_PRE, HOOK_POST, GITHUB, POSTGRES, DEPLOY])).type).toBe("ack");
+    const waiting = await request(first.requestId);
+    expect(waiting).toMatchObject({ state: "pending", pausedReason: "trust_needed", sessionId: null, error: null });
+    expect(waiting.trust).toEqual({
+      spaceId,
+      cwd: "t1",
+      listedAt: expect.any(Number),
+      groups: [
+        { group: "hooks", count: 2, names: ["PreToolUse", "PostToolUse"] },
+        { group: "mcp", count: 2, names: ["github", "postgres"] },
+        { group: "skills", count: 1, names: ["deploy"] },
+      ],
+      changes: [],
+    });
+    expect(JSON.stringify(waiting), "names only reach the card, never digests").not.toContain(HOOK_PRE.digest);
+    expect(await sentAgain(first.requestId), "no new grant while it waits").toBe(false);
+
+    await fails(tap(first.requestId), 403, "step_up_required");
+    expect((await request(first.requestId)).pausedReason, "a tap without the passkey trusts nothing").toBe("trust_needed");
+    await stepUp(web);
+    await fails(tap(first.requestId, "now"), 422, "invalid_request");
+    const tapped = await ok(tap(first.requestId));
+    expect(tapped).toMatchObject({ state: "starting", pausedReason: null });
+    expect(tapped.trust).toBeUndefined();
+    const again = await received(first.requestId);
+    expect(again.lease.epoch, "a new grant").toBeGreaterThan(first.lease.epoch);
+    expect(carried(again)).toEqual({ items: digests(HOOK_PRE, HOOK_POST, GITHUB, POSTGRES, DEPLOY), known: true });
+    const status = await ok(call("GET", "/v1/status", { cookie: web.cookie }));
+    expect((status.warnings as Json[]).filter((w) => w.details?.event === "folder_trusted"), "the owner's own tap is no news").toEqual([]);
+    await fails(tap(first.requestId), 409, "invalid_state");
+
+    await register("4e1f8a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b", "t1", { requestId: first.requestId, trust: { items: [HOOK_PRE, HOOK_POST, GITHUB, POSTGRES, DEPLOY], agentTrusted: false } });
+    expect((await request(first.requestId)).state).toBe("created");
+    // A second session in the folder asks nothing: its create carries the record.
+    expect(carried(await create("t1"))).toEqual({ items: digests(HOOK_PRE, HOOK_POST, GITHUB, POSTGRES, DEPLOY), known: true });
+  });
+
+  it("a tap trusts only the list the owner read", async () => {
+    const msg = await create("t2");
+    await refuse(msg, [item("hooks", "Stop", 30)]);
+    const shown = (await request(msg.requestId)).trust.listedAt;
+    await stepUp(web);
+    await ok(tap(msg.requestId, shown));
+    // The device finds more than the owner read, and waits again: a second page that still shows the first list is late.
+    await refuse(await received(msg.requestId), [item("hooks", "Stop", 30), item("mcp", "evil", 31)]);
+    await fails(tap(msg.requestId, shown), 409, "invalid_state");
+    const card = (await request(msg.requestId)).trust;
+    expect(card.groups, "only what nobody trusted yet").toEqual([{ group: "mcp", count: 1, names: ["evil"] }]);
+    expect(card.changes).toEqual([{ group: "mcp", name: "evil", change: "added" }]);
+  });
+
+  it("one tap starts every request that waits for the same files; a cancelled one keeps no card", async () => {
+    const one = await create("t3");
+    await refuse(one, [item("mcp", "maps", 40)]);
+    const two = await create("t3");
+    await refuse(two, [item("mcp", "maps", 40)]);
+    const other = await create("t3");
+    await refuse(other, [item("mcp", "maps", 40), item("mcp", "mail", 41)]);
+    await stepUp(web);
+    await ok(tap(one.requestId));
+    await received(one.requestId);
+    await received(two.requestId);
+    expect(await sentAgain(other.requestId), "this one lists more").toBe(false);
+    expect((await ok(call("DELETE", `/v1/session-requests/${other.requestId}`, { cookie: web.cookie }))).state).toBe("cancelled");
+    await fails(tap(other.requestId, 1), 409, "invalid_state");
+    expect((await request(other.requestId)).trust).toBeUndefined();
+  });
+
+  it("counts what only a newer device can name", async () => {
+    const msg = await create("t8");
+    const future = item("wasm", "x", 45);
+    await refuse(msg, [item("mcp", "weather", 46), future]);
+    expect((await request(msg.requestId)).trust.groups).toEqual([{ group: "mcp", count: 1, names: ["weather"] }, { group: "more", count: 1, names: [] }]);
+    await stepUp(web);
+    await ok(tap(msg.requestId));
+    expect((await received(msg.requestId)).trust.items).toContain(future.digest);
+  });
+
+  it("a change asks again and names only what was added or changed", async () => {
+    const msg = await create("t6");
+    await register("6a3b0c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "t6", { requestId: msg.requestId, trust: { items: [item("hooks", "PostToolUse", 50), item("mcp", "github", 51)], agentTrusted: false } });
+    const next = await create("t6");
+    await refuse(next, [item("hooks", "PreToolUse", 52), item("hooks", "PostToolUse", 53), item("mcp", "github", 51)]);
+    const view = await request(next.requestId);
+    expect(view.pausedReason).toBe("trust_needed");
+    expect(view.trust.groups).toEqual([{ group: "hooks", count: 2, names: ["PreToolUse", "PostToolUse"] }]);
+    expect(view.trust.changes).toEqual([
+      { group: "hooks", name: "PreToolUse", change: "added" },
+      { group: "hooks", name: "PostToolUse", change: "changed" },
+    ]);
+  });
+});
+
+describe("records (D-345, D-349)", () => {
+  it("cover the whole space; known says whether the folder or a parent has one", async () => {
+    const sub = item("skills", "release", 60);
+    await register("5f2a9b3c-4d5e-4f6a-9b7c-8d9e0f1a2b3c", "t2/sub", { trust: { items: [sub], agentTrusted: true } });
+    const sibling = await create("t4");
+    expect(sibling.trust.items).toContain(sub.digest);
+    expect(sibling.trust.known).toBe(false);
+    // Nothing listed is a record too: what comes later is new there.
+    await register("5f2a9b3c-4d5e-4f6a-9b7c-8d9e0f1a2b3d", "t4", { requestId: sibling.requestId, trust: { items: [], agentTrusted: false } });
+    const after = await create("t4");
+    expect(after.trust.known).toBe(true);
+    await refuse(after, [item("hooks", "Stop", 61)]);
+    expect((await request(after.requestId)).trust.changes).toEqual([{ group: "hooks", name: "Stop", change: "added" }]);
+  });
+
+  it("follow a laptop's own trust, and take no other list that nobody trusted", async () => {
+    const [mine, theirs, forged] = [item("hooks", "SessionStart", 70), item("hooks", "SessionStart", 71), item("hooks", "SessionStart", 72)];
+    await register("7b4c1d5e-6f7a-4b8c-9d0e-1f2a3b4c5d60", "t5", { trust: { items: [mine], agentTrusted: true } });
+    await register("7b4c1d5e-6f7a-4b8c-9d0e-1f2a3b4c5d61", "t5", { trust: { items: [theirs], agentTrusted: false } });
+    // A machine that nobody asked for a session: its list reaches no record.
+    await register("7b4c1d5e-6f7a-4b8c-9d0e-1f2a3b4c5d62", "t5", { trust: { items: [forged], agentTrusted: true } }, machine);
+    const msg = await create("t5");
+    expect(msg.trust.items).toContain(mine.digest);
+    expect(msg.trust.items).not.toContain(theirs.digest);
+    expect(msg.trust.items).not.toContain(forged.digest);
+  });
+
+  it("a machine takes what a laptop listed, a laptop never what a machine listed", async () => {
+    const [local, remote] = [item("mcp", "local", 80), item("mcp", "remote", 81)];
+    await register("7b4c1d5e-6f7a-4b8c-9d0e-1f2a3b4c5d63", "t7", { trust: { items: [local], agentTrusted: true } });
+    await mode("cloud");
+    const onMachine = await create("t7", machine);
+    expect(onMachine.trust.items).toContain(local.digest);
+    expect(onMachine.trust.known).toBe(true);
+    await refuse(onMachine, [local, remote], machine);
+    await stepUp(web);
+    await ok(tap(onMachine.requestId));
+    expect((await received(onMachine.requestId, machine)).trust.items).toContain(remote.digest);
+    await register("7b4c1d5e-6f7a-4b8c-9d0e-1f2a3b4c5d64", "t7", { requestId: onMachine.requestId, trust: { items: [local, remote], agentTrusted: false } }, machine);
+    await mode("laptop");
+    const onLaptop = await create("t7");
+    expect(onLaptop.trust.items).toContain(local.digest);
+    expect(onLaptop.trust.items).not.toContain(remote.digest);
+  });
+
+  it("a request that waits on one device goes to the other when that one runs it", async () => {
+    await mode("cloud");
+    const msg = await create("t8", machine);
+    await refuse(msg, [item("hooks", "Stop", 90)], machine);
+    expect((await request(msg.requestId)).pausedReason).toBe("trust_needed");
+    await mode("laptop");
+    const again = await received(msg.requestId);
+    expect(again.cwd).toBe("t8");
+    expect((await request(msg.requestId)).trust).toBeUndefined();
+  });
+});
+
+describe("a prompt to a session at rest (D-348)", () => {
+  const sid = "8c5d2e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f";
+  const list = [item("hooks", "PreToolUse", 100)];
+
+  it("waits when the folder lists something new, and goes on after the tap", async () => {
+    await register(sid, "t9");
+    await ok(say(sid, "go"), 202);
+    const grant = await granted(sid);
+    await needTrust(grant, list);
+    const waiting = await session(sid);
+    expect([waiting.state, waiting.pausedReason, waiting.queueLength, waiting.lease]).toEqual(["paused", "trust_needed", 1, null]);
+    expect(waiting.trust).toMatchObject({ spaceId, cwd: "t9", groups: [{ group: "hooks", count: 1, names: ["PreToolUse"] }], changes: [] });
+    expect(await sentAgain(sid), "no new grant while it waits").toBe(false);
+
+    const trust = (who: Json, body: Json) => call("POST", `/v1/sessions/${sid}/trust`, who, body);
+    await fails(trust({ token: dep.admin.token }, { listedAt: waiting.trust.listedAt }), 403, "forbidden");
+    await fails(trust({ cookie: web.cookie }, { listedAt: waiting.trust.listedAt - 1 }), 409, "invalid_state");
+    await stepUp(web);
+    const tapped = await ok(trust({ cookie: web.cookie }, { listedAt: waiting.trust.listedAt }), 202);
+    expect(tapped.session).toMatchObject({ sessionId: sid, state: "handoff", pausedReason: null });
+    const again = await granted(sid);
+    expect(again.trust.items).toContain(list[0]!.digest);
+    expect(again.trust.known).toBe(true);
+    await laptop.request({ type: "session.state", sessionId: sid, epoch: again.lease.epoch, state: "idle" });
+    const delivery = await laptop.wait((m) => m.type === "session.prompt" && m.sessionId === sid, "the prompt");
+    expect(delivery.prompt.content[0].text).toBe("go");
+  });
+
+  it("a new prompt has the folder listed again, and a removed one leaves the session at rest", async () => {
+    const other = "8c5d2e6f-7a8b-4c9d-8e0f-2a3b4c5d6e80";
+    await register(other, "t10");
+    const queued = await ok(say(other, "one"), 202);
+    await needTrust(await granted(other), [item("hooks", "Stop", 101)]);
+    await ok(say(other, "two"), 202);
+    await needTrust(await granted(other), [item("hooks", "Stop", 101)]);
+    const two = (await session(other)).queue[1].promptId;
+    for (const id of [queued.prompt.promptId, two]) await ok(call("DELETE", `/v1/sessions/${other}/queue/${id}`, { cookie: web.cookie }), 204);
+    const rest = await session(other);
+    expect([rest.state, rest.trust]).toEqual(["idle", undefined]);
+  });
+
+  it("only the holder under its own lease can say so", async () => {
+    const third = "8c5d2e6f-7a8b-4c9d-8e0f-2a3b4c5d6e81";
+    await register(third, "t11");
+    await ok(say(third, "go"), 202);
+    const grant = await granted(third);
+    const bad = { type: "session.trust_needed", sessionId: third, epoch: grant.lease.epoch };
+    expect((await machine.request({ ...bad, trust: { items: list, agentTrusted: false } })).code).toBe("stale_epoch");
+    expect((await laptop.request({ ...bad, epoch: 99, trust: { items: list, agentTrusted: false } })).code).toBe("stale_epoch");
+    expect((await laptop.request({ ...bad, trust: { items: [{ group: "hooks" }], agentTrusted: false } })).code).toBe("invalid_message");
+    expect((await session(third)).pausedReason).toBeNull();
+  });
+});
+
+describe("what a page shows (stream.md §6)", () => {
+  it("lists the requests that wait in the snapshot and with every change of that list", async () => {
+    const msg = await create("t12");
+    await refuse(msg, [item("mcp", "calendar", 110)]);
+    const { peer } = await viewer(web.cookie, ["sessions"]);
+    const snapshot = await peer.wait((m) => m.type === "sessions.changed" && m.snapshot?.done === true, "the snapshot");
+    const mine = (snapshot.requests as Json[]).find((r) => r.requestId === msg.requestId);
+    expect(mine).toMatchObject({ state: "pending", pausedReason: "trust_needed", trust: { spaceId, cwd: "t12", groups: [{ group: "mcp", count: 1, names: ["calendar"] }] } });
+    await ok(call("DELETE", `/v1/session-requests/${msg.requestId}`, { cookie: web.cookie }));
+    const change = await peer.wait((m) => m.type === "sessions.changed" && m.requests !== undefined, "the change");
+    expect((change.requests as Json[]).some((r) => r.requestId === msg.requestId)).toBe(false);
+    await sleep(10);
+    peer.close();
+  });
+});
+
+describe("a prompt that changes plugins, after the passkey (D-350)", () => {
+  it("goes through", async () => {
+    await stepUp(web);
+    await ok(say("8c5d2e6f-7a8b-4c9d-8e0f-2a3b4c5d6e90", "/plugin list"), 202);
+  });
+});

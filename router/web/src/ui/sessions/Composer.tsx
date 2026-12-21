@@ -3,6 +3,7 @@ import { ArrowUp, Square, X } from "lucide-react";
 import { D, type QueuedPrompt, type SessionDetail } from "../../contract.ts";
 import { describeError, isApiError } from "../../api/errors.ts";
 import { sessionsApi } from "../../api/routes.ts";
+import { withStepUp } from "../../auth/stepUp.ts";
 import { idempotencyKey } from "../../lib/ulid.ts";
 import { promptBytes, promptPreview, promptProblem, textPrompt } from "../../state/prompt.ts";
 import { app, toast } from "../../state/app.ts";
@@ -94,10 +95,12 @@ export function Composer({ sessionId, detail, onStop }: { sessionId: string; det
       return;
     }
     if (!keyRef.current || keyRef.current.text !== text) keyRef.current = { text, key: idempotencyKey() };
+    const { key } = keyRef.current;
     setBusy(true);
     setProblem(null);
     try {
-      const res = await sessionsApi.prompt(sessionId, keyRef.current.key, textPrompt(text));
+      // Only a prompt that changes plugins needs the passkey (files-api.md §10.6).
+      const res = await withStepUp(() => sessionsApi.prompt(sessionId, key, textPrompt(text)), { reason: "Change Claude's plugins", precheck: false });
       keyRef.current = null;
       setText("");
       requestAnimationFrame(resize);

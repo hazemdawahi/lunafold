@@ -1,0 +1,31 @@
+{
+  "v": 1,
+  "type": "session.create",
+  "id": "r-000053",
+  "ts": 1797431412000,
+  "requestId": "req_01m9zm4gyv9t3s6w2k0q8hn5c1",
+  "agent": "claude",
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "projects/app",
+  "agentModeId": "default",
+  "lease": {
+    "sessionId": "req_01m9zm4gyv9t3s6w2k0q8hn5c1",
+    "holderDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "epoch": 2,
+    "kind": "acp",
+    "status": "granted",
+    "grantedAt": 1797431412000,
+    "expiresAt": 1797431472000
+  },
+  "prompt": null,
+  "trust": {
+    "items": [
+      "d466b24526b344e516ce6d979b187fffa89b031ca146046ed83e6ebeaaabd32b",
+      "70d11feb665efb2b15b1332c56b6b20b75d9e60c42bd96ad3fd4ea9054c7919a",
+      "520659dec4a882933422d8ca587ed5824210b59458a1e20cb32a7f73b3544617",
+      "a07f61eed2257b9651aa9ec36acf15946b6d418e127cf9ea4a64689b20be0e32",
+      "a589b795783099dae9da5d5c633ef87684e45d2ac15b252ab4303e854908a914"
+    ],
+    "known": true
+  }
+}

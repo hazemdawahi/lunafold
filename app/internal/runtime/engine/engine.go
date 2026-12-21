@@ -83,7 +83,8 @@ type Deps struct {
 	// SpaceCheck refuses a grant whose space this device cannot hold before anything is
 	// materialized (machine: SpaceTooLarge); nil accepts every space.
 	SpaceCheck func(spaceID string) error
-	// RemoteModes are the agent modes a laptop accepts from the web (nil: no check).
+	// RemoteModes are the agent modes this device accepts from the web (nil: DefaultRemoteSessionModes, a
+	// machine's list; modeAllowed).
 	RemoteModes []string
 	// Settings returns the deployment settings (welcome, settings.changed).
 	Settings func() contract.Settings
@@ -131,6 +132,12 @@ type Engine struct {
 
 	// starting are the session.create requests that read their folder and have not registered yet (startIn).
 	starting map[string]*createStart
+
+	// ownRules are the digests of allow rules the owner's answers wrote (trust.go); nil until first read.
+	ownRules []string
+	// lists are the lists of the folders this laptop's agent trusts, read again from listsDue on (attachLists).
+	lists    map[folder]*contract.FolderTrust
+	listsDue time.Time
 }
 
 // New wires the router handlers; call Run to start the loops.

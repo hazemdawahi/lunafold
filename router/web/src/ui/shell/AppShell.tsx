@@ -84,6 +84,8 @@ function PlainNav({ layout, active }: { layout: Layout; active: string | null })
   );
 }
 
+const closeAsked = () => app.set({ openRequest: null });
+
 /** Runs once the browser has nothing to do, or soon after where it cannot say (Safari). */
 function whenIdle(run: () => void): () => void {
   if (typeof window.requestIdleCallback === "function") {
@@ -135,9 +137,15 @@ export function AppShell({ screens = appScreens }: { screens?: Screens }) {
   const [creating, setCreating] = useState(false);
   const newSession = useCallback(() => setCreating(true), []);
   const closeNewSession = useCallback(() => setCreating(false), []);
+  // The question of a request that waits for its folder's trust (state/app.ts), from the list or by itself, does too.
+  const asked = useStore(app, (s) => s.openRequest);
   useEffect(() => {
-    window.addEventListener("hashchange", closeNewSession);
-    return () => window.removeEventListener("hashchange", closeNewSession);
+    const close = () => {
+      closeNewSession();
+      closeAsked();
+    };
+    window.addEventListener("hashchange", close);
+    return () => window.removeEventListener("hashchange", close);
   }, [closeNewSession]);
 
   const { warm } = screens;
@@ -165,6 +173,7 @@ export function AppShell({ screens = appScreens }: { screens?: Screens }) {
       </div>
       {open ? <DocLayer key="doc" open={open} mode={docMode} banner={<ConnBanner />} /> : null}
       {creating ? <NewSessionSheet key="new-session" onClose={closeNewSession} /> : null}
+      {asked ? <NewSessionSheet key={asked.requestId} asked={asked} onClose={closeAsked} /> : null}
     </div>
   );
 }

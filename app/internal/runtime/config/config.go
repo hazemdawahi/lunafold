@@ -161,12 +161,19 @@ func hasULID(s, prefix string) bool {
 	return strings.HasPrefix(s, prefix) && contract.IsULID(strings.TrimPrefix(s, prefix))
 }
 
-// RemoteModes returns remoteSessionModes or the default.
+// RemoteModes returns remoteSessionModes or the default. The modes of NeverRemoteSessionModes are left out and
+// DefaultSessionMode is always on it, with no warning: a list like ["auto"] leaves ["default"] (config.md §1, D-342).
 func RemoteModes(c contract.LaptopConfig) []string {
-	if len(c.RemoteSessionModes) > 0 {
-		return c.RemoteSessionModes
+	if len(c.RemoteSessionModes) == 0 {
+		return contract.DefaultRemoteSessionModes
 	}
-	return contract.DefaultRemoteSessionModes
+	out := []string{contract.DefaultSessionMode}
+	for _, m := range c.RemoteSessionModes {
+		if !slices.Contains(out, m) && !slices.Contains(contract.NeverRemoteSessionModes, m) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // ClaudeConfigDir returns agents.claude.configDir, else CLAUDE_CONFIG_DIR, else ~/.claude.

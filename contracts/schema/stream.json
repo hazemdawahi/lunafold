@@ -12,7 +12,7 @@
     { "$ref": "#/$defs/SessionRegisterMsg" }, { "$ref": "#/$defs/SessionStateMsg" },
     { "$ref": "#/$defs/SessionEventsMsg" }, { "$ref": "#/$defs/SessionEphemeralMsg" }, { "$ref": "#/$defs/SessionCreateMsg" },
     { "$ref": "#/$defs/SessionCreateFailedMsg" }, { "$ref": "#/$defs/SessionPromptMsg" }, { "$ref": "#/$defs/SessionCancelMsg" },
-    { "$ref": "#/$defs/SessionSetModeMsg" },
+    { "$ref": "#/$defs/SessionSetModeMsg" }, { "$ref": "#/$defs/SessionTrustNeededMsg" }, { "$ref": "#/$defs/SessionTrustNeededResult" },
     { "$ref": "#/$defs/SessionPermissionResponseMsg" }, { "$ref": "#/$defs/SessionElicitationResponseMsg" },
     { "$ref": "#/$defs/SessionUploadRequestMsg" }, { "$ref": "#/$defs/DeviceDrainMsg" }, { "$ref": "#/$defs/GuardResolvedMsg" },
     { "$ref": "#/$defs/LockChangedMsg" },
@@ -74,7 +74,7 @@
 
     "SessionState": { "enum": ["idle", "running", "awaiting_permission", "handoff", "paused", "error"] },
     "HolderState": { "enum": ["idle", "running", "awaiting_permission"] },
-    "PausedReason": { "enum": ["laptop_away", "machine_not_configured", "machine_start_failed", "machine_offline", "agent_auth_missing", "state_unavailable", "open_in_stale_terminal", "space_too_large", "agent_auth_failed", "input_timeout", "budget_exceeded"] },
+    "PausedReason": { "enum": ["laptop_away", "machine_not_configured", "machine_start_failed", "machine_offline", "agent_auth_missing", "state_unavailable", "open_in_stale_terminal", "space_too_large", "agent_auth_failed", "input_timeout", "budget_exceeded", "trust_needed"] },
     "ErrorReason": { "enum": ["resume_failed", "session_not_found", "sync_timeout", "agent_start_failed", "agent_crashed", "install_failed", "create_failed", "internal"] },
     "Where": { "enum": ["laptop", "cloud", "none"] },
     "RunnerKind": { "enum": ["tui", "acp"] },
@@ -301,7 +301,8 @@
         "currentTurn": { "anyOf": [ { "$ref": "#/$defs/CurrentTurn" }, { "type": "null" } ] },
         "agentModes": { "anyOf": [ { "$ref": "#/$defs/AcpSessionModeState" }, { "type": "null" } ] },
         "availableCommands": { "anyOf": [ { "type": "array", "items": { "$ref": "#/$defs/AcpAvailableCommand" } }, { "type": "null" } ] },
-        "configOptions": { "anyOf": [ { "type": "array", "items": { "$ref": "#/$defs/AcpSessionConfigOption" } }, { "type": "null" } ] }
+        "configOptions": { "anyOf": [ { "type": "array", "items": { "$ref": "#/$defs/AcpSessionConfigOption" } }, { "type": "null" } ] },
+        "trust": { "$ref": "files-api.json#/$defs/TrustCard", "description": "set while the session waits for the owner to trust its folder (pausedReason trust_needed, agents.md §3.9)" }
       },
       "unevaluatedProperties": false
     },
@@ -338,7 +339,40 @@
         "attached": { "anyOf": [ { "$ref": "#/$defs/RegistrationAttached" }, { "type": "null" } ] },
         "stateSync": { "$ref": "#/$defs/StateSync" },
         "stateBytes": { "type": ["integer", "null"], "minimum": 0 },
-        "requestId": { "anyOf": [ { "$ref": "common.json#/$defs/SessionRequestId" }, { "type": "null" } ] }
+        "requestId": { "anyOf": [ { "$ref": "common.json#/$defs/SessionRequestId" }, { "type": "null" } ] },
+        "trust": { "$ref": "#/$defs/FolderTrust", "description": "agents.md §3.9: what the folder's own files can run: the list a session.create started with (an empty one too), and on a laptop the list of a folder the agent itself trusts there" }
+      },
+      "unevaluatedProperties": false
+    },
+    "TrustGroup": {
+      "description": "agents.md §3.9: hooks (a hook handler, named by its event), mcp (a .mcp.json server), helpers (a helper command such as apiKeyHelper), env (an env key, never its value), skills (a skill or command with hooks or allowed-tools), agents (a subagent with hooks, mcpServers or a permissionMode that does not ask), plugins, approvals (an allow rule named by its tool, an additional folder, a sandbox that skips questions, or autoMemoryDirectory), more (the items past trustItemsMax, named by their count)",
+      "enum": ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "more"]
+    },
+    "TrustItem": {
+      "type": "object",
+      "required": ["group", "name", "digest"],
+      "properties": {
+        "group": { "$ref": "#/$defs/TrustGroup" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "at most trustNameMaxChars characters" },
+        "digest": { "$ref": "common.json#/$defs/Sha256", "description": "SHA-256 of [group, folder, name, value] as JSON with sorted keys; folder: the one that holds the file, relative to the space's folder" }
+      },
+      "unevaluatedProperties": false
+    },
+    "FolderTrust": {
+      "type": "object",
+      "required": ["items", "agentTrusted"],
+      "properties": {
+        "items": { "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/TrustItem" }, "description": "at most trustItemsMax" },
+        "agentTrusted": { "type": "boolean", "description": "the agent itself trusts the folder on this device (Claude: projects[<key>].hasTrustDialogAccepted)" }
+      },
+      "unevaluatedProperties": false
+    },
+    "TrustGrant": {
+      "type": "object",
+      "required": ["items", "known"],
+      "properties": {
+        "items": { "type": "array", "maxItems": 4096, "items": { "$ref": "common.json#/$defs/Sha256" }, "description": "the digests trusted anywhere in the space, at most trustGrantItemsMax; for a laptop only those from lists of laptops" },
+        "known": { "type": "boolean", "description": "the router holds a record of the session's folder or a parent" }
       },
       "unevaluatedProperties": false
     },
@@ -486,7 +520,8 @@
         "reason": { "$ref": "#/$defs/GrantReason" },
         "resumeFrom": { "anyOf": [ { "$ref": "#/$defs/ResumeFrom" }, { "type": "null" } ] },
         "continuation": { "anyOf": [ { "$ref": "#/$defs/Continuation" }, { "type": "null" } ] },
-        "session": { "$ref": "#/$defs/SessionSummary" }
+        "session": { "$ref": "#/$defs/SessionSummary" },
+        "trust": { "$ref": "#/$defs/TrustGrant", "description": "absent when the router holds no record for the device (agents.md §3.9)" }
       },
       "unevaluatedProperties": false
     },
@@ -592,13 +627,25 @@
         "cwd": { "$ref": "common.json#/$defs/RelPathOrRoot" },
         "agentModeId": { "type": ["string", "null"] },
         "lease": { "$ref": "#/$defs/Lease" },
-        "prompt": { "anyOf": [ { "$ref": "#/$defs/QueuedPrompt" }, { "type": "null" } ] }
+        "prompt": { "anyOf": [ { "$ref": "#/$defs/QueuedPrompt" }, { "type": "null" } ] },
+        "trust": { "$ref": "#/$defs/TrustGrant", "description": "absent when the router holds no record for the device (agents.md §3.9)" }
       },
       "unevaluatedProperties": false
     },
     "SessionCreateFailedMsg": {
       "$ref": "#/$defs/Envelope", "required": ["id", "requestId", "error"],
       "properties": { "type": { "const": "session.create_failed" }, "requestId": { "$ref": "common.json#/$defs/SessionRequestId" }, "error": { "$ref": "common.json#/$defs/ErrorBody" } },
+      "unevaluatedProperties": false
+    },
+    "SessionTrustNeededMsg": {
+      "description": "agents.md §3.9 (D-348): the holder did not start the agent of a granted session, whose folder lists commands that the grant's trust does not cover",
+      "$ref": "#/$defs/Envelope", "required": ["id", "sessionId", "epoch", "trust"],
+      "properties": {
+        "type": { "const": "session.trust_needed" },
+        "sessionId": { "$ref": "common.json#/$defs/SessionId" },
+        "epoch": { "type": "integer", "minimum": 1 },
+        "trust": { "$ref": "#/$defs/FolderTrust" }
+      },
       "unevaluatedProperties": false
     },
     "SessionPromptMsg": {
@@ -697,6 +744,7 @@
     "LeaseRenewResult": { "type": "object", "required": ["leases"], "properties": { "leases": { "type": "array", "items": { "$ref": "#/$defs/LeaseRenewal" } } }, "unevaluatedProperties": false },
     "LeaseReleaseResult": { "description": "ack result of lease.release: {} for a release of the current epoch, {stale: true} for a release of an older epoch (nothing changed); a client treats a missing result as {}", "type": "object", "properties": { "stale": { "const": true } }, "unevaluatedProperties": false },
     "SessionRegisterResult": { "type": "object", "required": ["sessionId", "created"], "properties": { "sessionId": { "$ref": "common.json#/$defs/SessionId" }, "created": { "type": "boolean" } }, "unevaluatedProperties": false },
+    "SessionTrustNeededResult": { "description": "ack result of session.trust_needed; a router older than the message acks it with none, and the holder then sends session.error", "type": "object", "required": ["paused"], "properties": { "paused": { "type": "boolean" } }, "unevaluatedProperties": false },
     "SessionEventsResult": {
       "type": "object", "required": ["seqs", "lastSeq"],
       "properties": { "seqs": { "type": "array", "items": { "type": "integer", "minimum": 1 } }, "lastSeq": { "$ref": "common.json#/$defs/Seq" } },
@@ -749,7 +797,8 @@
         "type": { "const": "sessions.changed" }, "id": false,
         "sessions": { "type": "array", "items": { "$ref": "#/$defs/SessionSummary" } },
         "removed": { "type": "array", "items": { "$ref": "common.json#/$defs/SessionId" } },
-        "snapshot": { "$ref": "#/$defs/ReplayInfo", "description": "present only on the snapshot pages sent after subscribe {topics: [sessions]}; done: true on the last page. A client drops the sessions it holds that no page of a completed snapshot listed. Absent on live changes" }
+        "snapshot": { "$ref": "#/$defs/ReplayInfo", "description": "present only on the snapshot pages sent after subscribe {topics: [sessions]}; done: true on the last page. A client drops the sessions it holds that no page of a completed snapshot listed. Absent on live changes" },
+        "requests": { "type": "array", "items": { "$ref": "files-api.json#/$defs/SessionRequest" }, "description": "every session request that waits for the owner to trust its folder (pausedReason trust_needed): on the last snapshot page, and whenever the list changed; absent, it did not" }
       },
       "unevaluatedProperties": false
     },

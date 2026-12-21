@@ -81,6 +81,7 @@ type Client struct {
 	writeTimeout time.Duration
 	stuck        chan struct{} // closed when a write made no progress for writeTimeout
 	stuckOnce    sync.Once
+	sessionMeta  json.RawMessage // WithSessionMeta
 
 	mu       sync.Mutex
 	nextID   int64
@@ -107,6 +108,12 @@ func WithWriteTimeout(d time.Duration) Option {
 			c.writeTimeout = d
 		}
 	}
+}
+
+// WithSessionMeta puts meta, the agent's own (AgentAdapter.SessionMeta), on every session/new and session/resume as
+// `_meta`; nil sends none.
+func WithSessionMeta(meta json.RawMessage) Option {
+	return func(c *Client) { c.sessionMeta = meta }
 }
 
 // runningPrompt is a session/prompt written to the agent that has not returned yet (key: session id).
@@ -477,11 +484,12 @@ type sessionParams struct {
 	SessionID  string            `json:"sessionId,omitempty"`
 	Cwd        string            `json:"cwd"`
 	McpServers []json.RawMessage `json:"mcpServers"`
+	Meta       json.RawMessage   `json:"_meta,omitempty"`
 }
 
-// NewSession is session/new {cwd, mcpServers: []}.
+// NewSession is session/new {cwd, mcpServers: [], _meta} (WithSessionMeta).
 func (c *Client) NewSession(ctx context.Context, cwd string) (string, json.RawMessage, error) {
-	res, err := c.call(ctx, methodSessionNew, sessionParams{Cwd: cwd, McpServers: []json.RawMessage{}})
+	res, err := c.call(ctx, methodSessionNew, sessionParams{Cwd: cwd, McpServers: []json.RawMessage{}, Meta: c.sessionMeta})
 	if err != nil {
 		return "", nil, err
 	}
@@ -494,9 +502,9 @@ func (c *Client) NewSession(ctx context.Context, cwd string) (string, json.RawMe
 	return out.SessionID, res, nil
 }
 
-// ResumeSession is session/resume {sessionId, cwd, mcpServers: []}.
+// ResumeSession is session/resume {sessionId, cwd, mcpServers: [], _meta} (WithSessionMeta).
 func (c *Client) ResumeSession(ctx context.Context, sessionID, cwd string) (json.RawMessage, error) {
-	return c.call(ctx, methodSessionResume, sessionParams{SessionID: sessionID, Cwd: cwd, McpServers: []json.RawMessage{}})
+	return c.call(ctx, methodSessionResume, sessionParams{SessionID: sessionID, Cwd: cwd, McpServers: []json.RawMessage{}, Meta: c.sessionMeta})
 }
 
 // Prompt runs one turn. If ctx ends first, session/cancel is sent (unless Cancel already sent one

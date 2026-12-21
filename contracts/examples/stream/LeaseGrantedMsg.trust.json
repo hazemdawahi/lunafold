@@ -1,0 +1,74 @@
+{
+  "v": 1,
+  "type": "lease.granted",
+  "id": "r-000061",
+  "ts": 1797431505000,
+  "lease": {
+    "sessionId": "7d2e9f4a-1b6c-4d8e-9f0a-3c5b7d9e1f2a",
+    "holderDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "epoch": 3,
+    "kind": "acp",
+    "status": "granted",
+    "grantedAt": 1797431505000,
+    "expiresAt": 1797431565000
+  },
+  "reason": "handoff",
+  "resumeFrom": {
+    "agentSeq": 131,
+    "spaceSeqs": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 47 },
+    "transcript": {
+      "version": 131,
+      "size": 18230,
+      "contentId": "6b54fbb858a08793ddeff54af22176870ded88a5dad3263d47437c3d1bf79b92"
+    }
+  },
+  "continuation": null,
+  "session": {
+    "sessionId": "7d2e9f4a-1b6c-4d8e-9f0a-3c5b7d9e1f2a",
+    "agent": "claude",
+    "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+    "cwd": "projects/app",
+    "title": "Tidy the deploy script",
+    "state": "handoff",
+    "pausedReason": null,
+    "errorReason": null,
+    "where": "cloud",
+    "kind": "acp",
+    "runnerDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "lease": {
+      "sessionId": "7d2e9f4a-1b6c-4d8e-9f0a-3c5b7d9e1f2a",
+      "holderDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+      "epoch": 3,
+      "kind": "acp",
+      "status": "granted",
+      "grantedAt": 1797431505000,
+      "expiresAt": 1797431565000
+    },
+    "epoch": 3,
+    "lastHolderDeviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "attached": null,
+    "queueLength": 1,
+    "pendingInputs": 0,
+    "lastSeq": 40,
+    "stateSync": "full",
+    "stateBytes": 18230,
+    "pinned": false,
+    "archived": false,
+    "createdAt": 1797431413000,
+    "updatedAt": 1797431505000,
+    "lastActivityAt": 1797431500000,
+    "createdFrom": null,
+    "usage": null,
+    "agentModeId": "default"
+  },
+  "trust": {
+    "items": [
+      "d466b24526b344e516ce6d979b187fffa89b031ca146046ed83e6ebeaaabd32b",
+      "70d11feb665efb2b15b1332c56b6b20b75d9e60c42bd96ad3fd4ea9054c7919a",
+      "520659dec4a882933422d8ca587ed5824210b59458a1e20cb32a7f73b3544617",
+      "a07f61eed2257b9651aa9ec36acf15946b6d418e127cf9ea4a64689b20be0e32",
+      "a589b795783099dae9da5d5c633ef87684e45d2ac15b252ab4303e854908a914"
+    ],
+    "known": true
+  }
+}

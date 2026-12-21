@@ -14,6 +14,10 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import {
   ACP_SCHEMA_FILE,
+  ASK_FIRST_AGENT_MODES,
+  DEFAULT_REMOTE_SESSION_MODES,
+  DEFAULT_SESSION_MODE,
+  NEVER_REMOTE_SESSION_MODES,
   isNeverSynced,
   isProtected,
   PATH_RULES,
@@ -24,6 +28,7 @@ import {
   FREE_PLAN_DEFAULTS,
   MESSAGE_TYPES,
   SCHEMA_BASE,
+  TRUST_GROUPS,
   WARNING_CODES,
 } from "../src/index.ts";
 
@@ -175,6 +180,7 @@ describe("names", () => {
     expect(Object.keys(ERROR_CODES).sort()).toEqual([...common.$defs.ErrorCode.enum].sort());
     expect([...WARNING_CODES].sort()).toEqual([...common.$defs.WarningCode.enum].sort());
     expect([...EVENT_TYPES].sort()).toEqual([...stream.$defs.EventType.enum].sort());
+    expect([...TRUST_GROUPS]).toEqual([...stream.$defs.TrustGroup.enum]);
     const config = schemaFiles.find((f) => f.stem === "config")!.schema;
     expect(Object.keys(capsFor("free")).sort()).toEqual(Object.keys(config.$defs.Caps.properties).sort());
     expect(Object.keys(DEFAULTS)).toEqual(expect.arrayContaining(Object.keys(capsFor("paid")).filter((k) => k !== "plan")));
@@ -198,6 +204,19 @@ describe("names", () => {
     expect(Object.keys(want).length).toBeGreaterThan(100);
     expect(DEFAULTS).toEqual(want);
     expect(FREE_PLAN_DEFAULTS).toEqual(free);
+  });
+
+  // D-342 (from design rule D-486, 5.3 point 10); app/internal/contract TestSessionModesAsk checks Go against these.
+  it("the default session mode asks and is on the list; no list or default holds a mode where a model or nothing answers", () => {
+    const remote: readonly string[] = DEFAULT_REMOTE_SESSION_MODES;
+    const asksFirst: readonly string[] = ASK_FIRST_AGENT_MODES;
+    expect(remote).toContain(DEFAULT_SESSION_MODE);
+    expect(asksFirst).toContain(DEFAULT_SESSION_MODE);
+    for (const m of NEVER_REMOTE_SESSION_MODES) {
+      expect(m).not.toBe(DEFAULT_SESSION_MODE);
+      expect(remote).not.toContain(m);
+      expect(asksFirst).not.toContain(m);
+    }
   });
 });
 

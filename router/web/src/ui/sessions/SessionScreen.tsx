@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Cloud, Ellipsis, Laptop } from "lucide-react";
-import { MODE_NOT_CHANGED_TITLE, type ElicitationRequestedData, type PermissionRequestedData, type SessionDetail, type SessionSummary } from "../../contract.ts";
+import { MODE_NOT_CHANGED_TITLE, type ElicitationRequestedData, type PermissionRequestedData, type SessionDetail, type SessionSummary, type TrustCard } from "../../contract.ts";
+import { sessionsApi } from "../../api/routes.ts";
 import { LinkResolver } from "../../render/Markdown.tsx";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { app } from "../../state/app.ts";
@@ -9,6 +10,7 @@ import { docParam, docRefOf } from "../../state/docLinks.ts";
 import { openSession } from "../../state/sessionDeps.ts";
 import { canRetry, errorText, pausedText, sessionTitle } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
+import { trustText, trustTitle } from "../../state/trustCard.ts";
 import { workingNow } from "../../state/working.ts";
 import { useSpaces } from "../hooks.ts";
 import { ActionButton, Spinner } from "../kit.tsx";
@@ -21,6 +23,7 @@ import { ModePicker } from "./ModePicker.tsx";
 import { PermissionCard } from "./PermissionCard.tsx";
 import { cancelTurn, isTurnRunning, retrySession, SessionMenu, switchNow, switchToLaptop } from "./SessionActions.tsx";
 import { SessionChip } from "./SessionChip.tsx";
+import { TrustButton } from "./TrustButton.tsx";
 import { WorkingLine } from "./WorkingLine.tsx";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -40,6 +43,26 @@ function Banner({ tone, role, children, actions }: { tone: keyof typeof BANNER_T
       <div className="min-w-0">{children}</div>
       {actions ? <div className="flex shrink-0 flex-wrap gap-2">{actions}</div> : null}
     </div>
+  );
+}
+
+/**
+ * D-348: the prompt waits for the owner to trust the folder. It stands at the end of the chat, as a question of the agent
+ * does. After the tap, or when another screen was first, the router sends the session again.
+ */
+function TrustQuestion({ sessionId, card }: { sessionId: string; card: TrustCard }) {
+  const spaces = useSpaces();
+  return (
+    <Banner
+      tone="warn"
+      role="status"
+      actions={<TrustButton size="sm" className="min-h-9 rounded-full" card={card} trust={(listedAt) => sessionsApi.trustSession(sessionId, listedAt)} reload={() => undefined} />}
+    >
+      <strong className="font-semibold">
+        <RemoteText text={trustTitle(card, spaces)} />
+      </strong>{" "}
+      <RemoteText text={trustText(card)} />
+    </Banner>
   );
 }
 
@@ -155,6 +178,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   const view = useStore(controller.store, (s) => s);
   const summary = useStore(app, (s) => s.sessions[sessionId] ?? null);
   const session: SessionSummary | null = view.detail ?? summary;
+  const trust = view.detail?.trust;
   const spaces = useSpaces();
   const [menu, setMenu] = useState(false);
   const working = workingNow(session, view.blocks, view.activity, view.terminalLines);
@@ -191,7 +215,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
     } else if (stick.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [view.blocks, view.detail?.permissions?.length, view.detail?.elicitations?.length, working?.kind]);
+  }, [view.blocks, view.detail?.permissions?.length, view.detail?.elicitations?.length, trust?.listedAt, working?.kind]);
 
   // The room for the messages changes without a new message too: the keyboard opens, the prompt box grows, a file
   // opens beside the chat. A chat that showed its newest message keeps showing it.
@@ -280,7 +304,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
               </Button>
             </div>
           ) : null}
-          {session ? <StateBanner s={session} /> : null}
+          {session && !trust ? <StateBanner s={session} /> : null}
           {view.phase === "loading" ? (
             <Hint>
               <Spinner />
@@ -300,6 +324,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
               ) : null}
             </div>
           </LinkResolver.Provider>
+          {trust ? <TrustQuestion sessionId={sessionId} card={trust} /> : null}
           <WorkingLine working={working} />
         </div>
       </div>

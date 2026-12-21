@@ -257,6 +257,15 @@ export const DEFAULTS = {
   claudeCodeMinVersion: "2.1.327",
   acpProtocolVersion: 1,
   claudeAgentAcpVersion: "0.118.1",
+  setModeWaitMs: 30000,
+  agentFollowUpMs: 5000,
+  trustItemsMax: 256,
+  trustNameMaxChars: 64,
+  trustNamesShown: 2,
+  trustFileMaxBytes: 1048576,
+  trustTreeMaxEntries: 10000,
+  trustGrantItemsMax: 4096,
+  trustListMaxPercent: 1,
   workerRequestBodyMaxBytes: 100000000,
   workerCpuMs: 60000,
   workerSubrequests: 50000,
@@ -422,6 +431,7 @@ export const ERROR_CODES = {
   agent_auth_missing: { status: null, retryable: false },
   agent_auth_failed: { status: null, retryable: false },
   mode_not_allowed: { status: null, retryable: false },
+  trust_required: { status: null, retryable: false },
   invalid_message: { status: null, retryable: false },
   not_lease_holder: { status: null, retryable: false },
   replay_too_large: { status: null, retryable: false },
@@ -1201,8 +1211,12 @@ export interface LocalSpace {
   /** Project-file globs this laptop syncs despite the never-synced list (state.md §10.3); laptop-local. */
   neverSyncOverrides?: string[];
 }
-/** Default of `LaptopConfig.remoteSessionModes`. */
+/** Default of `LaptopConfig.remoteSessionModes`, and a machine's list (modes.md §6, D-342). */
 export const DEFAULT_REMOTE_SESSION_MODES = ["default", "acceptEdits", "plan"] as const;
+/** Mode of a session the web starts with none: the agent asks before it edits a file or runs a command (D-341). */
+export const DEFAULT_SESSION_MODE = "default";
+/** Modes in which a model or nothing answers a permission question: on no list, and refused from the web (D-342). */
+export const NEVER_REMOTE_SESSION_MODES = ["auto", "bypassPermissions", "dontAsk"] as const;
 export interface ClaudeAgentConfig {
   enabled: boolean;
   executable?: AbsPath | null;
@@ -1234,7 +1248,10 @@ export interface LaptopConfig {
   logLevel?: LogLevel;
   hooks?: HooksConfig;
   overrides?: Overrides;
-  /** Agent modes remotely started or switched sessions may use here (config.md §1); default DEFAULT_REMOTE_SESSION_MODES. */
+  /**
+   * Agent modes remotely started or switched sessions may use here (config.md §1); default DEFAULT_REMOTE_SESSION_MODES.
+   * DEFAULT_SESSION_MODE is always taken, and a mode of NEVER_REMOTE_SESSION_MODES never (D-342).
+   */
   remoteSessionModes?: string[];
 }
 export type SyncState = "idle" | "syncing" | "paused" | "paused_root_missing" | "guard_pending" | "error";
@@ -1387,7 +1404,8 @@ export type PausedReason =
   | "space_too_large"
   | "agent_auth_failed"
   | "input_timeout"
-  | "budget_exceeded";
+  | "budget_exceeded"
+  | "trust_needed";
 export type ErrorReason =
   | "resume_failed"
   | "session_not_found"
@@ -1576,6 +1594,8 @@ export interface SessionDetail extends SessionSummary {
   agentModes: AcpSessionModeState | null;
   availableCommands: AcpAvailableCommand[] | null;
   configOptions: AcpSessionConfigOption[] | null;
+  /** Set while the session waits for the owner to trust its folder (`pausedReason: trust_needed`, agents.md §3.9, D-348). */
+  trust?: TrustCard;
 }
 /** Field omitted = unchanged; null = cleared. */
 export interface SessionSnapshot {
@@ -1603,7 +1623,39 @@ export interface SessionRegistration {
   stateSync: StateSync;
   stateBytes: Bytes | null;
   requestId?: SessionRequestId | null;
+  /**
+   * What the folder's own files can run (agents.md §3.9): the list a session.create started with, an empty one too, and
+   * on a laptop the list of a folder the agent itself trusts there (D-345).
+   */
+  trust?: FolderTrust;
 }
+/** Folder trust (agents.md §3.9, D-344): the kinds of thing a session folder's own files can make the agent run. */
+export const TRUST_GROUPS = ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "more"] as const;
+export type TrustGroup = (typeof TRUST_GROUPS)[number];
+/** One thing in a session folder's files that can run a command or reach a server; the name is a key or an event, never a value. */
+export interface TrustItem {
+  group: TrustGroup;
+  /** At most `trustNameMaxChars` characters. */
+  name: string;
+  /** SHA-256 of [group, folder, name, value] as JSON with sorted keys; the folder that holds the file, in the space. */
+  digest: Sha256;
+}
+/** What a device lists for a session folder: `session.create_failed {trust_required}` details, `session.trust_needed`, a registration. */
+export interface FolderTrust {
+  /** At most `trustItemsMax`. */
+  items: TrustItem[];
+  /** The agent itself trusts the folder on that device. */
+  agentTrusted: boolean;
+}
+/** What the router's records hold for a device: `session.create` and `lease.granted` trust. */
+export interface TrustGrant {
+  /** The digests trusted anywhere in the space, at most `trustGrantItemsMax`; for a laptop only those from lists of laptops. */
+  items: Sha256[];
+  /** The router holds a record of the session's folder or a parent. */
+  known: boolean;
+}
+/** Title of the canonical notice a holder sends when a reply it continues runs commands of its folder that nobody trusted there. */
+export const TRUST_NOTICE_TITLE = "New in this folder";
 export interface NamespaceSyncStatus {
   namespace: NamespaceId;
   appliedSeq: Seq;
@@ -1716,6 +1768,11 @@ export type LeaseGrantedMsg = Acked<"lease.granted"> & {
   resumeFrom: ResumeFrom | null;
   continuation: Continuation | null;
   session: SessionSummary;
+  /**
+   * What the router's records hold for this device; absent with none. A grant that continues a cut reply never waits for
+   * trust; any other starts a new agent, and the holder may answer `session.trust_needed` (agents.md §3.9, D-345, D-348).
+   */
+  trust?: TrustGrant;
 };
 export type LeaseRenewMsg = Acked<"lease.renew"> & { leases: HeldLease[] };
 export type LeaseRevokeMsg = Acked<"lease.revoke"> & {
@@ -1762,11 +1819,19 @@ export type SessionCreateMsg = Acked<"session.create"> & {
   agent: AgentKind;
   spaceId: SpaceId;
   cwd: RelPathOrRoot;
+  /** The router always names one; null, from an older router, means DEFAULT_SESSION_MODE (stream.md §5, D-341). */
   agentModeId: string | null;
   lease: Lease;
   prompt: QueuedPrompt | null;
+  /** What the router's records hold for this device; absent with none. The device starts only when it covers its list (D-344). */
+  trust?: TrustGrant;
 };
 export type SessionCreateFailedMsg = Acked<"session.create_failed"> & { requestId: SessionRequestId; error: ErrorBody };
+/**
+ * Holder → router: the agent of a granted session was not started, since its folder lists commands that the grant's
+ * trust does not cover. The session waits as `paused(trust_needed)`, and the holder releases the lease (D-348).
+ */
+export type SessionTrustNeededMsg = Acked<"session.trust_needed"> & { sessionId: SessionId; epoch: number; trust: FolderTrust };
 export type SessionPromptMsg = Acked<"session.prompt"> & { sessionId: SessionId; epoch: number; prompt: QueuedPrompt };
 export type SessionCancelMsg = Acked<"session.cancel"> & {
   sessionId: SessionId;
@@ -1817,6 +1882,11 @@ export type SessionsChangedMsg = Unacked<"sessions.changed"> & {
   removed: SessionId[];
   /** Only on the snapshot pages after subscribe; done on the last page; absent on live changes. */
   snapshot?: ReplayInfo;
+  /**
+   * Every session request that waits for the owner to trust its folder (D-344): on the last snapshot page, and whenever
+   * that list changed. Absent, it did not.
+   */
+  requests?: SessionRequest[];
 };
 export type StatusChangedMsg = Unacked<"status.changed"> & { status: DeploymentStatus };
 export type FilesChangedMsg = Unacked<"files.changed"> & { namespace: NamespaceId; seq: Seq };
@@ -1857,6 +1927,10 @@ export interface SessionRegisterResult {
   sessionId: SessionId;
   created: boolean;
 }
+/** A router older than `session.trust_needed` acks it with no result; the holder then sends `session.error`. */
+export interface SessionTrustNeededResult {
+  paused: boolean;
+}
 export interface SessionEventsResult {
   seqs: number[];
   lastSeq: Seq;
@@ -1893,6 +1967,7 @@ export const MESSAGE_TYPES = {
   SessionEphemeralMsg: "session.ephemeral",
   SessionCreateMsg: "session.create",
   SessionCreateFailedMsg: "session.create_failed",
+  SessionTrustNeededMsg: "session.trust_needed",
   SessionPromptMsg: "session.prompt",
   SessionCancelMsg: "session.cancel",
   SessionSetModeMsg: "session.set_mode",
@@ -1935,7 +2010,8 @@ export type DeviceToRouterMsg =
   | SessionStateMsg
   | SessionEventsMsg
   | SessionEphemeralMsg
-  | SessionCreateFailedMsg;
+  | SessionCreateFailedMsg
+  | SessionTrustNeededMsg;
 /** Router → device frames on `/v1/ws/device`. */
 export type RouterToDeviceMsg =
   | PongMsg
@@ -2259,6 +2335,7 @@ export interface CreateSessionRequest {
   spaceId: SpaceId;
   cwd: RelPathOrRoot;
   prompt: PromptContentBlock[] | null;
+  /** Absent: DEFAULT_SESSION_MODE. A mode of NEVER_REMOTE_SESSION_MODES is refused (files-api.md §10.3, D-342). */
   agentModeId?: string;
 }
 export interface SessionRequest {
@@ -2271,6 +2348,36 @@ export interface SessionRequest {
   error: ErrorBody | null;
   createdAt: TimestampMs;
   updatedAt: TimestampMs;
+  /** Set while the request waits for the owner to trust its folder (`pausedReason: trust_needed`, files-api.md §10.3). */
+  trust?: TrustCard;
+}
+/**
+ * What a folder that waits for trust can run and nobody trusted yet, and what of it is new since the folder was trusted:
+ * names and counts, never digests (files-api.md §10.3).
+ */
+export interface TrustCard {
+  spaceId: SpaceId;
+  cwd: RelPathOrRoot;
+  /** When the router got the list; the tap names it, so it never trusts a list that was not shown. */
+  listedAt: TimestampMs;
+  groups: TrustCardGroup[];
+  /** Against the record of the folder or a parent; empty with none. */
+  changes: TrustCardChange[];
+}
+/** `POST /v1/session-requests/{requestId}/trust` and `POST /v1/sessions/{id}/trust`. */
+export interface TrustFolderRequest {
+  /** `TrustCard.listedAt` of the card the owner read; the router answers 409 `invalid_state` when it holds another. */
+  listedAt: TimestampMs;
+}
+export interface TrustCardGroup {
+  group: TrustGroup;
+  count: number;
+  names: string[];
+}
+export interface TrustCardChange {
+  group: TrustGroup;
+  name: string;
+  change: "added" | "changed";
 }
 export interface EventsPage {
   events: CanonicalEvent[];

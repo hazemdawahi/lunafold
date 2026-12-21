@@ -81,12 +81,20 @@ func (e *Engine) onGranted(_ context.Context, m *contract.LeaseGrantedMsg) (any,
 		go e.refuseGrant(l, m, contract.Errorf(contract.CodeSessionNotFound, "space %s is not on this device", m.Session.SpaceID))
 		return nil, nil
 	}
+	if !insideSpace(m.Session.Cwd) {
+		go e.refuseGrant(l, m, contract.Errorf(contract.CodeInvalidRequest, "the folder %q is not in its space", m.Session.Cwd))
+		return nil, nil
+	}
 	s := e.newSession(l.SessionID, l.Epoch, m.Session.SpaceID, m.Session.Cwd, cwdAbs(root, m.Session.Cwd))
 	s.lastHolder = wasLast && lastEpoch > 0
 	if m.ResumeFrom != nil {
 		s.resumeFrom = *m.ResumeFrom
 	}
 	s.grantCont = m.Continuation
+	s.grantTrust = m.Trust
+	if m.Session.AgentModeID != nil {
+		s.grantMode = *m.Session.AgentModeID
+	}
 	e.mu.Lock()
 	if old := e.sessions[l.SessionID]; old != nil {
 		go old.stopDriving(false)
@@ -304,11 +312,17 @@ func (e *Engine) answer(sid string, epoch int64, requestID string, answer []byte
 	if done {
 		return nil, nil // idempotent on requestId
 	}
-	if s := e.session(sid); s != nil && s.currentEpoch() == epoch && s.answerInput(requestID, answer) {
-		e.mu.Lock()
-		e.answered[requestID] = true
-		e.mu.Unlock()
-		return nil, nil
+	if s := e.session(sid); s != nil && s.currentEpoch() == epoch {
+		ok, err := s.answerInput(requestID, answer)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			e.mu.Lock()
+			e.answered[requestID] = true
+			e.mu.Unlock()
+			return nil, nil
+		}
 	}
 	if e.answerHook(sid, epoch, requestID, answer) {
 		e.mu.Lock()
@@ -397,10 +411,37 @@ func (e *Engine) waitTurns(d time.Duration) {
 	}
 }
 
-// modeAllowed checks remoteSessionModes (SEC-6); nil list = no check (machine).
-func (e *Engine) modeAllowed(mode *string) bool {
-	if mode == nil || e.d.RemoteModes == nil {
+// allowedMode is the mode a web request names, DefaultSessionMode for null (D-341), and whether this device takes it
+// from the web (modeAllowed).
+func (e *Engine) allowedMode(mode *string) (string, bool) {
+	m := contract.DefaultSessionMode
+	if mode != nil {
+		m = *mode
+	}
+	return m, e.modeAllowed(m)
+}
+
+// modeAllowed checks a mode from the web against this device's list, on a machine too (SEC-6, D-342): RemoteModes,
+// nil meaning DefaultRemoteSessionModes. DefaultSessionMode is always taken and a mode of NeverRemoteSessionModes
+// never. Full auto widens this check later, where the owner turned it on.
+func (e *Engine) modeAllowed(mode string) bool {
+	if slices.Contains(contract.NeverRemoteSessionModes, mode) {
+		return false
+	}
+	if mode == contract.DefaultSessionMode {
 		return true
 	}
-	return slices.Contains(e.d.RemoteModes, *mode)
+	list := e.d.RemoteModes
+	if list == nil {
+		list = contract.DefaultRemoteSessionModes
+	}
+	return slices.Contains(list, mode)
+}
+
+// deviceWord names this device in what the owner reads: "laptop" or "server".
+func (e *Engine) deviceWord() string {
+	if e.d.Role == contract.DeviceMachine {
+		return "server"
+	}
+	return "laptop"
 }

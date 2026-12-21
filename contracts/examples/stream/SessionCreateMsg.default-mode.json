@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "type": "session.create",
+  "id": "r-000041",
+  "ts": 1797431406000,
+  "requestId": "req_01m9zm4gyv9t3s6w2k0q8hn5c1",
+  "agent": "claude",
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "",
+  "agentModeId": "default",
+  "lease": {
+    "sessionId": "req_01m9zm4gyv9t3s6w2k0q8hn5c1",
+    "holderDeviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "epoch": 1,
+    "kind": "acp",
+    "status": "granted",
+    "grantedAt": 1797431406000,
+    "expiresAt": 1797431466000
+  },
+  "prompt": null
+}

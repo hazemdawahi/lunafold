@@ -36,7 +36,7 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 
 ## How it works today
 
-- Start Claude with `lunafold claude` in your folder, so its session can move.
+- Start Claude with `lunafold claude` in your folder, so it can move. On a server, Claude's Auto becomes Accept edits.
 - Auto, the default mode, moves a running session to your server when your Mac sleeps. An idle one stays on your Mac.
 - Back at your Mac, tap **Switch to laptop** in the web app or run `lunafold bring-back <sessionId>`. Not in Cloud mode.
 - `lunafold mode laptop` keeps sessions on your Mac, `lunafold mode cloud` on your server. The web app can switch too.

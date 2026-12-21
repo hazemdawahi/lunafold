@@ -1,5 +1,6 @@
 // Session registry, desired runner, leases and the prompt queue (modes.md §3–§7, §9; stream.md §8.5).
 import {
+  DEFAULT_SESSION_MODE,
   DEFAULTS,
   type CanonicalEvent,
   type CanonicalEventInput,
@@ -9,9 +10,13 @@ import {
   type ResumeFrom,
   type RevokeReason,
   type RunnerKind,
+  type SessionDetail,
+  type SessionRequest,
   type SessionState,
   type SessionSummary,
   type Settings,
+  type TrustCard,
+  type TrustItem,
   type Where,
 } from "../../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../../contracts/ts/src/files-service.ts";
@@ -22,6 +27,7 @@ import type { Devices, StoredDevice } from "../devices.ts";
 import { AGENT_NS, type FilesEngine } from "../files/engine.ts";
 import type { Hub, OutMsg } from "../hub.ts";
 import type { Machine } from "../machine.ts";
+import { FolderTrustRecords } from "../trust.ts";
 import type { Warnings } from "../warnings.ts";
 import { Events } from "./events.ts";
 import { detailOf, leaseView, SessionStore, stripQueue, summaryOf, type SessionRec } from "./model.ts";
@@ -69,21 +75,27 @@ const toLaptop = (reason: RevokeReason | GrantReason | null | undefined): boolea
 export class Sessions {
   readonly store: SessionStore;
   readonly events: Events;
+  /** Folder trust records (agents.md §3.9, D-344): their digests go with `session.create` and `lease.granted`. */
+  readonly trust: FolderTrustRecords;
   private dirty = new Set<string>();
   private removed = new Set<string>();
   private allDirty = false;
+  /** The list of requests that wait for folder trust changed since the last flush (`sessions.changed.requests`). */
+  private waitsChanged = false;
   /** Live ephemeral batches per session (stream.md §8.1): memory only, lost on hibernation. */
   private ring = new Map<string, { at: number; count: number; msg: OutMsg }[]>();
 
   constructor(private readonly host: SessionsHost) {
     this.store = new SessionStore(host.db);
     this.events = new Events(host.db);
+    this.trust = new FolderTrustRecords(host.db);
   }
 
   reset(): void {
     this.store.reset();
     this.dirty.clear();
     this.removed.clear();
+    this.waitsChanged = false;
   }
 
   // -- lookup ---------------------------------------------------------------------------------
@@ -178,11 +190,17 @@ export class Sessions {
 
   /** needsRunner() apart from the label of a pending move to the laptop (bring_back, return_to_laptop). */
   private needsWork(s: SessionRec): boolean {
-    if (s.request !== null) return s.request.state === "pending" || s.request.state === "starting";
-    if (s.queue.length > 0 || s.pendingContinuation?.needed === true) return true;
+    if (s.trustWait) return false; // granted to no one until the owner trusts its folder (D-344, D-348)
+    if (s.request?.state === "starting" || this.waiting(s)) return true;
+    if (s.request !== null) return false;
     if (this.busy(s)) return true;
     // A move to the laptop waiting for the reply to end must still happen after it (IM-12, D-129).
     return s.lease?.revoke?.when === "turn_end" && toLaptop(s.lease.revoke.reason);
+  }
+
+  /** A pending request, a queued prompt or a cut reply waits for a runner. */
+  private waiting(s: SessionRec): boolean {
+    return s.request !== null ? s.request.state === "pending" : s.queue.length > 0 || s.pendingContinuation?.needed === true;
   }
 
   /**
@@ -262,6 +280,7 @@ export class Sessions {
       canSetAgentMode: settled.has(state) && this.agentModeRunner(s, at) !== null,
     });
     if (s.errorReason !== null) return out("error");
+    if (s.trustWait && this.waiting(s)) return out("paused", "trust_needed");
     if (this.needsRunner(s)) {
       if (s.stickyPause !== null) return out("paused", s.stickyPause);
       const d = this.desired(s, at);
@@ -271,6 +290,69 @@ export class Sessions {
     if (s.lease !== null && s.holderReported && s.holderState === "awaiting_permission") return out("awaiting_permission");
     if (s.lease !== null && s.holderReported && s.holderState === "running") return out("running");
     return out("idle");
+  }
+
+  // -- folder trust (agents.md §3.9, files-api.md §10.3, D-344 to D-349) --------------------------
+
+  /** A device did not start the agent, since nobody trusted what it listed in the session's folder: the owner is asked. */
+  waitForTrust(s: SessionRec, d: StoredDevice, items: TrustItem[], at: number): void {
+    s.trustWait = { items, device: d.kind, deviceId: d.deviceId, at };
+    if (s.request !== null) this.waitsChanged = true;
+    this.touch(s, at);
+  }
+
+  /** The owner trusted the folder, sent a new prompt or cancelled, or another device runs it: that one lists it again. */
+  endTrustWait(s: SessionRec, at: number): void {
+    if (!s.trustWait) return;
+    s.trustWait = null;
+    if (s.request !== null) this.waitsChanged = true;
+    this.touch(s, at);
+  }
+
+  /** What a session or request that waits for its folder shows the owner; undefined for any other. */
+  trustCard(s: SessionRec): TrustCard | undefined {
+    const w = s.trustWait;
+    return w && this.waiting(s) ? this.trust.card(s.spaceId, s.cwd, s.agent, w.device, w.items, w.at) : undefined;
+  }
+
+  /** After a record changed: every wait it covers ends, so one tap starts all that waited for the same files. */
+  settleTrust(spaceId: string, agent: string, at: number): void {
+    for (const s of this.store.list()) {
+      const card = s.spaceId === spaceId && s.agent === agent ? this.trustCard(s) : undefined;
+      if (card === undefined || card.groups.length > 0) continue;
+      this.endTrustWait(s, at);
+      this.evaluate(s, at);
+    }
+  }
+
+  detail(s: SessionRec): SessionDetail {
+    const trust = this.trustCard(s);
+    return trust === undefined ? detailOf(s) : { ...detailOf(s), trust };
+  }
+
+  /** A web session request as the API shows it (files-api.md §10.3). */
+  requestView(s: SessionRec, at: number): SessionRequest {
+    const r = s.request!;
+    const d = r.state === "pending" ? this.derive(s, at) : null;
+    const trust = this.trustCard(s);
+    return {
+      requestId: s.sessionId,
+      state: r.state,
+      pausedReason: d?.state === "paused" ? d.pausedReason : null,
+      sessionId: r.sessionId,
+      error: r.error,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      ...(trust === undefined ? {} : { trust }),
+    };
+  }
+
+  /** `sessions.changed.requests` (stream.md §6): every request that waits for folder trust. */
+  private waitingRequests(at: number): SessionRequest[] {
+    return this.store
+      .list()
+      .filter((s) => s.request?.state === "pending" && s.trustWait)
+      .map((s) => this.requestView(s, at));
   }
 
   // -- agent mode of a running session (files-api.md §10.9, D-143) ------------------------------
@@ -494,6 +576,7 @@ export class Sessions {
     const prev = s.lastHolderDeviceId;
     const continued = s.pendingContinuation?.needed === true;
     const active = opts.activeInstance !== undefined;
+    this.endTrustWait(s, at);
     s.epoch += 1;
     const kind = opts.kind ?? "acp";
     s.lease = {
@@ -539,10 +622,14 @@ export class Sessions {
     );
     if (!active) {
       const lease = leaseView(s)!;
+      // D-344: what the records hold for this device; it checks its own list of the folder against it.
+      const trust = this.trust.grant(s.spaceId, s.cwd, s.agent, device.kind);
+      const withTrust = trust === undefined ? {} : { trust };
+      // D-341: always a named mode, also for a request stored before the router filled one in.
       const msg: OutMsg =
         s.request !== null
-          ? { type: "session.create", requestId: s.sessionId, agent: s.agent, spaceId: s.spaceId, cwd: s.cwd, agentModeId: s.request.agentModeId, lease, prompt: s.request.prompt }
-          : { type: "lease.granted", lease, reason, resumeFrom: s.resumeFrom, continuation: s.pendingContinuation, session: summaryOf(s) };
+          ? { type: "session.create", requestId: s.sessionId, agent: s.agent, spaceId: s.spaceId, cwd: s.cwd, agentModeId: s.request.agentModeId ?? DEFAULT_SESSION_MODE, lease, prompt: s.request.prompt, ...withTrust }
+          : { type: "lease.granted", lease, reason, resumeFrom: s.resumeFrom, continuation: s.pendingContinuation, session: summaryOf(s), ...withTrust };
       if (s.request !== null) {
         s.request.state = "starting";
         s.request.updatedAt = at;
@@ -730,6 +817,11 @@ export class Sessions {
     if (s.request !== null && s.request.state !== "pending" && s.request.state !== "starting") return;
     const l = s.lease;
     if (l !== null && l.status === "granted") return;
+    if (s.trustWait && l === null) {
+      // The wait is about one device's list: another runner lists the folder on its own disk, and may start at once.
+      const d = this.desired(s, at);
+      if (d.kind === "device" && d.device.deviceId !== s.trustWait.deviceId) this.endTrustWait(s, at);
+    }
     const holder = l === null ? null : this.host.devices.get(l.holderDeviceId);
     if (l !== null && holder !== null && l.revoke === null) {
       const mode = this.host.settings().mode;
@@ -936,22 +1028,24 @@ export class Sessions {
       if (!changed && !this.dirty.has(id)) continue;
       if (s.request !== null) continue;
       summaries.push(summaryOf(s));
-      this.host.hub.toSessionViewers(id, { type: "session.changed", session: detailOf(s) });
+      this.host.hub.toSessionViewers(id, { type: "session.changed", session: this.detail(s) });
     }
     const removed = [...this.removed];
-    if ((summaries.length > 0 || removed.length > 0) && this.host.hub.hasViewers("sessions")) {
+    if ((summaries.length > 0 || removed.length > 0 || this.waitsChanged) && this.host.hub.hasViewers("sessions")) {
+      const requests = this.waitsChanged ? { requests: this.waitingRequests(at) } : {};
       for (let i = 0; i < Math.max(summaries.length, 1); i += DEFAULTS.sessionsChangedPageMax) {
-        this.host.hub.toViewers("sessions", { type: "sessions.changed", sessions: summaries.slice(i, i + DEFAULTS.sessionsChangedPageMax), removed: i === 0 ? removed : [] });
+        this.host.hub.toViewers("sessions", { type: "sessions.changed", sessions: summaries.slice(i, i + DEFAULTS.sessionsChangedPageMax), removed: i === 0 ? removed : [], ...(i === 0 ? requests : {}) });
       }
     }
     if (removed.length > 0) changedAny = true;
     this.dirty.clear();
     this.removed.clear();
+    this.waitsChanged = false;
     this.allDirty = false;
     return changedAny;
   }
 
-  /** First sessions.changed pages after a subscribe: all non-archived sessions (CR-27). */
+  /** First sessions.changed pages after a subscribe: all non-archived sessions (CR-27), and what waits for trust. */
   snapshot(at: number): OutMsg[] {
     const list = this.sessions()
       .filter((s) => !s.archived)
@@ -964,7 +1058,8 @@ export class Sessions {
     const max = DEFAULTS.sessionsChangedPageMax;
     const pages = Math.max(1, Math.ceil(list.length / max));
     for (let p = 0; p < pages; p++) {
-      out.push({ type: "sessions.changed", sessions: list.slice(p * max, (p + 1) * max), removed: [], snapshot: { done: p === pages - 1 } });
+      const done = p === pages - 1;
+      out.push({ type: "sessions.changed", sessions: list.slice(p * max, (p + 1) * max), removed: [], snapshot: { done }, ...(done ? { requests: this.waitingRequests(at) } : {}) });
     }
     return out;
   }

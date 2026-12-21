@@ -69,7 +69,7 @@
         "protected_path", "step_up_required", "bootstrap_disabled", "parent_not_dir", "not_git_authority", "input_closed",
         "idempotency_expired", "upload_budget_exceeded",
         "resume_failed", "sync_timeout", "agent_start_failed", "agent_crashed", "install_failed", "create_failed",
-        "agent_auth_missing", "agent_auth_failed", "mode_not_allowed",
+        "agent_auth_missing", "agent_auth_failed", "mode_not_allowed", "trust_required",
         "invalid_message", "not_lease_holder", "replay_too_large", "unknown_request"
       ]
     },

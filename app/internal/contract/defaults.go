@@ -200,6 +200,17 @@ const (
 	SetupFlyLoginTimeoutMs    = 600000
 	SetupFlyOrgTokenHours     = 24
 	SetupOwnMachineOnlineMs   = 120000
+
+	// Added by explicit modes and folder trust (DECISIONS.md §37, D-343, D-344).
+	SetModeWaitMs       = 30000
+	AgentFollowUpMs     = 5000
+	TrustItemsMax       = 256
+	TrustNameMaxChars   = 64
+	TrustNamesShown     = 2
+	TrustFileMaxBytes   = 1048576
+	TrustTreeMaxEntries = 10000
+	TrustGrantItemsMax  = 4096
+	TrustListMaxPercent = 1
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -418,6 +429,15 @@ var Defaults = map[string]any{
 	"setupFlyLoginTimeoutMs":    int64(SetupFlyLoginTimeoutMs),
 	"setupFlyOrgTokenHours":     int64(SetupFlyOrgTokenHours),
 	"setupOwnMachineOnlineMs":   int64(SetupOwnMachineOnlineMs),
+	"setModeWaitMs":             int64(SetModeWaitMs),
+	"agentFollowUpMs":           int64(AgentFollowUpMs),
+	"trustItemsMax":             int64(TrustItemsMax),
+	"trustNameMaxChars":         int64(TrustNameMaxChars),
+	"trustNamesShown":           int64(TrustNamesShown),
+	"trustFileMaxBytes":         int64(TrustFileMaxBytes),
+	"trustTreeMaxEntries":       int64(TrustTreeMaxEntries),
+	"trustGrantItemsMax":        int64(TrustGrantItemsMax),
+	"trustListMaxPercent":       int64(TrustListMaxPercent),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

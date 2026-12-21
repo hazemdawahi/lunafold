@@ -55,6 +55,7 @@ import type {
   SetupCodeResponse,
   SizeId,
   SpacesResponse,
+  TrustFolderRequest,
   UpdateSessionRequest,
   WebSessionResponse,
   WebSessionsResponse,
@@ -121,6 +122,10 @@ export const sessionsApi = {
   create: (req: CreateSessionRequest) => http.post<SessionRequest>("/v1/sessions", req, { retries: 3 }),
   request: (requestId: string) => http.get<SessionRequest>(`/v1/session-requests/${seg(requestId)}`),
   cancelRequest: (requestId: string) => http.del<SessionRequest>(`/v1/session-requests/${seg(requestId)}`),
+  /** Trust the folder that a request, or a session, waits for (files-api.md §10.3, D-344); needs a fresh passkey step-up. */
+  trustRequest: (requestId: string, listedAt: number) =>
+    http.post<SessionRequest>(`/v1/session-requests/${seg(requestId)}/trust`, { listedAt } satisfies TrustFolderRequest),
+  trustSession: (id: string, listedAt: number) => http.post<SessionActionResponse>(`${sess(id)}/trust`, { listedAt } satisfies TrustFolderRequest),
   events: (id: string, q: { afterSeq?: number; beforeSeq?: number; limit?: number }) => http.get<EventsPage>(`${sess(id)}/events`, q),
   resume: (id: string) => http.post<ResumeSessionResponse>(`${sess(id)}/resume`, {}),
   prompt: (id: string, idempotencyKey: string, content: PromptContentBlock[]) =>
