@@ -107,11 +107,15 @@ export function getViewer(): ViewerClient | null {
 /** Requests whose sheet was closed while they were starting. */
 const leftStarting = new Set<string>();
 
-/** The New session sheet closed before the session was there: if its folder then needs the owner, or it fails, the sheet opens by itself, once. */
-export function leaveRequest(requestId: string): void {
+/**
+ * The New session sheet closed before the session was there: if its request then needs the owner, or fails, the sheet
+ * opens by itself, once. One that needs him already stays in the list when that is for the reason the sheet showed
+ * (`told`), and opens at once when he has not read it yet.
+ */
+export function leaveRequest(requestId: string, told: SessionRequest["pausedReason"] = null): void {
   const waiting = app.get().requests.find((r) => r.requestId === requestId);
-  if (waiting) app.set({ openRequest: waiting });
-  else leftStarting.add(requestId);
+  if (!waiting) leftStarting.add(requestId);
+  else if (told === null || waiting.pausedReason !== told) app.set({ openRequest: waiting });
 }
 
 function requestsChanged(requests: SessionRequest[]): void {

@@ -430,7 +430,9 @@ func (e *Engine) Guards() []contract.LocalGuard {
 func (e *Engine) MarkAuthFailed() { e.markAuthFailed(time.Time{}) }
 
 // AuthWorked ends the state of a failed sign-in after a reply that began since then (began) and ended by itself. The owner
-// signed in again, which nothing else tells on a computer (agents.md §3.6). A reply from before says nothing.
+// signed in again, which nothing else tells on a computer (agents.md §3.6). A reply from before says nothing, and neither
+// does one without a prompt of ours (zero): what ran before, or what the agent went on with by itself, where a refusal
+// ends the transcript's turn like an answer.
 func (e *Engine) AuthWorked(began time.Time) {
 	e.mu.Lock()
 	over := e.authFail != nil && began.UnixMilli() > e.authFail.CheckedAt

@@ -562,6 +562,57 @@ func TestAReplyThatWorksEndsAFailedSignIn(t *testing.T) {
 	h.advanceUntil("device.status", 100*time.Millisecond, 7*time.Second, func() bool { return countType[*contract.DeviceStatusMsg](h) > n })
 }
 
+// agents.md §3.6: only a reply to a prompt that went to the agent since the failure shows that the sign-in works. Nothing goes
+// out for a prompt that ran in an earlier epoch, and what the agent goes on with by itself ends when its transcript does,
+// also with a refusal.
+func TestAReplyWithoutAPromptDoesNotEndAFailedSignIn(t *testing.T) {
+	stillFailed := func(t *testing.T, h *harness) {
+		t.Helper()
+		h.waitState(sidA, contract.HolderIdle)
+		if n := h.received(0, "session/prompt"); n != 0 {
+			t.Fatalf("%d prompts went to the agent", n)
+		}
+		if st := h.e.AgentAuth(context.Background()); st[0].OK || !slices.Contains(st[0].Warnings, contract.WarnAgentAuthFailed) {
+			t.Fatalf("the state ended: %+v", st)
+		}
+	}
+	t.Run("one that ran before", func(t *testing.T) {
+		keys := &fakeKeys{keys: map[string]contract.EventKeyInfo{"turn:trn_x:start": {Seq: 5}}}
+		h := newHarness(t, func(d *Deps) {
+			d.Events = events.New(events.Config{Router: d.Router, Leases: d.Leases, Clock: d.Clock, Keys: keys})
+		})
+		h.adapter.setTurn(sidA, contract.TurnIdle)
+		h.adapter.setTranscript(t, sidA, userEvent(t, "u1", "fix the bug"))
+		h.ready(sidA, 3)
+		h.e.MarkAuthFailed() // of another session
+		h.advance(time.Second, 100*time.Millisecond)
+		prev := int64(2)
+		if res, err := h.deliver(&contract.SessionPromptMsg{SessionID: sidA, Epoch: 3, Prompt: contract.QueuedPrompt{PromptID: "prm_1",
+			Content: []contract.PromptContentBlock{contract.TextBlock("fix the bug")}, DeliveredEpoch: &prev}}); err != nil || res == nil {
+			t.Fatalf("prompt: %v %v", res, err)
+		}
+		h.waitEvent(sidA, contract.EventTurnEnded, nil)
+		stillFailed(t, h)
+	})
+	t.Run("one the agent began by itself", func(t *testing.T) {
+		h := newHarness(t)
+		h.e.MarkAuthFailed()
+		h.advance(time.Second, 100*time.Millisecond)
+		h.grant(sidA, 3, withContinuation(contract.Continuation{Needed: true, Reason: contract.ContinuationSleep, TurnState: contract.TurnMidTurn}))
+		h.waitFor("resume", func([]contract.Message) bool { return h.spawns() == 1 && h.received(0, "session/resume") == 1 })
+		settle()
+		h.clk.Advance(time.Second)
+		line := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sidA + `","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"API Error: 401"}}}}` + "\n"
+		if _, err := h.proc(0).AgentOut().Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+		h.waitEvent(sidA, contract.EventTurnStarted, nil)
+		h.adapter.setTurn(sidA, contract.TurnIdle)
+		h.advanceUntil("turn.ended", 500*time.Millisecond, 10*time.Second, func() bool { return len(h.eventsOf(sidA, contract.EventTurnEnded)) > 0 })
+		stillFailed(t, h)
+	})
+}
+
 // CR-24: an agent crash mid-turn restarts the agent and continues with agent_restarted.
 func TestCrashRestartsAndContinues(t *testing.T) {
 	h := newHarness(t)

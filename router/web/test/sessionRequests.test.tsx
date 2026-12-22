@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SessionRequest } from "../src/contract.ts";
 import { setFetch } from "../src/api/http.ts";
-import { app } from "../src/state/app.ts";
+import { app, onViewerMessage } from "../src/state/app.ts";
 import { NewSessionSheet } from "../src/ui/sessions/NewSessionSheet.tsx";
 import { SessionsScreen } from "../src/ui/sessions/SessionsScreen.tsx";
 import { apiError, json } from "./helpers/fakeRouter.ts";
@@ -94,6 +94,22 @@ describe("a new session that could not start", () => {
     await later(0);
     expect([closed, app.get().openRequest]).toEqual([1, null]);
     expect(root.querySelector('[data-slot="request-row"] [data-tone]')!.textContent).toBe("Needs you");
+  });
+
+  it("one whose server is offline is in no list: closed, it comes back by itself, once, when it needs its owner", async () => {
+    const waits: SessionRequest = { ...ASKED, pausedReason: "machine_offline", trust: undefined };
+    answer = () => json(200, waits);
+    render(<NewSessionSheet asked={waits} onClose={() => undefined} />, root);
+    button(dialog()!, "Close").click();
+    render(null, root);
+    await later(20);
+    expect(app.get().openRequest).toBeNull();
+    const list = (requests: SessionRequest[]) => onViewerMessage({ v: 1, ts: 1, type: "sessions.changed", sessions: [], removed: [], requests });
+    list([ASKED]);
+    expect(app.get().openRequest).toEqual(ASKED);
+    app.set({ openRequest: null });
+    list([ASKED]);
+    expect(app.get().openRequest).toBeNull();
   });
 
   it("a question that is only closed stays: it still waits for its answer", async () => {

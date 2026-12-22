@@ -14,7 +14,7 @@ describe("router snapshot", () => {
     const { routerRoot, assetsDir } = snapshotRouter(join(run.dir, "router"));
     const main = "src/index.ts";
     expect(readFileSync(join(routerRoot, main), "utf8")).toBe(readFileSync(join(REPO_ROOT, "router", main), "utf8"));
-    for (const p of ["contracts/ts/src/index.ts", "contracts/ts/src/machine-provider.ts", "providers/src/index.ts", "providers/tsconfig.json", "contracts/ts/tsconfig.json"]) {
+    for (const p of ["contracts/ts/src/index.ts", "contracts/ts/src/machine-provider.ts", "contracts/agent-profiles/claude.json", "providers/src/index.ts", "providers/tsconfig.json", "contracts/ts/tsconfig.json"]) {
       expect(existsSync(join(routerRoot, "..", p)), p).toBe(true);
     }
     expect(realpathSync(join(routerRoot, "node_modules"))).toBe(realpathSync(join(REPO_ROOT, "router", "node_modules")));

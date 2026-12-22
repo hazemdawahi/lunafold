@@ -340,7 +340,8 @@ string|null, "ok": bool, "cliVersion": string|null, "adapterVersion": string|nul
   last sign-in (§3.10) failed with the credential it had then, which the owner may have deleted since: its failure sets
   nothing, the device sends its status at once, and the prompt runs again with a new agent. The state ends with the
   machine's next sign-in (§3.10), with a restart, and on every device with a reply that began after the failure and
-  ended by itself, in a terminal too: nothing else tells that the owner signed in again on his computer.
+  ended by itself, in a terminal too: nothing else tells that the owner signed in again on his computer. What the agent
+  goes on with by itself after a resume does not count: in the transcript a refusal ends a reply as an answer does.
 
 ### 3.7 Continuation
 

@@ -823,7 +823,7 @@
         "sessions": { "type": "array", "items": { "$ref": "#/$defs/SessionSummary" } },
         "removed": { "type": "array", "items": { "$ref": "common.json#/$defs/SessionId" } },
         "snapshot": { "$ref": "#/$defs/ReplayInfo", "description": "present only on the snapshot pages sent after subscribe {topics: [sessions]}; done: true on the last page. A client drops the sessions it holds that no page of a completed snapshot listed. Absent on live changes" },
-        "requests": { "type": "array", "items": { "$ref": "files-api.json#/$defs/SessionRequest" }, "description": "every session request that waits for the owner to trust its folder (pausedReason trust_needed): on the last snapshot page, and whenever the list changed; absent, it did not" }
+        "requests": { "type": "array", "items": { "$ref": "files-api.json#/$defs/SessionRequest" }, "description": "every session request that waits for its owner (its folder's trust, or a pause that rings, push.md §1), or that failed and was not closed by its owner yet: on the last snapshot page, and whenever the list changed; absent, it did not" }
       },
       "unevaluatedProperties": false
     },

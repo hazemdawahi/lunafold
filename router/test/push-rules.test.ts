@@ -306,6 +306,31 @@ describe("what rings (push.md §1)", () => {
     expect(says(await bed.later(DELAY))).toEqual(["Claude needs you to sign in."]);
   });
 
+  it("a sign-in that fails in every reply of a loop, once, until one works again: then what the loop asks", async () => {
+    const s = await bed.session(TERMINAL);
+    const round = async (code: string | null, text?: string): Promise<string[]> => {
+      await s.start(0, { scheduled: true });
+      expect((await s.view()).state).toBe("running"); // whatever comes of it
+      if (text !== undefined) await s.text(text);
+      await s.end(code === null ? "end_turn" : "error", code);
+      return says([...(await bed.later(DELAY)), ...(await bed.later(10 * MIN))]);
+    };
+    expect(await round("agent_auth_failed")).toEqual(["Claude needs you to sign in."]);
+    for (let i = 0; i < 3; i++) expect(await round("agent_auth_failed")).toEqual([]);
+    expect(await round(null, "Nothing new.")).toEqual([]);
+    expect(await bed.rings()).toEqual({});
+    // Refused again: that is news. So is the first question after it.
+    expect(await round("agent_auth_failed")).toEqual(["Claude needs you to sign in."]);
+    expect(await round(null, "The build broke. Shall I fix it?")).toEqual(["Claude asks you a question."]);
+    // Closed in the middle of a reply that says no end: nothing is held by it.
+    await s.start();
+    await s.end("error", "agent_auth_failed");
+    expect(says(await bed.later(DELAY))).toEqual(["Claude needs you to sign in."]);
+    await s.start(0, { scheduled: true });
+    await s.release();
+    expect(await bed.rings()).toEqual({});
+  });
+
   it("a sign-in no more, once the session is to run on a computer that is signed in", async () => {
     await bed.mode("cloud");
     const server = await bed.connect("machine");

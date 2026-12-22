@@ -1999,7 +1999,8 @@ after an update, and at a session that a gateway's address in a project's settin
   warnings. A sign-in leaves its time in `/data/state/agent-sign-in.json`; within `runnerHealthIntervalMs` the runner
   ends the state of a failed sign-in and sends its status, so the prompt that waited runs. An agent from before that
   sign-in which fails later does not bring the state back. On every device a reply that began after the failure and
-  worked ends it too, since nothing else tells that the owner signed in again on his computer. The router ends
+  worked ends it too, since nothing else tells that the owner signed in again on his computer; a reply that the agent
+  goes on with by itself does not, since its transcript shows a refusal as its end. The router ends
   `paused(agent_auth_failed)` at the word of the device that failed, or of the one that is to run the session now, and
   at no other's; a reply that starts in a terminal ends it for that session. **Deviation:** agents.md
   §3.6 ("at runner start and hourly"); the code asked every 60 s, as root in `/root`, and `hello` ended the check
@@ -2008,7 +2009,8 @@ after an update, and at a session that a gateway's address in a project's settin
   the state of a failed sign-in; the web page lists a device's warnings, but not those of its agent status. A laptop
   that is signed in reports so every minute: taken for the server's, it sent the prompt back to the server's refused
   login each time, and the phone rang each time (push.md §1). Cost: a login that was ended elsewhere shows up to
-  `agentAuthCheckIntervalMs` later, or at the next turn, which fails and pauses the session. The adapter asks the same
+  `agentAuthCheckIntervalMs` later, or at the next turn, which fails and pauses the session. A reply in a terminal that
+  has a key of its own counts as well, and the next refused prompt brings the state back. The adapter asks the same
   question at every prompt and stops it after 5 s (`dist/auth-status-reporter.js`), which Lunafold cannot change; and
   a stop of the container still ends a check that runs at that moment. Source: agents.md §3.6, §3.10; modes.md §3.2;
   files-api.md §3.2; config.md §9; cli-reference and authentication; app/internal/agents/claude/auth.go;

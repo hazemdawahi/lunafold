@@ -100,7 +100,7 @@ type agentProc struct {
 
 type turn struct {
 	id       string
-	began    time.Time
+	began    time.Time // when its prompt went to the agent, which has to sign in for it (AuthWorked); zero: none did
 	promptID *string
 	source   string
 	done     chan struct{}

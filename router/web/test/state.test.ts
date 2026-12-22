@@ -396,6 +396,14 @@ describe("requests that wait for their folder's trust (stream.md §6, D-344)", (
     leaveRequest("req_1");
     expect(state()).toEqual([["req_1"], "req_1"]);
   });
+
+  it("leaves one in the list whose reason the sheet had shown, and opens it for one that it had not", () => {
+    push([{ ...r("req_1"), pausedReason: "agent_auth_missing" }]);
+    leaveRequest("req_1", "agent_auth_missing");
+    expect(state()).toEqual([["req_1"], null]);
+    leaveRequest("req_1", "machine_offline");
+    expect(state()).toEqual([["req_1"], "req_1"]);
+  });
 });
 
 describe("hash routes", () => {

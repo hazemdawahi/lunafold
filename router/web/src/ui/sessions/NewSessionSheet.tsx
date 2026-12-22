@@ -99,12 +99,12 @@ export function NewSessionSheet({ onClose, defaultSpaceId, asked }: { onClose():
   }, [request, onClose]);
 
   // What the owner is asked, or that it still starts. Closed during the start, in any way, the sheet comes back by itself
-  // when the folder needs him.
+  // when the request needs him. One that says for what already waits in the list, where closing leaves it (leaveRequest()).
   const card = request?.state === "pending" && request.pausedReason === "trust_needed" ? (request.trust ?? null) : null;
   const waiting = !!request && !card && (request.state === "pending" || request.state === "starting");
-  const left = useRef<string | null>(null);
-  left.current = waiting && request.pausedReason === null ? request.requestId : null; // one that waits for him is in the list
-  useEffect(() => () => void (left.current && leaveRequest(left.current)), []);
+  const left = useRef<SessionRequest | null>(null);
+  left.current = waiting ? request : null;
+  useEffect(() => () => void (left.current && leaveRequest(left.current.requestId, left.current.pausedReason)), []);
 
   const cleanCwd = cwd.trim().replace(/^\/+|\/+$/g, "");
   const cwdProblem = cleanCwd ? pathProblem(cleanCwd) : null;

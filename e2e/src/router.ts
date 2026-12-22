@@ -60,13 +60,13 @@ export function deriveWranglerConfig(origin: string, host: string, vars: Record<
 
 /**
  * Copies router/src with the sources it imports by relative path (contracts/ts/src with contracts/agent-profiles,
- * providers/src) and their tsconfig.json files into `<dir>/src`, keeping the repository layout, plus the built web page (or an empty assets
- * directory). Returns the copied router root and assets directory.
+ * providers/src) and their tsconfig.json files into `<dir>/src`, keeping the repository layout, plus the built web page
+ * (or an empty assets directory). Returns the copied router root and assets directory.
  */
 export function snapshotRouter(dir: string): { routerRoot: string; assetsDir: string } {
   const snap = join(dir, "src");
-  // LUNAFOLD_E2E_ROUTER_SRC: a root laid out like the repository whose router/src, contracts/ts/src and providers/src
-  // are copied instead (a chaos check breaks a router mechanism in a scratch copy to see its scenario fail).
+  // LUNAFOLD_E2E_ROUTER_SRC: a root laid out like the repository, from which all of these are copied instead (a chaos
+  // check breaks a router mechanism in a scratch copy to see its scenario fail).
   const from = process.env.LUNAFOLD_E2E_ROUTER_SRC ?? REPO_ROOT;
   for (const pkg of ["router", "contracts/ts", "providers"]) {
     cpSync(join(from, pkg, "src"), join(snap, pkg, "src"), { recursive: true });

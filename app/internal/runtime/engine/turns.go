@@ -106,7 +106,7 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 	}
 	s.started[p.PromptID] = true
 	pid := p.PromptID
-	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), began: s.e.now(), promptID: &pid, source: source, done: make(chan struct{})}
+	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), promptID: &pid, source: source, done: make(chan struct{})}
 	s.turn = t
 	s.touched = nil
 	s.lastUsage = nil
@@ -178,6 +178,7 @@ func (s *session) runTurn(t *turn, content []contract.PromptContentBlock, writte
 		return
 	}
 	stopTimer := s.turnLimit(t, ap)
+	t.began = s.e.now()
 	stop, err := ap.acp.PromptNotify(ctx, s.id, acpContent, written)
 	stopTimer()
 	s.endTurn(t, stop, err)
@@ -834,7 +835,7 @@ func (s *session) awaitBuiltIn() (detected, ok bool) {
 
 // continuationLocked makes a new continuation turn the session's turn; s.mu is held.
 func (s *session) continuationLocked() *turn {
-	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), began: s.e.now(), source: "continuation", done: make(chan struct{})}
+	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), source: "continuation", done: make(chan struct{})}
 	s.turn = t
 	s.stopIdleLocked()
 	return t

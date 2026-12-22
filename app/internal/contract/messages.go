@@ -589,8 +589,9 @@ type SessionsChangedMsg struct {
 	Removed  []string         `json:"removed"`
 	// Snapshot is set only on the snapshot pages after subscribe; Done on the last page.
 	Snapshot *ReplayInfo `json:"snapshot,omitempty"`
-	// Requests are all session requests that wait for the owner to trust their folder (D-344): sent with the last
-	// snapshot page and whenever that list changed; absent, it did not.
+	// Requests are all session requests that wait for their owner (their folder's trust, D-344, or a pause that rings,
+	// push.md §1), or that failed and were not closed by him yet: sent with the last snapshot page and whenever that list
+	// changed; absent, it did not.
 	Requests []SessionRequest `json:"requests,omitzero"`
 }
 

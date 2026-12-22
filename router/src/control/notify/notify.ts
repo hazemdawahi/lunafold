@@ -195,8 +195,10 @@ export class Notify {
       if (key.startsWith("paused:") && r.rang !== undefined && AWAY.has(state.pausedReason)) continue;
       this.close(key);
     }
-    // Signed in since: the device said so (modes.md §3.2), and the prompt runs again as soon as its agent is up.
-    if (this.rings().get(`reply:${s.sessionId}`)?.kind === "sign_in" && s.stickyPause !== "agent_auth_failed") this.close(`reply:${s.sessionId}`);
+    // Signed in since: the device said so (modes.md §3.2), and the prompt runs again as soon as its agent is up. A reply that
+    // a schedule started ends the pause too, but whether it could sign in shows only at its end (replyEnded()).
+    const replying = s.lease !== null && s.currentTurn !== null;
+    if (!replying && s.stickyPause !== "agent_auth_failed" && this.rings().get(`reply:${s.sessionId}`)?.kind === "sign_in") this.close(`reply:${s.sessionId}`);
     for (const [key, w] of waits) {
       if (this.rings().has(key)) continue;
       const reply = this.rings().get(`reply:${s.sessionId}`);
@@ -262,7 +264,10 @@ export class Notify {
     if (stopReason === "interrupted" || (stopReason === "cancelled" && this.host.sessions.events.keys(s.sessionId, notice, null, 1).keys[0]?.eventKey !== notice)) return;
     if (code !== null && this.rings().has(`error:${s.sessionId}`)) return; // one failure is one ring
     const kind = code === null ? "finished" : code === "agent_auth_failed" ? "sign_in" : "failed";
-    this.open(`reply:${s.sessionId}`, at, {
+    const key = `reply:${s.sessionId}`;
+    // In a loop, after replies that could not sign in, this one could: what it ends with is news again.
+    if (code === null && this.rings().get(key)?.kind === "sign_in") this.close(key);
+    this.open(key, at, {
       kind,
       sid: s.sessionId,
       title: this.title(s, this.host.devices.get(e.deviceId)),

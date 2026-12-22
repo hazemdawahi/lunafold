@@ -39,7 +39,8 @@ events and states that every agent has (stream.md §7, §8). Each ring has a key
   with `end_turn` "stopped", also at the time limit of modes.md §11 (`cancelled` with the event `notice:<turnId>`).
 - **A repeating session rings once until the owner answers.** A reply with `scheduled` (§4) never rings as `finished`,
   and its start closes the ring of the reply before it only when that one was `finished` and went out: the end of a long
-  reply asks nothing, and must not hide a question that comes after it.
+  reply asks nothing, and must not hide a question that comes after it. A `sign_in` closes at the end of such a reply
+  that worked, or once the device says that it is signed in, not at the start of the next try.
 - **A pause rings once no reply runs.** A budget that is used up lets the running reply end (modes.md §11): nothing
   stands still before that.
 - **Silent:** a reply the owner stopped (`cancelled`, `interrupted`); one that goes on elsewhere (`handoff`,

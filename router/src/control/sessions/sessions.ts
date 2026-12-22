@@ -1080,7 +1080,7 @@ export class Sessions {
     return changedAny;
   }
 
-  /** First sessions.changed pages after a subscribe: all non-archived sessions (CR-27), and what waits for trust. */
+  /** First sessions.changed pages after a subscribe: all non-archived sessions (CR-27), and what waits for the owner. */
   snapshot(at: number): OutMsg[] {
     const list = this.sessions()
       .filter((s) => !s.archived)

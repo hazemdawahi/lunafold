@@ -1946,8 +1946,9 @@ export type SessionsChangedMsg = Unacked<"sessions.changed"> & {
   /** Only on the snapshot pages after subscribe; done on the last page; absent on live changes. */
   snapshot?: ReplayInfo;
   /**
-   * Every session request that waits for the owner to trust its folder (D-344): on the last snapshot page, and whenever
-   * that list changed. Absent, it did not.
+   * Every session request that waits for its owner (its folder's trust, D-344, or a pause that rings, push.md §1), or
+   * that failed and was not closed by its owner yet: on the last snapshot page, and whenever that list changed. Absent,
+   * it did not.
    */
   requests?: SessionRequest[];
 };
