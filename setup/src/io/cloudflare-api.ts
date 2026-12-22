@@ -77,6 +77,19 @@ export function cloudflareApi(fetchFn: FetchFn, token: string): CloudflareApi {
         throw e;
       }
     },
+    async workerBucket(accountId, name) {
+      // In Cloudflare's reference this call is "Legacy", with no end date; the pinned wrangler makes it at every deploy.
+      try {
+        const r = asObject(await call("GET", `${acct(accountId)}/workers/scripts/${encodeURIComponent(name)}/settings`));
+        const bindings = Array.isArray(r.bindings) ? r.bindings.map(asObject) : [];
+        const find = (type: string, binding: string) => bindings.find((b) => b.type === type && b.name === binding);
+        return asString(find("r2_bucket", "BUCKET")?.bucket_name) ?? asString(find("plain_text", "S3_BUCKET")?.text);
+      } catch (e) {
+        // No such Worker, or no such call any more. A credential that may not ask stops setup: the answer is there.
+        if (e instanceof ApiError && !e.retryable && e.status !== 401 && e.status !== 403) return null;
+        throw e;
+      }
+    },
     async createBucket(accountId, name) {
       try {
         await call("POST", `${acct(accountId)}/r2/buckets`, { name });
@@ -96,7 +109,8 @@ export function cloudflareApi(fetchFn: FetchFn, token: string): CloudflareApi {
       }
     },
     async listBuckets(accountId) {
-      const r = asObject(await call("GET", `${acct(accountId)}/r2/buckets`));
+      // The largest page R2 gives; its default is 20 buckets.
+      const r = asObject(await call("GET", `${acct(accountId)}/r2/buckets?per_page=1000`));
       const buckets = Array.isArray(r.buckets) ? r.buckets.map(asObject) : [];
       return buckets.flatMap((b) => {
         const name = asString(b.name);

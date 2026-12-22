@@ -16,7 +16,7 @@ export interface BlobStore {
   get(key: string, range?: { offset: number; length: number }): Promise<{ body: ReadableStream<Uint8Array>; size: number } | null>;
   getText(key: string): Promise<string | null>;
   /** Create-only blob write with digest verification (state.md §2.2). */
-  putBlob(sha256: string, bytes: Uint8Array): Promise<{ existed: boolean; uploaded: number | null }>;
+  putBlob(sha256: string, bytes: Uint8Array): Promise<{ existed: boolean }>;
   put(key: string, body: string | Uint8Array): Promise<void>;
   list(prefix: string, cursor: string | null, limit: number): Promise<{ objects: StoredObject[]; cursor: string | null }>;
   delete(keys: string[]): Promise<void>;
@@ -49,18 +49,11 @@ class R2Store implements BlobStore {
     const key = blobKey(sha256);
     try {
       const put = await this.bucket.put(key, bytes, { sha256, onlyIf: new Headers({ "If-None-Match": "*" }) });
-      if (put === null) {
-        const h = await this.head(key);
-        return { existed: true, uploaded: h?.uploaded ?? null };
-      }
-      return { existed: false, uploaded: put.uploaded.getTime() };
+      return { existed: put === null };
     } catch (err) {
       const text = String((err as Error)?.message ?? err);
       if (/10037|digest|checksum|sha-?256/i.test(text)) throw digestMismatch(sha256);
-      if (/10058/.test(text)) {
-        const h = await this.head(key);
-        if (h !== null) return { existed: true, uploaded: h.uploaded };
-      }
+      if (/10058/.test(text) && (await this.head(key)) !== null) return { existed: true };
       throw err;
     }
   }
@@ -129,12 +122,9 @@ class S3Store implements BlobStore {
     // The S3 path verifies the digest itself (R2 bindings do it natively).
     if ((await sha256Hex(bytes)) !== sha256) throw digestMismatch(sha256);
     const r = await this.client.fetch(this.url(blobKey(sha256)), { method: "PUT", body: bytes, headers: { "If-None-Match": "*" } });
-    if (r.status === 412) {
-      const h = await this.head(blobKey(sha256));
-      return { existed: true, uploaded: h?.uploaded ?? null };
-    }
+    if (r.status === 412) return { existed: true };
     if (!r.ok) throw new FilesError("unavailable", `storage answered ${r.status}`);
-    return { existed: false, uploaded: Date.now() };
+    return { existed: false };
   }
 
   async put(key: string, body: string | Uint8Array): Promise<void> {

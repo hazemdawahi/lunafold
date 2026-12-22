@@ -70,6 +70,33 @@ describe("Cloudflare API client", () => {
     expect(await api.getBucket(ACCT, "missing")).toBeNull();
   });
 
+  it("reads a Worker's bucket from its settings: the binding BUCKET, or the variable S3_BUCKET", async () => {
+    const replies: Record<string, Reply> = {
+      r2: ok({ bindings: [{ type: "r2_bucket", name: "LOGS", bucket_name: "logs" }, { type: "r2_bucket", name: "BUCKET", bucket_name: "lunafold-abc123" }] }),
+      s3: ok({ bindings: [{ type: "plain_text", name: "LUNAFOLD_STORAGE", text: "s3" }, { type: "plain_text", name: "S3_BUCKET", text: "lunafold-def456" }] }),
+      other: ok({ bindings: [{ type: "plain_text", name: "BUCKET", text: "x" }, { type: "secret_text", name: "S3_BUCKET" }] }),
+      gone: cfErr(404, 10007),
+      "no-route": cfErr(400, 7003),
+      denied: cfErr(403, 10000),
+      down: { status: 503, json: {} },
+    };
+    const path = `https://api.cloudflare.com/client/v4/accounts/${ACCT}/workers/scripts/`;
+    const f = fakeFetch((c) => replies[c.url.replace(path, "").replace(/\/settings$/, "")] ?? ok({}));
+    const bucketOf = (worker: string) => cloudflareApi(f.fetchFn, CF_TOKEN).workerBucket(ACCT, worker);
+    expect(await bucketOf("r2")).toBe("lunafold-abc123");
+    expect(f.calls[0]).toMatchObject({ method: "GET", url: `${path}r2/settings` });
+    expect(await bucketOf("s3")).toBe("lunafold-def456");
+    for (const silent of ["other", "gone", "no-route"]) expect(await bucketOf(silent)).toBeNull();
+    await expect(bucketOf("denied")).rejects.toMatchObject({ status: 403 });
+    await expect(bucketOf("down")).rejects.toMatchObject({ status: 503, retryable: true });
+  });
+
+  it("lists more buckets than R2's default page of 20", async () => {
+    const all = Array.from({ length: 25 }, (_, i) => ({ name: `lunafold-${i}` }));
+    const f = fakeFetch((c) => ok({ buckets: all.slice(0, Number(new URL(c.url).searchParams.get("per_page") ?? 20)) }));
+    expect(await cloudflareApi(f.fetchFn, CF_TOKEN).listBuckets(ACCT)).toEqual(all);
+  });
+
   it("R2 not enabled surfaces as code 10042; 429 and 5xx are retryable with Retry-After", async () => {
     const f = fakeFetch((c) =>
       c.method === "POST" ? cfErr(403, 10042, "Please enable R2") : { status: 429, json: {}, headers: { "retry-after": "3" } },

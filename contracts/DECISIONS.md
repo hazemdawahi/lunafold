@@ -1793,3 +1793,137 @@ rule: smart and silent. Lunafold never answers a permission question for the own
   plugin's hooks run without a question: an unlocked phone was enough to run code. Cost: the passkey also for `/plugin
   list`; the router alone checks it, as every step-up. Source: adapter `plugin-command.js`, `adapter-command.js`;
   files-api.md §10.6; auth.md §4.4; router/src/control/routes-sessions.ts `guardPlugins`.
+
+## 38. Hub cleanup of released pieces (2026-12-20)
+
+Inputs: the sizes of 30 days of sessions on one heavy Claude Code user's Mac: a median of 883 transcript versions a
+day, each with a new last piece of up to 4 MiB, 1.9 GB a day. Tests: `router/test/blob-gc.test.ts` has one case for
+each rule and each race, and `router/test/blob-gc-heavy.test.ts` runs ten such days. The times below were measured on
+an Apple M4 Pro.
+
+- **D-351 GC takes what history released at its next run, and a touch keeps what a writer met.** A blob that a commit
+  named after its upload, and that only versions beyond the newest `historyMaxVersionsPerPath` still name, has no grace
+  from its upload any more. It goes at the next run, unless a writer touched it in the last `gcGraceDays` (7 days). An
+  upload that no commit named since keeps its 7 days, also when a released version of before that upload holds the same
+  bytes. A writer that meets a stored blob touches it when its last touch is older than `blobTouchAfterDays` (3 days),
+  whatever its upload time, so the blob stays at least 4 days more, past the 3 days in which the writer commits or
+  checks again. A blob counts as stored only once the Worker's report of it is recorded: a report that fails now fails
+  the request, whether it met the blob or stored it (a deletion on its way can still take new bytes, and only the report
+  tells), and a blob that GC took between the Worker's look and the report counts as missing (an upload answers `503
+  unavailable` and is sent again). A purge keeps its rule: no grace, touched or not. The images of a
+  prompt whose turn runs stay too: no event names them yet. After an update of the router the grace of every upload
+  holds for another `blobRecheckAfterMs`, because the version before left no touch for a writer that met a young blob.
+  **Deviation:** DESIGN §4 ("Blob GC ... after retention + grace"); state.md §2.2 and §7.4 before this decision (every
+  upload stayed 7 days, needed or not; a touch was written 6 days after the upload or the last touch; a failed report
+  was only logged; an age lock on the bucket was named as a possible safety net). Why: a transcript uploads its last
+  piece again with every version, history lets the piece go after 500 newer versions, within a day, and the 7 days then
+  held about 13 GB of pieces that nobody could reach, more than R2's free 10 GB. Ten such days on the test clock end at
+  1.55 GB after a run and 3.41 GB before it, where the old rule holds 13.06 GB. The old touch rule also left a writer
+  that met a blob almost 6 days after its upload one day to commit, not three. Cost: up to about 3,600 written rows on
+  the busiest measured day (one touch for each piece of its session files), and as many again when the hourly prune
+  drops them. An upload covers a chunk only until a commit names it: a writer that names it again after 500 newer
+  versions checks again. A device that still downloads a version when 500 newer ones exist can find its last piece gone,
+  and takes the newer version (D-320). An age lock on the bucket would now refuse the deletions, so there is none.
+  Source: state.md §2.2, §7.4; files-api.md §5; config.md §9.
+- **D-352 The router lists what GC deleted, and refuses a commit that names it.** A GC step writes its blobs to the
+  table `blob_gone` before the deletion leaves the object, and marks the row once the bucket has answered. A commit with
+  a put that names one of them is refused with `blob_missing`, before it is applied or held. A blob leaves the list when
+  the bucket shows it after every deletion of it is over: then a writer stored it again. A deletion that failed counts
+  as open for 1 minute more. An instance that started since waits that minute only for a row without an answer that is
+  younger than 16 minutes (an alarm runs 15 at most), and not at all for an answered one; until then its blobs are gone
+  without a look. A row stays for `historyRetentionDays`, the longer of the setting and its default. A restore names
+  chunks that no writer checked, so the router looks at the bucket for the listed ones first, and a restore of a folder
+  leaves out a file whose chunk is gone. Devices keep to the check by themselves: the agent-state sync checks again like
+  the file sync (D-322), before each commit of a pass and before the events that name an image. In both the age of the
+  check counts also when nothing was missing. A device repairs a refused commit at once: the file sync in the same
+  round, the agent-state sync up to 3 times in the same flush. The file sync ends a commit at `commitContentMaxBytes`
+  (1 GiB) of file content. Why: a chunk is stored because its writer says so (state.md §2.2), and a writer can be wrong
+  without knowing it. A purge takes a blob between its check and its commit. A computer sleeps for days in the middle of
+  an upload. One upload serves two commits. A deletion lands late, or around a deploy. A clock is off. A purge lists a
+  version again whose chunk is gone. The router took such a commit, and no other device could read the file, for good
+  when the file never changed again. To look at every chunk of every commit would cost one R2 read each; the list costs
+  none. The code `blob_missing` was in the catalog, so a device from before this decision repairs a refused commit too.
+  The mark is there because the object sleeps after 10 seconds without work and wakes all day. Without it every wake
+  began the minute anew, and a device that needed a blob of the last run heard `503` for up to 15 minutes. And a
+  deletion that hung until the platform ended its alarm looked finished to the next instance, 15 minutes after its row.
+  The list can also be wrong the other way: after a roll back, a router from before the list stores a blob again and
+  takes it off no list. The undo of a deleted folder was then refused for up to 30 days though every byte was there, and
+  a web page cannot check chunks. The flush that hands a session to another device has no next pass, so a refused commit
+  there cost that device's last turn. Nothing of a commit is stored before all of its chunks are uploaded, and an upload
+  that no commit named stays 7 days: a commit of 1,000 large files that took longer than that never ended (older than
+  this decision). Cost: two written rows for each step that deletes, one for each row that a stored blob leaves, and one
+  more R2 read for a writer that meets a blob on the list. Such a writer waits up to a minute when the deletion failed,
+  or when the router restarted before the bucket answered. The list holds 52 bits of each hash in 8 bytes, of a purged
+  blob too, and an instance reads it once, when a writer first needs it: 0.04 ms for the 27,000 blobs of the heavy
+  user's 30 days, and 2 microseconds to look up a chunk. For that the steps of a run share a row (a row is full at
+  65,536 blobs, and a step after a failed one starts the next): with a row for each step of 1,000 blobs a hub of 100,000
+  blobs had 3,000 rows, and the times were 2 ms and 43 microseconds. Two blobs that share the 52 bits count as one: when
+  one is stored again, the other leaves the list too, and a late commit that names it would be taken. For the heavy
+  user's 27,000 listed blobs and as many new ones a month, such a pair comes about once in 6 million months by accident.
+  Large folders go up in more commits. What the list does not do: it does not catch a writer that comes after the row
+  went, so a device still checks again by itself (`blobRecheckAfterMs`); the blobs that an event or a prompt names are
+  not looked up; the agent-state sync does not end its commits by content; and the web page and WebDAV only show the
+  refusal as an error. Source: state.md §2.2, §4.2, §7.2, §7.3, §7.4; files-api.md §3.2, §5, §8.4; config.md §9;
+  docs/research/cloudflare.md (output gates: a request leaves the object once the writes before it are stored; an alarm
+  runs 15 minutes at most; an object without work hibernates after 10 seconds); router/src/control/maintenance.ts
+  `sweep`, `gone`, `deletionList`; router/src/control/routes-files.ts `restore`; app/internal/sync/upload.go
+  `splitBatches`; app/internal/agentstate/upload.go `commit`.
+- **D-353 A bucket belongs to one hub.** Every hub signs its bucket: a GC step writes `hubs/<deploymentId>.json`, with
+  the hub's origin, when its own is not there. While the bucket shows another hub, the step fails and deletes nothing,
+  and the status says what to do (`cleanup_failing`). Another hub shows by its signature, and one from before the
+  signatures by index copies of a space that this deployment does not have. Both hubs stop, so neither deletes a file of
+  the other. The owner gives one of the two its own bucket, with a copy of `blobs/`, and then deletes `hubs/` and
+  `checkpoints/` in the shared one. The hub that stays signs anew, copies every index again, and deletes nothing for two
+  more days: a hub that is there after all signs again in that time. An object that was never set up cleans nothing.
+  Setup no longer guesses the bucket. Before it deploys a router that exists, it reads the bucket's name from the
+  Worker's bindings at Cloudflare, and that name wins over the one the computer recorded. Only when Cloudflare does not
+  say and no name is recorded does setup ask, and it preselects none of several. Why: GC takes every blob for unused
+  that its own index does not name. When a new computer took a hub over, setup listed the account's `lunafold-*` buckets
+  and preselected the first, so one Enter could connect the hub to the bucket of another one, and the next run then
+  deleted every file there that was older than 7 days. To let the first hub go on and stop only the second is not
+  enough: the first one then deletes what the second stored, 7 days after its upload, and when the second moves to its
+  own bucket, what it stored meanwhile stays behind. A recorded name that won over the Worker's would bind a wrong
+  bucket again at the next deploy, after the owner had repaired it in the dashboard. The index copies count because no
+  hub of before has a signature. Cost: two listings for each GC step, and one read while another hub is there; a new set
+  of index copies after each new signature; one call to Cloudflare for each `init` of a router that exists. Cloudflare's
+  reference files that call under Legacy, without an end date; when it goes, setup asks the owner. A shared bucket is
+  not cleaned at all until the owner acts, and it grows meanwhile. What this does not close: a hub from before the
+  signatures does not look, and deletes until it is updated. For up to a day after a second hub is connected, until its
+  first GC step has signed, the first one still deletes what its own history released, also when the second names the
+  same bytes. A hub from before the signatures that writes no file for two days writes no index copy either, and the
+  other one takes it for gone. Source: state.md §2.1, §7.4; config.md §4; router/src/control/maintenance.ts `shared`;
+  setup/src/steps/bucket.ts;
+  https://developers.cloudflare.com/api/workers/legacy/scripts/script-and-version-settings/methods/get/ and
+  https://developers.cloudflare.com/api/r2/buckets/methods/list/.
+- **D-354 GC runs early only for new bytes, reads everything once for 20,000 blobs, and ends with an index copy.** From
+  `gcEarlyPercent` (90) of `storageBudgetBytes` on, GC does not wait for its daily time. An early run comes
+  `gcEarlyIntervalHours` (1) after the last run at the soonest, and only when the stored bytes grew by
+  `gcEarlyStepPercent` (5) of the budget since. A step lists up to `gcStepBlobs` (20,000) blobs and decides about all of
+  them with one reading of the log, the index and the session events, one row at a time, the log backwards along its
+  key. A run finds the blobs of a purge in that listing, without a look at the bucket for each, and its end drops the
+  queue rows of before its start. The end of a run also makes the next checkpoint due at once. A checkpoint turns the
+  index into entries one directory at a time, and the state is saved before it, with the next try an hour away.
+  **Deviation:** state.md §7.4 before this decision (a step was one page of 1,000 keys); D-335, its last sentence (one
+  step looked up every blob that a purge queued). Why: near the budget released blobs should go before the day is over.
+  But laptops are never refused, so a hub can stay over its budget for good, and what a step costs is its reading,
+  however few blobs it lists: 81,661 rows for a hub with 100,000 files, the heavy user's log and 50,000 stored session
+  events. With a run every hour a hub over its budget read 8.2 million rows a day in a test, and with a step for each
+  page the larger hub read 8.3 million in one run of 101 steps. Cloudflare's Free plan ends at 5 million a day. Now the
+  larger hub has 6 steps a run and 3 runs a day at its budget: GC reads 1.6 million rows a day, and the hub 2.2 million
+  in all. A hub of 5,000 files reads 0.8 million. The log of the heavy user's 30 days (up to 396 MB) does not fit into
+  the 128 MB of an object, and in any other order SQLite sorts it and counts each row twice. A purge of more than about
+  1,000 blobs needed more looks than the Free plan gives one call (1,000 subrequests): every run failed, and the purged
+  data stayed in the bucket. An early run also moves GC away from the time of the daily copy: a file with 500 versions
+  between the two left the newest copy with missing chunks for half of each day. And a run that ends with a copy must
+  not die in it. The copy held every entry at once, more than 96 MB of heap for 100,000 files, where an object has 128
+  MB for everything; and the state was saved only after it, so the next alarm repeated the last GC step and the copy.
+  Now 56 MB are enough (both measured in Node 22). Cost: a step stays long, 160 ms for a log of 98 MB, 520 ms for one of
+  396 MB, and about half a second for the hub with 100,000 files and 50,000 events. That is more than the 10 ms of CPU
+  of a Worker on the Free plan; for a Durable Object Cloudflare documents 30 s and leaves open whether the Free plan
+  has them (docs/research/cloudflare.md). A purge that comes while a run lists the bucket can wait for the next run, a
+  day later at most. The rows of an index are still read at once, as text, so that the copy shows one commit: an index
+  of well over 100,000 files may not fit. One more index copy for each early run, so the newest 3 can lie hours apart
+  instead of days, and an older copy can still name a chunk that is gone. The rows, times and memory come from the local
+  runtime and from Node, not from a real Durable Object. Source: state.md §7.4, §7.5; config.md §9;
+  router/src/control/maintenance.ts `gcStep`, `checkpoints`; router/src/control/files/log.ts `liveRefs`;
+  router/src/control/files/tree.ts `all`; docs/research/cloudflare.md (rows read a day, subrequests, memory).

@@ -2,14 +2,14 @@
 // answers; routes that carry bytes come back with a plan the Worker executes against the bucket.
 import { DEFAULTS, type ErrorBody } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
-import type { ApiCall, ApiReply, AuthInput, BlobWrite, BytesPlan, Uploader } from "../control/types.ts";
+import type { ApiCall, ApiReply, AuthInput, BytesPlan } from "../control/types.ts";
 import type { Env } from "../env.ts";
 import { applySecurityHeaders, errorResponse, toFilesError } from "../lib/http.ts";
 import { blobStore } from "../lib/store.ts";
-import { blobBatch, blobBatchGet, blobPut, blobsMissing, type Report } from "./blobs.ts";
+import { blobBatch, blobBatchGet, blobPut, blobsMissing } from "./blobs.ts";
 import { readLimited } from "./bytes.ts";
 import { blobResponse, fileResponse } from "./download.ts";
-import { control, unreachable, unwrap } from "./rpc.ts";
+import { control, unreachable } from "./rpc.ts";
 import { zipResponse } from "./zip.ts";
 
 const isBlobPut = (method: string, path: string) => method === "PUT" && /^\/v1\/blobs\/[^/]+$/.test(path);
@@ -96,23 +96,14 @@ export function replyResponse(reply: ApiReply, method: string): Response {
 async function executePlan(request: Request, env: Env, ctx: ExecutionContext, plan: BytesPlan): Promise<Response> {
   const store = blobStore(env);
   const waitUntil = (p: Promise<unknown>) => ctx.waitUntil(p);
-  const report: Report = async (up: Uploader | null, writes: BlobWrite[]) => {
-    if (writes.length === 0) return;
-    try {
-      await unwrap(control(env).blobsReported(up, writes));
-    } catch (err) {
-      // The bytes are stored; only the estimate lags until the next GC pass recounts.
-      console.error(JSON.stringify({ level: "error", msg: "blob report failed", error: String((err as Error)?.message ?? err) }));
-    }
-  };
   const length = contentLengthOf(request.headers) ?? 0;
   switch (plan.kind) {
     case "blob_put":
-      return blobPut(request, plan.sha256, length, plan.uploader, store, report);
+      return blobPut(request, plan.sha256, length, plan.uploader, store, env);
     case "blob_batch":
-      return blobBatch(request, length, plan.uploader, store, report);
+      return blobBatch(request, length, plan.uploader, store, env);
     case "blob_missing":
-      return blobsMissing(plan.sha256s, plan.probe, store, report);
+      return blobsMissing(plan.sha256s, plan.probe, store, env);
     case "blob_get":
       return blobResponse(request, plan.sha256, store);
     case "blob_batch_get":

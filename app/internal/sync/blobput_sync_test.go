@@ -130,6 +130,75 @@ func TestCommitChecksTheBlobsAgainAfterALongStop(t *testing.T) {
 	}
 }
 
+// The device can sleep in the middle of the check too (a check of many chunks is several requests).
+// Its answer is then as old as an upload that slept, also when it found nothing missing: the check
+// runs again before the commit names what the router's cleanup took meanwhile.
+func TestCommitChecksTheBlobsAgainWhenTheCheckItselfTookDays(t *testing.T) {
+	r := newRetryRig(t, contract.DeviceLaptop)
+	sha := r.c.base.AddBlob([]byte("stored already"))
+	slept := false
+	r.d.st.mu.Lock()
+	r.d.st.onMissing = func() {
+		if !slept {
+			slept = true
+			r.clk.Advance(8 * 24 * time.Hour)
+			r.c.base.DropBlob(sha)
+		}
+	}
+	r.d.st.mu.Unlock()
+	r.d.write("met.txt", "stored already")
+	if _, err := r.d.s.Flush(r.ctx, testNS); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.c.remoteContent("met.txt"); got != "stored already" {
+		t.Fatalf("met.txt is stored as %q", got)
+	}
+}
+
+// The router refuses a commit that names a chunk its cleanup took after the check (blob_missing,
+// state.md §2.2). The same round checks, uploads and commits again.
+func TestARefusedCommitIsUploadedAgainInTheSameRound(t *testing.T) {
+	r := newRetryRig(t, contract.DeviceLaptop)
+	sha := digestBytes([]byte("taken after the check")).Chunks[0].SHA256
+	refused := false
+	r.d.st.mu.Lock()
+	r.d.st.onCommit = func(contract.CommitRequest) error {
+		if refused {
+			return nil
+		}
+		refused = true
+		r.c.base.DropBlob(sha)
+		return contract.NewError(contract.CodeBlobMissing, "a chunk is not stored any more").WithDetails(map[string]any{"sha256": sha})
+	}
+	r.d.st.mu.Unlock()
+	r.d.write("taken.txt", "taken after the check")
+	if _, err := r.d.s.Flush(r.ctx, testNS); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.c.remoteContent("taken.txt"); !refused || got != "taken after the check" {
+		t.Fatalf("refused %v, taken.txt is stored as %q", refused, got)
+	}
+}
+
+// Nothing of a commit is stored before all of its files are uploaded, and the router keeps a chunk
+// that no commit named for gcGraceDays. A commit of 1,000 videos can take longer than that to send:
+// its first chunks would be gone again before it ends, every time. So a commit holds at most
+// commitContentMaxBytes of file content, and a larger file goes alone.
+func TestACommitHoldsAtMostCommitContentMaxBytesOfFiles(t *testing.T) {
+	const mib = contract.CommitContentMaxBytes / 1024
+	var list []change
+	for i, size := range []int64{400 * mib, 400 * mib, 400 * mib, 3072 * mib, mib, 1023 * mib, 1} {
+		list = append(list, change{path: fmt.Sprintf("videos/clip-%d.mov", i), op: contract.OpPut, kind: contract.EntryFile, digest: Digest{Size: size}})
+	}
+	var files []int
+	for _, batch := range splitBatches(list) {
+		files = append(files, len(batch))
+	}
+	if want := []int{2, 1, 1, 2, 1}; fmt.Sprint(files) != fmt.Sprint(want) {
+		t.Fatalf("files in each commit: %v, want %v", files, want)
+	}
+}
+
 // A put that keeps failing is sent again for the upload's retry limit, counted from its first
 // failed attempt, and then given up with the router's error: the round ends though its context has
 // no deadline. Without the limit the request is sent again for as long as its context lives. (A

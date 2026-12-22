@@ -132,6 +132,7 @@ export class App implements SessionsHost, MachineHost {
       },
       gitAuthority: (spaceId, root) => this.gitAuthority(spaceId, root),
       storageFull: () => this.storageFull(),
+      blobGone: (sha256) => this.maintenance.isGone(sha256),
       pendingGuard: (ns, hash, at) => this.guards.pendingFor(ns, hash, at) as unknown as JsonObject | null,
       guardWindow: (ns, principal, since) => this.guards.window(ns, principal, since),
       committed: (ev) => this.onCommitted(ev),
@@ -390,7 +391,8 @@ export class App implements SessionsHost, MachineHost {
       }
       const shas = new Set<string>();
       for (const e of [...purged.entries, ...current.values()]) for (const c of e.chunks ?? []) shas.add(c.sha256);
-      for (const sha of shas) this.db.run("INSERT INTO gc_queue (sha, at) VALUES (?, ?) ON CONFLICT (sha) DO NOTHING", sha, at);
+      // A new time for a blob that is queued already: a GC step that runs now drops only the rows it read.
+      for (const sha of shas) this.db.run("INSERT INTO gc_queue (sha, at) VALUES (?, ?) ON CONFLICT (sha) DO UPDATE SET at = max(excluded.at, at + 1)", sha, at);
       const result: PurgeResponse = { purgedVersions: purged.versions, seq };
       idemStore(this.db, scope, hash, 200, result, at);
       return result;
@@ -452,19 +454,16 @@ export class App implements SessionsHost, MachineHost {
         const daily = this.dailyKey(up, at);
         if (daily !== null) this.db.run("INSERT INTO upl (k, bytes) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET bytes = bytes + excluded.bytes", daily.key, fresh);
       }
-      this.touchBlobs(
-        writes.filter((w) => w.existed).map((w) => ({ sha256: w.sha256, uploaded: w.uploadedAt ?? 0 })),
-        at,
-      );
+      this.touchBlobs(writes, at);
       this.storageWarning(at);
     });
   }
 
-  touchBlobs(present: { sha256: string; uploaded: number }[], at: number): void {
-    const stale = (DEFAULTS.gcGraceDays - 1) * DAY_MS;
-    for (const b of present) {
-      const touched = this.db.one<{ at: number }>("SELECT at FROM blob_touch WHERE sha = ?", b.sha256)?.at ?? 0;
-      if (at - Math.max(b.uploaded, touched) > stale) this.db.run("INSERT INTO blob_touch (sha, at) VALUES (?, ?) ON CONFLICT (sha) DO UPDATE SET at = excluded.at", b.sha256, at);
+  /** state.md §2.2: a writer met these stored blobs and may name them next; GC leaves them to it (§7.4). */
+  touchBlobs(writes: BlobWrite[], at: number): void {
+    for (const { sha256 } of writes.filter((w) => w.existed)) {
+      const touched = this.db.one<{ at: number }>("SELECT at FROM blob_touch WHERE sha = ?", sha256)?.at ?? 0;
+      if (at - touched > DEFAULTS.blobTouchAfterDays * DAY_MS) this.db.run("INSERT INTO blob_touch (sha, at) VALUES (?, ?) ON CONFLICT (sha) DO UPDATE SET at = excluded.at", sha256, at);
     }
   }
 
@@ -601,12 +600,15 @@ export class App implements SessionsHost, MachineHost {
     );
   }
 
-  /** The Worker stored blobs (PUT, batch, WebDAV ingest) or probed existing ones (missing). */
-  blobsReported(up: Uploader | null, writes: BlobWrite[]): Promise<Result<null>> {
+  /**
+   * The Worker stored blobs (PUT, batch, WebDAV ingest) or probed existing ones (missing). Answers with those that GC
+   * deleted: they are not stored (state.md §2.2).
+   */
+  blobsReported(up: Uploader | null, writes: BlobWrite[]): Promise<Result<string[]>> {
     return this.rpc((at) => {
       if (up !== null) this.blobsStored(up, writes, at);
-      else this.run(() => this.touchBlobs(writes.map((w) => ({ sha256: w.sha256, uploaded: w.uploadedAt ?? 0 })), at));
-      return null;
+      else this.run(() => this.touchBlobs(writes, at));
+      return this.maintenance.gone(writes.map((w) => w.sha256));
     });
   }
 

@@ -16,28 +16,25 @@ import (
 // still ends when the router is away: a put that keeps failing is given up opTimeout after its
 // first failed attempt (withRetryLimit), and every attempt has the client's no-progress limit.
 //
-// When the puts took longer than blobRecheckAfterMs by the wall clock (the device slept in the
-// middle of them), the check runs again before the caller commits: the router's cleanup may have
-// removed chunks that no entry names yet.
+// When the check and the puts took longer than blobRecheckAfterMs by the wall clock (the device
+// slept in the middle of them), the check runs again before the caller commits, also when it found
+// nothing missing: the router's cleanup may have removed chunks that no entry names yet.
 func (e *engine) putMissing(ctx context.Context, hashes []string, srcs map[string]contract.BlobSource) error {
 	for {
 		checked := e.clock().Now().Round(0) // wall time: Round drops the reading that stands still in a suspend
 		cctx, cancel := context.WithTimeout(ctx, opTimeout)
 		missing, err := e.s.deps.Storage.MissingBlobs(cctx, hashes)
 		cancel()
-		if err != nil || len(missing) == 0 {
+		if err == nil && len(missing) > 0 {
+			list := make([]contract.BlobSource, 0, len(missing))
+			for _, h := range missing {
+				list = append(list, srcs[h])
+			}
+			err = e.s.deps.Storage.PutBlobs(withRetryLimit(ctx, opTimeout), list)
+		}
+		if err != nil || e.clock().Now().Round(0).Sub(checked) < contract.BlobRecheckAfterMs*time.Millisecond {
 			return err
 		}
-		list := make([]contract.BlobSource, 0, len(missing))
-		for _, h := range missing {
-			list = append(list, srcs[h])
-		}
-		if err := e.s.deps.Storage.PutBlobs(withRetryLimit(ctx, opTimeout), list); err != nil {
-			return err
-		}
-		if e.clock().Now().Round(0).Sub(checked) < contract.BlobRecheckAfterMs*time.Millisecond {
-			return nil
-		}
-		e.log.Info("the upload took longer than blobRecheckAfterMs; checking the chunks again", "chunks", len(hashes))
+		e.log.Info("the check is older than blobRecheckAfterMs; checking the chunks again", "chunks", len(hashes))
 	}
 }

@@ -29,6 +29,7 @@ import type { WebDavContext } from "../webdav/index.ts";
 import { capsOf } from "../lib/caps.ts";
 import { now } from "../lib/clock.ts";
 import { blobStore, type BlobStore } from "../lib/store.ts";
+import { reportStored } from "./blobs.ts";
 import { chunkParts, streamParts } from "./bytes.ts";
 import { control, unwrap } from "./rpc.ts";
 
@@ -120,7 +121,7 @@ export class RouterFilesService implements FilesService {
       const bytes = buf.slice(0, fill);
       const sha256 = await sha256Hex(bytes);
       const put = await this.store.putBlob(sha256, bytes);
-      writes.push({ sha256, size: fill, existed: put.existed, uploadedAt: put.uploaded });
+      writes.push({ sha256, size: fill, existed: put.existed });
       chunks.push({ sha256, size: fill });
       crc = crc32(bytes, crc);
       fill = 0;
@@ -143,10 +144,10 @@ export class RouterFilesService implements FilesService {
       await flush();
     } catch (err) {
       await reader.cancel(err).catch(() => undefined);
+      await reportStored(this.env, up, writes).catch(() => undefined);
       throw err;
-    } finally {
-      if (writes.length > 0) await unwrap(control(this.env).blobsReported(up, writes)).catch(() => undefined);
     }
+    await reportStored(this.env, up, writes);
     return { size, chunks, crc32: crc32Hex(crc), contentId: await contentIdOf(chunks) };
   }
 

@@ -31,7 +31,7 @@ import {
   type Req,
   type Route,
 } from "./http.ts";
-import type { Principal, Uploader, ZipItem } from "./types.ts";
+import type { Principal, ZipItem } from "./types.ts";
 
 const SHA = /^[0-9a-f]{64}$/;
 
@@ -47,10 +47,6 @@ export function filesPrincipal(p: Principal | null): FilesPrincipal & { deviceKi
     default:
       return { kind: "admin", id: "admin", name: p.name };
   }
-}
-
-export function uploaderOf(p: Principal): Uploader {
-  return { kind: p.kind, id: p.id, laptop: p.kind === "device" && p.deviceKind === "laptop" };
 }
 
 const nsOf = (req: Req, write = false): NsRow => req.app.files.access(filesPrincipal(req.principal), req.params["ns"]!, write);
@@ -156,12 +152,16 @@ async function restore(req: Req) {
   const prior = idemLookup(app.db, { principalKind: p.kind, principalId: p.id, route: routeKey, key }, hash, at);
   if (prior !== null) return reply(prior.status, prior.body);
   const oldest = app.files.log.oldestSeq(n.id, n.head_seq);
+  // What of these versions GC deleted (state.md §7.2). The page cannot check chunks, so the router looks for it here: one
+  // that is stored after all leaves the list, and the commit takes it.
+  const goneOf = async (entries: Entry[]) => new Set(await app.maintenance.gone(entries.flatMap((e) => (e.chunks ?? []).map((c) => c.sha256))));
   const changesOut: Change[] = [];
   if (!recursive) {
     const e = app.files.log.stateAt(n.id, path, seq, app.files.tree.get(n.id, path), oldest);
     if (e === undefined || e === null || app.files.log.hidden(n.id, n.head_seq, e)) {
       throw new FilesError("not_found", "the path did not exist at that seq (or it is outside retained history)", { path });
     }
+    await goneOf([e]);
     changesOut.push(restoreChange(e, to, base));
   } else {
     // state.md §7.3 (D-332): a path that is gone comes back as the delete that removed it found it. `seq` names the
@@ -179,7 +179,10 @@ async function restore(req: Req) {
       .filter((e) => !app.files.log.hidden(n.id, n.head_seq, e))
       .sort((x, y) => cmpCodePoints(x.path, y.path));
     if (state.length === 0) throw new FilesError("not_found", "the path did not exist at that seq", { path });
+    const gone = await goneOf(state);
     for (const e of state) {
+      // One file of a folder whose chunk is gone keeps its current entry too: the others come back without it.
+      if (e.path !== path && e.chunks?.some((c) => gone.has(c.sha256))) continue;
       const dest = to + e.path.slice(path.length);
       const cur = app.files.tree.get(n.id, dest);
       const same = cur !== null && cur.kind === e.kind && (e.kind === "dir" || (cur.contentId === e.contentId && cur.exec === e.exec));

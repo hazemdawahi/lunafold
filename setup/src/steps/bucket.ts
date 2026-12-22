@@ -18,15 +18,30 @@ export async function bucket(ctx: Ctx): Promise<void> {
   const accountId = need(state.cloudflare, "Cloudflare account").accountId;
   const retry = <T>(fn: () => Promise<T>) => withRetry(io.clock, fn);
 
-  if (state.bucket === undefined && state.bootstrap !== undefined) {
-    // The router exists (this Mac took it over) but its bucket name is unknown here: never create an empty one.
-    const names = (await retry(() => cf.listBuckets(accountId))).map((b) => b.name).filter((n) => n.startsWith("lunafold-"));
-    if (names.length === 0) {
-      throw new SetupError("bucket_not_found", "No lunafold-* bucket in this Cloudflare account.", "Check the account you signed in to.");
+  if (state.bootstrap !== undefined) {
+    // The router exists, so its Worker knows the bucket: it wins over the name this Mac recorded, which the next deploy
+    // would bind again. Never create an empty one, and never guess. With another router's bucket this one would not find
+    // its own files, and would clean up what it does not know.
+    const worker = need(state.router, "router host").workerName;
+    let bound = await retry(() => cf.workerBucket(accountId, worker));
+    if (bound === null && state.bucket === undefined) {
+      const names = (await retry(() => cf.listBuckets(accountId))).map((b) => b.name).filter((n) => n.startsWith("lunafold-"));
+      if (names.length === 0) {
+        throw new SetupError("bucket_not_found", "No lunafold-* bucket in this Cloudflare account.", "Check the account you signed in to.");
+      }
+      io.out.warn(
+        `Cloudflare did not say which bucket the Worker "${worker}" uses. Look it up in the Worker's settings in the dashboard: the binding BUCKET, or the variable S3_BUCKET.`,
+      );
+      bound = await io.prompt.select(
+        "Which bucket holds this deployment's files?",
+        names.map((n) => ({ value: n, label: n })),
+        names.length === 1 ? names[0] : undefined,
+      );
     }
-    const picked = await io.prompt.select("Which bucket holds this deployment's files?", names.map((n) => ({ value: n, label: n })), names[0]);
-    state.bucket = { name: picked };
-    await persist(ctx);
+    if (bound !== null && bound !== state.bucket?.name) {
+      state.bucket = { name: bound };
+      await persist(ctx);
+    }
   }
 
   let name = state.bucket?.name;

@@ -38,8 +38,6 @@ interface LogRow {
   items: string;
 }
 
-const SHA_IN_JSON = /"sha256":"([0-9a-f]{64})"/g;
-
 const withoutChunks = (e: Entry | null): Entry | null => {
   if (e === null) return null;
   const { chunks: _c, ...rest } = e;
@@ -222,15 +220,22 @@ export class CommitLog {
     return this.db.one<{ n: number }>("SELECT count(DISTINCT seq) AS n FROM log WHERE ns = ? AND seq > ? AND instr(items, ?) > 0", ns, e.version, needle)!.n >= cap;
   }
 
-  /** Adds the blob ids of every version that is not hidden (see `hidden`) to `refs` (GC marking, state.md §7.4). */
-  liveRefs(refs: Set<string>): void {
+  /**
+   * GC marking (state.md §7.4): adds the blob ids of every version that is not hidden (see `hidden`) to `refs`, and
+   * those of the hidden ones to `released`, each with the time of the last commit that named it in one.
+   */
+  liveRefs(refs: Set<string>, released: Map<string, number>): void {
     const cap = DEFAULTS.historyMaxVersionsPerPath;
     const add = (e: Entry | null) => {
-      if (e !== null) for (const m of JSON.stringify(e).matchAll(SHA_IN_JSON)) refs.add(m[1]!);
+      for (const c of e?.chunks ?? []) refs.add(c.sha256);
     };
-    // Newest first per namespace: `seen` counts the commits of each path met so far.
+    const release = (e: Entry | null) => {
+      for (const c of e?.chunks ?? []) if (!refs.has(c.sha256)) released.set(c.sha256, Math.max(released.get(c.sha256) ?? 0, e!.committedAt));
+    };
+    // Newest first per namespace: `seen` counts the commits of each path met so far. The whole log can be larger than the
+    // object's memory, so it is read row by row, along its key backwards: any other order would make SQLite sort it.
     const seen = new Map<string, { commits: number; seq: number }>();
-    for (const r of this.db.all<{ ns: string; seq: number; items: string }>("SELECT ns, seq, items FROM log ORDER BY ns, seq DESC, part")) {
+    for (const r of this.db.each<{ ns: string; seq: number; items: string }>("SELECT ns, seq, items FROM log ORDER BY ns DESC, seq DESC, part DESC")) {
       for (const i of JSON.parse(r.items) as LogItem[]) {
         const key = `${r.ns}\n${i.p}`;
         const c = seen.get(key) ?? { commits: 0, seq: -1 };
@@ -241,8 +246,10 @@ export class CommitLog {
         }
         const newer = c.commits - 1;
         if (newer < cap) add(i.e);
+        else release(i.e);
         // `v` is the version before this commit: one rank older.
         if (newer + 1 < cap) add(i.v);
+        else release(i.v);
       }
     }
   }

@@ -36,6 +36,8 @@ export class FakeCloudflare {
   takenSubdomains = new Set<string>();
   workers = new Map<string, FakeWorker>();
   buckets = new Map<string, { managed: boolean; customDomains: string[] }>();
+  /** false: Cloudflare does not say which bucket a Worker uses. */
+  tellsBucket = true;
   notEntitled = 0;
   zones = new Map<string, { name: string; alwaysHttps: boolean }>();
   httpsWriteDenied = false;
@@ -118,6 +120,10 @@ export class FakeCloudflare {
         this.subdomain = n;
       },
       workerExists: async (_a, n) => this.workers.has(n),
+      workerBucket: async (_a, n) => {
+        const c = this.workers.get(n)?.config as { r2_buckets?: { bucket_name: string }[]; vars?: Record<string, string> } | undefined;
+        return this.tellsBucket ? (c?.r2_buckets?.[0]?.bucket_name ?? c?.vars?.S3_BUCKET ?? null) : null;
+      },
       createBucket: async (_a, n) => {
         if (this.notEntitled > 0) {
           this.notEntitled--;
@@ -128,7 +134,7 @@ export class FakeCloudflare {
         return "created";
       },
       getBucket: async (_a, n) => (this.buckets.has(n) ? { name: n } : null),
-      listBuckets: async () => [...this.buckets.keys()].map((name) => ({ name })),
+      listBuckets: async () => [...this.buckets.keys()].sort().map((name) => ({ name })),
       getManagedDomain: async (_a, n) => ({ enabled: bucket(n).managed, domain: bucket(n).managed ? `pub-x.r2.dev` : null }),
       setManagedDomain: async (_a, n, enabled) => {
         bucket(n).managed = enabled;

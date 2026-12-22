@@ -114,11 +114,13 @@ func (s *Sync) emitEvents(ctx context.Context, sid string, epoch int64) error {
 	if err != nil {
 		return err
 	}
-	if err := s.putEventBlobs(ctx, send); err != nil {
-		return err
-	}
+	var blobs []contract.BlobSource // images and full data: stored before the events that name them
 	for _, o := range send {
+		blobs = append(blobs, o.blobs...)
 		evs = append(evs, o.ev)
+	}
+	if err := s.putMissing(ctx, blobs); err != nil {
+		return err
 	}
 	if err := s.sendEvents(ctx, sid, epoch, evs); err != nil {
 		return err
@@ -181,37 +183,6 @@ func retractEvents(keys []string, reason string, now time.Time) ([]contract.Cano
 		keys = keys[n:]
 	}
 	return out, nil
-}
-
-// putEventBlobs uploads the image and full-data blobs of events about to be sent.
-func (s *Sync) putEventBlobs(ctx context.Context, send []outEvent) error {
-	var hashes []string
-	byHash := map[string]contract.BlobSource{}
-	for _, o := range send {
-		for _, b := range o.blobs {
-			if _, ok := byHash[b.SHA256]; !ok {
-				byHash[b.SHA256] = b
-				hashes = append(hashes, b.SHA256)
-			}
-		}
-	}
-	if len(hashes) == 0 {
-		return nil
-	}
-	missing, err := s.deps.Storage.MissingBlobs(ctx, hashes)
-	if err != nil {
-		return err
-	}
-	if len(missing) == 0 {
-		return nil
-	}
-	blobs := make([]contract.BlobSource, 0, len(missing))
-	for _, h := range missing {
-		if b, ok := byHash[h]; ok {
-			blobs = append(blobs, b)
-		}
-	}
-	return s.deps.Storage.PutBlobs(ctx, blobs)
 }
 
 // sendEvents sends events in order, at most EventsPageMax and frameBudget bytes per call.

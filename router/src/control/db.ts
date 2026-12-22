@@ -29,6 +29,15 @@ export class Db {
     }
   }
 
+  /** The rows one at a time, for tables too large to hold at once. The loop over them must not wait or write. */
+  *each<T extends object = Row>(query: string, ...args: SqlValue[]): Generator<T, void> {
+    try {
+      yield* this.sql.exec(query, ...args) as unknown as Iterable<T>;
+    } catch (err) {
+      throw mapSqlError(err);
+    }
+  }
+
   one<T extends object = Row>(query: string, ...args: SqlValue[]): T | null {
     return this.all<T>(query, ...args)[0] ?? null;
   }

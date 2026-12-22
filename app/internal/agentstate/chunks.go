@@ -77,15 +77,10 @@ func fileContent(open func() (*os.File, error)) (*content, error) {
 	return c, nil
 }
 
-// blobs are the BlobSources of the chunks whose hashes are in want.
-func (c *content) blobs(want map[string]bool) []contract.BlobSource {
-	var out []contract.BlobSource
-	seen := map[string]bool{}
+// blobs are the BlobSources of the chunks.
+func (c *content) blobs() []contract.BlobSource {
+	out := make([]contract.BlobSource, 0, len(c.chunks))
 	for i, ch := range c.chunks {
-		if !want[ch.SHA256] || seen[ch.SHA256] {
-			continue
-		}
-		seen[ch.SHA256] = true
 		off, size := c.offsets[i], ch.Size
 		open := func() (io.ReadCloser, error) {
 			if c.data != nil {

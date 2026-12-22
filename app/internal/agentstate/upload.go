@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -43,33 +44,43 @@ func (s *Sync) suspended(sessionID string) bool {
 	return ok && sp.Suspended(sessionID)
 }
 
+// commitTries is how often one batch is checked, uploaded and committed while the router answers
+// blob_missing.
+const commitTries = 3
+
 // commit uploads the missing chunks and commits puts in batches of at most CommitMaxChanges and
-// below CommitBodyMaxBytes. epochs and opts apply to every batch.
+// below CommitBodyMaxBytes. epochs and opts apply to every batch. Each batch has a check of its own:
+// an upload covers a chunk only until a commit names it (state.md §2.2).
 func (s *Sync) commit(ctx context.Context, puts []put, epochs map[string]int64, opts *contract.CommitOptions,
 	message string) error {
-	if len(puts) == 0 {
-		return nil
-	}
-	if err := s.uploadBlobs(ctx, puts); err != nil {
-		return err
-	}
 	var batch []put
 	size := 0
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
 		}
-		req := contract.CommitRequest{IdempotencyKey: contract.NewULID(s.clock.Now()), Epochs: epochs, Options: opts}
-		if message != "" {
-			m := message
-			req.Message = &m
-		}
-		for _, p := range batch {
-			req.Changes = append(req.Changes, p.change)
-		}
-		res, err := s.deps.Storage.Commit(ctx, s.ns, req)
-		if err != nil {
-			return err
+		var res contract.CommitResult
+		for try := 1; ; try++ {
+			if err := s.uploadBlobs(ctx, batch); err != nil {
+				return err
+			}
+			req := contract.CommitRequest{IdempotencyKey: contract.NewULID(s.clock.Now()), Epochs: epochs, Options: opts}
+			if message != "" {
+				m := message
+				req.Message = &m
+			}
+			for _, p := range batch {
+				req.Changes = append(req.Changes, p.change)
+			}
+			var err error
+			if res, err = s.deps.Storage.Commit(ctx, s.ns, req); err == nil {
+				break
+			}
+			// The router's cleanup took a chunk after the check (state.md §2.2): check, upload and commit again
+			// at once. The flush that hands a session over has no next pass to repair it.
+			if try == commitTries || !contract.IsCode(err, contract.CodeBlobMissing) {
+				return err
+			}
 		}
 		if res.Seq > s.st.LastSeq {
 			s.st.LastSeq = res.Seq
@@ -104,44 +115,44 @@ func (s *Sync) commit(ctx context.Context, puts []put, epochs map[string]int64, 
 }
 
 func (s *Sync) uploadBlobs(ctx context.Context, puts []put) error {
-	var hashes []string
-	seen := map[string]bool{}
-	for _, p := range puts {
-		if p.content == nil {
-			continue
-		}
-		for _, c := range p.content.chunks {
-			if !seen[c.SHA256] {
-				seen[c.SHA256] = true
-				hashes = append(hashes, c.SHA256)
-			}
-		}
-	}
-	if len(hashes) == 0 {
-		return nil
-	}
-	missing, err := s.deps.Storage.MissingBlobs(ctx, hashes)
-	if err != nil {
-		return err
-	}
-	want := map[string]bool{}
-	for _, h := range missing {
-		want[h] = true
-	}
 	var blobs []contract.BlobSource
 	for _, p := range puts {
-		if p.content == nil {
-			continue
-		}
-		for _, b := range p.content.blobs(want) {
-			blobs = append(blobs, b)
-			delete(want, b.SHA256)
+		if p.content != nil {
+			blobs = append(blobs, p.content.blobs()...)
 		}
 	}
-	if len(blobs) == 0 {
-		return nil
+	return s.putMissing(ctx, blobs)
+}
+
+// putMissing stores the blobs that the router lacks before a commit or an event names them
+// (state.md §2.2): the missing check, then the puts. When both together took longer than
+// blobRecheckAfterMs by the wall clock (the device slept in the middle of them), the check runs
+// again: the router's cleanup may have removed chunks that nothing names yet.
+func (s *Sync) putMissing(ctx context.Context, blobs []contract.BlobSource) error {
+	srcs := map[string]contract.BlobSource{}
+	var hashes []string
+	for _, b := range blobs {
+		if _, ok := srcs[b.SHA256]; !ok {
+			srcs[b.SHA256] = b
+			hashes = append(hashes, b.SHA256)
+		}
 	}
-	return s.deps.Storage.PutBlobs(ctx, blobs)
+	for len(hashes) > 0 {
+		checked := s.clock.Now().Round(0) // wall time: Round drops the reading that stands still in a suspend
+		missing, err := s.deps.Storage.MissingBlobs(ctx, hashes)
+		if err == nil && len(missing) > 0 {
+			list := make([]contract.BlobSource, 0, len(missing))
+			for _, h := range missing {
+				list = append(list, srcs[h])
+			}
+			err = s.deps.Storage.PutBlobs(ctx, list)
+		}
+		if err != nil || s.clock.Now().Round(0).Sub(checked) < contract.BlobRecheckAfterMs*time.Millisecond {
+			return err
+		}
+		s.logf().Info("the check is older than blobRecheckAfterMs; checking the chunks again", "chunks", len(hashes))
+	}
+	return nil
 }
 
 // putContent is a put of content at logical path lp.

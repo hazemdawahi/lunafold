@@ -1,18 +1,32 @@
 // Alarm housekeeping: pruning, history retention, blob GC and index checkpoints (state.md §7.2, §7.4, §7.5).
-import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
-import { DAY_MS, HOUR_MS, utcDay } from "../lib/clock.ts";
-import { blobKey } from "../lib/store.ts";
+import { DEFAULTS, type CommitRequest } from "../../../contracts/ts/src/index.ts";
+import { DAY_MS, HOUR_MS, now, utcDay } from "../lib/clock.ts";
+import { addHashes, BLOB_URI, CHUNK_SHA } from "../lib/json.ts";
+import { blobKey, type BlobStore, type StoredObject } from "../lib/store.ts";
 import type { App } from "./app.ts";
 import { sessionExpiresAt } from "./auth.ts";
 import { idemPrune } from "./idem.ts";
 
-const SHA_IN_JSON = /"sha256":"([0-9a-f]{64})"/g;
-const BLOB_URI = /lunafold-blob:([0-9a-f]{64})/g;
+const BLOBS = "blobs/";
+const CHECKPOINTS = "checkpoints/";
+/** state.md §2.1: one object for each deployment that uses the bucket. */
+const HUBS = "hubs/";
+/** The most keys that one call of R2 lists or deletes. */
+const PAGE = 1000;
 const CHECKPOINT_PART_MAX = 4 * 1024 * 1024;
 const CHECKPOINTS_KEPT = 3;
 /** state.md §7.4: the wait after a failed run, doubled for each failure in a row up to the maximum. */
 const RETRY_FIRST_MS = 60_000;
 const RETRY_MAX_MS = HOUR_MS;
+/**
+ * How long a deletion may still reach the bucket after it failed, or after the object of this hub that sent it was
+ * replaced (`gone`). It takes seconds, and no limit is documented. A minute leaves room, and a writer can wait for it.
+ */
+const LATE_DELETION_MS = 60_000;
+/** Cloudflare ends an alarm after this time, and with it the wait for a deletion. */
+const ALARM_MAX_MS = 15 * 60_000;
+/** A row of `blob_gone` takes no further deletion from this many blobs on (512 KiB). */
+const ROW_BLOBS_MAX = 65_536;
 /** Failures in a row after which the status says so (warning `cleanup_failing`, files-api.md §3.2): about 3 minutes in. */
 const WARN_AFTER_FAILURES = 3;
 const PART_TEXT = { prune: "pruning old records", gc: "removing unused data", checkpoints: "writing index checkpoints", state: "storing its own state" } as const;
@@ -22,8 +36,9 @@ type Wait = Required<Pick<MaintState, "failures" | "retryAt" | "failingSince">>;
 interface MaintState {
   nextPrune: number;
   nextGc: number;
-  /** R2 list cursor of a GC run in progress. */
+  /** R2 list cursor of a GC run in progress, and when that run began. */
   gcCursor: string | null;
+  gcFrom?: number;
   gcRunning: boolean;
   nextCheckpoint: number;
   checkpoints: Record<string, number>;
@@ -34,6 +49,42 @@ interface MaintState {
   failures?: number;
   retryAt?: number;
   failingSince?: number;
+  /** The stored bytes that the last GC run left (state.md §7.4, `early`). */
+  gcLeft?: number;
+  /** GC deletes nothing before this time: another hub used the bucket a while ago (`shared`). */
+  sharedUntil?: number;
+  /**
+   * From this time on GC takes a blob that history released, however young its upload is. A deployment from before D-351
+   * has none: a writer that met a young blob there left no touch and may still commit, so it gets blobRecheckAfterMs.
+   */
+  releaseFrom?: number;
+}
+
+/** One row of `blob_gone`: what the deletions of one GC run took, up to the last one, at `at`. */
+interface Deletion {
+  id: number;
+  at: number;
+  /** The blobs as `prefixOf` gives them, sorted. */
+  blobs: Float64Array<ArrayBuffer>;
+  /** Ends when the bucket has answered the last deletion; absent when another object of this hub sent it. */
+  answered?: Promise<void>;
+  /** Until this time the last deletion may still reach the bucket. */
+  openUntil: number;
+}
+
+/** The first 52 bits of a hash, which a number holds exactly. Two blobs that share them count as one (state.md §7.4). */
+const prefixOf = (sha256: string): number => Number.parseInt(sha256.slice(0, 13), 16);
+
+/** Whether the deletion took a blob with these first bits (a binary search). */
+function took(d: Deletion, prefix: number): boolean {
+  let lo = 0;
+  let hi = d.blobs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (d.blobs[mid]! < prefix) lo = mid + 1;
+    else hi = mid;
+  }
+  return d.blobs[lo] === prefix;
 }
 
 export class Maintenance {
@@ -44,6 +95,8 @@ export class Maintenance {
    * are due once more, the run fails once more, and the wait starts at its first step.
    */
   private unsaved: Wait | null = null;
+  /** `blob_gone`, oldest first; read once, when a writer or GC first needs it. */
+  private deletions: Deletion[] | null = null;
 
   constructor(private readonly app: App) {}
 
@@ -55,7 +108,9 @@ export class Maintenance {
       gcRunning: false,
       nextCheckpoint: at + DEFAULTS.indexCheckpointIntervalHours * HOUR_MS,
       checkpoints: {},
+      releaseFrom: at,
     };
+    s.releaseFrom ??= at + DEFAULTS.blobRecheckAfterMs;
     return this.unsaved === null ? s : { ...s, ...this.unsaved };
   }
 
@@ -84,17 +139,22 @@ export class Maintenance {
         s.nextPrune = at + HOUR_MS;
       }
       part = "gc";
-      if (s.gcRunning || at >= s.nextGc) {
+      if (s.gcRunning || at >= s.nextGc || this.early(at, s)) {
         s.gcRunning = true;
         const done = await this.gcStep(at, s);
         if (done) {
           s.gcRunning = false;
           s.gcCursor = null;
+          s.gcLeft = this.app.storageBytes();
           s.nextGc = at + DEFAULTS.gcIntervalHours * HOUR_MS;
+          // The newest index copy may name what this run deleted (state.md §7.5).
+          s.nextCheckpoint = at;
         }
       }
       part = "checkpoints";
       if (at >= s.nextCheckpoint) {
+        // An object that dies in the middle, out of memory, tries again in an hour and not at every alarm.
+        this.save({ ...s, nextCheckpoint: at + RETRY_MAX_MS });
         await this.checkpoints(at, s);
         s.nextCheckpoint = at + DEFAULTS.indexCheckpointIntervalHours * HOUR_MS;
       }
@@ -157,54 +217,183 @@ export class Maintenance {
     const cutoff = at - app.settings().historyRetentionDays * DAY_MS;
     for (const n of app.files.namespaces()) app.files.log.prune(n.id, cutoff);
     app.db.run("DELETE FROM blob_touch WHERE at < ?", at - DEFAULTS.gcGraceDays * DAY_MS);
+    // As long as the log can hold a version of a deleted blob, which a purge may list again (state.md §7.2), and never
+    // shorter than the default: a writer may sleep that long.
+    const goneCutoff = Math.min(cutoff, at - DEFAULTS.historyRetentionDays * DAY_MS);
+    app.db.run("DELETE FROM blob_gone WHERE at < ?", goneCutoff);
+    this.deletions = this.deletions?.filter((d) => d.at >= goneCutoff) ?? null;
   }
 
-  /** Every blob a live record references (state.md §7.4). */
-  async liveRefs(): Promise<Set<string>> {
+  /**
+   * state.md §7.4: near the storage budget GC does not wait for its daily time. Every step reads the whole index and
+   * log, so the next run comes gcEarlyIntervalHours later at the soonest, and only for gcEarlyStepPercent of the budget
+   * in new bytes. A hub that stays over its budget would else run it every hour, for nothing.
+   */
+  private early(at: number, s: MaintState): boolean {
+    const budget = this.app.settings().storageBudgetBytes;
+    const used = this.app.storageBytes();
+    const lastRun = s.nextGc - DEFAULTS.gcIntervalHours * HOUR_MS;
+    return (
+      used * 100 >= budget * DEFAULTS.gcEarlyPercent &&
+      at >= lastRun + DEFAULTS.gcEarlyIntervalHours * HOUR_MS &&
+      (used - (s.gcLeft ?? 0)) * 100 >= budget * DEFAULTS.gcEarlyStepPercent
+    );
+  }
+
+  /**
+   * Every blob a live record references (state.md §7.4). `held` are the requests of pending guards. `released` gets the
+   * blobs that a version beyond the newest historyMaxVersionsPerPath names, with the time of the last such commit.
+   */
+  liveRefs(held: CommitRequest[], released: Map<string, number>): Set<string> {
     const refs = new Set<string>();
     const { app } = this;
-    for (const r of app.db.all<{ data: string }>("SELECT data FROM dirent")) for (const m of r.data.matchAll(SHA_IN_JSON)) refs.add(m[1]!);
-    app.files.log.liveRefs(refs);
-    for (const req of await app.guards.pendingRequests()) for (const m of JSON.stringify(req).matchAll(SHA_IN_JSON)) refs.add(m[1]!);
+    for (const r of app.db.each<{ data: string }>("SELECT data FROM dirent")) addHashes(refs, r.data, CHUNK_SHA);
+    app.files.log.liveRefs(refs, released);
+    for (const req of held) addHashes(refs, JSON.stringify(req), CHUNK_SHA);
     app.sessions.events.blobRefs(refs);
-    for (const s of app.sessions.store.list()) {
-      const text = JSON.stringify([s.queue, s.request?.prompt ?? null]);
-      for (const m of text.matchAll(BLOB_URI)) refs.add(m[1]!);
-    }
+    // The prompt of a started turn is in no event until its device sends one.
+    for (const s of app.sessions.store.list()) addHashes(refs, JSON.stringify([s.queue, s.request?.prompt ?? null, s.turnPrompts]), BLOB_URI);
     return refs;
   }
 
-  /** One bounded GC step: ≤ 1,000 listed keys. Returns true when the listing is done. */
+  /**
+   * One GC step. It decides about gcStepBlobs blobs with one reading of the index, the log and the events, which is what a
+   * step costs. Returns true when the listing is done.
+   */
   async gcStep(at: number, s: MaintState): Promise<boolean> {
     const { app } = this;
     const store = app.store();
-    const refs = await this.liveRefs();
-    const queued = new Set(app.db.all<{ sha: string }>("SELECT sha FROM gc_queue").map((r) => r.sha));
-    const page = await store.list("blobs/", s.gcCursor, 1000);
-    const doomed: { key: string; size: number }[] = [];
-    const grace = DEFAULTS.gcGraceDays * DAY_MS;
-    for (const o of page.objects) {
-      const sha = o.key.slice("blobs/".length);
-      if (refs.has(sha)) continue;
-      if (!queued.has(sha)) {
-        const touched = app.db.one<{ at: number }>("SELECT at FROM blob_touch WHERE sha = ?", sha)?.at ?? 0;
-        if (at - Math.max(o.uploaded, touched) < grace) continue;
+    const hub = app.deployment();
+    if (hub === null) return true; // not set up yet: nothing in the bucket is its own
+    if (await this.shared(hub.deploymentId, store, s)) return true;
+    if (s.gcCursor === null) s.gcFrom = at;
+    const blobs: StoredObject[] = [];
+    let cursor = s.gcCursor;
+    do {
+      const page = await store.list(BLOBS, cursor, PAGE);
+      blobs.push(...page.objects);
+      cursor = page.cursor;
+    } while (cursor !== null && blobs.length < DEFAULTS.gcStepBlobs);
+    const held = await app.guards.pendingRequests();
+    // Nothing waits from here to the deletion: a commit or a touch is either seen now, or its writer is told what is gone.
+    const released = new Map<string, number>();
+    const refs = this.liveRefs(held, released);
+    const timeOf = (table: "gc_queue" | "blob_touch", sha: string) => app.db.one<{ at: number }>(`SELECT at FROM ${table} WHERE sha = ?`, sha)?.at;
+    const doomed = blobs.filter((o) => {
+      const sha = o.key.slice(BLOBS.length);
+      if (refs.has(sha)) return false;
+      if (timeOf("gc_queue", sha) !== undefined) return true; // purged (files-api.md §8.9): no grace
+      const touched = timeOf("blob_touch", sha) ?? 0;
+      // D-351: a commit named this blob after its upload, and history released it: only a touch keeps it now. A blob
+      // that was uploaded after the last commit that named it waits for its next commit, like any new upload.
+      const isReleased = o.uploaded < (released.get(sha) ?? 0) && at >= s.releaseFrom!;
+      return at - (isReleased ? touched : Math.max(o.uploaded, touched)) >= DEFAULTS.gcGraceDays * DAY_MS;
+    });
+    if (doomed.length > 0) await this.sweep(doomed);
+    s.gcCursor = cursor;
+    if (cursor !== null) return false;
+    // The run listed every blob, so what was purged before it began is done. A later purge waits for the next run.
+    app.db.run("DELETE FROM gc_queue WHERE at < ?", s.gcFrom ?? 0);
+    return true;
+  }
+
+  /**
+   * state.md §2.1 (D-353): to this hub's GC the files of another hub are blobs that nothing needs. So each hub signs the
+   * bucket, and none deletes anything while another one is there: this throws. A hub from before the signatures shows by
+   * its index copies, which lie under the ids of its spaces. Once the owner took both away because that hub is gone, GC
+   * still waits (true): a hub that is alive after all signs again meanwhile.
+   */
+  private async shared(me: string, store: BlobStore, s: MaintState): Promise<boolean> {
+    const mine = `${HUBS}${me}.json`;
+    const hubs = (await store.list(HUBS, null, PAGE)).objects.map((o) => o.key);
+    if (!hubs.includes(mine)) {
+      await store.put(mine, JSON.stringify({ deploymentId: me, origin: this.app.origin }));
+      s.checkpoints = {}; // the bucket may be new to this hub: copy every index once
+    }
+    const spaces = new Set(this.app.files.namespaces().map((n) => n.id));
+    const space = (await store.list(CHECKPOINTS, null, PAGE)).objects.map((o) => o.key.split("/")[1]!).find((id) => !spaces.has(id));
+    const other = hubs.find((key) => key !== mine);
+    const at = now();
+    if (other === undefined && space === undefined) return at < (s.sharedUntil ?? 0);
+    s.sharedUntil = at + 2 * DEFAULTS.gcIntervalHours * HOUR_MS;
+    const text = other === undefined ? null : await store.getText(other);
+    const name = (text === null ? undefined : (JSON.parse(text) as { origin?: string }).origin) ?? space ?? other!;
+    // The status shows 200 characters of this (`run`): the name is cut, so that the last step is not.
+    throw new Error(`another hub (${name.slice(0, 40)}) uses this bucket too. Give one of the two its own bucket, with a copy of blobs/. Once that hub has left, delete hubs/ and checkpoints/ here`);
+  }
+
+  private deletionList(): Deletion[] {
+    if (this.deletions === null) {
+      const at = now();
+      // A row without an answer: only the object that sent the deletion knew more, and it may have been replaced a moment ago.
+      const open = (r: { at: number; open: number }) => r.open === 1 && at - r.at < ALARM_MAX_MS + LATE_DELETION_MS;
+      this.deletions = this.app.db
+        .all<{ id: number; at: number; open: number; shas: ArrayBuffer }>("SELECT id, at, open, shas FROM blob_gone ORDER BY id")
+        .map((r) => ({ id: r.id, at: r.at, blobs: new Float64Array(r.shas), openUntil: open(r) ? at + LATE_DELETION_MS : 0 }));
+    }
+    return this.deletions;
+  }
+
+  /** The deletions that took this blob, oldest first; none once somebody stored it again (`gone`). */
+  private deletionsOf(sha256: string): Deletion[] {
+    const prefix = prefixOf(sha256);
+    return this.deletionList().filter((d) => took(d, prefix));
+  }
+
+  /** state.md §2.2 (D-352): GC deleted this blob and nobody stored it again, so no commit may name it. */
+  isGone(sha256: string): boolean {
+    return this.deletionsOf(sha256).length > 0;
+  }
+
+  /** Deletes blobs from the bucket. The runtime holds the deletion until the row that lists them is stored. */
+  private async sweep(doomed: StoredObject[]): Promise<void> {
+    const { app } = this;
+    const list = this.deletionList();
+    const at = now();
+    const last = list.at(-1);
+    // The steps of a run share a row: an object that starts reads every row, and a run in a large bucket has many steps.
+    const shared = last !== undefined && at - last.at < DEFAULTS.gcEarlyIntervalHours * HOUR_MS && last.openUntil <= at && last.blobs.length < ROW_BLOBS_MAX;
+    const blobs = Float64Array.from([...(shared ? last.blobs : []), ...doomed.map((o) => prefixOf(o.key.slice(BLOBS.length)))]).sort();
+    const d: Deletion = { id: (last?.id ?? 0) + (shared ? 0 : 1), at, blobs, openUntil: at + LATE_DELETION_MS };
+    app.db.run("INSERT INTO blob_gone (id, at, open, shas) VALUES (?, ?, 1, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at, open = 1, shas = excluded.shas", d.id, at, blobs.buffer);
+    if (shared) list.pop();
+    list.push(d);
+    const send = async () => {
+      for (let i = 0; i < doomed.length; i += PAGE) {
+        const part = doomed.slice(i, i + PAGE);
+        await app.store().delete(part.map((o) => o.key));
+        app.blobsDeleted(part.reduce((n, o) => n + o.size, 0));
       }
-      doomed.push({ key: o.key, size: o.size });
+    };
+    const sent = send();
+    d.answered = sent.then(
+      () => void (d.openUntil = 0),
+      () => void (d.openUntil = now() + LATE_DELETION_MS),
+    );
+    await sent;
+    app.db.run("UPDATE blob_gone SET open = 0 WHERE id = ?", d.id);
+  }
+
+  /**
+   * state.md §2.2: a Worker met or stored these blobs, and their touches are recorded. Returns those that GC deleted. A
+   * blob that the bucket shows after every deletion that took it was stored again, and leaves the list; as long as one
+   * of them may still come, it counts as gone, and the writer asks again.
+   */
+  async gone(met: string[]): Promise<string[]> {
+    const unsure = met.map((sha) => ({ sha, by: this.deletionsOf(sha) })).filter((u) => u.by.length > 0);
+    if (unsure.length === 0) return [];
+    await Promise.all(unsure.flatMap((u) => u.by.map((d) => d.answered)));
+    const at = now();
+    const found = await Promise.all(unsure.map((u) => (u.by.some((d) => at < d.openUntil) ? null : this.app.store().head(blobKey(u.sha)))));
+    // A deletion that is not in `by` came while this waited, and the look may be older than it.
+    const back = unsure.filter((u, i) => found[i] !== null && this.deletionsOf(u.sha).every((d) => u.by.includes(d)));
+    const prefixes = new Set(back.map((u) => prefixOf(u.sha)));
+    for (const d of new Set(back.flatMap((u) => this.deletionsOf(u.sha)))) {
+      const blobs = d.blobs.filter((p) => !prefixes.has(p));
+      this.app.db.run("UPDATE blob_gone SET shas = ? WHERE id = ?", blobs.buffer, d.id);
+      d.blobs = blobs;
     }
-    // Purged blobs (files-api.md §8.9) get no grace, wherever the listing is.
-    for (const sha of queued) {
-      if (refs.has(sha) || doomed.some((d) => d.key === blobKey(sha))) continue;
-      const h = await store.head(blobKey(sha));
-      if (h !== null) doomed.push({ key: h.key, size: h.size });
-    }
-    if (doomed.length > 0) {
-      await store.delete(doomed.map((d) => d.key));
-      app.blobsDeleted(doomed.reduce((n, d) => n + d.size, 0));
-    }
-    app.db.run("DELETE FROM gc_queue");
-    s.gcCursor = page.cursor;
-    return page.cursor === null;
+    return unsure.filter((u) => !back.includes(u)).map((u) => u.sha);
   }
 
   /** state.md §7.5: full index snapshots per namespace, newest 3 kept. */
@@ -213,7 +402,6 @@ export class Maintenance {
     const store = app.store();
     for (const n of app.files.namespaces()) {
       if ((s.checkpoints[n.id] ?? -1) === n.head_seq) continue;
-      const entries = app.files.tree.descendants(n.id, "");
       const parts: string[] = [];
       let lines: string[] = [];
       let size = 0;
@@ -224,7 +412,7 @@ export class Maintenance {
         lines = [];
         size = 0;
       };
-      for (const e of entries) {
+      for (const e of app.files.tree.all(n.id)) {
         const line = JSON.stringify(e);
         if (lines.length > 0 && size + line.length + 1 > CHECKPOINT_PART_MAX) await flush();
         lines.push(line);

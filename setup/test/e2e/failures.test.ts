@@ -596,6 +596,69 @@ describe("interrupted runs and recovery", () => {
     expect(w.cf.workers.get("lunafold")?.deploys).toBe(1);
     expect(w.cf.buckets.size).toBe(1);
   });
+
+  /** A router, another one's bucket that comes first in the account's list, and a second Mac that took the router over. */
+  async function takenOver(args: string[] = []) {
+    const w = none(new World());
+    const w2 = none(new World());
+    for (const { prompt } of [w, w2]) {
+      prompt.on(/Access Key ID/, "c".repeat(32)).on(/Secret Access Key/, "d".repeat(64)).on(/limited to object read and write/, true);
+    }
+    await w.init(args);
+    const own = [...w.cf.buckets.keys()][0] as string;
+    w.cf.buckets.set("lunafold-000000", { managed: false, customDomains: [] });
+    w2.cf.workers = w.cf.workers;
+    w2.cf.buckets = w.cf.buckets;
+    w2.router = w.router;
+    w2.prompt.on(/What should setup do/, "recover").on(/Which cloud machine does this deployment use/, "none").on(/Keep passkey/, true);
+    await w2.init();
+    return { w, w2, own };
+  }
+
+  const S3 = ["--storage", "s3"];
+  it.each([
+    { router: [], again: [] },
+    { router: S3, again: S3 },
+    { router: S3, again: [] }, // the second Mac does not know the router's storage mode
+  ])("a Mac that took a router over deploys it with the bucket its Worker uses, without asking (%j)", async ({ router, again }) => {
+    const { w, w2, own } = await takenOver(router);
+    await w2.init(again);
+    const { config, deploys } = w.worker();
+    expect(deploys).toBe(2);
+    if (again === S3) expect(config.vars).toMatchObject({ S3_BUCKET: own });
+    else expect(config.r2_buckets).toEqual([{ binding: "BUCKET", bucket_name: own }]);
+    expect(w2.prompt.selects.some((s) => /Which bucket/.test(s.question))).toBe(false);
+  });
+
+  it("asks for the bucket only when Cloudflare does not say, and preselects none of several", async () => {
+    for (const several of [true, false]) {
+      const { w, w2, own } = await takenOver();
+      if (!several) w.cf.buckets.delete("lunafold-000000");
+      w2.cf.tellsBucket = false;
+      w2.prompt.on(/Which bucket/, own);
+      await w2.init();
+      expect(w2.output()).toContain('Cloudflare did not say which bucket the Worker "lunafold" uses.');
+      expect(w2.prompt.selects.at(-1)).toEqual({
+        question: "Which bucket holds this deployment's files?",
+        labels: several ? ["lunafold-000000", own] : [own],
+        default: several ? undefined : own,
+      });
+      expect(w.worker().config.r2_buckets).toEqual([{ binding: "BUCKET", bucket_name: own }]);
+    }
+  });
+
+  it("the Worker's bucket wins over the one this Mac recorded: a binding repaired in the dashboard stays repaired", async () => {
+    const { w, w2, own } = await takenOver();
+    await w2.init();
+    // A wrong answer left this name here. The owner has connected the Worker to its own bucket again since.
+    const router = { ...(w2.state().router as object), deployedVersion: undefined }; // the next version deploys again
+    w2.fs.writeSync(`${HOME}/.lunafold/setup-state.json`, JSON.stringify({ ...w2.state(), bucket: { name: "lunafold-000000" }, router }), 0o600);
+    const { deploys } = w.worker();
+    await w2.init();
+    expect(w.worker().deploys).toBe(deploys + 1);
+    expect(w.worker().config.r2_buckets).toEqual([{ binding: "BUCKET", bucket_name: own }]);
+    expect(w2.state().bucket).toMatchObject({ name: own });
+  });
 });
 
 describe("laptop steps", () => {

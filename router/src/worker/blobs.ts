@@ -3,15 +3,32 @@
 import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import type { BlobWrite, Uploader } from "../control/types.ts";
+import type { Env } from "../env.ts";
 import { isRecord } from "../lib/json.ts";
 import { applySecurityHeaders, jsonResponse } from "../lib/http.ts";
 import { blobKey, type BlobStore } from "../lib/store.ts";
 import { readLimited } from "./bytes.ts";
+import { control, unwrap } from "./rpc.ts";
 
 export const BATCH_TYPE = "application/vnd.lunafold.blob-batch";
 const SHA = /^[0-9a-f]{64}$/;
 
-export type Report = (up: Uploader | null, writes: BlobWrite[]) => Promise<void>;
+/**
+ * Tells the DO which blobs the Worker stored or met, before the writer hears of it, and returns those that GC deleted
+ * (state.md §2.2). Without the report nothing keeps GC off a blob that the writer met, and a deletion on its way can
+ * still take one that it stored: so a report that fails fails the request, and the writer sends it again.
+ */
+export async function reportBlobs(env: Env, up: Uploader | null, writes: BlobWrite[]): Promise<string[]> {
+  if (writes.length === 0) return [];
+  // During a deploy the DO may still run the version before, which answers null.
+  return (await unwrap(control(env).blobsReported(up, writes))) ?? [];
+}
+
+/** The report of an upload. A blob that GC took is not stored: the writer sends the request again. */
+export async function reportStored(env: Env, up: Uploader, writes: BlobWrite[]): Promise<void> {
+  const gone = await reportBlobs(env, up, writes);
+  if (gone.length > 0) throw new FilesError("unavailable", "the router's cleanup removed a blob during the upload; try again");
+}
 
 const bad = (message: string, details?: Record<string, string | number>) => new FilesError("bad_request", message, details);
 
@@ -29,11 +46,11 @@ export async function pooled<T, R>(items: readonly T[], limit: number, fn: (item
   return out;
 }
 
-export async function blobPut(request: Request, sha256: string, length: number, up: Uploader, store: BlobStore, report: Report): Promise<Response> {
+export async function blobPut(request: Request, sha256: string, length: number, up: Uploader, store: BlobStore, env: Env): Promise<Response> {
   const bytes = await readLimited(request.body, length, "chunkMaxBytes");
   if (bytes.byteLength !== length) throw bad("the body is shorter than Content-Length", { field: "Content-Length" });
   const put = await store.putBlob(sha256, bytes);
-  await report(up, [{ sha256, size: length, existed: put.existed, uploadedAt: put.uploaded }]);
+  await reportStored(env, up, [{ sha256, size: length, existed: put.existed }]);
   return jsonResponse({ sha256, size: length, existed: put.existed }, put.existed ? 200 : 201);
 }
 
@@ -70,7 +87,7 @@ export function parseBatch(body: Uint8Array): { sha256: string; size: number; by
   return out;
 }
 
-export async function blobBatch(request: Request, length: number, up: Uploader, store: BlobStore, report: Report): Promise<Response> {
+export async function blobBatch(request: Request, length: number, up: Uploader, store: BlobStore, env: Env): Promise<Response> {
   const type = (request.headers.get("Content-Type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (type !== BATCH_TYPE) throw new FilesError("unsupported_media_type", `the batch needs Content-Type: ${BATCH_TYPE}`);
   const body = await readLimited(request.body, Math.min(length, DEFAULTS.blobBatchMaxBytes), "blobBatchMaxBytes");
@@ -80,28 +97,28 @@ export async function blobBatch(request: Request, length: number, up: Uploader, 
   const results = await pooled(items, 6, async (it) => {
     try {
       const put = await store.putBlob(it.sha256, it.bytes);
-      writes.push({ sha256: it.sha256, size: it.size, existed: put.existed, uploadedAt: put.uploaded });
+      writes.push({ sha256: it.sha256, size: it.size, existed: put.existed });
       return { sha256: it.sha256, status: put.existed ? "existed" : "stored" };
     } catch (err) {
       if (err instanceof FilesError && err.code === "digest_mismatch") return { sha256: it.sha256, status: "digest_mismatch" };
       throw err;
     }
   });
-  await report(up, writes);
+  await reportStored(env, up, writes);
   return jsonResponse({ results });
 }
 
-export async function blobsMissing(sha256s: string[], probe: boolean, store: BlobStore, report: Report): Promise<Response> {
+export async function blobsMissing(sha256s: string[], probe: boolean, store: BlobStore, env: Env): Promise<Response> {
   if (!probe) return jsonResponse({ missing: sha256s });
   const heads = await pooled(sha256s, 8, (s) => store.head(blobKey(s)));
   const present: BlobWrite[] = [];
-  const missing: string[] = [];
+  const missing = new Set<string>();
   for (const [i, h] of heads.entries()) {
-    if (h === null) missing.push(sha256s[i]!);
-    else present.push({ sha256: sha256s[i]!, size: h.size, existed: true, uploadedAt: h.uploaded });
+    if (h === null) missing.add(sha256s[i]!);
+    else present.push({ sha256: sha256s[i]!, size: h.size, existed: true });
   }
-  if (present.length > 0) await report(null, present);
-  return jsonResponse({ missing });
+  for (const sha of await reportBlobs(env, null, present)) missing.add(sha);
+  return jsonResponse({ missing: sha256s.filter((s) => missing.has(s)) });
 }
 
 /** POST /v1/blobs/batch-get: stored blobs in request order, absent ones left out, stopping before blobBatchMaxBytes. */

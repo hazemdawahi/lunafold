@@ -12,6 +12,16 @@ export function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** The blob of a chunk, or of a cut event's `truncated.ref`. */
+export const CHUNK_SHA = /"sha256":"([0-9a-f]{64})"/g;
+/** An image in an event or a prompt. */
+export const BLOB_URI = /lunafold-blob:([0-9a-f]{64})/g;
+
+/** Adds the hashes that `pattern` finds in `text`, as copies: a string cut out of a text keeps the whole text in memory. */
+export function addHashes(into: Set<string>, text: string, pattern: RegExp): void {
+  for (const m of text.matchAll(pattern)) into.add(` ${m[1]!}`.slice(1));
+}
+
 /** UTF-8 byte length of a string. */
 export function utf8Bytes(s: string): number {
   let n = 0;

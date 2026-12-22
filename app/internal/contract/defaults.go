@@ -68,6 +68,7 @@ const (
 	CommitMaxChanges             = 1000
 	CommitMaxAffectedEntries     = 10000
 	CommitBodyMaxBytes           = 8388608
+	CommitContentMaxBytes        = 1073741824
 	IdempotencyTtlMs             = 86400000
 	BlobMissingQueryMax          = 1000
 	BlobBatchMaxBytes            = 8388608
@@ -78,7 +79,12 @@ const (
 	HistoryPageMax               = 100
 	HistoryRetentionDays         = 30
 	GcGraceDays                  = 7
+	BlobTouchAfterDays           = 3
 	GcIntervalHours              = 24
+	GcEarlyPercent               = 90
+	GcEarlyIntervalHours         = 1
+	GcEarlyStepPercent           = 5
+	GcStepBlobs                  = 20000
 	IndexCheckpointIntervalHours = 24
 	PathMaxBytes                 = 1024
 	SegmentMaxBytes              = 255
@@ -297,6 +303,7 @@ var Defaults = map[string]any{
 	"commitMaxChanges":             int64(CommitMaxChanges),
 	"commitMaxAffectedEntries":     int64(CommitMaxAffectedEntries),
 	"commitBodyMaxBytes":           int64(CommitBodyMaxBytes),
+	"commitContentMaxBytes":        int64(CommitContentMaxBytes),
 	"idempotencyTtlMs":             int64(IdempotencyTtlMs),
 	"blobMissingQueryMax":          int64(BlobMissingQueryMax),
 	"blobBatchMaxBytes":            int64(BlobBatchMaxBytes),
@@ -307,7 +314,12 @@ var Defaults = map[string]any{
 	"historyPageMax":               int64(HistoryPageMax),
 	"historyRetentionDays":         int64(HistoryRetentionDays),
 	"gcGraceDays":                  int64(GcGraceDays),
+	"blobTouchAfterDays":           int64(BlobTouchAfterDays),
 	"gcIntervalHours":              int64(GcIntervalHours),
+	"gcEarlyPercent":               int64(GcEarlyPercent),
+	"gcEarlyIntervalHours":         int64(GcEarlyIntervalHours),
+	"gcEarlyStepPercent":           int64(GcEarlyStepPercent),
+	"gcStepBlobs":                  int64(GcStepBlobs),
 	"indexCheckpointIntervalHours": int64(IndexCheckpointIntervalHours),
 	"pathMaxBytes":                 int64(PathMaxBytes),
 	"segmentMaxBytes":              int64(SegmentMaxBytes),

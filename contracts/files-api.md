@@ -35,8 +35,9 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
   `PUT /v1/blobs/…` and blob batch of the upload gets the no-progress limit above and nothing shorter, so a large
   file on a slow link lands in one pass (D-99, D-322). The missing check before them is one operation. An upload
   request that keeps failing is given up 2 minutes after its first failed attempt, which ends the sync round with
-  that error; a request that makes progress is never given up. An upload that took longer than `blobRecheckAfterMs`
-  by the wall clock (a device that slept in the middle) runs the missing check again before its commit (§5).
+  that error; a request that makes progress is never given up. A missing check that is older than `blobRecheckAfterMs`
+  by the wall clock once its uploads end (a device that slept in the middle of either) runs again before the commit
+  (§5).
 - **Pagination**: list routes take `limit` (default and max `pageMax` unless stated) and `cursor` (opaque string) and
   return `nextCursor` (null at the end). Feed-like routes use their own position fields (`since`, `beforeSeq`, `afterSeq`).
 - Every response carries `Cache-Control: no-store` unless stated, and the security headers of auth.md §9. No CORS
@@ -176,7 +177,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `rate_limited` | 429 | yes | auth.md §10, stream.md §8.8, `locksPerPrincipalMax` | `{retryAfterMs}` |
 | `upload_budget_exceeded` | 429 | no | daily upload budget of the principal used up (§3.3) | `{limitName, limit, resetAt}` |
 | `internal` | 500 | yes | unexpected router error | `{ref}` |
-| `blob_missing` | 500 | no | an entry references a blob that is not stored | `{sha256}` |
+| `blob_missing` | 500 | no | an entry references a blob that is not stored; a commit, a restore or a guard's confirmation that names a blob which GC deleted (nothing is applied; the writer checks its chunks, uploads and commits again under a new key, state.md §2.2) | `{sha256}` |
 | `not_supported` | 501 | no | the agent or provider lacks the capability | `{capability}` |
 | `provider_error` | 502 | yes | unexpected provider answer | `{providerStatus, providerCode}` |
 | `provider_auth_failed` | 502 | no | provider token invalid or revoked | — |
@@ -244,7 +245,8 @@ apart); an agent-state `unsafe_path` carries `details.path`, the device path in 
   exact R2 usage is not queryable cheaply). At `storageWarnPercent` of the `storageBudgetBytes` setting the status gets
   warning `storage_over_budget`; at 100 % new blob uploads and commits that add bytes from web sessions, app passwords
   and the machine fail with `507 insufficient_storage {limitName: "storageBudgetBytes"}`. Laptops are never refused
-  (their data must not be stranded); deletes and history pruning always work.
+  (their data must not be stranded); deletes and history pruning always work. From `gcEarlyPercent` on, GC does not wait
+  for its daily time (state.md §7.4).
 - New blob bytes per UTC day: `appPasswordDailyUploadBytes` per app password, `webDailyUploadBytes` for all web
   sessions together → `429 upload_budget_exceeded`. Devices have no daily cap.
 - Row caps: live locks per principal ≤ `locksPerPrincipalMax`; history versions per path ≤ `historyMaxVersionsPerPath`
@@ -265,7 +267,7 @@ apart); an agent-state `unsafe_path` carries `details.path`, the device path in 
 
 | Route | Request | Response |
 |---|---|---|
-| `POST /v1/blobs/missing` | `{ "sha256s": [hex] }` (1..`blobMissingQueryMax`) | `200 { "missing": [hex] }` (subset, request order). One R2 `head` per hash. |
+| `POST /v1/blobs/missing` | `{ "sha256s": [hex] }` (1..`blobMissingQueryMax`) | `200 { "missing": [hex] }` (subset, request order). One R2 `head` per hash, and a second one for a stored blob that GC deleted before (state.md §2.2). |
 | `PUT /v1/blobs/{sha256}` | raw bytes, `Content-Type: application/octet-stream`, `Content-Length` required (1..`chunkMaxBytes`) | `201 { "sha256", "size", "existed": false }` or `200 {…, "existed": true}`. Stored with R2 `sha256` verification and create-only `If-None-Match: *` (state.md §2.2). Errors: `400 bad_request` (no length), `413 too_large`, `422 digest_mismatch`. |
 | `POST /v1/blobs/batch` | `Content-Type: application/vnd.lunafold.blob-batch`; body = 4-byte big-endian manifest length *N*, *N* bytes of JSON `{ "items": [ { "sha256", "size" } ] }`, then the item bytes concatenated in manifest order | `200 { "results": [ { "sha256", "status": "stored"\|"existed"\|"digest_mismatch" } ] }`. Limits: ≤ `blobBatchMaxCount` items, each ≤ `blobBatchItemMaxBytes`, body ≤ `blobBatchMaxBytes` (`413 too_large`). Not atomic: each item stands alone. |
 | `GET /v1/blobs/{sha256}` | optional `Range` (one range); web sessions must add `?sessionId=<id>` | `200`/`206` bytes, `Content-Type: application/octet-stream`, `ETag: "<sha256>"`, `Cache-Control: private, max-age=31536000, immutable`, `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`. `404 not_found`. Used for event offloads and images (stream.md §8.7). Web sessions get only blobs referenced by that session's events or queue (else `404`); file bytes are read through `/v1/ns/{ns}/file`. |
@@ -274,10 +276,17 @@ apart); an agent-state `unsafe_path` carries `details.path`, the device path in 
 Rules:
 - **Web sessions and `blobs/missing`**: for web sessions the router answers every hash as missing without touching R2
   (no probing whether content exists); uploads of existing content then return `200 {existed: true}`.
-- **Touch**: `blobs/missing` (devices) and `PUT` record `touchedAt = now` only for present blobs whose R2 `uploaded`
-  time (or last recorded `touchedAt`) is older than `gcGraceDays − 1` days, so the write cost stays near zero for fresh
-  blobs. GC treats a blob as live while `now − max(uploaded, touchedAt) < gcGraceDays` (state.md §7.4). A client that
+- **Touch** (D-351): `blobs/missing` (devices), `PUT` and `batch` record `touchedAt = now` for the blobs they find already
+  stored whose last `touchedAt` is older than `blobTouchAfterDays` days, whatever their upload time: at most one row per
+  blob in that time. GC keeps a blob for `gcGraceDays` days from its last touch (state.md §2.2, §7.4). A client that
   commits more than `blobRecheckAfterMs` after its check re-runs it (existing rule).
+- **The report** (D-351): a blob that one of these requests met or stored counts as stored only once the router has
+  recorded it. When that fails, the request fails with the error of the report (a `503 platform_quota_exceeded`, say),
+  also for a blob that the request itself stored, and the client sends it again.
+- **A blob that GC deletes meanwhile** (D-352): when it goes between the router's look and the touch, `blobs/missing`
+  lists it, and a `PUT` or `batch` that met it answers `503 unavailable`. The client sends the request again, and the
+  blob is stored anew. When it goes later (a purge, or a client that waited too long), the commit that names it answers
+  `500 blob_missing` (state.md §2.2).
 - **Batch reads (devices)**: a device fetches a file of one chunk of at most `blobBatchItemMaxBytes` through
   `batch-get`, in groups of distinct hashes planned to fit one response (at most `blobBatchMaxCount` hashes and
   `blobBatchMaxBytes` with the framing), at most `uploadConcurrency` requests at a time; larger files use `GET
@@ -352,7 +361,9 @@ page is the version the path had before its oldest retained change: a file that 
 `200 CommitResult`. Goes through the same checks as a commit (locks, guard does not apply: restores add files).
 `results` holds one item for each entry the restore put back (state.md §7.3): a client says what came back from it,
 not from the request it sent. `404 not_found` when the path did not exist at `seq`, or when `seq` is older than the
-retained history and no retained record shows the entry (state.md §7.2).
+retained history and no retained record shows the entry (state.md §7.2). `500 blob_missing` when a chunk of `path` itself
+is gone, after a look at the bucket; nothing is put back then. With `recursive`, a file below `path` whose chunk is gone
+stays as it is, and `results` shows what came back (state.md §7.3).
 
 ### 8.5 Recently deleted
 

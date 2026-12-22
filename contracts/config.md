@@ -242,6 +242,12 @@ Deploy: `wrangler deploy --config <file> --secrets-file <temp JSON>`; upgrades a
   can read it; the credential never enters
   `setup-state.json`. Setup asserts that the bucket has no public access (no r2.dev URL, no custom domain) and, in `s3`
   storage mode, uses an R2 API token limited to object read and write on that one bucket.
+- **The bucket of a router that exists** (D-353): before it deploys again, setup reads the bucket's name from Cloudflare
+  (`GET /accounts/{account_id}/workers/scripts/{script_name}/settings`, `bindings`: the `r2_bucket` named `BUCKET`, or
+  the variable `S3_BUCKET`), and that name wins over the one this computer recorded. A computer that took the router
+  over knows none (recovery leaves the Worker's bucket as it is), and one that recorded another name would bind that
+  one again. Only when Cloudflare does not say and none is recorded does setup ask the owner, and with several
+  `lunafold-*` buckets it preselects none.
 - **Spending limits** (SEC-10, SEC-11): setup tells the owner to set the Cloudflare Workers/Durable Objects spending
   limits and a Fly spending alert, prints the dashboard links and asks for a confirmation (whether either can be set
   through an API is not verified).
@@ -448,18 +454,24 @@ the same on both plans.
 | storage | `commitMaxChanges` | 1000 | | L | B1 | per commit |
 | storage | `commitMaxAffectedEntries` | 10000 | | L | B1 | incl. recursive move/copy/delete/restore |
 | storage | `commitBodyMaxBytes` | 8388608 | | L | B1 | |
+| storage | `commitContentMaxBytes` | 1073741824 | | L | A1 | a commit of the file sync holds at most this much file content, and a larger file goes alone (state.md §2.2) |
 | storage | `jsonBodyMaxBytes` | 1048576 | | L | B1 | every other JSON request body (files-api.md §1); above → `413 too_large` |
 | storage | `idempotencyTtlMs` | 86400000 | | L | B1 | |
-| storage | `blobMissingQueryMax` | 1000 | 900 | L | B1 | hashes per `POST /v1/blobs/missing` (one R2 `head` each; Free subrequests 1000) |
+| storage | `blobMissingQueryMax` | 1000 | 900 | L | B1 | hashes per `POST /v1/blobs/missing` (one R2 `head` each, and a second one in the DO for a stored blob that GC deleted before, state.md §2.2; Free subrequests 1000) |
 | storage | `blobBatchMaxBytes` | 8388608 | | L | A1, B1 | |
 | storage | `blobBatchMaxCount` | 256 | | L | A1, B1 | |
 | storage | `blobBatchItemMaxBytes` | 1048576 | | L | A1, B1 | |
-| storage | `blobRecheckAfterMs` | 259200000 | | L | A1, B2 | re-run the missing check if an upload is older than this when committing |
+| storage | `blobRecheckAfterMs` | 259200000 | | L | A1, A2, B2 | re-run the missing check when it is older than this at the commit (state.md §2.2) |
 | storage | `pageMax` | 1000 | | L | B1 | index, entries, changes pages |
 | storage | `historyPageMax` | 100 | | L | B1 | |
 | storage | `historyRetentionDays` | 30 | | S | B1 | DESIGN §15 |
-| storage | `gcGraceDays` | 7 | | L | B1 | DESIGN §15 |
+| storage | `gcGraceDays` | 7 | | L | B1 | DESIGN §15; counted from an upload that no commit has named since, and from a touch (state.md §7.4) |
+| storage | `blobTouchAfterDays` | 3 | | L | B1 | a writer that meets a stored blob touches it when its last touch is older than this (state.md §2.2); `gcGraceDays` less this leaves more than `blobRecheckAfterMs` |
 | storage | `gcIntervalHours` | 24 | | L | B1 | |
+| storage | `gcEarlyPercent` | 90 | | L | B1 | GC does not wait for `gcIntervalHours` when the stored bytes reach this share of `storageBudgetBytes` (state.md §7.4) |
+| storage | `gcEarlyIntervalHours` | 1 | | L | B1 | the least time between the last GC run and such an early one |
+| storage | `gcEarlyStepPercent` | 5 | | L | B1 | an early run also needs this share of `storageBudgetBytes` in stored bytes on top of what the last run left |
+| storage | `gcStepBlobs` | 20000 | | L | B1 | blobs that one GC step decides about, with one reading of the index, the log and the session events (state.md §7.4) |
 | storage | `indexCheckpointIntervalHours` | 24 | | L | B1 | DR checkpoint to the bucket |
 | storage | `pathMaxBytes` | 1024 | | L | all | UTF-8 bytes of a relative path |
 | storage | `segmentMaxBytes` | 255 | | L | all | UTF-8 bytes of one name |

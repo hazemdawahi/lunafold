@@ -447,22 +447,25 @@ func sortChanges(list []change) {
 const commitOverheadBytes = 4096
 
 // splitBatches cuts the ordered changes into commits under commitMaxChanges, commitBodyMaxBytes and
-// commitMaxAffectedEntries.
+// commitMaxAffectedEntries, and at commitContentMaxBytes of file content (a larger file goes alone).
+// Nothing of a commit is stored before all of it is uploaded, and the router keeps a chunk that no
+// commit named for gcGraceDays only (state.md §2.2): an upload of weeks goes in commits of hours.
 func splitBatches(list []change) [][]change {
 	var out [][]change
 	var cur []change
-	size, affected := commitOverheadBytes, 0
+	size, affected, content := commitOverheadBytes, 0, int64(0)
 	for _, c := range list {
 		b, _ := contract.Marshal(c.contract())
 		n, a := len(b)+1, c.affectedEntries()
 		if len(cur) > 0 && (len(cur) == contract.CommitMaxChanges || size+n > contract.CommitBodyMaxBytes ||
-			affected+a > contract.CommitMaxAffectedEntries) {
+			affected+a > contract.CommitMaxAffectedEntries || content+c.digest.Size > contract.CommitContentMaxBytes) {
 			out = append(out, cur)
-			cur, size, affected = nil, commitOverheadBytes, 0
+			cur, size, affected, content = nil, commitOverheadBytes, 0, 0
 		}
 		cur = append(cur, c)
 		size += n
 		affected += a
+		content += c.digest.Size
 	}
 	if len(cur) > 0 {
 		out = append(out, cur)

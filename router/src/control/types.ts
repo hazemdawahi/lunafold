@@ -76,8 +76,6 @@ export interface BlobWrite {
   sha256: string;
   size: number;
   existed: boolean;
-  /** R2 `uploaded` of an existing object (ms), when known. */
-  uploadedAt: number | null;
 }
 
 /** RPC results never throw across the boundary: custom error fields would not survive. */

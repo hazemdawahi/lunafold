@@ -139,6 +139,7 @@ type testStorage struct {
 	// onPutBlobs runs after the blobs of a PutBlobs call are stored, with the call's context: the
 	// time the upload still takes, or its failure.
 	onPutBlobs func(ctx context.Context, blobs []contract.BlobSource) error
+	onMissing  func() // runs after each missing check, before its answer arrives
 	// indexes and missingCalls count the index page requests and the missing checks.
 	indexes, missingCalls int
 }
@@ -162,8 +163,13 @@ func (s *testStorage) PutBlobs(ctx context.Context, blobs []contract.BlobSource)
 func (s *testStorage) MissingBlobs(ctx context.Context, hashes []string) ([]string, error) {
 	s.mu.Lock()
 	s.missingCalls++
+	hook := s.onMissing
 	s.mu.Unlock()
-	return s.Storage.MissingBlobs(ctx, hashes)
+	missing, err := s.Storage.MissingBlobs(ctx, hashes)
+	if hook != nil {
+		hook()
+	}
+	return missing, err
 }
 
 // missingChecks is the number of missing checks made so far.

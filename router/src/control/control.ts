@@ -38,7 +38,7 @@ export class Control extends DurableObject<Env> {
     return this.app.revokeExposedAppPassword(id);
   }
 
-  blobsReported(up: Uploader | null, writes: BlobWrite[]): Promise<Result<null>> {
+  blobsReported(up: Uploader | null, writes: BlobWrite[]): Promise<Result<string[]>> {
     return this.app.blobsReported(up, writes);
   }
 

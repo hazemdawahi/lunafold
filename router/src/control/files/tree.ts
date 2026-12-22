@@ -161,6 +161,17 @@ export class Tree {
     return out;
   }
 
+  /**
+   * Every entry of a namespace at this moment, one directory after the other. The rows are read at once and let go one by
+   * one: as entries a large index does not fit into the object's memory.
+   */
+  *all(ns: string): Generator<Entry, void> {
+    const rows = this.db.all<{ dir: string; data: string }>("SELECT dir, data FROM dirent WHERE ns = ? ORDER BY dir DESC, shard DESC", ns);
+    for (let r = rows.pop(); r !== undefined; r = rows.pop()) {
+      for (const [name, s] of Object.entries(JSON.parse(r.data) as Record<string, Stored>)) yield toEntry(r.dir, name, s);
+    }
+  }
+
   /** Directories that have rows (for walking the index in path order). */
   hasRows(ns: string, dir: string): boolean {
     return this.db.one("SELECT 1 AS x FROM dirent WHERE ns = ? AND dir = ? LIMIT 1", ns, dir) !== null;

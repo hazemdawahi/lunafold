@@ -141,6 +141,8 @@ export interface CloudflareApi {
   subdomainAvailable(accountId: string, name: string): Promise<boolean>;
   createWorkersSubdomain(accountId: string, name: string): Promise<void>;
   workerExists(accountId: string, name: string): Promise<boolean>;
+  /** The bucket a deployed Worker uses (config.md §4: `BUCKET`, or `S3_BUCKET` in s3 mode); null: Cloudflare does not say. */
+  workerBucket(accountId: string, name: string): Promise<string | null>;
   /** Creates the bucket; "exists" when the account already has a bucket of that name. */
   createBucket(accountId: string, name: string): Promise<"created" | "exists">;
   getBucket(accountId: string, name: string): Promise<R2Bucket | null>;

@@ -33,9 +33,21 @@ about 100,000 files fits the Free plan's `doRowsWrittenPerDay`. Over a quota the
 | `blobs/<sha256>` | one chunk's raw bytes, ≤ `chunkMaxBytes`; immutable; content-addressed (lowercase hex SHA-256 of the bytes) | B1 on `PUT /v1/blobs/…`, blob batches, WebDAV ingest | GC only (§7.4) |
 | `checkpoints/<namespace>/<seq>/manifest.json` and `…/index-<part>.jsonl` | disaster-recovery index snapshot (§7.5) | B1 | B1 (keeps the newest 3) |
 | `guards/<confirmationId>.json` | stored commit body of a pending mass-delete confirmation when > 1 MiB | B1 | B1 after resolution |
+| `hubs/<deploymentId>.json` | `{"deploymentId": "dep_…", "origin": "https://…"}`: a deployment that uses this bucket (D-353) | B1: a GC step in a bucket without its own | the owner, with `checkpoints/`, once another deployment has left the bucket |
 
 Nothing else is stored in the bucket. The bucket has no versioning (R2 has none; history is application-level, §7).
 Devices and the web page never get storage credentials: all access goes through the router.
+
+**One bucket, one deployment** (D-353). To the GC of one deployment the files of another are blobs that nothing
+references. So every deployment signs the bucket: a GC step first writes `hubs/<deploymentId>.json` when its own is not
+there. It deletes nothing while the bucket shows another deployment: a second signature, or under `checkpoints/` a
+snapshot of a space that this deployment does not have (a deployment from before the signatures). The step then fails,
+and the status carries `cleanup_failing` (§7.4) with the other one's origin, or the space or the key that shows it, and
+with what to do. Both deployments do so, and neither deletes a file of the other. The owner gives one of the two its own
+bucket, with a copy of `blobs/`, and deletes `hubs/` and `checkpoints/` from this one once that deployment has left it.
+The deployment that stays then signs anew and writes every index copy again (§7.5). Its GC deletes nothing before two
+`gcIntervalHours` have passed since it last saw the other one: a deployment that is still there signs again in that time.
+A deployment from before the signatures does not look by itself.
 
 ### 2.2 Blob writes
 
@@ -44,11 +56,35 @@ Devices and the web page never get storage credentials: all access goes through 
   R2 error 10058 (1 write/s per key, two writers racing on one blob) → `head()`; present = success.
 - No multipart uploads for blobs: every blob is one put of ≤ `chunkMaxBytes` (4 MiB).
 - The router does not verify at commit time that referenced chunks exist (cost); **writers guarantee it**: upload (or
-  confirm with `POST /v1/blobs/missing`) every chunk before committing, and re-run the missing check when the upload is
-  older than `blobRecheckAfterMs`.
-- `POST /v1/blobs/missing` (devices) and `PUT /v1/blobs/…` record a `touchedAt` for every present or already stored blob
-  whose last upload or touch is older than `gcGraceDays − 1` days (DO table `blob_touch`, at most one write per hash per
-  day, files-api.md §5), so GC keeps a blob that a writer is about to reference again (CR-14, §7.4).
+  confirm with `POST /v1/blobs/missing`) every chunk before a commit or a session event names it. When the check is
+  older than `blobRecheckAfterMs` by the wall clock once the uploads end (a device that slept in the middle of either),
+  the writer checks again, also when nothing was missing. An upload covers a chunk until a commit names it. From then on
+  the stored version keeps it (§7.4), and history may release that version. So a device that splits one pass into
+  several commits checks before each. Only a chunk that GC deleted is refused (below).
+- Nothing of a commit is stored before all of its chunks are uploaded, and a chunk that no commit named stays
+  `gcGraceDays` only (§7.4). So the file sync ends a commit at `commitContentMaxBytes` of file content (a larger file
+  goes alone): an upload of weeks goes in commits of hours.
+- **Touch** (CR-14, D-351): `POST /v1/blobs/missing` (devices), `PUT /v1/blobs/…`, a blob batch and a WebDAV upload
+  record a `touchedAt` for every blob they find already stored whose last touch is older than `blobTouchAfterDays` days,
+  whatever its upload time (DO table `blob_touch`, at most one write per hash in that time, files-api.md §5). GC keeps a
+  touched blob for `gcGraceDays` days (§7.4). So a blob that a writer met stays at least `gcGraceDays −
+  blobTouchAfterDays` days longer, which is more than the `blobRecheckAfterMs` in which the writer commits or checks
+  again.
+- A blob that a request met or stored counts as stored only once the router has recorded the Worker's report of it (the
+  touch, and the look at the list below); when the report fails, the request fails, and the writer sends it again.
+- **Deleted blobs** (D-352). The router keeps a list of the blobs that GC deleted (§7.4). A blob leaves it when a writer
+  stored it again, or with its row. A commit in which a put names a blob on the list is refused with `500 blob_missing
+  {sha256}`, before it is applied or held (§4.2). That holds for a restore and a confirmed guard too. So a writer that
+  comes too late, or whose blob a purge took, leaves no entry that nobody can read. It checks its chunks, uploads what is
+  missing and commits again under a new key. A device does so by itself and at once: the file sync in the same round,
+  the agent-state sync up to 3 times in the same flush, since the flush that hands a session over has no next pass. The
+  web page and a WebDAV client show an error until the owner saves again.
+- When a check or an upload meets or stores a blob on the list, the router waits for a deletion of it that still runs, and
+  looks at the bucket once more. The blob is there: it was stored again. It is not there: the missing check lists it as
+  missing, and an upload answers `503 unavailable` and is sent again. A deletion may reach the bucket late, so its blobs
+  count as not there, without a look, for 1 minute after it failed. The list says which deletions the bucket answered.
+  An instance that started since waits for none of those, and for one without an answer only while it is younger than
+  16 minutes (an alarm runs 15 at most, and then the minute): the same minute, from when it first reads the list.
 
 ### 2.3 Files, chunks, content id
 
@@ -215,7 +251,8 @@ or not at all. Order of checks and their errors:
    → `409 dir_not_empty` (a dir whose entries earlier changes of the same commit deleted is empty; a recursive delete
    with `seenSeq` leaves the entries written after it and is applied, §4.1);
    case collision (§5.3) → `409 case_conflict` `{path, existingPath}`; replacing a dir by a file or vice versa →
-   `409 conflict`; affected entries > `commitMaxAffectedEntries` → `413 too_large`.
+   `409 conflict`; affected entries > `commitMaxAffectedEntries` → `413 too_large`. Then the chunks: a put that names a
+   blob which GC deleted (§2.2) → `500 blob_missing`.
 8. Guards (§9: mass delete, mass change, recent other writer) → `409 mass_delete_guard`; storage budget (files-api.md
    §3.3) → `507 insufficient_storage`.
 9. Apply: new versions = the new commit seq; append the log record; update `trackedFiles`, `totalBytes`; broadcast
@@ -342,7 +379,9 @@ restored (§7.3) with its `seq`.
 Log records older than `historyRetentionDays` are pruned (alarm), except that the current version of each path is always
 kept (it is in the index). Pruning never removes chunks of retained versions (§7.4). Versions of one path beyond the
 newest `historyMaxVersionsPerPath` are not listed or restorable; the router applies that cap when it serves history and
-does not prune those records before `historyRetentionDays`.
+does not prune those records before `historyRetentionDays`. A purge (files-api.md §8.9) also takes the versions that a
+move brought from the purged path to another one. That other path then has fewer versions, so one that was beyond the
+cap can be listed again, though GC may have deleted its chunks: its restore answers `500 blob_missing` (§2.2, §7.3).
 
 A log record holds, for each path it changed, the entry it wrote and the entry it replaced or deleted. So a version
 stays stored, listed (§7.1) and restorable until `historyRetentionDays` after the commit that **replaced or deleted**
@@ -364,6 +403,11 @@ made after `seq` stays, and with `recursive` an entry below `path` that already 
 `results` of the answer hold one item for each entry of the restored state that the commit put (a missing parent
 directory it had to make again is not listed), so a client can say what came back.
 
+A restore names chunks that no writer checked, so the router looks at the bucket for those that the list of deleted
+blobs holds (§2.2): one that is stored after all leaves the list. When a chunk of `path` itself is gone, the answer is
+`500 blob_missing` and nothing is put. With `recursive`, a file below `path` whose chunk is gone stays as it is, like a
+version that history hides, and the other entries come back.
+
 **Deleted paths** (D-332). `GET /v1/ns/{ns}/deleted?prefix=&limit=` lists paths whose latest log record is a delete
 within retention (for "recently deleted" and recovery after a mass delete), each with `deletedSeq`, the commit of that
 delete, and `lastEntry`, the entry it removed. A path that does not exist now is restored as that delete found it:
@@ -381,11 +425,35 @@ never comes back in its place. A deleted path can be restored until the record o
 
 ### 7.4 Blob GC
 
-- Runs on DO alarms at most once per `gcIntervalHours`, incrementally (R2 `list` with cursor, ≤ 1,000 keys per step).
-- A blob is **live** if any of these references it: a current entry; an entry in a retained log record; a pending guard
-  confirmation; an event `truncated.ref` or image `lunafold-blob:` ref in a retained session event; or
-  `now − max(uploaded, touchedAt) < gcGraceDays` (R2 `uploaded`, `touchedAt` from §2.2, CR-14). Only non-live blobs are
-  deleted; blobs queued by a purge (files-api.md §8.9) get no grace.
+- Runs on DO alarms once per `gcIntervalHours`, and early as below, in steps (D-354): a step lists up to `gcStepBlobs`
+  blobs (R2 `list` with cursor, 1,000 keys a page) and decides about them with one reading of the whole index, the
+  whole log and every stored session event.
+- **Early runs** (D-354). When the stored bytes (files-api.md §3.3) reach `gcEarlyPercent` of `storageBudgetBytes`, a run
+  does not wait for that time and starts at the next alarm: at least `gcEarlyIntervalHours` after the last run, and only
+  when the stored bytes grew by `gcEarlyStepPercent` of the budget since. A deployment can stay at or over its budget
+  for good, because laptops are never refused. It then runs GC each time it stored that share of its budget anew, and
+  at least once per `gcIntervalHours`.
+- A blob is **live** if any of these references it: a current entry; an entry in a retained log record that is one of
+  the newest `historyMaxVersionsPerPath` versions of its path (§7.2); a pending guard confirmation; an event
+  `truncated.ref` or image `lunafold-blob:` ref in a retained session event, a queued prompt or the prompt of a turn that
+  runs. Live blobs are never deleted.
+- A blob that is not live is deleted by the next run (D-351), but for two graces of `gcGraceDays`: after its last touch
+  (§2.2), and after its upload (R2 `uploaded`) as long as no commit named it since. A blob that a commit named after its
+  upload, and that history then released, has no grace from its upload. GC sees that in the log records it reads anyway:
+  one of them names the blob in a version beyond the newest `historyMaxVersionsPerPath`, and that version is younger
+  than the upload. When `historyRetentionDays` (1 to 6) released it, no record is left and GC cannot tell: the blob
+  keeps the grace from its upload.
+- Blobs queued by a purge (files-api.md §8.9) get no grace, touched or not. A run finds them as it lists the bucket,
+  with no look of its own for each (D-354). When a run ends, the queue lets go of what was purged before it began; a
+  purge that comes while a run lists the bucket can wait for the next one.
+- **The list of deleted blobs** (D-352; what it is for: §2.2). A step writes what it deletes to the DO table `blob_gone`
+  before the deletion leaves the router, and marks the row once the bucket has answered. A row holds the time of its
+  last deletion and the first 52 bits of each hash in 8 bytes. The steps of a run share a row; a full row (512 KiB) and
+  a step after a failed one start the next. Two blobs that share those 52 bits count as one: when one of them is stored
+  again, both leave the list. A row goes with the hourly prune once it is older than `historyRetentionDays`, the setting
+  or its default, whichever is longer.
+- A router that was updated from a version before D-351 keeps the grace of every upload for `blobRecheckAfterMs` after
+  the update: a writer that met a young blob before it left no touch.
 - A maintenance run that fails (the bucket answers with an error, a platform limit is hit) is tried again after a wait
   and not at the next alarm: 1 minute, doubled for each failure in a row, at most 1 hour (D-335). Until then no part
   of the maintenance runs (the hourly prune, GC, checkpoints). The parts that were done before the failure keep their
@@ -397,13 +465,18 @@ never comes back in its place. A deleted path can be restored until the record o
   §3.2, D-336). It goes with the first run that works. While it stands, the part that fails and the parts after it do
   not run (the order is prune, GC, checkpoints): with a failing GC, unused blobs stay in the bucket (a purge's too)
   and no checkpoint is written.
-- COULD (setup): an R2 bucket lock on prefix `blobs/` with age `gcGraceDays` as a safety net against GC bugs.
+- No R2 bucket lock by age on prefix `blobs/`: it would refuse the deletion of a young blob that history released, and
+  with it the whole run (D-351).
 
 ### 7.5 Checkpoints
 
-Every `indexCheckpointIntervalHours` B1 writes the full index of each namespace to `checkpoints/<namespace>/<seq>/`
-(`index-<n>.jsonl` parts of ≤ 4 MiB, one Entry with chunks per line; then `manifest.json` `{namespace, seq, parts: [name],
-createdAt}`), keeping the newest 3. Restoring from a checkpoint is an admin operation (COULD: `POST /v1/admin/restore-checkpoint`).
+Every `indexCheckpointIntervalHours`, and at the end of every GC run (D-354), B1 writes the full index of each namespace
+that changed since its last checkpoint to `checkpoints/<namespace>/<seq>/` (`index-<n>.jsonl` parts of ≤ 4 MiB, one Entry
+with chunks per line; then `manifest.json` `{namespace, seq, parts: [name], createdAt}`), keeping the newest 3. Restoring
+from a checkpoint is an admin operation (COULD: `POST /v1/admin/restore-checkpoint`).
+A checkpoint keeps no blob: a chunk of a version in it that history released since may be gone (§7.4). The newest one names
+no blob that a finished GC run deleted. B1 turns the index into entries one directory at a time, and an instance that
+ends in the middle of a checkpoint (out of memory) tries again an hour later, not at the next alarm.
 
 ## 8. Conflict copies
 

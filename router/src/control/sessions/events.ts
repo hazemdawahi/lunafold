@@ -8,7 +8,7 @@ import {
 } from "../../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../../contracts/ts/src/files-service.ts";
 import { DAY_MS } from "../../lib/clock.ts";
-import { canonicalJson, isRecord } from "../../lib/json.ts";
+import { addHashes, BLOB_URI, canonicalJson, CHUNK_SHA, isRecord } from "../../lib/json.ts";
 import type { Db } from "../db.ts";
 import type { SessionRec } from "./model.ts";
 
@@ -179,9 +179,9 @@ export class Events {
 
   /** Blob hashes referenced by retained events (`truncated.ref` and `lunafold-blob:` URIs), for GC. */
   blobRefs(into: Set<string>): void {
-    for (const r of this.db.all<{ data: string }>("SELECT data FROM ev WHERE instr(data, 'lunafold-blob:') > 0 OR instr(data, '\"truncated\":{') > 0")) {
-      for (const m of r.data.matchAll(/lunafold-blob:([0-9a-f]{64})/g)) into.add(m[1]!);
-      for (const m of r.data.matchAll(/"sha256":"([0-9a-f]{64})"/g)) into.add(m[1]!);
+    for (const r of this.db.each<{ data: string }>("SELECT data FROM ev WHERE instr(data, 'lunafold-blob:') > 0 OR instr(data, '\"truncated\":{') > 0")) {
+      addHashes(into, r.data, BLOB_URI);
+      addHashes(into, r.data, CHUNK_SHA);
     }
   }
 }

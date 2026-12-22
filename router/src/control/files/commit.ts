@@ -46,6 +46,8 @@ export interface CommitEnv {
   gitAuthority(spaceId: string, repoRoot: string): string | null;
   /** True when the bucket estimate reached storageBudgetBytes (files-api.md §3.3). */
   storageFull(): boolean;
+  /** True when GC deleted this blob and nobody stored it again (state.md §2.2). */
+  blobGone(sha256: string): boolean;
   /** Pending guard of the same (namespace, request hash), if any. */
   pendingGuard(ns: string, hash: string, at: number): JsonObject | null;
   /** Guard window records of (ns, principal) since `since`. */
@@ -356,6 +358,11 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   // Step 7: structure, staged on the working copy.
   const seq = n.head_seq + 1;
   const plan = stage(w, changes, { seq, at, p, autoParents: options.autoParents, historyOp: call.historyOp, caseInsensitive: n.case_insensitive === 1 });
+  // A copy and a move name what the index names already, and GC leaves that.
+  for (const c of changes) {
+    const gone = c.op === "put" ? c.chunks?.find((x) => env.blobGone(x.sha256)) : undefined;
+    if (gone !== undefined) throw new FilesError("blob_missing", "a chunk of this commit is not stored any more: the router's cleanup removed it", { sha256: gone.sha256 });
+  }
 
   // Step 8: guards (space namespaces), then the storage budget.
   if (isSpace && call.confirmed !== true && call.skipGuards !== true) {

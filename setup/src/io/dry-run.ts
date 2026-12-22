@@ -114,6 +114,7 @@ export function dryRunIo(real: Io): Io {
       subdomainAvailable: async () => true,
       createWorkersSubdomain: async (_a, n) => would(`register ${n}.workers.dev`),
       workerExists: async () => false,
+      workerBucket: async () => "lunafold-dryrun",
       createBucket: async (_a, n) => (would(`create R2 bucket ${n}`), "created"),
       getBucket: async () => null,
       listBuckets: async () => [],
