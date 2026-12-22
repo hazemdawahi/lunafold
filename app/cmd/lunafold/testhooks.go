@@ -28,7 +28,7 @@ const (
 // LUNAFOLD_TEST_HOOKS=1 the secrets live in LUNAFOLD_TEST_SECRETS_DIR (never the login Keychain)
 // and LUNAFOLD_TEST_CA_FILE's certificates are trusted; otherwise both variables are ignored with a
 // warning and keychain is the store (a nil client is the default one). A command that reads no
-// secret (secretFree: the runner, whose token comes from its environment and LUNAFOLD_DATA) may run
+// secret (secretFree: such as the runner, whose token comes from its environment and LUNAFOLD_DATA) may run
 // without the directory; its store then refuses every access.
 func testHooks(environ []string, stderr io.Writer, keychain contract.SecretStore, secretFree bool) (contract.SecretStore, *http.Client, error) {
 	env := map[string]string{}
@@ -61,9 +61,10 @@ func testHooks(environ []string, stderr io.Writer, keychain contract.SecretStore
 	return store, client, err
 }
 
-// secretFreeCommand tells whether the command line reads no secret store.
+// secretFreeCommand tells whether the command line reads no secret store: the runner, and `lunafold agent`, which signs
+// the agent in next to it.
 func secretFreeCommand(args []string) bool {
-	return len(args) > 0 && args[0] == "runner"
+	return len(args) > 0 && (args[0] == "runner" || args[0] == "agent")
 }
 
 var errNoSecrets = errors.New("secrets: this command has no secret store under " + control.TestHooksEnv + "=1")

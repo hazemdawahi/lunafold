@@ -16,10 +16,13 @@ The web app says why. Fix the cause, then tap **Retry**.
 | The web app says | Do this |
 | --- | --- |
 | "Your own machine is not connected." | Check your server, as below |
-| "The runner has no Claude credential." or "Claude rejected the credential." | Run `lunafold agent auth set --ssh user@host --now` |
+| "Claude is not signed in" or "Claude could not sign in" on this session's machine | For a server, run `lunafold agent login claude --on user@host` on your computer. On a computer, run `claude` there |
+| "Anthropic refused the API key on this session's machine." | Run `lunafold agent auth set --ssh user@host --now` on your computer, and paste a new key |
 | "Today's cloud budget is used up" | Wait until midnight UTC, or raise **API spend** in the web app's settings |
 | "The folder is too large for the cloud machine's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |
 | "Trust what is new in my-app?", with your folder's name | Read what it lists, then tap **Trust with passkey** |
+
+No SSH to your server? Sign Claude in on the server itself: `docker exec -it lunafold-machine lunafold agent login claude`.
 
 To check your server, run `lunafold machine` on your computer. If it's offline, look on the server, with `sudo` if
 needed:

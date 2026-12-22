@@ -6,7 +6,6 @@ import { backoffMs } from "../lib/retry.ts";
 import type { FetchFn } from "./http.ts";
 import type {
   Browser,
-  ClaudeCli,
   Clock,
   Downloader,
   Exec,
@@ -54,6 +53,9 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
         return null;
       }
     },
+    async agentLogin(bin, host, ifNeeded) {
+      return (await exec.run(bin, ["agent", "login", "claude", "--on", host, ...(ifNeeded ? ["--if-needed"] : [])], { inherit: true })).code === 0;
+    },
   };
 }
 
@@ -92,7 +94,7 @@ export function ssh(exec: Exec): Ssh {
     async runScript(host, script) {
       const err = validateSshHost(host);
       if (err) throw new SetupError("usage", `Invalid SSH host "${host}": ${err}.`);
-      return exec.run("ssh", ["-T", "--", host, "sh -s"], { stdin: script, inherit: true });
+      return exec.run("ssh", ["-T", "-a", "-k", "-x", "-o", "ClearAllForwardings=yes", "--", host, "sh -s"], { stdin: script, inherit: true });
     },
   };
 }
@@ -104,16 +106,6 @@ export function gh(exec: Exec): Gh {
     async attestationVerify(file, repo) {
       const r = await exec.run("gh", ["attestation", "verify", file, "--repo", repo]);
       return { ok: r.code === 0, output: tail(r) };
-    },
-  };
-}
-
-export function claudeCli(exec: Exec): ClaudeCli {
-  return {
-    available: async () => (await exec.which("claude")) !== null,
-    async setupToken() {
-      const r = await exec.run("claude", ["setup-token"], { inherit: true });
-      if (r.code !== 0) throw new SetupError("claude_setup_token_failed", `claude setup-token failed (exit ${r.code}).`);
     },
   };
 }

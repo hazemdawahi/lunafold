@@ -57,6 +57,8 @@ type Env struct {
 	in *bufio.Reader // stdin lines, shared by every prompt of one command
 	// adminPoll, when set, replaces cliPollIntervalMs between admin-token polls (tests).
 	adminPoll time.Duration
+	// machineRoot, when set, is the root of the file system that `agent login` looks at in a container (tests).
+	machineRoot string
 }
 
 // exit codes
@@ -83,7 +85,7 @@ func commands() map[string]command {
 		"hook":       {"hook <Event>", runHook},
 		"doctor":     {"doctor [--json]", runDoctor},
 		"keychain":   {"keychain set device-token", runKeychain},
-		"agent":      {"agent auth set (--app <fly app> --machine <machine id> [--mint] | --ssh <[user@]host> [--dir <dir>]) [--now]", runAgent},
+		"agent":      {"agent login claude --on <[user@]host> [--dir <dir>] [--if-needed] | agent logout claude | agent auth set (--app <fly app> --machine <machine id> [--mint] | --ssh <[user@]host> [--dir <dir>]) [--now]", runAgent},
 		"review":     {"review [accept|reject <namespace> <path>]", runReview},
 		"spaces":     {"spaces allow-secret <space> <pattern> [--yes]", runSpaces},
 		"bring-back": {"bring-back <sessionId> [--now]", runBringBack},

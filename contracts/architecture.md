@@ -79,12 +79,12 @@ flowchart LR
 | Router ↔ Fly | app-scoped deploy token `FLY_API_TOKEN` with expiry `flyTokenExpiryHours` (attenuation SHOULD, machine.md §3.1) | status, start, stop, resize only; setup's org token is never stored (machine.md §3.1) |
 | Router → push services | a P-256 key pair the DO makes for itself (RFC 8292) | only the hosts of `PUSH_HOSTS`; the text is encrypted for one browser and says a fixed sentence, the project and the machine (push.md §5, §6); the service sees the browser's address, the time, the size, which pushes belong together (`Topic`), how urgent one is and how long it may wait (`Urgency`, `TTL`: so roughly its kind), and the router's zone (`CF-Worker`, D-360) |
 | Laptop ↔ Fly | a one-hour deploy token the owner pastes or the CLI mints with the owner's `fly` login, used once and never stored | only to write the agent credential and machine token into Fly secrets (auth.md §11, machine.md §3.1) |
-| Daemon, runner ↔ Anthropic | each device's own Claude credential | never leaves its device: not in the bucket, not through the router, not in the agent namespace (state.md §14.5) |
+| Daemon, runner ↔ Anthropic | each device's own Claude login, made there with Claude Code (agents.md §3.10), or a server's API key | never leaves its device: not in the bucket, not through the router, not in the agent namespace (state.md §14.5) |
 | Agent ↔ files | the OS user | Claude runs as the device user (on the machine the runner runs as root and agents as `luna`, machine.md §1.2); Lunafold adds no sandbox beyond Claude's permission modes. Protected paths (state.md §10.4) keep web and app-password writers away from hooks, settings and git config; `CLAUDE.md` and memory stay writable, a residual prompt-injection risk |
 | CLI, hooks, wrapper ↔ daemon | Unix socket, mode 0600 in a 0700 directory | same OS user only (config.md §3) |
 
-Never stored outside its home: agent credentials, Lunafold tokens (only SHA-256 hashes in the DO), passkey private
-keys, app passwords (only hashes).
+Never stored outside its home: agent credentials and logins, Lunafold tokens (only SHA-256 hashes in the DO), passkey
+private keys, app passwords (only hashes).
 
 ## 3. Data flows
 
@@ -157,9 +157,10 @@ the machine is not `ready`, the DO calls `MachineProvider.start` and waits for t
 ### 3.5 Setup
 
 `npx lunafold@<exact version> init` (C2): pick the folder → Cloudflare (bucket, Worker with secrets and vars, config.md
-§4) → machine (Fly app, volume, machine, secrets, one deploy token with expiry, machine.md §3.3; or own machine,
-machine.md §6) → `POST /v1/bootstrap` → laptop binary, config, Keychain (device token only), launchd agent, hooks
-(config.md §7) → passkey link and QR → optional app password.
+§4) → machine (Fly app, volume, machine, secrets, one deploy token with expiry, machine.md §3.3; or an own machine and
+how Claude signs in there, machine.md §6) → `POST /v1/bootstrap` → laptop binary, config, Keychain (device token only),
+launchd agent, hooks (config.md §7) → the own machine's install, now that the laptop has said hello → passkey link and
+QR → optional app password → Claude's own sign-in on the own machine, if the owner chose it (agents.md §3.10).
 
 ## 4. Repo layout and ownership
 
@@ -217,9 +218,11 @@ step.
   §2.1), `release-digests.json`, `npm-shrinkwrap.json`, and the repository's `README.md` and `LICENSE` as they are at the tag
   (copied in when packing); the release job checks that each is in the packed tarball.
 - The `lunafold` CLI commands setup calls (C2 ↔ A3): `lunafold version` (prints `lunafold <version>`), `lunafold
-  keychain set device-token` (the token on stdin), `lunafold hooks install|uninstall`, `lunafold doctor` (exit 1 when a
-  check with severity error fails, 2 on usage errors) and the launchd agent's `lunafold daemon`. `lunafold setup
-  [args]` runs `npx --yes lunafold@<its own version> init [args]` (a dev build refuses, exit 2).
+  keychain set device-token` (the token on stdin), `lunafold hooks install|uninstall`, `lunafold machine status --json`
+  (D-339), `lunafold agent login claude --on <host> [--if-needed]` (on the owner's terminal; exit 0 when Claude can work
+  on the server, machine.md §6), `lunafold doctor` (exit 1 when a check with severity error fails, 2 on usage errors) and
+  the launchd agent's `lunafold daemon`. `lunafold setup [args]` runs `npx --yes lunafold@<its own version> init [args]`
+  (a dev build refuses, exit 2).
 - GitHub Release `v<version>` on `github.com/hazemdawahi/lunafold`: `lunafold-<version>-darwin-arm64.tar.gz`,
   `lunafold-<version>-darwin-amd64.tar.gz`, `lunafold-<version>-linux-amd64.tar.gz`,
   `lunafold-<version>-linux-arm64.tar.gz` (each holds one file, `lunafold`), `SHA256SUMS` (`sha256sum` format),
@@ -369,6 +372,7 @@ types; D-74) and these, each with semantics, concurrency and errors in doc comme
 | `RouterClient` (`Call`, `Send`, `Handle`, `Welcome`, `State`, `OnState`): the device WebSocket, stream.md §4–§5 | A3 | A1, A2, A3 |
 | `ACPClient` and `ACPHandler`: the hand-written ACP client and the callbacks it makes (agents.md §2) | A3 | A3 |
 | `AgentProcess` (`Stdin`, `Stdout`, `Pid`, `Wait`, `Signal`, `Kill`): what `AgentAdapter.Spawn` returns | A2 | A3 |
+| `AgentSignIn` (`SignIn`, `SignOut`), optional: an adapter whose agent signs in by itself on a machine (agents.md §3.10) | A2 | A3 |
 | `PowerEvents` (`will_sleep`, `did_wake`, `will_shutdown`) | A3 | A3 |
 | `SecretStore` (Keychain accounts, config.md §2) | A3 | A1, A3 |
 | `Clock` (`Now`, timers, tickers; `contract.SystemClock` is the real one) | — | all |

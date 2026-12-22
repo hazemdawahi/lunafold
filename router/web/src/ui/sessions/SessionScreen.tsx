@@ -8,7 +8,7 @@ import { app } from "../../state/app.ts";
 import type { ViewBlock } from "../../state/chatView.ts";
 import { docParam, docRefOf } from "../../state/docLinks.ts";
 import { openSession } from "../../state/sessionDeps.ts";
-import { canRetry, errorText, pausedText, sessionTitle } from "../../state/sessions.ts";
+import { canRetry, errorText, newKeyCommand, pausedText, sessionTitle } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
 import { trustText, trustTitle } from "../../state/trustCard.ts";
 import { workingNow } from "../../state/working.ts";
@@ -67,7 +67,8 @@ function TrustQuestion({ sessionId, card }: { sessionId: string; card: TrustCard
 }
 
 function StateBanner({ s }: { s: SessionSummary }) {
-  const machineStopped = useStore(app, (st) => st.status?.machine.state === "stopped");
+  const status = useStore(app, (st) => st.status);
+  const machineStopped = status?.machine.state === "stopped";
   if (s.state === "paused") {
     return (
       <Banner
@@ -81,7 +82,7 @@ function StateBanner({ s }: { s: SessionSummary }) {
           ) : null
         }
       >
-        <strong className="font-semibold">Paused.</strong> {pausedText(s.pausedReason)}
+        <strong className="font-semibold">Paused.</strong> {pausedText(s.pausedReason, newKeyCommand(s, status))}
       </Banner>
     );
   }

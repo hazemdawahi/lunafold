@@ -1,6 +1,6 @@
 // `npx lunafold uninstall`: removes Lunafold from this Mac. Cloud resources hold the owner's files and history, so
 // setup only prints how to delete them.
-import { LAUNCHD_LABEL, OWN_CONTAINER_NAME, OWN_VOLUME_NAME } from "../constants.ts";
+import { LAUNCHD_LABEL, OWN_CONTAINER_NAME, OWN_VOLUME_NAMES } from "../constants.ts";
 import { KEYCHAIN } from "../constants-keychain.ts";
 import type { Ctx } from "../context.ts";
 import { PATH_MARKER, profiles, readProfile, tilde, withoutPathLine, writeProfile } from "../lib/shell-path.ts";
@@ -73,10 +73,13 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   if (state?.machine?.provider === "own") {
     // docker stop gives the runner its grace period to hand turns back (machine.md §6); never docker rm -f.
     lines.push(
-      "  on the Linux machine, stop and remove the container:",
+      "  on the Linux machine, sign out of Claude there:",
+      `    docker exec ${OWN_CONTAINER_NAME} lunafold agent logout claude`,
+      "  then stop and remove the container:",
       "    docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down",
       `    (installed without compose: docker stop -t 30 ${OWN_CONTAINER_NAME} && docker rm ${OWN_CONTAINER_NAME})`,
-      `  then delete its data and settings: docker volume rm ${OWN_VOLUME_NAME} && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml`,
+      // -f: a server from before D-356 has only the first volume.
+      `  then delete its data and settings: docker volume rm -f ${OWN_VOLUME_NAMES.join(" ")} && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml`,
     );
   }
   io.out.info(lines.join("\n"));

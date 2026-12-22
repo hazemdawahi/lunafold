@@ -514,9 +514,10 @@ func (s *Sync) configSkip(f contract.StateFile, info fs.FileInfo) *contract.Skip
 	return item(reason)
 }
 
-// configPut is the put of a config file that changed here since its record (nil when there is nothing
-// to send) and the file's redactions, or the skipped item of a file the config filters skip. A change
-// over another laptop's version is recorded and stays here (state.md §13.7).
+// configPut is the put of a config file that changed here since its record, or whose own stored copy this
+// build sanitizes in another way (nil when there is nothing to send), and the file's redactions, or the
+// skipped item of a file the config filters skip. A change over another laptop's version is recorded and
+// stays here (state.md §13.7).
 func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *contract.SkippedItem, error) {
 	lp := f.LogicalPath
 	info, err := s.devLstat(f.DevicePath)
@@ -532,11 +533,15 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 	checked := info.Mode().IsRegular() && inConfigTree(lp) // the filters passed for this size and mtime
 	rec := s.st.Files[lp]
 	e, stored := s.storedAt(lp)
-	if sameStat(info, rec, f.DevicePath) && (rec.Own == "" || rec.Version == e.Version) {
-		rec.Checked = checked
+	same := sameStat(info, rec, f.DevicePath) && (rec.Own == "" || rec.Version == e.Version)
+	if same {
 		// a file as it was shows that the config dir was not wiped (~/.claude.json is not always in it)
 		s.cfgHeld = s.cfgHeld || strings.HasPrefix(lp, "config/") && lp != "config/claude.json"
-		return nil, s.st.Redact[lp], nil, nil
+		if !f.Tokenize || s.rewritten[lp] {
+			rec.Checked = checked
+			return nil, s.st.Redact[lp], nil, nil
+		}
+		// once after a start its shared form is made again: this build may drop more from it than the last (state.md §14)
 	}
 	var ch contract.Change
 	var c *content
@@ -561,7 +566,7 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 			if data, err = s.tok.TokenizeFile(lp, data); err != nil {
 				return nil, nil, nil, err
 			}
-			if !strings.HasPrefix(lp, "config/plugins/") && emptyJSON.Match(data) {
+			if !same && !strings.HasPrefix(lp, "config/plugins/") && emptyJSON.Match(data) {
 				return nil, red, nil, nil // as Claude makes a missing one: no change, as if it were missing
 			}
 		}
@@ -578,13 +583,15 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 		}
 		s.st.Files[lp] = nr
 		s.st.Redact[lp] = red
+		s.rewritten[lp] = true
 	}
 	stays := rec != nil && rec.Own == ch.ContentID // this content is known to stay here
 	switch {
 	case stored && e.Path == lp && e.ContentID == ch.ContentID:
 		record(&e)
-	case stays && rec.Version == e.Version, rec != nil && rec.DevicePath != "" && rec.Own == "" && rec.ContentID == ch.ContentID:
-		record(nil) // written again with the same content: the rest of the record stays
+	case stays && rec.Version == e.Version, rec != nil && rec.DevicePath != "" && rec.Own == "" && rec.ContentID == ch.ContentID,
+		same && !(e.Path == lp && s.ownConfig(e)):
+		record(nil) // written again with the same content, or unchanged and not the stored one: the rest of the record stays
 		nr := s.st.Files[lp]
 		nr.Version, nr.ContentID, nr.Own = rec.Version, rec.ContentID, rec.Own
 	case !stored:

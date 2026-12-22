@@ -111,4 +111,6 @@ type RunnerHealth struct {
 	RouterConnected bool   `json:"routerConnected"`
 	Leases          int64  `json:"leases"`
 	Version         string `json:"version"`
+	// AgentHome is the home the agents run in: the next start (§1.3) and the agent's sign-in (agents.md §3.10) read it.
+	AgentHome string `json:"agentHome,omitempty"`
 }

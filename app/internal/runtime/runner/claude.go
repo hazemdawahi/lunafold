@@ -195,6 +195,17 @@ func (c *claudeVersions) pinnedExecutable(ctx context.Context) string {
 	return ""
 }
 
+// installed is the pinned claude once its tree is complete, "" before.
+func (c *claudeVersions) installed(ctx context.Context) string {
+	img := c.imageVersion(ctx)
+	dir := filepath.Join(c.dir, img)
+	key, err := lockfileKey(filepath.Join(c.manifests, "claude-code"))
+	if c.skip || err != nil || !versionRE.MatchString(img) || treeKey(dir) != key || claudeReady(dir) != nil {
+		return ""
+	}
+	return claudeExe(dir)
+}
+
 func (c *claudeVersions) use(exe string, skew bool) {
 	c.mu.Lock()
 	c.exe, c.skew = exe, skew

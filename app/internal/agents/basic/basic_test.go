@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -485,6 +486,46 @@ func TestVersionsAndSettings(t *testing.T) {
 		if err := startError(t, d); (err == nil) != (c.says == "") || err != nil && !strings.Contains(err.Error(), c.says) {
 			t.Errorf("version %s: %v", c.version, err)
 		}
+	}
+}
+
+// D-357: a check can renew a sign-in, so one runs at a time, and a caller that cannot wait (hello) does not cut it short. It
+// gets the last answer, or an error while there is none.
+func TestSignInCheckOutlivesItsCaller(t *testing.T) {
+	var asked atomic.Int32
+	hold := make(chan struct{})
+	d := device(t, "opencode", func(o *basic.Options) {
+		o.SignedIn = func(ctx context.Context, p contract.AgentProfile, _, _ []string) (contract.AgentAuthStatus, error) {
+			asked.Add(1)
+			<-hold
+			if ctx.Err() != nil {
+				t.Errorf("the check ended with its caller: %v", ctx.Err())
+			}
+			return contract.AgentAuthStatus{Agent: p.Kind, Kind: contract.AuthOther, OK: true}, nil
+		}
+	})
+	leave := func() (contract.AgentAuthStatus, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		return d.Adapter.AuthStatus(ctx)
+	}
+	for range 2 {
+		if st, err := leave(); !contract.IsCode(err, contract.CodeUnavailable) {
+			t.Fatalf("before the first answer: %+v %v", st, err)
+		}
+	}
+	d.Until("the check", func() bool { return asked.Load() == 1 })
+	close(hold)
+	if st, err := d.Adapter.AuthStatus(t.Context()); err != nil || !st.OK {
+		t.Fatalf("a caller that waits: %+v %v", st, err)
+	}
+	hold = make(chan struct{}) // no check runs now
+	if st, err := leave(); err != nil || !st.OK {
+		t.Fatalf("the last answer: %+v %v", st, err)
+	}
+	close(hold)
+	if _, err := d.Adapter.AuthStatus(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
 

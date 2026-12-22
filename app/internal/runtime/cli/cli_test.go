@@ -417,13 +417,14 @@ func TestAgentAuthSetOnFly(t *testing.T) {
 	}))
 	r := newRig(t, true)
 	r.flyAPI = fly.URL
-	code, out, errOut := r.run(t, "sk-ant-oat01-FAKE-cred\nFlyV1 fm2_FAKE\n", "agent", "auth", "set", "--app", "lf-app", "--machine", "m1")
+	code, out, errOut := r.run(t, "sk-ant-api03-FAKE-first\nFlyV1 fm2_FAKE\n", "agent", "auth", "set", "--app", "lf-app", "--machine", "m1")
 	if code != 0 || strings.Contains(out+errOut, "FAKE") {
 		t.Fatalf("set: %d %q %q", code, out, errOut)
 	}
 	mu.Lock()
 	v := secretsBody["values"]
-	if *v["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat01-FAKE-cred" || v["ANTHROPIC_API_KEY"] != nil || v["LUNAFOLD_AGENT_CREDENTIAL_SET_AT"] == nil {
+	// The key takes the place of a token that an earlier setup stored (null deletes it).
+	if tok, sent := v["CLAUDE_CODE_OAUTH_TOKEN"]; !sent || tok != nil || *v["ANTHROPIC_API_KEY"] != "sk-ant-api03-FAKE-first" || v["LUNAFOLD_AGENT_CREDENTIAL_SET_AT"] == nil {
 		t.Fatalf("secrets %+v", secretsBody)
 	}
 	if len(updates) != 1 || updates[0]["min_secrets_version"] != float64(7) || updates[0]["skip_launch"] != true || updates[0]["current_version"] != "v42" {
@@ -456,7 +457,7 @@ func TestAgentAuthSetOnFly(t *testing.T) {
 	if code, _, errOut := r.run(t, "hunter2\n", "agent", "auth", "set", "--app", "lf-app", "--machine", "m1"); code != exitError || strings.Contains(errOut, "hunter2") {
 		t.Fatalf("bad credential: %d %s", code, errOut)
 	}
-	if code, _, errOut := r.run(t, "sk-ant-oat01-FAKE\nwrong\n", "agent", "auth", "set", "--app", "lf-app", "--machine", "m1"); code != exitError || !strings.Contains(errOut, "status 401") {
+	if code, _, errOut := r.run(t, "sk-ant-api03-FAKE-key\nwrong\n", "agent", "auth", "set", "--app", "lf-app", "--machine", "m1"); code != exitError || !strings.Contains(errOut, "status 401") {
 		t.Fatalf("bad fly token: %d %s", code, errOut)
 	}
 	if code, _, _ := r.run(t, "", "agent", "auth", "set", "--app", "../x", "--machine", "m1"); code != exitUsage {

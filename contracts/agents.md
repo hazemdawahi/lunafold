@@ -102,12 +102,18 @@ passes `SpawnOptions.LogName`: `agent-<requestId>.log` for a `session.create` be
 - **Laptop**: the agent inherits the daemon's environment (the user's own login and settings) minus every `LUNAFOLD_*`
   variable but the table's and minus the "Never set" variables below.
 - **Machine**: the environment is built from an allowlist: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`,
-  `TZ`, `TERM`, `NODE_OPTIONS`, the table above, and exactly **one** credential (DESIGN §16.12): `CLAUDE_CODE_OAUTH_TOKEN`
-  (subscription) or `ANTHROPIC_API_KEY`. Never passed: `LUNAFOLD_*`, `FLY_*`, `ANTHROPIC_AUTH_TOKEN`,
-  `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`,
-  `ANTHROPIC_PROFILE`, `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `AWS_*`, `GOOGLE_*`. If both credentials
-  are present, the runner keeps `CLAUDE_CODE_OAUTH_TOKEN`, drops `ANTHROPIC_API_KEY` (the API key would otherwise win and
-  bill the API account) and reports warning `multiple_credentials`.
+  `TZ`, `TERM`, `NODE_OPTIONS`, the table above, and at most **one** credential (DESIGN §16.12): `ANTHROPIC_API_KEY`, or
+  `CLAUDE_CODE_OAUTH_TOKEN` on a machine set up with a pasted `claude setup-token` token before D-355. With none, Claude
+  Code uses its own login in the agents' home (§3.10). **Of an API key and a login the newer one counts**: once the
+  agent has signed in on the machine after the key was set (`LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, machine.md §1.4;
+  without that date it counts as older), the runner removes the key from its own environment and passes it to no
+  agent it starts from then on; its value stays one of the device's own secrets (state.md §15.1). A token is dropped the
+  same way after any sign-in, whatever its date: an older install.sh or CLI can still write one. Never passed:
+  `LUNAFOLD_*`, `FLY_*`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`,
+  `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`, `ANTHROPIC_PROFILE`, `ANTHROPIC_FEDERATION_RULE_ID`,
+  `ANTHROPIC_ORGANIZATION_ID`, `AWS_*`, `GOOGLE_*`. If both credentials are present, the runner keeps
+  `CLAUDE_CODE_OAUTH_TOKEN`, drops `ANTHROPIC_API_KEY` (the API key would otherwise win and bill the API account) and
+  reports warning `multiple_credentials`.
 - Never set: `CLAUDE_CODE_SKIP_PROMPT_HISTORY`, `CLAUDE_CODE_TRANSCRIPT_LOCAL_GC`, `--bare`, `--no-session-persistence`.
   The synced `config/settings.json` drops both variables from `env` (state.md §14.1, CR-32), and the machine image sets
   `cleanupPeriodDays` ≥ `historyRetentionDays` in `/etc/claude-code/managed-settings.json` (machine.md §1.2), so synced
@@ -116,9 +122,9 @@ passes `SpawnOptions.LogName`: `agent-<requestId>.log` for a `session.create` be
   (for example `["/path/fake-acp-agent"]`); the Claude adapter honours it on both device kinds, and the local machine
   provider (machine.md §5) sets it to `fake-acp-agent`. Never set in production images or by setup.
 - **Machine user** (SEC-8): the runner runs as root and starts the agent as `luna` (uid 1000) with this environment;
-  the agent can still read its own credential (residual risk, machine.md §1.2). The user is fixed when the adapter is
-  built (`SpawnOptions` has no uid). The agent's `PATH` is the image `PATH` plus `:/data/npm-global/bin` (the tool
-  setup prefix, §5); the runner's own `PATH` holds only root-owned directories.
+  the agent can still read its own credential or login (residual risk, machine.md §1.2). The user is fixed when the
+  adapter is built (`SpawnOptions` has no uid). The agent's `PATH` is the image `PATH` plus `:/data/npm-global/bin` (the
+  tool setup prefix, §5); the runner's own `PATH` holds only root-owned directories.
 
 ### 2.3 Lifecycle
 
@@ -303,21 +309,36 @@ first prompt's text cut to 80 characters > null.
 string|null, "ok": bool, "cliVersion": string|null, "adapterVersion": string|null, "credentialSetAt": int|null,
 "loginExpiresAt": int|null, "warnings": [string], "checkedAt": int }`.
 
-- Source: `claude auth status` (JSON by default; exit 0 = logged in, 1 = not) run at runner start and hourly with the
-  agent's environment; `method` = its `authMethod` (`none`, `claude.ai`, `oauth_token`, `api_key`, `api_key_helper`,
-  `third_party`); `kind`: `claude.ai`/`oauth_token` → `subscription`, `api_key`/`api_key_helper` → `api_key`,
-  `third_party` → `cloud_provider`, `none` → `none`. `cliVersion` = the first semver in `claude --version`.
+- Source: `claude auth status --json` (exit 0 = logged in, 1 = not) with the agent's environment; `method` = its
+  `authMethod` (`none`, `claude.ai`, `oauth_token`, `api_key`, `api_key_helper`, `third_party`); `kind`:
+  `claude.ai`/`oauth_token` → `subscription`, `api_key`/`api_key_helper` → `api_key`, `third_party` →
+  `cloud_provider`, `none` → `none`. `cliVersion` = the first semver in `claude --version`. `loginExpiresAt` = the field
+  of that name, a stored login's latest expected end, so a screen says "at the latest": RFC 3339 text, or a number,
+  which is seconds below 10^11 and milliseconds from there on. Anything else is null.
+- **A check can renew the login, so no caller cuts one short** (D-357). It ends by itself or after
+  `agentAuthCheckTimeoutMs`, never with its caller. A caller that cannot wait (`hello`) gets the last answer, or none
+  while there is none, as before the first install.
+- **On a machine** the check runs as the agent user, in the agents' home. Its answer holds for
+  `agentAuthCheckIntervalMs`, or until `<cfg>/.credentials.json`, the `claude` file (both by `lstat`: the login is never
+  opened) or the credential of the runner's environment (§2.2) changed. A laptop asks for each `hello` and
+  `device.status`.
 - Warnings: `api_key_billing` (kind `api_key`: usage is billed to the API account), `agent_token_expiring`
   (`credentialSetAt` older than `agentTokenWarnAfterDays`; setup-tokens last one year; `credentialSetAt` comes from the
-  machine secret `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, machine.md §1.4), `multiple_credentials`, `claude_version_skew`.
-- Sent in `hello.agents` and `device.status`; shown on the status screen. A machine with `kind: none` makes sessions
-  `paused(agent_auth_missing)`.
+  machine secret `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, machine.md §1.4, and counts only next to a credential),
+  `agent_login_expiring` (on a machine: `loginExpiresAt` is at most `agentLoginWarnBeforeDays` away, or past),
+  `multiple_credentials`, `claude_version_skew`.
+- Sent in `hello.agents` and `device.status`. The web page says at the device when `ok` is false, but shows none of
+  these codes. So a machine puts `agent_login_expiring` among its own warnings too (`device.status.warnings`, which the
+  web page lists), with details `{agent, loginExpiresAt}` and a message that names the date and the command of §3.10.
+- A machine with `kind: none` makes sessions `paused(agent_auth_missing)`.
 - **Failures inside a turn** (CR-18): `auth status` shows that a credential exists, not that the API accepts it. An
   authentication failure inside a turn (an API 401 or 403 in the turn's error, or the ACP authentication error) sets
   `AgentAuthStatus {ok: false}` with warning `agent_auth_failed` at once, on laptops and the machine alike; the session
   becomes `paused(agent_auth_failed)`, the failing prompt goes back to the head of the queue (`deliveredEpoch` cleared)
   and the continuation is kept until a turn starts (modes.md §7). The failed turn ends with `turn.ended {stopReason:
-  error, error: {code: agent_auth_failed}}`; no `session.error` is emitted.
+  error, error: {code: agent_auth_failed}}`; no `session.error` is emitted. An agent that started before the machine's
+  last sign-in (§3.10) failed with the credential it had then, which the owner may have deleted since: its failure sets
+  nothing, the device sends its status at once, and the prompt runs again with a new agent.
 
 ### 3.7 Continuation
 
@@ -411,6 +432,40 @@ trusted them. The device decides, before it starts the agent, from its own disk.
 6. **Never**: Lunafold's tap never writes `hasTrustDialogAccepted` (it would switch on what waits for Claude's own
    trust); only the config sync copies the laptop's own flag to a machine (state.md §14.2). No agent starts with
    `settingSources: ["user"]`: the project's `CLAUDE.md` and skills would be gone.
+
+### 3.10 The agent's own sign-in on a machine (D-355)
+
+A machine uses the agent's own login when its environment holds no credential, or an older one (§2.2). The owner makes
+that login with the agent's own program: Lunafold passes it a terminal and reads nothing it shows. `lunafold agent login
+claude` signs in, `lunafold agent logout claude` signs out. Go: an adapter that can do both implements the optional
+`contract.AgentSignIn`.
+
+- **In the container**, where `LUNAFOLD_PROVIDER` is set: `lunafold agent login claude [--as <name>] [--if-needed]`, run
+  with `docker exec -it lunafold-machine`.
+  1. It waits until `health.json` says `ready` with a `ts` within 3 intervals (machine.md §1.8), since the agents' home
+     can still move before that, and until the pinned `claude` is complete (machine.md §1.7), at most
+     `claudeInstallTimeoutMs`. On an own machine whose agents' home is on no volume (a `compose.yaml` from before D-356)
+     it refuses then: the login would end with the container, while the credential it replaced stays out of use.
+  2. It runs `claude auth login` by its root-owned path, as the agent user, in `health.json`'s `agentHome`, with the
+     agent's environment of §2.2 but **no credential in it**, on the given terminal, at most `agentLoginWaitMs`. When
+     that ends with status 0 it asks `claude auth status --json` in the same environment: only exit 0 with `authMethod`
+     `claude.ai` counts as signed in. What the program shows is never read and never logged. With `--if-needed` it asks
+     for that status first, and a server that is signed in skips the sign-in. A server whose agents use an API key (§2.2:
+     set after the last sign-in, if there was one) skips all three steps then: a key that the owner set later stays.
+  3. Signed in, it writes `<LUNAFOLD_DATA>/state/agent-sign-in.json` (`{"claude": <ms>}`, 0600: the time now, and in any
+     case after `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`). The runner reads that file at its start and every
+     `runnerHealthIntervalMs`. A newer time makes the login count (§2.2), ends the state "the last turn failed to sign
+     in" and sends `device.status` at once, so the router runs the prompt that waited (modes.md §3.2). Nothing restarts:
+     programs that run on the machine go on, and an agent that is running keeps what it started with.
+  - Exit status: 0 signed in; 1 not signed in, and what the server had goes on; 2 wrong usage, which is also what a
+    Lunafold from before this command answers; 3, only with `--if-needed`, an API key is in use and nothing changed.
+    `--as <name>` is the server's name in the words it prints, "this server" without it.
+  - `lunafold agent logout claude` runs `claude auth logout` the same way, but waits for nothing, and exits 0 once the
+    agent has no login of its own. It leaves `agent-sign-in.json`, so an older credential does not come back into use.
+    The runner does the same by itself when it starts with an API key that counts before the login (machine.md §3.1).
+- **On a computer**: `lunafold agent login claude --on <[user@]host> [--dir <dir>] [--if-needed]`, with the address as
+  ssh takes it, runs that command on an own machine over SSH and then takes the credential that the server had out of
+  its settings (machine.md §6). It ends with 0 when Claude can work there: signed in, or with a key that stays.
 
 ## 4. TUI integration (plain `claude` in a laptop terminal)
 
@@ -574,7 +629,7 @@ check).
 |---|---|---|
 | MUST | Claude Code version alignment (§3.8) and the synced user config (`config` class) | runner |
 | SHOULD | `tooling/manifest.json` from the laptop: `{generatedAt, claudeCodeVersion, node: {version}, npmGlobals: [{name, version}]}` (`npm ls -g --depth=0 --json --no-update-notifier`, excluding `npm`, `corepack`, `lunafold`, `@anthropic-ai/claude-code`) | the laptop leaves out linked packages (a symlink under `npm root -g`); the origin of other globals cannot be checked (verified: `npm ls -g --json --long` on npm 10.9.4 reports no `resolved` for global packages), so the runner installs missing globals as `luna` with `npm_config_prefix=/data/npm-global npm install -g --ignore-scripts --registry=https://registry.npmjs.org/ --no-update-notifier --userconfig /dev/null --globalconfig /opt/lunafold/empty.npmrc <name>@<version>` (Go: `contract.MachineNpmConfigArgs()`; npm refuses `/dev/null` for both) into `/data/npm-global` (on the agent's `PATH`, §2.2); the manifest is written through the laptop adapter's optional generator, and with several laptops the list that changed last is stored (state.md §13.7); a package that needs install scripts belongs in the owner's `machine-setup.sh` (SEC-13); failures → warning `tool_install_failed {name}`; `lunafold doctor` lists the left-out names |
-| SHOULD | `tooling/machine-setup.sh` (the owner's `~/.lunafold/machine-setup.sh`) | runs once at every runner start (D-118), after the npm globals, as user `luna`, cwd `/data`, in a process group of its own, timeout 15 min (at the timeout or the runner's stop the group gets SIGTERM, then what is left of it SIGKILL after 2 s, or after 4 s when the shell itself ignores SIGTERM; a process that leaves the group, with `setsid` or `set -m`, is not stopped), log `/data/logs/machine-setup.log` (each run starts with a line `=== machine-setup.sh start <UTC time, RFC 3339> sha256:<hex of the script>`; a log over `logMaxBytes` becomes `machine-setup.log.1`, replacing the one before, when the script next starts). What it installs under `/home/luna` stays on a Fly machine (the home folder is on the volume, machine.md §1.3) and is gone at every image update of an own machine (machine.md §6); what it installs elsewhere on the root filesystem is gone at every start of a Fly machine. So the script must be safe to run again (check before installing), and no marker skips it (older runners' `/data/state/machine-setup.<sha256>.done` files are ignored); failure → warning `machine_setup_failed`, the runner continues |
+| SHOULD | `tooling/machine-setup.sh` (the owner's `~/.lunafold/machine-setup.sh`) | runs once at every runner start (D-118), after the npm globals, as user `luna`, cwd `/data`, in a process group of its own, timeout 15 min (at the timeout or the runner's stop the group gets SIGTERM, then what is left of it SIGKILL after 2 s, or after 4 s when the shell itself ignores SIGTERM; a process that leaves the group, with `setsid` or `set -m`, is not stopped), log `/data/logs/machine-setup.log` (each run starts with a line `=== machine-setup.sh start <UTC time, RFC 3339> sha256:<hex of the script>`; a log over `logMaxBytes` becomes `machine-setup.log.1`, replacing the one before, when the script next starts). What it installs under `/home/luna` stays (the home folder is on a volume, machine.md §1.3); what it installs elsewhere on the root filesystem is gone at every start of a Fly machine and at every image update of an own machine (machine.md §6). So the script must be safe to run again (check before installing), and no marker skips it (older runners' `/data/state/machine-setup.<sha256>.done` files are ignored); failure → warning `machine_setup_failed`, the runner continues |
 | COULD | Python tools (`pipx`/`uv tool` lists) | same pattern |
 
 The runner runs the tool setup once per start, in the background after the first config sync and the start's first

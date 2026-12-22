@@ -84,8 +84,8 @@ Code still sends what it reads to Anthropic, as it does now.
 </details>
 <details><summary><b>What does it cost?</b></summary>
 
-Lunafold is free, and up to about 3.5 GB you need no card. You pay for your servers, for Claude on a server (an API
-key, for now), and for Cloudflare past its free plan. More in
+Lunafold is free, and up to about 3.5 GB you need no card. You pay for your servers, for your Claude plan or an API key,
+and for Cloudflare past its free plan. More in
 [What it costs](https://lunafold-snowy.vercel.app/docs/costs).
 </details>
 

@@ -30,6 +30,8 @@ export interface StackOptions {
   /** The provider's process when no binaries are given (stand-in tests); none = no provider (LUNAFOLD_MACHINE_PROVIDER=none). */
   runner?: ((start: number, stack: Stack) => SpawnSpec) | null;
   idleExitS?: number;
+  /** The machine's agent credential (Runner's `credential`): a fake API key by default, `{}` for none. */
+  machineCredential?: Record<string, string>;
   /** Provider stop wait (machineStopTimeoutS by default). */
   providerStopTimeoutMs?: number;
   /**
@@ -195,6 +197,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         caFile: s.certs.caCertPath,
         machineToken: s.machine.token,
         ...(o.idleExitS === undefined ? {} : { idleExitS: o.idleExitS }),
+        ...(o.machineCredential === undefined ? {} : { credential: o.machineCredential }),
       });
       s.laptop = new Laptop({
         dir: join(s.runDir, "l"),

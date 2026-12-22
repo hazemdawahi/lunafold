@@ -2,6 +2,7 @@ package claude
 
 import (
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -19,7 +20,12 @@ const (
 	claudeJSONFile = "claude.json"
 )
 
-var droppedSettingsKeys = []string{"apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper"}
+var droppedSettingsKeys = []string{"apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "customHeadersHelper", "otelHeadersHelper"}
+
+// droppedSettingsEnv are env entries of settings.json that never sync: the first two would trim or stop the transcripts
+// (CR-32); the others belong to an LLM gateway, whose credential stays on the laptop, and with the address alone a
+// machine's Claude would send its own login there (D-358).
+var droppedSettingsEnv = []string{"CLAUDE_CODE_TRANSCRIPT_LOCAL_GC", "CLAUDE_CODE_SKIP_PROMPT_HISTORY", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"}
 
 // projectKeys are the allowlisted per-project keys of ~/.claude.json (state.md §14.2).
 var projectKeys = []string{"allowedTools", "mcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers",
@@ -103,7 +109,7 @@ func (r *redactor) filterEnv(fields []jfield, ptr string, settings bool) []jfiel
 		switch {
 		case agentstate.IsCredentialVar(f.key):
 			reason = contract.RedactionCredentialVar
-		case settings && (f.key == "CLAUDE_CODE_TRANSCRIPT_LOCAL_GC" || f.key == "CLAUDE_CODE_SKIP_PROMPT_HISTORY"):
+		case settings && slices.Contains(droppedSettingsEnv, f.key):
 			reason = contract.RedactionDroppedKey
 		case agentstate.IsSecretName(f.key):
 			reason = contract.RedactionSecretName

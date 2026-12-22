@@ -69,4 +69,16 @@ describe("terminal prompts", () => {
     await expect(b).rejects.toMatchObject({ code: "aborted" });
     expect(s.modes).toEqual([true, false, true, false]);
   });
+
+  it("a secret may be left out where the question allows it: Enter is an answer, Ctrl-D is none", async () => {
+    const s = streams(true);
+    const optional = { validate: (v: string) => (v === "" ? null : "no") };
+    const a = s.p.secret("Key", optional);
+    s.input.write("\r");
+    expect(await a).toBe("");
+    const b = s.p.secret("Key", optional);
+    s.input.write("\u0004");
+    await expect(b).rejects.toMatchObject({ code: "aborted" });
+    expect(s.shown()).toBe("Key: \nKey: \n");
+  });
 });

@@ -668,7 +668,8 @@ an `open_in_app` lock on `<name>` while they exist (§11).
 
 `.env`, `.env.*` except `.env.example`, `.env.sample`, `.env.template`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.keystore`,
 `*.jks`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `id_dsa*`; `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`; `.aws/`,
-`.ssh/`, `.gnupg/`, `.docker/config.json`; `credentials.json`, `service-account*.json`; `.dev.vars`, `.envrc`,
+`.ssh/`, `.gnupg/`, `.docker/config.json`; `credentials.json`, `.credentials.json` (Claude Code's own login, where a
+workspace holds a Claude config folder, D-358), `service-account*.json`; `.dev.vars`, `.envrc`,
 `*.tfvars`, `*.tfstate`, `*.tfstate.backup`, `.terraform/`, `.kube/`, `kubeconfig*`, `*.ppk`, `*.p8`,
 `*.mobileprovision`, `.pgpass`, `.my.cnf`, `.yarnrc.yml`, `.cargo/credentials*`, `.gem/credentials`, `.htpasswd`,
 `.vercel/`, `.netlify/`, `firebase-adminsdk*.json`, `local.settings.json`, `secrets.yml`, `secrets.yaml`,
@@ -947,12 +948,12 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
   and fetches nothing. The files stored tokenized (§13.2) are never adopted: they are merged (§14). So a restart
   with the files kept fetches nothing, a lost state file costs one hashing pass, and a wiped or partly wiped config
   dir gets exactly its missing files back.
-- **Shared files a machine lost.** A machine's trees can be lost while its records in `/data/state` stay
-  (install.sh recreated the container, or a Fly start could not mount its trees, machine.md §1.3). So a machine takes
-  a recorded shared file that is missing for a delete (`memory/**`, `agent-memory/**`) or a local eviction (§13.1)
-  only when this runner process has found or written that file on its disk. Otherwise it forgets the record and
-  materializes the file again: the stored memory is never deleted because a machine lost its disk. A laptop keeps
-  the rule of §13.1, since its owner deletes files while the daemon is off.
+- **Shared files a machine lost.** A machine's trees can be lost while its records in `/data/state` stay (an own
+  machine's home volumes were deleted, or its container dates from before them; a Fly start could not mount its trees,
+  machine.md §1.3). So a machine takes a recorded shared file that is missing for a delete (`memory/**`,
+  `agent-memory/**`) or a local eviction (§13.1) only when this runner process has found or written that file on its
+  disk. Otherwise it forgets the record and materializes the file again: the stored memory is never deleted because a
+  machine lost its disk. A laptop keeps the rule of §13.1, since its owner deletes files while the daemon is off.
 - **The lock.** The agent state sync serializes its work with one lock. A config materialization holds it only for
   short steps:
   1. It plans under the lock, fetches and hashes without it, and takes it again to write one group of files. Before
@@ -992,7 +993,8 @@ receives the class: what another laptop stored is not written to this one's disk
   modification time, the content id of its shared form (sanitized, §14, and tokenized, §15) and the stored version
   that goes with it. When size or time differ, the laptop compares the shared form with the record's, never with what
   is stored: another laptop's version is no change, and neither is an entry that is gone. A file without a record that
-  equals the stored entry is recorded, without a commit.
+  equals the stored entry is recorded, without a commit. Once after a start a laptop makes the shared form of the
+  sanitized files again, changed or not, and may put it over its own stored version (§14).
 - **The base** of a change is the version it replaces: `{absent: true}` when nothing is stored at the path, and
   `{version}` when the stored entry is the laptop's **own**: it has the content the record says this laptop had, or
   this laptop committed it (`deviceId`). The id counts only on an entry newer than the first index that the laptop's
@@ -1020,7 +1022,8 @@ receives the class: what another laptop stored is not written to this one's disk
     middle of it.
   - **Files that Claude makes again** by itself, `config/settings.json`, `config/claude.json` and the two plugin lists,
     are never deleted: a machine would lose with them what Claude keeps in its own copy. A `settings.json` or
-    `claude.json` without any value in it (only empty objects and lists) is no change either, as if it were missing.
+    `claude.json` without any value in it (only empty objects and lists) is no change either, as if it were missing,
+    unless the file is as its record has it and a newer version of Lunafold dropped its last value (§14).
   - **No half is left.** A file of a skill is deleted only while every stored file of that skill's folder is the
     laptop's own. A file of a plugin folder is deleted only while the stored list that names it is the laptop's own and
     on its disk: `installed_plugins.json` for `cache/`, `known_marketplaces.json` for `marketplaces/`. The machines use
@@ -1055,18 +1058,22 @@ credential-like fields are enums, digests, UUIDs and an email, claude-state.md �
 web page never renders raw transcript records, only canonical events.
 
 Every config-class file is sanitized before upload; a file that does not parse is not uploaded (the stored copy stays)
-and the device reports the error.
+and the device reports the error. With its first pass after a start a laptop makes the files of §14.1 and §14.2 and the
+two plugin lists again, changed or not. When the result is another one than its own stored version (§13.7), it replaces
+that: so what a newer version of Lunafold drops leaves the stored copy, and then the machine's file, too. Over another
+laptop's version, or where nothing is stored, it sends nothing: that copy is cleaned once its own laptop is updated.
 
 ### 14.1 `config/settings.json`
 
-1. Drop keys `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`.
+1. Drop keys `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `customHeadersHelper`, `otelHeadersHelper`.
 2. `env`: drop the entry (name **and** value) when the name is a credential variable (`ANTHROPIC_API_KEY`,
    `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`,
    `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `ANTHROPIC_PROFILE`,
    `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`) or when the name or value is secret-looking (§14.3);
    also drop `CLAUDE_CODE_TRANSCRIPT_LOCAL_GC` and `CLAUDE_CODE_SKIP_PROMPT_HISTORY` (they would trim or stop the
-   transcripts Lunafold syncs, CR-32). The machine's materializer sets `cleanupPeriodDays` to at least
-   `historyRetentionDays`.
+   transcripts Lunafold syncs, CR-32), and `ANTHROPIC_BASE_URL` and `ANTHROPIC_CUSTOM_HEADERS` (they belong to an LLM
+   gateway, whose credential stays on the laptop: with the address alone a machine's Claude would send its own login
+   there, D-358). The machine's materializer sets `cleanupPeriodDays` to at least `historyRetentionDays`.
 3. `hooks`: drop matcher groups whose handler command is the `lunafold` binary (Lunafold's own hooks never run on the
    machine); tokenize the rest.
 4. Tokenize every string (hook commands, `statusLine.command`, paths).
@@ -1124,7 +1131,7 @@ every agent listing, and the router refuses them there with `422 never_synced_pa
 | `@@LF_HOME@@` | the home directory |
 | `@@LF_TMP@@` | the Claude temp root `<tmp>/claude-<uid>` (`/private/tmp/claude-501` on the Mac; on the machine `/private/tmp/claude-1000` in mirror mode, `/tmp/claude-1000` in rewrite mode, machine.md §1.3) |
 | `@@LF_ESC@@` | a literal `@@LF_` in the data |
-| `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1), `<8 hex>` = the first 8 hex digits of `sha256(value)`; transcripts and tool results only; restored on download only by a device holding a value with that digest, else left as is (SEC-2) |
+| `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1), or text with the form of a token of Claude Code's own login, whose value no device knows: `sk-ant-oat` or `sk-ant-ort`, two digits, `-` and at least 40 of `[A-Za-z0-9_-]` (D-358). `<8 hex>` = the first 8 hex digits of `sha256(value)`; transcripts and tool results only; restored on download only by a device holding a value with that digest, else left as is (SEC-2) |
 
 Each device builds its **prefix table** from its PathProfile (stream.md §7.7): every token's path as configured and its
 `realpath`, plus `/tmp/…` and `/private/tmp/…` variants on macOS for `@@LF_TMP@@`, sorted by length, longest first.
@@ -1140,8 +1147,9 @@ detector matches it or it is at least 16 bytes.
   `[A-Za-z0-9._~+@%-]`.
 - **detokenize(s)**: scan left to right for `@@LF_`; `@@LF_ESC@@` → `@@LF_`; a known token → the device's path; an
   unknown token → left as is.
-- Guarantee: detokenize(tokenize(s)) = s on the same device; tokenize is applied to every JSON string value **and every
-  object key** (e.g. `~/.claude.json` project keys, `file-history-snapshot.snapshot.trackedFileBackups` keys).
+- Guarantee: detokenize(tokenize(s)) = s on the same device, except that the text of a Claude login stays a secret
+  token (§15.1); tokenize is applied to every JSON string value **and every object key** (e.g. `~/.claude.json` project
+  keys, `file-history-snapshot.snapshot.trackedFileBackups` keys).
 - Not rewritten: file-history backup file names (they hash the original absolute path and are referenced explicitly),
   symlink targets, `.git`, non-JSON files (markdown, scripts, tool results).
 

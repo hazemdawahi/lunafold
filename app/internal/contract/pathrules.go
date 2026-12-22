@@ -19,7 +19,7 @@ var (
 	NeverSyncedPatterns = []string{
 		".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
 		"id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", ".npmrc", ".pypirc", ".netrc", ".git-credentials",
-		".aws/", ".ssh/", ".gnupg/", ".docker/config.json", "credentials.json", "service-account*.json",
+		".aws/", ".ssh/", ".gnupg/", ".docker/config.json", "credentials.json", ".credentials.json", "service-account*.json",
 		".dev.vars", ".envrc", "*.tfvars", "*.tfstate", "*.tfstate.backup", ".terraform/", ".kube/", "kubeconfig*",
 		"*.ppk", "*.p8", "*.mobileprovision", ".pgpass", ".my.cnf", ".yarnrc.yml", ".cargo/credentials*",
 		".gem/credentials", ".htpasswd", ".vercel/", ".netlify/", "firebase-adminsdk*.json", "local.settings.json",

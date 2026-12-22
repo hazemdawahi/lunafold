@@ -48,7 +48,7 @@ func copyFile(t *testing.T, from, to string) {
 func TestComposeFileMatchesTheContract(t *testing.T) {
 	needCompose(t)
 	home, generated := workspace(t)
-	stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken)
+	stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "ANTHROPIC_API_KEY="+apiKey)
 	if r := hostShell(t, home, stdin, false, "--dry-run", "--env-stdin", "--image", image, "--dir", generated); r.code != 0 {
 		t.Fatalf("install: %s", r.stderr)
 	}
@@ -67,12 +67,15 @@ func TestComposeFileMatchesTheContract(t *testing.T) {
 	if svc == nil {
 		t.Fatalf("no lunafold-machine service: %v", cfg)
 	}
+	mount := func(source, target string) any {
+		return map[string]any{"type": "volume", "source": source, "target": target, "volume": map[string]any{}}
+	}
 	want := map[string]any{
 		"image":             image,
 		"container_name":    "lunafold-machine",
 		"restart":           "unless-stopped",
 		"stop_grace_period": "30s",
-		"volumes":           []any{map[string]any{"type": "volume", "source": "lunafold-data", "target": "/data", "volume": map[string]any{}}},
+		"volumes":           []any{mount("lunafold-data", "/data"), mount("lunafold-home", "/home/luna"), mount("lunafold-users", "/Users")},
 		"logging":           map[string]any{"driver": "json-file", "options": map[string]any{"max-size": "10m", "max-file": "5"}},
 	}
 	for k, v := range want {
@@ -87,8 +90,10 @@ func TestComposeFileMatchesTheContract(t *testing.T) {
 	if env["LUNAFOLD_PROVIDER"] != "own" || env["LUNAFOLD_IDLE_EXIT"] != "0" || env["LUNAFOLD_ENROLL_CODE"] != enrollCode {
 		t.Errorf("environment from machine.env: %v", env)
 	}
-	if vol, _ := cfg["volumes"].(map[string]any)["lunafold-data"].(map[string]any); vol["name"] != "lunafold-data" {
-		t.Errorf("volume %v, want the name lunafold-data (the same volume as docker run -v lunafold-data:/data)", vol)
+	for _, name := range []string{"lunafold-data", "lunafold-home", "lunafold-users"} {
+		if vol, _ := cfg["volumes"].(map[string]any)[name].(map[string]any); vol["name"] != name {
+			t.Errorf("volume %v, want the name %s (the same volume as with docker run -v)", vol, name)
+		}
 	}
 
 	gen, out := composeConfig(t, generated)
@@ -102,6 +107,14 @@ func TestComposeFileMatchesTheContract(t *testing.T) {
 		a, _ := json.MarshalIndent(cfg, "", "  ")
 		b, _ := json.MarshalIndent(gen, "", "  ")
 		t.Errorf("install.sh's compose.yaml differs from deploy/compose.yaml:\n%s\nvs\n%s", a, b)
+	}
+	// No program in the container leaves a core file, which would hold what it had in memory (machine.md §1.2).
+	// `docker compose config` prints a limit of 0 as an empty object, so this reads the two files themselves, and
+	// checkContainer looks at the running container.
+	for _, file := range []string{filepath.Join(deployDir, "compose.yaml"), filepath.Join(generated, "compose.yaml")} {
+		if !strings.Contains(readFile(t, file), "    ulimits:\n      core: 0\n") {
+			t.Errorf("%s does not set the core limit to 0", file)
+		}
 	}
 }
 
@@ -118,11 +131,11 @@ func TestLiveInstall(t *testing.T) {
 	name, volume := namePrefix()+"deploy", namePrefix()+"deploy-data"
 	t.Cleanup(func() {
 		_ = exec.Command("docker", "rm", "-f", "-v", name).Run()
-		_ = exec.Command("docker", "volume", "rm", "-f", volume).Run()
+		_ = exec.Command("docker", append([]string{"volume", "rm", "-f"}, volumes(volume)...)...).Run()
 		// compose up made the project's default network; docker rm leaves it behind.
 		_ = exec.Command("docker", "network", "rm", name+"_default").Run()
 	})
-	stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken)
+	stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "ANTHROPIC_API_KEY="+apiKey)
 	install := func(extra ...string) result {
 		t.Helper()
 		args := append([]string{"--env-stdin", "--no-pull", "--image", img, "--dir", dir, "--name", name, "--volume", volume}, extra...)
@@ -151,7 +164,9 @@ func TestLiveInstall(t *testing.T) {
 }
 
 // With DEPLOY_TEST_LIVE_IMAGE, the update setup runs on an own machine (only --image; --no-pull because the images
-// are local) recreates the container from the new image under the same name, with the same volume and machine.env.
+// are local) recreates the container from the new image under the same name, with the same volumes and machine.env. A
+// login in either home of the agents, which Claude keeps in a file only its user may read, outlives the old container
+// (D-356).
 func TestLiveUpdate(t *testing.T) {
 	img := os.Getenv("DEPLOY_TEST_LIVE_IMAGE")
 	if img == "" {
@@ -166,7 +181,7 @@ func TestLiveUpdate(t *testing.T) {
 	t.Cleanup(func() {
 		_ = exec.Command("docker", "rm", "-f", "-v", name).Run()
 		_ = exec.Command("docker", "rm", "-f", commit).Run()
-		_ = exec.Command("docker", "volume", "rm", "-f", volume).Run()
+		_ = exec.Command("docker", append([]string{"volume", "rm", "-f"}, volumes(volume)...)...).Run()
 		_ = exec.Command("docker", "network", "rm", name+"_default").Run()
 		_ = exec.Command("docker", "image", "rm", "-f", newTag).Run()
 	})
@@ -183,7 +198,7 @@ func TestLiveUpdate(t *testing.T) {
 	docker("commit", "--change", "LABEL dev.lunafold.test=next", commit, newTag)
 	next := newTag + "@" + docker("image", "inspect", "--format", "{{.Id}}", newTag)
 
-	stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken)
+	stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "ANTHROPIC_API_KEY="+apiKey)
 	if r := hostShell(t, home, stdin, false, "--env-stdin", "--no-pull", "--image", img, "--name", name, "--volume", volume); r.code != 0 {
 		t.Fatalf("install: exit %d\n%s\n%s", r.code, r.stdout, r.stderr)
 	}
@@ -193,6 +208,17 @@ func TestLiveUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The container itself starts again and again here (checkContainer), so another one looks at its homes.
+	homes := volumes(volume)
+	inHomes := func(user, script string) string {
+		t.Helper()
+		return docker("run", "--rm", "--name", name+"-homes", "--network", "none", "--user", user, "-v", homes[1]+":/home/luna", "-v", homes[2]+":/Users",
+			"--entrypoint", "sh", img, "-c", script)
+	}
+	if got, want := inHomes("root", "stat -c '%n %U %a' /home/luna /Users; install -d -o luna -g luna /Users/alice"), "/home/luna luna 700\n/Users root 755"; got != want {
+		t.Errorf("the new volumes' folders:\n%s\nwant the image's own:\n%s", got, want)
+	}
+	inHomes("luna", "umask 077; for home in /home/luna /Users/alice; do mkdir $home/.claude; echo a fake login of $home > $home/.claude/.credentials.json; done")
 
 	r := hostShell(t, home, "", false, "--no-pull", "--image", next)
 	if r.code != 0 {
@@ -209,6 +235,16 @@ func TestLiveUpdate(t *testing.T) {
 	if again, _ := os.ReadFile(filepath.Join(dir, "machine.env")); string(again) != string(env) {
 		t.Error("the update changed machine.env")
 	}
+	if got, want := inHomes("luna", "cd /; stat -c '%U %a' home/luna/.claude/.credentials.json Users/alice/.claude/.credentials.json; cat home/luna/.claude/.credentials.json Users/alice/.claude/.credentials.json"),
+		"luna 600\nluna 600\na fake login of /home/luna\na fake login of /Users/alice"; got != want {
+		t.Errorf("after the update the homes have:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// volumes are the three volumes install.sh gives a container for --volume data (machine.md §6).
+func volumes(data string) []string {
+	homes := strings.TrimSuffix(data, "-data")
+	return []string{data, homes + "-home", homes + "-users"}
 }
 
 // checkContainer checks the running container against machine.md §6; project is its compose project ("" for docker run).
@@ -224,8 +260,14 @@ func checkContainer(t *testing.T, name, volume, project string) {
 			Labels      map[string]string
 			StopTimeout *int
 		}
-		HostConfig struct{ RestartPolicy struct{ Name string } }
-		Mounts     []struct{ Type, Name, Destination string }
+		HostConfig struct {
+			RestartPolicy struct{ Name string }
+			Ulimits       []struct {
+				Name       string
+				Soft, Hard int64
+			}
+		}
+		Mounts []struct{ Type, Name, Destination string }
 	}
 	out, err := exec.Command("docker", "container", "inspect", name).Output()
 	if err != nil || json.Unmarshal(out, &info) != nil || len(info) != 1 {
@@ -241,6 +283,9 @@ func checkContainer(t *testing.T, name, volume, project string) {
 	if c.Config.StopTimeout == nil || *c.Config.StopTimeout != 30 {
 		t.Errorf("stop timeout %v, want 30", c.Config.StopTimeout)
 	}
+	if u := c.HostConfig.Ulimits; len(u) != 1 || u[0].Name != "core" || u[0].Soft != 0 || u[0].Hard != 0 {
+		t.Errorf("ulimits %v, want a core limit of 0 and no other", u)
+	}
 	if got := c.Config.Labels["com.docker.compose.project"]; got != project {
 		t.Errorf("compose project %q, want %q", got, project)
 	}
@@ -250,8 +295,13 @@ func checkContainer(t *testing.T, name, volume, project string) {
 			t.Errorf("container env lacks %s", kv)
 		}
 	}
-	if len(c.Mounts) != 1 || c.Mounts[0].Type != "volume" || c.Mounts[0].Name != volume || c.Mounts[0].Destination != "/data" {
-		t.Errorf("mounts %+v", c.Mounts)
+	mounts := map[string]string{}
+	for _, m := range c.Mounts {
+		mounts[m.Destination] = m.Type + " " + m.Name
+	}
+	v := volumes(volume)
+	if want := map[string]string{"/data": "volume " + v[0], "/home/luna": "volume " + v[1], "/Users": "volume " + v[2]}; !reflect.DeepEqual(mounts, want) {
+		t.Errorf("mounts %v, want %v", mounts, want)
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for {

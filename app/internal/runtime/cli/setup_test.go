@@ -67,9 +67,9 @@ func TestVersionJSON(t *testing.T) {
 // machine.md §3: --now recreates the container whatever compose's change detection does, after
 // checking that the host has docker compose.
 func TestOwnScriptChecksComposeFirst(t *testing.T) {
-	s := ownScript("", "CLAUDE_CODE_OAUTH_TOKEN", ownCred, "5", true)
-	check := `docker compose version >/dev/null 2>&1 || { echo "lunafold: this host has no docker compose; re-run lunafold setup" >&2; exit 1; }`
-	up := `docker compose --project-directory "$dir" -f "$dir/compose.yaml" up -d --force-recreate`
+	s := ownScript("", ownKey, true)
+	check := `$docker compose version > /dev/null 2>&1 || { echo "lunafold: this host has no docker compose; re-run lunafold setup" >&2; exit 1; }`
+	up := `$docker compose --project-directory "$dir" -f "$dir/compose.yaml" up -d --force-recreate`
 	if i, j := strings.Index(s, check), strings.Index(s, up); i < 0 || j < i {
 		t.Fatalf("script:\n%s", s)
 	}
@@ -82,11 +82,11 @@ func TestOwnScriptChecksComposeFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho \"$@\" >> \"$HOME/docker-args\"\nexit 1\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n[ \"$1\" != info ] || exit 0\necho \"$@\" >> \"$HOME/docker-args\"\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("sh", "-s")
-	cmd.Stdin = strings.NewReader(ownScript(dir, "CLAUDE_CODE_OAUTH_TOKEN", ownCred, "5", true))
+	cmd.Stdin = strings.NewReader(ownScript(dir, ownKey, true))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + home}
 	out, err := cmd.CombinedOutput()
 	if args, _ := os.ReadFile(filepath.Join(home, "docker-args")); err == nil || !strings.Contains(string(out), "this host has no docker compose") ||

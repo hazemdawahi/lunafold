@@ -119,11 +119,12 @@ your Cloudflare account, or one of your machines, can read your files.</p>
 <li>Claude can install what a project needs, in an area of its own. Lunafold&#39;s token stays out of its reach. Lunafold asks
 you once per server, because its container then runs with fewer of Docker&#39;s protections.</li>
 <li>Your allowed commands and hooks are copied from your computer. A command you remove there stays allowed on the server.</li>
-<li>Claude&#39;s API key stays in plain text in <code>~/.lunafold/machine.env</code>, and never passes through your hub. Anyone who
-can run Docker there can read it, and so can Claude. Connect only a server you trust.</li>
+<li>Claude signs in there itself, with your Claude plan. Lunafold never sees, stores or copies that login. An API key, if
+you choose one, stays in plain text in <code>~/.lunafold/machine.env</code>, and never passes through your hub.</li>
+<li>The programs Claude runs there can read that login or key. So can the server&#39;s first user, and anyone who can run
+Docker there. Connect only a server you trust. Your claude.ai connectors stay off on it.</li>
 <li>Every program there can read the project secrets you approved for that server. Your hub can&#39;t.</li>
-<li>Some files can run code or steer the agent, such as <code>.mcp.json</code>. A change Claude makes to one there waits for
-<code>lunafold review</code> on your computer.</li>
+<li>A change to a file that runs code or steers Claude, such as <code>.mcp.json</code>, waits for <code>lunafold review</code> on your computer.</li>
 </ul>
 <h2 id="know-the-risks">Know the risks <a class="docs-anchor" href="#know-the-risks" aria-label="Link to this heading">#</a></h2>
 <ul>
@@ -132,21 +133,21 @@ can run Docker there can read it, and so can Claude. Connect only a server you t
 computer. It asks again when one is new or changed. It compares the commands, not the scripts they start.</li>
 <li>Text in a <code>CLAUDE.md</code> file or in Claude&#39;s memory can steer later replies, and every machine can change both.</li>
 <li>A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser&#39;s
-maker, such as Apple or Google, delivers it and can&#39;t read it.</li>
-<li>A browser keeps ringing after its sign-in ends. To stop it, remove it in the web app&#39;s settings.</li>
+maker delivers it and can&#39;t read it. A browser keeps ringing after its sign-in ends: remove it in the app&#39;s settings.</li>
 <li>Any program that runs as you can read your computer&#39;s token.</li>
 <li>There&#39;s no outside audit yet. The rules are in <a href="https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md"><code>contracts/auth.md</code></a>.</li>
 </ul>
 <h2 id="lost-a-machine-or-your-phone">Lost a machine or your phone <a class="docs-anchor" href="#lost-a-machine-or-your-phone" aria-label="Link to this heading">#</a></h2>
-<p>Revoke a lost machine in the web app, under <strong>Devices</strong>. Or do it in a terminal, and approve with the link it prints:</p>
+<p>Revoke a lost machine in the web app, under <strong>Devices</strong>. Or in a terminal, and approve with the link that it prints:</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh"># find its id, then end its access
-lunafold devices
+<pre tabindex="0"><code class="language-sh">lunafold devices
 lunafold devices revoke &lt;deviceId&gt;
 </code></pre>
 </div>
-<p>For a lost phone, delete its passkey in the web app, under <strong>Passkeys</strong>. That ends its notifications too.</p>
+<p>For a lost server, sign Claude out too: on claude.ai, under <strong>Settings</strong>, <strong>Account</strong>, <strong>Where you&#39;re logged in</strong>, log
+out its <strong>Claude Code</strong> entry. Not there? Delete it under <strong>Settings</strong>, <strong>Claude Code</strong>. Delete its API key, if any, in
+Anthropic&#39;s Console. For a lost phone, delete its passkey in the web app, under <strong>Passkeys</strong>: its notifications end too.</p>
 <p>Can&#39;t sign in anywhere? Run <code>npx lunafold init --recover</code>. It asks you to sign in to Cloudflare, then signs out every
 machine, browser and file app. Your files stay.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>

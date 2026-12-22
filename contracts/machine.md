@@ -36,8 +36,14 @@ integration: docs/integration/decisions-machine.md.
   `LUNAFOLD_GO_LDFLAGS`), `LUNAFOLD_BINARY=context` (default) copies `machine/dist/linux-<arch>/lunafold` from the build
   context (local builds and tests). `lunafold version` in the image prints `lunafold <version>`, the image tag.
 - `/opt/lunafold/empty.npmrc`: an empty file, root, 0444 (the global npm config of every npm call, §1.2).
-- `/etc/claude-code/managed-settings.json` (0644 in a 0755 directory): `{"cleanupPeriodDays": 3650}` (Claude's own
-  sweep must not delete synced state on the machine).
+- `/etc/claude-code/managed-settings.json` (0644 in a 0755 directory): `cleanupPeriodDays: 3650` (Claude's own sweep
+  must not delete synced state on the machine), and what guards a login or key there (D-358):
+  - `allowedProviders: ["anthropic"]`: Claude Code starts no session whose requests would go to an LLM gateway or a
+    cloud provider, whatever a project's or the owner's settings say, so the login goes to Anthropic's own host only.
+  - `disableClaudeAiConnectors: true`: a login on a server opens no claude.ai connector there.
+  - the deny rules `Read(~/.claude/.credentials.json)`, `Edit(~/.claude/.credentials.json)` and
+    `Read(//proc/**/environ)`: Claude's file tools, and the shell commands and redirects it can analyse, neither open
+    nor replace the login, and open no other process's environment. They stop no other program (§1.2).
 - Labels: `org.opencontainers.image.source=https://github.com/hazemdawahi/lunafold`, `org.opencontainers.image.version`
   (build arg `LUNAFOLD_VERSION`), `org.opencontainers.image.revision` (`LUNAFOLD_REVISION`),
   `dev.lunafold.claude-code-version`, `dev.lunafold.acp-adapter-version` (the versions the runner installs, §1.7).
@@ -61,10 +67,12 @@ integration: docs/integration/decisions-machine.md.
 ### 1.2 User and paths
 
 - **Users (SEC-8, supersedes D-61's single user)**: the container starts as root; tini and the runner run as root. The
-  runner sets `PR_SET_DUMPABLE` to 0 (so `luna` cannot read its `/proc/<pid>/environ` or memory), keeps the device token
-  and the agent credential out of every agent environment except the one credential agents.md §2.2 passes, and starts
-  agents as `luna` (uid 1000, gid 1000, no supplementary groups, home `/home/luna`, shell `/bin/bash`; `WORKDIR
-  /home/luna`; the base image's own uid-1000 user is removed). Claude never runs as root (it refuses bypass mode as root
+  runner sets `PR_SET_DUMPABLE` to 0 (so `luna` cannot read its `/proc/<pid>/environ` or memory) and its core limit to 0,
+  which every agent inherits and cannot raise: one that crashes leaves no core file, which would hold its login or key
+  and lie in a folder that syncs (D-358). It keeps the device token and the agent credential out of every agent
+  environment except the one credential agents.md §2.2 passes, and starts agents as `luna` (uid 1000, gid 1000, no
+  supplementary groups, home `/home/luna`, shell `/bin/bash`; `WORKDIR /home/luna`; the base image's own uid-1000 user
+  is removed). Claude never runs as root (it refuses bypass mode as root
   and the adapter clamps it). Files the runner materializes belong to `luna`: the runner passes `luna`
   (`contract.FileOwner{UID: 1000, GID: 1000}`) as `SyncDeps.Owner` and `AgentDeps.Owner`, and A1 and A2 give every
   file, symlink and directory they create (space files, materialized agent state, missing parents) that owner on the new
@@ -78,8 +86,11 @@ integration: docs/integration/decisions-machine.md.
   `<LUNAFOLD_DATA>/cache/npm`. Of the runner's environment, npm gets `PATH` (as `luna` also `LANG` when set,
   agents.md §5) and those of the proxy and CA variables `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (each in either case)
   and `NODE_EXTRA_CA_CERTS` that are set (Go: `contract.NpmPassthrough`, the list setup's npm gets on the laptop,
-  agents.md §2.1); the owner's `machine-setup.sh` gets them too (agents.md §5). Residual risks, stated: the agent can
-  read its own Claude credential (it is in its environment); proxy credentials in `HTTPS_PROXY` or `HTTP_PROXY`
+  agents.md §2.1); the owner's `machine-setup.sh` gets them too (agents.md §5). Residual risks, stated: the agent, and
+  every program it runs as `luna`, can read its own Claude credential (it is in its environment) or login (it is a
+  file in its home, D-358); a login printed into a session goes up as a secret token (state.md §15.1) only where it has
+  its known form, and encoded or cut in pieces it reaches the owner's router with the transcript, because the runner
+  does not know the value; proxy credentials in `HTTPS_PROXY` or `HTTP_PROXY`
   (`http://user:password@host`) reach `machine-setup.sh` and whatever it leaves running as `luna`, and any process of
   `luna`, agents included, can read them from that process's `/proc/<pid>/environ`, as from npm's calls as `luna`.
 - `PATH`: the image `PATH` holds only root-owned directories (`/opt/lunafold/venv/bin:/usr/local/sbin:/usr/local/bin:
@@ -99,7 +110,7 @@ integration: docs/integration/decisions-machine.md.
 | Path | Owner, mode | Content |
 |---|---|---|
 | `/data/` | root 0755 | |
-| `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json` |
+| `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json`, `agent-sign-in.json` (0600: when an agent last signed in here, `{"<agent>": <ms>}`, agents.md §3.10) |
 | `/data/cache/` | root 0700 | `npm/claude-code/`, `npm/acp/` root's npm caches of the agent software installs, emptied after each install that succeeded (§1.7) |
 | `/data/claude/` | root 0755 | `<version>/`: Claude Code, the pinned version and laptop versions (§1.7; the newest `claudeVersionsKept`, the laptop's and the pinned one kept); `.lock`; readable and executable by `luna` |
 | `/data/acp/` | root 0755 | `<claudeAgentAcpVersion>/`: the ACP adapter (§1.7); `.lock`; readable by `luna` |
@@ -124,6 +135,12 @@ integration: docs/integration/decisions-machine.md.
   file sync and the sessions in them along (stream.md §4.1, D-337).
 - Mirror works per path: only laptop paths under `/Users/` are recreated. Any other path (a space on `/Volumes/…`, a
   HOME elsewhere) gets its rewrite location instead, and the runner reports warning `mirror_unavailable` naming it.
+- **A home that holds a login stays the home** (D-356). A login is a file in the agents' home, and the home can move
+  between two starts: a server that enrolled before the laptop said hello has its agents in `/home/luna` first, and
+  another primary laptop has another home. So a start on a cloud or own machine keeps the home of the run before it
+  (`agentHome` in the `health.json` it finds) while that home holds `.claude/.credentials.json` and the new one does not
+  (both looked at with `lstat`, never opened), and reports `mirror_unavailable` for the home it did not take. Nothing
+  moves or copies the login.
 - `LUNAFOLD_PROVIDER=local` (§5): rewrite locations are `$HOME` (absolute, required) and `<LUNAFOLD_DATA>/work/<davName>`,
   and the uid is the runner's own (no `luna`, no chown). The Claude temp root is `$CLAUDE_CODE_TMPDIR/claude-<uid>` when
   the runner's environment sets an absolute `CLAUDE_CODE_TMPDIR`, else `<LUNAFOLD_DATA>/tmp/claude-<uid>`; it is
@@ -140,9 +157,11 @@ integration: docs/integration/decisions-machine.md.
   with the trees on the root filesystem, reports warning `trees_not_persistent {reason}` and renames `/data/trees` to
   `/data/trees.old-<ms>`: trees that missed a run's changes are never mounted again, or their files would come back as
   conflict copies. Every start deletes the `/data/trees.old-*` it finds, in the background (a start that could not undo
-  a mount leaves them to the next one, since that tree is still in use). **Own machine:** no mount (Docker's default
-  capabilities refuse it); the trees are in the container's filesystem, kept across restarts and copied again after
-  install.sh recreates the container (§6). **Local:** unchanged. Space size on Fly is bounded by the volume
+  a mount leaves them to the next one, since that tree is still in use). **Own machine:** no mount by the runner
+  (Docker's default capabilities refuse it): the container starts with Docker volumes at `/home/luna` and `/Users`
+  (§6, D-356), so the agents' homes with their login, and the space folders under `/Users`, stay when install.sh
+  recreates the container. `/work` is in the container's filesystem: kept across restarts, copied again after a
+  recreate. **Local:** unchanged. Space size on Fly is bounded by the volume
   (`flyVolumeSizeGb`, at most `flyFreeVolumeMaxGb` on Fly's Free plan), which also holds the agent software, the state
   and the logs. A space whose size exceeds `machineSpaceMaxPercent` of the free space of
   the filesystem holding the trees is not materialized: its sessions become `paused(space_too_large)` (CR-15). Fly caps
@@ -158,9 +177,9 @@ integration: docs/integration/decisions-machine.md.
 | `LUNAFOLD_ROUTER_URL` | no | yes | `https://<host>` (an origin: no path, no trailing slash); `http://` only for a loopback host (local provider) |
 | `LUNAFOLD_MACHINE_TOKEN` | yes | one of these two | device token `lfd_…` (Fly secret) |
 | `LUNAFOLD_ENROLL_CODE` | yes | | own machine first start: `lfe_…`; exchanged once, token kept in `/data/state/device-token` |
-| `CLAUDE_CODE_OAUTH_TOKEN` | yes | exactly one of these two | from `claude setup-token`; with both set the OAuth token wins and warning `multiple_credentials` is raised |
-| `ANTHROPIC_API_KEY` | yes | | API key |
-| `LUNAFOLD_AGENT_CREDENTIAL_SET_AT` | no (stored with the secrets) | no | epoch ms when the credential was set (expiry warning) |
+| `ANTHROPIC_API_KEY` | yes | no | an Anthropic API key. Without it, or once the agent has signed in later (agents.md §2.2), the agents use Claude Code's own login in their home (agents.md §3.10). A new key is `sk-ant-api` and then at least 10 letters, digits, `-` and `_`: setup, install.sh and `lunafold agent auth set` check that (D-359), the runner takes what is there |
+| `CLAUDE_CODE_OAUTH_TOKEN` | yes | no | a `claude setup-token` token of a machine set up before D-355: nothing writes it any more, and one that is there is used only until the agent has signed in by itself, whatever its date; with both set it wins and warning `multiple_credentials` is raised |
+| `LUNAFOLD_AGENT_CREDENTIAL_SET_AT` | no (stored with the secrets) | no | epoch ms when the credential was set: for the expiry warning, and for which is newer, an API key or the agent's own sign-in (agents.md §2.2), so an own machine takes it from its own clock. It counts only next to one of the two |
 | `LUNAFOLD_PROVIDER` | no | yes | `fly` \| `own` \| `local` |
 | `LUNAFOLD_IDLE_EXIT` | no | yes | whole seconds: `idleExitS` on Fly, `0` (never) on an own machine |
 | `LUNAFOLD_DATA` | no | no | absolute; default `/data` |
@@ -261,13 +280,16 @@ lock and emptied after each install that succeeded) and never a secret. Each ins
   prunes `/data/claude`, unless an install holds the lock: the newest `claudeVersionsKept` versions, the laptop's and
   the pinned one stay; earlier images' pins and older laptop versions go.
 - `CLAUDE_CODE_EXECUTABLE` is `/data/claude/<version>/node_modules/.bin/claude`; the machine adapter's own `claude`
-  (auth status) is the pinned one, so until it is installed the runner reports no agent auth status rather than
-  `kind: none`. Install failures are logged at `warn` without paths; npm's output only at `debug` (§1.8).
+  (auth status and sign-in, agents.md §3.6, §3.10) is the pinned one, so until it is installed the runner reports no
+  agent auth status rather than `kind: none`. Install failures are logged at `warn` without paths; npm's output only at
+  `debug` (§1.8).
 
 ### 1.8 Health and logs
 
 - `/data/state/health.json` = `{ "ts": int, "state": "starting"|"ready"|"draining"|"error", "routerConnected": bool,
-  "leases": int, "version": string }` (0600), rewritten every `runnerHealthIntervalMs` and at every state change.
+  "leases": int, "version": string, "agentHome"?: string }` (0600), rewritten every `runnerHealthIntervalMs` and at
+  every state change. `agentHome` is the home the agents run in: the next start (§1.3) and the agent's sign-in
+  (agents.md §3.10) read it.
   `lunafold runner health` reads `<LUNAFOLD_DATA>/state/health.json` and exits 0 when `ts` is within 3 intervals and
   `routerConnected` is true, else 1 (no health file, unreadable, stale or disconnected). The Dockerfile uses it as
   `HEALTHCHECK --interval=10s --start-period=90s` (`runnerHealthIntervalMs`, `machineStartTimeoutMs`; own machines).
@@ -326,9 +348,17 @@ cannot run the size (§3.5).
   one with the owner's `fly` login (`fly tokens create deploy -a <app> --expiry 1h`), uses it once and discards it. The
   org token used during setup is never stored. Usage: `lunafold agent auth set (--app <fly app> --machine <machine id>
   [--mint] | --ssh <[user@]host> [--dir <dir>]) [--now]`: `--app`/`--machine` (Fly) or `--ssh` (an own machine's
-  `machine.env` in `--dir`, default `$HOME/.lunafold`, §6); without `--now` a running machine picks the credential up
-  at its next restart, with `--now` it restarts (Fly: an update with `min_secrets_version`; own: `docker compose … up
-  -d --force-recreate`, an error naming `lunafold setup` when the host has no compose install).
+  `machine.env` in `--dir`, default `$HOME/.lunafold`, §6, with the server's own time as the key's date). It takes an
+  API key only and refuses a `claude setup-token` token with the reason (D-355). Without `--now` a running machine picks
+  the key up at its next start (Fly) or its next update (own: Docker starts a container again with the environment it
+  was made with); for an own machine the command then says that Claude stays signed in there until that, and prints the
+  `docker compose` line that uses the key at once. With `--now` it restarts (Fly: an update with `min_secrets_version`;
+  own: `docker compose … up -d --force-recreate`, run as install.sh runs docker (D-338), after `lunafold agent logout
+  claude` in the container; an error naming `lunafold setup` when the host has no compose install).
+- **A machine has a key or a login, never both for long** (D-355). When a runner starts with an API key that counts
+  before the agent's own login (agents.md §2.2), and the agents' home still holds that login, it signs the agent out
+  once its set-up has installed `claude`, however the key came to the machine. A sign-out that fails is logged and tried
+  again at the next start.
 - Rate limits (`flyActionRateLimitPerS`): 1 request/s per action per machine, bursts to 3; Get Machine 5/s, bursts to
   10. The provider serializes calls and waits with `wait`, never tight polling, and honours `Retry-After`. A call never
   waits for a rate-limit token past its operation's deadline (start: `machineStartTimeoutMs`; stop: `timeoutS` +
@@ -383,12 +413,12 @@ per kind and run in the order they were asked for.
 - Recovery or a takeover (a Mac without setup state) adopts the existing app (`findApps`, the owner picks when there
   are several) and machine (`findMachine`); nothing new is created.
 - A new version: setup stops a running machine (below), then `updateImage(<new reference>)`.
-- App secrets: `LUNAFOLD_MACHINE_TOKEN`, exactly one of `CLAUDE_CODE_OAUTH_TOKEN`/`ANTHROPIC_API_KEY` (setting one
-  deletes the other), `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. Fly gives app secrets to every machine start, so before any
-  secrets change setup reads the live machine (`findMachine`, also when adopting) and, when its image is not
-  `sameImage` as the pinned reference, stops it and runs `updateImage(<pinned>)` first (SEC-12). Then `setSecrets`
-  (`GET /v1/apps/{app}/secrets`, then `POST /v1/apps/{app}/secrets {values}` → `version`; the other credential is sent
-  as `null` only when the app has it, since the spec says only that `null` deletes a secret) and
+- App secrets: `LUNAFOLD_MACHINE_TOKEN`, `ANTHROPIC_API_KEY` (setting it deletes a `CLAUDE_CODE_OAUTH_TOKEN` an earlier
+  setup stored; setup asks for a key only, D-355), `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. Fly gives app secrets to every
+  machine start, so before any secrets change setup reads the live machine (`findMachine`, also when adopting) and,
+  when its image is not `sameImage` as the pinned reference, stops it and runs `updateImage(<pinned>)` first (SEC-12).
+  Then `setSecrets` (`GET /v1/apps/{app}/secrets`, then `POST /v1/apps/{app}/secrets {values}` → `version`; the other
+  credential is sent as `null` only when the app has it, since the spec says only that `null` deletes a secret) and
   `updateForSecrets(version, <pinned>)` (fresh config, `min_secrets_version: version` and `image` in one update,
   `skip_launch: true` when stopped). Setup's "already done" check compares the live machine's image, not its own state
   file.
@@ -487,18 +517,23 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   bootstraps with `machine.provider: "fly"`, which returns a machine device token; the lifecycle kind comes from the
   Worker's `LUNAFOLD_MACHINE_PROVIDER=local`), `LUNAFOLD_PROVIDER=local`, `LUNAFOLD_IDLE_EXIT` (seconds, `0` = never),
   `LUNAFOLD_DATA` and `HOME` (absolute directories of the run), `LUNAFOLD_PATH_MODE=rewrite`,
-  `LUNAFOLD_ACP_AGENT_COMMAND` (the fake ACP agent's argv), one fake agent credential (`ANTHROPIC_API_KEY`), and `PATH`.
+  `LUNAFOLD_ACP_AGENT_COMMAND` (the fake ACP agent's argv), one fake agent credential (`ANTHROPIC_API_KEY`; none where a
+  test signs the agent in, agents.md §3.10), and `PATH`.
 
 ## 6. Own Linux machine (Docker)
 
 - Anyone in the host's `docker` group is root on the host and can read the container's environment (`docker inspect`),
-  and `machine.env` keeps the agent credential at rest (SEC-8): the owner should treat the host accordingly.
+  its volumes with the agents' login, and `machine.env`, which keeps an API key at rest (SEC-8). The agents run with
+  user id 1000, which is also the id of the host's first user: a program of that user may read what an agent's process
+  holds, through `/proc`. The owner should treat the host accordingly: the head of `compose.yaml` says both, and
+  install.sh prints nothing about it between its question and Claude's sign-in.
 - `deploy/install.sh` (POSIX sh, `umask 077`) is the only installer: setup and the docs use it, `lunafold agent auth
   set --ssh` relies on its layout. Into `--dir` (default `$HOME/.lunafold`, made 0700) it writes atomically, mode 0600:
   `machine.env` and `compose.yaml` (deploy/compose.yaml with the image, container and volume filled in), then pulls the
   image and starts the container with `docker compose --project-directory <dir> -f <dir>/compose.yaml up -d` (or the
   equivalent `docker run -d --name lunafold-machine --restart unless-stopped --env-file <dir>/machine.env -v
-  lunafold-data:/data --stop-timeout 30 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 <image>`
+  lunafold-data:/data -v lunafold-home:/home/luna -v lunafold-users:/Users --stop-timeout 30 --ulimit core=0
+  --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 <image>`
   when compose is missing or with `--no-compose`). A container of the same name that compose does not manage gets
   `docker stop -t 30` first, never `docker rm -f` (the runner must get its SIGTERM grace, §1.5).
 - Who runs docker (D-338): install.sh looks for Docker before it asks for anything. When `docker info` works for the
@@ -509,28 +544,47 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   before writing anything and says what to do: run the install as root, or at a terminal where sudo can ask (sudo
   needs a password), or as a user who may use Docker (no sudo); a daemon that does not answer at all: start it.
 - Options: `--router-url`, `--enroll-code`, `--image` (required, `MACHINE_IMAGE_REF`), `--env-stdin` (KEY=VALUE lines:
-  `LUNAFOLD_ROUTER_URL`, `LUNAFOLD_ENROLL_CODE` or `LUNAFOLD_MACHINE_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` or
-  `ANTHROPIC_API_KEY`, `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`), `--dir`,
+  `LUNAFOLD_ROUTER_URL`, `LUNAFOLD_ENROLL_CODE` or `LUNAFOLD_MACHINE_TOKEN`, `ANTHROPIC_API_KEY`,
+  `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`), `--dir`,
   `--name` (container and compose project name, default `lunafold-machine`; lowercase letters, digits, `_`, `-`),
   `--volume` (default `lunafold-data`), `--no-pull`, `--no-compose`, `--dry-run`, `--help`. Settings not given are kept
-  from an earlier install in `--dir` (`--name` and `--volume` are read back from `<dir>/compose.yaml`); with no agent
-  credential on stdin or in `--dir` it asks on `/dev/tty` without echo, after it found Docker, and turns the echo
-  off before the question shows, so a credential typed or pasted at once is never printed (D-340).
+  from an earlier install in `--dir` (`--name` and `--volume` are read back from `<dir>/compose.yaml`).
+- Claude's sign-in in install.sh (D-355): a server without an API key signs in to Claude itself (agents.md §3.10), so
+  install.sh never stops for a missing credential, and then writes neither a credential line nor
+  `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. At a terminal, on a first install (no container of that name) with no key on
+  stdin or in `--dir`, it asks on `/dev/tty`, after it found Docker: Enter for the owner's Claude plan, or a pasted API
+  key. Anything else gets the reason and the question again. The echo is off before the question shows, so a key typed
+  or pasted at once is never printed (D-340), and Ctrl-C there ends the install before it wrote anything. After Enter it
+  opens `docker exec -it <name> lunafold agent login claude` once the container has started, on `/dev/tty` alone and
+  without `--if-needed`: the owner chose his plan just now, so a login that an earlier container left on the volumes
+  does not count. When that does not sign in, the install still counts and one line names the command. A `claude
+  setup-token` token is refused, on stdin and at the question, with the reason; one that an earlier install left in
+  `--dir` is kept, with its date, and a credential without a date gets none.
 - `deploy/compose.yaml`: project and service `lunafold-machine`, `container_name: lunafold-machine`, image
   `${LUNAFOLD_IMAGE:?…}` (install.sh writes the literal `<repository>:<version>@sha256:<digest>`), `restart:
-  unless-stopped`, `env_file: ./machine.env`, volume `lunafold-data:/data` (named `lunafold-data`), `stop_grace_period:
-  30s`, no `init` (tini is in the image), json-file logs `max-size: 10m`, `max-file: "5"` (`logMaxBytes`,
-  `logFilesKept`).
-- `machine.env`: `LUNAFOLD_ROUTER_URL`, `LUNAFOLD_ENROLL_CODE` (first start) or `LUNAFOLD_MACHINE_TOKEN`, one agent
-  credential, `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PROVIDER=own`, `LUNAFOLD_IDLE_EXIT=0` (with
-  `unless-stopped`, an idle exit would only restart the container), optional `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`.
+  unless-stopped`, `env_file: ./machine.env`, volumes `lunafold-data:/data`, `lunafold-home:/home/luna` and
+  `lunafold-users:/Users` (each named so), `stop_grace_period: 30s`, `ulimits: core: 0` (Docker's own service unit
+  allows core files, and a `docker exec` has its container's limit, D-358), no `init` (tini is in the image), json-file
+  logs `max-size: 10m`, `max-file: "5"` (`logMaxBytes`, `logFilesKept`). install.sh names the last two volumes after
+  `--volume`: its name without a trailing `-data`, then `-home` and `-users`. They hold the agents' homes (D-356): the
+  login of Claude Code, its state, and the space folders under `/Users`. A new volume takes the owner and mode of the
+  image's folder.
+- `machine.env`: `LUNAFOLD_ROUTER_URL`, `LUNAFOLD_ENROLL_CODE` (first start) or `LUNAFOLD_MACHINE_TOKEN`,
+  `ANTHROPIC_API_KEY` with `LUNAFOLD_AGENT_CREDENTIAL_SET_AT` when the server uses a key, `LUNAFOLD_PROVIDER=own`,
+  `LUNAFOLD_IDLE_EXIT=0` (with `unless-stopped`, an idle exit would only restart the container), optional
+  `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`.
 - Install from setup, two ways; secrets never on a command line:
-  - over SSH: setup streams `LUNAFOLD_INSTALL_DEFER=1`, install.sh (its packaged copy), then `lunafold_install --image
-    '<reference>' --env-stdin <<'LUNAFOLD_ENV'`, the KEY=VALUE lines and `LUNAFOLD_ENV`, to `ssh -T -- <host> sh -s`
-    (dash reads a script ahead, so the secrets must be part of the script text);
+  - over SSH: setup asks one question first, Enter for the owner's Claude plan (its sign-in opens at the end, below) or
+    a pasted API key (D-355). It asks once per server: Enter is kept in its state, so neither a run after an install that
+    failed nor a recovery asks again, and install.sh keeps a key that the server has. It streams
+    `LUNAFOLD_INSTALL_DEFER=1`, install.sh (its packaged copy), then `printf '%s\n'` with each KEY=VALUE line in single
+    quotes, piped into `lunafold_install --image '<reference>' --env-stdin`, to `ssh -T -a -k -x -o
+    ClearAllForwardings=yes -- <host> sh -s` (dash reads a script ahead, so the secrets must be part of the script text;
+    `printf` is a builtin of the shell, while a here-document can become a file in `/tmp`, D-359). A key goes without a
+    date: install.sh takes it from the server's clock;
   - a printed one-liner holding only the router URL, the single-use enrollment code, the image reference and the
-    script's SHA-256; it downloads install.sh of that version, checks the hash and runs it, and the agent credential is
-    typed at the script's prompt on the host:
+    script's SHA-256; it downloads install.sh of that version, checks the hash and runs it, and the owner signs in to
+    Claude, or pastes a key, at the script's question on the host:
     `f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/hazemdawahi/lunafold/v<version>/deploy/install.sh -o "$f" && if [ "$(sha256sum "$f" | cut -d' ' -f1)" = "<sha256>" ]; then sh "$f" --router-url https://<host> --enroll-code lfe_… --image '<reference>'; else echo "install.sh: checksum mismatch" >&2; fi; rm -f "$f"`
     (on a mismatch it says so on stderr; the line's status is that of the cleanup).
   - Over SSH, an `ssh` exit status 255 is ssh's own failure (no connection, no login): setup says it could not connect
@@ -549,9 +603,39 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
 - Upgrade: when the image setup recorded for an own machine differs from the release's, setup runs install.sh again
   with only `--image '<new reference>'` (over SSH, with no secrets in the stream; or printed as the one-liner without
   `--router-url` and `--enroll-code`, and waits for the owner to confirm). install.sh keeps `machine.env` and the
-  other settings from `--dir`, pulls, recreates the container, and setup records the new image. The agent's trees are
-  in the container's filesystem, not on the volume (§1.3, D-132): a restart keeps them, and the runner copies them
-  again after the container was recreated.
+  other settings from `--dir`, pulls, recreates the container, and setup records the new image. An upgrade asks nothing
+  about Claude and never stops for a missing credential. The agents' homes are on volumes (§1.3, D-356), so a login
+  stays; `/work` is not, and the runner copies the spaces there again.
+- Sign-in from a computer (D-355): `lunafold agent login claude --on <[user@]host> [--dir <dir>] [--if-needed]`; `--on`
+  takes every address that setup takes, an alias of the ssh configuration too.
+  1. Over `ssh -T` it reads the container's name, whether `compose.yaml` declares both home volumes, which credential
+     names `machine.env` holds (never a value), and how this user runs docker (D-338). Without the volumes it stops
+     before anything, since a login there would end with the container, and says to update the server first, or to give
+     it an API key, which every server takes.
+  2. Over `ssh -tt` it runs `docker exec -it <name> lunafold agent login claude --as <host>` on the owner's terminal
+     (agents.md §3.10), with `-o LogLevel=ERROR`, so that ssh adds no line to Claude's screen. A container whose Lunafold
+     does not know the command (exit 2) gets the words of step 1. With `--if-needed` a server that uses an API key keeps
+     it (exit 3 there): the command says how to sign in with the plan instead and ends with 0, without step 3.
+  3. Only after a confirmed sign-in, a credential's lines go from `machine.env`, `LUNAFOLD_AGENT_CREDENTIAL_SET_AT` with
+     them (temporary file, 0600, rename). The container is not recreated, since that would end the programs that run in
+     it: the login counts already (agents.md §2.2), and the old value leaves the container's environment at the
+     server's next update. When this step fails the server works on the login all the same, and running the command
+     again finishes it.
+
+  On a server that was set up with the printed line, and signed in with the command in the container, nothing takes the
+  lines out: every update puts the old value into the container's environment again, where the runner drops it at its
+  start, until the owner deletes the lines himself, as that command tells him.
+
+  Setup runs the command at the end of `init`, after the phone is connected, for a server over SSH whose owner chose the
+  plan: when this run installed or updated the server, and as long as no sign-in was confirmed. It passes `--if-needed`,
+  except in the run in which the owner chose the plan: then a key that an earlier install left on the server does not
+  count. For a server that still has a pasted token it asks once per run, at a terminal, whether to sign in now. It opens
+  nothing while the router does not show the server online. A sign-in that did not happen never fails setup: the summary
+  at its end names the command.
+- `init` installs an own machine after it started the laptop's daemon, so that the router knows the laptop's paths and
+  the agents' home is right from the machine's first start (D-356).
+- Uninstall prints the commands for the server and runs none there: `lunafold agent logout claude` in the container
+  first, then the container's removal and its three volumes.
 - Router view: always on (§4). `POST /v1/machine/start|stop` → `409 machine_always_on`; resize → `501 not_supported`;
   `machine.state` = `starting` while the connected runner is setting up, `ready` after, else `offline` (modes.md §8);
   sizes = `[]`.

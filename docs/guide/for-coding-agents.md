@@ -32,7 +32,8 @@ file in the web app. Pass on today's rules, such as committing on one machine at
 Every other command changes something. [Commands](cli.md) lists them, and [Try the early version](early-version.md) has
 the ones that work only today. Explain it, and run it once the person agrees. Leave these to the person:
 `lunafold sync confirm`, `lunafold review accept`, `lunafold devices revoke`, setup with `--recover` and uninstall
-with `--purge`. For `lunafold agent auth set`, the person types the key.
+with `--purge`. With `lunafold agent login claude` the person signs in, and with `lunafold agent auth set` they type
+the key.
 
 ## Never
 

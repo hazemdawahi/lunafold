@@ -81,6 +81,17 @@ func TestNotDumpable(t *testing.T) {
 	}
 }
 
+// machine.md §1.2: no program the runner starts can write a core file, and none can raise the limit again.
+func TestNoCoreDumps(t *testing.T) {
+	if err := setNoCoreDumps(); err != nil {
+		t.Fatal(err)
+	}
+	var lim syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &lim); err != nil || lim.Cur != 0 || lim.Max != 0 {
+		t.Fatalf("RLIMIT_CORE = %+v, %v", lim, err)
+	}
+}
+
 // mountsAt counts the mounts on path in this process's mount namespace.
 func mountsAt(t *testing.T, path string) int {
 	t.Helper()

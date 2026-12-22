@@ -10,9 +10,9 @@ export const COMPATIBILITY_DATE = "2026-12-10";
 export const RUN_WORKER_FIRST = ["/v1/*", "/dav", "/dav/*", "/share-target"];
 export const WEBDAV_USERNAME = "lunafold";
 
-/** install.sh's default container and volume names (machine.md §6). */
+/** install.sh's default container and volume names (machine.md §6): /data, and the agents' homes. */
 export const OWN_CONTAINER_NAME = "lunafold-machine";
-export const OWN_VOLUME_NAME = "lunafold-data";
+export const OWN_VOLUME_NAMES = ["lunafold-data", "lunafold-home", "lunafold-users"];
 
 export const CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4";
 

@@ -1,4 +1,4 @@
-import type { PausedReason, ErrorReason, SessionState, SessionSummary } from "../contract.ts";
+import type { DeploymentStatus, PausedReason, ErrorReason, SessionState, SessionSummary } from "../contract.ts";
 
 export type SessionMap = Readonly<Record<string, SessionSummary>>;
 
@@ -60,17 +60,20 @@ export const STATE_LABEL: Record<SessionState, string> = {
   error: "Error",
 };
 
+/** How Claude signs in on the machine that runs a session (agents.md §3.10). */
+const SIGN_IN = "For a server, run `lunafold agent login claude --on user@server` on your computer. On a computer, run `claude` there.";
+
 /** Owner-facing text for modes.md §3.2 reasons; unknown values fall back to the raw code. */
 export const PAUSED_TEXT: Record<PausedReason, string> = {
   laptop_away: "Laptop mode: waiting for your laptop to wake up.",
   machine_not_configured: "No cloud machine is set up.",
   machine_start_failed: "The cloud machine failed to start. Retry when ready.",
   machine_offline: "Your own machine is not connected.",
-  agent_auth_missing: "The runner has no Claude credential. Run `lunafold agent auth set` on your laptop.",
+  agent_auth_missing: `Claude is not signed in on this session's machine. ${SIGN_IN}`,
   state_unavailable: "This session's state is only on your laptop, which is offline or could not send it. Retry once it is online.",
   open_in_stale_terminal: "Open in a terminal on your laptop that Lunafold cannot drive. Close that terminal to continue.",
   space_too_large: "The folder is too large for the cloud machine's disk. Resize the machine, then retry.",
-  agent_auth_failed: "Claude rejected the credential. Run `lunafold agent auth set` on your laptop, then retry.",
+  agent_auth_failed: `Claude could not sign in on this session's machine. ${SIGN_IN} Then retry.`,
   input_timeout: "A question went unanswered for too long. Send a prompt or retry to continue.",
   budget_exceeded: "Today's cloud budget is used up (machine time or API spend).",
   trust_needed: "Waiting for you to trust this folder's commands.",
@@ -87,7 +90,18 @@ export const ERROR_TEXT: Record<ErrorReason, string> = {
   internal: "Something went wrong.",
 };
 
-export function pausedText(reason: string | null): string {
+/** The command that gives the machine that ran the session a new API key (machine.md §3.1); null when it uses none. */
+export function newKeyCommand(s: Pick<SessionSummary, "agent" | "lastHolderDeviceId">, status: Pick<DeploymentStatus, "devices" | "machine"> | null): string | null {
+  const machine = status?.devices.find((d) => d.deviceId === s.lastHolderDeviceId && d.kind === "machine");
+  if (machine?.agents.find((a) => a.agent === s.agent)?.kind !== "api_key") return null;
+  return status?.machine.provider === "own" ? "lunafold agent auth set --ssh user@server --now" : "lunafold agent auth set";
+}
+
+/** `keyCommand` (newKeyCommand): with a refused API key the owner needs a new key, not the sign-in with a plan. */
+export function pausedText(reason: string | null, keyCommand: string | null = null): string {
+  if (reason === "agent_auth_failed" && keyCommand !== null) {
+    return `Anthropic refused the API key on this session's machine. On your computer, run \`${keyCommand}\`, then retry.`;
+  }
   return (reason && (PAUSED_TEXT as Record<string, string>)[reason]) || (reason ? `Paused (${reason})` : "Paused");
 }
 

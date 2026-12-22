@@ -3,12 +3,10 @@ package deploytest
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -16,7 +14,7 @@ func TestInstallWritesFilesAndStartsWithCompose(t *testing.T) {
 	for _, sh := range shells(t) {
 		t.Run(sh.name, func(t *testing.T) {
 			home, dir := workspace(t)
-			stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken)
+			stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "ANTHROPIC_API_KEY="+apiKey)
 			r := sh.run(t, home, stdin, false, "--dry-run", "--env-stdin", "--image", image, "--dir", dir)
 			if r.code != 0 {
 				t.Fatalf("exit %d: %s", r.code, r.stderr)
@@ -34,7 +32,7 @@ func TestInstallWritesFilesAndStartsWithCompose(t *testing.T) {
 			wantEnv := map[string]string{
 				"LUNAFOLD_ROUTER_URL":              router,
 				"LUNAFOLD_ENROLL_CODE":             enrollCode,
-				"CLAUDE_CODE_OAUTH_TOKEN":          oauthToken,
+				"ANTHROPIC_API_KEY":                apiKey,
 				"LUNAFOLD_AGENT_CREDENTIAL_SET_AT": setAt,
 				"LUNAFOLD_PROVIDER":                "own",
 				"LUNAFOLD_IDLE_EXIT":               "0",
@@ -52,7 +50,8 @@ func TestInstallWritesFilesAndStartsWithCompose(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, line := range []string{"    image: " + image, "    container_name: lunafold-machine", "    env_file: ./machine.env",
-				"      - lunafold-data:/data", "    restart: unless-stopped", "    stop_grace_period: 30s"} {
+				"      - lunafold-data:/data", "      - lunafold-home:/home/luna", "      - lunafold-users:/Users",
+				"    restart: unless-stopped", "    stop_grace_period: 30s", "    ulimits:\n      core: 0"} {
 				if !strings.Contains(string(compose), line+"\n") {
 					t.Errorf("compose.yaml lacks %q", line)
 				}
@@ -65,6 +64,32 @@ func TestInstallWritesFilesAndStartsWithCompose(t *testing.T) {
 				t.Errorf("temporary files left: %v", leftovers)
 			}
 		})
+	}
+}
+
+// A server without an API key signs in to Claude itself later (D-355): with no credential and nobody to ask, as in
+// setup's SSH stream for the owner's Claude plan and in a start script, install.sh goes on, and machine.env has neither a
+// credential line nor a date, not even one that came without a credential.
+func TestInstallWithoutACredential(t *testing.T) {
+	for _, sh := range shells(t) {
+		for name, date := range map[string]string{"nothing given": "", "a date alone": "LUNAFOLD_AGENT_CREDENTIAL_SET_AT=1797431405000"} {
+			t.Run(sh.name+"/"+name, func(t *testing.T) {
+				home, dir := workspace(t)
+				r := sh.run(t, home, envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, date), false,
+					"--dry-run", "--env-stdin", "--image", image, "--dir", dir)
+				if r.code != 0 || r.stderr != "" {
+					t.Fatalf("exit %d: %s", r.code, r.stderr)
+				}
+				want := "+ docker pull " + image + "\n+ docker compose --project-directory " + dir + " -f " + dir + "/compose.yaml up -d\n"
+				if r.stdout != want {
+					t.Errorf("commands:\n%s\nwant:\n%s", r.stdout, want)
+				}
+				if got, want := readFile(t, filepath.Join(dir, "machine.env")), "LUNAFOLD_ROUTER_URL="+router+"\nLUNAFOLD_ENROLL_CODE="+enrollCode+
+					"\nLUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0\n"; got != want {
+					t.Errorf("machine.env:\n%s\nwant:\n%s", got, want)
+				}
+			})
+		}
 	}
 }
 
@@ -94,14 +119,15 @@ func TestInstallWithDockerRun(t *testing.T) {
 	for _, sh := range shells(t) {
 		t.Run(sh.name, func(t *testing.T) {
 			home, dir := workspace(t)
-			stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_MACHINE_TOKEN="+machineToken, "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken)
+			stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_MACHINE_TOKEN="+machineToken, "ANTHROPIC_API_KEY="+apiKey)
 			r := sh.run(t, home, stdin, false, "--dry-run", "--env-stdin", "--image", image, "--dir", dir, "--no-compose", "--no-pull",
 				"--name", "lunafold-c1-own", "--volume", "lunafold-c1-own-data")
 			if r.code != 0 {
 				t.Fatalf("exit %d: %s", r.code, r.stderr)
 			}
 			want := "+ docker run -d --name lunafold-c1-own --restart unless-stopped --env-file " + dir + "/machine.env -v lunafold-c1-own-data:/data" +
-				" --stop-timeout 30 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 " + image + "\n"
+				" -v lunafold-c1-own-home:/home/luna -v lunafold-c1-own-users:/Users" +
+				" --stop-timeout 30 --ulimit core=0 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 " + image + "\n"
 			if r.stdout != want {
 				t.Errorf("commands:\n%s\nwant:\n%s", r.stdout, want)
 			}
@@ -113,7 +139,7 @@ func TestInstallWithDockerRun(t *testing.T) {
 	}
 }
 
-// Over SSH the script and a here-document with the secrets arrive on stdin of `sh -s` (the recipe in install.sh).
+// Over SSH the script and a printf with the secrets arrive on stdin of `sh -s` (the recipe in install.sh), D-359.
 func TestInstallOverSSHRecipe(t *testing.T) {
 	script, err := os.ReadFile(installScript)
 	if err != nil {
@@ -123,18 +149,24 @@ func TestInstallOverSSHRecipe(t *testing.T) {
 		t.Run(sh.name, func(t *testing.T) {
 			home, dir := workspace(t)
 			stream := "LUNAFOLD_INSTALL_DEFER=1\n" + string(script) +
-				"lunafold_install --dry-run --dir '" + dir + "' --image '" + image + "' --env-stdin <<'LUNAFOLD_ENV'\n" +
-				envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken) +
-				"LUNAFOLD_ENV\n"
+				"printf '%s\\n' 'LUNAFOLD_ROUTER_URL=" + router + "' 'LUNAFOLD_ENROLL_CODE=" + enrollCode + "' 'ANTHROPIC_API_KEY=" + apiKey + "'" +
+				" | lunafold_install --dry-run --dir '" + dir + "' --image '" + image + "' --env-stdin\n"
 			r := sh.run(t, home, stream, true)
 			if r.code != 0 {
 				t.Fatalf("exit %d: %s", r.code, r.stderr)
 			}
 			noSecrets(t, r)
 			env := readEnv(t, filepath.Join(dir, "machine.env"))
-			if env["LUNAFOLD_ENROLL_CODE"] != enrollCode || env["CLAUDE_CODE_OAUTH_TOKEN"] != oauthToken || env["LUNAFOLD_ROUTER_URL"] != router {
+			if env["LUNAFOLD_ENROLL_CODE"] != enrollCode || env["ANTHROPIC_API_KEY"] != apiKey || env["LUNAFOLD_ROUTER_URL"] != router {
 				t.Errorf("machine.env %v", env)
 			}
+
+			// A value install.sh refuses fails the whole stream, although install.sh runs at the end of a pipe there.
+			bad := sh.run(t, home, strings.Replace(stream, apiKey, oauthToken, 1), true)
+			if bad.code != 1 || !strings.Contains(bad.stderr, "claude setup-token") {
+				t.Errorf("a refused value: exit %d, stderr %q; want 1 and the reason", bad.code, bad.stderr)
+			}
+			noSecrets(t, bad)
 		})
 	}
 }
@@ -152,22 +184,20 @@ func TestScriptOnStdinWithoutDeferRunsMain(t *testing.T) {
 	}
 }
 
+// The settings of an earlier install stay unless a run gives them. The token that an older install.sh took is one of
+// them (D-355), and a new key takes its place, with a date of its own.
 func TestInstallKeepsEarlierSettings(t *testing.T) {
 	for _, sh := range shells(t) {
 		t.Run(sh.name, func(t *testing.T) {
 			home, dir := workspace(t)
-			first := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken,
-				"LUNAFOLD_AGENT_CREDENTIAL_SET_AT=1000", "LUNAFOLD_LOG_LEVEL=warn")
-			if r := sh.run(t, home, first, false, "--dry-run", "--env-stdin", "--image", image, "--dir", dir); r.code != 0 {
-				t.Fatalf("first install: %s", r.stderr)
-			}
+			olderInstall(t, dir, "lunafold-machine", "lunafold-data", "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken)
 			newImage := strings.Replace(image, "0.1.0@sha256:0", "0.2.0@sha256:f", 1)
 			if r := sh.run(t, home, "", false, "--dry-run", "--image", newImage, "--dir", dir); r.code != 0 {
 				t.Fatalf("image update: %s", r.stderr)
 			}
 			env := readEnv(t, filepath.Join(dir, "machine.env"))
-			if env["CLAUDE_CODE_OAUTH_TOKEN"] != oauthToken || env["LUNAFOLD_ENROLL_CODE"] != enrollCode || env["LUNAFOLD_AGENT_CREDENTIAL_SET_AT"] != "1000" ||
-				env["LUNAFOLD_LOG_LEVEL"] != "warn" || env["LUNAFOLD_ROUTER_URL"] != router {
+			if env["CLAUDE_CODE_OAUTH_TOKEN"] != oauthToken || env["LUNAFOLD_ENROLL_CODE"] != enrollCode || env["LUNAFOLD_AGENT_CREDENTIAL_SET_AT"] != "1797431405000" ||
+				env["LUNAFOLD_LOG_LEVEL"] != "debug" || env["LUNAFOLD_ROUTER_URL"] != router {
 				t.Errorf("after an image update machine.env is %v", env)
 			}
 			compose, _ := os.ReadFile(filepath.Join(dir, "compose.yaml"))
@@ -179,7 +209,8 @@ func TestInstallKeepsEarlierSettings(t *testing.T) {
 				t.Fatalf("credential change: %s", r.stderr)
 			}
 			env = readEnv(t, filepath.Join(dir, "machine.env"))
-			if _, ok := env["CLAUDE_CODE_OAUTH_TOKEN"]; ok || env["ANTHROPIC_API_KEY"] != apiKey || env["LUNAFOLD_AGENT_CREDENTIAL_SET_AT"] == "1000" {
+			if _, ok := env["CLAUDE_CODE_OAUTH_TOKEN"]; ok || env["ANTHROPIC_API_KEY"] != apiKey || env["LUNAFOLD_AGENT_CREDENTIAL_SET_AT"] == "1797431405000" ||
+				!regexp.MustCompile(`^[0-9]{13}$`).MatchString(env["LUNAFOLD_AGENT_CREDENTIAL_SET_AT"]) {
 				t.Errorf("after a credential change machine.env is %v", env)
 			}
 		})
@@ -188,7 +219,9 @@ func TestInstallKeepsEarlierSettings(t *testing.T) {
 
 // Setup updates an own machine with only --image (machine.md §6 "Upgrade", sec-supply S-3), run directly or over SSH
 // with nothing but the script and that one call on stdin: machine.env stays byte for byte, compose.yaml gets the new
-// image under the container and volume names of the first install, and no credential is asked for.
+// image under the container and volume names of the first install, and no credential is asked for. That holds for a
+// server with the token an older install.sh took, whatever its value, for one with a key, and for one that signs in to
+// Claude itself and has neither (D-355). A server from before D-356 gets the volumes of the agents' homes.
 func TestUpdateWithOnlyTheImage(t *testing.T) {
 	script, err := os.ReadFile(installScript)
 	if err != nil {
@@ -196,17 +229,23 @@ func TestUpdateWithOnlyTheImage(t *testing.T) {
 	}
 	newImage := strings.Replace(image, "0.1.0@sha256:0", "0.2.0@sha256:f", 1)
 	name, volume := namePrefix()+"own", namePrefix()+"own-data"
-	first := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken,
-		"LUNAFOLD_AGENT_CREDENTIAL_SET_AT=1797431405000", "LUNAFOLD_PATH_MODE=rewrite", "LUNAFOLD_LOG_LEVEL=debug")
+	credentials := map[string]string{"a token": "CLAUDE_CODE_OAUTH_TOKEN=" + oauthToken, "an odd old token": "CLAUDE_CODE_OAUTH_TOKEN=not-of-todays-form",
+		"a key": "ANTHROPIC_API_KEY=" + apiKey, "no credential": ""}
+	type update struct {
+		overSSH          bool
+		what, credential string
+	}
+	var updates []update
+	for what, credential := range credentials {
+		updates = append(updates, update{false, what, credential}, update{true, what, credential})
+	}
 	for _, sh := range shells(t) {
-		for _, overSSH := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/ssh=%t", sh.name, overSSH), func(t *testing.T) {
+		for _, u := range updates {
+			overSSH := u.overSSH
+			t.Run(fmt.Sprintf("%s/ssh=%t/%s", sh.name, overSSH, u.what), func(t *testing.T) {
 				home, _ := workspace(t)
 				dir := filepath.Join(home, ".lunafold")
-				if r := sh.run(t, home, first, false, "--dry-run", "--env-stdin", "--image", image, "--name", name, "--volume", volume); r.code != 0 {
-					t.Fatalf("first install: exit %d: %s", r.code, r.stderr)
-				}
-				envBefore := readFile(t, filepath.Join(dir, "machine.env"))
+				envBefore := olderInstall(t, dir, name, volume, u.credential)
 
 				var r result
 				if overSSH {
@@ -218,8 +257,8 @@ func TestUpdateWithOnlyTheImage(t *testing.T) {
 					t.Fatalf("update: exit %d: %s", r.code, r.stderr)
 				}
 				noSecrets(t, r)
-				if strings.Contains(r.stderr, "OAuth token") {
-					t.Errorf("the update asked for a credential: %q", r.stderr)
+				if r.stderr != "" {
+					t.Errorf("the update said: %q", r.stderr)
 				}
 				want := "+ docker pull " + newImage + "\n+ docker compose --project-directory " + dir + " -f " + dir + "/compose.yaml up -d\n"
 				if r.stdout != want {
@@ -229,7 +268,9 @@ func TestUpdateWithOnlyTheImage(t *testing.T) {
 					t.Errorf("machine.env changed:\n%s\nwas:\n%s", got, envBefore)
 				}
 				compose := readFile(t, filepath.Join(dir, "compose.yaml"))
-				for _, line := range []string{"name: " + name, "    image: " + newImage, "    container_name: " + name, "      - " + volume + ":/data", "    name: " + volume} {
+				homes := strings.TrimSuffix(volume, "-data")
+				for _, line := range []string{"name: " + name, "    image: " + newImage, "    container_name: " + name, "      - " + volume + ":/data", "    name: " + volume,
+					"      - " + homes + "-home:/home/luna", "    name: " + homes + "-home", "      - " + homes + "-users:/Users", "    name: " + homes + "-users"} {
 					if !strings.Contains(compose, "\n"+line+"\n") {
 						t.Errorf("compose.yaml lacks %q:\n%s", line, compose)
 					}
@@ -252,7 +293,7 @@ func readFile(t *testing.T, path string) string {
 }
 
 func TestInstallRejectsBadInput(t *testing.T) {
-	base := map[string]string{"LUNAFOLD_ROUTER_URL": router, "LUNAFOLD_ENROLL_CODE": enrollCode, "CLAUDE_CODE_OAUTH_TOKEN": oauthToken}
+	base := map[string]string{"LUNAFOLD_ROUTER_URL": router, "LUNAFOLD_ENROLL_CODE": enrollCode, "ANTHROPIC_API_KEY": apiKey}
 	cases := []struct {
 		name   string
 		set    map[string]string // replaces base lines; "" drops one
@@ -274,11 +315,14 @@ func TestInstallRejectsBadInput(t *testing.T) {
 		{name: "enrollment code characters", set: map[string]string{"LUNAFOLD_ENROLL_CODE": enrollCode[:46] + "$"}, stderr: "not a valid lfe_"},
 		{name: "no enrollment code", set: map[string]string{"LUNAFOLD_ENROLL_CODE": ""}, stderr: "enrollment code is required"},
 		{name: "code and token", extra: []string{"LUNAFOLD_MACHINE_TOKEN=" + machineToken}, stderr: "not both"},
-		{name: "two credentials", extra: []string{"ANTHROPIC_API_KEY=" + apiKey}, stderr: "exactly one agent credential"},
-		{name: "credential with a space", set: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-fake token with spaces"}, stderr: "characters"},
-		{name: "credential with a quote", set: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": `sk-ant-oat01-fake"quote_quote_q`}, stderr: "characters"},
-		{name: "short credential", set: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-x"}, stderr: "too short"},
-		{name: "no credential and no terminal", set: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": ""}, stderr: "no agent credential"},
+		{name: "a token", set: map[string]string{"ANTHROPIC_API_KEY": ""}, extra: []string{"CLAUDE_CODE_OAUTH_TOKEN=" + oauthToken},
+			stderr: "Anthropic does not let other programs collect or store one"},
+		{name: "two credentials", extra: []string{"CLAUDE_CODE_OAUTH_TOKEN=" + oauthToken}, stderr: "claude setup-token"},
+		{name: "a token as the key", set: map[string]string{"ANTHROPIC_API_KEY": oauthToken}, stderr: "claude setup-token"},
+		{name: "another kind of key", set: map[string]string{"ANTHROPIC_API_KEY": "sk-ant-admin01-fake_admin_key_for_tests"}, stderr: "starts with sk-ant-api"},
+		{name: "key with a space", set: map[string]string{"ANTHROPIC_API_KEY": "sk-ant-api03-fake key with spaces"}, stderr: "characters"},
+		{name: "key with a quote", set: map[string]string{"ANTHROPIC_API_KEY": `sk-ant-api03-fake"quote_quote_q`}, stderr: "characters"},
+		{name: "short key", set: map[string]string{"ANTHROPIC_API_KEY": "sk-ant-api03-x"}, stderr: "too short"},
 		{name: "unknown key", extra: []string{"FLY_API_TOKEN=FlyV1-fake"}, stderr: "FLY_API_TOKEN is not a setting"},
 		{name: "line without =", extra: []string{"just-a-line"}, stderr: "KEY=VALUE"},
 		{name: "bad path mode", extra: []string{"LUNAFOLD_PATH_MODE=copy"}, stderr: "mirror or rewrite"},
@@ -298,7 +342,7 @@ func TestInstallRejectsBadInput(t *testing.T) {
 			t.Run(sh.name+"/"+c.name, func(t *testing.T) {
 				home, dir := workspace(t)
 				var lines []string
-				for _, k := range []string{"LUNAFOLD_ROUTER_URL", "LUNAFOLD_ENROLL_CODE", "CLAUDE_CODE_OAUTH_TOKEN"} {
+				for _, k := range []string{"LUNAFOLD_ROUTER_URL", "LUNAFOLD_ENROLL_CODE", "ANTHROPIC_API_KEY"} {
 					v := base[k]
 					if nv, ok := c.set[k]; ok {
 						v = nv
@@ -327,33 +371,24 @@ func TestInstallRejectsBadInput(t *testing.T) {
 	}
 }
 
-// install.sh looks for Docker before it asks for a credential: the pasted line of machine.md §6 runs it at a terminal,
-// and on a host without Docker nobody should type a secret first. Here no credential is given and there is no
-// terminal, so the old order ended at "no agent credential"; the host's sh runs with nothing on PATH (install.sh needs
-// no command before it looks for docker), and dash runs in the machine image, which has no docker.
-func TestDockerIsCheckedBeforeTheCredential(t *testing.T) {
-	stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode)
-	runs := map[string]func(t *testing.T, home, dir string) result{
-		"sh": func(t *testing.T, home, dir string) result {
-			cmd := exec.Command("sh", installScript, "--env-stdin", "--image", image, "--dir", dir)
-			cmd.Env = []string{"PATH=" + t.TempDir(), "HOME=" + home}
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-			return execute(t, cmd, stdin)
-		},
-	}
-	if img := os.Getenv("DEPLOY_TEST_SHELL_IMAGE"); img != "" {
-		runs["dash"] = func(t *testing.T, home, dir string) result {
-			return dockerDash(img)(t, home, stdin, false, "--env-stdin", "--image", image, "--dir", dir)
-		}
-	}
-	for name, run := range runs {
+// install.sh looks for Docker before it asks how Claude signs in: the pasted line of machine.md §6 runs it at a
+// terminal, and on a host without Docker nobody should type a secret first. So with a terminal the question must not
+// show. The host's sh runs with nothing on PATH (install.sh needs no command before it looks for docker), and dash runs
+// in the machine image, which has no docker.
+func TestDockerIsCheckedBeforeTheQuestion(t *testing.T) {
+	for name, start := range terminalShells(t) {
 		t.Run(name, func(t *testing.T) {
 			home, dir := workspace(t)
-			r := run(t, home, dir)
-			if r.code != 1 || !strings.Contains(r.stderr, "Docker is not installed") || strings.Contains(r.stderr, "agent credential") {
-				t.Errorf("exit %d, stderr %q; want 1 and only the missing Docker", r.code, r.stderr)
+			bin, _ := standIns(t, home, nil)
+			var env []string
+			if name == "sh" {
+				env = []string{"PATH=" + bin}
 			}
-			noSecrets(t, r)
+			screen, code := onTerminal(t, start(home, bin, env, "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--dir", dir), "", "")
+			if code != 1 || !strings.Contains(screen, "Docker is not installed") || strings.Contains(screen, "Sign in to Claude") {
+				t.Errorf("exit %d, the terminal showed %q; want 1 and only the missing Docker", code, screen)
+			}
+			noSecrets(t, result{stdout: screen})
 			if _, err := os.Stat(dir); err == nil {
 				t.Error("install.sh wrote its directory on a host without Docker")
 			}

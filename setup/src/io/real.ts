@@ -4,13 +4,13 @@ import { homedir, hostname, release, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { userAgent } from "../contract.ts";
 import { cloudflareApi } from "./cloudflare-api.ts";
-import { nodeExec } from "./exec.ts";
+import { childEnv, nodeExec } from "./exec.ts";
 import { flyProvider } from "./fly.ts";
 import { nodeFs } from "./fs.ts";
 import { consoleOutput } from "./output.ts";
 import { ttyPrompter } from "./prompt.ts";
 import { routerClient } from "./router-client.ts";
-import { browser, claudeCli, downloader, flyctl, gh, goBuilder, icloud, launchd, lunafoldCli, npmCli, ssh } from "./tools.ts";
+import { browser, downloader, flyctl, gh, goBuilder, icloud, launchd, lunafoldCli, npmCli, ssh } from "./tools.ts";
 import type { Io } from "./types.ts";
 import { wranglerCli } from "./wrangler.ts";
 
@@ -27,8 +27,6 @@ export function realIo(version: string): Io {
   const wranglerJs = join(dirname(require.resolve("wrangler/package.json")), "bin", "wrangler.js");
   const fetchFn = (url: string, init: RequestInit) => fetch(url, init);
   const ua = userAgent(version, "darwin", arch === "amd64" ? "amd64" : "arm64", "laptop");
-  const userEnv: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) if (v !== undefined) userEnv[k] = v;
   const uid = process.getuid?.() ?? 0;
   return {
     fs,
@@ -42,10 +40,9 @@ export function realIo(version: string): Io {
     launchd: launchd(exec, uid, clock),
     ssh: ssh(exec),
     gh: gh(exec),
-    claude: claudeCli(exec),
     icloud: icloud(exec),
     npm: npmCli(exec),
-    go: goBuilder(exec, userEnv),
+    go: goBuilder(exec, childEnv(env)),
     downloader: downloader(fetchFn),
     prompt: ttyPrompter({ input: process.stdin, output: process.stdout }),
     browser: browser(exec),

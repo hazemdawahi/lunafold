@@ -6,6 +6,7 @@ import type { Fs } from "./io/types.ts";
 
 export type MachineChoice = "fly" | "own" | "none";
 export type Storage = "r2" | "s3";
+/** `oauth`: a `claude setup-token` token, which only a setup from before D-355 took. */
 export type CredentialKind = "oauth" | "api_key";
 
 export interface SetupState {
@@ -50,8 +51,14 @@ export interface SetupState {
     deployTokenExpiresAt?: number;
     spendAlertConfirmedAt?: number;
   };
-  /** `onlineAt`: when the router last showed the machine online after its install or update (D-339); absent until then. */
-  own?: { mode: "ssh" | "oneliner"; host?: string; image?: string; onlineAt?: number };
+  /**
+   * `onlineAt`: when the router last showed the machine online after its install or update (D-339); absent until then.
+   * `signIn`: Claude's own sign-in on a server over SSH (D-355). `wanted` once the owner chose his Claude plan, and again
+   * after each install or update, until setup has seen the server signed in, or on an API key that he set later; absent
+   * for a server that setup gave a credential.
+   */
+  own?: { mode: "ssh" | "oneliner"; host?: string; image?: string; onlineAt?: number; signIn?: "wanted" | "confirmed" };
+  /** The credential setup gave the machine; Claude's own sign-in takes it out of the server's settings (machine.md §6). */
   credential?: { kind: CredentialKind; setAt: number };
   binary?: { version: string; sha256: string; source: "release" | "dev"; installedAt: number };
   /**

@@ -20,9 +20,8 @@ func runSetup(ctx context.Context, e *Env, args []string) error {
 		return errors.New("cannot run npx")
 	}
 	err := e.RunInput(ctx, e.Stdin, e.Stdout, e.Stderr, "npx", append([]string{"--yes", "lunafold@" + e.Version, "init"}, args...)...)
-	var exit interface{ ExitCode() int }
-	if errors.As(err, &exit) && exit.ExitCode() > 0 {
-		return exitStatus(exit.ExitCode())
+	if code := exitCode(err); code > 0 {
+		return exitStatus(code)
 	}
 	return err
 }

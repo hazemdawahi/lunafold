@@ -1,9 +1,10 @@
-// Step 3a: where sessions continue while the Mac sleeps (machine.md §3, §6), and the agent credential (step 4).
+// Step 3a: where sessions continue while the Mac sleeps (machine.md §3, §6), and how Claude signs in there (step 4).
 import { type Ctx, persist } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import { validateSshHost } from "../io/tools.ts";
-import type { CredentialKind, MachineChoice } from "../state.ts";
-import { machineName } from "./common.ts";
+import { apiKeyProblem } from "../lib/remote-script.ts";
+import type { MachineChoice } from "../state.ts";
+import { machineName, need, serverName } from "./common.ts";
 
 export async function machineChoice(ctx: Ctx): Promise<void> {
   const { io, opts, state } = ctx;
@@ -49,49 +50,47 @@ export async function machineChoice(ctx: Ctx): Promise<void> {
     if (host !== undefined) {
       const err = validateSshHost(host);
       if (err) throw new SetupError("usage", `SSH host "${host}": ${err}.`);
+      if (host !== state.own?.host) {
+        // Another server: how the first one signs in to Claude says nothing about it.
+        delete state.own?.signIn;
+        delete state.credential;
+      }
     }
     state.own = { ...state.own, mode, ...(host !== undefined ? { host } : {}) };
   }
   await persist(ctx);
 }
 
-/** Step 4: the credential lives in memory until it is written into the machine's secrets (D-25). */
+/**
+ * Step 4: how Claude signs in on the machine (D-355). On an own server Enter is the owner's Claude plan, whose sign-in
+ * Claude itself does there at the end (claudeSignIn), and a paste is an API key; Fly takes a key. The key is never
+ * echoed and lives in memory until it is written into the machine's secrets (D-25). The question comes once: a server
+ * whose answer setup knows keeps what it has, in a recovery too.
+ */
 export async function agentCredential(ctx: Ctx): Promise<void> {
-  const { state, session } = ctx;
+  const { io, state, session, opts } = ctx;
   const provider = state.machine?.provider;
-  if (provider === undefined || provider === "none" || session.agentCredential !== undefined) return;
-  if (provider === "own" && state.own?.mode === "oneliner") return; // typed on the host
-  // Recovery keeps the Fly secret as it is; an SSH reinstall rewrites the whole machine.env.
-  if (ctx.opts.recover ? provider === "fly" : state.done.machineSecrets !== undefined) return;
-  session.agentCredential = await askAgentCredential(ctx);
-}
-
-/** Asks how the machine signs in to Claude, then for the token or key (never echoed, never stored here). */
-export async function askAgentCredential(ctx: Ctx): Promise<{ kind: CredentialKind; value: string }> {
-  const { io } = ctx;
-  const kind = await io.prompt.select<CredentialKind>(
-    "How should the cloud machine sign in to Claude?",
-    [
-      { value: "oauth", label: "With my Claude subscription (a token from `claude setup-token`)" },
-      { value: "api_key", label: "With an Anthropic API key (billed per token)" },
-    ],
-    "oauth",
+  if (provider === undefined || provider === "none" || session.apiKey !== undefined) return;
+  if (provider === "own" && state.own?.mode === "oneliner") return; // asked on the host
+  const own = provider === "own";
+  if (own && (state.own?.signIn !== undefined || state.credential !== undefined)) return;
+  // Recovery keeps the Fly secret as it is, and installs an own server again.
+  if (opts.recover ? !own : state.done.machineSecrets !== undefined) return;
+  const key = await io.prompt.secret(
+    own
+      ? `Sign in to Claude on ${serverName(need(state.own?.host, "SSH host"))}.\n` +
+          "Press Enter to use your Claude plan: Claude's own sign-in opens at the end.\n" +
+          "Or paste an Anthropic API key (it stays hidden)"
+      : "Paste an Anthropic API key for Claude on the cloud machine (it stays hidden)",
+    { validate: (v) => (own && v === "" ? null : apiKeyProblem(v)) },
   );
-  if (kind === "oauth") {
-    if (await io.claude.available()) {
-      if (await io.prompt.confirm("Run `claude setup-token` now? It opens the browser and prints a token.", true)) {
-        await io.claude.setupToken();
-      }
-    } else {
-      io.out.info("Run `claude setup-token` on a computer with Claude Code and copy the token it prints.");
-    }
-  } else {
-    io.out.warn(
-      "An API key bills every token the cloud machine uses to your Anthropic API account, separately from any Claude subscription.",
-    );
+  if (key === "") {
+    session.claudePlan = true;
+    // The answer is kept, so a run after an install that failed does not ask again.
+    state.own = { ...need(state.own, "own machine settings"), signIn: "wanted" };
+    await persist(ctx);
+    return;
   }
-  const value = await io.prompt.secret(kind === "oauth" ? "Paste the token" : "Paste the API key", {
-    validate: (v) => (/^[\x21-\x7e]{20,}$/.test(v) ? null : "that does not look like a token"),
-  });
-  return { kind, value };
+  session.apiKey = key;
+  io.out.info("An API key bills every token the machine uses to your Anthropic API account, separately from any Claude plan.");
 }

@@ -97,7 +97,7 @@ Reason: wrangler dev has no option to stop watching, and every change in a watch
 - `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_SECRETS_DIR=<run>/l/k`, `LUNAFOLD_TEST_CA_FILE`;
 - `LUNAFOLD_ACP_AGENT_COMMAND=["<fake-acp-agent>"]`.
 
-The harness writes `config.json` as setup would (config.md §1, executable = the stand-in `claude`), with a short `configDeleteWaitMs`. It stores the device token with `lunafold keychain set device-token`, giving the token on stdin, and then checks that the token landed in the test store. That check fails, naming N1, if the binary went elsewhere.
+The harness writes `config.json` as setup would (config.md §1, executable = the stand-in `claude`), with a short `configDeleteWaitMs`, and signs that `claude` in with a made-up login in `CLAUDE_CONFIG_DIR`. It stores the device token with `lunafold keychain set device-token`, giving the token on stdin, and then checks that the token landed in the test store. That check fails, naming N1, if the binary went elsewhere.
 
 **Runner instance.** The local provider spawns `lunafold runner` with the environment of machine.md §5:
 - `LUNAFOLD_ROUTER_URL`;
@@ -107,7 +107,7 @@ The harness writes `config.json` as setup would (config.md §1, executable = the
 - `LUNAFOLD_DATA=<run>/m/d` and `HOME=<run>/m/h`;
 - `LUNAFOLD_PATH_MODE=rewrite`;
 - `LUNAFOLD_ACP_AGENT_COMMAND`;
-- one fake agent credential (`ANTHROPIC_API_KEY=lunafold-e2e-fake-api-key`);
+- one fake agent credential (`ANTHROPIC_API_KEY=lunafold-e2e-fake-api-key`), or another or none (`machineCredential` of `startStack`), as where a test signs Claude in;
 - `PATH`.
 
 The harness adds `TMPDIR`, `CLAUDE_CODE_TMPDIR`, `LUNAFOLD_LOG_LEVEL=debug`, `LUNAFOLD_TEST_HOOKS=1` and `LUNAFOLD_TEST_CA_FILE`. The space root on the machine is `<run>/m/d/work/Demo`.
@@ -143,7 +143,7 @@ The harness adds `TMPDIR`, `CLAUDE_CODE_TMPDIR`, `LUNAFOLD_LOG_LEVEL=debug`, `LU
    - The runner keeps its rotated device token in `<LUNAFOLD_DATA>/state/device-token`.
 5. **npm never runs.**
    - The instances' PATH has a stand-in `npm` that always exits 1 and logs the call.
-   - The stand-in `claude` answers only `--version` (`2.1.347`, the same on both sides, so the runner's version alignment never needs to install) and `auth status`.
+   - The stand-in `claude` answers only `--version` (`2.1.347`, the same on both sides, so the runner's version alignment never needs to install) and `auth` (`src/fake-claude-auth.sh`): `login` takes the code `fake-code` and writes a made-up login into the Claude folder, `status` reads it and its end date, `logout` deletes it.
    - machine.md §1.4/§1.7 (IM-16) says the runner skips Claude alignment and tool setup while `LUNAFOLD_ACP_AGENT_COMMAND` is set. The code does not yet (N4).
    - The scenarios assert that no `npm install` call was made.
 6. **Bootstrap.** Per machine.md §5 (revised 2026-12-17 06:53), the harness bootstraps with `machine.provider: "fly"`. The router then only creates the machine device and token (`router/src/control/routes-auth.ts`: no Fly call), and `LUNAFOLD_MACHINE_PROVIDER=local` decides the lifecycle. The own-machine path (`POST /v1/enrollment-codes` then `POST /v1/enroll`) is covered by router.test.ts.

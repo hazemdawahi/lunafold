@@ -369,14 +369,19 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
   });
 }
 
-/** Agent credential reports; `ok: true` again clears paused(agent_auth_failed) for that agent (modes.md §3.2). */
+/**
+ * Agent credential reports; `ok: true` again clears paused(agent_auth_failed) for that agent (modes.md §3.2). Only the
+ * device whose agent failed can say so, or the one that is to run the session now: at the reports of any other, which
+ * come every minute, the prompt would fail and ring again.
+ */
 function setAgents(app: App, d: StoredDevice, agents: StoredDevice["agents"], at: number): void {
   d.agents = agents;
   const claude = agents.find((a) => a.agent === "claude");
   if (claude !== undefined && typeof claude.cliVersion === "string") d.claudeCodeVersion = claude.cliVersion;
   for (const s of app.sessions.store.list()) {
-    if (s.stickyPause !== "agent_auth_failed") continue;
-    if (agents.some((a) => a.agent === s.agent && a.ok === true)) {
+    if (s.stickyPause !== "agent_auth_failed" || !agents.some((a) => a.agent === s.agent && a.ok === true)) continue;
+    const next = app.sessions.desired(s, at);
+    if (d.deviceId === (s.lease?.holderDeviceId ?? s.lastHolderDeviceId) || (next.kind !== "paused" && next.device.deviceId === d.deviceId)) {
       s.stickyPause = null;
       app.sessions.touch(s, at);
     }

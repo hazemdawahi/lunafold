@@ -251,6 +251,12 @@ export interface LunafoldCli {
    * no admin token, D-339); null when the command fails or prints something else.
    */
   machineStatus(bin: string): Promise<MachineStatus | null>;
+  /**
+   * `lunafold agent login claude --on <host>`, attached to the terminal: Claude's own sign-in on a server (agents.md
+   * §3.10). `ifNeeded` (`--if-needed`): at once done when the server is signed in or uses an API key. true when it exits
+   * 0; what Claude shows is never read.
+   */
+  agentLogin(bin: string, host: string, ifNeeded: boolean): Promise<boolean>;
 }
 export interface Launchd {
   isLoaded(label: string): Promise<boolean>;
@@ -259,7 +265,10 @@ export interface Launchd {
   bootstrap(plistPath: string): Promise<void>;
 }
 export interface Ssh {
-  /** `ssh <host> sh -s` with `script` on stdin; the owner answers host-key and password prompts on the terminal. */
+  /**
+   * `ssh <host> sh -s` with `script` on stdin and nothing of the owner's forwarded (his SSH agent, X11, ports, D-359);
+   * the owner answers host-key and password prompts on the terminal.
+   */
   runScript(host: string, script: string): Promise<ExecResult>;
 }
 export interface Gh {
@@ -267,11 +276,6 @@ export interface Gh {
   authenticated(): Promise<boolean>;
   /** `gh attestation verify <file> --repo <repo>`. */
   attestationVerify(file: string, repo: string): Promise<{ ok: boolean; output: string }>;
-}
-export interface ClaudeCli {
-  available(): Promise<boolean>;
-  /** `claude setup-token`, attached to the terminal (the owner finishes in the browser). */
-  setupToken(): Promise<void>;
 }
 export interface ICloud {
   /**
@@ -366,7 +370,6 @@ export interface Io {
   launchd: Launchd;
   ssh: Ssh;
   gh: Gh;
-  claude: ClaudeCli;
   icloud: ICloud;
   npm: Npm;
   go: GoBuilder;

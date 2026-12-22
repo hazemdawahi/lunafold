@@ -90,6 +90,7 @@ func TestPathRules(t *testing.T) {
 		{"pkg/.claude/agents/x/memory/m.md", false, true}, {".claude/skills/memory/SKILL.md", false, true},
 		{".claude/agent-memory/reviewer/MEMORY.md", false, false}, {".mcp.json", false, true},
 		{"src/.vscode/tasks.json", false, true}, {"CLAUDE.md", false, false},
+		{"sam/.claude/.credentials.json", true, true}, {"box/.credentials.json", true, false},
 	} {
 		if IsNeverSynced(c.path) != c.neverSynced || IsProtected(c.path) != c.pro {
 			t.Errorf("%s: neverSynced %v protected %v", c.path, IsNeverSynced(c.path), IsProtected(c.path))

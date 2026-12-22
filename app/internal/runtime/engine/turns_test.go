@@ -492,6 +492,46 @@ func TestAuthFailureInsideTurn(t *testing.T) {
 	}
 }
 
+// agents.md §3.6, §3.10: the owner signs in on the machine while a reply runs, then deletes the old API key. The reply
+// fails, but its agent started with that key, so the failure says nothing about the login: the device stays ok, and
+// device.status goes out at once, so the router runs the prompt again. An agent started after the sign-in counts.
+func TestAuthFailureOfAnAgentFromBeforeTheSignIn(t *testing.T) {
+	h := newHarness(t)
+	method := "claude.ai"
+	h.adapter.Auth = contract.AgentAuthStatus{Agent: "claude", OK: true, Method: &method}
+	fail := make(chan struct{})
+	h.script = func(p *fakes.Process) {
+		serveScripted(p, basic(func(s *scripted, m rpcIn) {
+			<-fail
+			s.fail(m.ID, -32000, "Invalid API key")
+		}))
+	}
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "go on")
+	h.advance(time.Second, 100*time.Millisecond)
+	h.e.ClearAuthFailure() // the sign-in
+	statusQuiet(h)
+	n := countType[*contract.DeviceStatusMsg](h)
+	close(fail)
+	h.advanceUntil("the release", 100*time.Millisecond, 5*time.Second, func() bool { return len(h.releases(sidA)) == 1 })
+	te := lastOf[*contract.TurnEndedData](t, h, sidA, contract.EventTurnEnded)
+	if te.Error == nil || te.Error.Code != contract.CodeAgentAuthFailed {
+		t.Fatalf("turn.ended %+v", te)
+	}
+	h.advanceUntil("device.status", 100*time.Millisecond, 7*time.Second, func() bool { return countType[*contract.DeviceStatusMsg](h) > n })
+	if st := h.e.AgentAuth(context.Background()); !st[0].OK || slices.Contains(st[0].Warnings, contract.WarnAgentAuthFailed) {
+		t.Fatalf("the old key's failure counts against the login: %+v", st)
+	}
+	h.waitGone(sidA)
+
+	h.ready(sidA, 3)
+	h.mustPrompt(sidA, 3, "prm_1", "go on")
+	h.advanceUntil("the second release", 100*time.Millisecond, 5*time.Second, func() bool { return len(h.releases(sidA)) == 2 })
+	if st := h.e.AgentAuth(context.Background()); st[0].OK || !slices.Contains(st[0].Warnings, contract.WarnAgentAuthFailed) {
+		t.Fatalf("a failure with the login does not count: %+v", st)
+	}
+}
+
 // CR-24: an agent crash mid-turn restarts the agent and continues with agent_restarted.
 func TestCrashRestartsAndContinues(t *testing.T) {
 	h := newHarness(t)

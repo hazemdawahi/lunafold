@@ -1,16 +1,16 @@
 #!/bin/sh
 # Lunafold on your own Linux machine (contracts/machine.md §6): writes compose.yaml and machine.env (mode 0600) into a
-# directory and starts the lunafold-machine container with Docker. Run it again to change the image or a secret.
+# directory and starts the lunafold-machine container with Docker. Run it again to change the image or a setting.
 #
-# On the host, the printed one-liner holds only the router URL and the enrollment code; the agent credential is typed
-# at a prompt that does not echo:
+# On the host, the printed one-liner holds only the router URL and the enrollment code. How Claude signs in is asked on
+# the terminal: Enter for the owner's Claude plan, whose sign-in opens at the end, or an API key, which is not echoed:
 #   curl -fsSL <url of this file> | sh -s -- --router-url https://<router> --enroll-code lfe_... --image <image>
 #
-# Over SSH, secrets travel on stdin, never on a command line. sh (dash) reads a script given on stdin ahead of the
-# line it runs, so the secrets must be part of the script text: a here-document after the script.
-#   { echo LUNAFOLD_INSTALL_DEFER=1; cat deploy/install.sh
-#     echo "lunafold_install --image <image> --env-stdin <<'LUNAFOLD_ENV'"; cat secrets.env; echo LUNAFOLD_ENV
-#   } | ssh user@host 'sh -s'
+# Over SSH, secrets travel on stdin, never on a command line: ssh user@host 'sh -s' reads LUNAFOLD_INSTALL_DEFER=1, this
+# file, and then one line:
+#   printf '%s\n' 'KEY=VALUE' 'KEY=VALUE' | lunafold_install --image <image> --env-stdin
+# The secrets are in the script text because sh (dash) reads a script given on stdin ahead of the line it runs. They go
+# through printf, a builtin of the shell, because a here-document can become a file in /tmp.
 #
 # <image> is ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<digest> (the release's release-digests.json).
 
@@ -25,21 +25,29 @@ LUNAFOLD_INSTALL_USAGE='usage: install.sh [options]
   --enroll-code CODE   one-time enrollment code lfe_...            (LUNAFOLD_ENROLL_CODE)
   --image REF          <repository>:<version>@sha256:<digest>
   --env-stdin          read KEY=VALUE lines from stdin: LUNAFOLD_ROUTER_URL, LUNAFOLD_ENROLL_CODE or
-                       LUNAFOLD_MACHINE_TOKEN, CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY,
-                       LUNAFOLD_AGENT_CREDENTIAL_SET_AT, LUNAFOLD_PATH_MODE, LUNAFOLD_LOG_LEVEL
+                       LUNAFOLD_MACHINE_TOKEN, ANTHROPIC_API_KEY, LUNAFOLD_AGENT_CREDENTIAL_SET_AT,
+                       LUNAFOLD_PATH_MODE, LUNAFOLD_LOG_LEVEL
   --dir DIR            where compose.yaml and machine.env go (default $HOME/.lunafold)
   --name NAME          container and compose project name (default lunafold-machine)
-  --volume NAME        Docker volume mounted at /data (default lunafold-data)
+  --volume NAME        Docker volume mounted at /data (default lunafold-data); two more are named after it for what
+                       the agents keep: lunafold-home at /home/luna and lunafold-users at /Users
   --no-pull            use the image already on this host instead of pulling it
   --no-compose         start the container with docker run instead of docker compose
   --dry-run            write the files and print the docker commands instead of running them
   -h, --help           show this text
-Settings given replace those of an earlier install in DIR; settings not given are kept. With no agent credential on
-stdin or in DIR, install.sh asks for it on the terminal.'
+Settings given replace those of an earlier install in DIR; settings not given are kept. A first install at a terminal
+asks how Claude signs in on this server: with your Claude plan or with an API key.'
+
+LF_TOKEN_REFUSED='that is a token from claude setup-token, which Lunafold does not take any more: Anthropic does not let other programs collect or store one. Run this again at a terminal and press Enter to use your Claude plan, or give an Anthropic API key (sk-ant-api...)'
 
 lf_die() {
   printf 'install.sh: %s\n' "$1" >&2
   exit 1
+}
+
+# Whether somebody can answer a question. stdin does not tell: it is often the script itself.
+lf_terminal() {
+  (true < /dev/tty) 2> /dev/null
 }
 
 # One line of characters that need no quoting in an env file or a compose file.
@@ -70,9 +78,24 @@ lf_check_token() {
   [ "${#rest}" -eq 43 ] || lf_die "$1 is not a valid $3 value"
 }
 
-lf_check_credential() {
-  case $2 in '' | *[!A-Za-z0-9_-]*) lf_die "$1 has characters a Claude credential does not have" ;; esac
-  [ "${#2}" -ge 20 ] || lf_die "$1 is too short for a Claude credential"
+# Says why $1 is no new API key, by the rule setup checks too (machine.md §1.4), and nothing for one that is.
+lf_key_problem() {
+  case $1 in
+    sk-ant-oat*) printf 'that is a token from claude setup-token, and Anthropic does not let other programs collect or store one; an API key starts with sk-ant-api' ;;
+    sk-ant-api*[!A-Za-z0-9_-]*) printf 'the API key has characters that no API key has' ;;
+    sk-ant-api*) [ "${#1}" -ge 20 ] || printf 'the API key is too short' ;;
+    *) printf 'that is not an Anthropic API key: one starts with sk-ant-api' ;;
+  esac
+}
+
+# Takes a new API key, given on stdin or typed at the question. Its date comes from this server's clock, which also
+# dates Claude's own sign-in here: the newer of the two counts.
+lf_new_key() {
+  case $1 in sk-ant-oat*) lf_die "$LF_TOKEN_REFUSED" ;; esac
+  problem=$(lf_key_problem "$1")
+  [ -z "$problem" ] || lf_die "$problem"
+  api_key=$1
+  [ -n "$credential_set_at" ] || credential_set_at=$(($(date +%s) * 1000))
 }
 
 # (No `local` in POSIX sh: helper variables carry an img_ prefix so they cannot clobber the settings.)
@@ -102,7 +125,7 @@ lf_set() {
     LUNAFOLD_ROUTER_URL) router_url=$2 ;;
     LUNAFOLD_ENROLL_CODE) enroll_code=$2 ;;
     LUNAFOLD_MACHINE_TOKEN) machine_token=$2 ;;
-    CLAUDE_CODE_OAUTH_TOKEN) oauth_token=$2 ;;
+    CLAUDE_CODE_OAUTH_TOKEN) lf_die "$LF_TOKEN_REFUSED" ;;
     ANTHROPIC_API_KEY) api_key=$2 ;;
     LUNAFOLD_AGENT_CREDENTIAL_SET_AT) credential_set_at=$2 ;;
     LUNAFOLD_PATH_MODE) path_mode=$2 ;;
@@ -120,7 +143,8 @@ lf_read_stdin() {
   done
 }
 
-# Keeps what an earlier install in the directory set and this run does not replace.
+# Keeps what an earlier install in the directory set and this run does not replace. A setup-token token is only ever
+# kept: the server works with it until the owner has signed in to Claude there (D-355).
 lf_keep_previous() {
   [ -f "$1" ] || return 0
   old_router='' old_enroll='' old_token='' old_oauth='' old_api_key='' old_set_at='' old_path_mode='' old_log_level=''
@@ -142,7 +166,7 @@ lf_keep_previous() {
     enroll_code=$old_enroll
     machine_token=$old_token
   fi
-  if [ -z "$oauth_token$api_key" ]; then
+  if [ -z "$api_key" ]; then
     oauth_token=$old_oauth
     api_key=$old_api_key
     [ -n "$credential_set_at" ] || credential_set_at=$old_set_at
@@ -166,23 +190,39 @@ lf_keep_previous_names() {
   [ -n "$volume" ] || volume=$old_volume
 }
 
-# Asks for the agent credential on the terminal. The echo is off before the question shows: nothing typed is printed.
-lf_prompt_credential() {
-  if ! (true < /dev/tty) 2> /dev/null; then
-    lf_die "no agent credential: give CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY on stdin (--env-stdin), or run where a terminal can ask"
-  fi
-  trap 'stty echo < /dev/tty 2> /dev/null || true' EXIT INT TERM
+# Asks on the terminal how Claude signs in on this server. The echo is off before the question shows: nothing typed is
+# printed. What is no API key gets the reason and the question again, as in setup. Ctrl-C ends the install here; it is
+# no Enter.
+lf_ask_sign_in() {
+  trap 'stty echo < /dev/tty 2> /dev/null || true' EXIT
+  trap 'exit 130' INT TERM
   stty -echo < /dev/tty 2> /dev/null || true
-  printf 'Claude Code OAuth token (from claude setup-token) or Anthropic API key: ' > /dev/tty
-  credential=''
-  IFS= read -r credential < /dev/tty || true
+  while :; do
+    printf '%s\n' 'Sign in to Claude on this server.' \
+      "Press Enter to use your Claude plan: Claude's own sign-in opens at the end." > /dev/tty
+    printf 'Or paste an Anthropic API key (it stays hidden): ' > /dev/tty
+    typed=''
+    IFS= read -r typed < /dev/tty || true
+    printf '\n' > /dev/tty
+    problem=$(lf_key_problem "$typed")
+    if [ -z "$typed" ] || [ -z "$problem" ]; then break; fi
+    printf '  %s\n' "$problem" > /dev/tty
+  done
   stty echo < /dev/tty 2> /dev/null || true
   trap - EXIT INT TERM
-  printf '\n' > /dev/tty
-  case $credential in
-    sk-ant-api*) api_key=$credential ;;
-    *) oauth_token=$credential ;;
-  esac
+  if [ -n "$typed" ]; then lf_new_key "$typed"; else sign_in=1; fi
+}
+
+# Opens Claude's own sign-in in the container, on the terminal alone: what Claude shows goes into no log and no pipe.
+# The owner chose his plan just now, so a login that the volumes may still hold does not count (no --if-needed). The
+# install counts without the sign-in, so one that did not happen only names the command.
+lf_sign_in() {
+  set -- docker exec -it "$name" lunafold agent login claude
+  if [ "$dry_run" = 1 ]; then
+    lf_run "$@"
+  elif ! lf_run "$@" < /dev/tty > /dev/tty 2>&1; then
+    printf 'Claude is not signed in on this server yet. To sign in, run: %s%s\n' "${docker_sudo:+sudo }" "$*"
+  fi
 }
 
 lf_env_file() {
@@ -192,23 +232,22 @@ lf_env_file() {
   else
     printf 'LUNAFOLD_ENROLL_CODE=%s\n' "$enroll_code"
   fi
-  if [ -n "$api_key" ]; then
-    printf 'ANTHROPIC_API_KEY=%s\n' "$api_key"
-  else
-    printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$oauth_token"
-  fi
-  printf 'LUNAFOLD_AGENT_CREDENTIAL_SET_AT=%s\n' "$credential_set_at"
+  if [ -n "$oauth_token" ]; then printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$oauth_token"; fi
+  if [ -n "$api_key" ]; then printf 'ANTHROPIC_API_KEY=%s\n' "$api_key"; fi
+  if [ -n "$credential_set_at" ]; then printf 'LUNAFOLD_AGENT_CREDENTIAL_SET_AT=%s\n' "$credential_set_at"; fi
   printf 'LUNAFOLD_PROVIDER=own\n'
   printf 'LUNAFOLD_IDLE_EXIT=0\n'
   if [ -n "$path_mode" ]; then printf 'LUNAFOLD_PATH_MODE=%s\n' "$path_mode"; fi
   if [ -n "$log_level" ]; then printf 'LUNAFOLD_LOG_LEVEL=%s\n' "$log_level"; fi
 }
 
-# deploy/compose.yaml with the image, container and volume filled in.
+# deploy/compose.yaml with the image, container and volumes filled in.
 lf_compose_file() {
   cat << EOF
 # Lunafold on your own Linux machine (contracts/machine.md §6), written by install.sh next to machine.env.
-# Anyone in this host's docker group can read the container's environment (docker inspect): treat the host so (SEC-8).
+# Anyone in this host's docker group can read the container's environment (docker inspect) and its volumes, which hold
+# Claude's login. A program of this host's user with id 1000 may read what an agent holds too, because Claude runs with
+# that id. Treat the host so (SEC-8).
 name: $name
 services:
   lunafold-machine:
@@ -218,7 +257,11 @@ services:
     env_file: ./machine.env
     volumes:
       - $volume:/data
+      - ${volume%-data}-home:/home/luna
+      - ${volume%-data}-users:/Users
     stop_grace_period: 30s
+    ulimits:
+      core: 0
     logging:
       driver: json-file
       options:
@@ -227,6 +270,10 @@ services:
 volumes:
   $volume:
     name: $volume
+  ${volume%-data}-home:
+    name: ${volume%-data}-home
+  ${volume%-data}-users:
+    name: ${volume%-data}-users
 EOF
 }
 
@@ -280,7 +327,7 @@ lf_find_docker() {
     lf_die "$me may not use Docker, and this server has no sudo: run the install as root, or as a user who may use Docker"
   if sudo -n docker info > /dev/null 2>&1; then
     docker_sudo=n
-  elif (true < /dev/tty) 2> /dev/null; then
+  elif lf_terminal; then
     printf 'install.sh: %s may not use Docker directly; sudo asks for your password to run it\n' "$me" >&2
     if sudo docker info > /dev/null; then docker_sudo=tty; fi
     [ -n "$docker_sudo" ] || lf_die "$me may not use Docker, and sudo did not run it: run the install as root, or as a user who may use sudo"
@@ -308,7 +355,7 @@ lf_remove_existing() {
 
 lunafold_install() {
   router_url='' enroll_code='' machine_token='' oauth_token='' api_key='' credential_set_at='' path_mode='' log_level=''
-  image='' dir='' name='' volume='' env_stdin=0 pull=1 compose=1 dry_run=0 docker_sudo=''
+  image='' dir='' name='' volume='' env_stdin=0 pull=1 compose=1 dry_run=0 docker_sudo='' sign_in=0
   while [ "$#" -gt 0 ]; do
     case $1 in
       --router-url | --enroll-code | --image | --dir | --name | --volume)
@@ -335,12 +382,14 @@ lunafold_install() {
     esac
   done
   if [ "$env_stdin" = 1 ]; then lf_read_stdin; fi
+  if [ -n "$api_key" ]; then lf_new_key "$api_key"; fi
 
   if [ -z "$dir" ]; then
     [ -n "${HOME:-}" ] || lf_die "HOME is not set: pass --dir"
     dir=$HOME/.lunafold
   fi
   lf_keep_previous "$dir/machine.env"
+  [ -n "$oauth_token$api_key" ] || credential_set_at='' # a date counts only next to a credential
   lf_keep_previous_names "$dir/compose.yaml"
   [ -n "$name" ] || name=lunafold-machine
   [ -n "$volume" ] || volume=lunafold-data
@@ -363,7 +412,7 @@ lunafold_install() {
   lf_check_project "$name"
   lf_check_name --volume "$volume"
 
-  # Docker before the credential: on a host that cannot run the container, nobody is asked to type a secret first.
+  # Docker before the question: on a host that cannot run the container, nobody is asked to type a secret first.
   if [ "$dry_run" = 0 ]; then
     lf_find_docker
     if [ "$compose" = 1 ] && ! lf_docker compose version > /dev/null 2>&1; then
@@ -372,10 +421,10 @@ lunafold_install() {
     fi
   fi
 
-  if [ -z "$oauth_token$api_key" ]; then lf_prompt_credential; fi
-  if [ -n "$oauth_token" ] && [ -n "$api_key" ]; then lf_die "give exactly one agent credential: CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY"; fi
-  if [ -n "$api_key" ]; then lf_check_credential ANTHROPIC_API_KEY "$api_key"; else lf_check_credential CLAUDE_CODE_OAUTH_TOKEN "$oauth_token"; fi
-  [ -n "$credential_set_at" ] || credential_set_at=$(($(date +%s) * 1000))
+  # Only a first install asks, where somebody can answer. Without a credential the server waits for Claude's own sign-in.
+  if [ -z "$oauth_token$api_key" ] && lf_terminal && ! lf_docker container inspect "$name" > /dev/null 2>&1; then
+    lf_ask_sign_in
+  fi
   case $credential_set_at in *[!0-9]*) lf_die "LUNAFOLD_AGENT_CREDENTIAL_SET_AT must be epoch milliseconds" ;; esac
 
   mkdir -p "$dir"
@@ -389,14 +438,15 @@ lunafold_install() {
     lf_run docker compose --project-directory "$dir" -f "$dir/compose.yaml" up -d
   else
     lf_run docker run -d --name "$name" --restart unless-stopped --env-file "$dir/machine.env" -v "$volume:/data" \
-      --stop-timeout 30 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 "$image"
+      -v "${volume%-data}-home:/home/luna" -v "${volume%-data}-users:/Users" \
+      --stop-timeout 30 --ulimit core=0 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 "$image"
   fi
   if [ "$dry_run" = 0 ]; then
     logs="docker logs -f $name"
     if [ -n "$docker_sudo" ]; then logs="sudo $logs"; fi
     printf 'Lunafold machine %s is starting; it appears in Lunafold once it has enrolled. Logs: %s\n' "$name" "$logs"
-    printf 'Note: anyone in the docker group on this host can read its credentials (docker inspect).\n'
   fi
+  if [ "$sign_in" = 1 ]; then lf_sign_in; fi
 }
 
 if [ "${LUNAFOLD_INSTALL_DEFER:-}" != 1 ]; then

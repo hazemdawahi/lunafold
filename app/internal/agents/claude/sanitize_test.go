@@ -20,8 +20,12 @@ func TestSanitizeSettings(t *testing.T) {
   "model": "opus",
   "apiKeyHelper": "/usr/local/bin/get-key",
   "otelHeadersHelper": "x",
+  "customHeadersHelper": "/usr/local/bin/gateway-headers",
   "env": {
     "ANTHROPIC_API_KEY": "fake-anthropic-value",
+    "ANTHROPIC_AUTH_TOKEN": "fake-gateway-value",
+    "ANTHROPIC_BASE_URL": "https://gateway.example",
+    "ANTHROPIC_CUSTOM_HEADERS": "X-Team: dev",
     "AWS_PROFILE": "dev",
     "MY_SERVICE_TOKEN": "abc",
     "PLAIN": "sk-ant-api03-FAKEFAKEFAKEFAKE",
@@ -48,7 +52,7 @@ func TestSanitizeSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := mustJSON(t, out)
-	for _, k := range []string{"apiKeyHelper", "otelHeadersHelper"} {
+	for _, k := range []string{"apiKeyHelper", "otelHeadersHelper", "customHeadersHelper"} {
 		if _, ok := got[k]; ok {
 			t.Fatalf("%s kept", k)
 		}
@@ -75,7 +79,11 @@ func TestSanitizeSettings(t *testing.T) {
 	want := map[string]contract.RedactionReason{
 		"settings.json:/apiKeyHelper":                         contract.RedactionDroppedKey,
 		"settings.json:/otelHeadersHelper":                    contract.RedactionDroppedKey,
+		"settings.json:/customHeadersHelper":                  contract.RedactionDroppedKey,
 		"settings.json:/env/ANTHROPIC_API_KEY":                contract.RedactionCredentialVar,
+		"settings.json:/env/ANTHROPIC_AUTH_TOKEN":             contract.RedactionCredentialVar,
+		"settings.json:/env/ANTHROPIC_BASE_URL":               contract.RedactionDroppedKey,
+		"settings.json:/env/ANTHROPIC_CUSTOM_HEADERS":         contract.RedactionDroppedKey,
 		"settings.json:/env/AWS_PROFILE":                      contract.RedactionCredentialVar,
 		"settings.json:/env/MY_SERVICE_TOKEN":                 contract.RedactionSecretName,
 		"settings.json:/env/PLAIN":                            contract.RedactionSecretValue,
@@ -99,7 +107,7 @@ func TestSanitizeSettings(t *testing.T) {
 			t.Fatal("a value leaked into redactions")
 		}
 	}
-	if strings.Contains(string(out), "FAKE") || strings.Contains(string(out), "fake-anthropic") {
+	if strings.Contains(string(out), "FAKE") || strings.Contains(string(out), "fake-") || strings.Contains(string(out), "gateway") {
 		t.Fatalf("secret left in %s", out)
 	}
 	// deterministic

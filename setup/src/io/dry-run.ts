@@ -4,6 +4,8 @@ import { DEFAULTS, type MachineStatus, type SetupMachine } from "../contract.ts"
 import type { Io, Output, Prompter } from "./types.ts";
 
 const DRY_ACCOUNT = "0".repeat(32);
+/** Of the form install.sh takes (auth.md §1), which setup checks before it sends one. */
+const DRY_ENROLL_CODE = `lfe_${"0".repeat(43)}`;
 
 /** What a dry run's router says of an own machine: online, so the dry run goes on as a real one would. */
 const dryRunMachine: MachineStatus = {
@@ -29,7 +31,11 @@ function dryPrompter(out: Output): Prompter {
       note(q, a);
       return a;
     },
-    async secret(q) {
+    async secret(q, opts = {}) {
+      if (opts.validate?.("") === null) {
+        note(q, "(Enter)");
+        return "";
+      }
       note(q, "(placeholder secret)");
       return "dry-run-placeholder-secret-value";
     },
@@ -51,9 +57,16 @@ function dryPrompter(out: Output): Prompter {
 
 export function dryRunIo(real: Io): Io {
   const out = real.out;
-  const would = (what: string) => out.info(`[dry run] would ${what}`);
+  let last = "";
+  /** A poll says the same again and again: it prints once. */
+  const would = (what: string) => {
+    if (what !== last) out.info(`[dry run] would ${what}`);
+    last = what;
+  };
   let passkeyPolls = 0;
-  const now = () => real.clock.now();
+  // A sleep takes no time but counts, so that a wait for a time to pass ends.
+  let slept = 0;
+  const now = () => real.clock.now() + slept;
   const dryFly: { app: string | undefined; machine: SetupMachine | null } = { app: undefined, machine: null };
   return {
     ...real,
@@ -210,7 +223,7 @@ export function dryRunIo(real: Io): Io {
               ? null
               : provider === "fly"
                 ? { device: device("machine", req.machine?.name ?? "machine"), token: "lfd_dryrunmachine" }
-                : { enrollmentCode: "lfe_dryrun", expiresAt: now() + DEFAULTS.enrollmentCodeTtlMs },
+                : { enrollmentCode: DRY_ENROLL_CODE, expiresAt: now() + DEFAULTS.enrollmentCodeTtlMs },
           space: {
             spaceId: "spc_dryrun",
             name: req.space?.name ?? "space",
@@ -242,7 +255,7 @@ export function dryRunIo(real: Io): Io {
       listDevices: async () => [],
       createDevice: async (_a, r) => (would(`create machine device "${r.name}"`), { device: { deviceId: "dev_dryrunmachine" } as never, token: "lfd_dryrunmachine" }),
       rotateDeviceToken: async (_a, id) => (would(`rotate the token of device ${id}`), "lfd_dryrunmachine"),
-      createEnrollmentCode: async () => ({ code: "lfe_dryrun", expiresAt: now() + DEFAULTS.enrollmentCodeTtlMs }),
+      createEnrollmentCode: async () => ({ code: DRY_ENROLL_CODE, expiresAt: now() + DEFAULTS.enrollmentCodeTtlMs }),
       stopMachine: async () => would("ask the router to stop the machine"),
       machine: async () => (would("ask the router whether the machine is online"), dryRunMachine),
     }),
@@ -252,6 +265,7 @@ export function dryRunIo(real: Io): Io {
       hooksUninstall: async () => would("run `lunafold hooks uninstall`"),
       doctor: async () => (would("run `lunafold doctor`"), true),
       machineStatus: async () => (would("run `lunafold machine status --json`"), dryRunMachine),
+      agentLogin: async (_bin, host, ifNeeded) => (would(`run \`lunafold agent login claude --on ${host}${ifNeeded ? " --if-needed" : ""}\``), true),
     },
     launchd: {
       isLoaded: async () => false,
@@ -260,7 +274,6 @@ export function dryRunIo(real: Io): Io {
     },
     ssh: { runScript: async (h, s) => (would(`run the install script on ${h} over SSH (${s.split("\n").length} lines on stdin)`), { code: 0, stdout: "", stderr: "" }) },
     gh: { available: async () => false, authenticated: async () => false, attestationVerify: async () => ({ ok: true, output: "" }) },
-    claude: { available: async () => false, setupToken: async () => would("run `claude setup-token`") },
     npm: {
       which: () => real.npm.which(),
       run: async (args) => (would(`run \`npm ${args.join(" ")}\``), { code: 0, stdout: "", stderr: "" }),
@@ -269,6 +282,11 @@ export function dryRunIo(real: Io): Io {
     downloader: { download: async (u) => (would(`download ${u}`), new Uint8Array()) },
     prompt: dryPrompter(out),
     browser: { open: async (u) => would(`open ${u}`) },
-    clock: { now, sleep: async () => undefined },
+    clock: {
+      now,
+      sleep: async (ms) => {
+        slept += ms;
+      },
+    },
   };
 }

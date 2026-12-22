@@ -18,7 +18,11 @@ import (
 // defaultFlyAPI is the Fly Machines API (research fly.md §1.1).
 const defaultFlyAPI = "https://api.machines.dev"
 
-var flyNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
+var (
+	flyNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
+	// apiKeyRE is the one rule for a new Anthropic API key (D-359); setup and install.sh check the same.
+	apiKeyRE = regexp.MustCompile(`^sk-ant-api[A-Za-z0-9_-]{10,}$`)
+)
 
 // Agent credential variables (machine.md §1.4).
 const (
@@ -27,13 +31,18 @@ const (
 	envSetAt      = "LUNAFOLD_AGENT_CREDENTIAL_SET_AT"
 )
 
-// runAgent is `lunafold agent auth set` (auth.md §11, machine.md §3.1): the credential goes
-// straight into the Fly app's secrets with a one-hour Fly token that is used once and never
-// stored; it never passes through the router. A running machine is updated only with --now
-// (the update restarts it).
+// runAgent is `lunafold agent login`, `agent logout` and `agent auth set`. The last one (auth.md §11,
+// machine.md §3.1) puts an API key straight into the Fly app's secrets with a one-hour Fly token that is
+// used once and never stored, or into an own machine's settings over SSH; it never passes through the
+// router. A running machine is updated only with --now (the update restarts it).
 func runAgent(ctx context.Context, e *Env, args []string) error {
-	if len(args) < 2 || args[0] != "auth" || args[1] != "set" {
-		return usageError{"expected: agent auth set"}
+	switch {
+	case len(args) > 0 && args[0] == "login":
+		return runAgentLogin(ctx, e, args[1:])
+	case len(args) > 0 && args[0] == "logout":
+		return runAgentLogout(ctx, e, args[1:])
+	case len(args) < 2 || args[0] != "auth" || args[1] != "set":
+		return usageError{"expected: agent login, agent logout or agent auth set"}
 	}
 	f, pos, err := flags(args[2:], "app", "machine", "ssh", "dir")
 	if err != nil {
@@ -57,16 +66,15 @@ func runAgent(ctx context.Context, e *Env, args []string) error {
 	case !own && (!flyNameRE.MatchString(app) || !flyNameRE.MatchString(machine)):
 		return usageError{"--app and --machine name the Fly app and machine (see `fly machines list`); --ssh <host> for an own machine"}
 	}
-	cred, err := e.secret("Claude credential (from `claude setup-token`, or an API key): ")
+	key, err := e.secret("Anthropic API key: ")
 	if err != nil {
 		return err
 	}
-	name, other, err := credentialVar(cred)
-	if err != nil {
+	if err := checkAPIKey(key); err != nil {
 		return err
 	}
 	if own {
-		return runAgentOwn(ctx, e, f, cred, name)
+		return runAgentOwn(ctx, e, f, key)
 	}
 	token, err := e.flyToken(ctx, app, f)
 	if err != nil {
@@ -77,7 +85,7 @@ func runAgent(ctx context.Context, e *Env, args []string) error {
 		fly.base = defaultFlyAPI
 	}
 	setAt := strconv.FormatInt(e.Now().UnixMilli(), 10)
-	version, err := fly.setSecrets(ctx, app, map[string]*string{name: &cred, other: nil, envSetAt: &setAt})
+	version, err := fly.setSecrets(ctx, app, map[string]*string{envAPIKey: &key, envOAuthToken: nil, envSetAt: &setAt})
 	if err != nil {
 		return err
 	}
@@ -87,26 +95,26 @@ func runAgent(ctx context.Context, e *Env, args []string) error {
 	}
 	_, now := f["now"]
 	if m.State == "started" && !now {
-		e.printf("credential stored in the Fly app's secrets (version %d).\n", version)
-		e.printf("the machine is running; run again with --now to restart it with the new credential now\n")
+		e.printf("API key stored in the Fly app's secrets (version %d).\n", version)
+		e.printf("the machine is running; run again with --now to restart it with the new key now\n")
 		return nil
 	}
 	if err := fly.update(ctx, app, machine, m, version, m.State != "started"); err != nil {
 		return err
 	}
-	e.printf("agent credential set; the machine uses it from its next start (secrets version %d)\n", version)
+	e.printf("API key set; the machine uses it from its next start (secrets version %d)\n", version)
 	return nil
 }
 
-// credentialVar maps a credential to its variable and the one it replaces (exactly one is set).
-func credentialVar(v string) (name, other string, err error) {
+// checkAPIKey says why v is no new API key. A `claude setup-token` token is refused (D-355).
+func checkAPIKey(v string) error {
 	switch {
 	case strings.HasPrefix(v, "sk-ant-oat"):
-		return envOAuthToken, envAPIKey, nil
-	case strings.HasPrefix(v, "sk-ant-api"):
-		return envAPIKey, envOAuthToken, nil
+		return errors.New("that is a Claude subscription token, which Lunafold does not take: a server signs in to Claude itself, with `lunafold agent login claude --on <server>`. This command takes an Anthropic API key (sk-ant-api...)")
+	case !apiKeyRE.MatchString(v):
+		return errors.New("not an Anthropic API key: one starts with sk-ant-api and has only letters, digits, - and _")
 	}
-	return "", "", errors.New("not a Claude credential: expected a `claude setup-token` token (sk-ant-oat…) or an API key (sk-ant-api…)")
+	return nil
 }
 
 // flyToken mints a one-hour deploy token with the owner's fly login (--mint) or asks for one.

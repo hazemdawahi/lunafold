@@ -4,6 +4,7 @@ import elicRequested from "../../../contracts/examples/stream/CanonicalEvent.eli
 import permRequested from "../../../contracts/examples/stream/CanonicalEvent.permission-requested.json";
 import detailExample from "../../../contracts/examples/stream/SessionDetail.json";
 import statusExample from "../../../contracts/examples/files-api/DeploymentStatus.json";
+import deviceExample from "../../../contracts/examples/files-api/Device.json";
 import type { CanonicalEvent, DeploymentStatus, EventsPage, RouterToViewerMsg, SessionDetail } from "../src/contract.ts";
 import { setFetch } from "../src/api/http.ts";
 import { app, onViewerMessage } from "../src/state/app.ts";
@@ -323,5 +324,30 @@ describe("SessionScreen Switch to laptop (modes.md §4.1, D-129)", () => {
     expect(banner()?.textContent).toBe("Moving the session to the cloud machine…");
     await push({ state: "handoff", where: "cloud", lease: { ...detail.lease, status: "granted" } });
     expect(banner()?.textContent).toBe("Moving the session to the cloud machine…");
+  });
+});
+
+describe("SessionScreen when Claude could not sign in (modes.md §3.2)", () => {
+  const MACHINE = statusExample.machine.deviceId;
+  const failed = { ...detail, permissions: [], elicitations: [], pendingInputs: 0, state: "paused", pausedReason: "agent_auth_failed", lease: null, lastHolderDeviceId: MACHINE };
+  const status = (provider: string, kind: string, auth: string) => {
+    const device = { ...deviceExample, deviceId: MACHINE, kind, agents: [{ ...deviceExample.agents[0], kind: auth, ok: false }] };
+    return { ...statusExample, machine: { ...statusExample.machine, provider }, devices: [device] } as unknown as DeploymentStatus;
+  };
+  afterEach(() => app.set({ status: null }));
+
+  it("names the command for a new API key where the machine uses one, and else Claude's own sign-in", async () => {
+    app.set({ status: status("own", "machine", "api_key") });
+    await open((path) => (path === `/v1/sessions/${SID}` ? json(200, failed) : path === `/v1/sessions/${SID}/events` ? json(200, page(history)) : apiError(404, "not_found")));
+    const banner = () => root!.querySelector('[data-slot="session-banner"]')?.textContent;
+    expect(banner()).toContain("Anthropic refused the API key on this session's machine. On your computer, run `lunafold agent auth set --ssh user@server --now`, then retry.");
+    app.set({ status: status("fly", "machine", "api_key") });
+    await settle();
+    expect(banner()).toContain("On your computer, run `lunafold agent auth set`, then retry.");
+    for (const other of [status("own", "machine", "subscription"), status("own", "laptop", "api_key")]) {
+      app.set({ status: other });
+      await settle();
+      expect(banner()).toContain("For a server, run `lunafold agent login claude --on user@server` on your computer. On a computer, run `claude` there. Then retry.");
+    }
   });
 });

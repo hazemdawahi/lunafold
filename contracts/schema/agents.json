@@ -21,7 +21,7 @@
         "cliVersion": { "anyOf": [ { "$ref": "common.json#/$defs/Semver" }, { "type": "null" } ] },
         "adapterVersion": { "anyOf": [ { "$ref": "common.json#/$defs/Semver" }, { "type": "null" } ] },
         "credentialSetAt": { "type": ["integer", "null"], "minimum": 0 },
-        "loginExpiresAt": { "type": ["integer", "null"], "minimum": 0 },
+        "loginExpiresAt": { "type": ["integer", "null"], "minimum": 0, "description": "a stored login's latest expected end; null when none is known" },
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/WarningCode" } },
         "checkedAt": { "$ref": "common.json#/$defs/TimestampMs" }
       },

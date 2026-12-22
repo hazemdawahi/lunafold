@@ -7,8 +7,7 @@ import { DEFAULTS, type MachineStatus } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import { devInstallInstructions, type Installer, oneLiner, sshInstallStream } from "../lib/remote-script.ts";
 import { sha256Hex } from "../lib/tokens.ts";
-import { fmtTime, machineImage, need, routerFor } from "./common.ts";
-import { askAgentCredential } from "./machine-choice.ts";
+import { fmtTime, machineImage, need, routerFor, serverName } from "./common.ts";
 
 /** The packaged copy (`assets/deploy/install.sh`), or the checkout's in dev mode. */
 export const installShPath = (ctx: Ctx): string =>
@@ -71,21 +70,23 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
   const replaced = (await machineView(ctx))?.state === "ready";
   if (own.mode === "ssh") {
     const host = need(own.host, "SSH host");
-    // A reinstall after a takeover ("Is this you?" → no) comes after the first install dropped the credential.
-    const credential = session.agentCredential ?? (await askAgentCredential(ctx));
-    const now = io.clock.now();
+    const { apiKey } = session;
     io.out.info(`Installing the machine on ${host} over SSH with install.sh (Docker image ${image}).`);
-    await runOverSsh(ctx, host, sshInstallStream(inst, image, { routerUrl: url, enrollmentCode: enrollment.code, credential, credentialSetAt: now }));
-    state.credential = { kind: credential.kind, setAt: now };
-    delete session.agentCredential;
+    await runOverSsh(ctx, host, sshInstallStream(inst, image, { routerUrl: url, enrollmentCode: enrollment.code, apiKey }));
+    if (apiKey !== undefined) {
+      state.credential = { kind: "api_key", setAt: io.clock.now() };
+      delete own.signIn;
+      delete session.apiKey;
+    } else if (session.claudePlan || own.signIn !== undefined) own.signIn = "wanted";
+    // Else the server keeps the key it has: a reinstall after a takeover ("Is this you?" → no).
   } else {
-    io.out.info("Run this on your Linux machine (install.sh asks for the Claude credential there):");
+    io.out.info("Run this on your Linux machine (it asks there how Claude signs in):");
     await printForHost(ctx, inst, { image, routerUrl: url, enrollmentCode: enrollment.code });
     io.out.info(`The code in it works once and expires ${fmtTime(enrollment.expiresAt)}.`);
     await io.prompt.pause("Press Enter after the command has finished on the machine.");
   }
   delete session.enrollment;
-  state.own = { mode: own.mode, ...(own.host !== undefined ? { host: own.host } : {}), image };
+  state.own = { ...own, image, onlineAt: undefined };
   state.done.machineSecrets = io.clock.now();
   await persist(ctx);
   if (await waitOnline(ctx, replaced, enrollment.expiresAt)) io.out.success("Own machine installed and online.");
@@ -106,12 +107,13 @@ async function upgradeOwnMachine(ctx: Ctx): Promise<void> {
     const host = need(own.host, "SSH host");
     io.out.info(`Updating the machine on ${host} to ${image} over SSH.`);
     await runOverSsh(ctx, host, sshInstallStream(inst, image));
+    if (own.signIn !== undefined) own.signIn = "wanted";
   } else {
     io.out.info(`Update your Linux machine to ${image}: run this on it (it keeps the machine's settings):`);
     await printForHost(ctx, inst, { image });
     await io.prompt.pause("Press Enter after the command has finished on the machine.");
   }
-  state.own = { mode: own.mode, ...(own.host !== undefined ? { host: own.host } : {}), image };
+  state.own = { ...own, image, onlineAt: undefined };
   await persist(ctx);
   if (await waitOnline(ctx, true)) io.out.success(`Own machine updated to ${image} and online.`);
 }
@@ -181,4 +183,42 @@ async function waitOnline(ctx: Ctx, replaced: boolean, codeExpiresAt?: number): 
       : `The one thing to do: on the server, run ${logs} and fix what its last lines say. Most often ${reach}.`;
   io.out.warn(`${first}\n${todo}\n${later}`);
   return false;
+}
+
+/**
+ * Claude's own sign-in on a server over SSH (D-355, agents.md §3.10), once the phone is connected: the installed lunafold
+ * opens it on this terminal, or finds that the server needs none, and setup learns only from its exit status whether
+ * Claude can work there. After an update it looks again, so that a login that did not survive is found while the owner
+ * is here. A server that still has a pasted token is asked about first, and keeps it until a sign-in is confirmed. A
+ * sign-in that did not happen never fails setup: the summary names the command, and the next run offers it again.
+ */
+export async function claudeSignIn(ctx: Ctx): Promise<void> {
+  const { io, state, session } = ctx;
+  const own = state.own;
+  if (state.machine?.provider !== "own" || own?.mode !== "ssh" || own.host === undefined) return;
+  const pasted = own.signIn === undefined && state.credential?.kind === "oauth";
+  if (own.signIn !== "wanted" && !pasted) return;
+  const server = serverName(own.host);
+  const command = `lunafold agent login claude --on ${own.host}`;
+  // A server that is not online cannot sign in yet; setup has said what to do about it.
+  const online = own.onlineAt !== undefined || (await machineView(ctx))?.state === "ready";
+  if (pasted) {
+    if (!online || !io.prompt.interactive) return;
+    if (!(await io.prompt.confirm(`${server} still uses the Claude token you pasted. Sign in to Claude there now, with your plan?`, true))) {
+      io.out.info(`To sign it in later, run \`${command}\`.`);
+      return;
+    }
+  }
+  if (online) {
+    io.out.step(`Sign in to Claude on ${server}`);
+    // An API key that the owner gave the server later stays, unless he chose his plan just now.
+    if (await io.lunafold.agentLogin(ctx.paths.bin, own.host, session.claudePlan !== true)) {
+      own.signIn = "confirmed";
+      delete state.credential;
+      await persist(ctx);
+      return;
+    }
+  }
+  // The summary names the command, once.
+  session.signInLater = command;
 }

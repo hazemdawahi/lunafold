@@ -206,7 +206,7 @@ func fakeClaude(t *testing.T, dir, version, authJSON string, exit int) string {
 	p := filepath.Join(dir, "claude")
 	body := "#!/bin/sh\ncase \"$1\" in\n--version) echo \"" + version + " (Claude Code)\";;\nauth) printf '%s' '" +
 		authJSON + "'; exit " + strconv.Itoa(exit) + ";;\nesac\n"
-	if err := os.WriteFile(p, []byte(body), 0o700); err != nil {
+	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return p

@@ -95,6 +95,7 @@ type serverWorld struct {
 	ssh         string // the system's ssh
 	sshConfig   string
 	binDir      string // holds the test's ssh; first on the PATH setup gets
+	lunafoldBin string // the lunafold that setup installs on this computer, as machine/test/run.sh built it
 	node        string
 	registry    string // the hub's registry as this computer's Docker reaches it
 	files       *releaseFiles
@@ -104,6 +105,8 @@ type serverWorld struct {
 	// clockSpeed > 1 makes setup's clock go that many times faster: a step whose machine cannot come online sets it,
 	// so that setup's wait for it (setupOwnMachineOnlineMs) ends sooner.
 	clockSpeed int
+	// keepMemory makes each run of setup write what it holds in memory at its end (setupResult.memory).
+	keepMemory bool
 }
 
 // release is one version of the npm package as the release job packs it, with the machine image it names.
@@ -132,9 +135,9 @@ func newServerWorld(t *testing.T) *serverWorld {
 	p := testPrefix() + "sbx-"
 	w := &serverWorld{repo: repo, dir: t.TempDir(), desktop: desktop, network: p + "net", hub: p + "hub", routerEdge: p + "router",
 		releaseEdge: p + "release", server: p + "server", bare: p + "bare", volume: p + "server-docker", images: map[string]string{}}
-	for name, bin := range map[string]*string{"ssh": &w.ssh, "node": &w.node} {
+	for name, bin := range map[string]*string{"ssh": &w.ssh, "node": &w.node, filepath.Join(testTools(t), "lunafold-computer"): &w.lunafoldBin} {
 		if *bin, err = exec.LookPath(name); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%v (machine/test/run.sh builds lunafold-computer: this computer's lunafold)", err)
 		}
 	}
 	for _, stage := range []string{"bare", "docker", "net"} {
@@ -565,7 +568,7 @@ func (w *serverWorld) login(t *testing.T, login string) *terminal {
 // Lunafold container, volume, network or directory of any user.
 func (w *serverWorld) wipeServer(t *testing.T) {
 	t.Helper()
-	w.mustConsole(t, w.server, "root", "docker rm -f lunafold-machine > /dev/null 2>&1; docker volume rm -f lunafold-data > /dev/null; "+
+	w.mustConsole(t, w.server, "root", "docker rm -f lunafold-machine > /dev/null 2>&1; docker volume rm -f lunafold-data lunafold-home lunafold-users > /dev/null; "+
 		"docker network rm lunafold-machine_default > /dev/null 2>&1; rm -rf /root/.lunafold /home/owner/.lunafold /home/plain/.lunafold")
 }
 
@@ -582,6 +585,33 @@ func (w *serverWorld) newComputer(t *testing.T) computer {
 		t.Fatal(err)
 	}
 	return computer{home: home}
+}
+
+// pastedToken makes setup's state on the computer that of a setup from before D-355, which took a claude setup-token
+// token and recorded the kind and the time.
+func (c computer) pastedToken(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(c.home, ".lunafold", "setup-state.json")
+	state := map[string]any{}
+	readJSON(t, path, &state)
+	state["credential"] = map[string]any{"kind": "oauth", "setAt": time.Now().UnixMilli()}
+	b, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// lunafold runs a command of the lunafold that setup installed on a computer. With the test hooks it keeps no secret in
+// a Keychain, and this one's home is the test's.
+func (w *serverWorld) lunafold(mac computer, stdin string, args ...string) (string, error) {
+	cmd := exec.Command(w.lunafoldBin, args...)
+	cmd.Env = []string{"PATH=" + w.binDir + ":/usr/bin:/bin", "HOME=" + mac.home, "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_TEST_SECRETS_DIR=" + filepath.Join(mac.home, "secrets")}
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 type enrollment struct {
@@ -611,11 +641,13 @@ type setupResult struct {
 	} `json:"error"`
 	// Calls are what setup asked of the parts the test never runs (launchd).
 	Calls []string `json:"calls"`
+	// memory is the file with what the run held in memory at its end (serverWorld.keepMemory).
+	memory string
 }
 
 type setupRun struct {
 	*terminal
-	result string
+	result, memory string
 }
 
 // fastSetupClock makes setup's clock go 8 times faster for the rest of the step: its wait for a machine that cannot
@@ -641,12 +673,17 @@ func (w *serverWorld) startSetup(t *testing.T, mac computer, rel release, code *
 		w.adminToken = tok.Token
 	}
 	request := map[string]any{"home": mac.home, "pkgRoot": rel.pkg, "argv": argv, "routerHost": w.routerHost(t), "routerUrl": w.r.URL,
-		"adminToken": w.adminToken, "env": map[string]string{"PATH": w.binDir + ":/usr/bin:/bin", "HOME": mac.home}, "result": result}
+		"adminToken": w.adminToken, "env": map[string]string{"PATH": w.binDir + ":/usr/bin:/bin", "HOME": mac.home}, "lunafold": w.lunafoldBin, "result": result}
 	if code != nil {
 		request["enrollment"] = code
 	}
 	if w.clockSpeed > 1 {
 		request["clockSpeed"] = w.clockSpeed
+	}
+	memory := ""
+	if w.keepMemory {
+		memory = strings.TrimSuffix(result, ".json") + ".heapsnapshot"
+		request["memory"] = memory
 	}
 	req, err := json.Marshal(request)
 	if err != nil {
@@ -659,12 +696,20 @@ func (w *serverWorld) startSetup(t *testing.T, mac computer, rel release, code *
 		filepath.Join(w.repo, "machine", "test", "serverbox", "setup.ts"), result+".request")
 	cmd.Dir = mac.home
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + mac.home, "TMPDIR=" + os.TempDir(), "NO_COLOR=1", "NODE_EXTRA_CA_CERTS=" + w.r.CAFile}
-	return &setupRun{terminal: startTerminal(t, "lunafold "+strings.Join(argv, " "), cmd), result: result}
+	return &setupRun{terminal: startTerminal(t, "lunafold "+strings.Join(argv, " "), cmd), result: result, memory: memory}
+}
+
+// signIn is the owner at Claude's own sign-in on the server, which setup opens on this terminal: he pastes the code of
+// Claude's page.
+func (s *setupRun) signIn() {
+	s.t.Helper()
+	s.expect(msgPasteCode, 5*time.Minute)
+	s.typeText(fakeCode + "\n")
 }
 
 func (s *setupRun) finish(t *testing.T) setupResult {
 	t.Helper()
-	res := setupResult{}
+	res := setupResult{memory: s.memory}
 	res.Out, res.Exit = s.wait(5 * time.Minute)
 	b, err := os.ReadFile(s.result)
 	if err == nil {
@@ -714,6 +759,7 @@ func startTerminal(t *testing.T, what string, cmd *exec.Cmd) *terminal {
 	x.in = in
 	cmd.Stdout = x
 	cmd.Stderr = x
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // what it starts ends with it, a sign-in that waits for its code too
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("%s: %v", what, err)
 	}
@@ -725,7 +771,7 @@ func startTerminal(t *testing.T, what string, cmd *exec.Cmd) *terminal {
 		select {
 		case <-x.done:
 		default:
-			_ = cmd.Process.Kill()
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			<-x.done
 		}
 	})

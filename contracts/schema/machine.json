@@ -73,7 +73,8 @@
         "state": { "enum": ["starting", "ready", "draining", "error"] },
         "routerConnected": { "type": "boolean" },
         "leases": { "$ref": "common.json#/$defs/Count" },
-        "version": { "$ref": "common.json#/$defs/Semver" }
+        "version": { "$ref": "common.json#/$defs/Semver" },
+        "agentHome": { "type": "string", "pattern": "^/", "description": "the home the agents run in (machine.md §1.3, §1.8)" }
       },
       "unevaluatedProperties": false
     }

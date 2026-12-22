@@ -221,6 +221,12 @@ const (
 	TrustGrantItemsMax  = 4096
 	TrustListMaxPercent = 1
 
+	// Added by the agent's own sign-in on a machine (DECISIONS.md §39, D-355, D-357).
+	AgentLoginWaitMs         = 900000
+	AgentLoginWarnBeforeDays = 10
+	AgentAuthCheckIntervalMs = 3600000
+	AgentAuthCheckTimeoutMs  = 60000
+
 	// Added by notifications (DECISIONS.md §40).
 	NotifyDelayMs          = 6000
 	NotifyTouchedMs        = 120000
@@ -489,6 +495,10 @@ var Defaults = map[string]any{
 	"trustTreeMaxEntries":       int64(TrustTreeMaxEntries),
 	"trustGrantItemsMax":        int64(TrustGrantItemsMax),
 	"trustListMaxPercent":       int64(TrustListMaxPercent),
+	"agentLoginWaitMs":          int64(AgentLoginWaitMs),
+	"agentLoginWarnBeforeDays":  int64(AgentLoginWarnBeforeDays),
+	"agentAuthCheckIntervalMs":  int64(AgentAuthCheckIntervalMs),
+	"agentAuthCheckTimeoutMs":   int64(AgentAuthCheckTimeoutMs),
 
 	"notifyDelayMs":           int64(NotifyDelayMs),
 	"notifyTouchedMs":         int64(NotifyTouchedMs),

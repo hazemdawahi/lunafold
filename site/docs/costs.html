@@ -95,8 +95,8 @@
         <article class="docs-article" id="docs-content" tabindex="-1">
 <h1 id="what-it-costs">What it costs</h1>
 <p class="docs-beta">This guide is for the public beta, coming in early 2027. Today, <a href="/docs/early-version">try the early version</a>.</p>
-<p>Lunafold is free. You pay your server&#39;s provider, and Anthropic for Claude on a server. Cloudflare bills only past
-its free plan.</p>
+<p>Lunafold is free. You pay your server&#39;s provider. Claude there uses your Claude plan, or an API key that Anthropic bills
+by use. Cloudflare bills only past its free plan.</p>
 <h2 id="cloudflares-free-plan">Cloudflare&#39;s free plan <a class="docs-anchor" href="#cloudflares-free-plan" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>Past its daily limits, sync waits until midnight UTC, and nothing is billed. The web app warns you first.</li>
@@ -112,8 +112,8 @@ you to turn on R2, Cloudflare&#39;s file storage, with a card at Cloudflare.</li
 <a href="https://developers.cloudflare.com/r2/pricing/">R2</a>.</li>
 </ul>
 <h2 id="the-daily-limit-on-api-use">The daily limit on API use <a class="docs-anchor" href="#the-daily-limit-on-api-use" aria-label="Link to this heading">#</a></h2>
-<p>By default, a server&#39;s sessions pause after $25 of API use in a day, as Claude Code reports it. A running reply ends
-first. The sessions continue at midnight UTC, or when you raise the limit.</p>
+<p>On a server with an API key, sessions pause after $25 of use in a day by default, as Claude Code reports it. A running
+reply ends first. The sessions continue at midnight UTC, or when you raise the limit.</p>
 <p>The web app shows today&#39;s cost. To change the limit, set <strong>API spend</strong> in its settings: whole dollars up to 10,000,
 or 0 for no limit.</p>
 <h2 id="your-storage-budget">Your storage budget <a class="docs-anchor" href="#your-storage-budget" aria-label="Link to this heading">#</a></h2>

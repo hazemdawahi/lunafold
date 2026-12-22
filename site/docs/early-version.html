@@ -101,7 +101,7 @@ Not here yet: projects, more machines, picking one per session, parallel session
 <li><strong>Your Mac:</strong> macOS 13 or later, Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.</li>
 <li><strong>Cloudflare:</strong> an account with R2 turned on, which can need a card. You also need your phone.</li>
 <li><strong>A server, if you want one:</strong> Linux with Docker that your SSH user can run, or <code>sudo</code> without a password, and an
-Anthropic API key. It can&#39;t use a GPU yet. It runs an older image, untested with your build and on any real server.</li>
+Anthropic API key. It can&#39;t use your Claude plan or a GPU yet. It&#39;s untested with your build and on any real server.</li>
 </ul>
 <h2 id="build-and-set-up">Build and set up <a class="docs-anchor" href="#build-and-set-up" aria-label="Link to this heading">#</a></h2>
 <div class="docs-code">
@@ -125,10 +125,10 @@ your Mac sleeps:</p>
 </code></pre>
 </div>
 <ul>
-<li><code>&lt;ref&gt;</code> is <code>image.reference</code> in <code>release-digests.json</code>, from the newest GitHub release.</li>
+<li><code>&lt;ref&gt;</code> is the older server image: <code>image.reference</code> in <code>release-digests.json</code>, from the newest GitHub release.</li>
 <li>No SSH to the server? Use <code>--own-one-liner</code> instead of <code>--own-host user@host</code>, and follow the steps it prints.</li>
-<li>For the server&#39;s sign-in, choose &quot;With an Anthropic API key&quot;. Then scan the QR code with your phone.</li>
-<li>If setup stops, run the same command again. Then, in a new terminal, run <code>lunafold doctor</code> to check it all.</li>
+<li>For the server&#39;s sign-in, paste an Anthropic API key, or later run <code class="docs-wrap">lunafold agent auth set <span>--ssh</span> user@host <span>--now</span></code>.</li>
+<li>Scan the QR code with your phone. If setup stops, run its command again. Last, run <code>lunafold doctor</code> in a new terminal.</li>
 </ul>
 <h2 id="how-it-works-today">How it works today <a class="docs-anchor" href="#how-it-works-today" aria-label="Link to this heading">#</a></h2>
 <ul>
@@ -138,7 +138,7 @@ your Mac sleeps:</p>
 <li><code>lunafold mode laptop</code> keeps sessions on your Mac, <code>lunafold mode cloud</code> on your server. The web app can switch too.</li>
 <li>A session unused for 14 days moves only while your Mac is online.</li>
 <li>On your server, ask Claude to install what the project needs, such as <code>node_modules/</code>. It can&#39;t install system packages.</li>
-<li>Before you update Lunafold on the server, check in the web app that its files arrived: the update loses the rest.</li>
+<li>Did an older build set up your server? Its next update loses files that aren&#39;t in the web app yet: look there first.</li>
 <li>Commit on one machine at a time. Delete a folder only while no other machine changes files in it.</li>
 <li>Check a file in the web app before you rely on it: <code>lunafold status</code> can say <code>idle</code> while files still move.</li>
 <li>If Lunafold can&#39;t read a subfolder, its scans fail while status still says <code>idle</code>. Move that subfolder out.</li>

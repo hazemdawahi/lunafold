@@ -165,7 +165,7 @@ COULD = only if time remains. Every item names the section that defines it; test
 ### 6.2 A2 state + Claude adapter + fake agent
 
 - MUST `AgentAdapter` for Claude (agents.md §1–§3): finding sessions, resume, tailer → canonical events with stable
-  keys and `retract` (stream.md §8.4), turn state, titles, auth status.
+  keys and `retract` (stream.md §8.4), turn state, titles, auth status; `AgentSignIn` (agents.md §3.10).
 - MUST `AgentStateSync` (architecture.md §5.4): classes and layout, resume and lazy sets, lease-fenced uploads,
   conflict branches, materialization rules (state.md §13).
 - MUST sanitization, `redactions.json`, never-synced items, every config string scanned, URL userinfo stripped, the
@@ -185,9 +185,9 @@ COULD = only if time remains. Every item names the section that defines it; test
 
 ### 6.3 A3 runtime
 
-- MUST CLI (`daemon`, `runner`, `status`, `mode`, `sessions`, `hooks`, `doctor`, `agent auth set`, `keychain set`,
-  `review`, `spaces allow-secret`), config and Keychain with only `device-token` (config.md §1–§2), control socket
-  (config.md §3).
+- MUST CLI (`daemon`, `runner`, `status`, `mode`, `sessions`, `hooks`, `doctor`, `agent login`, `agent logout`, `agent
+  auth set`, `keychain set`, `review`, `spaces allow-secret`), config and Keychain with only `device-token` (config.md
+  §1–§2), control socket (config.md §3).
 - MUST admin tokens only through the device-authorization flow and only in memory (auth.md §4.1); bring-back with the
   laptop's device token (auth.md §4.3); `lunafold agent auth set` with a one-hour Fly token, never stored (auth.md §11).
 - MUST device WebSocket: hello, acks, in-flight limit, heartbeats, reconnect with backoff, close codes, User-Agent
@@ -307,7 +307,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   `deploy/install.sh`, over SSH or the hash-checked one-liner (machine.md §6; auth.md §3).
 - MUST bootstrap (auth.md §6; files-api.md §15); binary install checked against `release-digests.json` and, with
   `gh`, `gh attestation verify` (architecture.md §4.2); config, `lunafold keychain set device-token` from stdin
-  (config.md §2), launchd agent, `lunafold hooks install`; agent credential straight into machine secrets (D-25).
+  (config.md §2), launchd agent, `lunafold hooks install`; an API key straight into machine secrets (D-25), or Claude's
+  own sign-in on the server (D-355).
 - MUST passkey link and QR, fragment removed with `history.replaceState`, "Is this you?" after redemption (auth.md
   §3); optional app password (step 7).
 - SHOULD custom domain option (D-47); uninstall path; `lunafold doctor` at the end.
@@ -330,6 +331,7 @@ The never-synced list (state.md §10.3) keeps matching files out of every namesp
 paths. It does not cover what an agent reads or prints: transcripts and `tool-results/` keep tool output byte for byte
 (D-29), so a secret an agent displayed reaches the bucket and the owner's other devices. Lunafold narrows this:
 events are redacted before they leave the device (stream.md §8.7), file-history backups of never-synced files stay
-local (state.md §13.2), a device's own secrets are replaced in uploads (state.md §15.1), and a synced secret can be
-purged (files-api.md §8.9). User-facing text must therefore say "never synced as files; agent transcripts can contain
-secrets an agent displayed". Whether PLAN changes its wording is the owner's decision (DECISIONS.md open questions).
+local (state.md §13.2), a device's own secrets and the tokens of a Claude login are replaced in uploads (state.md
+§15.1), and a synced secret can be purged (files-api.md §8.9). User-facing text must therefore say "never synced as
+files; agent transcripts can contain secrets an agent displayed". Whether PLAN changes its wording is the owner's
+decision (DECISIONS.md open questions).

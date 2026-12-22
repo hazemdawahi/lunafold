@@ -204,7 +204,9 @@ cannot hold; details `{path, rule}` with `rule` a state.md §5 rule, `maxFileByt
 answered), `git_locked`,
 `settings_contains_secret`, `session_large`, `config_files_skipped` (files of the Claude setup that a device does not
 sync, state.md §13.5; details `{count, bytes, reasons, paths}`), `duplicate_instance`, `hooks_disabled`, `claude_version_skew`,
-`agent_token_expiring`, `api_key_billing`, `free_plan_quota`, `bic_blocked`, `multiple_credentials`,
+`agent_token_expiring`, `agent_login_expiring` (an agent's own login on a machine ends within
+`agentLoginWarnBeforeDays`, or has ended, agents.md §3.6; details `{agent, loginExpiresAt}`), `api_key_billing`,
+`free_plan_quota`, `bic_blocked`, `multiple_credentials`,
 `mirror_unavailable`, `tool_install_failed`, `machine_setup_failed`, `trees_not_persistent` (a Fly machine could not
 mount its trees from the volume, so its next start copies them again, machine.md §1.3; details `{reason}`),
 `machine_setup_slow` (router: a runner's set-up took longer than `machineSetupTimeoutMs`, so the machine was called

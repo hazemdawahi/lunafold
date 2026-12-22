@@ -353,6 +353,8 @@ type AgentAdapter interface {
 	TurnState(ctx context.Context, sessionID string) (TurnState, error)
 	// Title is the display title or "" (agents.md §3.5).
 	Title(ctx context.Context, sessionID string) (string, error)
+	// AuthStatus is what the agent says about its own sign-in (agents.md §3.6). The end of ctx never cuts a check
+	// short: the check goes on, and the caller gets the last answer, or an error while there is none (D-357).
 	AuthStatus(ctx context.Context) (AgentAuthStatus, error)
 	// ContinuationEnv are KEY=value pairs set on every agent start (agents.md §3.7).
 	ContinuationEnv() []string
@@ -385,6 +387,21 @@ type AgentAdapter interface {
 // Laptops never call it.
 type ToolSetup interface {
 	SetupTools(ctx context.Context) []Warning
+}
+
+// AgentSignIn is implemented by adapters whose agent signs in by itself on a machine (agents.md §3.10, D-355).
+// `lunafold agent login` and `lunafold agent logout` call it in the machine's container; laptops never do. Both methods
+// run the agent's own program as the agent user, in the adapter's Home, with the agents' environment but no
+// credential in it. stdin, stdout and stderr go to that program as they are (a terminal's *os.File makes it the
+// program's terminal). What it reads and shows is never kept or logged and is in no error.
+type AgentSignIn interface {
+	// SignIn opens the agent's sign-in for at most AgentLoginWaitMs, then asks the agent about its login and returns that
+	// status, whose LoginExpiresAt is the login's latest end. With ifNeeded it asks first and opens nothing when there is
+	// a login. An error (agent_auth_missing) means that this sign-in did not happen: it was left, refused or ran out of
+	// time, or the agent says afterwards that it has no login of its own. A login from before stays as it was.
+	SignIn(ctx context.Context, ifNeeded bool, stdin io.Reader, stdout, stderr io.Writer) (AgentAuthStatus, error)
+	// SignOut ends the agent's own login on this machine; nil once there is none.
+	SignOut(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error
 }
 
 // AgentProcess is a running adapter process.

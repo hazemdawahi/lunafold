@@ -2,7 +2,8 @@
 # Builds the machine image with the real lunafold binary (app/cmd/lunafold, static linux builds for both
 # architectures) for this host's architecture, the test tools (machine/test/probe and app/cmd/fake-acp-agent, linux,
 # this architecture; mounted into the test containers, never in the image; and lunafold-next, the same lunafold stamped
-# with the next version, for the own-server test's update), and runs the image tests
+# with the next version, for the own-server test's update, and lunafold-computer, the same lunafold for this computer,
+# with which that test's setup signs in to Claude on the server), and runs the image tests
 # (machine/test/imagetest). The runner tests start the real router under wrangler dev (machine/test/router), so this
 # needs Go, Docker with buildx, node >= 22.18, openssl, and npm ci done in router/ and e2e/.
 #
@@ -57,6 +58,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$here/.tools/linux-
 # imagetest/serverbox_test.go), so that its update brings a binary the router can tell from the first.
 CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -tags="$tags" -ldflags="-s -w -X main.version=0.0.1-test" \
   -o "$here/.tools/linux-$arch/lunafold-next" ./cmd/lunafold
+go build -trimpath -tags="$tags" -ldflags="-s -w -X main.version=$version" -o "$here/.tools/linux-$arch/lunafold-computer" ./cmd/lunafold
 cd "$here"
 CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$here/.tools/linux-$arch/probe" ./probe
 

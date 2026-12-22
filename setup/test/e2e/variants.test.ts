@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../src/contract.ts";
-import { CLAUDE_TOKEN, HOME, INSTALL_SH, World, freshFlyAnswers } from "../helpers/world.ts";
+import { API_KEY, CLAUDE_TOKEN, HOME, INSTALL_SH, World, freshFlyAnswers } from "../helpers/world.ts";
 
 const vars = (w: World) => w.worker().config.vars as Record<string, string>;
 
@@ -32,33 +32,24 @@ describe("plans", () => {
 });
 
 describe("own Linux machine", () => {
-  it("over SSH: enrollment code and credential in the stdin script, never in the one-liner or on disk", async () => {
+  it("over SSH: enrollment code and API key in the stdin script, never in the one-liner or on disk", async () => {
     const w = new World();
     w.prompt
       .on(/Where should sessions continue/, "own")
       .on(/How should setup install/, "ssh")
       .on(/SSH host/, "me@box.example.com")
-      .on(/How should the cloud machine sign in/, "api_key")
-      .on(/Paste the API key/, "sk-ant-api03-test-key-not-real-000000");
+      .on(/^Sign in to Claude on /, API_KEY);
     await w.init();
     expect(w.sshScripts).toHaveLength(1);
     const { host, script } = w.sshScripts[0] ?? { host: "", script: "" };
     expect(host).toBe("me@box.example.com");
     const code = w.router.deployments.get("lunafold")?.enrollmentCodes[0];
-    expect(script).toContain(`LUNAFOLD_ENROLL_CODE=${code}`);
-    expect(script).toContain("ANTHROPIC_API_KEY=sk-ant-api03-test-key-not-real-000000");
-    // machine.md §6: the packaged install.sh verbatim, then lunafold_install with the secrets in a here-document.
-    const head = `LUNAFOLD_INSTALL_DEFER=1\n${INSTALL_SH}`;
-    expect(script.startsWith(head)).toBe(true);
-    const call = script.slice(head.length).split("\n");
-    expect(call[0]).toBe(`lunafold_install --image '${w.digests.image.reference}' --env-stdin <<'LUNAFOLD_ENV'`);
-    expect(call.slice(1, -2).map((l) => l.split("=")[0])).toEqual([
-      "LUNAFOLD_ROUTER_URL",
-      "LUNAFOLD_ENROLL_CODE",
-      "ANTHROPIC_API_KEY",
-      "LUNAFOLD_AGENT_CREDENTIAL_SET_AT",
-    ]);
-    expect(call.slice(-2)).toEqual(["LUNAFOLD_ENV", ""]);
+    // machine.md §6: the packaged install.sh verbatim, then the secrets through printf into lunafold_install (D-359). The
+    // key has no date: install.sh takes it from the server's clock.
+    expect(script).toBe(
+      `LUNAFOLD_INSTALL_DEFER=1\n${INSTALL_SH}printf '%s\\n' 'LUNAFOLD_ROUTER_URL=https://lunafold.owner.workers.dev' 'LUNAFOLD_ENROLL_CODE=${code}' ` +
+        `'ANTHROPIC_API_KEY=${API_KEY}' | lunafold_install --image '${w.digests.image.reference}' --env-stdin\n`,
+    );
     execFileSync("sh", ["-n"], { input: script });
     expect(vars(w).LUNAFOLD_MACHINE_PROVIDER).toBe("own");
     expect(vars(w).LUNAFOLD_MACHINE_IMAGE).toBe(w.digests.image.reference);
@@ -68,7 +59,28 @@ describe("own Linux machine", () => {
     expect(w.router.deployments.get("lunafold")?.bootstraps[0]?.machine).toEqual({ provider: "own", name: "Own machine" });
     expect(w.output()).toContain("bills every token");
     expect(w.fs.allText()).not.toContain("sk-ant-api03");
+    expect(w.output()).not.toContain("sk-ant-api03");
     expect(w.fly.calls).toHaveLength(0);
+    // A server with a key signs in to nothing, now or at an update.
+    w.publish("1.2.4");
+    await w.init();
+    expect(w.sshScripts).toHaveLength(2);
+    expect(w.agentLogins).toEqual([]);
+    expect(w.prompt.asked.filter((q) => /claude/i.test(q))).toEqual([expect.stringMatching(/^Sign in to Claude on box\.example\.com\.\n/)]);
+  });
+
+  // D-356: a server that enrolls before the router knows this Mac's home runs its agents in another one until its next
+  // start, away from a login made in between.
+  it("installs the server after the daemon of this Mac runs", async () => {
+    const w = new World();
+    w.prompt.on(/Where should sessions continue/, "own").on(/How should setup install/, "ssh").on(/SSH host/, "box");
+    let daemonFirst = false;
+    w.onSsh = () => {
+      daemonFirst = w.loaded.has("com.github.hazemdawahi.lunafold") && w.fs.text(`${HOME}/.lunafold/config.json`) !== null && w.keychain.has("device-token");
+    };
+    await w.init();
+    expect(w.sshScripts).toHaveLength(1);
+    expect(daemonFirst).toBe(true);
   });
 
   it("with the one-liner: router URL and enrollment code only; the credential is asked on the host", async () => {
@@ -83,9 +95,10 @@ describe("own Linux machine", () => {
         `if [ "$(sha256sum "$f" | cut -d' ' -f1)" = "${sha}" ]; then sh "$f" --router-url https://lunafold.owner.workers.dev ` +
         `--enroll-code ${code} --image '${w.digests.image.reference}'; else echo "install.sh: checksum mismatch" >&2; fi; rm -f "$f"`,
     );
-    expect(line).not.toContain(CLAUDE_TOKEN);
+    expect(line).not.toContain("sk-ant-");
     execFileSync("sh", ["-n", "-c", line]);
-    expect(w.prompt.asked.some((q) => /sign in to Claude/.test(q))).toBe(false);
+    expect(w.prompt.asked.some((q) => /sign in to Claude/i.test(q))).toBe(false);
+    expect(w.agentLogins).toEqual([]);
     expect(w.prompt.asked).toContain("Press Enter after the command has finished on the machine.");
     expect(w.state().done).toMatchObject({ machineSecrets: expect.any(Number) });
   });
@@ -95,8 +108,7 @@ describe("own Linux machine", () => {
     w.prompt
       .on(/Where should sessions continue/, "own")
       .on(/How should setup install/, "ssh")
-      .on(/SSH host/, "box")
-      .on(/How should the cloud machine sign in/, "oauth");
+      .on(/SSH host/, "box");
     w.sshExit = 3;
     await expect(w.init()).rejects.toMatchObject({ code: "ssh_failed" });
     w.sshExit = 0;
@@ -115,8 +127,7 @@ describe("own Linux machine", () => {
       w.prompt
         .on(/Where should sessions continue/, "own")
         .on(/How should setup install/, "ssh")
-        .on(/SSH host/, "me@box")
-        .on(/How should the cloud machine sign in/, "oauth");
+        .on(/SSH host/, "me@box");
       w.sshExit = exit;
       return w.init().then(
         () => null,
@@ -140,8 +151,7 @@ describe("own Linux machine", () => {
     w.prompt
       .on(/Where should sessions continue/, "own")
       .on(/How should setup install/, "ssh")
-      .on(/SSH host/, "me@box")
-      .on(/How should the cloud machine sign in/, "oauth");
+      .on(/SSH host/, "me@box");
     return w;
   };
 
@@ -221,8 +231,7 @@ describe("own Linux machine", () => {
     w.prompt
       .on(/Where should sessions continue/, "own")
       .on(/How should setup install/, "ssh")
-      .on(/SSH host/, "box")
-      .on(/How should the cloud machine sign in/, "oauth");
+      .on(/SSH host/, "box");
     await w.init();
     w.publish("1.2.4");
     await w.init();
@@ -253,6 +262,230 @@ describe("own Linux machine", () => {
   });
 });
 
+// D-355: Claude signs in on a server through its own flow, with the installed lunafold on this terminal.
+describe("Claude's own sign-in on a server over SSH", () => {
+  const command = "`lunafold agent login claude --on me@build-box`";
+  const own = (w: World): World => {
+    w.prompt.on(/Where should sessions continue/, "own").on(/How should setup install/, "ssh").on(/SSH host/, "me@build-box");
+    return w;
+  };
+  const signIn = (w: World) => (w.state().own as Record<string, unknown>).signIn;
+  /** The state of a server whose token an earlier setup took: that setup recorded the kind and the time. */
+  const pastedToken = async (): Promise<World> => {
+    const w = own(new World());
+    w.prompt.on(/^Sign in to Claude on /, API_KEY);
+    await w.init();
+    w.fs.writeSync(`${HOME}/.lunafold/setup-state.json`, JSON.stringify({ ...w.state(), credential: { kind: "oauth", setAt: 1 } }), 0o600);
+    w.publish("1.2.4");
+    return w;
+  };
+  const question = "build-box still uses the Claude token you pasted. Sign in to Claude there now, with your plan?";
+
+  it("Enter is the owner's Claude plan: no credential goes to the server, and the sign-in opens once the phone is connected", async () => {
+    const w = own(new World());
+    let phone: unknown;
+    w.agentLogin = () => {
+      phone = (w.state().done as Record<string, unknown>).passkey;
+      return true;
+    };
+    await w.init();
+    // Three short lines, as install.sh asks on the server.
+    expect(w.prompt.asked).toContain(
+      "Sign in to Claude on build-box.\nPress Enter to use your Claude plan: Claude's own sign-in opens at the end.\nOr paste an Anthropic API key (it stays hidden)",
+    );
+    expect(w.sshScripts[0]?.script).not.toContain("sk-ant-api03");
+    expect(w.sshScripts[0]?.script.split("\n").at(-2)).toMatch(/^printf '%s\\n' 'LUNAFOLD_ROUTER_URL=\S+' 'LUNAFOLD_ENROLL_CODE=\S+' \| lunafold_install /);
+    // He chose his plan just now, so a key that the server may still have does not count (no --if-needed).
+    expect(w.agentLogins).toEqual(["me@build-box"]);
+    expect(phone).toEqual(expect.any(Number));
+    expect(signIn(w)).toBe("confirmed");
+    expect(w.state().credential).toBeUndefined();
+    expect(w.output()).not.toContain("Still to do");
+    // Nothing more until the server gets a new container, whose login is looked at again: then a key he set later stays.
+    await w.init();
+    expect(w.agentLogins).toHaveLength(1);
+    w.publish("1.2.4");
+    await w.init();
+    expect(w.agentLogins).toEqual(["me@build-box", "me@build-box --if-needed"]);
+    expect(signIn(w)).toBe("confirmed");
+    expect(w.prompt.asked.filter((q) => /claude/i.test(q))).toHaveLength(1);
+  });
+
+  it("a sign-in that does not happen fails nothing: the end names the command, and the next run offers it again", async () => {
+    const w = own(new World());
+    w.agentLogin = () => false;
+    await w.init();
+    expect(w.doctorRuns).toBe(1);
+    // The command shows once, in the summary.
+    expect(w.out.at(-1)).toBe(`! Still to do: Claude's sign-in on your server (${command}).`);
+    expect(w.out.filter((l) => l.includes(command))).toHaveLength(1);
+    expect(signIn(w)).toBe("wanted");
+    w.agentLogin = () => true;
+    const lines = w.out.length;
+    await w.init();
+    expect(w.sshScripts).toHaveLength(1);
+    expect(w.agentLogins).toEqual(["me@build-box", "me@build-box --if-needed"]);
+    expect(signIn(w)).toBe("confirmed");
+    expect(w.out.slice(lines).join("\n")).not.toContain("Still to do");
+  });
+
+  it("a server that is not online is not waited for again: the end names the command, and the next run signs it in", async () => {
+    const w = own(new World());
+    w.router.ownMachineState = "offline";
+    await w.init();
+    expect(w.agentLogins).toEqual([]);
+    expect(w.out.at(-1)).toBe(`! Still to do: Claude's sign-in on your server (${command}).`);
+    w.router.ownMachineState = "ready";
+    await w.init();
+    expect(w.agentLogins).toEqual(["me@build-box --if-needed"]);
+    expect(signIn(w)).toBe("confirmed");
+  });
+
+  it("a server that came online while the phone was connected signs in at once", async () => {
+    const w = own(new World());
+    w.router.ownMachineState = "offline";
+    const register = w.router.onSetupCode;
+    w.router.onSetupCode = (d, code) => {
+      w.router.ownMachineState = "ready";
+      register(d, code);
+    };
+    await w.init();
+    expect(w.output()).toContain("is not online after 2 minutes");
+    expect(w.agentLogins).toEqual(["me@build-box"]);
+  });
+
+  it("a pasted token: the update keeps it, then one question; yes signs in, and only then the record of the token goes", async () => {
+    const w = await pastedToken();
+    let before: unknown;
+    w.agentLogin = () => {
+      before = w.state().credential;
+      return true;
+    };
+    await w.init();
+    expect(w.sshScripts[1]?.script.endsWith(`lunafold_install --image '${w.digests.image.reference}'\n`)).toBe(true);
+    expect(w.prompt.asked.filter((q) => q === question)).toHaveLength(1);
+    expect(before).toEqual({ kind: "oauth", setAt: 1 });
+    expect(w.state().credential).toBeUndefined();
+    expect(signIn(w)).toBe("confirmed");
+    await w.init();
+    expect(w.prompt.asked.filter((q) => q === question)).toHaveLength(1);
+    expect(w.agentLogins).toHaveLength(1);
+  });
+
+  it("a pasted token: after no, or a sign-in that did not happen, the server keeps it and the next run asks again", async () => {
+    const w = await pastedToken();
+    w.prompt.on(/still uses the Claude token/, false, 1);
+    await w.init();
+    expect(w.agentLogins).toEqual([]);
+    expect(w.out).toContain(`To sign it in later, run ${command}.`);
+    expect(w.output()).not.toContain("Still to do");
+    w.agentLogin = () => false;
+    await w.init();
+    expect(w.agentLogins).toHaveLength(1);
+    expect(w.out.at(-1)).toBe(`! Still to do: Claude's sign-in on your server (${command}).`);
+    expect(w.state().credential).toEqual({ kind: "oauth", setAt: 1 });
+    expect(signIn(w)).toBeUndefined();
+    await w.init();
+    expect(w.prompt.asked.filter((q) => q === question)).toHaveLength(3);
+  });
+
+  it("a pasted token is no question where nobody can answer, nor while the server is not online", async () => {
+    const w = await pastedToken();
+    w.prompt.interactive = false;
+    await w.init();
+    w.prompt.interactive = true;
+    w.publish("1.2.5");
+    w.router.ownMachineState = "offline";
+    await w.init();
+    expect(w.prompt.asked).not.toContain(question);
+    expect(w.agentLogins).toEqual([]);
+    expect(w.state().credential).toEqual({ kind: "oauth", setAt: 1 });
+  });
+
+  const asks = (w: World) => w.prompt.asked.filter((q) => q.startsWith("Sign in to Claude on ")).length;
+  /** The last line of an install without a new credential: install.sh gets the address and a code, and nothing else. */
+  const noCredential = /^printf '%s\\n' 'LUNAFOLD_ROUTER_URL=\S+' 'LUNAFOLD_ENROLL_CODE=\S+' \| lunafold_install /;
+
+  it("init --recover does not ask again: the server keeps the plan's login, or its key", async () => {
+    const w = own(new World());
+    await w.init();
+    w.prompt.on(/Keep passkey/, true);
+    await w.init(["--recover"]);
+    expect(asks(w)).toBe(1);
+    expect(w.sshScripts).toHaveLength(2);
+    expect(w.sshScripts[1]?.script.split("\n").at(-2)).toMatch(noCredential);
+    // The new container's login is looked at again, and one that is there counts: no second sign-in.
+    expect(w.agentLogins).toEqual(["me@build-box", "me@build-box --if-needed"]);
+    expect(signIn(w)).toBe("confirmed");
+
+    const key = own(new World());
+    key.prompt.on(/^Sign in to Claude on /, API_KEY).on(/Keep passkey/, true);
+    await key.init();
+    await key.init(["--recover"]);
+    expect(asks(key)).toBe(1);
+    // install.sh keeps the key that the server has: none travels again.
+    expect(key.sshScripts).toHaveLength(2);
+    expect(key.sshScripts[1]?.script.split("\n").at(-2)).toMatch(noCredential);
+    expect(key.state().credential).toMatchObject({ kind: "api_key" });
+    expect(key.agentLogins).toEqual([]);
+  });
+
+  it("another server is asked about: the key of the first one says nothing about it", async () => {
+    const w = own(new World());
+    w.prompt.on(/^Sign in to Claude on /, API_KEY, 1).on(/Keep passkey/, true);
+    await w.init();
+    w.sshExit = 255; // the first server is gone
+    await expect(w.init(["--recover"])).rejects.toMatchObject({ code: "ssh_failed" });
+    w.sshExit = 0;
+    await w.init(["--own-host", "me@new-box"]);
+    expect(w.prompt.asked.filter((q) => /claude/i.test(q)).map((q) => q.split("\n")[0])).toEqual([
+      "Sign in to Claude on build-box.",
+      "Sign in to Claude on new-box.",
+    ]);
+    expect(w.agentLogins).toEqual(["me@new-box"]);
+    expect(signIn(w)).toBe("confirmed");
+    expect(w.state().credential).toBeUndefined();
+  });
+
+  it("Enter is kept: after an install that failed, the next run does not ask again and still signs in", async () => {
+    const w = own(new World());
+    w.sshExit = 1;
+    await expect(w.init()).rejects.toThrow("Installing on me@build-box failed (exit 1).");
+    expect(signIn(w)).toBe("wanted");
+    w.sshExit = 0;
+    await w.init();
+    expect(asks(w)).toBe(1);
+    expect(w.agentLogins).toEqual(["me@build-box --if-needed"]);
+    expect(signIn(w)).toBe("confirmed");
+  });
+
+  it("a dry run takes Enter, sends no key and says what it would open", async () => {
+    const w = new World();
+    await w.init(["--dry-run", "--own-host", "me@build-box"]);
+    expect(w.output()).toMatch(/\[dry run\] Sign in to Claude on build-box\.\n.*\n.* → \(Enter\)\n/);
+    expect(w.output()).toContain("[dry run] would run `lunafold agent login claude --on me@build-box`");
+    expect(w.output()).not.toContain("Still to do");
+    expect(w.sshScripts.length + w.agentLogins.length).toBe(0);
+  });
+
+  it("the question takes an API key and nothing else, on an own server and for Fly", async () => {
+    for (const bad of [CLAUDE_TOKEN, "sk-ant-admin01-not-a-real-key-000000", "sk-ant-api03-short", "sk-ant-api03-with a space-000000"]) {
+      const w = own(new World());
+      w.prompt.on(/^Sign in to Claude on /, bad);
+      const reason = bad === CLAUDE_TOKEN ? "Anthropic does not let other programs collect or store one" : "one starts with sk-ant-api";
+      await expect(w.init()).rejects.toThrow(reason);
+      expect(w.sshScripts).toHaveLength(0);
+      const fly = freshFlyAnswers(new World());
+      fly.prompt.on(/^Paste an Anthropic API key/, bad);
+      await expect(fly.init()).rejects.toThrow(reason);
+      expect(fly.fly.apps.size).toBe(0);
+    }
+    const fly = freshFlyAnswers(new World());
+    fly.prompt.on(/^Paste an Anthropic API key/, "");
+    await expect(fly.init()).rejects.toThrow("one starts with sk-ant-api");
+  });
+});
+
 describe("no cloud machine", () => {
   it("bootstraps with provider none and touches no machine", async () => {
     const w = new World();
@@ -262,7 +495,8 @@ describe("no cloud machine", () => {
     expect(w.router.deployments.get("lunafold")?.bootstraps[0]?.machine?.provider).toBe("none");
     expect(w.fly.calls).toHaveLength(0);
     expect(w.sshScripts).toHaveLength(0);
-    expect(w.prompt.asked.some((q) => /sign in to Claude/.test(q))).toBe(false);
+    expect(w.prompt.asked.some((q) => /sign in to Claude/i.test(q))).toBe(false);
+    expect(w.agentLogins).toEqual([]);
   });
 });
 
@@ -332,7 +566,7 @@ describe("other options", () => {
   it("dev mode builds the binary from the checkout and uses --image", async () => {
     const w = new World();
     const image = `ghcr.io/hazemdawahi/lunafold-machine:dev@sha256:${"f".repeat(64)}`;
-    w.prompt.on(/Where should sessions continue/, "fly").on(/How should the cloud machine sign in/, "oauth");
+    w.prompt.on(/Where should sessions continue/, "fly");
     await w.init(["--dev", "/src/lunafold", "--image", image]);
     expect(w.goBuilds).toBe(1);
     expect(w.downloaded).toHaveLength(0);

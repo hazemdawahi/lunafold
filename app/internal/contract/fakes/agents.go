@@ -430,9 +430,14 @@ type Adapter struct {
 	FolderTrustFunc func(ctx context.Context, cwdAbs string) (contract.FolderTrust, error)
 	// Modes are the SessionMode answers by session id.
 	Modes map[string]string
+	// SignInFunc answers SignIn; nil gives the agent a login, which Auth then shows (agents.md §3.10).
+	SignInFunc func(ctx context.Context, ifNeeded bool, stdin io.Reader, stdout, stderr io.Writer) (contract.AgentAuthStatus, error)
 }
 
-var _ contract.AgentAdapter = (*Adapter)(nil)
+var (
+	_ contract.AgentAdapter = (*Adapter)(nil)
+	_ contract.AgentSignIn  = (*Adapter)(nil)
+)
 
 // NewAdapter returns a Claude-like adapter with every capability.
 func NewAdapter() *Adapter {
@@ -670,7 +675,36 @@ func (a *Adapter) Title(_ context.Context, sessionID string) (string, error) {
 }
 
 // AuthStatus returns Auth.
-func (a *Adapter) AuthStatus(context.Context) (contract.AgentAuthStatus, error) { return a.Auth, nil }
+func (a *Adapter) AuthStatus(context.Context) (contract.AgentAuthStatus, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.Auth, nil
+}
+
+// SignIn returns SignInFunc's result; without one the agent has a login of its own from then on.
+func (a *Adapter) SignIn(ctx context.Context, ifNeeded bool, stdin io.Reader, stdout, stderr io.Writer) (contract.AgentAuthStatus, error) {
+	a.mu.Lock()
+	fn := a.SignInFunc
+	a.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, ifNeeded, stdin, stdout, stderr)
+	}
+	return a.setLogin(contract.AuthSubscription, "claude.ai"), nil
+}
+
+// SignOut takes the agent's login away.
+func (a *Adapter) SignOut(context.Context, io.Reader, io.Writer, io.Writer) error {
+	a.setLogin(contract.AuthNone, "none")
+	return nil
+}
+
+// setLogin makes Auth say kind and method (race-free while the engine runs).
+func (a *Adapter) setLogin(kind contract.AuthKind, method string) contract.AgentAuthStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.Auth.Agent, a.Auth.Kind, a.Auth.Method, a.Auth.OK = a.KindValue, kind, &method, kind != contract.AuthNone
+	return a.Auth
+}
 
 // TUIResumeArgv returns claude -r <id> [prompt].
 func (a *Adapter) TUIResumeArgv(sessionID, prompt string) []string {

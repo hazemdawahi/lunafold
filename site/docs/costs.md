@@ -2,8 +2,8 @@
 
 This guide is for the public beta, coming in early 2027. Today, [try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
 
-Lunafold is free. You pay your server's provider, and Anthropic for Claude on a server. Cloudflare bills only past
-its free plan.
+Lunafold is free. You pay your server's provider. Claude there uses your Claude plan, or an API key that Anthropic bills
+by use. Cloudflare bills only past its free plan.
 
 ## Cloudflare's free plan
 
@@ -21,8 +21,8 @@ its free plan.
 
 ## The daily limit on API use
 
-By default, a server's sessions pause after $25 of API use in a day, as Claude Code reports it. A running reply ends
-first. The sessions continue at midnight UTC, or when you raise the limit.
+On a server with an API key, sessions pause after $25 of use in a day by default, as Claude Code reports it. A running
+reply ends first. The sessions continue at midnight UTC, or when you raise the limit.
 
 The web app shows today's cost. To change the limit, set **API spend** in its settings: whole dollars up to 10,000,
 or 0 for no limit.

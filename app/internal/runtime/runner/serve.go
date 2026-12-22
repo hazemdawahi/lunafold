@@ -116,10 +116,10 @@ func (r *runner) startNode(ctx context.Context) (stop context.CancelFunc, done c
 	return stop, done
 }
 
-// setUp is step 2: mirror paths, sync, the agent config and shared classes, the tool setup, the Claude version, the
-// token rotation. Sync runs under ctx until the node stops. The first config sync, the waits for the agent software
-// and the token rotation run under stop, which SIGTERM ends, so a stop never waits behind them (D-135); a runner that
-// is stopping starts no tool setup and does not rotate its token.
+// setUp is step 2: mirror paths, sync, the agent config and shared classes, the tool setup, the Claude version, the end
+// of a login that an API key replaced, the token rotation. Sync runs under ctx until the node stops. The first config
+// sync, the waits for the agent software and the token rotation run under stop, which SIGTERM ends, so a stop never
+// waits behind them (D-135); a runner that is stopping starts no tool setup and does not rotate its token.
 func (r *runner) setUp(ctx, stop context.Context) {
 	if err := makeDirs(r.layoutNow(), r.pathRoot(), r.owner()); err != nil {
 		r.log.Error("mirror paths not created", "error", logsafe.Err(err))
@@ -145,6 +145,7 @@ func (r *runner) setUp(ctx, stop context.Context) {
 	if stop.Err() != nil {
 		return
 	}
+	r.keyEndsLogin(stop)
 	r.rotateToken(stop)
 	r.n.Engine.RefreshStatus()
 }
@@ -240,6 +241,8 @@ func (r *runner) stop(cancel context.CancelFunc, nodeDone chan error, reason str
 	return nil
 }
 
+// healthLoop rewrites health.json every runnerHealthIntervalMs. A sign-in since the last time ends the state of a failed
+// one and sends device.status, so the router runs the prompt that waited (agents.md §3.10).
 func (r *runner) healthLoop(ctx context.Context) {
 	every := r.o.HealthEvery
 	if every <= 0 {
@@ -252,6 +255,11 @@ func (r *runner) healthLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C():
+			if r.signedIn() {
+				e := r.node().Engine
+				e.ClearAuthFailure()
+				e.RefreshStatus()
+			}
 			r.health.write()
 		}
 	}

@@ -7,7 +7,6 @@ import { type Ctx, persist, routerUrl } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import type { Choice, FlyLogin, SetupFly } from "../io/types.ts";
 import { rand6 } from "../lib/names.ts";
-import { CREDENTIAL_ENV } from "../lib/remote-script.ts";
 import { withRetry } from "../lib/retry.ts";
 import { fmtTime, machineImage, need, routerFor } from "./common.ts";
 
@@ -450,10 +449,10 @@ export async function flySecrets(ctx: Ctx): Promise<void> {
   if (state.machine?.provider !== "fly") return;
   const values: Record<string, string> = {};
   if (session.machineToken !== undefined) values.LUNAFOLD_MACHINE_TOKEN = session.machineToken;
-  const cred = session.agentCredential;
-  if (cred !== undefined) {
-    // The provider deletes the other credential: exactly one (D-25).
-    values[CREDENTIAL_ENV[cred.kind]] = cred.value;
+  const { apiKey } = session;
+  if (apiKey !== undefined) {
+    // The provider deletes a CLAUDE_CODE_OAUTH_TOKEN of an earlier setup: one credential at most (D-25).
+    values.ANTHROPIC_API_KEY = apiKey;
     values.LUNAFOLD_AGENT_CREDENTIAL_SET_AT = String(io.clock.now());
   }
   if (Object.keys(values).length === 0) return;
@@ -472,9 +471,9 @@ export async function flySecrets(ctx: Ctx): Promise<void> {
   await flyCall(ctx, () => fly.updateForSecrets(version, image));
   const now = io.clock.now();
   state.done.machineSecrets = now;
-  if (cred !== undefined) state.credential = { kind: cred.kind, setAt: now };
+  if (apiKey !== undefined) state.credential = { kind: "api_key", setAt: now };
   delete session.machineToken;
-  delete session.agentCredential;
+  delete session.apiKey;
   await persist(ctx);
-  io.out.success("Machine secrets set (device token and agent credential, straight into Fly).");
+  io.out.success("Machine secrets set (device token and API key, straight into Fly).");
 }

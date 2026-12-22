@@ -111,8 +111,7 @@
 the WSL file system, not under <code>/mnt/c</code>.</p>
 <h2 id="a-server">A server <a class="docs-anchor" href="#a-server" aria-label="Link to this heading">#</a></h2>
 <p>Any Linux machine with Docker works, at any provider or at home, on x86 or ARM. Choose <strong>Add machine</strong> on your phone,
-run its line on the server, then tap yes when your phone asks <strong>Is this your server?</strong> The line needs <code>curl</code>, and also
-works as the startup script of a new server.</p>
+run its line on the server, then tap yes at <strong>Is this your server?</strong> The line needs <code>curl</code>, and can be a startup script.</p>
 <p>Or add it from your computer, with your SSH keys:</p>
 <div class="docs-code">
 <div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
@@ -120,8 +119,9 @@ works as the startup script of a new server.</p>
 </code></pre>
 </div>
 <ul>
-<li><strong>Claude there</strong> needs an Anthropic API key, for now. Type it when Lunafold asks, or set it later from your computer
-with <code class="docs-wrap">lunafold agent auth set <span>--ssh</span> user@your-server</code>. It never passes through your hub.</li>
+<li><strong>Claude there</strong> uses your Claude plan. Once the server is ready, Claude&#39;s own sign-in opens in your terminal: open
+its link, sign in, and paste the code. Prefer an Anthropic API key? Paste that when Lunafold asks. After a startup
+script, or when your phone says that the sign-in ends, run <code class="docs-wrap">lunafold agent login claude <span>--on</span> user@your-server</code>.</li>
 <li><strong>Docker:</strong> the user you connect as must be able to run it, or to use <code>sudo</code> without a password. On Debian and
 Ubuntu, Lunafold offers to install it.</li>
 <li><strong>A GPU?</strong> An NVIDIA card with its driver is enough: Lunafold sets up the Container Toolkit. RunPod pods won&#39;t work.</li>

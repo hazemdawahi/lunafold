@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -254,19 +255,27 @@ func (t *Tokenizer) replacePaths(s string) string {
 	return b.String()
 }
 
+// loginToken has the form of the tokens in Claude Code's own login (sk-ant-oat01-, sk-ant-ort01-). No device knows
+// the values: Lunafold never opens that file. A real one has more than twice as many characters as this asks for.
+var loginToken = regexp.MustCompile(`sk-ant-o[ar]t[0-9]{2}-[A-Za-z0-9_-]{40,}`)
+
+// replaceSecrets replaces the device's own secrets, and what has the form of a Claude login, which no device restores.
 func (t *Tokenizer) replaceSecrets(s string) string {
 	for _, v := range t.byLength {
 		if strings.Contains(s, v) {
 			s = strings.ReplaceAll(s, v, SecretToken(v))
 		}
 	}
-	return s
+	if !strings.Contains(s, "sk-ant-o") {
+		return s
+	}
+	return loginToken.ReplaceAllStringFunc(s, SecretToken)
 }
 
 // TokenizeString is the state.md §15.2 tokenize: escape, then path prefixes.
 func (t *Tokenizer) TokenizeString(s string) string { return t.replacePaths(t.escape(s)) }
 
-// tokenizeSecretString also replaces the device's own secrets (transcripts and tool results only).
+// tokenizeSecretString also replaces secrets (transcripts and tool results only).
 func (t *Tokenizer) tokenizeSecretString(s string) string {
 	return t.replacePaths(t.replaceSecrets(t.escape(s)))
 }

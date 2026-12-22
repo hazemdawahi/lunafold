@@ -58,8 +58,9 @@ in.
 ### 2.1 Sign-in
 
 - `ways` lists what Lunafold offers, per kind of device: the agent's own sign-in command (`own_login`), run on that
-  device in the owner's terminal with the variables that the agent itself gets, or a key of the maker in one variable
-  (`api_key`). A way that is not listed is not offered. Each names the maker's page that says who may sign in like this.
+  device in the owner's terminal with the variables that the agent itself gets but no key or token among them (Claude
+  Code's on a machine: agents.md §3.10), or a key of the maker in one variable (`api_key`). A way that is not listed is
+  not offered. Each names the maker's page that says who may sign in like this.
   `note` is what the person must know first, and stands beside the way: Gemini CLI needs the key of a **paid** project,
   since people at Google may read what an unpaid one sends.
 - Lunafold never reads, stores or carries a sign-in made by `own_login`, and never copies one to another device.
@@ -89,7 +90,9 @@ in.
 - A program is asked for its version with `PATH`, home and language only. One that does not say it is not started.
 - Its version, its status and the check of §4 run for at most `agentProbeTimeoutMs`, **in a folder without a project
   above it**, and on a machine as the agent's own user, never as root. OpenCode's status runs the plugins of the folder
-  it starts in and of every folder above (run). What they print is not logged and not kept, but for the version.
+  it starts in and of every folder above (run). What they print is not logged and not kept, but for the version. A
+  caller that cannot wait gets the last answer about the sign-in and never cuts that check short, since a check can
+  renew a sign-in (D-357).
 
 ## 3. The two levels
 

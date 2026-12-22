@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -101,6 +102,47 @@ func TestDeviceStatusKeepsAMarginOverTheRoutersGap(t *testing.T) {
 	})
 	if took < minGap+500*time.Millisecond {
 		t.Fatalf("the next device.status went out %v after the one before it; the router drops one it reads sooner than %v after the last", took, minGap)
+	}
+}
+
+// agents.md §3.6: the web page lists the device's warnings and shows no code of an agent's status, so
+// agent_login_expiring goes out as both, with the date and the command. It is no reason of its own to send another
+// device.status.
+func TestDeviceStatusWarnsBeforeALoginEnds(t *testing.T) {
+	h := newHarness(t)
+	end := h.clk.Now().Add(9 * 24 * time.Hour)
+	set := func(at time.Time, ws ...contract.WarningCode) {
+		ms := at.UnixMilli()
+		h.adapter.Auth = contract.AgentAuthStatus{Agent: "claude", OK: true, LoginExpiresAt: &ms, Warnings: ws}
+	}
+	send := func() []contract.Warning {
+		t.Helper()
+		n := countType[*contract.DeviceStatusMsg](h)
+		h.e.RefreshStatus()
+		h.advanceUntil("a device.status", 100*time.Millisecond, 10*time.Second, func() bool { return countType[*contract.DeviceStatusMsg](h) > n })
+		sts := testrouter.OfType[*contract.DeviceStatusMsg](h.r)
+		return sts[len(sts)-1].Status.Warnings
+	}
+	statusQuiet(h)
+	set(end)
+	if ws := send(); len(ws) != 0 {
+		t.Fatalf("warnings %+v before the adapter warns", ws)
+	}
+	for _, c := range []struct {
+		at   time.Time
+		says string
+	}{{end, " ends on " + end.UTC().Format("Jan 2, 2006") + " at the latest. "}, {end.AddDate(0, -1, 0), " ended on " + end.UTC().AddDate(0, -1, 0).Format("Jan 2, 2006") + ". "}} {
+		statusQuiet(h)
+		set(c.at, contract.WarnAgentLoginExpiring)
+		ws := send()
+		if len(ws) != 1 || ws[0].Code != contract.WarnAgentLoginExpiring || ws[0].Details["agent"] != "claude" || ws[0].Details["loginExpiresAt"] != c.at.UnixMilli() ||
+			!strings.Contains(ws[0].Message, c.says) || !strings.HasSuffix(ws[0].Message, ": lunafold agent login claude --on <server>") {
+			t.Fatalf("warnings %+v, want one that says %q", ws, c.says)
+		}
+	}
+	statusQuiet(h)
+	if h.e.warningsUnsent() {
+		t.Fatal("the warning counts as one that was not sent")
 	}
 }
 

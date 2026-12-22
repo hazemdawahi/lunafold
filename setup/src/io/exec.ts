@@ -3,19 +3,24 @@ import { accessSync, constants } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { Exec, ExecOptions, ExecResult } from "./types.ts";
 
+/** Credentials that none of the programs setup starts needs (D-359); wrangler gets its token through its own list. */
+const WITHHELD = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "CLOUDFLARE_API_TOKEN"];
+
+/** The environment of a program setup starts: setup's own without those credentials. */
+export function childEnv(baseEnv: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(baseEnv)) if (v !== undefined && !WITHHELD.includes(k)) env[k] = v;
+  return env;
+}
+
 export function nodeExec(baseEnv: Readonly<Record<string, string | undefined>>): Exec {
-  const defaultEnv = (): Record<string, string> => {
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(baseEnv)) if (v !== undefined) env[k] = v;
-    return env;
-  };
   return {
     run(cmd: string, args: readonly string[], opts: ExecOptions = {}): Promise<ExecResult> {
       return new Promise((resolve) => {
         const stdinMode = opts.stdin !== undefined ? "pipe" : opts.inherit ? "inherit" : "ignore";
         const outMode = opts.inherit ? "inherit" : "pipe";
         const child = spawn(cmd, [...args], {
-          env: opts.env ?? defaultEnv(),
+          env: opts.env ?? childEnv(baseEnv),
           cwd: opts.cwd,
           stdio: [stdinMode, outMode, outMode],
         });

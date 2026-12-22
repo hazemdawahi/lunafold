@@ -259,8 +259,9 @@ Deploy: `wrangler deploy --config <file> --secrets-file <temp JSON>`; upgrades a
 ## 5. Cloud machine environment
 
 Defined in machine.md §1.4 (names, types, required, secret or not). Summary of names: `LUNAFOLD_ROUTER_URL`,
-`LUNAFOLD_MACHINE_TOKEN` (secret) or `LUNAFOLD_ENROLL_CODE`, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` (secret,
-exactly one), `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PROVIDER`, `LUNAFOLD_IDLE_EXIT`, `LUNAFOLD_DATA`,
+`LUNAFOLD_MACHINE_TOKEN` (secret) or `LUNAFOLD_ENROLL_CODE`, `ANTHROPIC_API_KEY` (secret, optional: without it Claude
+Code signs in by itself, agents.md §3.10; `CLAUDE_CODE_OAUTH_TOKEN` only on a machine from before D-355),
+`LUNAFOLD_AGENT_CREDENTIAL_SET_AT`, `LUNAFOLD_PROVIDER`, `LUNAFOLD_IDLE_EXIT`, `LUNAFOLD_DATA`,
 `LUNAFOLD_PATH_MODE`, `LUNAFOLD_LOG_LEVEL`, and for tests only `LUNAFOLD_ACP_AGENT_COMMAND` (IM-16).
 
 ## 6. Deployment settings (router, owner-editable)
@@ -323,8 +324,8 @@ until the owner has seen what goes:
 | Worker secrets/vars | Cloudflare | §4. |
 | Bootstrap result | router | `deploymentId`, laptop device + token, machine device + token or enrollment code, admin token, the first space. |
 | Fly app `lunafold-<rand6>`, machine `lunafold-runner`, volume `lunafold_data` (`flyVolumeSizeGb`) | Fly | machine.md §3; machine created with `skip_launch: true`, then started once per deployed image after its secrets (D-110). |
-| Fly app secrets | Fly | `LUNAFOLD_MACHINE_TOKEN`, exactly one agent credential, `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. |
-| Own machine: container `lunafold-machine` | owner's Linux host | machine.md §6. |
+| Fly app secrets | Fly | `LUNAFOLD_MACHINE_TOKEN`, `ANTHROPIC_API_KEY`, `LUNAFOLD_AGENT_CREDENTIAL_SET_AT`. |
+| Own machine: container `lunafold-machine`, volumes `lunafold-data`, `lunafold-home` and `lunafold-users` | owner's Linux host | machine.md §6. |
 | `~/.lunafold/config.json` | laptop | §1. |
 | ACP adapter `~/.lunafold/agents/claude-agent-acp/<claudeAgentAcpVersion>/` | laptop | agents.md §2.1 (D-111); about 80 MB. |
 | Keychain items (Mac), `~/.lunafold/secrets/device-token` (Linux) | laptop | §2. |
@@ -554,6 +555,10 @@ the same on both plans.
 | auth | `appPasswordTouchIntervalMs` | 3600000 | | L | B1 | an app password's `lastUsedAt` is written at most once per this interval; nothing caches app passwords, so a revocation takes effect at once (auth.md §7) |
 | auth | `cliPollIntervalMs` | 2000 | | L | A3, C2 | the CLI and setup poll for an owner's approval at this interval: admin-token requests (auth.md §4.1), a new passkey after a setup link (auth.md §3) |
 | auth | `agentTokenWarnAfterDays` | 335 | | L | B1, B2 | setup-token lasts one year |
+| auth | `agentLoginWaitMs` | 900000 | | L | A2 | an agent's own sign-in on a machine, from when its screen opens (agents.md §3.10) |
+| auth | `agentLoginWarnBeforeDays` | 10 | | L | A2 | warning `agent_login_expiring` this long before a login's latest end date (agents.md §3.6); Claude Code warns at the same distance |
+| auth | `agentAuthCheckIntervalMs` | 3600000 | | L | A2 | a machine asks `claude auth status` again after this, or when the login or `claude` changed (agents.md §3.6) |
+| auth | `agentAuthCheckTimeoutMs` | 60000 | | L | A2 | then such a check is given up, on every device; its caller never cuts it short (agents.md §3.6) |
 | limits | `awaitingInputMaxS` | 3600 | | S | B1, A3 | then `paused(input_timeout)` (modes.md §11) |
 | limits | `turnMaxDurationS` | 14400 | | S | A3 | cloud turns only |
 | limits | `machineDailyRunMaxS` | 43200 | | S | B1 | then `paused(budget_exceeded)` |
@@ -576,7 +581,7 @@ the same on both plans.
 | agents | `agentScanMs` | 60000 | | L | A3 | a laptop looks for the programs of the agent profiles at most this often (agent-profiles.md §2) |
 | agents | `ownAgentsMax` | 16 | | L | A3 | files of agents the person added that count, in the order of their names (agent-profiles.md §8) |
 | agents | `ownAgentFileMaxBytes` | 16384 | | L | A3 | the size of one such file; a larger one counts as wrong (agent-profiles.md §8) |
-| agents | `agentProbeTimeoutMs` | 30000 | | L | A2, A3 | how long a device waits for one short command of an agent's own (its version, its sign-in status, the check of the settings); then it ends the command and what it started (agent-profiles.md §2.2) |
+| agents | `agentProbeTimeoutMs` | 30000 | | L | A2, A3 | how long a device waits for one short command of an agent's own (its version, its sign-in status, the check of the settings); then it ends the command and what it started (agent-profiles.md §2.2). `claude auth status` has a limit of its own, `agentAuthCheckTimeoutMs` |
 | agents | `handoverWholeMaxBytes` | 131072 | | L | A2 | a conversation whose text is at most this long is handed over whole, a longer one as a digest (agent-profiles.md §7) |
 | agents | `handoverRecentMaxBytes` | 49152 | | L | A2 | the latest part of a digest; one message there takes at most about half (agent-profiles.md §7) |
 | agents | `handoverPromptsMaxBytes` | 16384 | | L | A2 | the user's earlier messages in a digest, the first at most half; also its summary, and its plan (agent-profiles.md §7) |

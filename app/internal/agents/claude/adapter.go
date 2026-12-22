@@ -77,11 +77,14 @@ type Adapter struct {
 	// projects are the folders Claude trusts here, of the global config whose size and time are projectsStamp.
 	projects      map[string]bool
 	projectsStamp string
+	// auth is the last check of claude's sign-in that got an answer, authRun the one that runs now (AuthStatus).
+	auth, authRun *authCheck
 }
 
 var (
 	_ contract.AgentAdapter    = (*Adapter)(nil)
 	_ contract.ToolSetup       = (*Adapter)(nil)
+	_ contract.AgentSignIn     = (*Adapter)(nil)
 	_ contract.NewAgentAdapter = NewAdapter
 	// the optional capabilities AgentStateSync uses
 	_ agentstate.Placer           = (*Adapter)(nil)

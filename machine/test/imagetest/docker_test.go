@@ -3,7 +3,8 @@
 //   - LUNAFOLD_TEST_IMAGE names the image; without it every test that needs the image is skipped;
 //   - LUNAFOLD_TEST_TOOLS is a directory with linux builds, for the image's architecture, of machine/test/probe
 //     (probe) and app/cmd/fake-acp-agent (fake-acp-agent), mounted read-only at /opt/lunafold-test; it also holds
-//     lunafold-next, the runner of the own-server test's second release;
+//     lunafold-next, the runner of the own-server test's second release, and lunafold-computer, that test's lunafold
+//     for the computer it runs on;
 //   - LUNAFOLD_TEST_PREFIX starts every Docker name the tests create (default lunafold-c1-);
 //   - LUNAFOLD_TEST_ROUTER_PORT is the router's port (default 18960; its inspector uses the next one).
 //
@@ -147,22 +148,23 @@ type runOpts struct {
 
 // claudeStandIn writes a stand-in for the claude CLI, which the image does not carry (DECISIONS.md D-110): with the
 // fake ACP agent nothing installs Claude Code, yet the runner asks claude for its version and auth status (agents.md
-// §3.6). Like E2E's (e2e/src/stubs.ts) it answers only those, so the real Claude Code never runs.
+// §3.6), and `lunafold agent login` runs its sign-in (§3.10). It answers only those (`claude auth` is
+// e2e/src/fake-claude-auth.sh), so the real Claude Code never runs.
 func claudeStandIn(t *testing.T) string {
 	t.Helper()
+	auth, err := os.ReadFile(filepath.Join(machineDir, "..", "e2e", "src", "fake-claude-auth.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := filepath.Join(t.TempDir(), "claude")
-	script := strings.ReplaceAll(`#!/bin/sh
-# Lunafold image tests: stand-in for the claude CLI (never the real one).
+	script := "#!/bin/sh\n# Lunafold image tests: stand-in for the claude CLI (never the real one).\n" + string(auth) + `
 case "$1" in
-  --version|-v) echo "VERSION (Claude Code)"; exit 0 ;;
-  auth) if [ "$2" = status ]; then
-      if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then m=oauth_token; elif [ -n "$ANTHROPIC_API_KEY" ]; then m=api_key; else m=claude.ai; fi
-      printf '{"loggedIn":true,"authMethod":"%s","apiProvider":"firstParty"}\n' "$m"; exit 0
-    fi ;;
+  --version|-v) echo "` + pinnedNpm(t, "claude-code", "@anthropic-ai/claude-code") + ` (Claude Code)"; exit 0 ;;
+  auth) shift; fake_claude_auth "$@"; exit ;;
 esac
 echo "lunafold image test: the claude stand-in refuses: $*" >&2
 exit 3
-`, "VERSION", pinnedNpm(t, "claude-code", "@anthropic-ai/claude-code"))
+`
 	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -364,22 +366,37 @@ type sessionSummary struct {
 // created it on the machine.
 func startSession(t *testing.T, r *routerfixture.Router, prompt string) string {
 	t.Helper()
+	return waitCreated(t, r, requestSession(t, r, prompt))
+}
+
+type sessionRequest struct {
+	RequestID    string  `json:"requestId"`
+	State        string  `json:"state"`
+	PausedReason *string `json:"pausedReason"`
+	SessionID    *string `json:"sessionId"`
+	Error        *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// requestSession asks for a session in Cloud mode from the phone and returns the id of the request.
+func requestSession(t *testing.T, r *routerfixture.Router, prompt string) string {
+	t.Helper()
 	if err := r.Call("setMode", map[string]any{"mode": "cloud"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	var req struct {
-		RequestID string  `json:"requestId"`
-		State     string  `json:"state"`
-		SessionID *string `json:"sessionId"`
-		Error     *struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
+	var req sessionRequest
 	if err := r.Call("createSession", map[string]any{"prompt": prompt}, &req); err != nil {
 		t.Fatal(err)
 	}
-	id := req.RequestID
+	return req.RequestID
+}
+
+// waitCreated waits until the router created the session of a request on the machine, and returns the session's id.
+func waitCreated(t *testing.T, r *routerfixture.Router, id string) string {
+	t.Helper()
+	var req sessionRequest
 	poll(t, "the session request "+id, 90*time.Second, func() (bool, error) {
 		if err := r.Call("sessionRequest", map[string]any{"requestId": id}, &req); err != nil {
 			return false, err

@@ -50,7 +50,8 @@ file in the web app. Pass on today's rules, such as committing on one machine at
 Every other command changes something. [Commands](https://lunafold-snowy.vercel.app/docs/cli.md) lists them, and [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md) has
 the ones that work only today. Explain it, and run it once the person agrees. Leave these to the person:
 `lunafold sync confirm`, `lunafold review accept`, `lunafold devices revoke`, setup with `--recover` and uninstall
-with `--purge`. For `lunafold agent auth set`, the person types the key.
+with `--purge`. With `lunafold agent login claude` the person signs in, and with `lunafold agent auth set` they type
+the key.
 
 ## Never
 
@@ -212,7 +213,7 @@ Not here yet: projects, more machines, picking one per session, parallel session
 - **Your Mac:** macOS 13 or later, Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.
 - **Cloudflare:** an account with R2 turned on, which can need a card. You also need your phone.
 - **A server, if you want one:** Linux with Docker that your SSH user can run, or `sudo` without a password, and an
-  Anthropic API key. It can't use a GPU yet. It runs an older image, untested with your build and on any real server.
+  Anthropic API key. It can't use your Claude plan or a GPU yet. It's untested with your build and on any real server.
 
 ## Build and set up
 
@@ -235,10 +236,10 @@ your Mac sleeps:
 node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 ```
 
-- `<ref>` is `image.reference` in `release-digests.json`, from the newest GitHub release.
+- `<ref>` is the older server image: `image.reference` in `release-digests.json`, from the newest GitHub release.
 - No SSH to the server? Use `--own-one-liner` instead of `--own-host user@host`, and follow the steps it prints.
-- For the server's sign-in, choose "With an Anthropic API key". Then scan the QR code with your phone.
-- If setup stops, run the same command again. Then, in a new terminal, run `lunafold doctor` to check it all.
+- For the server's sign-in, paste an Anthropic API key, or later run `lunafold agent auth set --ssh user@host --now`.
+- Scan the QR code with your phone. If setup stops, run its command again. Last, run `lunafold doctor` in a new terminal.
 
 ## How it works today
 
@@ -248,7 +249,7 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 - `lunafold mode laptop` keeps sessions on your Mac, `lunafold mode cloud` on your server. The web app can switch too.
 - A session unused for 14 days moves only while your Mac is online.
 - On your server, ask Claude to install what the project needs, such as `node_modules/`. It can't install system packages.
-- Before you update Lunafold on the server, check in the web app that its files arrived: the update loses the rest.
+- Did an older build set up your server? Its next update loses files that aren't in the web app yet: look there first.
 - Commit on one machine at a time. Delete a folder only while no other machine changes files in it.
 - Check a file in the web app before you rely on it: `lunafold status` can say `idle` while files still move.
 - If Lunafold can't read a subfolder, its scans fail while status still says `idle`. Move that subfolder out.
@@ -290,8 +291,7 @@ the WSL file system, not under `/mnt/c`.
 ## A server
 
 Any Linux machine with Docker works, at any provider or at home, on x86 or ARM. Choose **Add machine** on your phone,
-run its line on the server, then tap yes when your phone asks **Is this your server?** The line needs `curl`, and also
-works as the startup script of a new server.
+run its line on the server, then tap yes at **Is this your server?** The line needs `curl`, and can be a startup script.
 
 Or add it from your computer, with your SSH keys:
 
@@ -299,8 +299,9 @@ Or add it from your computer, with your SSH keys:
 lunafold add user@your-server
 ```
 
-- **Claude there** needs an Anthropic API key, for now. Type it when Lunafold asks, or set it later from your computer
-  with `lunafold agent auth set --ssh user@your-server`. It never passes through your hub.
+- **Claude there** uses your Claude plan. Once the server is ready, Claude's own sign-in opens in your terminal: open
+  its link, sign in, and paste the code. Prefer an Anthropic API key? Paste that when Lunafold asks. After a startup
+  script, or when your phone says that the sign-in ends, run `lunafold agent login claude --on user@your-server`.
 - **Docker:** the user you connect as must be able to run it, or to use `sudo` without a password. On Debian and
   Ubuntu, Lunafold offers to install it.
 - **A GPU?** An NVIDIA card with its driver is enough: Lunafold sets up the Container Toolkit. RunPod pods won't work.
@@ -543,11 +544,12 @@ A new computer joins only once you approve it on your phone.
 - Claude can install what a project needs, in an area of its own. Lunafold's token stays out of its reach. Lunafold asks
   you once per server, because its container then runs with fewer of Docker's protections.
 - Your allowed commands and hooks are copied from your computer. A command you remove there stays allowed on the server.
-- Claude's API key stays in plain text in `~/.lunafold/machine.env`, and never passes through your hub. Anyone who
-  can run Docker there can read it, and so can Claude. Connect only a server you trust.
+- Claude signs in there itself, with your Claude plan. Lunafold never sees, stores or copies that login. An API key, if
+  you choose one, stays in plain text in `~/.lunafold/machine.env`, and never passes through your hub.
+- The programs Claude runs there can read that login or key. So can the server's first user, and anyone who can run
+  Docker there. Connect only a server you trust. Your claude.ai connectors stay off on it.
 - Every program there can read the project secrets you approved for that server. Your hub can't.
-- Some files can run code or steer the agent, such as `.mcp.json`. A change Claude makes to one there waits for
-  `lunafold review` on your computer.
+- A change to a file that runs code or steers Claude, such as `.mcp.json`, waits for `lunafold review` on your computer.
 
 ## Know the risks
 
@@ -556,22 +558,22 @@ A new computer joins only once you approve it on your phone.
   computer. It asks again when one is new or changed. It compares the commands, not the scripts they start.
 - Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both.
 - A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's
-  maker, such as Apple or Google, delivers it and can't read it.
-- A browser keeps ringing after its sign-in ends. To stop it, remove it in the web app's settings.
+  maker delivers it and can't read it. A browser keeps ringing after its sign-in ends: remove it in the app's settings.
 - Any program that runs as you can read your computer's token.
 - There's no outside audit yet. The rules are in [`contracts/auth.md`](https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md).
 
 ## Lost a machine or your phone
 
-Revoke a lost machine in the web app, under **Devices**. Or do it in a terminal, and approve with the link it prints:
+Revoke a lost machine in the web app, under **Devices**. Or in a terminal, and approve with the link that it prints:
 
 ```sh
-# find its id, then end its access
 lunafold devices
 lunafold devices revoke <deviceId>
 ```
 
-For a lost phone, delete its passkey in the web app, under **Passkeys**. That ends its notifications too.
+For a lost server, sign Claude out too: on claude.ai, under **Settings**, **Account**, **Where you're logged in**, log
+out its **Claude Code** entry. Not there? Delete it under **Settings**, **Claude Code**. Delete its API key, if any, in
+Anthropic's Console. For a lost phone, delete its passkey in the web app, under **Passkeys**: its notifications end too.
 
 Can't sign in anywhere? Run `npx lunafold init --recover`. It asks you to sign in to Cloudflare, then signs out every
 machine, browser and file app. Your files stay.
@@ -588,8 +590,8 @@ Address: https://lunafold-snowy.vercel.app/docs/costs.md
 
 This guide is for the public beta, coming in early 2027. Today, [try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
 
-Lunafold is free. You pay your server's provider, and Anthropic for Claude on a server. Cloudflare bills only past
-its free plan.
+Lunafold is free. You pay your server's provider. Claude there uses your Claude plan, or an API key that Anthropic bills
+by use. Cloudflare bills only past its free plan.
 
 ## Cloudflare's free plan
 
@@ -607,8 +609,8 @@ its free plan.
 
 ## The daily limit on API use
 
-By default, a server's sessions pause after $25 of API use in a day, as Claude Code reports it. A running reply ends
-first. The sessions continue at midnight UTC, or when you raise the limit.
+On a server with an API key, sessions pause after $25 of use in a day by default, as Claude Code reports it. A running
+reply ends first. The sessions continue at midnight UTC, or when you raise the limit.
 
 The web app shows today's cost. To change the limit, set **API spend** in its settings: whole dollars up to 10,000,
 or 0 for no limit.
@@ -645,10 +647,13 @@ The web app says why. Fix the cause, then tap **Retry**.
 | The web app says | Do this |
 | --- | --- |
 | "Your own machine is not connected." | Check your server, as below |
-| "The runner has no Claude credential." or "Claude rejected the credential." | Run `lunafold agent auth set --ssh user@host --now` |
+| "Claude is not signed in" or "Claude could not sign in" on this session's machine | For a server, run `lunafold agent login claude --on user@host` on your computer. On a computer, run `claude` there |
+| "Anthropic refused the API key on this session's machine." | Run `lunafold agent auth set --ssh user@host --now` on your computer, and paste a new key |
 | "Today's cloud budget is used up" | Wait until midnight UTC, or raise **API spend** in the web app's settings |
 | "The folder is too large for the cloud machine's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |
 | "Trust what is new in my-app?", with your folder's name | Read what it lists, then tap **Trust with passkey** |
+
+No SSH to your server? Sign Claude in on the server itself: `docker exec -it lunafold-machine lunafold agent login claude`.
 
 To check your server, run `lunafold machine` on your computer. If it's offline, look on the server, with `sudo` if
 needed:
@@ -715,7 +720,8 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | `lunafold machines` | Lists your machines with their CPU, memory, disk, GPU and state |
 | `lunafold machine` | Your server's state, its Claude Code version and today's API cost |
 | `lunafold ports` | Lists a server's listening ports. `lunafold ports open 3000` opens one at `localhost:3000` |
-| `lunafold agent auth set --ssh user@host` | Asks for Claude's API key and writes it to your server. `--now` restarts its container |
+| `lunafold agent login claude --on user@host` | Signs Claude in on your server with your Claude plan, for the first time or again. You finish it on Claude's page |
+| `lunafold agent auth set --ssh user@host --now` | Asks for an Anthropic API key for your server, and restarts its container. Without `--now`, the key counts from the next update |
 | `lunafold devices` | Your machines, with their ids and whether each is online |
 | `lunafold devices revoke <deviceId>` | Ends a machine's access. It prints a link: approve it there |
 
@@ -735,9 +741,12 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 For a script, add `--json` to `status`, `sessions`, `doctor`, `machine` or `version`. Exit codes: 0 when it works,
 1 when it fails, 2 on wrong usage. `lunafold claude` passes on Claude Code's own exit code.
 
-`lunafold daemon stop`, then `lunafold daemon start`, restarts Lunafold on this computer. On a server,
-`lunafold runner health` checks its container. `lunafold hooks install` puts Lunafold's Claude Code hooks back, and
-`lunafold hooks uninstall` takes them out. Setup's own commands are on [Set up](https://lunafold-snowy.vercel.app/docs/setup.md).
+`lunafold daemon stop`, then `lunafold daemon start`, restarts Lunafold on this computer. `lunafold hooks install` puts
+Lunafold's Claude Code hooks back, and `lunafold hooks uninstall` takes them out. Setup's own commands are on
+[Set up](https://lunafold-snowy.vercel.app/docs/setup.md).
+
+Two commands run on a server itself, after `docker exec -it lunafold-machine`: `lunafold runner health` checks its
+container, and `lunafold agent login claude` signs Claude in.
 
 ## Next
 

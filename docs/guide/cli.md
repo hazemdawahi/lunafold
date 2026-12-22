@@ -22,7 +22,8 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | `lunafold machines` | Lists your machines with their CPU, memory, disk, GPU and state |
 | `lunafold machine` | Your server's state, its Claude Code version and today's API cost |
 | `lunafold ports` | Lists a server's listening ports. `lunafold ports open 3000` opens one at `localhost:3000` |
-| `lunafold agent auth set --ssh user@host` | Asks for Claude's API key and writes it to your server. `--now` restarts its container |
+| `lunafold agent login claude --on user@host` | Signs Claude in on your server with your Claude plan, for the first time or again. You finish it on Claude's page |
+| `lunafold agent auth set --ssh user@host --now` | Asks for an Anthropic API key for your server, and restarts its container. Without `--now`, the key counts from the next update |
 | `lunafold devices` | Your machines, with their ids and whether each is online |
 | `lunafold devices revoke <deviceId>` | Ends a machine's access. It prints a link: approve it there |
 
@@ -42,9 +43,12 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 For a script, add `--json` to `status`, `sessions`, `doctor`, `machine` or `version`. Exit codes: 0 when it works,
 1 when it fails, 2 on wrong usage. `lunafold claude` passes on Claude Code's own exit code.
 
-`lunafold daemon stop`, then `lunafold daemon start`, restarts Lunafold on this computer. On a server,
-`lunafold runner health` checks its container. `lunafold hooks install` puts Lunafold's Claude Code hooks back, and
-`lunafold hooks uninstall` takes them out. Setup's own commands are on [Set up](setup.md).
+`lunafold daemon stop`, then `lunafold daemon start`, restarts Lunafold on this computer. `lunafold hooks install` puts
+Lunafold's Claude Code hooks back, and `lunafold hooks uninstall` takes them out. Setup's own commands are on
+[Set up](setup.md).
+
+Two commands run on a server itself, after `docker exec -it lunafold-machine`: `lunafold runner health` checks its
+container, and `lunafold agent login claude` signs Claude in.
 
 ## Next
 

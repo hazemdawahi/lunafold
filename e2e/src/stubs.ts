@@ -1,11 +1,17 @@
-// Stand-ins on the instances' PATH. `claude` answers only `--version` and `auth status` (the binaries probe them;
-// sessions run the fake ACP agent), so the real Claude Code never runs. `npm` always fails: E2E never installs agent
-// tools or Claude Code versions (machine.md §1.7, agents.md §5). Every call is logged, so tests can prove it.
+// Stand-ins on the instances' PATH. `claude` answers only `--version` and `auth` (fake-claude-auth.sh: the binaries ask
+// for its status, and `lunafold agent login` runs its sign-in; sessions run the fake ACP agent), so the real Claude Code
+// never runs. `npm` always fails: E2E never installs agent tools or Claude Code versions (machine.md §1.7, agents.md
+// §5). Every call is logged, so tests can prove it.
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { E2E_ROOT } from "./paths.ts";
 
 /** Reported by the stand-in claude on both instances, so the runner's version alignment has nothing to install. */
 export const STUB_CLAUDE_VERSION = "2.1.347";
+
+/** The code its `auth login` takes, and what the file of the login it then makes holds (fake-claude-auth.sh). */
+export const FAKE_CODE = "fake-code";
+export const FAKE_LOGIN = "login-of-the-claude-stand-in";
 
 /**
  * Set to the `lunafold` binary in the environment of `lunafold claude` only: the stand-in then plays the claude TUI.
@@ -48,13 +54,11 @@ export function writeStubs(dir: string): Stubs {
     [
       "#!/bin/sh",
       "# Lunafold E2E stand-in for the claude CLI (never the real one).",
+      readFileSync(join(E2E_ROOT, "src", "fake-claude-auth.sh"), "utf8"),
       log("claude"),
       'case "$1" in',
       `  --version|-v) echo "${STUB_CLAUDE_VERSION} (Claude Code)"; exit 0 ;;`,
-      '  auth) if [ "$2" = status ]; then',
-      '      if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then m=oauth_token; elif [ -n "$ANTHROPIC_API_KEY" ]; then m=api_key; else m=claude.ai; fi',
-      '      printf \'{"loggedIn":true,"authMethod":"%s","apiProvider":"firstParty"}\\n\' "$m"; exit 0',
-      "    fi ;;",
+      '  auth) shift; fake_claude_auth "$@"; exit ;;',
       "esac",
       `if [ -n "$${FAKE_TUI_ENV}" ]; then`,
       '  sid=""; prev=""',

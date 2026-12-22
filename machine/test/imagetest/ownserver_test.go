@@ -29,19 +29,31 @@ const (
 	hintSSHFailed  = "Fix the problem shown above and re-run setup; it continues from here."
 	msgSSHConnect  = "Could not connect to %s over SSH (ssh exit 255)."
 	hintSSHConnect = "ssh's own message is above. Check that `ssh %s true` works from this Mac, then re-run setup."
-	msgRunThis     = "Run this on your Linux machine (install.sh asks for the Claude credential there):"
+	msgRunThis     = "Run this on your Linux machine (it asks there how Claude signs in):"
 	msgPressEnter  = "Press Enter after the command has finished on the machine."
+	msgPastedToken = "serverbox still uses the Claude token you pasted. Sign in to Claude there now, with your plan? (Y/n)"
 	// deploy/install.sh
 	msgStarting     = "Lunafold machine lunafold-machine is starting; it appears in Lunafold once it has enrolled. Logs: docker logs -f lunafold-machine"
 	msgStartingSudo = "Lunafold machine lunafold-machine is starting; it appears in Lunafold once it has enrolled. Logs: sudo docker logs -f lunafold-machine"
-	msgDockerGroup  = "Note: anyone in the docker group on this host can read its credentials (docker inspect)."
 	msgSudo         = "install.sh: %[1]s may not use Docker directly, so install.sh runs docker with sudo; it does not add %[1]s to the docker group, which would make %[1]s root on this host"
 	msgNoDocker     = "install.sh: Docker is not installed (https://docs.docker.com/engine/install/)"
-	msgCredential   = "Claude Code OAuth token (from claude setup-token) or Anthropic API key: "
-	msgChecksum     = "install.sh: checksum mismatch"
+	msgSignIn       = "Or paste an Anthropic API key (it stays hidden): "
+	// What the question says to a claude setup-token token, and the question again.
+	msgNoToken = "  that is a token from claude setup-token, and Anthropic does not let other programs collect or store one; an API key starts with sk-ant-api\r\n" +
+		"Sign in to Claude on this server.\r\nPress Enter to use your Claude plan: Claude's own sign-in opens at the end.\r\n" + msgSignIn
+	msgChecksum = "install.sh: checksum mismatch"
+	// e2e/src/fake-claude-auth.sh, the stand-in's `claude auth login`, and the code it takes
+	msgPasteCode = "Paste code here if prompted > "
+	fakeCode     = "fake-code"
+	fakeLogin    = "login-of-the-claude-stand-in" // in the login file
+	// app/internal/runtime/cli/agentlogin.go, with the end date of the stand-in's login
+	msgSignedIn = "Signed in to Claude on %s with your plan, until Dec 31, 2099 at the latest."
+	msgKeyInUse = "Claude uses your API key on %s, so it needs no sign-in there."
+	msgPlanWay  = "To use your Claude plan instead, run lunafold agent login claude --on %s"
 	// setup/src/steps/uninstall.ts
+	uninstallLogout = "docker exec lunafold-machine lunafold agent logout claude"
 	uninstallDown   = "docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down"
-	uninstallDelete = "docker volume rm lunafold-data && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml"
+	uninstallDelete = "docker volume rm -f lunafold-data lunafold-home lunafold-users && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml"
 )
 
 // Known faults of the product that this test pins as today's behaviour, most serious first. A step whose name ends in
@@ -61,8 +73,11 @@ const (
 const knownFaults = "K4 no Docker gets a link and no offer, K5 a failed pull leaves the installer's files, K6 uninstall leaves the images, " +
 	"the directory and the device (see the top of ownserver_test.go)"
 
-// The answers to setup's two questions about Claude's sign-in: the second choice, an API key, then the key.
-const answerAPIKey = "2\n" + fakeAPIKey + "\n"
+// The answers to setup's question about Claude's sign-in: an API key, or Enter for the owner's Claude plan (D-355).
+const (
+	answerAPIKey = fakeAPIKey + "\n"
+	answerPlan   = "\n"
+)
 
 // The primary laptop's paths: with them the machine mirrors the laptop's folders (machine.md §1.3), which is what a
 // machine installed by setup does, since setup sets no path mode.
@@ -71,13 +86,14 @@ const (
 	laptopSpace = "/Users/alice/Demo"
 )
 
-// TestOwnServerLatePaths is the order of a first `npx lunafold init` (setup/src/steps/init.ts): the machine is
-// installed, and enrolls, before the laptop's daemon has said hello for the first time. Its first welcome carries no
-// laptop paths, so it works in /work/<space>; it learns the paths at its next connection (stream.md §4.1) and moves to
-// the laptop's folder (K1, D-337): the runner releases the session it holds there, commits what is left in the old
-// folder and starts file sync on the new one. That session and an earlier one whose lease had gone back go on in the
-// new folder, and a new one starts there; their files reach the router, the space's earlier files are in the new
-// folder, and nothing more lands in the old one.
+// TestOwnServerLatePaths is a server that is installed, and enrolls, before the laptop's daemon has said hello for the
+// first time. `init` starts the daemon first (setup/src/steps/init.ts, D-356), as it did not before; still the server
+// can be the faster one. Its first welcome carries no laptop paths, so it works in /work/<space>; it learns the paths at
+// its next connection (stream.md §4.1) and moves to the laptop's folder (K1, D-337): the runner releases the session it
+// holds there, commits what is left in the old folder and starts file sync on the new one. That session and an earlier
+// one whose lease had gone back go on in the new folder, and a new one starts there; their files reach the router, the
+// space's earlier files are in the new folder, and nothing more lands in the old one. The agents' home stays where the
+// owner has signed in to Claude, also at the runner's next start and in the container of the next release (D-356).
 //
 // It runs with TestOwnServer (LUNAFOLD_TEST_OWN_SERVER=1), and before it, because it needs a router that no laptop
 // has said hello to (the test router is one per test binary); LUNAFOLD_TEST_OWN_SERVER=late-paths runs it alone.
@@ -87,8 +103,12 @@ func TestOwnServerLatePaths(t *testing.T) {
 	}
 	w := newServerWorld(t)
 	first := w.pack(t, firstVersion, w.publish(t, firstVersion, ""))
-	res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), answerAPIKey, "init", "--machine", "own", "--own-host", "owner@"+serverAlias)
-	wantOK(t, res, msgWaiting, msgInstalled)
+	next := w.pack(t, nextVersion, w.publish(t, nextVersion, nextRunner(t)))
+	mac := w.newComputer(t)
+	setup := w.startSetup(t, mac, first, w.enrollmentCode(t), "init", "--machine", "own", "--own-host", "owner@"+serverAlias)
+	setup.typeText(answerPlan)
+	setup.signIn()
+	wantOK(t, setup.finish(t), msgWaiting, msgInstalled, fmt.Sprintf(msgSignedIn, serverAlias))
 	w.waitOnline(t)
 	if got := w.runnerFile(t, "cat /data/state/welcome.json"); !strings.Contains(got, `"laptopPaths":null`) {
 		// Not a skip: a test that sent a laptop's hello first would hide this test for good.
@@ -165,6 +185,40 @@ func TestOwnServerLatePaths(t *testing.T) {
 	if !strings.Contains(logs, `"msg":"file sync moved to the new paths"`) || strings.Contains(logs, "file sync did not restart") {
 		t.Errorf("the runner's log does not say that file sync moved:\n%s", lastLines(logs, 40))
 	}
+
+	// The runner starts again and now knows the laptop's home from the start. Its agents stay in the one with the login:
+	// the session runs, and nobody has to sign in again.
+	w.restartMachine(t)
+	if got := w.agentHome(t); got != "/home/luna" {
+		t.Errorf("after a restart the agents' home is %q, want /home/luna, where the owner signed in to Claude", got)
+	}
+	waitTurnDone(t, w.r, startSession(t, w.r, "fake:write late-paths/six.md six\nfake:echo done"))
+	waitRouterFile(t, w.r, "late-paths/six.md")
+	if env := w.agentEnv(t); env["HOME"] != "/home/luna" {
+		t.Errorf("after a restart the agent's HOME is %q", env["HOME"])
+	}
+	if got := w.runnerFile(t, "sh -c 'ls "+laptopSpace+"/late-paths/six.md; ls -A "+laptopHome+"/.claude/.credentials.json 2> /dev/null || echo no login there'"); got != laptopSpace+"/late-paths/six.md\nno login there" {
+		t.Errorf("after a restart the laptop's folder and home on the machine have:\n%s", got)
+	}
+
+	// The next release replaces the container. The login outlives it in that home, which is on a volume: setup finds the
+	// server signed in, and the agents go on there.
+	const login = "sha256sum /home/luna/.claude/.credentials.json"
+	before := w.runnerFile(t, login)
+	res := w.setup(t, mac, next, nil, "", "init", "--machine", "own", "--own-host", "owner@"+serverAlias)
+	wantOK(t, res, fmt.Sprintf(msgUpdated, next.image), fmt.Sprintf(msgSignedIn, serverAlias))
+	w.waitOnline(t)
+	if got := w.container(t, "{{.Config.Image}}"); got != next.image {
+		t.Errorf("after the update the container runs %s, want %s", got, next.image)
+	}
+	if got := w.runnerFile(t, login); got != before || strings.Contains(res.Out, msgPasteCode) {
+		t.Errorf("the update lost the login: its file is %s, was %s, and setup said:\n%s", got, before, res.Out)
+	}
+	if got := w.agentHome(t); got != "/home/luna" {
+		t.Errorf("after the update the agents' home is %q, want /home/luna, where the login is", got)
+	}
+	waitTurnDone(t, w.r, startSession(t, w.r, "fake:write late-paths/seven.md seven\nfake:echo done"))
+	waitRouterFile(t, w.r, "late-paths/seven.md")
 	if t.Failed() {
 		out, _ := w.console(w.server, "owner", `docker exec lunafold-machine find /work /Users -name '*.md'; docker logs lunafold-machine 2>&1 | grep -E '"level":"(ERROR|WARN)"|paths changed|file sync'`)
 		t.Logf("the files on the machine, and what its runner logged:\n%s", out)
@@ -174,19 +228,23 @@ func TestOwnServerLatePaths(t *testing.T) {
 // The own-server path from end to end (machine.md §6, docs/LAUNCH.md item 9), on a local Linux server in Docker with
 // its own Docker daemon and SSH server (serverbox_test.go), and with setup's own code on this side:
 //
-//	a. `npx lunafold init --machine own --own-host owner@server`: the installer travels over SSH, the server pulls the
-//	   image from the registry by the name the release gives it, and compose starts it;
+//	a. `npx lunafold init --machine own --own-host owner@server`, with Enter for the owner's Claude plan: the installer
+//	   travels over SSH, the server pulls the image from the registry by the name the release gives it, and compose
+//	   starts it;
 //	b. the runner enrolls with the single-use code and the router shows the machine online;
-//	c. a session runs on it with the fake ACP agent and the file it writes arrives in the router;
+//	c. a session waits until Claude's own sign-in is done (D-355, with the stand-in claude), then runs on the machine
+//	   with the fake ACP agent, and the file it writes arrives in the router;
 //	d. the next release, with a runner of its own version, updates the machine through setup: same device, same
-//	   token, same settings, the new version in the router, and the session goes on with its files;
-//	e. the pasted line of `--own-one-liner`, typed on a terminal of the server as root, with the credential at
-//	   install.sh's prompt;
+//	   token, same settings, still signed in to Claude (D-356), the new version in the router, and the session goes on
+//	   with its files;
+//	e. the pasted line of `--own-one-liner`, typed on a terminal of the server as root, with Claude's sign-in there;
 //	f. what a stranger hits, with today's messages: no Docker, another key, a user outside the docker group (who
 //	   installs with sudo), a server that cannot reach the router (its name does not resolve, then its packets are
 //	   dropped: setup says it is not online and what to do), an image that cannot be pulled, an installer that was
 //	   changed on the way;
-//	g. `npx lunafold uninstall` and the commands it prints for the server: what goes and what stays.
+//	g. `npx lunafold uninstall` and the commands it prints for the server: what goes and what stays;
+//	h. a server that an earlier setup gave a pasted token: it goes on with it through the update, one sign-in takes its
+//	   place with no restart, and a key set after that takes the place of the login, through the next update too.
 //
 // And one server more: its Docker has no compose plugin, so install.sh uses docker run, and compose takes the
 // container over at the next update.
@@ -219,28 +277,49 @@ func TestOwnServer(t *testing.T) {
 	installed := w.step(t, "a-c: install over SSH, online, a session", func(t *testing.T) {
 		code := w.enrollmentCode(t)
 		start := time.Now()
-		res := w.setup(t, mac, first, code, answerAPIKey, "init", "--machine", "own", "--own-host", owner)
+		w.keepMemory = true
+		s := w.startSetup(t, mac, first, code, "init", "--machine", "own", "--own-host", owner)
+		w.keepMemory = false
+		s.typeText(answerPlan)
+		s.expect(msgInstalled, 5*time.Minute)
+
+		// The machine is online and nobody has signed in there: a session that the phone asks for waits for that.
+		asked := time.Now()
+		const text = "hello from the own server"
+		w.waitClaude(t, "none")
+		request := requestSession(t, w.r, "fake:write own-server/hello.md "+text+"\nfake:echo done")
+		poll(t, "the session to wait for Claude's sign-in", 30*time.Second, func() (bool, error) {
+			var req sessionRequest
+			err := w.r.Call("sessionRequest", map[string]any{"requestId": request}, &req)
+			return req.State == "pending" && req.PausedReason != nil && *req.PausedReason == "agent_auth_missing", err
+		})
+		s.signIn()
+		res := s.finish(t)
 		t.Logf("setup took %s and printed:\n%s", time.Since(start).Round(time.Millisecond), res.Out)
-		wantOK(t, res, fmt.Sprintf(msgInstalling, owner, first.image), msgStarting, msgDockerGroup, msgWaiting, msgInstalled)
+		wantOK(t, res, fmt.Sprintf(msgInstalling, owner, first.image), msgStarting, msgWaiting, msgInstalled, fmt.Sprintf(msgSignedIn, serverAlias))
+		// No warning stands at the sign-in (D-355). Who on a server can read what Claude holds there is in the head of
+		// compose.yaml and in machine.md §6.
+		if strings.Contains(res.Out, "Note:") || strings.Contains(res.Out, "docker group") {
+			t.Errorf("setup or install.sh printed a note at the sign-in:\n%s", res.Out)
+		}
 		// Setup reads its answers from a pipe here, not from a terminal. So this shows that neither setup nor the
 		// installer prints a secret it was given, and not that setup's prompt hides what is typed: that is
 		// setup/test/unit/prompt.test.ts.
-		noSecret(t, res.Out, code.Code, fakeAPIKey)
+		noSecret(t, res.Out, code.Code, fakeLogin)
 
 		if got, want := w.mustConsole(t, w.server, "owner", "stat -c '%a %U %n' ~/.lunafold ~/.lunafold/machine.env ~/.lunafold/compose.yaml"),
 			"700 owner /home/owner/.lunafold\n600 owner /home/owner/.lunafold/machine.env\n600 owner /home/owner/.lunafold/compose.yaml"; got != want {
 			t.Errorf("the installer's files:\n%s\nwant:\n%s", got, want)
 		}
 		env := w.mustConsole(t, w.server, "owner", "cat ~/.lunafold/machine.env")
-		wantEnv := regexp.MustCompile("^" + regexp.QuoteMeta("LUNAFOLD_ROUTER_URL="+w.r.ServerURL+"\nLUNAFOLD_ENROLL_CODE="+code.Code+"\nANTHROPIC_API_KEY="+fakeAPIKey) +
-			"\nLUNAFOLD_AGENT_CREDENTIAL_SET_AT=[0-9]{13}\nLUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0$")
-		if !wantEnv.MatchString(env) {
-			t.Errorf("machine.env is not what setup sent:\n%s", strings.ReplaceAll(strings.ReplaceAll(env, code.Code, "<code>"), fakeAPIKey, "<key>"))
+		if want := "LUNAFOLD_ROUTER_URL=" + w.r.ServerURL + "\nLUNAFOLD_ENROLL_CODE=" + code.Code + "\nLUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0"; env != want {
+			t.Errorf("machine.env is not what setup sent, with no credential for the owner's Claude plan:\n%s", strings.ReplaceAll(env, code.Code, "<code>"))
 		}
-		if got, want := w.container(t, `{{.Config.Image}} {{index .Config.Labels "com.docker.compose.project"}} {{.HostConfig.RestartPolicy.Name}}{{range .Mounts}} {{.Type}}:{{.Name}}:{{.Destination}}{{end}}`),
-			first.image+" lunafold-machine unless-stopped volume:lunafold-data:/data"; got != want {
+		if got, want := w.container(t, `{{.Config.Image}} {{index .Config.Labels "com.docker.compose.project"}} {{.HostConfig.RestartPolicy.Name}}`),
+			first.image+" lunafold-machine unless-stopped"; got != want {
 			t.Errorf("the container: %q, want %q", got, want)
 		}
+		w.wantMounts(t)
 
 		m := w.waitOnline(t)
 		t.Logf("the router shows the machine online %s after setup began", time.Since(start).Round(time.Millisecond))
@@ -258,9 +337,8 @@ func TestOwnServer(t *testing.T) {
 			return w.container(t, "{{.State.Health.Status}}") == "healthy", nil
 		})
 
-		asked := time.Now()
-		const text = "hello from the own server"
-		sessionID = startSession(t, w.r, "fake:write own-server/hello.md "+text+"\nfake:echo done")
+		// The sign-in let the session go on by itself.
+		sessionID = waitCreated(t, w.r, request)
 		if s := waitTurnDone(t, w.r, sessionID); s.Where != "cloud" || s.RunnerDeviceID == nil || *s.RunnerDeviceID != machineID {
 			t.Errorf("session %+v, want it run on the machine %s", s, machineID)
 		}
@@ -271,6 +349,31 @@ func TestOwnServer(t *testing.T) {
 		}
 		if got, want := w.runnerFile(t, "stat -c '%U %s' "+laptopSpace+"/own-server/hello.md"), fmt.Sprintf("luna %d", len(text)); got != want {
 			t.Errorf("the agent's file on the server: %q, want %q (the laptop's path, mirrored)", got, want)
+		}
+
+		// Claude keeps its login in its own file, in the home the agents have had since the first start: the laptop's, since
+		// the laptop had said hello (D-356). The agent gets no credential, and what Claude showed is in no log.
+		login := laptopHome + "/.claude/.credentials.json"
+		if got := w.runnerFile(t, "stat -c '%U %a' "+login); got != "luna 600" {
+			t.Errorf("Claude's login file: %q, want luna 600", got)
+		}
+		agent := w.agentEnv(t)
+		for _, name := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"} {
+			if _, ok := agent[name]; ok {
+				t.Errorf("the agent of a server without a credential has %s", name)
+			}
+		}
+		if agent["HOME"] != laptopHome {
+			t.Errorf("the agent's HOME is %q, want %s", agent["HOME"], laptopHome)
+		}
+		// Lunafold passed the terminal on and looked at nothing: the login is in Claude's own file and nowhere else, and the
+		// code the owner typed and the page Claude showed are nowhere.
+		w.wantTraces(t, mac, map[string][]string{fakeLogin: {"container " + login}, fakeCode: nil, "oauth/authorize": nil}, res)
+		// Claude runs with user id 1000 there, which is also the id of this server's first user. He is not in the docker
+		// group and can still read what an agent's process holds, its login too: the head of compose.yaml says so.
+		if got := w.mustConsole(t, w.server, "ubuntu", "id -u; id -nG | grep -cw docker; pid=$(pgrep -nx fake-acp-agent); head -c 1 /proc/$pid/environ > /dev/null && echo environment; "+
+			"grep -q "+fakeLogin+" /proc/$pid/root"+login+" && echo login"); got != "1000\n0\nenvironment\nlogin" {
+			t.Errorf("what the server's user with id 1000 can read of an agent changed: %q; the head of compose.yaml and machine.md §6 say that he may read both", got)
 		}
 
 		// The boxes' network has no way out: the machine reached the router and nothing else, and installed nothing.
@@ -304,6 +407,11 @@ func TestOwnServer(t *testing.T) {
 		if after.env != before.env || after.token != before.token {
 			t.Errorf("the update changed the server's settings or its device token: machine.env %s, was %s; token %s, was %s", after.env, before.env, after.token, before.token)
 		}
+		// Setup looked again, and nobody had to sign in: the login is on a volume, and is the same file (D-356).
+		if !strings.Contains(res.Out, fmt.Sprintf(msgSignedIn, serverAlias)) || strings.Contains(res.Out, msgPasteCode) || after.login != before.login {
+			t.Errorf("after the update Claude's login is %s, was %s, and setup said:\n%s", after.login, before.login, res.Out)
+		}
+		w.wantMounts(t)
 		if logs := w.mustConsole(t, w.server, "owner", "docker logs lunafold-machine 2>&1"); strings.Contains(logs, "enrolled") {
 			t.Errorf("the updated runner enrolled again:\n%s", logs)
 		}
@@ -348,7 +456,8 @@ func TestOwnServer(t *testing.T) {
 	w.step(t, "g: uninstall from this computer, then the printed commands on the server (known fault K6)", func(t *testing.T) {
 		res := w.setup(t, mac, next, nil, "y\n", "uninstall")
 		t.Logf("uninstall printed:\n%s", res.Out)
-		wantOK(t, res, "on the Linux machine, stop and remove the container:", "    "+uninstallDown, "then delete its data and settings: "+uninstallDelete)
+		wantOK(t, res, "on the Linux machine, sign out of Claude there:", "    "+uninstallLogout, "then stop and remove the container:", "    "+uninstallDown,
+			"then delete its data and settings: "+uninstallDelete)
 		if !slices.Equal(res.Calls, []string{"launchd bootout com.github.hazemdawahi.lunafold"}) {
 			t.Errorf("uninstall asked for %v, want only the daemon's launchd job stopped", res.Calls)
 		}
@@ -361,12 +470,17 @@ func TestOwnServer(t *testing.T) {
 			t.Errorf("after uninstall on this computer the machine is %q, want it still ready", m.State)
 		}
 
-		for _, command := range []string{uninstallDown, uninstallDelete} {
+		for _, command := range []string{uninstallLogout, uninstallDown, uninstallDelete} {
 			start := time.Now()
 			if out, err := w.sshRun(owner, command); err != nil {
 				t.Fatalf("on the server: %s: %v\n%s", command, err, out)
 			}
 			t.Logf("on the server, %s took %s", command, time.Since(start).Round(time.Millisecond))
+			if command == uninstallLogout {
+				if out, err := w.console(w.server, "owner", "docker exec lunafold-machine test -e "+laptopHome+"/.claude/.credentials.json"); err == nil {
+					t.Errorf("after the sign-out Claude's login file is still there %s", out)
+				}
+			}
 		}
 		gone := time.Now()
 		left := w.mustConsole(t, w.server, "owner", `echo "containers=$(docker ps -aq | wc -l)"; echo "volumes=$(docker volume ls -q | wc -l)"
@@ -454,11 +568,17 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 			t.Errorf("setup did not say where to run the line:\n%s", s.printed())
 		}
 
+		// A claude setup-token token at the question: install.sh says why it takes none, never shows it and asks again in
+		// place, so the line is pasted once. Then Enter, for the owner's Claude plan. machine.env, below, has no credential.
 		start := time.Now()
-		out := w.paste(t, "root@"+serverAlias, line, fakeOAuth, msgStarting)
-		t.Logf("the line took %s on the server's terminal", time.Since(start).Round(time.Millisecond))
+		out := w.paste(t, "root@"+serverAlias, line, fmt.Sprintf(msgSignedIn, "this server"),
+			typed{msgSignIn, fakeOAuth + "\n"}, typed{msgNoToken, answerPlan}, typed{msgPasteCode, fakeCode + "\n"})
+		t.Logf("the line and Claude's sign-in took %s on the server's terminal", time.Since(start).Round(time.Millisecond))
 		if strings.Contains(out, fakeOAuth) {
 			t.Errorf("the terminal showed the credential that was typed at the prompt:\n%s", out)
+		}
+		if !strings.Contains(out, msgStarting) || strings.Index(out, msgPasteCode) < strings.Index(out, msgStarting) {
+			t.Errorf("Claude's sign-in did not come after the start:\n%s", out)
 		}
 		if got, want := w.files.asked(), []string{"GET " + releaseFilesHost + "/hazemdawahi/lunafold/v" + firstVersion + "/deploy/install.sh"}; !slices.Equal(got, want) {
 			t.Errorf("the line asked the release host for %v, want %v", got, want)
@@ -466,8 +586,8 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 		s.typeText("\n")
 		wantOK(t, s.finish(t), msgWaiting, msgInstalled)
 
-		if got := w.mustConsole(t, w.server, "root", "stat -c '%a %U' /root/.lunafold/machine.env; grep -c '^CLAUDE_CODE_OAUTH_TOKEN="+fakeOAuth+"$' /root/.lunafold/machine.env"); got != "600 root\n1" {
-			t.Errorf("root's machine.env: %q, want mode 600 and the token typed at the prompt", got)
+		if got := w.mustConsole(t, w.server, "root", "stat -c '%a %U' /root/.lunafold/machine.env; grep -c -e sk-ant- -e SET_AT /root/.lunafold/machine.env || true"); got != "600 root\n0" {
+			t.Errorf("root's machine.env: %q, want mode 600 and no credential", got)
 		}
 		m := w.waitOnline(t)
 		if m.DeviceID != machineID {
@@ -509,15 +629,15 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 			// Someone changed the file on its way: the line says so and runs nothing of it.
 			w.files.put(path, append(slices.Clone(installer), "echo changed on the way\n"...))
 			defer w.files.put(path, installer)
-			out := w.paste(t, "root@"+bareAlias, line, "", msgChecksum)
+			out := w.paste(t, "root@"+bareAlias, line, msgChecksum)
 			w.files.put(path, installer)
-			if strings.Contains(out, "changed on the way") || strings.Contains(out, msgCredential) {
+			if strings.Contains(out, "changed on the way") || strings.Contains(out, msgSignIn) {
 				t.Errorf("the line ran a changed installer:\n%s", out)
 			}
 
-			// No Docker: install.sh says so before it asks for the credential.
-			out = w.paste(t, "root@"+bareAlias, line, "", msgNoDocker)
-			if strings.Contains(out, msgCredential) {
+			// No Docker: install.sh says so before it asks how Claude signs in.
+			out = w.paste(t, "root@"+bareAlias, line, msgNoDocker)
+			if strings.Contains(out, msgSignIn) {
 				t.Errorf("install.sh asked for the credential on a server without Docker:\n%s", out)
 			}
 			// After the owner's Enter setup asks the router, which has seen no machine: it says so and what to do (D-339).
@@ -538,14 +658,18 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 			wantSSHFailure(t, res, fmt.Sprintf(msgSSHConnect, login), fmt.Sprintf(hintSSHConnect, login), "Permission denied (publickey)")
 		})
 
-		// The default user of the big clouds' images: sudo without a password, not in the docker group (K2, D-338).
-		w.step(t, "a user outside the docker group installs with sudo (D-338)", func(t *testing.T) {
+		// The default user of the big clouds' images: sudo without a password, not in the docker group (K2, D-338). Claude's
+		// sign-in goes through sudo too.
+		w.step(t, "a user outside the docker group installs and signs in to Claude with sudo (D-338)", func(t *testing.T) {
 			w.wipeServer(t)
 			w.waitMachine(t, "offline")
 			login := "plain@" + serverAlias
-			res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), answerAPIKey, "init", "--machine", "own", "--own-host", login)
+			s := w.startSetup(t, w.newComputer(t), first, w.enrollmentCode(t), "init", "--machine", "own", "--own-host", login)
+			s.typeText(answerPlan)
+			s.signIn()
+			res := s.finish(t)
 			t.Logf("setup printed:\n%s", res.Out)
-			wantOK(t, res, fmt.Sprintf(msgSudo, "plain"), msgStartingSudo, msgInstalled)
+			wantOK(t, res, fmt.Sprintf(msgSudo, "plain"), msgStartingSudo, msgInstalled, fmt.Sprintf(msgSignedIn, serverAlias))
 			if got, want := w.mustConsole(t, w.server, "plain", "stat -c '%a %U' ~/.lunafold/machine.env; id -nG"), "600 plain\nplain"; got != want {
 				t.Errorf("plain's machine.env and groups: %q, want %q (install.sh must not add plain to the docker group)", got, want)
 			}
@@ -606,26 +730,126 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 		mac, code := w.newComputer(t), w.enrollmentCode(t)
 		res := w.setup(t, mac, first, code, answerAPIKey, "init", "--machine", "own", "--own-host", owner)
 		wantOK(t, res, "install.sh: docker compose is not available, so the container starts with docker run", msgStarting, msgInstalled)
-		const facts = `{{index .Config.Labels "com.docker.compose.project"}}|{{.HostConfig.RestartPolicy.Name}}{{range .Mounts}}|{{.Type}}:{{.Name}}:{{.Destination}}{{end}}`
-		if got, want := w.container(t, facts), "|unless-stopped|volume:lunafold-data:/data"; got != want {
+		const facts = `{{index .Config.Labels "com.docker.compose.project"}}|{{.HostConfig.RestartPolicy.Name}}`
+		if got, want := w.container(t, facts), "|unless-stopped"; got != want {
 			t.Errorf("the docker run container: %q, want %q", got, want)
 		}
+		w.wantMounts(t)
 		m := w.waitOnline(t)
 		before := w.facts(t)
 
 		// The plugin arrives, and the next release updates the machine: install.sh stops the container compose does
-		// not know and lets compose start the new one on the same volume.
+		// not know and lets compose start the new one on the same volumes.
 		restore()
 		res = w.setup(t, mac, next, nil, "", "init", "--machine", "own", "--own-host", owner)
 		wantOK(t, res, fmt.Sprintf(msgUpdated, next.image))
-		if got, want := w.container(t, facts), "lunafold-machine|unless-stopped|volume:lunafold-data:/data"; got != want {
+		if got, want := w.container(t, facts), "lunafold-machine|unless-stopped"; got != want {
 			t.Errorf("the container after the update: %q, want %q", got, want)
 		}
+		w.wantMounts(t)
 		now := w.waitOnline(t)
 		after, device := w.facts(t), w.machineDevice(t)
 		if now.DeviceID != m.DeviceID || after.token != before.token || after.env != before.env || after.image != next.image || device.AppVersion != nextVersion {
 			t.Errorf("after the move to compose: device %s (was %s) with version %s, token %s (was %s), machine.env %s (was %s), image %s", now.DeviceID, m.DeviceID,
 				device.AppVersion, after.token, before.token, after.env, before.env, after.image)
+		}
+	})
+
+	w.step(t, "h: a server with a pasted token: one sign-in, and only then the token goes; then a key (D-355)", func(t *testing.T) {
+		w.wipeServer(t)
+		mac, code := w.newComputer(t), w.enrollmentCode(t)
+		res := w.setup(t, mac, first, code, answerAPIKey, "init", "--machine", "own", "--own-host", owner)
+		wantOK(t, res, msgInstalled)
+		noSecret(t, res.Out, code.Code, fakeAPIKey)
+		// The key goes to machine.env, dated by the server's own clock, and nobody has to sign in to anything.
+		env := w.mustConsole(t, w.server, "owner", "cat ~/.lunafold/machine.env")
+		wantEnv := regexp.MustCompile("^" + regexp.QuoteMeta("LUNAFOLD_ROUTER_URL="+w.r.ServerURL+"\nLUNAFOLD_ENROLL_CODE="+code.Code+"\nANTHROPIC_API_KEY="+fakeAPIKey) +
+			"\nLUNAFOLD_AGENT_CREDENTIAL_SET_AT=[0-9]{13}\nLUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0$")
+		if !wantEnv.MatchString(env) || strings.Contains(res.Out, "Sign in to Claude on "+serverAlias+"\n") {
+			t.Errorf("machine.env is not what setup sent, or it opened a sign-in:\n%s", strings.ReplaceAll(strings.ReplaceAll(env, code.Code, "<code>"), fakeAPIKey, "<key>"))
+		}
+		// The server and this computer as a setup from before D-355 and D-356 left them: the token in machine.env, one volume,
+		// and the kind of credential in setup's state.
+		w.mustConsole(t, w.server, "owner", "cd ~/.lunafold && sed -i 's/^ANTHROPIC_API_KEY=.*/CLAUDE_CODE_OAUTH_TOKEN="+fakeOAuth+"/' machine.env && sed -i '/lunafold-home/d; /lunafold-users/d' compose.yaml && "+
+			"docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml up -d --force-recreate 2>&1 && docker volume rm lunafold-home lunafold-users")
+		mac.pastedToken(t)
+		const token = "CLAUDE_CODE_OAUTH_TOKEN"
+		// inspected tells whether the container was started with the token; agent is the environment of a new session's agent.
+		inspected := func() bool { return strings.Contains(w.container(t, "{{.Config.Env}}"), token+"="+fakeOAuth) }
+		agent := func(name string) map[string]string {
+			t.Helper()
+			waitTurnDone(t, w.r, startSession(t, w.r, "fake:write own-server/"+name+".md "+name+"\nfake:echo done"))
+			return w.agentEnv(t)
+		}
+
+		// The update brings the volumes and keeps the token, and the agents work with it. Then setup asks.
+		w.keepMemory = true
+		defer func() { w.keepMemory = false }()
+		s := w.startSetup(t, mac, next, nil, "init", "--machine", "own", "--own-host", owner)
+		s.expect(msgPastedToken, 5*time.Minute)
+		w.wantMounts(t)
+		w.waitClaude(t, "oauth_token")
+		if env := agent("token"); env[token] != fakeOAuth {
+			t.Errorf("after the update the agent has no token: it has %d variables", len(env))
+		}
+		before := w.facts(t)
+		s.typeText("\n")
+		s.signIn()
+		signedIn := s.finish(t)
+		t.Logf("setup printed:\n%s", signedIn.Out)
+		wantOK(t, signedIn, fmt.Sprintf(msgSignedIn, serverAlias))
+		noSecret(t, signedIn.Out, fakeOAuth, fakeLogin)
+
+		// The token and its date are gone from machine.env. The container was not touched, since that would end what runs in
+		// it; it still has the token in its environment, and no agent gets it any more, also after a restart.
+		if got := w.mustConsole(t, w.server, "owner", "stat -c %a ~/.lunafold/machine.env; grep -c -e sk-ant- -e SET_AT ~/.lunafold/machine.env || true"); got != "600\n0" {
+			t.Errorf("machine.env after the sign-in: %q, want mode 600 and no credential", got)
+		}
+		if after := w.facts(t); after.container != before.container || !inspected() {
+			t.Errorf("the sign-in recreated the container: %s, was %s", after.container, before.container)
+		}
+		w.waitClaude(t, "claude.ai")
+		if _, ok := agent("login")[token]; ok {
+			t.Error("after the sign-in a new agent still gets the token")
+		}
+		w.restartMachine(t)
+		if _, ok := agent("restarted")[token]; ok || !inspected() {
+			t.Error("after a restart with the old environment a new agent gets the token again")
+		}
+
+		// The next update's container is signed in, and the token is nowhere any more.
+		res = w.setup(t, mac, first, nil, "", "init", "--machine", "own", "--own-host", owner)
+		wantOK(t, res, fmt.Sprintf(msgUpdated, first.image), fmt.Sprintf(msgSignedIn, serverAlias))
+		if inspected() || strings.Contains(res.Out, msgPastedToken) {
+			t.Errorf("after the next update the container has the token, or setup asked again:\n%s", res.Out)
+		}
+		w.waitOnline(t)
+		login := laptopHome + "/.claude/.credentials.json"
+		w.wantTraces(t, mac, map[string][]string{fakeOAuth: nil, fakeLogin: {"container " + login}, fakeCode: nil}, signedIn, res)
+		w.keepMemory = false
+
+		// A key set later is the newer one: Claude is signed out there, and the agents get the key.
+		out, err := w.lunafold(mac, fakeAPIKey+"\n", "agent", "auth", "set", "--ssh", owner, "--now")
+		if err != nil {
+			t.Fatalf("lunafold agent auth set: %v\n%s", err, out)
+		}
+		noSecret(t, out, fakeAPIKey)
+		w.waitOnline(t)
+		w.waitClaude(t, "api_key")
+		if env := agent("key"); env["ANTHROPIC_API_KEY"] != fakeAPIKey {
+			t.Errorf("after a new key the agent does not have it: it has %d variables", len(env))
+		}
+		if out, err := w.console(w.server, "owner", "docker exec lunafold-machine test -e "+login); err == nil {
+			t.Errorf("after a new key Claude's login file is still there %s", out)
+		}
+
+		// The update after that looks at Claude's sign-in again, and leaves the key the owner has set since (agents.md §3.10).
+		res = w.setup(t, mac, next, nil, "", "init", "--machine", "own", "--own-host", owner)
+		wantOK(t, res, fmt.Sprintf(msgUpdated, next.image), fmt.Sprintf(msgKeyInUse, serverAlias), fmt.Sprintf(msgPlanWay, owner))
+		noSecret(t, res.Out, fakeAPIKey)
+		w.waitOnline(t)
+		if env := agent("key-kept"); env["ANTHROPIC_API_KEY"] != fakeAPIKey {
+			t.Errorf("after an update the agent has lost the key that was set last: it has %d variables", len(env))
 		}
 	})
 	if !t.Failed() {
@@ -685,17 +909,19 @@ func pastedLine(t *testing.T, out string) string {
 	return ""
 }
 
-// paste types line into a terminal on a box, answers install.sh's prompt with credential (when one is given), waits
-// for the line that ends the run, logs out and returns what the terminal showed. The terminal also shows the typed
-// line itself, which holds the words of one of those lines, so they count only at the end of a line.
-func (w *serverWorld) paste(t *testing.T, login, line, credential, last string) string {
+// typed is what a person types the moment a question shows.
+type typed struct{ question, answer string }
+
+// paste types line into a terminal on a box, gives the answers to the questions that follow, waits for the line that
+// ends the run, logs out and returns what the terminal showed. The terminal also shows the typed line itself, which
+// holds the words of one of those lines, so they count only at the end of a line.
+func (w *serverWorld) paste(t *testing.T, login, line, last string, answers ...typed) string {
 	t.Helper()
 	term := w.login(t, login)
 	term.typeText(line + "\n")
-	if credential != "" {
-		// Typed the moment the question shows: install.sh has turned the echo off before it asks.
-		term.expect(msgCredential, 2*time.Minute)
-		term.typeText(credential + "\n")
+	for _, a := range answers {
+		term.expect(a.question, 2*time.Minute)
+		term.typeText(a.answer)
 	}
 	term.expect(last+"\r\n", 5*time.Minute)
 	term.typeText("exit\n")
@@ -802,6 +1028,23 @@ type deviceView struct {
 	Presence   string `json:"presence"`
 	AppVersion string `json:"appVersion"`
 	RevokedAt  *int64 `json:"revokedAt"`
+	Agents     []struct {
+		Agent  string `json:"agent"`
+		Method string `json:"method"`
+	} `json:"agents"`
+}
+
+// waitClaude waits until the router knows by which method Claude on the machine is signed in (agents.md §3.6).
+func (w *serverWorld) waitClaude(t *testing.T, method string) {
+	t.Helper()
+	poll(t, "the router to show Claude's sign-in on the machine as "+method, 60*time.Second, func() (bool, error) {
+		for _, a := range w.machineDevice(t).Agents {
+			if a.Agent == "claude" {
+				return a.Method == method, nil
+			}
+		}
+		return false, nil
+	})
 }
 
 // machineDevice is the one machine in the router's device list.
@@ -845,17 +1088,66 @@ func (w *serverWorld) runnerFile(t *testing.T, command string) string {
 	return w.mustConsole(t, w.server, "owner", "docker exec lunafold-machine "+command)
 }
 
-// serverFacts are what an update must and must not change.
-type serverFacts struct{ container, image, env, token string }
+// wantMounts checks the container's volumes: its data and the agents' homes (machine.md §6).
+func (w *serverWorld) wantMounts(t *testing.T) {
+	t.Helper()
+	got := strings.Fields(w.container(t, "{{range .Mounts}}{{.Type}}:{{.Name}}:{{.Destination}} {{end}}"))
+	slices.Sort(got)
+	if want := []string{"volume:lunafold-data:/data", "volume:lunafold-home:/home/luna", "volume:lunafold-users:/Users"}; !slices.Equal(got, want) {
+		t.Errorf("the container's mounts: %q, want %q", got, want)
+	}
+}
+
+// agentEnv is the environment of the agent that started last on the server, which lives on for a while after its reply
+// (leaseIdleReleaseMs). Only the agents' own user can read it.
+func (w *serverWorld) agentEnv(t *testing.T) map[string]string {
+	t.Helper()
+	env := map[string]string{}
+	for _, kv := range strings.Split(w.mustConsole(t, w.server, "owner", `docker exec -u 1000:1000 lunafold-machine sh -c 'tr "\0" "\n" < /proc/$(pgrep -nx fake-acp-agent)/environ'`), "\n") {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = v
+	}
+	return env
+}
+
+// agentHome is the home the machine's agents run in, as the runner says in health.json (machine.md §1.8).
+func (w *serverWorld) agentHome(t *testing.T) string {
+	t.Helper()
+	var h struct {
+		AgentHome string `json:"agentHome"`
+	}
+	if err := json.Unmarshal([]byte(w.runnerFile(t, "cat /data/state/health.json")), &h); err != nil {
+		t.Fatal(err)
+	}
+	return h.AgentHome
+}
+
+// restartMachine starts the machine's container again, with the environment it was made with, and waits for its runner.
+func (w *serverWorld) restartMachine(t *testing.T) {
+	t.Helper()
+	const ready = `docker logs lunafold-machine 2>&1 | grep -c '"msg":"runner ready"'`
+	before := w.mustConsole(t, w.server, "owner", ready)
+	w.mustConsole(t, w.server, "owner", "docker restart -t 30 lunafold-machine")
+	poll(t, "the restarted runner to be ready", 2*time.Minute, func() (bool, error) {
+		now, _ := w.console(w.server, "owner", ready)
+		return strings.TrimSpace(now) != before, nil
+	})
+	w.waitMachine(t, "ready")
+}
+
+// serverFacts are what an update must and must not change; env, token and login are the hashes of machine.env, the device
+// token and Claude's own login in the laptop's home.
+type serverFacts struct{ container, image, env, token, login string }
 
 func (w *serverWorld) facts(t *testing.T) serverFacts {
 	t.Helper()
 	f := strings.Fields(w.mustConsole(t, w.server, "owner", "docker inspect -f '{{.Id}} {{.Config.Image}}' lunafold-machine; "+
-		"sha256sum < ~/.lunafold/machine.env | cut -d' ' -f1; docker exec lunafold-machine sha256sum /data/state/device-token | cut -d' ' -f1"))
-	if len(f) != 4 {
+		"sha256sum < ~/.lunafold/machine.env | cut -d' ' -f1; docker exec lunafold-machine sha256sum /data/state/device-token | cut -d' ' -f1; "+
+		"docker exec lunafold-machine sh -c 'cat "+laptopHome+"/.claude/.credentials.json 2> /dev/null | sha256sum'"))
+	if len(f) != 6 { // sha256sum adds a "-" to the last
 		t.Fatalf("the server's facts: %q", f)
 	}
-	return serverFacts{container: f[0], image: f[1], env: f[2], token: f[3]}
+	return serverFacts{container: f[0], image: f[1], env: f[2], token: f[3], login: f[4]}
 }
 
 // waitTurns waits until n turns of the session have ended and it is idle.

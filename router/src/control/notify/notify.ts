@@ -406,6 +406,8 @@ export class Notify {
     }
     if (r.reply !== undefined) {
       if (s === null || answered(s, r)) return "over";
+      // Signed in since: the device said so (modes.md §3.2), and the prompt runs again as soon as its agent is up.
+      if (r.kind === "sign_in" && s.stickyPause !== "agent_auth_failed") return "over";
       if (r.kind !== "finished") return null;
       const { text, scheduled } = this.host.sessions.events.endOfReply(s.sessionId, r.reply.turnId);
       if (text === null && r.reply.looked !== true) {

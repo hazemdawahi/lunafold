@@ -27,7 +27,9 @@ export const ACP_MANIFEST = readFileSync(new URL("../../../machine/acp/package.j
 export const ACP_LOCK = readFileSync(new URL("../../../machine/acp/package-lock.json", import.meta.url), "utf8");
 /** Where setup installs the adapter (agents.md §2.1). */
 export const ACP_DIR = `${HOME}/.lunafold/agents/claude-agent-acp/${DEFAULTS.claudeAgentAcpVersion}`;
-export const CLAUDE_TOKEN ="sk-ant-oat01-test-token-not-real-0123456789";
+export const API_KEY = "sk-ant-api03-test-key-not-real-000000";
+/** A `claude setup-token` token: setup takes none any more (D-355). */
+export const CLAUDE_TOKEN = "sk-ant-oat01-test-token-not-real-0123456789";
 
 /** A tar.gz with the given files (ustar), like the release job's archives. */
 export function tarGz(files: Record<string, string | Uint8Array>): Uint8Array {
@@ -167,12 +169,15 @@ export class World {
   launchdBootstraps = 0;
   sshScripts: { host: string; script: string }[] = [];
   sshExit = 0;
+  /** Called when setup connects to the server, before the script runs. */
+  onSsh: () => void = () => undefined;
+  /** What followed `--on` in each `lunafold agent login claude` (`<host> --if-needed`), and whether it exits 0. */
+  agentLogins: string[] = [];
+  agentLogin: () => boolean = () => true;
   ghAvailable = true;
   ghAuthenticated = true;
   ghVerifyOk = true;
   ghVerified: string[] = [];
-  claudeAvailable = false;
-  setupTokenRuns = 0;
   /** Folders macOS keeps in iCloud Drive, with all under them; "fail" makes the check throw. */
   icloud: string[] | "fail" = [];
   icloudChecks: string[] = [];
@@ -217,7 +222,8 @@ export class World {
     this.fs.mkdirSync(TMP, 0o777);
     this.fs.mkdirSync(FOLDER);
     this.publish("1.2.3");
-    this.prompt.on(/^Paste the token$/, CLAUDE_TOKEN).on(/^Fly organization token$/, FLY_TOKEN);
+    // How Claude signs in on the machine: Enter, the owner's Claude plan, on an own server; Fly takes a key.
+    this.prompt.on(/^Sign in to Claude on /, "").on(/^Paste an Anthropic API key/, API_KEY).on(/^Fly organization token$/, FLY_TOKEN);
     this.router.onMachineStop = () => {
       for (const app of this.fly.apps.values()) for (const m of app.machines) m.state = "stopped";
     };
@@ -318,6 +324,11 @@ export class World {
           return true;
         },
         machineStatus: async (bin) => (w.fs.files.get(bin) === undefined ? null : w.router.machineView()),
+        agentLogin: async (bin, host, ifNeeded) => {
+          if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
+          w.agentLogins.push(ifNeeded ? `${host} --if-needed` : host);
+          return w.agentLogin();
+        },
       },
       launchd: {
         isLoaded: async (l) => w.loaded.has(l),
@@ -332,6 +343,7 @@ export class World {
       },
       ssh: {
         runScript: async (host, script) => {
+          w.onSsh();
           w.sshScripts.push({ host, script });
           return { code: w.sshExit, stdout: "", stderr: "" };
         },
@@ -343,12 +355,6 @@ export class World {
           if (w.fs.files.get(file) === undefined) throw new Error("archive not on disk");
           w.ghVerified.push(file);
           return { ok: w.ghVerifyOk, output: w.ghVerifyOk ? "" : "no attestation" };
-        },
-      },
-      claude: {
-        available: async () => w.claudeAvailable,
-        setupToken: async () => {
-          w.setupTokenRuns++;
         },
       },
       icloud: {
@@ -500,7 +506,6 @@ export function freshFlyAnswers(w: World): World {
   w.prompt
     .on(/Workers plan/, "paid")
     .on(/Where should sessions continue/, "fly")
-    .on(/How should the cloud machine sign in/, "oauth")
     .on(/Which Fly plan/, "paid")
     .on(/Create an app password/, true)
     .on(/Stay signed in to Cloudflare/, false);

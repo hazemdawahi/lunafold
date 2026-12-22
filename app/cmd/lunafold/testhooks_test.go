@@ -68,12 +68,13 @@ func TestTestSecretsDir(t *testing.T) {
 	}
 }
 
-// The runner reads no secret (its token comes from LUNAFOLD_MACHINE_TOKEN and LUNAFOLD_DATA), so
-// under the hooks it starts without LUNAFOLD_TEST_SECRETS_DIR, as the harness runs it (machine.md
-// §5 plus the test switches); its store still never reaches the login Keychain. A relative
+// The runner reads no secret (its token comes from LUNAFOLD_MACHINE_TOKEN and LUNAFOLD_DATA), and
+// neither does `lunafold agent` beside it, so under the hooks both start without
+// LUNAFOLD_TEST_SECRETS_DIR, as the harness runs them (machine.md §5 plus the test switches); their
+// store still never reaches the login Keychain. A relative
 // directory is refused for it too, and the daemon still needs the directory.
 func TestRunnerNeedsNoTestSecretsDir(t *testing.T) {
-	if !secretFreeCommand([]string{"runner"}) || !secretFreeCommand([]string{"runner", "health"}) ||
+	if !secretFreeCommand([]string{"runner"}) || !secretFreeCommand([]string{"runner", "health"}) || !secretFreeCommand([]string{"agent", "login", "claude"}) ||
 		secretFreeCommand([]string{"daemon"}) || secretFreeCommand([]string{"keychain", "set", "device-token"}) || secretFreeCommand(nil) {
 		t.Fatal("secretFreeCommand")
 	}

@@ -71,12 +71,12 @@ func TestOwnMachineInstall(t *testing.T) {
 		_, _ = docker("compose", "--project-directory", dir, "-f", filepath.Join(dir, "compose.yaml"), "down", "--volumes", "--timeout", "30")
 		_, _ = docker("rm", "-f", fwd)
 		_, _ = docker("network", "rm", network)
-		_, _ = docker("volume", "rm", "-f", volume)
+		_, _ = docker("volume", "rm", "-f", volume, name+"-home", name+"-users")
 	})
 
 	// Docker Desktop's address of the host, read before the forwarder joins the internal network, where the name
-	// host.docker.internal means the forwarder.
-	hostIP := strings.Fields(mustDocker(t, "run", "--rm", "--name", containerName(t), "--platform", platform(t), "--entrypoint", "getent", img, "hosts", "host.docker.internal"))[0]
+	// host.docker.internal means the forwarder. The IPv4 one: a bridge network has no way to the IPv6 one it may name first.
+	hostIP := strings.Fields(mustDocker(t, "run", "--rm", "--name", containerName(t), "--platform", platform(t), "--entrypoint", "getent", img, "ahostsv4", "host.docker.internal"))[0]
 	mustDocker(t, "network", "create", "--internal", "--label", "com.docker.compose.network=default", "--label", "com.docker.compose.project="+name, network)
 	mustDocker(t, "run", "-d", "--name", fwd, "--platform", platform(t), "-e", "T_HOST="+hostIP, "-e", "PORT="+u.Port(), "--entrypoint", "node", img, "-e", forwarder)
 	mustDocker(t, "network", "connect", "--alias", "host.docker.internal", network, fwd)
@@ -101,9 +101,8 @@ func TestOwnMachineInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	stream := "LUNAFOLD_INSTALL_DEFER=1\nlunafold_test_path='" + testPath + "'\n" + string(script) + installWrapper +
-		"lunafold_install --image '" + ref + "' --env-stdin --no-pull --dir '" + dir + "' --name " + name + " --volume " + volume + " <<'LUNAFOLD_ENV'\n" +
-		"LUNAFOLD_ROUTER_URL=" + r.ContainerURL + "\nLUNAFOLD_ENROLL_CODE=" + code.Code + "\nANTHROPIC_API_KEY=" + fakeAPIKey +
-		"\nLUNAFOLD_PATH_MODE=rewrite\nLUNAFOLD_ENV\n"
+		"printf '%s\\n' 'LUNAFOLD_ROUTER_URL=" + r.ContainerURL + "' 'LUNAFOLD_ENROLL_CODE=" + code.Code + "' 'ANTHROPIC_API_KEY=" + fakeAPIKey +
+		"' 'LUNAFOLD_PATH_MODE=rewrite' | lunafold_install --image '" + ref + "' --env-stdin --no-pull --dir '" + dir + "' --name " + name + " --volume " + volume + "\n"
 	// The user's own environment: the docker CLI finds its context and the compose plugin through HOME; install.sh
 	// writes only into --dir.
 	install := exec.Command("sh", "-s")
@@ -136,11 +135,13 @@ func TestOwnMachineInstall(t *testing.T) {
 		Provider  string `json:"provider"`
 		LastError any    `json:"lastError"`
 	}
-	if err := r.Call("machine", nil, &m); err != nil {
-		t.Fatal(err)
-	}
-	if m.Provider != "own" || m.State != "ready" || !m.AlwaysOn || m.DeviceID == "" {
-		t.Errorf("router's machine view %+v, want own, ready, always on, with a device", m)
+	// The runner writes to its log that it is ready, and tells the router right after.
+	poll(t, "the router to call the machine ready", 30*time.Second, func() (bool, error) {
+		err := r.Call("machine", nil, &m)
+		return m.State == "ready", err
+	})
+	if m.Provider != "own" || !m.AlwaysOn || m.DeviceID == "" {
+		t.Errorf("router's machine view %+v, want own, always on, with a device", m)
 	}
 	poll(t, "the container's health", 60*time.Second, func() (bool, error) {
 		return inspect(t, name, "{{.State.Health.Status}}") == "healthy", nil

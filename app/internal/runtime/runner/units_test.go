@@ -219,7 +219,7 @@ func TestCheckHealth(t *testing.T) {
 	now := time.UnixMilli(1_800_000_000_000)
 	clock := fakeClock{now}
 	connected := true
-	h := &healthFile{path: p, version: "0.1.0", clock: clock, probe: func() (bool, int) { return connected, 2 }}
+	h := &healthFile{path: p, version: "0.1.0", clock: clock, probe: func() (bool, int, string) { return connected, 2, "/Users/sam" }}
 	if err := CheckHealth(p, now); err == nil {
 		t.Fatal("missing file healthy")
 	}
@@ -250,12 +250,12 @@ func TestHealthFileEndsWithLatestState(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "health.json")
 	inProbe, release := make(chan struct{}), make(chan struct{})
 	var probes atomic.Int32
-	h := &healthFile{path: p, version: "0.1.0", clock: fakeClock{time.UnixMilli(1_800_000_000_000)}, probe: func() (bool, int) {
+	h := &healthFile{path: p, version: "0.1.0", clock: fakeClock{time.UnixMilli(1_800_000_000_000)}, probe: func() (bool, int, string) {
 		if probes.Add(1) == 2 { // the health loop's write below
 			close(inProbe)
 			<-release
 		}
-		return true, 0
+		return true, 0, ""
 	}}
 	state := func() string {
 		t.Helper()

@@ -6,7 +6,7 @@ Not here yet: projects, more machines, picking one per session, parallel session
 - **Your Mac:** macOS 13 or later, Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.
 - **Cloudflare:** an account with R2 turned on, which can need a card. You also need your phone.
 - **A server, if you want one:** Linux with Docker that your SSH user can run, or `sudo` without a password, and an
-  Anthropic API key. It can't use a GPU yet. It runs an older image, untested with your build and on any real server.
+  Anthropic API key. It can't use your Claude plan or a GPU yet. It's untested with your build and on any real server.
 
 ## Build and set up
 
@@ -29,10 +29,10 @@ your Mac sleeps:
 node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 ```
 
-- `<ref>` is `image.reference` in `release-digests.json`, from the newest GitHub release.
+- `<ref>` is the older server image: `image.reference` in `release-digests.json`, from the newest GitHub release.
 - No SSH to the server? Use `--own-one-liner` instead of `--own-host user@host`, and follow the steps it prints.
-- For the server's sign-in, choose "With an Anthropic API key". Then scan the QR code with your phone.
-- If setup stops, run the same command again. Then, in a new terminal, run `lunafold doctor` to check it all.
+- For the server's sign-in, paste an Anthropic API key, or later run `lunafold agent auth set --ssh user@host --now`.
+- Scan the QR code with your phone. If setup stops, run its command again. Last, run `lunafold doctor` in a new terminal.
 
 ## How it works today
 
@@ -42,7 +42,7 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 - `lunafold mode laptop` keeps sessions on your Mac, `lunafold mode cloud` on your server. The web app can switch too.
 - A session unused for 14 days moves only while your Mac is online.
 - On your server, ask Claude to install what the project needs, such as `node_modules/`. It can't install system packages.
-- Before you update Lunafold on the server, check in the web app that its files arrived: the update loses the rest.
+- Did an older build set up your server? Its next update loses files that aren't in the web app yet: look there first.
 - Commit on one machine at a time. Delete a folder only while no other machine changes files in it.
 - Check a file in the web app before you rely on it: `lunafold status` can say `idle` while files still move.
 - If Lunafold can't read a subfolder, its scans fail while status still says `idle`. Move that subfolder out.

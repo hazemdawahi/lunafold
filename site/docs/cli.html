@@ -124,7 +124,8 @@
 <tr><td><code>lunafold machines</code></td><td>Lists your machines with their CPU, memory, disk, GPU and state</td></tr>
 <tr><td><code>lunafold machine</code></td><td>Your server&#39;s state, its Claude Code version and today&#39;s API cost</td></tr>
 <tr><td><code>lunafold ports</code></td><td>Lists a server&#39;s listening ports. <code>lunafold ports open 3000</code> opens one at <code>localhost:3000</code></td></tr>
-<tr><td><code class="docs-wrap">lunafold agent auth set <span>--ssh</span> user@host</code></td><td>Asks for Claude&#39;s API key and writes it to your server. <code>--now</code> restarts its container</td></tr>
+<tr><td><code class="docs-wrap">lunafold agent login claude <span>--on</span> user@host</code></td><td>Signs Claude in on your server with your Claude plan, for the first time or again. You finish it on Claude&#39;s page</td></tr>
+<tr><td><code class="docs-wrap">lunafold agent auth set <span>--ssh</span> user@host <span>--now</span></code></td><td>Asks for an Anthropic API key for your server, and restarts its container. Without <code>--now</code>, the key counts from the next update</td></tr>
 <tr><td><code>lunafold devices</code></td><td>Your machines, with their ids and whether each is online</td></tr>
 <tr><td><code class="docs-wrap">lunafold devices revoke &lt;deviceId&gt;</code></td><td>Ends a machine&#39;s access. It prints a link: approve it there</td></tr>
 </tbody>
@@ -149,9 +150,11 @@
 <h2 id="details">Details <a class="docs-anchor" href="#details" aria-label="Link to this heading">#</a></h2>
 <p>For a script, add <code>--json</code> to <code>status</code>, <code>sessions</code>, <code>doctor</code>, <code>machine</code> or <code>version</code>. Exit codes: 0 when it works,
 1 when it fails, 2 on wrong usage. <code>lunafold claude</code> passes on Claude Code&#39;s own exit code.</p>
-<p><code>lunafold daemon stop</code>, then <code>lunafold daemon start</code>, restarts Lunafold on this computer. On a server,
-<code>lunafold runner health</code> checks its container. <code>lunafold hooks install</code> puts Lunafold&#39;s Claude Code hooks back, and
-<code>lunafold hooks uninstall</code> takes them out. Setup&#39;s own commands are on <a href="/docs/setup">Set up</a>.</p>
+<p><code>lunafold daemon stop</code>, then <code>lunafold daemon start</code>, restarts Lunafold on this computer. <code>lunafold hooks install</code> puts
+Lunafold&#39;s Claude Code hooks back, and <code>lunafold hooks uninstall</code> takes them out. Setup&#39;s own commands are on
+<a href="/docs/setup">Set up</a>.</p>
+<p>Two commands run on a server itself, after <code class="docs-wrap">docker exec <span>-it</span> lunafold-machine</code>: <code>lunafold runner health</code> checks its
+container, and <code>lunafold agent login claude</code> signs Claude in.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li><a href="/docs/troubleshooting">Fix a problem</a>: what to do when a check fails.</li>

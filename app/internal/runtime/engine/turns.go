@@ -386,10 +386,14 @@ func (s *session) authFailed(t *turn, err error) {
 	s.mu.Lock()
 	epoch := s.epoch
 	cont := s.grantCont
+	var started time.Time
+	if s.agent != nil {
+		started = s.agent.started
+	}
 	s.mu.Unlock()
 	b := contract.NewError(contract.CodeAgentAuthFailed, asContractError(err).Message).Body()
 	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.TurnEndEventKey(t.id), &contract.TurnEndedData{TurnID: t.id, StopReason: contract.TurnEndError, Error: &b}))
-	s.e.markAuthFailed()
+	s.e.markAuthFailed(started)
 	c := contract.Continuation{Needed: false, Reason: contract.ContinuationNone, TurnState: contract.TurnIdle}
 	if cont != nil {
 		c = *cont

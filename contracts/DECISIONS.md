@@ -91,7 +91,8 @@ docs/research/x.md.
 - **D-25 Agent credentials.** Exactly one per machine; with both present the runner keeps the OAuth token and reports
   `multiple_credentials` (an API key would take precedence and bill per token). Set and changed only from the laptop
   CLI, straight into Fly secrets with its own app-scoped token; never through the router or the phone. Source: DESIGN
-  §16.12; research acp.md, fly.md implication 10.
+  §16.12; research acp.md, fly.md implication 10. **Extended by D-355:** at most one; without one, or once the agent has
+  signed in later, its own login on the machine.
 
 ## 4. Agent state
 
@@ -240,8 +241,7 @@ None blocks a MUST path; each has a fallback.
 8. `@simplewebauthn/server` 14.2.1 under workerd was checked by reading code only; passkeys inside an iOS Home Screen
    web app have no primary source. Fallback: use the page in Safari.
 9. PDF inline preview under `sandbox` must be tested (B2). Fallback: attachment (files-api.md §9.1).
-10. Terms: whether storing the owner's own setup token as a machine secret and driving Claude Code through the adapter
-    counts as individual use is not settled by Anthropic's docs; the README states the caveat (owner decision).
+10. Terms: decided in D-355. Lunafold stores no setup token of the owner any more.
 11. Fly: whether revoking the org token revokes the derived deploy tokens is undocumented (setup must not advise it);
     a deploy token's rights to set secrets and update machines are not live-tested.
 12. Cold start: start time of a ~2 GB image on a fresh host and re-materialization at Fly's disk limit (16 MiB/s on
@@ -1009,6 +1009,7 @@ Durable Object requests for the day. Plan: docs/LAUNCH.md item 1.
   every start, D-118), and the shell's default dotfiles of the image's `/home/luna` are hidden below the mount;
   nothing prunes trees of spaces or home paths that are gone (deleting `/data/trees` costs one re-sync). Not
   verified on a real Fly machine. Source: machine.md §1.2, §1.3, §1.5, §6; agents.md §5; config.md §9.
+  **Superseded in part by D-356:** an own machine's `/home/luna` and `/Users` are Docker volumes.
 - **D-133 The router calls the machine ready after the runner's set-up.** A machine's `hello` carries `setup`:
   `running` until step 2 of machine.md §1.5 has ended in that process, then `done`; absent means `done`. When the
   step has ended, with or without errors, the runner writes health state `ready` and sends `presence.awake`, again
@@ -1927,6 +1928,134 @@ an Apple M4 Pro.
   runtime and from Node, not from a real Durable Object. Source: state.md §7.4, §7.5; config.md §9;
   router/src/control/maintenance.ts `gcStep`, `checkpoints`; router/src/control/files/log.ts `liveRefs`;
   router/src/control/files/tree.ts `all`; docs/research/cloudflare.md (rows read a day, subrequests, memory).
+
+## 39. Claude's own sign-in on a server (2026-12-21)
+
+Inputs: the owner's rule that a server uses his own Claude plan through Claude Code's own sign-in, of which nothing
+passes through Lunafold; the code as it was; Anthropic's pages, read 2026-12-21 (code.claude.com/docs/en:
+authentication, cli-reference, legal-and-compliance, devcontainer, permissions, settings-reference, llm-gateway,
+llm-gateway-protocol, env-vars, errors) and Claude Code's changelog; the pinned adapter (claude-agent-acp 0.118.1);
+trials with a local machine image on Docker 29.9.2. The real `claude` was not run and nobody signed in. So a person with
+a real server still has to look at Claude's sign-in inside the container, at the form of `loginExpiresAt`, at a login
+after an update, and at a session that a gateway's address in a project's settings should stop (D-358).
+
+- **D-355 Claude on a server signs in through its own flow, or takes an API key.** `lunafold agent login claude` runs
+  `claude auth login` in the machine's container, as the agent user, on the owner's terminal, and the owner finishes it
+  on Claude's page. Claude keeps that login in its own file on the machine and renews it there. Lunafold passes the
+  terminal and nothing else: it reads, keeps, logs, copies and syncs nothing of the login, and learns from `claude auth
+  status --json` whether it worked. Setup and install.sh offer the owner's Claude plan first and an API key beside it,
+  and no setting turns either off. install.sh opens the sign-in for a pasted line, setup at the end of `init`, and
+  `lunafold agent login claude --on <server>` later, from a computer over SSH. A `claude setup-token` token is not taken
+  any more: setup, install.sh and `lunafold agent auth set` refuse one and say why. A machine that has one works with it
+  until the owner has signed in, and not after that, whatever date an older tool gives it. Of an API key and a login the
+  newer one counts, so a sign-in takes effect without a restart, and over SSH the old credential's lines leave
+  `machine.env` once `claude auth status` has confirmed the login. An API key that the owner sets after a sign-in stays
+  at every update: setup looks at the sign-in again with `--if-needed`, and a server that uses a key needs none. A
+  runner that starts with such a key signs Claude out, so that the login does not stay on the server beside it. Setup
+  asks once per server, and a server whose answer it knows keeps what it has. Claude Code runs as Anthropic publishes
+  it, and the adapter's `--hide-claude-auth`, which refuses plan logins, is never passed. Extends D-25. **Deviation:**
+  DESIGN §6, §10, §12 and §16.12 (setup writes a `claude setup-token` token or a key into the machine's secrets;
+  Lunafold offers no claude.ai login). Why: Anthropic's page says that developers "may not collect, store, or
+  intermediate Claude.ai credentials or session tokens", that "sign-in to a Claude account must complete through
+  Anthropic's own flow", and that this does not "prevent an end user from signing in to the unmodified Claude Code
+  binary with their own Claude subscription, including where a platform hosts Claude Code" (legal-and-compliance).
+  Recreating the container to drop an old credential would end every program that runs in it. Cost: one sign-in per
+  server, with a code to paste, since Claude's page cannot call back into the container, and a new one when the login
+  ends; an old credential stays in the container's environment, where no new agent gets it, until the first update after
+  its lines left `machine.env`, and where the owner signed in inside the container only he can take those lines out; a
+  server where nothing was chosen waits as `paused(agent_auth_missing)`; `--if-needed` takes any login in the agents'
+  home for the owner's, since Lunafold asks only whether there is one, so a server that belonged to someone else needs
+  its volumes deleted first; a turn that Anthropic refuses on a plan ends with Anthropic's message, and an API key is
+  the other way. Source: agents.md §2.2, §3.10; machine.md §1.4, §3.1, §3.3, §6; auth.md §11; adapter
+  `dist/hide-claude-auth.js`; app/internal/contract/seams.go `AgentSignIn`.
+- **D-356 An own server's agents keep their homes across updates, and a home that holds a login stays the home.** The
+  container has Docker volumes at `/home/luna` and `/Users` beside `/data` (`lunafold-home` and `lunafold-users`). So
+  Claude's login and state, what `machine-setup.sh` put into the home and the space folders under `/Users` stay when
+  install.sh recreates it; `/work` does not. A start keeps the home of the run before it (`agentHome` in `health.json`)
+  while that home holds Claude's login file and the new one does not; the files are looked at with `lstat`, never
+  opened, moved or copied. `init` installs an own server after it started the laptop's daemon, so that the server knows
+  the laptop's home from its first start. A sign-in refuses a server without the two volumes: from a computer by its
+  `compose.yaml`, in the container by where the agents' home lies. **Deviation:** D-132 and machine.md §1.3 (an own
+  machine's trees end with its container). Why: Claude Code keeps its login in `~/.claude/.credentials.json` and the
+  account in `~/.claude.json` beside that folder (authentication, devcontainer), and every update lost both; for
+  containers Anthropic's page names a volume (devcontainer). One at `~/.claude` alone would miss `~/.claude.json`, and
+  `CLAUDE_CONFIG_DIR` is never set on a machine (agents.md §2.2). A sign-in turns an older credential off for good, so a
+  login that ends with the container would leave the server with nothing. A server that a first `init` installed
+  enrolled before the laptop had said hello: its agents lived in `/home/luna`, and in `/Users/<name>` from the next
+  start on, away from the login. The two homes are two filesystems, so moving the login after them would have meant that
+  Lunafold copies it. Cost: two more volumes to delete with the server; an existing server copies its files once more at
+  the update that adds them; a server that loses only those two volumes waits for a new sign-in, although an older
+  credential may still be in its settings; a home that stays is not the laptop's, which the path tokens handle as they
+  do for a laptop whose home is not under `/Users`, with warning `mirror_unavailable`; after a step back to an older
+  install.sh and forward again, files that missed changes come back as conflict copies, never as deletes (state.md §9).
+  Source: machine.md §1.3, §1.8, §6; state.md §9, §13.6; agents.md §3.10, §5; app/internal/runtime/runner/paths.go and
+  signin.go; deploy/install.sh; setup/src/steps/init.ts.
+- **D-357 The check of an agent's login runs as the agent, is never cut short, and shows an end before it comes.** On
+  a machine `claude auth status --json` runs as the agent user in the agents' home, and its answer holds for
+  `agentAuthCheckIntervalMs`, or until the login, `claude` or the credential of the environment changed. On every
+  device a check ends by itself or after `agentAuthCheckTimeoutMs`, never with its caller: a `hello` that cannot wait
+  sends the last answer. `loginExpiresAt` is that status's own field, a login's latest expected end. From
+  `agentLoginWarnBeforeDays` before it a machine warns `agent_login_expiring`, in its agent status and among its own
+  warnings. A sign-in leaves its time in `/data/state/agent-sign-in.json`; within `runnerHealthIntervalMs` the runner
+  ends the state of a failed sign-in and sends its status, so the prompt that waited runs. An agent from before that
+  sign-in which fails later does not bring the state back. The router ends `paused(agent_auth_failed)` at the word of
+  the device that failed, or of the one that is to run the session now, and at no other's. **Deviation:** agents.md
+  §3.6 ("at runner start and hourly"); the code asked every 60 s, as root in `/root`, and `hello` ended the check
+  after 5 s. Why: from `/root` a login in the agents' home does not show; a check that ends in the middle of renewing
+  the login can sign the server out (changelog 2.1.301 and 2.1.317, for Claude Code's own exits); only a restart ended
+  the state of a failed sign-in; the web page lists a device's warnings, but not those of its agent status. A laptop
+  that is signed in reports so every minute: taken for the server's, it sent the prompt back to the server's refused
+  login each time, and the phone rang each time (push.md §1). Cost: a login that was ended elsewhere shows up to
+  `agentAuthCheckIntervalMs` later, or at the next turn, which fails and pauses the session. The adapter asks the same
+  question at every prompt and stops it after 5 s (`dist/auth-status-reporter.js`), which Lunafold cannot change; and
+  a stop of the container still ends a check that runs at that moment. Source: agents.md §3.6, §3.10; modes.md §3.2;
+  files-api.md §3.2; config.md §9; cli-reference and authentication; app/internal/agents/claude/auth.go;
+  app/internal/runtime/runner/serve.go; router/src/control/ws.ts `setAgents`.
+- **D-358 What guards a login on a server, and what does not.** Claude Code there talks to Anthropic's own host and no
+  other, starts no claude.ai connector, and its tools neither open nor replace the login file, nor open the environment
+  of any process: the image's managed settings say so (`allowedProviders`, `disableClaudeAiConnectors`; deny rules
+  `Read` and `Edit` for `~/.claude/.credentials.json`, `Read(//proc/**/environ)`), and only root can change them. The
+  rules hold for Claude's own tools and for the shell commands and redirects it can analyse. The settings sync drops
+  what points Claude at an LLM gateway (`ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `customHeadersHelper`), as it
+  always dropped the gateway's credential. So that an older version's copy loses them too, a laptop makes its settings
+  again once after a start and puts them over its own stored version, though the file did not change (an exception to
+  D-390). No agent and no sign-in leaves a core file. `.credentials.json` is on the never-synced list, for a Claude
+  config folder that lies in a workspace, and setup refuses the home folder (also as `~/.`) and every folder above it as
+  the workspace. Every other program that Claude runs there runs as the same user and can read the login. What such a
+  program prints of it into a session goes up as a secret token where it has the form of Claude's tokens (state.md
+  §15.1), and no device puts it back. The guide says that programs on a server can
+  read its sign-in. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which takes credentials out of the environment of Claude's shell
+  commands, is not set. Why: a login opens more of the owner's account than a key, and would bring his connectors to a
+  server. With a gateway's address and no gateway credential Claude sends the login itself to the gateway, with every
+  request (llm-gateway, llm-gateway-protocol), and a project's settings can name one too. A `Read` deny rule also stops
+  Edit and Write, but not NotebookEdit, and the targets of redirects are checked against `Edit` rules (permissions).
+  Docker's own service unit allows core files, and where the kernel names them plainly a crash left Claude's memory in
+  the project folder, which syncs. With a login the environment holds no credential to take out, and while the scrub is
+  set Claude Code does not apply `permissions.defaultMode` (errors) and says "Permission mode forced to default"
+  (2.1.341), which would undo the mode the owner picked (D-343). It also runs shell commands in a PID namespace of their
+  own (env-vars), which the container refuses to `luna` (measured: `unshare`, operation not permitted). Cost: a server's
+  Claude cannot use an LLM gateway or a cloud provider, and in a project whose own settings name one it does not start
+  there; no claude.ai connectors on a server; an API key stays readable for the commands Claude runs, as before; a login
+  that is printed encoded or in pieces still syncs with the transcript, and text that only looks like such a token is
+  lost in the stored copy; no core file to look into after a crash. Not chosen: a user of its own per agent, which needs
+  a shared group for the space folders. Source: machine.md §1.1, §1.2, §6; state.md §10.3, §14.1, §15.1;
+  settings-reference, permissions, llm-gateway, llm-gateway-protocol, env-vars and errors;
+  machine/managed-settings.json; app/internal/agents/claude/sanitize.go; app/internal/agentstate/tokenizer.go;
+  app/internal/runtime/runner/dumpable_linux.go; setup/src/steps/folder.ts.
+- **D-359 An API key reaches a server inside the script, through `printf`.** Setup's install stream and `lunafold agent
+  auth set --ssh` hold the key as a single-quoted word of a `printf` whose output is piped on, in place of a
+  here-document. One rule checks a new key, at the question and again before the send: `sk-ant-api`, then at least 10
+  letters, digits, `-` and `_`. On an own server its date is the server's own time. Every ssh call that Lunafold makes
+  to a server has `-a -k -x -o ClearAllForwardings=yes`. The programs that setup starts get its environment without
+  `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY` and
+  `CLOUDFLARE_API_TOKEN`; wrangler gets its token through its own list. **Deviation:** machine.md §6 (a here-document).
+  Why: bash before 5.1 writes a here-document to a temporary file (its NEWS), and some servers have such a bash as `sh`;
+  `printf` is a builtin of dash, bash and busybox, so the key shows in no process list; a key pasted at the question for
+  a token went out as a token, and a bad paste failed only after the deploy; `ForwardAgent yes` in the owner's ssh
+  configuration lent his SSH agent to the server, and `GSSAPIDelegateCredentials yes` his Kerberos tickets. Cost: where
+  `sh` has no builtin `printf` the key shows in the server's process list for a moment; forwardings of the owner's ssh
+  configuration do not apply to Lunafold's calls. Source: machine.md §1.4, §3.1, §6; setup/src/lib/remote-script.ts,
+  io/tools.ts, io/exec.ts; app/internal/runtime/cli/agentauth_own.go.
 
 ## 40. Notifications (2026-12-21)
 

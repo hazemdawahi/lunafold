@@ -208,6 +208,7 @@ const (
 	WarnHooksDisabled          WarningCode = "hooks_disabled"
 	WarnClaudeVersionSkew      WarningCode = "claude_version_skew"
 	WarnAgentTokenExpiring     WarningCode = "agent_token_expiring"
+	WarnAgentLoginExpiring     WarningCode = "agent_login_expiring"
 	WarnAPIKeyBilling          WarningCode = "api_key_billing"
 	WarnFreePlanQuota          WarningCode = "free_plan_quota"
 	WarnBICBlocked             WarningCode = "bic_blocked"
@@ -236,8 +237,8 @@ const (
 var WarningCodes = []WarningCode{
 	WarnInvalidName, WarnGitLocked, WarnSettingsContainsSecret, WarnSessionLarge, WarnConfigFilesSkipped,
 	WarnDuplicateInstance,
-	WarnHooksDisabled, WarnClaudeVersionSkew, WarnAgentTokenExpiring, WarnAPIKeyBilling, WarnFreePlanQuota,
-	WarnBICBlocked, WarnMultipleCredentials, WarnMirrorUnavailable, WarnToolInstallFailed, WarnMachineSetupFailed,
+	WarnHooksDisabled, WarnClaudeVersionSkew, WarnAgentTokenExpiring, WarnAgentLoginExpiring, WarnAPIKeyBilling,
+	WarnFreePlanQuota, WarnBICBlocked, WarnMultipleCredentials, WarnMirrorUnavailable, WarnToolInstallFailed, WarnMachineSetupFailed,
 	WarnTreesNotPersistent, WarnMachineSetupSlow,
 	WarnLeaseLostEdits, WarnDeleteKept, WarnConflictBranch, WarnAgentAuthFailed, WarnProtectedChangePending, WarnProjectFileSecret,
 	WarnSecurityEvent, WarnUnsafePath, WarnGitdirOutsideSpace, WarnAuthFailuresHigh, WarnAppPasswordExposed,

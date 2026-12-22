@@ -21,6 +21,8 @@ const (
 	lunaHome     = "/home/luna"
 	workRoot     = "/work"
 	mirrorTmpDir = "/private/tmp"
+	// loginFile is Claude Code's own login in a home. The runner looks at it (lstat) and never opens it.
+	loginFile = ".claude/.credentials.json"
 )
 
 // welcomeState is /data/state/welcome.json: what the last welcome said about paths (stream.md §5,
@@ -123,6 +125,25 @@ func computeLayout(mode contract.PathMode, laptop *contract.PathProfile, spaces 
 		l.Spaces = append(l.Spaces, contract.LocalSpace{SpaceID: s.SpaceID, Path: root, Name: s.Name})
 	}
 	return l
+}
+
+// keepHome keeps the agents' home of the run before this one while it holds the agent's login and the home of l does
+// not (machine.md §1.3, D-356): nothing moves or copies a login, so a home that moved away from it would sign the
+// agent out. The local runner has one home only.
+func (r *runner) keepHome(l layout) layout {
+	last, home := r.lastHome, l.Profile.Home
+	if r.env.Provider == "local" || last == "" || last == home || !r.holdsLogin(last) || r.holdsLogin(home) {
+		return l
+	}
+	l.Profile.Home, l.Profile.ClaudeConfigDir = last, filepath.Join(last, ".claude")
+	l.Warnings = append(l.Warnings, contract.Warning{Code: contract.WarnMirrorUnavailable,
+		Message: "the agents keep the home they had on this machine, because Claude is signed in there", Details: map[string]any{"path": home}})
+	return l
+}
+
+func (r *runner) holdsLogin(home string) bool {
+	_, err := os.Lstat(filepath.Join(r.pathRoot(), home, loginFile))
+	return err == nil
 }
 
 func underUsers(p string) bool {

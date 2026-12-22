@@ -352,6 +352,41 @@ func TestSecretTokensOnlyInTranscriptsAndToolResults(t *testing.T) {
 	}
 }
 
+// state.md §15.1: what has the form of a Claude login leaves a device only as a secret token, in a transcript, a tool
+// result and an event, although no device knows the value; none puts it back. Text that only starts like one stays.
+func TestClaudeLoginFormBecomesASecretToken(t *testing.T) {
+	access := "sk-ant-oat01-" + strings.Repeat("FAKEaccess_-", 8)
+	refresh := "sk-ant-ort01-" + strings.Repeat("FAKErefresh0", 8)
+	short := "sk-ant-oat01-FAKE-too-short"
+	tok := newTestTokenizer(t)
+	said := `cat: {"accessToken":"` + access + `","refreshToken":"` + refresh + `"} and ` + short
+	want := `cat: {"accessToken":"` + SecretToken(access) + `","refreshToken":"` + SecretToken(refresh) + `"} and ` + short
+	line, err := json.Marshal(map[string]string{"text": said})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const session = "sessions/0b8c3f86-21a7-4a1f-9d52-6c1a0b5f6c11/"
+	for _, name := range []string{"transcript.jsonl", "dir/subagents/agent-1.jsonl"} {
+		out, _ := tok.TokenizeFile(session+name, append(line, '\n'))
+		var got map[string]string
+		if err := json.Unmarshal(out, &got); err != nil || got["text"] != want {
+			t.Fatalf("%s = %s (%v)", name, out, err)
+		}
+		if back, _ := tok.DetokenizeFile(session+name, out); string(back) != string(out) {
+			t.Fatalf("%s: a device put a login back: %s", name, back)
+		}
+	}
+	if out, _ := tok.TokenizeFile(session+"dir/tool-results/r1.txt", []byte(said)); string(out) != want {
+		t.Fatalf("tool result = %s", out)
+	}
+	if got := tok.RedactOwnSecrets(said); got != want {
+		t.Fatalf("event text = %s", got)
+	}
+	if got := string(tok.TokenizeLine(line)); strings.Contains(got, access) || strings.Contains(got, refresh) {
+		t.Fatalf("transcript line = %s", got)
+	}
+}
+
 func TestCredentialEnvSecrets(t *testing.T) {
 	env := []string{"CLAUDE_CODE_USE_BEDROCK=1", "AWS_REGION=us-east-1", "ANTHROPIC_API_KEY=sk-ant-api03-FAKE",
 		"AWS_SECRET_ACCESS_KEY=FAKEFAKEFAKEFAKEFAKEFAKE", "PATH=/usr/bin", "GITHUB_TOKEN=ghp_FAKE"}

@@ -23,11 +23,12 @@ A new computer joins only once you approve it on your phone.
 - Claude can install what a project needs, in an area of its own. Lunafold's token stays out of its reach. Lunafold asks
   you once per server, because its container then runs with fewer of Docker's protections.
 - Your allowed commands and hooks are copied from your computer. A command you remove there stays allowed on the server.
-- Claude's API key stays in plain text in `~/.lunafold/machine.env`, and never passes through your hub. Anyone who
-  can run Docker there can read it, and so can Claude. Connect only a server you trust.
+- Claude signs in there itself, with your Claude plan. Lunafold never sees, stores or copies that login. An API key, if
+  you choose one, stays in plain text in `~/.lunafold/machine.env`, and never passes through your hub.
+- The programs Claude runs there can read that login or key. So can the server's first user, and anyone who can run
+  Docker there. Connect only a server you trust. Your claude.ai connectors stay off on it.
 - Every program there can read the project secrets you approved for that server. Your hub can't.
-- Some files can run code or steer the agent, such as `.mcp.json`. A change Claude makes to one there waits for
-  `lunafold review` on your computer.
+- A change to a file that runs code or steers Claude, such as `.mcp.json`, waits for `lunafold review` on your computer.
 
 ## Know the risks
 
@@ -36,22 +37,22 @@ A new computer joins only once you approve it on your phone.
   computer. It asks again when one is new or changed. It compares the commands, not the scripts they start.
 - Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both.
 - A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's
-  maker, such as Apple or Google, delivers it and can't read it.
-- A browser keeps ringing after its sign-in ends. To stop it, remove it in the web app's settings.
+  maker delivers it and can't read it. A browser keeps ringing after its sign-in ends: remove it in the app's settings.
 - Any program that runs as you can read your computer's token.
 - There's no outside audit yet. The rules are in [`contracts/auth.md`](https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md).
 
 ## Lost a machine or your phone
 
-Revoke a lost machine in the web app, under **Devices**. Or do it in a terminal, and approve with the link it prints:
+Revoke a lost machine in the web app, under **Devices**. Or in a terminal, and approve with the link that it prints:
 
 ```sh
-# find its id, then end its access
 lunafold devices
 lunafold devices revoke <deviceId>
 ```
 
-For a lost phone, delete its passkey in the web app, under **Passkeys**. That ends its notifications too.
+For a lost server, sign Claude out too: on claude.ai, under **Settings**, **Account**, **Where you're logged in**, log
+out its **Claude Code** entry. Not there? Delete it under **Settings**, **Claude Code**. Delete its API key, if any, in
+Anthropic's Console. For a lost phone, delete its passkey in the web app, under **Passkeys**: its notifications end too.
 
 Can't sign in anywhere? Run `npx lunafold init --recover`. It asks you to sign in to Cloudflare, then signs out every
 machine, browser and file app. Your files stay.

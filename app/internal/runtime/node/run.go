@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	// helloAuthTimeout bounds the agent auth check that goes into hello.agents.
+	// helloAuthTimeout bounds how long a hello waits for the agent auth check; the check itself goes on (D-357).
 	helloAuthTimeout = 5 * time.Second
 	// devicesRefresh is how long the device-name cache (guard texts, banners) is trusted.
 	devicesRefresh = time.Minute

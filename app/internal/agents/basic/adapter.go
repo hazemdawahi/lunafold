@@ -52,8 +52,10 @@ type Adapter struct {
 	facts map[string]*facts       // by session id
 	// continued is the continuation prompt last made for a session: Lunafold wrote it, not the owner.
 	continued map[string]string
-	versions  map[string]string // of Argv's program, by its size and time
-	proved    string            // the version whose settings were seen in force
+	versions  map[string]string         // of Argv's program, by its size and time
+	proved    string                    // the version whose settings were seen in force
+	signedIn  *contract.AgentAuthStatus // the last answer of AuthStatus
+	asking    *signInCheck              // the check that runs now
 }
 
 var (
@@ -112,8 +114,45 @@ func (a *Adapter) ClientCapabilities() json.RawMessage {
 	return raw
 }
 
-// AuthStatus asks the agent, with the environment it runs in.
+// signInCheck is one question to the agent about its sign-in; st and err are set once done is closed.
+type signInCheck struct {
+	done chan struct{}
+	st   contract.AgentAuthStatus
+	err  error
+}
+
+// AuthStatus asks the agent, with the environment it runs in. A check can renew a sign-in: so one runs at a time, and the
+// end of ctx never cuts it short (D-357). It goes on by its own limit, agentProbeTimeoutMs, and the caller gets the last
+// answer.
 func (a *Adapter) AuthStatus(ctx context.Context) (contract.AgentAuthStatus, error) {
+	a.mu.Lock()
+	run, last := a.asking, a.signedIn
+	if run == nil {
+		run = &signInCheck{done: make(chan struct{})}
+		a.asking = run
+		go func() {
+			run.st, run.err = a.askSignedIn(context.WithoutCancel(ctx))
+			a.mu.Lock()
+			if a.asking = nil; run.err == nil {
+				a.signedIn = &run.st
+			}
+			a.mu.Unlock()
+			close(run.done)
+		}()
+	}
+	a.mu.Unlock()
+	select {
+	case <-run.done:
+		return run.st, run.err
+	case <-ctx.Done():
+	}
+	if last == nil {
+		return contract.AgentAuthStatus{}, contract.Errorf(contract.CodeUnavailable, "%s has not said yet whether it is signed in", a.o.Profile.Name)
+	}
+	return *last, nil
+}
+
+func (a *Adapter) askSignedIn(ctx context.Context) (contract.AgentAuthStatus, error) {
 	env, err := a.env(ctx, contract.SpawnOptions{})
 	if err != nil {
 		return contract.AgentAuthStatus{}, err

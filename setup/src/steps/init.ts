@@ -14,7 +14,7 @@ import { flyFirstStart, flyResources, flySecrets } from "./fly.ts";
 import { chooseFolder } from "./folder.ts";
 import { acpAdapter, hooks, keychain, launchAgent, writeConfig } from "./laptop.ts";
 import { agentCredential, machineChoice } from "./machine-choice.ts";
-import { ownMachine } from "./own-machine.ts";
+import { claudeSignIn, ownMachine } from "./own-machine.ts";
 import { acquireLock, checkPlatform, preflight } from "./preflight.ts";
 import { routerHost } from "./router-host.ts";
 
@@ -60,11 +60,13 @@ export async function runInit(ctx: Ctx): Promise<void> {
     const afterBootstrap = async (restart: boolean) => {
       await keychain(ctx);
       await flySecrets(ctx);
-      await ownMachine(ctx);
       await writeConfig(ctx);
       await hooks(ctx);
       await launchAgent(ctx, { binaryChanged: binaryChanged || restart });
       await flyFirstStart(ctx);
+      // After the daemon: the router then knows this Mac's home, which the server's agents take from its first start on
+      // (D-356).
+      await ownMachine(ctx);
     };
     io.out.step("This Mac and the machine");
     await afterBootstrap(false);
@@ -79,6 +81,7 @@ export async function runInit(ctx: Ctx): Promise<void> {
     await commandOnPath(ctx);
     await wranglerLogout(ctx);
     await flyLogout(ctx);
+    await claudeSignIn(ctx);
     finished = true;
     await doctor(ctx);
     summary(ctx);

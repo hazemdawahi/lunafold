@@ -10,7 +10,7 @@ import { buildPlist, daemonPath } from "../../src/lib/launchd-plist.ts";
 import { ACP_ADAPTER, mergeLaptopConfig } from "../../src/lib/laptop-config.ts";
 import { deviceNameFromHostname, rand6, validateDeviceName, validateDisplayName, validateHost, validateWorkerName } from "../../src/lib/names.ts";
 import { archiveName, archiveUrl, parseReleaseDigests } from "../../src/lib/release.ts";
-import { devInstallInstructions, machineEnvLines, oneLiner, sshInstallStream } from "../../src/lib/remote-script.ts";
+import { apiKeyProblem, devInstallInstructions, machineEnvLines, oneLiner, sshInstallStream } from "../../src/lib/remote-script.ts";
 import { backoffMs, withRetry } from "../../src/lib/retry.ts";
 import { extractSingleFile } from "../../src/lib/tar.ts";
 import { liveTempDirs, removeStaleTempDirs, withSecretsFile } from "../../src/lib/temp.ts";
@@ -195,8 +195,8 @@ describe("own machine through install.sh (machine.md §6)", () => {
   const image = `ghcr.io/hazemdawahi/lunafold-machine:1.0.0@sha256:${"a".repeat(64)}`;
   const newImage = `ghcr.io/hazemdawahi/lunafold-machine:1.0.1@sha256:${"b".repeat(64)}`;
   const code = `lfe_${"C".repeat(43)}`;
-  const token = `sk-ant-oat01-${"x".repeat(40)}`;
-  const env = { routerUrl: "https://r.example.com", enrollmentCode: code, credential: { kind: "oauth" as const, value: token }, credentialSetAt: 5000 };
+  const apiKey = `sk-ant-api03-${"x".repeat(40)}`;
+  const env = { routerUrl: "https://r.example.com", enrollmentCode: code, apiKey };
   const sh = existsSync("/bin/dash") ? "/bin/dash" : "sh";
   /** Lines a shell runs (comments of install.sh mention `docker rm -f` as what it never does). */
   const commands = (s: string) => s.split("\n").filter((l) => !l.trimStart().startsWith("#"));
@@ -204,27 +204,48 @@ describe("own machine through install.sh (machine.md §6)", () => {
   it("SSH stream: LUNAFOLD_INSTALL_DEFER=1, install.sh byte-exact, then lunafold_install with the secrets on stdin", () => {
     const stream = sshInstallStream(installer, image, env);
     expect(stream).toBe(
-      `LUNAFOLD_INSTALL_DEFER=1\n${INSTALL_SH}lunafold_install --image '${image}' --env-stdin <<'LUNAFOLD_ENV'\n` +
-        `LUNAFOLD_ROUTER_URL=https://r.example.com\nLUNAFOLD_ENROLL_CODE=${code}\nCLAUDE_CODE_OAUTH_TOKEN=${token}\n` +
-        "LUNAFOLD_AGENT_CREDENTIAL_SET_AT=5000\nLUNAFOLD_ENV\n",
+      `LUNAFOLD_INSTALL_DEFER=1\n${INSTALL_SH}printf '%s\\n' 'LUNAFOLD_ROUTER_URL=https://r.example.com' 'LUNAFOLD_ENROLL_CODE=${code}' ` +
+        `'ANTHROPIC_API_KEY=${apiKey}' | lunafold_install --image '${image}' --env-stdin\n`,
     );
     expect(commands(stream).some((l) => /docker\s+rm\s+-f/.test(l))).toBe(false);
     execFileSync(sh, ["-n"], { input: stream });
     // An upgrade passes only the image: nothing secret travels.
     const upgrade = sshInstallStream(installer, newImage);
     expect(upgrade).toBe(`LUNAFOLD_INSTALL_DEFER=1\n${INSTALL_SH}lunafold_install --image '${newImage}'\n`);
-    expect(machineEnvLines(env).map((l) => l.split("=")[0])).toEqual([
-      "LUNAFOLD_ROUTER_URL",
-      "LUNAFOLD_ENROLL_CODE",
-      "CLAUDE_CODE_OAUTH_TOKEN",
-      "LUNAFOLD_AGENT_CREDENTIAL_SET_AT",
-    ]);
+    expect(machineEnvLines(env).map((l) => l.split("=")[0])).toEqual(["LUNAFOLD_ROUTER_URL", "LUNAFOLD_ENROLL_CODE", "ANTHROPIC_API_KEY"]);
+    // The owner's Claude plan sends no credential line (D-355).
+    expect(machineEnvLines({ ...env, apiKey: undefined }).map((l) => l.split("=")[0])).toEqual(["LUNAFOLD_ROUTER_URL", "LUNAFOLD_ENROLL_CODE"]);
+  });
+
+  it("one rule for a new API key, the same as install.sh's (machine.md §1.4)", () => {
+    const h = host();
+    for (const [value, good] of [
+      [apiKey, true],
+      ["sk-ant-api03-Az09_-Az09", true],
+      ["sk-ant-api0123456789", true],
+      ["sk-ant-api012345678", false],
+      ["sk-ant-api", false],
+      ["sk-ant-admin01-0123456789", false],
+      ["sk-ant-oat01-0123456789", false],
+      ["sk-ant-api03-012345678$", false],
+      ["sk-ant-api03-0123 456789", false],
+      ["sk-ant-api03-0123'456789", false],
+      ["", false],
+    ] as const) {
+      expect(apiKeyProblem(value) === null, value).toBe(good);
+      if (value === "") continue; // to install.sh no key at all
+      const line = `LUNAFOLD_INSTALL_DEFER=1\n${INSTALL_SH}printf '%s\\n' "ANTHROPIC_API_KEY=${value.replace("$", "\\$")}" | lunafold_install --image '${image}' --router-url https://r.example.com --enroll-code ${code} --env-stdin\n`;
+      expect(h.run(line).status, value).toBe(good ? 0 : 1);
+    }
+    expect(apiKeyProblem("sk-ant-oat01-0123456789")).toContain("Anthropic does not let other programs collect or store one");
   });
 
   it("refuses values install.sh would refuse or that could break the script", () => {
     expect(() => sshInstallStream(installer, "x'; rm -rf /", env)).toThrow(/image reference/);
     expect(() => sshInstallStream(installer, "ghcr.io/hazemdawahi/lunafold-machine:dev", env)).toThrow(/image reference/);
-    expect(() => sshInstallStream(installer, image, { ...env, credential: { kind: "oauth", value: "a\nb" } })).toThrow(/agent credential/);
+    for (const bad of [`${apiKey}\nLUNAFOLD_PATH_MODE=rewrite`, `${apiKey}'; id; '`, `sk-ant-oat01-${"x".repeat(40)}`, ""]) {
+      expect(() => sshInstallStream(installer, image, { ...env, apiKey: bad })).toThrow("Refusing to pass an unexpected API key to install.sh.");
+    }
     expect(() => sshInstallStream(installer, image, { ...env, enrollmentCode: "lfe_short" })).toThrow(/enrollment code/);
     expect(() => oneLiner({ version: "1.0.0", sha256: installer.sha256, image, routerUrl: "https://r.example.com", enrollmentCode: "lfe_$(x)" })).toThrow();
     expect(() => oneLiner({ version: "1.0.0", sha256: "abc", image })).toThrow(/install.sh digest/);
@@ -237,7 +258,7 @@ describe("own machine through install.sh (machine.md §6)", () => {
         `if [ "$(sha256sum "$f" | cut -d' ' -f1)" = "${installer.sha256}" ]; then sh "$f" --router-url https://r.example.com ` +
         `--enroll-code ${code} --image '${image}'; else echo "install.sh: checksum mismatch" >&2; fi; rm -f "$f"`,
     );
-    expect(line).not.toContain(token);
+    expect(line).not.toContain("sk-ant-");
     execFileSync(sh, ["-n", "-c", line]);
     const upgrade = oneLiner({ version: "1.0.1", sha256: installer.sha256, image: newImage });
     expect(upgrade).toContain(`then sh "$f" --image '${newImage}'; else echo "install.sh: checksum mismatch" >&2; fi; rm -f "$f"`);
@@ -276,8 +297,10 @@ describe("own machine through install.sh (machine.md §6)", () => {
     const machineEnv = join(h.home, ".lunafold", "machine.env");
     const envText = readFileSync(machineEnv, "utf8");
     expect(envText).toContain(`LUNAFOLD_ENROLL_CODE=${code}\n`);
-    expect(envText).toContain(`CLAUDE_CODE_OAUTH_TOKEN=${token}\n`);
+    expect(envText).toContain(`ANTHROPIC_API_KEY=${apiKey}\n`);
     expect(envText).toContain("LUNAFOLD_PROVIDER=own\n");
+    // The date is the server's own (D-359).
+    expect(Math.abs(Number(/^LUNAFOLD_AGENT_CREDENTIAL_SET_AT=(\d{13})$/m.exec(envText)?.[1]) - Date.now())).toBeLessThan(60_000);
     expect(statSync(machineEnv).mode & 0o777).toBe(0o600);
     expect(readFileSync(join(h.home, ".lunafold", "compose.yaml"), "utf8")).toContain(`image: ${image}`);
     expect(h.docker()).toContain(`pull ${image}`);
@@ -301,18 +324,20 @@ describe("own machine through install.sh (machine.md §6)", () => {
       const curlBin = tempDir();
       writeFileSync(join(curlBin, "curl"), `#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && cp "${src}" "$2"; shift; done\n`, { mode: 0o755 });
       const args = { version: "1.0.0", image, routerUrl: "https://r.example.com", enrollmentCode: code };
-      // Right hash: install.sh runs and, with no terminal for the credential prompt, stops there (after checking every
-      // argument and that Docker is there, which it looks at before it asks for a secret).
-      const ok = h.run("", ["-c", oneLiner({ ...args, sha256: installer.sha256 })], `${curlBin}:`);
-      expect(ok.stderr).toContain("install.sh: no agent credential");
-      const asked = h.docker();
-      expect(asked).toBe("info\ncompose version\n");
       // Wrong hash: install.sh never runs and the line says why (it ends with `rm -f "$f"`, so its status is the cleanup's).
       const bad = h.run("", ["-c", oneLiner({ ...args, sha256: "0".repeat(64) })], `${curlBin}:`);
       expect(bad.stderr).toBe("install.sh: checksum mismatch\n");
       expect(bad.stdout).toBe("");
       expect(existsSync(join(h.home, ".lunafold"))).toBe(false);
-      expect(h.docker()).toBe(asked);
+      expect(h.docker()).toBe("");
+      // Right hash: install.sh runs. Without a terminal for its question it installs a server that waits for Claude's own
+      // sign-in (D-355), and machine.env has no credential.
+      const ok = h.run("", ["-c", oneLiner({ ...args, sha256: installer.sha256 })], `${curlBin}:`);
+      expect(ok.stderr).toBe("");
+      expect(h.docker()).toMatch(new RegExp(`^info\ncompose version\npull ${image}\n[^]*compose --project-directory \\S+ -f \\S+ up -d\n$`));
+      expect(readFileSync(join(h.home, ".lunafold", "machine.env"), "utf8")).toBe(
+        `LUNAFOLD_ROUTER_URL=https://r.example.com\nLUNAFOLD_ENROLL_CODE=${code}\nLUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0\n`,
+      );
     },
   );
 });

@@ -306,6 +306,8 @@ describe("path rules", () => {
     [".mcp.json", false, true],
     ["src/.vscode/tasks.json", false, true],
     ["CLAUDE.md", false, false],
+    ["sam/.claude/.credentials.json", true, true],
+    ["box/.credentials.json", true, false],
   ] as const)("%s", (path, neverSynced, prot) => {
     expect(isNeverSynced(path)).toBe(neverSynced);
     expect(isProtected(path)).toBe(prot);

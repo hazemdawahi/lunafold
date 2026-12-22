@@ -302,6 +302,14 @@ func TestRouterAndProcess(t *testing.T) {
 	if json.Unmarshal(ad.ClientCapabilities(), &caps) != nil || caps["terminal"] != false {
 		t.Errorf("client caps %s", ad.ClientCapabilities())
 	}
+	in, err := ad.SignIn(ctx, false, nil, nil, nil)
+	if st, _ := ad.AuthStatus(ctx); err != nil || !in.OK || !st.OK || *st.Method != "claude.ai" {
+		t.Errorf("signed in: %+v %+v %v", in, st, err)
+	}
+	err = ad.SignOut(ctx, nil, nil, nil)
+	if st, _ := ad.AuthStatus(ctx); err != nil || st.OK || st.Kind != contract.AuthNone {
+		t.Errorf("signed out: %+v %v", st, err)
+	}
 }
 
 func TestTokenizer(t *testing.T) {

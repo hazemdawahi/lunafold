@@ -218,6 +218,60 @@ describe("what rings (push.md §1)", () => {
     expect(await bed.later(DELAY)).toEqual([]);
   });
 
+  /** The device says how its Claude is signed in, as it does every minute. */
+  const status = async (peer: typeof bed.laptop, ok: boolean) => {
+    bed.clock.t += DEFAULTS.deviceStatusMinIntervalMs;
+    const agent = { agent: "claude", kind: "subscription", method: "claude.ai", ok, cliVersion: null, adapterVersion: null, credentialSetAt: null, loginExpiresAt: null, warnings: [], checkedAt: bed.clock.t };
+    peer.send({ type: "device.status", status: { agents: [agent], uptimeS: 60, warnings: [], sync: { state: "idle", namespaces: [], guards: [] } } });
+    await peer.request({ type: "lease.renew", leases: [] }); // a status has no answer of its own
+  };
+
+  it("no sign-in that is there again when the ring is due, though its reply has not begun again", async () => {
+    const s = await bed.session();
+    await s.start();
+    await s.end("error", "agent_auth_failed");
+    // As when the owner signed in on a server while the reply still ran with his old key (agents.md §3.10).
+    await status(bed.laptop, true);
+    expect(await bed.later(DELAY)).toEqual([]);
+    expect(await bed.rings()).toEqual({});
+  });
+
+  it("a sign-in that a server refused, once, whatever a computer says of its own", async () => {
+    await bed.mode("cloud");
+    const server = await bed.connect("machine");
+    const s = await bed.session({ peer: server });
+    await s.start();
+    await s.end("error", "agent_auth_failed");
+    await s.release();
+    expect(says(await bed.later(DELAY))).toEqual(["Claude needs you to sign in."]);
+    await prompt(s);
+    for (let minute = 0; minute < 3; minute++) {
+      await status(server, false);
+      await status(bed.laptop, true);
+      expect((await s.view()).pausedReason).toBe("agent_auth_failed");
+      expect(await bed.later(MIN)).toEqual([]);
+    }
+    // The server's own word ends it (modes.md §3.2).
+    await status(server, true);
+    expect((await s.view()).pausedReason).toBeNull();
+    expect((await server.wait((m) => m.type === "lease.granted" && m.lease.epoch > s.epoch, "the session again")).lease.sessionId).toBe(s.id);
+  });
+
+  it("a sign-in no more, once the session is to run on a computer that is signed in", async () => {
+    await bed.mode("cloud");
+    const server = await bed.connect("machine");
+    const s = await bed.session({ peer: server });
+    await s.start();
+    await s.end("error", "agent_auth_failed");
+    await s.release();
+    await prompt(s);
+    await bed.mode("laptop");
+    await status(server, false);
+    await status(bed.laptop, true);
+    expect((await s.view()).pausedReason).toBeNull();
+    await granted(s);
+  });
+
   it("a sign-in that the device lacks", async () => {
     const s = await bed.session();
     await s.release();

@@ -27,10 +27,26 @@ type Health struct {
 	RouterConnected bool   `json:"routerConnected"`
 	Leases          int    `json:"leases"`
 	Version         string `json:"version"`
+	// AgentHome is the home the agents run in: the next start (machine.md §1.3) and the agent's sign-in read it.
+	AgentHome string `json:"agentHome,omitempty"`
 }
 
 // HealthInterval is runnerHealthIntervalMs.
 const HealthInterval = time.Duration(contract.RunnerHealthIntervalMs) * time.Millisecond
+
+// healthMaxAge is how old a health.json of a running runner can get.
+const healthMaxAge = 3 * HealthInterval
+
+func (h Health) age(now time.Time) time.Duration { return now.Sub(time.UnixMilli(h.TS)) }
+
+func readHealth(path string) (Health, error) {
+	var h Health
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(data, &h)
+	}
+	return h, err
+}
 
 // healthFile rewrites health.json; state changes are written at once. A write takes the state under mu and holds mu
 // until the file is renamed, so a health loop write that probed before a state change still writes the new state: the
@@ -40,7 +56,7 @@ type healthFile struct {
 	path    string
 	version string
 	clock   contract.Clock
-	probe   func() (connected bool, leases int)
+	probe   func() (connected bool, leases int, agentHome string)
 
 	mu    sync.Mutex // state, and the file
 	state string
@@ -54,29 +70,25 @@ func (h *healthFile) set(state string) {
 }
 
 func (h *healthFile) write() {
-	connected, leases := h.probe()
+	connected, leases, home := h.probe()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	data, _ := json.Marshal(Health{TS: h.clock.Now().UnixMilli(), State: h.state, RouterConnected: connected, Leases: leases, Version: h.version})
+	data, _ := json.Marshal(Health{TS: h.clock.Now().UnixMilli(), State: h.state, RouterConnected: connected, Leases: leases, Version: h.version, AgentHome: home})
 	_ = config.WriteFileAtomic(h.path, data, 0o600)
 }
 
 // CheckHealth is `lunafold runner health`: nil when ts is within 3 intervals and the router is
 // connected.
 func CheckHealth(path string, now time.Time) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return errors.New("unhealthy: no health file")
-		}
+	h, err := readHealth(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return errors.New("unhealthy: no health file")
+	case err != nil:
 		return fmt.Errorf("unhealthy: %w", err)
 	}
-	var h Health
-	if err := json.Unmarshal(data, &h); err != nil {
-		return errors.New("unhealthy: unreadable health file")
-	}
-	age := now.Sub(time.UnixMilli(h.TS))
-	if age > 3*HealthInterval {
+	age := h.age(now)
+	if age > healthMaxAge {
 		return fmt.Errorf("unhealthy: health file is %s old", age.Round(time.Second))
 	}
 	if !h.RouterConnected {

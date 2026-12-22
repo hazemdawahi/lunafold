@@ -11,7 +11,8 @@ import (
 )
 
 // Stand-ins for docker and sudo, first on PATH. docker logs each call and, like a daemon whose socket only root and
-// the docker group may use, answers only under sudo (or never, with DOCKER_DOWN). sudo logs each call and runs the
+// the docker group may use, answers only under sudo (or never, with DOCKER_DOWN). It knows no container, and `docker
+// exec` fails, as a sign-in to Claude that did not happen. sudo logs each call and runs the
 // command when SUDO_NOPASSWD is set, as a sudoers line with NOPASSWD does; else it wants a password. usermod, gpasswd
 // and adduser only log, so a test sees whether the installer tried to put the user in the docker group.
 const (
@@ -25,7 +26,7 @@ if [ -z "${SUDO_STUB:-}" ]; then
   echo "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock" >&2
   exit 1
 fi
-case $1 in container) exit 1 ;; esac
+case $1 in container | exec) exit 1 ;; esac
 exit 0
 `
 	sudoStandIn = `#!/bin/sh
@@ -47,7 +48,7 @@ printf '%s %s\n' "$(basename "$0")" "$*" >> "$DOCKER_LOG"
 // need a password and nothing can ask for it (setup's SSH stream has no terminal), and where the daemon does not run,
 // install.sh says what to do and writes nothing.
 func TestDockerThroughSudo(t *testing.T) {
-	stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken)
+	stdin := envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode, "ANTHROPIC_API_KEY="+apiKey)
 	type run func(t *testing.T, home, bin, log string, env ...string) result
 	runs := map[string]run{
 		"sh": func(t *testing.T, home, bin, log string, env ...string) result {
@@ -74,19 +75,7 @@ func TestDockerThroughSudo(t *testing.T) {
 	for shell, run := range runs {
 		setup := func(t *testing.T) (home, dir, bin, log string) {
 			home, dir = workspace(t)
-			bin = filepath.Join(filepath.Dir(home), "bin")
-			log = filepath.Join(filepath.Dir(home), "calls.log")
-			if err := os.Mkdir(bin, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			for name, text := range map[string]string{"docker": dockerStandIn, "sudo": sudoStandIn, "usermod": groupStandIn, "gpasswd": groupStandIn, "adduser": groupStandIn} {
-				if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := os.WriteFile(log, nil, 0o666); err != nil {
-				t.Fatal(err)
-			}
+			bin, log = standIns(t, home, map[string]string{"docker": dockerStandIn, "sudo": sudoStandIn, "usermod": groupStandIn, "gpasswd": groupStandIn, "adduser": groupStandIn})
 			return home, dir, bin, log
 		}
 		calls := func(t *testing.T, log string) []string {
@@ -125,8 +114,21 @@ func TestDockerThroughSudo(t *testing.T) {
 					t.Errorf("a call that did not go through sudo: %q", c)
 				}
 			}
-			if env := readEnv(t, filepath.Join(dir, "machine.env")); env["CLAUDE_CODE_OAUTH_TOKEN"] != oauthToken || mode(t, filepath.Join(dir, "machine.env")) != 0o600 {
+			if env := readEnv(t, filepath.Join(dir, "machine.env")); env["ANTHROPIC_API_KEY"] != apiKey || mode(t, filepath.Join(dir, "machine.env")) != 0o600 {
 				t.Errorf("machine.env: %v", mode(t, filepath.Join(dir, "machine.env")))
+			}
+		})
+
+		t.Run(shell+"/sudo at a terminal, with the owner's Claude plan", func(t *testing.T) {
+			home, dir, bin, log := setup(t)
+			cmd := terminalShells(t)[shell](home, bin, []string{"DOCKER_LOG=" + log, "SUDO_NOPASSWD=1"}, "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--dir", dir)
+			screen, code := onTerminal(t, cmd, signInQuestion, "\n")
+			signIn := "docker exec -it lunafold-machine lunafold agent login claude"
+			if want := "Claude is not signed in on this server yet. To sign in, run: sudo " + signIn + "\r\n"; code != 0 || !strings.Contains(screen, want) {
+				t.Errorf("exit %d, the terminal showed %q; want 0 and %q", code, screen, want)
+			}
+			if got := calls(t, log); got[len(got)-1] != "sudo "+signIn {
+				t.Errorf("the last call %q, want the sign-in through sudo", got[len(got)-1])
 			}
 		})
 

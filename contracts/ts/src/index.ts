@@ -257,6 +257,10 @@ export const DEFAULTS = {
   appPasswordTouchIntervalMs: 3600000,
   cliPollIntervalMs: 2000,
   agentTokenWarnAfterDays: 335,
+  agentLoginWaitMs: 900000,
+  agentLoginWarnBeforeDays: 10,
+  agentAuthCheckIntervalMs: 3600000,
+  agentAuthCheckTimeoutMs: 60000,
   awaitingInputMaxS: 3600,
   turnMaxDurationS: 14400,
   machineDailyRunMaxS: 43200,
@@ -487,6 +491,7 @@ export const WARNING_CODES = [
   "hooks_disabled",
   "claude_version_skew",
   "agent_token_expiring",
+  "agent_login_expiring",
   "api_key_billing",
   "free_plan_quota",
   "bic_blocked",
@@ -981,7 +986,7 @@ export const PATH_RULES: PathRules = {
   neverSynced: [
     ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
     "id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", ".npmrc", ".pypirc", ".netrc", ".git-credentials",
-    ".aws/", ".ssh/", ".gnupg/", ".docker/config.json", "credentials.json", "service-account*.json",
+    ".aws/", ".ssh/", ".gnupg/", ".docker/config.json", "credentials.json", ".credentials.json", "service-account*.json",
     ".dev.vars", ".envrc", "*.tfvars", "*.tfstate", "*.tfstate.backup", ".terraform/", ".kube/", "kubeconfig*",
     "*.ppk", "*.p8", "*.mobileprovision", ".pgpass", ".my.cnf", ".yarnrc.yml", ".cargo/credentials*",
     ".gem/credentials", ".htpasswd", ".vercel/", ".netlify/", "firebase-adminsdk*.json", "local.settings.json",
@@ -1083,6 +1088,8 @@ export interface RunnerHealth {
   routerConnected: boolean;
   leases: Count;
   version: Semver;
+  /** The home the agents run in (machine.md §1.3, §1.8). */
+  agentHome?: string;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1098,6 +1105,7 @@ export interface AgentAuthStatus {
   cliVersion: Semver | null;
   adapterVersion: Semver | null;
   credentialSetAt: TimestampMs | null;
+  /** A stored login's latest expected end (agents.md §3.6); null when none is known. */
   loginExpiresAt: TimestampMs | null;
   warnings: WarningCode[];
   checkedAt: TimestampMs;

@@ -95,6 +95,7 @@ type agentProc struct {
 	acp      *acp.Client
 	exited   chan struct{}
 	stopping atomic.Bool
+	started  time.Time // before its credential was read
 }
 
 type turn struct {
@@ -172,6 +173,7 @@ func (e *Engine) spawnOptions(logID, cwd string) (contract.SpawnOptions, error) 
 // spawnAgent starts the adapter in cwd and sends initialize (agents.md §2.3). h receives the
 // agent's updates and requests; onExit runs when the process ends.
 func (e *Engine) spawnAgent(ctx context.Context, logID, cwd string, h *acpHandler, onExit func(*agentProc)) (*agentProc, error) {
+	started := e.now()
 	opts, err := e.spawnOptions(logID, cwd)
 	if err != nil {
 		return nil, contract.Errorf(contract.CodeAgentStartFailed, "agent environment: %v", err)
@@ -180,7 +182,7 @@ func (e *Engine) spawnAgent(ctx context.Context, logID, cwd string, h *acpHandle
 	if err != nil {
 		return nil, contract.Errorf(contract.CodeAgentStartFailed, "spawn: %v", err)
 	}
-	ap := &agentProc{proc: proc, exited: make(chan struct{})}
+	ap := &agentProc{proc: proc, exited: make(chan struct{}), started: started}
 	ap.acp = acp.New(proc.Stdin(), proc.Stdout(), h, e.log, acp.WithWriteTimeout(e.d.Timing.AgentExitWait), acp.WithSessionMeta(e.d.Adapter.SessionMeta()))
 	go func() {
 		_ = proc.Wait()

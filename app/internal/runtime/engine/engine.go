@@ -122,6 +122,7 @@ type Engine struct {
 	awake     bool
 	draining  bool
 	authFail  *contract.AgentAuthStatus
+	authSince time.Time       // when the credential last changed (ClearAuthFailure)
 	answered  map[string]bool // permission/elicitation request ids already answered
 	wrappers  *Wrappers
 	statusFns []func()

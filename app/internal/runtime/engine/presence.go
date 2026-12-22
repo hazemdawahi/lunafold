@@ -315,7 +315,17 @@ func warningsKey(ws []contract.Warning) string {
 	return strings.Join(keys, "\n")
 }
 
-func (e *Engine) markAuthFailed() {
+// markAuthFailed reports the agent's auth as failed after an agent that started at started (zero: unknown) could not
+// sign in. One from before the credential changed says nothing about the new one: then only the status goes out, and
+// its ok lets the router run the prompt again with a new agent.
+func (e *Engine) markAuthFailed(started time.Time) {
+	e.mu.Lock()
+	old := !started.IsZero() && started.Before(e.authSince)
+	e.mu.Unlock()
+	if old {
+		e.kickStatus()
+		return
+	}
 	var st contract.AgentAuthStatus
 	if e.d.Adapter != nil {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), 30*time.Second)
@@ -382,6 +392,30 @@ func (e *Engine) deviceWarnings() []contract.Warning {
 	return out
 }
 
+// loginWarnings says for the device what agent_login_expiring says in its agents' status: the web page lists the
+// device's warnings and shows no code of an agent (agents.md §3.6).
+func loginWarnings(agents []contract.AgentAuthStatus, now time.Time) []contract.Warning {
+	var out []contract.Warning
+	for _, a := range agents {
+		if a.LoginExpiresAt == nil || !slices.Contains(a.Warnings, contract.WarnAgentLoginExpiring) {
+			continue
+		}
+		at := time.UnixMilli(*a.LoginExpiresAt).UTC()
+		end := "ends on " + at.Format("Jan 2, 2006") + " at the latest"
+		if at.Before(now) {
+			end = "ended on " + at.Format("Jan 2, 2006")
+		}
+		name := a.Agent
+		if p, ok := contract.AgentProfileOf(a.Agent); ok {
+			name = p.PickerName
+		}
+		out = append(out, contract.Warning{Code: contract.WarnAgentLoginExpiring,
+			Message: name + "'s sign-in on this server " + end + ". Sign in again from your computer: lunafold agent login " + a.Agent + " --on <server>",
+			Details: map[string]any{"agent": a.Agent, "loginExpiresAt": *a.LoginExpiresAt}})
+	}
+	return out
+}
+
 // Guards are the sync guards of device.status and DaemonStatus (A1's local and router-held ones).
 func (e *Engine) Guards() []contract.LocalGuard {
 	out := []contract.LocalGuard{}
@@ -392,12 +426,12 @@ func (e *Engine) Guards() []contract.LocalGuard {
 }
 
 // MarkAuthFailed reports the agent's auth as failed (a terminal turn failed authenticating, CR-18).
-func (e *Engine) MarkAuthFailed() { e.markAuthFailed() }
+func (e *Engine) MarkAuthFailed() { e.markAuthFailed(time.Time{}) }
 
-// ClearAuthFailure is called when a turn succeeded again or the credential changed.
+// ClearAuthFailure is called when the credential changed: the agent signed in on this machine (agents.md §3.10).
 func (e *Engine) ClearAuthFailure() {
 	e.mu.Lock()
-	e.authFail = nil
+	e.authFail, e.authSince = nil, e.now()
 	e.mu.Unlock()
 }
 
@@ -422,10 +456,12 @@ func (e *Engine) sendDeviceStatus(ctx context.Context) {
 	}
 	st := contract.DeviceRuntimeStatus{Agents: e.AgentAuth(ctx), UptimeS: int64(e.now().Sub(e.startedAt).Seconds()), Warnings: e.deviceWarnings()}
 	st.Sync = e.syncStatus()
+	sent := warningsKey(st.Warnings)
+	st.Warnings = append(st.Warnings, loginWarnings(st.Agents, e.now())...)
 	if err := e.d.Router.Send(&contract.DeviceStatusMsg{Status: st}); err == nil {
 		e.mu.Lock()
 		e.lastStat = e.now()
-		e.sentWarn = warningsKey(st.Warnings)
+		e.sentWarn = sent
 		e.mu.Unlock()
 	}
 }

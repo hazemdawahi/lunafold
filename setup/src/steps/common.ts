@@ -47,6 +47,9 @@ export function machineImage(ctx: Ctx): string {
   return ref;
 }
 
+/** An own server's name in setup's words: its SSH address without the user. */
+export const serverName = (host: string): string => host.slice(host.lastIndexOf("@") + 1);
+
 export const machineName = (provider: "fly" | "own"): string => (provider === "fly" ? "Cloud machine" : "Own machine");
 
 export const fmtTime = (ms: number): string => new Date(ms).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");

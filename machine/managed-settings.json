@@ -1,3 +1,8 @@
 {
-  "cleanupPeriodDays": 3650
+  "cleanupPeriodDays": 3650,
+  "disableClaudeAiConnectors": true,
+  "allowedProviders": ["anthropic"],
+  "permissions": {
+    "deny": ["Read(~/.claude/.credentials.json)", "Edit(~/.claude/.credentials.json)", "Read(//proc/**/environ)"]
+  }
 }

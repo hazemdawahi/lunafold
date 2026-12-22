@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ProviderError } from "../../src/contract.ts";
 import { laptopConfigValidator } from "../helpers/schema.ts";
-import { CLAUDE_TOKEN, FLY_TOKEN, FOLDER, HOME, PKG, TMP, World, freshFlyAnswers } from "../helpers/world.ts";
+import { API_KEY, FLY_TOKEN, FOLDER, HOME, PKG, TMP, World, freshFlyAnswers } from "../helpers/world.ts";
 
 describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
   it("creates every output of config.md §7", async () => {
@@ -90,8 +90,8 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
       { region: "iad", size: "small", image: w.digests.image.reference, env: { LUNAFOLD_ROUTER_URL: "https://lunafold.owner.workers.dev" }, volumeId: app.volumes[0]?.id },
     ]);
     expect(app.secrets.LUNAFOLD_MACHINE_TOKEN).toBe(w.router.liveToken("lunafold", "machine"));
-    expect(app.secrets.CLAUDE_CODE_OAUTH_TOKEN).toBe(CLAUDE_TOKEN);
-    expect(app.secrets.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(app.secrets.ANTHROPIC_API_KEY).toBe(API_KEY);
+    expect(app.secrets.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
     expect(app.secrets.LUNAFOLD_AGENT_CREDENTIAL_SET_AT).toMatch(/^\d+$/);
     expect(app.updates).toEqual([{ id: machine?.id, minSecretsVersion: 1, skipLaunch: true, image: w.digests.image.reference }]);
     // The live machine is read before the secrets change (SEC-12).
@@ -142,9 +142,11 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
 
     // No secret on disk: state and config hold none (SEC-14), no Fly token on the laptop.
     const disk = w.fs.allText(PKG);
-    for (const secret of [FLY_TOKEN, CLAUDE_TOKEN, worker.secrets.FLY_API_TOKEN ?? "x", "lfa_", "lfd_", "lfb_", "lfp-", "cf-oauth-token"]) {
+    for (const secret of [FLY_TOKEN, API_KEY, worker.secrets.FLY_API_TOKEN ?? "x", "lfa_", "lfd_", "lfb_", "lfp-", "cf-oauth-token"]) {
       expect(disk).not.toContain(secret);
     }
+    expect(w.output()).not.toContain(API_KEY);
+    expect(w.agentLogins).toEqual([]);
     const state = w.state();
     expect(state.done).toMatchObject({ keychain: expect.any(Number), machineSecrets: expect.any(Number), passkey: expect.any(Number) });
     // The hash on the Worker is the SHA-256 of the token bootstrap used, which existed only in memory ("lfb_" is on no disk).

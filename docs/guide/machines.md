@@ -17,8 +17,7 @@ the WSL file system, not under `/mnt/c`.
 ## A server
 
 Any Linux machine with Docker works, at any provider or at home, on x86 or ARM. Choose **Add machine** on your phone,
-run its line on the server, then tap yes when your phone asks **Is this your server?** The line needs `curl`, and also
-works as the startup script of a new server.
+run its line on the server, then tap yes at **Is this your server?** The line needs `curl`, and can be a startup script.
 
 Or add it from your computer, with your SSH keys:
 
@@ -26,8 +25,9 @@ Or add it from your computer, with your SSH keys:
 lunafold add user@your-server
 ```
 
-- **Claude there** needs an Anthropic API key, for now. Type it when Lunafold asks, or set it later from your computer
-  with `lunafold agent auth set --ssh user@your-server`. It never passes through your hub.
+- **Claude there** uses your Claude plan. Once the server is ready, Claude's own sign-in opens in your terminal: open
+  its link, sign in, and paste the code. Prefer an Anthropic API key? Paste that when Lunafold asks. After a startup
+  script, or when your phone says that the sign-in ends, run `lunafold agent login claude --on user@your-server`.
 - **Docker:** the user you connect as must be able to run it, or to use `sudo` without a password. On Debian and
   Ubuntu, Lunafold offers to install it.
 - **A GPU?** An NVIDIA card with its driver is enough: Lunafold sets up the Container Toolkit. RunPod pods won't work.

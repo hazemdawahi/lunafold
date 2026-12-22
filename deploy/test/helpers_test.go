@@ -17,6 +17,7 @@ import (
 
 // Obviously fake values in the formats of auth.md §1 and machine.md §1.4. The live installs run the real runner,
 // which posts the enrollment code to the router: the router's host is in .invalid, so that never leaves the machine.
+// An OAuth token is only ever what an older install left (D-355): install.sh takes no new one.
 var (
 	image        = "ghcr.io/hazemdawahi/lunafold-machine:0.1.0@sha256:" + strings.Repeat("0123456789abcdef", 4)
 	router       = "https://lunafold-router.invalid"
@@ -142,6 +143,29 @@ func workspace(t *testing.T) (home, dir string) {
 		t.Fatal(err)
 	}
 	return home, filepath.Join(root, "install")
+}
+
+// olderInstall leaves in dir what install.sh left there before D-355 and D-356: a machine.env with the credential line
+// (none when it is "") and the credential's date, and a compose.yaml with the one volume /data. It returns machine.env.
+func olderInstall(t *testing.T, dir, name, volume, credential string) string {
+	t.Helper()
+	env := "LUNAFOLD_ROUTER_URL=" + router + "\nLUNAFOLD_ENROLL_CODE=" + enrollCode + "\n"
+	if credential != "" {
+		env += credential + "\nLUNAFOLD_AGENT_CREDENTIAL_SET_AT=1797431405000\n"
+	}
+	env += "LUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0\nLUNAFOLD_PATH_MODE=rewrite\nLUNAFOLD_LOG_LEVEL=debug\n"
+	compose := "name: " + name + "\nservices:\n  lunafold-machine:\n    image: " + image + "\n    container_name: " + name +
+		"\n    restart: unless-stopped\n    env_file: ./machine.env\n    volumes:\n      - " + volume + ":/data\n    stop_grace_period: 30s\n" +
+		"volumes:\n  " + volume + ":\n    name: " + volume + "\n"
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for file, text := range map[string]string{"machine.env": env, "compose.yaml": compose} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return env
 }
 
 func envLines(kv ...string) string {

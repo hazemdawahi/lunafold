@@ -140,6 +140,112 @@ func TestConfigAndSharedClasses(t *testing.T) {
 	}
 }
 
+// D-355, state.md §14.5: Claude's own login on a device (its file, and its account in ~/.claude.json) goes nowhere, and
+// no config pass of a machine touches it: not one that brings the laptop's files, nor one that takes a file away.
+func TestConfigSyncLeavesALoginAlone(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app")
+	mac := w.device(t, contract.DeviceMachine, machineID, "cloud", "work/app")
+	login := func(d *device, whose string) (string, string) {
+		p := filepath.Join(d.cfg, ".credentials.json")
+		writeFile(t, p, `{"claudeAiOauth":"login-of-the-`+whose+`"}`)
+		writeFile(t, filepath.Join(d.home, ".claude.json"), `{"oauthAccount":{"emailAddress":"account-of-the-`+whose+`"}}`)
+		return p, `{"claudeAiOauth":"login-of-the-` + whose + `"}`
+	}
+	login(lap, "laptop")
+	p, want := login(mac, "machine")
+	before, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(lap.cfg, "CLAUDE.md"), "be brief\n")
+	writeFile(t, filepath.Join(lap.cfg, "settings.json"), `{"model":"opus"}`)
+	pass := func() {
+		t.Helper()
+		if err := lap.s.SyncConfig(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := mac.s.SyncConfig(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mac.s.Apply(ctx); err != nil {
+			t.Fatal(err)
+		}
+		st, err := os.Stat(p)
+		if got, rerr := os.ReadFile(p); err != nil || rerr != nil || string(got) != want || !os.SameFile(st, before) || !st.ModTime().Equal(before.ModTime()) || st.Mode() != before.Mode() {
+			t.Fatalf("the machine's login: %q %v %v", got, err, rerr)
+		}
+		if got, err := os.ReadFile(filepath.Join(mac.home, ".claude.json")); err != nil || !strings.Contains(string(got), "account-of-the-machine") {
+			t.Fatalf("the machine's account: %s %v", got, err)
+		}
+		for _, name := range w.storedUnder(t, "") {
+			if content, _ := w.stored(t, name); strings.Contains(name, "credentials") || strings.Contains(content, "login-of-the") || strings.Contains(content, "account-of-the") {
+				t.Fatalf("%s holds a login: %s", name, content)
+			}
+		}
+	}
+	pass()
+	if _, err := os.Stat(filepath.Join(mac.cfg, "CLAUDE.md")); err != nil {
+		t.Fatalf("the pass brought nothing: %v", err)
+	}
+	if err := os.Remove(filepath.Join(lap.cfg, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	pass()
+	w.clock.Advance(goneWait) // the laptop deletes what has been gone this long (state.md §13.7)
+	pass()
+	if _, err := os.Stat(filepath.Join(mac.cfg, "CLAUDE.md")); !os.IsNotExist(err) {
+		t.Fatalf("the pass took nothing away: %v", err)
+	}
+}
+
+// olderRules is the adapter of a build from before a key was dropped: files go up as they are.
+type olderRules struct{ *claude.Adapter }
+
+func (olderRules) Sanitize(_ string, data []byte) ([]byte, []contract.Redaction, error) {
+	return data, nil, nil
+}
+
+// state.md §14.1, D-358: what a newer build drops from settings.json leaves the stored copy and the machine's file with
+// the laptop's first pass after its update, although nobody touched the file; the next pass commits nothing.
+func TestANewBuildCleansTheStoredSettings(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev/app", func(d *contract.AgentDeps) {
+		d.Adapter = olderRules{d.Adapter.(*claude.Adapter)}
+	})
+	mac := w.device(t, contract.DeviceMachine, machineID, "cloud", "work/app")
+	writeFile(t, filepath.Join(lap.cfg, "settings.json"), `{"model":"opus","env":{"ANTHROPIC_BASE_URL":"https://gateway.example"}}`)
+	pass := func() (stored, onMachine string) {
+		t.Helper()
+		if err := lap.s.SyncConfig(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mac.s.Apply(ctx); err != nil {
+			t.Fatal(err)
+		}
+		stored, _ = w.stored(t, "config/settings.json")
+		data, err := os.ReadFile(filepath.Join(mac.cfg, "settings.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored, string(data)
+	}
+	if stored, onMachine := pass(); !strings.Contains(stored, "gateway") || !strings.Contains(onMachine, "gateway") {
+		t.Fatalf("an older build's copy: %s, on the machine %s", stored, onMachine)
+	}
+	lap.deps.Adapter = lap.a
+	lap.restart(t)
+	if stored, onMachine := pass(); strings.Contains(stored+onMachine, "gateway") || !strings.Contains(stored, "opus") || !strings.Contains(onMachine, "opus") {
+		t.Fatalf("after the update: %s, on the machine %s", stored, onMachine)
+	}
+	head := w.storage.Head(ns)
+	if pass(); w.storage.Head(ns) != head {
+		t.Fatalf("the clean copy was committed again: head %d → %d", head, w.storage.Head(ns))
+	}
+}
+
 // genAdapter is the Claude adapter with a fixed generated tool manifest.
 type genAdapter struct{ *claude.Adapter }
 

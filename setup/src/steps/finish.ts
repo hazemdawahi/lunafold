@@ -129,8 +129,9 @@ export async function doctor(ctx: Ctx): Promise<void> {
 }
 
 export function summary(ctx: Ctx): void {
-  const { io, state } = ctx;
+  const { io, state, session } = ctx;
   const pending: string[] = [];
+  if (session.signInLater !== undefined) pending.push(`Claude's sign-in on your server (\`${session.signInLater}\`)`);
   if (state.done.hooks === undefined) pending.push("Claude Code hooks (`lunafold hooks install`)");
   if (state.cloudflare?.plan === "paid" && state.cloudflare.spendLimitsConfirmedAt === undefined) pending.push("Cloudflare spending limits");
   if (state.machine?.provider === "fly" && state.fly?.spendAlertConfirmedAt === undefined) pending.push("Fly spend alert");

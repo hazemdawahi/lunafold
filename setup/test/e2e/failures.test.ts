@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULTS, ProviderError } from "../../src/contract.ts";
 import { ApiError } from "../../src/errors.ts";
-import { CLAUDE_TOKEN, FLY_TOKEN, FOLDER, HOME, TMP, World, freshFlyAnswers } from "../helpers/world.ts";
+import { API_KEY, FLY_TOKEN, FOLDER, HOME, TMP, World, freshFlyAnswers } from "../helpers/world.ts";
 
 const none = (w: World) => {
   w.prompt.on(/Where should sessions continue/, "none");
@@ -404,7 +404,7 @@ describe("interrupted runs and recovery", () => {
     expect((w.state().bootstrap as Record<string, unknown>).machineDeviceId).toBe(machines[0]?.deviceId);
     expect(app.secrets.LUNAFOLD_MACHINE_TOKEN).toBe(w.router.liveToken("lunafold", "machine"));
     expect(app.secrets.LUNAFOLD_MACHINE_TOKEN).not.toBe(oldMachineToken);
-    expect(app.secrets.CLAUDE_CODE_OAUTH_TOKEN).toBeDefined();
+    expect(app.secrets.ANTHROPIC_API_KEY).toBe(API_KEY);
     expect(d?.passkeys).toHaveLength(1);
     const cfg = JSON.parse(w.fs.text(`${HOME}/.lunafold/config.json`) ?? "");
     expect(cfg.deviceId).toBe(d?.devices.filter((x) => x.kind === "laptop" && !x.revoked)[0]?.deviceId);
@@ -451,13 +451,17 @@ describe("interrupted runs and recovery", () => {
     expect(Object.keys(w.cf.putSecretsCalls[0] ?? {})).toEqual(["LUNAFOLD_BOOTSTRAP_SHA256"]);
   });
 
-  it('"Is this you?" → no with an own machine over SSH: recovery asks for the credential again and reinstalls', async () => {
+  // The server keeps the key in its machine.env, or Claude's login on its volume (machine.md §6).
+  it.each([
+    ["an API key", API_KEY, []],
+    ["the owner's Claude plan", "", ["box"]],
+  ])('"Is this you?" → no with an own machine over SSH and %s: recovery reinstalls and does not ask about Claude again', async (_what, answer, logins) => {
     const w = new World();
     w.prompt
       .on(/Where should sessions continue/, "own")
       .on(/How should setup install/, "ssh")
       .on(/SSH host/, "box")
-      .on(/How should the cloud machine sign in/, "oauth");
+      .on(/^Sign in to Claude on /, answer);
     let codes = 0;
     w.router.onSetupCode = (d) => {
       codes++;
@@ -470,7 +474,10 @@ describe("interrupted runs and recovery", () => {
     expect(d?.bootstraps.map((b) => b.recover ?? false)).toEqual([false, true]);
     expect(w.sshScripts).toHaveLength(2);
     expect(w.sshScripts[1]?.script).toContain(`LUNAFOLD_ENROLL_CODE=${d?.enrollmentCodes.at(-1)}`);
-    expect(w.sshScripts[1]?.script).toContain(`CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_TOKEN}`);
+    expect(w.sshScripts.map((s) => s.script.includes(`'ANTHROPIC_API_KEY=${API_KEY}'`))).toEqual([answer !== "", false]);
+    expect(w.prompt.asked.filter((q) => q.startsWith("Sign in to Claude"))).toHaveLength(1);
+    // The sign-in opens once, after the reinstall.
+    expect(w.agentLogins).toEqual(logins);
     expect(d?.passkeys.map((p) => p.name)).toEqual(["iPhone"]);
     expect(w.keychain.get("device-token")).toBe(w.router.liveToken("lunafold", "laptop"));
   });
@@ -677,11 +684,19 @@ describe("laptop steps", () => {
     expect(w.out.slice(lines).join("\n")).not.toContain("Claude Code hooks (`lunafold hooks install`)");
   });
 
-  it("refuses the home folder, a missing folder and one inside ~/.lunafold; a typed one is asked again", async () => {
+  it("refuses the home folder, also as `~/.`, a folder above it, a missing folder and one inside ~/.lunafold; a typed one is asked again", async () => {
     const cases: [string, string][] = [
       [HOME, "not your home folder"],
+      // Claude keeps its login in the home folder, so neither it nor a folder that holds it becomes a workspace.
+      [`${HOME}/`, "not your home folder"],
+      [`${HOME}/.`, "not your home folder"],
+      [`/${HOME}`, "not your home folder"],
+      [`${FOLDER}/..`, "not your home folder"],
+      ["/Users", "a folder above it"],
+      ["/", "the disk root"],
       [`${HOME}/missing`, "does not exist"],
       [`${HOME}/.lunafold/bin`, "outside ~/.lunafold"],
+      [`${HOME}/notes/../.lunafold/bin/`, "outside ~/.lunafold"],
     ];
     for (const [bad, reason] of cases) {
       const w = none(new World());
@@ -696,10 +711,10 @@ describe("laptop steps", () => {
     }
     const w = none(new World());
     let n = 0;
-    w.prompt.on(/^Folder to sync$/, () => (++n === 1 ? HOME : FOLDER));
+    w.prompt.on(/^Folder to sync$/, () => (++n === 1 ? `${HOME}/.` : `${FOLDER}/`));
     await w.init();
     expect(n).toBe(2);
-    expect(w.output()).toContain("choose a project folder, not your home folder or the disk root");
+    expect(w.output()).toContain("choose a project folder, not your home folder, a folder above it or the disk root");
     expect((w.state().folder as Record<string, unknown>).path).toBe(FOLDER);
   });
 });
@@ -773,7 +788,11 @@ describe("uninstall", () => {
     const out = w.output();
     expect(out).toContain("docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down");
     expect(out).toContain("docker stop -t 30 lunafold-machine && docker rm lunafold-machine");
-    expect(out).toContain("docker volume rm lunafold-data && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml");
+    expect(out).toContain("docker volume rm -f lunafold-data lunafold-home lunafold-users && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml");
     expect(out).not.toMatch(/docker rm -f/);
+    // Claude signs out first, while its login is there.
+    const logout = out.indexOf("docker exec lunafold-machine lunafold agent logout claude");
+    expect(logout).toBeGreaterThan(-1);
+    expect(logout).toBeLessThan(out.indexOf("compose.yaml down"));
   });
 });

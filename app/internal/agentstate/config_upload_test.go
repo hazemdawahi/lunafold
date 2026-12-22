@@ -1108,6 +1108,118 @@ func TestClaudesOwnFilesComeAndGo(t *testing.T) {
 	w.quiet(t, all...)
 }
 
+// olderTools is a computer of a build from before a key was dropped from settings.json (olderRules).
+type olderTools struct{ toolsAdapter }
+
+func (olderTools) Sanitize(lp string, data []byte) ([]byte, []contract.Redaction, error) {
+	return olderRules{}.Sanitize(lp, data)
+}
+
+// older gives the computer such a build, and update this one.
+func (c *computer) older(t *testing.T) {
+	t.Helper()
+	c.deps.Adapter = olderTools{c.deps.Adapter.(toolsAdapter)}
+	c.restart(t)
+}
+
+func (c *computer) update(t *testing.T) {
+	t.Helper()
+	c.deps.Adapter = c.deps.Adapter.(olderTools).toolsAdapter
+	c.restart(t)
+}
+
+// Once after a start a computer makes the shared form of its settings again, though the file did not change, since a newer
+// build may drop more from it (state.md §14). That cleans its own stored copy, also when nothing is left of it. It is no
+// other change: §13.7 holds for whatever is stored, and for the rest of the folder.
+func TestASettingsFileIsLookedAtAgainAfterAStart(t *testing.T) {
+	t.Parallel()
+	const gateway = `"env":{"ANTHROPIC_BASE_URL":"https://gateway.example"}`
+	settings := func(model string) map[string]string {
+		return map[string]string{"settings.json": `{"model":"` + model + `",` + gateway + `}`}
+	}
+	check := func(t *testing.T, w *world, with, without string) {
+		t.Helper()
+		if got, ok := w.stored(t, "config/settings.json"); !ok || !strings.Contains(got, with) || without != "" && strings.Contains(got, without) {
+			t.Fatalf("stored settings %q, want some with %q and without %q", got, with, without)
+		}
+	}
+	t.Run("nothing is left", func(t *testing.T) {
+		w := newWorld()
+		mac := w.computer(t, laptopID, "MacBook", map[string]string{"settings.json": "{" + gateway + "}"})
+		server := w.device(t, contract.DeviceMachine, machineID, "cloud", "work/app")
+		mac.older(t)
+		w.round(t, mac.device, server)
+		check(t, w, "gateway.example", "")
+		mac.update(t)
+		w.round(t, mac.device, server)
+		check(t, w, "env", "gateway")
+		if got, err := os.ReadFile(filepath.Join(server.cfg, "settings.json")); err != nil || strings.Contains(string(got), "gateway") {
+			t.Fatalf("the server's settings: %s %v", got, err)
+		}
+		w.quiet(t, mac.device, server)
+	})
+	t.Run("the settings are all that is left in the folder", func(t *testing.T) {
+		w := newWorld()
+		mac := w.computer(t, laptopID, "MacBook", map[string]string{"settings.json": model("opus"), "skills/pdf/SKILL.md": "# pdf\n"})
+		w.round(t, mac.device)
+		mac.remove(t, "skills/pdf") // while the daemon is stopped
+		mac.restart(t)
+		w.settle(t, mac.device)
+		w.checkStored(t, map[string]string{"skills/pdf/SKILL.md": "", "settings.json": model("opus")}) // no wiped folder
+		w.quiet(t, mac.device)
+	})
+	t.Run("two computers have the same", func(t *testing.T) {
+		w := newWorld()
+		mac, pc := w.computer(t, laptopID, "MacBook", settings("opus")), w.computer(t, laptop2ID, "PC", settings("opus"))
+		mac.older(t)
+		pc.older(t)
+		w.round(t, mac.device, pc.device)
+		check(t, w, "gateway.example", "")
+		mac.update(t)
+		w.round(t, mac.device, pc.device)
+		check(t, w, "opus", "gateway")
+		pc.update(t)
+		pc.hub.take()
+		w.round(t, mac.device, pc.device)
+		if sent := pc.hub.take(); slices.ContainsFunc(sent, func(ch contract.Change) bool { return ch.Path == "config/settings.json" }) {
+			t.Fatalf("sent %+v for what is stored", sent)
+		}
+		pc.writeConfig(t, settings("sonnet")) // still the file of both: whoever edits it sends it
+		w.round(t, mac.device, pc.device)
+		check(t, w, "sonnet", "gateway")
+		w.quiet(t, mac.device, pc.device)
+	})
+	t.Run("another computer's are stored", func(t *testing.T) {
+		w := newWorld()
+		mac, pc := w.computer(t, laptopID, "MacBook", map[string]string{"settings.json": model("opus")}), w.computer(t, laptop2ID, "PC", settings("sonnet"))
+		pc.older(t)
+		w.round(t, mac.device, pc.device)
+		pc.update(t)
+		w.round(t, mac.device, pc.device)
+		w.checkStored(t, map[string]string{"settings.json": model("opus")})
+		if n := strings.Count(pc.log.String(), "setup files stay on this laptop"); n != 1 {
+			t.Errorf("the log says %d times that a file stays here, want once:\n%s", n, pc.log.String())
+		}
+		w.quiet(t, mac.device, pc.device)
+	})
+	t.Run("the owner deleted them on another computer", func(t *testing.T) {
+		w := newWorld()
+		mac := w.computer(t, laptopID, "MacBook", settings("opus"))
+		mac.older(t)
+		w.round(t, mac.device)
+		setup := "setup"
+		if _, err := w.storage.As(laptop2ID, "PC").Commit(context.Background(), ns, contract.CommitRequest{IdempotencyKey: contract.NewULID(w.clock.Now()),
+			Message: &setup, Changes: []contract.Change{contract.Delete("config/settings.json", contract.BaseAny(), false)}}); err != nil {
+			t.Fatal(err)
+		}
+		w.round(t, mac.device)
+		mac.update(t)
+		w.round(t, mac.device)
+		w.checkStored(t, map[string]string{"settings.json": ""})
+		w.quiet(t, mac.device)
+	})
+}
+
 // The servers take what is stored, whichever computer sent it, and write nothing.
 func TestServersGetTheSetupOfBothComputers(t *testing.T) {
 	t.Parallel()

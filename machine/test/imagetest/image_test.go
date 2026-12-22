@@ -191,9 +191,13 @@ echo "settings: $(jq -c . /etc/claude-code/managed-settings.json)"
 			t.Errorf("%s: %q does not mention %q", k, got[k], want)
 		}
 	}
+	// What guards Claude's login on the machine is in here too (D-358): no connectors, no other host than Anthropic's
+	// for its requests, and no tool or shell redirect that reads or replaces the login file.
 	var settings map[string]any
-	if err := json.Unmarshal([]byte(got["settings"]), &settings); err != nil || settings["cleanupPeriodDays"] != float64(3650) {
-		t.Errorf("managed settings %q, want cleanupPeriodDays 3650 (machine.md §1.1)", got["settings"])
+	wantSettings := map[string]any{"cleanupPeriodDays": float64(3650), "disableClaudeAiConnectors": true, "allowedProviders": []any{"anthropic"},
+		"permissions": map[string]any{"deny": []any{"Read(~/.claude/.credentials.json)", "Edit(~/.claude/.credentials.json)", "Read(//proc/**/environ)"}}}
+	if err := json.Unmarshal([]byte(got["settings"]), &settings); err != nil || !reflect.DeepEqual(settings, wantSettings) {
+		t.Errorf("managed settings %q, want %v (machine.md §1.1)", got["settings"], wantSettings)
 	}
 	var installed map[string]string
 	if err := json.Unmarshal([]byte(got["freeze"]), &installed); err != nil {

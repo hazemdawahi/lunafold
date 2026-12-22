@@ -1,8 +1,11 @@
 # Lunafold on your own Linux machine (contracts/machine.md §6). deploy/install.sh writes a copy of this file with the
-# image filled in, next to machine.env (mode 0600: router URL, enrollment code or machine token, agent credential).
+# image filled in, next to machine.env (mode 0600: router URL, enrollment code or machine token, an API key if Claude
+# uses one there).
 # By hand, from the directory that holds machine.env:
 #   LUNAFOLD_IMAGE=ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<digest> docker compose up -d
-# Anyone in this host's docker group can read the container's environment (docker inspect): treat the host so (SEC-8).
+# Anyone in this host's docker group can read the container's environment (docker inspect) and its volumes, which hold
+# Claude's login. A program of this host's user with id 1000 may read what an agent holds too, because Claude runs with
+# that id. Treat the host so (SEC-8).
 name: lunafold-machine
 services:
   lunafold-machine:
@@ -12,7 +15,11 @@ services:
     env_file: ./machine.env
     volumes:
       - lunafold-data:/data
+      - lunafold-home:/home/luna
+      - lunafold-users:/Users
     stop_grace_period: 30s
+    ulimits:
+      core: 0
     logging:
       driver: json-file
       options:
@@ -21,3 +28,7 @@ services:
 volumes:
   lunafold-data:
     name: lunafold-data
+  lunafold-home:
+    name: lunafold-home
+  lunafold-users:
+    name: lunafold-users

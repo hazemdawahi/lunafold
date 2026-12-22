@@ -6,22 +6,24 @@
 // (setup's sources use TypeScript parameter properties, which node only runs with that flag.)
 //
 // Real: the argument parser, the check of release-digests.json, setup's state file, the steps machineChoice,
-// agentCredential and ownMachine (or all of uninstall), the prompts (answers come from stdin, as typed at a terminal),
-// the output, the file system, ssh, found on the request's PATH, and setup's router client with the admin token of
-// the router's bootstrap, which mints enrollment codes and asks whether the machine is online (GET /v1/machine).
+// agentCredential, ownMachine and claudeSignIn (or all of uninstall), the prompts (answers come from stdin, as typed at
+// a terminal), the output, the file system, ssh, found on the request's PATH, setup's router client with the admin token
+// of the router's bootstrap, which mints enrollment codes and asks whether the machine is online (GET /v1/machine), and
+// this computer's lunafold (the request's `lunafold`) for one command, `lunafold agent login claude --on <host>`.
 // Stood in for: what init does before and around those steps. The request gives the router's host (init records it
 // when it deploys the router), the admin token and the first enrollment code (both come with the router's bootstrap
 // answer). The router's host is a name only the boxes resolve: the router client reaches the same router at the
 // request's routerUrl, which this computer reaches (NODE_EXTRA_CA_CERTS names its certificate authority). Setup's
 // runs that hold no admin token (an update) read the machine through the lunafold CLI instead; that is not run here.
 // With clockSpeed the run's clock goes that many times faster, so that a wait that ends at its limit takes less time.
-// Never run: launchd, the lunafold binary and the claude CLI. Any other part of setup's Io fails when it is used.
+// Never run: launchd, any other lunafold command and the claude CLI. Any other part of setup's Io fails when it is used.
 //
 // The result goes to the request's `result` file as JSON, {"ok": true, "calls": [...]} or {"error": {code, message,
 // hint}, "calls": [...]}; the exit status is setup's own: 0, 1 for a failure, 2 for bad arguments.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname, release } from "node:os";
 import { join } from "node:path";
+import { writeHeapSnapshot } from "node:v8";
 import { parseOptions, type Options } from "../../../setup/src/args.ts";
 import { type Ctx, pathsFor } from "../../../setup/src/context.ts";
 import { ApiError, report, SetupError } from "../../../setup/src/errors.ts";
@@ -30,12 +32,12 @@ import { nodeFs } from "../../../setup/src/io/fs.ts";
 import { consoleOutput } from "../../../setup/src/io/output.ts";
 import { ttyPrompter } from "../../../setup/src/io/prompt.ts";
 import { routerClient } from "../../../setup/src/io/router-client.ts";
-import { ssh } from "../../../setup/src/io/tools.ts";
+import { lunafoldCli, ssh } from "../../../setup/src/io/tools.ts";
 import type { Io } from "../../../setup/src/io/types.ts";
 import { parseReleaseDigests } from "../../../setup/src/lib/release.ts";
 import { loadState } from "../../../setup/src/state.ts";
 import { agentCredential, machineChoice } from "../../../setup/src/steps/machine-choice.ts";
-import { ownMachine } from "../../../setup/src/steps/own-machine.ts";
+import { claudeSignIn, ownMachine } from "../../../setup/src/steps/own-machine.ts";
 import { runUninstall } from "../../../setup/src/steps/uninstall.ts";
 
 interface Request {
@@ -55,8 +57,12 @@ interface Request {
   enrollment?: { code: string; expiresAt: number };
   /** How many times faster than real time the run's clock goes (default 1). */
   clockSpeed?: number;
-  /** The whole environment of the commands setup starts (ssh). */
+  /** The whole environment of the commands setup starts (ssh, lunafold). */
   env: Record<string, string>;
+  /** The lunafold binary of this computer. */
+  lunafold: string;
+  /** Where to write what this process holds in memory at the end of its run (a V8 heap snapshot). */
+  memory?: string;
   result: string;
 }
 
@@ -73,15 +79,28 @@ function makeIo(req: Request, calls: string[]): Io {
   };
   const speed = req.clockSpeed ?? 1;
   const began = Date.now();
+  // From a terminal node reads only while a question waits, but from a pipe it reads ahead, and would now and then take
+  // the code that is typed for Claude's sign-in, the program that setup has started. So nothing ahead here either.
+  (process.stdin as unknown as { _readableState: { highWaterMark: number } })._readableState.highWaterMark = 0;
   const real: Partial<Io> = {
     fs: nodeFs(),
     ssh: ssh(nodeExec(req.env)),
     out: consoleOutput(process.stdout, process.stderr),
-    prompt: ttyPrompter({ input: process.stdin, output: process.stdout }),
+    // stdin is a pipe that a person's answers come through: interactive as a terminal is.
+    prompt: { ...ttyPrompter({ input: process.stdin, output: process.stdout }), interactive: true },
     clock: { now: () => began + (Date.now() - began) * speed, sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms / speed)) },
     router: (url: string) =>
       routerClient((u, init) => fetch(u.startsWith(url) ? req.routerUrl + u.slice(url.length) : u, init), url, "lunafold-own-server-test"),
-    claude: { available: async () => false, setupToken: never("claude setup-token") },
+    lunafold: {
+      keychainSetDeviceToken: never("lunafold keychain set"),
+      hooksInstall: never("lunafold hooks install"),
+      hooksUninstall: never("lunafold hooks uninstall"),
+      doctor: never("lunafold doctor"),
+      machineStatus: never("lunafold machine status"),
+      // Its secrets, which this command does not read, would be in the test's home, never in a Keychain.
+      agentLogin: (_bin, host, ifNeeded) =>
+        lunafoldCli(nodeExec({ ...req.env, LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_TEST_SECRETS_DIR: join(req.home, "secrets") })).agentLogin(req.lunafold, host, ifNeeded),
+    },
     launchd: {
       isLoaded: async () => false,
       bootout: async (label) => void calls.push(`launchd bootout ${label}`),
@@ -130,7 +149,7 @@ async function run(req: Request, opts: Options, calls: string[]): Promise<void> 
   if (opts.command !== "init") throw new SetupError("usage", `serverbox setup runs init and uninstall, not ${opts.command}.`);
 
   // init's order (steps/init.ts): the router's host is known before the machine is chosen; the bootstrap, which
-  // answers with the first enrollment code, comes before the own machine is installed.
+  // answers with the first enrollment code, comes before the own machine is installed, and Claude's sign-in is last.
   await io.fs.mkdir(paths.dir, 0o700);
   ctx.state.router ??= { workerName: "lunafold", host: req.routerHost, customDomain: false };
   io.out.step("3. Cloud machine");
@@ -141,6 +160,11 @@ async function run(req: Request, opts: Options, calls: string[]): Promise<void> 
   if (req.enrollment !== undefined && ctx.state.done.machineSecrets === undefined) ctx.session.enrollment = req.enrollment;
   io.out.step("This Mac and the machine");
   await ownMachine(ctx);
+  await claudeSignIn(ctx);
+  if (req.memory !== undefined) {
+    writeHeapSnapshot(req.memory);
+    void ctx.session; // still in use, so all that setup kept of this run is in the snapshot
+  }
 }
 
 async function main(): Promise<number> {

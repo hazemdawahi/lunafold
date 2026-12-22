@@ -95,6 +95,12 @@ type runner struct {
 	moving chan struct{}
 	moveMu sync.Mutex
 	fatal  chan error
+	// credential is the value of the environment's agent credential at the start ("": none), one of this device's own
+	// secrets even once a sign-in took its place; signInAt is the last sign-in seen (signedIn).
+	credential string
+	signInAt   int64
+	// lastHome is the agents' home of the run before this one ("": unknown, keepHome).
+	lastHome string
 }
 
 // moveWaitMax bounds how long a grant waits for file sync to move to new space folders.
@@ -119,6 +125,9 @@ func Run(ctx context.Context, o Options) error {
 	if err := setNotDumpable(); err != nil {
 		r.log.Warn("could not mark the runner not dumpable", "error", err.Error())
 	}
+	if err := setNoCoreDumps(); err != nil {
+		r.log.Warn("could not turn core files off", "error", err.Error())
+	}
 	if err := r.makeDataDirs(); err != nil {
 		return err
 	}
@@ -134,9 +143,10 @@ func Run(ctx context.Context, o Options) error {
 		attrs = append(attrs, "testAgentCommand", true)
 	}
 	r.log.Info("runner starting", attrs...)
-	if r.env.Credential == nil {
-		r.log.Error("no agent credential: set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY")
+	if c := r.env.Credential; c != nil {
+		r.credential = c.Value
 	}
+	r.signedIn() // before anything reads the credential: a restart brings the container's old environment back
 	api := &routerapi.Client{BaseURL: r.env.RouterURL, UserAgent: contract.UserAgent(o.Version, contract.OSLinux, hostArch(), contract.DeviceMachine), HTTP: o.HTTPClient}
 	tok := newTokens(secrets.FileStore{Dir: r.stateDir()}, r.env, func(ctx context.Context, code string) (string, error) {
 		res, err := api.Enroll(ctx, contract.EnrollRequest{Code: code, AppVersion: o.Version, OS: contract.OSLinux, Arch: hostArch()})
@@ -155,7 +165,7 @@ func Run(ctx context.Context, o Options) error {
 	if err := r.initLayout(); err != nil {
 		return err
 	}
-	r.health = &healthFile{path: filepath.Join(r.stateDir(), "health.json"), version: o.Version, clock: r.clock, probe: r.probe}
+	r.health = &healthFile{path: r.healthPath(), version: o.Version, clock: r.clock, probe: r.probe}
 	if err := r.build(tok); err != nil {
 		return err
 	}
@@ -217,6 +227,8 @@ func (r *runner) linkClaude(exe string) {
 }
 
 func (r *runner) stateDir() string { return filepath.Join(r.data, "state") }
+
+func (r *runner) healthPath() string { return filepath.Join(r.stateDir(), "health.json") }
 
 // makeDataDirs recreates the /data layout of machine.md §1.2 at every start, modes and (as root)
 // owners included, before anything reads /data. A symlink in the layout is an error.
@@ -292,8 +304,12 @@ func (r *runner) lockFly() error {
 	return nil
 }
 
-// initLayout restores the paths of the last welcome (IM-11) or starts with the rewrite profile.
+// initLayout restores the paths of the last welcome (IM-11) or starts with the rewrite profile. It reads the last run's
+// health.json, which this run then overwrites.
 func (r *runner) initLayout() error {
+	if h, err := readHealth(r.healthPath()); err == nil {
+		r.lastHome = h.AgentHome
+	}
 	ws, ok, err := loadWelcome(filepath.Join(r.stateDir(), "welcome.json"))
 	if err != nil {
 		return err
@@ -314,7 +330,7 @@ func (r *runner) initLayout() error {
 			return fmt.Errorf("runner: %w", err)
 		}
 	}
-	r.layout = computeLayout(mode, ws.LaptopPaths, ws.Spaces, r.base)
+	r.layout = r.keepHome(computeLayout(mode, ws.LaptopPaths, ws.Spaces, r.base))
 	return nil
 }
 
@@ -348,13 +364,10 @@ func (r *runner) build(tok *tokens) error {
 	o := r.o
 	r.versions = r.newVersions()
 	secretValues := []string{}
-	for _, s := range []string{tok.cur, r.env.MachineToken} {
+	for _, s := range []string{tok.cur, r.env.MachineToken, r.credential} {
 		if s != "" {
 			secretValues = append(secretValues, s)
 		}
-	}
-	if r.env.Credential != nil {
-		secretValues = append(secretValues, r.env.Credential.Value)
 	}
 	mode := r.currentMode()
 	l := r.layoutNow()
@@ -387,9 +400,9 @@ func (r *runner) node() *node.Node {
 	return r.n
 }
 
-func (r *runner) probe() (bool, int) {
+func (r *runner) probe() (connected bool, leases int, agentHome string) {
 	n := r.node()
-	return n.WS.State() == contract.ConnReady, n.Leases.Count()
+	return n.WS.State() == contract.ConnReady, n.Leases.Count(), r.layoutNow().Profile.Home
 }
 
 // spaceTooLarge reports a space A1 does not materialize because it exceeds machineSpaceMaxPercent
@@ -433,20 +446,23 @@ func (r *runner) setupState() contract.SetupState {
 }
 
 func (r *runner) agentWarnings() []contract.WarningCode {
-	return append(append([]contract.WarningCode(nil), r.env.CredentialWarns...), r.versions.warnings()...)
+	r.mu.Lock()
+	ws := append([]contract.WarningCode(nil), r.env.CredentialWarns...)
+	r.mu.Unlock()
+	return append(ws, r.versions.warnings()...)
 }
 
 // spawn completes an agent's options on the machine (agents.md §2.2): HOME, the mirror temp dir,
-// the one credential and the aligned Claude Code; never CLAUDE_CONFIG_DIR.
+// the one credential (none: Claude Code uses its own login) and the aligned Claude Code; never CLAUDE_CONFIG_DIR.
 func (r *runner) spawn(o contract.SpawnOptions) (contract.SpawnOptions, error) {
 	r.mu.Lock()
 	home := r.layout.Profile.Home
+	o.Credential = r.env.Credential
 	r.mu.Unlock()
 	o.Home, o.ConfigDir, o.TmpDir = home, "", r.base.Tmp
 	if r.currentMode() == contract.PathModeMirror {
 		o.TmpDir = mirrorTmpDir
 	}
-	o.Credential = r.env.Credential
 	o.Executable = r.versions.executable()
 	return o, nil
 }
@@ -491,7 +507,7 @@ func (r *runner) acceptWelcome(n *node.Node, w contract.DeviceWelcomeMsg) bool {
 		r.mode = &m
 	}
 	mode := *r.mode
-	next := computeLayout(mode, w.LaptopPaths, w.Spaces, r.base)
+	next := r.keepHome(computeLayout(mode, w.LaptopPaths, w.Spaces, r.base))
 	if r.syncedUp {
 		// Agents may run with the current HOME and config dir.
 		next.Profile.Home, next.Profile.ClaudeConfigDir, next.Profile.TmpRoot = r.built.home, r.built.configDir, r.built.tmpRoot

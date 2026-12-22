@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../src/contract.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
-import { nodeExec } from "../../src/io/exec.ts";
+import { childEnv, nodeExec } from "../../src/io/exec.ts";
 import { downloader, flyctl, gh, icloud, launchd, lunafoldCli, ssh, UBIQUITOUS_JXA, validateSshHost } from "../../src/io/tools.ts";
 import type { Exec, ExecResult } from "../../src/io/types.ts";
 import { fakeExec } from "../helpers/fake-exec.ts";
@@ -33,6 +33,13 @@ describe("lunafold CLI calls", () => {
     expect(await lunafoldCli(fakeExec(() => ({ code: 1, stderr: "router unreachable" })).exec).machineStatus("/b")).toBeNull();
     expect(await lunafoldCli(fakeExec(() => ({ code: 143, timedOut: true })).exec).machineStatus("/b")).toBeNull();
     expect(await lunafoldCli(fakeExec(() => ({ stdout: "cloud machine: ready" })).exec).machineStatus("/b")).toBeNull();
+  });
+  it("agent login: on the owner's terminal, never captured; signed in is exit 0 (agents.md §3.10)", async () => {
+    const { exec, ran } = fakeExec();
+    for (const ifNeeded of [false, true]) expect(await lunafoldCli(exec).agentLogin("/b/lunafold", "me@box", ifNeeded)).toBe(true);
+    const args = ["agent", "login", "claude", "--on", "me@box"];
+    expect(ran).toEqual([args, [...args, "--if-needed"]].map((a) => ({ cmd: "/b/lunafold", args: a, opts: { inherit: true } })));
+    for (const code of [1, 2, 127, 255]) expect(await lunafoldCli(fakeExec(() => ({ code })).exec).agentLogin("/b", "box", true)).toBe(false);
   });
 });
 
@@ -65,10 +72,14 @@ describe("ssh", () => {
     for (const h of ["user@host.example.com", "box", "user@[::1]", "10.0.0.2"]) expect(validateSshHost(h)).toBeNull();
     for (const h of ["-oProxyCommand=evil", "a b", "x;y", ""]) expect(validateSshHost(h)).not.toBeNull();
   });
-  it("runs `ssh -T -- host sh -s` with the script on stdin", async () => {
+  it("runs `ssh -T host sh -s` with the script on stdin and nothing of the owner's forwarded (D-359)", async () => {
     const { exec, ran } = fakeExec();
     await ssh(exec).runScript("me@box", "echo hi\n");
-    expect(ran[0]).toMatchObject({ cmd: "ssh", args: ["-T", "--", "me@box", "sh -s"], opts: { stdin: "echo hi\n", inherit: true } });
+    expect(ran[0]).toMatchObject({
+      cmd: "ssh",
+      args: ["-T", "-a", "-k", "-x", "-o", "ClearAllForwardings=yes", "--", "me@box", "sh -s"],
+      opts: { stdin: "echo hi\n", inherit: true },
+    });
     await expect(ssh(exec).runScript("-oProxyCommand=x", "")).rejects.toMatchObject({ code: "usage" });
   });
 });
@@ -174,6 +185,13 @@ describe("node exec", () => {
   it("uses only the given environment", async () => {
     const r = await exec.run("/usr/bin/env", [], { env: { ONLY: "1" } });
     expect(r.stdout).toBe("ONLY=1\n");
+  });
+  it("a program setup starts gets setup's environment without the agents' and Cloudflare's credentials (D-359)", async () => {
+    const kept = { PATH: "/usr/bin:/bin", HOME: "/Users/o", SSH_AUTH_SOCK: "/tmp/agent.sock", GH_TOKEN: "gho_not_real" };
+    const secret = { ANTHROPIC_API_KEY: "a", ANTHROPIC_AUTH_TOKEN: "b", CLAUDE_CODE_OAUTH_TOKEN: "c", OPENAI_API_KEY: "d", CODEX_API_KEY: "e", CLOUDFLARE_API_TOKEN: "f" };
+    const r = await nodeExec({ ...kept, ...secret, UNSET: undefined }).run("/usr/bin/env", []);
+    expect(r.stdout.trim().split("\n").sort()).toEqual(Object.entries(kept).map(([k, v]) => `${k}=${v}`).sort());
+    expect(childEnv({ ...kept, ...secret })).toEqual(kept);
   });
   it("a missing command is exit 127; a timeout kills the child", async () => {
     expect((await exec.run("/nonexistent/cmd", [])).code).toBe(127);

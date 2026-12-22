@@ -1,5 +1,5 @@
 // Step 1: the folder to sync, the space name, this Mac's device name.
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { type Ctx, persist } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import type { Fs } from "../io/types.ts";
@@ -11,8 +11,10 @@ async function folderProblem(ctx: Ctx, path: string): Promise<string | null> {
   const st = await ctx.io.fs.stat(path);
   if (st === null) return `${path} does not exist`;
   if (!st.isDirectory) return `${path} is not a folder`;
-  const home = ctx.io.sys.home;
-  if (path === "/" || path === home) return "choose a project folder, not your home folder or the disk root";
+  // The home folder holds Claude's login and this computer's keys, and so does every folder above it.
+  if (path === "/" || `${resolve(ctx.io.sys.home)}/`.startsWith(`${path}/`)) {
+    return "choose a project folder, not your home folder, a folder above it or the disk root";
+  }
   if (path === ctx.paths.dir || path.startsWith(`${ctx.paths.dir}/`)) return "choose a folder outside ~/.lunafold";
   return null;
 }
@@ -49,8 +51,9 @@ export async function chooseFolder(ctx: Ctx): Promise<void> {
   for (;;) {
     const typed =
       opts.folder ?? (await io.prompt.text("Folder to sync", { default: state.folder?.path ?? io.sys.cwd }));
-    // Absolute as typed, not symlink-resolved (config.md §1).
-    path = isAbsolute(typed) ? typed.replace(/\/+$/, "") || "/" : resolve(io.sys.cwd, typed);
+    // Absolute as typed, not symlink-resolved (config.md §1), but without `.`, `..` and doubled slashes: `~/.` is the
+    // home folder.
+    path = resolve(io.sys.cwd, typed);
     const problem = await folderProblem(ctx, path);
     if (problem === null) break;
     if (opts.folder !== undefined) throw new SetupError("folder_invalid", `Cannot sync this folder: ${problem}.`);

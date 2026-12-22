@@ -14,6 +14,9 @@ import { ManagedProcess, type SpawnSpec } from "./proc.ts";
 import { instancePath, type Stubs } from "./stubs.ts";
 import { waitFor } from "./wait.ts";
 
+/** What the laptop's stand-in login holds. */
+export const LAPTOP_LOGIN = "login-of-the-e2e-laptop";
+
 /** agents.claude.acpAdapter (config.md §1): the exact pinned spec the daemon requires. */
 const ACP_ADAPTER_SPEC = "@agentclientprotocol/claude-agent-acp@0.118.1";
 
@@ -52,6 +55,8 @@ export class Laptop {
     }
     for (const d of [this.home, this.spacePath, this.claudeConfigDir, this.tmpDir]) mkdirSync(d, { recursive: true, mode: 0o700 });
     mkdirSync(this.secretsDir, { recursive: true, mode: 0o700 });
+    // The owner uses Claude on his own computer: the stand-in is signed in there (fake-claude-auth.sh).
+    writeFileSync(join(this.claudeConfigDir, ".credentials.json"), `{"fake":"${LAPTOP_LOGIN}","loginExpiresAt":"2099-12-31T00:00:00.000Z"}\n`, { mode: 0o600 });
     this.control = new ControlClient(this.socketPath);
   }
 
@@ -176,6 +181,8 @@ export interface RunnerOptions {
   machineToken: string;
   /** LUNAFOLD_IDLE_EXIT seconds (idleExitS = 600 like Fly by default). */
   idleExitS?: number;
+  /** The agent credential of its environment: a fake API key by default (machine.md §5), `{}` for none. */
+  credential?: Record<string, string>;
 }
 
 export class Runner {
@@ -211,7 +218,7 @@ export class Runner {
       LUNAFOLD_ROUTER_URL: this.o.routerUrl,
       LUNAFOLD_MACHINE_TOKEN: this.o.machineToken,
       // machine.md §5: one fake agent credential. The fake ACP agent never calls a model.
-      ANTHROPIC_API_KEY: "lunafold-e2e-fake-api-key",
+      ...(this.o.credential ?? { ANTHROPIC_API_KEY: "lunafold-e2e-fake-api-key" }),
       LUNAFOLD_PROVIDER: "local",
       LUNAFOLD_IDLE_EXIT: String(this.o.idleExitS ?? 600),
       LUNAFOLD_DATA: this.data,
@@ -223,6 +230,11 @@ export class Runner {
       LUNAFOLD_E2E_RUNNER_START: String(start),
     };
     return { command: this.o.binaries.lunafold, args: ["runner"], env, cwd: this.home, logFile: this.o.logFile };
+  }
+
+  /** `lunafold <args>` beside the running runner, as `docker exec` runs it in a server's container; `input` is typed. */
+  exec(args: string[], input: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+    return runOnce(this.o.binaries.lunafold, args, this.spec(0).env, input, this.home);
   }
 }
 

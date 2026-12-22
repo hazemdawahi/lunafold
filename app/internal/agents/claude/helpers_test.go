@@ -73,6 +73,7 @@ func newEnv(t *testing.T, role contract.DeviceKind, env []string) *testEnv {
 			t.Fatal(err)
 		}
 	}
+	forAgentUser(t, home)
 	clock := fakes.NewClock(testStart)
 	a, err := New(Options{Role: role, Home: home, ConfigDir: cfg, TmpRoot: filepath.Join(home, "tmp", "claude-501"),
 		Executable: "/opt/test/claude", LunafoldDir: filepath.Join(home, ".lunafold"),
@@ -81,6 +82,27 @@ func newEnv(t *testing.T, role contract.DeviceKind, env []string) *testEnv {
 		t.Fatal(err)
 	}
 	return &testEnv{home: home, cfg: cfg, space: space, a: a, clock: clock}
+}
+
+// forAgentUser gives dir, a test's own, to the agent user when the tests run as root (a Linux container): the machine's
+// programs then run as that user.
+func forAgentUser(t *testing.T, dir string) {
+	t.Helper()
+	if os.Getuid() != 0 {
+		return
+	}
+	if err := os.Chmod(filepath.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Lchown(p, 1000, 1000)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // writeTranscript writes lines as the transcript of sid for cwd and returns its path.

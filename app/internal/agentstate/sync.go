@@ -69,6 +69,9 @@ type Sync struct {
 	// machine takes a recorded file that is missing for a delete only when it is one of them: its
 	// trees can be lost while its records stay (state.md §13.6).
 	seen map[string]bool
+	// rewritten are the config files whose stored copy this process has made or checked. One that goes up sanitized
+	// (settings.json) is read once more after a start, changed or not: a newer build may drop more from it (state.md §14).
+	rewritten map[string]bool
 
 	mu        sync.Mutex
 	head      int64
@@ -129,7 +132,7 @@ func NewSync(deps contract.AgentDeps) (*Sync, error) {
 	}
 	s := &Sync{deps: deps, ns: contract.AgentNamespace(kind), dir: filepath.Join(deps.StateDir, "agentstate"), log: deps.Logger,
 		clock: deps.Clock, adapter: deps.Adapter, tok: deps.Tokenizer, leases: deps.Leases, events: deps.Events,
-		remote: map[string]contract.Entry{}, seen: map[string]bool{}, wake: make(chan struct{}, 1),
+		remote: map[string]contract.Entry{}, seen: map[string]bool{}, rewritten: map[string]bool{}, wake: make(chan struct{}, 1),
 		debounce: contract.TranscriptSyncDebounceMs * time.Millisecond, conc: contract.UploadConcurrency,
 		deleteWait: contract.ConfigDeleteWaitMs * time.Millisecond}
 	if v := deps.Overrides.TranscriptSyncDebounceMs; v != nil && *v > 0 {
