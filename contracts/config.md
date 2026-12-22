@@ -47,6 +47,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `logs/daemon.log` | A3 | JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept. Every part of the daemon logs here under its `component` (`router`, `leases`, `events`, `engine`, `claude`, `control`, `power`), since D-324 also the file sync (`sync`, with the space's `namespace`) and the agent state sync (`agentstate`). No file path at `info` or above (machine.md §1.8). |
 | `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. |
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
+| `agents/<name>.json` | owner | An agent the owner added himself (agent-profiles.md §8; no daemon reads it yet). Never synced. |
 | `setup-state.json` | C2 | Non-secret progress of `npx lunafold init` for idempotent re-runs (setup.md not needed: fields are private to C2). |
 | `machine-setup.sh` | owner | Optional script run on the cloud machine at every start, so it must be safe to run again (agents.md §5, machine.md §1.5). |
 | `machine.env` | C2 | Own-machine mode only, on the remote host, mode 0600 (machine.md §6). Never on the laptop. |
@@ -572,6 +573,16 @@ the same on both plans.
 | agents | `trustTreeMaxEntries` | 10000 | | L | A2 | entries a device reads of one `commands`, `agents` or skill plugin folder; past it the folder is one item (agents.md §3.9) |
 | agents | `trustGrantItemsMax` | 4096 | | L | B1 | digests of a `trust` in `session.create` and `lease.granted`: the folder's and its parents' records first, then the newest others of the space (files-api.md §10.3) |
 | agents | `trustListMaxPercent` | 1 | | L | A3 | the most of a laptop's time that listing the folders Claude trusts there may take (agents.md §3.9) |
+| agents | `agentScanMs` | 60000 | | L | A3 | a laptop looks for the programs of the agent profiles at most this often (agent-profiles.md §2) |
+| agents | `ownAgentsMax` | 16 | | L | A3 | files of agents the person added that count, in the order of their names (agent-profiles.md §8) |
+| agents | `ownAgentFileMaxBytes` | 16384 | | L | A3 | the size of one such file; a larger one counts as wrong (agent-profiles.md §8) |
+| agents | `agentProbeTimeoutMs` | 30000 | | L | A2, A3 | how long a device waits for one short command of an agent's own (its version, its sign-in status, the check of the settings); then it ends the command and what it started (agent-profiles.md §2.2) |
+| agents | `handoverWholeMaxBytes` | 131072 | | L | A2 | a conversation whose text is at most this long is handed over whole, a longer one as a digest (agent-profiles.md §7) |
+| agents | `handoverRecentMaxBytes` | 49152 | | L | A2 | the latest part of a digest; one message there takes at most about half (agent-profiles.md §7) |
+| agents | `handoverPromptsMaxBytes` | 16384 | | L | A2 | the user's earlier messages in a digest, the first at most half; also its summary, and its plan (agent-profiles.md §7) |
+| agents | `handoverRecentTurns` | 3 | | L | A2 | the latest turns whose tool results are in a handover (agent-profiles.md §7) |
+| agents | `handoverResultMaxBytes` | 2000 | | L | A2 | one such tool result: its first and its last half of this; in a digest also one earlier message of the user, and the list of changed files (agent-profiles.md §7) |
+| agents | `handoverLineMaxBytes` | 300 | | L | A2 | the line of a tool call in a handover (agent-profiles.md §7) |
 | laptop | `controlBodyMaxBytes` | 16777216 | | L | A3 | control socket request body (§3); larger → `413 too_large` (hooks fail open) |
 | laptop | `wrapperBringBackPollMs` | 1000 | | L | A3 | after a bring-back, `lunafold claude` polls the session's lease at this interval |
 | laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine; no limit while the switch waits for the cloud machine's reply to end (`switchAtTurnEnd`, D-129): the wait counts from that reply's end |

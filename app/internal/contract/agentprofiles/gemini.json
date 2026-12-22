@@ -1,0 +1,128 @@
+{
+  "kind": "gemini",
+  "name": "Gemini CLI",
+  "pickerName": "Gemini",
+  "maker": "Google",
+  "order": 4,
+  "level": "basic",
+  "shown": false,
+  "find": { "commands": ["gemini"], "versionArgs": ["--version"], "minVersion": "0.74.1", "testedUpTo": "0.74.1" },
+  "acp": { "args": ["--acp"], "env": { "GEMINI_FORCE_FILE_STORAGE": "true", "NO_BROWSER": "1" } },
+  "install": {
+    "laptop": {
+      "unix": "npm install -g @google/gemini-cli",
+      "windows": "npm install -g @google/gemini-cli",
+      "docs": "https://geminicli.com/docs/get-started/installation/"
+    },
+    "machine": {
+      "version": "pinned",
+      "npm": {
+        "package": "@google/gemini-cli",
+        "version": "0.74.1",
+        "integrity": "sha512-QeBEtT+qh/1nqv+MxV6gGlGNzitJ0X5B2cy77vmAz35vlcwxYYGua1H7KsSn38MUsEceL7IqV7Ok/kgoAb/ZJg==",
+        "entry": "bundle/gemini.js",
+        "lockfile": "machine/gemini"
+      }
+    }
+  },
+  "signIn": {
+    "status": null,
+    "ways": [
+      {
+        "way": "api_key",
+        "on": ["laptop", "machine"],
+        "env": "GEMINI_API_KEY",
+        "refuse": ["sk-"],
+        "note": "Use a key of a paid Google project. With an unpaid one, people at Google may read what you send.",
+        "terms": "https://geminicli.com/docs/resources/tos-privacy/"
+      }
+    ],
+    "secretEnv": ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+  },
+  "home": {
+    "dir": "~/.gemini",
+    "credentialFiles": [
+      "~/.gemini/oauth_creds.json", "~/.gemini/gemini-credentials.json", "~/.gemini/mcp-oauth-tokens.json", "~/.gemini/a2a-oauth-tokens.json"
+    ]
+  },
+  "settings": {
+    "value": {
+      "general": { "enableAutoUpdate": false, "enableAutoUpdateNotification": false },
+      "privacy": { "usageStatisticsEnabled": false },
+      "security": {
+        "folderTrust": { "enabled": true },
+        "auth": { "selectedType": "gemini-api-key", "enforcedType": "gemini-api-key" },
+        "disableYoloMode": true,
+        "disableAlwaysAllow": true
+      },
+      "tools": { "allowed": [], "exclude": ["web_fetch"] },
+      "advanced": { "ignoreLocalEnv": true },
+      "experimental": { "enableAgents": false },
+      "context": { "fileName": ["GEMINI.md", "AGENTS.md"] }
+    },
+    "laptop": {
+      "homeEnv": "GEMINI_CLI_HOME",
+      "file": ".gemini/settings.json",
+      "links": [".gemini/GEMINI.md", ".gemini/skills", ".agents/skills"]
+    },
+    "machine": {
+      "file": "/etc/gemini-cli/settings.json",
+      "add": {
+        "security": {
+          "folderTrust": { "enabled": true },
+          "auth": { "selectedType": "gemini-api-key", "enforcedType": "gemini-api-key" },
+          "disableYoloMode": true,
+          "disableAlwaysAllow": true,
+          "environmentVariableRedaction": { "enabled": true }
+        }
+      }
+    }
+  },
+  "modes": [
+    { "id": "default", "name": "Ask me", "asks": "changes" },
+    { "id": "autoEdit", "name": "Accept edits", "asks": "commands" },
+    { "id": "plan", "name": "Plan", "asks": "plan" },
+    { "id": "yolo", "name": "YOLO", "asks": "never" }
+  ],
+  "phone": { "laptop": ["default", "autoEdit", "plan"], "machine": ["default", "autoEdit", "plan"] },
+  "sessions": { "store": "file_per_session", "portable": false },
+  "instructions": { "project": ["GEMINI.md", "AGENTS.md"], "user": "~/.gemini/GEMINI.md" },
+  "skills": { "project": [".gemini/skills", ".agents/skills"], "user": ["~/.gemini/skills", "~/.agents/skills"] },
+  "readsMcpJson": false,
+  "projectFiles": { "forceInclude": ["GEMINI.md", "AGENTS.md"], "protect": [".gemini/**"] },
+  "trust": {
+    "files": [
+      {
+        "paths": [".gemini/settings.json"],
+        "keys": { "hooks": "hooks", "mcpServers": "mcp" },
+        "skip": ["$schema", "billing", "general", "ide", "model", "output", "privacy", "skills", "ui", "useWriteTodos"]
+      },
+      { "paths": [".gemini/.env"], "up": true, "env": true },
+      { "paths": [".gemini/agents/*.md"], "group": "agents" },
+      { "paths": [".gemini/policies/*.toml"], "group": "approvals" }
+    ],
+    "grant": { "env": "GEMINI_CLI_TRUSTED_FOLDERS_PATH", "value": "TRUST_FOLDER" }
+  },
+  "toolPathKeys": [],
+  "cost": "none",
+  "sources": [
+    { "fields": ["name", "pickerName", "maker", "find.commands", "install.laptop"], "url": "https://geminicli.com/docs/get-started/installation/", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["find", "acp", "install.machine", "modes", "settings", "sessions", "signIn.status", "toolPathKeys", "cost", "trust", "skills", "instructions"], "url": "https://www.npmjs.com/package/@google/gemini-cli/v/0.74.1", "read": "2026-12-21", "how": "run" },
+    { "fields": ["install.machine", "home.credentialFiles", "acp.env"], "url": "https://www.npmjs.com/package/@google/gemini-cli/v/0.74.1", "read": "2026-12-21", "how": "code" },
+    { "fields": ["acp"], "url": "https://geminicli.com/docs/cli/acp-mode/", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["signIn"], "url": "https://geminicli.com/docs/get-started/authentication/", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["signIn.ways"], "url": "https://geminicli.com/docs/resources/tos-privacy/", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["signIn.ways"], "url": "https://ai.google.dev/gemini-api/terms", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["signIn.ways"], "url": "https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["home", "settings", "instructions", "projectFiles", "readsMcpJson", "trust.files"], "url": "https://geminicli.com/docs/reference/configuration/", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["trust"], "url": "https://geminicli.com/docs/cli/trusted-folders/", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["trust.files"], "url": "https://geminicli.com/docs/core/subagents/", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["trust.files"], "url": "https://geminicli.com/docs/reference/policy-engine/", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["skills"], "url": "https://geminicli.com/docs/cli/skills/", "read": "2026-12-21", "how": "docs" }
+  ],
+  "notProved": [
+    { "field": "acp", "check": "A session on a Mac and on Windows: only Linux on arm64 ran one, and on a Mac the program only answered initialize." },
+    { "field": "settings.laptop", "check": "The links on Windows, where a link needs a right of its own." },
+    { "field": "signIn.ways", "check": "A real reply with a key of a paid project, on a laptop and on a machine." }
+  ]
+}

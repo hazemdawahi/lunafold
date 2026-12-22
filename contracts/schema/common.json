@@ -24,7 +24,7 @@
     "WrapperId": { "type": "string", "pattern": "^wrp_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
     "CeremonyId": { "type": "string", "pattern": "^cer_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
     "NamespaceId": { "type": "string", "pattern": "^(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31})$", "description": "a space id, or agt_<agent> (state.md §1)" },
-    "AgentKind": { "type": "string", "pattern": "^[a-z][a-z0-9]{1,31}$", "description": "agent id: claude (future: codex, gemini, opencode)" },
+    "AgentKind": { "type": "string", "pattern": "^[a-z][a-z0-9]{1,31}$", "description": "agent id: a kind of contracts/agent-profiles/, or my... for an agent the person added (agent-profiles.md)" },
     "SessionId": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$", "description": "the agent's own session id; Claude: lowercase UUID" },
     "WriterId": { "type": "string", "pattern": "^((dev|apw|wss)_[0-7][0-9a-hjkmnp-tv-z]{25}|router)$", "description": "writer of an entry or event: a device, an app password, a web session, or router" },
     "DeviceOrRouterId": { "type": "string", "pattern": "^(dev_[0-7][0-9a-hjkmnp-tv-z]{25}|router)$" },

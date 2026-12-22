@@ -1,0 +1,419 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/agent-profile.json",
+  "title": "Lunafold agent profiles, the file of an agent the person added, and the record of a basic session (agent-profiles.md)",
+  "anyOf": [
+    { "$ref": "#/$defs/AgentProfile" },
+    { "$ref": "#/$defs/OwnAgentProfile" },
+    { "$ref": "#/$defs/AgentRecordLine" }
+  ],
+  "$defs": {
+    "Text": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^\\u0000-\\u001f\\u007f]+$" },
+    "Url": { "type": "string", "pattern": "^https://[^ ]+$" },
+    "Args": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 1024 } },
+    "EnvName": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" },
+    "Env": { "type": "object", "propertyNames": { "$ref": "#/$defs/EnvName" }, "additionalProperties": { "type": "string", "maxLength": 256 } },
+    "Patterns": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "gitignore-style patterns that match at any depth of a project" },
+    "HomePaths": { "type": "array", "items": { "type": "string", "pattern": "^~/" } },
+    "FieldPath": { "type": "string", "pattern": "^[a-z][A-Za-z]*(\\.[a-z][A-Za-z]*)*$", "description": "a field of the profile, such as signIn.ways; it covers what is below it" },
+    "ModeId": { "type": "string", "minLength": 1, "maxLength": 64, "description": "an ACP mode id, as the agent offers it" },
+    "ProfileMode": {
+      "type": "object",
+      "required": ["id", "name", "asks"],
+      "properties": {
+        "id": { "$ref": "#/$defs/ModeId" },
+        "name": { "$ref": "#/$defs/Text" },
+        "asks": { "enum": ["changes", "commands", "sandbox", "plan", "model", "never"], "description": "what it asks the owner before, started as Lunafold starts it (agent-profiles.md §4)" }
+      },
+      "unevaluatedProperties": false
+    },
+    "NpmPin": {
+      "description": "one exact npm package",
+      "type": "object",
+      "required": ["package", "version", "integrity", "entry"],
+      "properties": {
+        "package": { "type": "string", "pattern": "^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$" },
+        "version": { "$ref": "common.json#/$defs/Semver" },
+        "integrity": { "type": "string", "pattern": "^sha512-[A-Za-z0-9+/]{86}==$" },
+        "entry": { "type": "string", "minLength": 1, "description": "the file that is started, relative to the package's folder" },
+        "lockfile": { "type": "string", "pattern": "^machine/[a-z0-9-]+$", "description": "the folder of the repository whose package-lock.json holds the same version and integrity; absent until it is committed" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ArchivePin": {
+      "type": "object",
+      "required": ["url", "sha256", "entry"],
+      "properties": {
+        "url": { "$ref": "#/$defs/Url" },
+        "sha256": { "$ref": "common.json#/$defs/Sha256" },
+        "entry": { "type": "string", "minLength": 1, "description": "the program, relative to the root of the archive" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SignInWay": {
+      "type": "object",
+      "required": ["way", "on", "terms"],
+      "properties": {
+        "way": { "enum": ["own_login", "api_key"] },
+        "on": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/DeviceKind" } },
+        "args": { "$ref": "#/$defs/Args", "description": "own_login: the arguments of the agent's own sign-in command" },
+        "env": { "$ref": "#/$defs/EnvName", "description": "api_key: the variable that hands the key to the agent" },
+        "prefix": { "type": "string", "minLength": 1, "description": "api_key: how this maker's keys start; any other value is refused" },
+        "refuse": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "api_key: how other makers' keys start; refused" },
+        "note": { "type": "string", "minLength": 1, "maxLength": 200, "description": "what the person must know before he signs in like this, shown beside it" },
+        "terms": { "$ref": "#/$defs/Url", "description": "the maker's page that says who may sign in like this" }
+      },
+      "oneOf": [
+        { "required": ["args"], "properties": { "way": { "const": "own_login" }, "env": false, "prefix": false, "refuse": false } },
+        { "required": ["env"], "properties": { "way": { "const": "api_key" }, "args": false } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "DeviceSettings": {
+      "description": "how one kind of device hands Lunafold's settings to the agent: as the text of a variable, or as a file",
+      "type": "object",
+      "properties": {
+        "env": { "$ref": "#/$defs/EnvName", "description": "the variable whose text is the settings" },
+        "homeEnv": { "$ref": "#/$defs/EnvName", "description": "the variable that names the home folder Lunafold makes for this agent" },
+        "file": { "type": "string", "minLength": 1, "description": "with homeEnv relative to that folder; without it absolute, and root's" },
+        "links": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "files and folders of the person's own home, linked into homeEnv's folder at the same place" },
+        "stateEnv": { "type": "object", "propertyNames": { "$ref": "#/$defs/EnvName" }, "additionalProperties": { "type": "string", "pattern": "^[a-z][a-z0-9.-]*$" }, "description": "variables that name a file of the agent's own in Lunafold's folder for it, so that it shares none with the person's own copy of the agent" },
+        "add": { "type": "object", "description": "top-level keys that this kind of device adds to the value" }
+      },
+      "oneOf": [
+        { "required": ["env"], "properties": { "homeEnv": false, "file": false, "links": false } },
+        { "required": ["file"], "properties": { "env": false } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "TrustFiles": {
+      "description": "project files that can make this agent run something, and the items their contents become (agent-profiles.md §5)",
+      "type": "object",
+      "required": ["paths"],
+      "properties": {
+        "paths": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[^/~]" }, "description": "relative to the session's folder, with {a,b}, * and **" },
+        "up": { "const": true, "description": "the agent reads them in every folder above too" },
+        "group": { "$ref": "stream.json#/$defs/TrustGroup", "description": "each file is one item, named by its path" },
+        "keys": { "type": "object", "additionalProperties": { "$ref": "stream.json#/$defs/TrustGroup" }, "description": "a JSON file: an object under a key (key or key.entry) is one item per entry, named by the entry; any other value is one item, named by the key" },
+        "skip": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "keys (key or key.entry) that run nothing and send nothing; a key in neither list is an item of group approvals" },
+        "env": { "const": true, "description": "a .env file: each variable is one item of group env, named by the variable" }
+      },
+      "oneOf": [
+        { "required": ["group"], "properties": { "keys": false, "skip": false, "env": false } },
+        { "required": ["keys"], "properties": { "group": false, "env": false } },
+        { "required": ["env"], "properties": { "group": false, "keys": false, "skip": false } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ProfileSource": {
+      "type": "object",
+      "required": ["fields", "url", "read", "how"],
+      "properties": {
+        "fields": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/FieldPath" } },
+        "url": { "$ref": "#/$defs/Url" },
+        "read": { "type": "string", "pattern": "^20[0-9]{2}-[01][0-9]-[0-3][0-9]$" },
+        "how": { "enum": ["docs", "code", "run"], "description": "docs: the page says so; code: read in the published package; run: that package was started and did so" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ProfileGap": {
+      "type": "object",
+      "required": ["field", "check"],
+      "properties": {
+        "field": { "$ref": "#/$defs/FieldPath" },
+        "check": { "type": "string", "minLength": 1, "maxLength": 300, "description": "what settles it" }
+      },
+      "unevaluatedProperties": false
+    },
+    "AgentProfile": {
+      "description": "contracts/agent-profiles/<kind>.json (agent-profiles.md §2)",
+      "type": "object",
+      "required": [
+        "kind", "name", "pickerName", "maker", "order", "level", "shown", "find", "acp", "install", "signIn", "home", "modes", "phone",
+        "sessions", "instructions", "skills", "readsMcpJson", "projectFiles", "toolPathKeys", "cost", "sources", "notProved"
+      ],
+      "properties": {
+        "kind": { "allOf": [ { "$ref": "common.json#/$defs/AgentKind" }, { "not": { "type": "string", "pattern": "^my" } } ] },
+        "name": { "$ref": "#/$defs/Text" },
+        "pickerName": { "$ref": "#/$defs/Text" },
+        "maker": { "$ref": "#/$defs/Text" },
+        "order": { "type": "integer", "minimum": 1 },
+        "level": { "enum": ["full", "basic"] },
+        "shown": { "type": "boolean" },
+        "find": {
+          "type": "object",
+          "required": ["commands", "versionArgs", "minVersion", "testedUpTo"],
+          "properties": {
+            "commands": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" } },
+            "folders": { "allOf": [ { "$ref": "#/$defs/HomePaths" }, { "minItems": 1 } ], "description": "where the maker's own installer puts the program, looked in after the PATH: the installer adds the folder to the shell's settings, which a running daemon does not see" },
+            "versionArgs": { "$ref": "#/$defs/Args" },
+            "minVersion": { "$ref": "common.json#/$defs/Semver" },
+            "testedUpTo": { "$ref": "common.json#/$defs/Semver" }
+          },
+          "unevaluatedProperties": false
+        },
+        "acp": {
+          "type": "object",
+          "required": ["args"],
+          "properties": {
+            "args": { "$ref": "#/$defs/Args", "description": "what makes the agent's own program speak ACP; empty with an adapter" },
+            "adapter": { "$ref": "#/$defs/NpmPin" },
+            "cliEnv": { "$ref": "#/$defs/EnvName", "description": "the variable that tells the adapter where the agent's program is" },
+            "env": { "$ref": "#/$defs/Env" },
+            "machineEnv": { "$ref": "#/$defs/Env", "description": "set on a machine besides env" },
+            "neverSet": { "type": "array", "items": { "$ref": "#/$defs/EnvName" } }
+          },
+          "unevaluatedProperties": false
+        },
+        "install": {
+          "type": "object",
+          "required": ["laptop", "machine"],
+          "properties": {
+            "laptop": {
+              "type": "object",
+              "required": ["unix", "windows", "docs"],
+              "properties": {
+                "unix": { "type": "string", "minLength": 1 },
+                "windows": { "type": ["string", "null"], "minLength": 1 },
+                "docs": { "$ref": "#/$defs/Url" }
+              },
+              "unevaluatedProperties": false
+            },
+            "machine": {
+              "type": "object",
+              "required": ["version"],
+              "properties": {
+                "version": { "enum": ["pinned", "primary_laptop"], "description": "primary_laptop: the version the owner's primary laptop has, else the pinned one" },
+                "npm": { "$ref": "#/$defs/NpmPin" },
+                "archives": {
+                  "type": "object",
+                  "required": ["amd64", "arm64"],
+                  "properties": { "amd64": { "$ref": "#/$defs/ArchivePin" }, "arm64": { "$ref": "#/$defs/ArchivePin" } },
+                  "unevaluatedProperties": false
+                }
+              },
+              "oneOf": [ { "required": ["npm"] }, { "required": ["archives"] } ],
+              "unevaluatedProperties": false
+            }
+          },
+          "unevaluatedProperties": false
+        },
+        "signIn": {
+          "type": "object",
+          "required": ["status", "ways", "secretEnv"],
+          "properties": {
+            "status": {
+              "description": "null: signed in when Lunafold holds a key for one of the ways",
+              "anyOf": [
+                {
+                  "type": "object",
+                  "required": ["args", "signedIn"],
+                  "properties": {
+                    "args": { "$ref": "#/$defs/Args" },
+                    "signedIn": { "enum": ["exit_0", "json_not_empty"], "description": "exit_0: exit status 0; json_not_empty: standard output is a JSON array with an entry whose id is none of refusedProviders" }
+                  },
+                  "unevaluatedProperties": false
+                },
+                { "type": "null" }
+              ]
+            },
+            "ways": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/SignInWay" }, "description": "a way that is not listed is not offered" },
+            "secretEnv": { "type": "array", "items": { "$ref": "#/$defs/EnvName" }, "description": "every variable that can hold a credential of this agent" },
+            "refusedProviders": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "model providers inside the agent that Lunafold never uses" }
+          },
+          "unevaluatedProperties": false
+        },
+        "home": {
+          "type": "object",
+          "required": ["dir", "credentialFiles"],
+          "properties": {
+            "dir": { "type": "string", "pattern": "^~/" },
+            "dirEnv": { "$ref": "#/$defs/EnvName", "description": "the variable that moves dir" },
+            "credentialFiles": { "$ref": "#/$defs/HomePaths", "description": "never synced, never copied to another device" }
+          },
+          "unevaluatedProperties": false
+        },
+        "settings": {
+          "description": "what Lunafold gives the agent at every start, on top of the person's settings and never written into his files (agent-profiles.md §4)",
+          "type": "object",
+          "required": ["value", "laptop", "machine"],
+          "properties": {
+            "value": { "type": "object" },
+            "checkArgs": { "$ref": "#/$defs/Args", "description": "the agent's own command that prints the rules in force: a laptop proves with it that a version takes these settings; absent for an agent that asks by itself" },
+            "laptop": { "$ref": "#/$defs/DeviceSettings" },
+            "machine": { "$ref": "#/$defs/DeviceSettings" }
+          },
+          "unevaluatedProperties": false
+        },
+        "modes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ProfileMode" } },
+        "phone": {
+          "description": "the modes a web page may start a session in or pick, per kind of device; the first is the default; empty: no session from there",
+          "type": "object",
+          "required": ["laptop", "machine"],
+          "properties": {
+            "laptop": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/ModeId" } },
+            "machine": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/ModeId" } }
+          },
+          "unevaluatedProperties": false
+        },
+        "sessions": {
+          "type": "object",
+          "required": ["store", "portable"],
+          "properties": {
+            "store": { "enum": ["file_per_session", "database"] },
+            "portable": { "type": "boolean", "description": "Lunafold moves the agent's own session files" }
+          },
+          "unevaluatedProperties": false
+        },
+        "instructions": {
+          "type": "object",
+          "required": ["project", "user"],
+          "properties": {
+            "project": { "$ref": "#/$defs/Patterns" },
+            "fallback": { "$ref": "#/$defs/Patterns", "description": "read only in a folder that has none of project" },
+            "user": { "type": "string", "pattern": "^~/" }
+          },
+          "unevaluatedProperties": false
+        },
+        "skills": {
+          "type": "object",
+          "required": ["project", "user"],
+          "properties": { "project": { "$ref": "#/$defs/Patterns" }, "user": { "$ref": "#/$defs/HomePaths" } },
+          "unevaluatedProperties": false
+        },
+        "readsMcpJson": { "type": "boolean" },
+        "projectFiles": {
+          "type": "object",
+          "required": ["forceInclude", "protect"],
+          "properties": {
+            "forceInclude": { "$ref": "#/$defs/Patterns", "description": "synced even when git ignores them (state.md §10.1)" },
+            "protect": { "$ref": "#/$defs/Patterns", "description": "protected paths (state.md §10.4)" }
+          },
+          "unevaluatedProperties": false
+        },
+        "trust": {
+          "description": "basic level: what the folder trust list of this agent is made of; a full kind's adapter has it in code",
+          "type": "object",
+          "required": ["files"],
+          "properties": {
+            "files": { "type": "array", "items": { "$ref": "#/$defs/TrustFiles" } },
+            "withoutItems": {
+              "description": "how the agent starts in a folder whose files list nothing: it reads none of the project's settings, so what the list could miss does not count either",
+              "type": "object",
+              "required": ["env"],
+              "properties": {
+                "env": { "$ref": "#/$defs/Env", "description": "the variables that turn the project's settings off" },
+                "instructions": { "type": "string", "minLength": 1, "description": "the key of settings that takes the paths of the project's instruction files" },
+                "skills": { "type": "string", "minLength": 1, "description": "the key of settings that takes the paths of the project's skill folders" }
+              },
+              "unevaluatedProperties": false
+            },
+            "grant": {
+              "description": "the agent's own list of trusted folders: a JSON file that the variable names, from a folder to this value; Lunafold writes its own file with the session's folder, after its gate",
+              "type": "object",
+              "required": ["env", "value"],
+              "properties": { "env": { "$ref": "#/$defs/EnvName" }, "value": { "type": "string", "minLength": 1 } },
+              "unevaluatedProperties": false
+            }
+          },
+          "unevaluatedProperties": false
+        },
+        "toolPathKeys": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "keys of its tool input that hold a path (stream.md §8.7)" },
+        "cost": { "enum": ["reported", "none"], "description": "reported: its usage_update carries a cost" },
+        "sources": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ProfileSource" } },
+        "notProved": { "type": "array", "items": { "$ref": "#/$defs/ProfileGap" } }
+      },
+      "allOf": [
+        { "if": { "properties": { "level": { "const": "basic" } } }, "then": { "required": ["trust"], "properties": { "sessions": { "properties": { "portable": { "const": false } } } } } },
+        { "if": { "properties": { "shown": { "const": true } } }, "then": { "properties": { "notProved": { "maxItems": 0 } } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "OwnAgentProfile": {
+      "description": "~/.lunafold/agents/<name>.json: an agent the person added on this laptop (agent-profiles.md §8)",
+      "type": "object",
+      "required": ["name", "command", "modesThatAsk"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9]([A-Za-z0-9 ._-]*[A-Za-z0-9._-])?$", "description": "plain letters, so that it cannot look like another name; not the name of an agent Lunafold ships, and not one that says user or Lunafold" },
+        "command": { "allOf": [ { "$ref": "#/$defs/Args" }, { "minItems": 1 } ], "description": "what starts the agent as an ACP agent: a program and its arguments, with no shell" },
+        "modesThatAsk": { "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": { "$ref": "#/$defs/ModeId" }, "description": "its modes in which it asks before it changes a file or runs a command; a session starts in the first" },
+        "login": { "allOf": [ { "$ref": "#/$defs/Args" }, { "minItems": 1 } ], "description": "its own sign-in command, run in the person's terminal" },
+        "env": { "$ref": "#/$defs/Env" },
+        "settingsFiles": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "type": "string", "maxLength": 256, "pattern": "^[^/~]" }, "description": "files of a project that can make it run commands; a change of one asks again" }
+      },
+      "unevaluatedProperties": false
+    },
+    "AgentRecordLine": {
+      "description": "one line of a basic session's record, sessions/<uuid>/transcript.jsonl of agt_<kind> (agent-profiles.md §6.2)",
+      "oneOf": [
+        { "$ref": "#/$defs/RecordSession" },
+        { "$ref": "#/$defs/RecordPrompt" },
+        { "$ref": "#/$defs/RecordUpdate" },
+        { "$ref": "#/$defs/RecordEnd" },
+        { "$ref": "#/$defs/RecordHandover" }
+      ]
+    },
+    "RecordId": { "type": "string", "pattern": "^[^\\s]{1,200}$" },
+    "RecordSession": {
+      "type": "object",
+      "required": ["type", "at", "v", "agent", "cwd"],
+      "properties": {
+        "type": { "const": "session" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" },
+        "v": { "const": 1 },
+        "agent": { "$ref": "common.json#/$defs/AgentKind" },
+        "agentVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "cwd": { "type": "string", "minLength": 1 }
+      },
+      "unevaluatedProperties": false
+    },
+    "RecordPrompt": {
+      "type": "object",
+      "required": ["type", "at", "id", "mode", "from", "content"],
+      "properties": {
+        "type": { "const": "prompt" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" },
+        "id": { "$ref": "#/$defs/RecordId" },
+        "mode": { "$ref": "#/$defs/ModeId" },
+        "from": { "enum": ["owner", "lunafold"], "description": "lunafold: a continuation prompt" },
+        "content": { "type": "array", "items": { "$ref": "stream.json#/$defs/AcpContentBlock" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "RecordUpdate": {
+      "type": "object",
+      "required": ["type", "at", "id", "update"],
+      "properties": {
+        "type": { "const": "update" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" },
+        "id": { "$ref": "#/$defs/RecordId" },
+        "update": { "$ref": "stream.json#/$defs/AcpSessionUpdate" }
+      },
+      "unevaluatedProperties": false
+    },
+    "RecordEnd": {
+      "type": "object",
+      "required": ["type", "at", "id", "stopReason"],
+      "properties": {
+        "type": { "const": "end" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" },
+        "id": { "$ref": "#/$defs/RecordId", "description": "the prompt's id" },
+        "stopReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error"] }
+      },
+      "unevaluatedProperties": false
+    },
+    "RecordHandover": {
+      "type": "object",
+      "required": ["type", "at", "id", "agent", "form", "bytes"],
+      "properties": {
+        "type": { "const": "handover" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" },
+        "id": { "$ref": "#/$defs/RecordId" },
+        "agent": { "$ref": "common.json#/$defs/AgentKind", "description": "the agent that had the conversation" },
+        "form": { "enum": ["whole", "digest"] },
+        "bytes": { "$ref": "common.json#/$defs/Bytes" }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

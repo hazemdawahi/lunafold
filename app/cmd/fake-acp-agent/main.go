@@ -15,5 +15,8 @@ import (
 const version = "0.118.1-fake"
 
 func main() {
+	if name := os.Getenv("FAKE_ACP_PROFILE"); name != "" { // an agent that is not Claude (profiles.go)
+		os.Exit(runProfile(name, os.Args[1:]))
+	}
 	os.Exit(newAgent(os.Stdin, os.Stdout, os.Getenv).serve())
 }

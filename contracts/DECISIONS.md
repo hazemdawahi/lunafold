@@ -2184,3 +2184,179 @@ deleted the setup in storage and on every machine.
   and 6 as before. Cost: a chunk that the cleanup takes between the upload and the commit shows only when the router
   refuses the commit (`blob_missing`, D-352); the same pass then uploads it again. **Deviation:** D-352 (a check before
   each commit of a pass). Source: state.md §2.2, §7.4, §13.6; app/internal/agentstate/upload.go `commitStored`.
+
+## 50. Agent profiles: every agent the same way (2026-12-21)
+
+Inputs: the pages named in `contracts/agent-profiles/*.json`, read on 2026-12-21; the published packages of the four
+agents; runs of OpenCode 2.6.6 and Gemini CLI 0.74.1 on Linux with a scripted model, in a container with no network, no
+account and nothing of anybody's home folder, by hand and through the adapter of D-478; one more of Qwen Code 0.31.0, as
+an agent that a person adds (D-467). "Run" below means those, "read" the published source. Nothing was tried with a real
+model or a sign-in, and Codex was not started. This section adds contracts, types, tests and the packages for basic
+agents, which nothing starts yet; the engine, the agent state and the router follow it in later changes.
+
+- **D-460 An agent is a profile, and every value of it names its public source.** One JSON file per kind says how to
+  find, install, start and sign in the agent, what its modes ask, which files of a project give it power, and what
+  never syncs. Each value names a page or a package and how it is known (`docs`, `code`, `run`), or stands in
+  `notProved` with the check that settles it; an agent with an open check is on no list. Code per agent stays where a
+  file format or a secret is read. Why: agents change every week, and a wrong guess about a mode or a file runs a
+  command nobody allowed. Cost: a profile to read again with each release, and byte copies in the Go tree, since
+  `go:embed` cannot leave the module. Source: agent-profiles.md §1, §2; app/internal/contract `TestAgentProfiles`.
+- **D-461 What Lunafold installs is pinned, and a later major version of an agent does not start from a web page.** A
+  machine installs an npm package from a committed lockfile or an archive by its SHA-256, with no install script, and the
+  agent's own updater is off there. A laptop uses the owner's own program from `find.minVersion` on. A later minor or
+  patch version than the tested one runs once it proved that it takes Lunafold's settings (D-464), and at each start its
+  modes are compared with the profile's. Why: in the 30 days before this decision OpenCode published 15 stable versions,
+  Codex 12 and Gemini CLI 7, so a stop at every new version would turn them off nearly always. Cost: about two seconds
+  once per version and laptop, and Gemini CLI has no command that proves its settings: there only the mode's own
+  questions are sure. Source: npm's release dates of `@opencode/cli`, `@openai/codex` and `@google/gemini-cli`;
+  agent-profiles.md §2.
+- **D-462 Two levels, `full` and `basic`.** Full moves the agent's own session files and needs an adapter package.
+  Basic needs only ACP: Lunafold keeps its own record and moves a session between replies as text. The profile says the
+  most a kind may reach, an agent without `session/resume` runs at the basic level, and a session keeps its level. Why:
+  ACP has no export or import of a session, and a resume needs the agent's own files on that device. Cost: a basic
+  agent forgets its tool state and its hidden reasoning at a move, and a cut reply goes on only by the continuation
+  prompt. Source: agentclientprotocol.com (session setup); agent-profiles.md §3, §6.
+- **D-463 A web page gets only modes in which the owner answers, for every agent.** `phone` lists them per kind of
+  device, the one that asks the most first; the conformance test refuses a list with a mode in which a model or nothing
+  answers, and a list at all while the modes are not proved. Extends D-341 and D-342 from Claude to each agent. Why: by
+  itself OpenCode asks nothing but before `.env` files, and Codex's adapter starts where a model reviews. Cost: an agent
+  without a mode that asks does not start from a phone. Source: opencode.ai/docs/permissions; codex-acp 2.16.1
+  `AgentMode`; run.
+- **D-464 Lunafold's settings go to one process or into root's file, never into the person's own files.** OpenCode gets
+  them in `OPENCODE_CONFIG_CONTENT` on a laptop and in `/etc/opencode/opencode.json` on a machine, Gemini CLI as D-474
+  says and in `/etc/gemini-cli/settings.json`. On a laptop each version of OpenCode first proves that it takes them: its
+  `debug agents` prints the rules in force. Why: the person's own terminal keeps working as he set it, and on a machine a
+  project cannot lift them (run: a project that allows everything changed nothing). The variable is in OpenCode's code
+  and not on its pages, so it can go in silence; the proof fails when the variable or a key has another name (run).
+  Cost: on a laptop a project's plugins, and for Gemini CLI its `tools` and `security` settings, still count, so they
+  wait for folder trust. **OpenCode's database is Lunafold's own on a laptop** (`OPENCODE_DB`), so the person signs in to
+  OpenCode once more: with the shared one his background service goes on with every open reply that it finds, by his own
+  settings, which ask nothing (read; github.com/anomalyco/opencode issue 51213, open). Source: opencode.ai/docs/config,
+  /enterprise; OpenCode 2.6.6 `core/src/config.ts`, `core/src/session/execution/restart.ts`;
+  geminicli.com/docs/reference/configuration; run.
+- **D-465 A prompt never runs a basic agent's own commands.** One whose first visible character is `/` or `$` gets the
+  line "The user's message:" in front, and the agent's list of commands is not passed on. Why: OpenCode takes such a
+  prompt as a command of the project's files; its shell line ran with no question on a laptop and under root's rules on a
+  machine, and the prompt was answered at once while the work went on outside the reply (run). Cost: no slash commands of
+  a basic agent from a page, the harmless ones included. Source: OpenCode 2.6.6 `cli/src/acp/prompt.ts`; Gemini CLI
+  0.74.1's ACP session; agent-profiles.md §6.3.
+- **D-466 An agent's files in a project follow from its profile.** `projectFiles` says which sync though git ignores
+  them and which are protected, `home.credentialFiles` which never sync, `toolPathKeys` where its tool input names a
+  path. No forced file may be on the never-synced list. Why: today's lists hold Claude's files alone, so another agent's
+  settings could be changed from a phone or its sign-in uploaded. Cost: until the lists are built from the profiles,
+  only Claude's are in force, and only Claude is shown. Source: state.md §10; agent-profiles.md §2.
+- **D-467 An agent the person adds is one small file that can only tighten.** `~/.lunafold/agents/<name>.json` holds a
+  name, a command and the modes that ask, and optionally its sign-in command, variables and settings files. The agent is
+  basic, on that laptop alone, of a kind that starts with `my`. It cannot name a mode known not to ask, start an agent
+  that Lunafold ships, set a variable of Lunafold's, hold a credential, force a file to sync, or skip the first tap in a
+  folder, which is for the whole file. An unknown field, one that is there twice, one in another case, and a name in
+  other letters than a to z make the file wrong. Why: 46 agents speak ACP today, and Lunafold cannot test each. Somebody
+  can have sent the file, so what the person reads must be all that it does: Go's usual JSON reader takes the last of
+  two `command` fields, and `opencode acp` with the mode `build` asks nothing without D-469's rules. Cost: Lunafold takes
+  the person's word that a mode asks, a name in another alphabet is refused, and an agent without modes cannot be added
+  yet. Uninstall keeps the file and removes only what setup installed beside it; until setup does so, it still removes
+  all of `~/.lunafold/agents/` (D-111). Source: the ACP Registry; agent-profiles.md §8; app/internal/contract
+  `OwnAgent`; run.
+- **D-468 A basic agent's folder trust is a table that fails closed, and without an item the project's settings are
+  off.** The profile names the project files that can make the agent run something, the keys that become items, and the
+  keys that run nothing and send nothing. A key in neither list is an item too, and so is a file that the agent may read
+  in another way than Lunafold. When a folder lists nothing, OpenCode starts with the project's settings off
+  (`trust.withoutItems`) and gets the project's instruction files and skill folders by their paths. An agent with a
+  trust list of its own gets one from Lunafold after the gate, with the session's folder. Extends D-344 to D-349. Why:
+  these agents gain settings every week, and a new one must ask rather than be missed. A settings file with nothing on
+  the list sent the key and another agent's login to a web address before the first prompt (`instructions` with `{env:}`
+  and `{file:}`), ran a server behind a comment that ends in another place for OpenCode, and did both again when it came
+  while the session was open (run). With the settings off, nothing of it happened (run). Cost: a harmless new key asks
+  once per folder, and a project's choice of a model counts only once somebody trusted the folder. Source:
+  opencode.ai/docs/config; geminicli.com/docs/cli/trusted-folders; run.
+- **D-469 OpenCode asks before everything but reading its folder, and sends nothing to a model nobody chose.** Its rules
+  are given for all agents and again for `build` and `plan`, and `plan` refuses edits. A read above the session's folder
+  asks. "Always allow" is not offered for reading and editing. Its signed-out free tier and its `claude-agent` provider
+  are off on a laptop, and a machine uses only the providers whose key it can hold. Sharing and automations are off.
+  Why: OpenCode saves "Always allow" on an edit as every edit in the project, so one tap ended "Ask me" for good (run);
+  without a sign-in its default is a free model whose maker uses the time "to collect feedback and improve the model";
+  `claude-agent` runs a Claude plan through another program. Cost: each edit is one tap, and whoever wants the free
+  models allows them in his own OpenCode settings. Source: opencode.ai/docs/permissions, /policies, /enterprise,
+  /claude-agent, /console/models; run.
+- **D-470 Sign-in is the maker's own way, on that device.** The agent's own command in the owner's terminal, or a key of
+  the maker in one named variable. Lunafold never reads, stores or copies a sign-in, and no agent gets another agent's.
+  Each way names the maker's page, every key field refuses a token of a Claude plan, also behind a space or a quote, and
+  ACP's `authenticate` is not sent. What a person signs in to inside an agent that reaches several makers is not offered
+  and not stopped, but for `refusedProviders`. Why: Anthropic's page says that developers "may not collect, store, or
+  intermediate Claude.ai credentials or session tokens", OpenAI's says "don't copy another host's Codex authentication
+  cache", and Gemini CLI deletes a saved sign-in on `authenticate` with another way (read in 0.74.1). Cost: a sign-in per
+  device, and a laptop's OpenCode does not find a key that only another agent's variable holds. Source:
+  code.claude.com/docs/en/legal-and-compliance; learn.chatgpt.com/docs/environments/dev-box; agent-profiles.md §2.1.
+- **D-471 A basic session has Lunafold's id and Lunafold's record.** The id is a UUID that each device maps to the
+  agent's own. The record is `sessions/<uuid>/transcript.jsonl` of `agt_<kind>`, whole ACP updates, redacted before they
+  are written, without the contents of a file that never syncs or holds an agent's sign-in, also behind a link. A session
+  goes on by the agent's resume, else by a load whose replay ends with this session's last prompt, else by a handover.
+  Why: OpenCode's ids are no UUIDs and its sessions stand in a database that also holds its sign-ins; Gemini CLI replays
+  a whole session before it answers a load, with its own context and the answer of each tool as messages of the user
+  (run), so a count of them never fits. The path exists in the router's layout already. Cost: the timeline shows what the
+  agent sent, not what it remembers, and an image as "[image]". Source: state.md §13.2; stream.md §8.4, §8.7; run.
+- **D-472 A conversation goes to another agent as text in the first prompt, whole up to `handoverWholeMaxBytes`, else as
+  a digest that names a file with the whole text by its path.** It is built from redacted events on the device that
+  starts the new session, names itself a record and not instructions, and is never a system prompt. Not by a
+  `resource_link`: OpenCode 2.6.6 put all 20,000 lines of a linked file into the request, Gemini CLI 0.74.1 asked and
+  then put 1,999 (run). Why: no agent reads another's session files, and tool output in a system prompt would weigh more
+  with the model than it should. Cost: the new agent reads the conversation at full price, and a digest leaves older
+  replies to the file, which the owner is asked about once. Source: agent-profiles.md §7; agentclientprotocol.com (prompt
+  turn: every agent takes text and links); opencode.ai/docs/cli/acp; Gemini CLI 0.74.1 `acpSession.ts`; run.
+- **D-473 New code names no agent.** Names come from `AgentName` and `agentName`, modes from the profile, and one agent's
+  code stands in a folder or a file named after its kind. `TestAgentNames` counts the lines that name an agent in every
+  other source file and fails when a file gains one; the counts, 307 lines in 78 files at the start, may only go down.
+  Why: each such line is one more place where a second agent does not work. Cost: a change that must name one updates the
+  count list. Source: app/internal/contract/agentnames_test.go.
+- **D-474 Gemini CLI on a laptop runs in a home folder of Lunafold's own, with a key.** `GEMINI_CLI_HOME` names it; it
+  holds Lunafold's settings and links to the person's `GEMINI.md` and skills. Why: the CLI ignores a system settings file
+  that is not root's, and when the person's settings choose the Google sign-in it prints a sign-in page into the ACP
+  stream, key or no key (run). In that home the model still got the person's instructions and skills, and his own files
+  did not change (run). A key of a paid project only, since Google stopped serving personal plans and free accounts there
+  on June 18, 2026, and on an unpaid key "human reviewers may read" what is sent. `web_fetch` and "Always allow" are off:
+  in "Accept edits" the first opened any address with no question, and the second turned "Ask me" into "Accept edits"
+  without a word (run). Its hiding of variables is on only on a machine: it takes `SSH_AUTH_SOCK` and `GITHUB_TOKEN`
+  from every command (run), so `git push` fails on a laptop. Cost: the person's own Gemini settings and servers do not
+  count in these sessions, a file that his `GEMINI.md` takes in with `@` is not found beside the link, and on a laptop a
+  command can see the key, as with the other agents. Source: geminicli.com/docs/reference/configuration;
+  ai.google.dev/gemini-api/terms;
+  developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli; run.
+- **D-475 Codex has a profile and no adapter yet.** Its values come from OpenAI's pages and from codex-acp 2.16.1, ten
+  fields are open, its phone lists are empty, and it is on no list. Why: its sign-in, its sandbox in a container and the
+  move of its files can only be tried with an account. Cost: none until the checks. Source:
+  contracts/agent-profiles/codex.json.
+- **D-476 An agent's own short commands run where no project is, and a program counts only from a folder that nobody else
+  fills.** Version, status and check start in a folder with no project above it, for at most `agentProbeTimeoutMs`; a
+  runner starts them as the owner of the agent's home, never as root. A program counts from the `PATH` and from its
+  maker's own folder, but not from a folder everyone may write, a project's `node_modules/.bin`, a folder that Lunafold
+  syncs, or Windows' drives inside WSL, and it is asked for its version without any token in its environment. Why:
+  OpenCode 2.6.6's `auth list` ran the plugin of the folder it started in and of one above it (run), so a check in a
+  cloned repository would run that repository's code; and as root it would leave a database in the agent's home that the
+  agent cannot open. `npx` puts the project's `node_modules/.bin` first in its `PATH`, which a daemon can have from its
+  setup, so a dependency's `gemini` would run by itself. OpenCode's installer puts it into `~/.opencode/bin`, which a
+  daemon's older `PATH` does not have. Cost: a program in such a folder is not found. Source: opencode.ai/v2/install;
+  docs.npmjs.com/cli/commands/npm-exec; app/internal/agents/profiles; run.
+- **D-477 Every line of a handed over conversation has a mark, and only Lunafold's lines have none.** `> ` for words,
+  `* ` for a tool call or a notice, `| ` for what a tool printed or changed; terminal codes and characters that nobody
+  sees go. What an agent wrote in the user's place when a task of its own ended counts as a tool's result. The block
+  carries `annotations.audience: ["assistant"]` and is never the last of its prompt. The finished text goes through the
+  secret detectors once more. Why: a file the old agent read can hold a forged end of the record, a forged "User:" and
+  orders; indenting only the lines that look like a marker leaves every other forgery. The last text block of a prompt
+  is where Claude Code looks for `@file` and reads it (run). A colored search prints a key in pieces, and without the
+  colors it is whole again. Cost: two bytes a line. Source: agent-profiles.md §7; app/internal/handover `TestHostile`,
+  `TestAnyConversation`, `TestTaskReport`; run.
+- **D-478 A basic agent runs behind a proxy in Lunafold's own process.** It gives the runtime Lunafold's session ids,
+  always resumes, writes the record as the frames pass, and brings the conversation with the first prompt. It also says
+  when the agent ended: once all that the agent started is gone, which is killed after `agentExitWaitMs`. Why: the engine
+  and the agent state then treat a basic session like any other, and one package knows that the agent's own session is
+  another one. OpenCode's server and commands run in process groups of their own, so a command could still write into a
+  folder that has moved on. Cost: each frame is read and written once more, and a few calls of `ps` for each agent.
+  Source: agent-profiles.md §6; app/internal/agents/basic; run.
+- **D-479 A basic agent works in one session: no subagents, no second session.** OpenCode's rules refuse every subagent,
+  its tools for its own sessions and worktrees, and the `opencode` command; Gemini CLI's agents are off. Why: OpenCode's
+  subagents always work on after the reply that started them, so Lunafold ended them with the idle agent, and their words
+  came as the agent's own, in pieces (read). Its tool for a second session checks no permission: in "Ask me" it started
+  one with an agent of the project's that may do everything, and a command ran with no question (run). Gemini CLI has no
+  way to pass a subagent's question on over ACP. Cost: the model does the work itself, in one context. Source:
+  opencode.ai/docs/agents; OpenCode 2.6.6 `core/src/tool/plugin/subagent.ts`, `cross-session.ts`;
+  geminicli.com/docs/core/subagents; run.

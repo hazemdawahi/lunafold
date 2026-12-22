@@ -1,0 +1,6 @@
+{
+  "name": "Acme Agent",
+  "command": ["acme", "acp"],
+  "modesThatAsk": ["ask"],
+  "settingsFiles": ["~/.acme/settings.json"]
+}

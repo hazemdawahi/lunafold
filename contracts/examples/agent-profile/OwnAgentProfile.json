@@ -1,0 +1,5 @@
+{
+  "name": "Acme Agent",
+  "command": ["acme", "acp"],
+  "modesThatAsk": ["ask"]
+}

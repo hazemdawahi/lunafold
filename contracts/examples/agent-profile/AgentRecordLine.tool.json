@@ -1,0 +1,13 @@
+{
+  "type": "update",
+  "at": 1797431412000,
+  "id": "call_4",
+  "update": {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "call_4",
+    "title": "src/cart.ts",
+    "kind": "edit",
+    "status": "in_progress",
+    "locations": [{ "path": "@@LF_SPACE:spc_01kckzd2vhf2aabbccddeeffgg@@/app/src/cart.ts" }]
+  }
+}

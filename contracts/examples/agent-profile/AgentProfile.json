@@ -1,0 +1,68 @@
+{
+  "kind": "acme",
+  "name": "Acme Agent",
+  "pickerName": "Acme",
+  "maker": "Acme",
+  "order": 9,
+  "level": "basic",
+  "shown": false,
+  "find": { "commands": ["acme"], "folders": ["~/.acme/bin"], "versionArgs": ["--version"], "minVersion": "1.4.0", "testedUpTo": "1.6.2" },
+  "acp": { "args": ["acp"], "machineEnv": { "ACME_NO_UPDATE": "1" } },
+  "install": {
+    "laptop": { "unix": "npm install -g @acme/agent", "windows": null, "docs": "https://acme.example/docs/install" },
+    "machine": {
+      "version": "pinned",
+      "npm": {
+        "package": "@acme/agent",
+        "version": "1.6.2",
+        "integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "entry": "dist/cli.js"
+      }
+    }
+  },
+  "signIn": {
+    "status": { "args": ["login", "--check"], "signedIn": "exit_0" },
+    "ways": [
+      { "way": "own_login", "on": ["laptop", "machine"], "args": ["login"], "terms": "https://acme.example/terms" },
+      {
+        "way": "api_key",
+        "on": ["laptop", "machine"],
+        "env": "ACME_API_KEY",
+        "prefix": "acme-",
+        "note": "A key of a team counts for the whole team.",
+        "terms": "https://acme.example/terms"
+      }
+    ],
+    "secretEnv": ["ACME_API_KEY"]
+  },
+  "home": { "dir": "~/.acme", "dirEnv": "ACME_HOME", "credentialFiles": ["~/.acme/login.json"] },
+  "settings": {
+    "value": { "update": false },
+    "laptop": { "env": "ACME_SETTINGS", "stateEnv": { "ACME_DB": "acme.db" } },
+    "machine": { "file": "/etc/acme/settings.json" }
+  },
+  "modes": [
+    { "id": "ask", "name": "Ask me", "asks": "changes" },
+    { "id": "free", "name": "Free", "asks": "never" }
+  ],
+  "phone": { "laptop": ["ask"], "machine": ["ask"] },
+  "sessions": { "store": "file_per_session", "portable": false },
+  "instructions": { "project": ["AGENTS.md"], "user": "~/.acme/AGENTS.md" },
+  "skills": { "project": [".agents/skills"], "user": ["~/.agents/skills"] },
+  "readsMcpJson": false,
+  "projectFiles": { "forceInclude": ["AGENTS.md"], "protect": [".acme/**"] },
+  "trust": {
+    "files": [
+      { "paths": [".acme/settings.json"], "up": true, "keys": { "hooks": "hooks", "servers": "mcp" }, "skip": ["$schema", "theme"] },
+      { "paths": [".acme/plugins/**"], "group": "plugins" },
+      { "paths": [".acme/.env"], "env": true }
+    ],
+    "withoutItems": { "env": { "ACME_NO_PROJECT": "1" }, "instructions": "rules" }
+  },
+  "toolPathKeys": ["path"],
+  "cost": "none",
+  "sources": [
+    { "fields": ["name", "maker", "find", "acp", "install"], "url": "https://acme.example/docs/install", "read": "2026-12-21", "how": "docs" }
+  ],
+  "notProved": [{ "field": "modes", "check": "Start it in each mode with a scripted model and see what it asks." }]
+}

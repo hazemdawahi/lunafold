@@ -1,0 +1,8 @@
+{
+  "name": "Acme Agent",
+  "command": ["/opt/acme/bin/acme-acp"],
+  "modesThatAsk": ["ask", "plan"],
+  "login": ["acme", "login"],
+  "env": { "ACME_ACP": "on" },
+  "settingsFiles": [".acme/settings.json", ".acme/hooks.json"]
+}

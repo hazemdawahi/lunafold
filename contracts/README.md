@@ -19,6 +19,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | auth.md | principals, passkeys, codes, tokens, web sessions, bootstrap, app passwords, CSRF, headers, rate limits, rotation, scope matrix | B1, B2, B3, A3, C2 |
 | push.md | push notifications: what rings and when it stays quiet, what a push says, key, addresses, sending, routes | B1, B2, A2, A3 |
 | agents.md | `AgentAdapter`, the Claude adapter, TUI hooks and wrapper, tool setup, fake ACP agent | A2, A3 |
+| agent-profiles.md | every agent as data: the profiles, the two levels, sessions and moves of an agent without an adapter of its own, an agent the person adds | A2, A3, B1, B2, C2 |
 | machine.md | machine image, `MachineProvider`, Fly provider, local provider, own machine | C1, A3, B1, C2 |
 | config.md | laptop config, Keychain, control socket, Worker config, machine env, settings, setup outputs, caps, **all defaults** | all |
 | DECISIONS.md | decisions `D-n`, deviations from DESIGN and PLAN, open questions | all |
@@ -98,8 +99,9 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | `cnf_` | guard confirmation | `cer_` | WebAuthn ceremony |
 | `lck_` | lock | `psh_` | push address |
 
-  Not ULIDs: agent namespaces `agt_<agent>` (`agt_claude`); session ids are the agent's own (Claude: UUID); WebDAV
-  lock tokens `urn:uuid:<uuid>`; secrets use the formats of auth.md §1.
+  Not ULIDs: agent namespaces `agt_<agent>` (`agt_claude`); session ids are the agent's own (Claude: UUID), for a basic
+  agent a UUID of Lunafold's (agent-profiles.md §6.1); WebDAV lock tokens `urn:uuid:<uuid>`; secrets use the formats of
+  auth.md §1.
 - **Time**: integer milliseconds since the Unix epoch, UTC, in fields named `…At`; durations and sizes carry their
   unit in the name (`…Ms`, `…S`, `…Days`, `…Bytes`); dates inside names (conflict copies) are UTC.
 - **JSON**: camelCase keys; enum values, error and warning codes snake_case; message and event types are dotted

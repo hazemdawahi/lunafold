@@ -239,6 +239,17 @@ const (
 	PushAddressIdleDays    = 90
 	PushSeenIntervalMs     = 86400000
 	PushEndpointMaxChars   = 2048
+	// Added by agent profiles (DECISIONS.md §50, D-467, D-472, D-476).
+	AgentScanMs             = 60000
+	OwnAgentsMax            = 16
+	OwnAgentFileMaxBytes    = 16384
+	AgentProbeTimeoutMs     = 30000
+	HandoverWholeMaxBytes   = 131072
+	HandoverRecentMaxBytes  = 49152
+	HandoverPromptsMaxBytes = 16384
+	HandoverRecentTurns     = 3
+	HandoverResultMaxBytes  = 2000
+	HandoverLineMaxBytes    = 300
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -479,24 +490,34 @@ var Defaults = map[string]any{
 	"trustGrantItemsMax":        int64(TrustGrantItemsMax),
 	"trustListMaxPercent":       int64(TrustListMaxPercent),
 
-	"notifyDelayMs":          int64(NotifyDelayMs),
-	"notifyTouchedMs":        int64(NotifyTouchedMs),
-	"notifyLongReplyMs":      int64(NotifyLongReplyMs),
-	"notifySleepAfterMs":     int64(NotifySleepAfterMs),
-	"viewerScreenIntervalMs": int64(ViewerScreenIntervalMs),
-	"ownerCheckIntervalMs":   int64(OwnerCheckIntervalMs),
-	"pushTtlS":               int64(PushTtlS),
-	"pushTokenTtlS":          int64(PushTokenTtlS),
-	"pushTokenRenewBeforeS":  int64(PushTokenRenewBeforeS),
-	"pushTimeoutMs":          int64(PushTimeoutMs),
-	"pushRetryDelaysMs":      PushRetryDelaysMs,
-	"pushSendsPerRun":        int64(PushSendsPerRun),
-	"pushPadBytes":           int64(PushPadBytes),
-	"pushNameMaxChars":       int64(PushNameMaxChars),
-	"pushAddressesMax":       int64(PushAddressesMax),
-	"pushAddressIdleDays":    int64(PushAddressIdleDays),
-	"pushSeenIntervalMs":     int64(PushSeenIntervalMs),
-	"pushEndpointMaxChars":   int64(PushEndpointMaxChars),
+	"notifyDelayMs":           int64(NotifyDelayMs),
+	"notifyTouchedMs":         int64(NotifyTouchedMs),
+	"notifyLongReplyMs":       int64(NotifyLongReplyMs),
+	"notifySleepAfterMs":      int64(NotifySleepAfterMs),
+	"viewerScreenIntervalMs":  int64(ViewerScreenIntervalMs),
+	"ownerCheckIntervalMs":    int64(OwnerCheckIntervalMs),
+	"pushTtlS":                int64(PushTtlS),
+	"pushTokenTtlS":           int64(PushTokenTtlS),
+	"pushTokenRenewBeforeS":   int64(PushTokenRenewBeforeS),
+	"pushTimeoutMs":           int64(PushTimeoutMs),
+	"pushRetryDelaysMs":       PushRetryDelaysMs,
+	"pushSendsPerRun":         int64(PushSendsPerRun),
+	"pushPadBytes":            int64(PushPadBytes),
+	"pushNameMaxChars":        int64(PushNameMaxChars),
+	"pushAddressesMax":        int64(PushAddressesMax),
+	"pushAddressIdleDays":     int64(PushAddressIdleDays),
+	"pushSeenIntervalMs":      int64(PushSeenIntervalMs),
+	"pushEndpointMaxChars":    int64(PushEndpointMaxChars),
+	"agentScanMs":             int64(AgentScanMs),
+	"ownAgentsMax":            int64(OwnAgentsMax),
+	"ownAgentFileMaxBytes":    int64(OwnAgentFileMaxBytes),
+	"agentProbeTimeoutMs":     int64(AgentProbeTimeoutMs),
+	"handoverWholeMaxBytes":   int64(HandoverWholeMaxBytes),
+	"handoverRecentMaxBytes":  int64(HandoverRecentMaxBytes),
+	"handoverPromptsMaxBytes": int64(HandoverPromptsMaxBytes),
+	"handoverRecentTurns":     int64(HandoverRecentTurns),
+	"handoverResultMaxBytes":  int64(HandoverResultMaxBytes),
+	"handoverLineMaxBytes":    int64(HandoverLineMaxBytes),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

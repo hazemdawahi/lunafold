@@ -1,0 +1,193 @@
+{
+  "kind": "opencode",
+  "name": "OpenCode",
+  "pickerName": "OpenCode",
+  "maker": "Anomaly",
+  "order": 3,
+  "level": "basic",
+  "shown": false,
+  "find": { "commands": ["opencode"], "folders": ["~/.opencode/bin"], "versionArgs": ["--version"], "minVersion": "2.6.6", "testedUpTo": "2.6.6" },
+  "acp": { "args": ["acp"], "env": { "OPENCODE_DISABLE_FILEWATCHER": "1" } },
+  "install": {
+    "laptop": {
+      "unix": "curl -fsSL https://opencode.ai/v2/install | bash",
+      "windows": null,
+      "docs": "https://opencode.ai/docs"
+    },
+    "machine": {
+      "version": "pinned",
+      "archives": {
+        "amd64": {
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-linux-x64.tar.gz",
+          "sha256": "66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e",
+          "entry": "opencode"
+        },
+        "arm64": {
+          "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-linux-arm64.tar.gz",
+          "sha256": "503b9673ef2d38ff0ac9253388b9eb51a239d7d11af2fc8388d9872e0a67bba2",
+          "entry": "opencode"
+        }
+      }
+    }
+  },
+  "signIn": {
+    "status": { "args": ["auth", "list", "--format", "json", "--standalone"], "signedIn": "json_not_empty" },
+    "ways": [
+      { "way": "own_login", "on": ["laptop"], "args": ["auth", "login", "--standalone"], "terms": "https://opencode.ai/legal/terms-of-service" },
+      {
+        "way": "api_key",
+        "on": ["laptop", "machine"],
+        "env": "ANTHROPIC_API_KEY",
+        "prefix": "sk-ant-api",
+        "terms": "https://opencode.ai/legal/terms-of-service"
+      },
+      {
+        "way": "api_key",
+        "on": ["laptop", "machine"],
+        "env": "OPENAI_API_KEY",
+        "refuse": ["sk-ant-"],
+        "terms": "https://opencode.ai/legal/terms-of-service"
+      }
+    ],
+    "secretEnv": ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+    "refusedProviders": ["claude-agent"]
+  },
+  "home": {
+    "dir": "~/.config/opencode",
+    "credentialFiles": ["~/.local/share/opencode/opencode.db*", "~/.local/share/opencode/auth.json"]
+  },
+  "settings": {
+    "value": {
+      "update": "disable",
+      "share": "disabled",
+      "automations": false,
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "ask" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "skill", "resource": "*", "effect": "allow" },
+        { "action": "read", "resource": "../*", "effect": "ask" },
+        { "action": "read", "resource": "*.env", "effect": "ask" },
+        { "action": "read", "resource": "*.env.*", "effect": "ask" },
+        { "action": "question", "resource": "*", "effect": "allow" },
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "opencode_*", "resource": "*", "effect": "deny" },
+        { "action": "shell", "resource": "opencode *", "effect": "deny" }
+      ],
+      "agents": {
+        "build": {
+          "permissions": [
+            { "action": "*", "resource": "*", "effect": "ask" },
+            { "action": "read", "resource": "*", "effect": "allow" },
+            { "action": "glob", "resource": "*", "effect": "allow" },
+            { "action": "grep", "resource": "*", "effect": "allow" },
+            { "action": "skill", "resource": "*", "effect": "allow" },
+            { "action": "read", "resource": "../*", "effect": "ask" },
+            { "action": "read", "resource": "*.env", "effect": "ask" },
+            { "action": "read", "resource": "*.env.*", "effect": "ask" },
+            { "action": "question", "resource": "*", "effect": "allow" },
+            { "action": "subagent", "resource": "*", "effect": "deny" },
+            { "action": "opencode_*", "resource": "*", "effect": "deny" },
+            { "action": "shell", "resource": "opencode *", "effect": "deny" }
+          ]
+        },
+        "plan": {
+          "permissions": [
+            { "action": "*", "resource": "*", "effect": "ask" },
+            { "action": "read", "resource": "*", "effect": "allow" },
+            { "action": "glob", "resource": "*", "effect": "allow" },
+            { "action": "grep", "resource": "*", "effect": "allow" },
+            { "action": "skill", "resource": "*", "effect": "allow" },
+            { "action": "read", "resource": "../*", "effect": "ask" },
+            { "action": "read", "resource": "*.env", "effect": "ask" },
+            { "action": "read", "resource": "*.env.*", "effect": "ask" },
+            { "action": "question", "resource": "*", "effect": "allow" },
+            { "action": "subagent", "resource": "*", "effect": "deny" },
+            { "action": "opencode_*", "resource": "*", "effect": "deny" },
+            { "action": "shell", "resource": "opencode *", "effect": "deny" },
+            { "action": "edit", "resource": "*", "effect": "deny" }
+          ]
+        }
+      }
+    },
+    "checkArgs": ["debug", "agents", "--standalone"],
+    "laptop": {
+      "env": "OPENCODE_CONFIG_CONTENT",
+      "stateEnv": { "OPENCODE_DB": "opencode.db" },
+      "add": {
+        "policies": [
+          { "action": "integration.use", "resource": "opencode", "effect": "deny" },
+          { "action": "provider.use", "resource": "claude-agent", "effect": "deny" },
+          { "action": "experimental.permission.save", "resource": "edit:*", "effect": "deny" },
+          { "action": "experimental.permission.save", "resource": "read:*", "effect": "deny" }
+        ]
+      }
+    },
+    "machine": {
+      "file": "/etc/opencode/opencode.json",
+      "add": {
+        "policies": [
+          { "action": "provider.use", "resource": "*", "effect": "deny" },
+          { "action": "provider.use", "resource": "anthropic", "effect": "allow" },
+          { "action": "provider.use", "resource": "openai", "effect": "allow" },
+          { "action": "plugin.use", "resource": "*", "effect": "deny" },
+          { "action": "experimental.permission.save", "resource": "edit:*", "effect": "deny" },
+          { "action": "experimental.permission.save", "resource": "read:*", "effect": "deny" }
+        ]
+      }
+    }
+  },
+  "modes": [
+    { "id": "build", "name": "Ask me", "asks": "changes" },
+    { "id": "plan", "name": "Plan", "asks": "plan" }
+  ],
+  "phone": { "laptop": ["build", "plan"], "machine": ["build", "plan"] },
+  "sessions": { "store": "database", "portable": false },
+  "instructions": { "project": ["AGENTS.md"], "fallback": ["CLAUDE.md"], "user": "~/.config/opencode/AGENTS.md" },
+  "skills": {
+    "project": [".opencode/skills", ".claude/skills", ".agents/skills"],
+    "user": ["~/.config/opencode/skills", "~/.claude/skills", "~/.agents/skills"]
+  },
+  "readsMcpJson": false,
+  "projectFiles": { "forceInclude": ["AGENTS.md"], "protect": [".opencode/**", "opencode.json", "opencode.jsonc"] },
+  "trust": {
+    "files": [
+      {
+        "paths": ["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"],
+        "up": true,
+        "keys": { "agents": "agents", "mcp": "mcp", "mcp.servers": "mcp", "plugins": "plugins" },
+        "skip": [
+          "$schema", "automations", "compaction", "default_agent", "mcp.timeout", "media", "model", "permissions", "share", "snapshots",
+          "timezone", "tool_output", "update", "username", "warming", "watcher"
+        ]
+      },
+      { "paths": [".opencode/{plugin,plugins}/**"], "up": true, "group": "plugins" }
+    ],
+    "withoutItems": { "env": { "OPENCODE_DISABLE_PROJECT_CONFIG": "1" }, "instructions": "instructions", "skills": "skills" }
+  },
+  "toolPathKeys": ["path"],
+  "cost": "reported",
+  "sources": [
+    { "fields": ["name", "pickerName", "maker", "install.laptop"], "url": "https://opencode.ai/docs", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["find.folders"], "url": "https://opencode.ai/v2/install", "read": "2026-12-21", "how": "code" },
+    { "fields": ["find", "acp", "install.machine", "modes", "settings", "sessions", "signIn.status", "toolPathKeys", "cost", "trust"], "url": "https://github.com/anomalyco/opencode/releases/tag/v2.6.6", "read": "2026-12-21", "how": "run" },
+    { "fields": ["install.machine"], "url": "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["acp"], "url": "https://opencode.ai/docs/cli/acp", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["signIn.status", "signIn.ways"], "url": "https://opencode.ai/docs/cli/commands", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["signIn.ways", "signIn.secretEnv", "home.credentialFiles"], "url": "https://opencode.ai/docs/cli/providers", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["signIn.ways"], "url": "https://opencode.ai/legal/terms-of-service", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["signIn.refusedProviders"], "url": "https://opencode.ai/docs/claude-agent", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["settings", "modes"], "url": "https://opencode.ai/docs/permissions", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["settings.laptop", "settings.machine"], "url": "https://opencode.ai/docs/enterprise", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["home", "projectFiles", "trust"], "url": "https://opencode.ai/docs/config", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["readsMcpJson"], "url": "https://opencode.ai/docs/mcp-servers", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["instructions"], "url": "https://opencode.ai/docs/instructions", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["skills"], "url": "https://opencode.ai/docs/skills", "read": "2026-12-21", "how": "docs" }
+  ],
+  "notProved": [
+    { "field": "acp", "check": "A session on a Mac and on Windows: only Linux on arm64 ran one, and on a Mac the program only answered initialize." },
+    { "field": "sessions", "check": "A command of four minutes: OpenCode moves it to the background after two and ends its reply. It must outlive the close of the idle agent, and its end must reach the conversation." },
+    { "field": "signIn.ways", "check": "A real reply with a real key, on a laptop and on a machine." }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "name": "Сodex",
+  "command": ["acme", "acp"],
+  "modesThatAsk": ["ask"]
+}

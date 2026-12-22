@@ -629,13 +629,18 @@ in for an existing transcript. A3 tests its ACP client against it; A2's binary m
 
 - With `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1`, a `session/resume` of a transcript whose last turn did not end starts a
   continuation turn without a prompt (unless `FAKE_ACP_NO_AUTO_CONTINUE=1`), so both continuation paths are testable.
+- **Agents that are not Claude** (agent-profiles.md §9): `FAKE_ACP_PROFILE` = `opencode`, `gemini`, `plain` (only what
+  ACP asks for), `options` (its modes are a config option and nothing else), `asks-never` (a mode that no profile has) or
+  `signed-out`. Each has its own modes, ids and updates, keeps its chats in `<home>/.fake-agent/`, and has no hooks and
+  no continuation. `gemini` writes its context and its tools' answers into its chat as messages of the user. `plain` asks
+  for a permission before it announces the call, and then says only how the call ended. They run the `fake:` commands of
+  a prompt's last text block, so a handover in front is read and not run, and know `fake:notice <title>` and `fake:retry
+  <error>` (a request failed, and it tries again; without an error: the next try began). They answer `--version` and
+  `debug agents --standalone`. `FAKE_ACP_VERSION`, `FAKE_ACP_MODEL`, `FAKE_ACP_IGNORES_SETTINGS=1` and
+  `FAKE_ACP_READS_PROJECT=1` change what they say.
 
-## 7. Future agents
+## 7. Other agents
 
-| Agent | ACP command | Resume | State capture | Credentials (never synced) |
-|---|---|---|---|---|
-| Codex | `codex-acp` (`@agentclientprotocol/codex-acp` 2.16.1) | `session/resume` | rollouts `~/.codex/…jsonl(.zst)` + SQLite thread index: per-agent export/import, not live file copies | `CODEX_API_KEY`/`OPENAI_API_KEY`, ChatGPT login |
-| Gemini CLI | `gemini --acp` (0.74.0) | no `session/resume`/`session/list`: resume via `session/load` and discard the replay; local listing | `~/.gemini/tmp/<project_hash>/chats/` (hash unverified) | Google login or key |
-| OpenCode | `opencode acp` (1.19.6) | `session/resume` | live SQLite `opencode.db`: stop-then-copy or export | `auth.json`, `mcp-auth.json` |
-
-Each needs its own `AgentAdapter`, namespace `agt_<kind>`, layout table and allowlist before it ships.
+agent-profiles.md: what Lunafold knows about each agent as data, and how one without an adapter of its own runs, keeps
+its record and moves. An agent at the full level needs its own `AgentAdapter`, namespace `agt_<kind>`, layout table and
+allowlist, as Claude has here.

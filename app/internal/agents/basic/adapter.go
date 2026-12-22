@@ -1,0 +1,185 @@
+// Package basic is the one adapter of every agent at the basic level (agent-profiles.md §6): it reads what it has to
+// know from the agent's profile, keeps Lunafold's own record of each session, and gives an agent that has not got a
+// conversation that conversation as text. What only one agent does stands in the file named after its kind.
+package basic
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// Options are what the adapter of one kind gets from its device.
+type Options struct {
+	Profile contract.AgentProfile
+	Role    contract.DeviceKind
+	// Argv starts the agent's program: the one found on a laptop, the copy installed on a machine.
+	Argv []string
+	// StateDir is this kind's own folder on this device, never synced. On a machine Owner must be able to pass the
+	// folders above it, since the agent reads a long handover there.
+	StateDir string
+	// Home is the home folder of the person on a laptop, of the agent's user on a machine.
+	Home string
+	// Owner is the user a machine starts its agents as; nil is this process's own.
+	Owner *contract.FileOwner
+	// Environ is the environment of this process (default os.Environ).
+	Environ func() []string
+	// Keys are this device's keys for the profile's ways to sign in, by variable; nil: it has none.
+	Keys func(ctx context.Context) map[string]string
+	// SignedIn asks whether the agent is signed in (agent-profiles.md §2.1).
+	SignedIn func(ctx context.Context, p contract.AgentProfile, argv, env []string) (contract.AgentAuthStatus, error)
+	// Text takes the secrets out of what goes into the record, as events.Redactor.Text does for events (stream.md §8.7).
+	Text func(string) string
+	// Handover makes the text of a conversation (agent-profiles.md §7).
+	Handover contract.BuildHandover
+	Clock    contract.Clock
+	Logger   *slog.Logger
+}
+
+// Adapter is the contract.AgentAdapter of one basic kind.
+type Adapter struct {
+	o Options
+
+	mu    sync.Mutex
+	known map[string]agentSession // sessions.json, by Lunafold's session id
+	facts map[string]*facts       // by session id
+	// continued is the continuation prompt last made for a session: Lunafold wrote it, not the owner.
+	continued map[string]string
+	versions  map[string]string // of Argv's program, by its size and time
+	proved    string            // the version whose settings were seen in force
+}
+
+var (
+	_ contract.AgentAdapter   = (*Adapter)(nil)
+	_ agentstate.Placer       = (*Adapter)(nil)
+	_ agentstate.DeviceRooter = (*Adapter)(nil)
+)
+
+// New returns the adapter of o.Profile's kind. It refuses options without redaction: the record is synced.
+func New(o Options) (*Adapter, error) {
+	kind := o.Profile.Kind
+	switch {
+	case kind == "" || len(o.Argv) == 0 || o.Argv[0] == "" || (o.Role != contract.DeviceLaptop && o.Role != contract.DeviceMachine):
+		return nil, contract.Errorf(contract.CodeInvalidRequest, "agent adapter %q: a profile, a program and a role are required", kind)
+	case !filepath.IsAbs(o.StateDir) || !filepath.IsAbs(o.Home):
+		return nil, contract.Errorf(contract.CodeInvalidRequest, "agent adapter %q: the state folder and the home folder must be absolute", kind)
+	case o.SignedIn == nil || o.Text == nil || o.Handover == nil:
+		return nil, contract.Errorf(contract.CodeInvalidRequest, "agent adapter %q: sign-in, redaction and handover are required", kind)
+	case o.Role == contract.DeviceMachine && os.Geteuid() == 0 && (o.Owner == nil || o.Owner.UID == 0):
+		return nil, contract.Errorf(contract.CodeInvalidRequest, "agent adapter %q: a machine's agent never runs as root, so its user is required", kind)
+	}
+	if o.Environ == nil {
+		o.Environ = os.Environ
+	}
+	if o.Clock == nil {
+		o.Clock = contract.SystemClock
+	}
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.DiscardHandler)
+	}
+	a := &Adapter{o: o, facts: map[string]*facts{}, continued: map[string]string{}, versions: map[string]string{}}
+	if err := os.MkdirAll(a.recordsDir(), 0o700); err != nil {
+		return nil, contract.Errorf(contract.CodeInternal, "agent adapter %q: %v", kind, err)
+	}
+	if o.Owner != nil { // the records stay closed to the agent, which only passes through
+		if err := os.Chmod(o.StateDir, 0o711); err != nil {
+			return nil, contract.Errorf(contract.CodeInternal, "agent adapter %q: %v", kind, err)
+		}
+	}
+	a.loadSessions()
+	return a, nil
+}
+
+// Kind is the profile's.
+func (a *Adapter) Kind() string { return a.o.Profile.Kind }
+
+// Capabilities are what a session has through this adapter, whatever the agent itself can do: it always resumes, it has no
+// hooks in a terminal, and it does not go on with a cut reply by itself.
+func (a *Adapter) Capabilities() contract.AgentCaps {
+	return contract.AgentCaps{ACPResume: true, ElicitationForm: true}
+}
+
+// ClientCapabilities are those of agents.md §2.4.
+func (a *Adapter) ClientCapabilities() json.RawMessage {
+	raw, _ := contract.Marshal(contract.AcpClientCapabilities{})
+	return raw
+}
+
+// AuthStatus asks the agent, with the environment it runs in.
+func (a *Adapter) AuthStatus(ctx context.Context) (contract.AgentAuthStatus, error) {
+	env, err := a.env(ctx, contract.SpawnOptions{})
+	if err != nil {
+		return contract.AgentAuthStatus{}, err
+	}
+	st, err := a.o.SignedIn(ctx, a.o.Profile, a.o.Argv, env)
+	if st.CLIVersion == nil {
+		if v, verr := a.version(ctx); verr == nil && v != "" {
+			st.CLIVersion = &v
+		}
+	}
+	return st, err
+}
+
+// SharedAndConfigMap is empty: the agent's own setup stays on its device (agent-profiles.md §3).
+func (a *Adapter) SharedAndConfigMap(ctx context.Context, _ []contract.LocalSpace) ([]contract.StateFile, error) {
+	return nil, ctx.Err()
+}
+
+// SharedDevicePath places nothing, as SharedAndConfigMap lists nothing.
+func (a *Adapter) SharedDevicePath(string, []contract.LocalSpace) (string, bool) { return "", false }
+
+// Sanitize refuses every file: none of this kind's is a config file.
+func (a *Adapter) Sanitize(logicalPath string, _ []byte) ([]byte, []contract.Redaction, error) {
+	return nil, nil, contract.Errorf(contract.CodeNotSupported, "%s has no config file %s", a.Kind(), logicalPath)
+}
+
+// ProjectDirName is the name every agent state folder of a project has (state.md §16); no record is kept by it.
+func (a *Adapter) ProjectDirName(cwdAbs string) string {
+	return agentstate.Enc(agentstate.EncInput(realpathOr(cwdAbs)))
+}
+
+// ContinuationEnv is empty: a cut reply goes on with the continuation prompt.
+func (a *Adapter) ContinuationEnv() []string { return nil }
+
+// ContinuationPrompt is the prompt of handoff.md §11 rule 4. A basic agent's subagents are not known to Lunafold.
+func (a *Adapter) ContinuationPrompt(_ context.Context, sessionID string, c contract.Continuation) string {
+	from, to := "the cloud machine", "your laptop"
+	if a.o.Role == contract.DeviceMachine {
+		from, to = to, from
+	}
+	text := "Lunafold moved this session from " + from + " to " + to + " while you were working, and your last turn was interrupted."
+	if c.TurnState == contract.TurnAwaitingPermission {
+		text += " A permission request you made was cancelled; ask again if you still need it."
+	}
+	if c.SpaceComplete != nil && !*c.SpaceComplete && len(c.PendingPaths) > 0 {
+		text += " These files may not have their latest changes from " + from + ": " + strings.Join(c.PendingPaths, ", ") + "."
+	}
+	text += " Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly."
+	a.mu.Lock()
+	a.continued[sessionID] = text
+	a.mu.Unlock()
+	return text
+}
+
+// TUIResumeArgv is nil: sessions of the agent's own terminal stay there (agent-profiles.md §3).
+func (a *Adapter) TUIResumeArgv(string, string) []string { return nil }
+
+// Hooks is nil: a basic agent has none.
+func (a *Adapter) Hooks() contract.HookInstaller { return nil }
+
+// SessionMeta is nil: what turns modes off inside the agent are its settings (agent-profiles.md §4).
+func (a *Adapter) SessionMeta() json.RawMessage { return nil }
+
+func realpathOr(p string) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	return filepath.Clean(p)
+}

@@ -1,0 +1,104 @@
+{
+  "kind": "claude",
+  "name": "Claude Code",
+  "pickerName": "Claude",
+  "maker": "Anthropic",
+  "order": 1,
+  "level": "full",
+  "shown": true,
+  "find": { "commands": ["claude"], "folders": ["~/.local/bin"], "versionArgs": ["--version"], "minVersion": "2.1.327", "testedUpTo": "2.1.347" },
+  "acp": {
+    "args": [],
+    "adapter": {
+      "package": "@agentclientprotocol/claude-agent-acp",
+      "version": "0.118.1",
+      "integrity": "sha512-n7NQAQufMt8U+TGohmFpx+0/fc4SOXblDUxc+PoDphCwYKKgjw+pdiHk5tpHmldLFnaUwhAOT5uXBFS3NnCDRA==",
+      "entry": "dist/index.js",
+      "lockfile": "machine/acp"
+    },
+    "cliEnv": "CLAUDE_CODE_EXECUTABLE",
+    "machineEnv": { "DISABLE_AUTOUPDATER": "1", "DISABLE_UPDATES": "1" },
+    "neverSet": ["CLAUDE_CODE_SKIP_PROMPT_HISTORY", "CLAUDE_CODE_TRANSCRIPT_LOCAL_GC"]
+  },
+  "install": {
+    "laptop": {
+      "unix": "curl -fsSL https://claude.ai/install.sh | bash",
+      "windows": "irm https://claude.ai/install.ps1 | iex",
+      "docs": "https://code.claude.com/docs/en/quickstart"
+    },
+    "machine": {
+      "version": "primary_laptop",
+      "npm": {
+        "package": "@anthropic-ai/claude-code",
+        "version": "2.1.347",
+        "integrity": "sha512-+0F1CvWmu5Rdo3tQdp7VdIOksVmgmFeUYgQwncRtxwmFfJ6ZzNaajEw738TXZyKoLzC8BimuZYYqN7JGIpyOGw==",
+        "entry": "bin/claude.exe",
+        "lockfile": "machine/claude-code"
+      }
+    }
+  },
+  "signIn": {
+    "status": { "args": ["auth", "status"], "signedIn": "exit_0" },
+    "ways": [
+      {
+        "way": "own_login",
+        "on": ["laptop", "machine"],
+        "args": ["auth", "login"],
+        "terms": "https://code.claude.com/docs/en/legal-and-compliance"
+      },
+      {
+        "way": "api_key",
+        "on": ["laptop", "machine"],
+        "env": "ANTHROPIC_API_KEY",
+        "prefix": "sk-ant-api",
+        "terms": "https://code.claude.com/docs/en/legal-and-compliance"
+      }
+    ],
+    "secretEnv": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN"]
+  },
+  "home": { "dir": "~/.claude", "dirEnv": "CLAUDE_CONFIG_DIR", "credentialFiles": ["~/.claude/.credentials.json"] },
+  "modes": [
+    { "id": "default", "name": "Ask me", "asks": "changes" },
+    { "id": "acceptEdits", "name": "Accept edits", "asks": "commands" },
+    { "id": "plan", "name": "Plan", "asks": "plan" },
+    { "id": "auto", "name": "Auto mode", "asks": "model" },
+    { "id": "bypassPermissions", "name": "Bypass permissions", "asks": "never" },
+    { "id": "dontAsk", "name": "Don't ask", "asks": "never" }
+  ],
+  "phone": { "laptop": ["default", "acceptEdits", "plan"], "machine": ["default", "acceptEdits", "plan"] },
+  "sessions": { "store": "file_per_session", "portable": true },
+  "instructions": {
+    "project": ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
+    "fallback": ["AGENTS.md"],
+    "user": "~/.claude/CLAUDE.md"
+  },
+  "skills": { "project": [".claude/skills"], "user": ["~/.claude/skills"] },
+  "readsMcpJson": true,
+  "projectFiles": {
+    "forceInclude": ["CLAUDE.md", "CLAUDE.local.md", ".claude/**", ".mcp.json"],
+    "protect": [".claude/**", ".mcp.json"]
+  },
+  "toolPathKeys": ["file_path", "notebook_path", "path"],
+  "cost": "reported",
+  "sources": [
+    { "fields": ["name", "pickerName"], "url": "https://code.claude.com/docs/en/agent-sdk/overview", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["maker", "find.commands", "find.versionArgs", "install.laptop"], "url": "https://code.claude.com/docs/en/quickstart", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["find.folders"], "url": "https://claude.ai/install.sh", "read": "2026-12-21", "how": "code" },
+    { "fields": ["find.minVersion", "acp"], "url": "https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.118.1", "read": "2026-12-21", "how": "code" },
+    { "fields": ["acp.machineEnv", "acp.neverSet", "home.dirEnv"], "url": "https://code.claude.com/docs/en/env-vars", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["find.testedUpTo", "install.machine"], "url": "https://www.npmjs.com/package/@anthropic-ai/claude-code/v/2.1.347", "read": "2026-12-21", "how": "run" },
+    { "fields": ["signIn", "home"], "url": "https://code.claude.com/docs/en/authentication", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["signIn.status", "signIn.ways"], "url": "https://code.claude.com/docs/en/cli-reference", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["signIn.ways"], "url": "https://code.claude.com/docs/en/legal-and-compliance", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["signIn.ways"], "url": "https://platform.claude.com/docs/en/api/beta/organization/api_keys/retrieve", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["modes"], "url": "https://code.claude.com/docs/en/permission-modes", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["sessions"], "url": "https://code.claude.com/docs/en/claude-directory", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["instructions"], "url": "https://code.claude.com/docs/en/memory", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["skills"], "url": "https://code.claude.com/docs/en/skills", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["readsMcpJson", "projectFiles"], "url": "https://code.claude.com/docs/en/mcp", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["projectFiles"], "url": "https://code.claude.com/docs/en/settings", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["toolPathKeys"], "url": "https://code.claude.com/docs/en/permissions", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["cost"], "url": "https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.118.1", "read": "2026-12-21", "how": "code" }
+  ],
+  "notProved": []
+}

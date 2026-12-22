@@ -1,0 +1,6 @@
+{
+  "type": "update",
+  "at": 1797431409000,
+  "id": "msg_01",
+  "update": { "sessionUpdate": "agent_message_chunk", "messageId": "msg_01", "content": { "type": "text", "text": "The total is rounded twice. I will remove the second rounding." } }
+}

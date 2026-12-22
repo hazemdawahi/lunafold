@@ -29,6 +29,9 @@ type sessionParams struct {
 }
 
 func (a *agent) call(m rpcMessage) (any, *rpcError) {
+	if a.other != nil {
+		return a.other.call(m)
+	}
 	var p sessionParams
 	if len(m.Params) > 0 {
 		if err := json.Unmarshal(m.Params, &p); err != nil {
@@ -170,6 +173,9 @@ func (a *agent) cancelTurn(sid string) {
 
 // prompt starts a turn; the response is sent when the turn ends.
 func (a *agent) prompt(m rpcMessage) *rpcError {
+	if a.other != nil {
+		return a.other.prompt(m)
+	}
 	var p struct {
 		SessionID string `json:"sessionId"`
 		Prompt    []struct {

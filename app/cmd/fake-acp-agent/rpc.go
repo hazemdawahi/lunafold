@@ -45,6 +45,7 @@ type rpcOut struct {
 type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
 }
 
 func errorf(code int, format string, args ...any) *rpcError {
@@ -70,6 +71,7 @@ type agent struct {
 	exit     chan int      // fake:crash
 	// afterReply runs after the current response is sent (serve goroutine only).
 	afterReply func()
+	other      *other // answers the requests instead (profiles.go)
 }
 
 // session is a session this process has open.

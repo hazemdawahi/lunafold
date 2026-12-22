@@ -58,9 +58,10 @@ $(NODE_PACKAGES:%=%/node_modules/.package-lock.json): %/node_modules/.package-lo
 
 contracts: contracts-go contracts-ts
 
-# Go wire types, seam interfaces and fakes (app/internal/contract).
+# Go wire types, seam interfaces and fakes (app/internal/contract). -count=1: the tests read files outside the Go module,
+# and Go's cache of test results does not see a change there.
 contracts-go:
-	cd app && $(GO) vet ./internal/contract/... && $(GO) test ./internal/contract/...
+	cd app && $(GO) vet ./internal/contract/... && $(GO) test -count=1 ./internal/contract/...
 
 # JSON Schemas, examples, TypeScript types and the FilesService fake (contracts/ts).
 contracts-ts: contracts/ts/node_modules/.package-lock.json

@@ -32,6 +32,7 @@ import {
   TRUST_GROUPS,
   WARNING_CODES,
 } from "../src/index.ts";
+import { AGENT_PROFILES, agentName, agentProfile, OWN_AGENT_PREFIX, ownerAnswers } from "../src/agent-profiles.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const contractsDir = join(here, "..", "..");
@@ -308,5 +309,42 @@ describe("path rules", () => {
   ] as const)("%s", (path, neverSynced, prot) => {
     expect(isNeverSynced(path)).toBe(neverSynced);
     expect(isProtected(path)).toBe(prot);
+  });
+});
+
+// agent-profiles.md: the files follow the schema, and the schema refuses what a profile must never say. The rules between
+// fields are app/internal/contract TestAgentProfiles.
+describe("agent profiles", () => {
+  const dir = join(contractsDir, "agent-profiles");
+  const files = readdirSync(dir).sort();
+  const validate = validatorFor({ stem: "agent-profile", def: "AgentProfile" });
+
+  it.each(files)("%s follows the schema", (file) => {
+    validate(readJson(join(dir, file)));
+    expect(validate.errors ?? []).toEqual([]);
+  });
+
+  it("AGENT_PROFILES are those files in the order of lists, with names for texts", () => {
+    expect(AGENT_PROFILES.map((p) => `${p.kind}.json`).sort()).toEqual(files);
+    for (const p of AGENT_PROFILES) expect(p).toEqual(readJson(join(dir, `${p.kind}.json`)));
+    expect(AGENT_PROFILES.map((p) => p.order)).toEqual(AGENT_PROFILES.map((_, i) => i + 1));
+    expect([agentName(AGENT_PROFILES[0]!.kind), agentName("myacme")]).toEqual([AGENT_PROFILES[0]!.name, "myacme"]);
+    expect(agentProfile("myacme")).toBeUndefined();
+    for (const p of AGENT_PROFILES) for (const id of [...p.phone.laptop, ...p.phone.machine]) expect(ownerAnswers(p.modes.find((m) => m.id === id)!.asks), `${p.kind} ${id}`).toBe(true);
+  });
+
+  const example = readJson(join(examplesDir, "agent-profile", "AgentProfile.json"));
+  it.each([
+    ["one that is shown with something not proved", { shown: true }],
+    ["a basic one that moves the agent's own files", { sessions: { ...example.sessions, portable: true } }],
+    ["a basic one without its trust files", { trust: undefined }],
+    ["a kind of the person's own agents", { kind: `${OWN_AGENT_PREFIX}acme` }],
+    ["a mode with an unknown answerer", { modes: [{ id: "ask", name: "Ask me", asks: "sometimes" }] }],
+    ["a program without a pin", { install: { ...example.install, machine: { version: "pinned" } } }],
+    ["a way to sign in without the maker's page", { signIn: { ...example.signIn, ways: [{ way: "own_login", on: ["laptop"], args: ["login"] }] } }],
+    ["a key without its variable", { signIn: { ...example.signIn, ways: [{ way: "api_key", on: ["laptop"], terms: "https://acme.example/terms" }] } }],
+    ["a field nobody knows", { danger: true }],
+  ])("refuses %s", (_name, change) => {
+    expect(validate(JSON.parse(JSON.stringify({ ...example, ...change })))).toBe(false);
   });
 });

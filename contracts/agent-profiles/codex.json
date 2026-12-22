@@ -1,0 +1,115 @@
+{
+  "kind": "codex",
+  "name": "Codex",
+  "pickerName": "Codex",
+  "maker": "OpenAI",
+  "order": 2,
+  "level": "full",
+  "shown": false,
+  "find": { "commands": ["codex"], "folders": ["~/.local/bin", "~/AppData/Local/Programs/OpenAI/Codex/bin"], "versionArgs": ["--version"], "minVersion": "0.178.0", "testedUpTo": "0.178.0" },
+  "acp": {
+    "args": [],
+    "adapter": {
+      "package": "@agentclientprotocol/codex-acp",
+      "version": "2.16.1",
+      "integrity": "sha512-N37j29uZeTTd56RZEIkAAMUy8ptRGstpopBOQAg6dVdlJcdp2DLsNSfa+SUw4EFcalQhJg75ZOOxd8xjvpn7uw==",
+      "entry": "dist/index.js"
+    },
+    "cliEnv": "CODEX_PATH",
+    "env": { "NO_BROWSER": "1" }
+  },
+  "install": {
+    "laptop": {
+      "unix": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+      "windows": "powershell -ExecutionPolicy ByPass -c \"irm https://chatgpt.com/codex/install.ps1 | iex\"",
+      "docs": "https://learn.chatgpt.com/docs/codex/cli"
+    },
+    "machine": {
+      "version": "primary_laptop",
+      "npm": {
+        "package": "@openai/codex",
+        "version": "0.178.0",
+        "integrity": "sha512-DuGFizIjJCu0g9bAfstSBgZDlmAj1IxelDnzWQD0yzRp9AZP/ZSYnf8TcoAUA3znmi+kusmAvqZF+gugeB04AQ==",
+        "entry": "bin/codex.js"
+      }
+    }
+  },
+  "signIn": {
+    "status": { "args": ["login", "status"], "signedIn": "exit_0" },
+    "ways": [
+      { "way": "own_login", "on": ["laptop"], "args": ["login"], "terms": "https://learn.chatgpt.com/docs/auth" },
+      {
+        "way": "own_login",
+        "on": ["machine"],
+        "args": ["login", "--device-auth"],
+        "terms": "https://learn.chatgpt.com/docs/environments/dev-box"
+      },
+      {
+        "way": "api_key",
+        "on": ["laptop", "machine"],
+        "env": "OPENAI_API_KEY",
+        "refuse": ["sk-ant-"],
+        "terms": "https://learn.chatgpt.com/docs/auth"
+      }
+    ],
+    "secretEnv": ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"]
+  },
+  "home": { "dir": "~/.codex", "dirEnv": "CODEX_HOME", "credentialFiles": ["~/.codex/auth.json"] },
+  "settings": {
+    "value": {
+      "check_for_update_on_startup": false,
+      "project_doc_fallback_filenames": ["CLAUDE.md"],
+      "shell_environment_policy": { "ignore_default_excludes": false }
+    },
+    "laptop": { "env": "CODEX_CONFIG" },
+    "machine": { "env": "CODEX_CONFIG" }
+  },
+  "modes": [
+    { "id": "read-only", "name": "Read-only", "asks": "changes" },
+    { "id": "workspace-write", "name": "Workspace access", "asks": "sandbox" },
+    { "id": "agent", "name": "Auto review", "asks": "model" },
+    { "id": "agent-full-access", "name": "Full access", "asks": "never" }
+  ],
+  "phone": { "laptop": [], "machine": [] },
+  "sessions": { "store": "file_per_session", "portable": true },
+  "instructions": {
+    "project": ["AGENTS.override.md", "AGENTS.md"],
+    "fallback": ["CLAUDE.md"],
+    "user": "~/.codex/AGENTS.md"
+  },
+  "skills": { "project": [".agents/skills"], "user": ["~/.agents/skills"] },
+  "readsMcpJson": false,
+  "projectFiles": {
+    "forceInclude": ["AGENTS.md", "AGENTS.override.md", ".codex/config.toml", ".codex/hooks.json"],
+    "protect": [".codex/**", ".agents/**"]
+  },
+  "toolPathKeys": [],
+  "cost": "none",
+  "sources": [
+    { "fields": ["name", "pickerName", "maker", "find.commands", "install.laptop"], "url": "https://learn.chatgpt.com/docs/codex/cli", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["find.folders"], "url": "https://chatgpt.com/codex/install.sh", "read": "2026-12-21", "how": "code" },
+    { "fields": ["find.folders"], "url": "https://chatgpt.com/codex/install.ps1", "read": "2026-12-21", "how": "code" },
+    { "fields": ["find", "acp", "settings", "cost"], "url": "https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.16.1", "read": "2026-12-21", "how": "code" },
+    { "fields": ["modes"], "url": "https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.16.1", "read": "2026-12-21", "how": "code" },
+    { "fields": ["install.machine"], "url": "https://www.npmjs.com/package/@openai/codex/v/0.178.0", "read": "2026-12-21", "how": "code" },
+    { "fields": ["signIn", "home.credentialFiles"], "url": "https://learn.chatgpt.com/docs/auth", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["signIn.ways"], "url": "https://learn.chatgpt.com/docs/environments/dev-box", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["home", "sessions"], "url": "https://learn.chatgpt.com/docs/config-file/environment-variables", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["settings"], "url": "https://learn.chatgpt.com/docs/config-file/config-reference", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["instructions", "projectFiles"], "url": "https://learn.chatgpt.com/docs/agent-configuration/agents-md", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["skills", "projectFiles"], "url": "https://learn.chatgpt.com/docs/build-skills", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["projectFiles"], "url": "https://learn.chatgpt.com/docs/hooks", "read": "2026-12-21", "how": "docs" }
+  ],
+  "notProved": [
+    { "field": "acp", "check": "Start the adapter with a signed-in Codex: new, resume in a new process, cancel, and what it does at a cut reply." },
+    { "field": "install.machine", "check": "Commit the lockfiles, install without scripts, and start the program on both processors." },
+    { "field": "signIn.status", "check": "What `codex login status` returns signed in and signed out; the page names no exit status." },
+    { "field": "signIn.ways", "check": "The device code on a machine, and that a key in the variable alone signs the adapter in." },
+    { "field": "settings", "check": "That CODEX_CONFIG wins over a project's file for these keys, and that a command then sees no key." },
+    { "field": "modes", "check": "What each mode asks, on a Mac and in a container, where the sandbox may not start; then fill phone." },
+    { "field": "sessions", "check": "That a chat's files, copied to another device under the same account, resume there." },
+    { "field": "readsMcpJson", "check": "That Codex leaves a project's .mcp.json alone." },
+    { "field": "toolPathKeys", "check": "The input keys of its file tools, from a run." },
+    { "field": "cost", "check": "What its usage_update holds in a real session." }
+  ]
+}
