@@ -110,10 +110,11 @@ func (s *Sync) stayHere(lp, reason string, known bool) {
 }
 
 // commitConfig commits changes of the config class. A change the router refuses costs the others nothing: they are
-// committed without it, and it stays on this laptop until its file changes.
-func (s *Sync) commitConfig(ctx context.Context, puts []put) error {
+// committed without it, and it stays on this laptop until its file changes. stored: the chunks of puts were
+// checked and uploaded a moment ago (commitStored).
+func (s *Sync) commitConfig(ctx context.Context, puts []put, stored bool) error {
 	auto := true
-	err := s.commit(ctx, puts, nil, &contract.CommitOptions{AutoParents: &auto}, setupMessage)
+	err := s.commitStored(ctx, puts, nil, &contract.CommitOptions{AutoParents: &auto}, setupMessage, stored)
 	code := contract.CodeOf(err)
 	switch code {
 	case contract.CodeConflict, contract.CodeParentNotDir, contract.CodeInvalidPath, contract.CodeInvalidAgentPath,
@@ -153,12 +154,12 @@ func (s *Sync) commitConfig(ctx context.Context, puts []put) error {
 	}
 	switch n := len(rest); {
 	case n < len(puts):
-		return s.commitConfig(ctx, rest)
+		return s.commitConfig(ctx, rest, false)
 	case n == 1:
 		refused(rest[0])
 		return nil
 	default:
-		return errors.Join(s.commitConfig(ctx, rest[:n/2]), s.commitConfig(ctx, rest[n/2:]))
+		return errors.Join(s.commitConfig(ctx, rest[:n/2], false), s.commitConfig(ctx, rest[n/2:], false))
 	}
 }
 

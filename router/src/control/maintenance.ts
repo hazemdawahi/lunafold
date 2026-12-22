@@ -152,7 +152,8 @@ export class Maintenance {
         }
       }
       part = "checkpoints";
-      if (at >= s.nextCheckpoint) {
+      // While a run is on, its end makes the copy: one before it would name what the run deletes.
+      if (at >= s.nextCheckpoint && !s.gcRunning) {
         // An object that dies in the middle, out of memory, tries again in an hour and not at every alarm.
         this.save({ ...s, nextCheckpoint: at + RETRY_MAX_MS });
         await this.checkpoints(at, s);
@@ -401,6 +402,7 @@ export class Maintenance {
   async checkpoints(at: number, s: MaintState): Promise<void> {
     const { app } = this;
     const store = app.store();
+    app.files.tree.forget(); // what the object holds of the index and the copy of a large one do not fit into its memory together
     for (const n of app.files.namespaces()) {
       if ((s.checkpoints[n.id] ?? -1) === n.head_seq) continue;
       const parts: string[] = [];

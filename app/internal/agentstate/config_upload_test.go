@@ -35,6 +35,7 @@ const (
 type hubLog struct {
 	contract.Storage
 	requests, blobRows int
+	met                []string // the stored blobs it asked about: a row for each, the first time in days (state.md §2.2)
 	commits            []contract.CommitRequest
 	// onCommit runs before every commit; an error refuses it.
 	onCommit func(req contract.CommitRequest) error
@@ -55,6 +56,11 @@ func (h *hubLog) MissingBlobs(ctx context.Context, hashes []string) ([]string, e
 	h.requests++
 	if len(missing) < len(hashes) {
 		h.requests++ // the Worker reports the blobs that are there
+	}
+	for _, sha := range hashes {
+		if err == nil && !slices.Contains(missing, sha) {
+			h.met = append(h.met, sha)
+		}
 	}
 	return missing, err
 }
@@ -1130,6 +1136,103 @@ func TestServersGetTheSetupOfBothComputers(t *testing.T) {
 	server.checkConfig(t, map[string]string{"CLAUDE.md": "edited on the server\n"})
 }
 
+// A pass checks the pieces of the setup once, before it uploads them. A second check at the commit would meet every one
+// and touch it: a row for each file of a new setup, and a piece that stays a week after history let it go (state.md §2.2,
+// §7.4). Only a piece that an earlier commit of the pass names is checked again: history may have released it.
+func TestTheSetupIsCheckedOnce(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	files := map[string]string{"CLAUDE.md": "be brief\n"}
+	for i := range contract.CommitMaxChanges { // two commits
+		files[fmt.Sprintf("skills/s%04d/SKILL.md", i)] = fmt.Sprintf("# skill %d\n", i)
+	}
+	files["skills/s9999/SKILL.md"] = "# skill 0\n"
+	mac := w.computer(t, laptopID, "MacBook", files)
+	w.clock.Advance(debounce)
+	mac.run(t)
+	// "# skill 0", and the empty list of skipped files, which here has the bytes of the empty list of redactions
+	if n := len(mac.hub.met); n != 2 {
+		t.Errorf("%d pieces were checked again after their upload, want the two that an earlier commit names", n)
+	}
+	w.round(t, mac.device)
+	before := mac.hub.requests
+	mac.writeConfig(t, map[string]string{"CLAUDE.md": "be brief, please\n"})
+	w.passes(t, 1, debounce, mac.device)
+	if n := mac.hub.requests - before; n != 4 { // the check, the upload and the Worker's report of it, the commit
+		t.Errorf("an edit costs %d requests, want 4", n)
+	}
+	w.checkStored(t, map[string]string{"CLAUDE.md": "be brief, please\n", "skills/s0999/SKILL.md": "# skill 999\n", "skills/s9999/SKILL.md": "# skill 0\n"})
+}
+
+// The router's cleanup takes a piece of the setup after its upload and before its commit, with the lid closed for a week
+// or without: the same pass uploads it again, and nothing counts as refused.
+func TestTheCleanupTakesAPieceOfTheSetup(t *testing.T) {
+	t.Parallel()
+	for name, sleep := range map[string]time.Duration{"at once": 0, "a week asleep": (contract.GcGraceDays + 1) * 24 * time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			files := map[string]string{"CLAUDE.md": "be brief\n", "skills/pdf/SKILL.md": "# pdf\n"}
+			mac := w.computer(t, laptopID, "MacBook", files)
+			st, taken := &cleanedStorage{Storage: w.storage.As(laptopID, "MacBook")}, false
+			mac.hub.Storage = st
+			st.after = func(request string, hashes []string) {
+				if request == "put" && !taken && slices.Contains(hashes, hashOf("# pdf\n")) {
+					taken = true
+					w.clock.Advance(sleep)
+					w.storage.DropBlob(hashOf("# pdf\n"))
+				}
+			}
+			w.clock.Advance(debounce)
+			mac.run(t)
+			if !taken {
+				t.Fatal("no upload of the skill")
+			}
+			w.checkStored(t, files) // fails on a piece that is gone
+			if strings.Contains(mac.log.String(), "stay on this laptop") {
+				t.Errorf("a piece that is gone counts as a refusal:\n%s", mac.log.String())
+			}
+			w.quiet(t, mac.device)
+		})
+	}
+}
+
+// slowTools is an adapter whose npm does not answer before the test lets it.
+type slowTools struct {
+	toolsAdapter
+	asked, answer chan struct{}
+}
+
+func (a slowTools) Generate(ctx context.Context, lp string) ([]byte, bool, error) {
+	a.asked <- struct{}{}
+	<-a.answer
+	return a.toolsAdapter.Generate(ctx, lp)
+}
+
+// A read that failed is in the log at once and not when the pass ends: the pass goes on to the owner's npm, which takes
+// seconds on a busy computer and may never answer. (The daemon's own log test does not get that far: a pass that never
+// read the stored index skips the setup.)
+func TestAFailedReadIsLoggedBeforeNpmAnswers(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	mac := w.computer(t, laptopID, "MacBook", map[string]string{"CLAUDE.md": "be brief\n"})
+	w.round(t, mac.device)
+	slow := slowTools{mac.deps.Adapter.(toolsAdapter), make(chan struct{}), make(chan struct{})}
+	mac.deps.Adapter = slow
+	mac.restart(t)
+	mac.hub.Storage.(*fakes.Storage).FailNext("Changes", contract.NewError(contract.CodeForbidden, "refused"))
+	w.clock.Advance(debounce)
+	done := make(chan error, 1)
+	go func() { done <- mac.s.RunOnce(context.Background()) }()
+	<-slow.asked
+	if got := mac.log.String(); !strings.Contains(got, "agent state sync failed") || !strings.Contains(got, "code=forbidden") {
+		t.Errorf("the log says nothing of the failed read while npm runs:\n%s", got)
+	}
+	close(slow.answer)
+	if err := <-done; !contract.IsCode(err, contract.CodeForbidden) {
+		t.Errorf("RunOnce = %v, want the refusal", err)
+	}
+}
+
 func exists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil
@@ -1156,16 +1259,21 @@ func TestADayWithThreeComputers(t *testing.T) {
 	day := func(passes int, fn func(pass int)) (requests, rows int) {
 		hubs := []*hubLog{pcs[0].hub, pcs[1].hub, pcs[2].hub, serverHub}
 		for _, h := range hubs {
-			h.requests, h.blobRows = 0, 0
+			h.requests, h.blobRows, h.met = 0, 0, nil
 		}
 		head := w.storage.Head(ns)
 		for n := range passes {
 			fn(n)
 			w.passes(t, 1, 24*time.Hour/time.Duration(passes), all...)
 		}
+		met := map[string]bool{}
 		for _, h := range hubs {
 			requests, rows = requests+h.requests, rows+h.blobRows
+			for _, sha := range h.met {
+				met[sha] = true
+			}
 		}
+		rows += len(met)
 		page, err := w.storage.Changes(context.Background(), ns, head, contract.ChangesOptions{})
 		if err != nil {
 			t.Fatal(err)

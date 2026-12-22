@@ -3,6 +3,7 @@ package agentstate
 import (
 	"context"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,15 +54,31 @@ const commitTries = 3
 // an upload covers a chunk only until a commit names it (state.md §2.2).
 func (s *Sync) commit(ctx context.Context, puts []put, epochs map[string]int64, opts *contract.CommitOptions,
 	message string) error {
+	return s.commitStored(ctx, puts, epochs, opts, message, false)
+}
+
+// commitStored is commit; with stored the caller has just checked and uploaded the chunks of puts, so only
+// those that an earlier batch named since are checked again (D-398). A check touches every chunk it meets: a
+// second one would write a row for each file of the setup, and keep the chunk gcGraceDays after history let it
+// go. One that the router's cleanup took since is refused, and then checked and uploaded.
+func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]int64, opts *contract.CommitOptions,
+	message string, stored bool) error {
 	var batch []put
-	size := 0
+	size, named := 0, map[string]bool{}
+	again := func(c contract.Chunk) bool { return named[c.SHA256] }
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
 		}
 		var res contract.CommitResult
 		for try := 1; ; try++ {
-			if err := s.uploadBlobs(ctx, batch); err != nil {
+			check := batch
+			if stored && try == 1 {
+				check = slices.DeleteFunc(slices.Clone(batch), func(p put) bool {
+					return p.content == nil || !slices.ContainsFunc(p.content.chunks, again)
+				})
+			}
+			if err := s.uploadBlobs(ctx, check); err != nil {
 				return err
 			}
 			req := contract.CommitRequest{IdempotencyKey: contract.NewULID(s.clock.Now()), Epochs: epochs, Options: opts}
@@ -96,6 +113,13 @@ func (s *Sync) commit(ctx context.Context, puts []put, epochs map[string]int64, 
 			}
 			if r.Entry != nil {
 				s.remote[r.Path] = *r.Entry
+			}
+		}
+		for _, p := range batch {
+			if p.content != nil {
+				for _, c := range p.content.chunks {
+					named[c.SHA256] = true
+				}
 			}
 		}
 		batch, size = nil, 0

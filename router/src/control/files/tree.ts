@@ -166,9 +166,11 @@ export class Tree {
    * one: as entries a large index does not fit into the object's memory.
    */
   *all(ns: string): Generator<Entry, void> {
-    const rows = this.db.all<{ dir: string; data: string }>("SELECT dir, data FROM dirent WHERE ns = ? ORDER BY dir DESC, shard DESC", ns);
+    // As bytes: one name that is not Latin makes the text of its whole row take twice the room.
+    const rows = this.db.all<{ dir: string; data: ArrayBuffer }>("SELECT dir, CAST(data AS BLOB) AS data FROM dirent WHERE ns = ? ORDER BY dir DESC, shard DESC", ns);
+    const utf8 = new TextDecoder();
     for (let r = rows.pop(); r !== undefined; r = rows.pop()) {
-      for (const [name, s] of Object.entries(JSON.parse(r.data) as Record<string, Stored>)) yield toEntry(r.dir, name, s);
+      for (const [name, s] of Object.entries(JSON.parse(utf8.decode(r.data)) as Record<string, Stored>)) yield toEntry(r.dir, name, s);
     }
   }
 

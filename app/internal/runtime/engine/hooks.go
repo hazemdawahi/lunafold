@@ -273,6 +273,7 @@ func (e *Engine) Ask(ctx context.Context, sid string, epoch int64, toolCall cont
 	case <-in.done:
 		return nil, context.Canceled
 	case <-lost:
+		e.closeSuspended(in)
 		return nil, contract.NewError(contract.CodeNotLeaseHolder, "lease lost while waiting")
 	case <-ctx.Done():
 		// No answer reaches the hook any more: its claude ended it (a "no" or Esc in the terminal does) or it waited
@@ -284,8 +285,31 @@ func (e *Engine) Ask(ctx context.Context, sid string, epoch int64, toolCall cont
 			}
 			_ = e.Resolve(sid, in.toolCallID, string(by))
 		}
+		e.closeSuspended(in)
 		return nil, ctx.Err()
 	}
+}
+
+// closeSuspended ends the request of a hook that is over while the connection is gone: the hook denied it then (modes.md
+// §5.5, CR-30), and the router, which keeps the lease, would ask on, and ring. It hears of it once it has confirmed the
+// lease; with a lease that ends it closes the request itself.
+func (e *Engine) closeSuspended(in *hookInput) {
+	if !e.d.Leases.Suspended(in.sid) {
+		return
+	}
+	e.mu.Lock()
+	again := e.answered[in.id]
+	e.answered[in.id] = true
+	e.mu.Unlock()
+	if again {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(e.runCtx()), contract.LeaseTtlMs*time.Millisecond)
+		defer cancel()
+		_ = e.emit(ctx, in.sid, in.epoch, e.event(contract.PermissionResolvedEventKey(in.id), &contract.PermissionResolvedData{
+			RequestID: in.id, Outcome: contract.AcpRequestPermissionOutcome(`{"outcome":"cancelled"}`), By: contract.ResolvedByRunner}))
+	}()
 }
 
 // Resolve implements contract.PermissionRelay: the terminal answered first. It resolves the

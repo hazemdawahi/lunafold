@@ -72,6 +72,8 @@ const RINGS_WHEN_PAUSED: Partial<Record<PausedReason, RingKind>> = {
   space_too_large: "failed",
   budget_exceeded: "failed",
 };
+/** The pauses that only say that a machine has no connection. */
+const AWAY = new Set<PausedReason | null>(["laptop_away", "machine_offline", "machine_not_configured", "state_unavailable"]);
 /** The keys that a session's state opens and closes (`session()`). */
 const OF_STATE = /^(per_|eli_|terminal:|paused:|error:)/;
 /** The longest that one run waits for its answers. Before that no other run sends the same pushes. */
@@ -174,7 +176,9 @@ export class Notify {
     // One without an id is a device's fault: nobody can answer it.
     for (const p of s.permissions) if (p.requestId) out.set(p.requestId, { kind: p.toolCall?.kind === "switch_mode" ? "plan" : "permission", tool: p.toolCall?.kind, askedAt: p.requestedAt });
     for (const e of s.elicitations) if (e.requestId) out.set(e.requestId, { kind: "question", askedAt: e.requestedAt });
-    if (state.state === "awaiting_permission" && s.terminalAsk) out.set(`terminal:${s.sessionId}`, { kind: s.terminalAsk });
+    // The pause of an awake computer that still has the lease only says that it lost its connection: its terminal waits on.
+    const offline = state.state === "paused" && s.holderState === "awaiting_permission" && this.host.devices.get(s.lease!.holderDeviceId)?.awake === true;
+    if ((state.state === "awaiting_permission" || offline) && s.terminalAsk) out.set(`terminal:${s.sessionId}`, { kind: s.terminalAsk });
     // While a reply still runs, the pause only says what comes after it (a budget that is used up, modes.md §11).
     const paused = state.pausedReason === null || this.host.sessions.busy(s) ? undefined : RINGS_WHEN_PAUSED[state.pausedReason];
     if (paused !== undefined) out.set(`paused:${s.sessionId}`, { kind: paused });
@@ -185,7 +189,12 @@ export class Notify {
   /** A session or a session request changed: what waits for the owner opens, what does not any more closes. */
   session(s: SessionRec, state: Derived, at: number): void {
     const waits = this.waits(s, state);
-    for (const [key, r] of this.rings()) if (r.sid === s.sessionId && OF_STATE.test(key) && waits.get(key)?.kind !== r.kind) this.close(key);
+    for (const [key, r] of this.rings()) {
+      if (r.sid !== s.sessionId || !OF_STATE.test(key) || waits.get(key)?.kind === r.kind) continue;
+      // Its machine is away for a while. Once it is back, the session waits for what rang already.
+      if (key.startsWith("paused:") && r.rang !== undefined && AWAY.has(state.pausedReason)) continue;
+      this.close(key);
+    }
     for (const [key, w] of waits) {
       if (this.rings().has(key)) continue;
       const reply = this.rings().get(`reply:${s.sessionId}`);
@@ -361,7 +370,11 @@ export class Notify {
       if (sawIt(screen.touchedAt, r)) return "seen";
       until = Math.max(until, screen.touchedAt + DEFAULTS.notifyTouchedMs);
     }
-    const d = this.terminalOf(this.record(r));
+    const s = this.record(r);
+    // Its computer lost its connection since it asked, or the hub was replaced and lost them all: an answer given there
+    // comes with the next connection. When none comes the lease ends, and the question with it.
+    if (!onlyTells(r) && s?.lease != null && !this.host.hub.connected(s.lease.holderDeviceId)) until = Math.max(until, s.lease.expiresAt);
+    const d = this.terminalOf(s);
     if (d === null) {
       if (r.reply?.terminal === true) return "seen"; // its owner closed the terminal since
     } else if (d.ownerActive === true && this.host.hub.online(d.deviceId, d.closedAt, at)) until = Math.max(until, at + DEFAULTS.notifyTouchedMs);

@@ -60,7 +60,7 @@ export class Events {
    */
   insert(s: SessionRec, input: CanonicalEventInput, deviceId: string, epoch: number, at: number): { seq: number; event: CanonicalEvent | null } {
     const latest = this.db.one<{ seq: number; hash: string; retracted: number; data: string }>(
-      "SELECT seq, hash, retracted, data FROM ev WHERE sid = ? AND key = ? ORDER BY seq DESC LIMIT 1",
+      "SELECT seq, hash, retracted, data FROM ev INDEXED BY ev_key WHERE sid = ? AND key = ? ORDER BY seq DESC LIMIT 1",
       s.sessionId,
       input.eventKey,
     );
@@ -87,7 +87,7 @@ export class Events {
       const keys = (input.data as { eventKeys?: unknown }).eventKeys;
       if (Array.isArray(keys)) {
         for (const k of keys.slice(0, 1000)) {
-          if (typeof k === "string") this.db.run("UPDATE ev SET retracted = 1 WHERE sid = ? AND key = ? AND seq < ?", s.sessionId, k, seq);
+          if (typeof k === "string") this.db.run("UPDATE ev INDEXED BY ev_key SET retracted = 1 WHERE sid = ? AND key = ? AND seq < ?", s.sessionId, k, seq);
         }
       }
     }
@@ -144,7 +144,7 @@ export class Events {
 
   /** push.md §1: the newest agent message since the reply `turnId` began (null: none is in), and whether a schedule began it. */
   endOfReply(sid: string, turnId: string): { text: string | null; scheduled: boolean } {
-    const start = this.rows("SELECT data FROM ev WHERE sid = ? AND key = ? ORDER BY seq DESC LIMIT 1", sid, `turn:${turnId}:start`)[0];
+    const start = this.rows("SELECT data FROM ev INDEXED BY ev_key WHERE sid = ? AND key = ? ORDER BY seq DESC LIMIT 1", sid, `turn:${turnId}:start`)[0];
     const message = this.rows(
       `SELECT data FROM ev WHERE sid = ? AND seq > ? AND retracted = 0 AND instr(data, '"sessionUpdate":"agent_message_chunk"') > 0 ORDER BY seq DESC LIMIT 1`,
       sid,

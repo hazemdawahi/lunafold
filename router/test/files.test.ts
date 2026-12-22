@@ -283,6 +283,8 @@ describe("commits in the order of state.md §4.2", () => {
     const missing = async (text: string) => ok(call("POST", "/v1/blobs/missing", laptop, { sha256s: [await sha256Hex(enc.encode(text))] }));
     expect(await cost(() => missing("two"))).toEqual({ requests: 1, rows: 0 });
     expect(await cost(() => upload(laptop, enc.encode("two")))).toEqual({ requests: 2, rows: 1 });
+    // The first look at a stored piece notes that a writer needs it, so that the cleanup keeps it (state.md §2.2). The next look writes nothing.
+    expect(await cost(() => missing("two"))).toEqual({ requests: 2, rows: 1 });
     expect(await cost(() => missing("two"))).toEqual({ requests: 2, rows: 0 });
     const change = await fileChange(laptop, skill, "two", { version: v1 });
     expect(await cost(() => ok(commit(laptop, [change], opts, "agt_claude")))).toEqual({ requests: 1, rows: 4 });

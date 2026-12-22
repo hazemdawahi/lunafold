@@ -2088,11 +2088,12 @@ deleted the setup in storage and on every machine.
   laptop committed it (`deviceId`). `{any: true}` is not used any more. Why: a laptop put every file that differed from
   the stored one and deleted every stored file it did not have, with a base that cannot fail, so every commit of one
   gave the other a reason for the next. Now two laptops with different setups are quiet after one pass each. A day with
-  three laptops, a machine and 36 changes costs at most 455 requests and 170 rows, an idle day the 24 hourly pulls of
-  each device and no row. Cost: the record decides, so a change that keeps a file's size and modification time is not
-  seen, as before. **Deviation:** state.md §4.1 (`any` for config-class writes), §8 and §13.1 ("laptop wins"). Source:
-  state.md §13.7; docs/research/cloudflare.md (Free plan: 100,000 requests and rows a day);
-  app/internal/agentstate/config_upload.go, config.go `configPut`, and their tests.
+  three laptops, a machine and 36 changes costs under 1% of the Free plan's requests and rows, including the row that a
+  first look at a stored blob can write (state.md §2.2). An idle day costs the 24 hourly pulls of each device and no
+  row. Cost: the record decides, so a change that keeps a file's size and modification time is not seen, as before.
+  **Deviation:** state.md §4.1 (`any` for config-class writes), §8 and §13.1 ("laptop wins"). Source: state.md §13.7;
+  docs/research/cloudflare.md (Free plan: 100,000 requests and rows a day); app/internal/agentstate/config_upload.go,
+  config.go `configPut`, and their tests.
 - **D-391 What the router does not take stays on its laptop and is not sent again.** The version that was stored first
   stays. A change over another laptop's version is not sent, since the router would refuse it; one that the router
   refuses is left out, and the rest of its commit goes again without it. After a conflict the laptop reads the feed,
@@ -2170,7 +2171,16 @@ deleted the setup in storage and on every machine.
 - **D-397 The config class goes up in at most 30 passes an hour.** A laptop saves up the passes of a quiet hour, up to
   `configCommitsPerHourMax`, and then sends when the next one is due. Why: a skill that keeps a log or a counter beside
   its `SKILL.md` changed at every pass: 300 commits and 2,999 requests in ten minutes with two laptops and a machine, so
-  one file spent the Free plan's requests of a day in 5.6 hours. Now it costs about 7,200 requests a day. The limit is on
+  one file spent the Free plan's requests of a day in 5.6 hours. Now it costs about 5,800 requests a day. The limit is on
   the class and not on a file, since a tool that writes a new file each time costs the same. Cost: beside such a file any
   other change of the setup waits up to two minutes. **Deviation:** none. Source: state.md §13.7; config.md §9;
   app/internal/agentstate/config_upload.go `endConfig`.
+- **D-398 A setup pass checks its chunks once.** A laptop uploads the chunks of a pass without the lock (D-140) and
+  commits right after it, so the check of that upload counts for the commit too. Only a chunk that an earlier commit of
+  the same pass named is checked again. Why: the second check met every chunk that the pass had just stored, and touched
+  it (D-351). That was a row for each file of a new setup, as many again when the hourly prune drops them, and 7 more
+  days in the bucket for every version that history released. Measured with a file of 4 MiB that changes at every pass:
+  21 GB after a week, and 2 GB now (24 and 5 GB before the daily cleanup). An edit costs 4 requests and 5 rows, not 6
+  and 6 as before. Cost: a chunk that the cleanup takes between the upload and the commit shows only when the router
+  refuses the commit (`blob_missing`, D-352); the same pass then uploads it again. **Deviation:** D-352 (a check before
+  each commit of a pass). Source: state.md §2.2, §7.4, §13.6; app/internal/agentstate/upload.go `commitStored`.

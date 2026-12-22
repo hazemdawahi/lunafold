@@ -60,7 +60,8 @@ A deployment from before the signatures does not look by itself.
   older than `blobRecheckAfterMs` by the wall clock once the uploads end (a device that slept in the middle of either),
   the writer checks again, also when nothing was missing. An upload covers a chunk until a commit names it. From then on
   the stored version keeps it (§7.4), and history may release that version. So a device that splits one pass into
-  several commits checks before each. Only a chunk that GC deleted is refused (below).
+  several commits checks before each; when it has checked the whole pass a moment before (§13.6), only the chunks that
+  a commit of the pass named since. Only a chunk that GC deleted is refused (below).
 - Nothing of a commit is stored before all of its chunks are uploaded, and a chunk that no commit named stays
   `gcGraceDays` only (§7.4). So the file sync ends a commit at `commitContentMaxBytes` of file content (a larger file
   goes alone): an upload of weeks goes in commits of hours.
@@ -976,7 +977,9 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
      groups, so they are short.
 - **The laptop's upload.** The laptop uploads the blobs of its config class without the lock, then commits under it;
   the same one-at-a-time rule keeps a second pass from uploading the same set. A release flush
-  (`sleepFlushBudgetMs`) therefore never waits behind a config upload.
+  (`sleepFlushBudgetMs`) therefore never waits behind a config upload. The check of that upload counts for the commit
+  too (§2.2, D-398): a second one would touch every chunk, and a touched chunk stays `gcGraceDays` after history released
+  it.
 - **Progress.** While a config materialization runs, the namespace's `pendingDownloads` in `device.status` counts
   the files it still has to fetch (stream.md §7.6).
 

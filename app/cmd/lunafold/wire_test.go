@@ -119,8 +119,9 @@ func (l *lockedBuffer) lines() []string {
 // daemon's log, marked with their component. The router refuses every request: the file sync's
 // round fails (no welcome) and the agent state sync's pass fails at its first read. Before, the
 // syncer wrote to a discard handler, the agent state sync had no logger, and a bug report held
-// nothing from either. That pass goes on to the laptop's npm (the tool manifest), and this one does
-// not answer before the test ends: the failed read is in the log all the same.
+// nothing from either. A pass that never read the stored index skips the setup and the owner's npm
+// (state.md §13.7); that a later failed read is logged before npm answers is a test of agentstate. The
+// npm here never answers.
 func TestSyncErrorsReachTheDaemonLog(t *testing.T) {
 	tools := t.TempDir()
 	for name, script := range map[string]string{"node": "#!/bin/sh\necho v22.19.0\n", "npm": "#!/bin/sh\nexec sleep 60\n"} {

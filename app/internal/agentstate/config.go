@@ -426,7 +426,7 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 	puts = append(s.configDeletes(listed, skippedFiles), puts...)
 	// The blobs go up with the lock released, so a release flush never waits behind them; cfgBusy
 	// keeps another pass from uploading the same set meanwhile (state.md §13.6). The commit below
-	// then finds nothing missing.
+	// then needs no check of its own.
 	var err error
 	if len(puts) > 0 {
 		s.cfgBusy, s.cfgDone = true, make(chan struct{})
@@ -435,7 +435,7 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 		close(s.cfgDone)
 	}
 	if err == nil {
-		err = s.commitConfig(ctx, puts)
+		err = s.commitConfig(ctx, puts, true)
 	}
 	if err == nil && listed[skippedLP] {
 		err = s.commitSkipped(ctx, skipped)

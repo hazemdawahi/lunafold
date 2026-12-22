@@ -534,10 +534,16 @@ func (h *HookHandler) answered(sessionID string, ask *pendingAsk, state contract
 		return
 	}
 	s.ask = nil
+	epoch := s.turnEpoch
 	h.enqueue(sessionID, func(ctx context.Context) {
 		h.finishAsk(sessionID, ask) // a relayed request closes before the session goes on
 		if e, ok := h.d.Oracle.Held(sessionID); ok {
-			h.sendState(ctx, sessionID, e, state)
+			epoch = e
+		}
+		// Without a connection the turn's lease is only suspended: the state waits until the router confirmed it, and is
+		// dropped with a lease that ended. Unsaid, the session would wait there, and ring, until the turn ends.
+		if epoch > 0 {
+			h.sendState(ctx, sessionID, epoch, state)
 		}
 	})
 }
