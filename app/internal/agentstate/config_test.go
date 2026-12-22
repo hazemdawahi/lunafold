@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
@@ -112,6 +113,10 @@ func TestConfigAndSharedClasses(t *testing.T) {
 	if err := os.Remove(filepath.Join(lap.cfg, "agent-memory", "notes.md")); err != nil {
 		t.Fatal(err)
 	}
+	if err := lap.s.SyncConfig(ctx); err != nil {
+		t.Fatal(err)
+	}
+	w.clock.Advance(contract.ConfigDeleteWaitMs * time.Millisecond)
 	if err := lap.s.SyncConfig(ctx); err != nil {
 		t.Fatal(err)
 	}

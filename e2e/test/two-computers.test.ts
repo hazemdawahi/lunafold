@@ -1,0 +1,116 @@
+// Claude's setup with two computers (state.md §13.7, D-390 to D-393), through the real router, two daemons and the
+// runner. Two laptops with different setups each send what only they have and are quiet after that; an edit is one
+// commit; a wiped Claude folder deletes nothing at the hub; a skill deleted on the laptop that had it is deleted; and
+// the server has what the hub holds.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { Laptop } from "../src/instances.ts";
+import { harnessEnv } from "../src/paths.ts";
+import type { Entry } from "../src/phone.ts";
+import { step } from "../src/scenario.ts";
+import { startStack } from "../src/stack.ts";
+import { scenarioGate, useStack } from "../src/use-stack.ts";
+import { sleep, waitFor } from "../src/wait.ts";
+
+const env = harnessEnv();
+const gate = await scenarioGate(env);
+const SYNC_MS = 60_000;
+/** Three config passes of a daemon (one every fileSyncDebounceMs, 2 s). */
+const QUIET_MS = 6_000;
+
+if (gate.binaries === null) {
+  it.skip(`two computers wait for: ${gate.missing.join("; ")}`, () => {});
+}
+
+function write(claudeDir: string, files: Record<string, string>): void {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(claudeDir, path)), { recursive: true });
+    writeFileSync(join(claudeDir, path), text);
+  }
+}
+
+describe.skipIf(gate.binaries === null)("Claude's setup with two computers", () => {
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
+
+  it("stops after one round, loses nothing and reaches the server", async () => {
+    const s = stack();
+    const { laptop, runner, phone, boot } = s;
+    if (laptop === null || runner === null) throw new Error("the stack has no devices");
+    /** The setup the hub holds: path below config/ → the name of the device that wrote it, and the head. */
+    const hub = async (): Promise<{ head: number; writers: Record<string, string> }> => {
+      const page = (await phone.bearer<{ asOfSeq: number; entries: Entry[] }>(laptop.deviceToken(), "GET", "/v1/ns/agt_claude/index?limit=1000&prefix=config")).body;
+      const files = page.entries.filter((e) => e.kind === "file" && !/\/(redactions|skipped)\.json$/.test(e.path));
+      return { head: page.asOfSeq, writers: Object.fromEntries(files.map((e) => [e.path.slice("config/".length), String(e.deviceName)])) };
+    };
+    const holds = (what: string, want: Record<string, string>) =>
+      waitFor(what, async (seen) => {
+        const { writers } = await hub();
+        seen.value = writers;
+        return JSON.stringify(Object.entries(writers).sort()) === JSON.stringify(Object.entries(want).sort()) ? true : undefined;
+      }, { timeoutMs: SYNC_MS });
+    const quiet = async () => {
+      await sleep(QUIET_MS / 2); // the round that is still under way
+      const { head } = await hub();
+      await sleep(QUIET_MS);
+      expect((await hub()).head, "commits while nobody changes anything").toBe(head);
+      return head;
+    };
+    const [one, two] = [boot.laptop.device.name, "e2e-laptop-2"];
+
+    await step("the first laptop's setup is at the hub", "config upload (config_upload.go)", async () => {
+      write(laptop.claudeConfigDir, { "CLAUDE.md": "be brief\n", "skills/pdf/SKILL.md": "# pdf\n", "skills/both/SKILL.md": "# both\n" });
+      await holds("its three files", { "CLAUDE.md": one, "skills/pdf/SKILL.md": one, "skills/both/SKILL.md": one });
+    });
+
+    const added = await phone.bearer<{ device: typeof boot.laptop.device; token: string }>(boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name: two });
+    const second = new Laptop({ ...laptop.o, dir: join(s.runDir, "l2"), logFile: join(s.logsDir, "daemon2.log"), boot: { ...boot, laptop: added.body }, deviceName: two });
+    try {
+      const union = { "CLAUDE.md": one, "skills/pdf/SKILL.md": one, "skills/both/SKILL.md": one, "skills/web/SKILL.md": two };
+      await step("a second laptop with another setup adds what only it has, and both are quiet", "D-390, D-391", async () => {
+        write(second.claudeConfigDir, { "CLAUDE.md": "be kind\n", "skills/both/SKILL.md": "# both\n", "skills/web/SKILL.md": "# web\n" });
+        second.writeConfig();
+        await second.storeToken(added.body.token);
+        await second.start();
+        await holds("the union", union);
+        await quiet();
+      });
+
+      await step("an edit of a file of both is one commit", "D-390", async () => {
+        const { head } = await hub();
+        write(second.claudeConfigDir, { "skills/both/SKILL.md": "# both, better\n" });
+        union["skills/both/SKILL.md"] = two;
+        await holds("the second laptop's version", union);
+        expect(await quiet()).toBe(head + 1);
+      });
+
+      await step("a wiped Claude folder that Claude fills again deletes nothing", "D-392", async () => {
+        rmSync(second.claudeConfigDir, { recursive: true, force: true });
+        await sleep(QUIET_MS / 2);
+        write(second.claudeConfigDir, { "settings.json": '{"model":"opus"}\n' });
+        await holds("the union and the new file", { ...union, "settings.json": two });
+        await quiet();
+        await holds("the same", { ...union, "settings.json": two });
+      });
+
+      await step("a skill the first laptop deletes is deleted at the hub", "D-392", async () => {
+        rmSync(join(laptop.claudeConfigDir, "skills", "pdf"), { recursive: true });
+        await holds("the rest", { "CLAUDE.md": one, "skills/both/SKILL.md": two, "skills/web/SKILL.md": two, "settings.json": two });
+        await quiet();
+      });
+
+      await step("the server has what the hub holds", "config materialization (config_apply.go)", async () => {
+        await phone.web("POST", "/v1/machine/start", {});
+        const want = { "CLAUDE.md": "be brief\n", "skills/both/SKILL.md": "# both, better\n", "skills/web/SKILL.md": "# web\n" };
+        await waitFor("the files on the server", (seen) => {
+          const got = Object.fromEntries(Object.keys(want).map((p) => [p, existsSync(join(runner.claudeConfigDir, p)) ? readFileSync(join(runner.claudeConfigDir, p), "utf8") : null]));
+          seen.value = got;
+          return JSON.stringify(got) === JSON.stringify(want) ? true : undefined;
+        }, { timeoutMs: SYNC_MS });
+        expect(existsSync(join(runner.claudeConfigDir, "skills", "pdf"))).toBe(false);
+      });
+    } finally {
+      await second.stop();
+    }
+  });
+});

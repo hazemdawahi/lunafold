@@ -158,6 +158,7 @@ type Overrides struct {
 	TranscriptSyncDebounceMs *int64 `json:"transcriptSyncDebounceMs,omitzero"`
 	FullRescanIntervalS      *int64 `json:"fullRescanIntervalS,omitzero"`
 	UploadConcurrency        *int64 `json:"uploadConcurrency,omitzero"`
+	ConfigDeleteWaitMs       *int64 `json:"configDeleteWaitMs,omitzero"`
 }
 
 // LaptopConfig is ~/.lunafold/config.json (config.md §1).

@@ -23,6 +23,9 @@ type fileRec struct {
 	// Checked: on the laptop, the config filters (state.md §13.5) passed for LocalSize and LocalMtime,
 	// so an unchanged file is not read again for them.
 	Checked bool `json:"fc,omitempty"`
+	// Own is set on a laptop for a config file that stays there (state.md §13.7): the content id of the
+	// laptop's own file, while Version and ContentID are those of the entry stored in its way (none: 0).
+	Own string `json:"own,omitempty"`
 }
 
 // skipRec is a config file the filters skipped (state.md §13.5): on the laptop with the size and
@@ -84,6 +87,16 @@ type persisted struct {
 	// the items last committed to config/skipped.json.
 	Skipped     map[string]*skipRec `json:"skipped,omitempty"`
 	SkippedHash string              `json:"skippedHash,omitempty"`
+	// ManifestHash is the hash of the tool list last committed to tooling/manifest.json, without its
+	// generatedAt; ConfigDir identifies the config dir the laptop's config records were made in; Since is
+	// the seq this state began at: an entry up to it may be another laptop's under this device's id.
+	ManifestHash string `json:"manifestHash,omitempty"`
+	ConfigDir    string `json:"configDir,omitempty"`
+	Since        int64  `json:"since,omitempty"`
+	// LostTo is the laptop from before D-390 that last deleted a setup file this one has, NextResend when
+	// such files are sent again (ms).
+	LostTo     string `json:"lostTo,omitempty"`
+	NextResend int64  `json:"nextResend,omitempty"`
 }
 
 func newPersisted() *persisted {

@@ -447,6 +447,9 @@ the same on both plans.
 | sync | `sessionRecentDays` | 14 | | S | A2 | DESIGN §16.7 |
 | sync | `sessionLazyWarnBytes` | 524288000 | | L | A2 | warn before uploading a session's lazy set above this |
 | sync | `configFileMaxBytes` | 16777216 | | L | A2 | a file of the Claude config trees larger than this is not synced (state.md §13.5); 16 MiB is four chunks |
+| sync | `configDeleteWaitMs` | 300000 | | O | A2 | a laptop deletes a stored setup file once its own has been gone this long: removing a big Claude folder takes a while, and what is gone with the folder is never deleted (state.md §13.7) |
+| sync | `configLostResendHours` | 24 | | L | A2 | how often a laptop sends again a setup file of its own that a laptop from before D-390 deleted (state.md §13.7) |
+| sync | `configCommitsPerHourMax` | 30 | | L | A2 | passes of a laptop that send something of the config class, an hour; those of a quiet hour are saved up (state.md §13.7) |
 | storage | `maxFileBytes` | 5368709120 | | L | A1, B1, B2 | DESIGN §15 |
 | storage | `chunkMaxBytes` | 4194304 | | L | all writers, B1 | also the blob size cap |
 | storage | `singleChunkMaxBytes` | 1048576 | | L | all writers | files ≤ this are one chunk; larger files use fixed `workerChunkBytes` chunks (state.md §2.3, D-76) |

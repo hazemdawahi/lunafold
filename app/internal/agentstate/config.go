@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,11 +16,14 @@ import (
 )
 
 // The shared class syncs both ways with CAS and conflict copies; the config class goes from the
-// laptop to the cloud: the laptop uploads it sanitized (laptop wins, base any, deletes propagate),
-// the machine materializes it and merges settings.json and claude.json into its own copies
-// (state.md §8, §13.1, §14).
+// laptops to the cloud: each laptop uploads its own changes, sanitized (config_upload.go), the machine
+// materializes the class and merges settings.json and claude.json into its own copies (state.md §8,
+// §13.1, §13.7, §14).
 
 const redactionsLP = "config/redactions.json"
+
+// emptyJSON is a JSON text without a value: keys, and empty objects and lists.
+var emptyJSON = regexp.MustCompile(`^(?:[\s{}\[\],]|"(?:[^"\\]|\\.)*"\s*:)*$`)
 
 // generatedPaths are config-class files without a device path that only their generator writes.
 var generatedPaths = map[string]bool{redactionsLP: true, skippedLP: true, "tooling/manifest.json": true}
@@ -52,8 +56,12 @@ func sameStat(info fs.FileInfo, rec *fileRec, dp string) bool {
 
 // syncSharedAndConfig runs the shared class both ways and the config class in this role's direction.
 // While a config pass runs with the lock released the config class is skipped (one at a time,
-// state.md §13.6); with first the machine copies at most the first group of it.
+// state.md §13.6); with first the machine copies at most the first group of it. Until the stored index
+// was read it does nothing: what is not known to be stored is not gone.
 func (s *Sync) syncSharedAndConfig(ctx context.Context, first bool) error {
+	if !s.indexed {
+		return nil
+	}
 	files, err := s.adapter.SharedAndConfigMap(ctx, s.spaces())
 	if err != nil {
 		return err
@@ -346,11 +354,21 @@ func (s *Sync) conflictName(p string) string {
 	}
 }
 
-// uploadConfig commits the laptop's config class: sanitized (fail closed), tokenized, base any;
-// entries no longer present are deleted; redactions.json lists what the sanitizer removed. What the
-// config filters skip is not uploaded, its stored copies are deleted, and skipped.json lists it
-// (state.md §13.5). The blobs are uploaded with the lock released (§13.6).
+// uploadConfig commits what changed of the config class on this laptop's disk since its records
+// (state.md §13.7): sanitized (fail closed), tokenized, with the version it replaces; entries it had
+// and no longer has are deleted; redactions.json lists what the sanitizer removed. What the config
+// filters skip is not uploaded, its own stored copies are deleted, and skipped.json lists it (§13.5).
+// The blobs are uploaded with the lock released (§13.6).
 func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) error {
+	s.noteID()
+	if s.id == "" && s.deps.Router != nil {
+		return nil // which of the stored files this laptop committed is not known yet
+	}
+	if s.clock.Now().Before(s.cfgNext) {
+		return s.cfgErr
+	}
+	s.cfgHeld = false
+	seq := s.st.LastSeq
 	var puts []put
 	var errs []error
 	var items []contract.Redaction
@@ -360,7 +378,7 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 	for _, f := range files {
 		if f.Skip != "" {
 			skipped = append(skipped, contract.SkippedItem{Path: f.LogicalPath, Reason: f.Skip})
-			continue // a skipped folder: not listed, so its stored entries are deleted below
+			continue // a skipped folder: not listed, so its own stored entries are deleted below
 		}
 		if f.DevicePath == "" {
 			listed[f.LogicalPath] = true
@@ -381,7 +399,8 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 		}
 		listed[f.LogicalPath] = true
 		if err != nil {
-			errs = append(errs, err) // never uploaded unsanitized; the stored copy stays
+			errs = append(errs, err) // never uploaded unsanitized; the stored copy and its redactions stay
+			items = append(items, s.st.Redact[f.LogicalPath]...)
 			continue
 		}
 		items = append(items, red...)
@@ -404,37 +423,25 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 			puts = append(puts, *p)
 		}
 	}
-	for _, lp := range sortedRemote(s.remote, configPath) {
-		if listed[lp] || generatedPaths[lp] || !isContent(s.remote[lp]) {
-			continue
-		}
-		lp := lp
-		puts = append(puts, put{change: contract.Delete(lp, contract.BaseAny(), false),
-			done: func(*contract.Entry) { delete(s.st.Files, lp); delete(s.st.Redact, lp); delete(s.remote, lp) }})
-	}
+	puts = append(s.configDeletes(listed, skippedFiles), puts...)
 	// The blobs go up with the lock released, so a release flush never waits behind them; cfgBusy
 	// keeps another pass from uploading the same set meanwhile (state.md §13.6). The commit below
 	// then finds nothing missing.
+	var err error
 	if len(puts) > 0 {
 		s.cfgBusy, s.cfgDone = true, make(chan struct{})
-		var err error
 		s.unlocked(func() { err = s.uploadBlobs(ctx, puts) })
 		s.cfgBusy = false
 		close(s.cfgDone)
-		if err != nil {
-			return errors.Join(append(errs, err)...)
-		}
 	}
-	auto := true
-	if err := s.commit(ctx, puts, nil, &contract.CommitOptions{AutoParents: &auto}, ""); err != nil {
-		errs = append(errs, err)
+	if err == nil {
+		err = s.commitConfig(ctx, puts)
 	}
-	if listed[skippedLP] {
-		if err := s.commitSkipped(ctx, skipped); err != nil {
-			errs = append(errs, err)
-		}
+	if err == nil && listed[skippedLP] {
+		err = s.commitSkipped(ctx, skipped)
 	}
-	return errors.Join(errs...)
+	s.endConfig(ctx, len(puts) > 0 || s.st.LastSeq != seq, err)
+	return errors.Join(append(errs, err)...)
 }
 
 // commitSkipped commits config/skipped.json when its items changed (state.md §13.5), in a commit of
@@ -452,7 +459,7 @@ func (s *Sync) commitSkipped(ctx context.Context, items []contract.SkippedItem) 
 		return contract.Errorf(contract.CodeInternal, "skipped files: %v", err)
 	}
 	sum := contract.SHA256Hex(key)
-	if _, ok := s.remote[skippedLP]; ok && s.st.SkippedHash == sum {
+	if s.st.SkippedHash == sum {
 		return nil
 	}
 	now := s.clock.Now().UnixMilli()
@@ -462,12 +469,15 @@ func (s *Sync) commitSkipped(ctx context.Context, items []contract.SkippedItem) 
 	}
 	c := memContent(data)
 	auto := true
-	p := put{change: putContent(skippedLP, contract.BaseAny(), c, now), content: c,
+	p := put{change: putContent(skippedLP, s.listBase(skippedLP), c, now), content: c,
 		done: func(*contract.Entry) { s.st.SkippedHash = sum }}
-	err = s.commit(ctx, []put{p}, nil, &contract.CommitOptions{AutoParents: &auto}, "")
-	if contract.IsCode(err, contract.CodeInvalidAgentPath) {
+	err = s.commit(ctx, []put{p}, nil, &contract.CommitOptions{AutoParents: &auto}, setupMessage)
+	switch contract.CodeOf(err) {
+	case contract.CodeInvalidAgentPath:
 		s.skippedRefused = true
 		return nil
+	case contract.CodeConflict: // another laptop's list came first: the next pass sends this one over it
+		return s.pull(ctx, true)
 	}
 	return err
 }
@@ -504,8 +514,9 @@ func (s *Sync) configSkip(f contract.StateFile, info fs.FileInfo) *contract.Skip
 	return item(reason)
 }
 
-// configPut is the put of a changed config file (nil when the stored copy is current) and the
-// file's redactions, or the skipped item of a file the config filters skip.
+// configPut is the put of a config file that changed here since its record (nil when there is nothing
+// to send) and the file's redactions, or the skipped item of a file the config filters skip. A change
+// over another laptop's version is recorded and stays here (state.md §13.7).
 func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *contract.SkippedItem, error) {
 	lp := f.LogicalPath
 	info, err := s.devLstat(f.DevicePath)
@@ -520,51 +531,78 @@ func (s *Sync) configPut(f contract.StateFile) (*put, []contract.Redaction, *con
 	}
 	checked := info.Mode().IsRegular() && inConfigTree(lp) // the filters passed for this size and mtime
 	rec := s.st.Files[lp]
-	if e, ok := s.remote[lp]; ok && sameStat(info, rec, f.DevicePath) && e.ContentID == rec.ContentID {
+	e, stored := s.storedAt(lp)
+	if sameStat(info, rec, f.DevicePath) && (rec.Own == "" || rec.Version == e.Version) {
 		rec.Checked = checked
+		// a file as it was shows that the config dir was not wiped (~/.claude.json is not always in it)
+		s.cfgHeld = s.cfgHeld || strings.HasPrefix(lp, "config/") && lp != "config/claude.json"
 		return nil, s.st.Redact[lp], nil, nil
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		p, _, err := s.filePut(f, contract.BaseAny())
-		return p, nil, nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, nil, nil, nil
-	}
-	data, err := s.devReadFile(f.DevicePath)
-	if err != nil {
-		return nil, nil, nil, contract.Errorf(contract.CodeInternal, "%s: %v", lp, err)
-	}
-	data, red, err := s.adapter.Sanitize(lp, data)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if f.Tokenize {
-		if data, err = s.tok.TokenizeFile(lp, data); err != nil {
+	var ch contract.Change
+	var c *content
+	var red []contract.Redaction
+	mtime := info.ModTime().UnixMilli()
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := s.devReadlink(f.DevicePath)
+		if err != nil {
 			return nil, nil, nil, err
 		}
+		ch = contract.PutSymlink(lp, nil, s.tok.TokenizeString(target), mtime)
+	case info.Mode().IsRegular():
+		data, err := s.devReadFile(f.DevicePath)
+		if err != nil {
+			return nil, nil, nil, contract.Errorf(contract.CodeInternal, "%s: %v", lp, err)
+		}
+		if data, red, err = s.adapter.Sanitize(lp, data); err != nil {
+			return nil, nil, nil, err
+		}
+		if f.Tokenize {
+			if data, err = s.tok.TokenizeFile(lp, data); err != nil {
+				return nil, nil, nil, err
+			}
+			if !strings.HasPrefix(lp, "config/plugins/") && emptyJSON.Match(data) {
+				return nil, red, nil, nil // as Claude makes a missing one: no change, as if it were missing
+			}
+		}
+		c = memContent(data)
+		ch = contract.PutFile(lp, nil, c.chunks, contract.CRC32Hex(c.crc), mtime, info.Mode()&0o111 != 0)
+	default:
+		return nil, nil, nil, nil
 	}
-	c := memContent(data)
-	cid := c.contentID()
 	record := func(e *contract.Entry) {
-		nr := &fileRec{DevicePath: f.DevicePath, ContentID: cid, LocalSize: info.Size(), LocalMtime: info.ModTime().UnixNano(),
-			Checked: checked}
+		nr := &fileRec{DevicePath: f.DevicePath, ContentID: ch.ContentID, LocalSize: info.Size(),
+			LocalMtime: info.ModTime().UnixNano(), Checked: checked}
 		if e != nil {
 			nr.Version = e.Version
 		}
 		s.st.Files[lp] = nr
 		s.st.Redact[lp] = red
 	}
-	if e, ok := s.remote[lp]; ok && e.ContentID == cid {
+	stays := rec != nil && rec.Own == ch.ContentID // this content is known to stay here
+	switch {
+	case stored && e.Path == lp && e.ContentID == ch.ContentID:
 		record(&e)
+	case stays && rec.Version == e.Version, rec != nil && rec.DevicePath != "" && rec.Own == "" && rec.ContentID == ch.ContentID:
+		record(nil) // written again with the same content: the rest of the record stays
+		nr := s.st.Files[lp]
+		nr.Version, nr.ContentID, nr.Own = rec.Version, rec.ContentID, rec.Own
+	case !stored:
+		ch.Base = contract.BaseAbsent()
+	case e.Path == lp && s.ownConfig(e):
+		ch.Base = contract.BaseVersion(e.Version)
+	default:
+		record(nil)
+		s.stayHere(lp, "another laptop's version is stored", stays)
+	}
+	if ch.Base == nil {
 		return nil, red, nil, nil
 	}
-	exec := info.Mode()&0o111 != 0
-	ch := contract.PutFile(lp, contract.BaseAny(), c.chunks, contract.CRC32Hex(c.crc), info.ModTime().UnixMilli(), exec)
 	return &put{change: ch, content: c, done: record}, red, nil, nil
 }
 
-// generatedPut is the put of a generated file the adapter produces (nil when unchanged or none).
+// generatedPut is the put of the tool list the adapter generates (nil when there is none, or it says
+// what this laptop last committed, its generatedAt aside).
 func (s *Sync) generatedPut(ctx context.Context, lp string) (*put, error) {
 	g, ok := s.adapter.(Generator)
 	if !ok {
@@ -574,11 +612,30 @@ func (s *Sync) generatedPut(ctx context.Context, lp string) (*put, error) {
 	if err != nil || !ok {
 		return nil, err
 	}
-	c := memContent(data)
-	if e, has := s.remote[lp]; has && e.ContentID == c.contentID() {
+	var list map[string]json.RawMessage
+	if err := json.Unmarshal(data, &list); err != nil {
+		return nil, contract.Errorf(contract.CodeInternal, "%s: %v", lp, err)
+	}
+	delete(list, "generatedAt")
+	key, err := json.Marshal(list)
+	if err != nil {
+		return nil, contract.Errorf(contract.CodeInternal, "%s: %v", lp, err)
+	}
+	sum := contract.SHA256Hex(key)
+	if s.st.ManifestHash == sum {
 		return nil, nil
 	}
-	return &put{change: putContent(lp, contract.BaseAny(), c, s.clock.Now().UnixMilli()), content: c}, nil
+	c := memContent(data)
+	return &put{change: putContent(lp, s.listBase(lp), c, s.clock.Now().UnixMilli()), content: c,
+		done: func(*contract.Entry) { s.st.ManifestHash = sum }}, nil
+}
+
+// listBase is the base of a generated list: it replaces whatever list is stored (state.md §13.7).
+func (s *Sync) listBase(lp string) *contract.Base {
+	if e, ok := s.remote[lp]; ok {
+		return contract.BaseVersion(e.Version)
+	}
+	return contract.BaseAbsent()
 }
 
 // redactionsPut is the put of config/redactions.json when its items changed (state.md §14.4).
@@ -601,7 +658,7 @@ func (s *Sync) redactionsPut(items []contract.Redaction) (*put, error) {
 		return nil, contract.Errorf(contract.CodeInternal, "redactions: %v", err)
 	}
 	sum := contract.SHA256Hex(key)
-	if _, ok := s.remote[redactionsLP]; ok && s.st.RedactionsHash == sum {
+	if s.st.RedactionsHash == sum {
 		return nil, nil
 	}
 	data, err := contract.Marshal(contract.Redactions{GeneratedAt: s.clock.Now().UnixMilli(), Items: items})
@@ -609,7 +666,7 @@ func (s *Sync) redactionsPut(items []contract.Redaction) (*put, error) {
 		return nil, contract.Errorf(contract.CodeInternal, "redactions: %v", err)
 	}
 	c := memContent(data)
-	return &put{change: putContent(redactionsLP, contract.BaseAny(), c, s.clock.Now().UnixMilli()), content: c,
+	return &put{change: putContent(redactionsLP, s.listBase(redactionsLP), c, s.clock.Now().UnixMilli()), content: c,
 		done: func(*contract.Entry) { s.st.RedactionsHash = sum }}, nil
 }
 

@@ -1927,3 +1927,107 @@ an Apple M4 Pro.
   runtime and from Node, not from a real Durable Object. Source: state.md §7.4, §7.5; config.md §9;
   router/src/control/maintenance.ts `gcStep`, `checkpoints`; router/src/control/files/log.ts `liveRefs`;
   router/src/control/files/tree.ts `all`; docs/research/cloudflare.md (rows read a day, subrequests, memory).
+
+## 43. Claude's setup with several computers (2026-12-21)
+
+Inputs: the agent state sync, run with two and three laptops and a machine on one contract fake, a pass every
+`fileSyncDebounceMs`, with the requests and rows of each call as the router spends them (router/test/files.test.ts),
+also beside the code from before D-390; a real `rm -rf` of a config dir. Before: two laptops with equal setups committed
+over each other 3,600 times an hour, since each tool list has its own time stamp. That is 23,400 Durable Object requests
+and 14,400 rows an hour: the Free plan's 100,000 requests of a day were gone after 4.3 hours, and every device stood
+still until 00:00 UTC. With different setups the rows were gone after 4.0 hours. And a laptop with an empty `~/.claude`
+deleted the setup in storage and on every machine.
+
+- **D-390 A laptop sends only what changed on its own disk, with the version it replaces.** It compares its files of
+  the config class with its own records, never with what is stored: another laptop's version, or an entry that is gone,
+  is no reason to commit (but D-396). Every change names its base: `{absent: true}`, or the `{version}` of a stored
+  entry that is the laptop's own, which means that it has the content the record says this laptop had, or that this
+  laptop committed it (`deviceId`). `{any: true}` is not used any more. Why: a laptop put every file that differed from
+  the stored one and deleted every stored file it did not have, with a base that cannot fail, so every commit of one
+  gave the other a reason for the next. Now two laptops with different setups are quiet after one pass each. A day with
+  three laptops, a machine and 36 changes costs at most 455 requests and 170 rows, an idle day the 24 hourly pulls of
+  each device and no row. Cost: the record decides, so a change that keeps a file's size and modification time is not
+  seen, as before. **Deviation:** state.md §4.1 (`any` for config-class writes), §8 and §13.1 ("laptop wins"). Source:
+  state.md §13.7; docs/research/cloudflare.md (Free plan: 100,000 requests and rows a day);
+  app/internal/agentstate/config_upload.go, config.go `configPut`, and their tests.
+- **D-391 What the router does not take stays on its laptop and is not sent again.** The version that was stored first
+  stays. A change over another laptop's version is not sent, since the router would refuse it; one that the router
+  refuses is left out, and the rest of its commit goes again without it. After a conflict the laptop reads the feed,
+  which shows what lost; any other refusal is narrowed down by halves. The laptop logs it, keeps its file and records
+  what it lost to, and looks at the file again when either changes. A commit that fails as a whole waits
+  `fileSyncDebounceMs`, doubled up to `fullRescanIntervalS`; one that did not reach the router waits for nothing. A
+  laptop's id on a stored entry proves that the laptop wrote it only when the entry is newer than the first index its
+  state read: setup's recovery gives a new laptop the id of the one it replaces (auth.md §6). Why: the stored copy can
+  be the only one left, and Claude writes files of its own on a new computer (`~/.claude.json`, `settings.json`): the
+  newest write must not win over a setup its laptop never had. And one refused file held back the whole setup at every
+  pass, a name with a backslash as well as a conflict. Cost: no laptop receives the config class yet, so for a file that
+  two laptops have in different versions, the edits of the laptop whose version is not stored reach no machine. They do
+  once its file has had the stored text, or the stored file is deleted. The same holds for a new laptop's settings, and
+  for a file edited while a laptop's state was lost. The log says how many files stay. **Deviation:** state.md §8
+  ("laptop always wins"). Source: state.md §13.7; docs/research/claude-state.md (what Claude Code writes);
+  router/src/control/routes-auth.ts `recoverDeployment`; app/internal/agentstate/config_upload.go `commitConfig`.
+- **D-392 A laptop deletes only what it had itself and what is gone for minutes, and a wiped config dir deletes
+  nothing.** A delete needs a record that says the file was on this disk, a stored entry that is the laptop's own, and
+  a file that has been gone for `configDeleteWaitMs` (5 minutes) from a config dir that can be read. The folder counts
+  as wiped when it is missing, is not the one of the records (its identity, as for a space's root), or has no file left
+  as its record has it: then the files that are gone count as evicted, for good, since Claude fills a wiped folder
+  again when it starts, and that must not turn into deletes. `settings.json`, `claude.json` and the two plugin lists
+  are never deleted, and one of the first two that holds no value is not sent: Claude makes them again by itself, and a
+  machine that lost them lost its own trust answers and permissions with them. A skill's file goes only while the whole
+  skill is the laptop's own, and a plugin's file only while the stored list that names it is. Why: `~/.claude` missing,
+  empty, unreadable or new deleted the setup in storage, and with it on every machine, and removing that folder is one
+  way to reset Claude Code. A real `rm -rf` of a config dir with 6,000 other files took 2 to 43 seconds on a busy Mac;
+  most of that time some files of the setup were gone and `CLAUDE.md` was still there. Cost: a deleted skill stays on
+  the machines five minutes longer, and a renamed one is there twice meanwhile; a file that another laptop gets with
+  the same text in that time goes with it. A removal that spends more than those minutes in other folders still deletes
+  what went first. After a reset the old skills stay stored; so does a deleted one when it was the last file of the
+  setup, or when the only other one changed in the same pass; so do an emptied `settings.json` and the files of a
+  plugin removed on a laptop whose plugin list is not the stored one. Many deletes in a folder that stays are sent
+  without a question: the mass-delete guard covers spaces only (state.md §9). **Deviation:** state.md §13.5 (every
+  stored entry at a skipped path was deleted, whoever wrote it). Source: state.md §9 (tree identity), §13.7, §14;
+  app/internal/agentstate/config_upload.go `configDeletes`.
+- **D-393 A generated list is compared with the one its laptop last sent.** The tool list, the redactions and the
+  skipped files describe one laptop. Each is committed when it differs from the last one this laptop committed, by a
+  hash without `generatedAt`, over whatever is stored. While `settings.json` or `~/.claude.json` cannot be read as JSON,
+  its last redactions stay in the list. Why: two laptops never have the same list, so comparing with the stored one
+  never ended. Cost: with several laptops the list that changed last is stored, and a new machine installs the npm tools
+  of that laptop only; an update to this version commits the tool list once. **Deviation:** none. Source: state.md
+  §13.7; agents.md §5.
+- **D-394 A stored index older than the device's state starts the device over, and one that was not read says nothing.**
+  When the index has an `asOfSeq` below the seq the device had applied, the deployment is another one, or was set up
+  again: the device drops its state as if the state file were lost. And until a device has read the index, it does
+  nothing for the shared and config classes. Why: with D-390 a file is no longer sent because its stored copy is missing,
+  so a hub that was deleted and set up again would have stayed without the setup. The same records already did harm: the
+  laptop took the memory files that a new hub did not have for deleted ones and removed them from its own disk. So did
+  an index that the router refused, after a token was revoked: a laptop lost its memory files at its next start, and a
+  machine the whole setup. Cost: one full comparison. A new hub that already has more commits than the old one had is
+  not noticed: the setup is sent there all the same (D-396), but memory files that the new hub does not have are removed.
+  **Deviation:** none. Source: state.md §6, §13.7; app/internal/agentstate/remote.go `readIndex`.
+- **D-395 An older laptop beside a newer one is not refused.** It goes on with `{any: true}`: it puts back its own
+  version of what the newer one changed and deletes what only the newer one has. Measured with the code from before
+  D-390 and a machine beside them: two commits with 12 to 18 requests for a change of the newer laptop, twice that for
+  a file that only it has, and on an idle day two commits while it has such files (D-396), else none. Later edits of a
+  file that the older one has too cost nothing, since the older one's version is stored then. The newer laptop's disk
+  keeps everything. Why: protocol v1 only grows, and refusing the old base at the router would make the old laptop ask
+  again at every pass, about 130,000 requests a day. Cost: while the older one runs, the machines have its setup; two
+  older laptops still commit over each other without end, until one of them is updated. **Deviation:** none. Source:
+  state.md §13.7; contracts/README.md §2.
+- **D-396 What vanished without its owner's delete is sent again.** A laptop's commits of the config class carry
+  `message: "setup"`. Another laptop that has a deleted file leaves it deleted when that delete carried the message, and
+  else sends it again: at once, then once in `configLostResendHours` (24) while it is deleted again, and at once when the
+  laptop that deleted it sends its first commit with the message. So that it sees every delete, a laptop's agent state
+  sync reads the feed from the seq it had applied when it stopped; when the feed no longer reaches back, the owner's
+  delete is assumed. Why: a laptop from before D-390 deletes every file that only another one has. The other one's file
+  did not change, so by D-390 alone it would never have been stored again, not even after the older laptop was updated:
+  two laptops that had fought over the setup would have lost what only the first updated one had. Once a day, because
+  each time writes a row or two for every folder of such files. `message` is the one field that every router already
+  keeps and hands on. Cost: an older laptop's delete by hand does not last while a newer one has the file; the first
+  start after a long pause reads a longer feed. **Deviation:** state.md §4.1 (`message` was for the history only).
+  Source: state.md §6, §13.7; app/internal/agentstate/config_upload.go `noteDeletes`, `forgetLost`.
+- **D-397 The config class goes up in at most 30 passes an hour.** A laptop saves up the passes of a quiet hour, up to
+  `configCommitsPerHourMax`, and then sends when the next one is due. Why: a skill that keeps a log or a counter beside
+  its `SKILL.md` changed at every pass: 300 commits and 2,999 requests in ten minutes with two laptops and a machine, so
+  one file spent the Free plan's requests of a day in 5.6 hours. Now it costs about 7,200 requests a day. The limit is on
+  the class and not on a file, since a tool that writes a new file each time costs the same. Cost: beside such a file any
+  other change of the setup waits up to two minutes. **Deviation:** none. Source: state.md §13.7; config.md §9;
+  app/internal/agentstate/config_upload.go `endConfig`.

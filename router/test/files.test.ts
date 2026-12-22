@@ -257,6 +257,46 @@ describe("commits in the order of state.md §4.2", () => {
     await fails(commit(laptop, [await fileChange(laptop, "config/skipped.json/x", "{}")], opts, "agt_claude"), 422, "invalid_agent_path");
     await fails(commit(laptop, [await fileChange(laptop, "config/other.json", "{}")], opts, "agt_claude"), 422, "invalid_agent_path");
   });
+
+  // What app/internal/agentstate/config_upload_test.go counts a day of setup changes with (state.md §13.7, D-390).
+  it("spends 3 rows and one for each folder on a setup commit, and none on a refused one", async () => {
+    const opts = { options: { autoParents: true } };
+    const agent = "/v1/ns/agt_claude";
+    const used = { requests: 0, rows: 0 };
+    await withApp((app) => {
+      const [run, api, report] = [app.db.run.bind(app.db), app.api.bind(app), app.blobsReported.bind(app)];
+      app.db.run = (...a) => {
+        const rows = run(...a);
+        used.rows += rows;
+        return rows;
+      };
+      app.api = (...a) => (used.requests++, api(...a));
+      app.blobsReported = (...a) => (used.requests++, report(...a));
+    });
+    const cost = async (what: () => Promise<unknown>) => {
+      const before = { ...used };
+      await what();
+      return { requests: used.requests - before.requests, rows: used.rows - before.rows };
+    };
+    const skill = "config/skills/cost/SKILL.md";
+    const v1 = (await ok(commit(laptop, [await fileChange(laptop, skill, "one")], opts, "agt_claude"))).seq;
+    const missing = async (text: string) => ok(call("POST", "/v1/blobs/missing", laptop, { sha256s: [await sha256Hex(enc.encode(text))] }));
+    expect(await cost(() => missing("two"))).toEqual({ requests: 1, rows: 0 });
+    expect(await cost(() => upload(laptop, enc.encode("two")))).toEqual({ requests: 2, rows: 1 });
+    expect(await cost(() => missing("two"))).toEqual({ requests: 2, rows: 0 });
+    const change = await fileChange(laptop, skill, "two", { version: v1 });
+    expect(await cost(() => ok(commit(laptop, [change], opts, "agt_claude")))).toEqual({ requests: 1, rows: 4 });
+    expect(await cost(() => fails(commit(laptop, [change], opts, "agt_claude"), 409, "conflict"))).toEqual({ requests: 1, rows: 0 });
+    const more = [await fileChange(laptop, "config/skills/cost2/SKILL.md", "a"), await fileChange(laptop, "config/skills/cost2/lib/x.md", "b")];
+    // config/skills gets cost2, cost2 gets SKILL.md and lib, lib gets x.md
+    expect(await cost(() => ok(commit(laptop, more, opts, "agt_claude")))).toEqual({ requests: 1, rows: 6 });
+    const last = (await ok(call("GET", `${agent}/entry?path=${encodeURIComponent(skill)}`, laptop))).version;
+    expect(await cost(() => ok(commit(laptop, [{ op: "delete", path: skill, base: { version: last } }], {}, "agt_claude")))).toEqual({ requests: 1, rows: 4 });
+    expect(await cost(() => ok(call("GET", `${agent}/changes?since=${v1}`, laptop)))).toEqual({ requests: 1, rows: 0 });
+    await withApp((app) => {
+      for (const [o, k] of [[app.db, "run"], [app, "api"], [app, "blobsReported"]] as const) Reflect.deleteProperty(o, k);
+    });
+  });
 });
 
 describe("feed, history, restore, purge (files-api.md §8)", () => {

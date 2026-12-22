@@ -4,6 +4,7 @@ package sync
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -83,6 +84,12 @@ func IsUnsafePath(err error) bool {
 
 // Close releases the directory handle.
 func (d *ConfinedDir) Close() error { return d.l.Close() }
+
+// Identity names the directory itself: another one in its place, or one made again, has another identity (state.md §9).
+func (d *ConfinedDir) Identity() (string, error) {
+	id, err := d.l.identity()
+	return fmt.Sprintf("%s:%d:%d", id.Fsid, id.Ino, id.Birth), err
+}
 
 // Changed returns, once, the directories whose entries were changed through this handle (a file or
 // symlink written, an entry removed, a directory made), relative to its directory ("" is the

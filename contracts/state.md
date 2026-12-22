@@ -145,7 +145,7 @@ for laptop and web uploads of the same bytes; the `go-cdc-chunkers` pin was remo
 | `changes` | [Change] | yes | 1..`commitMaxChanges`; each path appears in at most one change (as `path`, `from` or `to`), and recursive subtrees do not overlap other changes → `422 invalid_request`. A recursive subtree is that of a `delete` with `recursive: true`, of a `move`'s `from` and `to` and of a `copy`'s `to`; a `delete` without `recursive` covers only its own path (D-328) |
 | `epochs` | {sessionId: integer} | conditional | required when any change touches `sessions/<sid>/…` in an agent namespace (§13.4) |
 | `options` | CommitOptions | no | |
-| `message` | string ≤ 200 chars | no | shown in history (e.g. `WebDAV PUT`, `restore`, `web edit`) |
+| `message` | string ≤ 200 chars | no | shown in history (e.g. `WebDAV PUT`, `restore`, `web edit`); `setup` marks a laptop's own changes of the config class (§13.7) |
 
 CommitOptions:
 
@@ -170,7 +170,8 @@ Change (discriminated by `op`):
 
 `Base` (exactly one key): `{ "version": int }` (entry version must equal) \| `{ "etag": string }` (entry etag must
 equal) \| `{ "absent": true }` (path must not exist) \| `{ "any": true }` (no precondition). Devices use `version` or
-`absent`; `any` only for restores, config-class writes and the `.git` authority overwrite (§12); every use is recorded.
+`absent`; `any` only for restores, the `.git` authority overwrite (§12) and the config-class writes of a laptop from
+before D-390 (§13.7); every use is recorded.
 
 **Folder deletes: a delete removes what its writer saw** (D-327, D-328). The `base` of a delete covers the deleted
 path only, and a directory's `version` does not change when its children change (§3). A writer that deletes a
@@ -357,6 +358,9 @@ does, and one in a folder the rules of both directions ignore is not asked.
 - `compact=1` collapses to the latest item per path (devices catching up after a long gap).
 - `since` older than the oldest retained log record → `410 feed_expired` (`details.oldestSeq`): the device re-lists the
   index (`GET /v1/ns/{ns}/index`, files-api.md §7.1) from `asOfSeq` and resumes the feed from there.
+- The agent state sync lists the index at every start. An `asOfSeq` below the seq it had applied is another deployment's:
+  the device drops its state (D-394). A laptop then reads the feed from the seq it had applied, for the deletes in it
+  (§13.7); what the index already has stays as the index says.
 
 ## 7. History, retention, restore, GC, checkpoints
 
@@ -491,7 +495,7 @@ ends in the middle of a checkpoint (out of memory) tries again an hour later, no
   then apply the remote version locally); the router for `onConflict: conflict_copy` (WebDAV implied base, webdav.md §6);
   the web page only on explicit user choice. Both versions stay committed and in history.
 - **Exceptions**: `.git/**` (§12), agent `session` class (fencing → conflict branches, §13.4), agent `config` class
-  (laptop always wins), WebDAV `If-Match` mismatches (`412`, no copy).
+  (the change that was not taken stays on its laptop, §13.7), WebDAV `If-Match` mismatches (`412`, no copy).
 - The router broadcasts `files.conflict {namespace, path, originalPath, deviceName, at}` to viewers subscribed to
   `status` (stream.md §6) whenever a commit creates an entry with `conflictOf`.
 
@@ -798,7 +802,7 @@ them.
 |---|---|---|---|---|
 | `session` | two-way | lease epoch (§13.4) | only by `DELETE`-style router commits (none in v1) | conflict branches (§13.4) |
 | `shared` | two-way | CAS | only for `memory/**` and `agent-memory/**` | conflict copies (§8) |
-| `config` | laptop → cloud | laptop only (machines get `403 forbidden`) | yes | laptop wins (`base: {any: true}`) |
+| `config` | laptops → cloud → machines | laptops only (machines get `403 forbidden`), CAS | of what the laptop had itself (§13.7) | the stored version stays, the other stays on its laptop (§13.7) |
 | `conflicts` | write-only | none | never | — |
 | `local` | never synced | — | — | — |
 
@@ -902,8 +906,8 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
 - **Laptop.** The listing names a skipped folder once and does not enter it. For a regular file of the trees the
   laptop reads the first 8 bytes for `mac_binary`, then compares the size for `too_large`, before it reads or uploads
   the file; it remembers the decision while the file's size and modification time stay the same. A skipped path is
-  not uploaded, and every stored entry at or below it is deleted with the pass's other deletes (laptop wins,
-  `base: {any: true}`).
+  not uploaded, and the stored entries at or below it that are the laptop's own (§13.7) or carry its `deviceId` are
+  deleted by the same pass.
 - **Machine.** The stored namespace can hold entries from before these rules, and a session can start while the Mac
   sleeps, so the machine applies the rules to what is stored. `cache_dir`, `git_dir` and `too_large` are decided
   from the stored entry alone (its path and size): nothing is fetched. `mac_binary` is decided on the bytes it
@@ -915,7 +919,7 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
   "cache_dir"|"git_dir"|"mac_binary"|"too_large", "bytes"?: int } ] }`, sorted by `path`. `path` is the logical path
   (the folder for `cache_dir` and for a `.git` folder), `bytes` the file's size, absent for folders. Names only, no
   content. The laptop writes it with every config upload pass, also when the list is empty, and commits it only when
-  the items changed. It has no device path: no device materializes it. A router that does not know the path yet
+  the items changed (§13.7). It has no device path: no device materializes it. A router that does not know the path yet
   refuses it with `422 invalid_agent_path`; the laptop then leaves it out and the rest of the pass stands.
 - **Warning.** While a device skips anything it reports `config_files_skipped` in `device.status`, details `{count,
   bytes, reasons: {<reason>: int}, paths: [the first 20 logical paths]}`: on the laptop the items of
@@ -975,6 +979,71 @@ The single files (`config/CLAUDE.md`, `config/settings.json`, `config/claude.jso
   (`sleepFlushBudgetMs`) therefore never waits behind a config upload.
 - **Progress.** While a config materialization runs, the namespace's `pendingDownloads` in `device.status` counts
   the files it still has to fetch (stream.md §7.6).
+
+### 13.7 The config class with several laptops (D-390 to D-397)
+
+Every laptop sends its own changes to the config class, and the machines take what is stored (§13.6). No laptop
+receives the class: what another laptop stored is not written to this one's disk.
+
+- **A change** is a change on the laptop's own disk since its record of the path. The record holds the file's size and
+  modification time, the content id of its shared form (sanitized, §14, and tokenized, §15) and the stored version
+  that goes with it. When size or time differ, the laptop compares the shared form with the record's, never with what
+  is stored: another laptop's version is no change, and neither is an entry that is gone. A file without a record that
+  equals the stored entry is recorded, without a commit.
+- **The base** of a change is the version it replaces: `{absent: true}` when nothing is stored at the path, and
+  `{version}` when the stored entry is the laptop's **own**: it has the content the record says this laptop had, or
+  this laptop committed it (`deviceId`). The id counts only on an entry newer than the first index that the laptop's
+  state was built on: a laptop that takes a deployment over gets the id of the one before it (auth.md §6). A laptop
+  never uses `{any: true}` here.
+- **What is not taken stays on its laptop.** A change over another laptop's version is not sent, since the router
+  would refuse it. When the router does refuse a change (`409 conflict`, because another laptop was a moment earlier,
+  `409 parent_not_dir`, `400 invalid_path`, `422`), the laptop commits the other changes of that commit without it.
+  After a conflict it reads the feed first, which shows the changes that lost; any other refusal it narrows down by
+  halves. In both cases it logs that, leaves its file as it is, and records it with the stored version it lost to. It
+  looks at the file again when the file or that stored entry changes, and sends it when it then can be taken. So the
+  version that reached the router first stays stored, a refused change is not sent again after that pass, and one
+  refused file holds back no other. An edit that lost to a delete of the same file is sent by the next pass, as a new
+  file. A commit that fails as a whole (`507`, for example) is tried again after `fileSyncDebounceMs`, doubled with
+  every failure, up to `fullRescanIntervalS`; one that did not reach the router (`unavailable`), by the next pass.
+- **Deletes.** Skipped paths aside (§13.5), a laptop deletes a stored entry when it is its own, a record says the file
+  was on this disk, and the file has been gone for `configDeleteWaitMs` from a config dir that can be read. A new
+  laptop, a reinstalled one and one that lost its state have no record, so they delete nothing. A file or folder that
+  cannot be looked at is not gone.
+  - **A wiped config dir deletes nothing.** `<cfg>` was wiped when it is missing, when it is another folder than the
+    one the records were made in (its identity, §9; a state that names none counts as another folder), or when no file
+    in it has the size and modification time of its record (`claude.json` does not count: it can outlive a removal of
+    `<cfg>/*`). What is gone with it counts as evicted: it is not deleted from storage, also not after Claude has
+    filled the folder again. The wait is there because removing a big folder takes a while, and a pass can see the
+    middle of it.
+  - **Files that Claude makes again** by itself, `config/settings.json`, `config/claude.json` and the two plugin lists,
+    are never deleted: a machine would lose with them what Claude keeps in its own copy. A `settings.json` or
+    `claude.json` without any value in it (only empty objects and lists) is no change either, as if it were missing.
+  - **No half is left.** A file of a skill is deleted only while every stored file of that skill's folder is the
+    laptop's own. A file of a plugin folder is deleted only while the stored list that names it is the laptop's own and
+    on its disk: `installed_plugins.json` for `cache/`, `known_marketplaces.json` for `marketplaces/`. The machines use
+    those files through the stored lists.
+- **Deleted by the owner, or lost.** A laptop's commits of the class carry `message: "setup"`. A delete with that
+  message means that the owner deleted the file on that laptop. Another laptop that has the file keeps it, and does not
+  send it again while its own is unchanged. An own entry that is gone without it is lost: a laptop from before D-390
+  deletes what it does not have. The laptop sends its file again: at once, then every `configLostResendHours` while
+  the other one deletes it again, and at once when a commit with the message shows that the other one was updated. To
+  see every delete, a laptop that starts reads the feed from the seq it had applied, not from the index's. When the
+  feed no longer reaches back that far, what is gone counts as deleted by the owner.
+- **Commits an hour.** A laptop sends something of the class in at most `configCommitsPerHourMax` passes an hour. Those
+  that a quiet hour did not use are saved up, for one hour. When they are used up, the class waits for the next one, a
+  few minutes at most, so one file that changes at every pass cannot spend the deployment's requests of a day.
+- **Generated lists** (`tooling/manifest.json`, `config/redactions.json`, `config/skipped.json`) describe one laptop. A
+  laptop commits its list when it differs, `generatedAt` aside, from the one it last committed, over whatever is
+  stored. With several laptops the list that changed last is stored.
+- **Before it sends anything** the laptop has read the stored index and knows its own `deviceId` (its first welcome).
+  Until a device, laptop or machine, has read the index, it takes nothing of the shared and config classes for deleted.
+  An index with an `asOfSeq` below the seq a device had applied belongs to another deployment, or to one that was set
+  up again: the device starts over as if its state file were lost, so nothing it recorded there counts here.
+- **A laptop from before D-390** puts every file that differs from the stored one and deletes every stored file it does
+  not have, with `{any: true}`. It undoes a newer laptop's change in storage within one of its passes. A file that both
+  have keeps the older laptop's version. One that only the newer laptop has is sent again and deleted again once every
+  `configLostResendHours`, until the older laptop is updated; then it stays. Nothing is lost on the newer laptop's
+  disk. Two such old laptops commit over each other without end, until one of them is updated.
 
 ## 14. Sanitization and redaction (config class only)
 

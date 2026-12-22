@@ -49,7 +49,8 @@ in handoff.md. Timers and limits are config.md §9 names (§10 lists the ones us
 - **Home laptop** of a session = the laptop that most recently held its lease, registered it, or attached a terminal to
   it; for sessions created on the web page, the **primary laptop** (the laptop enrolled by setup, `device.primary =
   true`; exactly one). Only the home laptop is a desired runner (§4). v1 supports and tests one laptop; a second laptop
-  can still take a session explicitly (`lease.request`, §6).
+  can still take a session explicitly (`lease.request`, §6), and sends its own changes to Claude's setup (state.md
+  §13.7).
 
 ## 3. Session states
 

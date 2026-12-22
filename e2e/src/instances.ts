@@ -85,6 +85,7 @@ export class Laptop {
       },
       plan: "paid",
       logLevel: "debug",
+      overrides: { configDeleteWaitMs: 4000 }, // two config passes, not five minutes
     };
     const dir = join(this.home, ".lunafold");
     mkdirSync(dir, { recursive: true, mode: 0o700 });

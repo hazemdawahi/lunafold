@@ -96,7 +96,7 @@ Reason: wrangler dev has no option to stop watching, and every change in a watch
 - `LUNAFOLD_TEST_HOOKS=1`, `LUNAFOLD_TEST_SECRETS_DIR=<run>/l/k`, `LUNAFOLD_TEST_CA_FILE`;
 - `LUNAFOLD_ACP_AGENT_COMMAND=["<fake-acp-agent>"]`.
 
-The harness writes `config.json` as setup would (config.md §1, executable = the stand-in `claude`). It stores the device token with `lunafold keychain set device-token`, giving the token on stdin, and then checks that the token landed in the test store. That check fails, naming N1, if the binary went elsewhere.
+The harness writes `config.json` as setup would (config.md §1, executable = the stand-in `claude`), with a short `configDeleteWaitMs`. It stores the device token with `lunafold keychain set device-token`, giving the token on stdin, and then checks that the token landed in the test store. That check fails, naming N1, if the binary went elsewhere.
 
 **Runner instance.** The local provider spawns `lunafold runner` with the environment of machine.md §5:
 - `LUNAFOLD_ROUTER_URL`;

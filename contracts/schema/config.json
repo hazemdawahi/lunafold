@@ -113,7 +113,8 @@
         "fileSyncDebounceMs": { "type": "integer", "minimum": 0 },
         "transcriptSyncDebounceMs": { "type": "integer", "minimum": 0 },
         "fullRescanIntervalS": { "type": "integer", "minimum": 1 },
-        "uploadConcurrency": { "type": "integer", "minimum": 1, "maximum": 64 }
+        "uploadConcurrency": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "configDeleteWaitMs": { "type": "integer", "minimum": 1 }
       },
       "unevaluatedProperties": false
     },

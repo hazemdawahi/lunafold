@@ -189,11 +189,12 @@ type AgentStateSync interface {
 	Stopped() <-chan struct{}
 	// Registrations are what A3 sends as session.register (stream.md §7.5).
 	Registrations(ctx context.Context) ([]SessionRegistration, error)
-	// SyncConfig pulls and materializes the config and shared classes (machine at start); the
-	// laptop uploads them (state.md §13.1, §14). It holds the agent state lock only for short steps
-	// and waits for a config materialization that is already running, so it returns only when
-	// nothing is left to copy (state.md §13.6). When ctx ends it returns within 5 s; its records are
-	// saved by then, or as soon as its pass has the lock again.
+	// SyncConfig pulls and materializes the config and shared classes (machine at start); a laptop
+	// uploads its own changes of the config class (state.md §13.7) and syncs shared both ways
+	// (§13.1). It holds the agent state lock only for short steps and waits for a config
+	// materialization that is already running, so it returns only when nothing is left to copy
+	// (§13.6). When ctx ends it returns within 5 s; its records are saved by then, or as soon as
+	// its pass has the lock again.
 	SyncConfig(ctx context.Context) error
 	// FlushSession tails to the last complete line, sends the remaining canonical events and
 	// commits the resume set with epochs[sessionID] = epoch (handoff.md §2.1 R4–R5).

@@ -25,7 +25,8 @@ const MaxNeverSyncOverrides = 100
 var deviceNameRE = regexp.MustCompile(`^[A-Za-z0-9 _-]{1,32}$`)
 
 // overridableKeys are the defaults marked "O" in config.md §9.
-var overridableKeys = []string{"fileSyncDebounceMs", "transcriptSyncDebounceMs", "fullRescanIntervalS", "uploadConcurrency"}
+var overridableKeys = []string{"fileSyncDebounceMs", "transcriptSyncDebounceMs", "fullRescanIntervalS", "uploadConcurrency",
+	"configDeleteWaitMs"}
 
 // Load reads and validates config.json. Warnings name ignored override keys.
 func Load(path string) (contract.LaptopConfig, []string, error) {

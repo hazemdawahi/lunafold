@@ -61,6 +61,9 @@ const (
 	SessionRecentDays            = 14
 	SessionLazyWarnBytes         = 524288000
 	ConfigFileMaxBytes           = 16777216
+	ConfigDeleteWaitMs           = 300000
+	ConfigLostResendHours        = 24
+	ConfigCommitsPerHourMax      = 30
 	MaxFileBytes                 = 5368709120
 	ChunkMaxBytes                = 4194304
 	SingleChunkMaxBytes          = 1048576
@@ -296,6 +299,9 @@ var Defaults = map[string]any{
 	"sessionRecentDays":            int64(SessionRecentDays),
 	"sessionLazyWarnBytes":         int64(SessionLazyWarnBytes),
 	"configFileMaxBytes":           int64(ConfigFileMaxBytes),
+	"configDeleteWaitMs":           int64(ConfigDeleteWaitMs),
+	"configLostResendHours":        int64(ConfigLostResendHours),
+	"configCommitsPerHourMax":      int64(ConfigCommitsPerHourMax),
 	"maxFileBytes":                 int64(MaxFileBytes),
 	"chunkMaxBytes":                int64(ChunkMaxBytes),
 	"singleChunkMaxBytes":          int64(SingleChunkMaxBytes),

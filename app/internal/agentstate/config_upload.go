@@ -1,0 +1,302 @@
+package agentstate
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
+)
+
+// The config class with several laptops (state.md §13.7): a laptop compares its files with its own records, never with
+// what is stored, so another laptop's commit gives it nothing to send. It replaces and deletes only its own versions.
+
+// setupMessage is the message of a laptop's commits of the config class. A laptop from before D-390 sends none, and
+// deletes every stored file it does not have.
+const setupMessage = "setup"
+
+// pluginLists name the files of the two plugin folders: Claude uses those files only through them.
+var pluginLists = map[string]string{"cache": "config/plugins/installed_plugins.json",
+	"marketplaces": "config/plugins/known_marketplaces.json"}
+
+// noteID keeps this device's id of the current welcome.
+func (s *Sync) noteID() {
+	if s.deps.Router != nil {
+		if w, ok := s.deps.Router.Welcome(); ok {
+			s.id = w.DeviceID
+		}
+	}
+}
+
+// noteDeletes notes who deleted the stored versions of setup files that this laptop has: the owner on another laptop, or
+// a laptop from before D-390 (LostTo). When that one sends a commit with setupMessage it was updated, and what it
+// deleted can be sent again.
+func (s *Sync) noteDeletes(c contract.ChangeRecord) {
+	setup := c.Message != nil && *c.Message == setupMessage
+	if setup && c.DeviceID == s.st.LostTo {
+		s.st.LostTo, s.st.NextResend = "", 0
+	}
+	for _, it := range c.Items {
+		switch {
+		case it.Op != contract.OpDelete || !configPath(it.Path) || s.st.Files[it.Path] == nil:
+		case setup:
+			s.deletedByHand(it.Path)
+		default:
+			s.st.LostTo = c.DeviceID
+		}
+	}
+}
+
+// deletedByHand notes that the stored version of a setup file this laptop has is gone because the owner deleted the file
+// on another laptop: the record then names no stored version.
+func (s *Sync) deletedByHand(lp string) {
+	if rec := s.st.Files[lp]; rec != nil && configPath(lp) && rec.Own == "" {
+		rec.Version = 0
+	}
+}
+
+// forgetLost forgets the records of this laptop's setup files that are stored no more though the owner did not delete
+// them, so that this pass sends them as new: once in configLostResendHours, since a laptop from before D-390 beside this
+// one deletes them again.
+func (s *Sync) forgetLost() {
+	now := s.clock.Now().UnixMilli()
+	if now < s.st.NextResend || s.deps.Role != contract.DeviceLaptop {
+		return
+	}
+	for lp, rec := range s.st.Files {
+		if _, stored := s.remote[lp]; !stored && configPath(lp) && rec.Version > 0 {
+			delete(s.st.Files, lp)
+			s.st.NextResend = now + contract.ConfigLostResendHours*time.Hour.Milliseconds()
+		}
+	}
+}
+
+// storedAt is the entry stored at lp, or the file or symlink stored where one of lp's folders would be.
+func (s *Sync) storedAt(lp string) (contract.Entry, bool) {
+	for p := lp; p != "."; p = path.Dir(p) {
+		if e, ok := s.remote[p]; ok && (p == lp || isContent(e)) {
+			return e, true
+		}
+	}
+	return contract.Entry{}, false
+}
+
+// ownConfig reports whether the stored file or symlink e is this laptop's own: it has the content that the record says
+// this laptop had, or this laptop committed it (its id on an entry from before this state proves nothing: a laptop that
+// takes a deployment over gets the id of the one before it).
+func (s *Sync) ownConfig(e contract.Entry) bool {
+	rec := s.st.Files[e.Path]
+	return isContent(e) && (e.DeviceID == s.id && e.Version > s.st.Since || rec != nil && rec.Own == "" && rec.ContentID == e.ContentID)
+}
+
+// stayHere turns the record just made for lp's file into one of a file that stays on this laptop. known: it stayed here
+// with this content before, and that was logged.
+func (s *Sync) stayHere(lp, reason string, known bool) {
+	rec := s.st.Files[lp]
+	e, _ := s.storedAt(lp)
+	rec.Own, rec.ContentID, rec.Version = rec.ContentID, e.ContentID, e.Version
+	if !known {
+		s.cfgStays++
+		s.logf().Debug("a setup file stays on this laptop", "path", lp, "reason", reason)
+	}
+}
+
+// commitConfig commits changes of the config class. A change the router refuses costs the others nothing: they are
+// committed without it, and it stays on this laptop until its file changes.
+func (s *Sync) commitConfig(ctx context.Context, puts []put) error {
+	auto := true
+	err := s.commit(ctx, puts, nil, &contract.CommitOptions{AutoParents: &auto}, setupMessage)
+	code := contract.CodeOf(err)
+	switch code {
+	case contract.CodeConflict, contract.CodeParentNotDir, contract.CodeInvalidPath, contract.CodeInvalidAgentPath,
+		contract.CodeNeverSyncedPath, contract.CodeInvalidRequest:
+		s.logf().Warn("the router refused a commit of the setup", "namespace", s.ns, "code", string(code),
+			"changes", len(puts))
+	default:
+		return err // none, or one that is not about single changes
+	}
+	conflict := code == contract.CodeConflict // another laptop was a moment earlier
+	if conflict {
+		if err := s.pull(ctx, true); err != nil {
+			return err
+		}
+	}
+	refused := func(p put) {
+		if lp := p.change.Path; p.change.Op == contract.OpDelete {
+			delete(s.st.Files, lp) // what is stored now is not what this laptop had
+		} else if p.done(nil); !generatedPaths[lp] {
+			s.stayHere(lp, string(code), false)
+		}
+	}
+	var rest []put
+	for _, p := range puts {
+		e, stored := s.remote[p.change.Path]
+		b := p.change.Base
+		switch {
+		case conflict && p.change.Op == contract.OpDelete: // the next pass looks at it again, with its whole skill
+		case p.change.Op == contract.OpPut && stored && e.ContentID == p.change.ContentID:
+			p.done(&e) // committed before the refused part, or by another laptop
+		case b.Absent && !stored, stored && b.Version != nil && *b.Version == e.Version:
+			rest = append(rest, p)
+		case !stored, generatedPaths[p.change.Path]: // the next pass sends the file as a new one, the list over the stored one
+		default:
+			refused(p)
+		}
+	}
+	switch n := len(rest); {
+	case n < len(puts):
+		return s.commitConfig(ctx, rest)
+	case n == 1:
+		refused(rest[0])
+		return nil
+	default:
+		return errors.Join(s.commitConfig(ctx, rest[:n/2]), s.commitConfig(ctx, rest[n/2:]))
+	}
+}
+
+// endConfig ends a pass over the config class: it logs how many files it found to stay on this laptop, and holds the
+// class back after a commit that failed (err), longer with every failure in a row, or when passes that sent something
+// used up configCommitsPerHourMax. Without a network nothing reached the router, and the next pass tries again.
+func (s *Sync) endConfig(ctx context.Context, sent bool, err error) {
+	if s.cfgStays > 0 {
+		s.logf().Warn("setup files stay on this laptop: other versions are stored, or the router refused them",
+			"namespace", s.ns, "count", s.cfgStays)
+		s.cfgStays = 0
+	}
+	now := s.clock.Now()
+	if err != nil && ctx.Err() == nil && !contract.IsCode(err, contract.CodeUnavailable) {
+		s.cfgWait = max(2*s.cfgWait, contract.FileSyncDebounceMs*time.Millisecond)
+		s.cfgWait = min(s.cfgWait, contract.FullRescanIntervalS*time.Second)
+		s.cfgNext, s.cfgErr = now.Add(s.cfgWait), err
+		return
+	}
+	s.cfgWait, s.cfgErr = 0, nil
+	if sent && err == nil {
+		if saved := now.Add(-time.Hour); s.cfgDue.Before(saved) {
+			s.cfgDue = saved
+		}
+		s.cfgDue = s.cfgDue.Add(time.Hour / contract.ConfigCommitsPerHourMax)
+		s.cfgNext = s.cfgDue
+	}
+}
+
+// configDeletes are the deletes of this laptop's own stored entries whose file has been gone from its disk for
+// deleteWait, or is one the config filters skip. A config dir that is missing, was replaced or holds no file as this
+// laptop recorded it was wiped: what is gone with it is never deleted, it counts as evicted (its record keeps no device
+// path).
+func (s *Sync) configDeletes(listed, skipped map[string]bool) []put {
+	dir, err := s.configDir()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil // it cannot be opened: nothing is known to be gone
+	}
+	wiped := err != nil || !s.cfgHeld || s.st.ConfigDir != dir
+	if err == nil {
+		s.st.ConfigDir = dir
+	}
+	del, gone, now := map[string]bool{}, map[string]time.Time{}, s.clock.Now()
+	var folded map[string]bool // the listed paths in lower case
+	for lp, rec := range s.st.Files {
+		if !configPath(lp) || rec.DevicePath == "" {
+			continue
+		}
+		if wiped {
+			if !listed[lp] || s.gone(lp) {
+				rec.DevicePath = ""
+			}
+			continue
+		}
+		if listed[lp] || tokenizedPath(lp) {
+			continue // there, or a file that Claude makes again by itself
+		}
+		if folded == nil {
+			folded = make(map[string]bool, len(listed))
+			for p := range listed {
+				folded[strings.ToLower(p)] = true
+			}
+		}
+		// a disk that folds names finds a file whose name only changed case under the old name too
+		if !folded[strings.ToLower(lp)] && !s.gone(lp) {
+			continue
+		}
+		since, known := s.cfgGone[lp]
+		if !known {
+			since = now
+		}
+		if gone[lp] = since; now.Sub(since) < s.deleteWait {
+			continue // a config dir that is being removed is gone by then
+		}
+		if e, stored := s.remote[lp]; stored && s.ownConfig(e) && s.whole(lp, listed) {
+			del[lp] = true
+		} else {
+			delete(s.st.Files, lp) // deleted by another laptop, or its version is stored now
+		}
+	}
+	s.cfgGone = gone
+	for lp, e := range s.remote {
+		if listed[lp] || !configPath(lp) || !isContent(e) || e.DeviceID != s.id && !s.ownConfig(e) {
+			continue
+		}
+		if _, _, never := pathSkip(lp); never || skipped[lp] {
+			del[lp] = true
+		}
+	}
+	var out []put
+	for _, lp := range slices.Sorted(maps.Keys(del)) {
+		out = append(out, put{change: contract.Delete(lp, contract.BaseVersion(s.remote[lp].Version), false),
+			done: func(*contract.Entry) { delete(s.st.Files, lp); delete(s.st.Redact, lp); delete(s.remote, lp) }})
+	}
+	return out
+}
+
+// whole reports whether the stored file lp may go without breaking what is left: every stored file of its skill is this
+// laptop's own, or the stored plugin list that names it is, and is on this laptop's disk.
+func (s *Sync) whole(lp string, listed map[string]bool) bool {
+	parts := strings.Split(lp, "/")
+	if parts[1] == "plugins" {
+		list := pluginLists[parts[2]]
+		e, stored := s.remote[list]
+		return stored && listed[list] && s.ownConfig(e)
+	}
+	if parts[1] != "skills" || len(parts) < 4 {
+		return true
+	}
+	for p, e := range s.remote {
+		if strings.HasPrefix(p, "config/skills/"+parts[2]+"/") && isContent(e) && !s.ownConfig(e) {
+			return false
+		}
+	}
+	return true
+}
+
+// configDir is the identity of the config dir; one that is missing is fs.ErrNotExist, and is not made.
+func (s *Sync) configDir() (string, error) {
+	dir := filepath.Dir(s.placeShared("config/CLAUDE.md"))
+	if _, err := os.Stat(dir); err != nil {
+		return "", err
+	}
+	d, err := lfsync.OpenConfinedDir(dir, false, nil)
+	if err != nil {
+		return "", err
+	}
+	defer d.Close()
+	return d.Identity()
+}
+
+// gone reports whether the file of the config path lp is not on this disk: nothing is there, or a folder. A path that
+// cannot be looked at is not gone, and one behind a link raises no warning: nothing is skipped here.
+func (s *Sync) gone(lp string) bool {
+	var info fs.FileInfo
+	err := s.inRoots(s.devRoots(), s.placeShared(lp), func(d *lfsync.ConfinedDir, rel string) (err error) {
+		info, err = d.Lstat(rel)
+		return err
+	})
+	return errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir()
+}

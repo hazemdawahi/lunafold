@@ -161,6 +161,9 @@ export const DEFAULTS = {
   sessionRecentDays: 14,
   sessionLazyWarnBytes: 524288000,
   configFileMaxBytes: 16777216,
+  configDeleteWaitMs: 300000,
+  configLostResendHours: 24,
+  configCommitsPerHourMax: 30,
   maxFileBytes: 5368709120,
   chunkMaxBytes: 4194304,
   singleChunkMaxBytes: 1048576,
@@ -1241,6 +1244,7 @@ export interface Overrides {
   transcriptSyncDebounceMs?: number;
   fullRescanIntervalS?: number;
   uploadConcurrency?: number;
+  configDeleteWaitMs?: number;
 }
 export interface LaptopConfig {
   version: 1;

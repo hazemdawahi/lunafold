@@ -57,7 +57,7 @@ type AgentDeps struct {
 	Adapter   AgentAdapter
 	Role      DeviceKind
 	StateDir  string
-	// Overrides as in SyncDeps (transcriptSyncDebounceMs, uploadConcurrency).
+	// Overrides as in SyncDeps (transcriptSyncDebounceMs, uploadConcurrency, configDeleteWaitMs).
 	Overrides Overrides
 	// Owner as in SyncDeps, for what agent state materializes on the device.
 	Owner *FileOwner
