@@ -1,6 +1,7 @@
 // The sender of push notifications (push.md §6): RFC 8291's worked example byte for byte, a length that tells nothing,
 // the token of RFC 8292, the addresses a push may go to, and what each answer of a push service means.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AGENT_PROFILES } from "../../contracts/ts/src/agent-profiles.ts";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { base64url, fromBase64url } from "../src/lib/crypto.ts";
 import { encrypt, localPushUrl, newKeyPair, post, publicKeyOf, pushUrl, signToken } from "../src/control/notify/webpush.ts";
@@ -150,6 +151,7 @@ describe("words (push.md §5)", () => {
   it("names agents it knows, and others from their id alone", () => {
     const name = (agent?: string) => sentence("plan", { ...(agent === undefined ? {} : { agent }) }).replace(" asks about its plan.", "");
     expect(["claude", "codex", "gemini", "opencode", "antigravity", "my-agent_2", "x", "constructor", undefined].map(name)).toEqual(["Claude", "Codex", "Gemini", "OpenCode", "Antigravity", "Myagent2", "Agent", "Constructor", "Agent"]);
+    expect(AGENT_PROFILES.map((p) => name(p.kind))).toEqual(AGENT_PROFILES.map((p) => p.pickerName));
   });
 
   it("takes the kind of a tool from its list alone", () => {

@@ -109,7 +109,7 @@ func (h *HookHandler) startTurn(in *hookInput, epoch int64) {
 	scheduled := scheduledPrompt[in.Source]
 	if s := h.session(in.SessionID, true); s != nil {
 		h.mu.Lock()
-		s.turnID, s.turnEpoch = turnID, epoch
+		s.turnID, s.turnEpoch, s.turnBegan = turnID, epoch, now
 		h.mu.Unlock()
 	}
 	sid := in.SessionID
@@ -147,7 +147,7 @@ func (h *HookHandler) endTurn(in *hookInput, reason contract.TurnEndReason, errB
 		return
 	}
 	h.mu.Lock()
-	turnID, epoch := s.turnID, s.turnEpoch
+	turnID, epoch, began := s.turnID, s.turnEpoch, s.turnBegan
 	s.turnID, s.turnEpoch = "", 0
 	h.mu.Unlock()
 	transcript := in.TranscriptPath
@@ -170,6 +170,9 @@ func (h *HookHandler) endTurn(in *hookInput, reason contract.TurnEndReason, errB
 		}
 		if errBody != nil && errBody.Code == contract.CodeAgentAuthFailed && h.d.OnAuthFailed != nil {
 			h.d.OnAuthFailed(sid)
+		}
+		if turnID != "" && reason == contract.TurnEndEndTurn && h.d.OnReply != nil {
+			h.d.OnReply(began)
 		}
 	})
 }

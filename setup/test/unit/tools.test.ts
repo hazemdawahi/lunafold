@@ -188,7 +188,7 @@ describe("node exec", () => {
   });
   it("a program setup starts gets setup's environment without the agents' and Cloudflare's credentials (D-359)", async () => {
     const kept = { PATH: "/usr/bin:/bin", HOME: "/Users/o", SSH_AUTH_SOCK: "/tmp/agent.sock", GH_TOKEN: "gho_not_real" };
-    const secret = { ANTHROPIC_API_KEY: "a", ANTHROPIC_AUTH_TOKEN: "b", CLAUDE_CODE_OAUTH_TOKEN: "c", OPENAI_API_KEY: "d", CODEX_API_KEY: "e", CLOUDFLARE_API_TOKEN: "f" };
+    const secret = { ANTHROPIC_API_KEY: "a", ANTHROPIC_AUTH_TOKEN: "b", CLAUDE_CODE_OAUTH_TOKEN: "c", OPENAI_API_KEY: "d", CODEX_API_KEY: "e", CLOUDFLARE_API_TOKEN: "f", GEMINI_API_KEY: "g" };
     const r = await nodeExec({ ...kept, ...secret, UNSET: undefined }).run("/usr/bin/env", []);
     expect(r.stdout.trim().split("\n").sort()).toEqual(Object.entries(kept).map(([k, v]) => `${k}=${v}`).sort());
     expect(childEnv({ ...kept, ...secret })).toEqual(kept);

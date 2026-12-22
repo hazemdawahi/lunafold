@@ -71,6 +71,7 @@ type hookRig struct {
 	router     *fakes.Router
 	transcript string
 	authFailed []string
+	worked     []time.Time // when the replies that worked began
 }
 
 func newHookRig(t *testing.T) *hookRig {
@@ -94,6 +95,7 @@ func newHookRig(t *testing.T) *hookRig {
 			return ""
 		},
 		OnAuthFailed: func(sid string) { r.authFailed = append(r.authFailed, sid) },
+		OnReply:      func(began time.Time) { r.worked = append(r.worked, began) },
 		Clock:        e.clock})
 	if err != nil {
 		t.Fatal(err)
@@ -586,13 +588,27 @@ func TestHookPermissionRelay(t *testing.T) {
 	})
 }
 
+// agents.md §3.6: a reply of a terminal that ended by itself shows that the sign-in works, from its start on.
+func TestHookTurnThatWorks(t *testing.T) {
+	r := newHookRig(t)
+	r.call(t, "SessionStart", map[string]any{"source": "startup"})
+	began := r.h.d.Clock.Now()
+	r.call(t, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})
+	r.call(t, "Stop", nil)
+	r.call(t, "Stop", nil) // of a reply that nobody saw begin
+	_ = r.h.Close()
+	if len(r.worked) != 1 || r.worked[0].Sub(began).Abs() > time.Second {
+		t.Fatalf("replies that worked began %v, want one at %v", r.worked, began)
+	}
+}
+
 func TestHookTurnFailures(t *testing.T) {
 	r := newHookRig(t)
 	r.call(t, "SessionStart", map[string]any{"source": "startup"})
 	r.call(t, "UserPromptSubmit", map[string]any{"prompt": "x", "source": "user"})
 	r.call(t, "StopFailure", map[string]any{"error": "authentication_failed", "error_details": "401 invalid x-api-key"})
 	r.call(t, "UserPromptSubmit", map[string]any{"prompt": "y", "source": "user"})
-	r.call(t, "Interrupt", map[string]any{"source": "user", "reason": "escape"})
+	r.call(t, "Interrupt", map[string]any{"source": "user", "reason": "escape"}) // which says nothing about the sign-in
 	r.call(t, "UserPromptSubmit", map[string]any{"prompt": "z", "source": "user"})
 	r.call(t, "StopFailure", map[string]any{"error": map[string]any{"type": "overloaded_error", "message": "Overloaded"}})
 	r.call(t, "Notification", map[string]any{"notification_type": "permission_prompt", "message": "needs you"})
@@ -614,8 +630,8 @@ func TestHookTurnFailures(t *testing.T) {
 	if e3.Error == nil || e3.Error.Code != contract.CodeUnavailable || !e3.Error.Retryable {
 		t.Fatalf("overloaded %+v", e3)
 	}
-	if len(r.authFailed) != 1 {
-		t.Fatalf("auth failed callbacks %v", r.authFailed)
+	if len(r.authFailed) != 1 || len(r.worked) != 0 {
+		t.Fatalf("auth failed callbacks %v, replies that worked %v", r.authFailed, r.worked)
 	}
 	states := r.events.States()
 	if last := states[len(states)-1]; last.State != contract.HolderAwaitingPermission {

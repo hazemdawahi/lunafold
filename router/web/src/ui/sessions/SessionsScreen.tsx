@@ -109,8 +109,8 @@ function SessionRow({ s, now, spaceName }: { s: SessionSummary; now: number; spa
 }
 
 /**
- * A new session that waits for the owner to trust its folder (files-api.md §10.3, D-344), or that could not start: the
- * line opens the question, or what went wrong.
+ * A new session that waits for the owner (files-api.md §10.3), as for a folder's trust or a sign-in, or that could not
+ * start: the line opens the question, or what is wrong.
  */
 function RequestRow({ r, now, spaceName }: { r: SessionRequest; now: number; spaceName: string | null }) {
   const place = r.trust?.cwd || spaceName;

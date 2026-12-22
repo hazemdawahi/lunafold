@@ -222,7 +222,11 @@ export class FakeMachineProvider implements MachineProvider {
   now: () => number = () => Date.now();
   private failures = new Map<string, ProviderError>();
 
-  constructor(kind: ProviderKind = "fly", private readonly flyPlan: Plan = "paid") {
+  private readonly flyPlan: Plan;
+
+  // A plain field and no parameter property: Node reads this file as it is, without a build (the tests' router fixture).
+  constructor(kind: ProviderKind = "fly", flyPlan: Plan = "paid") {
+    this.flyPlan = flyPlan;
     this.kind = kind;
   }
 

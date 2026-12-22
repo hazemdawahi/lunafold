@@ -100,6 +100,7 @@ type agentProc struct {
 
 type turn struct {
 	id       string
+	began    time.Time
 	promptID *string
 	source   string
 	done     chan struct{}

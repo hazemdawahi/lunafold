@@ -73,6 +73,10 @@ in.
 - `secretEnv` names every variable that can hold a credential of the agent. Their values are secrets in all that is
   synced (state.md §15.1), and an agent gets only those of its own profile: on a laptop another agent's are taken out of
   what it inherits, and an agent the person added gets none.
+- **On a machine the `ANTHROPIC_API_KEY` of the runner's environment is Claude Code's alone.** A sign-in of Claude takes it
+  away, also from `machine.env`, and one that is set after it signs Claude out and bills the API (agents.md §2.2, §3.10).
+  So a machine keeps a key for another agent, OpenCode's Anthropic key too, in a place of that agent's own, and gives it
+  the name of the profile only in that agent's process.
 - `refusedProviders`: an agent that reaches several model makers is never used with these. A session whose model is one
   of theirs does not start. Any other sign-in that the person makes inside such an agent, a plan of another maker
   included, is between him and that maker: Lunafold neither offers it nor stops it.

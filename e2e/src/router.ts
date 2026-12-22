@@ -59,8 +59,8 @@ export function deriveWranglerConfig(origin: string, host: string, vars: Record<
 }
 
 /**
- * Copies router/src with the sources it imports by relative path (contracts/ts/src, providers/src) and their
- * tsconfig.json files into `<dir>/src`, keeping the repository layout, plus the built web page (or an empty assets
+ * Copies router/src with the sources it imports by relative path (contracts/ts/src with contracts/agent-profiles,
+ * providers/src) and their tsconfig.json files into `<dir>/src`, keeping the repository layout, plus the built web page (or an empty assets
  * directory). Returns the copied router root and assets directory.
  */
 export function snapshotRouter(dir: string): { routerRoot: string; assetsDir: string } {
@@ -72,6 +72,8 @@ export function snapshotRouter(dir: string): { routerRoot: string; assetsDir: st
     cpSync(join(from, pkg, "src"), join(snap, pkg, "src"), { recursive: true });
     cpSync(join(from, pkg, "tsconfig.json"), join(snap, pkg, "tsconfig.json"));
   }
+  // The agents' profiles, which contracts/ts/src/agent-profiles.ts imports.
+  cpSync(join(from, "contracts/agent-profiles"), join(snap, "contracts/agent-profiles"), { recursive: true });
   const routerRoot = join(snap, "router");
   symlinkSync(join(ROUTER_DIR, "node_modules"), join(routerRoot, "node_modules"), "dir");
   const assetsDir = join(dir, "assets");

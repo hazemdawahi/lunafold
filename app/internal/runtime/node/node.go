@@ -92,7 +92,9 @@ type HookDeps struct {
 	// Closed gives back the terminal lease of a session at epoch after an unwrapped claude exited (D-128).
 	Closed       func(sessionID string, epoch int64)
 	OnAuthFailed func(sessionID string)
-	Clock        contract.Clock
+	// OnReply is told when a terminal turn that ended by itself began.
+	OnReply func(began time.Time)
+	Clock   contract.Clock
 }
 
 // HookHandler answers one `lunafold hook <Event>` call; tuiPID is the claude process that ran the
@@ -289,7 +291,7 @@ func New(cfg Config) (*Node, error) {
 		if n.Hooks, err = cfg.Components.Hooks(HookDeps{Adapter: n.Adapter, Leases: n.Engine, Oracle: n.Leases, Events: n.Events,
 			Permissions: n.Engine, Router: n.WS, Registration: n.registration, Profile: n.Profile, DeviceName: n.DeviceName,
 			Wrapped: n.Engine.Wrappers().IsChild, Returning: n.Engine.Wrappers().Returning, Waiting: n.Engine.Wrappers().Waiting,
-			Closed: n.Engine.TerminalExited, OnAuthFailed: n.onTUIAuthFailed, Clock: cfg.Clock}); err != nil {
+			Closed: n.Engine.TerminalExited, OnAuthFailed: n.onTUIAuthFailed, OnReply: n.Engine.AuthWorked, Clock: cfg.Clock}); err != nil {
 			return nil, wrap("hook handler", err)
 		}
 	}

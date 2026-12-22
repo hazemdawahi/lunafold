@@ -532,6 +532,36 @@ func TestAuthFailureOfAnAgentFromBeforeTheSignIn(t *testing.T) {
 	}
 }
 
+// agents.md §3.6: after a failed sign-in a reply that began since then and worked shows that the owner signed in again, which
+// nothing else tells on a computer. One that ran at the time of the failure can have had its answer before: it says nothing.
+func TestAReplyThatWorksEndsAFailedSignIn(t *testing.T) {
+	h := newHarness(t)
+	method := "claude.ai"
+	h.adapter.Auth = contract.AgentAuthStatus{Agent: "claude", OK: true, Method: &method}
+	done := make(chan struct{})
+	h.script = func(p *fakes.Process) {
+		serveScripted(p, basic(func(s *scripted, m rpcIn) {
+			<-done
+			s.reply(m.ID, map[string]any{"stopReason": "end_turn"})
+		}))
+	}
+	h.ready(sidA, 2)
+	h.mustPrompt(sidA, 2, "prm_1", "a long reply")
+	h.waitEvent(sidA, contract.EventTurnStarted, nil)
+	h.advance(time.Second, 100*time.Millisecond)
+	h.e.MarkAuthFailed() // of a session in a terminal beside it
+	close(done)
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	statusQuiet(h)
+	if st := h.e.AgentAuth(context.Background()); st[0].OK || !slices.Contains(st[0].Warnings, contract.WarnAgentAuthFailed) {
+		t.Fatalf("a reply from before the failure ended it: %+v", st)
+	}
+	n := countType[*contract.DeviceStatusMsg](h)
+	h.mustPrompt(sidA, 2, "prm_2", "again")
+	h.advanceUntil("the end of the state", 100*time.Millisecond, 7*time.Second, func() bool { return h.e.AgentAuth(context.Background())[0].OK })
+	h.advanceUntil("device.status", 100*time.Millisecond, 7*time.Second, func() bool { return countType[*contract.DeviceStatusMsg](h) > n })
+}
+
 // CR-24: an agent crash mid-turn restarts the agent and continues with agent_restarted.
 func TestCrashRestartsAndContinues(t *testing.T) {
 	h := newHarness(t)

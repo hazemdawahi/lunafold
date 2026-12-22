@@ -365,13 +365,16 @@ export class Sessions {
   }
 
   /**
-   * `sessions.changed.requests` (stream.md §6): every request that waits for folder trust, or that failed and was not
-   * closed since. One that failed before its ring was there (an older router) is no news any more.
+   * `sessions.changed.requests` (stream.md §6): every request that waits for its owner (folder trust, or a pause that
+   * rings), or that failed and was not closed since. One that failed before its ring was there (an older router) is no
+   * news any more.
    */
   private waitingRequests(at: number): SessionRequest[] {
     return this.store
       .list()
-      .filter((s) => (s.request?.state === "pending" && s.trustWait) || (s.request?.state === "failed" && this.host.notify.isOpen(`error:${s.sessionId}`)))
+      .filter(({ request: r, trustWait, sessionId: id }) =>
+        r?.state === "pending" ? Boolean(trustWait) || this.host.notify.isOpen(`paused:${id}`) : r?.state === "failed" && this.host.notify.isOpen(`error:${id}`),
+      )
       .map((s) => this.requestView(s, at));
   }
 
@@ -493,6 +496,8 @@ export class Sessions {
         const turnId = String(d["turnId"] ?? "");
         const promptId = typeof d["promptId"] === "string" ? d["promptId"] : null;
         s.currentTurn = { turnId, startedAt: e.ts, promptId };
+        // The owner goes on in his terminal after a sign-in that failed there: this reply shows whether it works now.
+        if (s.stickyPause === "agent_auth_failed") s.stickyPause = null;
         // D-143: a reply started in the picked mode, so the transcript carries it from here on.
         if (s.agentModeWish?.state === "applied" && s.agentModeWish.epoch === e.epoch) s.agentModeWish = null;
         if (promptId !== null) {
@@ -1053,7 +1058,10 @@ export class Sessions {
       }
       if (!changed && !this.dirty.has(id)) continue;
       this.host.notify.session(s, d, at);
-      if (s.request !== null) continue;
+      if (s.request !== null) {
+        if (changed) this.waitsChanged = true;
+        continue;
+      }
       summaries.push(summaryOf(s));
       this.host.hub.toSessionViewers(id, { type: "session.changed", session: this.detail(s) });
     }

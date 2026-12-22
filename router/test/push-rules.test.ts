@@ -219,9 +219,9 @@ describe("what rings (push.md §1)", () => {
   });
 
   /** The device says how its Claude is signed in, as it does every minute. */
-  const status = async (peer: typeof bed.laptop, ok: boolean) => {
+  const status = async (peer: typeof bed.laptop, ok: boolean, kind = "subscription") => {
     bed.clock.t += DEFAULTS.deviceStatusMinIntervalMs;
-    const agent = { agent: "claude", kind: "subscription", method: "claude.ai", ok, cliVersion: null, adapterVersion: null, credentialSetAt: null, loginExpiresAt: null, warnings: [], checkedAt: bed.clock.t };
+    const agent = { agent: "claude", kind, method: "claude.ai", ok, cliVersion: null, adapterVersion: null, credentialSetAt: null, loginExpiresAt: null, warnings: [], checkedAt: bed.clock.t };
     peer.send({ type: "device.status", status: { agents: [agent], uptimeS: 60, warnings: [], sync: { state: "idle", namespaces: [], guards: [] } } });
     await peer.request({ type: "lease.renew", leases: [] }); // a status has no answer of its own
   };
@@ -255,6 +255,55 @@ describe("what rings (push.md §1)", () => {
     await status(server, true);
     expect((await s.view()).pausedReason).toBeNull();
     expect((await server.wait((m) => m.type === "lease.granted" && m.lease.epoch > s.epoch, "the session again")).lease.sessionId).toBe(s.id);
+  });
+
+  it("one sign-in that a server refused, once for all its sessions there, and once more when it is refused again", async () => {
+    await bed.mode("cloud");
+    const server = await bed.connect("machine");
+    const all: Held[] = [];
+    for (const cwd of ["clients/shop", "clients/blog", "clients/app", "clients/site", "clients/docs"]) all.push(await bed.session({ peer: server, cwd }));
+    const refuse = async (some: Held[]) => {
+      for (const s of some) await s.start();
+      for (const s of some) {
+        await s.end("error", "agent_auth_failed");
+        await s.release();
+      }
+    };
+    await refuse(all.slice(0, 3));
+    expect(await bed.later(DELAY)).toMatchObject([{ title: "cloud", says: "Claude needs you to sign in.", navigate: "http://localhost:8787/#/" }]);
+    // One that fails later, and one that waits because the server now says that it has no login: still that sign-in.
+    await refuse([all[3]!]);
+    await all[4]!.release();
+    await status(server, false, "none");
+    await prompt(all[4]!);
+    expect((await all[4]!.view()).pausedReason).toBe("agent_auth_missing");
+    expect(await bed.later(DELAY)).toEqual([]);
+    // Signed in: over for all of them, also where no prompt waited to run again.
+    await status(server, true);
+    expect(await bed.rings()).toEqual({});
+    expect((await last()).path).toBeNull();
+    // Refused again: that is news.
+    await refuse([await bed.session({ peer: server, cwd: "clients/shop" })]);
+    expect(await bed.later(DELAY)).toMatchObject([{ title: "shop on cloud", says: "Claude needs you to sign in." }]);
+  });
+
+  it("a sign-in that failed in a terminal, and none once its owner goes on there", async () => {
+    await bed.connect("machine"); // signed in, which says nothing about the computer
+    const s = await bed.session(TERMINAL);
+    await s.start();
+    await s.end("error", "agent_auth_failed");
+    expect(says(await bed.later(DELAY))).toEqual(["Claude needs you to sign in."]);
+    // He signed in there and sent the next prompt. The computer cannot tell yet: it says so once a reply has worked.
+    await status(bed.laptop, false);
+    await s.start();
+    expect(await s.view()).toMatchObject({ state: "running", pausedReason: null });
+    await status(bed.laptop, false);
+    expect((await s.view()).state).toBe("running");
+    await s.end();
+    // Not signed in after all: the next failure is news.
+    await s.start();
+    await s.end("error", "agent_auth_failed");
+    expect(says(await bed.later(DELAY))).toEqual(["Claude needs you to sign in."]);
   });
 
   it("a sign-in no more, once the session is to run on a computer that is signed in", async () => {
@@ -334,6 +383,24 @@ describe("what rings (push.md §1)", () => {
     await s.end("error", "internal");
     expect(says(await bed.later(DELAY))).toEqual(["Claude could not go on."]);
     expect(await bed.later(DELAY)).toEqual([]);
+  });
+
+  it("a new session on a server without a sign-in, and the start page that the tap opens lists it", async () => {
+    await bed.mode("cloud");
+    const server = await bed.connect("machine", { agents: [{ agent: "claude", kind: "none", ok: false }] });
+    const { requestId } = await newSession();
+    const listed = async () => {
+      const { peer } = await bed.page();
+      await peer.request({ type: "subscribe", topics: ["sessions"] });
+      return { peer, requests: (await peer.wait((m) => m.type === "sessions.changed", "the list")).requests };
+    };
+    const { peer, requests } = await listed();
+    expect(requests).toMatchObject([{ requestId, state: "pending", pausedReason: "agent_auth_missing" }]);
+    expect(await bed.later(DELAY)).toMatchObject([{ title: "Files on cloud", says: "Claude needs you to sign in.", navigate: "http://localhost:8787/#/" }]);
+    // Signed in: it starts, and waits for nobody any more.
+    await status(server, true);
+    expect((await peer.wait((m) => m.type === "sessions.changed" && m.requests !== undefined, "the new list")).requests).toEqual([]);
+    expect((await server.wait((m) => m.type === "session.create", "the session")).requestId).toBe(requestId);
   });
 
   it("a new session that could not start", async () => {

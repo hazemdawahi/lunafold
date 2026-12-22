@@ -46,7 +46,9 @@ type HookDeps struct {
 	Closed func(sessionID string, epoch int64)
 	// OnAuthFailed is called when a terminal turn failed authenticating (CR-18).
 	OnAuthFailed func(sessionID string)
-	Clock        contract.Clock
+	// OnReply is called with the time a terminal turn began when it ended by itself: the sign-in worked (agents.md §3.6).
+	OnReply func(began time.Time)
+	Clock   contract.Clock
 }
 
 // HookCaller describes the `lunafold hook` process: PID is the claude process that ran it (the
@@ -97,6 +99,7 @@ type hookSession struct {
 	otherHolder string // last device seen holding the lease
 	turnID      string
 	turnEpoch   int64
+	turnBegan   time.Time
 	tools       []toolSeen // recent PreToolUse calls (permission correlation)
 	ask         *pendingAsk
 }

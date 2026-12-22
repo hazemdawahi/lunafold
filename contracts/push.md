@@ -29,8 +29,8 @@ events and states that every agent has (stream.md §7, §8). Each ring has a key
 - **One ring per key.** A key rings at most once until it closes, also after a restart of the router. One failure is
   one key: the `error` state that follows a failed reply does not ring again, unless a prompt was sent in between.
 - **One cause rings once.** Several sessions can wait for the same thing: a `paused` reason of the same machine (a
-  sign-in: of the same agent), or the trust of the same folder. The first of them rings, and while one of them waits the
-  others count as sent.
+  sign-in, missing or refused: of the same agent), or the trust of the same folder. The first of them rings, and while
+  one of them waits the others count as sent.
 - **A question at the end of a reply** is looked for when the ring is due, since the text can arrive after
   `turn.ended`. Closing quotes, brackets and Markdown marks after the question mark do not count. When no text of that
   reply is in yet, the router looks once more after `notifyDelayMs`.
@@ -125,8 +125,9 @@ near a phone reads its lock screen.
 | `navigate` | `LUNAFOLD_ORIGIN` with `/#/s/<sessionId>`; `/#/` for a request or several sessions; `/approve#atr_…` for `device` |
 | `tag` | the first 32 characters of base64url(SHA-256(the session's id, or the ring's key without one)): a newer ring of a session takes the place of the older one, where the system does that |
 
-Names are cut at `pushNameMaxChars`, without control, bidi and zero-width characters. `<Agent>` is Claude, Codex,
-Gemini or OpenCode, else the kind with a capital letter. `<time>` is `1 h 25 min`, `2 h` or `7 min`.
+Names are cut at `pushNameMaxChars`, without control, bidi and zero-width characters. `<Agent>` is the
+`pickerName` of its profile (agent-profiles.md §2), else the kind with a capital letter. `<time>` is `1 h 25 min`, `2 h`
+or `7 min`.
 
 | Kind | `body` |
 |---|---|

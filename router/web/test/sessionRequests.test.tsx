@@ -82,6 +82,20 @@ describe("a new session that could not start", () => {
     expect([closed, calls]).toEqual([1, [`DELETE /v1/session-requests/${FAILED.requestId}`]]);
   });
 
+  it("one that waits for a sign-in says so, and closing it only leaves it in the list", async () => {
+    const waits: SessionRequest = { ...FAILED, requestId: "req_01mb2k7q4r8s9t0v1w2x3y4z5e", state: "pending", pausedReason: "agent_auth_missing", error: null };
+    answer = () => json(200, waits);
+    app.set({ sessionsLoaded: true, requests: [waits] });
+    let closed = 0;
+    render(<NewSessionSheet asked={waits} onClose={() => closed++} />, root);
+    expect(dialog()!.querySelector('[role="status"]')!.textContent).toContain("Claude is not signed in on this session's machine.");
+    button(dialog()!, "Close").click();
+    render(<SessionsScreen />, root);
+    await later(0);
+    expect([closed, app.get().openRequest]).toEqual([1, null]);
+    expect(root.querySelector('[data-slot="request-row"] [data-tone]')!.textContent).toBe("Needs you");
+  });
+
   it("a question that is only closed stays: it still waits for its answer", async () => {
     let closed = 0;
     render(<NewSessionSheet asked={ASKED} onClose={() => closed++} />, root);

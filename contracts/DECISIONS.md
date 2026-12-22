@@ -1998,8 +1998,10 @@ after an update, and at a session that a gateway's address in a project's settin
   `agentLoginWarnBeforeDays` before it a machine warns `agent_login_expiring`, in its agent status and among its own
   warnings. A sign-in leaves its time in `/data/state/agent-sign-in.json`; within `runnerHealthIntervalMs` the runner
   ends the state of a failed sign-in and sends its status, so the prompt that waited runs. An agent from before that
-  sign-in which fails later does not bring the state back. The router ends `paused(agent_auth_failed)` at the word of
-  the device that failed, or of the one that is to run the session now, and at no other's. **Deviation:** agents.md
+  sign-in which fails later does not bring the state back. On every device a reply that began after the failure and
+  worked ends it too, since nothing else tells that the owner signed in again on his computer. The router ends
+  `paused(agent_auth_failed)` at the word of the device that failed, or of the one that is to run the session now, and
+  at no other's; a reply that starts in a terminal ends it for that session. **Deviation:** agents.md
   §3.6 ("at runner start and hourly"); the code asked every 60 s, as root in `/root`, and `hello` ended the check
   after 5 s. Why: from `/root` a login in the agents' home does not show; a check that ends in the middle of renewing
   the login can sign the server out (changelog 2.1.301 and 2.1.317, for Claude Code's own exits); only a restart ended
@@ -2047,8 +2049,9 @@ after an update, and at a session that a gateway's address in a project's settin
   here-document. One rule checks a new key, at the question and again before the send: `sk-ant-api`, then at least 10
   letters, digits, `-` and `_`. On an own server its date is the server's own time. Every ssh call that Lunafold makes
   to a server has `-a -k -x -o ClearAllForwardings=yes`. The programs that setup starts get its environment without
-  `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY` and
-  `CLOUDFLARE_API_TOKEN`; wrangler gets its token through its own list. **Deviation:** machine.md §6 (a here-document).
+  `CLOUDFLARE_API_TOKEN` and without the variables that can hold a credential of an agent (`signIn.secretEnv` of every
+  profile, agent-profiles.md §2.1); wrangler gets its token through its own list. **Deviation:** machine.md §6 (a
+  here-document).
   Why: bash before 5.1 writes a here-document to a temporary file (its NEWS), and some servers have such a bash as `sh`;
   `printf` is a builtin of dash, bash and busybox, so the key shows in no process list; a key pasted at the question for
   a token went out as a token, and a bad paste failed only after the deploy; `ForwardAgent yes` in the owner's ssh

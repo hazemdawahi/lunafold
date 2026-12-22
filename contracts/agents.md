@@ -338,7 +338,9 @@ string|null, "ok": bool, "cliVersion": string|null, "adapterVersion": string|nul
   and the continuation is kept until a turn starts (modes.md §7). The failed turn ends with `turn.ended {stopReason:
   error, error: {code: agent_auth_failed}}`; no `session.error` is emitted. An agent that started before the machine's
   last sign-in (§3.10) failed with the credential it had then, which the owner may have deleted since: its failure sets
-  nothing, the device sends its status at once, and the prompt runs again with a new agent.
+  nothing, the device sends its status at once, and the prompt runs again with a new agent. The state ends with the
+  machine's next sign-in (§3.10), with a restart, and on every device with a reply that began after the failure and
+  ended by itself, in a terminal too: nothing else tells that the owner signed in again on his computer.
 
 ### 3.7 Continuation
 

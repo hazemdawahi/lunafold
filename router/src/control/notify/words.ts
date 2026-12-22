@@ -1,6 +1,7 @@
 // What a push says (push.md §5): one of a few fixed sentences with an agent's name and a time, and a title with a
 // project and a machine. Nothing that an agent, a file or a command says gets in here. contracts/schema/push.json
 // lists the same sentences, so another one is a change of the contract.
+import { AGENT_PROFILES } from "../../../../contracts/ts/src/agent-profiles.ts";
 import { DEFAULTS } from "../../../../contracts/ts/src/index.ts";
 
 export type RingKind = "permission" | "plan" | "question" | "sign_in" | "trust" | "failed" | "asleep" | "device" | "finished" | "job_ended";
@@ -19,7 +20,7 @@ export interface Facts {
 }
 
 // Maps, not objects: the keys come from agents, and "constructor" must not find anything.
-const AGENTS = new Map([["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"], ["opencode", "OpenCode"]]);
+const AGENTS = new Map(AGENT_PROFILES.map((p) => [p.kind, p.pickerName]));
 const BEFORE = new Map<unknown, string>([
   ["execute", "before it runs a command"],
   ["edit", "before it changes a file"],

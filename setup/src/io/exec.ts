@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
+import { AGENT_PROFILES } from "../contract.ts";
 import type { Exec, ExecOptions, ExecResult } from "./types.ts";
 
 /** Credentials that none of the programs setup starts needs (D-359); wrangler gets its token through its own list. */
-const WITHHELD = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "CLOUDFLARE_API_TOKEN"];
+const WITHHELD = ["CLOUDFLARE_API_TOKEN", ...AGENT_PROFILES.flatMap((p) => p.signIn.secretEnv)];
 
 /** The environment of a program setup starts: setup's own without those credentials. */
 export function childEnv(baseEnv: Readonly<Record<string, string | undefined>>): Record<string, string> {

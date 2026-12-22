@@ -106,7 +106,7 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 	}
 	s.started[p.PromptID] = true
 	pid := p.PromptID
-	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), promptID: &pid, source: source, done: make(chan struct{})}
+	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), began: s.e.now(), promptID: &pid, source: source, done: make(chan struct{})}
 	s.turn = t
 	s.touched = nil
 	s.lastUsage = nil
@@ -275,6 +275,9 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 	evs = append(evs, s.e.event(contract.TurnEndEventKey(t.id), ended))
 	_ = s.e.emit(ctx, s.id, epoch, evs...)
 	s.e.d.Events.DropEphemeral(s.id)
+	if ended.StopReason == contract.TurnEndEndTurn {
+		s.e.AuthWorked(t.began)
+	}
 	if replace {
 		go s.replaceAgent(epoch)
 		return
@@ -831,7 +834,7 @@ func (s *session) awaitBuiltIn() (detected, ok bool) {
 
 // continuationLocked makes a new continuation turn the session's turn; s.mu is held.
 func (s *session) continuationLocked() *turn {
-	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), source: "continuation", done: make(chan struct{})}
+	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), began: s.e.now(), source: "continuation", done: make(chan struct{})}
 	s.turn = t
 	s.stopIdleLocked()
 	return t

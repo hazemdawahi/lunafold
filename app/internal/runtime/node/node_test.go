@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -333,6 +334,10 @@ func TestHookDepsWiring(t *testing.T) {
 	st := n.Engine.AgentAuth(context.Background())
 	if len(st) != 1 || st[0].OK {
 		t.Fatalf("auth after terminal auth failure: %+v", st)
+	}
+	d.OnReply(time.Now().Add(time.Minute))
+	if st := n.Engine.AgentAuth(context.Background()); len(st) != 1 || slices.Contains(st[0].Warnings, contract.WarnAgentAuthFailed) {
+		t.Fatalf("auth after a terminal reply that worked: %+v", st)
 	}
 	// agents.md §4.4: the hooks see the lease a tui grant is bringing back to its terminal (they
 	// neither release nor keep it), and only that one.

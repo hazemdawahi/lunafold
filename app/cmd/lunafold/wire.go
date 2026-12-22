@@ -80,7 +80,7 @@ func hookDeps(d node.HookDeps) (claude.HookDeps, error) {
 	}
 	return claude.HookDeps{Adapter: ad, Leases: d.Leases, Oracle: d.Oracle, Events: d.Events,
 		Permissions: d.Permissions, Router: d.Router, Registration: d.Registration, Profile: d.Profile, DeviceName: d.DeviceName,
-		Wrapped: d.Wrapped, Returning: d.Returning, Waiting: d.Waiting, Closed: d.Closed, OnAuthFailed: d.OnAuthFailed, Clock: d.Clock}, nil
+		Wrapped: d.Wrapped, Returning: d.Returning, Waiting: d.Waiting, Closed: d.Closed, OnAuthFailed: d.OnAuthFailed, OnReply: d.OnReply, Clock: d.Clock}, nil
 }
 
 // hookHandler passes the terminal claude's pid to A2's handler.

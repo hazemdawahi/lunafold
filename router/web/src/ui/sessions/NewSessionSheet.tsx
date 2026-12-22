@@ -103,7 +103,7 @@ export function NewSessionSheet({ onClose, defaultSpaceId, asked }: { onClose():
   const card = request?.state === "pending" && request.pausedReason === "trust_needed" ? (request.trust ?? null) : null;
   const waiting = !!request && !card && (request.state === "pending" || request.state === "starting");
   const left = useRef<string | null>(null);
-  left.current = waiting ? request.requestId : null;
+  left.current = waiting && request.pausedReason === null ? request.requestId : null; // one that waits for him is in the list
   useEffect(() => () => void (left.current && leaveRequest(left.current)), []);
 
   const cleanCwd = cwd.trim().replace(/^\/+|\/+$/g, "");

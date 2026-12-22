@@ -319,6 +319,7 @@ func warningsKey(ws []contract.Warning) string {
 // sign in. One from before the credential changed says nothing about the new one: then only the status goes out, and
 // its ok lets the router run the prompt again with a new agent.
 func (e *Engine) markAuthFailed(started time.Time) {
+	failed := e.now()
 	e.mu.Lock()
 	old := !started.IsZero() && started.Before(e.authSince)
 	e.mu.Unlock()
@@ -335,7 +336,7 @@ func (e *Engine) markAuthFailed(started time.Time) {
 	}
 	st.OK = false
 	st.Warnings = append(st.Warnings, contract.WarnAgentAuthFailed)
-	st.CheckedAt = e.now().UnixMilli()
+	st.CheckedAt = failed.UnixMilli() // the answer above came later: a reply can have begun since (AuthWorked)
 	e.mu.Lock()
 	e.authFail = &st
 	e.mu.Unlock()
@@ -427,6 +428,20 @@ func (e *Engine) Guards() []contract.LocalGuard {
 
 // MarkAuthFailed reports the agent's auth as failed (a terminal turn failed authenticating, CR-18).
 func (e *Engine) MarkAuthFailed() { e.markAuthFailed(time.Time{}) }
+
+// AuthWorked ends the state of a failed sign-in after a reply that began since then (began) and ended by itself. The owner
+// signed in again, which nothing else tells on a computer (agents.md §3.6). A reply from before says nothing.
+func (e *Engine) AuthWorked(began time.Time) {
+	e.mu.Lock()
+	over := e.authFail != nil && began.UnixMilli() > e.authFail.CheckedAt
+	if over {
+		e.authFail = nil
+	}
+	e.mu.Unlock()
+	if over {
+		e.kickStatus()
+	}
+}
 
 // ClearAuthFailure is called when the credential changed: the agent signed in on this machine (agents.md §3.10).
 func (e *Engine) ClearAuthFailure() {

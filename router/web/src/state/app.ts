@@ -25,7 +25,7 @@ export interface AppState {
   status: DeploymentStatus | null;
   sessions: SessionMap;
   sessionsLoaded: boolean;
-  /** Session requests that wait for the owner to trust their folder (D-344), or failed (`sessions.changed.requests`). */
+  /** Session requests that wait for the owner, as for a folder's trust or a sign-in, or failed (`sessions.changed.requests`). */
   requests: SessionRequest[];
   /** The one of them whose question is open: the shell shows its sheet, whatever the screen. */
   openRequest: SessionRequest | null;

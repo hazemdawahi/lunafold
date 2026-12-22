@@ -47,7 +47,7 @@
 1 router/src/control/files/agent-layout.ts
 1 router/src/control/files/engine.ts
 1 router/src/control/machine.ts
-2 router/src/control/notify/words.ts
+1 router/src/control/notify/words.ts
 2 router/src/control/routes-sessions.ts
 1 router/src/control/sessions/device.ts
 1 router/src/control/sessions/model.ts
@@ -69,7 +69,6 @@
 1 setup/src/args.ts
 1 setup/src/context.ts
 3 setup/src/io/dry-run.ts
-1 setup/src/io/exec.ts
 1 setup/src/io/tools.ts
 3 setup/src/lib/adapter.ts
 7 setup/src/lib/laptop-config.ts

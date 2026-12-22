@@ -195,6 +195,8 @@ export class Notify {
       if (key.startsWith("paused:") && r.rang !== undefined && AWAY.has(state.pausedReason)) continue;
       this.close(key);
     }
+    // Signed in since: the device said so (modes.md §3.2), and the prompt runs again as soon as its agent is up.
+    if (this.rings().get(`reply:${s.sessionId}`)?.kind === "sign_in" && s.stickyPause !== "agent_auth_failed") this.close(`reply:${s.sessionId}`);
     for (const [key, w] of waits) {
       if (this.rings().has(key)) continue;
       const reply = this.rings().get(`reply:${s.sessionId}`);
@@ -266,6 +268,7 @@ export class Notify {
       title: this.title(s, this.host.devices.get(e.deviceId)),
       body: sentence(kind, { agent: s.agent, ranMs, failed: stopReason !== "end_turn" }),
       path: pathOf(s.sessionId),
+      ...(kind === "sign_in" ? { cause: `${e.deviceId} ${s.agent}` } : {}), // the cause of a pause for the same sign-in (session())
       reply: { turnId, ranMs, terminal: this.terminalOf(s) !== null },
     });
   }
@@ -406,8 +409,6 @@ export class Notify {
     }
     if (r.reply !== undefined) {
       if (s === null || answered(s, r)) return "over";
-      // Signed in since: the device said so (modes.md §3.2), and the prompt runs again as soon as its agent is up.
-      if (r.kind === "sign_in" && s.stickyPause !== "agent_auth_failed") return "over";
       if (r.kind !== "finished") return null;
       const { text, scheduled } = this.host.sessions.events.endOfReply(s.sessionId, r.reply.turnId);
       if (text === null && r.reply.looked !== true) {

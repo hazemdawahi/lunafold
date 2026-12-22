@@ -48,20 +48,20 @@ func (a *agent) turn(ctx context.Context, cancel context.CancelFunc, id json.Raw
 			return // crash or hang: the turn is never answered
 		}
 	}
-	stop := "end_turn"
-	if ctx.Err() != nil {
+	stop, cut := "end_turn", ctx.Err() != nil
+	if !cut && t.pending == nil {
+		t.say("Done.")
+	}
+	// The end is written and the turn over in one step: whoever reads that it ended may start the next one at once.
+	a.mu.Lock()
+	if cut {
 		stop = "cancelled"
 		t.flush(nil)
 		t.record("user", map[string]any{"message": map[string]any{"role": "user",
 			"content": []map[string]any{{"type": "text", "text": "[Request interrupted by user]"}}}})
 	} else {
-		if t.pending == nil {
-			t.say("Done.")
-		}
-		end := "end_turn"
-		t.flush(&end)
+		t.flush(&stop)
 	}
-	a.mu.Lock()
 	s.cancel = nil
 	a.mu.Unlock()
 	if prompted {
