@@ -1,0 +1,10 @@
+{
+  "provider": "gcp",
+  "id": "build-box",
+  "zone": "us-central1-a",
+  "project": "example.com:build-farm",
+  "comesBack": true,
+  "size": "n1-standard-8",
+  "localDisks": "no",
+  "at": 1797431405000
+}

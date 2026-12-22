@@ -193,6 +193,12 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 		e.printf("healthy\n")
 		return nil
 	}
+	if len(args) > 0 && args[0] == "facts" {
+		return runRunnerFacts(ctx, e, args[1:])
+	}
+	if len(args) > 0 && args[0] == "helper" {
+		return runRunnerHelper(e, args[1:])
+	}
 	if len(args) != 0 {
 		return usageError{"unexpected arguments"}
 	}

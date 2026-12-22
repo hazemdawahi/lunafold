@@ -123,7 +123,8 @@ A **step-up** is a passkey assertion with user verification on the same web sess
 `LoginOptionsRequest {stepUp: true}` and the router records `WebSession.stepUpAt` instead of creating a session. These
 web actions need `now − stepUpAt ≤ stepUpMaxAgeMs`, else `403 step_up_required`: adding a passkey with an existing
 session, deleting a passkey, revoking another web session, creating an app password, minting a setup code, changing
-settings, deleting a device, confirming a mass-delete guard, purging (files-api.md §8.9), writing protected
+settings, deleting a device, removing a start key (power.md §8.5), confirming a mass-delete guard, purging
+(files-api.md §8.9), writing protected
 paths (state.md §10.4), approving an admin-token request, sending a prompt that changes plugins (files-api.md §10.6,
 D-350) and trusting a folder's own commands (`POST /v1/session-requests/{id}/trust`, `POST /v1/sessions/{id}/trust`,
 files-api.md §10.3, D-344): only the router checks the assertion, and the device still compares the folder's files with
@@ -164,10 +165,11 @@ the web page). Trusting a folder and a prompt raise none: the folder's record an
 - **Recovery** (owner lost every passkey, or suspects a takeover): the root of trust is the owner's Cloudflare account.
   `npx lunafold init --recover` generates a new bootstrap token, sets the new hash as the Worker secret, and calls
   `POST /v1/bootstrap {recover: true}`. The DO accepts it only if the hash equals the current secret and was never used
-  before; it then revokes every admin token, web session, app password and device token (SEC-5), deletes every
-  outstanding enrollment code, setup code and open WebAuthn ceremony (sec-router F6), the push key and every push
-  address (push.md §6), mints a new admin token (in memory) and a new laptop token, and returns them. Setup re-tokens
-  the machine: Fly: `GET /v1/devices`, the unrevoked `machine` device, `POST /v1/devices/{id}/rotate-token` with the admin token, the result as the Fly secret
+  before; it then revokes every admin token, web session, app password and device token (SEC-5), forgets every start
+  key, which whoever had the router may have had (power.md §8.2), deletes every outstanding enrollment code, setup code
+  and open WebAuthn ceremony (sec-router F6), the push key and every push address (push.md §6), mints a new admin token
+  (in memory) and a new laptop token, and returns them. Setup re-tokens the machine: Fly: `GET /v1/devices`, the
+  unrevoked `machine` device, `POST /v1/devices/{id}/rotate-token` with the admin token, the result as the Fly secret
   `LUNAFOLD_MACHINE_TOKEN` (`POST /v1/devices {kind: "machine"}` only when no machine device exists; while one exists
   it answers `409 already_exists`); own machine: a new enrollment code and one-liner. The router marks this admin
   token as a recovery token: until it expires it may also `DELETE /v1/passkeys/{id}` (`force=1` for the last one).
@@ -267,6 +269,7 @@ the web page). Trusting a folder and a prompt raise none: the folder's record an
 | Agent's own login on a machine (D-355) | the agent renews it; `lunafold agent login claude --on <server>` signs in again (agents.md §3.10) | `lunafold agent logout claude` in the container, or Claude's own account settings | made and kept on that machine by the agent's own program: never in Lunafold's memory, its settings, the router or a sync |
 | Push key pair and push addresses (push.md §6) | never by itself | the key: recovery (§6); an address: `DELETE /v1/push/addresses/{pushId}`, logout or revocation of its web session, deletion of its passkey, recovery | every browser subscribes again at its next opening; until then it gets nothing |
 | Fly deploy token (`FLY_API_TOKEN`, Worker secret) | setup re-mints it with expiry `flyTokenExpiryHours` (machine.md §3, SEC-12) and re-sets the Worker secret | `fly tokens revoke <id>` or the Fly dashboard | — |
+| Start key of a server at AWS or Azure (power.md §8) | a laptop makes a new one with the owner's own sign-in, and deletes the old one there once the router has the new one | `DELETE /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}`, the machine's next enrollment and a recovery (§6): the router forgets it. At the provider a laptop with the owner's sign-in deletes the IAM user or the app and its role `lunafold-<device id>` | in the router immediate, `security_event`; at the provider when that laptop has done it |
 
 ## 12. Scope matrix
 
@@ -294,6 +297,8 @@ the web page). Trusting a folder and a prompt raise none: the folder's record an
 | Devices: rename, revoke | no | no | yes (revoke: step-up) | yes | no |
 | Own token rotation | yes | yes | — | yes (same expiry) | — |
 | A machine device's token rotation | no | no | no (SEC-3) | yes | no |
+| Start key of a machine (power.md §8.5): add | no | no | no | yes | no |
+| Start key of a machine: state, never the key; remove | state only | no | yes (remove: step-up) | yes | no |
 | Machine: start, stop, resize | no | no | yes | yes | no |
 | Status, settings, devices, machine: read | yes | yes | yes | yes | no |
 | Guard: confirm | no | no | yes | yes | no |

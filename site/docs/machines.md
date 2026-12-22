@@ -38,12 +38,12 @@ lunafold add user@your-server
 ## Stop and start a server
 
 - **Stop** syncs everything, then powers the server off. Its sessions wait until you start it again or move them.
-- **Start** is one button. Another of your machines runs your provider's tool, such as `aws`, so stay signed in to it
+- **Start** is one button. One of your computers runs your provider's tool, such as `aws`, so stay signed in to it
   there. At home, one of your computers wakes the server over your network.
-- **Every machine off?** On AWS or Google Cloud, your phone can start it with a key that can only start and stop it.
+- **Every computer off?** On AWS or Azure, your phone can start it with a key that can only start and stop it.
 - **Stop when idle** is off by default. It stops a server where nothing has run for a time you choose.
-- **The bill:** AWS and Google Cloud stop billing a stopped server's computing time. Hetzner and DigitalOcean bill
-  until you delete it. Lunafold never creates, resizes or deletes a server.
+- **The bill:** AWS, Google Cloud and Azure stop billing a stopped server's computing time. Hetzner and DigitalOcean
+  bill until you delete it. Lunafold never creates, resizes or deletes a server.
 
 ## Open an app that runs on a server
 

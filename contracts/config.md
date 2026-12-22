@@ -44,6 +44,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `secrets/device-token` (dir `secrets/` 0700) | A3 | Linux: the device token (§2, D-189). |
 | `logs/daemon.out.log` | A3 | Output of a daemon that `lunafold daemon start` started itself (§7). |
 | `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
+| `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). Nothing writes it yet. |
 | `logs/daemon.log` | A3 | JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept. Every part of the daemon logs here under its `component` (`router`, `leases`, `events`, `engine`, `claude`, `control`, `power`), since D-324 also the file sync (`sync`, with the space's `namespace`) and the agent state sync (`agentstate`). No file path at `info` or above (machine.md §1.8). |
 | `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. |
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
@@ -182,6 +183,7 @@ Names are exact. B1 reads them; C2 writes them; B3 and B2 never read env directl
 | `LUNAFOLD_BOOTSTRAP_SHA256` | secret | 64 lowercase hex | yes | SHA-256 of the one-time bootstrap token (auth.md §6). |
 | `FLY_API_TOKEN` | secret | `FlyV1 fm2_…` app-scoped deploy token | if provider `fly` | Sent verbatim as `Authorization`. |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | secrets | | if storage `s3` | |
+| `LUNAFOLD_START_KEY_SECRET` | secret | 43 base64url characters (32 random bytes) | no | Seals the start keys of servers at AWS and Azure (power.md §8.2). While it is unset the router takes none (`409 start_key_unavailable`); setup does not make it yet. Losing or changing it loses the start keys, nothing else. |
 
 Wrangler config template (C2 generates `wrangler.json` from it; `<…>` are filled in; Paid-only keys are omitted on Free):
 
@@ -437,6 +439,23 @@ the same on both plans.
 | machine | `logMaxBytes` | 10485760 | | L | A3 | log file rotation size (daemon and runner) |
 | machine | `logFilesKept` | 5 | | L | A3 | rotated files kept per log |
 | machine | `localProviderPollMs` | 1000 | | L | C1 | the local provider follows `starting`/`stopping` with `GET /status` at this interval, within the operation's deadline (machine.md §5) |
+| power | `hostFactsTimeoutMs` | 2000 | | L | A3 | `lunafold runner facts`: each request to a provider's metadata service, on the host's own network (power.md §1) |
+| power | `powerReadTimeoutMs` | 30000 | | L | A3 | a provider's tool on a laptop: a read, a tag, a list of sign-ins (power.md §5.3) |
+| power | `powerCommandTimeoutMs` | 180000 | | L | A3 | a provider's tool on a laptop: a start, which waits for the provider's answer, a stop, and each command that makes a start key (power.md §5.3, §8.1) |
+| power | `powerKillGraceMs` | 2000 | | L | A3 | from SIGTERM to SIGKILL for a tool that ran over its limit |
+| power | `powerOutputMaxBytes` | 1048576 | | L | A3, B1 | read of each output of a provider's tool (more is `failed`), of each answer of a metadata service, and of each answer of AWS or Azure to the router (power.md §1, §5.3, §8.3) |
+| power | `powerMessageMaxChars` | 300 | | L | A3, B1 | the provider's own words in a `PowerError` or `PowerResult` (power.md §3) |
+| power | `powerSignInsMax` | 10 | | L | A3 | sign-ins of a provider's tool that a laptop tries until one sees the server (power.md §5.2) |
+| power | `hostAnswerMs` | 10000 | | L | A3 | the runner waits this long for the helper's answer; the helper acts on no request older than this less 2 s, and its service ends a run that takes longer (power.md §6.3) |
+| power | `hostBusyLoadHundredths` | 50 | | L | A3 | hundredths of a load average (0.50): from here on the host counts as busy (power.md §6.3) |
+| power | `hostBusyGpuPercent` | 5 | | L | A3 | a GPU busier than this makes the host count as busy (power.md §6.3) |
+| power | `wakePackets` | 3 | | L | A3 | magic packets per start, since UDP may lose one (power.md §7) |
+| power | `wakePacketGapMs` | 1000 | | L | A3 | between two of them |
+| power | `startKeyCallTimeoutMs` | 20000 | | L | B1 | each call of the router to AWS or Azure (power.md §8.3) |
+| power | `startKeyCheckMs` | 86400000 | | L | B1 | a start key is checked once a day (power.md §8.4) |
+| power | `startKeyRetryMs` | 15000 | | L | A3, B1 | between two checks of a new key, before a failed check counts, and before the same start or stop goes out again (power.md §8.3, §8.4); a laptop that makes a key at Azure asks this often whether its new role is there |
+| power | `startKeySettleMs` | 900000 | | L | A3, B1 | a new key may take this long to work, and a laptop that makes one waits this long for its new role at Azure, which gives up to 10 minutes for one (power.md §8.4) |
+| power | `startKeyAzureYears` | 1 | | L | A3 | lifetime of the client secret of an Azure start key (power.md §8.1) |
 | sync | `fileSyncDebounceMs` | 2000 | | O | A1 | DESIGN §15 |
 | sync | `transcriptSyncDebounceMs` | 1000 | | O | A2 | immediate at turn end and before a handoff |
 | sync | `fullRescanIntervalS` | 3600 | | O | A1 | catches missed FS events |
@@ -610,7 +629,7 @@ the same on both plans.
 | push | `pushTokenRenewBeforeS` | 3600 | | L | B1 | a token with less than this left is signed anew |
 | push | `pushTimeoutMs` | 10000 | | L | B1 | one request to a push service |
 | push | `pushRetryDelaysMs` | [10000, 60000, 300000] | | L | B1 | after `429`, `406`, `5xx` or no answer; then the push is given up |
-| push | `pushSendsPerRun` | 40 | | L | B1 | requests to push services in one run of the alarm; Workers Free allows 50 external subrequests per invocation |
+| push | `pushSendsPerRun` | 40 | | L | B1 | requests to push services in one run of the alarm; Workers Free allows 50 external subrequests per invocation, and in the same run the daily check of a start key takes 6 at AWS and 5 at Azure (power.md §8.4) |
 | push | `pushPadBytes` | 1024 | | L | B1 | the text of a push is padded to this length before it is encrypted |
 | push | `pushNameMaxChars` | 40 | | L | B1 | a project's or a machine's name in a push is cut at this many characters |
 | push | `pushAddressesMax` | 20 | | L | B1 | browsers that get pushes; one more replaces the one seen the longest ago |

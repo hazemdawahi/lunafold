@@ -2494,3 +2494,125 @@ agents, which nothing starts yet; the engine, the agent state and the router fol
   way to pass a subagent's question on over ACP. Cost: the model does the work itself, in one context. Source:
   opencode.ai/docs/agents; OpenCode 2.6.6 `core/src/tool/plugin/subagent.ts`, `cross-session.ts`;
   geminicli.com/docs/core/subagents; run.
+
+## 53. Stopping and starting an own machine (2026-12-21, 2026-12-22)
+
+Inputs: the public pages that power.md §9 lists, read on both days; the published tools aws 2.34.21, gcloud 596.0.1,
+az 2.94.1, hcloud 1.72.1 and doctl 2.20.0, run on a Mac with made-up sign-ins against a stand-in of each API and with
+no other network; the helper on the host under systemd 239 to 259 in containers; this repository's code. The pieces
+are not switched on: no command, message or screen uses them, and an own machine stays always on until one does. Not
+seen here: a real server at any provider, and a computer that really wakes.
+
+- **D-510 A machine's host is found, never asked for, and one that Lunafold does not know gets no Stop and no Start.**
+  `lunafold runner facts` reads the host's own files first. Only when they name AWS, Google Cloud, Azure, Hetzner or
+  DigitalOcean does it ask that provider's metadata service, named paths only, never the user data or the startup
+  script beside them. A server at home is found by its real network card with a private address and its gateway in the
+  same network. A rented real computer can look the same, so nothing is stopped there before a laptop of the owner's
+  is on that network for sure. Everything else is `other`. The runner looks again at each start, and reports nothing
+  when the facts are of another server: one made from an image has those of the first. Why: the server knows the
+  answer, so a question is one too many; on an unknown host a stop could cost data or leave a server that nobody can
+  start; and a request to the metadata address on a network without one can reach a stranger. It is Go in the image,
+  not shell in the installer: one piece of code with tests, and the image is on the host already. Cost: one short
+  extra container per install, on the host's network and with `NET_ADMIN` to read the card; a cloud whose name is on
+  no list counts as a home until then. Source: power.md §1; cloud-init `ds-identify`; systemd `virt.c`; the
+  providers' metadata pages.
+- **D-511 A plan is data, and each laptop builds its commands from its own copy.** `PowerPlan` holds values with
+  patterns that no option, space or quote passes. A laptop runs commands only for a plan it keeps itself; whoever asks
+  names the machine, the action and the plan's hash, which covers only what says which server it is. Why: with
+  commands in a message, a router that someone took over would run anything on the owner's laptops with his cloud
+  account. So the worst it can do is stop or start a server that he added on that laptop himself, and erase that
+  server's local disks, because his yes to an erase comes through the router too. A new size or a new network at home
+  is no new server, so the laptop takes those over by itself. Cost: each laptop takes a machine once, and again when
+  its id changes. Source: power.md §4, §5.2; app/internal/contract/power.go `PowerPlan.Check`, `PowerPlan.Hash`.
+- **D-512 The tag at the provider decides, and it is read before every start and stop.** The server carries `lunafold`
+  with the machine's device id, written once after something proved that it is the owner's server: a public address
+  that he reached it at, or his own word for its name. Why: an id alone can be the wrong server. A name at Google
+  Cloud can belong to a new server tomorrow, and the id comes from the server itself, which somebody may have taken
+  over. A private address proves nothing, since many networks give out the same ones. The same tag limits the start
+  key at AWS. Cost: one read before every run, and a sign-in that may write a tag once. When the owner removes the
+  tag, Lunafold starts and stops that server no more and says so (`not_tagged`). Source: power.md §5.1; the condition
+  `aws:ResourceTag` of EC2 actions; the tag and label rules of the five providers.
+- **D-513 The provider's own tool runs on a laptop only, from an argument list, and it cannot ask or stay.** No shell;
+  no terminal and no input; a tool that lies in a linked folder, or leads through one, is never run; a short list of
+  environment variables, and no upgrade, log or history of the tool's own; a time limit for the whole process group;
+  at most `powerMessageMaxChars` of its words leave the laptop, redacted. A start waits for the provider's answer,
+  since that is where "no room" is said; a stop returns early. Tools wrap their messages (gcloud at 80 columns), so
+  white space is made even before a message is matched. Why: other machines write in linked folders, a question in a
+  background process hangs for ever, `az` can upgrade itself after any command, `aws` can keep every answer in a file,
+  a new key among them, and a tool's environment and output can hold secrets. Never on a machine: an agent there would
+  get the owner's cloud account. Cost: a tool behind a wrapper that needs other variables fails with its own words.
+  Source: power.md §5.3, §5.4; runs of the five tools; azure-cli `__main__.py`; aws-cli `customizations/history`.
+- **D-514 A stop says what it saves and what it erases, and a server that would not come back whole gets no plan.**
+  One sentence per provider says what is billed while the server is stopped (`PowerProviders`). A stop that erases
+  local disks (an instance store, a Local SSD, a temporary disk) runs only with the owner's yes, and a disk nobody can
+  judge counts as one; so does a size that changed since the plan. No plan for a server in a group that replaces a
+  server that stops (Auto Scaling, a managed instance group, a scale set), for one with an ephemeral system disk at
+  Azure, which cannot be stopped and started again, or for one where Lunafold would not start again by itself
+  (`comesBack`): Docker not started at boot, or its folder on a disk that a stop erases. Why: a stopped server costs
+  little at three providers and full price at two, a group deletes what was on the server, and a server that runs
+  without Lunafold costs money that nobody sees. Cost: Azure sizes with a small temporary disk show the sentence
+  although few keep anything there. Source: power.md §1.1, §1.2, §1.5, §2, §4; the providers' pages on billing,
+  reserved capacity, local disks and groups.
+- **D-515 A server powers off from inside only where that is the same as the provider's own stop, and the host
+  decides.** Yes at Google Cloud, Hetzner and DigitalOcean, without Spot, a group and local disks; at home for as long
+  as the network card is armed to wake the server; never at AWS and Azure. The installer writes the rule into a root
+  script on the host, which takes a request from a folder that only root can enter and does nothing else. Why: at AWS
+  the owner can set a shutdown from inside to delete the server at any time, and it passes by stop protection; at
+  Azure the server stays billed; at home a boot can take the card's setting back, and then nothing would start the
+  server but a hand. A rule in the container or the router could be changed by whoever changes those. Cost: at AWS and
+  Azure a stop needs a laptop or the start key. Source: power.md §6; EC2 "Change instance initiated shutdown
+  behavior" and "Enable stop protection"; Azure "States and billing"; Debian "WakeOnLan".
+- **D-516 A server at home starts with a magic packet from a laptop on its network, and only a real wake proves it.**
+  The laptop knows the network by the gateway's address, and sends also when it cannot tell: a packet on a wrong
+  network wakes nothing. An address that several routers share (VRRP, HSRP) is the same everywhere and tells nothing.
+  Only a Mac sends. No plan without a cable or when the card cannot wake. Why: nothing on the internet can wake a
+  server behind a home router, and the BIOS setting cannot be read, so a promise before the first wake would be a
+  guess. Cost: with no laptop at home nothing starts it; macOS asks once for the Local Network permission. Source:
+  power.md §7; Apple TN3179; RFC 9568; a try on macOS 27.0.1, where a program without that permission saw an empty
+  neighbour table.
+- **D-517 A start key can do two things to one server, and the owner's own sign-in makes it.** AWS: an IAM user whose
+  only policy allows `ec2:StartInstances` and `ec2:StopInstances` on that instance while it carries the tag, to the
+  key itself and not to temporary credentials, and denies everything else. Azure: an app with a custom role of five
+  actions at the VM: its state, its tags, start, deallocate, and the key's own rights. None at Hetzner and
+  DigitalOcean, whose tokens reach every server of a project or an account and can do more; Google Cloud could limit
+  one and comes later. No key where a disk is encrypted under the owner's own KMS key, since a start then needs rights
+  on that key. The old key goes only when the router has the new one, and whatever a failed attempt made is removed
+  again. Why: the key lies in the router day and night, so it must be worth little to a thief: without the Deny it
+  could use what the account opens to all its users, and temporary credentials live for up to 36 hours after their key
+  is gone. `ec2:DescribeInstances` has no limit to one server, and Azure's read of a VM shows its start script, so
+  both are left out. An app of its own per key, because `az` takes one that has the name already, whoever made it.
+  Cost: one user or app in the owner's account; Azure's secret ends after `startKeyAzureYears`; where his sign-in may
+  not make keys there is none, and a laptop starts the server. Source: power.md §8.1; the service authorization
+  reference for EC2; `GetSessionToken`; IAM condition keys; Azure custom roles; azure-cli `role/custom.py`; EBS
+  encryption requirements; Hetzner and DigitalOcean token pages.
+- **D-518 The router keeps a start key sealed, tries it every day, and forgets one that can do more.** AES-256-GCM
+  under the Worker secret `LUNAFOLD_START_KEY_SECRET`, bound to the machine, the server and the key id; no route
+  returns it. The check proves both sides: AWS dry runs of start and stop pass, those of terminate and describe do
+  not, and a start of a server that does not exist shows no wider right than its terminate; Azure lists exactly the
+  five actions at the VM and none at its resource group. Two failed checks in a row, once the key had
+  `startKeySettleMs` to settle, raise `start_key_failed`; a provider that does not answer changes nothing. A key works
+  only for the server it was made for: the router forgets it when the machine is enrolled again and at a recovery, and
+  refuses an order for another server. Removing one from the page takes a step-up. Why: a copy of the Durable Object
+  alone opens nothing, a key that stopped working is known before the day it is needed, a wider key would turn the
+  router into a way to delete servers, and whoever had the router before a recovery may have had its keys. Cost: six
+  calls a day per key at AWS, four of them refused, which the owner sees in CloudTrail, and five at Azure; what a
+  check cannot see is written in power.md §8.4; after a recovery the owner makes the keys again; without the Worker
+  secret there is no key (`409 start_key_unavailable`), and losing that secret means making them again. Source:
+  power.md §8.2 to §8.5; `DryRun` of StartInstances; Azure "Permissions, List For Resource" and "List For Resource
+  Group".
+- **D-519 An order runs once, in its time, or not at all.** The router sends one order at a time for a machine and
+  answers the same order again within `startKeyRetryMs` from the first. A laptop runs no start and no stop after the
+  order's `notAfter`, by its wall clock. The helper acts only in the first `hostAnswerMs` less 2 s, while the runner
+  waits, and never over systemd's shutdown lock; its service has no start limit. An order without an answer leaves the
+  state `unknown`. A stop is sent also to a server that AWS, Google Cloud or Azure calls stopped, and at Azure it
+  always ends in deallocated. Why: two taps must not start a server twice, since AWS bills at least a minute for each
+  start; a computer that sleeps in the middle of a stop would stop the server hours later, under a new session; a
+  power-off after the runner gave up would do the same. A server cut off while it installs a kernel may not start
+  again: up to version 256 systemd lets root pass by the lock, and later versions refuse after the helper has said
+  `off`. With systemd's limit, six requests in ten seconds end the path unit until the next boot. A provider's word
+  can be seconds older than a start it just took, and a VM that is only stopped stays billed. Cost: a server that the
+  owner stopped at the provider within those 15 s needs a second tap; a Stop during an install has to be asked again
+  when it ends, and where the package manager takes no lock (Fedora without rpm's systemd plugin) nobody notices the
+  install; a computer whose clock is wrong refuses good orders. Source: power.md §5.3, §6, §8.3; systemd NEWS 256
+  and 257, "Inhibitor Locks", systemd.unit; EC2 "eventual consistency"; Go `time`, "Monotonic Clocks"; Azure "States
+  and billing".

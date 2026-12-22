@@ -27,7 +27,11 @@ import {
   EVENT_TYPES,
   FREE_PLAN_DEFAULTS,
   MESSAGE_TYPES,
+  POWER_CLASSES,
+  POWER_ERRORS,
+  POWER_PROVIDERS,
   PUSH_HOSTS,
+  classifyPower,
   SCHEMA_BASE,
   TRUST_GROUPS,
   WARNING_CODES,
@@ -349,4 +353,22 @@ describe("agent profiles", () => {
   ])("refuses %s", (_name, change) => {
     expect(validate(JSON.parse(JSON.stringify({ ...example, ...change })))).toBe(false);
   });
+});
+
+// power.md §2 and §3: the tables equal the normative examples; app/internal/contract TestPowerTables checks Go.
+describe("power tables", () => {
+  it("POWER_PROVIDERS, POWER_ERRORS and POWER_CLASSES equal the examples and the schema", () => {
+    expect(POWER_PROVIDERS).toEqual(readJson(join(examplesDir, "power", "PowerProviders.json")));
+    const { aws, azure } = readJson(join(examplesDir, "power", "PowerErrors.json"));
+    expect(POWER_ERRORS).toEqual({ aws, azure });
+    const power = schemaFiles.find((f) => f.stem === "power")!.schema;
+    expect([...POWER_CLASSES]).toEqual(power.$defs.PowerClass.enum);
+  });
+  it.each([
+    ["aws", "UnauthorizedOperation You are not authorized to perform this operation.", "not_allowed"],
+    ["aws", "InsufficientInstanceCapacity", "no_capacity"],
+    ["azure", "OperationNotAllowed Operation 'start' is not allowed on VM 'x' since another\n operation is in progress.", "busy"],
+    ["azure", "invalid_client AADSTS7000215: Invalid client secret provided.", "not_signed_in"],
+    ["azure", "SomethingNew", "failed"],
+  ] as const)("%s: %s", (provider, text, cls) => expect(classifyPower(provider, text)).toBe(cls));
 });

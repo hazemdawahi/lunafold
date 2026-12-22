@@ -1,0 +1,8 @@
+{
+  "provider": "azure",
+  "id": "/subscriptions/11111111-2222-4333-8444-555555555555/resourceGroups/Build_Farm(eu)/providers/Microsoft.Compute/virtualMachines/build-box",
+  "comesBack": true,
+  "size": "Standard_NC4as_T4_v3",
+  "localDisks": "yes",
+  "at": 1797431405000
+}

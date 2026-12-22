@@ -1,0 +1,9 @@
+{
+  "provider": "azure",
+  "id": "/subscriptions/11111111-2222-4333-8444-555555555555/resourceGroups/build/providers/Microsoft.Compute/virtualMachines/build-box",
+  "systemDiskLocal": true,
+  "comesBack": true,
+  "size": "Standard_D4s_v5",
+  "localDisks": "no",
+  "at": 1797431405000
+}

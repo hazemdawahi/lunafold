@@ -1,0 +1,254 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/power.json",
+  "title": "Lunafold power records: hosts, plans, results, provider tables, start keys (power.md)",
+  "anyOf": [
+    { "$ref": "#/$defs/HostFacts" },
+    { "$ref": "#/$defs/PowerPlan" },
+    { "$ref": "#/$defs/PowerResult" },
+    { "$ref": "#/$defs/PowerProviders" },
+    { "$ref": "#/$defs/PowerErrors" },
+    { "$ref": "#/$defs/StartKeyRequest" },
+    { "$ref": "#/$defs/StartKeyStatus" }
+  ],
+  "$defs": {
+    "HostProvider": { "enum": ["aws", "gcp", "azure", "hetzner", "digitalocean", "home", "other"] },
+    "LocalDisks": { "description": "disks that a stop erases (power.md §1.2)", "enum": ["yes", "no", "unknown"] },
+    "WakeSetting": { "description": "the card's setting for the magic packet; no: the card cannot (power.md §1.4)", "enum": ["on", "off", "no", "unknown"] },
+    "InsideRule": { "description": "a power-off from inside the host; checked: power.md §6.1 decides per host", "enum": ["never", "checked"] },
+    "PowerAction": { "enum": ["read", "start", "stop"] },
+    "ServerState": {
+      "description": "stopping_billed, stopped_billed: Azure, shut down but not deallocated, so still at full price",
+      "enum": ["running", "starting", "stopping", "stopped", "stopping_billed", "stopped_billed", "gone", "unknown"]
+    },
+    "PowerClass": {
+      "description": "power.md §3; a reader takes a class it does not know as failed",
+      "enum": [
+        "ok", "already", "busy", "not_signed_in", "not_allowed", "not_found", "not_tagged", "no_capacity", "protected",
+        "would_erase", "too_many_rights", "not_adopted", "no_tool", "no_way", "unreachable", "timeout", "failed"
+      ]
+    },
+    "StartKeyState": { "enum": ["none", "checking", "ready", "failed"] },
+
+    "AwsInstanceId": { "type": "string", "pattern": "^i-([0-9a-f]{8}|[0-9a-f]{17})$" },
+    "AwsRegion": { "type": "string", "pattern": "^[a-z]{2,4}(-[a-z]+){1,3}-[0-9]{1,2}$" },
+    "AwsStartKeyRegion": { "description": "the standard regions, whose API is ec2.<region>.amazonaws.com", "type": "string", "pattern": "^(af|ap|ca|eu|il|me|mx|sa|us)-[a-z]+-[0-9]{1,2}$" },
+    "AwsAccount": { "type": "string", "pattern": "^[0-9]{12}$" },
+    "GcpInstance": { "type": "string", "pattern": "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" },
+    "GcpZone": { "type": "string", "pattern": "^[a-z]+-[a-z]+[0-9]+-[a-z0-9]+$" },
+    "GcpProject": { "type": "string", "pattern": "^([a-z0-9][a-z0-9.-]{0,99}:)?[a-z][-a-z0-9]{4,28}[a-z0-9]$" },
+    "AzureVmId": {
+      "type": "string",
+      "pattern": "^/subscriptions/[0-9a-f-]{36}/resourceGroups/[\\p{L}\\p{N}_.()-]{1,90}/providers/Microsoft\\.Compute/virtualMachines/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+    },
+    "NumericServerId": { "description": "Hetzner, DigitalOcean", "type": "string", "pattern": "^[0-9]{1,19}$" },
+    "ServerSize": { "description": "AWS, Google Cloud, Azure: the provider's name for the kind of server, which says whether it has local disks", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "CardName": { "description": "a network interface of Linux", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$" },
+    "Mac": { "type": "string", "pattern": "^([0-9a-f]{2}:){5}[0-9a-f]{2}$" },
+    "Guid": { "type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" },
+
+    "HostCard": {
+      "description": "the network card of a home host's default route (power.md §1.4)",
+      "type": "object",
+      "required": ["name", "mac", "ip", "wired", "wake"],
+      "properties": {
+        "name": { "$ref": "#/$defs/CardName" },
+        "mac": { "$ref": "#/$defs/Mac" },
+        "ip": { "description": "IPv4 with its prefix length", "type": "string", "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$" },
+        "gatewayMac": { "$ref": "#/$defs/Mac" },
+        "wired": { "type": "boolean" },
+        "wake": { "$ref": "#/$defs/WakeSetting" }
+      },
+      "unevaluatedProperties": false
+    },
+    "HostFacts": {
+      "description": "lunafold runner facts (power.md §1); what could not be read is absent",
+      "type": "object",
+      "required": ["provider", "localDisks", "at"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/HostProvider" },
+        "id": {
+          "anyOf": [
+            { "$ref": "#/$defs/AwsInstanceId" }, { "$ref": "#/$defs/GcpInstance" }, { "$ref": "#/$defs/AzureVmId" },
+            { "$ref": "#/$defs/NumericServerId" }
+          ]
+        },
+        "region": { "$ref": "#/$defs/AwsRegion" },
+        "zone": { "$ref": "#/$defs/GcpZone" },
+        "project": { "$ref": "#/$defs/GcpProject" },
+        "account": { "$ref": "#/$defs/AwsAccount" },
+        "spot": { "const": true },
+        "grouped": { "description": "in an Auto Scaling group, a managed instance group or a scale set", "const": true },
+        "systemDiskLocal": { "description": "Azure: an ephemeral OS disk", "const": true },
+        "comesBack": { "description": "Lunafold is there again by itself after the server's next start (power.md §1.5)", "const": true },
+        "size": { "$ref": "#/$defs/ServerSize" },
+        "localDisks": { "$ref": "#/$defs/LocalDisks" },
+        "model": { "description": "maker and model, for home and other", "type": "string", "minLength": 1, "maxLength": 128 },
+        "card": { "$ref": "#/$defs/HostCard" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "if": { "properties": { "provider": { "const": "home" } } },
+      "then": { "required": ["card"] },
+      "else": { "properties": { "card": false } },
+      "unevaluatedProperties": false
+    },
+    "PowerPlan": {
+      "description": "what a laptop has to know to stop and start one machine: which server it is, and what a stop does there (power.md §4)",
+      "type": "object",
+      "required": ["machineId", "provider", "localDisks"],
+      "properties": {
+        "machineId": { "$ref": "common.json#/$defs/DeviceId" },
+        "provider": { "enum": ["aws", "gcp", "azure", "hetzner", "digitalocean", "home"] },
+        "id": { "type": "string" },
+        "region": { "$ref": "#/$defs/AwsRegion" },
+        "zone": { "$ref": "#/$defs/GcpZone" },
+        "project": { "$ref": "#/$defs/GcpProject" },
+        "account": { "$ref": "#/$defs/AwsAccount" },
+        "size": { "$ref": "#/$defs/ServerSize" },
+        "localDisks": { "$ref": "#/$defs/LocalDisks" },
+        "card": { "$ref": "#/$defs/HostCard" }
+      },
+      "oneOf": [
+        {
+          "properties": { "provider": { "const": "aws" }, "id": { "$ref": "#/$defs/AwsInstanceId" }, "zone": false, "project": false, "card": false },
+          "required": ["id", "region", "account"]
+        },
+        {
+          "properties": { "provider": { "const": "gcp" }, "id": { "$ref": "#/$defs/GcpInstance" }, "region": false, "account": false, "card": false },
+          "required": ["id", "zone", "project"]
+        },
+        {
+          "properties": { "provider": { "const": "azure" }, "id": { "$ref": "#/$defs/AzureVmId" }, "region": false, "zone": false, "project": false, "account": false, "card": false },
+          "required": ["id"]
+        },
+        {
+          "properties": { "provider": { "enum": ["hetzner", "digitalocean"] }, "id": { "$ref": "#/$defs/NumericServerId" }, "region": false, "zone": false, "project": false, "account": false, "card": false },
+          "required": ["id"]
+        },
+        {
+          "properties": { "provider": { "const": "home" }, "id": false, "region": false, "zone": false, "project": false, "account": false },
+          "required": ["card"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "PowerError": {
+      "type": "object",
+      "required": ["class", "message"],
+      "properties": {
+        "class": { "$ref": "#/$defs/PowerClass" },
+        "message": { "description": "the provider's own words, without secrets; empty for ok and already", "type": "string", "maxLength": 300 }
+      },
+      "unevaluatedProperties": false
+    },
+    "PowerResult": {
+      "description": "the end of one read, start or stop (power.md §3)",
+      "type": "object",
+      "required": ["machineId", "action", "class", "state", "message", "at"],
+      "properties": {
+        "machineId": { "$ref": "common.json#/$defs/DeviceId" },
+        "action": { "$ref": "#/$defs/PowerAction" },
+        "class": { "$ref": "#/$defs/PowerClass" },
+        "state": { "$ref": "#/$defs/ServerState" },
+        "message": { "description": "the provider's own words, without secrets; empty for ok and already", "type": "string", "maxLength": 300 },
+        "at": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PowerProvider": {
+      "type": "object",
+      "required": ["provider", "name", "tool", "inside", "startKey", "stopped"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/HostProvider" },
+        "name": { "type": "string", "minLength": 1 },
+        "tool": { "description": "the provider's command line tool; empty: none", "type": "string", "pattern": "^[a-z]*$" },
+        "inside": { "$ref": "#/$defs/InsideRule" },
+        "startKey": { "type": "boolean" },
+        "stopped": { "description": "what the owner reads about the bill of a stopped server; empty: nothing to say", "type": "string" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PowerProviders": {
+      "description": "the normative table of power.md §2; POWER_PROVIDERS and PowerProviders equal the example",
+      "type": "object",
+      "required": ["providers", "erases"],
+      "properties": {
+        "providers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/PowerProvider" } },
+        "erases": {
+          "description": "what the owner reads before a stop with localDisks yes or unknown",
+          "type": "object",
+          "required": ["yes", "unknown"],
+          "properties": { "yes": { "type": "string", "minLength": 1 }, "unknown": { "type": "string", "minLength": 1 } },
+          "unevaluatedProperties": false
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "PowerErrorWord": {
+      "type": "object",
+      "required": ["match", "class"],
+      "properties": {
+        "match": { "description": "plain text to look for, in the case given", "type": "string", "minLength": 2 },
+        "class": { "$ref": "#/$defs/PowerClass" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PowerErrors": {
+      "description": "the providers' own words, by provider: the first match gives the class (power.md §3)",
+      "type": "object",
+      "required": ["aws", "gcp", "azure", "hetzner", "digitalocean"],
+      "propertyNames": { "$ref": "#/$defs/HostProvider" },
+      "additionalProperties": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/PowerErrorWord" } }
+    },
+    "StartKeyRequest": {
+      "description": "PUT /v1/devices/{id}/start-key (power.md §8.5)",
+      "type": "object",
+      "required": ["provider", "id", "keyId", "secret"],
+      "properties": {
+        "provider": { "enum": ["aws", "azure"] },
+        "id": { "type": "string" },
+        "region": { "$ref": "#/$defs/AwsStartKeyRegion" },
+        "account": { "$ref": "#/$defs/AwsAccount" },
+        "tenant": { "$ref": "#/$defs/Guid" },
+        "keyId": { "description": "AWS: access key id; Azure: client id", "type": "string" },
+        "secret": { "description": "AWS: secret access key; Azure: client secret", "type": "string" },
+        "endsAt": { "$ref": "common.json#/$defs/TimestampMs" }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "provider": { "const": "aws" }, "id": { "$ref": "#/$defs/AwsInstanceId" }, "tenant": false, "endsAt": false,
+            "keyId": { "pattern": "^AKIA[A-Z0-9]{12,124}$" }, "secret": { "pattern": "^[A-Za-z0-9/+=]{40}$" }
+          },
+          "required": ["region", "account"]
+        },
+        {
+          "properties": {
+            "provider": { "const": "azure" }, "id": { "$ref": "#/$defs/AzureVmId" }, "region": false, "account": false,
+            "keyId": { "$ref": "#/$defs/Guid" }, "secret": { "pattern": "^[!-~]{16,256}$" }
+          },
+          "required": ["tenant", "endsAt"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "StartKeyStatus": {
+      "description": "what a client may know about a start key: never the key or its id (power.md §8.5)",
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state": { "$ref": "#/$defs/StartKeyState" },
+        "provider": { "enum": ["aws", "azure"] },
+        "id": { "anyOf": [ { "$ref": "#/$defs/AwsInstanceId" }, { "$ref": "#/$defs/AzureVmId" } ] },
+        "addedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "checkedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "endsAt": { "description": "Azure: the client secret stops working", "$ref": "common.json#/$defs/TimestampMs" },
+        "error": { "description": "the last failed check", "$ref": "#/$defs/PowerError" }
+      },
+      "if": { "properties": { "state": { "const": "none" } } },
+      "then": { "maxProperties": 1 },
+      "else": { "required": ["provider", "id", "addedAt", "checkedAt"] },
+      "unevaluatedProperties": false
+    }
+  }
+}

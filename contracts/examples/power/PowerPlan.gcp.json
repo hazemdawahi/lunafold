@@ -1,0 +1,9 @@
+{
+  "machineId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "provider": "gcp",
+  "id": "build-box",
+  "zone": "us-central1-a",
+  "project": "example.com:build-farm",
+  "size": "n1-standard-8",
+  "localDisks": "no"
+}

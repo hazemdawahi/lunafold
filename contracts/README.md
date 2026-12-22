@@ -21,6 +21,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | agents.md | `AgentAdapter`, the Claude adapter, TUI hooks and wrapper, tool setup, fake ACP agent | A2, A3 |
 | agent-profiles.md | every agent as data: the profiles, the two levels, sessions and moves of an agent without an adapter of its own, an agent the person adds | A2, A3, B1, B2, C2 |
 | machine.md | machine image, `MachineProvider`, Fly provider, local provider, own machine | C1, A3, B1, C2 |
+| power.md | stopping and starting an own machine: where its host runs, each provider's commands, the helper on the host, Wake-on-LAN, the start key (not switched on yet) | A3, B1 |
 | config.md | laptop config, Keychain, control socket, Worker config, machine env, settings, setup outputs, caps, **all defaults** | all |
 | DECISIONS.md | decisions `D-n`, deviations from DESIGN and PLAN, open questions | all |
 
@@ -81,6 +82,9 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | Path token, PathProfile | `@@LF_…@@` placeholders for device paths; a device's paths (state.md §15, stream.md §7.7). |
 | Path mode | `mirror` or `rewrite`: how the machine lays out paths (machine.md §1.3). |
 | Resume set / lazy set | Session files needed to resume / the rest (state.md §13.3). |
+| Host, HostFacts | The Linux server an own machine's container runs on; what is known about it (power.md §1). |
+| Power plan | What a laptop has to know to stop and start one own machine: which server it is, and what a stop does there (`PowerPlan`, power.md §4). |
+| Start key | A key that can start and stop one server at AWS or Azure and nothing else, sealed in the router (power.md §8). |
 | Caps | Plan-dependent limits in effect (config.md §8). |
 
 ## 4. Naming conventions
@@ -210,6 +214,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST `presence.owner` while a session is open in a terminal: how long the computer and that terminal were idle (push.md
   §4).
 - SHOULD `lunafold claude` PTY wrapper (agents.md §4.5); tray (build-tagged) with status and mode; token rotation.
+- SHOULD the pieces that stop and start an own machine, which nothing calls yet: `runner facts` and `runner helper`, the
+  provider's own tool on a laptop, Wake-on-LAN, making a start key (power.md §1, §5–§8.1).
 - COULD prompt injection into an idle TUI (`inject_prompt`, config.md §3).
 
 ### 6.4 B1 router
@@ -240,6 +246,7 @@ COULD = only if time remains. Every item names the section that defines it; test
   test that decrypts every byte that goes out (push.md §1–§3, §5–§7, §9).
 - SHOULD `lock.changed`, `POST /v1/admin/rotate-token`, share target route, checkpoints to the bucket, DO storage
   warnings (files-api.md §3.2).
+- SHOULD the start key of a server at AWS or Azure: sealed, checked every day, its three routes (power.md §8.2–§8.5).
 - COULD `image` prompt blocks with `lunafold-blob:` URIs (modes.md §7).
 
 ### 6.5 B2 web page
@@ -316,8 +323,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 
 ### 6.9 Integration step
 
-- MUST conformance: every example validates against its schema in Go and TypeScript; the PathRules and EncVectors
-  examples match both languages' constants and functions.
+- MUST conformance: every example validates against its schema in Go and TypeScript; the PathRules, EncVectors,
+  PowerProviders and PowerErrors examples match both languages' constants and functions.
 - MUST E2E harness: router under `wrangler dev`, a laptop instance and a runner instance with different HOME and space
   paths (`rewrite`), the fake ACP agent, the local provider (machine.md §5; DESIGN §14).
 - MUST the demo loop above, plus a phone edit over WebDAV landing on both devices.

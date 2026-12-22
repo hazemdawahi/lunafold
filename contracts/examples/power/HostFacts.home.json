@@ -1,0 +1,15 @@
+{
+  "provider": "home",
+  "comesBack": true,
+  "localDisks": "no",
+  "model": "ASUS System Product Name",
+  "card": {
+    "name": "enp5s0",
+    "mac": "a8:a1:59:12:34:56",
+    "ip": "192.168.1.20/24",
+    "gatewayMac": "3c:84:6a:65:43:21",
+    "wired": true,
+    "wake": "on"
+  },
+  "at": 1797431405000
+}

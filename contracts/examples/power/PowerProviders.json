@@ -1,0 +1,32 @@
+{
+  "providers": [
+    {
+      "provider": "aws", "name": "AWS", "tool": "aws", "inside": "never", "startKey": true,
+      "stopped": "AWS bills no computing time while it is stopped, only its disks and any fixed address. What you reserved stays billed."
+    },
+    {
+      "provider": "gcp", "name": "Google Cloud", "tool": "gcloud", "inside": "checked", "startKey": false,
+      "stopped": "Google Cloud bills no computing time while it is stopped, only its disks and any fixed address. What you reserved stays billed."
+    },
+    {
+      "provider": "azure", "name": "Azure", "tool": "az", "inside": "never", "startKey": true,
+      "stopped": "Azure bills no computing time while it is stopped, only its disks and any fixed address. What you reserved stays billed."
+    },
+    {
+      "provider": "hetzner", "name": "Hetzner", "tool": "hcloud", "inside": "checked", "startKey": false,
+      "stopped": "Hetzner bills this server until you delete it, on or off."
+    },
+    {
+      "provider": "digitalocean", "name": "DigitalOcean", "tool": "doctl", "inside": "checked", "startKey": false,
+      "stopped": "DigitalOcean bills this server until you delete it, on or off."
+    },
+    {
+      "provider": "home", "name": "Home", "tool": "", "inside": "checked", "startKey": false,
+      "stopped": ""
+    }
+  ],
+  "erases": {
+    "yes": "Stopping it erases its local disks.",
+    "unknown": "Stopping it erases its local disks, if it has any."
+  }
+}

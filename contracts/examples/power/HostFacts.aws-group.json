@@ -1,0 +1,12 @@
+{
+  "provider": "aws",
+  "id": "i-0fedcba9876543210",
+  "region": "eu-central-1",
+  "account": "111122223333",
+  "spot": true,
+  "grouped": true,
+  "comesBack": true,
+  "size": "c7i.large",
+  "localDisks": "no",
+  "at": 1797431405000
+}

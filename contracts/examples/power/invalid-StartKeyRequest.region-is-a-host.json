@@ -1,0 +1,8 @@
+{
+  "provider": "aws",
+  "id": "i-0123456789abcdef0",
+  "region": "us-east-1.example.com/",
+  "account": "111122223333",
+  "keyId": "AKIAIOSFODNN7EXAMPLE",
+  "secret": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+}

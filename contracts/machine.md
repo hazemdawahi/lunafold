@@ -638,4 +638,4 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   first, then the container's removal and its three volumes.
 - Router view: always on (§4). `POST /v1/machine/start|stop` → `409 machine_always_on`; resize → `501 not_supported`;
   `machine.state` = `starting` while the connected runner is setting up, `ready` after, else `offline` (modes.md §8);
-  sizes = `[]`.
+  sizes = `[]`. power.md defines the pieces that will stop and start an own machine; nothing uses them yet.

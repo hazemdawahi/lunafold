@@ -48,6 +48,14 @@ var registry = map[string]func() any{
 	"machine/RunnerHealth":               ctor[RunnerHealth](),
 	"machine/LocalProviderResizeRequest": ctor[LocalProviderResizeRequest](),
 
+	"power/HostFacts":       ctor[HostFacts](),
+	"power/PowerPlan":       ctor[PowerPlan](),
+	"power/PowerResult":     ctor[PowerResult](),
+	"power/PowerProviders":  ctor[PowerProviders](),
+	"power/PowerErrors":     ctor[PowerErrors](),
+	"power/StartKeyRequest": ctor[StartKeyRequest](),
+	"power/StartKeyStatus":  ctor[StartKeyStatus](),
+
 	"agents/AgentAuthStatus":     ctor[AgentAuthStatus](),
 	"agents/ToolingManifest":     ctor[ToolingManifest](),
 	"agents/AcpInitializeParams": ctor[AcpInitializeParams](),

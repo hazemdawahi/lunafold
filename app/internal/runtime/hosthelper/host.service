@@ -1,0 +1,13 @@
+# Lunafold's helper on this server (contracts/power.md, section 6): runs /usr/local/sbin/lunafold-host-@NAME@ once for
+# each request.
+[Unit]
+Description=Answer to a request of the Lunafold container @NAME@
+# With a limit, some requests in a row would end the path unit until the next boot.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/lunafold-host-@NAME@
+SyslogIdentifier=lunafold
+# As long as the runner waits: a check that hangs holds up no later request.
+TimeoutSec=@ANSWER_S@

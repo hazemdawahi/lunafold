@@ -1,0 +1,8 @@
+{
+  "provider": "azure",
+  "id": "/subscriptions/11111111-2222-4333-8444-555555555555/resourceGroups/Build_Farm(eu)/providers/Microsoft.Compute/virtualMachines/build-box",
+  "tenant": "66666666-7777-4888-9999-000000000000",
+  "keyId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+  "secret": "example-client-secret-of-an-app",
+  "endsAt": 1828967405000
+}

@@ -53,6 +53,8 @@ import { miscRoutes } from "./routes-misc.ts";
 import { sessionRoutes } from "./routes-sessions.ts";
 import { Sessions, type SessionsHost } from "./sessions/sessions.ts";
 import { SettingsStore } from "./settings.ts";
+import { startKeyRoutes } from "./startkey/routes.ts";
+import { StartKeys } from "./startkey/startkeys.ts";
 import type { ApiCall, ApiReply, BlobWrite, Principal, Result, Uploader } from "./types.ts";
 import { Warnings } from "./warnings.ts";
 import * as ws from "./ws.ts";
@@ -84,6 +86,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly quota: RowQuota;
   readonly maintenance: Maintenance;
   readonly notify: Notify;
+  readonly startKeys: StartKeys;
   private readonly routes: Route[];
   private readonly commitEnv: CommitEnv;
   private statusDirty = false;
@@ -117,7 +120,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.quota = new RowQuota(this.db, this.plan === "free" ? FREE_PLAN_DEFAULTS.doRowsWrittenPerDay : null);
     this.maintenance = new Maintenance(this);
     this.notify = new Notify(this);
-    this.routes = [...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...pushRoutes()];
+    this.startKeys = new StartKeys(this);
+    this.routes = [...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...pushRoutes(), ...startKeyRoutes()];
     this.commitEnv = {
       engine: this.files,
       db: this.db,
@@ -689,6 +693,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     } catch (err) {
       console.error("alarm failed", err);
     }
+    this.waitUntil(this.startKeys.tick(at));
     await this.afterEntry(at);
   }
 
@@ -720,7 +725,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       console.error("flush failed", err);
       this.resetCaches();
     }
-    const times = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at), this.notify.nextDeadline()].filter((t): t is number => t !== null);
+    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at), this.notify.nextDeadline(), this.startKeys.nextDeadline()];
+    const times = deadlines.filter((t): t is number => t !== null);
     if (times.length === 0) return;
     const next = Math.max(Math.min(...times), at + 100);
     if (this.alarmAt !== null && Math.abs(this.alarmAt - next) < 500) return;

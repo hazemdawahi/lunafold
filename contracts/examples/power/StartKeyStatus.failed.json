@@ -1,0 +1,9 @@
+{
+  "state": "failed",
+  "provider": "azure",
+  "id": "/subscriptions/11111111-2222-4333-8444-555555555555/resourceGroups/Build_Farm(eu)/providers/Microsoft.Compute/virtualMachines/build-box",
+  "addedAt": 1797400000000,
+  "checkedAt": 1797431405000,
+  "endsAt": 1828967405000,
+  "error": { "class": "not_signed_in", "message": "AADSTS7000222: The provided client secret keys for app are expired." }
+}

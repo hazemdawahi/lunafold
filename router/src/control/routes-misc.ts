@@ -55,6 +55,7 @@ function deleteDevice(req: Req) {
   app.hub.clearOutbox(d.deviceId);
   onDeviceRevoked(app.sessions, d, at);
   app.files.dropPrincipalState("device", d.deviceId);
+  app.startKeys.remove(d.deviceId, at);
   app.warnings.security("device_revoked", { deviceId: d.deviceId }, at);
   app.sessions.evaluateAll(at);
   app.statusChanged();
@@ -94,6 +95,8 @@ async function enroll(req: Req) {
   const taken = await takeCode(req, code, "enroll");
   const name = typeof taken.data["name"] === "string" ? taken.data["name"] : "machine";
   let device = app.devices.machine();
+  // The machine may be another server now: its old start key would start and stop the old one.
+  if (device !== null) app.startKeys.remove(device.deviceId, at);
   app.db.tx(() => {
     app.db.run("DELETE FROM code WHERE hash = ?", taken.hash);
     if (device === null) device = app.devices.create("machine", name, at, info);

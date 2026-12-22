@@ -91,6 +91,8 @@ const (
 	CodeInputClosed                 ErrorCode = "input_closed"
 	CodeIdempotencyExpired          ErrorCode = "idempotency_expired"
 	CodeUploadBudgetExceeded        ErrorCode = "upload_budget_exceeded"
+	CodeStartKeyUnavailable         ErrorCode = "start_key_unavailable"
+	CodeStartKeyRefused             ErrorCode = "start_key_refused"
 	CodeInvalidMessage              ErrorCode = "invalid_message"
 	CodeNotLeaseHolder              ErrorCode = "not_lease_holder"
 	CodeReplayTooLarge              ErrorCode = "replay_too_large"
@@ -189,6 +191,8 @@ var ErrorCodes = map[ErrorCode]ErrorInfo{
 	CodeInputClosed:                 {409, false},
 	CodeIdempotencyExpired:          {422, false},
 	CodeUploadBudgetExceeded:        {429, false},
+	CodeStartKeyUnavailable:         {409, false},
+	CodeStartKeyRefused:             {422, false},
 	CodeInvalidMessage:              {0, false},
 	CodeNotLeaseHolder:              {0, false},
 	CodeReplayTooLarge:              {0, false},
@@ -231,6 +235,7 @@ const (
 	WarnAppPasswordExposed     WarningCode = "app_password_exposed"
 	WarnStorageOverBudget      WarningCode = "storage_over_budget"
 	WarnCleanupFailing         WarningCode = "cleanup_failing"
+	WarnStartKeyFailed         WarningCode = "start_key_failed"
 )
 
 // WarningCodes lists every warning code in schema order.
@@ -242,7 +247,7 @@ var WarningCodes = []WarningCode{
 	WarnTreesNotPersistent, WarnMachineSetupSlow,
 	WarnLeaseLostEdits, WarnDeleteKept, WarnConflictBranch, WarnAgentAuthFailed, WarnProtectedChangePending, WarnProjectFileSecret,
 	WarnSecurityEvent, WarnUnsafePath, WarnGitdirOutsideSpace, WarnAuthFailuresHigh, WarnAppPasswordExposed,
-	WarnStorageOverBudget, WarnCleanupFailing,
+	WarnStorageOverBudget, WarnCleanupFailing, WarnStartKeyFailed,
 }
 
 // Error is the error type of every seam (architecture.md §5.1): router errors verbatim, local

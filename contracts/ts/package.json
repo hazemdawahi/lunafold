@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "description": "Lunafold protocol v1: wire types and constants, the FilesService and MachineProvider seams, and schema conformance tests",
   "exports": {
     ".": "./src/index.ts",

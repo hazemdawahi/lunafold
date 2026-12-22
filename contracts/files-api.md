@@ -78,6 +78,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/devices`, `POST /v1/devices`, `PATCH /v1/devices/{id}`, `DELETE /v1/devices/{id}`, `POST /v1/devices/{id}/rotate-token` | GET owner, device; POST admin; rotate: that device, or admin for a machine device (never web); PATCH owner; DELETE owner (web: step-up) | 12 |
 | `POST /v1/enrollment-codes` | admin | 12 |
 | `POST /v1/enroll` | code | 12 |
+| `PUT /v1/devices/{id}/start-key`, `GET /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}/start-key` | PUT admin; GET owner, laptop; DELETE owner (web: step-up) | power.md §8.5 |
 | `GET /v1/machine`, `GET /v1/machine/sizes`, `POST /v1/machine/start`, `/stop`, `/resize` | GET owner, device; POST owner | 13 |
 | `POST /v1/bootstrap` | bootstrap | 15 |
 | `POST /v1/setup-codes` | web (step-up); admin only while no passkey exists | 15 |
@@ -154,6 +155,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `invalid_state` | 409 | no | action not allowed in the current state | `{state}` |
 | `open_in_terminal` | 409 | no | session attached to an unwrapped (or non-injecting) terminal | `{deviceId}` |
 | `queue_full` | 409 | no | `promptQueueMax` reached | `{limit}` |
+| `start_key_unavailable` | 409 | no | the router cannot seal a start key: `LUNAFOLD_START_KEY_SECRET` is not set (power.md §8.2) | none |
 | `laptop_not_present` | 409 | yes | bring-back needs a present laptop | — |
 | `state_unavailable` | 409 | yes | session state only on an offline laptop | `{deviceId}` |
 | `machine_not_configured` | 409 | no | no provider set up | — |
@@ -174,6 +176,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `digest_mismatch` | 422 | no | blob bytes do not hash to the name (R2 10037) | `{sha256}` |
 | `never_synced_path` | 422 | no | state.md §10.3 | `{path, pattern}` |
 | `invalid_agent_path` | 422 | no | outside the agent layout (state.md §13.2) | `{path}` |
+| `start_key_refused` | 422 | no | the start key may do more than start and stop its server, or that server is not there; nothing is stored (power.md §8.4) | PowerError |
 | `locked` | 423 | yes | an enforced lock covers the path | `{path, lock: Lock}` |
 | `rate_limited` | 429 | yes | auth.md §10, stream.md §8.8, `locksPerPrincipalMax` | `{retryAfterMs}` |
 | `upload_budget_exceeded` | 429 | no | daily upload budget of the principal used up (§3.3) | `{limitName, limit, resetAt}` |
@@ -223,8 +226,8 @@ answer of the router, the 20th naming the rest of that answer with their `count`
 `agent_auth_failed`, `protected_change_pending` (a protected-path change
 waits for review on a laptop, state.md §10.4), `project_file_contains_secret` (`.mcp.json`, `.git/config` or a
 similar project file holds a credential, state.md §10.3; names only, the file still syncs), `security_event` (router: a passkey, app password, admin
-token or device token was created, approved or rotated, auth.md §11; a browser got a push address, details `{event:
-"push_address_added", pushId}`, push.md §6; or details `{event: "machine_image_mismatch",
+token or device token was created, approved or rotated, or a start key added or removed, auth.md §11; a browser got a
+push address, details `{event: "push_address_added", pushId}`, push.md §6; or details `{event: "machine_image_mismatch",
 expected, actual}`: a runner `hello` reported a `ProviderStatus.image` other than `LUNAFOLD_MACHINE_IMAGE`, config.md
 §4), `unsafe_path` (materialization refused a path,
 state.md §5.4, or a remote change was not written on the device, state.md §8.1; details `{path, rule}`: `rule` says
@@ -240,7 +243,9 @@ SEC-10. Research cloudflare.md found 10 GB and 1 GB for Free on the same page, s
 index checkpoints, failed 3 times in a row; details `{part: "prune"|"gc"|"checkpoints"|"state", failures, since,
 retryAt, error}` with the part that failed (`state`: the router could not store the maintenance's own state), the
 times of the first failure and of the next try and the error text of the last one; it goes when a run works again,
-state.md §7.4, D-336). A device's space sync warnings carry `details.spaceId` (equal warnings of two spaces stay
+state.md §7.4, D-336), `start_key_failed` (router: the key that starts a server with every laptop off no longer
+works; details `{deviceId, class}` with the machine and a `PowerClass`; it goes when a check passes again, power.md
+§8.4). A device's space sync warnings carry `details.spaceId` (equal warnings of two spaces stay
 apart); an agent-state `unsafe_path` carries `details.path`, the device path in tokenized form (state.md §15.1).
 
 ### 3.3 Storage and upload budgets (B1)
@@ -677,10 +682,10 @@ Worker answers `303` to `/#/share?error=no_service_worker` without reading the b
 | `GET /v1/devices` | — | `{ "devices": [Device] }`, revoked devices included (`revokedAt` set) |
 | `POST /v1/devices` | `{ "kind", "name" }` | `201 { "device": Device, "token": "lfd_…" }` (token shown once); `409 already_exists` for `kind: "machine"` while an unrevoked machine device exists (re-token it with `rotate-token` instead) |
 | `PATCH /v1/devices/{id}` | `{ "name"? }` | `200 Device` |
-| `DELETE /v1/devices/{id}` | — | `204`; tokens revoked, socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it) |
+| `DELETE /v1/devices/{id}` | — | `204`; tokens revoked, socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it), its start key forgotten (power.md §8.2) |
 | `POST /v1/devices/{id}/rotate-token` | — | `200 { "token" }`: a pending new token. The old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; a second rotation before that replaces the pending token. Callers: the device itself (the runner rotates its own token, auth.md §11), or an admin token for a machine device (setup's recovery, which then writes the Fly secret `LUNAFOLD_MACHINE_TOKEN`, auth.md §6); never a web session (SEC-3). Router adds status warning `security_event`. |
 | `POST /v1/enrollment-codes` | `{ "kind": "machine", "name" }` | `201 { "code": "lfe_…", "expiresAt" }` |
-| `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64" }` | `201 { "deploymentId", "device": Device, "token" }`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device and revokes its other tokens (one machine device per deployment) |
+| `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64" }` | `201 { "deploymentId", "device": Device, "token" }`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens and forgets its start key (power.md §8.2; one machine device per deployment) |
 
 ## 13. Machine
 
@@ -768,7 +773,7 @@ a valid device, admin or web credential; `503` with the error body when the DO i
 ## 16. Schema names
 
 Every JSON body in this file is a def in `contracts/schema/files-api.json` unless another file is named (`state.json`,
-`stream.json`, `config.json`, `auth.json`, `push.json`; `$id` base `https://schema.lunafold.invalid/v1/`, D-65). TypeScript
+`stream.json`, `config.json`, `auth.json`, `power.json`, `push.json`; `$id` base `https://schema.lunafold.invalid/v1/`, D-65). TypeScript
 (`contracts/ts/src/index.ts`) and Go (`app/internal/contract`) use the same names (Go spells initialisms `ID`, `URL`).
 Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `EmptyObject`; routes that answer only
 `204` or bytes are not listed.
@@ -819,6 +824,7 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `POST /v1/devices/{id}/rotate-token` | — | `TokenResponse` |
 | `POST /v1/enrollment-codes` | `CreateEnrollmentCodeRequest` | `EnrollmentCodeResponse` |
 | `POST /v1/enroll` | `EnrollRequest` | `EnrollResponse` |
+| `PUT`, `GET /v1/devices/{id}/start-key` | `power.json` `StartKeyRequest` (PUT) | `power.json` `StartKeyStatus` |
 | `GET /v1/machine`, `POST /v1/machine/start` | — / `{}` | `MachineStatus` |
 | `GET /v1/machine/sizes` | — | `MachineSizesResponse` |
 | `POST /v1/machine/stop`, `/resize` | `MachineStopRequest`, `MachineResizeRequest` | `MachineStatus` |
@@ -848,4 +854,5 @@ WebSocket messages (stream.md §5, §6) are `stream.json` defs named after their
 `ViewerHelloMsg`, `DeviceWelcomeMsg`, `ViewerWelcomeMsg`); a type both sockets carry with different fields has a
 `Viewer` variant (`SessionEventsViewerMsg`, `SessionEphemeralViewerMsg`); ack results are `<Name>Result`
 (`LeaseRequestResult`). Local control-socket bodies (config.md §3) are `config.json` defs; provider shapes (machine.md)
-are `machine.json` defs; agent shapes (agents.md) are `agents.json` defs.
+are `machine.json` defs; agent shapes (agents.md) are `agents.json` defs; hosts, plans and start keys (power.md) are
+`power.json` defs.

@@ -1,0 +1,97 @@
+# What hcloud 1.72.1 printed on 2026-12-21 for a stand-in of the Hetzner Cloud API on the same computer, with a made-up
+# token and no other network.
+
+== running
+exit 0
+out| {
+out|   "id": 42,
+out|   "name": "gpu-box",
+out|   "status": "running",
+out|   "created": "2026-12-01T00:00:00Z",
+out|   "public_net": {
+out|     "ipv4": {
+out|       "id": 1,
+out|       "ip": "203.0.113.7",
+out|       "blocked": false,
+out|       "dns_ptr": "x"
+out|     },
+out|     "ipv6": {
+out|       "id": 0,
+out|       "ip": "",
+out|       "blocked": false,
+out|       "dns_ptr": []
+out|     },
+out|     "floating_ips": [],
+out|     "firewalls": []
+out|   },
+out|   "private_net": [],
+out|   "server_type": {
+out|     "id": 1,
+out|     "name": "cx22",
+out|     "description": "CX22",
+out|     "category": "",
+out|     "cores": 2,
+out|     "memory": 4,
+out|     "disk": 40,
+out|     "storage_type": "local",
+out|     "cpu_type": "shared",
+out|     "architecture": "x86",
+out|     "included_traffic": 0,
+out|     "prices": [],
+out|     "deprecated": false,
+out|     "deprecation": null,
+out|     "locations": null
+out|   },
+out|   "included_traffic": 1,
+out|   "outgoing_traffic": null,
+out|   "ingoing_traffic": null,
+out|   "backup_window": null,
+out|   "rescue_enabled": false,
+out|   "iso": null,
+out|   "locked": false,
+out|   "image": null,
+out|   "protection": {
+out|     "delete": false,
+out|     "rebuild": false
+out|   },
+out|   "labels": {
+out|     "lunafold": "dev_01"
+out|   },
+out|   "volumes": [],
+out|   "primary_disk_size": 40,
+out|   "placement_group": null,
+out|   "load_balancers": []
+out| }
+
+== no such server
+exit 1
+err| hcloud: Server not found: 42
+
+== still busy
+exit 1
+err| hcloud: server is locked (locked, corr-1)
+
+== no room
+exit 1
+err| hcloud: error during placement (resource_unavailable, corr-1)
+
+== not allowed
+exit 1
+err| hcloud: insufficient permissions (forbidden, corr-1)
+
+== a wrong token
+exit 1
+err| hcloud: the token you are using is invalid (unauthorized, corr-1)
+
+== too many requests
+exit 1
+err| hcloud: limit of 3600 requests per hour reached (rate_limit_exceeded, corr-1)
+
+== no connection
+exit 1
+err| hcloud: Get "http://127.0.0.1:25998/v1/servers/42": dial tcp 127.0.0.1:25998: connect: operation not permitted
+
+== no such sign-in
+exit 1
+err| Warning: active context "nosuch" not found
+err| hcloud: no active context or token (see `hcloud context --help`)

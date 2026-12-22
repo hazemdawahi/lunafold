@@ -1,0 +1,8 @@
+{
+  "machineId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "action": "start",
+  "class": "no_capacity",
+  "state": "stopped",
+  "message": "The zone 'projects/build-farm/zones/us-central1-a' does not have enough resources available to fulfill the request.",
+  "at": 1797431405000
+}

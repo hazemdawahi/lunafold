@@ -1,0 +1,72 @@
+# What doctl 2.20.0 printed on 2026-12-21 for a stand-in of the DigitalOcean API on the same computer, with a made-up
+# token and no other network.
+
+== running
+exit 0
+out| [
+out|   {
+out|     "id": 42,
+out|     "name": "gpu-box",
+out|     "memory": 1024,
+out|     "vcpus": 1,
+out|     "disk": 25,
+out|     "region": {
+out|       "slug": "nyc3",
+out|       "name": "New York 3"
+out|     },
+out|     "image": {
+out|       "id": 1,
+out|       "name": "24.04",
+out|       "distribution": "Ubuntu"
+out|     },
+out|     "size": {},
+out|     "size_slug": "s-1vcpu-1gb",
+out|     "status": "active",
+out|     "networks": {
+out|       "v4": [
+out|         {
+out|           "ip_address": "203.0.113.7",
+out|           "netmask": "255.255.255.0",
+out|           "gateway": "203.0.113.1",
+out|           "type": "public"
+out|         },
+out|         {
+out|           "ip_address": "10.10.0.2",
+out|           "netmask": "255.255.0.0",
+out|           "gateway": "10.10.0.1",
+out|           "type": "private"
+out|         }
+out|       ]
+out|     },
+out|     "created_at": "2026-12-01T00:00:00Z",
+out|     "tags": [
+out|       "web",
+out|       "lunafold:dev_01"
+out|     ],
+out|     "volume_ids": []
+out|   }
+out| ]
+
+== no such server
+exit 1
+out| {"errors":[{"detail":"GET http://127.0.0.1:25999/v2/droplets/42: 404 (request \"4d9d8375-3c56-4925-a3e7-eb137fed17e9\") The resource you were accessing could not be found.","title":"Not Found","reason":"The resource you were accessing could not be found.","status":404,"request_id":"4d9d8375-3c56-4925-a3e7-eb137fed17e9"}]}
+
+== still busy
+exit 1
+out| {"errors":[{"detail":"POST http://127.0.0.1:25999/v2/droplets/42/actions: 422 (request \"4d9d8375-3c56-4925-a3e7-eb137fed17e9\") Droplet already has a pending event.","title":"Unprocessable Entity","reason":"Droplet already has a pending event.","status":422,"request_id":"4d9d8375-3c56-4925-a3e7-eb137fed17e9","next_step":"run doctl compute droplet-action power-on --help"}]}
+
+== not allowed
+exit 1
+out| {"errors":[{"detail":"POST http://127.0.0.1:25999/v2/droplets/42/actions: 403 (request \"4d9d8375-3c56-4925-a3e7-eb137fed17e9\") You are not authorized to perform this operation","title":"Forbidden","reason":"You are not authorized to perform this operation","status":403,"request_id":"4d9d8375-3c56-4925-a3e7-eb137fed17e9","next_step":"run doctl auth list"}]}
+
+== a wrong token
+exit 1
+out| {"errors":[{"detail":"POST http://127.0.0.1:25999/v2/droplets/42/actions: 401 (request \"4d9d8375-3c56-4925-a3e7-eb137fed17e9\") Unable to authenticate you","title":"Unauthorized","reason":"Unable to authenticate you","status":401,"request_id":"4d9d8375-3c56-4925-a3e7-eb137fed17e9","next_step":"run doctl auth login"}]}
+
+== no connection
+exit 1
+out| {"errors":[{"detail":"Post \"http://127.0.0.1:25998/v2/droplets/42/actions\": dial tcp 127.0.0.1:25998: connect: operation not permitted"}]}
+
+== no sign-in
+exit 1
+out| {"errors":[{"detail":"Unable to initialize DigitalOcean API client: access token is required. (hint: run 'doctl auth init')"}]}

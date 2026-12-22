@@ -1,0 +1,75 @@
+# What aws 2.34.21 printed on 2026-12-21 for a stand-in of the EC2 API on the same computer, with a made-up sign-in and
+# no other network.
+
+== running
+exit 0
+out| {
+out|     "state": "running",
+out|     "tags": [
+out|         {
+out|             "Key": "lunafold",
+out|             "Value": "dev_01"
+out|         }
+out|     ],
+out|     "public": "203.0.113.7",
+out|     "private": null
+out| }
+
+== no such server in the answer
+exit 0
+out| null
+
+== no such server
+exit 254
+err|
+err| aws: [ERROR]: An error occurred (InvalidInstanceID.NotFound) when calling the DescribeInstances operation (reached max retries: 0): The instance ID 'i-0123456789abcdef0' does not exist
+
+== still stopping
+exit 254
+err|
+err| aws: [ERROR]: An error occurred (IncorrectInstanceState) when calling the StartInstances operation (reached max retries: 0): The instance 'i-0123456789abcdef0' is not in a state from which it can be started.
+
+== no room
+exit 254
+err|
+err| aws: [ERROR]: An error occurred (InsufficientInstanceCapacity) when calling the StartInstances operation (reached max retries: 0): Insufficient capacity.
+
+== stop protection
+exit 254
+err|
+err| aws: [ERROR]: An error occurred (OperationNotPermitted) when calling the StopInstances operation (reached max retries: 0): The instance 'i-0123456789abcdef0' may not be stopped. Modify its 'disableApiStop' instance attribute and try again.
+
+== a wrong key
+exit 254
+err|
+err| aws: [ERROR]: An error occurred (AuthFailure) when calling the StartInstances operation (reached max retries: 0): AWS was not able to validate the provided access credentials
+
+== an old request
+exit 254
+err|
+err| aws: [ERROR]: An error occurred (RequestExpired) when calling the StartInstances operation (reached max retries: 0): Request has expired.
+
+== not allowed
+exit 254
+err|
+err| aws: [ERROR]: An error occurred (UnauthorizedOperation) when calling the StartInstances operation (reached max retries: 0): You are not authorized to perform this operation. User: arn:aws:iam::111122223333:user/x is not authorized to perform: ec2:StartInstances on resource: arn:aws:ec2:us-east-1:111122223333:instance/i-0123456789abcdef0 because no identity-based policy allows the ec2:StartInstances action.
+
+== no connection
+exit 255
+err|
+err| aws: [ERROR]: Could not connect to the endpoint URL: "http://127.0.0.1:25998/"
+
+== no such sign-in
+exit 255
+err|
+err| aws: [ERROR]: The config profile (nosuch) could not be found
+
+== no sign-in
+exit 253
+err|
+err| aws: [ERROR]: Unable to locate credentials. You can configure credentials by running "aws login".
+
+== a sign-in that ended
+exit 255
+err|
+err| aws: [ERROR]: Error loading SSO Token: Token for s does not exist

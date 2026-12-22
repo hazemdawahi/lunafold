@@ -307,6 +307,23 @@ export const DEFAULTS = {
   doAttachmentMaxBytes: 16384,
   windowsWebdavFileMaxBytes: 50000000,
   localProviderPollMs: 1000,
+  hostFactsTimeoutMs: 2000,
+  powerCommandTimeoutMs: 180000,
+  powerReadTimeoutMs: 30000,
+  powerKillGraceMs: 2000,
+  powerOutputMaxBytes: 1048576,
+  powerMessageMaxChars: 300,
+  powerSignInsMax: 10,
+  hostAnswerMs: 10000,
+  hostBusyLoadHundredths: 50,
+  hostBusyGpuPercent: 5,
+  wakePackets: 3,
+  wakePacketGapMs: 1000,
+  startKeyCallTimeoutMs: 20000,
+  startKeyCheckMs: 86400000,
+  startKeyRetryMs: 15000,
+  startKeySettleMs: 900000,
+  startKeyAzureYears: 1,
   jsonBodyMaxBytes: 1048576,
   sheetInputMaxBytes: 20971520,
   sheetDecompressedMaxBytes: 209715200,
@@ -427,6 +444,7 @@ export const ERROR_CODES = {
   invalid_state: { status: 409, retryable: false },
   open_in_terminal: { status: 409, retryable: false },
   queue_full: { status: 409, retryable: false },
+  start_key_unavailable: { status: 409, retryable: false },
   laptop_not_present: { status: 409, retryable: true },
   state_unavailable: { status: 409, retryable: true },
   machine_not_configured: { status: 409, retryable: false },
@@ -447,6 +465,7 @@ export const ERROR_CODES = {
   digest_mismatch: { status: 422, retryable: false },
   never_synced_path: { status: 422, retryable: false },
   invalid_agent_path: { status: 422, retryable: false },
+  start_key_refused: { status: 422, retryable: false },
   locked: { status: 423, retryable: true },
   rate_limited: { status: 429, retryable: true },
   upload_budget_exceeded: { status: 429, retryable: false },
@@ -514,6 +533,7 @@ export const WARNING_CODES = [
   "app_password_exposed",
   "storage_over_budget",
   "cleanup_failing",
+  "start_key_failed",
 ] as const;
 export type WarningCode = (typeof WARNING_CODES)[number];
 
@@ -1091,6 +1111,12 @@ export interface RunnerHealth {
   /** The home the agents run in (machine.md §1.3, §1.8). */
   agentHome?: string;
 }
+
+// ---------------------------------------------------------------------------------------------
+// power.json
+// ---------------------------------------------------------------------------------------------
+
+export * from "./power.ts";
 
 // ---------------------------------------------------------------------------------------------
 // agents.json

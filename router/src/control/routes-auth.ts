@@ -216,6 +216,7 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
     if (laptop === null) laptop = app.devices.create("laptop", laptopInfo.name, at, { ...laptopInfo, primary: true });
     else app.devices.save({ ...laptop, ...laptopInfo, primary: true });
   });
+  app.startKeys.removeAll(at);
   app.hub.closeAll(4401, "unauthorized");
   const device = app.devices.get(laptop!.deviceId)!;
   const token = await app.auth.issueDeviceToken(device.deviceId, at);

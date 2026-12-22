@@ -1,0 +1,4 @@
+{
+  "providers": [ { "provider": "aws", "name": "AWS", "tool": "aws", "inside": "never", "startKey": true } ],
+  "erases": { "yes": "Stopping it erases its local disks.", "unknown": "Stopping it erases its local disks, if it has any." }
+}

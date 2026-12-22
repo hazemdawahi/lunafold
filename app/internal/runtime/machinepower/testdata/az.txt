@@ -1,0 +1,71 @@
+# What az 2.94.1 printed on 2026-12-21 for a stand-in of Azure Resource Manager on the same computer, with a made-up
+# managed identity and no other network. The stand-in's error texts are those of Azure's documentation.
+
+== running
+exit 0
+out| {
+out|   "private": "10.0.0.4,10.0.0.5",
+out|   "public": "203.0.113.7",
+out|   "state": "VM running",
+out|   "tags": {
+out|     "lunafold": "dev_01m3f0e8y8fyaaajtar921sh8d"
+out|   }
+out| }
+
+== not allowed
+exit 1
+err| ERROR: (AuthorizationFailed) The client 'x' with object id 'o' does not have authorization to perform action 'Microsoft.Compute/virtualMachines/read' over scope '/subscriptions/11111111-2222-4333-8444-555555555555/resourceGroups/Build_Farm(eu)/providers/Microsoft.Compute/virtualMachines/build-box' or the scope is invalid. If access was recently granted, please refresh your credentials.
+err| Code: AuthorizationFailed
+err| Message: The client 'x' with object id 'o' does not have authorization to perform action 'Microsoft.Compute/virtualMachines/read' over scope '/subscriptions/11111111-2222-4333-8444-555555555555/resourceGroups/Build_Farm(eu)/providers/Microsoft.Compute/virtualMachines/build-box' or the scope is invalid. If access was recently granted, please refresh your credentials.
+
+== no such server
+exit 3
+err| ERROR: (ResourceNotFound) The Resource 'Microsoft.Compute/virtualMachines/build-box' under resource group 'Build_Farm(eu)' was not found. For more details please go to https://aka.ms/ARMResourceNotFoundFix
+err| Code: ResourceNotFound
+err| Message: The Resource 'Microsoft.Compute/virtualMachines/build-box' under resource group 'Build_Farm(eu)' was not found. For more details please go to https://aka.ms/ARMResourceNotFoundFix
+
+== a sign-in that ended
+exit 1
+err| ERROR: (ExpiredAuthenticationToken) The access token expiry UTC time is earlier than current UTC time.
+err| Code: ExpiredAuthenticationToken
+err| Message: The access token expiry UTC time is earlier than current UTC time.
+
+== its own trouble
+exit 1
+err| ERROR: (InternalServerError) Encountered internal server error.
+err| Code: InternalServerError
+err| Message: Encountered internal server error.
+
+== still busy
+exit 1
+err| ERROR: (OperationNotAllowed) Operation 'start' is not allowed on VM 'build-box' since another operation is in progress.
+err| Code: OperationNotAllowed
+err| Message: Operation 'start' is not allowed on VM 'build-box' since another operation is in progress.
+
+== a local system disk
+exit 1
+err| ERROR: (OperationNotAllowed) Operation 'deallocate' is not supported for VMs or VM Scale Set instances using an ephemeral OS disk.
+err| Code: OperationNotAllowed
+err| Message: Operation 'deallocate' is not supported for VMs or VM Scale Set instances using an ephemeral OS disk.
+
+== a lock
+exit 1
+err| ERROR: (ScopeLocked) The scope '/subscriptions/s' cannot perform write operation because following scope(s) are locked: '/subscriptions/s'. Please remove the lock and try again.
+err| Code: ScopeLocked
+err| Message: The scope '/subscriptions/s' cannot perform write operation because following scope(s) are locked: '/subscriptions/s'. Please remove the lock and try again.
+
+== a quota
+exit 1
+err| ERROR: (OperationNotAllowed) Operation could not be completed as it results in exceeding approved Total Regional Cores quota. Additional details - Deployment Model: Resource Manager
+err| Code: OperationNotAllowed
+err| Message: Operation could not be completed as it results in exceeding approved Total Regional Cores quota. Additional details - Deployment Model: Resource Manager
+
+== no room
+exit 1
+err| ERROR: (AllocationFailed) Allocation failed. We do not have sufficient capacity for the requested VM size in this region. Read more about improving likelihood of allocation success at https://aka.ms/allocation-guidance
+err| Code: AllocationFailed
+err| Message: Allocation failed. We do not have sufficient capacity for the requested VM size in this region. Read more about improving likelihood of allocation success at https://aka.ms/allocation-guidance
+
+== no sign-in
+exit 1
+err| ERROR: Please run 'az login' to setup account.

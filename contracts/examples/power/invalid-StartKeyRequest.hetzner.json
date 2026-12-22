@@ -1,0 +1,6 @@
+{
+  "provider": "hetzner",
+  "id": "42000001",
+  "keyId": "token",
+  "secret": "example-client-secret-of-an-app"
+}

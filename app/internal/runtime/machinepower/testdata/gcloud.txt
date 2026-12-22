@@ -1,0 +1,107 @@
+# What gcloud 596.0.1 printed on 2026-12-21 for a stand-in of the Compute Engine API on the same computer, with a
+# made-up token and no other network.
+
+== running
+exit 0
+out| {
+out|   "labels": {
+out|     "lunafold": "dev_01m3f0e8y8fyaaajtar921sh8d"
+out|   },
+out|   "networkInterfaces": [
+out|     {
+out|       "accessConfigs": [
+out|         {
+out|           "natIP": "203.0.113.7"
+out|         }
+out|       ],
+out|       "networkIP": "10.0.0.2"
+out|     }
+out|   ],
+out|   "status": "RUNNING"
+out| }
+
+== no such server
+exit 1
+err| ERROR: (gcloud.compute.instances.describe) Could not fetch resource:
+err|  - The resource 'projects/my-project-1/zones/us-central1-a/instances/missing' was not found
+err|
+
+== not allowed
+exit 1
+err| ERROR: (gcloud.compute.instances.describe) Could not fetch resource:
+err|  - Required 'compute.instances.get' permission for 'projects/my-project-1/zones/us-central1-a/instances/forbidden'
+err|
+
+== a wrong token
+exit 1
+err| ERROR: (gcloud.compute.instances.describe) Could not fetch resource:
+err|  - Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.
+err|
+
+== its own trouble
+exit 1
+err| ERROR: (gcloud.compute.instances.describe) Could not fetch resource:
+err|  - The service is currently unavailable.
+err|
+
+== no room
+exit 1
+err| Starting instance(s) nocap...
+err| .....failed.
+err| ERROR: (gcloud.compute.instances.start) ---
+err| code: ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS
+err| message: The zone 'projects/my-project-1/zones/us-central1-a' does not have enough
+err|   resources available to fulfill the request.  '(resource type:compute)'.
+err|
+
+== no GPU
+exit 1
+err| Starting instance(s) gpu...
+err| .....failed.
+err| ERROR: (gcloud.compute.instances.start) ---
+err| code: ZONE_RESOURCE_POOL_EXHAUSTED
+err| message: A n1-standard-8 VM instance with 1 nvidia-tesla-t4 accelerator(s) is currently
+err|   unavailable in the us-central1-a zone. Consider trying your request in the other
+err|   zone(s).
+err|
+
+== a quota
+exit 1
+err| Starting instance(s) quota...
+err| .....failed.
+err| ERROR: (gcloud.compute.instances.start)  - Quota 'NVIDIA_T4_GPUS' exceeded.  Limit: 1.0 in region us-central1.
+err|
+
+== still busy
+exit 1
+err| ERROR: (gcloud.compute.instances.start) HTTPError 400: The resource 'projects/my-project-1/zones/us-central1-a/instances/busy' is not ready
+
+== a Local SSD
+exit 1
+err| ERROR: (gcloud.compute.instances.stop) HTTPError 400: VM has a Local SSD attached but an undefined value for `discard-local-ssd`. If using gcloud, please add `--discard-local-ssd=false` or `--discard-local-ssd=true` to your command.
+
+== no sign-in
+exit 1
+err| WARNING: Could not open the configuration file: [/home/x/configurations/config_nosuch].
+err| ERROR: (gcloud.compute.instances.start) You do not currently have an active account selected.
+err| Please run:
+err|
+err|   $ gcloud auth login
+err|
+err| to obtain new credentials.
+err|
+err| If you have already logged in with a different account, run:
+err|
+err|   $ gcloud config set account ACCOUNT
+err|
+err| to select an already authenticated account to use.
+
+== no connection
+exit 1
+err| ERROR: gcloud crashed (ConnectionError): HTTPSConnectionPool(host='compute.googleapis.com', port=443): Max retries exceeded with url: /compute/v1/projects/my-project-1/zones/us-central1-a/instances/off/start?alt=json (Caused by NameResolutionError("HTTPSConnection(host='compute.googleapis.com', port=443): Failed to resolve 'compute.googleapis.com' ([Errno 8] nodename nor servname provided, or not known)"))
+err|
+err| If you would like to report this issue, please run the following command:
+err|   gcloud feedback
+err|
+err| To check gcloud for common problems, please run the following command:
+err|   gcloud info --run-diagnostics

@@ -1,0 +1,7 @@
+{
+  "aws": [ { "match": "InsufficientInstanceCapacity", "class": "try_again" } ],
+  "gcp": [ { "match": "QUOTA", "class": "no_capacity" } ],
+  "azure": [ { "match": "NotFound", "class": "not_found" } ],
+  "hetzner": [ { "match": "(locked", "class": "busy" } ],
+  "digitalocean": [ { "match": ": 404 (", "class": "not_found" } ]
+}

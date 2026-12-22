@@ -1,0 +1,1 @@
+{ "machineId": "dev_01m3f0e8y8fyaaajtar921sh8d", "provider": "azure", "id": "/subscriptions/11111111-2222-4333-8444-555555555555/resourceGroups/build/providers/Microsoft.Compute/disks/data", "localDisks": "no" }

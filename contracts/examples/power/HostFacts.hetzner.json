@@ -1,0 +1,7 @@
+{
+  "provider": "hetzner",
+  "id": "42000001",
+  "comesBack": true,
+  "localDisks": "no",
+  "at": 1797431405000
+}

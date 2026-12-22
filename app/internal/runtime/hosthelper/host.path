@@ -1,0 +1,10 @@
+# Lunafold's helper on this server (contracts/power.md, section 6): starts lunafold-host-@NAME@.service when the
+# container has put a request into its folder.
+[Unit]
+Description=Requests of the Lunafold container @NAME@ to this server
+
+[Path]
+PathExists=/var/lib/lunafold/@NAME@/control/request
+
+[Install]
+WantedBy=paths.target

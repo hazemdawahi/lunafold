@@ -1,0 +1,7 @@
+{
+  "provider": "hetzner",
+  "id": "42000001",
+  "localDisks": "no",
+  "card": { "name": "eth0", "mac": "96:00:00:12:34:56", "ip": "10.0.0.2/32", "wired": true, "wake": "unknown" },
+  "at": 1797431405000
+}

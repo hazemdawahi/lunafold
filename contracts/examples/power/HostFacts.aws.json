@@ -1,0 +1,10 @@
+{
+  "provider": "aws",
+  "id": "i-0123456789abcdef0",
+  "region": "us-east-1",
+  "account": "111122223333",
+  "comesBack": true,
+  "size": "g4dn.xlarge",
+  "localDisks": "yes",
+  "at": 1797431405000
+}

@@ -1,9 +1,13 @@
 // How pushes are sent (push.md §6): retries on the one alarm, dead and refused addresses, a push service that is down,
-// a crash in the middle, at most pushSendsPerRun requests in one run, and no timer for a ring.
+// a crash in the middle, at most pushSendsPerRun requests in one run, beside the check of a start key, and no timer for
+// a ring.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import awsKey from "../../contracts/examples/power/StartKeyRequest.aws.json";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
+import { setCloudFetch } from "../src/control/startkey/cloud.ts";
 import { HOUR_MS } from "../src/lib/clock.ts";
 import type { Json } from "./helpers/client.ts";
+import { FakeCloud } from "./helpers/cloud.ts";
 import { inApp, MIN, PushBed, type Browser, type Got } from "./helpers/push.ts";
 
 const DELAY = DEFAULTS.notifyDelayMs;
@@ -228,6 +232,53 @@ describe("the alarm", () => {
     // Every browser got each of the three once.
     expect(new Set([...first, ...rest].map((g) => `${g.endpoint} ${g.navigate}`)).size).toBe(3 * DEFAULTS.pushAddressesMax);
     expect(await bed.later(20 * MIN)).toEqual([]);
+  });
+
+  it("carries the daily check of a start key too (power.md §8.4), and neither waits for the other", async () => {
+    const machineId = bed.dep.machine.device.deviceId;
+    const cloud = Object.assign(new FakeCloud(() => bed.clock.t), { machineId, tags: { lunafold: machineId } });
+    setCloudFetch(cloud.fetch);
+    const checkedAt = () => inApp((app) => app.startKeys.view(machineId).checkedAt);
+    const soon = { timeout: 20_000 }; // 40 pushes are encrypted, sent and read, also on a busy machine
+    /** The check and two questions to every browser are due in the same moment, and the alarm comes. */
+    const bothDue = async (): Promise<number> => {
+      await bed.later((await checkedAt())! + DEFAULTS.startKeyCheckMs - DELAY - bed.clock.t);
+      cloud.calls = [];
+      for (let i = 0; i < 2; i++) await (await bed.session()).ask();
+      bed.clock.t += DELAY;
+      const before = bed.push.got.length;
+      await bed.fire();
+      return before;
+    };
+    try {
+      await inApp((app) => app.startKeys.put(machineId, awsKey, bed.clock.t, () => true));
+      while ((await addresses()).length < DEFAULTS.pushAddressesMax) await bed.turnOn(await bed.push.browser("updates.push.services.mozilla.com"));
+      // AWS does not answer: the pushes go out.
+      let answer = () => undefined as void;
+      cloud.gate = new Promise<void>((r) => (answer = r));
+      const before = await bothDue();
+      await expect.poll(() => [bed.push.got.length - before, cloud.calls.length], soon).toEqual([DEFAULTS.pushSendsPerRun, 6]);
+      // Both are requests of one run, and Workers Free allows 50 of them (config.md §9, pushSendsPerRun).
+      expect(DEFAULTS.pushSendsPerRun + cloud.calls.length).toBeLessThanOrEqual(50);
+      expect(await checkedAt()).toBeLessThan(bed.clock.t);
+      cloud.gate = null;
+      answer();
+      await bed.settled();
+      expect(await checkedAt()).toBe(bed.clock.t);
+      // No push service answers: the check is done.
+      await bed.clean();
+      let fail = () => undefined as void;
+      const hangs = new Promise<Response>((_resolve, reject) => (fail = () => reject(new DOMException("timed out", "TimeoutError"))));
+      bed.push.answer = () => hangs;
+      await bothDue();
+      await expect.poll(checkedAt, soon).toBe(bed.clock.t);
+      expect(await inApp((app) => app.startKeys.view(machineId).state)).toBe("ready");
+      fail();
+      await bed.settled();
+    } finally {
+      await inApp((app) => app.startKeys.remove(machineId, bed.clock.t));
+      setCloudFetch(null);
+    }
   });
 
   it("goes on for the sessions when notifications fail, and does not come back at once", async () => {

@@ -120,6 +120,11 @@ export class Auth {
     this.db.run("DELETE FROM cred WHERE hash = ? AND kind = 'admin'", hash);
   }
 
+  /** False once the token was revoked, for a handler that waited on something outside. */
+  hasAdminToken(hash: string): boolean {
+    return this.db.one("SELECT hash FROM cred WHERE hash = ? AND kind = 'admin'", hash) !== null;
+  }
+
   async createWebSession(passkeyId: string, userAgent: string | null, at: number): Promise<{ cookie: string; session: StoredWebSession }> {
     const secret = newSecret("");
     const session: StoredWebSession = {

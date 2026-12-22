@@ -256,6 +256,25 @@ const (
 	HandoverRecentTurns     = 3
 	HandoverResultMaxBytes  = 2000
 	HandoverLineMaxBytes    = 300
+
+	// Added by stopping and starting an own machine (power.md; DECISIONS.md §53, D-513, D-515 to D-519).
+	HostFactsTimeoutMs     = 2000
+	PowerCommandTimeoutMs  = 180000
+	PowerReadTimeoutMs     = 30000
+	PowerKillGraceMs       = 2000
+	PowerOutputMaxBytes    = 1048576
+	PowerMessageMaxChars   = 300
+	PowerSignInsMax        = 10
+	HostAnswerMs           = 10000
+	HostBusyLoadHundredths = 50
+	HostBusyGpuPercent     = 5
+	WakePackets            = 3
+	WakePacketGapMs        = 1000
+	StartKeyCallTimeoutMs  = 20000
+	StartKeyCheckMs        = 86400000
+	StartKeyRetryMs        = 15000
+	StartKeySettleMs       = 900000
+	StartKeyAzureYears     = 1
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -528,6 +547,24 @@ var Defaults = map[string]any{
 	"handoverRecentTurns":     int64(HandoverRecentTurns),
 	"handoverResultMaxBytes":  int64(HandoverResultMaxBytes),
 	"handoverLineMaxBytes":    int64(HandoverLineMaxBytes),
+
+	"hostFactsTimeoutMs":     int64(HostFactsTimeoutMs),
+	"powerCommandTimeoutMs":  int64(PowerCommandTimeoutMs),
+	"powerReadTimeoutMs":     int64(PowerReadTimeoutMs),
+	"powerKillGraceMs":       int64(PowerKillGraceMs),
+	"powerOutputMaxBytes":    int64(PowerOutputMaxBytes),
+	"powerMessageMaxChars":   int64(PowerMessageMaxChars),
+	"powerSignInsMax":        int64(PowerSignInsMax),
+	"hostAnswerMs":           int64(HostAnswerMs),
+	"hostBusyLoadHundredths": int64(HostBusyLoadHundredths),
+	"hostBusyGpuPercent":     int64(HostBusyGpuPercent),
+	"wakePackets":            int64(WakePackets),
+	"wakePacketGapMs":        int64(WakePacketGapMs),
+	"startKeyCallTimeoutMs":  int64(StartKeyCallTimeoutMs),
+	"startKeyCheckMs":        int64(StartKeyCheckMs),
+	"startKeyRetryMs":        int64(StartKeyRetryMs),
+	"startKeySettleMs":       int64(StartKeySettleMs),
+	"startKeyAzureYears":     int64(StartKeyAzureYears),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.
