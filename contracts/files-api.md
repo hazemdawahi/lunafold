@@ -90,6 +90,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/passkeys`, `PATCH /v1/passkeys/{id}`, `DELETE /v1/passkeys/{id}` | GET, PATCH owner; DELETE web (step-up), or the admin token of a recovery (auth.md §6) | 15 |
 | `GET /v1/web-sessions`, `DELETE /v1/web-sessions/{id}` | GET owner; DELETE web (step-up unless the current session) | 15 |
 | `GET /v1/app-passwords`, `POST /v1/app-passwords`, `DELETE /v1/app-passwords/{id}` | owner (web POST: step-up) | 15 |
+| `GET /v1/push`, `PATCH /v1/push`, `POST /v1/push/addresses`, `DELETE /v1/push/addresses/{pushId}`, `POST /v1/push/test` | web (no step-up) | push.md §7 |
 | `GET /v1/ws/device`, `GET /v1/ws/view` | device / web | stream.md §1 |
 
 ## 3. Errors
@@ -220,7 +221,8 @@ answer of the router, the 20th naming the rest of that answer with their `count`
 `agent_auth_failed`, `protected_change_pending` (a protected-path change
 waits for review on a laptop, state.md §10.4), `project_file_contains_secret` (`.mcp.json`, `.git/config` or a
 similar project file holds a credential, state.md §10.3; names only, the file still syncs), `security_event` (router: a passkey, app password, admin
-token or device token was created, approved or rotated, auth.md §11; or details `{event: "machine_image_mismatch",
+token or device token was created, approved or rotated, auth.md §11; a browser got a push address, details `{event:
+"push_address_added", pushId}`, push.md §6; or details `{event: "machine_image_mismatch",
 expected, actual}`: a runner `hello` reported a `ProviderStatus.image` other than `LUNAFOLD_MACHINE_IMAGE`, config.md
 §4), `unsafe_path` (materialization refused a path,
 state.md §5.4, or a remote change was not written on the device, state.md §8.1; details `{path, rule}`: `rule` says
@@ -519,7 +521,9 @@ agent's title.
   this one and every other request and session whose list is trusted now; each device checks its own list against the
   record before any agent starts. No warning follows: the owner knows what he tapped.
 - `GET /v1/session-requests/{requestId}` → `SessionRequest`; `DELETE` (only while `pending`, a request that waits for
-  trust too) → `200` with `cancelled`; otherwise `409 invalid_state`.
+  trust too, or `failed`) → `200` with `cancelled`; otherwise `409 invalid_state`. A `failed` request rings (push.md
+  §1) and stays in `sessions.changed.requests` (stream.md §6) until its owner has closed it this way: the sheet that
+  asked for it can be closed long before it fails.
 
 ### 10.4 Events and event keys
 
@@ -762,7 +766,7 @@ a valid device, admin or web credential; `503` with the error body when the DO i
 ## 16. Schema names
 
 Every JSON body in this file is a def in `contracts/schema/files-api.json` unless another file is named (`state.json`,
-`stream.json`, `config.json`, `auth.json`; `$id` base `https://schema.lunafold.invalid/v1/`, D-65). TypeScript
+`stream.json`, `config.json`, `auth.json`, `push.json`; `$id` base `https://schema.lunafold.invalid/v1/`, D-65). TypeScript
 (`contracts/ts/src/index.ts`) and Go (`app/internal/contract`) use the same names (Go spells initialisms `ID`, `URL`).
 Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `EmptyObject`; routes that answer only
 `204` or bytes are not listed.
@@ -833,6 +837,9 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `GET /v1/web-sessions` | — | `WebSessionsResponse` |
 | `GET /v1/app-passwords` | — | `AppPasswordsResponse` |
 | `POST /v1/app-passwords` | `CreateAppPasswordRequest` | `CreateAppPasswordResponse` |
+| `GET`, `PATCH /v1/push` | `push.json` `UpdatePushRequest` | `push.json` `PushStatus` |
+| `POST /v1/push/addresses` | `push.json` `AddPushAddressRequest` | `push.json` `PushAddress` |
+| `POST /v1/push/test` | `push.json` `PushTestRequest` | `push.json` `PushTestResponse` |
 
 WebSocket messages (stream.md §5, §6) are `stream.json` defs named after their `type` in PascalCase plus `Msg`
 (`lease.request` → `LeaseRequestMsg`). `hello` and `welcome` have one def per socket (`DeviceHelloMsg`,

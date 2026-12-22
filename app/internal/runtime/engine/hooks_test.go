@@ -191,6 +191,58 @@ func TestAskResolvedInTerminalAndLost(t *testing.T) {
 	}
 }
 
+// A hook that is gone takes no answer any more, so its request closes: claude ends its hooks when the owner says no or
+// presses Esc in the terminal. Else the router would go on asking, and ring for a question that is over (push.md §1).
+func TestAskClosesItsRequestWhenTheHookIsGone(t *testing.T) {
+	for name, c := range map[string]struct {
+		hook func() (context.Context, context.CancelFunc)
+		by   contract.ResolvedBy
+	}{
+		"ended by its claude": {func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) }, contract.ResolvedByTerminal},
+		"waited long enough": {func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 200*time.Millisecond)
+		}, contract.ResolvedByRunner},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.tuiLeases(4)
+			if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt"); err != nil {
+				t.Fatal(err)
+			}
+			ctx, end := c.hook()
+			defer end()
+			done := make(chan error, 1)
+			go func() {
+				_, err := h.e.Ask(ctx, sidA, 4, contract.AcpToolCallUpdate(`{"toolCallId":"t1"}`), nil)
+				done <- err
+			}()
+			h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+			if c.by == contract.ResolvedByTerminal {
+				end()
+			}
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("Ask returned an answer nobody gave")
+				}
+			case <-time.After(waitMax):
+				t.Fatal("Ask kept waiting")
+			}
+			req := lastOf[*contract.PermissionRequestedData](t, h, sidA, contract.EventPermissionRequested)
+			res := lastOf[*contract.PermissionResolvedData](t, h, sidA, contract.EventPermissionResolved)
+			if res.RequestID != req.RequestID || res.By != c.by || string(res.Outcome) != `{"outcome":"cancelled"}` {
+				t.Fatalf("resolved %+v, want %s by %s", res, req.RequestID, c.by)
+			}
+			if err := h.e.Resolve(sidA, "t1", "terminal"); !contract.IsCode(err, contract.CodeUnknownRequest) {
+				t.Fatalf("a second end: %v", err)
+			}
+			if n := len(h.eventsOf(sidA, contract.EventPermissionResolved)); n != 1 {
+				t.Fatalf("%d permission.resolved", n)
+			}
+		})
+	}
+}
+
 // A wrapped busy terminal is interrupted on revoke now and released mid_turn; its wrapper then
 // shows lease_lost.
 func TestRevokeWrappedTUI(t *testing.T) {

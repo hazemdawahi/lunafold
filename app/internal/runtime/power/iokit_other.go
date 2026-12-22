@@ -14,3 +14,6 @@ func Start(_ *Hub, _ time.Duration, log *slog.Logger) (Source, error) {
 	}
 	return Source{Name: "none"}, nil
 }
+
+// systemIdle is not known without cgo.
+func systemIdle() (time.Duration, bool) { return 0, false }

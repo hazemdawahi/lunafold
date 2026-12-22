@@ -1,0 +1,10 @@
+{
+  "web_push": 8030,
+  "notification": {
+    "title": "shop on build-box",
+    "body": "Claude asks before it changes a file.",
+    "navigate": "https://lunafold-k3x9q2.sam.workers.dev/#/files/shop/src/secret-plan.ts",
+    "tag": "_EzMPARudZX6s_YCUGEy5qaPkLnDphro",
+    "renotify": true
+  }
+}

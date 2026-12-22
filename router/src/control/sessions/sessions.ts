@@ -5,6 +5,7 @@ import {
   type CanonicalEvent,
   type CanonicalEventInput,
   type ContinuationReason,
+  type ErrorBody,
   type GrantReason,
   type PausedReason,
   type ResumeFrom,
@@ -27,6 +28,7 @@ import type { Devices, StoredDevice } from "../devices.ts";
 import { AGENT_NS, type FilesEngine } from "../files/engine.ts";
 import type { Hub, OutMsg } from "../hub.ts";
 import type { Machine } from "../machine.ts";
+import type { Notify } from "../notify/notify.ts";
 import { FolderTrustRecords } from "../trust.ts";
 import type { Warnings } from "../warnings.ts";
 import { Events } from "./events.ts";
@@ -39,12 +41,19 @@ export interface SessionsHost {
   readonly machine: Machine;
   readonly files: FilesEngine;
   readonly warnings: Warnings;
+  readonly notify: Notify;
   settings(): Settings;
   statusChanged(): void;
 }
 
-/** `wait` (modes.md §4): the machine is the runner, but the laptop holding a `metadata` session's state uploads it first. */
-export type Desired = { kind: "device"; device: StoredDevice } | { kind: "paused"; reason: PausedReason } | { kind: "wait"; device: StoredDevice };
+/**
+ * `wait` (modes.md §4): the machine is the runner, but the laptop holding a `metadata` session's state uploads it first.
+ * `paused` has the device that would run it and cannot, where that is the reason.
+ */
+export type Desired =
+  | { kind: "device"; device: StoredDevice }
+  | { kind: "paused"; reason: PausedReason; device?: StoredDevice }
+  | { kind: "wait"; device: StoredDevice };
 type Derived = NonNullable<SessionRec["derived"]>;
 
 const BUSY = new Set(["running", "awaiting_permission"]);
@@ -52,7 +61,7 @@ const ERROR_REASONS = new Set(["resume_failed", "session_not_found", "sync_timeo
 const CLOSED_INPUTS_MAX = 500;
 const TURN_PROMPTS_MAX = 8;
 
-const paused = (reason: PausedReason): Desired => ({ kind: "paused", reason });
+const paused = (reason: PausedReason, device?: StoredDevice): Desired => ({ kind: "paused", reason, ...(device === undefined ? {} : { device }) });
 const target = (device: StoredDevice): Desired => ({ kind: "device", device });
 const authMissing = (d: StoredDevice, agent: string) => d.agents.some((a) => a.agent === agent && a.kind === "none");
 
@@ -80,8 +89,8 @@ export class Sessions {
   private dirty = new Set<string>();
   private removed = new Set<string>();
   private allDirty = false;
-  /** The list of requests that wait for folder trust changed since the last flush (`sessions.changed.requests`). */
-  private waitsChanged = false;
+  /** The list of requests that wait for their owner changed since the last flush (`sessions.changed.requests`). */
+  waitsChanged = false;
   /** Live ephemeral batches per session (stream.md §8.1): memory only, lost on hibernation. */
   private ring = new Map<string, { at: number; count: number; msg: OutMsg }[]>();
 
@@ -124,6 +133,7 @@ export class Sessions {
   remove(id: string): void {
     this.store.delete(id);
     this.events.deleteSession(id);
+    this.host.notify.forget(id);
     this.ring.delete(id);
     this.removed.add(id);
     this.dirty.delete(id);
@@ -246,7 +256,7 @@ export class Sessions {
   }
 
   private laptopTarget(l: StoredDevice, s: SessionRec): Desired {
-    return authMissing(l, s.agent) ? paused("agent_auth_missing") : target(l);
+    return authMissing(l, s.agent) ? paused("agent_auth_missing", l) : target(l);
   }
 
   private machineTarget(s: SessionRec, at: number): Desired {
@@ -254,15 +264,15 @@ export class Sessions {
     const device = this.host.devices.machine();
     if (!m.configured() || device === null) return paused("machine_not_configured");
     const state = m.state(at);
-    if (state === "failed") return paused("machine_start_failed");
+    if (state === "failed") return paused("machine_start_failed", device);
     if (state === "offline") return paused("machine_offline");
     if (s.request === null && s.stateSync === "metadata") {
       const holder = this.host.devices.get(s.registeredByDeviceId ?? s.homeLaptopId ?? "");
       if (!this.online(holder, at)) return paused("state_unavailable");
       return { kind: "wait", device };
     }
-    if (m.budgetExceeded(at)) return paused("budget_exceeded");
-    if (authMissing(device, s.agent)) return paused("agent_auth_missing");
+    if (m.budgetExceeded(at)) return paused("budget_exceeded", device);
+    if (authMissing(device, s.agent)) return paused("agent_auth_missing", device);
     return target(device);
   }
 
@@ -347,11 +357,21 @@ export class Sessions {
     };
   }
 
-  /** `sessions.changed.requests` (stream.md §6): every request that waits for folder trust. */
+  /** A web session request could not become a session: it stays in the list until its owner closes it (files-api.md §10.3). */
+  failRequest(s: SessionRec, error: ErrorBody, at: number): void {
+    Object.assign(s.request!, { state: "failed", error, updatedAt: at });
+    this.waitsChanged = true;
+    this.touch(s, at);
+  }
+
+  /**
+   * `sessions.changed.requests` (stream.md §6): every request that waits for folder trust, or that failed and was not
+   * closed since. One that failed before its ring was there (an older router) is no news any more.
+   */
   private waitingRequests(at: number): SessionRequest[] {
     return this.store
       .list()
-      .filter((s) => s.request?.state === "pending" && s.trustWait)
+      .filter((s) => (s.request?.state === "pending" && s.trustWait) || (s.request?.state === "failed" && this.host.notify.isOpen(`error:${s.sessionId}`)))
       .map((s) => this.requestView(s, at));
   }
 
@@ -462,11 +482,13 @@ export class Sessions {
         break;
       }
       case "permission.resolved":
-        s.permissions = s.permissions.filter((p) => p.requestId !== d["requestId"]);
+      case "elicitation.resolved": {
+        const asked = [...s.permissions, ...s.elicitations].find((p) => p.requestId === d["requestId"]);
+        s.permissions = s.permissions.filter((p) => p !== asked);
+        s.elicitations = s.elicitations.filter((p) => p !== asked);
+        if (asked !== undefined) this.host.notify.answeredAfter(s, at - asked.requestedAt);
         break;
-      case "elicitation.resolved":
-        s.elicitations = s.elicitations.filter((p) => p.requestId !== d["requestId"]);
-        break;
+      }
       case "turn.started": {
         const turnId = String(d["turnId"] ?? "");
         const promptId = typeof d["promptId"] === "string" ? d["promptId"] : null;
@@ -482,9 +504,11 @@ export class Sessions {
             for (const k of keys.slice(0, Math.max(0, keys.length - TURN_PROMPTS_MAX))) delete s.turnPrompts[k];
           }
         }
+        this.host.notify.replyStarted(s, e);
         break;
       }
       case "turn.ended": {
+        this.host.notify.replyEnded(s, e, at);
         const turnId = String(d["turnId"] ?? "");
         if (s.currentTurn?.turnId === turnId) s.currentTurn = null;
         const err = d["error"] as { code?: unknown } | null | undefined;
@@ -753,8 +777,10 @@ export class Sessions {
       };
       s.lostEpochs = [...s.lostEpochs, l.epoch].slice(-20);
       s.currentTurn = null;
+      if (lost === "expired") this.host.notify.cut(holder, at + DEFAULTS.notifyDelayMs, at);
     } else if (s.queue.some((q) => q.state === "delivering" && q.deliveredEpoch === l.epoch)) {
       s.pendingContinuation = { needed: true, reason, turnState: "unknown", turnId: null, cutAt: at, fromDeviceId: holder };
+      if (lost === "expired") this.host.notify.cut(holder, at + DEFAULTS.notifyDelayMs, at);
     }
     this.closeInputs(s);
     this.requeueDelivering(s, holder);
@@ -1026,6 +1052,7 @@ export class Sessions {
         changedAny = true;
       }
       if (!changed && !this.dirty.has(id)) continue;
+      this.host.notify.session(s, d, at);
       if (s.request !== null) continue;
       summaries.push(summaryOf(s));
       this.host.hub.toSessionViewers(id, { type: "session.changed", session: this.detail(s) });

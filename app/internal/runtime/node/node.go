@@ -157,6 +157,8 @@ type Config struct {
 	AcceptWelcome func(w contract.DeviceWelcomeMsg) bool
 	// OnSettings runs after welcome and settings.changed with the new settings.
 	OnSettings func(s contract.Settings, c contract.Caps)
+	// OwnerIdle is engine.Deps.OwnerIdle; nil on machines.
+	OwnerIdle func(pids []int64) (time.Duration, bool)
 	// Warnings (device.status) and AgentWarnings (agent auth status) of this device; nil: none.
 	Warnings      func() []contract.Warning
 	AgentWarnings func() []contract.WarningCode
@@ -276,7 +278,7 @@ func New(cfg Config) (*Node, error) {
 		Events: n.Events, Syncer: n.Syncer, Agent: n.Agent, Adapter: n.Adapter, Clock: cfg.Clock, Logger: cfg.Logger.With("component", "engine"),
 		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, SpaceCheck: cfg.SpaceCheck,
 		RemoteModes: cfg.RemoteModes, Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
-		Sessions: n.API.ListSessions, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing})
+		Sessions: n.API.ListSessions, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
 	n.WS.OnState(func(s contract.ConnState) {
 		if s != contract.ConnReady {

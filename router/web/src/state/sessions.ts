@@ -101,9 +101,9 @@ export function sessionTitle(s: Pick<SessionSummary, "title" | "cwd" | "sessionI
   return s.cwd ? `Session in ${s.cwd}` : `Session ${s.sessionId.slice(0, 8)}`;
 }
 
-/** A session that waits for the owner: a question of its agent, or its folder's trust (D-348). */
-export function needsOwner(s: Pick<SessionSummary, "pendingInputs" | "pausedReason">): boolean {
-  return s.pendingInputs > 0 || s.pausedReason === "trust_needed";
+/** A session that waits for the owner: a question of its agent, here or in its terminal, or its folder's trust (D-348). */
+export function needsOwner(s: Pick<SessionSummary, "pendingInputs" | "pausedReason" | "terminalAsk">): boolean {
+  return s.pendingInputs > 0 || s.terminalAsk !== undefined || s.pausedReason === "trust_needed";
 }
 
 /** The paused reasons an owner retry clears (modes.md §3.3); the router answers any other `409 invalid_state`. */

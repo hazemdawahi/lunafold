@@ -290,6 +290,72 @@ describe("liveness", () => {
   });
 });
 
+describe("viewer.screen (push.md §4)", () => {
+  const SID = "5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73";
+  const said = (s: FakeSocket) => s.framesOf("viewer.screen").map((f) => [f.sessionId, f.visible, f.touchedAgoMs]);
+  /** Time passes on a connection that lives. */
+  const pass = (t: T, seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      t.timers.advance(1000);
+      t.socket().receive({ v: 1, type: "pong" });
+    }
+  };
+
+  it("goes out after every welcome, with the age of the touch and without an id", () => {
+    const t = setup();
+    t.client.start();
+    t.client.setScreen({ sessionId: SID, visible: true, touchedAt: t.timers.now - 1500.4 });
+    t.socket().open();
+    expect(said(t.socket())).toEqual([]);
+    const s = connect(t);
+    expect(s.lastOf("viewer.screen")).toEqual({ v: 1, type: "viewer.screen", ts: t.timers.now, sessionId: SID, visible: true, touchedAgoMs: 1500 });
+    pass(t, 4);
+    s.serverClose(CLOSE_CODES.going_away);
+    const waited = waitDelay(t);
+    t.timers.advance(waited);
+    expect(said(connect(t))).toEqual([[SID, true, 5500 + waited]]);
+  });
+
+  it("tells another session and another visibility at once", () => {
+    const t = setup();
+    t.client.start();
+    const s = connect(t);
+    const touchedAt = t.timers.now;
+    t.client.setScreen({ sessionId: null, visible: true, touchedAt });
+    t.client.setScreen({ sessionId: SID, visible: true, touchedAt });
+    pass(t, 2);
+    t.client.setScreen({ sessionId: SID, visible: false, touchedAt });
+    // Nothing new is not said again.
+    t.client.setScreen({ sessionId: SID, visible: false, touchedAt });
+    pass(t, 60);
+    expect(said(s)).toEqual([
+      [null, true, 0],
+      [SID, true, 0],
+      [SID, false, 2000],
+    ]);
+  });
+
+  it("tells touches at most once per viewerScreenIntervalMs, the last one of that time at its end", () => {
+    const t = setup();
+    t.client.start();
+    const s = connect(t);
+    const touch = () => t.client.setScreen({ sessionId: SID, visible: true, touchedAt: t.timers.now });
+    touch();
+    for (let i = 0; i < 12; i++) {
+      pass(t, 1);
+      touch();
+    }
+    expect(said(s)).toEqual([[SID, true, 0]]);
+    pass(t, D.viewerScreenIntervalMs / 1000 - 12);
+    // The touch was 18 s ago: a late message does not make it look like a new one.
+    expect(said(s)).toEqual([[SID, true, 0], [SID, true, D.viewerScreenIntervalMs - 12_000]]);
+    // Nothing more without a touch; the next one after a pause goes out at once.
+    pass(t, 60);
+    touch();
+    expect(said(s).slice(2)).toEqual([[SID, true, 0]]);
+  });
+});
+
 describe("close codes", () => {
   it("4401 signs out without reconnecting", () => {
     const t = setup();

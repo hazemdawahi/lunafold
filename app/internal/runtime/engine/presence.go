@@ -53,7 +53,7 @@ func (e *Engine) setOnline(on bool) {
 // reason is system_sleep, shutdown or user.
 func (e *Engine) Sleep(cont contract.ContinuationReason, reason string, budget time.Duration) {
 	e.mu.Lock()
-	e.awake = false
+	e.awake, e.ownerHere = false, false // the router forgets the owner with presence.sleeping (owner.go)
 	e.mu.Unlock()
 	// presence.sleeping is written before any frame of the releases and takes no in-flight slot: the
 	// network can be gone a moment after the signal, and the router's sleep deadline needs only this
@@ -181,6 +181,8 @@ func (e *Engine) OnWelcome(_ context.Context, w contract.DeviceWelcomeMsg) {
 	}()
 	e.kickRegistrations()
 	e.kickStatus()
+	e.ownerForgotten()
+	e.LookForOwner()
 	e.offerSwitchesLater()
 }
 

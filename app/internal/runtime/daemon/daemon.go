@@ -152,11 +152,13 @@ func (d *Daemon) build() error {
 	}
 	// The power source starts before the stack: it decides sleep_events and the sleep budget
 	// (D-184, D-186). An event before the engine subscribed delays nothing. Under test hooks only
-	// POST /v1/test/power moves the test laptop, never the real computer's sleep, and the laptop
-	// claims sleep_events as a Mac does.
+	// POST /v1/test/power moves the test laptop, never the real computer's sleep or its keyboard, and
+	// the laptop claims sleep_events as a Mac does.
 	d.Hub = power.NewHub(clock)
 	timing, announces := o.Timing, o.TestHooks
+	var ownerIdle func(pids []int64) (time.Duration, bool)
 	if o.StartPower != nil && !o.TestHooks {
+		ownerIdle = power.OwnerIdle
 		src, err := o.StartPower(d.Hub, d.sleepBudget(), d.log.With("component", "power"))
 		if err != nil {
 			d.log.Warn("power events unavailable", "error", err.Error())
@@ -177,7 +179,7 @@ func (d *Daemon) build() error {
 		StateDir: o.Paths.StateDir, AgentLogDir: filepath.Join(o.Paths.LogDir, "agents"), Executable: exe, ConfigDir: cfgDir,
 		Profile: d.profile(), Capabilities: caps,
 		Spaces: d.spaces, RemoteModes: config.RemoteModes(c), Overrides: overrides(c), Clock: clock, Logger: d.log,
-		HTTPClient: httpClient, Timing: timing, TuneWS: o.TuneWS})
+		HTTPClient: httpClient, OwnerIdle: ownerIdle, Timing: timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
 	}

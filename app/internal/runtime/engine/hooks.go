@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 
@@ -59,6 +60,7 @@ func (e *Engine) RequestLease(ctx context.Context, sid string, kind contract.Run
 			e.tuiTurns[sid] = false
 		}
 		e.mu.Unlock()
+		e.LookForOwner()
 	}
 	e.kickStatus()
 	return l, nil
@@ -273,6 +275,15 @@ func (e *Engine) Ask(ctx context.Context, sid string, epoch int64, toolCall cont
 	case <-lost:
 		return nil, contract.NewError(contract.CodeNotLeaseHolder, "lease lost while waiting")
 	case <-ctx.Done():
+		// No answer reaches the hook any more: its claude ended it (a "no" or Esc in the terminal does) or it waited
+		// long enough. An open request would go on asking, and ring (push.md §1).
+		if cur, ok := e.d.Leases.Held(sid); ok && cur == epoch {
+			by := contract.ResolvedByTerminal
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				by = contract.ResolvedByRunner
+			}
+			_ = e.Resolve(sid, in.toolCallID, string(by))
+		}
 		return nil, ctx.Err()
 	}
 }

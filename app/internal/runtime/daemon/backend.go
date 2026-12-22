@@ -60,6 +60,10 @@ func (b *backend) Hook(ctx context.Context, event string, input json.RawMessage,
 			b.d.Node.Engine.Wrappers().MatchChild(tuiPID, in.SessionID)
 		}
 	}
+	switch event {
+	case "PermissionRequest", "Notification", "Stop", "StopFailure": // a push can follow in seconds (push.md §1, §2)
+		b.d.Node.Engine.LookForOwner()
+	}
 	if b.d.Node.Hooks == nil {
 		return contract.HookReply{ExitCode: 0}, nil
 	}

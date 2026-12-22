@@ -30,6 +30,7 @@ type Timing struct {
 	ReleaseRetry       time.Duration
 	RegistrationEvery  time.Duration
 	StatusEvery        time.Duration
+	OwnerCheck         time.Duration
 	R6Margin           time.Duration
 }
 
@@ -51,6 +52,7 @@ func (t *Timing) defaults() {
 	set(&t.ReleaseRetry, 1000)
 	set(&t.RegistrationEvery, 30_000)
 	set(&t.StatusEvery, 60_000)
+	set(&t.OwnerCheck, contract.OwnerCheckIntervalMs)
 	set(&t.R6Margin, 2000)
 	if t.ResumeRetries <= 0 {
 		t.ResumeRetries = contract.ResumeRetryCount
@@ -90,6 +92,9 @@ type Deps struct {
 	Settings func() contract.Settings
 	// SetOnline closes or reopens the router socket (dark wake); nil when unsupported.
 	SetOnline func(bool)
+	// OwnerIdle is how long nobody has used this computer or typed in the terminals of pids (power.OwnerIdle); false: not
+	// known. nil (machines, test hooks): the router hears nothing about it.
+	OwnerIdle func(pids []int64) (time.Duration, bool)
 	// Storage fetches image prompt blocks offloaded to blobs (agents.md §2.4); nil: sent as is.
 	Storage contract.Storage
 	// HolderOf names the device that took a session (wrapper lease_lost banner): kind "" when none
@@ -123,6 +128,8 @@ type Engine struct {
 	startedAt time.Time
 	kickReg   chan struct{}
 	kickStat  chan struct{}
+	kickOwn   chan struct{}
+	ownerHere bool // the last presence.owner the router has
 	lastStat  time.Time
 	sentWarn  string // warningsKey of the last device.status sent
 	regSent   map[string]string
@@ -154,7 +161,7 @@ func New(d Deps) *Engine {
 	}
 	e := &Engine{d: d, log: d.Logger, sessions: map[string]*session{}, creating: map[string]bool{}, ctx: context.Background(), awake: true,
 		answered: map[string]bool{}, startedAt: d.Clock.Now(), kickReg: make(chan struct{}, 1), kickStat: make(chan struct{}, 1),
-		regSent: map[string]string{}, tuiTurns: map[string]bool{}, tuiClosed: map[string]int64{}, hookIns: map[string]*hookInput{}}
+		kickOwn: make(chan struct{}, 1), regSent: map[string]string{}, tuiTurns: map[string]bool{}, tuiClosed: map[string]int64{}, hookIns: map[string]*hookInput{}}
 	e.wrappers = newWrappers(e)
 	e.register()
 	d.Leases.Watch(e.onLeaseChange)
@@ -221,6 +228,9 @@ func (e *Engine) Run(ctx context.Context) {
 	wg.Add(2)
 	go func() { defer wg.Done(); e.registrationLoop(ctx) }()
 	go func() { defer wg.Done(); e.statusLoop(ctx) }()
+	if e.d.OwnerIdle != nil {
+		wg.Go(func() { e.ownerLoop(ctx) })
+	}
 	<-ctx.Done()
 	wg.Wait()
 }

@@ -22,7 +22,7 @@ The harness builds `lunafold` (`go build -tags lunafold_wire ./cmd/lunafold`; no
 
 | Variable | Default | Effect |
 |---|---|---|
-| `LUNAFOLD_E2E_PORT_BASE` | 18900 | Ports base+0 to base+29: router 0, router inspector 1, provider 2; the unit test provider 20, a spare router 21/22 |
+| `LUNAFOLD_E2E_PORT_BASE` | 18900 | Ports base+0 to base+29: router 0, router inspector 1, provider 2, push service 3; the unit test provider 20, a spare router 21/22 |
 | `LUNAFOLD_E2E_STATE_DIR` | `e2e/.state` | Run directories and built binaries. Keep it short: the daemon socket path must fit in 103 bytes on macOS |
 | `LUNAFOLD_E2E_BIN_DIR` | — | Use prebuilt `lunafold` and `fake-acp-agent` instead of building them |
 | `LUNAFOLD_E2E_GO_TAGS` | `lunafold_wire` | Build tags for `lunafold` |
@@ -55,6 +55,7 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
 | `src/phone.ts` | The owner's phone: bootstrap, setup code, passkey registration and sign-in, step-up, app passwords, enrollment codes, and every HTTP route the web page uses (status, devices, mode, machine, sessions, prompts, events, file tree and download) |
 | `src/viewer.ts` | Viewer socket `/v1/ws/view`: cookie and Origin, `lunafold.v1`, hello/welcome, subscriptions, `session.subscribe` replay and live events, 25 s ping |
 | `src/webdav.ts` | WebDAV client: PROPFIND (multistatus parsed with saxes), GET, PUT with `If-Match`/`If-None-Match`/`If`, LOCK, UNLOCK, MOVE, DELETE, MKCOL |
+| `src/push.ts` | The makers' push services and the browsers behind them (push.md §9): checks each push's token, decrypts it and keeps it for `test/push.test.ts` |
 | `src/control.ts` | The laptop daemon's control API over its Unix socket, including `POST /v1/test/power` and `POST /v1/test/network` |
 | `src/device-probe.ts` | A device-socket hello with a device token (checks machine tokens without a runner) |
 | `src/stubs.ts` | Stand-in `claude` and `npm` on the instances' PATH, each call logged |

@@ -164,6 +164,35 @@ func TestTailRecordMapping(t *testing.T) {
 	}
 }
 
+// What only the terminal can answer still reads on a phone that rang for it: the question is the tool's title, the plan
+// its content (agents.md §3.3).
+func TestTailShowsWhatTheTerminalAsks(t *testing.T) {
+	two := map[string]any{"questions": []map[string]any{
+		{"question": "Which database?", "header": "Database", "options": []map[string]any{{"label": "SQLite"}}},
+		{"question": "And which port?"}}}
+	r := tail(t, strings.Join([]string{
+		assistant(t, "a1", "msg_1", 1, nil, toolUse("toolu_q", "AskUserQuestion", two)),
+		assistant(t, "a2", "msg_2", 2, nil, toolUse("toolu_p", "ExitPlanMode", map[string]any{"plan": "1. fix it"})),
+		assistant(t, "a3", "msg_3", 3, nil, toolUse("toolu_n", "AskUserQuestion", map[string]any{"questions": []any{}})),
+		assistant(t, "a4", "msg_4", 4, nil, toolUse("toolu_e", "ExitPlanMode", map[string]any{})),
+	}, ""), contract.TailCheckpoint{})
+	var got []string
+	for _, ev := range r.Events {
+		u := update(t, ev)
+		content, _ := json.Marshal(u["content"])
+		got = append(got, u["title"].(string)+" "+string(content))
+	}
+	want := []string{
+		"Which database? []",
+		`ExitPlanMode [{"content":{"text":"1. fix it","type":"text"},"type":"content"}]`,
+		"AskUserQuestion []",
+		"ExitPlanMode []",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestTailHashShortRead(t *testing.T) {
 	if _, err := TailHash(bytes.NewReader([]byte("abc")), 10); err == nil {
 		t.Fatal("short read accepted")

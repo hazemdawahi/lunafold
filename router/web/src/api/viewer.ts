@@ -9,6 +9,7 @@ import {
   type RouterToViewerMsg,
   type SessionSubscribeResult,
   type Topic,
+  type ViewerScreenMsg,
   type ViewerWelcomeMsg,
 } from "../contract.ts";
 import { backoffDelay } from "../lib/backoff.ts";
@@ -60,6 +61,14 @@ export interface SessionSubscription {
   onError(err: ErrorMsg): void;
 }
 
+/** What the page shows, and when it was last touched (push.md §4). */
+export interface PageScreen {
+  /** The session on the screen, or null. */
+  sessionId: string | null;
+  visible: boolean;
+  touchedAt: number;
+}
+
 export interface ViewerHandlers {
   onMessage(msg: RouterToViewerMsg): void;
   onState(state: ConnState): void;
@@ -91,6 +100,9 @@ export class ViewerClient {
   private watchdogTimer: unknown = null;
   private reconnectTimer: unknown = null;
   private lastRetryAfterMs = 0;
+  private screen: PageScreen | null = null;
+  private screenSentAt = -Infinity;
+  private screenTimer: unknown = null;
 
   constructor(
     private readonly url: string,
@@ -163,6 +175,30 @@ export class ViewerClient {
   resubscribe(sessionId: string): void {
     const sub = this.sessions.get(sessionId);
     if (sub && this.isReady()) this.sendSessionSubscribe(sub);
+  }
+
+  /**
+   * Tells the router what the page shows (push.md §4): another session or visibility at once, a new touch at most once
+   * per viewerScreenIntervalMs, the last one of that time at its end.
+   */
+  setScreen(next: PageScreen): void {
+    const was = this.screen;
+    this.screen = next;
+    if (was?.sessionId !== next.sessionId || was.visible !== next.visible) return this.sendScreen();
+    if (was.touchedAt === next.touchedAt || this.screenTimer !== null) return;
+    const wait = this.screenSentAt + D.viewerScreenIntervalMs - this.env.now();
+    if (wait > 0) this.screenTimer = this.env.setTimeout(() => this.sendScreen(), wait);
+    else this.sendScreen();
+  }
+
+  private sendScreen(): void {
+    this.env.clearTimeout(this.screenTimer);
+    this.screenTimer = null;
+    if (!this.screen || !this.isReady()) return;
+    const { sessionId, visible, touchedAt } = this.screen;
+    this.screenSentAt = this.env.now();
+    const touchedAgoMs = Math.max(0, Math.floor(this.screenSentAt - touchedAt));
+    this.sendRaw(JSON.stringify({ v: PROTOCOL_VERSION, type: "viewer.screen", ts: Math.floor(this.screenSentAt), sessionId, visible, touchedAgoMs } satisfies ViewerScreenMsg));
   }
 
   private isReady(): boolean {
@@ -310,6 +346,7 @@ export class ViewerClient {
     this.welcomed = true;
     this.replaced = 0;
     this.setState({ kind: "open", welcome: msg });
+    this.sendScreen();
     if (this.topics.size) this.request({ type: "subscribe", topics: [...this.topics] }).catch(() => undefined);
     for (const sub of this.sessions.values()) this.sendSessionSubscribe(sub);
   }
@@ -399,8 +436,8 @@ export class ViewerClient {
   }
 
   private clearTimers(): void {
-    for (const t of [this.heartbeatTimer, this.watchdogTimer, this.reconnectTimer]) if (t !== null) this.env.clearTimeout(t);
-    this.heartbeatTimer = this.watchdogTimer = this.reconnectTimer = null;
+    for (const t of [this.heartbeatTimer, this.watchdogTimer, this.reconnectTimer, this.screenTimer]) if (t !== null) this.env.clearTimeout(t);
+    this.heartbeatTimer = this.watchdogTimer = this.reconnectTimer = this.screenTimer = null;
   }
 
   private failPending(err: Error): void {

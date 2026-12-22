@@ -5,6 +5,7 @@ import { withStepUp } from "../../auth/stepUp.ts";
 import { DOT, formatDateTime, oneLine, relativeTime } from "../../lib/format.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { signedOut, toast } from "../../state/app.ts";
+import { signOutPush } from "../../state/push.ts";
 import { confirm } from "../dialogs.tsx";
 import { ActionButton, useAsync } from "../kit.tsx";
 import { Chip } from "../sessions/SessionChip.tsx";
@@ -15,6 +16,7 @@ import { browserLabel } from "./userAgent.ts";
 // Signed-in browsers (auth.md §5, §11): revoking another session needs a step-up; this one signs out.
 
 export async function signOut(): Promise<void> {
+  await signOutPush();
   await authApi.logout().catch(() => undefined);
   signedOut();
 }

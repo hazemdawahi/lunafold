@@ -31,7 +31,7 @@ func hookMatcher(event string) string {
 	case "UserPromptSubmit", "Stop", "Interrupt", "MessageDisplay":
 		return ""
 	case "Notification":
-		return "permission_prompt"
+		return "permission_prompt|elicitation_dialog|elicitation_url_dialog|elicitation_response|elicitation_complete"
 	}
 	return "*"
 }
@@ -342,16 +342,21 @@ func (h *HookInstaller) installedCheck(root *jvalue, fix string) contract.Doctor
 		self = realpathOr(p)
 	}
 	hooks := root.get("hooks")
-	var missing, elsewhere []string
+	var missing, elsewhere, old []string
 	for _, ev := range HookEvents {
-		found, here := false, false
+		found, here, current := false, false, false
 		if arr := hooks.get(ev); arr.isArr() {
 			for _, g := range arr.arr {
+				matcher := ""
+				if m := g.get("matcher"); m != nil {
+					matcher = m.str
+				}
 				if hs := g.get("hooks"); hs.isArr() {
 					for _, hd := range hs.arr {
 						if isLunafoldHandler(hd) && len(hd.get("args").arr) > 1 && hd.get("args").arr[1].str == ev {
 							found = true
 							here = here || self == "" || realpathOr(hd.get("command").str) == self
+							current = current || matcher == hookMatcher(ev)
 						}
 					}
 				}
@@ -362,6 +367,8 @@ func (h *HookInstaller) installedCheck(root *jvalue, fix string) contract.Doctor
 			missing = append(missing, ev)
 		case !here:
 			elsewhere = append(elsewhere, ev)
+		case !current:
+			old = append(old, ev)
 		}
 	}
 	switch {
@@ -370,6 +377,9 @@ func (h *HookInstaller) installedCheck(root *jvalue, fix string) contract.Doctor
 	case len(elsewhere) > 0:
 		return check("claude_hooks_installed", false, "error",
 			"Lunafold hooks point at another lunafold binary for "+strings.Join(elsewhere, ", "), &fix)
+	case len(old) > 0:
+		return check("claude_hooks_installed", false, "error",
+			"Lunafold hooks have the matcher of another version for "+strings.Join(old, ", "), &fix)
 	}
 	return check("claude_hooks_installed", true, "info", "Lunafold hooks are installed", nil)
 }

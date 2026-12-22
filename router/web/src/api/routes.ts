@@ -1,4 +1,5 @@
 import type {
+  AddPushAddressRequest,
   AdminTokenRequest,
   AnswerResponse,
   AppPasswordsResponse,
@@ -39,6 +40,10 @@ import type {
   PromptContentBlock,
   PromptResponse,
   PurgeResponse,
+  PushAddress,
+  PushStatus,
+  PushTestRequest,
+  PushTestResponse,
   RegisterOptionsResponse,
   RegisterVerifyRequest,
   RegisterVerifyResponse,
@@ -56,6 +61,7 @@ import type {
   SizeId,
   SpacesResponse,
   TrustFolderRequest,
+  UpdatePushRequest,
   UpdateSessionRequest,
   WebSessionResponse,
   WebSessionsResponse,
@@ -111,6 +117,17 @@ export const statusApi = {
   confirmGuard: (id: string) => http.post<GuardConfirmResponse>(`/v1/guards/${seg(id)}/confirm`, {}),
   rejectGuard: (id: string) => http.post<GuardRejectResponse>(`/v1/guards/${seg(id)}/reject`, {}),
   spaces: () => http.get<SpacesResponse>("/v1/spaces"),
+};
+
+// Push notifications (push.md §7)
+export const pushApi = {
+  status: () => http.get<PushStatus>("/v1/push"),
+  update: (req: UpdatePushRequest) => http.patch<PushStatus>("/v1/push", req),
+  /** The endpoint is the key: the same address sent again is the same `PushAddress`. */
+  add: (req: AddPushAddressRequest) => http.post<PushAddress>("/v1/push/addresses", req, { retries: 2 }),
+  /** `off` for another browser: it turns itself off at its next opening, and does not come back (push.md §6). */
+  remove: (id: string, off = false) => http.del<void>(`/v1/push/addresses/${seg(id)}`, off ? { off } : undefined),
+  test: (pushId: string) => http.post<PushTestResponse>("/v1/push/test", { pushId } satisfies PushTestRequest),
 };
 
 // Sessions (files-api.md §10)

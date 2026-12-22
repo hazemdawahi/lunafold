@@ -1,0 +1,93 @@
+// What a push says (push.md §5): one of a few fixed sentences with an agent's name and a time, and a title with a
+// project and a machine. Nothing that an agent, a file or a command says gets in here. contracts/schema/push.json
+// lists the same sentences, so another one is a change of the contract.
+import { DEFAULTS } from "../../../../contracts/ts/src/index.ts";
+
+export type RingKind = "permission" | "plan" | "question" | "sign_in" | "trust" | "failed" | "asleep" | "device" | "finished" | "job_ended";
+
+/** What a sentence can name besides its kind. */
+export interface Facts {
+  agent?: string;
+  /** permission: ACP's kind of the tool. */
+  tool?: unknown;
+  /** finished, job_ended: how long it ran, and whether it ended by itself. */
+  ranMs?: number;
+  failed?: boolean;
+  /** asleep: how many replies wait, and what cannot be reached; without `lost` the computer said it falls asleep. */
+  replies?: number;
+  lost?: "computer" | "server";
+}
+
+// Maps, not objects: the keys come from agents, and "constructor" must not find anything.
+const AGENTS = new Map([["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"], ["opencode", "OpenCode"]]);
+const BEFORE = new Map<unknown, string>([
+  ["execute", "before it runs a command"],
+  ["edit", "before it changes a file"],
+  ["delete", "before it changes a file"],
+  ["move", "before it changes a file"],
+  ["fetch", "before it opens a web page"],
+]);
+/** Control, bidi and zero-width characters: they could make a name read as something else. */
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
+function agentName(kind = ""): string {
+  const plain = kind.replace(/[^a-z0-9]/g, "");
+  return AGENTS.get(kind) ?? (plain.length > 1 ? plain[0]!.toUpperCase() + plain.slice(1) : "Agent");
+}
+
+/** `7 min`, `2 h`, `1 h 25 min`. */
+export function duration(ms: number): string {
+  const min = Math.min(Math.max(1, Math.floor(ms / 60_000)), 10_000 * 60 - 1);
+  const h = Math.floor(min / 60);
+  return h === 0 ? `${min} min` : min % 60 === 0 ? `${h} h` : `${h} h ${min % 60} min`;
+}
+
+export function cleanName(name: string): string {
+  return Array.from(name.replace(HIDDEN, "").trim()).slice(0, DEFAULTS.pushNameMaxChars).join("");
+}
+
+/**
+ * The project a session works in: the last part of its folder, or the space's name at its root. A worktree that Claude
+ * Code made is named after a task, so the folder it was made in counts.
+ */
+export function project(spaceName: string, cwd: string): string {
+  return cwd.replace(/(^|\/)\.claude\/worktrees\/.*$/, "").split("/").pop() || spaceName;
+}
+
+/** `<project> on <machine>`, or the machine alone. */
+export function titleOf(machine: string, projectName = ""): string {
+  return [cleanName(projectName), cleanName(machine)].filter((x) => x !== "").join(" on ") || "Lunafold";
+}
+
+export function sentence(kind: RingKind, f: Facts): string {
+  const agent = agentName(f.agent);
+  const n = f.replies ?? 1;
+  switch (kind) {
+    case "permission":
+      return `${agent} asks ${BEFORE.get(f.tool) ?? "for your permission"}.`;
+    case "plan":
+      return `${agent} asks about its plan.`;
+    case "question":
+      return `${agent} asks you a question.`;
+    case "sign_in":
+      return `${agent} needs you to sign in.`;
+    case "trust":
+      return `${agent} waits until you trust this folder.`;
+    case "failed":
+      return `${agent} could not go on.`;
+    case "finished":
+      return `${agent} ${f.failed === true ? "stopped" : "finished"} after ${duration(f.ranMs ?? 0)}.`;
+    case "job_ended":
+      return `A program ${f.failed === true ? "failed" : "ended"} after ${duration(f.ranMs ?? 0)}.`;
+    case "asleep":
+      if (f.lost === undefined) return `The computer fell asleep in the middle of ${n === 1 ? "a reply" : `${n} replies`}.`;
+      return `The ${f.lost} cannot be reached. ${n === 1 ? "A reply waits" : `${n} replies wait`} there.`;
+    case "device":
+      return "This computer asks for your approval.";
+  }
+}
+
+export const TEST_TEXT = { title: "Lunafold", body: "Notifications work on this device." };
+
+/** Closing quotes, brackets and Markdown marks after the question mark do not count (push.md §1). */
+export const ENDS_WITH_QUESTION = /[?？؟][\s"'\p{Pe}\p{Pf}\p{Pi}*_~`]*$/u;

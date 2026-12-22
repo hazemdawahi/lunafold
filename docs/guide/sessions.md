@@ -26,19 +26,20 @@ Tap the machine at the top of the session, then **Move to build-box**, or any ot
 - Nothing moves by itself.
 - A move waits for the agent's current step to end, then syncs and moves. You can also move right away.
 - To keep Claude working with your laptop closed, move the session to a server first, or start it there.
-- If your laptop sleeps with a session on it, the session waits. Your phone offers to continue it on a server, with
-  one tap.
+- If your laptop sleeps, a session on it waits. Your phone offers to continue it on a server, with one tap.
 
 ## Follow it from your phone
 
-Open the web app at your hub's address, sign in with your face, fingerprint or screen lock, and add it to your Home
-Screen.
+Open the web app at your hub's address, and sign in with your face, fingerprint or screen lock.
 
+- [Your phone rings](setup.md#let-your-phone-ring) when a session needs you, and when a reply of more than 5 minutes
+  ends. It also rings a minute after your computer falls asleep in the middle of a reply.
+- It stays silent if you answer within 6 seconds, or touched the session on a screen in the last 2 minutes. For a
+  `claude` you typed in a terminal, it rings once nobody has used that computer for 2 minutes.
 - Send prompts, answer the agent, and allow or deny its tool calls.
 - Claude asks before it edits a file or runs a command, unless you pick another mode.
 - A folder can hold commands of its own, such as hooks. The first session there lists them: tap **Trust with passkey**.
 - While the session is open in a terminal, type there: your phone can't send prompts until you close it.
-- To add another phone, choose **Get a setup link** in the web app's settings, and open that link on the phone.
 
 ## Projects and parallel sessions
 

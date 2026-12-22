@@ -43,7 +43,8 @@ in handoff.md. Timers and limits are config.md §9 names (§10 lists the ones us
   monotonic clock plus the wall clock (§5.5) and use the router's `serverTime` (welcome, pong) for anything they send as
   a timestamp the router compares (ULID times, `lastActivityAt` is always router time). Entry `mtimeMs` more than 24 h in
   the future is clamped to router time at commit.
-- **present** (laptops) = online ∧ awake. A laptop that is not present is **away**.
+- **present** (laptops) = online ∧ awake. A laptop that is not present is **away**. Whether somebody sits at it
+  (`presence.owner`, push.md §4) is something else: it decides about push notifications and never about a runner.
 - The machine is **available** when `machine.state = ready` (§8).
 - Device record fields shown in status: `presence` = `online` \| `sleeping` (online, not awake) \| `offline`; `lastSeenAt`.
 - **Home laptop** of a session = the laptop that most recently held its lease, registered it, or attached a terminal to

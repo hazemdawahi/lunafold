@@ -17,6 +17,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | files-api.md | HTTP API: conventions, route index, error catalog, every route and shape | all |
 | webdav.md | the WebDAV endpoint and the `FilesService` interface | B3, B1 |
 | auth.md | principals, passkeys, codes, tokens, web sessions, bootstrap, app passwords, CSRF, headers, rate limits, rotation, scope matrix | B1, B2, B3, A3, C2 |
+| push.md | push notifications: what rings and when it stays quiet, what a push says, key, addresses, sending, routes | B1, B2, A2, A3 |
 | agents.md | `AgentAdapter`, the Claude adapter, TUI hooks and wrapper, tool setup, fake ACP agent | A2, A3 |
 | machine.md | machine image, `MachineProvider`, Fly provider, local provider, own machine | C1, A3, B1, C2 |
 | config.md | laptop config, Keychain, control socket, Worker config, machine env, settings, setup outputs, caps, **all defaults** | all |
@@ -65,6 +66,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | Handoff | Moving a session between devices: release, then acquire (handoff.md). |
 | ResumeFrom | What the new holder must have synced before resuming (stream.md §7.3). |
 | Continuation | Whether and how to continue a cut turn after a handoff (handoff.md §11). |
+| Ring | One push about one thing that waits or ended, to every browser with an address (push.md §1). |
 | Mode | `auto`, `laptop` or `cloud` (modes.md §1). |
 | Present | A laptop that is online and awake (modes.md §2). |
 | Canonical / ephemeral event | Stored session event with a stable key and `seq` / streaming chunk relayed live only (stream.md §8). |
@@ -94,7 +96,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | `psk_` | passkey | `req_` | new-session request |
 | `wss_` | web session | `wrp_` | terminal wrapper |
 | `cnf_` | guard confirmation | `cer_` | WebAuthn ceremony |
-| `lck_` | lock | | |
+| `lck_` | lock | `psh_` | push address |
 
   Not ULIDs: agent namespaces `agt_<agent>` (`agt_claude`); session ids are the agent's own (Claude: UUID); WebDAV
   lock tokens `urn:uuid:<uuid>`; secrets use the formats of auth.md §1.
@@ -173,6 +175,7 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST hook install/uninstall without clobbering, `HookHandler` (`deps.go`) with `LeaseRequester` and
   `PermissionRelay`, every `UserPromptSubmit` source, one local writer per session (wrapper `stop`,
   `paused(open_in_stale_terminal)`), stale-terminal guard texts (agents.md §4.1–§4.5).
+- MUST what a plain terminal waits for (`terminalAsk`), `scheduled` replies, exact failures (agents.md §3.4, §4.1).
 - MUST fake ACP agent binary with every scripted command; it may reuse `fakes.ACPAgent` (agents.md §6).
 - SHOULD tool setup and `machine-setup.sh` (agents.md §5: linked packages left out, `--ignore-scripts`, as `luna`);
   doctor checks (agents.md §4.6); size warnings.
@@ -202,6 +205,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   `contract.MachineNpmConfigArgs()`, device token sources in order (machine.md §1.2, §1.4); logging rules (machine.md
   §1.8); `LUNAFOLD_ACP_AGENT_COMMAND` for tests (config.md §5); `lunafold setup` (architecture.md §4.2).
 - MUST `LeaseOracle` and `EventSink` (architecture.md §5.6–§5.7); wiring of all seams (architecture.md §5.1).
+- MUST `presence.owner` while a session is open in a terminal: how long the computer and that terminal were idle (push.md
+  §4).
 - SHOULD `lunafold claude` PTY wrapper (agents.md §4.5); tray (build-tagged) with status and mode; token rotation.
 - COULD prompt injection into an idle TUI (`inject_prompt`, config.md §3).
 
@@ -229,6 +234,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   `createProvider` (machine.md §4).
 - MUST sessions, uploads, editor saves, devices, enrollment, machine, settings, status, health routes (files-api.md
   §10–§15); `FilesService` for B3 (webdav.md §12); Free caps and `platform_quota_exceeded` (config.md §8–§9).
+- MUST push notifications: the rules, the key and addresses, sending with retries on the one alarm, the routes, and a
+  test that decrypts every byte that goes out (push.md §1–§3, §5–§7, §9).
 - SHOULD `lock.changed`, `POST /v1/admin/rotate-token`, share target route, checkpoints to the bucket, DO storage
   warnings (files-api.md §3.2).
 - COULD `image` prompt blocks with `lunafold-blob:` URIs (modes.md §7).
@@ -251,6 +258,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   protected-path writes with `allowProtected` (state.md §10.4); guard confirmations with step-up.
 - MUST rendering rules of auth.md §9: inline types, PDF framing, blob URLs, links, bidi and zero-width characters,
   permission and elicitation display; SheetJS 0.20.3 from the CDN tarball, not npm (SEC-19).
+- MUST push notifications: turning them on, the switches, "Send a test", the Home Screen step on an iPhone, the service
+  worker, `viewer.screen`, and showing what rang on opening (push.md §4, §8).
 - SHOULD share target with caps, hold and an explicit confirm (files-api.md §11.4); history, restore, recently
   deleted, purge; devices, passkeys, web sessions and WebDAV lock screens.
 - COULD offline shell, image prompts.

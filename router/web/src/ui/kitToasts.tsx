@@ -24,6 +24,7 @@ export default function SonnerToasts() {
   // The toasts take no taps (pointer-events), as before: a toast over a button must not swallow the tap.
   return createPortal(
     <Toaster
+      containerAriaLabel="Alerts"
       position="bottom-center"
       expand
       visibleToasts={3}

@@ -31,6 +31,7 @@ import type {
   Space,
 } from "../../src/contract.ts";
 import { makePdf, makePng, makeXlsx } from "./content.ts";
+import { createPush, type PushState } from "./push.ts";
 import { MOCK_T0, S_ELICIT, S_ERROR, S_LAPTOP, S_LONG, S_MAIN, S_PAUSED, SETUP_CODE, TEST_CREDENTIAL_ID } from "./ids.ts";
 import { clone, hashContent, NS, NS2 } from "./util.ts";
 
@@ -117,6 +118,7 @@ export interface State {
   log: Array<{ method: string; path: string; query: string; csrf: string | null; body: unknown }>;
   failures: Failure[];
   viewerFrames: Array<Record<string, unknown>>;
+  push: PushState;
 }
 
 export { S_ELICIT, S_ERROR, S_LAPTOP, S_LONG, S_MAIN, S_PAUSED } from "./ids.ts";
@@ -396,5 +398,6 @@ export function createState(opts: { fresh?: boolean } = {}): State {
     log: [],
     failures: [],
     viewerFrames: [],
+    push: createPush(),
   };
 }

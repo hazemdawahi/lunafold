@@ -13,6 +13,7 @@ import type {
   SessionDetail,
   SessionState,
   SessionSummary,
+  TerminalAsk,
   TrustItem,
 } from "../../../../contracts/ts/src/index.ts";
 import type { Db } from "../db.ts";
@@ -118,6 +119,10 @@ export interface SessionRec {
    * one until the owner's tap, a new prompt or another runner ends the wait. Absent in records written before it existed.
    */
   trustWait?: { items: TrustItem[]; device: "laptop" | "machine"; deviceId: string; at: number } | null;
+  /** push.md §4: what waits in the session's terminal and is answered only there, from the holder's last state. */
+  terminalAsk?: TerminalAsk | null;
+  /** push.md §1: when the running reply first started, across a move and an agent that was started again. */
+  replySince?: number | null;
 }
 
 export function newSessionRec(sessionId: string, at: number, init: Partial<SessionRec>): SessionRec {
@@ -237,6 +242,7 @@ export function summaryOf(s: SessionRec): SessionSummary {
   // The picked mode shows until an agent runs in it (D-143).
   const wish = s.agentModeWish ?? null;
   if (wish !== null && wish.agentModeId !== s.agentModeId) summary.wantedAgentModeId = wish.agentModeId;
+  if (s.terminalAsk && d.state === "awaiting_permission") summary.terminalAsk = s.terminalAsk;
   return summary;
 }
 

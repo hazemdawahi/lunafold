@@ -35,6 +35,10 @@ static void lf_allow(long arg) {
 static int lf_display_asleep(void) {
 	return CGDisplayIsAsleep(CGMainDisplayID()) ? 1 : 0;
 }
+
+static double lf_idle_seconds(void) {
+	return CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGAnyInputEventType);
+}
 */
 import "C"
 
@@ -96,6 +100,11 @@ func StartIOKit(h *Hub, budget time.Duration, log *slog.Logger) error {
 		return errors.New("power: IORegisterForSystemPower failed")
 	}
 	return nil
+}
+
+// systemIdle is the time since the last event of a keyboard, a mouse or a trackpad; reading it needs no permission.
+func systemIdle() (time.Duration, bool) {
+	return time.Duration(float64(C.lf_idle_seconds()) * float64(time.Second)), true
 }
 
 //export lunafoldPowerMessage

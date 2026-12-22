@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 export type MoreSection = "settings" | "app-passwords" | "opened" | "devices" | "passkeys" | "web-sessions";
 
 export const MORE_SECTIONS: ReadonlyArray<{ id: MoreSection; href: string; icon: LucideIcon; title: string; meta: string }> = [
-  { id: "settings", href: "#/more/settings", icon: SlidersHorizontal, title: "Settings", meta: "Daily cloud budget, time limits, file history" },
+  { id: "settings", href: "#/more/settings", icon: SlidersHorizontal, title: "Settings", meta: "Notifications, cloud budget, file history" },
   { id: "app-passwords", href: "#/more/app-passwords", icon: KeyRound, title: "Connect a file app", meta: "App passwords for WebDAV" },
   { id: "opened", href: "#/more/opened", icon: SquareArrowOutUpRight, title: "Opened in other apps", meta: "Replace files with your edited versions" },
   { id: "devices", href: "#/more/devices", icon: Laptop, title: "Devices", meta: "Laptops and the cloud machine" },

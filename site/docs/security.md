@@ -35,6 +35,9 @@ A new computer joins only once you approve it on your phone.
 - Your phone asks you to trust a folder's hooks and MCP servers, unless Claude Code already trusts that folder on your
   computer. It asks again when one is new or changed. It compares the commands, not the scripts they start.
 - Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both.
+- A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's
+  maker, such as Apple or Google, delivers it and can't read it.
+- A browser keeps ringing after its sign-in ends. To stop it, remove it in the web app's settings.
 - Any program that runs as you can read your computer's token.
 - There's no outside audit yet. The rules are in [`contracts/auth.md`](https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md).
 
@@ -48,7 +51,7 @@ lunafold devices
 lunafold devices revoke <deviceId>
 ```
 
-For a lost phone, delete its passkey in the web app, under **Passkeys**.
+For a lost phone, delete its passkey in the web app, under **Passkeys**. That ends its notifications too.
 
 Can't sign in anywhere? Run `npx lunafold init --recover`. It asks you to sign in to Cloudflare, then signs out every
 machine, browser and file app. Your files stay.

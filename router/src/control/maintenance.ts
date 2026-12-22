@@ -214,6 +214,7 @@ export class Maintenance {
       app.db.run("DELETE FROM websess WHERE hash = ?", s.hash);
       app.hub.closeViewer(s.session.webSessionId, 4401, "unauthorized");
     }
+    app.notify.prune(at);
     const cutoff = at - app.settings().historyRetentionDays * DAY_MS;
     for (const n of app.files.namespaces()) app.files.log.prune(n.id, cutoff);
     app.db.run("DELETE FROM blob_touch WHERE at < ?", at - DEFAULTS.gcGraceDays * DAY_MS);

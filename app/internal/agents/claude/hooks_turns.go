@@ -99,10 +99,14 @@ func systemMessage(text string) contract.HookReply {
 	}{text})
 }
 
+// scheduledPrompt are the UserPromptSubmit sources of a prompt that a schedule or a loop sent, not the owner (push.md §1).
+var scheduledPrompt = map[string]bool{"loop_wakeup": true, "schedule_wakeup": true, "poll_event": true, "system": true}
+
 // startTurn emits turn.started {source: terminal} and state running (after the reply, in order).
 func (h *HookHandler) startTurn(in *hookInput, epoch int64) {
 	now := h.d.Clock.Now()
 	turnID := contract.NewID("trn_", now)
+	scheduled := scheduledPrompt[in.Source]
 	if s := h.session(in.SessionID, true); s != nil {
 		h.mu.Lock()
 		s.turnID, s.turnEpoch = turnID, epoch
@@ -111,12 +115,27 @@ func (h *HookHandler) startTurn(in *hookInput, epoch int64) {
 	sid := in.SessionID
 	h.enqueue(sid, func(ctx context.Context) {
 		ev, err := contract.NewEvent(contract.TurnStartEventKey(turnID), now.UnixMilli(),
-			contract.TurnStartedData{TurnID: turnID, Source: "terminal"})
+			contract.TurnStartedData{TurnID: turnID, Source: "terminal", Scheduled: scheduled})
 		if err == nil {
 			_, _ = h.d.Events.Canonical(ctx, sid, epoch, []contract.CanonicalEventInput{ev})
 		}
 		h.stateMsg(ctx, sid, epoch, contract.HolderRunning, &turnID)
 	})
+}
+
+// turnGoesOn moves the running turn to the lease granted in its middle, after a sleep took the one before: the router
+// learns that the reply runs again, and takes its end.
+func (h *HookHandler) turnGoesOn(sessionID string, epoch int64) {
+	h.mu.Lock()
+	s := h.sessions[sessionID]
+	runs := s != nil && s.turnID != ""
+	if runs {
+		s.turnEpoch = epoch
+	}
+	h.mu.Unlock()
+	if runs {
+		h.enqueue(sessionID, func(ctx context.Context) { h.sendState(ctx, sessionID, epoch, contract.HolderRunning) })
+	}
 }
 
 // endTurn emits turn.ended and state idle once the transcript is quiet (agents.md §3.4).
@@ -189,26 +208,31 @@ func (h *HookHandler) waitQuiet(ctx context.Context, p string) {
 
 // sendState sends session.state with the current turn.
 func (h *HookHandler) sendState(ctx context.Context, sessionID string, epoch int64, state contract.HolderState) {
-	var turn *string
-	if s := h.session(sessionID, false); s != nil {
-		h.mu.Lock()
-		if s.turnID != "" {
-			t := s.turnID
-			turn = &t
-		}
-		h.mu.Unlock()
+	h.stateMsg(ctx, sessionID, epoch, state, h.turn(sessionID))
+}
+
+// turn is the id of the session's terminal turn, nil when none runs.
+func (h *HookHandler) turn(sessionID string) *string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[sessionID]
+	if s == nil || s.turnID == "" {
+		return nil
 	}
-	h.stateMsg(ctx, sessionID, epoch, state, turn)
+	t := s.turnID
+	return &t
 }
 
 func (h *HookHandler) stateMsg(ctx context.Context, sessionID string, epoch int64, state contract.HolderState, turn *string) {
 	_ = h.d.Events.State(ctx, contract.SessionStateMsg{SessionID: sessionID, Epoch: epoch, State: state, TurnID: turn})
 }
 
-// turnError builds the turn.ended error of StopFailure; authentication failures get
-// agent_auth_failed (CR-18).
+// turnError builds the turn.ended error of StopFailure. Claude Code names the error's type (agents.md §4.1); only for a
+// type this version does not know the words decide. Authentication failures get agent_auth_failed (CR-18): signing in
+// helps with those, and not with a bill.
 func turnError(errRaw, details json.RawMessage) *contract.ErrorBody {
-	msg := rawString(errRaw)
+	typ := rawString(errRaw)
+	msg := typ
 	if msg == "" && len(errRaw) > 0 && string(errRaw) != "null" {
 		var obj struct {
 			Type    string `json:"type"`
@@ -226,14 +250,24 @@ func turnError(errRaw, details json.RawMessage) *contract.ErrorBody {
 	if msg == "" {
 		msg = "the turn failed"
 	}
-	low := strings.ToLower(msg)
+	var auth, busy bool
+	switch typ {
+	case "authentication_failed", "oauth_org_not_allowed", "account_on_hold", "cloud_credential_error":
+		auth = true
+	case "rate_limit", "server_error":
+		busy = true
+	case "billing_error", "invalid_request", "model_not_found", "max_output_tokens", "unknown":
+	default:
+		low := strings.ToLower(msg)
+		auth = strings.Contains(low, "auth") || strings.Contains(low, "401") || strings.Contains(low, "403")
+		busy = strings.Contains(low, "rate") || strings.Contains(low, "overload") || strings.Contains(low, "529") ||
+			strings.Contains(low, "server") || strings.Contains(low, "500")
+	}
 	body := &contract.ErrorBody{Code: contract.CodeInternal, Message: msg}
 	switch {
-	case strings.Contains(low, "auth") || strings.Contains(low, "401") || strings.Contains(low, "403") ||
-		strings.Contains(low, "billing"):
+	case auth:
 		body.Code = contract.CodeAgentAuthFailed
-	case strings.Contains(low, "rate") || strings.Contains(low, "overload") || strings.Contains(low, "529") ||
-		strings.Contains(low, "server") || strings.Contains(low, "500"):
+	case busy:
 		body.Code, body.Retryable = contract.CodeUnavailable, true
 	}
 	return body
@@ -277,9 +311,6 @@ func nonEmptyArray(raw json.RawMessage) bool {
 }
 
 func (h *HookHandler) permissionRequest(ctx context.Context, in *hookInput) contract.HookReply {
-	if in.ToolName == "ExitPlanMode" || in.ToolName == "AskUserQuestion" || h.d.Permissions == nil {
-		return contract.HookReply{}
-	}
 	if !h.managed(ctx, in) {
 		return contract.HookReply{}
 	}
@@ -288,8 +319,19 @@ func (h *HookHandler) permissionRequest(ctx context.Context, in *hookInput) cont
 	if !ok {
 		return contract.HookReply{}
 	}
-	s := h.session(sid, true)
 	id, real := h.toolCallID(in)
+	switch in.ToolName {
+	case "AskUserQuestion":
+		h.askInTerminal(ctx, in, contract.TerminalAskQuestion, id, real)
+		return contract.HookReply{}
+	case "ExitPlanMode":
+		h.askInTerminal(ctx, in, contract.TerminalAskPlan, id, real)
+		return contract.HookReply{}
+	}
+	if h.d.Permissions == nil {
+		return contract.HookReply{}
+	}
+	s := h.session(sid, true)
 	always := nonEmptyArray(in.PermissionSuggestions)
 	askCtx, cancel := context.WithTimeout(ctx, contract.HookPermissionTimeoutS*time.Second)
 	defer cancel()
@@ -304,9 +346,11 @@ func (h *HookHandler) permissionRequest(ctx context.Context, in *hookInput) cont
 	h.enqueue(sid, func(ctx context.Context) {
 		h.sendState(ctx, sid, epoch, contract.HolderAwaitingPermission)
 	})
+	result := "" // no id to look for: another tool's result says nothing about this ask
 	if real {
-		h.watchToolResult(askCtx, sid, in.TranscriptPath, id, ask)
+		result = toolResultKey + id + `"`
 	}
+	h.watchAnswer(askCtx, in, h.listedPID(ctx, sid), result, ask)
 	outcome, err := h.d.Permissions.Ask(askCtx, sid, epoch, permissionToolCall(id, in.ToolName, in.ToolInput),
 		permissionOptions(always))
 	h.mu.Lock()
@@ -394,7 +438,7 @@ func (h *HookHandler) toolCallID(in *hookInput) (string, bool) {
 	return contract.NewID("lf_perm_", h.d.Clock.Now()), false
 }
 
-// resolveAsk ends a pending relayed permission: the terminal (or the end of the turn) answered it.
+// resolveAsk ends what is asked in the session: the terminal (or the end of the turn) answered it.
 func (h *HookHandler) resolveAsk(sessionID string) {
 	s := h.session(sessionID, false)
 	if s == nil {
@@ -417,12 +461,15 @@ func (h *HookHandler) finishAsk(sessionID string, ask *pendingAsk) {
 	if already {
 		return
 	}
+	if ask.kind == "" {
+		_ = h.d.Permissions.Resolve(sessionID, ask.toolCallID, "terminal")
+	}
 	ask.cancel()
-	_ = h.d.Permissions.Resolve(sessionID, ask.toolCallID, "terminal")
 }
 
 // endAsk stops waiting for viewers when the lease a prompt was asked under ends; the hook then
-// denies it (modes.md §5.5 CR-30). The router closes the relayed request itself.
+// denies it (modes.md §5.5 CR-30). The router closes the relayed request itself. What only the
+// terminal can answer has no epoch: it still waits there.
 func (h *HookHandler) endAsk(sessionID string, epoch int64) {
 	h.mu.Lock()
 	var ask *pendingAsk
@@ -436,45 +483,119 @@ func (h *HookHandler) endAsk(sessionID string, epoch int64) {
 	}
 }
 
-// watchToolResult resolves the ask by the terminal when the tool's result shows up in the
-// transcript (the terminal dialog answered first).
-func (h *HookHandler) watchToolResult(ctx context.Context, sessionID, transcript, toolUseID string, ask *pendingAsk) {
-	if transcript == "" {
+// askInTerminal reports what only the terminal can answer (agents.md §4.1, D-367): the session waits, with kind, until the
+// terminal took the answer. toolCallID is the tool that asks, real when its result will carry that id; "" for a
+// notification, which counts only while nothing else is asked: Claude Code also sends one for a prompt that its
+// PermissionRequest hook reported. Such a notification can also come after the answer, which Claude Code's list of live
+// sessions tells: its terminal waits no more.
+func (h *HookHandler) askInTerminal(ctx context.Context, in *hookInput, kind contract.TerminalAsk, toolCallID string, real bool) {
+	sid := in.SessionID
+	epoch, ok := h.d.Oracle.Held(sid)
+	if !ok {
 		return
+	}
+	pid := h.listedPID(ctx, sid)
+	if st := h.d.Adapter.terminalStatus(pid); toolCallID == "" && kind == contract.TerminalAskPermission && (st == "busy" || st == "idle") {
+		return
+	}
+	s := h.session(sid, true)
+	askCtx, cancel := context.WithCancel(h.exits)
+	ask := &pendingAsk{kind: kind, toolCallID: toolCallID, cancel: cancel}
+	h.mu.Lock()
+	prev := s.ask
+	if prev != nil && toolCallID == "" {
+		h.mu.Unlock()
+		cancel()
+		return
+	}
+	s.ask = ask
+	h.enqueue(sid, func(ctx context.Context) {
+		_ = h.d.Events.State(ctx, contract.SessionStateMsg{SessionID: sid, Epoch: epoch, State: contract.HolderAwaitingPermission,
+			TurnID: h.turn(sid), TerminalAsk: kind})
+	})
+	h.mu.Unlock()
+	if prev != nil {
+		h.finishAsk(sid, prev)
+	}
+	result := toolResultKey // no id to look for: the next result of any tool
+	if real {
+		result += toolCallID + `"`
+	}
+	h.watchAnswer(askCtx, in, pid, result, ask)
+}
+
+// answered ends ask, whose answer the terminal took: the session goes on in state, queued under the lock so that the
+// turn's end has the last word. An ask that a newer one replaced, or that ended with the turn, says nothing any more.
+func (h *HookHandler) answered(sessionID string, ask *pendingAsk, state contract.HolderState) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[sessionID]
+	if s == nil || s.ask != ask {
+		return
+	}
+	s.ask = nil
+	h.enqueue(sessionID, func(ctx context.Context) {
+		h.finishAsk(sessionID, ask) // a relayed request closes before the session goes on
+		if e, ok := h.d.Oracle.Held(sessionID); ok {
+			h.sendState(ctx, sessionID, e, state)
+		}
+	})
+}
+
+// toolResultKey begins the id of a tool's result in the transcript.
+const toolResultKey = `"tool_use_id":"`
+
+// watchAnswer ends ask once its terminal took the answer (agents.md §3.4). Claude Code's list of live sessions says so at
+// once: its process pid (0: unknown) waited for its user and no longer does. The transcript says it with a tool's result,
+// which starts with result ("": none tells), but only after that tool ran: much later for a long command.
+func (h *HookHandler) watchAnswer(ctx context.Context, in *hookInput, pid int64, result string, ask *pendingAsk) {
+	sid, transcript := in.SessionID, in.TranscriptPath
+	if pid == 0 && (result == "" || transcript == "") {
+		return // nothing to look at: the end of the turn ends it
 	}
 	from := int64(0)
 	if st, err := os.Stat(transcript); err == nil {
 		from = st.Size()
 	}
-	needle := []byte(`"tool_use_id":"` + toolUseID + `"`)
-	base := h.base
 	h.watchers.Add(1)
 	go func() {
 		defer h.watchers.Done()
+		waited := false
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-base.Done():
+			case <-h.exits.Done():
 				return
 			case <-time.After(h.pollEvery):
 			}
-			f, err := os.Open(transcript)
-			if err != nil {
-				continue
+			over, next := false, contract.HolderRunning
+			switch h.d.Adapter.terminalStatus(pid) {
+			case "waiting":
+				waited = true
+			case "busy":
+				over = waited
+			case "idle":
+				over, next = waited, contract.HolderIdle
 			}
-			data, err := io.ReadAll(io.NewSectionReader(f, from, 1<<62))
-			_ = f.Close()
-			if err == nil && bytes.Contains(data, needle) {
-				h.mu.Lock()
-				s := h.sessions[sessionID]
-				if s != nil && s.ask == ask {
-					s.ask = nil
-				}
-				h.mu.Unlock()
-				h.finishAsk(sessionID, ask)
+			if pid > 0 && !processAlive(int(pid)) { // closed or killed: nobody can answer there any more
+				over, next = true, contract.HolderIdle
+			}
+			if over || result != "" && addedSince(transcript, from, result) {
+				h.answered(sid, ask, next)
 				return
 			}
 		}
 	}()
+}
+
+// addedSince reports whether text was added to the file p after its first from bytes.
+func addedSince(p string, from int64, text string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.NewSectionReader(f, from, 1<<62))
+	return err == nil && bytes.Contains(data, []byte(text))
 }

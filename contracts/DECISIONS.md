@@ -1928,6 +1928,149 @@ an Apple M4 Pro.
   router/src/control/maintenance.ts `gcStep`, `checkpoints`; router/src/control/files/log.ts `liveRefs`;
   router/src/control/files/tree.ts `all`; docs/research/cloudflare.md (rows read a day, subrequests, memory).
 
+## 40. Notifications (2026-12-21)
+
+The rules are push.md. Read for them on 2026-12-21: RFC 8030, 8291 and 8292 (https://www.rfc-editor.org), the W3C Push
+API draft of 2026-11-21 (https://www.w3.org/TR/push-api/), the makers' pages named below, Cloudflare's pages on Durable
+Objects and on the limits of Workers, ACP's pages, and Claude Code's hooks page
+(https://code.claude.com/docs/en/hooks).
+
+- **D-360 The router sends pushes itself, to the browsers' makers and nobody else.** Its Durable Object makes the key,
+  keeps the browsers' addresses, encrypts for each browser and calls its push service. An address outside `PUSH_HOSTS`
+  is refused, and no redirect is followed. Tracing is off in the Worker's configuration. Why: it needs no account, no
+  developer programme and no other service that reads along, and WebCrypto in Workers has all of it, so no package is
+  added; without the list of hosts a stolen web session could make the router call any address; a trace records the
+  address of every request a Worker makes, and whoever has a browser's address can write to that browser. Cost: a
+  browser with another push service gets nothing until its host is added here. The maker cannot read a push, but it
+  sees the browser's address, the time, how urgent a push is and how long it may wait (`Urgency`, `TTL`: so roughly
+  its kind) and which pushes are about the same thing (`Topic`); Cloudflare adds the zone's name to every request of a
+  Worker (`CF-Worker`). Microsoft answers a sender that is over its limit with `406`, which here counts as "later"
+  like `429`: taken as a refusal, one such answer silenced a PC until Lunafold was opened there. Source: Apple,
+  "Sending web push notifications in web apps and browsers"
+  (https://developer.apple.com/documentation/usernotifications/sending-web-push-notifications-in-web-apps-and-browsers:
+  `https://*.push.apple.com`, no developer programme needed); Chromium's
+  `components/push_messaging/push_messaging_constants.cc` (`fcm.googleapis.com`);
+  https://mozilla-services.github.io/autopush-rs/http.html;
+  https://learn.microsoft.com/en-us/windows/apps/develop/notifications/push-notifications/firewall-allowlist-config
+  (`*.notify.windows.com`);
+  https://learn.microsoft.com/en-us/windows/apps/develop/notifications/push-notifications/push-request-response-headers
+  (`406`: "send your request after the Retry-After header value");
+  https://developers.cloudflare.com/fundamentals/reference/http-headers/;
+  https://developers.cloudflare.com/workers/observability/traces/ (tracing is planned to turn on by itself where
+  `observability.enabled` is set); push.md §6; config.md §4;
+  https://developers.cloudflare.com/agents/agent-class/communication-channels/webhooks/push-notifications/.
+- **D-361 One set of rules for every agent, and a reply that ends with a question counts as one.** The router reads
+  what every agent already sends over ACP: permissions, forms, the end of a reply, errors and states. It rings for
+  what waits for the owner and for a reply longer than `notifyLongReplyMs`, never for a short reply, a subagent or a
+  crash that the runner mends. When a reply ends with a question mark it rings as a question, however short it was.
+  Why: ACP promises only the end of a reply with a stop reason; a permission request is a MAY, a form is optional, and
+  no stop reason says "I wait for you", so an agent without a question tool asks in plain words and stops. Cost: a
+  polite question at the end ("Anything else?") rings too, and a question followed by a list of choices does not.
+  Source: https://agentclientprotocol.com/protocol/v1/prompt-turn;
+  https://agentclientprotocol.com/protocol/v1/tool-calls; push.md §1; router/src/control/sessions/sessions.ts
+  `applyEvent`.
+- **D-362 Quiet where the owner is, and no question is lost by it.** Nothing rings in the first `notifyDelayMs`: an
+  answer in that time, given anywhere, keeps it silent. Then the router looks where the session is shown. What only
+  tells something (the end of a reply, also one that ends with a question, and a computer that fell asleep) is over
+  once its owner saw it: he touched the page that shows it, or used the computer whose terminal has it. What stops the
+  agent (a permission, a plan, a form, a sign-in, a folder to trust, a failure) is never over that way. It is held
+  back until the last touch is `notifyTouchedMs` old, on a page as in a terminal, and rings then. A page that leaves,
+  to the back, to another session or offline, holds a ring as long as if it still showed it. A key rings once until it
+  closes, and one cause (a server that does not start, a missing sign-in, a folder to trust) rings once for all the
+  sessions that wait for it. The length of a reply leaves out the time in which it waited for an answer. Why: a page
+  left open on a desk says nothing about its owner, who may hold the phone. A key typed just as the agent asks is no
+  answer, and its owner can leave right after it: counted as seen, that question stayed silent until it timed out. A
+  phone that was put away looks the same as one that went dark by itself, so a ring that came just before must wait,
+  not go. Five sessions behind one closed lid are one piece of news, and ten seconds of work after a late answer are
+  no long job. Cost: two small messages (`viewer.screen`, `presence.owner`) and one look at the idle time every
+  `ownerCheckIntervalMs` while a session is open in a terminal. An owner who reads a question and walks away hears of
+  it two minutes after his last touch, and one who only reads, without a touch for two minutes, gets a ring for what is
+  before him. Of several sessions that wait for one cause the push names one project, or the machine alone. A computer
+  that cannot tell its idle time knows only what was typed in that terminal. Source: push.md §1, §2, §4; stream.md §5,
+  §6.
+- **D-363 A push says one of a few fixed sentences.** It names the project's folder, the machine, the agent and the
+  kind of question. `PushMessage` is closed and lists the sentences, so nothing an agent, a file or a command says can
+  get in, and a test proves it on every byte that leaves. Its length is always the same, and it has no buttons. Why:
+  anyone near a phone reads its lock screen, the maker's service sees the length, and an answer from a lock screen
+  would go around the passkey (auth.md §4.4). Cost: the owner opens the app to read the question; a new sentence is a
+  change of the contract. Source: push.md §5; contracts/schema/push.json; RFC 8291 §4 (padding); W3C Push API,
+  "declarative push message"; https://webkit.org/blog/16535/meet-declarative-web-push/.
+- **D-364 Rings are rows, and the one alarm wakes them.** A ring and its next time are stored before anything is sent,
+  and the earliest time joins the alarm the Durable Object has already. No timer, no open connection. Why: a timer
+  keeps the object in memory and is lost with it; an alarm runs at least once, also after a crash. Cost: a crash
+  between sending and storing the answer sends a push twice. A busy day of 300 replies and 150 questions writes about
+  2,000 rows and adds about 750 requests: 2 and 0.8 percent of what Workers Free allows a day. One run sends at most
+  `pushSendsPerRun`, since Free allows 50 external subrequests per invocation. Source:
+  https://developers.cloudflare.com/durable-objects/api/alarms/;
+  https://developers.cloudflare.com/durable-objects/best-practices/websockets/;
+  https://developers.cloudflare.com/durable-objects/platform/pricing/;
+  https://developers.cloudflare.com/workers/platform/limits/.
+- **D-365 A browser keeps getting pushes when its sign-in expires, and stops when it is removed or signs out.** An
+  address goes with a logout, with the revocation of its web session, with its passkey, with a recovery, with a 404 or
+  410 of the push service, and after `pushAddressIdleDays` without an opening. Adding one needs no step-up and raises
+  `security_event`. "Remove" in Settings turns another browser off for good: the router keeps its id in `removed`, and
+  that browser turns itself off at its next opening. "Sign out" ends the browser's own subscription before it asks the
+  router. Why: a sign-in ends after `webSessionTtlDays` without use, and a phone that only rings is not used, so it
+  would go silent exactly when it is needed. An address can outlive the sign-in that added it, so a browser must not
+  get on the list unnoticed. A page cannot tell Remove from an address that died: without the kept id it subscribed
+  again, and Remove removed nothing. A sign-in that has expired cannot delete its address at the router any more. Cost:
+  a lost phone that nobody removes shows project names for up to `pushAddressIdleDays`; it cannot open them without
+  the passkey. Every browser the owner turns on raises a warning. An id in `removed` takes one of the
+  `pushAddressesMax` places until its browser came for it, at most `pushAddressIdleDays`. Source: auth.md §5, §11;
+  push.md §6 to §8.
+- **D-366 A computer that left a reply unfinished rings once, a minute later.** After an announced sleep the router
+  waits `notifySleepAfterMs`, after a lease that expired only `notifyDelayMs`, and a computer that is back rings
+  nothing. A session that is given back with work left (`lease.release` with `needed`) for a sleep or a shutdown counts
+  like the announcement. It rings only for sessions that still wait; one that moved goes on. Why: a closed lid is
+  often opened again at once, and only a reply that stands still is news. The announcement of a sleep is written
+  before every other frame, so it can arrive before the first state of the reply it cuts, and a server that is shut
+  down in order says nothing but its releases: both left a reply standing without a ring. Cost: the owner learns it a
+  minute later; a computer without a sleep signal (WSL 2, D-186) rings after its lease has expired. Source: modes.md
+  §5.5; stream.md §5; push.md §3.
+- **D-367 A plain terminal says what it waits for.** The hooks report a question, a plan and an MCP server's form as
+  `awaiting_permission` with `terminalAsk`, and `running` once they are answered. Claude Code's own list of live
+  sessions says first that a terminal no longer waits, also while a long command it allowed still runs. A
+  `permission_prompt` notification that comes while that list says so is about a prompt that was answered, and is
+  dropped. The exact error type of `StopFailure` replaces most guessing from words. The phone rings for them, and the
+  answer is given in the terminal: the page that the ring opens shows the question as the title of its tool call, and
+  the plan as its content. Why: a question and a plan were dropped before anything was sent, so nobody away from the
+  terminal learned that Claude waited; after a permission answered in the terminal the session kept its waiting state
+  until the reply ended; and a tool call that showed only the tool's name left the question in raw JSON. Cost: the
+  `Notification` hook gets a longer matcher, so `lunafold hooks install` has to run once more (`lunafold doctor` says
+  so); a billing error no longer counts as a sign-in problem; that list is documented only as the output of `claude
+  agents --json`, and where it says nothing, the tool's result does, and a late notification asks once more.
+  **Deviation:** agents.md §4.1 "tools `ExitPlanMode` and `AskUserQuestion` are not relayed (exit 0, no output)":
+  still not relayed, but reported. Source: https://code.claude.com/docs/en/hooks (PermissionRequest, Notification,
+  StopFailure); https://code.claude.com/docs/en/agent-view (`status`, `waitingFor`); agents.md §3.3, §3.4, §4.1.
+- **D-368 Only the app on an iPhone's Home Screen goes to what rang by itself.** Every page clears its notifications
+  when it opens or comes to the front. The app on an iPhone's or iPad's Home Screen, once it is turned on, then reads
+  `last` and goes there, once per ring. It stays when the page it is on has a ring of its own that is still open (`open`),
+  when something is typed, when a tap or a link has led elsewhere since, and on an approval. No other browser changes
+  its page by itself. `last` is the newest ring that really went out, and its path ends once its owner saw it. A phone
+  that does not ring yet says so once, with the step that is missing, and not while both switches are off. Why: on an
+  iPhone a tap on a notification can bring the app to the front on the page it showed last
+  (https://bugs.webkit.org/show_bug.cgi?id=268797), so the tap alone cannot be relied on there. Everywhere else a tap
+  finds its page, and a page that moved whenever its owner came back from another tab took him away from what he
+  read, also in a browser that never rang. A tap can also mean an older notification, of the very page that is open.
+  And no push can clear a notification on another device, since every push has to show one. Cost: when two rings came
+  for pages that were not open, the iPhone's app opens the newer one, whichever was tapped; it does so once per ring.
+  Source: Apple's page of D-360 ("Safari doesn't support invisible push notifications"); push.md §7, §8.
+- **D-369 A computer that asks for approval rings until its own page is opened, and a program that ends has its
+  place.** An admin-token request rings like a question, since somebody waits at that computer. No other page shows
+  it, so a touch elsewhere is no look at it: its page, its answer or its end close the ring. A denied request keeps
+  its place among the three of its computer until it would have expired. A new session that failed stays in the list
+  of sessions until its owner closes it, since the sheet that asked for it can be long gone. The kind `job_ended`, its
+  sentences and its switch are defined, and nothing sends it yet. Why: the page of an approval is easy to miss, and an
+  owner who opens the app to look for the request must not silence it by that. Any program that runs as the user can
+  ask with the computer's token: one that asked again after every "Deny" rang every phone without end. A program that
+  outlives the reply and the agent that started it needs a ring that belongs to the program and not to a session.
+  Cost: after three requests that were denied a computer waits up to `setupCodeTtlMs` for its next one; a kind and two
+  sentences without a sender. Source: auth.md §4.1; files-api.md §10.3; push.md §1, §2.
+
+To be tried on real devices: the tap and the clearing of shown notifications on an iPhone, and pushes to a browser that
+is closed on a computer. With the real Claude Code: whether its own dialog stays usable while a hook waits for the phone
+(§9, question 4), and how late its notification about a prompt can come.
+
 ## 43. Claude's setup with several computers (2026-12-21)
 
 Inputs: the agent state sync, run with two and three laptops and a machine on one contract fake, a pass every

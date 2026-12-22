@@ -124,6 +124,8 @@ export class Viewers {
       case "session.unsubscribe":
         conn.sessions.delete(String(m.sessionId));
         return this.ack(conn, m.id);
+      case "viewer.screen":
+        return; // no answer (push.md §4); a test reads it in the frames
       default:
         return this.error(conn, m.id, "unknown_request");
     }

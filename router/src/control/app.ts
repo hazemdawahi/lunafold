@@ -43,6 +43,8 @@ import { Hub } from "./hub.ts";
 import { idemLookup, idemStore } from "./idem.ts";
 import { Machine, type MachineHost } from "./machine.ts";
 import { Maintenance } from "./maintenance.ts";
+import { Notify, type NotifyHost } from "./notify/notify.ts";
+import { pushRoutes } from "./notify/routes.ts";
 import { providerFor } from "./provider.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { authRoutes } from "./routes-auth.ts";
@@ -62,7 +64,7 @@ export const ROUTER_VERSION = typeof LUNAFOLD_ROUTER_VERSION === "string" ? LUNA
 type CommitPrincipal = FilesPrincipal & { deviceKind?: "laptop" | "machine"; stepUpAt?: number };
 type AppPasswordPrincipal = Extract<FilesPrincipal, { kind: "app_password" }>;
 
-export class App implements SessionsHost, MachineHost {
+export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly db: Db;
   readonly origin: string;
   readonly rpId: string;
@@ -81,6 +83,7 @@ export class App implements SessionsHost, MachineHost {
   readonly sessions: Sessions;
   readonly quota: RowQuota;
   readonly maintenance: Maintenance;
+  readonly notify: Notify;
   private readonly routes: Route[];
   private readonly commitEnv: CommitEnv;
   private statusDirty = false;
@@ -113,7 +116,8 @@ export class App implements SessionsHost, MachineHost {
     this.sessions = new Sessions(this);
     this.quota = new RowQuota(this.db, this.plan === "free" ? FREE_PLAN_DEFAULTS.doRowsWrittenPerDay : null);
     this.maintenance = new Maintenance(this);
-    this.routes = [...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes()];
+    this.notify = new Notify(this);
+    this.routes = [...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...pushRoutes()];
     this.commitEnv = {
       engine: this.files,
       db: this.db,
@@ -166,6 +170,7 @@ export class App implements SessionsHost, MachineHost {
     this.settingsStore.reset();
     this.machine.reset();
     this.files.locks.reset();
+    this.notify.reset();
   }
 
   statusChanged(): void {
@@ -679,11 +684,24 @@ export class App implements SessionsHost, MachineHost {
           }
         }
       });
+      this.sendDuePushes(at);
       await this.maintenance.run(at);
     } catch (err) {
       console.error("alarm failed", err);
     }
     await this.afterEntry(at);
+  }
+
+  /** push.md §6: apart from the sessions' own run, so that a fault here stops no lease. */
+  private sendDuePushes(at: number): void {
+    try {
+      const jobs = this.run(() => this.notify.due(at));
+      // Sent once that is stored, and not awaited: a slow push service holds up nothing.
+      if (jobs.length > 0) this.waitUntil(this.notify.send(jobs));
+    } catch (err) {
+      console.error("notifications failed", err);
+      this.notify.postpone(at);
+    }
   }
 
   private flush(at: number): void {
@@ -695,14 +713,14 @@ export class App implements SessionsHost, MachineHost {
     this.quota.record(at);
   }
 
-  private async afterEntry(at: number): Promise<void> {
+  async afterEntry(at: number): Promise<void> {
     try {
       this.flush(at);
     } catch (err) {
       console.error("flush failed", err);
       this.resetCaches();
     }
-    const times = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at)].filter((t): t is number => t !== null);
+    const times = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at), this.notify.nextDeadline()].filter((t): t is number => t !== null);
     if (times.length === 0) return;
     const next = Math.max(Math.min(...times), at + 100);
     if (this.alarmAt !== null && Math.abs(this.alarmAt - next) < 500) return;

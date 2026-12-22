@@ -34,6 +34,12 @@ export interface StoredDevice {
    * `presence.awake` or a hello without it (modes.md §8, D-133).
    */
   settingUpSince?: number | null;
+  /**
+   * Laptop: whether somebody uses it (`presence.owner`, push.md §4), false after `hello` and `presence.sleeping`; and its
+   * last use, known once nobody does. Only push notifications read them. Absent until the first message.
+   */
+  ownerActive?: boolean;
+  ownerUsedAt?: number;
 }
 
 export class Devices {

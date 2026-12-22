@@ -68,7 +68,7 @@ type HookHandler struct {
 	base     context.Context
 	stop     context.CancelFunc
 	wg       sync.WaitGroup // queued work
-	watchers sync.WaitGroup // transcript watchers of pending permission prompts
+	watchers sync.WaitGroup // watchers of what is asked in a terminal (watchAnswer)
 	unwatch  func()
 
 	// quiet and quietMax bound the wait for the transcript after Stop (agents.md §3.4).
@@ -104,8 +104,9 @@ type hookSession struct {
 type toolSeen struct{ fingerprint, id string }
 
 type pendingAsk struct {
-	toolCallID string
-	epoch      int64
+	kind       contract.TerminalAsk // what only the terminal can answer (askInTerminal); "": a permission relayed to viewers
+	toolCallID string               // "": Claude Code's notification named no tool
+	epoch      int64                // the lease a relayed permission was asked under
 	cancel     context.CancelFunc
 	byTerminal bool
 	leaseEnded bool // the lease it was asked under was lost, suspended or released
@@ -130,15 +131,15 @@ func NewHookHandler(deps HookDeps) (*HookHandler, error) {
 	return h, nil
 }
 
-// Close finishes the queued work (turn ends wait for the transcript, at most turnEndWaitMax each),
-// then stops the transcript watchers of pending permission prompts. It does not wait for an exiting
+// Close stops the watchers of what is asked in a terminal, then finishes the queued work, theirs too (turn
+// ends wait for the transcript, at most turnEndWaitMax each). It does not wait for an exiting
 // claude's process: the lease it had stays (closed).
 func (h *HookHandler) Close() error {
 	h.unwatch()
 	h.stopExits()
+	h.watchers.Wait()
 	h.wg.Wait()
 	h.stop()
-	h.watchers.Wait()
 	return nil
 }
 
@@ -339,6 +340,7 @@ func (h *HookHandler) preToolUse(ctx context.Context, in *hookInput) contract.Ho
 		}
 		return toolDenied(guard)
 	}
+	h.turnGoesOn(in.SessionID, lease.Epoch)
 	return contract.HookReply{}
 }
 
@@ -487,6 +489,18 @@ func (h *HookHandler) attachment(ctx context.Context, sessionID string) *contrac
 	return att
 }
 
+// listedPID is the claude process of a session's terminal, 0 when Claude Code's list of live sessions does not have it:
+// only what that list knows can say that a question is over.
+func (h *HookHandler) listedPID(ctx context.Context, sessionID string) int64 {
+	att := h.attachment(ctx, sessionID)
+	for _, l := range h.d.Adapter.LiveSessions() {
+		if att.PID != nil && int64(l.PID) == *att.PID {
+			return *att.PID
+		}
+	}
+	return 0
+}
+
 // register sends session.register with the attachment (nil detaches).
 func (h *HookHandler) register(ctx context.Context, in *hookInput, att *contract.RegistrationAttached) {
 	if h.d.Router == nil {
@@ -619,17 +633,25 @@ func (h *HookHandler) unopened(ctx context.Context, sid string, pid int64, wait 
 	}
 }
 
+// notification takes the types of hookMatcher: a prompt that no PermissionRequest hook reports, and the forms and pages of
+// MCP servers (agents.md §4.1, D-367).
 func (h *HookHandler) notification(ctx context.Context, in *hookInput) {
-	if in.NotificationType != "permission_prompt" {
-		return
+	switch in.NotificationType {
+	case "permission_prompt":
+		h.askInTerminal(ctx, in, contract.TerminalAskPermission, "", false)
+	case "elicitation_dialog", "elicitation_url_dialog":
+		h.askInTerminal(ctx, in, contract.TerminalAskQuestion, "", false)
+	case "elicitation_response", "elicitation_complete":
+		h.mu.Lock()
+		var ask *pendingAsk
+		if s := h.sessions[in.SessionID]; s != nil && s.ask != nil && s.ask.kind == contract.TerminalAskQuestion && s.ask.toolCallID == "" {
+			ask = s.ask
+		}
+		h.mu.Unlock()
+		if ask != nil {
+			h.answered(in.SessionID, ask, contract.HolderRunning)
+		}
 	}
-	e, ok := h.d.Oracle.Held(in.SessionID)
-	if !ok {
-		return
-	}
-	h.enqueue(in.SessionID, func(ctx context.Context) {
-		h.sendState(ctx, in.SessionID, e, contract.HolderAwaitingPermission)
-	})
 }
 
 // background runs fn after the reply, until Close.

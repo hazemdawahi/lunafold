@@ -1,8 +1,9 @@
 /// <reference lib="webworker" />
 import { handleShareRequest } from "../files/share.ts";
+import { HOME, OPEN_PATH, shownFor } from "./notification.ts";
 
-// Service worker: caches only the app shell (DESIGN §9) and receives the Web Share Target POST (files-api.md
-// §11.4). API (/v1/*) and WebDAV (/dav/*) traffic is never touched or cached.
+// Service worker: caches only the app shell (DESIGN §9), receives the Web Share Target POST (files-api.md §11.4) and
+// shows the pushes (push.md §8). API (/v1/*) and WebDAV (/dav/*) traffic is never touched or cached.
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -67,3 +68,24 @@ self.addEventListener("fetch", (event) => {
   }
   if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) event.respondWith(cacheFirst(req));
 });
+
+self.addEventListener("push", (event) => {
+  // Safari and Firefox show the message by themselves. One that asks the worker first hands it over ready-made: it stays.
+  if ((event as { notification?: unknown }).notification) return;
+  const { title, options } = shownFor(event.data?.text() ?? "", self.location.origin);
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(show((event.notification.data as { path: string } | null)?.path ?? HOME));
+});
+
+/** Brings the app's open window to the front on this path, or opens one. An approval is a page of its own. */
+async function show(path: string): Promise<void> {
+  const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const app = open.find((w) => w.frameType !== "nested" && new URL(w.url).pathname === "/");
+  if (!app || !path.startsWith("/#")) return void (await self.clients.openWindow(path));
+  app.postMessage({ type: OPEN_PATH, path });
+  await app.focus();
+}

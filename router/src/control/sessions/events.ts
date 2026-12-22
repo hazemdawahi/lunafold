@@ -142,6 +142,20 @@ export class Events {
     };
   }
 
+  /** push.md §1: the newest agent message since the reply `turnId` began (null: none is in), and whether a schedule began it. */
+  endOfReply(sid: string, turnId: string): { text: string | null; scheduled: boolean } {
+    const start = this.rows("SELECT data FROM ev WHERE sid = ? AND key = ? ORDER BY seq DESC LIMIT 1", sid, `turn:${turnId}:start`)[0];
+    const message = this.rows(
+      `SELECT data FROM ev WHERE sid = ? AND seq > ? AND retracted = 0 AND instr(data, '"sessionUpdate":"agent_message_chunk"') > 0 ORDER BY seq DESC LIMIT 1`,
+      sid,
+      start?.seq ?? 0,
+    )[0];
+    const u = message?.type === "acp.update" ? message.data.update : undefined;
+    const content = u?.sessionUpdate === "agent_message_chunk" ? u.content : undefined;
+    const text = isRecord(content) && typeof content["text"] === "string" ? content["text"] : null;
+    return { text, scheduled: start?.type === "turn.started" && start.data.scheduled === true };
+  }
+
   referencesBlob(sid: string, sha256: string): boolean {
     return this.db.one("SELECT 1 AS x FROM ev WHERE sid = ? AND instr(data, ?) > 0 LIMIT 1", sid, sha256) !== null;
   }

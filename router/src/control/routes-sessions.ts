@@ -197,9 +197,11 @@ function cancelRequest(req: Req) {
   const ss = sessionsOf(req);
   const s = loadRequest(req);
   const r = s.request!;
-  if (r.state !== "pending") throw new FilesError("invalid_state", "only a pending request can be cancelled", { state: r.state });
+  // The owner closes one that failed: it leaves his list.
+  if (r.state !== "pending" && r.state !== "failed") throw new FilesError("invalid_state", "only a pending or failed request can be cancelled", { state: r.state });
   r.state = "cancelled";
   r.updatedAt = req.at;
+  ss.waitsChanged = true;
   ss.endTrustWait(s, req.at);
   ss.touch(s, req.at);
   return reply(200, ss.requestView(s, req.at));

@@ -1,0 +1,21 @@
+{
+  "publicKey": "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
+  "waits": true,
+  "finished": true,
+  "addresses": [
+    {
+      "pushId": "psh_01mbtz5h9m0c4t8q2w6x1y3e7r",
+      "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Mobile/15E148 Safari/604.1",
+      "seenAt": 1797431405000
+    },
+    {
+      "pushId": "psh_01mbtzk2v7n5d9s3a8b4f6g0hj",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
+      "seenAt": 1797400000000,
+      "refused": true
+    }
+  ],
+  "removed": ["psh_01mbtw0c3q8k5r1t7v9x2y4z6b"],
+  "last": { "at": 1797431411000, "path": "/#/s/5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73" },
+  "open": ["/#/s/5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73", "/approve#atr_01mb2k7q4r8s9t0v1w2x3y4z5c"]
+}

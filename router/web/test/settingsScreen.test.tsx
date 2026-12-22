@@ -8,7 +8,7 @@ import { serverClock } from "../src/lib/clock.ts";
 import { app } from "../src/state/app.ts";
 import { cutoffDate } from "../src/ui/more/historyLoss.tsx";
 import { SettingsScreen } from "../src/ui/more/SettingsScreen.tsx";
-import { json } from "./helpers/fakeRouter.ts";
+import { apiError, json } from "./helpers/fakeRouter.ts";
 import { render, typeInto } from "./helpers/render.ts";
 import { flush } from "./helpers/timers.ts";
 
@@ -36,6 +36,9 @@ async function settle(): Promise<void> {
 
 const patches: Array<{ query: string; body: unknown }> = [];
 
+/** Every other request: the settings, and nothing about notifications (push.test.ts and notifications.test.tsx have those). */
+const others = (input: string) => (input === "/v1/settings" ? json(200, settings) : apiError(404, "not_found"));
+
 function open(): HTMLElement {
   patches.length = 0;
   setFetch(async (input, init) => {
@@ -47,7 +50,7 @@ function open(): HTMLElement {
       if (url.searchParams.get("confirmHistoryRetentionDays") === String(details.to)) return json(200, { ...settings, ...body });
       return json(422, refusal);
     }
-    return json(200, settings);
+    return others(input);
   });
   // A step-up made just now: saving asks for no passkey.
   app.set({ stepUpAt: serverClock.now() });
@@ -117,7 +120,7 @@ describe("settings screen: a lower Keep file history", () => {
     const el = open();
     setFetch(async (input, init) => {
       if (init.method === "PATCH") return json(422, { error: { code: "invalid_request", message: "no", retryable: false, details: { field: "historyRetentionDays" } } });
-      return json(200, settings);
+      return others(input);
     });
     await settle();
     typeInto(field(el, "Keep file history"), "7");

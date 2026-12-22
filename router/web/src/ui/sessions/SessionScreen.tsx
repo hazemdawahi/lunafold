@@ -325,7 +325,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
             </div>
           </LinkResolver.Provider>
           {trust ? <TrustQuestion sessionId={sessionId} card={trust} /> : null}
-          <WorkingLine working={working} />
+          <WorkingLine working={working} runner={session?.runnerDeviceId ?? null} />
         </div>
       </div>
       <div className="shrink-0 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">

@@ -220,10 +220,32 @@ const (
 	TrustTreeMaxEntries = 10000
 	TrustGrantItemsMax  = 4096
 	TrustListMaxPercent = 1
+
+	// Added by notifications (DECISIONS.md §40).
+	NotifyDelayMs          = 6000
+	NotifyTouchedMs        = 120000
+	NotifyLongReplyMs      = 300000
+	NotifySleepAfterMs     = 60000
+	ViewerScreenIntervalMs = 30000
+	OwnerCheckIntervalMs   = 15000
+	PushTtlS               = 86400
+	PushTokenTtlS          = 43200
+	PushTokenRenewBeforeS  = 3600
+	PushTimeoutMs          = 10000
+	PushSendsPerRun        = 40
+	PushPadBytes           = 1024
+	PushNameMaxChars       = 40
+	PushAddressesMax       = 20
+	PushAddressIdleDays    = 90
+	PushSeenIntervalMs     = 86400000
+	PushEndpointMaxChars   = 2048
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
 var MachineStartRetryDelaysMs = []int64{5000, 15000, 45000}
+
+// PushRetryDelaysMs are the delays before the router sends a push again (config.md §9).
+var PushRetryDelaysMs = []int64{10000, 60000, 300000}
 
 // Free-plan values (config.md §9 "Free" column). DoRowsWrittenPerDay and DoRequestsPerDay have no
 // Paid daily quota.
@@ -456,6 +478,25 @@ var Defaults = map[string]any{
 	"trustTreeMaxEntries":       int64(TrustTreeMaxEntries),
 	"trustGrantItemsMax":        int64(TrustGrantItemsMax),
 	"trustListMaxPercent":       int64(TrustListMaxPercent),
+
+	"notifyDelayMs":          int64(NotifyDelayMs),
+	"notifyTouchedMs":        int64(NotifyTouchedMs),
+	"notifyLongReplyMs":      int64(NotifyLongReplyMs),
+	"notifySleepAfterMs":     int64(NotifySleepAfterMs),
+	"viewerScreenIntervalMs": int64(ViewerScreenIntervalMs),
+	"ownerCheckIntervalMs":   int64(OwnerCheckIntervalMs),
+	"pushTtlS":               int64(PushTtlS),
+	"pushTokenTtlS":          int64(PushTokenTtlS),
+	"pushTokenRenewBeforeS":  int64(PushTokenRenewBeforeS),
+	"pushTimeoutMs":          int64(PushTimeoutMs),
+	"pushRetryDelaysMs":      PushRetryDelaysMs,
+	"pushSendsPerRun":        int64(PushSendsPerRun),
+	"pushPadBytes":           int64(PushPadBytes),
+	"pushNameMaxChars":       int64(PushNameMaxChars),
+	"pushAddressesMax":       int64(PushAddressesMax),
+	"pushAddressIdleDays":    int64(PushAddressIdleDays),
+	"pushSeenIntervalMs":     int64(PushSeenIntervalMs),
+	"pushEndpointMaxChars":   int64(PushEndpointMaxChars),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

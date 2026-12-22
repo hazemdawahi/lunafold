@@ -25,6 +25,6 @@
   },
   "secrets": { "required": ["LUNAFOLD_BOOTSTRAP_SHA256"] },
   "limits": { "cpu_ms": 60000, "subrequests": 50000 },
-  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
+  "observability": { "enabled": true, "logs": { "invocation_logs": false }, "traces": { "enabled": false } },
   "dev": { "ip": "127.0.0.1" }
 }

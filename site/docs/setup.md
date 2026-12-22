@@ -25,6 +25,15 @@ Set up your first computer with one command, then open Lunafold on your phone.
 Every project in that folder shows up on its own. Add servers and other computers later, with one line from your
 phone.
 
+## Let your phone ring
+
+1. On an iPhone, tap **Share** in Safari, then **Add to Home Screen**. Open Lunafold from there, and sign in.
+2. In the web app's settings, tap **Turn on notifications**, then **Allow**.
+3. Tap **Send a test**.
+
+Other phones and computers start with step 2. To add another phone, choose **Get a setup link** in the web app's
+settings, and open that link on the phone.
+
 ## Update or remove
 
 To update Lunafold, or to pick up where setup stopped, run setup again:

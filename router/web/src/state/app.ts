@@ -4,6 +4,7 @@ import { onUnauthorized } from "../api/http.ts";
 import { authApi, sessionsApi, statusApi } from "../api/routes.ts";
 import { browserEnv, viewerUrl, ViewerClient, type ConnState } from "../api/viewer.ts";
 import { serverClock } from "../lib/clock.ts";
+import { installPush, look, screenNow } from "./push.ts";
 import { applySessionsChanged, mergeSessionsPage, SessionsSnapshot, type SessionMap } from "./sessions.ts";
 import { createStore, Emitter } from "./store.ts";
 
@@ -24,7 +25,7 @@ export interface AppState {
   status: DeploymentStatus | null;
   sessions: SessionMap;
   sessionsLoaded: boolean;
-  /** Session requests that wait for the owner to trust their folder (`sessions.changed.requests`, D-344). */
+  /** Session requests that wait for the owner to trust their folder (D-344), or failed (`sessions.changed.requests`). */
   requests: SessionRequest[];
   /** The one of them whose question is open: the shell shows its sheet, whatever the screen. */
   openRequest: SessionRequest | null;
@@ -106,7 +107,7 @@ export function getViewer(): ViewerClient | null {
 /** Requests whose sheet was closed while they were starting. */
 const leftStarting = new Set<string>();
 
-/** The New session sheet closed before the session was there: if its folder then needs the owner, the question opens by itself, once. */
+/** The New session sheet closed before the session was there: if its folder then needs the owner, or it fails, the sheet opens by itself, once. */
 export function leaveRequest(requestId: string): void {
   const waiting = app.get().requests.find((r) => r.requestId === requestId);
   if (waiting) app.set({ openRequest: waiting });
@@ -170,6 +171,7 @@ export function onViewerState(conn: ConnState): void {
 function startViewer(): void {
   if (viewer) return;
   viewer = new ViewerClient(viewerUrl(), { onMessage: onViewerMessage, onState: onViewerState, onUnauthorized: signedOut }, browserEnv(probeAuth));
+  viewer.setScreen(screenNow());
   syncTopics();
   viewer.start();
 }
@@ -206,6 +208,7 @@ export function signedIn(me: MeResponse): void {
   startViewer();
   void refreshStatus().catch(() => undefined);
   void loadSessions().catch(() => undefined);
+  void look();
 }
 
 /** Startup: `GET /v1/auth/me` decides between the app and sign-in (auth.md §2). */
@@ -223,8 +226,11 @@ export function installGlobalHandlers(): void {
   onUnauthorized(() => {
     if (app.get().auth === "signed_in") signedOut();
   });
+  installPush(() => viewer?.setScreen(screenNow()));
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") viewer?.checkHealth();
+    if (document.visibilityState !== "visible") return;
+    viewer?.checkHealth();
+    if (app.get().auth === "signed_in") void look();
   });
   window.addEventListener("online", () => viewer?.checkHealth());
 }

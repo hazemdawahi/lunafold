@@ -146,6 +146,10 @@ type toolInput struct {
 		Status     string `json:"status"`
 		ActiveForm string `json:"activeForm"`
 	} `json:"todos"`
+	Questions []struct {
+		Question string `json:"question"`
+	} `json:"questions"`
+	Plan       string `json:"plan"`
 	hasContent bool
 }
 
@@ -183,6 +187,10 @@ func ToolTitle(name string, raw json.RawMessage) string {
 		title = in.Description
 	case "TodoWrite":
 		title = "Update plan"
+	case "AskUserQuestion": // answered in the terminal only: a phone that rang for it shows what is asked
+		if len(in.Questions) > 0 {
+			title = in.Questions[0].Question
+		}
 	}
 	if strings.TrimSpace(title) == "" {
 		title = name
@@ -228,6 +236,10 @@ func toolCall(b block) toolCallUpdate {
 		for _, e := range in.Edits {
 			old := e.OldString
 			u.Content = append(u.Content, diffItem{Type: "diff", Path: in.FilePath, OldText: &old, NewText: e.NewString})
+		}
+	case "ExitPlanMode":
+		if in.Plan != "" {
+			u.Content = append(u.Content, contentItem{Type: "content", Content: textBlock{Type: "text", Text: in.Plan}})
 		}
 	}
 	return u

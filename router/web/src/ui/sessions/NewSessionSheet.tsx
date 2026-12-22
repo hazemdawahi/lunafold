@@ -162,6 +162,12 @@ export function NewSessionSheet({ onClose, defaultSpaceId, asked }: { onClose():
     else setRequest(null);
   };
 
+  // A start that failed stays in the list, and rings, until its owner has closed it (files-api.md §10.3).
+  const close = () => {
+    if (request?.state === "failed") void sessionsApi.cancelRequest(request.requestId).catch(() => undefined);
+    onClose();
+  };
+
   // Both steps are the same dialog: the form, then the wait for the session it asked for.
   if (request) {
     if (card) {
@@ -189,7 +195,7 @@ export function NewSessionSheet({ onClose, defaultSpaceId, asked }: { onClose():
       );
     }
     return (
-      <Modal title="Starting a session" onClose={onClose}>
+      <Modal title="Starting a session" onClose={close}>
         <div data-slot="new-session-progress" className="flex flex-col gap-3">
           {request.state === "failed" ? (
             <Notice tone="error" role="alert">
@@ -215,7 +221,7 @@ export function NewSessionSheet({ onClose, defaultSpaceId, asked }: { onClose():
               Cancel
             </Button>
           ) : null}
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={close}>
             Close
           </Button>
         </ModalActions>

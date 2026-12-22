@@ -1,0 +1,10 @@
+{
+  "web_push": 8030,
+  "notification": {
+    "title": "shop on build-box",
+    "body": "Claude asks before it runs npm run deploy.",
+    "navigate": "https://lunafold-k3x9q2.sam.workers.dev/#/s/5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73",
+    "tag": "_EzMPARudZX6s_YCUGEy5qaPkLnDphro",
+    "renotify": true
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SessionSummary } from "../src/contract.ts";
+import type { SessionSummary, TerminalAsk } from "../src/contract.ts";
 import { buildChat, type ViewBlock } from "../src/state/chatView.ts";
 import { Timeline } from "../src/state/timeline.ts";
 import { workingNow, WORKING_TEXT } from "../src/state/working.ts";
@@ -8,7 +8,7 @@ import { acp, agentChunk, chunkEph, eph, turnStarted } from "./helpers/events.ts
 // The working line (docs/LAUNCH.md item 10): what the agent is doing now, from the session's state, the newest live
 // update and the chat's blocks.
 
-type S = Pick<SessionSummary, "state" | "kind">;
+type S = Pick<SessionSummary, "state" | "kind" | "terminalAsk">;
 const running: S = { state: "running", kind: "acp" };
 const prompt = turnStarted(1, "trn_1", "viewer", [{ type: "text", text: "Fix the tests" }], "prm_1");
 
@@ -89,6 +89,12 @@ describe("workingNow", () => {
     expect(line({ state: "awaiting_permission", kind: "acp" }, t)).toEqual({ kind: "waiting" });
   });
 
+  it("says so when only the session's terminal takes the answer, whatever it asks (push.md §4)", () => {
+    for (const terminalAsk of ["permission", "question", "plan", "brand_new"] as TerminalAsk[]) {
+      expect(line({ state: "awaiting_permission", kind: "tui", terminalAsk }, timeline(prompt))).toEqual({ kind: "waiting_in_terminal" });
+    }
+  });
+
   it("goes back to thinking when the canonical message replaces the live text", () => {
     const t = timeline(prompt);
     t.addEphemeral([chunkEph(1, "msg_1", "All done")]);
@@ -113,7 +119,7 @@ describe("workingNow", () => {
   });
 
   it("has words for every state, none of them a promise", () => {
-    const kinds: Array<NonNullable<ReturnType<typeof workingNow>>["kind"]> = ["waiting", "tool", "writing", "thinking", "terminal", "terminal_live"];
+    const kinds: Array<NonNullable<ReturnType<typeof workingNow>>["kind"]> = ["waiting", "waiting_in_terminal", "tool", "writing", "thinking", "terminal", "terminal_live"];
     for (const k of kinds) expect(WORKING_TEXT[k]).toMatch(/^Claude is /);
   });
 

@@ -113,6 +113,7 @@ type TurnStartedData struct {
 	PromptID  *string              `json:"promptId"`
 	Source    string               `json:"source"` // viewer, terminal, continuation
 	Prompt    []PromptContentBlock `json:"prompt"`
+	Scheduled bool                 `json:"scheduled,omitempty"` // started by a schedule or a loop of the agent (push.md §1)
 	Truncated *Truncation          `json:"truncated,omitzero"`
 }
 

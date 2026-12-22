@@ -64,6 +64,7 @@ export const ID_PREFIXES = {
   ceremony: "cer_",
   agentNamespace: "agt_",
   adminTokenRequest: "atr_",
+  pushAddress: "psh_",
 } as const;
 
 /** Path tokens written into synced agent state instead of machine-specific absolute paths. */
@@ -312,6 +313,24 @@ export const DEFAULTS = {
   setupFlyLoginTimeoutMs: 600000,
   setupFlyOrgTokenHours: 24,
   setupOwnMachineOnlineMs: 120000,
+  notifyDelayMs: 6000,
+  notifyTouchedMs: 120000,
+  notifyLongReplyMs: 300000,
+  notifySleepAfterMs: 60000,
+  viewerScreenIntervalMs: 30000,
+  ownerCheckIntervalMs: 15000,
+  pushTtlS: 86400,
+  pushTokenTtlS: 43200,
+  pushTokenRenewBeforeS: 3600,
+  pushTimeoutMs: 10000,
+  pushRetryDelaysMs: [10000, 60000, 300000],
+  pushSendsPerRun: 40,
+  pushPadBytes: 1024,
+  pushNameMaxChars: 40,
+  pushAddressesMax: 20,
+  pushAddressIdleDays: 90,
+  pushSeenIntervalMs: 86400000,
+  pushEndpointMaxChars: 2048,
 } as const;
 export type DefaultName = keyof typeof DEFAULTS;
 
@@ -1403,6 +1422,8 @@ export interface LocalSessionsResponse {
 export type MsgId = string;
 export type SessionState = "idle" | "running" | "awaiting_permission" | "handoff" | "paused" | "error";
 export type HolderState = "idle" | "running" | "awaiting_permission";
+/** What waits in a terminal and can be answered only there (push.md §4); read an unknown value as `permission`. */
+export type TerminalAsk = "permission" | "question" | "plan";
 export type PausedReason =
   | "laptop_away"
   | "machine_not_configured"
@@ -1575,6 +1596,8 @@ export interface SessionSummary {
   canSetAgentMode?: boolean;
   /** The mode the owner picked that no agent runs in yet: it goes to the session's next runner before the prompt (D-143); absent means none. */
   wantedAgentModeId?: string;
+  /** Only with `awaiting_permission`: the answer can be given only in the session's terminal (push.md §4). */
+  terminalAsk?: TerminalAsk;
 }
 export interface PendingPermission {
   requestId: PermissionRequestId;
@@ -1764,6 +1787,8 @@ export type PresenceSleepingMsg = Acked<"presence.sleeping"> & {
   flushBudgetMs: number;
 };
 export type PresenceAwakeMsg = Acked<"presence.awake">;
+/** From laptops: whether somebody used this computer within `notifyTouchedMs` (push.md §4). */
+export type PresenceOwnerMsg = Acked<"presence.owner"> & { active: boolean };
 export type DeviceStatusMsg = Unacked<"device.status"> & { status: DeviceRuntimeStatus };
 export type SettingsChangedMsg = Unacked<"settings.changed"> & { settings: Settings; caps: Caps };
 export type SyncHeadMsg = Unacked<"sync.head"> & { namespace: NamespaceId; seq: Seq };
@@ -1813,6 +1838,8 @@ export type SessionStateMsg = Acked<"session.state"> & {
   state: HolderState;
   turnId: TurnId | null;
   snapshot: SessionSnapshot | null;
+  /** Only with `awaiting_permission`, and only when the router has no request for it (push.md §4). */
+  terminalAsk?: TerminalAsk;
 };
 export type SessionEventsMsg = Acked<"session.events"> & {
   sessionId: SessionId;
@@ -1887,6 +1914,14 @@ export type SubscribeMsg = Acked<"subscribe"> & { topics: Topic[] };
 export type UnsubscribeMsg = Acked<"unsubscribe"> & { topics: Topic[] };
 export type SessionSubscribeMsg = Acked<"session.subscribe"> & { sessionId: SessionId; sinceSeq: Seq };
 export type SessionUnsubscribeMsg = Acked<"session.unsubscribe"> & { sessionId: SessionId };
+/** What the page shows and when it was touched, so that no push goes out for what the owner looks at (push.md §2, §4). */
+export type ViewerScreenMsg = Unacked<"viewer.screen"> & {
+  /** The session on the screen; null when the page shows none. */
+  sessionId: SessionId | null;
+  visible: boolean;
+  /** Ms from the last touch of this page to this message. */
+  touchedAgoMs: number;
+};
 export type SessionsChangedMsg = Unacked<"sessions.changed"> & {
   sessions: SessionSummary[];
   removed: SessionId[];
@@ -1961,6 +1996,7 @@ export const MESSAGE_TYPES = {
   DeviceWelcomeMsg: "welcome",
   PresenceSleepingMsg: "presence.sleeping",
   PresenceAwakeMsg: "presence.awake",
+  PresenceOwnerMsg: "presence.owner",
   DeviceStatusMsg: "device.status",
   SettingsChangedMsg: "settings.changed",
   SyncHeadMsg: "sync.head",
@@ -1993,6 +2029,7 @@ export const MESSAGE_TYPES = {
   UnsubscribeMsg: "unsubscribe",
   SessionSubscribeMsg: "session.subscribe",
   SessionUnsubscribeMsg: "session.unsubscribe",
+  ViewerScreenMsg: "viewer.screen",
   SessionsChangedMsg: "sessions.changed",
   StatusChangedMsg: "status.changed",
   FilesChangedMsg: "files.changed",
@@ -2012,6 +2049,7 @@ export type DeviceToRouterMsg =
   | DeviceHelloMsg
   | PresenceSleepingMsg
   | PresenceAwakeMsg
+  | PresenceOwnerMsg
   | DeviceStatusMsg
   | LeaseRequestMsg
   | LeaseRenewMsg
@@ -2045,7 +2083,7 @@ export type RouterToDeviceMsg =
   | GuardResolvedMsg
   | LockChangedMsg;
 /** Viewer → router frames on `/v1/ws/view`. */
-export type ViewerToRouterMsg = PingMsg | ViewerHelloMsg | SubscribeMsg | UnsubscribeMsg | SessionSubscribeMsg | SessionUnsubscribeMsg;
+export type ViewerToRouterMsg = PingMsg | ViewerHelloMsg | SubscribeMsg | UnsubscribeMsg | SessionSubscribeMsg | SessionUnsubscribeMsg | ViewerScreenMsg;
 /** Router → viewer frames on `/v1/ws/view`. */
 export type RouterToViewerMsg =
   | PongMsg
@@ -2132,6 +2170,8 @@ export interface TurnStartedData {
   source: "viewer" | "terminal" | "continuation";
   /** Null for `terminal` turns. */
   prompt: PromptContentBlock[] | null;
+  /** A schedule or a loop of the agent started the reply, not the owner (push.md §1). */
+  scheduled?: true;
   truncated?: Truncation;
 }
 export interface TurnEndedData {
@@ -2710,4 +2750,78 @@ export interface CreateAppPasswordRequest {
 export interface CreateAppPasswordResponse {
   appPassword: AppPassword;
   password: AppPasswordSecret;
+}
+
+// ---------------------------------------------------------------------------------------------
+// push.json: push notifications (push.md)
+// ---------------------------------------------------------------------------------------------
+
+export type PushAddressId = string;
+/**
+ * The hosts a push may go to and nothing else (push.md §6): the services of Google and Mozilla by name, and any name under
+ * those of Apple and Microsoft.
+ */
+export const PUSH_HOSTS = {
+  exact: ["fcm.googleapis.com", "updates.push.services.mozilla.com"],
+  under: ["push.apple.com", "notify.windows.com"],
+} as const;
+/** A browser that gets pushes; its endpoint and keys never leave the router. */
+export interface PushAddress {
+  pushId: PushAddressId;
+  userAgent: string;
+  /** When that browser last opened Lunafold; written at most once per `pushSeenIntervalMs`. */
+  seenAt: TimestampMs;
+  /** The push service refused the last push: nothing goes there until the browser sends its address again. */
+  refused?: true;
+}
+export interface PushLast {
+  /** When the newest ring went out, also when no browser had an address. */
+  at: TimestampMs;
+  /** What to show for it: a path of this origin; null once what it told is over, or was seen. */
+  path: string | null;
+}
+export interface PushStatus {
+  /** The browser's `applicationServerKey`. */
+  publicKey: string;
+  waits: boolean;
+  finished: boolean;
+  addresses: PushAddress[];
+  /** Browsers that the owner turned off from another one: each turns itself off at its next opening (push.md §6). */
+  removed: PushAddressId[];
+  last: PushLast | null;
+  /** The pages of all rings that are neither over nor seen. */
+  open: string[];
+}
+export interface UpdatePushRequest {
+  waits?: boolean;
+  finished?: boolean;
+}
+export interface PushKeys {
+  p256dh: string;
+  auth: string;
+}
+/** What `PushSubscription.toJSON()` gives, without `expirationTime`. */
+export interface AddPushAddressRequest {
+  endpoint: string;
+  keys: PushKeys;
+}
+export interface PushTestRequest {
+  pushId: PushAddressId;
+}
+export type PushTestResult = "sent" | "gone" | "refused" | "unreachable";
+export interface PushTestResponse {
+  result: PushTestResult;
+}
+export interface PushNotification {
+  title: string;
+  /** One of the sentences of push.md §5. */
+  body: string;
+  navigate: string;
+  tag: string;
+  renotify: true;
+}
+/** The text the router encrypts for a browser: a declarative push message, whose names are the W3C's. */
+export interface PushMessage {
+  web_push: 8030;
+  notification: PushNotification;
 }

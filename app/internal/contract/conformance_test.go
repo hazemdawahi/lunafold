@@ -87,6 +87,7 @@ var registry = map[string]func() any{
 	"stream/DeviceWelcomeMsg":              ctor[DeviceWelcomeMsg](),
 	"stream/PresenceSleepingMsg":           ctor[PresenceSleepingMsg](),
 	"stream/PresenceAwakeMsg":              ctor[PresenceAwakeMsg](),
+	"stream/PresenceOwnerMsg":              ctor[PresenceOwnerMsg](),
 	"stream/DeviceStatusMsg":               ctor[DeviceStatusMsg](),
 	"stream/SettingsChangedMsg":            ctor[SettingsChangedMsg](),
 	"stream/SyncHeadMsg":                   ctor[SyncHeadMsg](),
@@ -119,6 +120,7 @@ var registry = map[string]func() any{
 	"stream/UnsubscribeMsg":                ctor[UnsubscribeMsg](),
 	"stream/SessionSubscribeMsg":           ctor[SessionSubscribeMsg](),
 	"stream/SessionUnsubscribeMsg":         ctor[SessionUnsubscribeMsg](),
+	"stream/ViewerScreenMsg":               ctor[ViewerScreenMsg](),
 	"stream/SessionsChangedMsg":            ctor[SessionsChangedMsg](),
 	"stream/StatusChangedMsg":              ctor[StatusChangedMsg](),
 	"stream/FilesChangedMsg":               ctor[FilesChangedMsg](),
@@ -219,6 +221,14 @@ var registry = map[string]func() any{
 	"files-api/AdminTokenRequestCreateRequest":  ctor[AdminTokenRequestCreateRequest](),
 	"files-api/AdminTokenRequest":               ctor[AdminTokenRequest](),
 	"files-api/AdminTokenRequestApproveRequest": ctor[AdminTokenRequestApproveRequest](),
+
+	"push/PushStatus":            ctor[PushStatus](),
+	"push/UpdatePushRequest":     ctor[UpdatePushRequest](),
+	"push/AddPushAddressRequest": ctor[AddPushAddressRequest](),
+	"push/PushAddress":           ctor[PushAddress](),
+	"push/PushTestRequest":       ctor[PushTestRequest](),
+	"push/PushTestResponse":      ctor[PushTestResponse](),
+	"push/PushMessage":           ctor[PushMessage](),
 }
 
 // eventDataDefs are the per-type event data defs (checked through DecodeData, not as roots).

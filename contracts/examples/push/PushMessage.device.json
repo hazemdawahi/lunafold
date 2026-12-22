@@ -1,0 +1,10 @@
+{
+  "web_push": 8030,
+  "notification": {
+    "title": "MacBook",
+    "body": "This computer asks for your approval.",
+    "navigate": "https://lunafold-k3x9q2.sam.workers.dev/approve#atr_01mb2k7q4r8s9t0v1w2x3y4z5c",
+    "tag": "iS2k3zB1jzBFdWXc_w5Df23TEdTRfTtI",
+    "renotify": true
+  }
+}

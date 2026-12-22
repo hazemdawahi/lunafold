@@ -13,7 +13,7 @@ import { serverClock } from "../src/lib/clock.ts";
 import { app, leaveRequest, onViewerMessage, onViewerState } from "../src/state/app.ts";
 import { buildContent, initialValues, parseSchema } from "../src/state/elicitation.ts";
 import { promptBytes, promptPreview, promptProblem, textPrompt } from "../src/state/prompt.ts";
-import { applySessionsChanged, canRetry, errorText, mergeSessionsPage, PAUSED_TEXT, pausedText, sessionTitle, sortedSessions } from "../src/state/sessions.ts";
+import { applySessionsChanged, canRetry, errorText, mergeSessionsPage, needsOwner, PAUSED_TEXT, pausedText, sessionTitle, sortedSessions } from "../src/state/sessions.ts";
 import { answerPermission, needsApproveStepUp } from "../src/ui/sessions/PermissionCard.tsx";
 import { href, parseHash } from "../src/ui/router.ts";
 import { setFetch } from "../src/api/http.ts";
@@ -299,6 +299,12 @@ describe("sessions list (stream.md §6)", () => {
     expect(sortedSessions(map).map((s) => s.sessionId)).toEqual(["d", "b", "a"]);
     expect(sortedSessions(map, { archived: true }).map((s) => s.sessionId)).toEqual(["c"]);
     expect(sortedSessions(map, { spaceId: running.spaceId }).map((s) => s.sessionId)).toEqual(["b", "a"]);
+  });
+
+  it("a session needs its owner for an open request, for a question in its terminal and for its folder's trust", () => {
+    const needs = (over: Partial<SessionSummary>) => needsOwner({ pendingInputs: 0, pausedReason: null, ...over });
+    expect([needs({}), needs({ pausedReason: "laptop_away" })]).toEqual([false, false]);
+    expect([needs({ pendingInputs: 1 }), needs({ terminalAsk: "plan" }), needs({ pausedReason: "trust_needed" })]).toEqual([true, true, true]);
   });
 
   it("explains paused and error reasons and offers retry where it applies", () => {

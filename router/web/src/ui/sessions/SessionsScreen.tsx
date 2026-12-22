@@ -10,6 +10,7 @@ import { mergeSessionsPage, needsOwner, sessionTitle, sortedSessions, STATE_LABE
 import { useStore } from "../../state/store.ts";
 import { ActionButton, Spinner, useAsync } from "../kit.tsx";
 import { useNow, useSpaces } from "../hooks.ts";
+import { PhoneCard } from "../notifications/Notifications.tsx";
 import { href } from "../router.ts";
 import { HEADER_ICON, ScreenHeader } from "../shell/ScreenHeader.tsx";
 import { NewSessionSheet } from "./NewSessionSheet.tsx";
@@ -107,10 +108,14 @@ function SessionRow({ s, now, spaceName }: { s: SessionSummary; now: number; spa
   );
 }
 
-/** A new session that waits for the owner to trust its folder (files-api.md §10.3, D-344): the line opens the question. */
+/**
+ * A new session that waits for the owner to trust its folder (files-api.md §10.3, D-344), or that could not start: the
+ * line opens the question, or what went wrong.
+ */
 function RequestRow({ r, now, spaceName }: { r: SessionRequest; now: number; spaceName: string | null }) {
   const place = r.trust?.cwd || spaceName;
   const asked = relativeTime(r.updatedAt, Math.max(now, r.updatedAt));
+  const [tone, state] = r.state === "failed" ? (["red", STATE_LABEL.error] as const) : (["gold", STATE_LABEL.awaiting_permission] as const);
   return (
     <button type="button" data-slot="request-row" className={cn(ROW, "w-full text-left")} onClick={() => app.set({ openRequest: r })}>
       <span className="flex min-w-0 flex-1 items-center gap-3">
@@ -128,8 +133,8 @@ function RequestRow({ r, now, spaceName }: { r: SessionRequest; now: number; spa
             ) : null}
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
-            <Chip tone="gold" className={cn(COMPACT_CHIP, "shrink-0 @2xl:hidden")}>
-              {STATE_LABEL.awaiting_permission}
+            <Chip tone={tone} className={cn(COMPACT_CHIP, "shrink-0 @2xl:hidden")}>
+              {state}
             </Chip>
             <span className="block min-w-0 truncate text-[13px] leading-5 text-muted-foreground @4xl:hidden">{asked}</span>
           </span>
@@ -138,7 +143,7 @@ function RequestRow({ r, now, spaceName }: { r: SessionRequest; now: number; spa
       <span className={cn(CELL, "hidden @2xl:block")} />
       <span className={cn(CELL, "hidden @4xl:block")}>{asked}</span>
       <span className="hidden @2xl:flex @2xl:justify-end">
-        <Chip tone="gold">{STATE_LABEL.awaiting_permission}</Chip>
+        <Chip tone={tone}>{state}</Chip>
       </span>
       <ChevronRight aria-hidden="true" className="hidden size-4 text-muted-foreground @2xl:block" />
     </button>
@@ -214,6 +219,7 @@ export function SessionsScreen() {
       </ScreenHeader>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div data-slot="sessions-content" className="@container mx-auto flex w-full max-w-2xl flex-col gap-4 px-3 pt-4 pb-8 pl-[calc(env(safe-area-inset-left)+0.75rem)] md:max-w-6xl md:px-6 md:pt-5">
+          <PhoneCard />
           <div className="flex flex-col gap-4 @2xl:flex-row @2xl:flex-wrap @2xl:items-center @2xl:gap-x-4 @2xl:gap-y-3">
             <div role="group" aria-label="Which sessions" className="grid grid-cols-2 gap-1 rounded-2xl bg-muted p-1 @2xl:w-64 @2xl:shrink-0">
               {[false, true].map((a) => (

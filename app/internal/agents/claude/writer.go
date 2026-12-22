@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -107,6 +108,35 @@ func (a *Adapter) terminalPID(sessionID string) (int64, bool) {
 		}
 	}
 	return pid, pid > 0
+}
+
+// Terminals are the pids of the processes that have a session in one of spaces open in a terminal here (push.md §4).
+func (a *Adapter) Terminals(spaces []contract.LocalSpace) []int64 {
+	roots := map[string]string{}
+	for _, s := range spaces {
+		roots[s.SpaceID] = s.Path
+	}
+	var pids []int64
+	for _, l := range a.LiveSessions() {
+		if _, _, in := agentstate.SpaceOf(roots, l.Cwd); in && !strings.HasPrefix(l.Entrypoint, "sdk-") {
+			pids = append(pids, int64(l.PID))
+		}
+	}
+	return pids
+}
+
+// terminalStatus is what the registry says the process pid does, in the words of `claude agents --json`: busy, waiting
+// (for its user) or idle; "" when it says nothing.
+func (a *Adapter) terminalStatus(pid int64) string {
+	data, err := os.ReadFile(filepath.Join(a.opts.ConfigDir, "sessions", strconv.FormatInt(pid, 10)+".json"))
+	if err != nil {
+		return ""
+	}
+	var rec struct {
+		Status string `json:"status"`
+	}
+	_ = json.Unmarshal(data, &rec)
+	return rec.Status
 }
 
 func processAlive(pid int) bool {

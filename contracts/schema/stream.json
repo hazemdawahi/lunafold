@@ -5,7 +5,7 @@
   "anyOf": [
     { "$ref": "#/$defs/PingMsg" }, { "$ref": "#/$defs/PongMsg" }, { "$ref": "#/$defs/AckMsg" }, { "$ref": "#/$defs/ErrorMsg" },
     { "$ref": "#/$defs/DeviceHelloMsg" }, { "$ref": "#/$defs/DeviceWelcomeMsg" }, { "$ref": "#/$defs/PresenceSleepingMsg" },
-    { "$ref": "#/$defs/PresenceAwakeMsg" }, { "$ref": "#/$defs/DeviceStatusMsg" }, { "$ref": "#/$defs/SettingsChangedMsg" },
+    { "$ref": "#/$defs/PresenceAwakeMsg" }, { "$ref": "#/$defs/PresenceOwnerMsg" }, { "$ref": "#/$defs/DeviceStatusMsg" }, { "$ref": "#/$defs/SettingsChangedMsg" },
     { "$ref": "#/$defs/SyncHeadMsg" }, { "$ref": "#/$defs/LeaseRequestMsg" }, { "$ref": "#/$defs/LeaseGrantedMsg" },
     { "$ref": "#/$defs/LeaseRenewMsg" }, { "$ref": "#/$defs/LeaseRevokeMsg" }, { "$ref": "#/$defs/LeaseReleaseMsg" },
     { "$ref": "#/$defs/LeaseLostMsg" }, { "$ref": "#/$defs/LeaseRevokeCancelMsg" },
@@ -18,6 +18,7 @@
     { "$ref": "#/$defs/LockChangedMsg" },
     { "$ref": "#/$defs/ViewerHelloMsg" }, { "$ref": "#/$defs/ViewerWelcomeMsg" }, { "$ref": "#/$defs/SubscribeMsg" },
     { "$ref": "#/$defs/UnsubscribeMsg" }, { "$ref": "#/$defs/SessionSubscribeMsg" }, { "$ref": "#/$defs/SessionUnsubscribeMsg" },
+    { "$ref": "#/$defs/ViewerScreenMsg" },
     { "$ref": "#/$defs/SessionsChangedMsg" }, { "$ref": "#/$defs/StatusChangedMsg" }, { "$ref": "#/$defs/FilesChangedMsg" },
     { "$ref": "#/$defs/FilesConflictMsg" }, { "$ref": "#/$defs/SessionChangedMsg" }, { "$ref": "#/$defs/SessionEventsViewerMsg" },
     { "$ref": "#/$defs/SessionEphemeralViewerMsg" },
@@ -74,6 +75,7 @@
 
     "SessionState": { "enum": ["idle", "running", "awaiting_permission", "handoff", "paused", "error"] },
     "HolderState": { "enum": ["idle", "running", "awaiting_permission"] },
+    "TerminalAsk": { "enum": ["permission", "question", "plan"], "description": "what waits in a terminal and can be answered only there (push.md §4); a reader takes a value it does not know as permission" },
     "PausedReason": { "enum": ["laptop_away", "machine_not_configured", "machine_start_failed", "machine_offline", "agent_auth_missing", "state_unavailable", "open_in_stale_terminal", "space_too_large", "agent_auth_failed", "input_timeout", "budget_exceeded", "trust_needed"] },
     "ErrorReason": { "enum": ["resume_failed", "session_not_found", "sync_timeout", "agent_start_failed", "agent_crashed", "install_failed", "create_failed", "internal"] },
     "Where": { "enum": ["laptop", "cloud", "none"] },
@@ -248,9 +250,11 @@
         "canSwitchToLaptop": { "type": "boolean", "description": "the session stays on the cloud machine and a bring-back (Switch to laptop) would move it to its present home laptop now (modes.md §4.1, D-129); absent means false" },
         "switchAtTurnEnd": { "type": "boolean", "description": "a move to the laptop waits for the running reply to end: a pending turn_end revoke with reason bring_back or return_to_laptop (modes.md §4.1); absent means false" },
         "canSetAgentMode": { "type": "boolean", "description": "POST /v1/sessions/{id}/agent-mode would be taken now: a device with capability agent_mode runs the session over ACP, or would run it next (files-api.md §10.9, D-143); absent means false" },
-        "wantedAgentModeId": { "$ref": "config.json#/$defs/AgentModeId", "description": "the mode the owner picked that no agent runs in yet: it goes to the session's next runner before the prompt (files-api.md §10.9, D-143); absent means none" }
+        "wantedAgentModeId": { "$ref": "config.json#/$defs/AgentModeId", "description": "the mode the owner picked that no agent runs in yet: it goes to the session's next runner before the prompt (files-api.md §10.9, D-143); absent means none" },
+        "terminalAsk": { "$ref": "#/$defs/TerminalAsk", "description": "the session waits for an answer that only its terminal takes; absent means none" }
       },
       "allOf": [
+        { "if": { "required": ["terminalAsk"] }, "then": { "properties": { "state": { "const": "awaiting_permission" } } } },
         { "if": { "properties": { "state": { "const": "paused" } }, "required": ["state"] }, "then": { "properties": { "pausedReason": { "$ref": "#/$defs/PausedReason" } } } },
         { "if": { "properties": { "state": { "const": "error" } }, "required": ["state"] }, "then": { "properties": { "errorReason": { "$ref": "#/$defs/ErrorReason" } } } }
       ]
@@ -487,6 +491,12 @@
       "properties": { "type": { "const": "presence.awake" } },
       "unevaluatedProperties": false
     },
+    "PresenceOwnerMsg": {
+      "description": "D→R, from laptops: whether somebody used this computer within notifyTouchedMs (push.md §4)",
+      "$ref": "#/$defs/Envelope", "required": ["id", "active"],
+      "properties": { "type": { "const": "presence.owner" }, "active": { "type": "boolean" } },
+      "unevaluatedProperties": false
+    },
     "DeviceStatusMsg": {
       "$ref": "#/$defs/Envelope", "required": ["status"],
       "properties": { "type": { "const": "device.status" }, "id": false, "status": { "$ref": "#/$defs/DeviceRuntimeStatus" } },
@@ -593,8 +603,12 @@
         "epoch": { "type": "integer", "minimum": 1 },
         "state": { "$ref": "#/$defs/HolderState" },
         "turnId": { "anyOf": [ { "$ref": "common.json#/$defs/TurnId" }, { "type": "null" } ] },
-        "snapshot": { "anyOf": [ { "$ref": "#/$defs/SessionSnapshot" }, { "type": "null" } ] }
+        "snapshot": { "anyOf": [ { "$ref": "#/$defs/SessionSnapshot" }, { "type": "null" } ] },
+        "terminalAsk": { "$ref": "#/$defs/TerminalAsk", "description": "only with awaiting_permission, and only when the router has no request for it" }
       },
+      "allOf": [
+        { "if": { "required": ["terminalAsk"] }, "then": { "properties": { "state": { "const": "awaiting_permission" } } } }
+      ],
       "unevaluatedProperties": false
     },
     "SessionEventsMsg": {
@@ -791,6 +805,17 @@
       "properties": { "type": { "const": "session.unsubscribe" }, "sessionId": { "$ref": "common.json#/$defs/SessionId" } },
       "unevaluatedProperties": false
     },
+    "ViewerScreenMsg": {
+      "description": "V→R: what the page shows and when it was touched, so that no push goes out for what the owner looks at (push.md §2, §4)",
+      "$ref": "#/$defs/Envelope", "required": ["sessionId", "visible", "touchedAgoMs"],
+      "properties": {
+        "type": { "const": "viewer.screen" }, "id": false,
+        "sessionId": { "anyOf": [ { "$ref": "common.json#/$defs/SessionId" }, { "type": "null" } ], "description": "the session on the screen; null when the page shows none" },
+        "visible": { "type": "boolean" },
+        "touchedAgoMs": { "type": "integer", "minimum": 0, "description": "ms from the last touch of this page to this message" }
+      },
+      "unevaluatedProperties": false
+    },
     "SessionsChangedMsg": {
       "$ref": "#/$defs/Envelope", "required": ["sessions", "removed"],
       "properties": {
@@ -902,6 +927,7 @@
         "promptId": { "anyOf": [ { "$ref": "common.json#/$defs/PromptId" }, { "type": "null" } ] },
         "source": { "enum": ["viewer", "terminal", "continuation"] },
         "prompt": { "anyOf": [ { "type": "array", "items": { "$ref": "#/$defs/PromptContentBlock" } }, { "type": "null" } ] },
+        "scheduled": { "const": true, "description": "a schedule or a loop of the agent started the reply, not the owner (push.md §1)" },
         "truncated": { "$ref": "#/$defs/Truncation" }
       },
       "if": { "properties": { "source": { "const": "terminal" } }, "required": ["source"] },

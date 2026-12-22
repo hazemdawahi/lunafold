@@ -27,6 +27,7 @@ import {
   EVENT_TYPES,
   FREE_PLAN_DEFAULTS,
   MESSAGE_TYPES,
+  PUSH_HOSTS,
   SCHEMA_BASE,
   TRUST_GROUPS,
   WARNING_CODES,
@@ -204,6 +205,14 @@ describe("names", () => {
     expect(Object.keys(want).length).toBeGreaterThan(100);
     expect(DEFAULTS).toEqual(want);
     expect(FREE_PLAN_DEFAULTS).toEqual(free);
+  });
+
+  it("push.json allows exactly the hosts of PUSH_HOSTS, and its lengths are the defaults", () => {
+    const push = schemaFiles.find((f) => f.stem === "push")!.schema.$defs;
+    const list = (hosts: readonly string[]): string => hosts.map((h) => h.replaceAll(".", "\\.")).join("|");
+    expect(push.PushEndpoint.pattern).toBe(`^https://((?:[a-z0-9-]+\\.)+(?:${list(PUSH_HOSTS.under)})|${list(PUSH_HOSTS.exact)})/[^\\s#]+$`);
+    expect(push.PushEndpoint.maxLength).toBe(DEFAULTS.pushEndpointMaxChars);
+    expect(push.PushTitle.maxLength).toBe(2 * DEFAULTS.pushNameMaxChars + " on ".length);
   });
 
   // D-342 (from design rule D-486, 5.3 point 10); app/internal/contract TestSessionModesAsk checks Go against these.

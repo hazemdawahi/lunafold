@@ -19,6 +19,7 @@ export interface Env {
   FLY_REGION?: string;
   FLY_PLAN?: Plan;
   LOCAL_PROVIDER_URL?: string;
+  LOCAL_PUSH_URL?: string;
   /**
    * Image reference setup recorded (`ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<digest>`), compared with
    * `ProviderStatus.image` (machine.md §1.1, SEC-12). Not in config.md §4: B1 contract issue; optional.

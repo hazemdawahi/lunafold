@@ -24,6 +24,14 @@ export interface SocketInfo {
   statusAt: number;
   /** Viewers: the web session's expiry as last read (it slides with HTTP use); unset = read it before the next push. */
   expiresAt?: number;
+  /** Viewers: what the page shows while it is visible (`viewer.screen`, push.md §4). */
+  screen?: Screen;
+}
+
+/** The session on a visible page (null: none), and when that page was last touched. */
+export interface Screen {
+  sessionId: string | null;
+  touchedAt: number;
 }
 
 export type OutMsg = Record<string, unknown> & { type: string };

@@ -78,7 +78,7 @@ export function buildWranglerConfig(p: WorkerConfigParams): Record<string, unkno
   config.vars = vars;
   config.secrets = { required: requiredSecrets(p) };
   if (p.plan === "paid") config.limits = { cpu_ms: DEFAULTS.workerCpuMs, subrequests: DEFAULTS.workerSubrequests };
-  config.observability = { enabled: true, logs: { invocation_logs: false } };
+  config.observability = { enabled: true, logs: { invocation_logs: false }, traces: { enabled: false } };
   return config;
 }
 

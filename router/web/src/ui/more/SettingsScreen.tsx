@@ -7,6 +7,7 @@ import { RemoteText } from "../../render/remoteText.tsx";
 import { toast } from "../../state/app.ts";
 import { allowedText, draftFrom, NUMBER_FIELDS, patchFrom, SETTING_GROUPS, shownValue, type DraftKey, type NumberField, type SettingsDraft } from "../../state/settings.ts";
 import { ActionButton, Button, Field, Input, Select, useAsync } from "../kit.tsx";
+import { NotificationSettings } from "../notifications/Notifications.tsx";
 import { HistoryLossDialog, historyLossOf, type HistoryAnswer, type HistoryLoss } from "./historyLoss.tsx";
 import { MoreFrame } from "./MoreFrame.tsx";
 import { Failed, Loading, Panel } from "./page.tsx";
@@ -172,6 +173,7 @@ export function SettingsScreen() {
   const res = useAsync(() => statusApi.settings(), []);
   return (
     <MoreFrame slot="settings-screen" title="Settings" active="settings">
+      <NotificationSettings />
       <Failed error={res.error} onRetry={res.reload} />
       {res.data ? <SettingsForm settings={res.data} onSaved={res.setData} /> : res.loading ? <Loading /> : null}
     </MoreFrame>

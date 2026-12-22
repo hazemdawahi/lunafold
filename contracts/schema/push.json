@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/push.json",
+  "title": "Lunafold push notifications: routes and the message a browser gets (push.md)",
+  "anyOf": [
+    { "$ref": "#/$defs/PushStatus" },
+    { "$ref": "#/$defs/UpdatePushRequest" },
+    { "$ref": "#/$defs/AddPushAddressRequest" },
+    { "$ref": "#/$defs/PushAddress" },
+    { "$ref": "#/$defs/PushTestRequest" },
+    { "$ref": "#/$defs/PushTestResponse" },
+    { "$ref": "#/$defs/PushMessage" }
+  ],
+  "$defs": {
+    "PushAddressId": { "type": "string", "pattern": "^psh_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "PushPublicKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]{87}$", "description": "an uncompressed P-256 point (65 bytes), base64url without padding" },
+    "PushEndpoint": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^https://((?:[a-z0-9-]+\\.)+(?:push\\.apple\\.com|notify\\.windows\\.com)|fcm\\.googleapis\\.com|updates\\.push\\.services\\.mozilla\\.com)/[^\\s#]+$",
+      "description": "the push services of Apple, Microsoft, Google and Mozilla and nothing else: PUSH_HOSTS (push.md §6)"
+    },
+    "PushPath": { "type": "string", "pattern": "^/(#/(s/[A-Za-z0-9._%-]+)?|approve#atr_[0-7][0-9a-hjkmnp-tv-z]{25})$", "description": "the page a ring opens, without the origin" },
+    "PushLast": {
+      "type": "object",
+      "required": ["at", "path"],
+      "properties": {
+        "at": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the newest ring went out, also when no browser had an address" },
+        "path": {
+          "anyOf": [ { "$ref": "#/$defs/PushPath" }, { "type": "null" } ],
+          "description": "what to show for it; null once what it told is over, or was seen"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "PushAddress": {
+      "description": "a browser that gets pushes; its endpoint and keys never leave the router",
+      "type": "object",
+      "required": ["pushId", "userAgent", "seenAt"],
+      "properties": {
+        "pushId": { "$ref": "#/$defs/PushAddressId" },
+        "userAgent": { "type": "string", "maxLength": 200 },
+        "seenAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "when that browser last opened Lunafold; written at most once per pushSeenIntervalMs" },
+        "refused": { "const": true, "description": "the push service refused the last push: nothing goes there until the browser sends its address again" }
+      },
+      "unevaluatedProperties": false
+    },
+    "PushStatus": {
+      "type": "object",
+      "required": ["publicKey", "waits", "finished", "addresses", "removed", "last", "open"],
+      "properties": {
+        "publicKey": { "$ref": "#/$defs/PushPublicKey", "description": "the browser's applicationServerKey" },
+        "waits": { "type": "boolean", "description": "ring when a session needs the owner" },
+        "finished": { "type": "boolean", "description": "ring when a long job ends" },
+        "addresses": { "type": "array", "items": { "$ref": "#/$defs/PushAddress" } },
+        "removed": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PushAddressId" },
+          "description": "browsers that the owner turned off from another one: each turns itself off at its next opening"
+        },
+        "last": { "anyOf": [ { "$ref": "#/$defs/PushLast" }, { "type": "null" } ] },
+        "open": { "type": "array", "items": { "$ref": "#/$defs/PushPath" }, "description": "the pages of all rings that are neither over nor seen" }
+      },
+      "unevaluatedProperties": false
+    },
+    "UpdatePushRequest": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": { "waits": { "type": "boolean" }, "finished": { "type": "boolean" } },
+      "unevaluatedProperties": false
+    },
+    "PushKeys": {
+      "type": "object",
+      "required": ["p256dh", "auth"],
+      "properties": {
+        "p256dh": { "$ref": "#/$defs/PushPublicKey" },
+        "auth": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22}$", "description": "16 bytes, base64url without padding" }
+      },
+      "unevaluatedProperties": false
+    },
+    "AddPushAddressRequest": {
+      "type": "object",
+      "required": ["endpoint", "keys"],
+      "properties": { "endpoint": { "$ref": "#/$defs/PushEndpoint" }, "keys": { "$ref": "#/$defs/PushKeys" } },
+      "unevaluatedProperties": false
+    },
+    "PushTestRequest": {
+      "type": "object",
+      "required": ["pushId"],
+      "properties": { "pushId": { "$ref": "#/$defs/PushAddressId" } },
+      "unevaluatedProperties": false
+    },
+    "PushTestResponse": {
+      "type": "object",
+      "required": ["result"],
+      "properties": {
+        "result": {
+          "enum": ["sent", "gone", "refused", "unreachable"],
+          "description": "gone: 404 or 410, the address is deleted; unreachable: 429, 406, 5xx or no answer; refused: any other"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+
+    "PushTitle": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 84,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff]+$",
+      "description": "<project> on <machine>, a machine's name, or Lunafold: names of at most pushNameMaxChars, no control, bidi or zero-width characters"
+    },
+    "PushBody": {
+      "description": "the only sentences a push may carry (push.md §5): nothing an agent, a file or a command says fits here",
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^(OpenCode|[A-Z][a-z0-9]{1,31}) asks (before it (runs a command|changes a file|opens a web page)|for your permission|about its plan|you a question)\\.$" },
+        { "pattern": "^(OpenCode|[A-Z][a-z0-9]{1,31}) (needs you to sign in|waits until you trust this folder|could not go on)\\.$" },
+        { "pattern": "^((OpenCode|[A-Z][a-z0-9]{1,31}) (finished|stopped)|A program (ended|failed)) after ([0-9]{1,4} h( [0-9]{1,2} min)?|[0-9]{1,2} min)\\.$" },
+        { "pattern": "^The computer fell asleep in the middle of (a reply|[0-9]{1,4} replies)\\.$" },
+        { "pattern": "^The (computer|server) cannot be reached\\. (A reply waits|[0-9]{1,4} replies wait) there\\.$" },
+        { "const": "This computer asks for your approval." },
+        { "const": "Notifications work on this device." }
+      ]
+    },
+    "PushNotification": {
+      "type": "object",
+      "required": ["title", "body", "navigate", "tag", "renotify"],
+      "properties": {
+        "title": { "$ref": "#/$defs/PushTitle" },
+        "body": { "$ref": "#/$defs/PushBody" },
+        "navigate": {
+          "type": "string",
+          "pattern": "^https?://[^/?#\\s]+/(#/(s/[A-Za-z0-9._%-]+)?|approve#atr_[0-7][0-9a-hjkmnp-tv-z]{25})$",
+          "description": "LUNAFOLD_ORIGIN and the page a tap opens; http only on a development router"
+        },
+        "tag": { "type": "string", "pattern": "^[A-Za-z0-9_-]{32}$", "description": "also the Topic header" },
+        "renotify": { "const": true }
+      },
+      "unevaluatedProperties": false
+    },
+    "PushMessage": {
+      "description": "the text the router encrypts for a browser: a declarative push message (W3C Push API), whose names are the standard's",
+      "type": "object",
+      "required": ["web_push", "notification"],
+      "properties": { "web_push": { "const": 8030 }, "notification": { "$ref": "#/$defs/PushNotification" } },
+      "unevaluatedProperties": false
+    }
+  }
+}

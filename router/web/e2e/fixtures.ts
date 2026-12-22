@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { test as base, expect, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
 import { TEST_CREDENTIAL_ID, TEST_USER_HANDLE } from "./mock/ids.ts";
+import type { PushState } from "./mock/push.ts";
 
 // Shared fixtures: a mock-router client, a signed-in page and a WebAuthn authenticator.
 // Chromium gets a real virtual authenticator (CDP WebAuthn domain); WebKit has none that Playwright can drive, so it gets a
@@ -22,6 +23,8 @@ export interface MockClient {
   patchSession(sessionId: string, patch: Record<string, unknown>): Promise<void>;
   /** Changes the first device of a kind ("laptop", "machine"), as its own reports would: `{ presence: "online" }`. */
   patchDevice(kind: string, patch: Record<string, unknown>): Promise<void>;
+  /** Changes what the router knows about notifications (mock/push.ts), and says what it knows now. */
+  push(patch?: Partial<PushState>): Promise<PushState>;
   /** Adds the demo session and its document (mock/demo.ts, ids `S_DEMO` and `DEMO_DOC`). */
   demo(): Promise<void>;
   /** Removes a session without telling the viewers, as if it went while this page was offline. */
@@ -55,6 +58,7 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     ephemeral: async (sessionId, events) => void (await post("ephemeral", { sessionId, events })),
     patchSession: async (sessionId, patch) => void (await post("session", { sessionId, patch })),
     patchDevice: async (kind, patch) => void (await post("device", { kind, patch })),
+    push: (patch = {}) => post("push", patch) as Promise<PushState>,
     demo: async () => void (await post("demo")),
     forgetSession: async (sessionId) => void (await post("forget-session", { sessionId })),
     staleStepUp: async () => void (await post("stale-step-up")),

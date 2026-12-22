@@ -1,0 +1,10 @@
+{
+  "web_push": 8030,
+  "notification": {
+    "title": "MacBook",
+    "body": "The computer fell asleep in the middle of 3 replies.",
+    "navigate": "https://lunafold-k3x9q2.sam.workers.dev/#/",
+    "tag": "TiqujcAU_aVEEqq7bmV6lKEyXVvG9nDe",
+    "renotify": true
+  }
+}

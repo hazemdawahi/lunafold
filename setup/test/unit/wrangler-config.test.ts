@@ -80,7 +80,7 @@ describe("wrangler.json (config.md §4)", () => {
       },
       secrets: { required: ["LUNAFOLD_BOOTSTRAP_SHA256", "FLY_API_TOKEN"] },
       limits: { cpu_ms: DEFAULTS.workerCpuMs, subrequests: DEFAULTS.workerSubrequests },
-      observability: { enabled: true, logs: { invocation_logs: false } },
+      observability: { enabled: true, logs: { invocation_logs: false }, traces: { enabled: false } },
     });
   });
 

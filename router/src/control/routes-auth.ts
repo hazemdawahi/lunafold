@@ -212,6 +212,7 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
     app.db.run("DELETE FROM atr");
     app.db.run("DELETE FROM code");
     app.db.run("DELETE FROM ceremony");
+    app.notify.wipe();
     if (laptop === null) laptop = app.devices.create("laptop", laptopInfo.name, at, { ...laptopInfo, primary: true });
     else app.devices.save({ ...laptop, ...laptopInfo, primary: true });
   });
@@ -414,6 +415,7 @@ async function loginVerify(req: Req) {
 function logout(req: Req) {
   const s = currentSession(req);
   req.app.db.run("DELETE FROM websess WHERE hash = ?", s.hash);
+  req.app.notify.sender.drop((a) => a.wssId === s.session.webSessionId);
   req.app.hub.closeViewer(s.session.webSessionId, 4401, "unauthorized");
   req.cookies.push(clearSessionCookieHeader());
   return reply(204);
@@ -450,6 +452,8 @@ function deletePasskey(req: Req) {
   app.db.tx(() => {
     app.db.run("DELETE FROM passkey WHERE id = ?", p.passkeyId);
     for (const s of sessions) app.db.run("DELETE FROM websess WHERE hash = ?", s.hash);
+    // Also the addresses of its web sessions that expired before (auth.md §5).
+    app.notify.sender.drop((a) => a.passkeyId === p.passkeyId);
   });
   for (const s of sessions) app.hub.closeViewer(s.session.webSessionId, 4401, "unauthorized");
   app.warnings.security("passkey_deleted", { passkeyId: p.passkeyId }, at);
@@ -480,6 +484,7 @@ function deleteWebSession(req: Req) {
     req.cookies.push(clearSessionCookieHeader());
   }
   app.db.run("DELETE FROM websess WHERE hash = ?", target.hash);
+  app.notify.sender.drop((a) => a.wssId === target.session.webSessionId);
   app.hub.closeViewer(target.session.webSessionId, 4401, "unauthorized");
   return reply(204);
 }
@@ -565,10 +570,11 @@ function createAtr(req: Req) {
   const open = app.db
     .all<{ data: string }>("SELECT data FROM atr WHERE device_id = ?", p.id)
     .map((r) => expireAtr(JSON.parse(r.data) as AtrRow, at))
-    .filter((r) => r.state === "pending" || r.state === "approved");
+    // A denied one keeps its place until it expires: else a program that asks again after each no rings without end.
+    .filter((r) => r.state === "pending" || r.state === "approved" || (r.state === "denied" && at < r.expiresAt));
   if (open.length >= 3) {
     const soonest = Math.min(...open.map((r) => r.expiresAt));
-    throw new FilesError("rate_limited", "at most 3 open admin-token requests per device", { retryAfterMs: Math.max(1000, soonest - at) });
+    throw new FilesError("rate_limited", "at most 3 admin-token requests per device, with those denied in the last minutes", { retryAfterMs: Math.max(1000, soonest - at) });
   }
   const requestId = newId("atr_", at);
   const r: AtrRow = {
@@ -582,6 +588,7 @@ function createAtr(req: Req) {
     expiresAt: at + DEFAULTS.setupCodeTtlMs,
   };
   saveAtr(app, r);
+  app.notify.deviceAsks(requestId, p.name, `/approve#${requestId}`, r.expiresAt, at);
   return reply(201, r);
 }
 
@@ -590,7 +597,9 @@ async function getAtr(req: Req) {
   const p = req.principal;
   const r = loadAtr(app, req.params["id"]!);
   if (r !== null && isWeb(p)) {
-    // The approve screen's read (auth.md §4.1, SHOULD): read only, so an approved request stays approved.
+    // The approve screen's read (auth.md §4.1, SHOULD): read only, so an approved request stays approved. That screen is
+    // the one page that shows it, so nothing has to ring any more (push.md §2).
+    app.notify.close(r.requestId);
     const state = r.state;
     if (expireAtr(r, at).state !== state) saveAtr(app, r);
     return reply(200, webAtrView(r));
@@ -629,6 +638,7 @@ function decideAtr(approve: boolean) {
       r.state = "denied";
     }
     saveAtr(app, r);
+    app.notify.close(r.requestId);
     return reply(200, webAtrView(r));
   };
 }

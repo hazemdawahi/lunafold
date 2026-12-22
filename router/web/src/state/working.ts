@@ -8,6 +8,8 @@ import type { LiveActivity } from "./timeline.ts";
 export type Working =
   /** An approval or a question is open: the turn waits for the owner. */
   | { kind: "waiting" }
+  /** The same, and only the session's terminal takes the answer (push.md §4). */
+  | { kind: "waiting_in_terminal" }
   | { kind: "tool"; title: string }
   | { kind: "writing" }
   | { kind: "thinking" }
@@ -32,9 +34,9 @@ function toolTitle(b: ToolBlock): string {
   return typeof title === "string" && title ? title : "Tool";
 }
 
-export function workingNow(session: Pick<SessionSummary, "state" | "kind"> | null, blocks: ViewBlock[], activity: LiveActivity | null, terminalLines = false): Working | null {
+export function workingNow(session: Pick<SessionSummary, "state" | "kind" | "terminalAsk"> | null, blocks: ViewBlock[], activity: LiveActivity | null, terminalLines = false): Working | null {
   if (!session) return null;
-  if (session.state === "awaiting_permission") return { kind: "waiting" };
+  if (session.state === "awaiting_permission") return { kind: session.terminalAsk ? "waiting_in_terminal" : "waiting" };
   // Idle, paused, error and a move have their own banners.
   if (session.state !== "running") return null;
   if (activity?.kind === "message") return { kind: "writing" };
@@ -57,9 +59,10 @@ export function workingNow(session: Pick<SessionSummary, "state" | "kind"> | nul
   return { kind: "thinking" };
 }
 
-/** The line's words; a tool's title is shown after them. */
+/** The line's words; a tool's title, or the terminal's computer, is shown after them. */
 export const WORKING_TEXT: Record<Working["kind"], string> = {
   waiting: "Claude is waiting for you",
+  waiting_in_terminal: "Claude is waiting for you. Answer in the terminal on",
   tool: "Claude is running a tool",
   writing: "Claude is writing",
   thinking: "Claude is thinking",

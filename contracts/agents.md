@@ -271,8 +271,10 @@ record types are skipped (and kept byte-exact in sync).
   `Read` → `read`; `Write`/`Edit`/`MultiEdit`/`NotebookEdit` → `edit`; `Glob`/`Grep` → `search`; `WebFetch`/`WebSearch` →
   `fetch`; `TodoWrite` and `Task*` task tools → `think`; anything else (`mcp__*`) → `other`.
 - Titles: `Bash` → the command's first line; `Read`/`Write`/`Edit` → `<Tool> <file_path>`; `Glob`/`Grep` → the pattern;
-  `WebFetch` → URL; `WebSearch` → query; `Agent`/`Task` → `description`; `TodoWrite` → `Update plan`; else the tool name.
-  At most 200 characters. `locations` = `[{path: file_path}]` when the input has `file_path`/`notebook_path`.
+  `WebFetch` → URL; `WebSearch` → query; `Agent`/`Task` → `description`; `TodoWrite` → `Update plan`;
+  `AskUserQuestion` → its first question; else the tool name. At most 200 characters. `locations` = `[{path:
+  file_path}]` when the input has `file_path`/`notebook_path`. `ExitPlanMode` has its `plan` as a text content item.
+  Both are answered in the terminal only (§4.1), so this is where a phone that rang shows what is asked.
 - `<n>` counts blocks per message id in file order (stream.md §8.4); one API message spans several records.
 - `ts` = record `timestamp`. Oversized `data` is offloaded (stream.md §8.7).
 - **Rewrites** (shrink or changed tail hash, state.md §15.4): recompute keys from the whole file, compare with
@@ -284,7 +286,9 @@ record types are skipped (and kept byte-exact in sync).
 |---|---|
 | ACP: a `session/prompt` is in flight | `running`; with an open permission/elicitation: `awaiting_permission` |
 | TUI hooks: `UserPromptSubmit` | `running` |
-| TUI hooks: `PermissionRequest`, or `Notification` with `notification_type: permission_prompt` | `awaiting_permission` |
+| TUI hooks: `PermissionRequest`, or `Notification` of type `permission_prompt`, `elicitation_dialog` or `elicitation_url_dialog` | `awaiting_permission`, with `terminalAsk` for what only the terminal can answer (§4.1) |
+| TUI hooks: the terminal took the answer. Claude Code's list of live sessions (`<cfg>/sessions/<pid>.json`, what `claude agents --json` prints) said `status: waiting` for its process after the ask and says something else now; or the result of the tool that asked is in the transcript (the next result, when the ask named no tool), which for a long command comes only when it ends; or `Notification` of type `elicitation_response` or `elicitation_complete` | `running`; `idle` when that list says `idle` or the process is gone |
+| TUI hooks: `PreToolUse` gets a lease in the middle of a turn, since a sleep gave the one before back | `running`; the turn's `turn.ended` goes out under the new epoch |
 | TUI hooks: `Stop`, `StopFailure`, `Interrupt` | `idle`, after the final assistant record is in the transcript (hooks fire before the file catches up: wait until the transcript is quiet for `transcriptSyncDebounceMs`, at most 5 s) |
 | Transcript only (`turnState: unknown` at a handoff) | leaf = latest non-sidechain record (cross-check the last `last-prompt.leafUuid`); leaf is an assistant record with `stop_reason` ∈ {`end_turn`, `stop_sequence`, `max_tokens`, `refusal`} and no unanswered `tool_use`, or an interrupt marker, or a `system api_error` → **ended**; a `user` record (prompt or tool result) or an assistant `tool_use` without result → **mid_turn** |
 
@@ -415,14 +419,15 @@ trusted them. The device decides, before it starts the agent, from its own disk.
 | Event | Daemon action | Reply (`HookReply`, config.md §3) |
 |---|---|---|
 | `SessionStart` (`source` startup/resume/clear/compact/fork) | register the session, record the attachment (TUI pid = the hook's parent pid; matched to a wrapper by child pid), `lease.request {reason: tui_started}` | exit 0; if the lease is elsewhere: `{"systemMessage": <guard text>}` |
-| `UserPromptSubmit` | `lease.request {reason: tui_prompt}`; on success emit `turn.started {source: terminal}`, state `running` | allowed: exit 0, no output; refused: `{"decision": "block", "reason": <guard>, "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": true}}` |
+| `UserPromptSubmit` | `lease.request {reason: tui_prompt}`; on success emit `turn.started {source: terminal}`, with `scheduled: true` for the sources `loop_wakeup`, `schedule_wakeup`, `poll_event` and `system`, state `running` | allowed: exit 0, no output; refused: `{"decision": "block", "reason": <guard>, "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": true}}` |
 | `PreToolUse` | lease held here and the TUI not stale? | allowed: exit 0, no output; else `{"continue": false, "stopReason": <guard>, "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": <guard>}}` |
-| `PermissionRequest` (SHOULD) | emit `permission.requested {source: tui_hook}` with options `allow-once` (allow_once), `allow-always` (allow_always, only if `permission_suggestions` is non-empty), `reject` (reject_once); wait for an answer | `{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}` (+ `"updatedPermissions": <permission_suggestions>` for allow-always) or `{"behavior": "deny", "message": "Denied in Lunafold"}`; tools `ExitPlanMode` and `AskUserQuestion` are not relayed (exit 0, no output) |
+| `PermissionRequest` (SHOULD) | emit `permission.requested {source: tui_hook}` with options `allow-once` (allow_once), `allow-always` (allow_always, only if `permission_suggestions` is non-empty), `reject` (reject_once); wait for an answer | `{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}` (+ `"updatedPermissions": <permission_suggestions>` for allow-always) or `{"behavior": "deny", "message": "Denied in Lunafold"}` |
+| `PermissionRequest` of the tools `ExitPlanMode` and `AskUserQuestion` (D-367) | not relayed, since only the terminal takes the answer: state `awaiting_permission` with `terminalAsk` `plan` or `question`, then `running` (§3.4) | exit 0, no output, at once: the terminal shows its own dialog |
 | `Stop` | turn ended (`end_turn`) after the transcript catches up (§3.4) | exit 0 |
-| `StopFailure` | `turn.ended {stopReason: error, error}` | exit 0 |
+| `StopFailure` | `turn.ended {stopReason: error, error}`; the code follows the hook's `error` type: `authentication_failed`, `oauth_org_not_allowed`, `account_on_hold` and `cloud_credential_error` → `agent_auth_failed`; `rate_limit` and `server_error` → `unavailable`; any other known type → `internal`; only for a type it does not know the daemon reads the words of the message | exit 0 |
 | `Interrupt` | `turn.ended {stopReason: interrupted}` | exit 0 |
 | `SessionEnd` | detach; an unwrapped `claude` then gives the lease back as at a terminal's close once its process is gone and no other process has the session open (modes.md §5.7, D-128) | fire-and-forget |
-| `Notification` (matcher `permission_prompt`, COULD) | state `awaiting_permission` | exit 0 |
+| `Notification` (matcher `permission_prompt\|elicitation_dialog\|elicitation_url_dialog\|elicitation_response\|elicitation_complete`, D-367) | `permission_prompt` → state `awaiting_permission` with `terminalAsk: permission`, unless an ask of `PermissionRequest` is open, or the list of live sessions (§3.4) says `busy` or `idle`: then it comes after its answer; the two dialogs (a form or a page that an MCP server asks for) → the same with `terminalAsk: question`; the last two → `running` (§3.4) | exit 0 |
 | `MessageDisplay` (D-145) | Claude Code runs it for each batch of completed lines of an assistant message it is about to show (input `message_id`, `index`, `final`, `delta`). While this laptop holds the session's lease the daemon relays `delta` as live text: an ephemeral `terminal_message_chunk {messageId: <message_id>}` (stream.md §8.6). A batch with an empty `delta` (the last one of a message that ends on a newline) sends nothing | exit 0, no output: the terminal shows the text unchanged |
 
 `UserPromptSubmit` fires with `source` `user`, `sdk`, `system`, `loop_wakeup`, `schedule_wakeup` or `poll_event`
@@ -431,18 +436,20 @@ terminal}`, and a refusal blocks every source the same way (IM-21). In the `clau
 nothing (§4.3).
 
 If the terminal answers a relayed permission first ("whichever decides first applies"), the daemon resolves the pending
-request with `by: terminal` once the tool result (or `Stop`) shows up. Whether the terminal dialog stays usable while the
-hook waits must be tested before "approve from phone" is promised for terminals (claude-state.md risk 2).
+request with `by: terminal` as soon as §3.4 shows it, or at `Stop`, and sends the state of §3.4. A hook that is gone
+takes no answer (Claude Code ends its hooks at a "no" or Esc in the terminal): its request is resolved at once with `by:
+terminal`, and with `by: runner` when it waited `hookPermissionTimeoutS`. Whether the terminal dialog stays usable while
+the hook waits must be tested before "approve from phone" is promised for terminals (claude-state.md risk 2).
 
 ### 4.2 Install and uninstall without clobbering
 
 - `lunafold hooks install` edits only `<cfg>/settings.json` (user settings), read-modify-write, preserving every other
   key. Invalid JSON → refuse and report (`lunafold doctor`).
 - Per event it appends one matcher group: `{"matcher": "*", "hooks": [{"type": "command", "command":
-  "<absolute path of lunafold>", "args": ["hook", "<Event>"], "timeout": <s>}]}` (no `matcher` for events without one).
-  Timeouts (s): `PermissionRequest` `hookPermissionTimeoutS`; `SessionEnd` and `MessageDisplay` 1; all others 10. No
-  `onFailure` (fail-open). An install made before `MessageDisplay` was added lacks its group: `lunafold doctor` says
-  so, and `lunafold hooks install` adds it.
+  "<absolute path of lunafold>", "args": ["hook", "<Event>"], "timeout": <s>}]}` (no `matcher` for events without one,
+  the types of §4.1 for `Notification`). Timeouts (s): `PermissionRequest` `hookPermissionTimeoutS`; `SessionEnd` and
+  `MessageDisplay` 1; all others 10. No `onFailure` (fail-open). An older install can lack the `MessageDisplay` group or
+  have another `Notification` matcher: `lunafold doctor` says so, and `lunafold hooks install` puts it right.
 - Lunafold's groups are recognised by `args[0] == "hook"` and a `command` whose basename is `lunafold`. Re-install
   replaces them (also after the binary moved); uninstall removes only them (an event array left empty is removed).
 - Write a temp file in the same directory, fsync, rename; keep `settings.json.lunafold-backup-<UTC YYYYMMDDTHHMMSSZ>`
@@ -556,9 +563,10 @@ D-131).
 
 ### 4.6 `lunafold doctor` checks (agent part)
 
-Hooks installed and pointing at the current binary; `disableAllHooks` set (error); managed `allowManagedHooksOnly`
-(error); `settings.json` parses; `claude` found, version ≥ `claudeCodeMinVersion`; adapter installed at the pin; Node ≥
-22.19; Keychain items present; daemon and router reachable with the Lunafold User-Agent (BIC check).
+Hooks installed, with the matchers of §4.1 and pointing at the current binary; `disableAllHooks` set (error); managed
+`allowManagedHooksOnly` (error); `settings.json` parses; `claude` found, version ≥ `claudeCodeMinVersion`; adapter
+installed at the pin; Node ≥ 22.19; Keychain items present; daemon and router reachable with the Lunafold User-Agent (BIC
+check).
 
 ## 5. Tool setup on the cloud machine (DESIGN §5 "tool setup")
 

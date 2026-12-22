@@ -6,6 +6,7 @@ import { stopTimers } from "./clock.ts";
 import { seedDemo } from "./demo.ts";
 import { filesRoutes, remoteWrite } from "./files.ts";
 import { emitEvent, forgetSession, sessionChanged, sessionsRoutes, setFolderCommands } from "./sessions.ts";
+import { pushRoutes } from "./push.ts";
 import { createState, type Failure, type State } from "./state.ts";
 import { statusRoutes } from "./status.ts";
 import { errorBody, HttpError, readBody, send, type ApiReq, type Out } from "./util.ts";
@@ -119,7 +120,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       authRoutes(state, r, ws, (id) => viewers.closeSession(id)) ??
       filesRoutes(state, r, ws, viewers) ??
       sessionsRoutes(state, r, ws, viewers) ??
-      statusRoutes(state, r, ws, viewers);
+      statusRoutes(state, r, ws, viewers) ??
+      pushRoutes(state, r, ws);
     if (!out) throw new HttpError(404, "not_found", `no route ${method} ${r.path}`);
     send(res, out, base);
   } catch (e) {
@@ -194,6 +196,9 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       Object.assign(d, (body.patch ?? {}) as object);
       return reply(d);
     }
+    case "/__mock/push":
+      // What the router would know by itself: the last ring, other browsers, how a test push ends (mock/push.ts).
+      return reply(Object.assign(state.push, body));
     case "/__mock/demo":
       return reply({ sessionId: seedDemo(state, viewers).sessionId });
     case "/__mock/folder-commands": {

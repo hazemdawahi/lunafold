@@ -14,9 +14,9 @@ code seams between builders who share a process.
 | ACP adapter `claude-agent-acp` + Claude Code CLI | child processes of the daemon or runner | upstream, pinned (agents.md §2.1) | runner over stdio (ACP v1); Anthropic API | agents.md §2 |
 | Claude Code TUI | owner's terminal | upstream | daemon through hooks and the wrapper | agents.md §4 |
 | Worker (router) | owner's Cloudflare account | B1 | DO, bucket, Fly API, every client | files-api.md, stream.md, auth.md, config.md §4 |
-| DO `Control` (one per deployment, SQLite) | same | B1 | Worker, WebSockets (hibernation), bucket, machine provider | modes.md, state.md, stream.md |
+| DO `Control` (one per deployment, SQLite) | same | B1 | Worker, WebSockets (hibernation), bucket, machine provider, the push services of the browsers' makers | modes.md, state.md, stream.md, push.md |
 | WebDAV endpoint `/dav/*` | inside the Worker | B3 | `FilesService` (implemented by B1) | webdav.md |
-| Web page (PWA) | owner's browsers; Worker static assets | B2 | `/v1/*`, `/v1/ws/view`, `/share-target` | files-api.md, stream.md §6, auth.md |
+| Web page (PWA) | owner's browsers; Worker static assets | B2 | `/v1/*`, `/v1/ws/view`, `/share-target`; its service worker gets pushes | files-api.md, stream.md §6, auth.md, push.md |
 | Bucket | R2 (binding) or S3-compatible | — | the Worker only | state.md §2 |
 | Machine provider | inside the Worker (called by the DO) and in setup (the same `providers/` code) | C1 | Fly Machines API; nothing for an own machine | machine.md §2–§6 |
 | Machine image | Fly Machine or the owner's Linux host (Docker) | C1 | — | machine.md §1 |
@@ -49,6 +49,7 @@ flowchart LR
   end
   ANT["Anthropic API"]
   FLY["Fly Machines API"]
+  PUSH["Push services of Apple, Google, Microsoft and Mozilla"]
   TUI -- "hooks, wrapper" --> D
   D --- KC
   D -- "device token" --> W
@@ -58,6 +59,8 @@ flowchart LR
   W --- DO
   W --- B
   DO -- "FLY_API_TOKEN" --> FLY
+  DO -- "own key, encrypted text" --> PUSH
+  PUSH -.-> PWA
   D -- "one-hour token, never stored: secrets only" --> FLY
   FLY -. "start, stop" .-> R
   D -- stdio --> AL
@@ -74,6 +77,7 @@ flowchart LR
 | WebDAV app ↔ router | app password `lfp-…` (HTTP Basic) | per-space scope, optional read-only, revocable, failures rate-limited (auth.md §7, §10) |
 | Router ↔ bucket | R2 binding (or S3 keys as Worker secrets) | devices and browsers never get bucket credentials; every byte passes the Worker |
 | Router ↔ Fly | app-scoped deploy token `FLY_API_TOKEN` with expiry `flyTokenExpiryHours` (attenuation SHOULD, machine.md §3.1) | status, start, stop, resize only; setup's org token is never stored (machine.md §3.1) |
+| Router → push services | a P-256 key pair the DO makes for itself (RFC 8292) | only the hosts of `PUSH_HOSTS`; the text is encrypted for one browser and says a fixed sentence, the project and the machine (push.md §5, §6); the service sees the browser's address, the time, the size, which pushes belong together (`Topic`), how urgent one is and how long it may wait (`Urgency`, `TTL`: so roughly its kind), and the router's zone (`CF-Worker`, D-360) |
 | Laptop ↔ Fly | a one-hour deploy token the owner pastes or the CLI mints with the owner's `fly` login, used once and never stored | only to write the agent credential and machine token into Fly secrets (auth.md §11, machine.md §3.1) |
 | Daemon, runner ↔ Anthropic | each device's own Claude credential | never leaves its device: not in the bucket, not through the router, not in the agent namespace (state.md §14.5) |
 | Agent ↔ files | the OS user | Claude runs as the device user (on the machine the runner runs as root and agents as `luna`, machine.md §1.2); Lunafold adds no sandbox beyond Claude's permission modes. Protected paths (state.md §10.4) keep web and app-password writers away from hooks, settings and git config; `CLAUDE.md` and memory stay writable, a residual prompt-injection risk |

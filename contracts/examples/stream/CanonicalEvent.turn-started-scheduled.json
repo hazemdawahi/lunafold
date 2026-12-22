@@ -1,0 +1,16 @@
+{
+  "seq": 210,
+  "eventKey": "turn:trn_01m9zm4e40jfg3debmm1py2yrx:start",
+  "type": "turn.started",
+  "ts": 1797431345000,
+  "contentHash": "471a466403d6cb57c2bae6261eecd0563954c2cab3100eb64e8db41d00593515",
+  "data": {
+    "turnId": "trn_01m9zm4e40jfg3debmm1py2yrx",
+    "promptId": null,
+    "source": "terminal",
+    "prompt": null,
+    "scheduled": true
+  },
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "epoch": 4
+}

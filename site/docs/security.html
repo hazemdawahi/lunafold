@@ -131,6 +131,9 @@ can run Docker there can read it, and so can Claude. Connect only a server you t
 <li>Your phone asks you to trust a folder&#39;s hooks and MCP servers, unless Claude Code already trusts that folder on your
 computer. It asks again when one is new or changed. It compares the commands, not the scripts they start.</li>
 <li>Text in a <code>CLAUDE.md</code> file or in Claude&#39;s memory can steer later replies, and every machine can change both.</li>
+<li>A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser&#39;s
+maker, such as Apple or Google, delivers it and can&#39;t read it.</li>
+<li>A browser keeps ringing after its sign-in ends. To stop it, remove it in the web app&#39;s settings.</li>
 <li>Any program that runs as you can read your computer&#39;s token.</li>
 <li>There&#39;s no outside audit yet. The rules are in <a href="https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md"><code>contracts/auth.md</code></a>.</li>
 </ul>
@@ -143,7 +146,7 @@ lunafold devices
 lunafold devices revoke &lt;deviceId&gt;
 </code></pre>
 </div>
-<p>For a lost phone, delete its passkey in the web app, under <strong>Passkeys</strong>.</p>
+<p>For a lost phone, delete its passkey in the web app, under <strong>Passkeys</strong>. That ends its notifications too.</p>
 <p>Can&#39;t sign in anywhere? Run <code>npx lunafold init --recover</code>. It asks you to sign in to Cloudflare, then signs out every
 machine, browser and file app. Your files stay.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>

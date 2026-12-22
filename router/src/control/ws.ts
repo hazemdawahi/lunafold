@@ -1,12 +1,12 @@
 // Device and viewer WebSockets on the DO (stream.md §1–§6, §11), with the hibernation API.
-import { DEFAULTS, PROTOCOL_VERSION, WS_SUBPROTOCOL } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, PROTOCOL_VERSION, WS_SUBPROTOCOL, type Continuation } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { applySecurityHeaders, errorBodyOf, toFilesError } from "../lib/http.ts";
 import { isRecord, utf8Bytes } from "../lib/json.ts";
 import type { App } from "./app.ts";
 import { sessionExpiresAt } from "./auth.ts";
 import type { StoredDevice } from "./devices.ts";
-import type { OutMsg, SocketInfo } from "./hub.ts";
+import type { OutMsg, Screen, SocketInfo } from "./hub.ts";
 import {
   badMessage,
   onAck,
@@ -220,9 +220,11 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
           return;
         }
         d.awake = false;
+        d.ownerActive = false;
         d.sleepDeadline = sleepDeadline(at, m["flushBudgetMs"]);
         app.devices.save(d);
         const busy = onSleeping(ss, d, at);
+        if (busy) app.notify.cut(d.deviceId, at + DEFAULTS.notifySleepAfterMs, at);
         // modes.md §8: in auto mode a busy laptop going to sleep pre-starts the machine.
         if (busy && app.settings().mode === "auto") app.machine.ensureStarted(at);
         ss.evaluateAll(at);
@@ -237,6 +239,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
           d.sleepDeadline = null;
           d.lastSeenAt = at;
           app.devices.save(d);
+          app.notify.close(`asleep:${d.deviceId}`);
           ss.evaluateAll(at);
           app.statusChanged();
         } else if (d.settingUpSince != null) {
@@ -250,6 +253,12 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
         }
       });
       return ack(app, ws, needId(id));
+    case "presence.owner": {
+      const active = m["active"];
+      if (typeof active !== "boolean") throw badMessage("active");
+      app.run(() => app.notify.owner(d, active, at));
+      return ack(app, ws, needId(id));
+    }
     case "device.status":
       if (at - info.statusAt < DEFAULTS.deviceStatusMinIntervalMs) return;
       info.statusAt = at;
@@ -261,7 +270,14 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
     case "lease.renew":
       return ack(app, ws, needId(id), app.run(() => onRenew(ss, c, m, at)));
     case "lease.release":
-      return ack(app, ws, needId(id), app.run(() => onRelease(ss, c, m, at)));
+      return ack(app, ws, needId(id), app.run(() => {
+        const result = onRelease(ss, c, m, at);
+        // push.md §3: a sleep can overtake the first state of a reply, and a server that shuts down says nothing else.
+        const { needed, reason } = m["continuation"] as Continuation;
+        const goes = reason === "shutdown" || (reason === "sleep" && !d.awake);
+        if (needed && goes && !("stale" in result)) app.notify.cut(d.deviceId, at + DEFAULTS.notifySleepAfterMs, at);
+        return result;
+      }));
     case "session.register":
       return ack(app, ws, needId(id), app.run(() => onRegister(ss, c, m, at, (sid) => app.files.nsRow(sid)?.kind === "space")));
     case "session.state":
@@ -310,10 +326,12 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     }
     d.instanceId = instanceId;
     d.awake = true;
+    d.ownerActive = false;
     d.sleepDeadline = null;
     d.closedAt = null;
     d.lastSeenAt = at;
     app.devices.save(d);
+    app.notify.close(`asleep:${d.deviceId}`);
     if (info.replaced !== null && info.replaced !== instanceId) {
       app.warnings.raise("duplicate_instance", `two ${d.kind} processes use the token of ${d.name}`, { deviceId: d.deviceId }, at, { key: `duplicate_instance:${d.deviceId}` });
     }
@@ -440,6 +458,24 @@ function viewerMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       app.hub.setInfo(ws, info);
       return ack(app, ws, needId(id));
     }
+    case "viewer.screen": {
+      const { sessionId, visible, touchedAgoMs } = m;
+      if (sessionId !== null && (typeof sessionId !== "string" || sessionId.length > 128)) throw badMessage("sessionId");
+      if (typeof visible !== "boolean") throw badMessage("visible");
+      if (typeof touchedAgoMs !== "number" || !Number.isSafeInteger(touchedAgoMs) || touchedAgoMs < 0) throw badMessage("touchedAgoMs");
+      const screen: Screen = { sessionId, touchedAt: at - touchedAgoMs };
+      const before = info.screen;
+      if (visible) info.screen = screen;
+      else delete info.screen;
+      app.hub.setInfo(ws, info);
+      const stays = visible && before?.sessionId === sessionId;
+      app.run(() => {
+        // The last touch of a page that shows something else now was where it was before.
+        if (before !== undefined && !stays) app.notify.looked({ ...screen, sessionId: before.sessionId }, "leaves", at);
+        if (visible) app.notify.looked(screen, stays ? "stays" : "arrives", at);
+      });
+      return;
+    }
     default:
       if (id !== null) ack(app, ws, id);
   }
@@ -478,6 +514,9 @@ function sessionSubscribe(app: App, ws: WebSocket, info: SocketInfo, m: Record<s
 
 export function onClose(app: App, ws: WebSocket, at: number): void {
   const info = app.hub.info(ws);
+  // A phone can lose its connection as it goes dark, before it can say so.
+  const { screen } = info ?? {};
+  if (screen !== undefined) app.run(() => app.notify.looked(screen, "leaves", at));
   if (info === null || info.deviceId === null || !info.welcomed) return;
   const others = app.hub.deviceSockets(info.deviceId).filter((o) => o !== ws && app.hub.info(o)?.welcomed === true);
   if (others.length > 0) return;

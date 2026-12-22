@@ -1,0 +1,10 @@
+{
+  "web_push": 8030,
+  "notification": {
+    "title": "Lunafold",
+    "body": "Notifications work on this device.",
+    "navigate": "https://lunafold-k3x9q2.sam.workers.dev/#/",
+    "tag": "n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is",
+    "renotify": true
+  }
+}

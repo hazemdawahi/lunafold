@@ -168,6 +168,15 @@ Set up your first computer with one command, then open Lunafold on your phone.
 Every project in that folder shows up on its own. Add servers and other computers later, with one line from your
 phone.
 
+## Let your phone ring
+
+1. On an iPhone, tap **Share** in Safari, then **Add to Home Screen**. Open Lunafold from there, and sign in.
+2. In the web app's settings, tap **Turn on notifications**, then **Allow**.
+3. Tap **Send a test**.
+
+Other phones and computers start with step 2. To add another phone, choose **Get a setup link** in the web app's
+settings, and open that link on the phone.
+
 ## Update or remove
 
 To update Lunafold, or to pick up where setup stopped, run setup again:
@@ -357,19 +366,20 @@ Tap the machine at the top of the session, then **Move to build-box**, or any ot
 - Nothing moves by itself.
 - A move waits for the agent's current step to end, then syncs and moves. You can also move right away.
 - To keep Claude working with your laptop closed, move the session to a server first, or start it there.
-- If your laptop sleeps with a session on it, the session waits. Your phone offers to continue it on a server, with
-  one tap.
+- If your laptop sleeps, a session on it waits. Your phone offers to continue it on a server, with one tap.
 
 ## Follow it from your phone
 
-Open the web app at your hub's address, sign in with your face, fingerprint or screen lock, and add it to your Home
-Screen.
+Open the web app at your hub's address, and sign in with your face, fingerprint or screen lock.
 
+- [Your phone rings](https://lunafold-snowy.vercel.app/docs/setup.md#let-your-phone-ring) when a session needs you, and when a reply of more than 5 minutes
+  ends. It also rings a minute after your computer falls asleep in the middle of a reply.
+- It stays silent if you answer within 6 seconds, or touched the session on a screen in the last 2 minutes. For a
+  `claude` you typed in a terminal, it rings once nobody has used that computer for 2 minutes.
 - Send prompts, answer the agent, and allow or deny its tool calls.
 - Claude asks before it edits a file or runs a command, unless you pick another mode.
 - A folder can hold commands of its own, such as hooks. The first session there lists them: tap **Trust with passkey**.
 - While the session is open in a terminal, type there: your phone can't send prompts until you close it.
-- To add another phone, choose **Get a setup link** in the web app's settings, and open that link on the phone.
 
 ## Projects and parallel sessions
 
@@ -545,6 +555,9 @@ A new computer joins only once you approve it on your phone.
 - Your phone asks you to trust a folder's hooks and MCP servers, unless Claude Code already trusts that folder on your
   computer. It asks again when one is new or changed. It compares the commands, not the scripts they start.
 - Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both.
+- A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's
+  maker, such as Apple or Google, delivers it and can't read it.
+- A browser keeps ringing after its sign-in ends. To stop it, remove it in the web app's settings.
 - Any program that runs as you can read your computer's token.
 - There's no outside audit yet. The rules are in [`contracts/auth.md`](https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md).
 
@@ -558,7 +571,7 @@ lunafold devices
 lunafold devices revoke <deviceId>
 ```
 
-For a lost phone, delete its passkey in the web app, under **Passkeys**.
+For a lost phone, delete its passkey in the web app, under **Passkeys**. That ends its notifications too.
 
 Can't sign in anywhere? Run `npx lunafold init --recover`. It asks you to sign in to Cloudflare, then signs out every
 machine, browser and file app. Your files stay.

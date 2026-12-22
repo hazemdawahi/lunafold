@@ -172,6 +172,34 @@ func TestHookInstallKeepsOtherHooks(t *testing.T) {
 	}
 }
 
+// An install from before a matcher changed misses events, so the doctor names it and a new install puts it right
+// (agents.md §4.2, D-367).
+func TestHookInstallReportsAnOldMatcher(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	self := "/usr/local/bin/lunafold"
+	h := NewHookInstaller(path, "", nil, func() (string, error) { return self, nil })
+	ctx := context.Background()
+	if err := h.Install(ctx, self); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if !strings.Contains(string(raw), `"`+hookMatcher("Notification")+`"`) {
+		t.Fatalf("installed %s", raw)
+	}
+	writeFile(t, path, strings.Replace(string(raw), hookMatcher("Notification"), "permission_prompt", 1))
+	checks, _ := h.Check(ctx)
+	if c := findCheck(checks, "claude_hooks_installed"); c == nil || c.OK || c.Fix == nil || !strings.HasSuffix(c.Message, " for Notification") {
+		t.Fatalf("old matcher not reported: %+v", checks)
+	}
+	if err := h.Install(ctx, self); err != nil {
+		t.Fatal(err)
+	}
+	checks, _ = h.Check(ctx)
+	if c := findCheck(checks, "claude_hooks_installed"); c == nil || !c.OK {
+		t.Fatalf("after a new install: %+v", checks)
+	}
+}
+
 func findCheck(cs []contract.DoctorCheck, id string) *contract.DoctorCheck {
 	for i := range cs {
 		if cs[i].ID == id {

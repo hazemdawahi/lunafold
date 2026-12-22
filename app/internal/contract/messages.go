@@ -15,6 +15,7 @@ const (
 	TypeWelcome                    = "welcome"
 	TypePresenceSleeping           = "presence.sleeping"
 	TypePresenceAwake              = "presence.awake"
+	TypePresenceOwner              = "presence.owner"
 	TypeDeviceStatus               = "device.status"
 	TypeSettingsChanged            = "settings.changed"
 	TypeSyncHead                   = "sync.head"
@@ -45,6 +46,7 @@ const (
 	TypeUnsubscribe                = "unsubscribe"
 	TypeSessionSubscribe           = "session.subscribe"
 	TypeSessionUnsubscribe         = "session.unsubscribe"
+	TypeViewerScreen               = "viewer.screen"
 	TypeSessionsChanged            = "sessions.changed"
 	TypeStatusChanged              = "status.changed"
 	TypeFilesChanged               = "files.changed"
@@ -115,6 +117,7 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeWelcome:                    func() Message { return new(DeviceWelcomeMsg) },
 		TypePresenceSleeping:           func() Message { return new(PresenceSleepingMsg) },
 		TypePresenceAwake:              func() Message { return new(PresenceAwakeMsg) },
+		TypePresenceOwner:              func() Message { return new(PresenceOwnerMsg) },
 		TypeDeviceStatus:               func() Message { return new(DeviceStatusMsg) },
 		TypeSettingsChanged:            func() Message { return new(SettingsChangedMsg) },
 		TypeSyncHead:                   func() Message { return new(SyncHeadMsg) },
@@ -149,6 +152,7 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeUnsubscribe:        func() Message { return new(UnsubscribeMsg) },
 		TypeSessionSubscribe:   func() Message { return new(SessionSubscribeMsg) },
 		TypeSessionUnsubscribe: func() Message { return new(SessionUnsubscribeMsg) },
+		TypeViewerScreen:       func() Message { return new(ViewerScreenMsg) },
 		TypeSessionsChanged:    func() Message { return new(SessionsChangedMsg) },
 		TypeStatusChanged:      func() Message { return new(StatusChangedMsg) },
 		TypeFilesChanged:       func() Message { return new(FilesChangedMsg) },
@@ -283,6 +287,14 @@ type PresenceAwakeMsg struct {
 	Envelope
 }
 
+// PresenceOwnerMsg says whether somebody used this laptop within NotifyTouchedMs: its keyboard or
+// mouse, or the terminal that has a session open (push.md §4). Sent on a change, and after a welcome
+// when true.
+type PresenceOwnerMsg struct {
+	Envelope
+	Active bool `json:"active"`
+}
+
 // DeviceStatusMsg reports the device runtime status.
 type DeviceStatusMsg struct {
 	Header
@@ -380,6 +392,9 @@ type SessionStateMsg struct {
 	State     HolderState      `json:"state"`
 	TurnID    *string          `json:"turnId"`
 	Snapshot  *SessionSnapshot `json:"snapshot"`
+	// TerminalAsk goes only with HolderAwaitingPermission, and only when the router has no request for
+	// it (push.md §4); empty: none.
+	TerminalAsk TerminalAsk `json:"terminalAsk,omitempty"`
 }
 
 // SessionEventsMsg carries canonical events from the holder (at most EventsPageMax).
@@ -558,6 +573,15 @@ type SessionUnsubscribeMsg struct {
 	SessionID string `json:"sessionId"`
 }
 
+// ViewerScreenMsg tells what a page shows and when it was touched (push.md §4). SessionID is null
+// when the page shows no session.
+type ViewerScreenMsg struct {
+	Header
+	SessionID    *string `json:"sessionId"`
+	Visible      bool    `json:"visible"`
+	TouchedAgoMs int64   `json:"touchedAgoMs"`
+}
+
 // SessionsChangedMsg pushes changed and removed sessions.
 type SessionsChangedMsg struct {
 	Header
@@ -623,6 +647,7 @@ func (*DeviceHelloMsg) MsgType() string                { return TypeHello }
 func (*DeviceWelcomeMsg) MsgType() string              { return TypeWelcome }
 func (*PresenceSleepingMsg) MsgType() string           { return TypePresenceSleeping }
 func (*PresenceAwakeMsg) MsgType() string              { return TypePresenceAwake }
+func (*PresenceOwnerMsg) MsgType() string              { return TypePresenceOwner }
 func (*DeviceStatusMsg) MsgType() string               { return TypeDeviceStatus }
 func (*SettingsChangedMsg) MsgType() string            { return TypeSettingsChanged }
 func (*SyncHeadMsg) MsgType() string                   { return TypeSyncHead }
@@ -655,6 +680,7 @@ func (*SubscribeMsg) MsgType() string                  { return TypeSubscribe }
 func (*UnsubscribeMsg) MsgType() string                { return TypeUnsubscribe }
 func (*SessionSubscribeMsg) MsgType() string           { return TypeSessionSubscribe }
 func (*SessionUnsubscribeMsg) MsgType() string         { return TypeSessionUnsubscribe }
+func (*ViewerScreenMsg) MsgType() string               { return TypeViewerScreen }
 func (*SessionsChangedMsg) MsgType() string            { return TypeSessionsChanged }
 func (*StatusChangedMsg) MsgType() string              { return TypeStatusChanged }
 func (*FilesChangedMsg) MsgType() string               { return TypeFilesChanged }

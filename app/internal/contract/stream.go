@@ -80,6 +80,16 @@ const (
 	HolderAwaitingPermission HolderState = "awaiting_permission"
 )
 
+// TerminalAsk is what waits in a terminal and can be answered only there (push.md §4); a reader
+// takes a value it does not know as TerminalAskPermission.
+type TerminalAsk string
+
+const (
+	TerminalAskPermission TerminalAsk = "permission"
+	TerminalAskQuestion   TerminalAsk = "question"
+	TerminalAskPlan       TerminalAsk = "plan"
+)
+
 // PausedReason (stream.json PausedReason, modes.md §3.2).
 type PausedReason string
 
@@ -376,6 +386,9 @@ type SessionSummary struct {
 	// WantedAgentModeID is the mode the owner picked that no agent runs in yet: it is applied when
 	// the session's next runner has it, before the prompt (D-143); empty: none.
 	WantedAgentModeID string `json:"wantedAgentModeId,omitempty"`
+	// TerminalAsk goes only with StateAwaitingPermission: only the session's terminal takes the answer
+	// (push.md §4); empty: none.
+	TerminalAsk TerminalAsk `json:"terminalAsk,omitempty"`
 }
 
 // Switchable reports canSwitchToLaptop (absent: false).

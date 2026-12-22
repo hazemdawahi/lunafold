@@ -176,6 +176,7 @@ Names are exact. B1 reads them; C2 writes them; B3 and B2 never read env directl
 | `FLY_REGION` | var | region code | if provider `fly` | Informational. |
 | `FLY_PLAN` | var | `free` \| `paid` | if provider `fly` | Asked at setup; `free` makes `medium`/`large` unavailable (machine.md §3.5). Unset → `paid`. |
 | `LOCAL_PROVIDER_URL` | var | `http://127.0.0.1:<port>` | if provider `local` | E2E only (machine.md §5); the router passes it to `createProvider` as `ProviderConfig.localProviderUrl`. |
+| `LOCAL_PUSH_URL` | var | `http://127.0.0.1:<port>` | no | Tests only (push.md §9): every push goes to this fake push service. Any other form is ignored with a log line, so that no deployment can send pushes elsewhere; setup never writes it. |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION` | vars | | if storage `s3` | aws4fetch target (`region` `auto` for R2's S3 API). |
 | `LUNAFOLD_BOOTSTRAP_SHA256` | secret | 64 lowercase hex | yes | SHA-256 of the one-time bootstrap token (auth.md §6). |
 | `FLY_API_TOKEN` | secret | `FlyV1 fm2_…` app-scoped deploy token | if provider `fly` | Sent verbatim as `Authorization`. |
@@ -215,7 +216,8 @@ Wrangler config template (C2 generates `wrangler.json` from it; `<…>` are fill
   },
   "secrets": { "required": ["LUNAFOLD_BOOTSTRAP_SHA256"] },   // + "FLY_API_TOKEN" when provider is fly
   "limits": { "cpu_ms": 60000, "subrequests": 50000 },        // Paid only (§9 workerCpuMs, workerSubrequests)
-  "observability": { "enabled": true, "logs": { "invocation_logs": false } }   // SEC-24: no URLs or headers in Workers Logs
+  // SEC-24: no URLs or headers in Workers Logs; no traces, which record every address the Worker calls (D-360)
+  "observability": { "enabled": true, "logs": { "invocation_logs": false }, "traces": { "enabled": false } }
 }
 ```
 
@@ -581,6 +583,24 @@ the same on both plans.
 | setup | `setupFlyLoginTimeoutMs` | 600000 | | L | C2 | setup's `fly auth login` in the browser; then the owner pastes a Fly token (machine.md §3.3, D-130) |
 | setup | `setupFlyOrgTokenHours` | 24 | | L | C2 | expiry of the Fly org token flyctl makes in a setup run that mints no deploy token (machine.md §3.3) |
 | setup | `setupOwnMachineOnlineMs` | 120000 | | L | C2 | after it installs or updates an own machine, setup waits this long for the router to show it online (machine.md §6, D-339) |
+| push | `notifyDelayMs` | 6000 | | L | B1 | a push goes out this long after its cause came; an answer before that, given anywhere, keeps it silent (push.md §2) |
+| push | `notifyTouchedMs` | 120000 | | L | B1, A3 | a page or a computer used this recently counts as looked at (push.md §2, §4) |
+| push | `notifyLongReplyMs` | 300000 | | L | B1 | the end of a longer reply rings (push.md §1) |
+| push | `notifySleepAfterMs` | 60000 | | L | B1 | a computer that fell asleep in the middle of a reply rings this much later, unless it woke (push.md §3) |
+| push | `viewerScreenIntervalMs` | 30000 | | L | B2 | min gap between two `viewer.screen` that tell only a new touch |
+| push | `ownerCheckIntervalMs` | 15000 | | L | A3 | how often a laptop looks whether somebody uses it, while a session is open in a terminal there |
+| push | `pushTtlS` | 86400 | | L | B1 | the longest a push service keeps a push for a browser that is offline (`TTL`, RFC 8030) |
+| push | `pushTokenTtlS` | 43200 | | L | B1 | life of the signed token for one push service (RFC 8292 allows 86400) |
+| push | `pushTokenRenewBeforeS` | 3600 | | L | B1 | a token with less than this left is signed anew |
+| push | `pushTimeoutMs` | 10000 | | L | B1 | one request to a push service |
+| push | `pushRetryDelaysMs` | [10000, 60000, 300000] | | L | B1 | after `429`, `406`, `5xx` or no answer; then the push is given up |
+| push | `pushSendsPerRun` | 40 | | L | B1 | requests to push services in one run of the alarm; Workers Free allows 50 external subrequests per invocation |
+| push | `pushPadBytes` | 1024 | | L | B1 | the text of a push is padded to this length before it is encrypted |
+| push | `pushNameMaxChars` | 40 | | L | B1 | a project's or a machine's name in a push is cut at this many characters |
+| push | `pushAddressesMax` | 20 | | L | B1 | browsers that get pushes; one more replaces the one seen the longest ago |
+| push | `pushAddressIdleDays` | 90 | | L | B1 | a browser that did not open Lunafold for this long gets no more pushes |
+| push | `pushSeenIntervalMs` | 86400000 | | L | B1 | min gap between two writes of when a browser last opened Lunafold (`seenAt`) |
+| push | `pushEndpointMaxChars` | 2048 | | L | B1 | longest address of a browser |
 | platform | `workerRequestBodyMaxBytes` | 100000000 | | P | B1, B3 | workers.dev, Free/Pro zones (Business 200 MB, Enterprise ≤ 5 GB) |
 | platform | `workerCpuMs` | 60000 | 10 | P/L | B1 | Free: 10 ms fixed; Paid: set by `limits.cpu_ms` |
 | platform | `workerSubrequests` | 50000 | 1000 | P/L | B1 | Free internal-service limit 1000; Paid set by `limits.subrequests` |

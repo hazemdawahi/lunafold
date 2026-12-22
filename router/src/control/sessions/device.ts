@@ -229,6 +229,9 @@ export function onState(ss: Sessions, c: Conn, m: Record<string, unknown>, at: n
   }
   s.holderReported = true;
   s.holderState = state;
+  // push.md §4: only with awaiting_permission, and a value this router does not know counts as a permission.
+  const ask = state === "awaiting_permission" ? m["terminalAsk"] : undefined;
+  s.terminalAsk = ask === undefined || ask === null ? null : ask === "question" || ask === "plan" ? ask : "permission";
   // modes.md §4.1 (D-129): the machine runs the session under its own lease and no move is pending, so the session
   // stays there. A state sent during a switch's revoke must not set it again, or the switch would go back to the machine.
   if (c.device.kind === "machine" && s.lease !== null && s.lease.revoke === null) s.staysInCloud = true;
@@ -452,10 +455,7 @@ export function onCreateFailed(ss: Sessions, c: Conn, m: Record<string, unknown>
     ss.evaluate(s, at);
     return;
   }
-  s.request.state = "failed";
-  s.request.error = { code: e["code"], message: typeof e["message"] === "string" ? e["message"].slice(0, 1000) : e["code"], retryable: e["retryable"] === true } as ErrorBody;
-  s.request.updatedAt = at;
-  ss.touch(s, at);
+  ss.failRequest(s, { code: e["code"], message: typeof e["message"] === "string" ? e["message"].slice(0, 1000) : e["code"], retryable: e["retryable"] === true } as ErrorBody, at);
 }
 
 /**
@@ -526,10 +526,7 @@ export function onRefused(ss: Sessions, c: Conn, sent: OutMsg, error: { code?: u
     const s = ss.get(String(sent["requestId"]));
     if (s?.request == null || s.lease?.holderDeviceId !== c.device.deviceId) return;
     s.lease = null;
-    s.request.state = "failed";
-    s.request.error = { code: typeof error.code === "string" ? error.code : "create_failed", message: typeof error.message === "string" ? error.message : "session.create failed", retryable: false } as ErrorBody;
-    s.request.updatedAt = at;
-    ss.touch(s, at);
+    ss.failRequest(s, { code: typeof error.code === "string" ? error.code : "create_failed", message: typeof error.message === "string" ? error.message : "session.create failed", retryable: false } as ErrorBody, at);
   } else if (sent.type === "session.prompt") {
     const s = ss.get(String(sent["sessionId"]));
     if (s === null) return;

@@ -52,7 +52,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
       },
       secrets: { required: ["LUNAFOLD_BOOTSTRAP_SHA256", "FLY_API_TOKEN"] },
       limits: { cpu_ms: 60000, subrequests: 50000 },
-      observability: { enabled: true, logs: { invocation_logs: false } },
+      observability: { enabled: true, logs: { invocation_logs: false }, traces: { enabled: false } },
     });
     expect(w.cf.deployCalls).toHaveLength(1);
     expect(w.cf.deployCalls[0]?.upgrade).toBe(false);

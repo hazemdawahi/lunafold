@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"os"
 	"slices"
@@ -121,6 +122,27 @@ func TestSleepAnnouncesFirstAndReleasesOnceTheAgentIsGone(t *testing.T) {
 	case <-slept:
 	case <-time.After(waitMax):
 		t.Fatal("Sleep did not return")
+	}
+}
+
+// A computer that falls asleep in the middle of a plain terminal's reply says so before it gives the session back with
+// the reply unfinished: the router tells the owner a minute later, unless the computer is back (push.md §3).
+func TestSleepInTheMiddleOfATerminalsReply(t *testing.T) {
+	h := newHarness(t)
+	h.tuiLeases(3)
+	if _, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt"); err != nil {
+		t.Fatal(err)
+	}
+	h.adapter.setTurn(sidA, contract.TurnMidTurn)
+	go h.e.Sleep(contract.ContinuationSleep, "system_sleep", linuxBudget)
+	c := h.waitRelease(sidA).Continuation
+	if !c.Needed || c.Reason != contract.ContinuationSleep || c.TurnState != contract.TurnUnknown {
+		t.Fatalf("continuation %+v", c)
+	}
+	asleep := indexOf(h, func(m contract.Message) bool { return m.MsgType() == contract.TypePresenceSleeping })
+	released := indexOf(h, func(m contract.Message) bool { return m.MsgType() == contract.TypeLeaseRelease })
+	if asleep < 0 || asleep > released {
+		t.Fatalf("sent %s", h.summary())
 	}
 }
 

@@ -101,7 +101,9 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
    code, SHOULD), types the code the CLI shows, and approves with a fresh step-up (§4.4):
    `POST /v1/admin-token-requests/{id}/approve {userCode}`; or denies (no step-up).
 3. The CLI polls `GET /v1/admin-token-requests/{id}` every `cliPollIntervalMs`; the first read after approval returns the token once
-   (`state: delivered`). Requests expire after `setupCodeTtlMs`; at most 3 open requests per device.
+   (`state: delivered`). Requests expire after `setupCodeTtlMs`; at most 3 open requests per device. A denied one
+   keeps its place until it would have expired: each request rings (push.md §1, kind `device`), and a program that
+   asks again after every "Deny" must not ring without end (D-369). The page's read in step 2 closes that ring.
 
 ### 4.2 What an admin token may do
 
@@ -134,8 +136,7 @@ counts as one that approves by itself. A change asked for a session on the cloud
 mode does not follow the session to a laptop unless the request had one of that age: the router ends such a wish
 when it grants the session to a laptop (files-api.md §10.9). Every such action, and every passkey, app
 password, admin token and device token created, approved or rotated, raises status warning `security_event` (shown on
-the web page and as a laptop notification through the daemon). Trusting a folder and a prompt raise none: the folder's
-record and the session show them.
+the web page). Trusting a folder and a prompt raise none: the folder's record and the session show them.
 
 ## 5. Web sessions and cookies
 
@@ -148,6 +149,9 @@ record and the session show them.
   (≤ 200 chars), "current": bool, "stepUpAt"?: int }`.
 - Logout deletes the record and sends the cookie with `Max-Age=0`. Deleting a passkey revokes the web sessions created
   with it. Expired or revoked → `401 unauthorized` (WebSocket: close `4401`).
+- A browser's push address (push.md §6) goes with a logout, a revocation and the deletion of the passkey. It stays when the
+  session only expires, else a phone would go silent after `webSessionTtlDays` without a word (D-365). A push gives no
+  access: the page it opens asks for the passkey again.
 
 ## 6. Bootstrap and recovery
 
@@ -161,9 +165,9 @@ record and the session show them.
   `npx lunafold init --recover` generates a new bootstrap token, sets the new hash as the Worker secret, and calls
   `POST /v1/bootstrap {recover: true}`. The DO accepts it only if the hash equals the current secret and was never used
   before; it then revokes every admin token, web session, app password and device token (SEC-5), deletes every
-outstanding enrollment code, setup code and open WebAuthn ceremony (sec-router F6), mints a new admin
-  token (in memory) and a new laptop token, and returns them. Setup re-tokens the machine: Fly: `GET /v1/devices`, the
-  unrevoked `machine` device, `POST /v1/devices/{id}/rotate-token` with the admin token, the result as the Fly secret
+  outstanding enrollment code, setup code and open WebAuthn ceremony (sec-router F6), the push key and every push
+  address (push.md §6), mints a new admin token (in memory) and a new laptop token, and returns them. Setup re-tokens
+  the machine: Fly: `GET /v1/devices`, the unrevoked `machine` device, `POST /v1/devices/{id}/rotate-token` with the admin token, the result as the Fly secret
   `LUNAFOLD_MACHINE_TOKEN` (`POST /v1/devices {kind: "machine"}` only when no machine device exists; while one exists
   it answers `409 already_exists`); own machine: a new enrollment code and one-liner. The router marks this admin
   token as a recovery token: until it expires it may also `DELETE /v1/passkeys/{id}` (`force=1` for the last one).
@@ -260,6 +264,7 @@ outstanding enrollment code, setup code and open WebAuthn ceremony (sec-router F
 | Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`) | its web sessions revoked |
 | App password | create a new one | `DELETE /v1/app-passwords/{id}` (its locks, lock-null and seen records go too); exposure over `http:` (§7) | immediate |
 | Agent credential (DESIGN §16.12) | `lunafold agent auth set` on the laptop writes the provider secret directly (Fly API with a short-lived token the owner pastes or the CLI mints with `fly tokens create deploy -a <app> --expiry 1h`, never stored; or SSH to the own machine's env file) and updates the machine with `min_secrets_version` at a safe point | same | never passes through the router or storage; the phone cannot change it |
+| Push key pair and push addresses (push.md §6) | never by itself | the key: recovery (§6); an address: `DELETE /v1/push/addresses/{pushId}`, logout or revocation of its web session, deletion of its passkey, recovery | every browser subscribes again at its next opening; until then it gets nothing |
 | Fly deploy token (`FLY_API_TOKEN`, Worker secret) | setup re-mints it with expiry `flyTokenExpiryHours` (machine.md §3, SEC-12) and re-sets the Worker secret | `fly tokens revoke <id>` or the Fly dashboard | — |
 
 ## 12. Scope matrix
@@ -280,6 +285,7 @@ outstanding enrollment code, setup code and open WebAuthn ceremony (sec-router F
 | Settings: change; passkeys: delete; web sessions: revoke | no | no | yes (step-up) | no (SEC-5); passkeys: delete with a recovery admin token (§6) | no |
 | Passkeys, web sessions, app passwords: list | no | no | yes | yes | no |
 | App passwords: create (step-up for web), delete | no | no | yes | yes | no |
+| Push: switches, addresses, test (push.md §7) | no | no | yes | no | no |
 | Setup codes: mint | no | no | yes (step-up) | only while no passkey exists | no |
 | Admin-token requests: create, poll | yes (its own) | no | read only, no code or token (SHOULD) | no | no |
 | Admin-token requests: approve, deny | no | no | yes (approve: step-up) | no | no |
@@ -295,5 +301,5 @@ outstanding enrollment code, setup code and open WebAuthn ceremony (sec-router F
 | `/v1/ws/view` | no | no | yes | no | no |
 
 Device socket messages (stream.md §5) are checked against the sender: `presence.*` from both kinds (`shutdown` reason
-from machines only); `lease.request` with `tui_*` reasons from laptops only; `session.upload_request` is sent only to
-laptops; session-scoped messages require the lease (modes.md §5.3).
+from machines only; `presence.owner` counts from laptops only); `lease.request` with `tui_*` reasons from laptops only;
+`session.upload_request` is sent only to laptops; session-scoped messages require the lease (modes.md §5.3).
