@@ -18,7 +18,7 @@ More than that? Your newest work syncs first, and you choose where the rest goes
 Past Cloudflare's daily limits, sync waits until midnight UTC, and nothing is billed. A very big first sync can take
 more than a day. The Workers Paid plan has no daily limits, and costs at least $5 a month.
 
-These are Cloudflare's prices from January 2027. Check its pages for
+We checked these prices in December 2026. The one for R2 starts in January 2027. Cloudflare's own pages:
 [Workers](https://developers.cloudflare.com/workers/platform/limits/),
 [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) and
 [R2](https://developers.cloudflare.com/r2/pricing/).

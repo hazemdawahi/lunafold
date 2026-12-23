@@ -1,0 +1,31 @@
+# Tests that break things on purpose
+
+More than 70 tests cut the power, drop the network or kill a program in the middle of work. Then they check that no
+file, no message and no reply got lost or came twice. GitHub runs all of them
+[at every change](https://github.com/hazemdawahi/lunafold/actions/workflows/ci.yml).
+
+| What breaks | What has to hold | Tests |
+| --- | --- | --- |
+| The network drops for a moment, for minutes, or goes silent, in the middle of a reply | The reply goes on, and no message runs twice | [network](../../e2e/chaos/network.test.ts) |
+| The connection breaks during an upload or a download | Nobody ever sees half a file, and the transfer ends | [network](../../e2e/chaos/network.test.ts), [files](../../e2e/chaos/files.test.ts) |
+| The laptop sleeps or loses power during a reply, a sync or a move | The session goes on, and every file arrives | [power](../../e2e/chaos/power.test.ts) |
+| Lunafold itself is killed while it sends or receives a big file | The file arrives once, and whole | [files](../../e2e/chaos/files.test.ts) |
+| Two machines and a phone change, rename or delete the same file | Every version stays | [files](../../e2e/chaos/files.test.ts), [folders](../../e2e/chaos/folders.test.ts) |
+| An agent deletes more than 50 files at once | They stay until you say yes, and you can bring them back | [files](../../e2e/chaos/files.test.ts) |
+| A machine stands still, and wakes up after another one took over its session | It stops, and the session goes on at one place | [sessions](../../e2e/chaos/sessions.test.ts), [terminal](../../e2e/chaos/terminal.test.ts) |
+| Claude's sign-in ends while four sessions use it | You sign in once, and all of them go on | [sign-in](../../e2e/chaos/sign-in.test.ts) |
+| A machine dies while a session runs in Auto mode or Bypass permissions | The session keeps the mode you picked, and asks again when your yes ended | [modes](../../e2e/chaos/modes.test.ts) |
+
+## What they don't show
+
+They run the real programs, but with a hub on the test machine and a stand-in for the agent. The real Claude Code,
+Cloudflare's servers and a laptop lid that really closes are not part of them.
+
+## Run them yourself
+
+```sh
+make chaos
+```
+
+It takes about 26 minutes. [REPORT.md](REPORT.md) and the four reports beside it say how each fault is made, and which
+bugs these tests found.

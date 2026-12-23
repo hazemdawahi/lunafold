@@ -7,8 +7,8 @@
 
 # One workspace. Any&nbsp;agent. Any&nbsp;machine.
 
-Run Claude Code, Codex and other agents on any computer or server you have. Your files and sessions come along, and you
-answer from your phone.
+Run Claude Code, Codex and other agents on your laptop, desktop or server. Switch machines as easily as you switch
+models. Your files and conversations come along.
 
 Set up this computer:
 
@@ -28,11 +28,47 @@ Connect any server:
 npx lunafold add user@server
 ```
 
-<sub>Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version) today.</sub>
+<sub>Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version) today, for one Mac and one server.</sub>
 
 ## What you can do with it
 
 <table>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machine-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machine.webp" width="100%" alt="The list of machines in a session: MacBook Air, My PC with an RTX 4090, and gpu-box with an H100, which is picked."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/machines"><b>Move to a faster machine</b></a><br>
+Pick the big server in the middle of a session. It goes on there, with your files.
+</td>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/agent-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/agent.webp" width="100%" alt="The list of agents: Claude, which is picked, Codex, OpenCode and Antigravity."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/agents"><b>Switch the agent</b></a><br>
+Claude reached its limit? Go on with Codex. It has the conversation and your files, and your jobs keep running.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/job-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/job.webp" width="100%" alt="Codex trained the search model on gpu-box. The training is done, and the model is saved."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/jobs"><b>Let long jobs run</b></a><br>
+Tests, builds and training on a server go on when you close the laptop or switch the agent. The result waits for you.
+</td>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ready-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ready.webp" width="100%" alt="A session on gpu-box. The project demo got Node.js 22, its npm packages, Postgres and .env, and is ready."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/environments"><b>The environment comes back by itself</b></a><br>
+A new server gets your project's tools, packages and <code>.env</code> values, and empty databases. You say yes once.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machines-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machines.webp" width="100%" alt="Three machines at work: MacBook Air builds the demo page, My PC with an RTX 4090 prepares the test data, and gpu-box with an H100 trains the search model."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/machines"><b>Use the GPU you have</b></a><br>
+In your desktop, your laptop or a server. Start the training there, and follow it on your phone.
+</td>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/add-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/add.webp" width="100%" alt="The terminal: npx lunafold add me@gpu-box. Docker is ready, the GPU is ready and tested, and gpu-box is in your list."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/machines"><b>Add a server with one command</b></a><br>
+Any Linux server. On Ubuntu, your NVIDIA card gets its driver, too.
+</td>
+</tr>
 <tr>
 <td width="50%" valign="top">
 <picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ask-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ask.webp" width="100%" alt="Claude asks: may I run this command on MacBook Air? The command is a git commit. The answers are Yes and No."></picture><br><br>
@@ -43,42 +79,6 @@ Claude asks before it changes or runs something. You tap Yes, wherever you are.
 <picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/changes-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/changes.webp" width="100%" alt="You wrote: the first result is missing, fix it. Claude changed one line of search.ts, ran the tests, and all 24 pass."></picture><br><br>
 <a href="https://lunafold-snowy.vercel.app/docs/sessions"><b>See what it did</b></a><br>
 Read each change, and see the tests that ran.
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machine-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machine.webp" width="100%" alt="The list of machines in a session: MacBook Air, My PC with an RTX 4090, and gpu-box with an H100, which is picked."></picture><br><br>
-<a href="https://lunafold-snowy.vercel.app/docs/machines"><b>Move to a faster machine</b></a><br>
-Pick the big server in the middle of a session. It goes on there, with your files.
-</td>
-<td width="50%" valign="top">
-<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/agent-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/agent.webp" width="100%" alt="The list of agents: Claude, which is picked, Codex, OpenCode and Antigravity."></picture><br><br>
-<a href="https://lunafold-snowy.vercel.app/docs/agents"><b>Switch the agent</b></a><br>
-Claude reached its limit? Go on with Codex. It has the conversation and your files.
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ready-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ready.webp" width="100%" alt="A session on gpu-box. The project demo got Node.js 22, its npm packages, Postgres and .env, and is ready."></picture><br><br>
-<a href="https://lunafold-snowy.vercel.app/docs/environments"><b>The environment comes back by itself</b></a><br>
-A new server gets your project's tools, packages and <code>.env</code> values, and empty databases. You say yes once.
-</td>
-<td width="50%" valign="top">
-<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machines-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machines.webp" width="100%" alt="Three machines at work: MacBook Air builds the demo page, My PC with an RTX 4090 prepares the test data, and gpu-box with an H100 trains the search model."></picture><br><br>
-<a href="https://lunafold-snowy.vercel.app/docs/machines"><b>Use the GPU you have</b></a><br>
-In your desktop, your laptop or a server. Start the training there, and follow it on your phone.
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/job-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/job.webp" width="100%" alt="Codex trained the search model on gpu-box. The training is done, and the model is saved."></picture><br><br>
-<a href="https://lunafold-snowy.vercel.app/docs/jobs"><b>Let long jobs run</b></a><br>
-Tests, builds and training on a server go on when you close the laptop. The result waits for you.
-</td>
-<td width="50%" valign="top">
-<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/add-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/add.webp" width="100%" alt="The terminal: npx lunafold add me@gpu-box. Docker is ready, the GPU is ready and tested, and gpu-box is in your list."></picture><br><br>
-<a href="https://lunafold-snowy.vercel.app/docs/machines"><b>Add a server with one command</b></a><br>
-Any Linux server. On Ubuntu, your NVIDIA card gets its driver, too.
 </td>
 </tr>
 </table>
@@ -94,6 +94,14 @@ and no Lunafold account.
 | Your computers | ⇄ Your Cloudflare account ⇄ | Your servers |
 | :---: | :---: | :---: |
 | Mac, Linux, Windows | Free plan, no card | Any Linux with Docker |
+
+## How it's tested
+
+[More than 70 tests](docs/chaos/README.md) break things on purpose at every change: the network drops, the power goes, a
+program is killed in the middle of a reply. No file and no message may get lost. Every night, GitHub also installs the
+package on [clean Macs and Linux machines](https://github.com/hazemdawahi/lunafold/actions/workflows/proof.yml).
+
+These tests use a stand-in for the agent, not the real Claude.
 
 ## Questions
 

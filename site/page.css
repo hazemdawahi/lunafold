@@ -168,14 +168,14 @@ footer a:hover { color: var(--ink); }
 }
 /* a phone: one column, and the app begins on the first screen */
 @media (max-width: 560px) {
-  .hero { padding-top: 26px; }
+  .hero { padding-top: 18px; }
   h1 { font-size: clamp(46px, 13.4vw, 64px); }
   h1 span { display: block; }
   .hero .lead { margin-top: 10px; font-size: 17px; line-height: 1.45; }
-  .cmds { margin-top: 16px; }
+  .cmds { margin-top: 14px; }
   .cmds li { padding: 7px 52px 8px 14px; }
-  .small { margin-top: 10px; }
-  .shot { display: grid; justify-items: center; margin: 18px 0 0; padding: 0; }
+  .small { margin-top: 8px; line-height: 1.4; }
+  .shot { display: grid; justify-items: center; margin: 14px 0 0; padding: 0; }
   .window { display: none; }
   .phone { position: static; width: min(320px, 82%); }
   .grid { grid-template-columns: minmax(0, 1fr); gap: 20px; }

@@ -9,7 +9,7 @@ your work stays.
 | Add another computer | `npx lunafold join my-workspace` |
 | Connect any server | `npx lunafold add user@server` |
 
-Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version.md) today.
+Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version.md) today, for one Mac and one server.
 
 Pick a computer, pick an AI, start.
 
