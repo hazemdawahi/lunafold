@@ -140,10 +140,18 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('router/web/package-lock.json') }}
+      # A download or apt can hang until the job's time is over: three tries of 5 minutes instead.
       - name: Playwright browsers and their system packages
         run: |
           make router/web/node_modules/.package-lock.json
-          cd router/web && ./node_modules/.bin/playwright install --with-deps chromium webkit
+          cd router/web
+          for try in 1 2 3; do
+            timeout --kill-after=20 300 ./node_modules/.bin/playwright install --with-deps chromium webkit && exit 0
+            echo "::warning::try $try ended without the browsers"
+            sudo pkill -9 -x 'apt|apt-get|dpkg' || true
+            sudo dpkg --configure -a || true
+          done
+          exit 1
       - name: Source check, types and unit tests
         if: matrix.part == 1
         run: cd router/web && npm run check:xlsx && npm run typecheck && npm test
