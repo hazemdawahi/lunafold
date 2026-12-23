@@ -210,6 +210,21 @@ describe("a question whose computer has no connection", () => {
     expect(await over(MIN)).toEqual([]);
   });
 
+  it("is held again when the connection is lost a second time, minutes later, while its owner still sits there", async () => {
+    await newDaemon();
+    const s = await bed.session(TERMINAL);
+    await s.start();
+    await s.state("awaiting_permission", { terminalAsk: "question" });
+    for (let i = 0; i < 3; i++) {
+      expect(await killed()).toEqual([]); // the ring is due just then
+      await comesBack([s]);
+      await bed.owner(true);
+      expect(await over(125_000)).toEqual([]);
+    }
+    await bed.owner(false);
+    expect(says(await over(MIN))).toEqual(["Claude asks you a question."]);
+  });
+
   it("goes with its lease when the computer stays away: what rings then is that it cannot be reached", async () => {
     await newDaemon();
     const s = await bed.session(TERMINAL);

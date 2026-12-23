@@ -351,6 +351,28 @@ describe("what rings (push.md §1)", () => {
     }
   });
 
+  it("what a loop asks once the owner has seen the end of his long reply and left, and a text that comes late", async () => {
+    const s = await bed.session(TERMINAL);
+    await bed.owner(true);
+    await s.reply("I look at the build from now on.", 20 * MIN);
+    expect(await bed.later(MIN)).toEqual([]);
+    await s.reply("The build failed. Shall I fix it?", 0, { scheduled: true });
+    expect(await bed.later(DEFAULTS.ownerCheckIntervalMs + 80_000)).toEqual([]);
+    await bed.owner(false); // his last touch was after the long reply, and before the question
+    expect(says(await bed.later(DELAY))).toEqual(["Claude asks you a question."]);
+    for (const [text, rings] of [["The build failed. Shall I fix it?", "Claude asks you a question."], ["Nothing new.", "Claude finished after 20 min."]] as const) {
+      const t = await bed.session(TERMINAL);
+      await t.reply("I look at the build from now on.", 20 * MIN);
+      bed.clock.t += 1000;
+      await t.start(0, { scheduled: true });
+      bed.clock.t += DELAY - 1100;
+      await t.end();
+      expect(await bed.later(100)).toEqual([]);
+      await t.text(text);
+      expect(says([...(await bed.later(DELAY)), ...(await bed.later(DELAY))])).toEqual([rings]);
+    }
+  });
+
   it("a sign-in no more, once the session is to run on a computer that is signed in", async () => {
     await bed.mode("cloud");
     const server = await bed.connect("machine");

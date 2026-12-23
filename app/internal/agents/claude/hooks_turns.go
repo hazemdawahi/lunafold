@@ -149,6 +149,9 @@ func (h *HookHandler) endTurn(in *hookInput, reason contract.TurnEndReason, errB
 	h.mu.Lock()
 	turnID, epoch, began := s.turnID, s.turnEpoch, s.turnBegan
 	s.turnID, s.turnEpoch = "", 0
+	if turnID == "" {
+		epoch = s.attachEpoch // nobody here saw it begin: its prompt came without a connection, or before this daemon
+	}
 	h.mu.Unlock()
 	transcript := in.TranscriptPath
 	h.enqueue(sid, func(ctx context.Context) {
@@ -165,7 +168,7 @@ func (h *HookHandler) endTurn(in *hookInput, reason contract.TurnEndReason, errB
 				_, _ = h.d.Events.Canonical(ctx, sid, epoch, []contract.CanonicalEventInput{ev})
 			}
 		}
-		if e, ok := h.d.Oracle.Held(sid); ok {
+		if e := h.stateEpoch(sid, epoch); e > 0 {
 			h.stateMsg(ctx, sid, e, contract.HolderIdle, nil)
 		}
 		if errBody != nil && errBody.Code == contract.CodeAgentAuthFailed && h.d.OnAuthFailed != nil {

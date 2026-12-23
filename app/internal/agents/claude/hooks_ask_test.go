@@ -399,6 +399,24 @@ func TestHookAsksWhileTheConnectionIsGone(t *testing.T) {
 	}
 }
 
+// A prompt that was typed without a connection begins a turn that nobody here knows. It can end while the connection is
+// gone once more: the session is idle then, and does not wait, or ring, for a question that is over.
+func TestHookTurnNobodySawEndsWithoutAConnection(t *testing.T) {
+	r := newHookRig(t)
+	r.h.d.Events = heldBack{r.events, r.oracle}
+	r.call(t, "SessionStart", map[string]any{"source": "startup"})
+	r.req.Err = contract.NewError(contract.CodeUnavailable, "offline")
+	r.call(t, "UserPromptSubmit", map[string]any{"prompt": "go", "source": "user"})
+	r.req.Err = nil
+	r.call(t, "PermissionRequest", asks[0].in)
+	r.waitStates(t, "awaiting_permission/question")
+	r.oracle.Fence(testSID)
+	r.call(t, "Interrupt", map[string]any{"source": "user"})
+	r.waitStates(t, "awaiting_permission/question")
+	r.oracle.Resume(testSID)
+	r.waitStates(t, "awaiting_permission/question", "idle")
+}
+
 // A daemon that is stopped without a connection does not wait for one: what the terminal said last is dropped.
 func TestHookCloseWithoutAConnection(t *testing.T) {
 	r := askRig(t, asks[1].in)

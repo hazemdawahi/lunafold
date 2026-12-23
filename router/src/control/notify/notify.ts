@@ -53,8 +53,11 @@ interface Ring {
   held?: number;
   /** When it was first held back because its computer had lost its connection: no longer than a lease lasts, however often that comes and goes. */
   lost?: number;
-  /** The end of a reply: which one, how long it took, whether its text was looked for once, whether a terminal had it. */
-  reply?: { turnId: string; ranMs: number; looked?: true; terminal: boolean };
+  /**
+   * The end of a reply: which one, how long it took, whether its text was looked for once, whether a terminal had it, and
+   * when a loop's reply ended after it that asks in its place (`replyEnded()`).
+   */
+  reply?: { turnId: string; ranMs: number; looked?: true; terminal: boolean; next?: number };
 }
 
 /** One push to one browser. */
@@ -269,9 +272,14 @@ export class Notify {
     const key = `reply:${s.sessionId}`;
     // The start of a loop's reply can leave the ring of the one before it (replyStarted()), and its end is newer news: it
     // could sign in after one that could not, it failed, or the good end of that one went out while it ran. One that did not
-    // go out yet stays when this one ended well too: it looks at the last text, which is this one's (endOfReply()).
+    // go out yet stays when this one ended well too: it looks at the last text, which is this one's (endOfReply()) and can
+    // still be on its way.
     const before = this.rings().get(key);
     if (before?.kind === "finished" ? code !== null || before.rang !== undefined : before?.kind === "sign_in" && code === null) this.close(key);
+    else if (before?.kind === "finished") {
+      this.save(key, { ...before, due: Math.max(before.due!, at + DEFAULTS.notifyDelayMs), reply: { ...before.reply!, next: at } });
+      return;
+    }
     this.open(key, at, {
       kind,
       sid: s.sessionId,
@@ -353,7 +361,7 @@ export class Notify {
     this.host.devices.save(d);
     if (active) return;
     for (const [key, r] of this.rings()) {
-      const next = Math.max(at, r.came + DEFAULTS.notifyDelayMs);
+      const next = Math.max(at, (r.reply?.next ?? r.came) + DEFAULTS.notifyDelayMs);
       if (r.rang !== undefined || r.due === null || r.due <= next || this.terminalOf(this.record(r))?.deviceId !== d.deviceId) continue;
       this.save(key, { ...r, due: next });
     }
@@ -399,6 +407,7 @@ export class Notify {
       const since = this.host.hub.connectedSince(s.lease.holderDeviceId);
       const heard = since === null ? s.lease.expiresAt : since > r.came ? since + DEFAULTS.notifyDelayMs : 0;
       if (heard > at) until = Math.max(until, Math.min(heard, (r.lost ??= at) + DEFAULTS.leaseTtlMs));
+      else delete r.lost; // it holds again: a loss that comes later has its own time
     }
     const d = this.terminalOf(s);
     if (d === null) {
@@ -440,6 +449,7 @@ export class Notify {
       }
       if (text !== null && ENDS_WITH_QUESTION.test(text)) {
         r.kind = "question";
+        r.came = r.reply.next ?? r.came; // whoever saw the end of the long reply has not seen this
         r.body = sentence("question", { agent: s.agent });
         return null;
       }
