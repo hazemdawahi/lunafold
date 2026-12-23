@@ -91,8 +91,14 @@ func TestSessionCreateInAnUntrustedFolderStartsNothing(t *testing.T) {
 			if h.spawns() != 0 || len(h.registrations()) != 0 {
 				t.Fatal("an agent started in an untrusted folder")
 			}
-			if _, held := h.leases.Held("req_t1"); held {
-				t.Fatal("the lease of a refused create is still held")
+			// The refusal goes out first and the lease comes back right after it, without a message.
+			for deadline := time.Now().Add(waitMax); ; time.Sleep(time.Millisecond) {
+				if _, held := h.leases.Held("req_t1"); !held {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the lease of a refused create is still held")
+				}
 			}
 			if rec, _ := h.e.loadCreate("req_t1"); rec != nil {
 				t.Fatal("a refused create was recorded, so the request cannot start after the tap")

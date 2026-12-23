@@ -103,8 +103,26 @@ func TestWorkflowsAgreeOnTheImageDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range others {
-		if name := filepath.Base(path); name != "release.yml" && strings.Contains(code(workflowLines(t, name)), "write-release-digests") {
+		name := filepath.Base(path)
+		if name == "release.yml" {
+			continue
+		}
+		text := code(workflowLines(t, name))
+		if !strings.Contains(text, "write-release-digests") {
+			continue
+		}
+		// proof.yml builds a package of its own for a test on clean machines. It can publish nothing.
+		if name != "proof.yml" {
 			t.Errorf("%s writes release-digests.json; release.yml is its only writer", name)
+			continue
+		}
+		for _, no := range []string{"npm publish", "gh release", "id-token", ": write", "secrets.", "docker push", "--push"} {
+			if strings.Contains(text, no) {
+				t.Errorf("proof.yml has %q; only release.yml and image.yml publish", no)
+			}
+		}
+		if !strings.Contains(text, "contents: read") {
+			t.Error("proof.yml does not say that it only reads the repository")
 		}
 	}
 }
