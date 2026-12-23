@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/mod/semver"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/trust"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -301,11 +302,17 @@ func (a *Adapter) projectVariables(ctx context.Context, cwd string, vars map[str
 // folder last, since of two skills with one name the last one counts.
 func (a *Adapter) projectTexts(cwd string) (files, folders []string) {
 	home, cwd, p := realpathOr(a.o.Home), realpathOr(cwd), a.o.Profile
-	top, _ := gitRoots(cwd)
+	up, top := trust.Parents(cwd), ""
+	for _, dir := range up {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			top = dir
+			break
+		}
+	}
 	if inside(home, cwd) {
 		top = home
 	}
-	for _, dir := range parents(cwd) {
+	for _, dir := range up {
 		there := func(names []string, folder bool) (out []string) {
 			for _, name := range names {
 				file := filepath.Join(dir, filepath.FromSlash(name))

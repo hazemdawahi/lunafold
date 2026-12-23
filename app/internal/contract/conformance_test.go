@@ -1419,6 +1419,17 @@ func TestFolderTrustList(t *testing.T) {
 	if len(ft.Items) != 2 || ft.Items[0].Group != TrustHooks || len([]rune(ft.Items[0].Name)) != TrustNameMaxChars || !ft.AgentTrusted {
 		t.Fatalf("list %+v", ft)
 	}
+	// A name with what the notice puts between two names stands in quotes there, and is another item to nobody.
+	for name, want := range map[string]string{
+		"Bash(npm run test:*)": `"Bash(npm run test:*)"`, "a, b": `"a, b"`, `say "x"`: `"say \"x\""`, "two\nlines": `"two\nlines"`, "left\u202eright": `"left\u202eright"`,
+		"WebFetch": "WebFetch", ".claude/skills": ".claude/skills", "naïve": "naïve", "": "-",
+		strings.Repeat("(", 80): `"` + strings.Repeat("(", TrustNameMaxChars-2) + `"`,
+	} {
+		item := NewFolderTrust([]TrustItem{{Group: TrustApprovals, Name: name, Digest: TrustDigest(TrustApprovals, ".", name, nil)}}, true).Items[0]
+		if item.Name != want || len([]rune(item.Name)) > TrustNameMaxChars || item.Digest != TrustDigest(TrustApprovals, ".", name, nil) {
+			t.Errorf("the name %q: %+v, want %s", name, item, want)
+		}
+	}
 	if TrustDigest(TrustEnv, ".", "A", map[string]any{"b": 1, "a": 2}) != TrustDigest(TrustEnv, ".", "A", map[string]any{"a": 2, "b": 1}) {
 		t.Fatal("digest depends on key order")
 	}

@@ -262,7 +262,8 @@ goes idle with no adapter.
 
 - New (web page): first the folder trust gate (§3.9): a folder whose own files list something nobody trusted answers
   `session.create_failed {trust_required}` before any agent starts. Then `session/new {cwd, mcpServers: [], _meta}`; the
-  returned `sessionId` is the Claude session UUID and the transcript stem. Then always `session/set_mode` with
+  returned `sessionId` is the Claude session UUID and the transcript stem. The gate looks once more now, also after the
+  `session/resume` below: a file that came meanwhile was not in the list. Then always `session/set_mode` with
   `agentModeId`, `default` when it is null (§2.4, D-341).
 - Resume: first the same gate, unless the grant goes on with a cut reply (§3.9 item 4). Then `session/resume
   {sessionId, cwd, mcpServers: [], _meta}` (no replay).
@@ -388,7 +389,7 @@ subagents sentence (handoff.md §11 rule 9).
   the version the image's lockfile pins when ≥ `claudeCodeMinVersion` and reports `claude_version_skew`; below that,
   or when the pinned version cannot be installed either → `install_failed`.
 
-### 3.9 Folder trust (D-344 to D-346, D-348, D-349)
+### 3.9 Folder trust (D-344 to D-346, D-348, D-349, D-886 to D-889)
 
 In an SDK session, which the adapter runs, Claude Code shows no trust dialog: it runs the hooks, `env` block and helper
 commands of a folder's settings files and a project skill's hooks and `allowed-tools`, uses a subagent's
@@ -397,12 +398,13 @@ approved or not. So an agent that the web asks for starts in a folder whose own 
 trusted them. The device decides, before it starts the agent, from its own disk.
 
 1. **What the device lists** (`AgentAdapter.FolderTrust`), each item `{group, name, digest}`:
-   - from `<cwd>/.claude/settings.json`, and `.claude/settings.local.json` in `<cwd>`, the repository root and a
-     worktree's main checkout: each `hooks` handler (`hooks`, named by its event); each `env` key (`env`, named by
-     the key, never the value), but for the ones that only set a time or size limit or turn telemetry off; each helper
-     command that is set (`helpers`: `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`,
-     `otelHeadersHelper`, `proxyAuthHelper`, `customHeadersHelper`); each `enabledPlugins` entry that is on
-     (`plugins`); `autoMemoryDirectory` (`approvals`), a folder where Claude may write unasked;
+   - from `<cwd>/.claude/settings.json`, and `.claude/settings.local.json` in `<cwd>`, the repository root, a folder
+     on the way up to it whose `.git` is no repository (below) and a worktree's main checkout: each `hooks` handler
+     (`hooks`, named by its event); each `env` key (`env`, named by the key, never the value), but for the ones that
+     only set a time or size limit or turn telemetry off; each helper command that is set (`helpers`: `apiKeyHelper`,
+     `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`, `otelHeadersHelper`, `proxyAuthHelper`,
+     `customHeadersHelper`); each `enabledPlugins` entry that is on (`plugins`); `autoMemoryDirectory` (`approvals`), a
+     folder where Claude may write unasked;
    - from the same files, where Claude itself trusts the folder on this device and from `settings.local.json`
      everywhere: the `permissions.allow` rules (`approvals`, named by the tool, or `rule` when no tool's name starts
      it), `additionalDirectories` (`approvals`, `folder`), a `sandbox` with `autoAllowBashIfSandboxed` (`approvals`)
@@ -426,23 +428,56 @@ trusted them. The device decides, before it starts the agent, from its own disk.
    the repository root, found by reading `.git` upwards (Claude Code runs git only once a folder is trusted); outside a
    repository they end below the home folder. A worktree that lacks one of `.claude/{skills,commands,agents}` uses its
    main checkout's; a `.git` file counts as a worktree's only when its entry is a direct child of the main checkout's
-   `.git/worktrees` and points back to it. Links are followed, each real folder once; one that leaves the space and the
-   repository is read for its own `.claude` only. `.git` is left out, and a `node_modules` that git ignores and tracks
-   nothing in; on a laptop also a repository below that Claude trusts there. A `.claude` folder that is Claude's own
-   config folder (`CLAUDE_CONFIG_DIR`, or `~/.claude`) is the owner's and never listed. Not listed either:
-   `permissions.defaultMode` (§2.4 sets the mode), `enableAllProjectMcpServers` and `enabledMcpjsonServers` (the
-   servers are listed themselves), `disableAllHooks`, the commands that draw a terminal's screen (`statusLine`,
-   `subagentStatusLine`, `fileSuggestion`), `CLAUDE.md` and its like in every other mode (text, no command), and the
-   script that a command names: the command is listed, not the script's contents.
+   `.git/worktrees` and points back to it. For a worktree of a bare repository the main checkout is that repository's
+   folder. Links are followed, each real folder once; one that leaves the space and the repository is read for its own
+   `.claude` only. `.git` is left out, and a `node_modules` that the session folder's own repository ignores and tracks
+   nothing in: where git may fail, as in no repository, in a submodule and above a `.git` that it cannot open, Claude
+   Code loads what a package brings. On a laptop a repository below that Claude trusts there is left out too, with its
+   packages. A `.claude` folder that is Claude's own config folder (`CLAUDE_CONFIG_DIR`, or `~/.claude`) is the owner's
+   and never listed. Not listed either: `permissions.defaultMode` (§2.4 sets the mode), `enableAllProjectMcpServers`
+   and `enabledMcpjsonServers` (the servers are listed themselves), `disableAllHooks`, the commands that draw a
+   terminal's screen (`statusLine`, `subagentStatusLine`, `fileSuggestion`), `CLAUDE.md` and its like in every other
+   mode (text, no command), and the script that a command names: the command is listed, not the script's contents.
+
+   A `.git` ends the parents where git ends its own look (D-887): a folder that git takes for a repository (its `HEAD`
+   names a ref or a commit, and `objects` and `refs` are folders), and any `.git` file, since git fails at one that
+   leads to no repository. The look goes on past every other, as git does past an empty folder, so what stands above it
+   is listed too. Claude's own trust (item 2) goes by the nearest `.git` of any kind, as in Claude Code. What hides
+   something else has to be there for every program. So the look goes on past a `.git` behind more links than a system
+   follows, or by a link that Claude Code does not follow (one with two slashes at its start, as a name of another
+   computer has); a worktree with such a link as its `.claude/skills` has those of its main checkout too; and Claude's
+   trust must hold with that `.git` and without it. A session folder that is a link has the parents of its written path
+   and those of its real one, where Claude starts. A line of a `.gitignore` hides a `node_modules` only when it can be
+   read in one way. One with a backslash, a character outside printable ASCII, a class of more than letters, digits and
+   `_`, or beside a `/` a `**` that is only part of a name, ignores nothing here, and with `!` it takes back all that
+   stands above it. A linked `.gitignore` ignores nothing, as for git. A folder whose name is not in printable ASCII is
+   not ignored, nor is one with a `.gitignore` on its way that is larger than `trustFileMaxBytes`, is no file, or
+   stands in git's index alone.
+
+   A link, of a file or a folder, leads where it leads the agent (D-886): `/proc/self/cwd` is the session folder,
+   `/proc/self/root` is `/`, and a chain is followed to its end. Where only the running agent could tell, the link is
+   one item (`helpers`, named by it) and nothing is read behind it: a link into the folder, the root or an open file of
+   a process (`/proc/<n>/cwd`; `/proc/self/fd/<n>` and `/dev/fd/<n>` from 3 up), and one through `/proc/thread-self`.
+   Files 0 to 2 are the streams that Lunafold gives the agent, so a link to `/dev/stdout` is no such item. A circle and
+   a chain of more than 255 links lead to nothing: no system opens them. A server's runner is root and its agent is not,
+   so it makes the list with the rights of the agent's user: what is closed to the agent leads to nothing.
 
    The digest is SHA-256 of `[group, folder, name, value]` as JSON with sorted keys and no spaces, `folder` being the
    one that holds the file, relative to the space's folder (a worktree's folder is its main checkout's), and `value` a
    front matter's lines of the keys above. Front matter is read by Claude Code's own rule; a block with a line that is
    no plain key, its continuation or a comment is one value whole when it could hold one of the keys. A file that is
-   not JSON, no regular file or larger than `trustFileMaxBytes` is one item named by the file, and a folder with more
-   than `trustTreeMaxEntries` entries one item. Names are cut at `trustNameMaxChars`; the list is sorted, has no
+   not JSON, no regular file or larger than `trustFileMaxBytes` is one item named by the file, whose digest covers the
+   whole file (D-888). A list reads at most `trustReadMaxBytes`: the files that no longer fit, by name, size and time,
+   those whose path is too long to open and the folders that the agent may enter and not list are one item more
+   (`helpers`, `files that Lunafold did not read`). Of a folder with more than `trustTreeMaxEntries` entries those past
+   it are one item, named by the folder and the same words, by each one's name, size and time. A time counts to the
+   millisecond, as the sync keeps it. Where the value is no text of a file but tells of one (its size and digest, a
+   pipe, what was not read), the digest starts with `<group> file` instead of the group, and with `helpers link` for a
+   link: so no file can hold a text that has another one's digest. Names are cut at `trustNameMaxChars`, and one with a
+   bracket, a comma, a quotation mark or a character that does not print is in quotes (D-889); the list is sorted, has no
    repeats and holds at most `trustItemsMax` items: those past it are one item of group `more`, named by their count,
-   whose digest covers them. A list that cannot be read whole starts nothing.
+   whose digest covers them. A list that cannot be read whole starts nothing: with a file that fails to open though it
+   is there and not closed to the agent, or with three times `trustTreeMaxEntries` entries in one folder.
 2. **Claude's own trust** (`agentTrusted`): `projects[<key>].hasTrustDialogAccepted === true` in the global config
    (`~/.claude.json`, `<CLAUDE_CONFIG_DIR>/.claude.json`, a machine's `<parent of its config dir>/.claude.json`).
    `<key>` is the repository root (a worktree's main checkout), else the folder or a parent; the home folder never
@@ -455,6 +490,9 @@ trusted them. The device decides, before it starts the agent, from its own disk.
    - when `trust.items` holds every digest it lists, or an answer the owner gave on this device wrote the rule: after
      an `allow_always` answer the runner looks for the allow rules that appear in the folder's settings within
      `agentFollowUpMs` and keeps their digests (`own-rules.json` in its state folder, at most `trustGrantItemsMax`).
+
+   The device looks twice: before any agent, and when the agent has opened the session, before its first message
+   (D-889). What came in between, by a sync or a build, was in no list yet: when nobody trusted it, that agent ends.
 
    Else no agent starts. A `session.create` answers `session.create_failed {code: trust_required, details:
    FolderTrust}`; the registration of one that started carries the list as `trust`, an empty one too. A `lease.granted`

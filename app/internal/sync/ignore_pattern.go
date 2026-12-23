@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -221,26 +222,67 @@ func (p pattern) match(rel string, isDir bool) bool {
 
 // GitIgnores reports whether the .gitignore files between root and the folder rel (relative to root, with "/") ignore
 // rel or a folder above it. It reads only those files: not .git/info/exclude or the owner's own ignore file, and not
-// the index, so a folder it calls ignored can still hold files that git tracks.
+// the index, so a folder it calls ignored can still hold files that git tracks. In doubt it says no: for a name outside
+// ASCII, which git compares by its bytes, and for a .gitignore that is too large or no file. Git follows no linked one.
 func GitIgnores(root, rel string) bool {
+	if !printableASCII.MatchString(rel) {
+		return false
+	}
 	var ps []pattern
 	dir := ""
 	for _, seg := range strings.Split(rel, "/") {
 		p := filepath.Join(root, filepath.FromSlash(dir), ".gitignore")
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Size() <= contract.TrustFileMaxBytes {
+		if st, err := os.Lstat(p); err == nil && st.Mode()&fs.ModeSymlink == 0 {
+			if !st.Mode().IsRegular() || st.Size() > contract.TrustFileMaxBytes {
+				return false
+			}
 			if data, err := os.ReadFile(p); err == nil {
-				ps = append(ps, parsePatterns(data, dir)...)
+				ps = append(ps, gitPatterns(data, dir)...)
 			}
 		}
 		if dir != "" {
 			dir += "/"
 		}
 		dir += seg
-		if lastMatch(ps, dir, true) > 0 {
+		if lastMatch(ps, dir, true) == 1 {
 			return true
 		}
 	}
 	return false
+}
+
+var (
+	printableASCII = regexp.MustCompile(`^[ -~]*$`)
+	// plainGlob has no backslash, and no class but one of letters and digits.
+	plainGlob = regexp.MustCompile(`^(?:[ -Z\]-~]|\[\w+\])*$`)
+	// wholeStars is a "**" that stands for folders in every version of git.
+	wholeStars = regexp.MustCompile(`(?:^|/)\*\*/|[^/]/\*\*$`)
+	anything   = regexp.MustCompile(``)
+)
+
+// gitPatterns parses a .gitignore for GitIgnores, where a folder that git does not ignore must not count as ignored. A line
+// that globToRegexp and every version of git read alike counts as it stands, and one with "!" in every case, since git goes by
+// the disk. Any other line ignores nothing here, or with "!" takes back all that is above it.
+func gitPatterns(data []byte, dir string) (out []pattern) {
+	for line := range strings.SplitSeq(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
+		line, _, _ = strings.Cut(strings.TrimSuffix(line, "\r"), "\x00")
+		line = strings.TrimRight(line, " ")
+		if strings.HasSuffix(line, "//") { // git takes one slash off, and no path ends with the other
+			continue
+		}
+		glob, back := strings.CutPrefix(strings.TrimSuffix(line, "/"), "!")
+		alike := plainGlob.MatchString(glob) &&
+			(!strings.Contains(glob, "/") || !strings.Contains(wholeStars.ReplaceAllString(glob, "/"), "**"))
+		if p, ok := compilePattern(line, dir); ok && alike {
+			if back {
+				p.re = regexp.MustCompile("(?i)" + p.re.String())
+			}
+			out = append(out, p)
+		} else if back && !alike {
+			out = append(out, pattern{negate: true, re: anything})
+		}
+	}
+	return out
 }
 
 // lastMatch returns the decision of the last matching pattern: 1 exclude, -1 include, 0 none.

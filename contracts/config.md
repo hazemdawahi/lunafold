@@ -616,8 +616,9 @@ the same on both plans.
 | agents | `trustItemsMax` | 256 | | L | A2, A3, B1 | items a device lists for a session folder's own commands, and the router keeps in one record of a folder; those past it are folded into one item of group `more` (agents.md §3.9, D-344) |
 | agents | `trustNameMaxChars` | 64 | | L | A2, B1, B2 | a folder trust item's name is cut at this many characters (agents.md §3.9) |
 | agents | `trustNamesShown` | 2 | | L | A3, B2 | names the trust card and the "New in this folder" line show per group before "..." (agents.md §3.9) |
-| agents | `trustFileMaxBytes` | 1048576 | | L | A2 | a device reads at most this much of a file it lists; a larger one is one item named by the file (agents.md §3.9) |
-| agents | `trustTreeMaxEntries` | 10000 | | L | A2 | entries a device reads of one `commands`, `agents` or skill plugin folder; past it the folder is one item (agents.md §3.9) |
+| agents | `trustFileMaxBytes` | 1048576 | | L | A2 | a file of a session folder up to this size is listed by what stands in it; a larger one is one item named by the file, and its digest covers all of it (agents.md §3.9) |
+| agents | `trustReadMaxBytes` | 268435456 | | L | A2 | what a device reads of all files of one list together; those that no longer fit are one item, by name, size and time (agents.md §3.9, D-888) |
+| agents | `trustTreeMaxEntries` | 100000 | | L | A2 | entries a device reads of one `commands`, `agents` or skill plugin folder; those past it are one item, by name, size and time, and three times as many start nothing (agents.md §3.9, D-888) |
 | agents | `trustGrantItemsMax` | 4096 | | L | B1 | digests of a `trust` in `session.create` and `lease.granted`: the folder's and its parents' records first, then the newest others of the space (files-api.md §10.3) |
 | agents | `trustListMaxPercent` | 1 | | L | A3 | the most of a laptop's time that listing the folders Claude trusts there may take (agents.md §3.9) |
 | agents | `agentScanMs` | 60000 | | L | A3 | a laptop looks for the programs of the agent profiles at most this often (agent-profiles.md §2) |

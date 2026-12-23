@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/trust"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -298,7 +299,7 @@ func (a *Adapter) memoryRoots(ctx context.Context, spaceRoot, real string) []str
 			continue
 		}
 		c.dirs[dir] = true
-		if _, main := gitRoots(dir); main != "" {
+		if main := trust.MainCheckout(ctx, dir); main != "" {
 			dir = main
 		}
 		for _, base := range distinct(real, filepath.Clean(spaceRoot)) {

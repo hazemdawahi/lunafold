@@ -5,6 +5,12 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,6 +24,10 @@ type gitIndex struct {
 	files map[string]struct{}
 	// sparse are folders of a sparse index, each with its "/": git tracks everything below them.
 	sparse []string
+	// submodules are repositories of their own.
+	submodules []string
+	// skipped are the .gitignore files that git reads from the index when the disk has none, as they are spelled.
+	skipped []string
 }
 
 func (x *gitIndex) tracks(rel string) bool {
@@ -30,6 +40,38 @@ func (x *gitIndex) tracks(rel string) bool {
 		}
 	}
 	return false
+}
+
+// GitTracksIn reads the index, file, of the repository in root for a trust list: whether git tracks something in a folder of
+// that name, and the folders, in small letters and with a "/", where the files on the disk do not tell what git ignores:
+// submodules, those that a sparse index keeps whole, and those whose .gitignore only the index has. An index that cannot be
+// read for certain counts as one that does. One that is not there tracks nothing yet.
+func GitTracksIn(file, root, folder string) (tracks bool, unclear []string) {
+	st, err := os.Stat(file)
+	if file != "" && errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || !st.Mode().IsRegular() || st.Size() > maxIndexBytes {
+		return true, nil
+	}
+	b, err := os.ReadFile(file)
+	x := parseGitIndex(b, strings.ToLower) // a disk may not tell case apart
+	if err != nil || x == nil {
+		return true, nil
+	}
+	for name := range x.files {
+		tracks = tracks || strings.Contains(name, folder+"/")
+	}
+	for _, name := range x.skipped {
+		if st, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name))); err != nil || !st.Mode().IsRegular() {
+			unclear = append(unclear, strings.ToLower(strings.TrimSuffix(name, ".gitignore")))
+		}
+	}
+	for _, dir := range slices.Concat(x.submodules, x.sparse) {
+		dir = strings.TrimSuffix(dir, "/") + "/"
+		tracks, unclear = tracks || strings.Contains(dir, folder+"/"), append(unclear, dir)
+	}
+	return tracks, unclear
 }
 
 // parseGitIndex reads an index of version 2 to 4 with SHA-1 or SHA-256 ids (https://git-scm.com/docs/index-format). It
@@ -71,10 +113,12 @@ func indexEntries(b []byte, idSize int, key func(string) string) *gitIndex {
 		}
 		mode, flags := binary.BigEndian.Uint32(b[off+24:]), binary.BigEndian.Uint16(b[off+fixed-2:])
 		off += fixed
+		skipped := false
 		if flags&0x4000 != 0 {
 			if off += 2; version < 3 || off > len(b) {
 				return nil
 			}
+			skipped = b[off-2]&0x40 != 0
 		}
 		front := ""
 		if version == 4 {
@@ -103,7 +147,11 @@ func indexEntries(b []byte, idSize int, key func(string) string) *gitIndex {
 		switch mode & 0o170000 {
 		case 0o100000, 0o120000:
 			x.files[key(name)] = struct{}{}
-		case 0o160000: // a submodule: a repository of its own
+			if skipped && path.Base(name) == ".gitignore" {
+				x.skipped = append(x.skipped, name)
+			}
+		case 0o160000:
+			x.submodules = append(x.submodules, key(name))
 		case 0o040000:
 			if !strings.HasSuffix(name, "/") {
 				return nil

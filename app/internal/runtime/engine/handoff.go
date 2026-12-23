@@ -79,26 +79,37 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 			return
 		}
 	}
-	if !granted.Needed || granted.Reason == contract.ContinuationAgentRestarted {
-		// D-348: no cut reply goes on, so the agent starts on the folder's files as they are now, as a new session's does:
-		// what nobody trusted waits for the owner, before any agent. So does a reply that was cut for another agent and
-		// not for a move (agent_restarted: the owner's pick at a question, above all): nothing ran those files yet.
+	// D-348: when no cut reply goes on, the agent starts on the folder's files as they are now, as a new session's does: what
+	// nobody trusted waits for the owner. So does a reply that was cut for another agent and not for a move (agent_restarted:
+	// the owner's pick at a question, above all): nothing ran those files yet. One look comes before any agent, and one when
+	// the agent has read the files, for a file that came in between.
+	trusted := func() bool {
+		if granted.Needed && granted.Reason != contract.ContinuationAgentRestarted {
+			return true
+		}
 		ft, err := s.folderTrust(ctx)
+		if err == nil && e.trustStarts(ft, s.grantTrust) {
+			return true
+		}
+		s.dropAgent()
+		if err == nil {
+			err = s.waitForTrust(ctx, ft)
+		}
 		if err != nil {
 			fail(err)
-			return
+			return false
 		}
-		if !e.trustStarts(ft, s.grantTrust) {
-			if err := s.waitForTrust(ctx, ft); err != nil {
-				fail(err)
-				return
-			}
-			s.releaseWithFrom(granted, &from)
-			return
-		}
+		s.releaseWithFrom(granted, &from)
+		return false
+	}
+	if !trusted() {
+		return
 	}
 	if _, err := s.resumeAgent(ctx); err != nil {
 		fail(err)
+		return
+	}
+	if !trusted() {
 		return
 	}
 	if granted.Needed {

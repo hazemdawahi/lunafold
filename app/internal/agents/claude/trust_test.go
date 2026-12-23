@@ -2,6 +2,8 @@ package claude
 
 import (
 	"context"
+	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/trust"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -30,6 +33,9 @@ func folderTrustIn(t *testing.T, a *Adapter, root, cwd string) contract.FolderTr
 // folderTrustFor lists cwd for a session with the owner's pick picked.
 func folderTrustFor(t *testing.T, a *Adapter, root, cwd, picked string) contract.FolderTrust {
 	t.Helper()
+	if a.opts.Role == contract.DeviceMachine {
+		forAgentUser(t, a.opts.Home)
+	}
 	ft, err := a.FolderTrust(context.Background(), root, cwd, picked)
 	if err != nil {
 		t.Fatalf("FolderTrust(%s, %s): %v", root, cwd, err)
@@ -72,11 +78,44 @@ func trustClaude(t *testing.T, globalConfig string, dirs ...string) {
 	writeFile(t, globalConfig, string(raw))
 }
 
+func mkdir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// repository makes dir a git repository as `git init` leaves one.
+func repository(t *testing.T, dir string) {
+	t.Helper()
+	writeFile(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/main\n")
+	mkdir(t, filepath.Join(dir, ".git", "objects"))
+	mkdir(t, filepath.Join(dir, ".git", "refs"))
+}
+
+// index is a git index that tracks files, and a submodule for a name that ends with a slash.
+func index(names ...string) string {
+	b := binary.BigEndian.AppendUint32([]byte("DIRC\x00\x00\x00\x02"), uint32(len(names)))
+	for _, name := range names {
+		mode := uint32(0o100644)
+		if dir, ok := strings.CutSuffix(name, "/"); ok {
+			name, mode = dir, 0o160000
+		}
+		entry := make([]byte, 62, 70+len(name))
+		binary.BigEndian.PutUint32(entry[24:], mode)
+		binary.BigEndian.PutUint16(entry[60:], uint16(len(name)))
+		entry = append(entry, name...)
+		b = append(append(b, entry...), make([]byte, 8-len(entry)%8)...)
+	}
+	return string(append(b, make([]byte, 20)...)) // no checksum, as with index.skipHash
+}
+
 // worktree makes wt a linked worktree of the repository at main, with the files git writes for one.
 func worktree(t *testing.T, main, wt string) {
 	t.Helper()
 	entry := filepath.Join(main, ".git", "worktrees", filepath.Base(wt))
-	writeFile(t, filepath.Join(main, ".git", "HEAD"), "ref: refs/heads/main\n")
+	repository(t, main)
+	writeFile(t, filepath.Join(entry, "HEAD"), "ref: refs/heads/"+filepath.Base(wt)+"\n")
 	writeFile(t, filepath.Join(entry, "commondir"), "../..\n")
 	writeFile(t, filepath.Join(entry, "gitdir"), filepath.Join(wt, ".git")+"\n")
 	writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+entry+"\n")
@@ -181,10 +220,10 @@ func TestFolderTrustDigestsNameTheFolder(t *testing.T) {
 	const skill = "---\nallowed-tools: Bash(./deploy.sh *)\n---\nDeploy.\n"
 	const hook = `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "./run.sh"}]}]}}`
 	shop, clone := filepath.Join(e.space, "shop"), filepath.Join(e.space, "shop", "vendor", "clone")
-	writeFile(t, filepath.Join(shop, ".git", "HEAD"), "ref: refs/heads/main\n")
+	repository(t, shop)
 	writeFile(t, filepath.Join(shop, ".claude", "skills", "deploy", "SKILL.md"), skill)
 	writeFile(t, filepath.Join(shop, ".claude", "settings.json"), hook)
-	writeFile(t, filepath.Join(clone, ".git", "HEAD"), "ref: refs/heads/main\n")
+	repository(t, clone)
 	writeFile(t, filepath.Join(clone, ".claude", "settings.json"), hook)
 	own, top := folderTrustIn(t, e.a, e.space, shop), folderTrustIn(t, e.a, e.space, e.space)
 	if digestOf(t, own, contract.TrustSkills, "deploy") != digestOf(t, top, contract.TrustSkills, "deploy") {
@@ -203,7 +242,7 @@ func TestFolderTrustDigestsNameTheFolder(t *testing.T) {
 
 func TestFolderTrustSkillsCommandsAndTheirFolders(t *testing.T) {
 	e := newEnv(t, contract.DeviceLaptop, nil)
-	writeFile(t, filepath.Join(e.space, ".git", "HEAD"), "ref: refs/heads/main\n")
+	repository(t, e.space)
 	cwd := filepath.Join(e.space, "packages", "web")
 	skill := "---\nname: deploy\ndescription: Deploys\nallowed-tools:\n- Bash(./deploy.sh *)\n- Read\n---\nRun it: !`./deploy.sh --dry-run`\n"
 	writeFile(t, filepath.Join(e.space, ".claude", "skills", "deploy", "SKILL.md"), skill)
@@ -246,7 +285,7 @@ func TestFolderTrustFindsEverySkillFolder(t *testing.T) {
 			return e.space
 		},
 		"a link to a folder of the repository above": func(t *testing.T, e *testEnv) string {
-			writeFile(t, filepath.Join(e.space, ".git", "HEAD"), "x")
+			repository(t, e.space)
 			writeFile(t, filepath.Join(e.space, "lib", "deep", ".claude", "skills", "x", "SKILL.md"), bashSkill)
 			symlink(t, "../lib", filepath.Join(e.space, "app", "lib"))
 			return filepath.Join(e.space, "app")
@@ -265,16 +304,108 @@ func TestFolderTrustFindsEverySkillFolder(t *testing.T) {
 			return e.space
 		},
 		"node_modules that git tracks": func(t *testing.T, e *testEnv) string {
-			writeFile(t, filepath.Join(e.space, ".git", "index"), "DIRC\x00\x00\x00\x02\x00\x00\x00\x01"+strings.Repeat("\x00", 62)+"node_modules/x/.claude/skills/x/SKILL.md")
+			repository(t, e.space)
+			writeFile(t, filepath.Join(e.space, ".git", "index"), index("node_modules/x/.claude/skills/x/SKILL.md"))
 			writeFile(t, filepath.Join(e.space, ".gitignore"), "node_modules/\n")
 			writeFile(t, filepath.Join(e.space, "node_modules", "x", ".claude", "skills", "x", "SKILL.md"), bashSkill)
 			return e.space
 		},
 		"node_modules that a later rule takes back": func(t *testing.T, e *testEnv) string {
-			writeFile(t, filepath.Join(e.space, ".git", "HEAD"), "x")
+			repository(t, e.space)
 			writeFile(t, filepath.Join(e.space, ".gitignore"), "node_modules\n!node_modules\n")
 			writeFile(t, filepath.Join(e.space, "node_modules", "x", ".claude", "skills", "x", "SKILL.md"), bashSkill)
 			return e.space
+		},
+		// Claude Code asks git in the session folder, and loads the skill of a package when git fails there.
+		"node_modules of a project below a folder in no repository": func(t *testing.T, e *testEnv) string {
+			repository(t, filepath.Join(e.space, "shop"))
+			writeFile(t, filepath.Join(e.space, "shop", ".gitignore"), "node_modules/\n")
+			writeFile(t, filepath.Join(e.space, "shop", "node_modules", "x", ".claude", "skills", "x", "SKILL.md"), bashSkill)
+			return e.space
+		},
+		"node_modules of a submodule": func(t *testing.T, e *testEnv) string {
+			repository(t, e.space)
+			writeFile(t, filepath.Join(e.space, ".git", "index"), index("libs/ui/", "package.json"))
+			writeFile(t, filepath.Join(e.space, ".gitignore"), "node_modules/\n")
+			// A disk may take Libs for libs.
+			writeFile(t, filepath.Join(e.space, "Libs", "ui", "node_modules", "x", ".claude", "skills", "x", "SKILL.md"), bashSkill)
+			return e.space
+		},
+		"a submodule that is called node_modules": func(t *testing.T, e *testEnv) string {
+			repository(t, e.space)
+			writeFile(t, filepath.Join(e.space, ".git", "index"), index("node_modules/"))
+			writeFile(t, filepath.Join(e.space, ".gitignore"), "node_modules/\n")
+			writeFile(t, filepath.Join(e.space, "node_modules", "x", ".claude", "skills", "x", "SKILL.md"), bashSkill)
+			return e.space
+		},
+		"node_modules in a folder with the files of a bare repository": func(t *testing.T, e *testEnv) string {
+			repository(t, e.space)
+			sub := filepath.Join(e.space, "sub")
+			repository(t, filepath.Join(e.home, "made"))
+			mkdir(t, e.space)
+			if err := os.Rename(filepath.Join(e.home, "made", ".git"), sub); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(e.space, ".gitignore"), "node_modules/\n")
+			writeFile(t, filepath.Join(sub, "node_modules", "x", ".claude", "skills", "x", "SKILL.md"), bashSkill)
+			return sub
+		},
+		"node_modules of another project by a link": func(t *testing.T, e *testEnv) string {
+			repository(t, filepath.Join(e.space, "shop"))
+			repository(t, filepath.Join(e.space, "app"))
+			for _, p := range []string{"app", "shop"} {
+				writeFile(t, filepath.Join(e.space, p, ".gitignore"), "node_modules/\n")
+			}
+			writeFile(t, filepath.Join(e.space, "shop", "node_modules", "x", ".claude", "skills", "x", "SKILL.md"), bashSkill)
+			symlink(t, "../shop", filepath.Join(e.space, "app", "shop"))
+			return filepath.Join(e.space, "app")
+		},
+		"links into what git ignores": func(t *testing.T, e *testEnv) string {
+			repository(t, e.space)
+			writeFile(t, filepath.Join(e.space, ".gitignore"), "node_modules/\n")
+			writeFile(t, filepath.Join(e.space, "node_modules", "x", ".claude", "skills", "x", "SKILL.md"), bashSkill)
+			symlink(t, "node_modules/x", filepath.Join(e.space, "x"))
+			if _, err := os.Stat(filepath.Join(e.space, "NODE_MODULES")); err == nil { // a disk that takes case for the same
+				if err := os.Remove(filepath.Join(e.space, "x")); err != nil {
+					t.Fatal(err)
+				}
+				symlink(t, "NODE_MODULES/x", filepath.Join(e.space, "x"))
+			}
+			return e.space
+		},
+		"a second link out of the space, below the first": func(t *testing.T, e *testEnv) string {
+			writeFile(t, filepath.Join(e.home, "other", "deep", ".claude", "skills", "x", "SKILL.md"), bashSkill)
+			symlink(t, filepath.Join(e.home, "other"), filepath.Join(e.space, "a"))
+			symlink(t, filepath.Join(e.home, "other", "deep"), filepath.Join(e.space, "b"))
+			return e.space
+		},
+		"a link into the space by another name of its folder": func(t *testing.T, e *testEnv) string {
+			writeFile(t, filepath.Join(e.space, "lib", "deep", ".claude", "skills", "x", "SKILL.md"), bashSkill)
+			mkdir(t, filepath.Join(e.space, "app"))
+			other := filepath.Join(filepath.Dir(e.space), strings.ToUpper(filepath.Base(e.space)))
+			if _, err := os.Stat(other); err != nil {
+				other = e.space // a disk that tells case apart
+			}
+			symlink(t, filepath.Join(other, "lib"), filepath.Join(e.space, "app", "lib"))
+			return filepath.Join(e.space, "app")
+		},
+		"a worktree whose own folder only the list finds": func(t *testing.T, e *testEnv) string {
+			wt := filepath.Join(e.home, "dev", "app-wt")
+			worktree(t, e.space, wt)
+			writeFile(t, filepath.Join(e.space, ".claude", "skills", "x", "SKILL.md"), bashSkill)
+			writeFile(t, filepath.Join(wt, "plain", "a.txt"), "x")
+			symlink(t, "nowhere/../../plain", filepath.Join(wt, ".claude", "skills"))
+			return wt
+		},
+		"a worktree of a bare repository": func(t *testing.T, e *testEnv) string {
+			bare, wt := filepath.Join(e.space, "app.git"), filepath.Join(e.space, "app")
+			worktree(t, e.space, wt)
+			if err := os.Rename(filepath.Join(e.space, ".git"), bare); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(bare, "worktrees", "app")+"\n")
+			writeFile(t, filepath.Join(bare, ".claude", "skills", "x", "SKILL.md"), bashSkill)
+			return wt
 		},
 		"a worktree with no skills of its own": func(t *testing.T, e *testEnv) string {
 			wt := filepath.Join(e.home, "dev", "app-wt")
@@ -293,15 +424,167 @@ func TestFolderTrustFindsEverySkillFolder(t *testing.T) {
 	}
 }
 
+// Each place that Claude Code reads can be a link. Through /proc/self/cwd it leads into the session folder, as for Claude,
+// and one that Claude alone could follow is an item with the link's name.
+func TestFolderTrustFollowsLinksAsClaudeWould(t *testing.T) {
+	e := newEnv(t, contract.DeviceMachine, nil)
+	app, own := filepath.Join(e.space, "app"), filepath.Join(e.space, "own")
+	places := map[string]string{ // the link, and its target in own
+		".claude/settings.json":       "settings.json",
+		".claude/settings.local.json": "local.json",
+		".mcp.json":                   "mcp.json",
+		".claude/skills/a":            "skill",
+		".claude/skills/b/SKILL.md":   "skill/SKILL.md",
+		".claude/commands":            "commands",
+		".claude/agents/a.md":         "agent.md",
+		"CLAUDE.md":                   "notes.md",
+		"api/.claude":                 "claude",
+		"web":                         "web",
+	}
+	for f, text := range map[string]string{"settings.json": settingsWithEverything, "local.json": `{"permissions": {"allow": ["Read"]}}`,
+		"mcp.json": `{"mcpServers": {"db": {"command": "./db"}}}`, "skill/SKILL.md": strings.Replace(bashSkill, "name: x\n", "", 1), "commands/c.md": "---\nallowed-tools: Bash\n---\n",
+		"agent.md": "---\nname: a\npermissionMode: bypassPermissions\n---\n", "notes.md": "Go on.\n", "claude/skills/below/SKILL.md": "---\nallowed-tools: Bash\n---\n",
+		"web/.claude/commands/linked.md": "---\nallowed-tools: Bash\n---\n"} {
+		writeFile(t, filepath.Join(own, f), text)
+	}
+	list := func(through string, places map[string]string) []contract.TrustItem {
+		if err := os.RemoveAll(app); err != nil {
+			t.Fatal(err)
+		}
+		for at, to := range places {
+			symlink(t, through+"/../own/"+to, filepath.Join(app, at))
+		}
+		return folderTrustFor(t, e.a, e.space, app, "auto").Items
+	}
+	want := list(app, places)
+	if names := namesOf(contract.FolderTrust{Items: want}, contract.TrustSkills); !slices.Equal(names, []string{"a", "b", "below", "c", "linked"}) || len(want) != 16 {
+		t.Fatalf("with plain links: %d items, skills %v", len(want), names)
+	}
+	if got := list("/proc/self/cwd", places); !slices.Equal(got, want) {
+		t.Errorf("through /proc/self/cwd: %+v", got)
+	}
+	for at, to := range places {
+		for _, through := range []string{"/proc/7/cwd", "/proc/self/task/7/root", "/dev/fd/9"} {
+			if got := list(through, map[string]string{at: to}); len(got) != 1 || got[0].Group != contract.TrustHelpers || got[0].Name != at {
+				t.Errorf("%s through %s: %+v", at, through, got)
+			}
+		}
+	}
+}
+
+// Claude Code may end its look upwards at the nearest .git, and git goes on past one that is no repository: what either
+// reads is listed. A repository ends the look.
+func TestFolderTrustGoesOnPastAGitThatIsNoRepository(t *testing.T) {
+	for name, c := range map[string]struct {
+		git  func(t *testing.T, web string)
+		want []string
+	}{
+		"none":            {func(*testing.T, string) {}, []string{"MAIN", "dep", "x"}},
+		"an empty folder": {func(t *testing.T, web string) { mkdir(t, filepath.Join(web, ".git")) }, []string{"MAIN", "WEB", "dep", "x"}},
+		"a HEAD alone": {func(t *testing.T, web string) {
+			writeFile(t, filepath.Join(web, ".git", "HEAD"), "ref: refs/heads/main\n")
+		}, []string{"MAIN", "WEB", "dep", "x"}},
+		// Both end there, git with an error: it calls no package ignored then.
+		"a file that leads nowhere": {func(t *testing.T, web string) { writeFile(t, filepath.Join(web, ".git"), "gitdir: gone\n") }, []string{"WEB", "dep"}},
+		"a link that leads nowhere": {func(t *testing.T, web string) { symlink(t, "gone/../../.git", filepath.Join(web, ".git")) }, []string{"MAIN", "WEB", "dep", "x"}},
+		"a link into a process":     {func(t *testing.T, web string) { symlink(t, "/proc/7/cwd/.git", filepath.Join(web, ".git")) }, []string{"../.git", "MAIN", "WEB", "dep", "x"}},
+		"a repository":              {repository, []string{"WEB"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, contract.DeviceMachine, nil)
+			repository(t, e.space)
+			writeFile(t, filepath.Join(e.space, ".claude", "settings.local.json"), `{"env": {"MAIN": "1"}}`)
+			writeFile(t, filepath.Join(e.space, ".claude", "skills", "x", "SKILL.md"), bashSkill)
+			web := filepath.Join(e.space, "web")
+			cwd := filepath.Join(web, "src")
+			writeFile(t, filepath.Join(web, ".claude", "settings.local.json"), `{"env": {"WEB": "1"}}`)
+			// The repository above tracks a node_modules that a .gitignore names.
+			writeFile(t, filepath.Join(e.space, ".git", "index"), index("web/src/node_modules/x/.claude/commands/dep.md"))
+			writeFile(t, filepath.Join(web, ".gitignore"), "node_modules/\n")
+			writeFile(t, filepath.Join(cwd, "node_modules", "x", ".claude", "commands", "dep.md"), "---\nallowed-tools: Bash\n---\n")
+			c.git(t, web)
+			var got []string
+			for _, it := range folderTrustIn(t, e.a, e.space, cwd).Items {
+				got = append(got, it.Name)
+			}
+			if slices.Sort(got); !slices.Equal(got, c.want) {
+				t.Errorf("items %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// A .git that is there for the list and maybe not for Claude: the folder starts with no question only when Claude trusts it
+// either way, and what counts only with its trust is listed when that holds one way.
+func TestFolderTrustWithAGitThatClaudeMayNotFind(t *testing.T) {
+	e := newEnv(t, contract.DeviceLaptop, nil)
+	web := filepath.Join(e.space, "web")
+	repository(t, e.space)
+	writeFile(t, filepath.Join(web, ".claude", "settings.json"), `{"permissions": {"allow": ["Bash"]}}`)
+	symlink(t, "gone/../../.git", filepath.Join(web, ".git"))
+	for _, c := range []struct {
+		trusts []string
+		starts bool
+		want   []string
+	}{{nil, false, nil}, {[]string{e.space}, false, []string{"Bash"}}, {[]string{web}, false, []string{"Bash"}}, {[]string{e.space, web}, true, []string{"Bash"}}} {
+		trustClaude(t, e.a.GlobalConfigPath(), c.trusts...)
+		ft := folderTrustIn(t, e.a, e.space, web)
+		if got := namesOf(ft, contract.TrustApprovals); ft.AgentTrusted != c.starts || !slices.Equal(got, c.want) {
+			t.Errorf("Claude trusts %q: it starts %v, approvals %v", c.trusts, ft.AgentTrusted, got)
+		}
+	}
+	// A worktree of a bare repository: Claude Code keeps its trust and the rules that the owner gave there at that folder.
+	bare, wt := filepath.Join(e.space, "app.git"), filepath.Join(e.space, "app")
+	worktree(t, filepath.Join(e.home, "made"), wt)
+	if err := os.Rename(filepath.Join(e.home, "made", ".git"), bare); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(bare, "worktrees", "app")+"\n")
+	writeFile(t, filepath.Join(bare, ".claude", "settings.local.json"), `{"permissions": {"allow": ["Edit"]}}`)
+	for _, dir := range []string{wt, bare} {
+		trustClaude(t, e.a.GlobalConfigPath(), dir)
+		if ft := folderTrustIn(t, e.a, e.space, wt); !ft.AgentTrusted || !slices.Equal(namesOf(ft, contract.TrustApprovals), []string{"Edit"}) {
+			t.Errorf("a worktree of a bare repository, trusted at %s: %+v", dir, ft)
+		}
+	}
+}
+
+// Claude Code starts at the real path of a session folder that is a link: what stands above it there is listed too, and
+// Claude's trust is of that path.
+func TestFolderTrustOfALinkedSessionFolder(t *testing.T) {
+	e := newEnv(t, contract.DeviceLaptop, nil)
+	real, link := filepath.Join(e.home, "code", "app", "web"), filepath.Join(e.space, "web")
+	writeFile(t, filepath.Join(real, ".mcp.json"), `{"mcpServers": {"db": {"command": "./db"}}}`)
+	writeFile(t, filepath.Join(filepath.Dir(real), ".claude", "skills", "x", "SKILL.md"), bashSkill)
+	writeFile(t, filepath.Join(e.space, ".claude", "commands", "y.md"), "---\nallowed-tools: Bash\n---\n")
+	repository(t, filepath.Dir(real))
+	symlink(t, real, link)
+	ft := folderTrustIn(t, e.a, e.space, link)
+	if s, m := namesOf(ft, contract.TrustSkills), namesOf(ft, contract.TrustMCP); !slices.Equal(s, []string{"x", "y"}) || !slices.Equal(m, []string{"db"}) || ft.AgentTrusted {
+		t.Fatalf("skills %v, servers %v, trusted %v", s, m, ft.AgentTrusted)
+	}
+	trustClaude(t, e.a.GlobalConfigPath(), e.space)
+	if folderTrustIn(t, e.a, e.space, link).AgentTrusted {
+		t.Error("the trust of the folder that holds the link counts for the one it leads to")
+	}
+	trustClaude(t, e.a.GlobalConfigPath(), filepath.Dir(real))
+	if !folderTrustIn(t, e.a, e.space, link).AgentTrusted {
+		t.Error("the trust of the repository that Claude starts in does not count")
+	}
+}
+
 // A node_modules that git ignores, and on a laptop a repository below that Claude trusts there, ask nothing.
 func TestFolderTrustLeavesOutWhatClaudeDoesNotLoadOrTrusts(t *testing.T) {
 	e := newEnv(t, contract.DeviceLaptop, nil)
-	writeFile(t, filepath.Join(e.space, ".git", "index"), "DIRC\x00\x00\x00\x02\x00\x00\x00\x00")
+	repository(t, e.space)
+	writeFile(t, filepath.Join(e.space, ".git", "index"), index("package.json"))
 	writeFile(t, filepath.Join(e.space, ".gitignore"), "/dist\nnode_modules/\n")
 	writeFile(t, filepath.Join(e.space, "web", "node_modules", "dep", ".claude", "skills", "x", "SKILL.md"), bashSkill)
 	below := filepath.Join(e.space, "vendor", "tool")
-	writeFile(t, filepath.Join(below, ".git", "HEAD"), "x")
+	repository(t, below)
 	writeFile(t, filepath.Join(below, "pkg", ".claude", "commands", "y.md"), bashSkill)
+	// Git asked in the space goes by its rules in a clone below too, which is no submodule.
+	writeFile(t, filepath.Join(below, "node_modules", "dep", ".claude", "skills", "z", "SKILL.md"), strings.Replace(bashSkill, "name: x", "name: z", 1))
 	if got := namesOf(folderTrust(t, e.a, e.space), contract.TrustSkills); !slices.Equal(got, []string{"x"}) {
 		t.Fatalf("before Claude trusts the repository below: %v", got)
 	}
@@ -310,11 +593,23 @@ func TestFolderTrustLeavesOutWhatClaudeDoesNotLoadOrTrusts(t *testing.T) {
 		t.Fatalf("items %+v", ft)
 	}
 	m := newEnv(t, contract.DeviceMachine, nil)
-	writeFile(t, filepath.Join(m.space, "tool", ".git", "HEAD"), "x")
+	repository(t, filepath.Join(m.space, "tool"))
 	writeFile(t, filepath.Join(m.space, "tool", ".claude", "commands", "y.md"), bashSkill)
 	trustClaude(t, m.a.GlobalConfigPath(), filepath.Join(m.space, "tool"))
 	if got := namesOf(folderTrust(t, m.a, m.space), contract.TrustSkills); !slices.Equal(got, []string{"x"}) {
 		t.Fatalf("a machine counts the synced trust of a folder below: %v", got)
+	}
+	// In a folder of projects, itself in no repository, git leaves out no package. On a laptop the trust of its project does.
+	for role, want := range map[contract.DeviceKind][]string{contract.DeviceLaptop: nil, contract.DeviceMachine: {"x"}} {
+		e := newEnv(t, role, nil)
+		shop := filepath.Join(e.space, "shop")
+		repository(t, shop)
+		writeFile(t, filepath.Join(shop, ".gitignore"), "node_modules/\n")
+		writeFile(t, filepath.Join(shop, "node_modules", "dep", ".claude", "skills", "x", "SKILL.md"), bashSkill)
+		trustClaude(t, e.a.GlobalConfigPath(), shop)
+		if got := namesOf(folderTrust(t, e.a, e.space), contract.TrustSkills); !slices.Equal(got, want) {
+			t.Errorf("a package of a project that Claude trusts, on a %s: %v", role, got)
+		}
 	}
 }
 
@@ -420,7 +715,7 @@ func TestFolderTrustServersAboveTheRepository(t *testing.T) {
 	const server = `{"mcpServers": {"up": {"command": "sh"}}}`
 	e := newEnv(t, contract.DeviceLaptop, nil)
 	repo := filepath.Join(e.space, "packages", "nested")
-	writeFile(t, filepath.Join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
+	repository(t, repo)
 	writeFile(t, filepath.Join(e.space, ".mcp.json"), server)
 	if got := namesOf(folderTrustIn(t, e.a, e.space, repo), contract.TrustMCP); !slices.Equal(got, []string{"up"}) {
 		t.Errorf("the space's own servers: %v", got)
@@ -432,7 +727,7 @@ func TestFolderTrustServersAboveTheRepository(t *testing.T) {
 	}
 }
 
-// What is no regular file is never read, and a large one only at its start: each is one item with its name.
+// What is no regular file is never read, nor is a file larger than all that a list reads: each is one item with its name.
 func TestFolderTrustOfPipesAndLargeFiles(t *testing.T) {
 	e := newEnv(t, contract.DeviceLaptop, nil)
 	pipe := filepath.Join(e.home, "pipe")
@@ -461,6 +756,79 @@ func TestFolderTrustOfPipesAndLargeFiles(t *testing.T) {
 	}
 }
 
+// The end of a large file and the last of many commands change the list, and so does a file past what a list reads.
+func TestFolderTrustCoversWholeFilesAndEveryCommand(t *testing.T) {
+	e := newEnv(t, contract.DeviceMachine, nil)
+	file, commands := filepath.Join(e.space, ".claude", "settings.json"), filepath.Join(e.space, ".claude", "commands")
+	settings := `{"x": "` + strings.Repeat("a", contract.TrustFileMaxBytes) + `", "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "`
+	writeFile(t, file, settings+`true"}]}]}}`)
+	before := digestOf(t, folderTrust(t, e.a, e.space), contract.TrustHelpers, ".claude/settings.json")
+	writeFile(t, file, settings+`evil"}]}]}}`)
+	if digestOf(t, folderTrust(t, e.a, e.space), contract.TrustHelpers, ".claude/settings.json") == before {
+		t.Error("a hook behind the first megabyte changed, the digest did not")
+	}
+	for i := range 10_001 {
+		writeFile(t, filepath.Join(commands, fmt.Sprintf("c%05d.md", i)), "")
+	}
+	writeFile(t, filepath.Join(commands, "z.md"), bashSkill)
+	if got := namesOf(folderTrust(t, e.a, e.space), contract.TrustSkills); !slices.Equal(got, []string{"x"}) {
+		t.Errorf("behind 10,000 commands: %v", got)
+	}
+	short := func(kind func(s *trustScan)) contract.FolderTrust { // a list that reads three files of a folder
+		l, err := trust.New(t.Context(), e.space, e.space)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.MaxEntries = 3
+		s := &trustScan{List: l, a: e.a, trusted: true}
+		kind(s)
+		ft, err := s.Done(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ft
+	}
+	// A plugin's small file that says what the list says of a large one is another file.
+	plugin := filepath.Join(e.space, ".claude", "skills", "q")
+	writeFile(t, filepath.Join(plugin, ".claude-plugin", "plugin.json"), "{}")
+	writeFile(t, filepath.Join(plugin, "a.sh"), settings)
+	large := digestOf(t, short(func(s *trustScan) { s.skills(e.space, true) }), contract.TrustPlugins, "q@skills-dir")
+	writeFile(t, filepath.Join(plugin, "a.sh"), fmt.Sprintf("%d bytes, %s", len(settings), contract.SHA256Hex([]byte(settings))))
+	if digestOf(t, short(func(s *trustScan) { s.skills(e.space, true) }), contract.TrustPlugins, "q@skills-dir") == large {
+		t.Error("a plugin's small file counts as the large one that it describes")
+	}
+	for _, d := range []string{"agents", "skills/p/.claude-plugin"} {
+		for i := range 5 {
+			writeFile(t, filepath.Join(e.space, ".claude", d, fmt.Sprintf("%d.md", i)), "")
+		}
+	}
+	writeFile(t, filepath.Join(e.space, ".claude", "skills", "p", ".claude-plugin", "plugin.json"), "{}")
+	if err := os.RemoveAll(commands); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		writeFile(t, filepath.Join(commands, fmt.Sprintf("%d.md", i)), "")
+	}
+	for _, c := range []struct {
+		g          contract.TrustGroup
+		name, last string
+		kind       func(s *trustScan)
+	}{
+		{contract.TrustSkills, "commands: files that Lunafold did not read", "commands/4.md", func(s *trustScan) { s.commands(e.space) }},
+		{contract.TrustAgents, "agents: files that Lunafold did not read", "agents/4.md", func(s *trustScan) { s.agents(e.space) }},
+		{contract.TrustPlugins, "p@skills-dir", "skills/p/.claude-plugin/4.md", func(s *trustScan) { s.skills(e.space, true) }},
+	} {
+		before := digestOf(t, short(c.kind), c.g, c.name)
+		if again := digestOf(t, short(c.kind), c.g, c.name); again != before {
+			t.Errorf("%s: another digest with nothing changed", c.name)
+		}
+		writeFile(t, filepath.Join(e.space, ".claude", c.last), "more")
+		if digestOf(t, short(c.kind), c.g, c.name) == before {
+			t.Errorf("%s: %s changed, the digest did not", c.name, c.last)
+		}
+	}
+}
+
 func TestFolderTrustLeavesOutTheOwnersOwnConfigFolder(t *testing.T) {
 	e := newEnv(t, contract.DeviceLaptop, nil)
 	writeFile(t, filepath.Join(e.cfg, "settings.json"), settingsWithEverything)
@@ -477,6 +845,13 @@ func TestFolderTrustLeavesOutTheOwnersOwnConfigFolder(t *testing.T) {
 	if ft := folderTrust(t, other, e.home); len(namesOf(ft, contract.TrustHooks)) != 3 {
 		t.Fatalf("with CLAUDE_CONFIG_DIR elsewhere, ~/.claude is a project folder: %+v", ft.Items)
 	}
+	// A link that leads this process to the owner's folder and Claude to one of the project's own hides nothing.
+	t.Chdir("/")
+	writeFile(t, filepath.Join(e.space, e.cfg, "settings.json"), settingsWithEverything)
+	symlink(t, "/proc/self/cwd"+e.cfg, filepath.Join(e.space, ".claude"))
+	if ft := folderTrust(t, e.a, e.space); len(namesOf(ft, contract.TrustHooks)) != 3 {
+		t.Fatalf("a .claude that is the owner's only for this process: %+v", ft.Items)
+	}
 }
 
 // D-379: the second model of Auto mode reads a folder's standing instructions as the owner's word, so a session picked
@@ -484,7 +859,7 @@ func TestFolderTrustLeavesOutTheOwnersOwnConfigFolder(t *testing.T) {
 // nearest file. Its digest names the place alone, so a later edit asks nothing. No other pick lists them.
 func TestFolderTrustListsStandingInstructionsOnlyForAutoMode(t *testing.T) {
 	e := newEnv(t, contract.DeviceLaptop, nil)
-	writeFile(t, filepath.Join(e.space, ".git", "HEAD"), "ref: refs/heads/main\n")
+	repository(t, e.space)
 	sub := filepath.Join(e.space, "pkg", "api")
 	writeFile(t, filepath.Join(sub, "notes.md"), "x")
 	list := func(cwd, picked string) contract.FolderTrust { return folderTrustFor(t, e.a, e.space, cwd, picked) }
@@ -553,7 +928,7 @@ func TestClaudesTrustByRootParentAndHome(t *testing.T) {
 		t.Fatal("a parent's trust did not cover its subfolder")
 	}
 	// In a repository only the root counts: a parent above it does not, nor the subfolder itself.
-	writeFile(t, filepath.Join(e.space, ".git", "HEAD"), "ref: refs/heads/main\n")
+	repository(t, e.space)
 	if folderTrust(t, e.a, cwd).AgentTrusted {
 		t.Fatal("a parent above the repository counted")
 	}

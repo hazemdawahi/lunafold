@@ -243,8 +243,7 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 		return
 	}
 	if !e.trustStarts(ft, m.Trust) {
-		e.createFailed(m, contract.NewError(contract.CodeTrustRequired, trustRequiredText).
-			WithDetails(map[string]any{"items": ft.Items, "agentTrusted": ft.AgentTrusted}))
+		e.createFailed(m, trustRequired(ft))
 		return
 	}
 	rec := createRecord{RequestID: m.RequestID, SpaceID: m.SpaceID, Cwd: m.Cwd}
@@ -275,6 +274,19 @@ func (e *Engine) create(m *contract.SessionCreateMsg, mode string) {
 		ap.stopping.Store(true)
 		_ = ap.acp.Close()
 		e.createFailed(m, contract.Errorf(contract.CodeAgentStartFailed, "session/new: %v", err))
+		return
+	}
+	// The agent has read the folder's files now. One that came after the look above was loaded unseen, so the device looks once
+	// more (agents.md §3.9): no prompt runs on what nobody trusted.
+	ft, err = e.d.Adapter.FolderTrust(ctx, root, cwd, mode)
+	if err == nil && !e.trustStarts(ft, m.Trust) {
+		err = trustRequired(ft)
+	}
+	if err != nil {
+		ap.stopping.Store(true)
+		_ = ap.acp.Close()
+		_ = os.Remove(e.createPath(m.RequestID)) // there is no session yet: after the tap this request starts again
+		e.createFailed(m, err)
 		return
 	}
 	rec.SessionID = sid

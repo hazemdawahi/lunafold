@@ -3,7 +3,10 @@ package contract
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Folder trust (agents.md §3.9, D-344 to D-346): a session folder's own files can make the agent run commands or reach
@@ -114,7 +117,7 @@ func TrustDigest(group TrustGroup, folder, name string, value any) string {
 }
 
 // NewFolderTrust is the list a device reports: items sorted by group (TrustGroups), name and digest, repeats dropped,
-// names cut at TrustNameMaxChars, and at most TrustItemsMax items: those past it are folded into one item of group
+// names as cutName shows them, and at most TrustItemsMax items: those past it are folded into one item of group
 // more, whose digest covers each of them.
 func NewFolderTrust(items []TrustItem, agentTrusted bool) FolderTrust {
 	out := make([]TrustItem, 0, len(items))
@@ -144,15 +147,23 @@ func NewFolderTrust(items []TrustItem, agentTrusted bool) FolderTrust {
 	return FolderTrust{Items: out, AgentTrusted: agentTrusted}
 }
 
+// cutName is a name as it is shown. A folder's files choose it, and it stands between the words of Lunafold: one that could end
+// them, such as "github), 1 skill (docs", or that holds what nobody sees is in quotes.
 func cutName(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return "-"
 	}
-	if r := []rune(s); len(r) > TrustNameMaxChars {
-		return string(r[:TrustNameMaxChars])
+	r := []rune(s)
+	r = r[:min(len(r), TrustNameMaxChars)]
+	if !strings.ContainsAny(s, `(),"`) && !strings.ContainsFunc(s, func(c rune) bool { return !unicode.IsPrint(c) }) {
+		return string(r)
 	}
-	return s
+	quoted := strconv.Quote(string(r))
+	for ; utf8.RuneCountInString(quoted) > TrustNameMaxChars; quoted = strconv.Quote(string(r)) {
+		r = r[:len(r)-1]
+	}
+	return quoted
 }
 
 // Uncovered returns the items whose digest g does not hold: every item when g is nil.

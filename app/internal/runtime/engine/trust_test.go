@@ -183,6 +183,52 @@ func TestPromptToAnIdleSessionWaitsForTrust(t *testing.T) {
 	}
 }
 
+// comesLater makes the folder list one item more from the second look on, for a file that arrives while the agent starts.
+func comesLater(h *harness, first, more contract.TrustItem) *atomic.Int32 {
+	var looks atomic.Int32
+	h.adapter.FolderTrustFunc = func(context.Context, string) (contract.FolderTrust, error) {
+		if looks.Add(1) == 1 {
+			return listing(first), nil
+		}
+		return listing(first, more), nil
+	}
+	return &looks
+}
+
+// A file that comes between the look and the start is loaded by the agent unseen. The agent ends before its first prompt, the
+// owner is asked, and after the tap the same request makes its session.
+func TestAFileThatComesWhileANewSessionStarts(t *testing.T) {
+	h := newHarness(t, onMachine)
+	comesLater(h, hookPre, serverGit)
+	h.mustAck(h.createWith("req_l1", grantOf(hookPre)))
+	h.waitFor("the refusal", func([]contract.Message) bool { return len(h.createFailures()) == 1 })
+	if f := h.createFailures()[0]; f.Error.Code != contract.CodeTrustRequired || len(detailsOf(t, f).Items) != 2 {
+		t.Fatalf("failure %+v", f.Error)
+	}
+	if len(h.registrations()) != 0 || h.spawns() != 1 {
+		t.Fatalf("%d registrations, %d agents", len(h.registrations()), h.spawns())
+	}
+	h.waitFor("the end of the first attempt", func([]contract.Message) bool { return !h.e.creatingNow("req_l1") })
+	again := h.createWith("req_l1", grantOf(hookPre, serverGit))
+	again.Lease = h.lease("req_l1", 2, contract.RunnerACP)
+	h.mustAck(again)
+	if reg := h.created(); reg.Trust == nil || len(reg.Trust.Items) != 2 {
+		t.Fatalf("the registration reports %+v", reg.Trust)
+	}
+}
+
+func TestAFileThatComesWhileAnIdleSessionResumes(t *testing.T) {
+	h := newHarness(t, onMachine)
+	looks := comesLater(h, hookPre, serverGit)
+	h.grant(sidA, 7, func(m *contract.LeaseGrantedMsg) { m.Trust = grantOf(hookPre) })
+	h.waitRelease(sidA)
+	asked := testrouter.OfType[*contract.SessionTrustNeededMsg](h.r)
+	if len(asked) != 1 || len(asked[0].Trust.Items) != 2 || h.spawns() != 1 || looks.Load() != 2 {
+		t.Fatalf("session.trust_needed %+v, %d agents, %d looks", asked, h.spawns(), looks.Load())
+	}
+	h.ready(sidA, 8, func(m *contract.LeaseGrantedMsg) { m.Trust = grantOf(hookPre, serverGit) })
+}
+
 // A router older than session.trust_needed acks it unread and would grant a merely released session again at once: the
 // holder stops the session there with an error.
 func TestTrustNeededWithAnOlderRouterStopsTheSession(t *testing.T) {

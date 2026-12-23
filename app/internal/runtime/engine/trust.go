@@ -61,7 +61,13 @@ func (s *session) waitForTrust(ctx context.Context, ft contract.FolderTrust) err
 	return contract.NewError(contract.CodeTrustRequired, trustRequiredText)
 }
 
-const trustRequiredText = "The folder's own files can run commands that you have not trusted, so nothing ran."
+// trustRequired is the refusal of a folder that lists ft (stream.md §5).
+func trustRequired(ft contract.FolderTrust) error {
+	return contract.NewError(contract.CodeTrustRequired, trustRequiredText).
+		WithDetails(map[string]any{"items": ft.Items, "agentTrusted": ft.AgentTrusted})
+}
+
+const trustRequiredText = "The folder's own files can run commands that you have not trusted, so the session did not start."
 
 // noteTrust shows one canonical notice when a cut reply that this device continues runs commands of its folder that
 // nobody trusted here (D-345): a reply that moves never waits for trust, its files ran with it where it was cut. The key

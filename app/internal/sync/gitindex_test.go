@@ -25,6 +25,58 @@ func (d *dataSpace) indexOf(repo string) []byte {
 	return b
 }
 
+// GitTracksIn is for a list that must not call a folder ignored in doubt: a file that is no index counts as one that tracks
+// something, and none as one that tracks nothing yet.
+func TestGitTracksIn(t *testing.T) {
+	d := newDataSpace(t)
+	d.git("p", "init")
+	d.git("p", "commit", "--allow-empty", "-m", "one")
+	d.git("p", "init", "Libs/ui")
+	d.git("p/Libs/ui", "commit", "--allow-empty", "-m", "one")
+	d.write("p/web/a.ts", "x")
+	index := d.path("p/.git/index")
+	check := func(when string, tracks bool, unclear ...string) {
+		t.Helper()
+		if got, dirs := GitTracksIn(index, d.path("p"), "node_modules"); got != tracks || !slices.Equal(dirs, unclear) {
+			t.Errorf("%s: %v, %q", when, got, dirs)
+		}
+	}
+	d.git("p", "-c", "advice.addEmbeddedRepo=false", "add", ".")
+	check("a submodule", false, "libs/ui/")
+	d.write("p/.gitignore", "x\n")
+	d.write("p/Web2/.gitignore", "!x\n")
+	d.git("p", "add", ".gitignore", "Web2/.gitignore")
+	d.git("p", "update-index", "--skip-worktree", ".gitignore", "Web2/.gitignore")
+	check("two .gitignore files that the disk has too", false, "libs/ui/")
+	for _, p := range []string{"p/.gitignore", "p/Web2/.gitignore"} {
+		if err := os.Remove(d.path(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("the same without the disk", false, "", "web2/", "libs/ui/")
+	d.git("p", "update-index", "--no-skip-worktree", ".gitignore", "Web2/.gitignore")
+	d.git("p", "rm", "-q", "--cached", ".gitignore", "Web2/.gitignore")
+	d.write("p/bb/node_modules/x/a.js", "x")
+	d.git("p", "add", ".")
+	d.git("p", "commit", "-m", "two")
+	d.git("p", "sparse-checkout", "set", "--cone", "--sparse-index", "web")
+	check("a sparse index", false, "libs/ui/", "bb/")
+	d.git("p", "sparse-checkout", "disable")
+	d.git("p", "rm", "-r", "-f", "bb")
+	d.write("p/web/node_modules/x/a.js", "x")
+	d.git("p", "add", ".")
+	check("a file in a node_modules", true, "libs/ui/")
+	good := d.indexOf("p")
+	d.write("p/.git/index", string(good[:len(good)-1]))
+	check("an index cut short", true)
+	if err := os.Remove(index); err != nil {
+		t.Fatal(err)
+	}
+	check("no index", false)
+	index = ""
+	check("an index that only the agent finds", true)
+}
+
 // Every form that git writes gives the same names (https://git-scm.com/docs/index-format), and each of these runs shows that
 // git wrote the form it is about.
 func TestGitIndexForms(t *testing.T) {

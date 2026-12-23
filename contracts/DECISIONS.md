@@ -3122,3 +3122,64 @@ seen here: a real server at any provider, and a computer that really wakes.
   install; a computer whose clock is wrong refuses good orders. Source: power.md §5.3, §6, §8.3; systemd NEWS 256
   and 257, "Inhibitor Locks", systemd.unit; EC2 "eventual consistency"; Go `time`, "Monotonic Clocks"; Azure "States
   and billing".
+
+## 88. Folder trust: nothing of a folder hides from its list (2026-12-23)
+
+Inputs: folders made to hide something from the list of agents.md §3.9, run on macOS and in a Linux container, there as
+root and as the agent's user; the public npm packages of Claude Code 2.1.112, 2.1.327 and 2.1.337 and of its SDK
+0.3.347, read and never run; git 2.54.0 and 2.47.3. Twelve kinds of ordinary projects keep the list and the digests
+that they had, so nobody is asked again for one of them.
+
+- **D-886 A link leads the list where it leads the agent, with the agent's rights.** Extends D-344. The device follows
+  each link itself instead of asking the system, for which `/proc/self/cwd` is the folder of the process that asks: here
+  it is the session folder, where the agent starts, and `/proc/self/root` is `/`. A link into the folder, the root or an
+  open file of a process, or through `/proc/thread-self`, is an item of group `helpers`: its name is the link's, its
+  digest has where the link leads, and nothing is read behind it. Open files 0 to 2 are the streams of the agent that
+  Lunafold made, so a link to `/dev/stdout` is no such item. A chain is followed to its end, also past the 40 links of
+  Linux and the 32 of macOS; a circle leads to nothing. On a server the runner is root, so it makes the list as the
+  agent's user, on a thread of its own. Every agent's list works this way (package `app/internal/agents/trust`). Why: on
+  a server a link of the first kind gave an empty list, and the hooks behind it ran with no tap; a folder that only root
+  may enter did the same for a `.git`. Cost: after the tap only a link into a process is compared, not what the running
+  agent finds behind it. Source: proc(5), symlink(7), setfsuid(2).
+- **D-887 What hides something counts only when it is there for every program.** A `.git` ends the look upwards, a
+  worktree's own `.claude/skills` stands in for its main checkout's, an ignored `node_modules` is left out: here a list
+  that finds too much hides what runs, so in doubt it goes on. A `.git` folder ends the look when git takes it for a
+  repository, by git's own rule (`HEAD`, `objects`, `refs`), applied by reading, since git must not run in a folder
+  that nobody trusts. An empty one, as a stopped program or an archive leaves it, does not. A `.git` file always ends
+  it: git fails at one that leads nowhere. A `.git` that the system does not open, or a link that Claude Code does not
+  follow, is listed and hides nothing; newer versions of git fail there and older ones go on, and the list covers both.
+  A worktree's main checkout is found by Claude Code's own rule, with blanks around the paths, and is the folder itself
+  of a bare repository. A `node_modules` is left out only when the session folder's own repository ignores it and
+  tracks nothing in one, since Claude Code asks git in the session folder and loads a skill when git fails: in no
+  repository, in a submodule, behind a link to another project. A line of a `.gitignore` counts when every version of
+  git reads it as this device does. Any other one ignores nothing, or takes back all above it. A `settings.local.json`
+  beside a `.git` that is no repository counts, and a session folder that is a link has the parents of both its paths.
+  Claude's own trust still goes by the nearest `.git`, as in Claude Code. Why: Claude Code ends some of its looks at
+  the nearest `.git` and git does not, so the list holds what either reads. Cost: a session below such a `.git` can be
+  asked about files above it that Claude does not read, and one with a rare line in its `.gitignore` about ignored
+  packages. One in a folder of many projects, itself in no repository, is asked about packages that bring skills with
+  `hooks` or `allowed-tools`, and reads every `node_modules` but those of projects that Claude trusts on a laptop:
+  100,000 folders took 3 seconds on a Mac. Not covered, since only git could tell: a `.git/config` that makes git fail
+  or read its rules in another way, and a repository that belongs to another user. Source: git `setup.c`,
+  `is_git_directory` and `read_gitfile_gently`; gitignore(5); git-check-ignore(1).
+- **D-888 A digest covers the whole file and every name, and past the limits the list says so.** A file over 1 MB
+  counted by its size and its first megabyte, a `commands` folder by its first 10,000 entries, so a hook or a command
+  behind them changed with no question. Now `trustFileMaxBytes` only says which files are listed by what stands in
+  them, and the digest of a larger one covers all of it. New is `trustReadMaxBytes`, 256 MB for all files of one list,
+  and `trustTreeMaxEntries` is 100,000 instead of 10,000. What is past them, a path too long to open and a folder that
+  the agent may enter and not list are not read: the item `files that Lunafold did not read` says so, with each one's
+  name, size and time in its digest. Three times as many entries start nothing. What the list says of a file it does not
+  show by its text has digests of another kind, so that one yes never covers two files. Why: a list may be long or slow,
+  not silent. Cost: a folder with a listed file over 1 MB, or with more than 10,000 entries in one of these folders,
+  asks once more after the update; a list of 100,000 commands takes seconds; past the limits a change that keeps the
+  name, the size and the time is not seen. Source: app/internal/agents/trust/trust.go and its tests.
+- **D-889 The device looks again when the agent stands, and a name cannot speak for Lunafold.** Extends D-344 and D-348.
+  The gate looked once, before the agent started, so a file that a sync, a build or another session wrote while it
+  started ran with no question. Now it looks a second time, after `session/new` or `session/resume` and before the
+  first message. When that list holds what nobody trusted, the agent ends and the owner is asked, for a request as for
+  a session; after his tap the same request starts again. A reply that a move cut still waits for nothing. Names come
+  from the folder's files and stand between the words of the card and the notice, so one with a bracket, a comma, a
+  quotation mark or a character that does not print is in quotes there; its digest is that of the bare name. Why: the
+  yes is for the list that the owner saw. Cost: every start reads the folder twice; a hook that runs at the start
+  itself and came in that moment has run before the second look. Source: `create.go` and `handoff.go` of
+  app/internal/runtime/engine and their tests.

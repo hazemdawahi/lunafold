@@ -229,6 +229,19 @@ func CompareVersions(a, b string) int {
 	return 0
 }
 
+// agentUser is the user that a server's runner, which is root, starts agents as; ok is false where that is this process's own.
+func (a *Adapter) agentUser() (uid, gid int, ok bool) {
+	if a.opts.Role != contract.DeviceMachine || os.Geteuid() != 0 {
+		return 0, 0, false
+	}
+	uid, gid = a.opts.AgentUID, a.opts.AgentGID
+	if u, err := user.Lookup("luna"); err == nil {
+		uid, _ = strconv.Atoi(u.Uid)
+		gid, _ = strconv.Atoi(u.Gid)
+	}
+	return uid, gid, true
+}
+
 // Spawn starts the ACP adapter in its own process group with stderr in LogDir (agents.md §2.1–§2.3).
 // The claude CLI must be at least claudeCodeMinVersion (agent_start_failed {cliVersion}); the
 // version is not checked when LUNAFOLD_ACP_AGENT_COMMAND replaces the adapter.
@@ -275,12 +288,7 @@ func (a *Adapter) Spawn(ctx context.Context, opts contract.SpawnOptions) (contra
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env, cmd.Stderr = opts.Cwd, env, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if a.opts.Role == contract.DeviceMachine && os.Geteuid() == 0 {
-		uid, gid := a.opts.AgentUID, a.opts.AgentGID
-		if u, err := user.Lookup("luna"); err == nil {
-			uid, _ = strconv.Atoi(u.Uid)
-			gid, _ = strconv.Atoi(u.Gid)
-		}
+	if uid, gid, ok := a.agentUser(); ok {
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
 	}
 	stdin, err := cmd.StdinPipe()

@@ -1,12 +1,14 @@
 package basic
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/trust"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -169,6 +171,56 @@ func TestFolderTrustDigests(t *testing.T) {
 	}
 	if got := names(folderTrust(t, a, root, filepath.Join(root, "other"))); !slices.Contains(got, "plugins .opencode/plugins/p.ts") {
 		t.Errorf("a linked plugin folder: %q", got)
+	}
+}
+
+// agents.md §3.9: a link leads where it leads the agent, one that only the agent could follow is an item, and the digest
+// covers the end of a large file and the files past what a list reads.
+func TestFolderTrustHidesNothing(t *testing.T) {
+	p, _ := contract.AgentProfileOf("opencode")
+	a := newAdapter(t, p)
+	root := t.TempDir()
+	app, plugins := filepath.Join(root, "app"), filepath.Join(root, "app/.opencode/plugins")
+	put(t, app, map[string]string{"cfg/o.json": `{"mcp": {"db": {"command": ["x"]}}}`, ".opencode/x": ""})
+	for link, to := range map[string]string{"app/opencode.json": "/proc/self/cwd/cfg/o.json", "app/.opencode/plugins": "/proc/7/cwd/p"} {
+		if err := os.Symlink(to, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := names(folderTrust(t, a, root, app)); !slices.Equal(got, []string{"mcp db", "helpers .opencode/plugins"}) {
+		t.Errorf("through links: %q", got)
+	}
+	if err := os.Remove(plugins); err != nil {
+		t.Fatal(err)
+	}
+	large := `{"x": "` + strings.Repeat("a", contract.TrustFileMaxBytes) + `", "plugins": ["`
+	put(t, app, map[string]string{"cfg/o.json": large + `one"]}`})
+	before := folderTrust(t, a, root, app).Items
+	put(t, app, map[string]string{"cfg/o.json": large + `two"]}`})
+	after := folderTrust(t, a, root, app).Items
+	if len(before) != 1 || len(after) != 1 || before[0].Digest == after[0].Digest {
+		t.Errorf("a plugin behind the first megabyte changed: %+v, then %+v", before, after)
+	}
+	// What the list says of a large file is no text that a small one could have.
+	text := large + `two"]}`
+	put(t, app, map[string]string{"cfg/o.json": fmt.Sprintf("%d bytes, %s", len(text), contract.SHA256Hex([]byte(text)))})
+	if small := folderTrust(t, a, root, app).Items; len(small) != 1 || small[0].Digest == after[0].Digest {
+		t.Errorf("a small file in the place of the large one: %+v, then %+v", after, small)
+	}
+	list := func() contract.TrustItem { // of a listing that reads two files of a folder
+		l, err := trust.New(t.Context(), root, app)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.MaxEntries = 2
+		(&trustScan{l}).files(app, ".opencode/plugins/*.ts", contract.ProfileTrustFiles{Group: contract.TrustPlugins})
+		return l.Items[len(l.Items)-1]
+	}
+	put(t, plugins, map[string]string{"a.ts": "", "b.ts": "", "c.ts": ""})
+	first := list()
+	put(t, plugins, map[string]string{"c.ts": "more"})
+	if second := list(); first.Name != ".opencode/plugins: files that Lunafold did not read" || second.Name != first.Name || second.Digest == first.Digest {
+		t.Errorf("the last of many plugins changed: %+v, then %+v", first, second)
 	}
 }
 

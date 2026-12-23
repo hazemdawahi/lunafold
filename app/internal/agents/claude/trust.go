@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -16,8 +13,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
+	"sync"
 
+	"github.com/hazemdawahi/lunafold/app/internal/agents/trust"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
@@ -29,7 +27,7 @@ import (
 // What Claude Code uses only once it trusts the folder itself (the shared file's allow rules and additional folders,
 // extra marketplaces, a subagent's hooks and servers, a skill folder's plugin) is listed only where Claude trusts the
 // folder here: elsewhere it cannot run, and Lunafold's tap never writes that trust (D-346). Claude Code runs git only in
-// a trusted folder, so the repository root is found by reading .git, never by running git.
+// a trusted folder, so the repository root is found by reading .git, never by running git. Package trust reads the files.
 
 // helperKeys are the settings keys that hold a command Claude Code runs in a session with no terminal (agents.md §3.9).
 // processWrapper and policyHelper are not read from a project's files; statusLine, subagentStatusLine and fileSuggestion
@@ -49,49 +47,72 @@ var quietEnv = map[string]bool{
 // FolderTrust lists what the files of the session folder cwdAbs can make Claude run, and whether Claude trusts the
 // folder on this device. For a session picked for Auto mode it lists the folder's standing instructions too.
 func (a *Adapter) FolderTrust(ctx context.Context, rootAbs, cwdAbs, picked string) (contract.FolderTrust, error) {
-	for _, p := range []string{rootAbs, cwdAbs} {
-		if !filepath.IsAbs(p) {
-			return contract.FolderTrust{}, contract.Errorf(contract.CodeInvalidRequest, "folder trust: %q is not absolute", p)
+	projects := a.trustedProjects()
+	look := func() (contract.FolderTrust, error) {
+		l, err := trust.New(ctx, rootAbs, cwdAbs)
+		if err != nil {
+			return contract.FolderTrust{}, err
 		}
+		s := &trustScan{List: l, a: a, projects: projects, home: l.Real(a.opts.Home)}
+		starts, counts := s.claudeTrusts(s.Cwd)
+		s.trusted = counts
+		for _, cwd := range distinct(filepath.Clean(cwdAbs), s.Cwd) { // as it is written, and as Claude Code names it
+			s.from(cwd, picked == "auto" && !starts)
+		}
+		s.below()
+		return s.Done(starts)
 	}
-	cwd := filepath.Clean(cwdAbs)
-	repo, main := gitRoots(cwd)
-	s := &trustScan{ctx: ctx, a: a, projects: a.trustedProjects(), cwd: cwd, root: realpathOr(rootAbs), places: map[string]string{}, modules: map[string]bool{}}
-	s.trusted = s.claudeTrusts(main)
-	s.settings(cwd, "settings.json", true)
+	if uid, gid, ok := a.agentUser(); ok {
+		return trust.As(uid, gid, look)
+	}
+	return look()
+}
+
+// from lists the files that a session reads in its folder and in those above it, as cwd names them; auto adds the standing
+// instructions.
+func (s *trustScan) from(cwd string, auto bool) {
+	repos, git := s.Repos(cwd)
+	s.settings(s.Cwd, "settings.json", true)
 	// Claude Code keeps the local file at the repository root (a worktree's: the main checkout's) and still reads one
 	// an earlier version left in the start folder.
-	for _, d := range distinct(cwd, repo, main) {
+	local, top := []string{s.Cwd}, ""
+	for _, r := range repos {
+		local = append(local, r.Root, r.Main, r.Bare)
+	}
+	for _, d := range distinct(local...) {
 		s.settings(d, "settings.local.json", false)
 	}
-	for _, d := range distinct(append(parents(cwd), parents(realpathOr(cwd))...)...) {
+	for _, d := range s.Up(cwd) {
 		s.mcp(d)
 	}
-	up := upFolders(cwd, repo, filepath.Clean(a.opts.Home))
+	if git != nil {
+		top = git.Root
+	}
+	up := s.upFolders(cwd, top)
 	for _, d := range up {
 		s.skills(d, true)
 		s.commands(d)
 		s.agents(d)
 	}
-	if picked == "auto" && !s.trusted {
-		s.instructions(up, cmp.Or(repo, cwd))
+	if auto {
+		s.instructions(up, cmp.Or(top, s.Cwd))
 	}
-	if repo != main {
+	for _, r := range repos {
 		// A worktree whose root has no folder of one of these kinds uses the main checkout's.
-		for kind, list := range map[string]func(string){"skills": func(d string) { s.skills(d, true) }, "commands": s.commands, "agents": s.agents} {
-			if _, err := os.Stat(filepath.Join(repo, ".claude", kind)); err != nil {
-				list(main)
-			}
+		main := cmp.Or(r.Bare, r.Main)
+		lacks := func(kind string) bool {
+			return main != r.Root && !s.Finds(filepath.Join(r.Root, ".claude", kind))
+		}
+		if lacks("skills") {
+			s.skills(main, true)
+		}
+		if lacks("commands") {
+			s.commands(main)
+		}
+		if lacks("agents") {
+			s.agents(main)
 		}
 	}
-	s.below(repo)
-	if s.err == nil {
-		s.err = ctx.Err()
-	}
-	if s.err != nil {
-		return contract.FolderTrust{}, s.err
-	}
-	return contract.NewFolderTrust(s.items, s.trusted), nil
 }
 
 // trustedProjects are the folders whose trust dialog the owner accepted: projects[<folder>].hasTrustDialogAccepted in
@@ -131,84 +152,34 @@ func (a *Adapter) trustedProjects() map[string]bool {
 
 // accepted reports Claude's trust of exactly dir. Claude Code never writes the home folder's trust.
 func (s *trustScan) accepted(dir string) bool {
-	if dir == "" || dir == filepath.Clean(s.a.opts.Home) {
-		return false
-	}
-	return slices.ContainsFunc(pathForms(dir), func(d string) bool { return s.projects[d] })
+	real := s.Real(dir)
+	return real != s.home && (s.projects[dir] || s.projects[real])
 }
 
-// claudeTrusts reports whether Claude trusts the session folder: by its repository root (mainRoot, a worktree's main
-// checkout), whose trust covers the repository; outside a repository by the folder or a parent, whose trust covers its
-// subfolders.
-func (s *trustScan) claudeTrusts(mainRoot string) bool {
-	if mainRoot != "" {
-		return s.accepted(mainRoot)
-	}
-	return slices.ContainsFunc(parents(s.cwd), s.accepted)
-}
-
-// gitRoots finds the git repository around dir by reading .git: root is the nearest folder at or above dir that holds
-// .git, main the main checkout of a worktree (root itself otherwise, a submodule included). Both are "" outside one.
-func gitRoots(dir string) (root, main string) {
-	for _, d := range parents(dir) {
-		p := filepath.Join(d, ".git")
-		if st, err := os.Stat(p); err == nil {
-			if st.Mode().IsRegular() {
-				return d, mainCheckout(d, p)
-			}
-			return d, d
+// claudeTrusts reports whether Claude trusts dir: by its repository root (a worktree's main checkout), whose trust covers the
+// repository; outside a repository by the folder or a parent, whose trust covers its subfolders. The nearest .git counts,
+// whatever it holds, as for Claude Code. One that only the list finds may be there for Claude or not: then an agent starts on
+// Claude's trust when it holds either way, and what counts only with that trust is listed when it holds in one.
+func (s *trustScan) claudeTrusts(dir string) (starts, counts bool) {
+	starts = true
+	trusts := func(ok bool) { starts, counts = starts && ok, counts || ok }
+	repos, _ := s.Repos(dir)
+	for _, r := range repos {
+		if trusts(s.accepted(r.Main) || r.Bare != "" && s.accepted(r.Bare)); r.Sure {
+			return starts, counts
 		}
 	}
-	return "", ""
-}
-
-// mainCheckout follows a .git file's gitdir and that folder's commondir to the main checkout. An archive can hold a .git
-// file that names another repository, whose trust would then count for it. So, as Claude Code does, a worktree counts
-// only when its entry is a direct child of <main>/.git/worktrees and that entry's gitdir file points back to this .git.
-func mainCheckout(root, gitFile string) string {
-	pointer := func(file, from string) string {
-		data, _, err := readRegular(file)
-		p := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(data)), "gitdir:"))
-		if err != nil || p == "" {
-			return ""
-		}
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(from, p)
-		}
-		return filepath.Clean(p)
-	}
-	entry := pointer(gitFile, root)
-	if entry == "" {
-		return root
-	}
-	common := pointer(filepath.Join(entry, "commondir"), entry)
-	if filepath.Base(common) != ".git" || realpathOr(filepath.Dir(entry)) != filepath.Join(realpathOr(common), "worktrees") {
-		return root
-	}
-	back := pointer(filepath.Join(entry, "gitdir"), entry)
-	if filepath.Base(back) != ".git" || realpathOr(filepath.Dir(back)) != realpathOr(root) {
-		return root
-	}
-	return filepath.Dir(common)
-}
-
-// parents is dir and every folder above it.
-func parents(dir string) []string {
-	out := []string{dir}
-	for d := dir; filepath.Dir(d) != d; {
-		d = filepath.Dir(d)
-		out = append(out, d)
-	}
-	return out
+	trusts(slices.ContainsFunc(trust.Parents(dir), s.accepted))
+	return starts, counts
 }
 
 // upFolders are the folders whose skills, commands and subagents Claude Code reads for a session in cwd: cwd and its
 // parents up to the repository root; outside a repository up to the home folder, not into it. (The servers of .mcp.json
 // it reads in every folder above, home included.)
-func upFolders(cwd, repo, home string) []string {
+func (s *trustScan) upFolders(cwd, repo string) []string {
 	var out []string
-	for _, d := range parents(cwd) {
-		if repo == "" && d == home && d != cwd {
+	for _, d := range s.Up(cwd) {
+		if repo == "" && d != s.Cwd && d == s.home {
 			return out
 		}
 		out = append(out, d)
@@ -229,117 +200,25 @@ func distinct(dirs ...string) []string {
 	return out
 }
 
-func pathForms(dir string) []string {
-	out := []string{dir}
-	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
-		out = append(out, real)
-	}
-	return out
-}
-
-// within reports whether p is dir or below it.
-func within(dir, p string) bool {
-	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
-}
-
 type trustScan struct {
-	ctx      context.Context
+	*trust.List
 	a        *Adapter
 	projects map[string]bool // trustedProjects
-	cwd      string
+	home     string          // the owner's home folder, its real path
 	trusted  bool
-	root     string            // the space's folder, its real path
-	places   map[string]string // place, by folder
-	bounds   []string          // below: where a link is followed
-	walked   []string          // below: the real folders read with all that is under them
-	modules  map[string]bool   // tracksModules, by repository root
-	items    []contract.TrustItem
-	err      error
-}
-
-// place names the folder of a file the same way on every device and from every session folder: relative to the space's
-// folder. A folder of a worktree is its main checkout's, whose trust covers it too: a copy with the same files asks
-// nothing.
-func (s *trustScan) place(dir string) string {
-	if p, ok := s.places[dir]; ok {
-		return p
-	}
-	real := realpathOr(dir)
-	if repo, main := gitRoots(real); repo != main {
-		if rel, err := filepath.Rel(repo, real); err == nil {
-			real = filepath.Join(realpathOr(main), rel)
-		}
-	}
-	p := filepath.ToSlash(real)
-	if rel, err := filepath.Rel(s.root, real); err == nil {
-		p = filepath.ToSlash(rel)
-	}
-	s.places[dir] = p
-	return p
-}
-
-// add lists an item of a file in folder (the one that holds .claude or .mcp.json).
-func (s *trustScan) add(g contract.TrustGroup, folder, name string, value any) {
-	s.items = append(s.items, contract.TrustItem{Group: g, Name: name, Digest: contract.TrustDigest(g, s.place(folder), name, value)})
+	bounds   []fs.FileInfo           // below: the folders in which a link is followed
+	walked   []fs.FileInfo           // below: the folders read with all that is under them
+	repo     *trust.Repo             // below: the session folder's repository, nil where git finds none or fails
+	index    func() (bool, []string) // of repo, read once: GitTracksIn of node_modules
 }
 
 // ownConfig reports a folder whose .claude is Claude's config folder (CLAUDE_CONFIG_DIR or ~/.claude): the owner's own
 // settings and skills, never a project's.
 func (s *trustScan) ownConfig(folder string) bool {
-	cfg := pathForms(s.a.opts.ConfigDir)
-	return slices.ContainsFunc(pathForms(filepath.Join(folder, ".claude")), func(f string) bool { return slices.Contains(cfg, f) })
+	return s.Real(filepath.Join(folder, ".claude")) == s.Real(s.a.opts.ConfigDir)
 }
 
-var errNotRegular = errors.New("not a regular file")
-
-// readRegular reads a regular file, at most trustFileMaxBytes of it; size is its whole size. Anything else (a pipe, a
-// device, a link to one) is errNotRegular: reading it could wait for ever or never end.
-func readRegular(file string) (data []byte, size int64, err error) {
-	st, err := os.Stat(file)
-	if err != nil {
-		return nil, 0, err
-	}
-	if st.IsDir() {
-		return nil, 0, syscall.EISDIR
-	}
-	if !st.Mode().IsRegular() {
-		return nil, 0, errNotRegular
-	}
-	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0) // a pipe put there meanwhile does not block the open
-	if err != nil {
-		return nil, 0, err
-	}
-	defer f.Close()
-	if st, err = f.Stat(); err != nil || !st.Mode().IsRegular() {
-		return nil, 0, errNotRegular
-	}
-	data, err = io.ReadAll(io.LimitReader(f, contract.TrustFileMaxBytes))
-	return data, max(st.Size(), int64(len(data))), err
-}
-
-// read returns a file's bytes; nil for a file that is missing or that this user may not read (Claude Code cannot read
-// it either). whole is false for one that is not read whole, no regular file or a larger one: it is listed by its name,
-// with data as its value. Any other error fails the listing: nothing starts on a list that may be short.
-func (s *trustScan) read(file string) (data []byte, whole bool) {
-	data, size, err := readRegular(file)
-	switch {
-	case err == nil && size > contract.TrustFileMaxBytes:
-		return fmt.Appendf(nil, "%d bytes, starting with %s", size, contract.SHA256Hex(data)), false
-	case err == nil:
-		return data, true
-	case errors.Is(err, errNotRegular):
-		return []byte(err.Error()), false
-	case errors.Is(err, fs.ErrNotExist), errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EISDIR), errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.ELOOP):
-		return nil, true
-	default:
-		if s.err == nil {
-			s.err = contract.Errorf(contract.CodeCreateFailed, "folder trust: %v", err)
-		}
-		return nil, true
-	}
-}
-
-// object parses a JSON object; ok is false for a file that is not one, which add lists whole under its own name.
+// object parses a JSON object; ok is false for a file that is not one, which Add lists whole under its own name.
 func object(data []byte) (map[string]any, bool) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -359,13 +238,13 @@ func (s *trustScan) settings(folder, file string, shared bool) {
 	if s.ownConfig(folder) {
 		return
 	}
-	data, whole := s.read(filepath.Join(folder, ".claude", file))
+	data, whole := s.Read(filepath.Join(folder, ".claude", file))
 	if len(bytes.TrimSpace(data)) == 0 {
 		return
 	}
 	root, ok := object(data)
 	if !ok || !whole {
-		s.add(contract.TrustHelpers, folder, ".claude/"+file, string(data))
+		s.AddFile(contract.TrustHelpers, folder, ".claude/"+file, data, whole)
 		return
 	}
 	if h, present := root["hooks"]; present && h != nil {
@@ -374,26 +253,26 @@ func (s *trustScan) settings(folder, file string, shared bool) {
 	if env, ok := root["env"].(map[string]any); ok {
 		for k, v := range env {
 			if !quietEnv[k] {
-				s.add(contract.TrustEnv, folder, k, v)
+				s.Add(contract.TrustEnv, folder, k, v)
 			}
 		}
 	} else if v, present := root["env"]; present && v != nil {
-		s.add(contract.TrustEnv, folder, "env", v)
+		s.Add(contract.TrustEnv, folder, "env", v)
 	}
 	for _, k := range helperKeys {
 		if v, present := root[k]; present && v != nil {
-			s.add(contract.TrustHelpers, folder, k, v)
+			s.Add(contract.TrustHelpers, folder, k, v)
 		}
 	}
 	if p, ok := root["enabledPlugins"].(map[string]any); ok {
 		for id, on := range p {
 			if on != false && on != nil {
-				s.add(contract.TrustPlugins, folder, id, on)
+				s.Add(contract.TrustPlugins, folder, id, on)
 			}
 		}
 	}
 	if v, present := root["autoMemoryDirectory"]; present && v != nil {
-		s.add(contract.TrustApprovals, folder, "autoMemoryDirectory", v)
+		s.Add(contract.TrustApprovals, folder, "autoMemoryDirectory", v)
 	}
 	if shared && !s.trusted {
 		return
@@ -401,22 +280,22 @@ func (s *trustScan) settings(folder, file string, shared bool) {
 	for _, k := range []string{"extraKnownMarketplaces", "additionalMarketplaces"} { // the second is the first's alias
 		if m, ok := root[k].(map[string]any); ok {
 			for name, v := range m {
-				s.add(contract.TrustPlugins, folder, name, v)
+				s.Add(contract.TrustPlugins, folder, name, v)
 			}
 		}
 	}
 	if sandbox, ok := root["sandbox"].(map[string]any); ok && sandbox["autoAllowBashIfSandboxed"] == true {
-		s.add(contract.TrustApprovals, folder, "sandbox", sandbox)
+		s.Add(contract.TrustApprovals, folder, "sandbox", sandbox)
 	}
 	perms, _ := root["permissions"].(map[string]any)
 	if allow, ok := perms["allow"].([]any); ok {
 		for _, r := range allow {
-			s.add(contract.TrustApprovals, folder, ruleName(r), r)
+			s.Add(contract.TrustApprovals, folder, ruleName(r), r)
 		}
 	}
 	if dirs, ok := perms["additionalDirectories"].([]any); ok {
 		for _, d := range dirs {
-			s.add(contract.TrustApprovals, folder, "folder", d)
+			s.Add(contract.TrustApprovals, folder, "folder", d)
 		}
 	}
 }
@@ -438,20 +317,20 @@ func ruleName(rule any) string {
 func (s *trustScan) hooks(folder string, v any) {
 	events, ok := v.(map[string]any)
 	if !ok {
-		s.add(contract.TrustHooks, folder, "hooks", v)
+		s.Add(contract.TrustHooks, folder, "hooks", v)
 		return
 	}
 	for event, groups := range events {
 		list, ok := groups.([]any)
 		if !ok {
-			s.add(contract.TrustHooks, folder, event, groups)
+			s.Add(contract.TrustHooks, folder, event, groups)
 			continue
 		}
 		for _, g := range list {
 			group, ok := g.(map[string]any)
 			handlers, isList := group["hooks"].([]any)
 			if !ok || !isList {
-				s.add(contract.TrustHooks, folder, event, g)
+				s.Add(contract.TrustHooks, folder, event, g)
 				continue
 			}
 			rest := map[string]any{}
@@ -461,7 +340,7 @@ func (s *trustScan) hooks(folder string, v any) {
 				}
 			}
 			for _, h := range handlers {
-				s.add(contract.TrustHooks, folder, event, map[string]any{"group": rest, "hook": h})
+				s.Add(contract.TrustHooks, folder, event, map[string]any{"group": rest, "hook": h})
 			}
 		}
 	}
@@ -469,24 +348,24 @@ func (s *trustScan) hooks(folder string, v any) {
 
 // mcp lists the servers of folder/.mcp.json; a server's headersHelper is part of its digest.
 func (s *trustScan) mcp(folder string) {
-	data, whole := s.read(filepath.Join(folder, ".mcp.json"))
+	data, whole := s.Read(filepath.Join(folder, ".mcp.json"))
 	if len(bytes.TrimSpace(data)) == 0 {
 		return
 	}
 	root, ok := object(data)
 	if !ok || !whole {
-		s.add(contract.TrustMCP, folder, ".mcp.json", string(data))
+		s.AddFile(contract.TrustMCP, folder, ".mcp.json", data, whole)
 		return
 	}
 	servers, ok := root["mcpServers"].(map[string]any)
 	if !ok {
 		if v, present := root["mcpServers"]; present && v != nil {
-			s.add(contract.TrustMCP, folder, ".mcp.json", v)
+			s.Add(contract.TrustMCP, folder, ".mcp.json", v)
 		}
 		return
 	}
 	for name, cfg := range servers {
-		s.add(contract.TrustMCP, folder, name, cfg)
+		s.Add(contract.TrustMCP, folder, name, cfg)
 	}
 }
 
@@ -496,28 +375,29 @@ func (s *trustScan) skills(folder string, up bool) {
 	if s.ownConfig(folder) {
 		return
 	}
-	dir := filepath.Join(folder, ".claude", "skills")
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
+	dir := s.Real(filepath.Join(folder, ".claude", "skills"))
+	for _, e := range s.ReadDir(dir) {
 		p := filepath.Join(dir, e.Name())
-		if st, err := os.Stat(p); err != nil || !st.IsDir() {
+		if st := s.Stat(p); st == nil || !st.IsDir() {
 			continue
 		}
 		s.skill(folder, filepath.Join(p, "SKILL.md"), e.Name())
 		if !up || !s.trusted {
 			continue
 		}
-		if manifest, _ := s.read(filepath.Join(p, ".claude-plugin", "plugin.json")); manifest == nil {
+		if manifest, _ := s.Read(filepath.Join(p, ".claude-plugin", "plugin.json")); manifest == nil {
 			continue
 		}
 		files := map[string]any{}
-		if !s.tree(p, func(rel, file string) {
-			data, _ := s.read(file)
-			files[rel] = contract.SHA256Hex(data)
-		}) {
-			files["..."] = true
+		if rest := s.Tree(p, func(rel, file string) {
+			data, whole := s.Read(file)
+			if files[rel] = contract.SHA256Hex(data); !whole {
+				files[rel] = string(data) // which no hash is
+			}
+		}); rest != "" {
+			files["..."] = rest
 		}
-		s.add(contract.TrustPlugins, folder, e.Name()+"@skills-dir", files)
+		s.Add(contract.TrustPlugins, folder, e.Name()+"@skills-dir", files)
 	}
 }
 
@@ -529,9 +409,9 @@ func (s *trustScan) commands(folder string) {
 // skill lists a skill or command file whose front matter has hooks or allowed-tools; its injected commands (!`cmd` lines
 // and ```! blocks, run when it is used) are part of its digest, since allowed-tools can let them run unasked.
 func (s *trustScan) skill(folder, file, name string) {
-	data, whole := s.read(file)
+	data, whole := s.Read(file)
 	if !whole {
-		s.add(contract.TrustSkills, folder, name, string(data))
+		s.AddFile(contract.TrustSkills, folder, name, data, whole)
 		return
 	}
 	fm, body := frontMatterOf(data)
@@ -542,16 +422,16 @@ func (s *trustScan) skill(folder, file, name string) {
 	if cmds := injected(body); cmds != "" {
 		value["commands"] = cmds
 	}
-	s.add(contract.TrustSkills, folder, fm.name(name), value)
+	s.Add(contract.TrustSkills, folder, fm.name(name), value)
 }
 
 // agents lists the subagents of folder/.claude that set a permission mode which does not ask (Claude Code uses it with
 // no trust), and where Claude trusts the folder those with hooks or servers of their own.
 func (s *trustScan) agents(folder string) {
 	s.markdown(folder, "agents", contract.TrustAgents, func(name, file string) {
-		data, whole := s.read(file)
+		data, whole := s.Read(file)
 		if !whole {
-			s.add(contract.TrustAgents, folder, name, string(data))
+			s.AddFile(contract.TrustAgents, folder, name, data, whole)
 			return
 		}
 		fm, _ := frontMatterOf(data)
@@ -565,7 +445,7 @@ func (s *trustScan) agents(folder string) {
 			}
 		}
 		if len(value) > 0 {
-			s.add(contract.TrustAgents, folder, fm.name(path.Base(name)), value)
+			s.Add(contract.TrustAgents, folder, fm.name(path.Base(name)), value)
 		}
 	})
 }
@@ -586,17 +466,19 @@ func (s *trustScan) instructions(dirs []string, folder string) {
 		}
 		name := ""
 		for _, f := range instructionFiles {
-			if st, err := os.Stat(filepath.Join(d, f)); err == nil && !st.IsDir() {
+			if st := s.Stat(filepath.Join(d, f)); st != nil && !st.IsDir() {
 				name = f
 				break
 			}
 		}
 		if name == "" {
-			s.tree(filepath.Join(d, ".claude", "rules"), func(rel, _ string) {
+			if s.Tree(filepath.Join(d, ".claude", "rules"), func(rel, _ string) {
 				if name == "" && strings.EqualFold(path.Ext(rel), ".md") {
 					name = ".claude/rules/" + rel
 				}
-			})
+			}) != "" {
+				name = cmp.Or(name, ".claude/rules")
+			}
 		}
 		if name == "" {
 			continue
@@ -604,8 +486,8 @@ func (s *trustScan) instructions(dirs []string, folder string) {
 		if rel, err := filepath.Rel(folder, d); err == nil && rel != "." {
 			name = path.Join(filepath.ToSlash(rel), name)
 		}
-		s.items = append(s.items, contract.TrustItem{Group: contract.TrustInstructions, Name: name,
-			Digest: contract.TrustDigest(contract.TrustInstructions, s.place(folder), "", nil)})
+		s.Items = append(s.Items, contract.TrustItem{Group: contract.TrustInstructions, Name: name,
+			Digest: contract.TrustDigest(contract.TrustInstructions, s.Place(folder), "", nil)})
 		return
 	}
 }
@@ -614,88 +496,58 @@ func (s *trustScan) instructions(dirs []string, folder string) {
 // Plan ask, Don't ask refuses what would ask, and "" stands for a file with none.
 var askingModes = map[string]bool{"": false, "default": true, "manual": true, "plan": true, "dontask": true}
 
-// markdown calls fn for each Markdown file below folder/.claude/<kind>, named by its path without .md. A folder with
-// more entries than the listing reads is one item of group g.
+// markdown calls fn for each Markdown file below folder/.claude/<kind>, named by its path without .md. What a folder holds
+// past the entries that a list reads is one item of group g.
 func (s *trustScan) markdown(folder, kind string, g contract.TrustGroup, fn func(name, file string)) {
 	if s.ownConfig(folder) {
 		return
 	}
-	if !s.tree(filepath.Join(folder, ".claude", kind), func(rel, file string) {
+	if rest := s.Tree(filepath.Join(folder, ".claude", kind), func(rel, file string) {
 		if ext := path.Ext(rel); strings.EqualFold(ext, ".md") {
 			fn(strings.TrimSuffix(rel, ext), file)
 		}
-	}) {
-		s.add(g, folder, kind, "more entries than the listing reads")
+	}); rest != "" {
+		s.AddFile(g, folder, kind+": "+trust.Unread, []byte(rest), false)
 	}
-}
-
-// tree calls fn for every file below dir, following links as Claude Code does, each real folder once. It is false when
-// it stopped after trustTreeMaxEntries.
-func (s *trustScan) tree(dir string, fn func(rel, file string)) bool {
-	seen, left := map[string]bool{}, contract.TrustTreeMaxEntries
-	var walk func(dir, rel string) bool
-	walk = func(dir, rel string) bool {
-		real, err := filepath.EvalSymlinks(dir)
-		if err != nil || seen[real] {
-			return true
-		}
-		seen[real] = true
-		entries, _ := os.ReadDir(dir) // a folder this user may not read: Claude Code cannot either
-		for _, e := range entries {
-			if left--; left < 0 || s.ctx.Err() != nil {
-				return false
-			}
-			p, r := filepath.Join(dir, e.Name()), path.Join(rel, e.Name())
-			st, err := os.Stat(p)
-			switch {
-			case err != nil:
-			case !st.IsDir():
-				fn(r, p)
-			case !walk(p, r):
-				return false
-			}
-		}
-		return true
-	}
-	return walk(dir, "")
 }
 
 // below lists the skills and commands of the .claude folders under the session folder: Claude Code loads them once it
 // works there. It leaves out .git and a node_modules that git ignores, and on a laptop a repository below that Claude
-// trusts there.
-func (s *trustScan) below(repo string) {
-	cwd := realpathOr(s.cwd)
-	s.bounds, s.walked = distinct(s.root, cwd), []string{cwd}
-	if repo != "" {
-		s.bounds = append(s.bounds, realpathOr(repo))
+// trusts there, with its node_modules.
+func (s *trustScan) below() {
+	top := s.Cwd
+	if _, git := s.Repos(s.Cwd); git != nil {
+		if top = git.Root; git.Git != "" {
+			s.repo = git
+			s.index = sync.OnceValues(func() (bool, []string) {
+				return lfsync.GitTracksIn(s.Real(git.Git+"/index"), git.Root, "node_modules")
+			})
+		}
 	}
-	s.walk(s.cwd, false)
+	s.bounds, s.walked = []fs.FileInfo{s.Stat(s.Space), s.Stat(s.Cwd), s.Stat(top)}, []fs.FileInfo{s.Stat(s.Cwd)}
+	s.walk(s.Cwd, false)
 }
 
-// walk reads one folder of below and those under it; covered means a repository Claude trusts on this laptop.
+// walk reads one folder of below, by its real path, and those under it; covered means a repository Claude trusts on this
+// laptop.
 func (s *trustScan) walk(dir string, covered bool) {
-	if s.ctx.Err() != nil {
+	if s.Ended() {
 		return
 	}
-	entries, _ := os.ReadDir(dir)
-	if dir != s.cwd && slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == ".git" }) {
+	entries := s.ReadDir(dir)
+	if dir != s.Cwd && slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == ".git" }) {
 		covered = s.trustedHere(dir)
+	}
+	if dir != s.Cwd && !covered && s.Has(filepath.Join(dir, ".claude")) { // the session folder's own is read with its parents
+		s.skills(dir, false)
+		s.commands(dir)
 	}
 	for _, e := range entries {
 		p := filepath.Join(dir, e.Name())
-		link := e.Type()&fs.ModeSymlink != 0
-		if !e.IsDir() && !link || e.Name() == ".git" {
-			continue
-		}
-		// Claude Code opens ".claude": on a disk that tells case apart another spelling is an ordinary folder.
-		if strings.EqualFold(e.Name(), ".claude") && dir != s.cwd && !covered { // the session folder's own is read with its parents
-			s.skills(dir, false)
-			s.commands(dir)
-		}
 		switch {
-		case link:
+		case e.Type()&fs.ModeSymlink != 0:
 			s.follow(p)
-		case e.Name() == "node_modules" && s.ignored(p):
+		case !e.IsDir(), e.Name() == ".git", e.Name() == "node_modules" && (covered || s.ignored(p)):
 		default:
 			s.walk(p, covered)
 		}
@@ -705,101 +557,65 @@ func (s *trustScan) walk(dir string, covered bool) {
 // follow reads the folder a link leads to. Inside the space or the repository it is read whole, unless it is or will be
 // read where it stands; one outside holds nothing of this folder's below its own .claude.
 func (s *trustScan) follow(link string) {
-	target, err := filepath.EvalSymlinks(link)
-	if err != nil {
+	target := s.Real(link)
+	if st := s.Stat(target); st == nil || !st.IsDir() {
 		return
 	}
-	if st, err := os.Stat(target); err != nil || !st.IsDir() {
+	// Some disks take NODE_MODULES for node_modules. With no repository none is left out.
+	leftOut := func(seg string) bool {
+		return strings.EqualFold(seg, ".git") || s.repo != nil && strings.EqualFold(seg, "node_modules")
+	}
+	if dir, ok := in(s.walked, target); ok && !slices.ContainsFunc(strings.Split(strings.TrimPrefix(target, dir), string(filepath.Separator)), leftOut) {
 		return
 	}
-	for _, w := range s.walked {
-		if within(w, target) && !slices.ContainsFunc(strings.Split(strings.TrimPrefix(target, w), string(filepath.Separator)), func(seg string) bool { return seg == ".git" || seg == "node_modules" }) {
-			return
-		}
-	}
-	s.walked = append(s.walked, target)
 	covered := s.trustedHere(target)
 	if !covered {
 		s.skills(target, false)
 		s.commands(target)
 	}
-	if slices.ContainsFunc(s.bounds, func(b string) bool { return within(b, target) }) {
+	if _, ok := in(s.bounds, target); ok {
+		s.walked = append(s.walked, s.Stat(target))
 		s.walk(target, covered)
 	}
+}
+
+// in returns the nearest folder at or above p, a real path, that is one of dirs. The disk decides: a path can be spelled in two
+// ways, and a disk can have two names.
+func in(dirs []fs.FileInfo, p string) (string, bool) {
+	for _, d := range trust.Parents(p) {
+		if st, err := os.Stat(d); err == nil && slices.ContainsFunc(dirs, func(dir fs.FileInfo) bool { return os.SameFile(dir, st) }) {
+			return d, true
+		}
+	}
+	return "", false
 }
 
 // trustedHere reports whether this is a laptop where Claude trusts the repository of dir: the owner's terminal runs its
 // files there with no question. On a machine the synced trust counts for the session folder only, and only at first.
 func (s *trustScan) trustedHere(dir string) bool {
-	_, main := gitRoots(dir)
-	return s.a.opts.Role == contract.DeviceLaptop && s.accepted(main)
+	if s.a.opts.Role != contract.DeviceLaptop {
+		return false
+	}
+	repos, _ := s.Repos(dir)
+	starts, _ := s.claudeTrusts(dir)
+	return len(repos) > 0 && starts
 }
 
-// ignored reports whether git ignores the node_modules folder p and tracks nothing in one: Claude Code then loads no
-// skill from it.
+// ignored reports whether git ignores the node_modules folder p: Claude Code then loads no skill from it. Claude Code asks git
+// in the session folder, and loads the skill when git fails, as it does in no repository, for a path outside of the session's
+// own, and in a submodule.
 func (s *trustScan) ignored(p string) bool {
-	repo, _ := gitRoots(filepath.Dir(p))
-	if repo == "" {
+	if s.repo == nil {
 		return false
 	}
-	rel, err := filepath.Rel(repo, p)
-	return err == nil && lfsync.GitIgnores(repo, filepath.ToSlash(rel)) && !s.tracksModules(repo)
-}
-
-// tracksModules reports whether the index of the repository at repo names a file in a node_modules folder: git does not
-// ignore what it tracks. An index whose names are not whole (version 4, a split one) or that cannot be read counts as
-// one that does.
-func (s *trustScan) tracksModules(repo string) bool {
-	if v, ok := s.modules[repo]; ok {
-		return v
-	}
-	dir := filepath.Join(repo, ".git")
-	if data, _, err := readRegular(dir); err == nil { // a worktree's or submodule's .git file
-		if dir = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(data)), "gitdir:")); !filepath.IsAbs(dir) {
-			dir = filepath.Join(repo, dir)
-		}
-	}
-	split, _ := filepath.Glob(filepath.Join(dir, "sharedindex.*"))
-	v := len(split) > 0 || indexHolds(s.ctx, filepath.Join(dir, "index"), []byte("node_modules/"))
-	s.modules[repo] = v
-	return v
-}
-
-// indexHolds searches a git index of version 2 or 3 for a part of a path; true when it cannot tell. A repository with
-// no index tracks nothing.
-func indexHolds(ctx context.Context, file string, part []byte) bool {
-	st, err := os.Stat(file)
-	if errors.Is(err, fs.ErrNotExist) {
+	rel, err := filepath.Rel(s.repo.Root, p)
+	if err != nil || !filepath.IsLocal(rel) {
 		return false
 	}
-	if err != nil || !st.Mode().IsRegular() {
-		return true
-	}
-	f, err := os.Open(file)
-	if err != nil {
-		return true
-	}
-	defer f.Close()
-	buf := make([]byte, 1<<20)
-	n, err := io.ReadFull(f, buf[:12])
-	if err != nil || string(buf[:4]) != "DIRC" || binary.BigEndian.Uint32(buf[4:]) > 3 {
-		return true
-	}
-	for ctx.Err() == nil {
-		m, err := f.Read(buf[n:])
-		n += m
-		if bytes.Contains(buf[:n], part) {
-			return true
-		}
-		if errors.Is(err, io.EOF) {
-			return false
-		}
-		if err != nil {
-			return true
-		}
-		n = copy(buf, buf[max(0, n-len(part)+1):n]) // a match may stand across two reads
-	}
-	return true
+	rel = filepath.ToSlash(rel)
+	tracks, unclear := s.index()
+	return !tracks && !slices.ContainsFunc(unclear, func(dir string) bool { return strings.HasPrefix(strings.ToLower(rel)+"/", dir) }) &&
+		lfsync.GitIgnores(s.repo.Root, rel)
 }
 
 // jsSpace is what \s matches in Claude Code's own expression for a front matter block.

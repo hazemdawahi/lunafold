@@ -219,7 +219,8 @@ const (
 	TrustNameMaxChars   = 64
 	TrustNamesShown     = 2
 	TrustFileMaxBytes   = 1048576
-	TrustTreeMaxEntries = 10000
+	TrustReadMaxBytes   = 268435456
+	TrustTreeMaxEntries = 100000
 	TrustGrantItemsMax  = 4096
 	TrustListMaxPercent = 1
 
@@ -542,6 +543,7 @@ var Defaults = map[string]any{
 	"trustNameMaxChars":         int64(TrustNameMaxChars),
 	"trustNamesShown":           int64(TrustNamesShown),
 	"trustFileMaxBytes":         int64(TrustFileMaxBytes),
+	"trustReadMaxBytes":         int64(TrustReadMaxBytes),
 	"trustTreeMaxEntries":       int64(TrustTreeMaxEntries),
 	"trustGrantItemsMax":        int64(TrustGrantItemsMax),
 	"trustListMaxPercent":       int64(TrustListMaxPercent),
