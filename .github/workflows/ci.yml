@@ -1,5 +1,5 @@
-# Continuous integration: one job per component, each running its Makefile target (Makefile; results and choices in
-# docs/integration/ci.md). The darwin-only code (cgo: FSEvents watcher, IOKit power events, menu bar item) and the
+# Continuous integration: one job per component, each running its Makefile target, or parts of it side by side where that
+# takes long (Makefile; results and choices in docs/integration/ci.md). The darwin-only code (cgo: FSEvents watcher, IOKit power events, menu bar item) and the
 # darwin binaries build on a macOS runner. No secrets: every job only reads the repository.
 name: ci
 
@@ -24,6 +24,12 @@ env:
   NODE_VERSION: 22.22.1
   GOTOOLCHAIN: local
   WRANGLER_SEND_METRICS: "false"
+  # Go's modules and build cache. setup-go keeps a cache until go.sum changes, and the first job to end fills it: that is
+  # contracts, with almost nothing. Here the app jobs of main save theirs after each change, and every Go job restores it.
+  GO_CACHES: |
+    ~/go/pkg/mod
+    ~/.cache/go-build
+    ~/Library/Caches/go-build
 
 jobs:
   contracts:
@@ -37,7 +43,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: app/go.mod
-          cache-dependency-path: app/go.sum
+          cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHES }}
+          key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
+          restore-keys: go-${{ runner.os }}-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -56,8 +67,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: app/go.mod
-          cache-dependency-path: app/go.sum
+          cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHES }}
+          key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
+          restore-keys: go-${{ runner.os }}-
       - run: make app binaries
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: ${{ env.GO_CACHES }}
+          key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
 
   app-macos:
     name: app (macos)
@@ -70,8 +91,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: app/go.mod
-          cache-dependency-path: app/go.sum
+          cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHES }}
+          key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
+          restore-keys: go-${{ runner.os }}-
       - run: make app binaries-darwin
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: ${{ env.GO_CACHES }}
+          key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
 
   router:
     name: router
@@ -89,9 +120,13 @@ jobs:
       - run: make router
 
   web:
-    name: web
+    name: web (${{ matrix.part }} of 3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,14 +144,19 @@ jobs:
         run: |
           make router/web/node_modules/.package-lock.json
           cd router/web && ./node_modules/.bin/playwright install --with-deps chromium webkit
-      - run: make web
+      - name: Source check, types and unit tests
+        if: matrix.part == 1
+        run: cd router/web && npm run check:xlsx && npm run typecheck && npm test
+      - run: make web-build
+      - name: Browser tests
+        run: cd router/web && npm run e2e -- --shard=${{ matrix.part }}/3
       # The traces and screenshots of failed browser tests (playwright.config.ts); `npx playwright show-trace` opens one.
       # failure() is false once the job is cancelled, and timeout-minutes cancels it: cancelled() covers a timeout.
       - name: Upload the failed browser tests' traces
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: web-test-results
+          name: web-test-results-${{ matrix.part }}
           path: router/web/test-results/
           if-no-files-found: ignore
           retention-days: 7
@@ -137,9 +177,20 @@ jobs:
       - run: make providers
 
   machine:
-    name: machine
+    name: machine (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Together all that `make machine image` runs: the own-server test and its first part each on a machine of their own.
+        include:
+          - part: image
+            run: LUNAFOLD_TEST_OWN_SERVER=0 make machine image
+          - part: own server
+            run: GOFLAGS='-skip=^TestOwnServerLatePaths$' make machine-server-test
+          - part: own server, late paths
+            run: LUNAFOLD_TEST_OWN_SERVER=late-paths make machine-server-test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -147,7 +198,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: app/go.mod
-          cache-dependency-path: app/go.sum
+          cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHES }}
+          key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
+          restore-keys: go-${{ runner.os }}-
       # machine/test/run.sh type-checks and runs the router fixture (router/'s wrangler, e2e's harness library).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -166,7 +222,7 @@ jobs:
           printf '%s\n' "$current" | jq '.features."containerd-snapshotter" = true' | sudo tee "$conf" >/dev/null
           sudo systemctl restart docker
           docker info --format '{{json .DriverStatus}}' | grep -F io.containerd.snapshotter
-      - run: make machine image
+      - run: ${{ matrix.run }}
 
   setup:
     name: setup
@@ -201,9 +257,18 @@ jobs:
       - run: make docs-check
 
   e2e:
-    name: e2e
+    name: e2e (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # `rest` is everything that no other part names, so a new test file runs without a change here.
+        include:
+          - part: terminal
+            tests: test/tui-return.test.ts test/two-computers.test.ts
+          - part: rest
+            tests: --exclude test/tui-return.test.ts --exclude test/two-computers.test.ts
     env:
       # The demo loop scenarios fail instead of skipping when the binaries miss a need (e2e/src/paths.ts).
       LUNAFOLD_E2E_REQUIRE_SCENARIOS: "1"
@@ -214,7 +279,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: app/go.mod
-          cache-dependency-path: app/go.sum
+          cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHES }}
+          key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
+          restore-keys: go-${{ runner.os }}-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -223,7 +293,8 @@ jobs:
             e2e/package-lock.json
             router/package-lock.json
             router/web/package-lock.json
-      - run: make e2e
+      - run: make e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json web-build
+      - run: cd e2e && npm test -- ${{ matrix.tests }}
       # A failed test keeps its run directory (e2e/src/stack.ts), and under CI no run directory is pruned
       # (e2e/src/paths.ts): the router, runner and daemon output, run.json, and the laptop's and the runner's own logs
       # (agent stderr included). Hidden files: the paths lie under .state and .lunafold. failure() || cancelled(): a
@@ -232,7 +303,7 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-logs
+          name: e2e-logs-${{ matrix.part }}
           path: |
             e2e/.state/*/logs/
             e2e/.state/*/run.json
@@ -245,9 +316,29 @@ jobs:
   # The chaos suite (e2e/chaos, docs/chaos/REPORT.md): the e2e harness's stacks under injected faults. Its waits are
   # the contracts' own timers (leaseTtlMs, revokeDeadlineMs, machineStartRetryDelaysMs), about 26 minutes.
   chaos:
-    name: chaos
+    name: chaos (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The two network parts share one file: the second takes every test that the first does not name. `rest` is every
+        # file that no other part names, so a new test or file runs without a change here.
+        include:
+          - part: network 1
+            tests: chaos/network.test.ts -t '(setup. the phone|N1:|N3:|N4:|N7:|N11:)'
+          - part: network 2
+            tests: chaos/network.test.ts -t '^(?!.*(N1:|N3:|N4:|N7:|N11:))'
+          - part: power
+            tests: chaos/power.test.ts chaos/terminal.test.ts
+          - part: sessions
+            tests: chaos/sessions.test.ts chaos/sign-in.test.ts
+          - part: modes
+            tests: chaos/modes.test.ts
+          - part: rest
+            tests: >-
+              --exclude chaos/network.test.ts --exclude chaos/power.test.ts --exclude chaos/terminal.test.ts
+              --exclude chaos/sessions.test.ts --exclude chaos/sign-in.test.ts --exclude chaos/modes.test.ts
     env:
       LUNAFOLD_E2E_REQUIRE_SCENARIOS: "1"
     steps:
@@ -257,7 +348,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: app/go.mod
-          cache-dependency-path: app/go.sum
+          cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHES }}
+          key: go-${{ runner.os }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
+          restore-keys: go-${{ runner.os }}-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -266,13 +362,14 @@ jobs:
             e2e/package-lock.json
             router/package-lock.json
             router/web/package-lock.json
-      - run: make chaos
+      - run: make e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json web-build
+      - run: cd e2e && npm run test:chaos -- ${{ matrix.tests }}
       # The same harness and run directories as the e2e job's.
       - name: Upload the failed runs' logs
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: chaos-logs
+          name: chaos-logs-${{ matrix.part }}
           path: |
             e2e/.state/*/logs/
             e2e/.state/*/run.json
