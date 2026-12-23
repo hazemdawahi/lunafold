@@ -798,6 +798,43 @@ func TestUsageAndModeUpdates(t *testing.T) {
 	}
 }
 
+// The end of a turn waits for the router's ack of turn.ended. A prompt that comes in meanwhile starts the next turn, and
+// the router must not hear "idle" after that: the phone would show it for the whole reply.
+func TestPromptWhileATurnEnds(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	ending, acked := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h.on(contract.TypeSessionEvents, func(m contract.Message) (any, error) {
+		for _, ev := range m.(*contract.SessionEventsMsg).Events {
+			if ev.Type == contract.EventTurnEnded {
+				once.Do(func() { close(ending); <-acked })
+			}
+		}
+		return nil, nil
+	})
+	h.mustPrompt(sidA, 2, "prm_1", "fake:echo one")
+	<-ending
+	d, err := h.prompt(sidA, 2, "prm_2", "fake:sleep 600000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settle() // its turn begins
+	close(acked)
+	if _, err := d.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s := h.e.session(sidA)
+	h.advanceUntil("the end of the first turn", time.Millisecond, 10*time.Millisecond, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.idleStop != nil
+	})
+	if st := h.states(sidA); st[len(st)-1].State != contract.HolderRunning {
+		t.Fatalf("a turn runs, and the router heard %q last", st[len(st)-1].State)
+	}
+}
+
 // CR-3: a prompt delivered in an earlier epoch that already reached the transcript is announced
 // and continued instead of being sent again.
 func TestRequeuedPromptAlreadyRan(t *testing.T) {
