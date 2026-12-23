@@ -331,6 +331,26 @@ describe("what rings (push.md §1)", () => {
     expect(await bed.rings()).toEqual({});
   });
 
+  it("what a loop's reply ends with, when it began before the end of the owner's long reply had rung", async () => {
+    for (const [text, code, rings] of [
+      ["The build failed. Shall I fix it?", null, "Claude asks you a question."],
+      [undefined, "agent_auth_failed", "Claude needs you to sign in."],
+      [undefined, "internal", "Claude could not go on."],
+    ] as const) {
+      for (const [runs, meanwhile] of [[1000, []], [DELAY, ["Claude finished after 20 min."]]] as const) {
+        const s = await bed.session(TERMINAL);
+        await s.reply("I look at the build from now on.", 20 * MIN);
+        bed.clock.t += 2000;
+        await s.start(0, { scheduled: true });
+        expect(says(await bed.later(runs))).toEqual(meanwhile);
+        if (text !== undefined) await s.text(text);
+        await s.end(code === null ? "end_turn" : "error", code);
+        expect(says([...(await bed.later(DELAY)), ...(await bed.later(DELAY))]), `${rings} after ${runs} ms`).toEqual([rings]);
+        await inApp((app) => app.run(() => app.sessions.remove(s.id))); // one cause rings once
+      }
+    }
+  });
+
   it("a sign-in no more, once the session is to run on a computer that is signed in", async () => {
     await bed.mode("cloud");
     const server = await bed.connect("machine");

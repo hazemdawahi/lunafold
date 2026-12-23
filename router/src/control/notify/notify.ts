@@ -267,8 +267,11 @@ export class Notify {
     if (code !== null && this.rings().has(`error:${s.sessionId}`)) return; // one failure is one ring
     const kind = code === null ? "finished" : code === "agent_auth_failed" ? "sign_in" : "failed";
     const key = `reply:${s.sessionId}`;
-    // In a loop, after replies that could not sign in, this one could: what it ends with is news again.
-    if (code === null && this.rings().get(key)?.kind === "sign_in") this.close(key);
+    // The start of a loop's reply can leave the ring of the one before it (replyStarted()), and its end is newer news: it
+    // could sign in after one that could not, it failed, or the good end of that one went out while it ran. One that did not
+    // go out yet stays when this one ended well too: it looks at the last text, which is this one's (endOfReply()).
+    const before = this.rings().get(key);
+    if (before?.kind === "finished" ? code !== null || before.rang !== undefined : before?.kind === "sign_in" && code === null) this.close(key);
     this.open(key, at, {
       kind,
       sid: s.sessionId,
