@@ -365,7 +365,7 @@ func (s *Store) cleanFolder(ctx context.Context, f *folder, b *bin, w *want) err
 		return err
 	}
 	key, need := "", int64(0)
-	if w != nil && w.f.id.Dev == f.id.Dev {
+	if w != nil && s.oneDisk(w.f, f.path) {
 		key, need = w.key, w.bytes
 	}
 	spare, err := s.spare(f, key)

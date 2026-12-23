@@ -72,6 +72,7 @@ type session struct {
 	modeCalls  int
 	modeWanted string
 	grantMode  string
+	modeSent   chan struct{} // closes when the newest record of a mode went out, or failed: one goes after the other (update)
 	modeTail   chan struct{}
 	// startMu lets one caller at a time start the agent: a turn, a restart and a mode change can
 	// each find none running (ensureAgent).
@@ -414,6 +415,7 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 	var h updateHead
 	_ = json.Unmarshal(u, &h)
 	now := s.e.now()
+	var before, sent chan struct{} // of a mode's record, which goes out after the one before it
 	s.mu.Lock()
 	epoch := s.epoch
 	s.lastUpdate = now
@@ -436,6 +438,8 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 			s.modes.now = mode
 		}
 	case "current_mode_update":
+		before, sent = s.modeSent, make(chan struct{})
+		s.modeSent = sent
 		s.snapshot.AgentModes = contract.Some(withCurrentMode(s.snapshot.AgentModes, h.CurrentModeID))
 		s.modes = modeSeen{named: s.modes.named + 1, now: h.CurrentModeID, updates: s.modes.updates + 1, recorded: h.CurrentModeID}
 		switch taken := s.e.modeAllowed(h.CurrentModeID); {
@@ -488,12 +492,21 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 			modeKey = contract.ModeEventKey(u)
 		}
 		ev := s.e.event(modeKey, &contract.AcpUpdateData{Update: u, Source: "runner"})
+		// In the order of the changes: when the way back out of a mode overtook the record of that mode (leaveMode), the
+		// router would show the mode that the agent has left.
+		send := func() {
+			defer close(sent)
+			if before != nil {
+				<-before
+			}
+			_ = s.e.emit(s.ctx, s.id, epoch, ev)
+		}
 		if own {
 			// The record of a session.set_mode goes out before that change ends, so the records of
 			// two changes reach the router in their order (mode.go modeTurn).
-			_ = s.e.emit(s.ctx, s.id, epoch, ev)
+			send()
 		} else {
-			go func() { _ = s.e.emit(s.ctx, s.id, epoch, ev) }()
+			go send()
 		}
 	}
 	if leave {

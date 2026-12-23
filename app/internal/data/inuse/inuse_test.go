@@ -32,14 +32,18 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// agent runs a shell script as the agent does, in a folder, until the test is over. The script says "ready" first.
-func agent(t *testing.T, dir, script string) *exec.Cmd {
+// agent runs a shell script as the agent does, in a folder, until the test is over. The script says "ready" first. change gives
+// it another identity.
+func agent(t *testing.T, dir, script string, change ...func(*syscall.SysProcAttr)) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command("/bin/sh", "-c", script+"\necho ready\nwhile :; do sleep 1; done")
 	cmd.Dir = dir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if agentUID >= 0 {
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(agentUID), Gid: uint32(agentGID)}
+	}
+	for _, fn := range change {
+		fn(cmd.SysProcAttr)
 	}
 	cmd.Stderr = os.Stderr
 	out, err := cmd.StdoutPipe()

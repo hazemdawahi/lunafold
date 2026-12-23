@@ -50,6 +50,7 @@ func read(ctx context.Context, uid int, root string) ([]contract.DataOpen, error
 		return nil, err
 	}
 	var all []contract.DataOpen
+	saw, refused := false, error(nil)
 	for _, p := range procs {
 		if pid, err := strconv.Atoi(p.Name()); err != nil || pid == os.Getpid() {
 			continue
@@ -57,23 +58,37 @@ func read(ctx context.Context, uid int, root string) ([]contract.DataOpen, error
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		open, err := held("/proc/"+p.Name(), uid, root)
-		if errors.Is(err, fs.ErrPermission) && mute("/proc/"+p.Name(), uid) {
+		proc := "/proc/" + p.Name()
+		owner, err := ownerOf(proc)
+		if ended(err) || err == nil && owner != uid {
 			continue
 		}
-		if err != nil && !ended(err) {
+		if err != nil {
+			return nil, err
+		}
+		open, err := held(proc, root)
+		switch {
+		case err == nil:
+			saw = true
+		case errors.Is(err, fs.ErrPermission):
+			if !mute(proc, uid) {
+				refused = err
+			}
+		case !ended(err):
 			return nil, err
 		}
 		all = append(all, open...)
 	}
+	// The kernel also refuses a program of another group (ptrace(2)), such as a shell of `newgrp docker`, which stays open for
+	// days. But where nothing else can be seen either, the look itself does not work, and nobody knows.
+	if !saw && refused != nil {
+		return nil, refused
+	}
 	return all, nil
 }
 
-// held is what one process of uid holds below root.
-func held(proc string, uid int, root string) (open []contract.DataOpen, err error) {
-	if owner, err := ownerOf(proc); err != nil || owner != uid {
-		return nil, err
-	}
+// held is what a process holds below root.
+func held(proc, root string) (open []contract.DataOpen, err error) {
 	folder, err := os.Readlink(proc + "/cwd")
 	if err != nil {
 		return nil, err // no folder: it has ended, and only its parent does not know yet
@@ -88,8 +103,8 @@ func held(proc string, uid int, root string) (open []contract.DataOpen, err erro
 	for _, f := range files {
 		path, err := os.Readlink(proc + "/fd/" + f.Name())
 		if err == nil && below(path, root) {
-			var flags int
-			if flags, err = flagsOf(proc + "/fdinfo/" + f.Name()); err == nil {
+			var flags uint64
+			if flags, err = numberIn(proc+"/fdinfo/"+f.Name(), "flags:", 8); err == nil { // what it was opened with
 				open = append(open, contract.DataOpen{Path: path, Writing: flags&unix.O_ACCMODE != unix.O_RDONLY})
 			}
 		}
@@ -116,13 +131,17 @@ func held(proc string, uid int, root string) (open []contract.DataOpen, err erro
 // ended: the process, or its file, is gone since it was listed.
 func ended(err error) bool { return errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ESRCH) }
 
-// mute reports a process that lets nobody look, not even its own user (PR_SET_DUMPABLE, proc_pid(5)): ssh-agent, the keyrings
-// of a desktop, or one that is just ending. The kernel then gives the files in its folder to root. Such a program holds no
-// data of a project, and counting it would keep every version waiting while it runs. When the files are the user's own, the
-// look itself does not work, and nobody knows.
+// mute reports a process that the kernel hides for what it is, and that would keep every version waiting for weeks. One lets
+// nobody look, not even its own user (PR_SET_DUMPABLE, proc_pid(5)): ssh-agent, the keyrings of a desktop, or one that is just
+// ending. The files in its folder are root's then. Another has a right that this thread has not (ptrace(2)): systemd gives
+// CAP_WAKE_ALARM to the manager that it runs for each user. Where nobody is logged in, that can be the only other program.
 func mute(proc string, uid int) bool {
-	owner, err := ownerOf(proc + "/status")
-	return err != nil || owner != uid
+	if owner, err := ownerOf(proc + "/status"); err != nil || owner != uid {
+		return true
+	}
+	its, err := numberIn(proc+"/status", "CapPrm:", 16)
+	ours, oerr := numberIn("/proc/thread-self/status", "CapEff:", 16)
+	return ended(err) || err == nil && oerr == nil && its&^ours != 0
 }
 
 func ownerOf(path string) (int, error) {
@@ -133,17 +152,16 @@ func ownerOf(path string) (int, error) {
 	return int(st.Sys().(*syscall.Stat_t).Uid), nil
 }
 
-// flagsOf reads what a file was opened with: the line "flags:" and a number in octal.
-func flagsOf(info string) (int, error) {
-	b, err := os.ReadFile(info)
+// numberIn reads a number from a file of /proc that has a line for each: a name, and the number in this base.
+func numberIn(file, name string, base int) (uint64, error) {
+	b, err := os.ReadFile(file)
 	if err != nil {
 		return 0, err
 	}
 	for l := range strings.Lines(string(b)) {
-		if n, ok := strings.CutPrefix(l, "flags:"); ok {
-			flags, err := strconv.ParseInt(strings.TrimSpace(n), 8, 64)
-			return int(flags), err
+		if n, ok := strings.CutPrefix(l, name); ok {
+			return strconv.ParseUint(strings.TrimSpace(n), base, 64)
 		}
 	}
-	return 0, fmt.Errorf("%s has no flags", info)
+	return 0, fmt.Errorf("%s has no line %s", file, name)
 }

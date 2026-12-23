@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -163,14 +164,25 @@ func IsDataObject(p string) bool {
 	return inGitStore(key, p) || inLFSStore(key, p)
 }
 
-// steers reports a folded path that can steer git, the sync or the agent.
+// steers reports a folded path that can steer git, the sync or an agent.
 func steers(key string) bool {
 	switch path.Base(key) {
-	case ".git", ".gitignore", ".gitattributes", ".lunafoldignore", "claude.md", "claude.local.md":
+	case ".git", ".gitignore", ".gitattributes", ".lunafoldignore":
 		return true
 	}
-	return below(key, ".git") || below(key, ".claude") || below(key, ".lunafold")
+	return below(key, ".git") || below(key, ".lunafold") || agentFiles().match(key)
 }
+
+// agentFiles are the files of an agent in a project, as the profiles name them (D-466), folded: of every agent, also of one that
+// is not shown yet.
+var agentFiles = sync.OnceValue(func() rules {
+	var names []string
+	for _, p := range shippedProfiles() {
+		names = append(append(names, p.ProjectFiles.ForceInclude...), p.ProjectFiles.Protect...)
+	}
+	slices.Sort(names)
+	return compileRules(slices.Compact(names), nil, true)
+})
 
 // ---------------------------------------------------------------------------------------------
 // Records and transfers (data.md §4, §6.5)

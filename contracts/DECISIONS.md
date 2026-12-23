@@ -2545,16 +2545,18 @@ design rules.
   https://doc.dvc.org/start/data-management/data-versioning; data.md §2.
 - **D-482 Git always sees what it tracks, and nothing that steers a program is data.** A tracked file is ordinary, and
   only one that is over `maxFileBytes` or in Git LFS is data; a session waits for the first kind. An index the device
-  cannot read for certain makes the whole repository ordinary. Secrets, protected paths, rule files and `CLAUDE.md` are
-  never data, on the side that sends and on the side that receives. Why: a tracked file that is missing reads as
-  deleted, and an agent could commit that. A `.lunafoldignore` that a machine puts into a data folder would else change
-  what a laptop uploads, with no review (state.md §10.1). The device reads the index itself: git runs the program that a
-  repository's `core.fsmonitor` names. Neither the index nor a pointer makes a file data: one that git ignores is data by
-  its folder or its name, never because the index lists it or `.gitattributes` gives it `filter=lfs`, and a Git LFS
-  pointer is never taken for its file. Both files come from every writer without a review, so an agent on a machine could
-  list a private file of the laptop there and have it sent; and a pointer that passes for the content would replace the
-  content on every device. Cost: a reader of git's index and of `.gitattributes`; a file that git ignores and tracks all
-  the same, neither weights nor in a data folder, stays where it is, as today. Source:
+  cannot read for certain makes the whole repository ordinary. Secrets, protected paths, rule files and the files of an
+  agent that any profile names (D-466; `CLAUDE.md`, `AGENTS.md`) are never data, on the side that sends and on the side
+  that receives. Why: a tracked file that is missing reads as deleted, and an agent could commit that. A
+  `.lunafoldignore` that a machine puts into a data folder would else change what a laptop uploads, with no review
+  (state.md §10.1). The device reads the index itself: git runs the program that a repository's `core.fsmonitor` names.
+  Neither the index nor a pointer makes a file data: one that git ignores is data by its folder or its name, never
+  because the index lists it or `.gitattributes` gives it `filter=lfs`, and a Git LFS pointer is never taken for its
+  file. Both files come from every writer without a review, so an agent on a machine could list a private file of the
+  laptop there and have it sent; and a pointer that passes for the content would replace the content on every device.
+  Cost: a reader of git's index and of `.gitattributes`; a file that git ignores and tracks all the same, neither
+  weights nor in a data folder, stays where it is, as today; a release with a new agent changes the rule, so a pack that
+  holds a file of that agent waits until the file sync has taken it (data.md §7). Source:
   https://git-scm.com/docs/index-format; https://git-scm.com/docs/git-config (`core.fsmonitor`);
   https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md; state.md §10.1, §10.3, §10.4.
 - **D-483 A pack holds small files only, and moves on with those that are settled.** Above `dataPackMinFiles` the small
@@ -2616,15 +2618,18 @@ design rules.
   client stopped returning a partial snapshot for that reason. A step that stops halfway leaves a folder between two
   versions, and no look can say what is new in it. Cost: room for the old and the new version at once. Source:
   https://huggingface.co/docs/huggingface_hub/guides/manage-cache; state.md §5.4, §8.1, §9; data.md §5.4.
-- **D-491 Writing data never takes the last `diskReservePercent` of a disk.** One ledger for each file system: a version
-  is promised all its missing bytes before the first is asked for, and loses the promise when it brought nothing for
-  `dataShortLivedMs`. The same share of a disk's files stays free where their number is fixed. A record that says more
-  than the disk can hold is refused before its manifest is asked for. Why: checks of one file at a time add up past any
-  limit, and a full disk stops the agent, git and the system. A version that never comes would else hold the room of all
-  others for good, and a manifest is as long as its sender likes. No space is reserved on the disk itself: a batch looks
-  at the free space again, and holes stay holes. Cost: a version that fits only into the reserve waits; one that comes
-  back after a day can find its room taken. Source: https://docs.syncthing.net/users/config.html (`minDiskFree`);
-  https://man7.org/linux/man-pages/man8/mke2fs.8.html (`-i`); data.md §5.5.
+- **D-491 Writing data never takes the last `diskReservePercent` of a disk.** One ledger for each disk, also when
+  several file systems share it: a version is promised all its missing bytes before the first is asked for, and loses
+  the promise when it brought nothing for `dataShortLivedMs`. The same share of a disk's files stays free where their
+  number is fixed. A record that says more than the disk can hold is refused before its manifest is asked for. Why:
+  checks of one file at a time add up past any limit, and a full disk stops the agent, git and the system. With a ledger
+  for each file system, a server with room for 60 GB promised 40 to a workspace on the volume at `/Users` and 40 to one
+  in `/work`. A version that never comes would else hold the room of all others for good, and a manifest is as long as
+  its sender likes. No space is reserved on the disk itself: a batch looks at the free space again, and holes stay
+  holes. Cost: a version that fits only into the reserve waits; one that comes back after a day can find its room taken;
+  two disks of one size with the same free bytes count as one until their free bytes differ by a batch. Source:
+  https://docs.syncthing.net/users/config.html (`minDiskFree`); https://man7.org/linux/man-pages/man8/mke2fs.8.html
+  (`-i`); data.md §5.5.
 - **D-492 The trash keeps 30 days and never crowds a disk.** It follows `historyRetentionDays`. Of versions that lived
   less than a day only the newest waits, so an hourly checkpoint costs one copy more, and the file from before the first
   rewrite stays. That holds between versions of one maker, and only for files that are themselves less than a day old: a
@@ -2641,13 +2646,20 @@ design rules.
   the same process after `setfsuid(1000)`. A check that takes a refusal for "nobody" would replace files under a running
   training. A program that is not dumpable refuses its own user as well: `ssh-agent` of `luna` refused `luna`, and its
   `/proc/<pid>/status` belonged to root. It does not count, or one `ssh-agent` would stop every new version until the
-  container restarts. A file that is mapped counts too, since loaders of weights map a file and close it. On a Mac that
-  takes a flavor of `proc_pidinfo` that is in Apple's source and not in the SDK's header; with the public one a look took
-  5.8 s for 850 processes, and with this one 0.6 s. Cost: a thread that is given up after each look; about half a second
-  on a busy Mac, asked only when a file is about to settle or to be replaced. Source:
-  https://man7.org/linux/man-pages/man5/proc_pid_cwd.5.html; https://man7.org/linux/man-pages/man5/proc_pid_maps.5.html;
-  https://man7.org/linux/man-pages/man5/proc_pid.5.html; https://docs.docker.com/engine/containers/run/ (default
-  capabilities); data.md §5.7.
+  container restarts. On a Linux computer the kernel also refuses a program with a right or of a group that the look has
+  not. Since version 254 systemd gives `CAP_WAKE_ALARM` to the manager that it runs for each user, so on Ubuntu 24.04
+  every look failed. Where nobody is logged in, that manager can be the only other program. A shell of `newgrp docker`
+  stays open for days. Neither counts, and a look has failed only when it was refused a program without more rights and
+  saw no other one of that user. A file that is mapped counts too, since loaders of weights map a file and close it. On
+  a Mac that takes a flavor of `proc_pidinfo` that is in Apple's source and not in the SDK's header; with the public one
+  a look took 5.8 s for 850 processes, and with this one 0.6 s. Cost: a thread that is given up after each look; about
+  half a second on a busy Mac, asked only when a file is about to settle or to be replaced; what a hidden program does
+  with a file is not seen, so the file has to rest for `dataSettleMs` and is compared again right before it is replaced.
+  Source: https://man7.org/linux/man-pages/man5/proc_pid_cwd.5.html;
+  https://man7.org/linux/man-pages/man5/proc_pid_maps.5.html; https://man7.org/linux/man-pages/man5/proc_pid.5.html;
+  https://man7.org/linux/man-pages/man2/ptrace.2.html;
+  https://github.com/systemd/systemd/blob/v254/src/login/pam_systemd.c; https://docs.docker.com/engine/containers/run/
+  (default capabilities); data.md §5.7.
 - **D-494 The straight path is SSH with a key that can do one thing.** A laptop has a key of its own for each own
   machine, and the host lets it run `lunafold runner data-pipe` in the container and nothing else. Why SSH: it is the
   one way from a laptop to a machine that works today, encrypted and with a known host key, and nothing has to listen on

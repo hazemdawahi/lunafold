@@ -515,7 +515,7 @@ the same on both plans.
 | data | `dataMinBytes` | 67108864 | | L | A1 | a file of this size or more that git neither tracks nor ignores is data (data.md §2.1) |
 | data | `dataPackMinFiles` | 1000 | | L | A1 | a data folder with more small files than this keeps them as one data set, a pack (data.md §2.3) |
 | data | `dataSettleMs` | 120000 | | L | A1 | a change of a data file counts once its size and time stayed the same this long (data.md §2.4) |
-| data | `dataBatchBytes` | 67108864 | | L | A1, A3 | pieces of a data set asked for in one go, and forced to disk before they count (data.md §5.3, §6.6) |
+| data | `dataBatchBytes` | 67108864 | | L | A1, A3 | pieces of a data set asked for in one go, and forced to disk before they count; two file systems of one size whose free bytes differ by less are one disk (data.md §5.3, §5.5, §6.6) |
 | data | `dataBatchPieces` | 4096 | | L | A1, A3 | and at most this many pieces in one go: small files (data.md §6.6) |
 | data | `dataShortLivedMs` | 86400000 | | L | A1 | a day, for what is short-lived: of the versions of a path that lived less than this, only the newest waits in the trash, and one look at the clock ages the trash by no more (data.md §5.6); a file that never settles holds a dataset back this long (§2.4); a version that brought nothing for this long loses the room promised to it (§5.5) |
 | data | `diskReservePercent` | 15 | | L | A1 | writing data never leaves less than this share of a disk free, nor of the files it can have where their number is fixed; the trash gives way below it (data.md §5.5, §5.6) |

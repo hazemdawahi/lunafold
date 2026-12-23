@@ -63,6 +63,19 @@ func (s *Store) disk(dir string) (free, total int64, err error) {
 	return int64(fs.Bavail) * int64(fs.Bsize), int64(fs.Blocks) * int64(fs.Bsize), nil
 }
 
+// oneDisk reports whether the data folder at path takes its room from f's disk. It does on the same file system, and on another
+// one that says the same of its disk: a Docker volume beside the container's own file system, or two volumes of one APFS
+// container. Somebody can write between the two looks.
+func (s *Store) oneDisk(f *folder, path string) bool {
+	st, err := lstat(path)
+	if err != nil || st.Dev == f.id.Dev {
+		return err == nil
+	}
+	free, total, err := s.disk(f.path)
+	other, size, oerr := s.disk(path)
+	return err == nil && oerr == nil && total == size && max(free-other, other-free) < contract.DataBatchBytes
+}
+
 func reserve(total int64) int64 { return total / 100 * contract.DiskReservePercent }
 
 // names is how many more files may be made on the disk of dir. One whose number of files is fixed (ext4) keeps the reserve of
@@ -103,13 +116,16 @@ func (s *Store) spare(f *folder, key string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	spare := free - reserve(total)
+	left := map[string]int64{} // by data folder
 	for k, row := range rows {
-		if k == key || row.Left == 0 || s.now()-row.At > contract.DataShortLivedMs {
-			continue
+		if k != key && row.Left != 0 && s.now()-row.At <= contract.DataShortLivedMs {
+			left[row.Folder] += row.Left
 		}
-		if st, err := lstat(row.Folder); err == nil && st.Dev == f.id.Dev {
-			spare -= row.Left
+	}
+	spare := free - reserve(total)
+	for path, n := range left {
+		if s.oneDisk(f, path) {
+			spare -= n
 		}
 	}
 	return spare, nil

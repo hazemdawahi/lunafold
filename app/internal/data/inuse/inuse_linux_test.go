@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -62,6 +63,34 @@ func TestLookPastAMuteProgram(t *testing.T) {
 	}
 	if got := used(t, p); len(got) != 0 {
 		t.Errorf("%+v", got)
+	}
+}
+
+// The kernel also refuses a program with a right or a group that the look has not: the manager that systemd runs for each user, a
+// shell of `newgrp docker`. Neither makes every folder look used. A look that is refused all there is has failed, but not when
+// they have more rights: on a computer where nobody is logged in there is nobody else.
+func TestLookPastOtherRights(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root to start one: TestInAContainer")
+	}
+	for how, c := range map[string]struct {
+		change func(*syscall.SysProcAttr)
+		alone  error
+	}{
+		"a right": {func(a *syscall.SysProcAttr) { a.AmbientCaps = []uintptr{unix.CAP_CHOWN} }, nil}, // the look gave it up with its user (setfsuid(2))
+		"a group": {func(a *syscall.SysProcAttr) { a.Credential.Gid++ }, fs.ErrPermission},
+	} {
+		t.Run(how, func(t *testing.T) {
+			p := project(t)
+			agent(t, filepath.Join(p, "other"), "", c.change)
+			if open, err := Look(agentUID, agentGID)(context.Background(), p); len(open) != 0 || !errors.Is(err, c.alone) {
+				t.Errorf("nothing else is there: %+v, %v; want %v", open, err, c.alone)
+			}
+			agent(t, filepath.Join(p, "data"), "")
+			if got := used(t, p); len(got) != 1 || got[0].Path != filepath.Join(p, "data") {
+				t.Errorf("beside a program that lets us look: %+v", got)
+			}
+		})
 	}
 }
 

@@ -50,6 +50,8 @@ func TestDataRule(t *testing.T) {
 		{"Lunafold's folder", DataFacts{Path: ".lunafold/data/x.bin", Size: huge, Ignored: true, InDataFolder: true}, 3, DataOrdinary},
 		{"a rule file in a data folder", DataFacts{Path: "data/.LunafoldIgnore", Size: 10, Ignored: true, InDataFolder: true}, 3, DataOrdinary},
 		{"the agent's own file in a data folder", DataFacts{Path: "data/CLAUDE.md", Size: 10, Ignored: true, InDataFolder: true}, 3, DataOrdinary},
+		{"another agent's file in a data folder", DataFacts{Path: "data/Agents.md", Size: 10, Ignored: true, InDataFolder: true}, 3, DataOrdinary},
+		{"another agent's folder", DataFacts{Path: "app/.codex/models/m.pt", Size: huge, Ignored: true, InDataFolder: true}, 3, DataOrdinary},
 		{"a Git LFS file", DataFacts{Path: "weights/base.bin", Size: 10, Git: DataGitLFS}, 4, DataYes},
 		{"a tracked file over the limit", DataFacts{Path: "a.iso", Size: huge, Git: DataGitTracked}, 5, DataNeeded},
 		{"a tracked file at the limit", DataFacts{Path: "data/a.pt", Size: MaxFileBytes, Git: DataGitTracked}, 6, DataOrdinary},

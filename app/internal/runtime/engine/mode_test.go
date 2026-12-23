@@ -13,6 +13,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/events"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/testrouter"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
 )
@@ -259,10 +260,23 @@ func TestSetModeAgainOnANewAgent(t *testing.T) {
 	}
 }
 
+// lateRouter is slow with the record of Auto, as a busy computer can be.
+type lateRouter struct{ contract.RouterClient }
+
+func (r lateRouter) Call(ctx context.Context, msg contract.Message) (json.RawMessage, error) {
+	if m, ok := msg.(*contract.SessionEventsMsg); ok && strings.Contains(string(m.Events[0].Data), `"auto"`) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	return r.RouterClient.Call(ctx, msg)
+}
+
 // An agent that goes to Auto by itself (a hook's answer can ask for it) is put back into the lease's mode, and the record
 // says so; going to a mode this device takes is the agent's right (an approved plan).
 func TestAnAgentThatGoesToAutoByItselfIsPutBack(t *testing.T) {
-	h := newHarness(t, func(d *Deps) { d.Role = contract.DeviceMachine })
+	h := newHarness(t, func(d *Deps) {
+		d.Role = contract.DeviceMachine
+		d.Events = events.New(events.Config{Router: lateRouter{d.Router}, Leases: d.Leases, Clock: d.Clock})
+	})
 	var agent atomic.Pointer[scripted]
 	asked := modeAgents(h, func(sc *scripted, _ int, _ string) { agent.Store(sc) })
 	h.ready(sidA, 1)

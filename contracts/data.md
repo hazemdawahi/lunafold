@@ -31,7 +31,7 @@ that works. No size limit but the disk, and no disk is filled for it.
 |---|---|---|
 | 1 | on the never-synced list (state.md §10.3), also under a laptop's override; or left out by a built-in default, a `.lunafoldignore` or the list of git's own files (state.md §10.1, §10.2, §12) | never data: state.md decides |
 | 2 | in Git LFS's store, under the name Git LFS gives it: `.git/lfs/objects/<2>/<2>/<64 hex digits>` | data |
-| 3 | any other in `.git/`; in `.claude/` or `.lunafold/`; protected (state.md §10.4); or one that steers git, the sync or the agent by its name: `.gitignore`, `.gitattributes`, `.lunafoldignore`, `CLAUDE.md`, `CLAUDE.local.md` | ordinary; a pack of git's, `.git/objects/pack/pack-<hash>.<ext>`, over `maxFileBytes`: data a session needs |
+| 3 | any other in `.git/`; in `.lunafold/`; protected (state.md §10.4); one of an agent's files in a project, such as `CLAUDE.md` or `AGENTS.md` (`projectFiles` of any profile, agent-profiles.md §2); or one that steers git or the sync by its name: `.gitignore`, `.gitattributes`, `.lunafoldignore` | ordinary; a pack of git's, `.git/objects/pack/pack-<hash>.<ext>`, over `maxFileBytes`: data a session needs |
 | 4 | tracked by git, and `.gitattributes` gives it `filter=lfs` | data |
 | 5 | tracked by git, over `maxFileBytes` | data a session needs |
 | 6 | tracked by git, any other; and any file of a repository whose index the device cannot read for certain | ordinary |
@@ -317,8 +317,11 @@ the start, with the same result.
 ### 5.5 Room
 
 - **Lunafold never writes data that would leave less than `diskReservePercent` of a disk free.** One ledger for each
-  file system serves every space on it: room = free bytes − bytes promised − the reserve. Where the number of files of a
-  disk is fixed (ext4), the same share of it stays free.
+  disk serves every space on it: room = free bytes − bytes promised − the reserve. Where the number of files of a disk
+  is fixed (ext4), the same share of it stays free.
+- Two file systems are one disk when they have the same size and the same free bytes, give or take a batch
+  (`dataBatchBytes`). So it is on an own machine, where `/Users` is a volume and `/work` in the container's own file
+  system (machine.md §1.3), and on a Mac with two volumes in one APFS container.
 - A version is promised every byte it still has to fetch, each file rounded up to a block of the file system, before the
   first of them is asked for. It keeps that promise while it is paused and across a restart, until it brought nothing for
   `dataShortLivedMs`; then it asks again when it goes on. When the room is not there, nothing is written:
@@ -361,12 +364,16 @@ the start, with the same result.
 - The runner is root without `CAP_SYS_PTRACE`, so the kernel refuses it `/proc/<pid>/cwd`, `/proc/<pid>/maps` and the
   targets of `/proc/<pid>/fd` of the agent's processes. It reads them on a thread whose file-system user is the agent's
   (`setfsuid(2)`). A look that fails counts as in use.
-- Lunafold's own processes do not count, and neither does a program that lets nobody look, not even its own user
-  (`PR_SET_DUMPABLE`): `ssh-agent`, or a desktop's keyring. It runs for weeks and would hold back every new version. The
-  kernel gives the files in its `/proc` folder to root; where they are the agent's and the kernel still refuses, the look
-  has failed. A process that belongs to another user by now, as one does that starts `sudo` or `ps` on a Mac, is not
-  looked at. On a Mac an open folder and a descriptor that only waits for events (`O_EVTONLY`, a Finder window) do not
-  count.
+- Lunafold's own processes do not count. Neither does a program that the kernel hides from the look for what it is: it
+  runs for days or weeks, and would hold back every new version as long. One lets nobody look, not even its own user
+  (`PR_SET_DUMPABLE`), and the files in its `/proc` folder are root's: `ssh-agent`, or a desktop's keyring. One has a
+  right that the look has not (ptrace(2)): the `systemd --user` that runs for each user may wake the computer
+  (`CAP_WAKE_ALARM`). One has another group: a shell of `newgrp docker`. Files that such a program uses are protected by
+  the last look at size, time and inode alone (§5.4).
+- A look has failed when the kernel refused it a program for neither of the first two reasons, and it saw no other one
+  of that user. So root that looks without the agent's identity never says "nobody".
+- A process that belongs to another user by now, as one does that starts `sudo` or `ps` on a Mac, is not looked at. On a
+  Mac an open folder and a descriptor that only waits for events (`O_EVTONLY`, a Finder window) do not count.
 
 ## 6. The data pipe
 

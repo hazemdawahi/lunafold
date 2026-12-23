@@ -3,6 +3,7 @@
 package disk
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -98,6 +99,74 @@ func TestTheLedgerCountsEveryPromise(t *testing.T) {
 	must(t, d.s.Drop(ctx, a))
 	d.get(src, b)
 	disk.check(t, 0)
+}
+
+// Two file systems can take their room from one disk: on a server /Users is a volume, and /work is in the container's own file
+// system. What is promised on one counts on the other, and the trash of one gives way for the other.
+func TestTwoFileSystemsOnOneDisk(t *testing.T) {
+	if testing.Short() {
+		t.Skip("mounts a disk image")
+	}
+	other := volume(t, "APFS", "60m")
+	const total = 10 << 30
+	const room = total / 100 * 60 // above the reserve
+	// moves gives the device another workspace on the other file system.
+	moves := func(d *device) {
+		d.root = filepath.Join(other, contract.NewULID(time.Now()), "proj")
+		must(t, os.MkdirAll(d.root, 0o755))
+	}
+	// comes asks for the room of a version.
+	comes := func(d *device, path string, size int64) error {
+		f := contract.DataFile{Path: ".", Size: size}
+		for n := int64(0); contract.DataPieceSize(size, n) > 0; n++ {
+			f.Pieces = append(f.Pieces, contract.Chunk{SHA256: contract.SHA256Hex(fmt.Append(nil, path, n)), Size: contract.DataPieceSize(size, n)})
+		}
+		var text bytes.Buffer
+		m, err := contract.WriteDataManifest(&text, func(yield func(contract.DataFile, error) bool) { yield(f, nil) })
+		must(t, err)
+		k, err := d.s.Sink(ctx, contract.DataTransfer{Set: contract.DataSet{SpaceID: spaceID, Path: path, Kind: contract.DataFileSet, Version: 1,
+			ManifestID: m.ID, Size: m.Size, Files: 1, Origin: "mac-a", Home: "mac-a", GoneIn: 1}})
+		must(t, err)
+		defer k.Close()
+		return k.TakeManifest(ctx, &text)
+	}
+	for _, c := range []struct {
+		name                string
+		moreFree, moreTotal int64 // of the other one
+		one                 bool
+	}{
+		{"one disk", 0, 0, true},
+		{"one disk, and somebody writes", 1 - contract.DataBatchBytes, 0, true},
+		{"another disk of that size", -contract.DataBatchBytes, 0, false},
+		{"a bigger disk", 0, 1, false},
+	} {
+		d := newDevice(t, "mac-b", machine, 0)
+		d.s.o.Disk = func(dir string) (int64, int64, error) {
+			if strings.HasPrefix(dir, other) {
+				return reserve(total) + room + c.moreFree, total + c.moreTotal, nil
+			}
+			return reserve(total) + room, total, nil
+		}
+		must(t, comes(d, "a.bin", room*2/3))
+		moves(d)
+		if err := comes(d, "b.bin", room*2/3); contract.IsCode(err, contract.CodeInsufficientStorage) != c.one || !c.one && err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+
+	src, d := newDevice(t, "mac-a", machine, 0), newDevice(t, "mac-b", machine, 0)
+	src.write("old.pt", noise(1, 8*mib))
+	old, at := src.settle("old.pt", 1), start.UnixMilli()
+	d.get(src, old)
+	old.Version, old.DeletedAt = 2, &at
+	must(t, d.s.Place(ctx, old))
+	d.s.o.Disk = func(string) (int64, int64, error) {
+		return reserve(total) + room - int64(len(d.kept()))*8*mib, total, nil
+	}
+	moves(d)
+	if err := comes(d, "new.pt", room-mib); err != nil || len(d.bin()) != 0 {
+		t.Errorf("%v, and the trash has %v", err, d.bin())
+	}
 }
 
 // Another program takes the room in the middle: the version stops above the reserve, keeps what it has, and goes on later.

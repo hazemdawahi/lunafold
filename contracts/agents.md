@@ -183,7 +183,9 @@ goes idle with no adapter.
   it asks once more. The adapter (0.118.1) answers a mode it set as asked with no `current_mode_update` (only a
   `config_option_update`), so the runner records that mode itself. An adapter that went to another mode instead names
   it in either update: the runner then refuses the change (`invalid_request`), and a new session in a mode the device
-  does not take does not start. Mode changes of a session are applied one at a time, in the order they arrived.
+  does not take does not start. Mode changes of a session are applied one at a time, in the order they arrived. The
+  records of its modes go out in the order of the changes, also of those that the agent made by itself: the router
+  takes the last one for the mode.
 - After every `session/resume` (a grant, a handoff, an agent that starts again after a crash), before any prompt, the
   runner puts the agent into the session's mode: an adapter resumes in the mode of the transcript's last reply, not
   in one set after it (adapter issue #1842). That mode is the one picked under this lease; else the mode the agent
