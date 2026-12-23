@@ -1,0 +1,41 @@
+{
+  "manifests": [
+    {
+      "name": "one-file-of-two-pieces",
+      "kind": "file",
+      "text": "lfm1\nfile 4194305 - 1797431405000 .\nbb9f8df61474d25e71fa00722318cd387396ca1736605e1248821cc0de3d3af8 4194304\n559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd 1\n",
+      "manifestId": "7e9437349427180262300a5b7ca7578cb970b57fd7e9603b92549382b0640683",
+      "size": 4194305,
+      "files": 1,
+      "pieces": 2
+    },
+    {
+      "name": "pack",
+      "kind": "pack",
+      "text": "lfm1\nfile 5 - 1797431405000 a b.txt\n2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824 5\nfile 0 - 1797431406000 sub/empty\nfile 3 x 1797431400000 tool\nacba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be 3\n",
+      "manifestId": "bcb1154d0628c4e96ea296dcd022859421a4f023edad809e1bbaffd41631963a",
+      "size": 8,
+      "files": 3,
+      "pieces": 2
+    },
+    {
+      "name": "pack-with-other-times",
+      "kind": "pack",
+      "text": "lfm1\nfile 5 - 0 a b.txt\n2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824 5\nfile 0 - -1000 sub/empty\nfile 3 x 1 tool\nacba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be 3\n",
+      "manifestId": "bcb1154d0628c4e96ea296dcd022859421a4f023edad809e1bbaffd41631963a",
+      "size": 8,
+      "files": 3,
+      "pieces": 2
+    }
+  ],
+  "proofs": [
+    {
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "transferId": "dtr_01m9zm4tq2c7x1v0k8s3a6dpwn",
+      "laptopChallenge": "2508fb60104aa592152a168de27b8fa940ec4bc85b6cdf86e813a44a34f28011",
+      "machineChallenge": "2031ee20469e12edc81e30900820edcd1dff227189fd3706d356e3db17bfcb21",
+      "laptopMac": "65b9309b74b82c311ab14a7cdf10bd4238b8e12cfbdd944983ec335cf72764ae",
+      "machineMac": "1fb5b50b951b74662e63e5ec32e38bcc8cfab4752f76a0aad836308a423356f5"
+    }
+  ]
+}

@@ -181,6 +181,9 @@ func stopDaemon(ctx context.Context, e *Env) error {
 }
 
 func runRunner(ctx context.Context, e *Env, args []string) error {
+	if len(args) == 1 && args[0] == "data-pipe" {
+		return runDataPipe(ctx, e)
+	}
 	if len(args) == 1 && args[0] == "health" {
 		data := e.getenv(runner.EnvData)
 		if data == "" {

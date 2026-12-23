@@ -277,6 +277,19 @@ const (
 	StartKeyRetryMs        = 15000
 	StartKeySettleMs       = 900000
 	StartKeyAzureYears     = 1
+	// Added by big files (DECISIONS.md §51).
+	DataMinBytes       = 67108864
+	DataPackMinFiles   = 1000
+	DataSettleMs       = 120000
+	DataBatchBytes     = 67108864
+	DataBatchPieces    = 4096
+	DataShortLivedMs   = 86400000
+	DiskReservePercent = 15
+	DataPipeOpenMs     = 15000
+	DataPipeIdleMs     = 60000
+	// Until the other side of a data pipe has proven itself.
+	DataPipeFirstFrameMaxBytes = 1024
+	DataPipeUnprovenMax        = 4
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -569,6 +582,18 @@ var Defaults = map[string]any{
 	"startKeyRetryMs":        int64(StartKeyRetryMs),
 	"startKeySettleMs":       int64(StartKeySettleMs),
 	"startKeyAzureYears":     int64(StartKeyAzureYears),
+	"dataMinBytes":           int64(DataMinBytes),
+	"dataPackMinFiles":       int64(DataPackMinFiles),
+	"dataSettleMs":           int64(DataSettleMs),
+	"dataBatchBytes":         int64(DataBatchBytes),
+	"dataBatchPieces":        int64(DataBatchPieces),
+	"dataShortLivedMs":       int64(DataShortLivedMs),
+	"diskReservePercent":     int64(DiskReservePercent),
+	"dataPipeOpenMs":         int64(DataPipeOpenMs),
+	"dataPipeIdleMs":         int64(DataPipeIdleMs),
+
+	"dataPipeFirstFrameMaxBytes": int64(DataPipeFirstFrameMaxBytes),
+	"dataPipeUnprovenMax":        int64(DataPipeUnprovenMax),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

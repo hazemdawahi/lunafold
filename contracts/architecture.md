@@ -85,6 +85,7 @@ flowchart LR
 | Daemon, runner ↔ Anthropic | each device's own Claude login, made there with Claude Code (agents.md §3.10), or a server's API key | never leaves its device: not in the bucket, not through the router, not in the agent namespace (state.md §14.5) |
 | Agent ↔ files | the OS user | Claude runs as the device user (on the machine the runner runs as root and agents as `luna`, machine.md §1.2); Lunafold adds no sandbox beyond Claude's permission modes. Protected paths (state.md §10.4) keep web and app-password writers away from hooks, settings and git config; `CLAUDE.md` and memory stay writable, a residual prompt-injection risk |
 | CLI, hooks, wrapper ↔ daemon | Unix socket, mode 0600 in a 0700 directory | same OS user only (config.md §3) |
+| Laptop → own machine's runner (the data pipe, data.md §6; not switched on) | an SSH key of the laptop's own, one for each machine, which the host allows to run `lunafold runner data-pipe` and nothing else; then a proof of the transfer's secret, the machine first | big files only; `ssh` reads one config file of Lunafold's and nothing of the owner's; a machine never holds a key; each side checks every path and every piece it receives |
 
 Never stored outside its home: agent credentials and logins, Lunafold tokens (only SHA-256 hashes in the DO), passkey
 private keys, app passwords (only hashes), start keys (only sealed, in the DO).
@@ -183,9 +184,10 @@ step.
 | `app/cmd/lunafold/` | A3 | `main`, CLI wiring |
 | `app/cmd/fake-acp-agent/` | A2 | fake agent (agents.md §6) |
 | `app/internal/sync/` | A1 | storage client, chunker, scanner, watcher, index and commits, conflicts, guards, locks, ignore rules |
+| `app/internal/data/` | A1; `inuse/`: A3 | big files (data.md): what is data, versions and records; `disk/` its bytes, room and trash; `inuse/` who uses a file |
 | `app/internal/agentstate/` | A2 | state capture, sanitizer, tokenizer, agent-state sync |
 | `app/internal/agents/claude/` | A2 | Claude adapter, transcript tailer, hooks, tool setup |
-| `app/internal/runtime/` | A3 | router client, ACP client, session runner, leases, handoff, power events, control socket, wrapper, tray, Keychain, config |
+| `app/internal/runtime/` | A3 | router client, ACP client, session runner, leases, handoff, power events, control socket, wrapper, tray, Keychain, config, the data pipe |
 | `router/` (except below) | B1 | Worker, DO, `wrangler.json`, router tests |
 | `router/src/webdav/` | B3 | WebDAV endpoint |
 | `router/web/` | B2 | web page (own `package.json`; build output becomes Worker assets) |
@@ -379,6 +381,15 @@ types; D-74) and these, each with semantics, concurrency and errors in doc comme
 | `PowerEvents` (`will_sleep`, `did_wake`, `will_shutdown`) | A3 | A3 |
 | `SecretStore` (Keychain accounts, config.md §2) | A3 | A1, A3 |
 | `Clock` (`Now`, timers, tickers; `contract.SystemClock` is the real one) | — | all |
+
+`app/internal/contract/dataseams.go` holds those of the data layer (data.md; not switched on):
+
+| Interface | Implements | Uses |
+|---|---|---|
+| `DataStore` (`Source`, `Sink`), `DataSource`, `DataSink`: this device's end of a transfer, on any path | A1 (`data/disk`) | A3 (`datapipe`) |
+| `DataKeeper` (`Keep`, `SaveManifest`, `ReadManifest`, `Past`): hash and keep a settled file | A1 (`data/disk`) | A1 (`data`) |
+| `DataRecords` (`InTree`, `Here`, `Held`, `Stat`, `Begin`, `End`, `Steps`): the copies of this device and Lunafold's own changes of them | A1 (`data`) | A1 (`data/disk`) |
+| `DataUse`: what processes hold below a folder | A3 (`data/inuse`) | A1 (`data`, `data/disk`) |
 
 `app/internal/contract/fakes` has a fake of every seam except `ACPClient`/`ACPHandler`; A3 tests its ACP client against
 `fakes.ACPAgent`, an in-process ACP v1 agent on a `fakes.Process` that runs the agents.md §6 `fake:` commands without

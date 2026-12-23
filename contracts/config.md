@@ -42,6 +42,8 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `run/daemon.sock` (dir `run/` 0700) | A3 | Control socket (§3). |
 | `run/daemon.lock` | A3 | Empty. `lunafold daemon` holds an exclusive `flock` on it for its whole life, taken before it touches the socket or the state; a second daemon that finds it taken exits with status 3 (§7, D-187). |
 | `secrets/device-token` (dir `secrets/` 0700) | A3 | Linux: the device token (§2, D-189). |
+| `secrets/data/<machine's deviceId>/` (0700) | A3 | The data pipe to that machine: its key, host key and ssh config (data.md §6.2). Not switched on: nothing makes it yet. |
+| `data/` (0700) | A1 | Big files that are not in place: kept copies, versions on their way, the trash (data.md §5.1). Not switched on. |
 | `logs/daemon.out.log` | A3 | Output of a daemon that `lunafold daemon start` started itself (§7). |
 | `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
 | `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). Nothing writes it yet. |
@@ -510,6 +512,17 @@ the same on both plans.
 | storage | `webDailyUploadBytes` | 10737418240 | | L | B1, B2 | new blob bytes from web sessions per UTC day → `429 upload_budget_exceeded` |
 | storage | `historyMaxVersionsPerPath` | 500 | | L | B1 | versions of one path beyond the newest this many are not listed or restorable and do not keep blobs alive, before `historyRetentionDays` (files-api.md §3.3) |
 | storage | `sessionEventsMaxBytes` | 268435456 | | L | B1 | stored canonical event bytes per session; above → oldest events purged first (`events_purged`) |
+| data | `dataMinBytes` | 67108864 | | L | A1 | a file of this size or more that git neither tracks nor ignores is data (data.md §2.1) |
+| data | `dataPackMinFiles` | 1000 | | L | A1 | a data folder with more small files than this keeps them as one data set, a pack (data.md §2.3) |
+| data | `dataSettleMs` | 120000 | | L | A1 | a change of a data file counts once its size and time stayed the same this long (data.md §2.4) |
+| data | `dataBatchBytes` | 67108864 | | L | A1, A3 | pieces of a data set asked for in one go, and forced to disk before they count (data.md §5.3, §6.6) |
+| data | `dataBatchPieces` | 4096 | | L | A1, A3 | and at most this many pieces in one go: small files (data.md §6.6) |
+| data | `dataShortLivedMs` | 86400000 | | L | A1 | a day, for what is short-lived: of the versions of a path that lived less than this, only the newest waits in the trash, and one look at the clock ages the trash by no more (data.md §5.6); a file that never settles holds a dataset back this long (§2.4); a version that brought nothing for this long loses the room promised to it (§5.5) |
+| data | `diskReservePercent` | 15 | | L | A1 | writing data never leaves less than this share of a disk free, nor of the files it can have where their number is fixed; the trash gives way below it (data.md §5.5, §5.6) |
+| data | `dataPipeOpenMs` | 15000 | | L | A3 | from starting ssh to the machine's right proof; past it the data pipe is down (data.md §6.6) |
+| data | `dataPipeIdleMs` | 60000 | | L | A3 | either side closes a data pipe after this long without a transfer, and a receiver one on which no byte of what it asked for comes (data.md §6.6) |
+| data | `dataPipeFirstFrameMaxBytes` | 1024 | | L | A3 | the longest frame that a side of the data pipe reads before the other side has proven itself (data.md §6.5) |
+| data | `dataPipeUnprovenMax` | 4 | | L | A3 | connections to a machine's data pipe that have proven nothing yet; one more is closed at once (data.md §6.5) |
 | locks | `fileLockDefaultTtlS` | 600 | | L | A1, B1 | advisory locks |
 | locks | `fileLockMaxTtlS` | 3600 | | L | B1 | |
 | locks | `locksPerPrincipalMax` | 500 | | L | B1, B3 | live locks per principal; more → `429 rate_limited` |

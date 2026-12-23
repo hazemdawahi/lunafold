@@ -664,6 +664,9 @@ key matches a pattern's key, because the disk opens it as a path the pattern exc
 `ſecrets/`, are excluded by `secrets/`). A `!` pattern re-includes only what it matches as spelled; step 3 re-includes
 a path that only its key excludes when the key is a force-included name (D-114).
 
+Big files have rules of their own on top of these (data.md §2), which are not switched on: today a file over
+`maxFileBytes` is skipped, and a file these rules exclude stays on its device.
+
 ### 10.2 Built-in defaults
 
 `.DS_Store`, `._*`, `.Spotlight-V100/`, `.Trashes/`, `.fseventsd/`, `.TemporaryItems/`, `Thumbs.db`, `desktop.ini`,

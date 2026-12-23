@@ -1,0 +1,11 @@
+{
+  "inputFolders": ["data", "dataset", "datasets"],
+  "resultFolders": [
+    "checkpoints", "ckpt", "ckpts", "runs", "outputs", "output", "results", "wandb", "mlruns", "lightning_logs"
+  ],
+  "otherFolders": ["weights", "models"],
+  "weightsExtensions": [
+    ".pt", ".pth", ".ckpt", ".safetensors", ".bin", ".gguf", ".onnx", ".h5", ".hdf5", ".keras", ".tflite", ".pkl",
+    ".joblib", ".npy", ".npz"
+  ]
+}

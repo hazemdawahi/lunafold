@@ -1,0 +1,7 @@
+{
+  "type": "hello",
+  "v": 1,
+  "transferId": "dtr_01m9zm4tq2c7x1v0k8s3a6dpwn",
+  "challenge": "2508fb60104aa592152a168de27b8fa940ec4bc85b6cdf86e813a44a34f28011",
+  "path": "train/data/train.bin"
+}

@@ -22,6 +22,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | agent-profiles.md | every agent as data: the profiles, the two levels, sessions and moves of an agent without an adapter of its own, an agent the person adds | A2, A3, B1, B2, C2 |
 | machine.md | machine image, `MachineProvider`, Fly provider, local provider, own machine | C1, A3, B1, C2 |
 | power.md | stopping and starting an own machine: where its host runs, each provider's commands, the helper on the host, Wake-on-LAN, the start key (not switched on yet) | A3, B1 |
+| data.md | big files: which files are data, manifests, versions and deletes, the bytes on a disk, room and trash, the data pipe between a laptop and an own machine; not switched on | A1, A3 |
 | config.md | laptop config, Keychain, control socket, Worker config, machine env, settings, setup outputs, caps, **all defaults** | all |
 | DECISIONS.md | decisions `D-n`, deviations from DESIGN and PLAN, open questions | all |
 
@@ -81,6 +82,9 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | App password | A per-app WebDAV password (`apw_…` record, secret `lfp-…`, auth.md §7). |
 | Path token, PathProfile | `@@LF_…@@` placeholders for device paths; a device's paths (state.md §15, stream.md §7.7). |
 | Path mode | `mirror` or `rewrite`: how the machine lays out paths (machine.md §1.3). |
+| Data, data set, pack | A big file that moves as pieces instead of through the router's index; what has a version and moves as one; the small files of one data folder as one data set (data.md §1). |
+| Manifest | The text that lists a data set's files and their pieces; its id names the version (data.md §3). |
+| Data pipe | The straight path between a laptop and an own machine, over SSH with a key that can do nothing else (data.md §6). |
 | Resume set / lazy set | Session files needed to resume / the rest (state.md §13.3). |
 | Host, HostFacts | The Linux server an own machine's container runs on; what is known about it (power.md §1). |
 | Power plan | What a laptop has to know to stop and start one own machine: which server it is, and what a stop does there (`PowerPlan`, power.md §4). |
@@ -102,6 +106,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | `wss_` | web session | `wrp_` | terminal wrapper |
 | `cnf_` | guard confirmation | `cer_` | WebAuthn ceremony |
 | `lck_` | lock | `psh_` | push address |
+| `dtr_` | data transfer | | |
 
   Not ULIDs: agent namespaces `agt_<agent>` (`agt_claude`); session ids are the agent's own (Claude: UUID), for a basic
   agent a UUID of Lunafold's (agent-profiles.md §6.1); WebDAV lock tokens `urn:uuid:<uuid>`; secrets use the formats of
@@ -165,6 +170,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 - SHOULD batch uploads (`blobBatchMaxBytes`), `uploadConcurrency`, `lock.changed`, CLI history/restore/deleted; sharded
   index rows for large directories (state.md §1).
 - COULD per-file progress for the tray.
+- Big files, not switched on: `app/internal/data/` and `app/internal/data/disk/` (data.md §2 to §5), behind `DataStore`,
+  `DataKeeper` and `DataRecords` of `dataseams.go`.
 
 ### 6.2 A2 state + Claude adapter + fake agent
 
@@ -217,6 +224,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 - SHOULD the pieces that stop and start an own machine, which nothing calls yet: `runner facts` and `runner helper`, the
   provider's own tool on a laptop, Wake-on-LAN, making a start key (power.md §1, §5–§8.1).
 - COULD prompt injection into an idle TUI (`inject_prompt`, config.md §3).
+- Big files, not switched on: the data pipe's two ends in `app/internal/runtime/datapipe/`, `lunafold runner data-pipe`
+  and who uses a file in `app/internal/data/inuse/` (data.md §5.7, §6).
 
 ### 6.4 B1 router
 

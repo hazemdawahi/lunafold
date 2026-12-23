@@ -13,7 +13,7 @@ nothing. This file is for an agent that changes the repository. To help a person
 
 | Path | What is in it |
 | --- | --- |
-| `app/` | Go module: `cmd/lunafold`, `cmd/fake-acp-agent`, and in `internal/` the packages `sync`, `agentstate`, `agents/claude`, `runtime` and `contract` (wire types, seams, defaults) |
+| `app/` | Go module: `cmd/lunafold`, `cmd/fake-acp-agent`, and in `internal/` the packages `sync`, `data` (big files, not switched on), `agentstate`, `agents/claude`, `runtime` and `contract` (wire types, seams, defaults) |
 | `router/` | The hub: Worker and Durable Object. WebDAV is in `router/src/webdav/`, the web app in `router/web/` |
 | `providers/` | Machine providers: your own server, a local one for tests, and Fly.io, which is being switched off |
 | `machine/`, `deploy/` | The server image, `compose.yaml` and the installer `install.sh` |

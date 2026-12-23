@@ -1,0 +1,197 @@
+package sync
+
+import (
+	"bytes"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/binary"
+	"strconv"
+	"strings"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// What git tracks and which files are in Git LFS, read from git's own files without running git (data.md §2.1).
+
+// gitIndex is what an index tracks, by names relative to its repository under the key of the disk (dataWalk.key).
+type gitIndex struct {
+	files map[string]struct{}
+	// sparse are folders of a sparse index, each with its "/": git tracks everything below them.
+	sparse []string
+}
+
+func (x *gitIndex) tracks(rel string) bool {
+	if _, ok := x.files[rel]; ok {
+		return true
+	}
+	for _, dir := range x.sparse {
+		if strings.HasPrefix(rel, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseGitIndex reads an index of version 2 to 4 with SHA-1 or SHA-256 ids (https://git-scm.com/docs/index-format). It
+// returns nil when the file does not add up to the byte or keeps entries elsewhere: nobody knows then what git tracks.
+func parseGitIndex(b []byte, key func(string) string) *gitIndex {
+	sum1 := func(b []byte) []byte { s := sha1.Sum(b); return s[:] }
+	sum256 := func(b []byte) []byte { s := sha256.Sum256(b); return s[:] }
+	for _, h := range []struct {
+		size int
+		sum  func([]byte) []byte
+	}{{sha1.Size, sum1}, {sha256.Size, sum256}} {
+		n := len(b) - h.size
+		if n < 12 || string(b[:4]) != "DIRC" {
+			return nil
+		}
+		// With index.skipHash git writes zeros: the entries alone have to add up then, as they do below.
+		if bytes.Equal(b[n:], make([]byte, h.size)) || bytes.Equal(b[n:], h.sum(b[:n])) {
+			if x := indexEntries(b[:n], h.size, key); x != nil {
+				return x
+			}
+		}
+	}
+	return nil
+}
+
+// indexEntries reads what is before the checksum of an index whose ids have idSize bytes.
+func indexEntries(b []byte, idSize int, key func(string) string) *gitIndex {
+	version, count := binary.BigEndian.Uint32(b[4:]), binary.BigEndian.Uint32(b[8:])
+	fixed := 40 + idSize + 2 // times, device, inode, mode, ids and size; the object; the flags
+	if version < 2 || version > 4 || int64(count) > int64(len(b)/fixed) {
+		return nil
+	}
+	x := &gitIndex{files: make(map[string]struct{}, count)}
+	off, name, held := 12, "", 0
+	for range count {
+		start := off
+		if off+fixed > len(b) {
+			return nil
+		}
+		mode, flags := binary.BigEndian.Uint32(b[off+24:]), binary.BigEndian.Uint16(b[off+fixed-2:])
+		off += fixed
+		if flags&0x4000 != 0 {
+			if off += 2; version < 3 || off > len(b) {
+				return nil
+			}
+		}
+		front := ""
+		if version == 4 {
+			strip, n := indexVarint(b[off:])
+			if n == 0 || strip > len(name) {
+				return nil
+			}
+			off, front = off+n, name[:len(name)-strip]
+		}
+		end := bytes.IndexByte(b[off:], 0)
+		if end < 0 {
+			return nil
+		}
+		name = front + string(b[off:off+end])
+		off += end + 1
+		if version < 4 {
+			off = start + (off-start+7)/8*8
+		}
+		if off > len(b) || name == "" || int(flags&0xfff) != min(len(name), 0xfff) {
+			return nil
+		}
+		// In version 4 a name can be the one before it and a letter more, so a small file can hold names without end.
+		if held += len(name); len(name) > contract.PathMaxBytes || held > maxIndexBytes {
+			return nil
+		}
+		switch mode & 0o170000 {
+		case 0o100000, 0o120000:
+			x.files[key(name)] = struct{}{}
+		case 0o160000: // a submodule: a repository of its own
+		case 0o040000:
+			if !strings.HasSuffix(name, "/") {
+				return nil
+			}
+			x.sparse = append(x.sparse, key(name))
+		default:
+			return nil
+		}
+	}
+	for off < len(b) {
+		// An extension whose name starts with a small letter changes what the entries mean: "sdir" is the sparse folders
+		// above, "link" a split index, and another one is news to this reader.
+		if off+8 > len(b) || string(b[off:off+4]) != "sdir" && (b[off] < 'A' || b[off] > 'Z') {
+			return nil
+		}
+		off += 8 + int(binary.BigEndian.Uint32(b[off+4:]))
+	}
+	if off != len(b) {
+		return nil
+	}
+	return x
+}
+
+// indexVarint reads the number before a name of version 4 (the encoding of OFS_DELTA offsets) and its length, 0 for none.
+func indexVarint(b []byte) (v, n int) {
+	for i, c := range b[:min(len(b), 5)] {
+		if i > 0 {
+			v++
+		}
+		v = v<<7 | int(c&0x7f)
+		if c&0x80 == 0 {
+			return v, i + 1
+		}
+	}
+	return 0, 0
+}
+
+// lfsLine is a line of a .gitattributes that says something about the attribute filter.
+type lfsLine struct {
+	pattern
+	lfs bool
+}
+
+// parseLFSLines reads the lines about filter in the .gitattributes of folder dir (a key). macros are what the [attr] lines of
+// its repository say about filter; git takes such lines only from the top folder and from info/attributes, where top is set.
+func parseLFSLines(data []byte, dir string, top bool, macros map[string]bool, key func(string) string) []lfsLine {
+	var out []lfsLine
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		glob, attrs := line, ""
+		if q, err := strconv.QuotedPrefix(line); err == nil && line[0] == '"' {
+			glob, _ = strconv.Unquote(q)
+			attrs = line[len(q):]
+		} else if i := strings.IndexAny(line, " \t"); i > 0 {
+			glob, attrs = line[:i], line[i:]
+		}
+		lfs, says := false, false
+		for _, a := range strings.Fields(attrs) {
+			if v, ok := macros[a]; ok {
+				lfs, says = v, true
+			} else if name, value, _ := strings.Cut(strings.TrimLeft(a, "-!"), "="); name == "filter" {
+				lfs, says = a[0] == 'f' && value == "lfs", true
+			}
+		}
+		if name, ok := strings.CutPrefix(glob, "[attr]"); ok {
+			if says && top {
+				macros[name] = lfs
+			}
+			continue
+		}
+		// git lfs track writes a space as [[:space:]]. A pattern with "!" means nothing to git here.
+		glob = strings.ReplaceAll(glob, "[[:space:]]", "[ ]")
+		if p, ok := compilePattern(key(glob), dir); ok && says && !p.negate {
+			out = append(out, lfsLine{p, lfs})
+		}
+	}
+	return out
+}
+
+// lfsSays is what the last line that fits a file says: lfs or not; ok is false when none fits.
+func lfsSays(lines []lfsLine, path string) (lfs, ok bool) {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if lines[i].match(path, false) {
+			return lines[i].lfs, true
+		}
+	}
+	return false, false
+}

@@ -1,0 +1,11 @@
+{
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "path": "train/datasets",
+  "kind": "pack",
+  "op": "move",
+  "base": 3,
+  "manifestId": "bcb1154d0628c4e96ea296dcd022859421a4f023edad809e1bbaffd41631963a",
+  "size": 8,
+  "files": 3,
+  "from": "train/data"
+}

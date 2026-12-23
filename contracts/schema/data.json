@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/data.json",
+  "title": "Lunafold big files: the names of the rule, data sets, their changes and transfers, the data pipe (data.md)",
+  "anyOf": [
+    { "$ref": "#/$defs/DataNames" },
+    { "$ref": "#/$defs/DataSet" },
+    { "$ref": "#/$defs/DataChange" },
+    { "$ref": "#/$defs/DataTransfer" },
+    { "$ref": "#/$defs/DataPipeMessage" },
+    { "$ref": "#/$defs/DataVectors" }
+  ],
+  "$defs": {
+    "DataFolderNames": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9_-]+$" }
+    },
+    "DataNames": {
+      "description": "the names of data.md §2.2, lowercase, compared folded; examples/data/DataNames.json is normative and equals the Go constant",
+      "type": "object",
+      "required": ["inputFolders", "resultFolders", "otherFolders", "weightsExtensions"],
+      "properties": {
+        "inputFolders": { "$ref": "#/$defs/DataFolderNames" },
+        "resultFolders": { "$ref": "#/$defs/DataFolderNames" },
+        "otherFolders": { "$ref": "#/$defs/DataFolderNames", "description": "hold inputs or results" },
+        "weightsExtensions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^\\.[a-z0-9]+$" }
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataKind": { "enum": ["file", "pack"] },
+    "DataSet": {
+      "description": "the record of a data set (data.md §4.1)",
+      "type": "object",
+      "required": ["spaceId", "path", "kind", "version", "manifestId", "size", "files", "origin", "home", "changedAt", "goneIn"],
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "path": { "$ref": "common.json#/$defs/RelPath", "description": "the file, or the pack's folder" },
+        "kind": { "$ref": "#/$defs/DataKind" },
+        "version": { "type": "integer", "minimum": 1 },
+        "manifestId": { "$ref": "common.json#/$defs/Sha256" },
+        "size": { "$ref": "common.json#/$defs/Bytes", "description": "sum of the files" },
+        "files": { "type": "integer", "minimum": 1 },
+        "origin": { "$ref": "common.json#/$defs/DeviceId", "description": "where the data set first appeared" },
+        "home": { "$ref": "common.json#/$defs/DeviceId", "description": "made the current version" },
+        "changedAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "goneIn": { "type": "integer", "minimum": 1, "description": "the last version that a laptop or the origin made: only such a one takes files out of a pack (data.md §4.3)" },
+        "deletedAt": { "$ref": "common.json#/$defs/TimestampMs", "description": "deleted everywhere" },
+        "conflictOf": { "$ref": "state.json#/$defs/ConflictOf" }
+      },
+      "if": { "properties": { "kind": { "const": "file" } } },
+      "then": { "properties": { "files": { "const": 1 } } },
+      "unevaluatedProperties": false
+    },
+    "DataChange": {
+      "description": "what a device says about its copy of a data set (data.md §4.1, §4.2)",
+      "type": "object",
+      "required": ["spaceId", "path", "kind", "op", "base"],
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "kind": { "$ref": "#/$defs/DataKind" },
+        "op": { "enum": ["put", "move", "delete", "drop"] },
+        "base": { "type": "integer", "minimum": 0, "description": "the version the copy was; 0: none" },
+        "manifestId": { "$ref": "common.json#/$defs/Sha256" },
+        "size": { "$ref": "common.json#/$defs/Bytes" },
+        "files": { "type": "integer", "minimum": 1 },
+        "from": { "$ref": "common.json#/$defs/RelPath", "description": "the path before the move" },
+        "conflictOf": { "$ref": "state.json#/$defs/ConflictOf" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "op": { "enum": ["put", "move"] } } },
+          "then": { "required": ["manifestId", "size", "files"] },
+          "else": { "properties": { "manifestId": false, "size": false, "files": false } }
+        },
+        {
+          "if": { "properties": { "op": { "const": "move" } } },
+          "then": { "required": ["from"] },
+          "else": { "properties": { "from": false } }
+        },
+        {
+          "if": { "properties": { "op": { "const": "put" } } },
+          "else": { "properties": { "conflictOf": false } }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "DataTransferId": { "type": "string", "pattern": "^dtr_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
+    "Hex32": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "32 random bytes, or an HMAC-SHA256" },
+    "DataTransfer": {
+      "description": "what both ends of a transfer know beforehand (data.md §6.5); the secret is never logged and never written to disk",
+      "type": "object",
+      "required": ["transferId", "set", "from", "to", "secret"],
+      "properties": {
+        "transferId": { "$ref": "#/$defs/DataTransferId" },
+        "set": { "$ref": "#/$defs/DataSet" },
+        "from": { "$ref": "common.json#/$defs/DeviceId" },
+        "to": { "$ref": "common.json#/$defs/DeviceId" },
+        "secret": { "$ref": "#/$defs/Hex32" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataPipeMessage": {
+      "description": "a message frame of the data pipe (data.md §6.4)",
+      "type": "object",
+      "required": ["type"],
+      "properties": { "type": { "enum": ["hello", "proof", "want", "done", "fail"] } },
+      "oneOf": [
+        {
+          "required": ["v", "transferId", "challenge"],
+          "properties": {
+            "type": { "const": "hello" },
+            "v": { "const": 1 },
+            "transferId": { "$ref": "#/$defs/DataTransferId" },
+            "challenge": { "$ref": "#/$defs/Hex32" }
+          }
+        },
+        {
+          "required": ["mac"],
+          "properties": {
+            "type": { "const": "proof" },
+            "challenge": { "$ref": "#/$defs/Hex32", "description": "from the machine only" },
+            "mac": { "$ref": "#/$defs/Hex32" }
+          }
+        },
+        {
+          "required": ["manifest"],
+          "properties": { "type": { "const": "want" }, "manifest": { "const": true } }
+        },
+        {
+          "required": ["from", "count"],
+          "properties": {
+            "type": { "const": "want" },
+            "from": { "type": "integer", "minimum": 0, "description": "the number of the first piece" },
+            "count": { "type": "integer", "minimum": 1 }
+          }
+        },
+        {
+          "required": ["whole"],
+          "properties": { "type": { "const": "done" }, "whole": { "type": "boolean" } }
+        },
+        {
+          "required": ["code", "message"],
+          "properties": {
+            "type": { "const": "fail" },
+            "code": { "$ref": "common.json#/$defs/ErrorCode" },
+            "message": { "type": "string", "maxLength": 200 }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "DataManifestVector": {
+      "type": "object",
+      "required": ["name", "kind", "text", "manifestId", "size", "files", "pieces"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "kind": { "$ref": "#/$defs/DataKind" },
+        "text": { "type": "string", "pattern": "^lfm1\\n" },
+        "manifestId": { "$ref": "common.json#/$defs/Sha256" },
+        "size": { "$ref": "common.json#/$defs/Bytes" },
+        "files": { "type": "integer", "minimum": 1 },
+        "pieces": { "$ref": "common.json#/$defs/Count" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataProofVector": {
+      "type": "object",
+      "required": ["secret", "transferId", "laptopChallenge", "machineChallenge", "laptopMac", "machineMac"],
+      "properties": {
+        "secret": { "$ref": "#/$defs/Hex32" },
+        "transferId": { "$ref": "#/$defs/DataTransferId" },
+        "laptopChallenge": { "$ref": "#/$defs/Hex32" },
+        "machineChallenge": { "$ref": "#/$defs/Hex32" },
+        "laptopMac": { "$ref": "#/$defs/Hex32" },
+        "machineMac": { "$ref": "#/$defs/Hex32" }
+      },
+      "unevaluatedProperties": false
+    },
+    "DataVectors": {
+      "description": "test vectors of the manifest (data.md §3) and of the pipe's proof (§6.5); examples/data/DataVectors.json is normative",
+      "type": "object",
+      "required": ["manifests", "proofs"],
+      "properties": {
+        "manifests": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/DataManifestVector" } },
+        "proofs": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/DataProofVector" } }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

@@ -110,7 +110,7 @@ integration: docs/integration/decisions-machine.md.
 | Path | Owner, mode | Content |
 |---|---|---|
 | `/data/` | root 0755 | |
-| `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json`, `agent-sign-in.json` (0600: when an agent last signed in here, `{"<agent>": <ms>}`, agents.md §3.10) |
+| `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json`, `agent-sign-in.json` (0600: when an agent last signed in here, `{"<agent>": <ms>}`, agents.md §3.10); for big files `data/`, `data.db` and the socket `data.sock` of the data pipe (data.md §5.1, §6.3; not switched on) |
 | `/data/cache/` | root 0700 | `npm/claude-code/`, `npm/acp/` root's npm caches of the agent software installs, emptied after each install that succeeded (§1.7) |
 | `/data/claude/` | root 0755 | `<version>/`: Claude Code, the pinned version and laptop versions (§1.7; the newest `claudeVersionsKept`, the laptop's and the pinned one kept); `.lock`; readable and executable by `luna` |
 | `/data/acp/` | root 0755 | `<claudeAgentAcpVersion>/`: the ACP adapter (§1.7); `.lock`; readable by `luna` |
@@ -636,6 +636,8 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   the agents' home is right from the machine's first start (D-356).
 - Uninstall prints the commands for the server and runs none there: `lunafold agent logout claude` in the container
   first, then the container's removal and its three volumes.
+- Big files (data.md §6, not switched on): a laptop's data pipe is `ssh` to this host with a key that may only run
+  `docker exec -i <container> lunafold runner data-pipe`. install.sh does not write that key's line yet.
 - Router view: always on (§4). `POST /v1/machine/start|stop` → `409 machine_always_on`; resize → `501 not_supported`;
   `machine.state` = `starting` while the connected runner is setting up, `ready` after, else `offline` (modes.md §8);
   sizes = `[]`. power.md defines the pieces that will stop and start an own machine; nothing uses them yet.

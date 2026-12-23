@@ -65,6 +65,7 @@ export const ID_PREFIXES = {
   agentNamespace: "agt_",
   adminTokenRequest: "atr_",
   pushAddress: "psh_",
+  dataTransfer: "dtr_",
 } as const;
 
 /** Path tokens written into synced agent state instead of machine-specific absolute paths. */
@@ -202,6 +203,17 @@ export const DEFAULTS = {
   stepUpApproveMaxAgeMs: 900000,
   historyMaxVersionsPerPath: 500,
   sessionEventsMaxBytes: 268435456,
+  dataMinBytes: 67108864,
+  dataPackMinFiles: 1000,
+  dataSettleMs: 120000,
+  dataBatchBytes: 67108864,
+  dataBatchPieces: 4096,
+  dataShortLivedMs: 86400000,
+  diskReservePercent: 15,
+  dataPipeOpenMs: 15000,
+  dataPipeIdleMs: 60000,
+  dataPipeFirstFrameMaxBytes: 1024,
+  dataPipeUnprovenMax: 4,
   fileLockDefaultTtlS: 600,
   fileLockMaxTtlS: 3600,
   locksPerPrincipalMax: 500,
@@ -1119,6 +1131,90 @@ export interface RunnerHealth {
 // ---------------------------------------------------------------------------------------------
 
 export * from "./power.ts";
+
+// ---------------------------------------------------------------------------------------------
+// data.json: big files (data.md). Not switched on: no component uses these yet.
+// ---------------------------------------------------------------------------------------------
+
+/** The names of data.md §2.2, compared folded; examples/data/DataNames.json is normative. */
+export interface DataNames {
+  inputFolders: string[];
+  resultFolders: string[];
+  otherFolders: string[];
+  weightsExtensions: string[];
+}
+/** One big file, or the small files of a data folder. */
+export type DataKind = "file" | "pack";
+/** The record of a data set (data.md §4.1). */
+export interface DataSet {
+  spaceId: SpaceId;
+  /** The file, or the pack's folder. */
+  path: RelPath;
+  kind: DataKind;
+  version: number;
+  manifestId: Sha256;
+  size: Bytes;
+  files: number;
+  /** Where the data set first appeared. */
+  origin: DeviceId;
+  /** Made the current version. */
+  home: DeviceId;
+  changedAt: TimestampMs;
+  /** The last version that a laptop or the origin made. Only such a one takes files out of a pack. */
+  goneIn: number;
+  /** Deleted everywhere. */
+  deletedAt?: TimestampMs;
+  /** A conflict copy, which stays on its device until somebody asks for it. */
+  conflictOf?: ConflictOf;
+}
+interface DataChangeBase {
+  spaceId: SpaceId;
+  path: RelPath;
+  kind: DataKind;
+  /** The version the copy was; 0: none. */
+  base: number;
+}
+interface DataVersion {
+  manifestId: Sha256;
+  size: Bytes;
+  files: number;
+}
+/** What a device says about its copy (data.md §4.2). */
+export type DataChange =
+  | (DataChangeBase & DataVersion & { op: "put"; conflictOf?: ConflictOf })
+  | (DataChangeBase & DataVersion & { op: "move"; from: RelPath })
+  | (DataChangeBase & { op: "delete" | "drop" });
+/** `dtr_<ulid>` */
+export type DataTransferId = string;
+/** What both ends of a transfer know beforehand (data.md §6.5). The secret is never logged. */
+export interface DataTransfer {
+  transferId: DataTransferId;
+  set: DataSet;
+  from: DeviceId;
+  to: DeviceId;
+  /** 32 random bytes as hex. */
+  secret: string;
+}
+/** A message frame of the data pipe (data.md §6.4). */
+export type DataPipeMessage =
+  | { type: "hello"; v: 1; transferId: DataTransferId; challenge: string }
+  | { type: "proof"; mac: string; /** From the machine only. */ challenge?: string }
+  | { type: "want"; manifest: true }
+  | { type: "want"; from: number; count: number }
+  | { type: "done"; whole: boolean }
+  | { type: "fail"; code: ErrorCode; message: string };
+/** Test vectors of the manifest (data.md §3) and the proof (§6.5); examples/data/DataVectors.json is normative. */
+export interface DataVectors {
+  manifests: { name: string; kind: DataKind; text: string; manifestId: Sha256; size: Bytes; files: number; pieces: Count }[];
+  proofs: {
+    secret: string;
+    transferId: DataTransferId;
+    laptopChallenge: string;
+    machineChallenge: string;
+    laptopMac: string;
+    machineMac: string;
+  }[];
+}
 
 // ---------------------------------------------------------------------------------------------
 // agents.json

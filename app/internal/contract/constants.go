@@ -70,6 +70,7 @@ const (
 	IDPrefixWrapper            = "wrp_"
 	IDPrefixCeremony           = "cer_"
 	IDPrefixPushAddress        = "psh_"
+	IDPrefixDataTransfer       = "dtr_"
 	// IDPrefixAgentNamespace is followed by the agent kind, not a ULID: agt_claude.
 	IDPrefixAgentNamespace = "agt_"
 )

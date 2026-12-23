@@ -1,0 +1,572 @@
+package sync
+
+import (
+	"context"
+	"errors"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// DataTree is a space's folder as the data layer reads it (data.md §2), by the rules and through the handles of the scan:
+// no link is followed, and nothing is written. One goroutine uses it.
+type DataTree struct {
+	o  DataTreeOptions
+	fs *localFS
+	// dev is the device number of the root, which can change at each start of the computer.
+	dev uint64
+	// disk is how the disk of the root compares names, fold the same with the volumes mounted below it as the last walk found
+	// them (engine.diskFold).
+	disk, fold contract.RuleFold
+	// indexes are the git indexes the last walk asked, by their name on the disk.
+	indexes map[string]readIndex
+	// empty: the last walk found nothing at all in the root.
+	empty bool
+}
+
+// DataTreeOptions say where a space's folder is and how its paths compare.
+type DataTreeOptions struct {
+	Root string
+	// Strict is set on a machine: only trusted symlinks lead to the root (SEC-9).
+	Strict bool
+	// CaseInsensitive is the space's flag.
+	CaseInsensitive bool
+	// OwnRule is a laptop's own copy of a rule file that another writer changed (state.md §10.1): ok false when there is none,
+	// data nil when the laptop had no such file. nil: the files on the disk count, as on a machine. A laptop cannot do without:
+	// a rule file that a machine changed would say what leaves it.
+	OwnRule func(path string) (data []byte, ok bool)
+}
+
+// DataEntry is a data file that a walk found.
+type DataEntry struct {
+	// Path is its space path, below its data folder with the names the disk has, as a pack lists them.
+	Path string
+	// Own is its path as a data set of its own: Path in NFC, "" when the disk does not open the file by that.
+	Own string
+	// Folder is its data folder, "" for none.
+	Folder string
+	Class  contract.DataClass // DataYes or DataNeeded
+	Stat   contract.DataStat
+	// Rule is the rule of state.md §5.1 that its name breaks, so that no manifest can hold it.
+	Rule string
+	// Unknown is set for an entry that is no file to take: nobody can say what is data at or below Path (a folder that cannot be
+	// read, a repository with an index that cannot, a Git LFS pointer whose content is elsewhere).
+	Unknown bool
+}
+
+// OpenDataTree opens the folder of a space. It never makes one.
+func OpenDataTree(o DataTreeOptions) (*DataTree, error) {
+	fs, err := openRoot(o.Root, o.Strict)
+	if err != nil {
+		return nil, err
+	}
+	root, err := fs.lstat("")
+	if err != nil {
+		fs.Close()
+		return nil, err
+	}
+	t := &DataTree{o: o, fs: fs, dev: root.Dev}
+	if detectFold(fs.root) {
+		t.disk = contract.FoldWide
+		if volumeType(fs.root) == "apfs" {
+			t.disk = contract.FoldAPFS
+		}
+	}
+	t.fold = t.disk
+	return t, nil
+}
+
+// Close closes the folder.
+func (t *DataTree) Close() error { return t.fs.Close() }
+
+// Root is the absolute path of the folder, symlinks resolved.
+func (t *DataTree) Root() string { return t.fs.root }
+
+// Identity names the tree (state.md §9): another one after the folder was replaced or restored, and the same one after a
+// restart of the computer.
+func (t *DataTree) Identity() (string, error) { return t.fs.dataTree() }
+
+// Key is the form in which the disk compares a path: two paths with one key are one file.
+func (t *DataTree) Key(p string) string {
+	if p = nfc(p); t.fold == contract.FoldNone {
+		return p
+	}
+	return ignoreKey(p, t.fold)
+}
+
+// Empty reports whether the last walk found nothing at all in the root: then the disk may only not be there (state.md §9).
+func (t *DataTree) Empty() bool { return t.empty }
+
+// Gone reports whether a program removed the file at a space path that was there with the stat was: nothing is there now, or a
+// folder. An error means that nobody can say: the path leads through a link, or the folder is on another file system than
+// the file was, so a disk that is no longer mounted takes nothing with it (data.md §4.3).
+func (t *DataTree) Gone(p string, was contract.DataStat) (bool, error) {
+	st, err := t.fs.lstat(p)
+	var nd *notDirError
+	if err != nil && !errors.As(err, &nd) {
+		return false, err
+	}
+	if st.Kind != kindNone && st.Kind != kindDir {
+		return false, nil
+	}
+	for dir := parentOf(p); ; dir = parentOf(dir) {
+		st, err := t.fs.lstat(dir)
+		switch {
+		case err != nil && !errors.As(err, &nd):
+			return false, err
+		case st.Kind != kindDir:
+			continue
+		case (st.Dev != t.dev) != was.Mounted:
+			return false, errRootMissing
+		}
+		return true, nil
+	}
+}
+
+// Walk calls fn with every data file, in the order of the space's folders. known tells which files are data already.
+func (t *DataTree) Walk(ctx context.Context, known func(path string) bool, fn func(DataEntry) error) error {
+	if t.fs.stale() {
+		return errRootMissing
+	}
+	w := t.walk(ctx, known, fn)
+	err := w.dir(dataDir{opens: true, frame: &frame{fold: t.fold}})
+	t.indexes = w.indexes
+	return err
+}
+
+// walk prepares a walk, which compares names as the disk does now.
+func (t *DataTree) walk(ctx context.Context, known func(path string) bool, fn func(DataEntry) error) *dataWalk {
+	t.fold = t.disk
+	for _, v := range mountsBelow(t.fs.root) {
+		if v.probe != nil {
+			v.fold = v.probe()
+		}
+		if v.fold && v.kind != "apfs" {
+			t.fold = contract.FoldWide
+		} else if v.fold {
+			t.fold = max(t.fold, contract.FoldAPFS)
+		}
+	}
+	w := &dataWalk{t: t, ctx: ctx, known: known, fn: fn, indexes: map[string]readIndex{}, rules: newRules(nil, false)}
+	fold := t.fold
+	if fold == contract.FoldNone && t.o.CaseInsensitive {
+		fold = contract.FoldSpace
+	}
+	w.rules.fold = func() contract.RuleFold { return fold }
+	return w
+}
+
+// dataWalk is one walk of a DataTree.
+type dataWalk struct {
+	t       *DataTree
+	ctx     context.Context
+	known   func(string) bool
+	fn      func(DataEntry) error
+	rules   *rules
+	indexes map[string]readIndex
+}
+
+// dataDir is a folder on the way, and what the folders above it say about it.
+type dataDir struct {
+	name string // on the disk, from the root
+	nfc  string // the same in NFC: the space path
+	// opens: the disk opens the folder by its NFC name too.
+	opens bool
+	frame *frame
+	// ignored: git ignores the folder and all that is in it.
+	ignored bool
+	// folder is the data folder it is in, a space path, whose name on the disk has cut bytes; lost: that path does not open it.
+	folder string
+	cut    int
+	lost   bool
+	repo   *dataRepo
+	lfs    []lfsLine // of its repository, from the top folder down
+}
+
+// dataRepo is a git repository.
+type dataRepo struct {
+	outer *dataRepo // the one its folder is in
+	path  string
+	key   string
+	git   string // its .git on the disk
+	// macros and lfs are what the [attr] lines, and info/attributes, say about filter.
+	macros map[string]bool
+	lfs    []lfsLine
+	told   bool // fn knows that the index cannot be read
+}
+
+// readIndex is an index as it was read; index nil: for certain it was not.
+type readIndex struct {
+	st    localStat
+	fold  contract.RuleFold
+	index *gitIndex
+}
+
+// child is the entry name of folder d, open as fd.
+func (d dataDir) child(fd int, name string, st localStat) dataDir {
+	c := d
+	c.name = joinPath(d.name, name)
+	c.nfc = c.name
+	if n := nfc(name); n != name || d.name != d.nfc {
+		c.nfc = joinPath(d.nfc, n)
+		if n != name {
+			same, err := statAt(fd, n)
+			c.opens = d.opens && err == nil && same.Ino == st.Ino && same.Dev == st.Dev
+		}
+	}
+	return c
+}
+
+// path is its path for a manifest: the space path, below a data folder with the disk's own names.
+func (d dataDir) path() string {
+	if d.folder == "" {
+		return d.nfc
+	}
+	return d.folder + d.name[d.cut:]
+}
+
+const gitattributesName = ".gitattributes"
+
+// dir looks into a folder.
+func (w *dataWalk) dir(d dataDir) error {
+	fd, err := w.t.fs.openDir(d.name, false)
+	var names []string
+	if err == nil {
+		defer unix.Close(fd)
+		names, err = readDirNames(fd)
+	}
+	if err != nil {
+		var up *unsafePathError
+		var nd *notDirError
+		switch {
+		case d.name == "":
+			return err
+		case isNotExist(err), errors.As(err, &up), errors.As(err, &nd):
+			return nil // removed or replaced since its folder was read
+		}
+		return w.fn(DataEntry{Path: d.path(), Unknown: true})
+	}
+	if d.name == "" {
+		w.t.empty = len(names) == 0
+	}
+	d = w.ruled(d, names)
+
+	type kid struct {
+		name, order string
+		st          localStat
+	}
+	kids := make([]kid, 0, len(names))
+	for _, n := range names {
+		st, err := statAt(fd, n)
+		switch {
+		case err != nil:
+		case st.Kind == kindFile:
+			kids = append(kids, kid{n, n, st})
+		case st.Kind == kindDir:
+			kids = append(kids, kid{n, n + "/", st}) // so files come in the byte order of their whole paths
+		}
+	}
+	slices.SortFunc(kids, func(a, b kid) int { return strings.Compare(a.order, b.order) })
+	for _, k := range kids {
+		if err := w.ctx.Err(); err != nil {
+			return err
+		}
+		c := d.child(fd, k.name, k.st)
+		if k.st.Kind == kindDir {
+			err = w.sub(d, c, k.name)
+		} else {
+			err = w.file(fd, d, c, k.name, k.st)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ruled is folder d, which has these names in it, with what its own files say about them: the rule files and .gitattributes.
+func (w *dataWalk) ruled(d dataDir, names []string) dataDir {
+	held := map[string]bool{}
+	for _, n := range names {
+		switch n {
+		case ".git", gitignoreName, lunafoldignoreName, gitattributesName:
+			held[n] = true
+		}
+	}
+	if held[".git"] && !d.ignored {
+		// A project of its own, whatever the folder is called.
+		d.repo = &dataRepo{outer: d.repo, path: d.nfc, key: w.t.Key(d.nfc), git: joinPath(d.name, ".git"), macros: map[string]bool{}}
+		d.folder, d.cut, d.lost, d.lfs = "", 0, false, nil
+	}
+	if held[gitattributesName] && d.repo != nil {
+		if b, err := w.t.fs.readFile(joinPath(d.name, gitattributesName), maxRuleBytes); err == nil {
+			d.lfs = append(slices.Clip(d.lfs), parseLFSLines(b, w.t.Key(d.nfc), d.nfc == d.repo.path, d.repo.macros, w.t.Key)...)
+		}
+	}
+	if held[".git"] && !d.ignored {
+		if b, err := w.t.fs.readFile(d.repo.git+"/info/attributes", maxRuleBytes); err == nil {
+			d.repo.lfs = parseLFSLines(b, d.repo.key, true, d.repo.macros, w.t.Key)
+		}
+	}
+	var gitignore, exclude []byte
+	if !d.ignored {
+		gitignore, exclude = w.rule(d, gitignoreName, held[gitignoreName]), w.rule(d, gitExcludeRel, held[".git"])
+	}
+	d.frame = d.frame.child(gitignore, w.rule(d, lunafoldignoreName, held[lunafoldignoreName]), exclude, d.nfc)
+	return d
+}
+
+// rule reads a rule file of folder d: the laptop's own copy when it has one, else the one the folder holds.
+func (w *dataWalk) rule(d dataDir, name string, held bool) []byte {
+	if own := w.t.o.OwnRule; own != nil {
+		if data, ok := own(joinPath(d.nfc, name)); ok {
+			return data
+		}
+	}
+	if !held {
+		return nil
+	}
+	b, err := w.t.fs.readFile(joinPath(d.name, name), maxRuleBytes)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// sub goes into folder c of d, unless nothing below it can be data.
+func (w *dataWalk) sub(d, c dataDir, name string) error {
+	c, ok := w.into(d, c, name)
+	switch {
+	case !ok:
+		return nil
+	case name != ".git":
+		return w.dir(c)
+	}
+	// Of git's own files only these are ever data: the store of Git LFS, and packs over the limit.
+	lfs, packs := c, c
+	lfs.name, lfs.nfc = c.name+"/lfs/objects", c.nfc+"/lfs/objects"
+	lfs.folder, lfs.cut, lfs.lost = lfs.nfc, len(lfs.name), !lfs.opens
+	packs.name, packs.nfc = c.name+"/objects/pack", c.nfc+"/objects/pack"
+	if err := w.dir(lfs); err != nil {
+		return err
+	}
+	return w.dir(packs)
+}
+
+// into is folder c of d for whoever goes into it; ok is false when nothing below it can be data.
+func (w *dataWalk) into(d, c dataDir, name string) (_ dataDir, ok bool) {
+	dec := w.rules.decide(d.frame, c.nfc, true)
+	ignored := dec.reason == "gitignore"
+	switch {
+	case dec.excluded && !ignored:
+		return c, false
+	case name == ".git":
+		return c, !ignored && !d.ignored
+	case ignored:
+		if !contract.IsDataFolder(name) && (slices.Contains(toolFolders, strings.ToLower(name)) || !w.ignoredAsData(d, c)) {
+			return c, false
+		}
+		// git's lines say nothing more in there: every file counts as ignored.
+		c.ignored = true
+		c.frame = &frame{fold: d.frame.fold, lunafold: d.frame.lunafold, lunafoldKey: d.frame.lunafoldKey, lunafoldDiff: d.frame.lunafoldDiff}
+	}
+	if c.folder == "" && contract.IsDataFolder(name) {
+		c.folder, c.cut, c.lost = c.nfc, len(c.name), !c.opens
+	}
+	return c, true
+}
+
+// toolFolders are folders that tools fill. One that git ignores is no data, also in a data folder that git does not ignore
+// (packages/models/dist).
+var toolFolders = []string{"bin", "build", "coverage", "dist", "env", "obj", "out", "target"}
+
+// ignoredAsData reports whether git ignores folder c for the data folder it is in: by a line in there, or one that names it
+// (data/*, data/raw/). A line such as logs/ is about every folder of that name.
+func (w *dataWalk) ignoredAsData(d, c dataDir) bool {
+	if d.folder == "" {
+		return false
+	}
+	elsewhere := joinPath(parentOf(d.folder), "?") + strings.TrimPrefix(c.nfc, d.folder)
+	return w.rules.decide(d.frame, elsewhere, true).reason != "gitignore"
+}
+
+// file tells fn about file c of folder d, open as fd, when it is data.
+func (w *dataWalk) file(fd int, d, c dataDir, name string, st localStat) error {
+	e := DataEntry{Path: c.path(), Folder: d.folder}
+	if c.opens {
+		e.Own = c.nfc
+	}
+	lfs := w.isLFS(d, c)
+	known := w.known(e.Path) || e.Own != e.Path && w.known(e.Own)
+	if d.folder == "" && !lfs && !known && contract.IsSmallDataFile(name, st.Size) {
+		return nil // no row makes it data: most files end here
+	}
+	f := w.judge(d, c, st.Size, lfs, known)
+	_, class := contract.DataRule(f)
+	if f.Git == contract.DataGitUnsure && !d.repo.told {
+		d.repo.told = true
+		if err := w.fn(DataEntry{Path: d.repo.path, Unknown: true}); err != nil {
+			return err
+		}
+	}
+	if class != contract.DataYes && class != contract.DataNeeded {
+		return nil
+	}
+	if f.Git == contract.DataGitLFS && w.isPointer(c.name, st.Size) {
+		return w.fn(DataEntry{Path: e.Path, Unknown: true})
+	}
+	at, err := dataFileAt(fd, name, w.t.dev)
+	if err != nil || at.kind != kindFile {
+		return nil // removed or replaced a moment ago
+	}
+	e.Stat, e.Class, e.Rule = at.stat, class, dataPathRule(e.Path)
+	if e.Rule == "" && (d.lost || d.folder == "" && !c.opens) {
+		e.Rule = "nfc"
+	}
+	return w.fn(e)
+}
+
+// isLFS reports whether .gitattributes gives file c of folder d to Git LFS.
+func (w *dataWalk) isLFS(d, c dataDir) bool {
+	if d.repo == nil || len(d.lfs)+len(d.repo.lfs) == 0 {
+		return false
+	}
+	key := w.t.Key(c.nfc)
+	lfs, ok := lfsSays(d.repo.lfs, key)
+	if !ok {
+		lfs, _ = lfsSays(d.lfs, key)
+	}
+	return lfs
+}
+
+// judge finds out what the rule asks about file c of folder d; Git only where it counts.
+func (w *dataWalk) judge(d, c dataDir, size int64, lfs, known bool) contract.DataFacts {
+	dec := w.rules.decide(d.frame, c.nfc, false)
+	ignored := d.ignored || dec.reason == "gitignore"
+	f := contract.DataFacts{Path: c.path(), Size: size, Excluded: dec.excluded && dec.reason != "gitignore", Ignored: ignored,
+		InDataFolder: d.folder != "", Known: known}
+	// What git tracks can take a file out of the data, and make data of one that git does not ignore. It never makes data of
+	// an ignored file that would stay here: every writer can change the index and .gitattributes (state.md §10.1).
+	if row, class := contract.DataRule(f); row > 3 && (class == contract.DataYes || lfs && !ignored) {
+		f.Git = w.git(d.repo, w.t.Key(c.nfc), lfs)
+	}
+	return f
+}
+
+// dataPathRule is pathRule for a path that need not be NFC.
+func dataPathRule(p string) string {
+	if len(p) > contract.PathMaxBytes {
+		return "pathMaxBytes"
+	}
+	for seg := range strings.SplitSeq(p, "/") {
+		if len(seg) > contract.SegmentMaxBytes {
+			return "segmentMaxBytes"
+		}
+	}
+	return pathRule(nfc(p))
+}
+
+// isPointer reports whether a Git LFS file is only the pointer that git keeps for it
+// (https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md): its content is not on this device.
+func (w *dataWalk) isPointer(name string, size int64) bool {
+	if size >= 1024 {
+		return false
+	}
+	b, err := w.t.fs.readFile(name, 1024)
+	return err == nil && (strings.HasPrefix(string(b), "version https://git-lfs.github.com/spec/") ||
+		strings.HasPrefix(string(b), "version https://hawser.github.com/spec/"))
+}
+
+// git is how git knows the file with this key in repository r. A file that a repository around r tracks stays git's as well.
+func (w *dataWalk) git(r *dataRepo, key string, lfs bool) contract.DataGit {
+	for at := r; at != nil; at = at.outer {
+		x := w.index(at)
+		switch {
+		case x == nil && at == r:
+			return contract.DataGitUnsure
+		case x == nil || !x.tracks(strings.TrimPrefix(strings.TrimPrefix(key, at.key), "/")):
+		case lfs && at == r:
+			return contract.DataGitLFS
+		default:
+			return contract.DataGitTracked
+		}
+	}
+	return contract.DataGitUntracked
+}
+
+// maxIndexBytes bounds the index files that are read: about two million files.
+const maxIndexBytes = 256 << 20
+
+// index reads what a repository tracks, once for each change of the file; nil: it cannot be read for certain.
+func (w *dataWalk) index(r *dataRepo) *gitIndex {
+	dir, ok := w.gitDir(r)
+	if !ok {
+		return nil
+	}
+	name := dir + "/index"
+	if x, ok := w.indexes[name]; ok {
+		return x.index
+	}
+	st, err := w.t.fs.lstat(name)
+	x := readIndex{st: st, fold: w.t.fold}
+	switch old, ok := w.t.indexes[name]; {
+	case err != nil:
+	case st.Kind == kindNone:
+		// git makes the index with the first file it tracks. An index that is missing beside objects is on its way or lost.
+		if w.noObjects(dir) {
+			x.index = &gitIndex{}
+		}
+	case ok && old.fold == w.t.fold && old.st.sameFile(st):
+		x = old
+	default:
+		if b, err := w.t.fs.readFile(name, maxIndexBytes); err == nil {
+			x.index = parseGitIndex(b, w.t.Key)
+		}
+	}
+	w.indexes[name] = x
+	return x.index
+}
+
+// gitDir is where a repository keeps its index, on the disk: .git, or for a worktree or a submodule the folder that the file
+// .git names. That one is followed only inside the space.
+func (w *dataWalk) gitDir(r *dataRepo) (string, bool) {
+	st, err := w.t.fs.lstat(r.git)
+	if err != nil || st.Kind == kindDir {
+		return r.git, err == nil
+	}
+	b, err := w.t.fs.readFile(r.git, 4096)
+	to, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+	if err != nil || !ok {
+		return "", false
+	}
+	if filepath.IsAbs(to) {
+		to, ok = strings.CutPrefix(path.Clean(to), w.t.fs.root+"/")
+	} else {
+		to = path.Join(parentOf(r.git), to)
+	}
+	return to, ok && to != "." && validRel(to) == nil
+}
+
+// noObjects reports whether a git folder is one that git init just made.
+func (w *dataWalk) noObjects(dir string) bool {
+	for _, sub := range []struct {
+		name string
+		want int
+	}{{"/objects", 2}, {"/objects/info", 0}, {"/objects/pack", 0}} {
+		fd, err := w.t.fs.openDir(dir+sub.name, false)
+		if err != nil {
+			return false
+		}
+		names, err := readDirNames(fd)
+		unix.Close(fd)
+		if err != nil || len(names) != sub.want {
+			return false
+		}
+	}
+	return true
+}

@@ -55,6 +55,12 @@ var registry = map[string]func() any{
 	"power/PowerErrors":     ctor[PowerErrors](),
 	"power/StartKeyRequest": ctor[StartKeyRequest](),
 	"power/StartKeyStatus":  ctor[StartKeyStatus](),
+	"data/DataNames":        ctor[DataNames](),
+	"data/DataSet":          ctor[DataSet](),
+	"data/DataChange":       ctor[DataChange](),
+	"data/DataTransfer":     ctor[DataTransfer](),
+	"data/DataPipeMessage":  ctor[DataPipeMessage](),
+	"data/DataVectors":      ctor[DataVectors](),
 
 	"agents/AgentAuthStatus":     ctor[AgentAuthStatus](),
 	"agents/ToolingManifest":     ctor[ToolingManifest](),

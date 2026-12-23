@@ -1,0 +1,14 @@
+{
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "path": "train/data",
+  "kind": "pack",
+  "version": 4,
+  "manifestId": "bcb1154d0628c4e96ea296dcd022859421a4f023edad809e1bbaffd41631963a",
+  "size": 8,
+  "files": 3,
+  "origin": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "home": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "changedAt": 1797431405000,
+  "goneIn": 4,
+  "deletedAt": 1797431405000
+}

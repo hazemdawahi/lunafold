@@ -23,6 +23,8 @@ Secret formats (all random bytes from a CSPRNG: `crypto.getRandomValues` in TS, 
 |---|---|---|
 | device, admin, bootstrap tokens; setup, enrollment codes; web session cookie value | prefix (`lfd_`, `lfa_`, `lfb_`, `lfs_`, `lfe_`; cookie: none) + 43 characters base64url without padding (32 bytes) | 256 bits |
 | app password | `lfp-` + 7 groups of 4 characters from `0123456789abcdefghjkmnpqrstvwxyz` (Crockford base32, lowercase) joined by `-`, e.g. `lfp-7k2m-9xq4-…` | 140 bits |
+| data pipe key (data.md §6.1; not switched on) | an Ed25519 SSH key without a passphrase, one for each own machine, in the laptop's files (0600); the router never sees it | 128 bits |
+| secret of a data transfer (data.md §6.5; not switched on) | 64 lowercase hex digits (32 bytes), for one transfer, in memory only | 256 bits |
 
 App password normalization before hashing: drop a leading `lfp-` (case-insensitive), lowercase, remove every
 character that is not `[a-z0-9]`, map `i`/`l` → `1` and `o` → `0`; the result must be 28 characters of the alphabet, else

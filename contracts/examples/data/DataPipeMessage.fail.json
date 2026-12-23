@@ -1,0 +1,5 @@
+{
+  "type": "fail",
+  "code": "insufficient_storage",
+  "message": "the disk has no room for this version"
+}

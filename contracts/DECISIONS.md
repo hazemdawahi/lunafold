@@ -2514,6 +2514,190 @@ agents, which nothing starts yet; the engine, the agent state and the router fol
   opencode.ai/docs/agents; OpenCode 2.6.6 `core/src/tool/plugin/subagent.ts`, `cross-session.ts`;
   geminicli.com/docs/core/subagents; run.
 
+## 51. Big files: the data layer and the data pipe (2026-12-21)
+
+Inputs: the size limit of today's file sync (`maxFileBytes`), what its path through the router costs a file of many
+gigabytes, and trials of this day on macOS 27 (OpenSSH 10.3) and in the machine image under Docker's default rights,
+named below where a decision rests on one. The contract is data.md. Nothing of it is switched on: only tests call the
+code until the router keeps records of data sets. The numbers D-486 and D-487 stay free, since §37 uses them for two
+design rules.
+
+- **D-480 Big files are data, beside the index.** A file that data.md §2 calls data has a version of its own, moves in
+  pieces by any path that works, and never becomes an entry of the index. Why: the router's path costs one Worker
+  request and two Durable Object calls for each piece going up, keeps every replaced version for `historyRetentionDays`,
+  and runs in the one loop of the space, so a big upload holds back its pulls and the flush of a handoff; over
+  `maxFileBytes` a file does not sync at all. Cost: a second set of rules, records and a trash, no history of big files
+  in the router, and no download of one from the web page. Source: state.md §2.2, §7.2; app/internal/sync/engine.go
+  `step`, scan.go `walk`; router/src/worker/api.ts.
+- **D-481 Lunafold decides what is data, and enters a folder git ignores only when a name says data.** Ten rows, the
+  first that fits, on facts a device reads from its own disk; no setting, no question. An ignored folder is entered for
+  its own data name, or when git ignores it for the data folder it is in (`data/*`, `data/raw/`, a line in
+  `data/.gitignore`), and never when it is called as build output or an environment is. Why: ignored folders hold
+  virtual environments and build output beside datasets. `env/` in GitHub's template for Python has packages with
+  folders called `datasets` and `models` inside, and half a virtual environment of a Mac in the same folder on a Linux
+  machine breaks it. A walk into `target/` or `env/` at every look costs more than it finds. But common templates ignore
+  what is in `data/` and not the folder, and DVC writes each folder that it tracks into `data/.gitignore`. Cost: a
+  checkpoint in an ignored folder with another name (`exp3/`) stays where it is, as today. Source:
+  https://github.com/github/gitignore/blob/main/Python.gitignore,
+  https://github.com/scikit-learn/scikit-learn/tree/main/sklearn/datasets,
+  https://github.com/pytorch/vision/tree/main/torchvision, https://github.com/karpathy/nanoGPT/blob/master/.gitignore
+  (ignores `*.bin` and `*.pt`, not its `data/`), https://github.com/drivendataorg/cookiecutter-data-science,
+  https://doc.dvc.org/start/data-management/data-versioning; data.md §2.
+- **D-482 Git always sees what it tracks, and nothing that steers a program is data.** A tracked file is ordinary, and
+  only one that is over `maxFileBytes` or in Git LFS is data; a session waits for the first kind. An index the device
+  cannot read for certain makes the whole repository ordinary. Secrets, protected paths, rule files and `CLAUDE.md` are
+  never data, on the side that sends and on the side that receives. Why: a tracked file that is missing reads as
+  deleted, and an agent could commit that. A `.lunafoldignore` that a machine puts into a data folder would else change
+  what a laptop uploads, with no review (state.md §10.1). The device reads the index itself: git runs the program that a
+  repository's `core.fsmonitor` names. Neither the index nor a pointer makes a file data: one that git ignores is data by
+  its folder or its name, never because the index lists it or `.gitattributes` gives it `filter=lfs`, and a Git LFS
+  pointer is never taken for its file. Both files come from every writer without a review, so an agent on a machine could
+  list a private file of the laptop there and have it sent; and a pointer that passes for the content would replace the
+  content on every device. Cost: a reader of git's index and of `.gitattributes`; a file that git ignores and tracks all
+  the same, neither weights nor in a data folder, stays where it is, as today. Source:
+  https://git-scm.com/docs/index-format; https://git-scm.com/docs/git-config (`core.fsmonitor`);
+  https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md; state.md §10.1, §10.3, §10.4.
+- **D-483 A pack holds small files only, and moves on with those that are settled.** Above `dataPackMinFiles` the small
+  files of a data folder are one data set, but for those that have one of their own already; a big file always has its
+  own. A new version takes the files that settled and leaves the others for the next one, but in a folder with an input
+  name it waits for all. Why: a dataset of a million images must not be a million records (Free allows
+  `doRowsWrittenPerDay`), and a results folder with thousands of log lines and 300 GB of checkpoints must not move as one
+  thing, or its newest checkpoint waits for all of them. A training keeps one log open for a week, and would else keep
+  the other thousand files on the machine; a training that starts on half a dataset runs without a sign. Cost: a dataset
+  in many big parts is many data sets, so placing them together is a rule of its own (D-490); a version of a results
+  folder can lack the file that is being written. Source: data.md §2.3, §2.4, §5.4.
+- **D-484 A manifest names a version, without the times.** One text lists the files and the hash of each piece, so a
+  receiver needs nothing else to check every byte, from any path. Its id leaves the modification times out. Why: a
+  dataset that was downloaded on two devices has the same bytes and other times, and must not move again; a `touch` is
+  not a new version, as an ETag is not one (state.md §2.3). A path in it is relative, so a rename keeps the id. Names
+  are not made NFC: a program finds a dataset's files by the names in its lists. Cost: a text of 73 bytes for each piece
+  and a line for each file: about 700 KB for one file of 40 GB, about 130 MB for a million small ones. Source: data.md
+  §3.
+- **D-485 Only a laptop deletes a big file for everyone.** On a machine a delete removes the machine's own copy and no
+  other, also of what was made there. A move, and a small file that goes from a pack, count for everyone from a laptop
+  or the origin. The record says which version was the last that could do so (`goneIn`), and a receiver refuses a pack
+  that leaves files out without it. A change made on an older version loses nothing: its device takes the current version,
+  keeps its own file beside it, and says what is new after that. A change is said until it is answered, and what comes
+  after a delete that the others' copies outlive goes on from the version that was there. Why: sessions and trainings on
+  a machine clear folders with no question, and the only copy that a person keeps may be the laptop's. A receiver cannot
+  see by itself who left a file out, since it may have missed a version in between. With a lost answer, or after `rm -rf
+  runs` at the start of the second training, a device would meet its own older version as a conflict, and the new
+  checkpoint would be put aside for it. Cost: a field in each record; a checkpoint that a training clears stays on the
+  laptop until somebody removes it; two names of a file that a machine moved without being its origin stay for a while
+  (its bytes are stored once where the disk has clones). Source: data.md §4.
+- **D-488 A device keeps every copy a second time, without its bytes.** What it settled or placed is also in a folder of
+  Lunafold's, as a clone, else as a hard link. Why: a program that deletes or replaces a file gives no warning, so the
+  version can only wait in a trash if it was kept before. A sender reads the kept bytes, so a checkpoint that is written
+  again every half hour does not stop an upload of two hours. A clone of 2 GiB took 17 ms and no room (APFS). But a clone
+  takes the whole size once a program writes over the file in place, and then the program meets a full disk: seen with a
+  file of 110 MiB on a disk with 88 MiB free. So a file in place has a clone only while its size is free above the
+  reserve. Each device has a part of its own in the folder: a drive can go from one computer to another, and one of them
+  would take the other's trash for bytes that nobody names. Tried on macOS 27: `lseek(2)` with `SEEK_DATA` finds no data
+  in a file that is kept compressed (apps from the App Store are), so a hole counts only when `SEEK_HOLE` names it too.
+  Cost: a second name for each file, which a pack of a million files pays once in minutes of background work. On a file
+  system without clones (ext4) a rewrite in place loses the version before, as it does today. A file that is bigger than
+  the room left has no copy at all, so what a program does to it is final on this device, as it is today. Source:
+  clonefile(2); https://man7.org/linux/man-pages/man2/ioctl_ficlone.2.html; data.md §5.1, §5.2.
+- **D-489 A piece counts once it is on disk.** Pieces are written in order outside the space, forced to disk in batches
+  of `dataBatchBytes`, and counted after that; the next try, on any path, goes on at the first piece not counted. A
+  piece of zeros is a hole and never asked for. After a restart, or when the drive was away, the counted pieces of the
+  one half file are read once more. Two versions on their way never share a partial file: a copy of a checkpoint under a
+  second name is common, and the first one to end would move the other's half file to the whole ones. Why a batch and not
+  each file: a flush of the drive took 36 ms on a busy Mac, ten hours for a million small files. Why the second reading:
+  many drives answer a flush before the bytes are safe. Cost: at most one batch is fetched again after a crash, and what
+  came of the half file is read again after a restart. Source: https://www.sqlite.org/howtocorrupt.html (3.1); state.md
+  §5.4 (D-323); data.md §5.3.
+- **D-490 A version appears whole, or not at all.** It is checked and complete before the first rename; a pack whose
+  folder is new comes in one rename, and data sets that belong together are placed together. A file that a program
+  changed here is never replaced: it becomes a conflict copy. Lunafold writes what it is about to do into its records
+  first, so its own removals are never taken for a delete and a crash ends in the same state. Everything that can stop it
+  is asked and prepared before that, also whether each folder can be written and no file is locked: so there is nothing to
+  take back when a version is refused. Why: a training that finds half of a dataset runs without a sign; Hugging Face's
+  client stopped returning a partial snapshot for that reason. A step that stops halfway leaves a folder between two
+  versions, and no look can say what is new in it. Cost: room for the old and the new version at once. Source:
+  https://huggingface.co/docs/huggingface_hub/guides/manage-cache; state.md §5.4, §8.1, §9; data.md §5.4.
+- **D-491 Writing data never takes the last `diskReservePercent` of a disk.** One ledger for each file system: a version
+  is promised all its missing bytes before the first is asked for, and loses the promise when it brought nothing for
+  `dataShortLivedMs`. The same share of a disk's files stays free where their number is fixed. A record that says more
+  than the disk can hold is refused before its manifest is asked for. Why: checks of one file at a time add up past any
+  limit, and a full disk stops the agent, git and the system. A version that never comes would else hold the room of all
+  others for good, and a manifest is as long as its sender likes. No space is reserved on the disk itself: a batch looks
+  at the free space again, and holes stay holes. Cost: a version that fits only into the reserve waits; one that comes
+  back after a day can find its room taken. Source: https://docs.syncthing.net/users/config.html (`minDiskFree`);
+  https://man7.org/linux/man-pages/man8/mke2fs.8.html (`-i`); data.md §5.5.
+- **D-492 The trash keeps 30 days and never crowds a disk.** It follows `historyRetentionDays`. Of versions that lived
+  less than a day only the newest waits, so an hourly checkpoint costs one copy more, and the file from before the first
+  rewrite stays. That holds between versions of one maker, and only for files that are themselves less than a day old: a
+  version by a machine never erases what a person made this morning, and a file of last month that goes from a busy pack
+  waits its full time. What a machine made and replaced gives way at `machineSpaceMaxPercent`; below the reserve half
+  downloads go before the rest, since they can come again. The trash has a clock of its own that no jump of the system's
+  can push by more than a day. A manifest that nothing names goes at once: a pack of a million files has one of 130 MB
+  for each version. Why: a training that clears its checkpoints expects the room back, and a person who deleted a dataset
+  expects it to be there tomorrow. Cost: on a full disk an old version can go before its 30 days; after a week with the
+  computer off, versions wait up to six days longer. Source: state.md §7.2; data.md §5.6.
+- **D-493 Who uses a file is read as the agent's user.** Why: the runner is root in the container but has no
+  `CAP_SYS_PTRACE`, which Docker does not give by default. Tried in the machine image: `/proc/<pid>/cwd` and the targets
+  of `/proc/<pid>/fd` of a process of `luna` answered "permission denied" to root, and answered in full to a thread of
+  the same process after `setfsuid(1000)`. A check that takes a refusal for "nobody" would replace files under a running
+  training. A program that is not dumpable refuses its own user as well: `ssh-agent` of `luna` refused `luna`, and its
+  `/proc/<pid>/status` belonged to root. It does not count, or one `ssh-agent` would stop every new version until the
+  container restarts. A file that is mapped counts too, since loaders of weights map a file and close it. On a Mac that
+  takes a flavor of `proc_pidinfo` that is in Apple's source and not in the SDK's header; with the public one a look took
+  5.8 s for 850 processes, and with this one 0.6 s. Cost: a thread that is given up after each look; about half a second
+  on a busy Mac, asked only when a file is about to settle or to be replaced. Source:
+  https://man7.org/linux/man-pages/man5/proc_pid_cwd.5.html; https://man7.org/linux/man-pages/man5/proc_pid_maps.5.html;
+  https://man7.org/linux/man-pages/man5/proc_pid.5.html; https://docs.docker.com/engine/containers/run/ (default
+  capabilities); data.md §5.7.
+- **D-494 The straight path is SSH with a key that can do one thing.** A laptop has a key of its own for each own
+  machine, and the host lets it run `lunafold runner data-pipe` in the container and nothing else. Why SSH: it is the
+  one way from a laptop to a machine that works today, encrypted and with a known host key, and nothing has to listen on
+  the network. Why its own key: an agent runs on that host, and the owner's keys must not be used while nobody is there.
+  Tried: with `restrict,command=` the client's own command was ignored, a terminal and a forwarding were refused, and 32
+  MiB of random bytes came through `docker exec -i` unchanged. A transfer that nobody waits for has an `ssh` of its own,
+  which a Mac starts with `taskpolicy -b`: a push of 40 GB fills a home upload for hours, and calls stop working. macOS
+  slows down only sockets that are opened in the background state; the socket of such an `ssh` was marked `BG` in
+  `nettop`. Cost: a key file on the laptop, a line on the host, no straight path between two laptops or two machines; a
+  second `ssh` for a machine, less speed on a busy Mac, and nothing of it on Linux. Source:
+  https://man.openbsd.org/sshd.8 (`restrict`, `command=`); setpriority(2) and taskpolicy(8) on macOS; data.md §6.1, §6.2.
+- **D-495 `ssh` reads one config file, Lunafold's.** The command is `ssh -F <file> data`. Why not options on the command
+  line: `IdentityFile` lines add up. Tried: with `-i <key> -o IdentitiesOnly=yes` and a config that has the host, ssh
+  still offered the owner's key named there, ran the program of its `Match exec` and sent its `RemoteCommand`. With the
+  file none of it happens, and a refused key ends in "Permission denied" at once. The file asks for AES first. Tried on an
+  M4 Pro with OpenSSH 10.3: for each GiB, ChaCha20-Poly1305 took 2.2 s of processor time and AES-128-GCM 0.6 s. Cost: a
+  host that is reached only through the owner's `ProxyJump` has no straight path; a small server without AES in its
+  processor is slower than with ChaCha20. Source: https://man.openbsd.org/ssh_config.5 (`IdentityFile`, `Ciphers`);
+  https://man.openbsd.org/ssh.1 (`-F`); data.md §6.2.
+- **D-496 The machine proves itself before it learns anything, and before it is believed.** The laptop's first message
+  holds a transfer's id and a challenge; the machine answers with an HMAC of both sides' challenges under the transfer's
+  secret, then the laptop does. Until then a frame is small, a machine holds few such connections and logs nothing of
+  them, and the laptop takes no word but "no such transfer" and "another version". Why: a container that was made anew,
+  or another Lunafold on the host, answers at the same address with the same host key. With a bigger frame, 40
+  connections of somebody who has the key and no secret took 492 MB of the runner's memory. Cost: one round trip for each
+  transfer; a fifth connection at the same moment is closed, and its laptop comes again. Source: data.md §6.5.
+- **D-497 The receiver asks for pieces by their number, and only forward.** It knows from the manifest and its own disk
+  what is missing, and asks for at most two batches ahead; the sender only answers, and gives each piece once on a
+  connection. Why: resuming, skipping what is here and giving way to another transfer are then one rule on one side, and
+  the same receiver serves any other path. A receiver that asked again and again for one piece got 800 MB of a file of 4
+  MB. Cost: a slow link still brings up to two batches after a stop. Source: data.md §6.4, §6.6.
+- **D-498 A device takes and gives only what its own rules call data.** Each path of a version is held against data.md
+  §2.1 as if the file were on this disk, on the side that sends and on the side that takes, and one that the rules keep
+  here refuses the version (`kept_local`, as in the file sync). Why: tried without it, a program on a machine got a file
+  of the laptop that git ignores. It took the line out of the machine's `.gitignore` and made a big file with that name;
+  on the laptop the private file made way for it as a conflict copy, whose new name no line covers, and the file sync
+  sent it. In the same way a machine could put programs into `node_modules/` or `.venv/`, where no diff shows them. Names
+  in git's stores are only those that git gives, and what is there stays: another pack under the name of one that is
+  there breaks the repository. Cost: the rule files on the way to each path are read once for each version, and a name
+  that two devices treat differently stays on one of them until their rules agree. Source: state.md §8.1 (D-113), §10.2,
+  §12; https://docs.python.org/3/library/site.html (`.pth`); data.md §3.
+- **D-499 The records are no proof that bytes are here.** They say which version was put at a path. Whoever says "whole",
+  puts a file back or skips a piece looks for the bytes: kept, or in place as they were left. And the records hold only
+  for the tree they are about, which is named by its folder and its volume. Why: where the kept copy is a link, a program
+  that writes into the file changes both, and a container that was made anew has its records and none of its files. A
+  laptop that freed its own copy on such a word lost the last one. macOS gives a disk another number at each start, so a
+  tree known by that number would be another one after each restart: a change made just before it would come back as a
+  conflict, and a delete would be forgotten. Cost: a stat for each file that did not change; until a look has seen a new
+  tree, nothing comes to it. Source: getattrlist(2) on macOS (`ATTR_VOL_UUID`); state.md §9; data.md §4.3, §5.3.
+
 ## 53. Stopping and starting an own machine (2026-12-21, 2026-12-22)
 
 Inputs: the public pages that power.md §9 lists, read on both days; the published tools aws 2.34.21, gcloud 596.0.1,
