@@ -782,7 +782,10 @@ func TestUsageAndModeUpdates(t *testing.T) {
 	if !keys["usage"] || !keys["mode"] {
 		t.Fatalf("keys %v", keys)
 	}
-	h.waitState(sidA, contract.HolderIdle)
+	h.waitFor("the state that the turn ends with", func([]contract.Message) bool { // the one before the prompt was idle, too
+		st := h.states(sidA)
+		return len(st) > 0 && st[len(st)-1].State == contract.HolderIdle && st[len(st)-1].Snapshot != nil && !st[len(st)-1].Snapshot.Usage.IsZero()
+	})
 	st := h.states(sidA)
 	snap := st[len(st)-1].Snapshot
 	u, ok := snap.Usage.Get()

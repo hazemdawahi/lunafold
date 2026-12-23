@@ -379,7 +379,8 @@ func (h *harness) summary() string {
 	return string(b)
 }
 
-// advanceUntil moves the fake clock in steps until cond holds; it fails after max fake time.
+// advanceUntil moves the fake clock in steps until cond holds; it fails after max fake time. There it stops the clock and
+// waits in real time: a step takes about 2 ms, which is not enough for a slow machine to do all that was due.
 func (h *harness) advanceUntil(what string, step, max time.Duration, cond func() bool) time.Duration {
 	h.t.Helper()
 	start := h.clk.Now()
@@ -392,10 +393,17 @@ func (h *harness) advanceUntil(what string, step, max time.Duration, cond func()
 			time.Sleep(100 * time.Microsecond)
 		}
 		if h.clk.Now().Sub(start) >= max || time.Now().After(realEnd) {
-			h.t.Fatalf("%s: not reached after %v fake; sent: %s", what, h.clk.Now().Sub(start), h.summary())
+			break
 		}
 		h.clk.Advance(step)
 	}
+	for end := time.Now().Add(waitMax); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if cond() {
+			return h.clk.Now().Sub(start)
+		}
+	}
+	h.t.Fatalf("%s: not reached after %v fake; sent: %s", what, h.clk.Now().Sub(start), h.summary())
+	return 0
 }
 
 // advanceWithin moves the fake clock in steps until cond holds, which must happen from `from` to
