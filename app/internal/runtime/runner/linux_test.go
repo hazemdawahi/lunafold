@@ -154,25 +154,33 @@ func TestRunnerKeepsItsTreesOnTheVolume(t *testing.T) {
 }
 
 // Run as root in a Linux container: HOME, the config dir and the space roots belong to luna
-// (uid/gid 1000); the parents the runner creates and the existing parent stay root's.
+// (uid/gid 1000), also one that was only a parent at an earlier start; the parents the runner
+// creates and the existing parent stay root's.
 func TestMirrorDirsBelongToLuna(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root: run the test binary in a Linux container")
 	}
 	root := t.TempDir()
-	l := computeLayout(contract.PathModeMirror, &contract.PathProfile{Home: "/Users/sam", Spaces: map[string]string{"spc_1": "/Users/sam/p"}},
-		[]contract.Space{{SpaceID: "spc_1", DavName: "p"}}, machineBase())
-	if err := makeDirs(l, root, os.Lchown); err != nil {
-		t.Fatal(err)
-	}
-	for d, uid := range map[string]uint32{"Users": 0, "Users/sam": LunaUID, "Users/sam/.claude": LunaUID, "Users/sam/p": LunaUID} {
-		st, err := os.Stat(filepath.Join(root, d))
-		if err != nil {
+	for _, start := range []struct {
+		home, space string
+		want        map[string]uint32
+	}{
+		{lunaHome, "/Users/sam/dev/app", map[string]uint32{"home": 0, "home/luna": LunaUID, "Users": 0, "Users/sam": 0, "Users/sam/dev": 0, "Users/sam/dev/app": LunaUID}},
+		{"/Users/sam", "/Users/sam/dev", map[string]uint32{"home": 0, "Users": 0, "Users/sam": LunaUID, "Users/sam/.claude": LunaUID, "Users/sam/dev": LunaUID}},
+	} {
+		l := computeLayout(contract.PathModeMirror, &contract.PathProfile{Home: start.home, Spaces: map[string]string{"spc_1": start.space}},
+			[]contract.Space{{SpaceID: "spc_1", DavName: "p"}}, machineBase())
+		if err := makeDirs(l, root, os.Lchown); err != nil {
 			t.Fatal(err)
 		}
-		sys := st.Sys().(*syscall.Stat_t)
-		if sys.Uid != uid || sys.Gid != uid {
-			t.Fatalf("%s owned by %d:%d", d, sys.Uid, sys.Gid)
+		for d, uid := range start.want {
+			st, err := os.Stat(filepath.Join(root, d))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sys := st.Sys().(*syscall.Stat_t); sys.Uid != uid || sys.Gid != uid {
+				t.Errorf("home %s, space %s: %s owned by %d:%d", start.home, start.space, d, sys.Uid, sys.Gid)
+			}
 		}
 	}
 	st, _ := os.Stat(root)

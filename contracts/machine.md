@@ -99,7 +99,8 @@ integration: docs/integration/decisions-machine.md.
 - `/.fly` (Fly's machine API socket `/.fly/api`, created by Fly's init): at start, when it exists, the runner sets it to
   root:root 0700, so `luna` cannot call the machine API (verified against an emulated socket only).
 - Writable for `luna`: `/home/luna`, the space roots and mirror directories the runner creates for it (owned by `luna`,
-  0755), `<LUNAFOLD_DATA>/npm-global`, `/private/tmp` (created with mode 1777 for `CLAUDE_CODE_TMPDIR=/private/tmp` in
+  0755; one that was only a parent before, and root's, is given to `luna` once it is a space root or the agents' home),
+  `<LUNAFOLD_DATA>/npm-global`, `/private/tmp` (created with mode 1777 for `CLAUDE_CODE_TMPDIR=/private/tmp` in
   mirror mode, agents.md §2.2). `/work` and `/Users` are created in the image root:root 0755, so an agent cannot replace
   a space root below them (sec-device F1). On Fly `/Users`, `/work` and `/home/luna` are the volume's directories of
   §1.3, with the same owners and modes, and `/data/trees` above them is root 0700.

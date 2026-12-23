@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
@@ -215,9 +216,11 @@ func mkdirOwned(root, dir string, lunas map[string]bool, chown func(string, int,
 			if chown != nil && st.Mode()&os.ModeSymlink != 0 {
 				return fmt.Errorf("runner: %s is a symlink", rel)
 			}
-			continue
-		}
-		if err := os.Mkdir(p, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+			// The last one can be root's: it was only on the way to another folder so far (~/dev, when ~/dev/app was the space).
+			if sys, ok := st.Sys().(*syscall.Stat_t); rel != filepath.Clean(dir) || !ok || sys.Uid != 0 {
+				continue
+			}
+		} else if err := os.Mkdir(p, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("runner: creating a mirror path: %w", err)
 		}
 		if chown != nil && lunas[rel] {
