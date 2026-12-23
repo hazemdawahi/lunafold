@@ -1956,6 +1956,7 @@ an Apple M4 Pro.
   come from the local runtime and from Node, not from a real Durable Object. Source: state.md §7.4, §7.5; config.md §9;
   router/src/control/maintenance.ts `gcStep`, `checkpoints`; router/src/control/files/log.ts `liveRefs`;
   router/src/control/files/tree.ts `all`; docs/research/cloudflare.md (rows read a day, subrequests, memory).
+
 ## 39. Claude's own sign-in on a server (2026-12-21)
 
 Inputs: the owner's rule that a server uses his own Claude plan through Claude Code's own sign-in, of which nothing
@@ -3122,6 +3123,91 @@ seen here: a real server at any provider, and a computer that really wakes.
   install; a computer whose clock is wrong refuses good orders. Source: power.md §5.3, §6, §8.3; systemd NEWS 256
   and 257, "Inhibitor Locks", systemd.unit; EC2 "eventual consistency"; Go `time`, "Monotonic Clocks"; Azure "States
   and billing".
+
+## 64. Setup without questions, part 1 (2026-12-23)
+
+Inputs: this repository's code; wrangler 4.175.0 as npm has it, read and never signed in with; npm 10's code;
+Cloudflare's API pages, read on 2026-12-23. `init` uses the sign-in, the account, the hub rule and the clean PATH. It
+still asks for the folder and the server as before: the parts of D-638 to D-640 are there and nothing calls them yet.
+Not seen here: a sign-in at Cloudflare itself, and how few permissions setup could do with.
+
+- **D-635 Setup signs in to Cloudflare for itself, and ends that sign-in.** Each run gives wrangler a new folder of its
+  own in `~/.lunafold` as `HOME` and `XDG_CONFIG_HOME`, where the login is one file, opens the link itself and asks for
+  wrangler's own list of permissions without `billing:write`. On every way out, a signal too, it runs `wrangler logout`
+  and deletes the folder, whatever the answer. A wrangler that still waits for the Allow ends with setup, also when
+  setup was killed. The login of the owner's own wrangler is never read, moved or ended, and setup asks nothing about
+  it. Why: a new person cannot know whether to stay signed in; a login of before could belong to another account, was
+  moved into another store by setup's setting, and one Enter could end it; a login that lives for minutes is worth less
+  to a thief than one that stays. The folder is in `~/.lunafold`, since a workspace never holds that one and one setup
+  at a time works in it; the temporary folder can lie in the linked folder, and two home folders can share it. Cost: one
+  Allow in Cloudflare's page for each run that needs the account, also when the owner's wrangler is signed in; for those
+  minutes a file that every program of this user can read, as it could the key of wrangler's encrypted store; without a
+  network Cloudflare does not hear of the end, and the deleted file is all that ends it; a run that is killed after the
+  Allow leaves the file until the next run or an uninstall. wrangler waits 120 s for the browser and 300 s for a code,
+  and setup can only start again. **Deviation:** D-80 (wrangler's keyring, and a question at the end). Source: config.md
+  §4; wrangler 4.175.0 `wrangler-dist/cli.js` (login, logout, the place of its file);
+  https://developers.cloudflare.com/workers/wrangler/commands/general/.
+- **D-636 Setup picks the Cloudflare account and says which.** `--account-id`, this computer's record, the only one, the
+  one named after the sign-in's email, the first: in this order (config.md §7). Why: most sign-ins open one account, and
+  who was invited into a company's wants his own; a list of ids is a question that few can answer. A pick by the last
+  two can be wrong, so setup then looks for a hub in every account of the sign-in before it makes one, and `--recover`
+  takes a hub by itself only when no other is in sight and it lies in the owner's own account: a wrong pick would sign
+  every device of somebody else's hub out. Cost: someone with several accounts, none named after his email, gets the
+  first one, and has to read the line and run setup again before the hub is made: after that it stays where it is; with
+  several accounts more requests, and a hub that a colleague made in a shared one stops a first setup until its owner
+  says `--new` or names an account. Source: config.md §7; `wrangler whoami --json`.
+- **D-637 A hub is known by its variables, and setup never takes one over or makes a second one by itself.** A Worker is
+  a hub only when its `LUNAFOLD_ORIGIN` is an `https://` address. Setup reads all Workers of the account before it makes
+  anything, and stops at a hub that this computer's record does not know: `--recover` takes it back, `--new` makes
+  another one. It is this computer's own only with the storage that the record names. New names are drawn
+  (`lunafold-<rand6>`), and what is no hub is never touched. A recorded hub that is not in the account any more is a stop
+  as well, and `uninstall` names only a hub that this computer uploaded or took back, with its account. Three plain
+  variables tell another computer what it met: `LUNAFOLD_WORKSPACE`, `LUNAFOLD_MADE_ON`, `LUNAFOLD_INSTALL_SHA256`; and
+  `LUNAFOLD_MACHINE_IMAGE` is there without a server too. Why: every hub was called `lunafold`, so a second computer met
+  the first one's by its name and asked whether to take it over, and a yes signed every device out; a name cannot tell a
+  hub from a Worker of the owner's, nor one hub from another, since `--worker-name` lets two computers choose the same,
+  while the storage's name is drawn; two hubs made by accident are two workspaces that never meet, and so is a new hub
+  under a daemon that still syncs with the old one. Cost: one request for each Worker of the account at the first setup;
+  who may see the account's Workers can read the name of the workspace and of one computer; a hub of before shows its
+  address instead until its next deploy, and counts as made on the computer that deploys it then; a hub that got another
+  storage by hand counts as gone where it does not take this computer's token either. Cloudflare marks the route that
+  reads the settings as deprecated and names no end; the pinned wrangler uses it at each deploy. **Deviation:** D-353,
+  where setup asked for the bucket when Cloudflare does not say: it stops now. Source: config.md §4, §7;
+  setup/src/io/cloudflare-api.ts;
+  https://developers.cloudflare.com/api/resources/workers/subresources/beta/subresources/workers/methods/list/ and
+  https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/script_and_version_settings/methods/get/.
+- **D-638 The folder to link is found: the one that holds the projects where the owner used an agent.** The rule and the
+  folders that are never linked are in config.md §7, "The linked folder". Why: the folder a command is typed in is often
+  one project of many, or the home folder, and a workspace should hold them all; the home folder holds keys and
+  sign-ins, and every device would get them. Cost: a folder that was found can be the wrong one, so the line names it,
+  says why and how to take another; projects outside it do not sync; two used projects in one folder make that folder
+  the workspace, also when the owner thought of one of them only. Source: config.md §7; state.md §10; D-190.
+- **D-639 A folder that setup finds by itself stays inside the free storage.** Over `setupFolderMaxBytes` setup links one
+  project of it and says why, and stops when that is too big as well. A folder that the owner names is linked at any
+  size. Why: the router never refuses a computer's upload (files-api.md §3.3), so a big folder that nobody chose would
+  start a bill; versions and conversations need the rest of R2's free 10 GB. That holds for `~/my-workspace` too: an
+  install before can have filled it. Cost: an owner with a big folder of projects gets one of them until he names the
+  folder. Sizes count before anything is packed or found twice, so setup can be too careful. Source: files-api.md
+  §3.3; https://developers.cloudflare.com/r2/pricing/.
+- **D-640 `lunafold first-look` tells setup what this computer knows.** One internal command of the Go program answers
+  with the agents, the folders and a folder's size as JSON (architecture.md §4.2), writes nothing and ends within
+  `setupLookMs`. Why: the agents' profiles, the rules of what syncs and the refused disks are in that program, and a
+  second copy in setup would soon say something else. A session file is data that a server or a tool may have written:
+  so only the folder a session was started in is taken from it, and only when it is a real folder of this user below the
+  home folder. Cost: setup needs the program before it can say anything about folders, so that download comes first; on
+  a slow disk or in a very big home folder the answer is not complete, and says so, and a disk that does not answer
+  gives none; the question whether an agent is signed in can go on for `agentProbeTimeoutMs` after setup has its answer,
+  since an agent that is stopped while it renews its sign-in can lose it. Source: architecture.md §4.2;
+  agent-profiles.md; config.md §9.
+- **D-641 One way out for all that setup starts, and no program of a project.** What a run opens ends in one place, after
+  the last step, a stop and a signal alike: its programs with their children, its sign-in, its temporary folders, its
+  lock. The same goes for a terminal that is gone, for an output that nobody reads any more and for an error of setup's
+  own that nothing caught. Only `kill -9` and a power cut skip it, and the next run cleans up. The daemon's `PATH`, and
+  the one in which setup looks for programs, has no `node_modules/.bin`, nothing of npx or npm and no folder inside the
+  linked one (config.md §7). Why: `npx` puts `node_modules/.bin` of the current folder and of every folder above it
+  first in the `PATH`, so a repository that someone else wrote could give setup its own `git`, and the daemon its own
+  `claude` for as long as it runs. Cost: a program that the owner has only in a project is not found. Source: config.md
+  §7; npm's `@npmcli/run-script/lib/set-path.js`; https://docs.npmjs.com/cli/v11/commands/npx.
 
 ## 88. Folder trust: nothing of a folder hides from its list (2026-12-23)
 

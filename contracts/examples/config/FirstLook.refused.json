@@ -1,0 +1,8 @@
+{
+  "complete": false,
+  "agents": [
+    { "kind": "claude", "name": "Claude Code", "command": "claude", "version": "2.1.300", "state": "too_old", "minVersion": "2.1.327" }
+  ],
+  "folders": [{ "path": "/Users/sam/my-workspace", "why": "new", "projects": 0, "lastProject": null }],
+  "refused": { "path": "/Users/sam", "why": "home" }
+}

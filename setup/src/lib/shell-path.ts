@@ -1,7 +1,9 @@
-// The `lunafold` command on PATH: setup adds one marked line to the profile of the owner's login shell, as common
-// installers do, and uninstall removes the line it added.
+// Setup's lines in the owner's shell profile, each with a mark of its own at its end: the `lunafold` command on PATH,
+// as common installers do it, and on Linux without a systemd user manager the start of the background program.
+// Uninstall takes them out again.
 import { join, resolve } from "node:path";
-import type { Fs } from "../io/types.ts";
+import type { Os } from "../contract.ts";
+import type { Fs, Io } from "../io/types.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -10,6 +12,10 @@ export const PATH_MARKER = "# added by lunafold setup";
 /** The line for sh, bash and zsh, as the owner adds it by hand. */
 export const PATH_EXPORT = 'export PATH="$HOME/.lunafold/bin:$PATH"';
 export const PATH_LINE = `${PATH_EXPORT} ${PATH_MARKER}`;
+/** Ends the line that starts the background program (config.md §7). */
+export const START_MARKER = "# lunafold daemon start (added by lunafold setup)";
+/** bash reads `~/.bashrc` for `ssh host command`, scp and rsync too: only an interactive shell runs it, without a word. */
+export const START_LINE = `case $- in *i*) [ -x "$HOME/.lunafold/bin/lunafold" ] && "$HOME/.lunafold/bin/lunafold" daemon start --quiet >/dev/null 2>&1;; esac ${START_MARKER}`;
 const BASH_PROFILES = [".bash_profile", ".bash_login", ".profile"];
 
 /** Whether `dir` is an entry of PATH. */
@@ -17,7 +23,12 @@ export const onPath = (pathVar: string | undefined, dir: string): boolean =>
   (pathVar ?? "").split(":").some((p) => p.replace(/\/+$/, "") === dir);
 
 /** zsh reads its startup files from `$ZDOTDIR` when set (a relative one from HOME, where a login shell starts). */
-const zprofile = (home: string, env: Env): string => join(env.ZDOTDIR ? resolve(home, env.ZDOTDIR) : home, ".zprofile");
+const zsh = (home: string, env: Env, file: ".zprofile" | ".zshrc"): string => join(env.ZDOTDIR ? resolve(home, env.ZDOTDIR) : home, file);
+const shell = (env: Env): string | undefined => env.SHELL?.split("/").pop();
+
+/** What every shell in a terminal reads, or null for a shell setup does not write. */
+export const terminalProfile = (home: string, env: Env): string | null =>
+  shell(env) === "zsh" ? zsh(home, env, ".zshrc") : shell(env) === "bash" ? join(home, ".bashrc") : null;
 
 /**
  * The profile of the login shell (`$SHELL`), or null for a shell setup does not write (fish, …). macOS terminals
@@ -27,11 +38,12 @@ const zprofile = (home: string, env: Env): string => join(env.ZDOTDIR ? resolve(
  *   `~/.zprofile` too.
  * - bash: the first of `~/.bash_profile`, `~/.bash_login`, `~/.profile` that exists, which is the one a login bash
  *   reads (a new `~/.bash_profile` would hide the other two); else a new `~/.bash_profile`.
+ * Linux' terminals open shells that are no login shells: there it is what every shell in a terminal reads.
  */
-export async function loginProfile(fs: Fs, home: string, env: Env): Promise<string | null> {
-  const name = env.SHELL?.split("/").pop();
-  if (name === "zsh") return zprofile(home, env);
-  if (name !== "bash") return null;
+export async function loginProfile(fs: Fs, home: string, env: Env, os: Os = "darwin"): Promise<string | null> {
+  if (os === "linux") return terminalProfile(home, env);
+  if (shell(env) === "zsh") return zsh(home, env, ".zprofile");
+  if (shell(env) !== "bash") return null;
   for (const f of BASH_PROFILES) {
     if ((await fs.stat(join(home, f)))?.isFile === true) return join(home, f);
   }
@@ -40,11 +52,16 @@ export async function loginProfile(fs: Fs, home: string, env: Env): Promise<stri
 
 /** Every profile setup may have written (loginProfile), for uninstall. */
 export const profiles = (home: string, env: Env): string[] => [
-  ...new Set([zprofile(home, env), join(home, ".zprofile"), ...BASH_PROFILES.map((f) => join(home, f))]),
+  ...new Set([zsh(home, env, ".zprofile"), join(home, ".zprofile"), ...BASH_PROFILES.map((f) => join(home, f))]),
+];
+/** The same for terminalProfile. */
+export const terminalProfiles = (home: string, env: Env): string[] => [
+  ...new Set([zsh(home, env, ".zshrc"), join(home, ".zshrc"), join(home, ".bashrc")]),
 ];
 
-/** A path as the owner knows it: `~/…` under HOME. */
-export const tilde = (home: string, path: string): string => (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
+/** A path as the owner knows it: `~/…` under HOME, on one line. To be shown, not to be opened. */
+export const tilde = (home: string, path: string): string =>
+  (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path).replace(/[\r\n\u2028\u2029]+/g, " ");
 
 /**
  * A line, not a comment, that sets PATH (`PATH=…`, `export PATH=…`, zsh's `path+=(…)`) with ~/.lunafold/bin in it:
@@ -57,15 +74,16 @@ export const hasPathLine = (text: string): boolean =>
 export const pathLineCommentedOut = (text: string): boolean =>
   text.split("\n").some((l) => l.trimStart().startsWith("#") && l.trimEnd().endsWith(PATH_MARKER) && l.includes("/.lunafold/bin"));
 
-/** The profile with setup's line at the end. */
-export const withPathLine = (text: string | null): string =>
-  `${text ?? ""}${text && !text.endsWith("\n") ? "\n" : ""}${PATH_LINE}\n`;
+/** The profile with one of setup's lines at the end. */
+export const withLine = (text: string | null, line: string): string =>
+  `${text ?? ""}${text && !text.endsWith("\n") ? "\n" : ""}${line}\n`;
+export const withPathLine = (text: string | null): string => withLine(text, PATH_LINE);
 
-/** The profile without setup's marked lines; the owner's own lines stay. */
-export const withoutPathLine = (text: string): string =>
+/** The profile without setup's lines that end in `marker`; the owner's own lines stay. */
+export const withoutLine = (text: string, marker: string): string =>
   text
     .split("\n")
-    .filter((l) => !l.trimEnd().endsWith(PATH_MARKER))
+    .filter((l) => !l.trimEnd().endsWith(marker))
     .join("\n");
 
 /**
@@ -84,3 +102,35 @@ export const readProfile = async (fs: Fs, path: string): Promise<string | null> 
   const bytes = await fs.readBytes(path);
   return bytes === null ? null : Buffer.from(bytes).toString("latin1");
 };
+
+/**
+ * Takes setup's line that ends in `marker` out of `files` and says so; `made` is the record of the one it added. A
+ * profile setup cannot read or write only gets a hint: what comes after must still happen. True when it took one.
+ */
+export async function takeLineOut(
+  io: Pick<Io, "fs" | "out" | "sys">,
+  { marker, name, files, made }: { marker: string; name: string; files: readonly string[]; made: { profile: string; created: boolean } | undefined },
+): Promise<boolean> {
+  let took = false;
+  for (const profile of new Set([...(made ? [made.profile] : []), ...files])) {
+    const shown = tilde(io.sys.home, profile);
+    try {
+      const text = await readProfile(io.fs, profile);
+      if (text === null) continue;
+      const rest = withoutLine(text, marker);
+      if (rest === text) continue;
+      // A profile setup created holds nothing else: an empty ~/.bash_profile would hide ~/.profile from a login bash.
+      if (rest.trim() === "" && made?.created === true && made.profile === profile) {
+        await io.fs.remove(profile);
+        io.out.success(`Removed ${shown}, which setup had created for its ${name}.`);
+      } else {
+        await writeProfile(io.fs, profile, rest);
+        io.out.success(`Removed the ${name} setup added to ${shown}.`);
+      }
+      took = true;
+    } catch (e) {
+      io.out.warn(`${(e as Error).message}\nRemove the line ending in "${marker}" from ${shown} by hand.`);
+    }
+  }
+  return took;
+}

@@ -1,129 +1,387 @@
-// Step 2c: the Worker name and the router host: `<worker>.<subdomain>.workers.dev`, or a custom domain (D-47).
+// The hub in the account (config.md §7; D-637): which Workers are hubs, what setup does when it meets one, the names of a
+// new hub, and its address: `<worker>.<subdomain>.workers.dev`, or a custom domain (D-47).
+import { HAS } from "../commands.ts";
 import { DASHBOARD, DEFAULT_WORKER_NAME } from "../constants.ts";
-import { type Ctx, persist } from "../context.ts";
-import { SetupError } from "../errors.ts";
-import { rand6, validateHost, validateSubdomain, validateWorkerName } from "../lib/names.ts";
+import { DEFAULTS } from "../contract.ts";
+import { type Ctx, persist, routerUrl } from "../context.ts";
+import { ApiError, SetupError } from "../errors.ts";
+import { bucketOf, CF } from "../io/cloudflare-api.ts";
+import type { AccountWorker, CloudflareAccount, WorkerSettings } from "../io/types.ts";
+import { rand4, rand6 } from "../lib/names.ts";
 import { withRetry } from "../lib/retry.ts";
-import { cloudflareFor, need } from "./common.ts";
+import { platformOf } from "../platform/index.ts";
+import { hasHub } from "../state.ts";
+import { oneLine } from "../ui/look.ts";
+import { ask, cloudflareFor, guarded } from "./cloudflare.ts";
+import { need } from "./common.ts";
 
-async function chooseWorkerName(ctx: Ctx): Promise<string> {
-  const { io, opts } = ctx;
-  const cf = cloudflareFor(ctx);
-  const accountId = need(ctx.state.cloudflare, "Cloudflare account").accountId;
-  const exists = (n: string) => withRetry(io.clock, () => cf.workerExists(accountId, n));
-  if (opts.recover) {
-    const name =
-      opts.workerName ??
-      (await io.prompt.text("Worker name of your Lunafold router", { default: DEFAULT_WORKER_NAME, validate: validateWorkerName }));
-    if (!(await exists(name))) {
-      throw new SetupError("worker_not_found", `No Worker named "${name}" in this account.`, "Check the name, or run init without --recover.");
-    }
-    return name;
-  }
-  let name = opts.workerName ?? DEFAULT_WORKER_NAME;
-  for (;;) {
-    if (!(await exists(name))) return name;
-    io.out.warn(`A Worker named "${name}" already exists in this Cloudflare account.`);
-    const choice = await io.prompt.select(
-      "What should setup do?",
-      [
-        { value: "rename", label: "Use another name for the Lunafold router" },
-        { value: "recover", label: "It is my Lunafold router: take it over with this Mac (recovery revokes its devices)" },
-        { value: "stop", label: "Stop" },
-      ],
-      "rename",
-    );
-    if (choice === "stop") throw new SetupError("aborted", "Stopped at your request.");
-    if (choice === "recover") {
-      opts.recover = true;
-      return name;
-    }
-    name = await io.prompt.text("Worker name", { default: `lunafold-${rand6(io.random.bytes)}`, validate: validateWorkerName });
-  }
+// ---- a hub that somebody made ---------------------------------------------------------------------------------------
+
+interface Hub extends AccountWorker {
+  account: CloudflareAccount;
+  settings: WorkerSettings;
+  /** Its address, `https://...`. */
+  origin: string;
 }
 
-async function chooseDomain(ctx: Ctx): Promise<string | null> {
-  const { io, opts, state } = ctx;
-  if (opts.domain !== undefined) return opts.domain;
-  if (state.router !== undefined) return state.router.customDomain ? state.router.host : null;
-  const custom = await io.prompt.confirm(
-    opts.recover
-      ? "Is your Lunafold router on a custom domain of yours? (No: its address ends in workers.dev. Passkeys work at that address alone.)"
-      : "Serve Lunafold on a custom domain of yours instead of workers.dev? (Recommended when a WebDAV app gets blocked by Cloudflare's browser check.)",
-    false,
+/** What a look found: the hubs, and the names of the Workers of which Cloudflare says nothing. */
+interface Seen {
+  hubs: Hub[];
+  silent: string[];
+}
+
+/** A name that setup gave: `lunafold`, and `lunafold-<rand6>`. */
+const OUR_NAME = new RegExp(`^${DEFAULT_WORKER_NAME}(-[a-z0-9]{6})?$`);
+
+/** The address in a hub's settings. A Worker with none, or with something else there, is no hub. */
+const ADDRESS = /^https:\/\/[a-z\d](?:[a-z\d.-]*[a-z\d])?$/i;
+
+/**
+ * The hubs of the account that setup took, whatever their names. Where that account was a guess, the others that this
+ * sign-in opens are looked at too: `--recover` reads all their Workers, `init` those with a name that setup gives.
+ */
+async function lookForHubs(ctx: Ctx): Promise<Seen> {
+  const { io, opts, session, state } = ctx;
+  const cf = cloudflareFor(ctx);
+  const seen: Seen = { hubs: [], silent: [] };
+  const look = async (account: CloudflareAccount, all: boolean): Promise<void> => {
+    const there = await withRetry(io.clock, () => cf.listWorkers(account.id));
+    const workers = all ? there : there.filter((w) => OUR_NAME.test(w.name));
+    const atOnce = DEFAULTS.setupWorkersAtOnce;
+    for (let i = 0; i < workers.length; i += atOnce) {
+      const some = workers.slice(i, i + atOnce);
+      const settings = await Promise.all(some.map((w) => withRetry(io.clock, () => cf.workerSettings(account.id, w.name))));
+      for (const [n, w] of some.entries()) {
+        const its = settings[n] ?? null;
+        const origin = its?.vars.LUNAFOLD_ORIGIN ?? "";
+        if (its === null) seen.silent.push(w.name);
+        else if (ADDRESS.test(origin)) seen.hubs.push({ ...w, account, settings: its, origin });
+      }
+    }
+  };
+  const { accountId, accountName } = need(state.cloudflare, "Cloudflare account");
+  await look({ id: accountId, name: accountName }, true);
+  for (const other of session.cloudflareGuess?.others ?? []) {
+    try {
+      await look(other, opts.recover);
+    } catch (e) {
+      // Nobody who may not look into an account has a hub there. A login that ran out is another matter.
+      if (!(e instanceof ApiError) || e.retryable || e.status === 401) throw e;
+    }
+  }
+  return seen;
+}
+
+const DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const DAY_OF_YEAR = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+/** "Dec 12"; with its year when that is another one. */
+const day = (at: number, now: number): string =>
+  (new Date(at).getFullYear() === new Date(now).getFullYear() ? DAY : DAY_OF_YEAR).format(at);
+
+/** What a hub is called and who made it: whoever may write the account's Workers writes these texts. */
+const told = (hub: Hub, name: "LUNAFOLD_WORKSPACE" | "LUNAFOLD_MADE_ON"): string => oneLine(hub.settings.vars[name] ?? "");
+
+/** A hub from before the two variables is called by its address. */
+const nameOf = (hub: Hub): string => told(hub, "LUNAFOLD_WORKSPACE") || hub.origin;
+
+/** "dev, made on MacBook-Pro on Dec 12"; with its account where the sign-in opens several. */
+function described({ io, session }: Ctx, hub: Hub): string {
+  const madeOn = told(hub, "LUNAFOLD_MADE_ON");
+  const made = `${madeOn ? ` on ${madeOn}` : ""}${hub.createdAt === null ? "" : ` on ${day(hub.createdAt, io.clock.now())}`}`;
+  const where = session.cloudflareGuess === undefined ? "" : `, in ${hub.account.name}`;
+  return `${nameOf(hub)}${made === "" ? "" : `, made${made}`}${where}`;
+}
+
+/** The word after `join`: the name, or the address where a shell would read more than a name in it. */
+function joinWord(hub: Hub): string {
+  const name = told(hub, "LUNAFOLD_WORKSPACE");
+  if (name === "" || /^-|["$\\!]/.test(name)) return hub.origin.replace(/^https:\/\//, "");
+  return /^[\w.-]+$/.test(name) ? name : `"${name}"`;
+}
+
+/** A stop: setup neither takes a hub over nor makes a second one by itself. */
+function hubsThere(ctx: Ctx, hubs: Hub[]): SetupError {
+  const [first] = hubs as [Hub, ...Hub[]];
+  const one = hubs.length === 1;
+  const guessed = ctx.session.cloudflareGuess !== undefined;
+  const list = hubs.map((h) => described(ctx, h));
+  const all = one ? list[0] : `${list.slice(0, -1).join(", ")}, and ${list.at(-1)}`;
+  const madeOn = one ? told(first, "LUNAFOLD_MADE_ON") || "Its computer" : "A computer";
+  const back = `\`npx lunafold --recover${one && guessed ? ` --account-id ${first.account.id}` : ""}\``;
+  const again =
+    madeOn === ctx.state.deviceName
+      ? `Made on ${platformOf(ctx.io).thisComputer}? ${back} goes on with it. Every device then signs in again.`
+      : `${madeOn} is gone? ${back} takes ${one ? "the" : "its"} hub back. Every device then signs in again.`;
+  return new SetupError(
+    "hub_exists",
+    `${guessed ? "Your Cloudflare accounts have" : "This Cloudflare account has"} ${one ? "a hub" : `${hubs.length} hubs`} already: ${all}.`,
+    HAS.join
+      ? `add this computer to ${one ? "it" : "one"}: \`npx lunafold join ${joinWord(first)}\`\n${again}\nA second, separate hub: \`npx lunafold init --new\``
+      : `set up a second, separate hub: \`npx lunafold init --new\`\n${again}`,
   );
-  if (!custom) return null;
-  return (await io.prompt.text("Host name (for example files.example.com)", { validate: validateHost })).toLowerCase();
 }
 
-async function workersDevSubdomain(ctx: Ctx, accountId: string): Promise<string> {
-  const { io } = ctx;
-  const cf = cloudflareFor(ctx);
-  const existing = await withRetry(io.clock, () => cf.getWorkersSubdomain(accountId));
-  if (existing !== null) return existing;
-  io.out.info("This Cloudflare account has no workers.dev subdomain yet; it is shared by all your Workers.");
-  const suggestion =
-    (ctx.state.cloudflare?.accountName ?? "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 40) || `lunafold-${rand6(io.random.bytes)}`;
-  for (;;) {
-    const name = await io.prompt.text("workers.dev subdomain (https://<name>.workers.dev)", {
-      default: validateSubdomain(suggestion) === null ? suggestion : `lunafold-${rand6(io.random.bytes)}`,
-      validate: validateSubdomain,
-    });
-    if (!(await withRetry(io.clock, () => cf.subdomainAvailable(accountId, name)))) {
-      io.out.warn(`${name}.workers.dev is taken; choose another name.`);
-      continue;
-    }
-    await withRetry(io.clock, () => cf.createWorkersSubdomain(accountId, name));
-    io.out.success(`Registered ${name}.workers.dev.`);
-    return name;
+const nobodySays = (name: string): SetupError =>
+  new SetupError(
+    "hub_unknown",
+    `Cloudflare did not say what ${name} in your account is.`,
+    "run the same command again, or `npx lunafold init --new` for a second hub.",
+    { why: "it may be a hub, and setup never makes a second one by itself." },
+  );
+
+export const nameTaken = (name: string): SetupError =>
+  new SetupError("worker_name_taken", `Your Cloudflare account has something else named ${name}.`, "choose another name, or leave --worker-name out.", {
+    why: "setup never touches what it did not make.",
+  });
+
+/**
+ * The hub that `--recover` takes back: the one that was named, else the only one. In an account that was a guess that is
+ * not enough: a hub in it can be somebody else's, and a recovery signs every device of it out.
+ */
+function hubToRecover(ctx: Ctx, seen: Seen): Hub {
+  const { opts, session, state } = ctx;
+  const guess = session.cloudflareGuess;
+  const { accountId, accountName } = need(state.cloudflare, "Cloudflare account");
+  const account = guess === undefined ? accountName : "your Cloudflare accounts";
+  // A recovery that was cut goes on with the hub that it had found.
+  const named = opts.workerName ?? (state.router?.recovering ? state.router.workerName : undefined);
+  const hubs = named === undefined ? seen.hubs : seen.hubs.filter((h) => h.name === named);
+  const [hub] = hubs;
+  if (hub === undefined) {
+    const maybe = seen.silent.find((name) => (named === undefined ? OUR_NAME.test(name) : name === named));
+    if (maybe !== undefined) throw nobodySays(maybe);
+    if (named === undefined) throw new SetupError("hub_not_found", `There is no hub in ${account}.`, "make one: `npx lunafold init`");
+    throw new SetupError("hub_not_found", `There is no hub named ${named} in ${account}.`, "leave --worker-name out: setup then looks for it.");
   }
+  const one = hubs.length === 1;
+  if (guess !== undefined && !(one && guess.own && hub.account.id === accountId)) {
+    const lines = hubs.map((h) => {
+      const which = hubs.filter((other) => other.account.id === h.account.id).length > 1 ? ` --worker-name ${h.name}` : "";
+      return `${described(ctx, h)}:\n\`npx lunafold --recover --account-id ${h.account.id}${which}\``;
+    });
+    throw new SetupError(
+      "hub_ambiguous",
+      `Setup found ${one ? "a hub" : `${hubs.length} hubs`} in your Cloudflare accounts, and cannot tell if ${one ? "it is" : "one is"} yours.`,
+      [one ? "if it is, take it back." : "take back the one that is.", ...lines].join("\n"),
+    );
+  }
+  if (!one) {
+    const list = hubs.map((h) => `${nameOf(h)} (${h.name})`);
+    throw new SetupError(
+      "hub_ambiguous",
+      `${account} has ${hubs.length} hubs: ${list.slice(0, -1).join(", ")} and ${list.at(-1)}.`,
+      `say which one: \`npx lunafold --recover --worker-name ${hub.name}\``,
+    );
+  }
+  return hub;
 }
 
+/** What the record knows of the hub from before, and of all that hung on it. The folder and this computer's name stay. */
+function forgetHub({ state }: Ctx): void {
+  for (const part of ["bucket", "router", "machine", "fly", "own", "credential", "bootstrap", "passkeyLinkShownAt", "joined"] as const) {
+    delete state[part];
+  }
+  state.done = {};
+}
+
+/** The hub of the record is there, and it is that one: when it was deleted, somebody else's can have its name by now. */
+async function stillThere(ctx: Ctx): Promise<boolean> {
+  const { bucket, cloudflare, router } = ctx.state;
+  const { accountId } = need(cloudflare, "Cloudflare account");
+  const { workerName } = need(router, "hub");
+  const its = await ask(ctx, (cf) => cf.workerSettings(accountId, workerName));
+  if (its === null) return ask(ctx, (cf) => cf.workerExists(accountId, workerName));
+  const bound = bucketOf(its);
+  if (bound === null || bucket === undefined || bound === bucket.name) return true;
+  // The person can have given it another storage by hand (D-353). Then it still knows this computer.
+  return (await ctx.io.look.hub(ctx.paths.bin)) !== null;
+}
+
+/**
+ * Before any page opens: `--new`, or `--recover` of another hub, where this computer has a hub. A run of `--new`
+ * that was cut goes on with the hub it made; after `uninstall`, which takes the program away, the old one is forgotten.
+ */
+export async function hubOfThisComputer(ctx: Ctx): Promise<void> {
+  const { io, opts, paths, state } = ctx;
+  if (!hasHub(state)) return;
+  const another = opts.newHub || (opts.recover && opts.workerName !== undefined && opts.workerName !== state.router?.workerName);
+  if (!another) return;
+  if ((await io.fs.stat(paths.bin)) === null) {
+    forgetHub(ctx);
+    delete state.cloudflare;
+    return;
+  }
+  if (opts.newHub && state.done.passkey === undefined) return;
+  const here = platformOf(io).thisComputer;
+  throw new SetupError("hub_here", `T${here.slice(1)} has a hub already: ${routerUrl(ctx)}`, `take it off ${here} first: \`npx lunafold uninstall\``);
+}
+
+/** Looks at the account before anything is made in it: a hub that this computer's record does not know is a stop. */
+export async function hubInAccount(ctx: Ctx): Promise<void> {
+  const { io, opts, paths, session, state } = ctx;
+  if (hasHub(state)) {
+    if (ctx.dryRun || (await stillThere(ctx))) return;
+    const here = platformOf(io).thisComputer;
+    if ((await io.fs.stat(paths.bin)) !== null) {
+      throw new SetupError(
+        "hub_gone",
+        `Your hub is not in this Cloudflare account any more: ${routerUrl(ctx)}`,
+        `take it off ${here}: \`npx lunafold uninstall\`. Then \`npx lunafold init\` makes a new one.`,
+      );
+    }
+    // After an uninstall nothing here hangs on it any more.
+    forgetHub(ctx);
+    await persist(ctx);
+    io.out.info(`The hub that ${here} had is not in this Cloudflare account any more.`);
+  }
+  if (ctx.dryRun && opts.recover) {
+    throw new SetupError("dry_run_recover", "A dry run does not look into your Cloudflare account, so it finds no hub to take back.", "leave --dry-run out.");
+  }
+  const cloudflare = need(state.cloudflare, "Cloudflare account");
+  const { accountId } = cloudflare;
+  const record = state.router;
+  if (record !== undefined && record.recovering === undefined && !opts.recover) {
+    const its = await ask(ctx, (cf) => cf.workerSettings(accountId, record.workerName));
+    // Its name and address may have been chosen, by somebody else too. The name of its storage was drawn.
+    if (its?.vars.LUNAFOLD_ORIGIN === `https://${record.host}` && bucketOf(its) === state.bucket?.name) {
+      // A run that was cut has uploaded it: this is the answer that it did not get.
+      record.deployedAt = io.clock.now();
+      return persist(ctx);
+    }
+  }
+  if (record?.recovering && !opts.recover) {
+    delete state.router;
+    delete state.bucket;
+  }
+
+  if (!opts.newHub) {
+    const seen = await guarded(ctx, () => lookForHubs(ctx), `Looking at your account${session.cloudflareGuess === undefined ? "" : "s"}`);
+    if (opts.recover) {
+      const hub = hubToRecover(ctx, seen);
+      const { vars, bindings } = hub.settings;
+      const host = hub.origin.replace(/^https:\/\//, "");
+      // Its name, address, storage and plan stay (the bucket comes with steps/bucket.ts).
+      state.router = {
+        workerName: hub.name,
+        host,
+        customDomain: !host.endsWith(".workers.dev"),
+        recovering: true,
+        ...(bindings.some((b) => b.name === "S3_SECRET_ACCESS_KEY") ? { s3SecretsSetAt: io.clock.now() } : {}),
+      };
+      delete state.bucket;
+      cloudflare.storage = opts.storage ?? (vars.LUNAFOLD_STORAGE === "s3" ? "s3" : "r2");
+      cloudflare.plan = opts.plan ?? (vars.LUNAFOLD_PLAN === "paid" ? "paid" : "free");
+      await persist(ctx);
+      io.out.success(`Found your hub: ${described(ctx, hub)}.`);
+      return;
+    }
+    if (seen.hubs.length > 0) throw hubsThere(ctx, seen.hubs);
+    const maybe = seen.silent.find((name) => OUR_NAME.test(name));
+    if (maybe !== undefined) throw nobodySays(maybe);
+  }
+  // Said now, before setup makes anything.
+  const { workerName } = opts;
+  if (workerName !== undefined && (await ask(ctx, (cf) => cf.workerExists(accountId, workerName)))) throw nameTaken(workerName);
+}
+
+// ---- the names of a new hub -------------------------------------------------------------------------------------------
+
+/** A name that nothing in the account has. What has it already is left alone, whatever it is. */
+async function freeWorkerName(ctx: Ctx, accountId: string): Promise<string> {
+  const { io, opts, state } = ctx;
+  const free = async (name: string) => !(await ask(ctx, (cf) => cf.workerExists(accountId, name)));
+  if (opts.workerName !== undefined) {
+    if (await free(opts.workerName)) return opts.workerName;
+    throw nameTaken(opts.workerName);
+  }
+  const recorded = state.router?.workerName;
+  if (recorded !== undefined && (await free(recorded))) return recorded;
+  return drawn(async () => {
+    const name = `lunafold-${rand6(io.random.bytes)}`;
+    return (await free(name)) ? name : null;
+  });
+}
+
+/** Draws until a name is free. */
+async function drawn(draw: () => Promise<string | null>): Promise<string> {
+  for (let n = 0; n < DEFAULTS.setupHttpAttempts; n++) {
+    const name = await draw();
+    if (name !== null) return name;
+  }
+  throw new SetupError("name_not_found", "Every name that setup drew for your hub was taken.", "run the same command again.");
+}
+
+const taken = (e: unknown): boolean => e instanceof ApiError && e.code === CF.subdomainUnavailable;
+
+/** The account's name in every workers.dev address. An account that has none gets one: all its Workers share it. */
+async function addressName(ctx: Ctx, accountId: string): Promise<string> {
+  const { io, opts, state } = ctx;
+  const there = await ask(ctx, (cf) => cf.getWorkersSubdomain(accountId));
+  if (there !== null) return there;
+  /** false: somebody has it. */
+  const register = async (name: string): Promise<boolean> => {
+    if (!(await ask(ctx, (cf) => cf.subdomainAvailable(accountId, name)))) return false;
+    ctx.made?.add("address");
+    try {
+      await ask(ctx, (cf) => cf.createWorkersSubdomain(accountId, name));
+      return true;
+    } catch (e) {
+      // An answer that is an error made nothing; without an answer nobody knows.
+      if (e instanceof ApiError && !e.retryable) ctx.made?.delete("address");
+      if (taken(e)) return false;
+      throw e;
+    }
+  };
+  let name = opts.subdomain;
+  if (name === undefined) {
+    name = await drawn(async () => {
+      const next = `lunafold-${rand4(io.random.bytes)}`;
+      return (await register(next)) ? next : null;
+    });
+  } else if (!(await register(name))) {
+    throw new SetupError("subdomain_taken", `${name}.workers.dev is taken.`, "choose another name, or leave --subdomain out.");
+  }
+  need(state.cloudflare, "Cloudflare account").addressName = name;
+  await persist(ctx);
+  io.out.success(`This account had no address yet. It is ${name}.workers.dev now.`);
+  return name;
+}
+
+/** The hub's name and address. A hub that exists keeps both. */
 export async function routerHost(ctx: Ctx): Promise<void> {
-  const { io, state } = ctx;
-  const accountId = need(state.cloudflare, "Cloudflare account").accountId;
-  const workerName = state.router?.workerName ?? (await chooseWorkerName(ctx));
-  const domain = await chooseDomain(ctx);
-  let host: string;
+  const { io, opts, state } = ctx;
+  const { accountId } = need(state.cloudflare, "Cloudflare account");
+  const before = state.router;
+  const exists = hasHub(state) || opts.recover;
+  const domain = opts.domain ?? (before?.customDomain ? before.host : null);
   let zoneId: string | undefined;
   if (domain !== null) {
-    const zone = await withRetry(io.clock, () => cloudflareFor(ctx).findZone(accountId, domain));
+    const zone = await ask(ctx, (cf) => cf.findZone(accountId, domain));
     if (zone === null) {
       throw new SetupError(
         "zone_not_found",
-        `No zone in this Cloudflare account holds ${domain}.`,
-        "Add the domain to Cloudflare first, or run setup without a custom domain.",
+        `${domain} is on no domain of this Cloudflare account.`,
+        "add the domain to Cloudflare first, or leave --domain out.",
       );
     }
-    host = domain;
     zoneId = zone.id;
-  } else {
-    host = `${workerName}.${await workersDevSubdomain(ctx, accountId)}.workers.dev`;
   }
-  const previous = state.router?.host;
-  if (previous !== undefined && previous !== host && state.bootstrap !== undefined) {
+  const workerName = exists ? need(before, "hub").workerName : await freeWorkerName(ctx, accountId);
+  // A dry run does not know the account's name in the address, so it takes the one of the record.
+  const recorded = exists && ctx.dryRun ? before?.host : undefined;
+  const host = domain ?? recorded ?? `${workerName}.${await addressName(ctx, accountId)}.workers.dev`;
+  if (before !== undefined && before.host !== host && (state.bootstrap !== undefined || opts.recover)) {
     throw new SetupError(
       "host_change_unsupported",
-      `The router already runs at ${previous}; passkeys are bound to that host name.`,
-      "Keep the current host (re-run without --domain), or set up a new deployment.",
+      `Your hub is at ${before.host}, and a sign-in works at that address alone.`,
+      "leave --domain out, or set up a new hub.",
     );
   }
-  state.router = {
-    ...state.router,
-    workerName,
-    host,
-    customDomain: domain !== null,
-    ...(zoneId !== undefined ? { zoneId } : {}),
-  };
-  if (domain === null) delete state.router.zoneId;
+  state.router = { ...before, workerName, host, customDomain: domain !== null, ...(zoneId === undefined ? {} : { zoneId }) };
+  if (zoneId === undefined) delete state.router.zoneId;
   await persist(ctx);
-  io.out.success(`Router address: https://${host}`);
-  if (domain !== null && previous === undefined) {
-    io.out.info("Passkeys are bound to this host name: changing it later means registering passkeys again.");
+  if (domain !== null && before === undefined) {
+    io.out.info("Passkeys work at this address alone: with another one later, you make them again.");
     // webdav.md §11: on the owner's own zone a configuration rule can skip Browser Integrity Check for WebDAV clients.
     io.out.info(
       `If a WebDAV app gets Cloudflare error 1010 at https://${host}/dav/, add a configuration rule to this zone that turns off Browser Integrity Check for URI paths starting with /dav/: ${DASHBOARD.bicGuide}`,

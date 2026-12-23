@@ -70,10 +70,18 @@ export function dryRunIo(real: Io): Io {
   const dryFly: { app: string | undefined; machine: SetupMachine | null } = { app: undefined, machine: null };
   return {
     ...real,
+    exec: {
+      ...real.exec,
+      run: async (cmd, args, opts) =>
+        opts?.reads === true
+          ? real.exec.run(cmd, args, opts)
+          : (would(`run \`${[cmd, ...args].join(" ")}\``), { code: 0, stdout: "", stderr: "" }),
+    },
     fs: {
       readText: (p) => real.fs.readText(p),
       readBytes: (p) => real.fs.readBytes(p),
       stat: (p) => real.fs.stat(p),
+      lstat: (p) => real.fs.lstat(p),
       readdir: (p) => real.fs.readdir(p),
       async writeFileAtomic(path, _data, mode) {
         would(`write ${path} (mode ${mode.toString(8)})`);
@@ -111,7 +119,7 @@ export function dryRunIo(real: Io): Io {
     },
     wrangler: () => ({
       whoami: async () => ({ loggedIn: true, email: "you@example.com", accounts: [{ id: DRY_ACCOUNT, name: "Your account" }] }),
-      login: async () => would("run `wrangler login` (browser)"),
+      login: async () => (would("run `wrangler login` (browser)"), { end: "signed_in" }),
       logout: async () => would("run `wrangler logout`"),
       authToken: async () => "dry-run-cloudflare-token",
       async deploy(a) {
@@ -123,6 +131,8 @@ export function dryRunIo(real: Io): Io {
       },
     }),
     cloudflare: () => ({
+      listWorkers: async () => [],
+      workerSettings: async () => null,
       getWorkersSubdomain: async () => "your-subdomain",
       subdomainAvailable: async () => true,
       createWorkersSubdomain: async (_a, n) => would(`register ${n}.workers.dev`),
@@ -130,7 +140,6 @@ export function dryRunIo(real: Io): Io {
       workerBucket: async () => "lunafold-dryrun",
       createBucket: async (_a, n) => (would(`create R2 bucket ${n}`), "created"),
       getBucket: async () => null,
-      listBuckets: async () => [],
       getManagedDomain: async () => ({ enabled: false, domain: null }),
       setManagedDomain: async (_a, b) => would(`turn off the r2.dev URL of ${b}`),
       listBucketCustomDomains: async () => [],
@@ -258,6 +267,9 @@ export function dryRunIo(real: Io): Io {
       createEnrollmentCode: async () => ({ code: DRY_ENROLL_CODE, expiresAt: now() + DEFAULTS.enrollmentCodeTtlMs }),
       stopMachine: async () => would("ask the router to stop the machine"),
       machine: async () => (would("ask the router whether the machine is online"), dryRunMachine),
+      status: async () => ({ deploymentId: "dep_dryrun", devices: [], spaces: [], machine: dryRunMachine }) as never,
+      renameSpace: async (_a, spaceId, name) => (would(`name the workspace ${name}`), { spaceId, name } as never),
+      call: async (method, path) => (would(`${method} ${url}${path}`), {}),
     }),
     lunafold: {
       keychainSetDeviceToken: async () => would("run `lunafold keychain set device-token` (token on stdin)"),
@@ -281,7 +293,7 @@ export function dryRunIo(real: Io): Io {
     go: { buildLaptopBinary: async (r) => would(`go build ./cmd/lunafold in ${r}/app`) },
     downloader: { download: async (u) => (would(`download ${u}`), new Uint8Array()) },
     prompt: dryPrompter(out),
-    browser: { open: async (u) => would(`open ${u}`) },
+    browser: { here: real.browser.here, open: async (u) => (would(`open ${u}`), true) },
     clock: {
       now,
       sleep: async (ms) => {

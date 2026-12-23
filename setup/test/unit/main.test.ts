@@ -1,11 +1,14 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { join, resolve } from "node:path";
+import { buildSync } from "esbuild";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { USAGE } from "../../src/args.ts";
+import { DEFAULTS } from "../../src/contract.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
 import { main, report } from "../../src/main.ts";
-import { ACP_LOCK, ACP_MANIFEST, World } from "../helpers/world.ts";
+import { ACP_LOCK, ACP_MANIFEST, HOME, World } from "../helpers/world.ts";
 
 const temps: string[] = [];
 afterEach(() => {
@@ -37,7 +40,20 @@ describe("main", () => {
   it("usage errors exit 2", async () => {
     const w = new World();
     const r = await run(["deploy"], w, packageRoot(w, null));
-    expect(r).toEqual({ code: 2, errors: "\nSetup stopped: Unknown command: deploy\nRun `npx lunafold --help`.\n" });
+    expect(r).toEqual({ code: 2, errors: "  × Unknown command: deploy\n    Fix: run `npx lunafold --help`.\n" });
+  });
+
+  it("add and join get what stands after them, and end with one line while this version does not have them", async () => {
+    const w = new World();
+    const io = vi.fn(() => w.io());
+    const root = packageRoot(w, null);
+    // `--mystery` is no option of init: the other commands read their own.
+    expect(await run(["add", "me@box", "--mystery"], w, root, io)).toEqual({
+      code: 2,
+      errors: "This version adds a server only while it sets up the hub: `npx lunafold init --own-host <user@server>`.\n",
+    });
+    expect(await run(["join", "dev"], w, root, io)).toEqual({ code: 2, errors: "This version connects one computer to a hub, so it has no `join`.\n" });
+    expect(io).not.toHaveBeenCalled();
   });
 
   it("help and version print to stdout", async () => {
@@ -54,7 +70,7 @@ describe("main", () => {
     const root = packageRoot(w, JSON.stringify(w.digests));
     expect(await run(["init", "--adapter"], w, root)).toEqual({
       code: 1,
-      errors: "\nSetup stopped: Claude's ACP adapter is not installed.\nFix what the warning above names, then run `lunafold setup --adapter` again.\n",
+      errors: "  × Claude's ACP adapter is not installed.\n    Fix: do what the warning above says, then run `lunafold setup --adapter` again.\n",
     });
     w.fs.writeSync(join(root, "assets/acp/package.json"), ACP_MANIFEST);
     w.fs.writeSync(join(root, "assets/acp/package-lock.json"), ACP_LOCK);
@@ -89,16 +105,208 @@ describe("main", () => {
       return { ...io, sys: { ...io.sys, platform: "linux" } };
     });
     expect(r.code).toBe(1);
-    expect(r.errors).toMatch(/^\nSetup stopped: /);
+    expect(r.errors).toBe(
+      "  × `npx lunafold init` sets up a Mac laptop.\n    Fix: Run it on your Mac; a Linux machine joins as the own cloud machine (choose it during setup).\n",
+    );
   });
 
-  it("reports API errors with the re-run hint and unexpected errors with their stack", () => {
+  it("reports API errors with the re-run hint, and unexpected errors with where to tell them; --verbose shows their stack", async () => {
     const lines: string[] = [];
     report(new ApiError("fly", 503, null, "Fly POST /v1/apps: busy", true), (s) => void lines.push(s));
     report(new SetupError("x", "Message.", "Hint."), (s) => void lines.push(s));
     report(new Error("boom"), (s) => void lines.push(s));
-    expect(lines[0]).toBe("\nSetup stopped: Fly POST /v1/apps: busy\nRe-run setup to continue; finished steps are skipped.\n");
-    expect(lines[1]).toBe("\nSetup stopped: Message.\nHint.\n");
-    expect(lines[2]).toMatch(/^\nSetup stopped by an unexpected error: Error: boom\n {4}at /);
+    expect(lines[0]).toBe("  × Fly POST /v1/apps: busy\n    Fix: run the same command again. It goes on from here.\n");
+    expect(lines[1]).toBe("  × Message.\n    Fix: Hint.\n");
+    const unexpected =
+      "  × Something in setup went wrong that should not have.\n    Why: boom\n    Fix: run the same command again. If it comes back, tell us: https://github.com/hazemdawahi/lunafold/issues\n";
+    expect(lines[2]).toBe(unexpected);
+    const w = new World();
+    const root = packageRoot(w, null);
+    w.fs.readText = async () => {
+      throw new Error("boom");
+    };
+    expect(await run(["uninstall"], w, root)).toEqual({ code: 1, errors: unexpected });
+    const { errors } = await run(["uninstall", "--verbose"], w, root);
+    expect(errors.startsWith(unexpected)).toBe(true);
+    expect(errors).toContain("main.test.ts:");
+  });
+
+  it("uninstall goes on with a record that cannot be read, says so, and leaves it as it is", async () => {
+    const state = `${HOME}/.lunafold/setup-state.json`;
+    const w = new World();
+    const root = packageRoot(w, JSON.stringify(w.digests));
+    w.prompt.on(/^Remove /, true);
+    for (const damaged of ['{"version":1,"rou', '{"version":7}']) {
+      w.fs.writeSync(state, damaged, 0o600);
+      w.fs.writeSync(`${HOME}/.lunafold/bin/lunafold`, "a program", 0o755);
+      w.out.length = 0;
+      expect((await run(["init"], w, root)).errors).toContain("Fix:");
+      expect(await run(["uninstall"], w, root)).toEqual({ code: 0, errors: "" });
+      expect([w.fs.files.has(`${HOME}/.lunafold/bin/lunafold`), w.fs.text(state)]).toEqual([false, damaged]);
+      expect(w.output()).toContain("Setup could not read what it had noted about your hub. If you have one, it is still in your Cloudflare account.");
+    }
+    expect(await run(["uninstall", "--purge"], w, root)).toEqual({ code: 0, errors: "" });
+    expect(w.fs.files.has(state)).toBe(false);
+  });
+});
+
+describe("a run that is stopped", () => {
+  const setupRoot = resolve(import.meta.dirname, "../..");
+  let built = "";
+  const started: ChildProcess[] = [];
+
+  /**
+   * What an end can meet: the lock, a folder with secrets, a sign-in to end (it takes the first argument's time), and a
+   * program that runs behind the screen or, with "terminal", has the terminal. On SIGUSR2 the run comes to its own end.
+   */
+  const RUN = `
+    import { appendFileSync } from "node:fs";
+    import { join } from "node:path";
+    import { parseOptions } from "./src/args.ts";
+    import { TEMP_PREFIXES, withTempDir } from "./src/lib/temp.ts";
+    import { closeRun, mainDeps, openRun } from "./src/open-run.ts";
+    import { acquireLock } from "./src/steps/preflight.ts";
+    const [root, signOutMs, how] = process.argv.slice(2);
+    const note = (text) => appendFileSync(join(root, "notes"), text + "\\n");
+    const ctx = await openRun(parseOptions(["init"]), mainDeps({ root }));
+    const { io, paths } = ctx;
+    await io.fs.mkdir(paths.dir, 0o700);
+    const unlock = await acquireLock(ctx);
+    void withTempDir(io.fs, io.sys.tmpdir, TEMP_PREFIXES.secrets, () => new Promise(() => {}));
+    ctx.exit.add(async () => {
+      await io.clock.sleep(Number(signOutMs));
+      note("signed out");
+    });
+    const close = async () => {
+      await unlock();
+      await closeRun(ctx);
+      note("closed");
+      process.exit(0);
+    };
+    if (how === "terminal") {
+      await io.exec.run("/bin/sh", ["-c", 'echo "program $$" >> ' + join(root, "notes") + "; exec /bin/sleep 60"], { inherit: true });
+      note("went on");
+      await close();
+    }
+    // The first process of it ends in order when it is told to; the second does not listen, and holds no pipe.
+    const script = "trap 'echo told >> " + join(root, "notes") + "; exit' TERM; (trap '' TERM; exec /bin/sleep 60 >/dev/null 2>&1) & sleep 0.2; echo $!; wait";
+    process.once("SIGUSR2", close);
+    await io.exec.run("/bin/sh", ["-c", script], { onOutput: (text) => note("program " + text.trim()) });
+    note("went on");
+  `;
+
+  beforeAll(() => {
+    built = realpathSync(mkdtempSync(join(tmpdir(), "lunafold-c2-test-")));
+    symlinkSync(join(setupRoot, "node_modules"), join(built, "node_modules"));
+    buildSync({
+      stdin: { contents: RUN, resolveDir: setupRoot, loader: "js" },
+      outfile: join(built, "run.mjs"),
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      target: "node22",
+      packages: "external",
+    });
+  });
+  afterAll(() => rmSync(built, { recursive: true, force: true }));
+
+  const alive = (pid: number): boolean => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  let program = 0;
+  afterEach(() => {
+    for (const child of started.splice(0)) child.kill("SIGKILL");
+    if (program > 0 && alive(program)) process.kill(program, "SIGKILL");
+    program = 0;
+  });
+
+  async function start(signOutMs: number, how = "") {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "lunafold-c2-test-")));
+    temps.push(root);
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "lunafold", version: "1.2.3" }));
+    mkdirSync(join(root, "tmp"));
+    const child = spawn(process.execPath, [join(built, "run.mjs"), root, String(signOutMs), how], {
+      env: { PATH: "/usr/bin:/bin", HOME: root, TMPDIR: join(root, "tmp") },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    started.push(child);
+    let said = "";
+    child.stdout.on("data", (d) => (said += d));
+    child.stderr.on("data", (d) => (said += d));
+    const ended = new Promise<number | null>((done) => child.on("close", done));
+    const notes = () => (existsSync(join(root, "notes")) ? readFileSync(join(root, "notes"), "utf8").trim().split("\n") : []);
+    program = await vi.waitFor(
+      () => {
+        const pid = Number(notes().find((l) => l.startsWith("program "))?.slice("program ".length));
+        expect(pid, said).toBeGreaterThan(0);
+        return pid;
+      },
+      { timeout: 15_000 },
+    );
+    const lock = join(root, ".lunafold", "setup.lock");
+    expect([existsSync(lock), readdirSync(join(root, "tmp")).length]).toEqual([true, 1]);
+    /** The steps' notes, once the process is gone; nothing of it may be left. */
+    const left = async () => {
+      const code = await ended;
+      expect([existsSync(lock), readdirSync(join(root, "tmp"))]).toEqual([false, []]);
+      await vi.waitFor(() => expect(alive(program)).toBe(false), { timeout: 5_000 });
+      return { code, said, notes: notes().slice(1) };
+    };
+    return { child, left };
+  }
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("one Ctrl-C, which npx hands on a second time, ends everything first: the sign-in, the programs, the folder, the lock", async () => {
+    const { child, left } = await start(1_000);
+    child.kill("SIGINT");
+    await wait(50);
+    child.kill("SIGINT");
+    expect(await left()).toEqual({ code: 130, said: "\nInterrupted. Re-run setup to continue.\n", notes: ["signed out", "told"] });
+  });
+
+  it("a run that comes to its own end leaves nothing behind either", async () => {
+    const { child, left } = await start(0);
+    child.kill("SIGUSR2");
+    const { notes, ...rest } = await left();
+    expect(rest).toEqual({ code: 0, said: "" });
+    // Whoever waited for the program hears that it ended.
+    expect(notes.filter((note) => note !== "went on")).toEqual(["signed out", "told", "closed"]);
+  });
+
+  it("a second Ctrl-C does not wait for the sign-in, and still leaves no program behind", async () => {
+    const { child, left } = await start(60_000);
+    child.kill("SIGINT");
+    await wait(2 * DEFAULTS.setupSameSignalMs);
+    child.kill("SIGINT");
+    expect(await left()).toMatchObject({ code: 130, notes: [] });
+  });
+
+  it("a closed window: the end does not break on a terminal that is gone", async () => {
+    const { child, left } = await start(100);
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    child.kill("SIGHUP");
+    expect(await left()).toMatchObject({ code: 130, notes: ["signed out", "told"] });
+  });
+
+  it("Ctrl-C in a program that has the terminal ends that program, and setup goes on to its own end", async () => {
+    const { child, left } = await start(0, "terminal");
+    // The terminal sends it to both.
+    child.kill("SIGINT");
+    process.kill(program, "SIGINT");
+    expect(await left()).toEqual({ code: 0, said: "", notes: ["went on", "signed out", "closed"] });
+  });
+
+  it("a stop from outside ends setup also while a program has the terminal", async () => {
+    const { child, left } = await start(0, "terminal");
+    const gone = new Promise((done) => child.on("exit", done));
+    child.kill("SIGTERM");
+    await gone;
+    process.kill(program, "SIGTERM");
+    expect(await left()).toMatchObject({ code: 130, notes: ["signed out"] });
   });
 });

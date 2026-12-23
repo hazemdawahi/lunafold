@@ -16,11 +16,14 @@ export function fakeExec(
     async run(cmd, args, opts = {}) {
       const r: Ran = { cmd, args: [...args], opts };
       ran.push(r);
-      const res = await handler(r);
-      return { code: res.code ?? 0, stdout: res.stdout ?? "", stderr: res.stderr ?? "", ...(res.timedOut === true ? { timedOut: true } : {}) };
+      const { code = 0, stdout = "", stderr = "", timedOut, stopped } = await handler(r);
+      return { code, stdout, stderr, ...(timedOut === true ? { timedOut } : {}), ...(stopped === true ? { stopped } : {}) };
     },
     async which(cmd) {
       return onPath[cmd] ?? null;
+    },
+    async stopAll() {
+      // Every fake program has ended when `run` answers.
     },
   };
   return { exec, ran };

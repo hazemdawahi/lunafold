@@ -1,21 +1,30 @@
-import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { nodeFs } from "../../src/io/fs.ts";
 import {
   PATH_LINE,
+  PATH_MARKER,
+  START_LINE,
+  START_MARKER,
   hasPathLine,
   loginProfile,
   onPath,
   pathLineCommentedOut,
   profiles,
   readProfile,
+  takeLineOut,
+  terminalProfile,
+  terminalProfiles,
   tilde,
+  withLine,
   withPathLine,
-  withoutPathLine,
+  withoutLine,
   writeProfile,
 } from "../../src/lib/shell-path.ts";
+import { World } from "../helpers/world.ts";
 
 // The `lunafold` command on PATH: one marked line in the login shell's profile. Every profile here lives under a
 // scratch HOME, never the real one.
@@ -39,8 +48,8 @@ describe("the PATH line", () => {
     expect(hasPathLine(`a\n${PATH_LINE}\n`)).toBe(true);
     expect(hasPathLine('export PATH="$HOME/.lunafold/bin:$PATH"\n')).toBe(true);
     expect(hasPathLine('# export PATH="$HOME/.lunafold/bin:$PATH"\nexport A=1\n')).toBe(false);
-    expect(withoutPathLine(`export A=1\n${PATH_LINE}\nexport B=2\n`)).toBe("export A=1\nexport B=2\n");
-    expect(withoutPathLine('export PATH="$HOME/.lunafold/bin:$PATH"\n')).toBe('export PATH="$HOME/.lunafold/bin:$PATH"\n');
+    expect(withoutLine(`export A=1\n${PATH_LINE}\nexport B=2\n`, PATH_MARKER)).toBe("export A=1\nexport B=2\n");
+    expect(withoutLine('export PATH="$HOME/.lunafold/bin:$PATH"\n', PATH_MARKER)).toBe('export PATH="$HOME/.lunafold/bin:$PATH"\n');
   });
 
   it("counts only lines that set PATH, not other lines naming the directory", () => {
@@ -68,7 +77,7 @@ describe("the PATH line", () => {
     writeFileSync(profile, before);
     await writeProfile(fs, profile, withPathLine(await readProfile(fs, profile)));
     expect(readFileSync(profile)).toEqual(Buffer.concat([before, Buffer.from(`\n${PATH_LINE}\n`)]));
-    await writeProfile(fs, profile, withoutPathLine((await readProfile(fs, profile)) ?? ""));
+    await writeProfile(fs, profile, withoutLine((await readProfile(fs, profile)) ?? "", PATH_MARKER));
     expect(readFileSync(profile)).toEqual(Buffer.concat([before, Buffer.from("\n")]));
   });
 
@@ -111,7 +120,7 @@ describe("the PATH line", () => {
     expect(lstatSync(profile).isSymbolicLink()).toBe(true);
     expect(readFileSync(target, "utf8")).toBe(`export A=1\n${PATH_LINE}\n`);
     expect(statSync(target).mode & 0o777).toBe(0o600);
-    await writeProfile(fs, profile, withoutPathLine(readFileSync(target, "utf8")));
+    await writeProfile(fs, profile, withoutLine(readFileSync(target, "utf8"), PATH_MARKER));
     expect(lstatSync(profile).isSymbolicLink()).toBe(true);
     expect(readFileSync(target, "utf8")).toBe("export A=1\n");
     const fresh = join(home, ".bash_profile");
@@ -140,5 +149,95 @@ describe("the PATH line", () => {
     await expect(writeProfile(fs, profile, withPathLine("export A=1\n"))).rejects.toMatchObject({ code: "EACCES" });
     expect(readFileSync(profile, "utf8")).toBe("export A=1\n");
     expect(statSync(profile).mode & 0o777).toBe(0o444);
+  });
+});
+
+describe("the line that starts Lunafold (Linux without a user manager)", () => {
+  it("is the one of config.md §7", () => {
+    const contract = readFileSync(new URL("../../../contracts/config.md", import.meta.url), "utf8");
+    expect(contract).toContain(`\`${START_LINE}\``);
+    expect(START_LINE.endsWith(START_MARKER)).toBe(true);
+    // Each line has a mark of its own: taking one out leaves the other.
+    expect(START_LINE.endsWith(PATH_MARKER)).toBe(false);
+    expect(withoutLine(`${PATH_LINE}\n${START_LINE}\n`, PATH_MARKER)).toBe(`${START_LINE}\n`);
+  });
+
+  it.each([
+    ["/bin/bash", ".bashrc"],
+    ["/bin/zsh", ".zshrc"],
+    ["/usr/bin/zsh", ".zshrc"],
+  ])("%s runs it when a terminal opens, in silence, and for no other command", (shell, profile) => {
+    if (!existsSync(shell)) return;
+    const home = scratchHome();
+    const bin = join(home, ".lunafold", "bin");
+    const env = { HOME: home, PATH: "/usr/bin:/bin", TERM: "dumb" };
+    const run = (...args: string[]) => {
+      const r = spawnSync(shell, args, { encoding: "utf8", env, input: "" });
+      return r.stdout + r.stderr.replace(/^.*(?:no job control|terminal process group).*\n/gm, "");
+    };
+    const ran = () => (existsSync(join(home, "ran")) ? readFileSync(join(home, "ran"), "utf8") : "");
+    writeFileSync(join(home, profile), withLine(null, START_LINE));
+    // Setup is gone, the line is not: no word about it.
+    expect(run("-i", "-c", "echo hello")).toBe("hello\n");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "lunafold"), `#!/bin/sh\necho "$*" >> "${home}/ran"\necho noise\necho noise >&2\n`, { mode: 0o755 });
+    expect(run("-c", `. "$HOME/${profile}"; echo hello`)).toBe("hello\n");
+    expect(ran()).toBe("");
+    expect(run("-i", "-c", "echo hello")).toBe("hello\n");
+    expect(ran()).toBe("daemon start --quiet\n");
+  });
+
+  it("goes where every shell in a terminal reads, and so does the PATH line on Linux", async () => {
+    const home = "/home/o";
+    const env = (SHELL: string, ZDOTDIR?: string) => ({ SHELL, ZDOTDIR });
+    expect(terminalProfile(home, env("/usr/bin/bash"))).toBe("/home/o/.bashrc");
+    expect(terminalProfile(home, env("/usr/bin/zsh"))).toBe("/home/o/.zshrc");
+    expect(terminalProfile(home, env("/usr/bin/zsh", "/home/o/.config/zsh"))).toBe("/home/o/.config/zsh/.zshrc");
+    expect([terminalProfile(home, env("/usr/bin/fish")), terminalProfile(home, {})]).toEqual([null, null]);
+    expect(await loginProfile(nodeFs(), home, env("/usr/bin/bash"), "linux")).toBe("/home/o/.bashrc");
+    expect(terminalProfiles(home, env("/usr/bin/zsh", "/home/o/.config/zsh"))).toEqual([
+      "/home/o/.config/zsh/.zshrc",
+      "/home/o/.zshrc",
+      "/home/o/.bashrc",
+    ]);
+  });
+});
+
+describe("taking a line out", () => {
+  const HOME = "/Users/owner";
+  const take = (w: World, files: string[], made?: { profile: string; created: boolean }) =>
+    takeLineOut(w.io(), { marker: START_MARKER, name: "start line", files: files.map((f) => `${HOME}/${f}`), made });
+
+  it("leaves the owner's lines, removes a file that setup made and that holds nothing else, and says each", async () => {
+    const w = new World();
+    w.fs.writeSync(`${HOME}/.bashrc`, `a\n${START_LINE}\nb\n`);
+    w.fs.writeSync(`${HOME}/.zshrc`, `${START_LINE}\n`);
+    expect(await take(w, [".bashrc", ".zshrc", ".other"], { profile: `${HOME}/.zshrc`, created: true })).toBe(true);
+    expect(w.fs.text(`${HOME}/.bashrc`)).toBe("a\nb\n");
+    expect(w.fs.files.has(`${HOME}/.zshrc`)).toBe(false);
+    expect(w.out).toEqual([
+      "ok Removed ~/.zshrc, which setup had created for its start line.",
+      "ok Removed the start line setup added to ~/.bashrc.",
+    ]);
+    expect(await take(w, [".bashrc"])).toBe(false);
+  });
+
+  it("an empty file of the owner stays, and so does one that got a line of theirs since", async () => {
+    const w = new World();
+    w.fs.writeSync(`${HOME}/.bashrc`, `${START_LINE}\n`);
+    w.fs.writeSync(`${HOME}/.zshrc`, `mine\n${START_LINE}\n`);
+    await take(w, [".bashrc", ".zshrc"], { profile: `${HOME}/.zshrc`, created: true });
+    expect([w.fs.text(`${HOME}/.bashrc`), w.fs.text(`${HOME}/.zshrc`)]).toEqual(["", "mine\n"]);
+  });
+
+  it("one it may not change gets a hint, and the others still lose theirs", async () => {
+    const w = new World();
+    w.fs.writeSync(`${HOME}/.bashrc`, `${START_LINE}\n`, 0o444);
+    w.fs.writeSync(`${HOME}/.zshrc`, `${START_LINE}\n`);
+    expect(await take(w, [".bashrc", ".zshrc"])).toBe(true);
+    expect(w.out[0]).toBe(
+      `! EACCES: permission denied, open '${HOME}/.bashrc'\nRemove the line ending in "# lunafold daemon start (added by lunafold setup)" from ~/.bashrc by hand.`,
+    );
+    expect(w.fs.text(`${HOME}/.zshrc`)).toBe("");
   });
 });

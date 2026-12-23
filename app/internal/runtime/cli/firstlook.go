@@ -1,0 +1,117 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"net/http"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/hazemdawahi/lunafold/app/internal/agents/profiles"
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/firstlook"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/daemon"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+	"github.com/hazemdawahi/lunafold/app/internal/sync"
+)
+
+// exitSignedOut is the answer of `first-look --signed-in` for an agent that is signed out.
+const exitSignedOut = 3
+
+// runFirstLook is `lunafold first-look`, which only setup calls (architecture.md §4.2). It writes nothing, and prints one
+// JSON document or nothing.
+func runFirstLook(ctx context.Context, e *Env, args []string) error {
+	f, pos, err := flags(args, "cwd", "folder", "size", "max-bytes", "signed-in", "program")
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"cwd", "folder", "size", "program"} {
+		if p, ok := f[name]; ok && !filepath.IsAbs(p) {
+			return usageError{"--" + name + " needs an absolute path"}
+		}
+	}
+	form := strings.Join(slices.Sorted(maps.Keys(f)), " ")
+	switch {
+	case len(pos) > 0:
+	case form == "cwd", form == "cwd folder":
+		return e.firstLook(ctx, f["cwd"], f["folder"])
+	case form == "max-bytes size":
+		most, err := strconv.ParseInt(f["max-bytes"], 10, 64)
+		if err != nil || most < 0 {
+			return usageError{"--max-bytes needs a number"}
+		}
+		size, err := sync.Measure(ctx, f["size"], most)
+		if err != nil {
+			return err
+		}
+		return e.printJSON(size)
+	case form == "hub":
+		api, _, err := e.api(ctx)
+		if err != nil {
+			return err
+		}
+		var status json.RawMessage
+		if _, err := api.Do(ctx, routerapi.Request{Method: http.MethodGet, Path: "/v1/status", Retry: true}, &status); err != nil {
+			return err
+		}
+		e.printf("%s\n", status)
+		return nil
+	case form == "program signed-in":
+		return e.agentSignedIn(ctx, f["signed-in"], f["program"])
+	}
+	return usageError{"expected --cwd, --size with --max-bytes, or --hub"}
+}
+
+// agentProfiles are the shipped agents and the person's own.
+func (e *Env) agentProfiles() []contract.AgentProfile {
+	ps, _ := profiles.Load(filepath.Join(e.paths().Root, "agents"), agentstate.DetectSecret)
+	return ps
+}
+
+func (e *Env) firstLook(ctx context.Context, cwd, folder string) error {
+	if !filepath.IsAbs(e.Home) {
+		return errors.New("HOME is not an absolute path")
+	}
+	l, err := firstlook.Look(ctx, firstlook.Options{Cwd: cwd, Folder: folder, Home: e.Home, Environ: e.Environ, Goos: runtime.GOOS,
+		Profiles: e.agentProfiles(),
+		// In a process of its own, which goes on when this one ends: an agent that is stopped while it renews its sign-in can lose
+		// it (agent-profiles.md §2.2). It ends by itself after agentProbeTimeoutMs.
+		SignedIn: func(p contract.AgentProfile, program string) (bool, error) {
+			cmd := exec.Command(e.Executable, "first-look", "--signed-in", p.Kind, "--program", program)
+			cmd.Env = e.Environ
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			err := cmd.Run()
+			if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == exitSignedOut {
+				return false, nil
+			}
+			return err == nil, err
+		},
+		Disk: func(folder string) bool { return len(daemon.SpaceRefusals([]contract.LocalSpace{{Path: folder}})) > 0 }})
+	if err != nil {
+		return err
+	}
+	return e.printJSON(l)
+}
+
+// agentSignedIn asks one agent, and answers with its exit status alone: 0 is signed in.
+func (e *Env) agentSignedIn(ctx context.Context, kind, program string) error {
+	for _, p := range e.agentProfiles() {
+		if p.Kind != kind {
+			continue
+		}
+		st, err := profiles.SignedIn(ctx, p, []string{program}, e.Environ)
+		if err == nil && !st.OK {
+			return exitStatus(exitSignedOut)
+		}
+		return err
+	}
+	return usageError{"there is no agent " + strconv.Quote(kind)}
+}

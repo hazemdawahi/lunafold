@@ -220,6 +220,7 @@ jobs:
           cache-dependency-path: |
             router/package-lock.json
             e2e/package-lock.json
+            setup/package-lock.json
       - name: Docker with the containerd image store
         # deploy/test's live install runs the test image as <name>:<tag>@<image id>, which only the containerd image
         # store resolves; the runner's Docker starts with the classic store.

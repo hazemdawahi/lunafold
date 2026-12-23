@@ -1,7 +1,7 @@
-// The laptop side (config.md §1, §2, §7): Claude's ACP adapter, device token into the Keychain through `lunafold
-// keychain set` (stdin), config.json, Claude Code hooks, the launchd agent.
-import { dirname, join } from "node:path";
-import { type Ctx, persist, routerUrl } from "../context.ts";
+// The laptop side (config.md §1, §2, §7): Claude's ACP adapter, the device token through `lunafold keychain set`
+// (stdin), config.json, Claude Code hooks, the background program.
+import { join } from "node:path";
+import { type Ctx, type Made, persist, routerUrl } from "../context.ts";
 import { DEFAULTS } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import { tail } from "../io/tools.ts";
@@ -22,12 +22,29 @@ import {
   removeLeftovers,
   treeKey,
 } from "../lib/adapter.ts";
-import { buildPlist, daemonPath } from "../lib/launchd-plist.ts";
+import { daemonPath } from "../lib/launchd-plist.ts";
 import { mergeLaptopConfig } from "../lib/laptop-config.ts";
 import { tilde } from "../lib/shell-path.ts";
 import { TEMP_PREFIXES, withTempDir } from "../lib/temp.ts";
-import { LAUNCHD_LABEL } from "../constants.ts";
+import { platformOf } from "../platform/index.ts";
 import { need } from "./common.ts";
+
+/**
+ * `work` makes `what`. It is noted (Ctx.made) before the call, so that a cut in the middle hides nothing, and not any
+ * more when nothing was made: the call failed, or answered `false`.
+ */
+export async function making<T>(ctx: Ctx, what: Made, work: () => Promise<T>): Promise<T> {
+  const known = ctx.made?.has(what) === true;
+  ctx.made?.add(what);
+  let made = false;
+  try {
+    const answer = await work();
+    made = answer !== false;
+    return answer;
+  } finally {
+    if (!made && !known) ctx.made?.delete(what);
+  }
+}
 
 /** The adapter's lockfile (the repository's machine/acp/): packed as assets/acp/, the checkout's in dev mode. */
 export const acpManifestDir = (ctx: Ctx): string =>
@@ -46,7 +63,7 @@ export async function acpAdapter(ctx: Ctx, binaryBefore: string | undefined): Pr
   const { io, paths, state } = ctx;
   const root = join(paths.agentsDir, "claude-agent-acp");
   const staging = join(root, `.${ACP_VERSION}.partial`);
-  const without = "Sessions you start from your phone, and sessions that come back from the cloud machine, cannot run on this Mac without it.";
+  const without = `Sessions you start from your phone, and sessions that come back from the cloud machine, cannot run on ${platformOf(io).thisComputer} without it.`;
   io.out.step("Claude's ACP adapter");
   // The record holds while the binary this run found is the one it was kept with: a setup that keeps none may have
   // installed another and restarted the daemon with it. From now on launchd may start the binary installed above,
@@ -61,7 +78,7 @@ export async function acpAdapter(ctx: Ctx, binaryBefore: string | undefined): Pr
   }
   await removeUnusedAdapters(ctx, root, inUse);
   try {
-    return await installAdapter(ctx, root, staging, without);
+    return await making(ctx, "program", () => installAdapter(ctx, root, staging, without));
   } catch (e) {
     await io.fs.remove(staging).catch(() => undefined);
     io.out.warn(`Claude's ACP adapter was not installed: ${(e as Error).message}\n${without} ${hint(e)}, then re-run setup: finished steps are skipped.`);
@@ -130,7 +147,7 @@ async function installAdapter(ctx: Ctx, root: string, staging: string, without: 
     return true;
   }
   io.out.info(
-    `Installing Claude's ACP adapter ${ACP_VERSION} with npm into ${shown} (${ACP_SIZE}). It runs the sessions you start from your phone, and those that come back from the cloud machine, on this Mac with your own Claude Code.`,
+    `Installing Claude's ACP adapter ${ACP_VERSION} with npm into ${shown} (${ACP_SIZE}). It runs the sessions you start from your phone, and those that come back from the cloud machine, on ${platformOf(io).thisComputer} with your own Claude Code.`,
   );
   if ((await io.npm.which()) === null) {
     io.out.warn(`npm is not on your PATH, so Claude's ACP adapter is not installed. ${without}\nInstall Node.js 22.19 or later (it comes with npm), then re-run setup.`);
@@ -197,11 +214,11 @@ export async function keychain(ctx: Ctx): Promise<void> {
   const { io, session, state, paths } = ctx;
   const token = session.laptopToken;
   if (token === undefined) return;
-  await io.lunafold.keychainSetDeviceToken(paths.bin, token);
+  await making(ctx, "token", () => io.lunafold.keychainSetDeviceToken(paths.bin, token));
   delete session.laptopToken;
   state.done.keychain = io.clock.now();
   await persist(ctx);
-  io.out.success("Device token stored in the macOS Keychain.");
+  io.out.success(`This computer's key is in ${platformOf(io).tokenPlace}.`);
 }
 
 export async function writeConfig(ctx: Ctx): Promise<void> {
@@ -229,7 +246,7 @@ export async function writeConfig(ctx: Ctx): Promise<void> {
   });
   const text = `${JSON.stringify(next, null, 2)}\n`;
   if (text !== raw) {
-    await io.fs.writeFileAtomic(paths.config, text, 0o600);
+    await making(ctx, "config", () => io.fs.writeFileAtomic(paths.config, text, 0o600));
     io.out.success(`Wrote ${paths.config}.`);
   }
   state.done.config = io.clock.now();
@@ -239,7 +256,7 @@ export async function writeConfig(ctx: Ctx): Promise<void> {
 export async function hooks(ctx: Ctx): Promise<void> {
   const { io, state, paths } = ctx;
   try {
-    await io.lunafold.hooksInstall(paths.bin);
+    await making(ctx, "hooks", () => io.lunafold.hooksInstall(paths.bin));
   } catch (e) {
     delete state.done.hooks;
     await persist(ctx);
@@ -251,31 +268,23 @@ export async function hooks(ctx: Ctx): Promise<void> {
   io.out.success("Claude Code hooks installed.");
 }
 
-/** (Re)starts the daemon when the plist, the binary or the token changed, or it is not loaded. */
+/**
+ * (Re)starts the background program when what starts it, the binary or the token changed, or it does not run.
+ * `done.launchd` is its mark on every system.
+ */
 export async function launchAgent(ctx: Ctx, opts: { binaryChanged: boolean }): Promise<void> {
   const { io, state, paths } = ctx;
-  const configDir = io.sys.env.CLAUDE_CONFIG_DIR;
-  const plist = buildPlist({
-    binary: paths.bin,
-    logsDir: paths.logsDir,
-    home: io.sys.home,
-    path: daemonPath(paths.binDir, io.sys.env.PATH),
-    claudeConfigDir: configDir !== undefined && configDir !== "" ? configDir : null,
-  });
-  await io.fs.mkdir(paths.logsDir, 0o700);
-  await io.fs.mkdir(dirname(paths.plist), 0o755);
-  const current = await io.fs.readText(paths.plist);
-  const loaded = await io.launchd.isLoaded(LAUNCHD_LABEL);
-  if (current === plist && loaded && !opts.binaryChanged && state.done.launchd !== undefined) {
-    io.out.info("The Lunafold daemon is running.");
+  const service = await platformOf(io).service(ctx);
+  const changed = await making(ctx, "background", () => service.install(daemonPath(paths.binDir, io.sys.env.PATH, state.folder?.path)));
+  const runs = await service.running();
+  if (!changed && runs && !opts.binaryChanged && state.done.launchd !== undefined) {
+    io.out.info("Lunafold runs in the background.");
     return;
   }
-  if (current !== plist) await io.fs.writeFileAtomic(paths.plist, plist, 0o644);
-  await io.launchd.bootout(LAUNCHD_LABEL);
-  await io.launchd.bootstrap(paths.plist);
+  await making(ctx, "background", () => service.restart());
   state.done.launchd = io.clock.now();
   // It runs the binary installed above: the other adapter versions go at the next run (acpAdapter).
   if (state.binary !== undefined) state.adapterVersionsInUse = { binary: state.binary.sha256, versions: [ACP_VERSION] };
   await persist(ctx);
-  io.out.success(`The Lunafold daemon runs at login (launchd agent ${LAUNCHD_LABEL}).`);
+  io.out.success(`Lunafold runs in the background${(await service.startsAtLogin()) ? ", and starts when you log in" : ""}.`);
 }

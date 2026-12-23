@@ -1,3 +1,4 @@
+import { DASHBOARD } from "../constants.ts";
 import type { Ctx } from "../context.ts";
 import { persist, routerUrl } from "../context.ts";
 import {
@@ -13,7 +14,7 @@ import {
   withPathLine,
   writeProfile,
 } from "../lib/shell-path.ts";
-import { wranglerFor } from "./common.ts";
+import { platformOf } from "../platform/index.ts";
 
 /**
  * The `lunafold` command on PATH: unless ~/.lunafold/bin is on PATH already, adds one marked line to the login
@@ -34,7 +35,7 @@ export async function commandOnPath(ctx: Ctx): Promise<void> {
   let profile: string | null = null;
   let text: string | null;
   try {
-    profile = await loginProfile(io.fs, io.sys.home, io.sys.env);
+    profile = await loginProfile(io.fs, io.sys.home, io.sys.env, platformOf(io).os);
     if (profile === null) {
       io.out.info("To use the `lunafold` command, add ~/.lunafold/bin to your PATH in your shell's startup file (setup writes it for zsh and bash).");
       return;
@@ -58,9 +59,11 @@ export async function commandOnPath(ctx: Ctx): Promise<void> {
     io.out.info(`Would add this line to ${shown}:\n  ${PATH_LINE}`);
     return;
   }
+  ctx.made?.add("profile_line");
   try {
     await writeProfile(io.fs, profile, withPathLine(text));
   } catch (e) {
+    ctx.made?.delete("profile_line");
     io.out.warn(`Could not write ${shown}: ${(e as Error).message}`);
     return byHand(shown);
   }
@@ -72,31 +75,9 @@ export async function commandOnPath(ctx: Ctx): Promise<void> {
 }
 
 /**
- * SEC-14, S-4: a wrangler login made by setup ends with `wrangler logout` unless the owner keeps it; a login that
- * existed before setup is kept unless the owner signs out. On macOS wrangler's keyring key is readable by any
- * program running as the owner, so a kept login is a live credential for the account.
- */
-export async function wranglerLogout(ctx: Ctx): Promise<void> {
-  const { io, session } = ctx;
-  if (!session.loggedInBySetup && !session.loggedInBefore) return;
-  const risk = "Any program running as you can read that login and use your Cloudflare account (the Worker, the bucket, the Fly token).";
-  const stay = session.loggedInBySetup
-    ? await io.prompt.confirm(`Stay signed in to Cloudflare with wrangler on this Mac? ${risk}`, false)
-    : await io.prompt.confirm(`Stay signed in to Cloudflare with the wrangler login you had before setup? ${risk}`, true);
-  if (stay) {
-    io.out.info("The login is in wrangler's keyring store: your own wrangler commands use it after `npx wrangler auth keyring enable`. Sign out with `npx wrangler logout`.");
-    return;
-  }
-  await wranglerFor(ctx).logout();
-  session.loggedInBySetup = false;
-  session.loggedInBefore = false;
-  io.out.success("Signed out of Cloudflare (wrangler logout).");
-}
-
-/**
- * D-130, as SEC-14 and S-4 for wrangler: a flyctl login setup made in this run ends with `fly auth logout` unless the
- * owner keeps it; one from before setup that setup used is kept unless the owner signs out. Asked once. flyctl keeps
- * the login in ~/.fly, readable by any program running as the owner.
+ * D-130: a flyctl login setup made in this run ends with `fly auth logout` unless the owner keeps it; one from before
+ * setup that setup used is kept unless the owner signs out. Asked once. flyctl keeps the login in ~/.fly, readable by any
+ * program running as the owner.
  */
 export async function flyLogout(ctx: Ctx): Promise<void> {
   const { io, session } = ctx;
@@ -133,16 +114,16 @@ export function summary(ctx: Ctx): void {
   const pending: string[] = [];
   if (session.signInLater !== undefined) pending.push(`Claude's sign-in on your server (\`${session.signInLater}\`)`);
   if (state.done.hooks === undefined) pending.push("Claude Code hooks (`lunafold hooks install`)");
-  if (state.cloudflare?.plan === "paid" && state.cloudflare.spendLimitsConfirmedAt === undefined) pending.push("Cloudflare spending limits");
   if (state.machine?.provider === "fly" && state.fly?.spendAlertConfirmedAt === undefined) pending.push("Fly spend alert");
   io.out.step("Done");
   io.out.info(
     [
-      `Router:  ${routerUrl(ctx)}`,
-      `Folder:  ${state.folder?.path ?? ""} (space "${state.bootstrap?.spaceName ?? state.folder?.name ?? ""}")`,
+      `Hub:     ${routerUrl(ctx)}`,
+      `Folder:  ${state.folder?.path ?? ""} (workspace "${state.bootstrap?.spaceName ?? state.folder?.name ?? ""}")`,
       `Machine: ${state.machine?.provider === "fly" ? `Fly app ${state.fly?.app} (${state.fly?.region})` : state.machine?.provider === "own" ? "own Linux machine" : "none"}`,
-      "Open the router address on your phone and sign in with your passkey.",
+      "Open the hub's address on your phone and sign in with your passkey.",
     ].join("\n"),
   );
   if (pending.length > 0) io.out.warn(`Still to do: ${pending.join("; ")}.`);
+  if (state.cloudflare?.plan === "paid") io.out.info(`Workers Paid bills by use. Set a limit for it:\n${DASHBOARD.spendLimitsGuide}`);
 }

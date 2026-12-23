@@ -1,0 +1,18 @@
+{
+  "complete": true,
+  "agents": [
+    { "kind": "claude", "name": "Claude Code", "command": "claude", "version": "2.1.353", "state": "signed_in" },
+    {
+      "kind": "codex",
+      "name": "Codex",
+      "command": "codex",
+      "version": "0.155.0",
+      "state": "signed_out",
+      "signIn": { "program": "/opt/homebrew/bin/codex", "args": ["login"] }
+    }
+  ],
+  "folders": [
+    { "path": "/Users/sam/dev", "why": "around", "projects": 12, "lastProject": "/Users/sam/dev/app" },
+    { "path": "/Users/sam/dev/app", "why": "repository", "projects": 1, "lastProject": "/Users/sam/dev/app" }
+  ]
+}

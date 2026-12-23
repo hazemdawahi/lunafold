@@ -4,11 +4,14 @@ import { COMPATIBILITY_DATE, RUN_WORKER_FIRST } from "../constants.ts";
 import { DEFAULTS, type Plan } from "../contract.ts";
 import type { Storage } from "../state.ts";
 
-/** `image`: the expected machine image reference with digest, `LUNAFOLD_MACHINE_IMAGE` (SEC-12). */
+/**
+ * `image`: the expected machine image reference with digest, `LUNAFOLD_MACHINE_IMAGE` (SEC-12). Without a server it is
+ * for the one that is added later; a dev mode that was given none has none.
+ */
 export type WorkerMachine =
   | { provider: "fly"; app: string; machineId: string; region: string; flyPlan: Plan; image: string }
   | { provider: "own"; image: string }
-  | { provider: "none" };
+  | { provider: "none"; image?: string };
 
 export interface WorkerConfigParams {
   workerName: string;
@@ -20,6 +23,10 @@ export interface WorkerConfigParams {
   storage: Storage;
   bucketName: string;
   machine: WorkerMachine;
+  /** The workspace's name, the computer that made the hub, and the SHA-256 of the packed deploy/install.sh (D-637). */
+  workspace: string;
+  madeOn: string;
+  installSha256: string;
 }
 
 export const WORKER_MAIN = "worker.js";
@@ -40,6 +47,9 @@ export function buildWranglerConfig(p: WorkerConfigParams): Record<string, unkno
     LUNAFOLD_RP_ID: p.host,
     LUNAFOLD_STORAGE: p.storage,
     LUNAFOLD_MACHINE_PROVIDER: p.machine.provider,
+    LUNAFOLD_WORKSPACE: p.workspace,
+    LUNAFOLD_MADE_ON: p.madeOn,
+    LUNAFOLD_INSTALL_SHA256: p.installSha256,
   };
   if (p.machine.provider === "fly") {
     vars.FLY_APP_NAME = p.machine.app;
@@ -47,7 +57,7 @@ export function buildWranglerConfig(p: WorkerConfigParams): Record<string, unkno
     vars.FLY_REGION = p.machine.region;
     vars.FLY_PLAN = p.machine.flyPlan;
   }
-  if (p.machine.provider !== "none") vars.LUNAFOLD_MACHINE_IMAGE = p.machine.image;
+  if (p.machine.image !== undefined) vars.LUNAFOLD_MACHINE_IMAGE = p.machine.image;
   if (p.storage === "s3") {
     vars.S3_ENDPOINT = `https://${p.accountId}.r2.cloudflarestorage.com`;
     vars.S3_BUCKET = p.bucketName;

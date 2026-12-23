@@ -4,6 +4,8 @@ node_modules/
 dist/
 .wrangler/
 coverage/
+# what vitest writes for the agent that ran it, with the paths of this computer in it
+.vitest/
 bin/
 # `go build ./cmd/...` run inside app/
 /app/lunafold

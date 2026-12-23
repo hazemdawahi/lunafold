@@ -1,15 +1,16 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { ProviderError } from "../../src/contract.ts";
 import { laptopConfigValidator } from "../helpers/schema.ts";
-import { API_KEY, FLY_TOKEN, FOLDER, HOME, PKG, TMP, World, freshFlyAnswers } from "../helpers/world.ts";
+import { API_KEY, FLY_TOKEN, FOLDER, HOME, INSTALL_SH, PKG, TMP, World, freshFlyAnswers } from "../helpers/world.ts";
 
 describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
   it("creates every output of config.md §7", async () => {
     const w = freshFlyAnswers(new World());
-    w.cf.loggedIn = false;
-    await w.init();
+    await w.init(["--plan", "paid"]);
 
-    // Cloudflare: login through wrangler, bucket private, Worker deployed from the template.
+    // Cloudflare: login through wrangler with no question, bucket private, Worker deployed from the template.
+    expect(w.prompt.asked.filter((q) => /Cloudflare|Worker|domain|address/i.test(q))).toEqual([]);
     expect(w.cf.logins).toBe(1);
     expect(w.cf.logouts).toBe(1);
     const [bucketName] = [...w.cf.buckets.keys()];
@@ -18,8 +19,10 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     const { app, name: appName } = w.flyApp();
     const machine = app.machines[0];
     expect(machine).toBeDefined();
+    expect(w.hub).toMatch(/^lunafold-[a-z0-9]{6}$/);
+    expect(w.hubUrl).toBe(`https://${w.hub}.owner.workers.dev`);
     expect(worker.config).toEqual({
-      name: "lunafold",
+      name: w.hub,
       main: "worker.js",
       no_bundle: true,
       find_additional_modules: false,
@@ -40,10 +43,13 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
       },
       vars: {
         LUNAFOLD_PLAN: "paid",
-        LUNAFOLD_ORIGIN: "https://lunafold.owner.workers.dev",
-        LUNAFOLD_RP_ID: "lunafold.owner.workers.dev",
+        LUNAFOLD_ORIGIN: w.hubUrl,
+        LUNAFOLD_RP_ID: w.hubHost,
         LUNAFOLD_STORAGE: "r2",
         LUNAFOLD_MACHINE_PROVIDER: "fly",
+        LUNAFOLD_WORKSPACE: "notes",
+        LUNAFOLD_MADE_ON: "Owners-MacBook-Pro",
+        LUNAFOLD_INSTALL_SHA256: createHash("sha256").update(INSTALL_SH).digest("hex"),
         FLY_APP_NAME: appName,
         FLY_MACHINE_ID: machine?.id,
         FLY_REGION: "iad",
@@ -69,7 +75,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(app.deployTokens).toEqual([{ token: worker.secrets.FLY_API_TOKEN, expiryHours: 8760 }]);
 
     // Bootstrap with the hash the Worker holds.
-    const dep = w.router.deployments.get("lunafold");
+    const dep = w.deployment();
     expect(dep?.bootstraps).toEqual([
       {
         laptop: { name: "Owners-MacBook-Pro", appVersion: "1.2.3", os: "darwin", arch: "arm64" },
@@ -87,9 +93,9 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(app.volumes[0]).toMatchObject({ name: "lunafold_data", region: "iad", sizeGb: 10, attachedMachineId: machine?.id });
     expect(w.fly.calls).toContain("createVolume iad 10");
     expect(app.creates).toEqual([
-      { region: "iad", size: "small", image: w.digests.image.reference, env: { LUNAFOLD_ROUTER_URL: "https://lunafold.owner.workers.dev" }, volumeId: app.volumes[0]?.id },
+      { region: "iad", size: "small", image: w.digests.image.reference, env: { LUNAFOLD_ROUTER_URL: w.hubUrl }, volumeId: app.volumes[0]?.id },
     ]);
-    expect(app.secrets.LUNAFOLD_MACHINE_TOKEN).toBe(w.router.liveToken("lunafold", "machine"));
+    expect(app.secrets.LUNAFOLD_MACHINE_TOKEN).toBe(w.liveToken("machine"));
     expect(app.secrets.ANTHROPIC_API_KEY).toBe(API_KEY);
     expect(app.secrets.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
     expect(app.secrets.LUNAFOLD_AGENT_CREDENTIAL_SET_AT).toMatch(/^\d+$/);
@@ -104,7 +110,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(w.fs.files.get(`${HOME}/.lunafold/bin/lunafold`)?.mode).toBe(0o755);
     expect(w.fs.text(`${HOME}/.lunafold/bin/lunafold`)).toBe("binary 1.2.3 darwin/arm64");
     expect(w.ghVerified).toHaveLength(1);
-    expect(w.keychain.get("device-token")).toBe(w.router.liveToken("lunafold", "laptop"));
+    expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
     const cfgFile = w.fs.files.get(`${HOME}/.lunafold/config.json`);
     expect(cfgFile?.mode).toBe(0o600);
     expect(w.fs.dirs.get(`${HOME}/.lunafold`)).toBe(0o700);
@@ -113,7 +119,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(validate(cfg), JSON.stringify(validate.errors)).toBe(true);
     expect(cfg).toEqual({
       version: 1,
-      routerUrl: "https://lunafold.owner.workers.dev",
+      routerUrl: w.hubUrl,
       deploymentId: dep?.deploymentId,
       deviceId: dep?.devices.find((d) => d.kind === "laptop")?.deviceId,
       deviceName: "Owners-MacBook-Pro",
@@ -130,11 +136,11 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
 
     // Passkey link + QR, takeover check, app password, doctor.
     const out = w.output();
-    expect(out).toMatch(/https:\/\/lunafold\.owner\.workers\.dev\/setup#code=lfs_\d+/);
+    expect(out).toMatch(new RegExp(`${w.hubUrl.replaceAll(".", "\\.")}/setup#code=lfs_\\d+`));
     expect(out).toMatch(/[▀▄█]/);
     expect(out).toContain("Mozilla/5.0 (iPhone) Safari");
     expect(w.prompt.asked).toContain("Is this you?");
-    expect(out).toContain("WebDAV URL: https://lunafold.owner.workers.dev/dav/");
+    expect(out).toContain(`WebDAV URL: ${w.hubUrl}/dav/`);
     expect(out).toContain("Username:   lunafold");
     expect(out).toMatch(/Password: {3}lfp-secret\d+wxyz/);
     expect(out).toContain("Owlfiles");
@@ -164,7 +170,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
       machines: w.flyApp().app.machines.length,
       updates: w.flyApp().app.updates.length,
       tokens: w.flyApp().app.deployTokens.length,
-      bootstraps: w.router.deployments.get("lunafold")?.bootstraps.length,
+      bootstraps: w.deployment()?.bootstraps.length,
       keychain: w.keychain.get("device-token"),
       launchd: w.launchdBootstraps,
       downloads: w.downloaded.length,
@@ -180,7 +186,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
       machines: w.flyApp().app.machines.length,
       updates: w.flyApp().app.updates.length,
       tokens: w.flyApp().app.deployTokens.length,
-      bootstraps: w.router.deployments.get("lunafold")?.bootstraps.length,
+      bootstraps: w.deployment()?.bootstraps.length,
       keychain: w.keychain.get("device-token"),
       launchd: w.launchdBootstraps,
       downloads: w.downloaded.length,
@@ -259,6 +265,6 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect((w.worker().config.vars as Record<string, string>).LUNAFOLD_MACHINE_IMAGE).toBe(w.digests.image.reference);
     expect(app.deployTokens).toHaveLength(1);
     expect(w.launchdBootstraps).toBe(launchd + 1);
-    expect(w.router.deployments.get("lunafold")?.bootstraps).toHaveLength(1);
+    expect(w.deployment()?.bootstraps).toHaveLength(1);
   });
 });

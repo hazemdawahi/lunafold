@@ -1,119 +1,389 @@
-// Step 2a: Cloudflare plan, sign-in (wrangler with the OS keyring, or a scoped API token), account, spending limits.
-import { DASHBOARD } from "../constants.ts";
-import { FREE_PLAN_DEFAULTS, type Plan } from "../contract.ts";
+// Setup's own sign-in at Cloudflare, the account it works in, and the end of that sign-in (config.md §4 and §7; D-635,
+// D-636). Every call to the account goes through `ask` or `guarded`, which know what to do when Cloudflare refuses one.
+import { SIGN_IN_PERMISSIONS } from "../constants.ts";
+import { DEFAULTS } from "../contract.ts";
 import { type Ctx, persist } from "../context.ts";
-import { SetupError } from "../errors.ts";
-import type { CloudflareAccount } from "../io/types.ts";
-import { wranglerFor } from "./common.ts";
+import { aborted, ApiError, SetupError } from "../errors.ts";
+import { CF } from "../io/cloudflare-api.ts";
+import type { CloudflareAccount, CloudflareApi, SignInEnd, Wait, WranglerWhoami } from "../io/types.ts";
+import { withRetry } from "../lib/retry.ts";
+import { dropTempDir, openTempDir, SIGN_IN_PREFIX, staleTempDirs } from "../lib/temp.ts";
+import { platformOf } from "../platform/index.ts";
+import { hasHub } from "../state.ts";
+import { need, type Trouble, untilEnter, wranglerFor } from "./common.ts";
 
-export async function cloudflarePlan(ctx: Ctx): Promise<Plan> {
-  const { io, opts, state } = ctx;
-  const known = state.cloudflare?.plan;
-  if (opts.plan !== undefined) return opts.plan;
-  if (known !== undefined) return known;
-  const freeMb = Math.round(FREE_PLAN_DEFAULTS.webdavPutMaxBytes / 1048576);
-  return io.prompt.select<Plan>(
-    "Which Cloudflare Workers plan does your account have?",
-    [
-      { value: "free", label: `Workers Free (uploads through WebDAV up to ${freeMb} MB, ${FREE_PLAN_DEFAULTS.workerCpuMs} ms CPU per request)` },
-      { value: "paid", label: "Workers Paid ($5/month: large uploads, more CPU and requests)" },
-    ],
-    "free",
-  );
+// ---- one sign-in --------------------------------------------------------------------------------------------------
+
+/** Lets the person sign in and choose Allow, in a fresh folder of its own. Every way it can end is an answer. */
+async function askForAllow(ctx: Ctx): Promise<SignInEnd> {
+  const { io, session } = ctx;
+  // Not in the temporary folder: that one can lie in the linked folder, and other setups and users can use the same.
+  session.cloudflareHome = await openTempDir(io.fs, ctx.paths.dir, SIGN_IN_PREFIX);
+  ctx.exit?.add(() => endSignIn(ctx, true));
+  const asking = (session.cloudflareAsking = new AbortController());
+  let wait: Wait | undefined;
+  let quiet: (() => void) | undefined;
+
+  const inBrowser = (link: string) => {
+    const open = () =>
+      void io.browser
+        .open(link)
+        .catch(() => false)
+        .then((opened) => {
+          if (!opened && !asking.signal.aborted) io.out.info(`Open this link in your browser:\n${link}`);
+        });
+    open();
+    wait = io.out.wait("Waiting for Allow in your browser");
+    if (!io.prompt.interactive) return;
+    quiet = io.keys.listen((key) => {
+      if (key === "enter") open();
+    });
+    // Not at once: most people are on Cloudflare's page by then.
+    void io.clock.sleep(DEFAULTS.setupHelpAfterMs).then(() => {
+      if (!asking.signal.aborted) wait?.say("Waiting for Allow in your browser. Page closed? Press Enter");
+    });
+  };
+  const onAnyDevice = (link: string, code: string) => {
+    // First: where nothing can move, a line under the code would push its top out of the window.
+    io.out.info(`Check that Cloudflare's page shows ${code}. It works for 5 minutes.`);
+    wait = io.out.code(link, "Waiting for Allow on Cloudflare's page", {
+      scan: `Open this link on any device, or scan it with your phone:\n${link}`,
+      open: "Open this link on any device:",
+    });
+  };
+
+  try {
+    return await wranglerFor(ctx).login({
+      permissions: SIGN_IN_PERMISSIONS,
+      way: io.browser.here ? "browser" : "device",
+      onLink: (link, code) => (code === null ? inBrowser(link) : onAnyDevice(link, code)),
+      signal: asking.signal,
+    });
+  } finally {
+    // Nothing of this try speaks any more.
+    asking.abort();
+    delete session.cloudflareAsking;
+    quiet?.();
+    wait?.clear();
+  }
 }
 
-async function pickAccount(ctx: Ctx, accounts: CloudflareAccount[]): Promise<CloudflareAccount> {
-  const { io, opts, state } = ctx;
-  const wanted = opts.accountId ?? state.cloudflare?.accountId;
-  if (wanted !== undefined) {
-    const found = accounts.find((a) => a.id === wanted);
-    if (found) return found;
-    if (accounts.length === 0) return { id: wanted, name: state.cloudflare?.accountName ?? wanted };
-    throw new SetupError("cloudflare_account_unknown", `This Cloudflare login cannot see account ${wanted}.`);
+const didNotWork = (why: string | null = null): Trouble => ({
+  code: "cloudflare_auth_failed",
+  what: "The Cloudflare sign-in did not work.",
+  ...(why === null ? {} : { why }),
+  fix: "press Enter to try again.",
+});
+
+function troubleOf(ctx: Ctx, end: SignInEnd): Trouble {
+  switch (end.end) {
+    case "timed_out":
+      return ctx.io.browser.here
+        ? {
+            code: "cloudflare_auth_failed",
+            what: "The Cloudflare sign-in did not finish.",
+            why: "nobody chose Allow in the browser, and its page waits 2 minutes.",
+            fix: "press Enter to open the page again.",
+          }
+        : {
+            code: "cloudflare_auth_failed",
+            what: "The Cloudflare sign-in did not finish.",
+            why: "the link works for 5 minutes, and nobody chose Allow.",
+            fix: "press Enter for a new link.",
+          };
+    case "refused":
+      return {
+        code: "cloudflare_auth_failed",
+        what: "Cloudflare did not allow access.",
+        fix: "press Enter to try again, and choose Allow.",
+      };
+    case "port_in_use":
+      return {
+        code: "cloudflare_auth_failed",
+        what: `The sign-in could not start: port 8976 on ${platformOf(ctx.io).thisComputer} is in use.`,
+        why: "another Cloudflare sign-in may be waiting in another window.",
+        fix: "finish or close it, then press Enter.",
+      };
+    case "failed":
+      return didNotWork(end.why);
+    default:
+      return didNotWork();
   }
+}
+
+const PERMISSION_LEFT_OUT: Trouble = {
+  code: "cloudflare_permission_left_out",
+  what: "Cloudflare's page left out a permission that setup needs.",
+  why: "one of its boxes was not ticked.",
+  fix: "press Enter to sign in again, and keep every box ticked.",
+};
+
+/** The permissions that were asked for and not given; none when Cloudflare does not say what was given. */
+function leftOut({ session }: Ctx): string[] {
+  const given = session.cloudflarePermissions;
+  return given === undefined ? [] : SIGN_IN_PERMISSIONS.filter((p) => !given.includes(p));
+}
+
+/** Who is signed in and what they may open, with the token for setup's own calls. */
+async function whoIsIn(ctx: Ctx): Promise<WranglerWhoami | Trouble> {
+  const { session } = ctx;
+  try {
+    const who = await wranglerFor(ctx).whoami();
+    if (!who.loggedIn) return didNotWork();
+    session.cloudflarePermissions = who.permissions;
+    session.cloudflareToken = await wranglerFor(ctx).authToken();
+    return who;
+  } catch (e) {
+    if (!(e instanceof SetupError)) throw e;
+    return didNotWork(e.why ?? null);
+  }
+}
+
+/** One try, from the page to the list of accounts. The sign-in of the try before it ends first: it must not live on. */
+async function signInOnce(ctx: Ctx): Promise<WranglerWhoami | Trouble> {
+  await endSignIn(ctx);
+  const end = await askForAllow(ctx);
+  if (end.end === "signed_in") return whoIsIn(ctx);
+  await endSignIn(ctx);
+  if (end.end === "stopped") throw aborted();
+  return troubleOf(ctx, end);
+}
+
+/** Signs in and takes the account, as often as the person presses Enter. `midway`: the run works in that account already. */
+async function signIn(ctx: Ctx, midway: boolean): Promise<void> {
+  const { io } = ctx;
+  const page = io.browser.here && !ctx.dryRun ? " Your browser opens now: sign in, then choose Allow." : "";
+  io.out.info(`Your hub runs in your own account there.${page}`);
+  for (let who = await signInOnce(ctx); ; ) {
+    const trouble = "code" in who ? who : await takeAccount(ctx, who, midway);
+    if (trouble === null) return;
+    await untilEnter(ctx, trouble);
+    // An account that was made meanwhile: the sign-in that is there may open it already.
+    const again = trouble.code === "cloudflare_no_account" ? await whoIsIn(ctx) : null;
+    who = again !== null && !("code" in again) && again.accounts.length > 0 ? again : await signInOnce(ctx);
+  }
+}
+
+// ---- its end ------------------------------------------------------------------------------------------------------
+
+/**
+ * Ends this run's own sign-in: Cloudflare is told, for at most setupSignOutTimeoutMs, and then its folder goes, whatever
+ * the answer. It may run twice, and from a signal while the first one runs. `stopped`: the run ends before its time.
+ */
+export async function endSignIn(ctx: Ctx, stopped = false): Promise<void> {
+  const { io, session } = ctx;
+  const home = session.cloudflareHome;
+  if (home === undefined) return;
+  const asking = session.cloudflareAsking;
+  if (asking !== undefined) {
+    // One that is still open would write its login into the folder after it is gone.
+    asking.abort();
+    await io.exec.stopAll();
+  }
+  const worked = (work: Promise<void>) => work.then(() => true, () => false);
+  const told = await worked(wranglerFor(ctx).logout());
+  const deleted = await worked(dropTempDir(io.fs, home));
+  if (session.cloudflareHome === home) {
+    delete session.cloudflareHome;
+    delete session.cloudflareToken;
+    delete session.cloudflarePermissions;
+  }
+  if (!deleted) io.out.warn(`Setup's Cloudflare sign-in could not be deleted. Delete this folder: ${home}`);
+  else if (!told) io.out.info("Cloudflare could not be told that setup's sign-in ended. It is deleted from this computer.");
+  else if (stopped && asking === undefined && !ctx.dryRun) io.out.info("Setup ended the Cloudflare sign-in it made.");
+}
+
+/** The sign-in that a killed run left behind ends as this run's own does. Whatever comes of it stops nothing. */
+export async function endLeftSignIns({ io, paths }: Ctx): Promise<void> {
+  for (const home of await staleTempDirs(io.fs, paths.dir, io.sys.uid, [SIGN_IN_PREFIX])) {
+    await io
+      .wrangler({ apiToken: null, accountId: null, home })
+      .logout()
+      .catch(() => undefined);
+    await io.fs.remove(home).catch(() => undefined);
+  }
+}
+
+// ---- the account --------------------------------------------------------------------------------------------------
+
+const inAnotherAccount = (name: string): string => `Your hub is in another Cloudflare account: ${name}.`;
+
+/**
+ * Takes the account by the rule of config.md §7 and says which: `--account-id`, this computer's record, the only one, the
+ * one Cloudflare named after the sign-in's email, the first. The last two are a guess (`Session.cloudflareGuess`).
+ */
+async function takeAccount(ctx: Ctx, who: WranglerWhoami, midway: boolean): Promise<Trouble | null> {
+  const { io, opts, session, state } = ctx;
+  const kept = state.cloudflare;
+  const byToken = session.cloudflareApiToken !== undefined;
+  const wanted = opts.accountId;
+  /** The one that was named or written down, for where nobody lists any. */
+  let unlisted: CloudflareAccount | undefined;
+  if (wanted !== undefined) unlisted = { id: wanted, name: kept?.accountId === wanted ? kept.accountName : wanted };
+  else if (kept !== undefined) unlisted = { id: kept.accountId, name: kept.accountName };
+  const accounts = ctx.dryRun && unlisted !== undefined ? [unlisted] : who.accounts;
+
+  let account: CloudflareAccount | undefined;
+  /** Nobody named it and nothing holds it: the line says how to take another one. */
+  let guessed = false;
+  let own: CloudflareAccount | undefined;
   if (accounts.length === 0) {
-    throw new SetupError("cloudflare_account_unknown", "Cannot list your Cloudflare accounts.", "Pass --account-id <id>.");
-  }
-  const first = accounts[0] as CloudflareAccount;
-  if (accounts.length === 1) return first;
-  const id = await io.prompt.select(
-    "Which Cloudflare account?",
-    accounts.map((a) => ({ value: a.id, label: `${a.name} (${a.id})` })),
-    first.id,
-  );
-  return accounts.find((a) => a.id === id) ?? first;
-}
-
-export async function cloudflareSignIn(ctx: Ctx): Promise<void> {
-  const { io, session, state } = ctx;
-  const plan = await cloudflarePlan(ctx);
-  const envToken = io.sys.env.CLOUDFLARE_API_TOKEN;
-  if (envToken !== undefined && envToken !== "") {
-    session.cloudflareApiToken = envToken;
-    session.cloudflareToken = envToken;
-    io.out.info("Using the API token in CLOUDFLARE_API_TOKEN (kept in memory only).");
-  }
-  const wrangler = wranglerFor(ctx);
-  let who = await wrangler.whoami();
-  if (who.migratedPlaintextLogin === true) {
-    io.out.warn(
-      "wrangler moved your existing Cloudflare login from its plaintext file into its keyring store (setup runs it with CLOUDFLARE_AUTH_USE_KEYRING=true). Your own wrangler commands find that login again after `npx wrangler auth keyring enable`. The store's key is in your login keychain, readable without a prompt by any program running as you.",
-    );
-  }
-  if (who.loggedIn && session.cloudflareApiToken === undefined) session.loggedInBefore = true;
-  if (!who.loggedIn) {
-    if (session.cloudflareApiToken !== undefined) {
-      throw new SetupError("cloudflare_auth_failed", "Cloudflare did not accept CLOUDFLARE_API_TOKEN.");
+    if (!byToken) {
+      if (leftOut(ctx).length > 0) return PERMISSION_LEFT_OUT;
+      return {
+        code: "cloudflare_no_account",
+        what: "This Cloudflare sign-in has no account.",
+        fix: "make one at dash.cloudflare.com, then press Enter.",
+      };
     }
-    io.out.info(
-      "Sign in to Cloudflare in the browser (wrangler login). wrangler keeps the login in its own store, whose key sits in your login keychain where any program running as you can read it; setup offers to sign out at the end.",
-    );
-    await wrangler.login();
-    session.loggedInBySetup = true;
-    who = await wrangler.whoami();
-    if (!who.loggedIn) throw new SetupError("cloudflare_auth_failed", "Cloudflare sign-in did not complete.");
+    // An API token that may work in an account without the right to list it.
+    account = unlisted;
+    if (account === undefined) {
+      throw new SetupError("cloudflare_account_unknown", "Cannot list your Cloudflare accounts.", "name yours: `npx lunafold init --account-id <id>`");
+    }
+  } else if (wanted !== undefined) {
+    account = accounts.find((a) => a.id === wanted);
+    if (account === undefined) {
+      throw new SetupError(
+        "cloudflare_account_unknown",
+        `This sign-in cannot open the Cloudflare account ${wanted}.`,
+        "sign in with a login that can, or leave --account-id out.",
+      );
+    }
+  } else {
+    account = accounts.find((a) => a.id === kept?.accountId);
+    if (account === undefined && kept !== undefined && (hasHub(state) || midway)) {
+      if (byToken) {
+        throw new SetupError(
+          "cloudflare_account_changed",
+          inAnotherAccount(kept.accountName),
+          "set a CLOUDFLARE_API_TOKEN that can open it, or unset it: setup then signs in in your browser.",
+          { why: "this one cannot open it." },
+        );
+      }
+      return {
+        code: "cloudflare_account_changed",
+        what: inAnotherAccount(kept.accountName),
+        why: "this sign-in cannot open it.",
+        fix: "press Enter to sign in again, with the login that can.",
+      };
+    }
+    const made = kept?.addressName !== undefined || state.bucket?.privateCheckedAt !== undefined || state.router?.recovering === true || hasHub(state);
+    guessed = accounts.length > 1 && (account === undefined || !made);
+    const named = `${who.email ?? ""}'s Account`.toLowerCase();
+    own = accounts.find((a) => a.name.toLowerCase() === named);
+    account ??= own ?? accounts[0];
   }
-  const account = await pickAccount(ctx, who.accounts);
-  if (session.cloudflareToken === undefined) session.cloudflareToken = await wrangler.authToken();
-  const storage = ctx.opts.storage ?? state.cloudflare?.storage ?? "r2";
-  if (state.cloudflare !== undefined && state.cloudflare.accountId !== account.id && state.router?.deployedAt !== undefined) {
-    throw new SetupError(
-      "cloudflare_account_changed",
-      `This Mac's deployment lives in Cloudflare account ${state.cloudflare.accountId}, not ${account.id}.`,
-      "Sign in to that account (npx wrangler logout, then re-run).",
-    );
+
+  const { id, name } = need(account, "Cloudflare account");
+  if (kept !== undefined && kept.accountId !== id) {
+    // What the record holds of the account before does not lie in this one.
+    delete kept.addressName;
+    delete state.bucket;
+    delete state.router;
   }
   state.cloudflare = {
-    ...state.cloudflare,
-    plan,
-    accountId: account.id,
-    accountName: account.name,
-    storage,
+    ...kept,
+    plan: opts.plan ?? kept?.plan ?? "free",
+    accountId: id,
+    accountName: name,
+    storage: opts.storage ?? kept?.storage ?? "r2",
   };
   await persist(ctx);
-  io.out.success(`Cloudflare account ${account.name}${who.email ? ` (${who.email})` : ""}, plan ${plan}.`);
+  delete session.cloudflareGuess;
+  if (guessed) session.cloudflareGuess = { others: accounts.filter((a) => a.id !== id), own: own?.id === id };
+  const signedIn = byToken ? "Signed in with CLOUDFLARE_API_TOKEN" : "Signed in";
+  if (!guessed) io.out.success(`${signedIn}: ${name}.`);
+  // The hub says which account it is, not this rule (steps/router-host.ts).
+  else if (opts.recover) io.out.success(`${signedIn}.`);
+  else io.out.success(`${signedIn}. Your hub goes into ${name}, one of ${accounts.length}. For another, run \`npx lunafold init --account-id <id>\`.`);
+  return null;
 }
 
-/** SEC-10/SEC-11: no verified API sets spend limits, so the owner sets them and confirms. */
-export async function spendingLimits(ctx: Ctx): Promise<void> {
-  const { io, state } = ctx;
-  const cf = state.cloudflare;
-  if (cf === undefined || cf.spendLimitsConfirmedAt !== undefined) return;
-  if (cf.plan === "free") {
-    io.out.info("Workers Free has no usage billing: requests above the free limits fail instead of costing money.");
-    return;
-  }
-  io.out.info(
-    [
-      "Set spending limits for Workers and Durable Objects so a bug or an attack cannot run up your bill:",
-      `${DASHBOARD.cloudflare} → your account → Billing → Spend limits`,
-      `Guide: ${DASHBOARD.spendLimitsGuide}`,
-    ].join("\n"),
+const tokenRefused = (): SetupError =>
+  new SetupError(
+    "cloudflare_auth_failed",
+    "Cloudflare did not accept CLOUDFLARE_API_TOKEN.",
+    "set one that works, or unset it: setup then signs in in your browser.",
   );
-  if (await io.prompt.confirm("Have you set the Cloudflare spending limits?", true)) {
-    cf.spendLimitsConfirmedAt = io.clock.now();
-    await persist(ctx);
-  } else {
-    io.out.warn("Continuing without confirmed spending limits; setup asks again next time.");
+
+/** The account this run works in, with a sign-in for it: setup's own, or the person's CLOUDFLARE_API_TOKEN. */
+export async function cloudflareSignIn(ctx: Ctx): Promise<void> {
+  const { io, opts, session, state } = ctx;
+  if (hasHub(state) && opts.accountId !== undefined && opts.accountId !== state.cloudflare?.accountId) {
+    throw new SetupError("cloudflare_account_changed", inAnotherAccount(need(state.cloudflare, "Cloudflare account").accountName), "leave --account-id out.");
+  }
+  const token = io.sys.env.CLOUDFLARE_API_TOKEN;
+  if (!token) return signIn(ctx, false);
+  session.cloudflareApiToken = token;
+  session.cloudflareToken = token;
+  const who = await wranglerFor(ctx).whoami();
+  if (!who.loggedIn) throw tokenRefused();
+  await takeAccount(ctx, who, false);
+}
+
+// ---- calls to the account -----------------------------------------------------------------------------------------
+
+/** Setup's own calls, with the login of now. */
+export const cloudflareFor = (ctx: Ctx): CloudflareApi => ctx.io.cloudflare(need(ctx.session.cloudflareToken, "Cloudflare token"));
+
+/** What helps when Cloudflare refused a call, done: true when the call is worth another try. */
+async function mended(ctx: Ctx, e: unknown, first: boolean): Promise<boolean> {
+  const { io, session } = ctx;
+  const byApi = e instanceof ApiError && e.service === "cloudflare";
+  const byWrangler = e instanceof SetupError && e.code === "wrangler_failed";
+  if (!byApi && !byWrangler) return false;
+  const said = e instanceof SetupError ? (e.why ?? "") : e.message;
+  if (/email_verification_required|verify your account's email/.test(said)) {
+    await untilEnter(ctx, {
+      code: "cloudflare_email_unconfirmed",
+      what: "Cloudflare wants you to confirm your email first.",
+      fix: "open the email from Cloudflare, click its link, then press Enter.",
+    });
+    return true;
+  }
+  const code = byApi ? e.code : (/\[code: (\d+)\]/.exec(said)?.[1] ?? null);
+  const ranOut = byApi && e.status === 401;
+  // 403 with the code of a storage that is off is an answer, no refusal.
+  if (!ranOut && code !== CF.unauthorized && !(byApi && e.status === 403 && code !== CF.r2NotEntitled)) return false;
+  if (session.cloudflareApiToken !== undefined) {
+    if (ranOut) throw tokenRefused();
+    return false;
+  }
+  if (first && byApi) {
+    // wrangler renews a login that ran out when it is asked for it.
+    const before = session.cloudflareToken;
+    const now = await wranglerFor(ctx)
+      .authToken()
+      .catch(() => before);
+    session.cloudflareToken = now;
+    if (ranOut || now !== before) return true;
+  }
+  const missing = leftOut(ctx);
+  if (missing.length > 0) {
+    io.out.program("Cloudflare", `permissions that were left out: ${missing.join(", ")}`);
+    await untilEnter(ctx, PERMISSION_LEFT_OUT);
+  } else if (!ranOut) return false;
+  await signIn(ctx, true);
+  return true;
+}
+
+/** Runs `run`, which works in the account, and again when what Cloudflare refused could be helped. `words`: the wait. */
+export async function guarded<T>(ctx: Ctx, run: () => Promise<T>, words?: string): Promise<T> {
+  for (let first = true; ; first = false) {
+    // A new wait each time: what the person had to do meanwhile stands above it.
+    const wait = words === undefined ? undefined : ctx.io.out.wait(words);
+    try {
+      return await run();
+    } catch (e) {
+      wait?.clear();
+      if (!(await mended(ctx, e, first))) throw e;
+    } finally {
+      wait?.clear();
+    }
   }
 }
+
+/** One call to the account, with its retries. */
+export const ask = <T>(ctx: Ctx, call: (cf: CloudflareApi) => Promise<T>): Promise<T> =>
+  guarded(ctx, () => withRetry(ctx.io.clock, () => call(cloudflareFor(ctx))));

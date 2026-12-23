@@ -3,17 +3,19 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { parseOptions } from "../../src/args.ts";
-import { type Ctx, pathsFor } from "../../src/context.ts";
-import { DEFAULTS } from "../../src/contract.ts";
+import { type Ctx, exitWork, pathsFor } from "../../src/context.ts";
+import { DEFAULTS, type FirstLook, type FolderSize } from "../../src/contract.ts";
 import { dryRunIo } from "../../src/io/dry-run.ts";
-import type { Choice, Io, Prompter, TextOptions } from "../../src/io/types.ts";
+import type { Choice, ExecResult, Io, Key, Prompter, TextOptions } from "../../src/io/types.ts";
 import { archiveName, archiveUrl, imageReference, type ReleaseDigests } from "../../src/lib/release.ts";
 import { loadState } from "../../src/state.ts";
 import { runInit } from "../../src/steps/init.ts";
 import { runUninstall } from "../../src/steps/uninstall.ts";
 import { FakeCloudflare, FakeRouter } from "./fake-cloud.ts";
+import { fakeExec, type Ran } from "./fake-exec.ts";
 import { FakeFly } from "./fake-fly.ts";
 import { FakeFs } from "./fake-fs.ts";
+import { FakeScreen } from "./fake-screen.ts";
 
 export const HOME = "/Users/owner";
 export const TMP = "/tmp/fake";
@@ -154,11 +156,28 @@ export class FakePrompter implements Prompter {
 export class World {
   t = 1_800_000_000_000;
   fs = new FakeFs();
-  cf = new FakeCloudflare(this.fs);
+  cf = new FakeCloudflare(this.fs, () => this.t);
   router = new FakeRouter(this.cf, () => this.t);
   fly = new FakeFly();
   prompt = new FakePrompter();
   out: string[] = [];
+  screen = new FakeScreen(this.out);
+  /** Where setup says what went wrong and waits for Enter: what the person does about it, and the key they press. */
+  onTrouble: (what: string) => Key = () => "end";
+  /** `io.exec`: what each program answers, what ran, and what `which` finds. The programs with a fake of their own are not here. */
+  onExec: (r: Ran) => Partial<ExecResult> | Promise<Partial<ExecResult>> = () => ({});
+  onPath: Record<string, string> = {};
+  exec = fakeExec((r) => this.onExec(r), this.onPath);
+  /** What `lunafold first-look` answers; null: an older program, or no answer in time. */
+  firstLook: FirstLook | null = null;
+  /** The same for `--size`, by folder. */
+  folderSizes = new Map<string, FolderSize>();
+  /** What was asked of `first-look`. */
+  looks: string[] = [];
+  /** false: a run over SSH, or Linux without a display. */
+  browserHere = true;
+  /** false: the browser does not take a link. */
+  browserWorks = true;
   keychain = new Map<string, string>();
   keychainFailures = 0;
   hooksInstalled = 0;
@@ -257,9 +276,45 @@ export class World {
     };
   }
 
+  private keys(): Io["keys"] {
+    const keys = this.screen.keys();
+    return {
+      ...keys,
+      listen: (listener) => {
+        // Without a terminal none comes, not even the end of the input.
+        if (!this.prompt.interactive) return () => undefined;
+        const quiet = keys.listen(listener);
+        if (/^Fix: .*press Enter/.test(this.out.at(-1) ?? "")) {
+          const what = this.out.findLast((l) => l.startsWith("x "))?.slice(2) ?? "";
+          queueMicrotask(() => listener(this.onTrouble(what)));
+        }
+        return quiet;
+      },
+    };
+  }
+
   io(): Io {
     const w = this;
     return {
+      exec: this.exec.exec,
+      look: {
+        first: async (_bin, { cwd, folder }) => {
+          w.looks.push(folder === undefined ? `--cwd ${cwd}` : `--cwd ${cwd} --folder ${folder}`);
+          return w.firstLook;
+        },
+        size: async (_bin, folder, maxBytes) => {
+          w.looks.push(`--size ${folder} --max-bytes ${maxBytes}`);
+          return w.folderSizes.get(folder) ?? null;
+        },
+        hub: async (bin) => {
+          w.looks.push("--hub");
+          const host = (w.state().router as { host?: string } | undefined)?.host;
+          const token = w.keychain.get("device-token");
+          if (host === undefined || token === undefined || (await w.fs.stat(bin)) === null) return null;
+          return w.router.client(`https://${host}`).status(token).catch(() => null);
+        },
+      },
+      keys: this.keys(),
       fs: this.fs,
       wrangler: (o) => this.cf.wrangler(o),
       cloudflare: (t) => this.cf.api(t),
@@ -412,17 +467,13 @@ export class World {
       },
       prompt: this.prompt,
       browser: {
+        here: w.browserHere,
         open: async (u) => {
           w.browserOpened.push(u);
+          return w.browserHere && w.browserWorks;
         },
       },
-      out: {
-        step: (m) => w.out.push(`== ${m}`),
-        info: (m) => w.out.push(m),
-        warn: (m) => w.out.push(`! ${m}`),
-        success: (m) => w.out.push(`ok ${m}`),
-        block: (m) => w.out.push(m),
-      },
+      out: this.screen.output(),
       clock: {
         now: () => w.t,
         sleep: async (ms) => {
@@ -465,26 +516,56 @@ export class World {
       session: {},
       state: await loadState(this.fs, paths.state),
       dryRun: opts.dryRun,
+      exit: exitWork(),
+      made: new Set(),
     };
   }
 
+  /** The run and its exit work, as main.ts does them. */
   async init(args: string[] = []): Promise<Ctx> {
     const ctx = await this.ctx(args);
-    await runInit(ctx);
+    try {
+      await runInit(ctx);
+    } finally {
+      await ctx.exit?.run();
+    }
     return ctx;
   }
 
   async uninstall(args: string[] = []): Promise<void> {
     const ctx = await this.ctx();
     ctx.opts = parseOptions(["uninstall", ...args]);
-    await runUninstall(ctx);
+    try {
+      await runUninstall(ctx);
+    } finally {
+      await ctx.exit?.run();
+    }
   }
 
   state(): Record<string, unknown> {
     return JSON.parse(this.fs.text(`${HOME}/.lunafold/setup-state.json`) ?? "{}") as Record<string, unknown>;
   }
 
-  worker(name = "lunafold") {
+  /** This computer's hub: its Worker's name, which setup draws. */
+  get hub(): string {
+    const { workerName } = (this.state().router ?? {}) as { workerName?: string };
+    if (workerName === undefined) throw new Error("no hub in the record");
+    return workerName;
+  }
+  get hubHost(): string {
+    return (this.state().router as { host: string }).host;
+  }
+  get hubUrl(): string {
+    return `https://${this.hubHost}`;
+  }
+  deployment() {
+    return this.router.deployments.get(this.hub);
+  }
+  liveToken(kind: "laptop" | "machine") {
+    return this.router.liveToken(this.hub, kind);
+  }
+
+  worker(name = this.hub) {
     const w = this.cf.workers.get(name);
     if (w === undefined) throw new Error(`no worker ${name}`);
     return w;
@@ -503,11 +584,6 @@ export class World {
 
 /** Answers for a standard fresh install: Fly machine on a paid plan. */
 export function freshFlyAnswers(w: World): World {
-  w.prompt
-    .on(/Workers plan/, "paid")
-    .on(/Where should sessions continue/, "fly")
-    .on(/Which Fly plan/, "paid")
-    .on(/Create an app password/, true)
-    .on(/Stay signed in to Cloudflare/, false);
+  w.prompt.on(/Where should sessions continue/, "fly").on(/Which Fly plan/, "paid").on(/Create an app password/, true);
   return w;
 }

@@ -1,0 +1,47 @@
+// The last line of a stop: what setup made on this computer and in the account, also when it was cut in the middle of it.
+// It reads the record and what this run marked (`Ctx.made`) and asks nobody, so it works from a signal.
+import { join } from "node:path";
+import { NEW_FOLDER } from "../constants.ts";
+import type { Ctx, Made } from "../context.ts";
+import { tilde } from "../lib/shell-path.ts";
+import { platformOf } from "../platform/index.ts";
+import { FIRST_AGENT } from "./agents.ts";
+import { listed } from "./background.ts";
+
+export function whatExists({ io, state, made, dryRun }: Ctx): string {
+  const { done, folder, cloudflare, bucket, router } = state;
+  const { home } = io.sys;
+  /** This run is making it or has made it, or an earlier one wrote down that it did. */
+  const is = (what: Made, ...marks: unknown[]) => made?.has(what) === true || marks.some((mark) => mark !== undefined);
+  const profiles = new Set([state.pathLine, state.startLine].flatMap((line) => (line === undefined ? [] : tilde(home, line.profile))));
+
+  const program = is("program", state.binary);
+  const settings = is("config", done.config);
+  const line = is("profile_line", ...profiles);
+  const computer = [
+    is("folder", folder?.made) && `the new folder ${tilde(home, folder?.path ?? join(home, NEW_FOLDER))}`,
+    (program || settings) && `Lunafold's ${listed([...(program ? ["program"] : []), ...(settings ? ["settings"] : [])])} in ~/.lunafold`,
+    // Recovery makes a new key and forgets that the old one is stored and that the program was started with it.
+    is("token", done.keychain, done.config) && `this computer's key in ${platformOf(io).tokenPlace}`,
+    is("hooks", done.hooks) && `hooks in ${FIRST_AGENT.name}`,
+    is("background", done.launchd, state.adapterVersionsInUse) && "the program in the background",
+    line && `a line in ${profiles.size > 0 ? listed(profiles) : "your shell's profile"}`,
+  ].filter((it) => it !== false);
+  // A name is written down before the call that makes the storage or the hub, so it does not say that they are there.
+  const inAccount = [
+    is("address", cloudflare?.addressName) && (cloudflare?.addressName === undefined ? "an address name" : `the address name ${cloudflare.addressName}`),
+    is("storage", bucket?.privateCheckedAt) && `the storage ${bucket?.name}`,
+    is("hub", router?.deployedAt) && "your hub",
+  ].filter((it) => it !== false);
+  const account = state.joined ? [] : inAccount;
+
+  if (dryRun || computer.length + account.length === 0) return "Nothing was created or changed.";
+  const place = "in your Cloudflare account";
+  let all = `${computer.join(", ")}, and ${place} ${listed(account)}`;
+  if (account.length === 0) all = listed(computer);
+  else if (computer.length === 0) all = `${place} ${listed(account)}`;
+  else if (computer.length + account.length === 2) all = `${computer[0]} and ${account[0]} ${place}`;
+  // Uninstall leaves the folder, the settings and the key, and takes the hooks out with the program alone.
+  const away = program || line ? ", or `npx lunafold uninstall` to take it off this computer" : "";
+  return `What exists now: ${all}. Run the same command again to go on${away}.`;
+}

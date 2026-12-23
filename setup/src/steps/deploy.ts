@@ -1,22 +1,29 @@
-// Step 2d: deploy the prebuilt router bundle and web assets with a generated wrangler.json (config.md §4); secrets
-// go through a JSON file in a fresh 0700 temp directory that is deleted in `finally` (SEC-25). Then "Always Use
-// HTTPS" for a custom domain (SEC-23) and a health check.
+// The hub's upload: the prebuilt bundle and the web app with a generated wrangler.json (config.md §4). Secrets go through
+// a JSON file in a fresh 0700 temp directory that is deleted in `finally` (SEC-25). Then "Always Use HTTPS" for a custom
+// domain (SEC-23), and the wait for the hub's address.
 import { join } from "node:path";
 import { DASHBOARD } from "../constants.ts";
 import { DEFAULTS } from "../contract.ts";
 import { type Ctx, persist, routerUrl } from "../context.ts";
 import { ApiError, SetupError } from "../errors.ts";
+import { bucketOf } from "../io/cloudflare-api.ts";
+import type { WranglerDeployResult } from "../io/types.ts";
 import { backoffMs, withRetry } from "../lib/retry.ts";
 import { TEMP_PREFIXES, withSecretsFile, withTempDir } from "../lib/temp.ts";
-import { newBootstrapToken } from "../lib/tokens.ts";
+import { newBootstrapToken, sha256Hex } from "../lib/tokens.ts";
 import { buildWranglerConfig, configSha256, WORKER_ASSETS_DIR, WORKER_MAIN, type WorkerMachine } from "../lib/wrangler-config.ts";
-import { cloudflareFor, machineImage, need, routerFor, wranglerFor } from "./common.ts";
+import { hasHub } from "../state.ts";
+import { ask, cloudflareFor, guarded } from "./cloudflare.ts";
+import { machineImage, need, routerFor, type Trouble, untilEnter, wranglerFor } from "./common.ts";
+import { installShPath } from "./own-machine.ts";
+import { nameTaken } from "./router-host.ts";
 
 export const assetsDir = (ctx: Ctx): string => join(ctx.pkg.root, "assets", "router");
 
 function workerMachine(ctx: Ctx): WorkerMachine {
   const provider = need(ctx.state.machine, "machine choice").provider;
-  if (provider === "none") return { provider };
+  // A server that is added later has to run this image. A dev mode without --image has none to name.
+  if (provider === "none") return ctx.opts.dev !== undefined && ctx.opts.image === undefined ? { provider } : { provider, image: machineImage(ctx) };
   if (provider === "own") return { provider, image: machineImage(ctx) };
   const f = need(ctx.state.fly, "Fly state");
   return {
@@ -29,7 +36,22 @@ function workerMachine(ctx: Ctx): WorkerMachine {
   };
 }
 
-export function workerConfig(ctx: Ctx): Record<string, unknown> {
+const assetsMissing = (what: string): SetupError =>
+  new SetupError(
+    "assets_missing",
+    `This copy of Lunafold has no ${what}.`,
+    "in a checkout, run `npm run package-assets` after building router/ and router/web/. A published package has it.",
+  );
+
+/** SHA-256 of the installer that this package holds: a server that is added later runs this one. */
+async function installSha256(ctx: Ctx): Promise<string> {
+  const installer = await ctx.io.fs.readBytes(installShPath(ctx));
+  if (installer === null && !ctx.dryRun) throw assetsMissing("deploy/install.sh");
+  return sha256Hex(installer ?? "");
+}
+
+/** `workspace`: the name that the hub carries now, for a recovery, which has no other. */
+export async function workerConfig(ctx: Ctx, workspace?: string): Promise<Record<string, unknown>> {
   const { state } = ctx;
   const cf = need(state.cloudflare, "Cloudflare account");
   const router = need(state.router, "router host");
@@ -42,6 +64,9 @@ export function workerConfig(ctx: Ctx): Record<string, unknown> {
     storage: cf.storage,
     bucketName: need(state.bucket, "bucket").name,
     machine: workerMachine(ctx),
+    workspace: state.bootstrap?.spaceName ?? workspace ?? need(state.folder, "folder").name,
+    madeOn: router.madeOn ?? need(state.deviceName, "device name"),
+    installSha256: await installSha256(ctx),
   });
 }
 
@@ -55,8 +80,6 @@ export async function deployRouter(ctx: Ctx): Promise<void> {
   const { recover } = ctx.opts;
   const router = need(state.router, "router host");
   const accountId = need(state.cloudflare, "Cloudflare account").accountId;
-  const config = workerConfig(ctx);
-  const sha = configSha256(config);
 
   const secrets: Record<string, string> = {};
   if (state.bootstrap === undefined && !recover) {
@@ -70,42 +93,67 @@ export async function deployRouter(ctx: Ctx): Promise<void> {
     secrets.S3_ACCESS_KEY_ID = session.s3.accessKeyId;
     secrets.S3_SECRET_ACCESS_KEY = session.s3.secretAccessKey;
   }
-  const upToDate = !recover && router.deployedVersion === pkg.version && router.deployedConfigSha256 === sha;
-  if (upToDate && Object.keys(secrets).length === 0) {
-    io.out.info(`Router ${pkg.version} is deployed at https://${router.host}.`);
-    return;
-  }
+  const upToDate =
+    !recover &&
+    router.deployedVersion === pkg.version &&
+    router.deployedConfigSha256 === configSha256(await workerConfig(ctx));
+  if (upToDate && Object.keys(secrets).length === 0) return;
 
   const src = assetsDir(ctx);
   const mainSrc = join(src, WORKER_MAIN);
   const webSrc = join(src, WORKER_ASSETS_DIR);
   if (!ctx.dryRun && ((await io.fs.stat(mainSrc))?.isFile !== true || (await io.fs.stat(join(webSrc, "index.html")))?.isFile !== true)) {
-    throw new SetupError(
-      "assets_missing",
-      "This copy of the package has no router bundle or web assets.",
-      "Published packages include them; in a checkout run `npm run package-assets` after building router/ and router/web/.",
-    );
+    throw assetsMissing("hub in it");
   }
-  const exists = router.deployedAt !== undefined || (await withRetry(io.clock, () => cloudflareFor(ctx).workerExists(accountId, router.workerName)));
-  const wrangler = wranglerFor(ctx);
 
-  const result = await withTempDir(io.fs, io.sys.tmpdir, TEMP_PREFIXES.deploy, async (dir) => {
-    const mainBytes = need(ctx.dryRun ? new Uint8Array() : await io.fs.readBytes(mainSrc), "worker bundle");
-    await io.fs.writeFileAtomic(join(dir, WORKER_MAIN), mainBytes, 0o600);
-    await io.fs.copyDir(webSrc, join(dir, WORKER_ASSETS_DIR));
-    const configPath = join(dir, "wrangler.json");
-    await io.fs.writeFileAtomic(configPath, `${JSON.stringify(config, null, 2)}\n`, 0o600);
-    const deploy = (secretsFile: string | null) =>
-      wrangler.deploy({ dir, configPath, secretsFile, upgrade: exists, accountId });
-    io.out.info(`Deploying the router to Cloudflare (${exists ? "update" : "first deploy"})...`);
-    return Object.keys(secrets).length > 0
-      ? withSecretsFile(io.fs, io.sys.tmpdir, secrets, (file) => deploy(file))
-      : deploy(null);
-  });
+  const uploaded = () => ask(ctx, (cf) => cf.workerExists(accountId, router.workerName));
+  const exists = hasHub(state) || recover;
+  // Nothing had this name when it was chosen. Whatever has it by now is not ours.
+  if (!exists && (await uploaded())) throw nameTaken(router.workerName);
+  // An upload replaces every plain variable, so the two that belong to the hub are read before each.
+  const there = exists ? await ask(ctx, (cf) => cf.workerSettings(accountId, router.workerName)) : null;
+  const bound = there === null ? null : bucketOf(there);
+  if (there !== null && (there.vars.LUNAFOLD_ORIGIN === undefined || (bound !== null && bound !== state.bucket?.name))) throw nameTaken(router.workerName);
+  router.madeOn = there?.vars.LUNAFOLD_MADE_ON || router.madeOn || need(state.deviceName, "device name");
+  const config = await workerConfig(ctx, there?.vars.LUNAFOLD_WORKSPACE || undefined);
+
+  const upload = (upgrade: boolean) => (): Promise<WranglerDeployResult> =>
+    withTempDir(io.fs, io.sys.tmpdir, TEMP_PREFIXES.deploy, async (dir) => {
+      const mainBytes = need(ctx.dryRun ? new Uint8Array() : await io.fs.readBytes(mainSrc), "worker bundle");
+      await io.fs.writeFileAtomic(join(dir, WORKER_MAIN), mainBytes, 0o600);
+      await io.fs.copyDir(webSrc, join(dir, WORKER_ASSETS_DIR));
+      const configPath = join(dir, "wrangler.json");
+      await io.fs.writeFileAtomic(configPath, `${JSON.stringify(config, null, 2)}\n`, 0o600);
+      const deploy = (secretsFile: string | null) => {
+        if (!upgrade) ctx.made?.add("hub");
+        return wranglerFor(ctx).deploy({ dir, configPath, secretsFile, upgrade, accountId });
+      };
+      return Object.keys(secrets).length > 0
+        ? withSecretsFile(io.fs, io.sys.tmpdir, secrets, (file) => deploy(file))
+        : deploy(null);
+    });
+  let result: WranglerDeployResult;
+  for (let n = 1; ; n++) {
+    try {
+      // The upload before this one may have made the hub before it failed.
+      const made = exists || (n > 1 && (await uploaded()));
+      if (!made) ctx.made?.delete("hub");
+      result = await guarded(ctx, upload(made), exists ? "Updating your hub" : "Making your hub");
+      break;
+    } catch (e) {
+      if (!(e instanceof SetupError && e.code === "wrangler_failed")) throw e;
+      if (n < DEFAULTS.setupUploadAttempts) {
+        await io.clock.sleep(backoffMs(n));
+        continue;
+      }
+      if (!exists && !(await uploaded().catch(() => true))) ctx.made?.delete("hub");
+      throw new SetupError(e.code, "Cloudflare did not take the hub.", "run the same command again. It goes on from here.", { why: e.why });
+    }
+  }
 
   const now = io.clock.now();
   router.deployedVersion = pkg.version;
-  router.deployedConfigSha256 = sha;
+  router.deployedConfigSha256 = configSha256(config);
   router.deployedAt = now;
   if (flyToken !== undefined) {
     router.flyTokenSetAt = now;
@@ -121,11 +169,10 @@ export async function deployRouter(ctx: Ctx): Promise<void> {
   if (!router.customDomain && dev !== undefined && dev.replace(/^https:\/\//, "") !== router.host) {
     throw new SetupError(
       "host_mismatch",
-      `wrangler deployed to ${dev}, but setup configured https://${router.host}.`,
-      "Check the workers.dev subdomain in the Cloudflare dashboard, then re-run setup.",
+      `Cloudflare put your hub at ${dev}, and not at https://${router.host}.`,
+      "look at your account's workers.dev name in the Cloudflare dashboard, then run the same command again.",
     );
   }
-  io.out.success(`Router ${pkg.version} deployed at https://${router.host}.`);
 }
 
 const permissionDenied = (e: unknown) => e instanceof ApiError && (e.status === 401 || e.status === 403 || e.code === "10000");
@@ -136,6 +183,7 @@ export async function alwaysUseHttps(ctx: Ctx): Promise<void> {
   const router = need(state.router, "router host");
   if (!router.customDomain || router.alwaysUseHttps !== undefined) return;
   const zoneId = need(router.zoneId, "zone id");
+  // Not through `ask`: the sign-in does not ask for this right, so a refusal is an answer.
   const cf = cloudflareFor(ctx);
   try {
     await withRetry(io.clock, () => cf.setAlwaysUseHttps(zoneId));
@@ -173,20 +221,35 @@ export async function alwaysUseHttps(ctx: Ctx): Promise<void> {
   }
 }
 
+/** Waits until the hub answers at its address, as long as the person wants to. */
 export async function waitForRouter(ctx: Ctx): Promise<void> {
   const { io } = ctx;
   const client = routerFor(ctx);
+  const url = routerUrl(ctx);
+  const trouble: Trouble = {
+    code: "router_unreachable",
+    what: `${url} does not answer yet.`,
+    why: "a new Cloudflare address can take a few minutes.",
+    fix: "press Enter to wait on, or stop with Ctrl-C and run the same command again later.",
+  };
+  while (!(await answersInTime(ctx, client.health))) {
+    await untilEnter(ctx, trouble, "run the same command again. It goes on from here.");
+  }
+  io.out.success(`Your hub: ${url}`);
+}
+
+async function answersInTime({ io }: Ctx, health: () => Promise<boolean>): Promise<boolean> {
+  if (await health()) return true;
+  const wait = io.out.wait("Waiting for your hub's address. A new one can take a few minutes.");
   const deadline = io.clock.now() + DEFAULTS.setupRouterHealthWaitMs;
-  for (let n = 1; !(await client.health()); n++) {
-    if (n === 2) io.out.info(`Waiting for ${routerUrl(ctx)} to answer (new hosts can take a few minutes)...`);
-    if (io.clock.now() >= deadline) {
-      throw new SetupError(
-        "router_unreachable",
-        `${routerUrl(ctx)}/v1/health did not answer within ${DEFAULTS.setupRouterHealthWaitMs / 60000} minutes.`,
-        "Check the Worker in the Cloudflare dashboard, then re-run setup.",
-      );
+  try {
+    for (let n = 1; io.clock.now() < deadline; n++) {
+      await io.clock.sleep(backoffMs(n));
+      if (await health()) return true;
     }
-    await io.clock.sleep(backoffMs(n));
+    return false;
+  } finally {
+    wait.clear();
   }
 }
 
@@ -206,8 +269,8 @@ export async function checkRouterVersion(ctx: Ctx): Promise<void> {
     if (io.clock.now() >= deadline) {
       throw new SetupError(
         "router_version_mismatch",
-        `The router at ${routerUrl(ctx)} reports version ${version ?? "(none)"}, but setup ${pkg.version} deployed it.`,
-        "The package's router bundle carries another version: use a published release, or build router/ with `--define LUNAFOLD_ROUTER_VERSION:'\"<version>\"'` before `npm run package-assets`.",
+        `Your hub at ${routerUrl(ctx)} reports version ${version ?? "(none)"}, but setup ${pkg.version} deployed it.`,
+        "use a published release, or build router/ with `--define LUNAFOLD_ROUTER_VERSION:'\"<version>\"'` before `npm run package-assets`.",
       );
     }
     await io.clock.sleep(backoffMs(n));

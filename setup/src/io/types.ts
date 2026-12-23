@@ -7,15 +7,19 @@ import type {
   CreateAppPasswordResponse,
   CreateDeviceRequest,
   CreateEnrollmentCodeRequest,
+  DeploymentStatus,
   Device,
   DeviceTokenResponse,
   EnrollmentCodeResponse,
+  FirstLook,
+  FolderSize,
   MachineProvider,
   MachineProviderSetup,
   MachineStatus,
   Passkey,
   Plan,
   SetupCodeResponse,
+  Space,
   WebSession,
 } from "../contract.ts";
 
@@ -27,11 +31,28 @@ export interface ExecOptions {
   /** Written to the child's stdin, then stdin is closed. Secrets travel only this way, never in argv. */
   stdin?: string;
   cwd?: string;
-  /** Connect the child to the terminal (interactive tools); stdout/stderr are then not captured. */
+  /**
+   * Hands the terminal to the child (an agent's own sign-in, ssh): it gets it in its normal state, and setup's keys are
+   * back when it ends (`Keys.lend`). stdout/stderr are then not captured.
+   */
   inherit?: boolean;
   timeoutMs?: number;
   /** Gets the child's output as it arrives, each piece with the stream it came from; it is captured as well. */
   onOutput?: (text: string, stream: "stdout" | "stderr") => void;
+  /** Aborted: the child and all that it started are stopped, and `run` answers when they are gone. Not with `inherit`. */
+  signal?: AbortSignal;
+  /** It only looks and changes nothing: a dry run asks it too. */
+  reads?: true;
+  /**
+   * A program that may go on without setup (xdg-open can be the browser itself): after this long `run` answers 0, and
+   * nothing that ends setup's programs reaches it, neither then nor before. Its output is not read.
+   */
+  letGoAfterMs?: number;
+  /**
+   * The child's stdin stays open for as long as setup lives and closes with it, also when setup is killed: a program that
+   * waits for that end is not left behind.
+   */
+  tied?: true;
 }
 export interface ExecResult {
   code: number;
@@ -39,11 +60,19 @@ export interface ExecResult {
   stderr: string;
   /** The child ran past `timeoutMs` and was stopped. */
   timedOut?: boolean;
+  /** `signal` stopped the child. */
+  stopped?: boolean;
 }
 export interface Exec {
   run(cmd: string, args: readonly string[], opts?: ExecOptions): Promise<ExecResult>;
   /** Absolute path of `cmd` on PATH, or null. */
   which(cmd: string): Promise<string | null>;
+  /**
+   * Ends every program that runs, but one that has the terminal, with all that it started, and waits until they are
+   * gone. For the end of a run, from a signal too: after it only the exit work starts programs, any other call is not
+   * answered. `now`: with SIGKILL, which is out when this returns, for a caller that does not wait.
+   */
+  stopAll(now?: boolean): Promise<void>;
 }
 
 export interface FileStat {
@@ -51,6 +80,11 @@ export interface FileStat {
   isDirectory: boolean;
   mode: number;
   size: number;
+}
+/** What `path` itself is: a link is not followed. */
+export interface LinkStat extends FileStat {
+  isLink: boolean;
+  uid: number;
 }
 export interface Fs {
   /** null when the file does not exist. */
@@ -66,6 +100,8 @@ export interface Fs {
   remove(path: string): Promise<void>;
   /** Follows symlinks; null when missing. */
   stat(path: string): Promise<FileStat | null>;
+  /** null when missing. */
+  lstat(path: string): Promise<LinkStat | null>;
   /**
    * Writes the file itself, through a symlink, so it keeps its owner, mode and hard links; a file this user may not
    * write fails (EACCES). A missing file is created with `mode`.
@@ -96,9 +132,26 @@ export interface WranglerWhoami {
   loggedIn: boolean;
   email: string | null;
   accounts: CloudflareAccount[];
-  /** This call made wrangler move an existing plaintext login into its keyring store and delete the plaintext file. */
-  migratedPlaintextLogin?: boolean;
+  /** What this sign-in may do (`tokenPermissions`): the person can leave some out on Cloudflare's page. Absent for an API token. */
+  permissions?: string[];
 }
+export interface SignInOptions {
+  /** The permissions to ask for: `SIGN_IN_PERMISSIONS` (constants.ts). */
+  permissions: readonly string[];
+  /**
+   * `browser`: Cloudflare's page answers to port 8976 on this computer, for 120 s. `device`: the link holds a code and
+   * opens on any device, for 300 s (SSH, or no display). wrangler sets both times.
+   */
+  way: "browser" | "device";
+  /** Gets the link once, as soon as there is one; `device`: the code that the page shows too. wrangler opens nothing itself. */
+  onLink: (link: string, code: string | null) => void;
+  /** Stops the sign-in at once. */
+  signal: AbortSignal;
+}
+export type SignInEnd =
+  | { end: "signed_in" | "timed_out" | "refused" | "port_in_use" | "stopped" }
+  /** Anything else wrangler ended with; `why`: its last useful line, cleaned, or null. */
+  | { end: "failed"; status: number; why: string | null };
 export interface WranglerDeployArgs {
   /** Directory holding wrangler.json, worker.js and web/. */
   dir: string;
@@ -114,11 +167,19 @@ export interface WranglerDeployResult {
   targets: string[];
   versionId: string | null;
 }
-/** The pinned wrangler CLI (config.md §4). One instance per credential mode. */
+/** How one wrangler runs: with an API token, or with the sign-in that lies in `home`, the folder of this run alone. */
+export interface WranglerMode {
+  apiToken: string | null;
+  accountId: string | null;
+  /** wrangler's HOME and XDG_CONFIG_HOME, never the person's own (config.md §4); null with an API token. */
+  home: string | null;
+}
+/** The pinned wrangler CLI (config.md §4). Its output is never shown but for `--verbose`. One instance per mode. */
 export interface Wrangler {
   whoami(): Promise<WranglerWhoami>;
-  /** OAuth login; the credential goes to the OS keyring (`CLOUDFLARE_AUTH_USE_KEYRING`). */
-  login(): Promise<void>;
+  /** The sign-in in the browser. Every way it can end is an answer, not an error. */
+  login(opts: SignInOptions): Promise<SignInEnd>;
+  /** Ends the sign-in at Cloudflare; stopped after `setupSignOutTimeoutMs`. An error says only that it did not work. */
   logout(): Promise<void>;
   /** The current credential as a bearer token for the Cloudflare API. */
   authToken(): Promise<string>;
@@ -134,8 +195,26 @@ export interface Zone {
   id: string;
   name: string;
 }
+export interface AccountWorker {
+  name: string;
+  createdAt: number | null;
+}
+/** What a deployed Worker is set up with (config.md §4). A secret is there by its name alone. */
+export interface WorkerSettings {
+  /** Its plain variables. A hub is a Worker that has LUNAFOLD_ORIGIN, whatever its name. */
+  vars: Record<string, string>;
+  /** All the others: a bucket, a Durable Object, a secret. */
+  bindings: { name: string; type: string; bucket?: string }[];
+}
 /** Cloudflare REST calls setup needs beyond wrangler (cloudflare.md §2, §5). */
 export interface CloudflareApi {
+  /** Every Worker of the account, all pages (`GET /accounts/{id}/workers/workers`). */
+  listWorkers(accountId: string): Promise<AccountWorker[]>;
+  /**
+   * What the Worker that runs is set up with (`GET /accounts/{id}/workers/scripts/{name}/settings`); null when there is
+   * no such Worker, or Cloudflare does not say. A credential that may not ask is an error.
+   */
+  workerSettings(accountId: string, name: string): Promise<WorkerSettings | null>;
   /** The account's workers.dev subdomain, or null when none is registered yet. */
   getWorkersSubdomain(accountId: string): Promise<string | null>;
   subdomainAvailable(accountId: string, name: string): Promise<boolean>;
@@ -146,7 +225,6 @@ export interface CloudflareApi {
   /** Creates the bucket; "exists" when the account already has a bucket of that name. */
   createBucket(accountId: string, name: string): Promise<"created" | "exists">;
   getBucket(accountId: string, name: string): Promise<R2Bucket | null>;
-  listBuckets(accountId: string): Promise<R2Bucket[]>;
   /** The bucket's r2.dev public URL setting. */
   getManagedDomain(accountId: string, bucket: string): Promise<{ enabled: boolean; domain: string | null }>;
   setManagedDomain(accountId: string, bucket: string, enabled: boolean): Promise<void>;
@@ -234,6 +312,15 @@ export interface RouterClient {
   stopMachine(admin: string): Promise<void>;
   /** `GET /v1/machine` with the admin token: the machine as the router sees it (files-api.md §13). */
   machine(admin: string): Promise<MachineStatus>;
+  /** `GET /v1/status` with this computer's token (files-api.md §14.1). A run that no longer holds it asks `Look.hub`. */
+  status(deviceToken: string): Promise<DeploymentStatus>;
+  /** `PATCH /v1/spaces/{id}`: the workspace's name; `davName` stays. */
+  renameSpace(admin: string, spaceId: string, name: string): Promise<Space>;
+  /**
+   * Any other route: the JSON of a 2xx answer, unchecked, else an `ApiError`. `add` and `join` keep their own typed
+   * calls over it in their folders.
+   */
+  call(method: string, path: string, token: string | null, body?: unknown): Promise<unknown>;
 }
 
 // ---- local tools --------------------------------------------------------------------------------------------------
@@ -257,6 +344,35 @@ export interface LunafoldCli {
    * 0; what Claude shows is never read.
    */
   agentLogin(bin: string, host: string, ifNeeded: boolean): Promise<boolean>;
+}
+
+/** `lunafold first-look` (architecture.md §4.2): what this computer knows. It writes nothing. null: no answer, or one that setup cannot read. */
+export interface Look {
+  /** `first-look --cwd <dir> [--folder <dir>]`: with `folder` only that one is looked at. No config, token or hub needed. */
+  first(bin: string, q: { cwd: string; folder?: string }): Promise<FirstLook | null>;
+  /** `first-look --size <dir> --max-bytes <n>` */
+  size(bin: string, folder: string, maxBytes: number): Promise<FolderSize | null>;
+  /** `first-look --hub`: `GET /v1/status` with the token this computer keeps, for a run that no longer holds it. */
+  hub(bin: string): Promise<DeploymentStatus | null>;
+}
+
+/**
+ * The background program: a launchd agent, a systemd user unit, or a line in the shell's profile (config.md §7).
+ * `platformOf(io).service(ctx)` gives it.
+ */
+export interface Service {
+  /** Writes what starts it at login, with `path` as its PATH; false when all of it was there already. Starts nothing. */
+  install(path: string): Promise<boolean>;
+  start(): Promise<void>;
+  /** After the program, what starts it or the token changed. Starts it when it does not run. */
+  restart(): Promise<void>;
+  /** No error when it does not run. */
+  stop(): Promise<void>;
+  /** Stops it and takes away what `install` wrote, nothing else. */
+  remove(): Promise<void>;
+  running(): Promise<boolean>;
+  /** false: it starts only when a terminal opens, and stops with the last session (Linux without a user manager). */
+  startsAtLogin(): Promise<boolean>;
 }
 export interface Launchd {
   isLoaded(label: string): Promise<boolean>;
@@ -311,6 +427,7 @@ export interface TextOptions {
   /** Returns an error message, or null when the answer is acceptable. */
   validate?: (answer: string) => string | null;
 }
+/** Questions. Each one takes the terminal for itself (`Keys.lend`); the end of the input is an error, never an Enter. */
 export interface Prompter {
   /** Someone answers at a terminal (stdin is a TTY): setup may open the browser or install software for them. */
   readonly interactive: boolean;
@@ -323,15 +440,83 @@ export interface Prompter {
   pause(message: string): Promise<void>;
 }
 export interface Browser {
-  open(url: string): Promise<void>;
+  /** The person sees a browser of this computer: not over SSH, and on Linux only with a display. */
+  readonly here: boolean;
+  /** false: no browser took it, so the caller shows the link. */
+  open(url: string): Promise<boolean>;
 }
+
+/** `end`: the input is over. `interrupt`: Ctrl-C, which ends the run by its signal as well, whoever listens. */
+export type Key = "enter" | "f" | "interrupt" | "end";
+/** Keys while something runs. All others, and a pasted text, are swallowed. Without a terminal none comes. */
+export interface Keys {
+  /** The newest listener alone hears the keys, until the function it got back is called. */
+  listen(listener: (key: Key) => void): () => void;
+  /**
+   * Runs `work` (a question, another program) with the terminal in its normal state, then listens again. `waits`: the
+   * waiting line stays, for a program that takes long and whose text comes through `Output.raw`.
+   */
+  lend<T>(work: () => Promise<T>, waits?: boolean): Promise<T>;
+  /** Echo on, cursor visible, nobody listens. May run twice, and from a signal. */
+  close(): void;
+}
+
+/** What went wrong, in the person's words. `add` and `join` use it too. */
+export interface Problem {
+  what: string;
+  /** Only when it adds something. */
+  why?: string;
+  /** One command or one step. */
+  fix?: string;
+}
+/**
+ * One line that says what goes on, with the seconds from the third on; where nothing can move, its words once. Lines
+ * printed meanwhile stand above it. The first of the four ends counts, any later one does nothing.
+ */
+export interface Wait {
+  /** Other words for the same wait. */
+  say(words: string): void;
+  done(line: string): void;
+  warn(line: string): void;
+  fail(problem: Problem): void;
+  /** Ends it without a line of its own: another wait, a question or a program follows. */
+  clear(): void;
+}
+/** A wait under a code to scan. */
+export interface CodeWait extends Wait {
+  /** Another link in place of the one that ended. */
+  renew(link: string): void;
+}
+/**
+ * Setup's screen. In a text, `words between backticks` are a command: like a link, it is never broken over two lines.
+ * Text from outside (a folder, an account, a device, a server's answer) loses its control characters here.
+ */
 export interface Output {
-  step(title: string): void;
+  /** The first line of a run: "Lunafold <version>". */
+  title(version: string): void;
+  /** A new part of the run; with `at` it shows its place ("1 of 2") and the moon so far. */
+  step(title: string, at?: { n: number; of: number }): void;
   info(message: string): void;
   warn(message: string): void;
   success(message: string): void;
-  /** Printed verbatim (QR codes, scripts to copy). */
+  fail(problem: Problem): void;
+  /** Printed verbatim (scripts to copy). */
   block(text: string): void;
+  /**
+   * What another program that has the terminal says, such as its question for a password: no line end is added, and the
+   * waiting line stands back until the next line begins.
+   */
+  raw(text: string): void;
+  wait(words: string): Wait;
+  /**
+   * `link` as a code to scan that fits the window, else the link itself, with `words` as the waiting line under it. Of
+   * `over` one line stands above: `scan` over the code, `open` over the bare link.
+   */
+  code(link: string, words: string, over?: { scan: string; open: string }): CodeWait;
+  /** The row of moons with the last line. `full`: all is done; else the row ends one short of the full moon. */
+  finish(full: boolean, line: string): void;
+  /** What another program printed: shown only with `--verbose`, without what may be secret. */
+  program(name: string, text: string): void;
 }
 
 // ---- environment --------------------------------------------------------------------------------------------------
@@ -359,14 +544,23 @@ export interface SystemInfo {
   processAlive(pid: number): boolean;
 }
 
+export interface IoOptions {
+  /** `--verbose`: `Output.program` prints. */
+  verbose?: boolean;
+  /** The folder that Lunafold syncs, once it is known: no program of setup is looked for inside it. */
+  linked?: () => string | undefined;
+}
 export interface Io {
+  /** Any program of this computer. Its PATH has no folder of a project or of npx in it (lib/clean-path.ts). */
+  exec: Exec;
   fs: Fs;
-  wrangler: (opts: { apiToken: string | null; accountId: string | null }) => Wrangler;
+  wrangler: (mode: WranglerMode) => Wrangler;
   cloudflare: (token: string) => CloudflareApi;
   fly: (config: FlyProviderConfig) => SetupFly;
   flyctl: FlyCtl;
   router: (routerUrl: string) => RouterClient;
   lunafold: LunafoldCli;
+  look: Look;
   launchd: Launchd;
   ssh: Ssh;
   gh: Gh;
@@ -375,6 +569,7 @@ export interface Io {
   go: GoBuilder;
   downloader: Downloader;
   prompt: Prompter;
+  keys: Keys;
   browser: Browser;
   out: Output;
   clock: Clock;

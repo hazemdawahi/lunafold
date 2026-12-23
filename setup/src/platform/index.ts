@@ -1,0 +1,34 @@
+// This computer: what differs between macOS and Linux, behind one interface. A step asks it and never the system's
+// name. Windows gets a file of its own beside these two.
+import type { Ctx } from "../context.ts";
+import type { Arch, Os } from "../contract.ts";
+import type { Exec, Io, Problem, Service, SystemInfo } from "../io/types.ts";
+import { darwin } from "./darwin.ts";
+import { linux } from "./linux.ts";
+
+export interface Platform {
+  /** Its name in a release archive, and in what this computer says of itself to the hub. */
+  readonly os: Os;
+  readonly thisComputer: "this Mac" | "this computer";
+  /** Where this computer's key lies, as in "this computer's key in the Keychain". */
+  readonly tokenPlace: "the Keychain" | "~/.lunafold";
+  /** "This Mac: macOS 26.1, Apple silicon" */
+  line(io: Io): Promise<string>;
+  /** Why this computer cannot be set up; null: it can. */
+  setsUp(sys: SystemInfo): Problem | null;
+  /** The release archive that holds its program. */
+  archive(version: string, arch: Arch): string;
+  /** Whether it shows pages to the person at it. */
+  display(env: SystemInfo["env"]): boolean;
+  /** Opens a link in the person's browser; false: nothing took it. */
+  open(exec: Exec, link: string): Promise<boolean>;
+  /** The background program. On Linux it asks first whether the systemd user manager answers. */
+  service(ctx: Ctx): Promise<Service>;
+  /** What uninstall says of this computer's key, which it leaves; `purged`: ~/.lunafold is gone. */
+  keyStays(purged: boolean): string[];
+  /** Warns when `folder` holds more folders than this computer may watch, with the one command that helps. */
+  watches(io: Io, folder: string, folders: number): Promise<void>;
+}
+
+/** Any other system is refused before something is asked of it (`checkPlatform`). */
+export const platformOf = (io: { sys: Pick<SystemInfo, "platform"> }): Platform => (io.sys.platform === "darwin" ? darwin : linux);

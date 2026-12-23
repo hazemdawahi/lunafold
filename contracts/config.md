@@ -175,7 +175,10 @@ Names are exact. B1 reads them; C2 writes them; B3 and B2 never read env directl
 | `LUNAFOLD_RP_ID` | var | the router host name | yes | WebAuthn RP ID (auth.md §2). |
 | `LUNAFOLD_STORAGE` | var | `r2` \| `s3` | yes | |
 | `LUNAFOLD_MACHINE_PROVIDER` | var | `fly` \| `own` \| `local` \| `none` | yes | `local`: E2E tests only (machine.md §5). The machine lifecycle takes the provider kind from this var only; the bootstrap body's `machine.provider` decides only which machine device, token or enrollment code bootstrap creates. |
-| `LUNAFOLD_MACHINE_IMAGE` | var | image reference with digest, `<repository>:<version>@sha256:<64 hex>` | if provider `fly` or `own` | The expected machine image (SEC-12, machine.md §1.1): `image.reference` of `release-digests.json` (dev mode: the `--image` value). At every runner `hello` the router compares it with `ProviderStatus.image` by digest (`sameImage`, contracts/ts/src/machine-provider.ts); a mismatch raises status warning `security_event {event: "machine_image_mismatch", expected, actual}`. Unset, or a provider that reports no image (an own machine), → no comparison. |
+| `LUNAFOLD_MACHINE_IMAGE` | var | image reference with digest, `<repository>:<version>@sha256:<64 hex>` | if provider `fly`, `own` or `none` | The expected machine image (SEC-12, machine.md §1.1): `image.reference` of `release-digests.json` (dev mode: the `--image` value; with `none` it may be missing there). At every runner `hello` the router compares it with `ProviderStatus.image` by digest (`sameImage`, contracts/ts/src/machine-provider.ts); a mismatch raises status warning `security_event {event: "machine_image_mismatch", expected, actual}`. Unset, or a provider that reports no image (an own machine), → no comparison. With `none` it is the image that a server added later gets. |
+| `LUNAFOLD_WORKSPACE` | var | the workspace's name, 1 to 64 characters | no | The router reads none of these three: they are for the setup program of another computer, which reads them in the Cloudflare account (§7, "The hub in the account"; D-637). The workspace's name at the last deploy. |
+| `LUNAFOLD_MADE_ON` | var | a device name | no | The computer that made this deployment. A deploy replaces every plain variable, so setup reads this one before each and writes it again. One that was made before this variable gets the name of the computer that deploys it next. |
+| `LUNAFOLD_INSTALL_SHA256` | var | 64 lowercase hex | no | SHA-256 of the `deploy/install.sh` in the npm package that was deployed: the installer of a server added later has to be this one. |
 | `LUNAFOLD_ZONE_BODY_LIMIT_BYTES` | var | integer string | no | Zone request-body limit when on a Business/Enterprise custom domain; default `100000000`. |
 | `LUNAFOLD_WEBDAV_PUT_MAX_BYTES` | var | integer string | no | Overrides `webdavPutMaxBytes`; must be ≤ the zone body limit. |
 | `FLY_APP_NAME` | var | Fly app name | if provider `fly` | |
@@ -194,7 +197,7 @@ Wrangler config template (C2 generates `wrangler.json` from it; `<…>` are fill
 
 ```jsonc
 {
-  "name": "<workerName>",                       // default "lunafold"; ≤ 63 chars [a-z0-9-]
+  "name": "<workerName>",                       // default "lunafold-<rand6>" (§7); ≤ 63 chars [a-z0-9-]
   "main": "worker.js",                          // prebuilt bundle shipped in the npm package
   "no_bundle": true,
   "find_additional_modules": false,             // with no_bundle, never upload the files next to main as modules
@@ -220,7 +223,8 @@ Wrangler config template (C2 generates `wrangler.json` from it; `<…>` are fill
     "LUNAFOLD_STORAGE": "r2",
     "LUNAFOLD_MACHINE_PROVIDER": "<fly|own|none>",
     "FLY_APP_NAME": "<app>", "FLY_MACHINE_ID": "<machineId>", "FLY_REGION": "<region>", "FLY_PLAN": "<free|paid>",
-    "LUNAFOLD_MACHINE_IMAGE": "<repository>:<version>@sha256:<digest>"   // fly and own
+    "LUNAFOLD_MACHINE_IMAGE": "<repository>:<version>@sha256:<digest>",
+    "LUNAFOLD_WORKSPACE": "<name>", "LUNAFOLD_MADE_ON": "<device name>", "LUNAFOLD_INSTALL_SHA256": "<hex>"
   },
   "secrets": { "required": ["LUNAFOLD_BOOTSTRAP_SHA256"] },   // + "FLY_API_TOKEN" when provider is fly
   "limits": { "cpu_ms": 60000, "subrequests": 50000 },        // Paid only (§9 workerCpuMs, workerSubrequests)
@@ -243,24 +247,34 @@ Deploy: `wrangler deploy --config <file> --secrets-file <temp JSON>`; upgrades a
 - **Secrets file** (SEC-25): it lives in a fresh mode-0700 `mkdtemp` directory outside the repo, mode 0600, is deleted
   in `finally`, and setup removes stale `lunafold-secrets-*` directories at start. B1 logs per the logging rule of
   machine.md §1.8.
-- **Cloudflare credential** (SEC-14): setup runs wrangler with `CLOUDFLARE_AUTH_USE_KEYRING=true` (the pinned wrangler
-  4.175.0 has it, cloudflare.md §5, and accepts only `true`/`false`; with it, wrangler moves an existing plaintext login
-  into its encrypted store, so setup tells the owner to run `npx wrangler auth keyring enable` for their own wrangler)
-  or with a scoped API token held only in memory; on macOS the store's key is in the login keychain, readable without a
-  prompt by any program running as the owner (security-supply S-4), so at the end setup asks whether to stay signed
-  in, for a login it made (default: `wrangler logout`) and for one that existed before (default: stay), and says who
-  can read it; the credential never enters
-  `setup-state.json`. Setup asserts that the bucket has no public access (no r2.dev URL, no custom domain) and, in `s3`
-  storage mode, uses an R2 API token limited to object read and write on that one bucket.
+- **Cloudflare credential** (SEC-14, D-635): each run of setup signs in for itself, and ends that sign-in. wrangler gets
+  a fresh folder `~/.lunafold/lunafold-cf-<random>` (mode 0700) as its `HOME` and `XDG_CONFIG_HOME`, with
+  `CLOUDFLARE_AUTH_USE_KEYRING=false`, so its login is one file in there, and `WRANGLER_SEND_ERROR_REPORTS=false`; no
+  other program gets that `HOME`. So setup never reads, moves or ends the login of the owner's own wrangler, and asks
+  nothing about it. The folder is not in the temporary one: that can lie inside the linked folder, and setups of two
+  home folders can share it. It is `wrangler login --browser=false` with `--scopes`: the permissions stand in one
+  constant and never hold `billing:write`. Setup opens the link; over SSH or without a display it is `login --device`.
+  While wrangler waits for the owner it ends when setup does, also when setup was killed. On every way out of the run, a
+  signal too, setup runs `wrangler logout` for at most `setupSignOutTimeoutMs` and then deletes the folder, whatever the
+  answer. The next run, or an uninstall, does the same with one that a killed run left behind, and only with a real
+  folder of this user and mode 0700. `CLOUDFLARE_API_TOKEN` takes the place of the sign-in: it is held only in memory,
+  and there is nothing to end; wrangler's home is then a temporary folder. The credential never enters
+  `setup-state.json`, an argument or another program's environment. Every wrangler runs beside a config of setup's own,
+  so no `wrangler.json` in a folder above it counts.
+- **The bucket's access** (SEC-14): setup asserts that the bucket has no public access (no r2.dev URL, no custom domain)
+  and, in `s3` storage mode, uses an R2 API token limited to object read and write on that one bucket.
+- **R2 is off** (every new Cloudflare account): setup tries R2 before it makes an address name or a Worker. On error
+  10042 it opens the account's R2 page once, asks again every `setupR2PollMs` and goes on by itself; after
+  `setupR2WaitMs` it stops.
 - **The bucket of a router that exists** (D-353): before it deploys again, setup reads the bucket's name from Cloudflare
   (`GET /accounts/{account_id}/workers/scripts/{script_name}/settings`, `bindings`: the `r2_bucket` named `BUCKET`, or
   the variable `S3_BUCKET`), and that name wins over the one this computer recorded. A computer that takes the router
   over knows none, and its recovery deploys the router too (auth.md §6); one that recorded another name would bind that
-  one again. Only when Cloudflare does not say and none is recorded does setup ask the owner, and with several
-  `lunafold-*` buckets it preselects none.
-- **Spending limits** (SEC-10, SEC-11): setup tells the owner to set the Cloudflare Workers/Durable Objects spending
-  limits and a Fly spending alert, prints the dashboard links and asks for a confirmation (whether either can be set
-  through an API is not verified).
+  one again. When Cloudflare does not say and none is recorded, setup stops before it changes anything: with another
+  bucket the router would not find its own files.
+- **Spending limits** (SEC-10, SEC-11): Workers Free, setup's default, has no usage billing. With `--plan paid` setup
+  prints one line with Cloudflare's page for a spending limit; it asks nothing (whether a limit can be set through an
+  API is not verified). For Fly it prints the page for a spending alert and asks for a confirmation.
 - **HTTPS** (SEC-23): with a custom domain, setup turns on the zone's "Always Use HTTPS".
 
 ## 5. Cloud machine environment
@@ -328,7 +342,8 @@ until the owner has seen what goes:
 | Output | Where | Notes |
 |---|---|---|
 | R2 bucket `lunafold-<rand6>` | Cloudflare account | `<rand6>` = 6 chars `[a-z0-9]`. |
-| Worker `<workerName>` + DO `Control` + assets | Cloudflare | URL `https://<workerName>.<subdomain>.workers.dev` or custom domain. |
+| Worker `<workerName>` + DO `Control` + assets | Cloudflare | `lunafold-<rand6>` (`--worker-name` for another; the first deployments are called `lunafold`). URL `https://<workerName>.<subdomain>.workers.dev` or custom domain. "The hub in the account" below. |
+| The account's `workers.dev` subdomain, only when it has none | Cloudflare | `lunafold-<rand4>` (`--subdomain` for another). All Workers of the account share it, so uninstall leaves it. |
 | Worker secrets/vars | Cloudflare | §4. |
 | Bootstrap result | router | `deploymentId`, laptop device + token, machine device + token or enrollment code, admin token, the first space. |
 | Fly app `lunafold-<rand6>`, machine `lunafold-runner`, volume `lunafold_data` (`flyVolumeSizeGb`) | Fly | machine.md §3; machine created with `skip_launch: true`, then started once per deployed image after its secrets (D-110). |
@@ -337,9 +352,9 @@ until the owner has seen what goes:
 | `~/.lunafold/config.json` | laptop | §1. |
 | ACP adapter `~/.lunafold/agents/claude-agent-acp/<claudeAgentAcpVersion>/` | laptop | agents.md §2.1 (D-111); about 80 MB. |
 | Keychain items (Mac), `~/.lunafold/secrets/device-token` (Linux) | laptop | §2. |
-| launchd agent `~/Library/LaunchAgents/com.github.hazemdawahi.lunafold.plist` | laptop | Label `com.github.hazemdawahi.lunafold`; runs `lunafold daemon`; `KeepAlive` true; logs to `~/.lunafold/logs/`; `EnvironmentVariables`: `PATH` = `~/.lunafold/bin` followed by the owner's `PATH` at setup time (the daemon finds `claude` and `node` through it), and `CLAUDE_CONFIG_DIR` when the owner has it set. |
-| systemd user unit `${XDG_CONFIG_HOME:-~/.config}/systemd/user/lunafold.service` (0644) | Linux computer with a systemd user manager (`systemctl --user show-environment` exits 0) | D-187. The text below; then `systemctl --user daemon-reload` and `enable --now lunafold.service`, `restart` when the unit, the binary or the token changed. `Restart=on-failure` (not launchd's `KeepAlive`): `lunafold daemon stop` stays stopped, and every text that says "stop" names `lunafold daemon start`. `Environment=PATH=` is quoted, every `%` doubled, and in WSL 2 the `/mnt/*` entries are left out. |
-| Shell line (Linux without a systemd user manager) | `~/.bashrc` for bash, `${ZDOTDIR:-~}/.zshrc` for zsh; printed for other shells and under `--no-modify-path` | D-187: `case $- in *i*) [ -x "$HOME/.lunafold/bin/lunafold" ] && "$HOME/.lunafold/bin/lunafold" daemon start --quiet >/dev/null 2>&1;; esac # lunafold daemon start (added by lunafold setup)`. Only an interactive shell runs it (bash reads `~/.bashrc` for `ssh host command`, scp and rsync too), both outputs go to `/dev/null`, and its marker is its own, not D-126's PATH marker; uninstall removes it by that marker. Nothing restarts a daemon that crashed until the next terminal opens. |
+| launchd agent `~/Library/LaunchAgents/com.github.hazemdawahi.lunafold.plist` | laptop | Label `com.github.hazemdawahi.lunafold`; runs `lunafold daemon`; `KeepAlive` true; logs to `~/.lunafold/logs/`; `EnvironmentVariables`: `PATH` = `~/.lunafold/bin` followed by the owner's clean `PATH` at setup time ("The PATH that stays" below; the daemon finds `claude` and `node` through it), and for each agent whose profile is shown its `home.dirEnv` when the owner has it set (`CLAUDE_CONFIG_DIR`). |
+| systemd user unit `${XDG_CONFIG_HOME:-~/.config}/systemd/user/lunafold.service` (0644) | Linux computer with a systemd user manager (`systemctl --user show-environment` exits 0 within `setupUserManagerMs`; asked once more with `XDG_RUNTIME_DIR=/run/user/<uid>` when that folder is there and the variable does not name it) | D-187. The text below; then `systemctl --user daemon-reload` and `enable --now lunafold.service`, `restart` when the unit, the binary or the token changed. A daemon that runs without the unit is stopped first, since it holds the lock, and `lunafold daemon start` then waits until the new one answers. `systemctl --user reset-failed lunafold.service` comes before each `enable --now`: after five starts within two minutes systemd starts it no more until then, and `enable --now` ends with 0 all the same (systemd 255). `Restart=on-failure` (not launchd's `KeepAlive`): `lunafold daemon stop` stays stopped, and every text that says "stop" names `lunafold daemon start`. `Environment=PATH=` is quoted, every `%` doubled, and in WSL 2 the `/mnt/*` entries are left out. Each `home.dirEnv` that the launchd agent would carry gets a line of its own. |
+| Shell line (Linux without a systemd user manager) | `~/.bashrc` for bash, `${ZDOTDIR:-~}/.zshrc` for zsh; printed for other shells and under `--no-modify-path` | D-187: `case $- in *i*) [ -x "$HOME/.lunafold/bin/lunafold" ] && "$HOME/.lunafold/bin/lunafold" daemon start --quiet >/dev/null 2>&1;; esac # lunafold daemon start (added by lunafold setup)`. Only an interactive shell runs it (bash reads `~/.bashrc` for `ssh host command`, scp and rsync too), both outputs go to `/dev/null`, and its marker is its own, not D-126's PATH marker; uninstall removes it by that marker. Nothing restarts a daemon that crashed until the next terminal opens. D-126's PATH line goes into the same file on every Linux computer: a terminal there opens no login shell. |
 | Claude Code hooks | `~/.claude/settings.json` | agents.md §4.2. |
 | Passkey registration link + QR | terminal | `https://<host>/setup#code=<setupCode>` (auth.md §3). |
 | App password (optional step 7) | terminal (shown once) | WebDAV URL `https://<host>/dav/`, username `lunafold`, suggested apps (webdav.md §11). |
@@ -357,7 +372,7 @@ StartLimitBurst=5
 Type=simple
 ExecStart=%h/.lunafold/bin/lunafold daemon
 WorkingDirectory=%h
-Environment="PATH=<~/.lunafold/bin, then the owner's PATH at setup time>"
+Environment="PATH=<~/.lunafold/bin, then the owner's clean PATH at setup time>"
 Restart=on-failure
 RestartSec=5
 RestartPreventExitStatus=3
@@ -375,8 +390,95 @@ WantedBy=default.target
 its own, input from `/dev/null`, output appended to `logs/daemon.out.log`. It waits up to 10 s for the socket; a daemon
 that exits with status 3 means one already runs. `--quiet` prints nothing unless the start fails. The user manager
 starts with the owner's first session and stops after the last; `loginctl enable-linger` keeps the daemon running
-without one (setup prints that line for a computer used over SSH). Every text that says the daemon is not running names
-`lunafold daemon start` (D-187).
+without one. Setup prints that line once, when it writes the unit in a session over SSH and `loginctl show-user <uid>
+--property=Linger` says `Linger=no`. Every text that says the daemon is not running names `lunafold daemon start`
+(D-187).
+
+**Linux watches only so many folders.** When the linked folder holds more than `fs.inotify.max_user_watches`, setup
+prints the one line that raises it, `echo fs.inotify.max_user_watches=<n> | sudo tee /etc/sysctl.d/60-lunafold.conf &&
+sudo sysctl --system`, with `setupInotifyWatches` or the next power of two that is enough. It never asks for root itself.
+
+### The PATH that stays
+
+`npx` puts the programs of a project first in the `PATH`, and whoever writes that project chose them. So setup leaves
+out every `node_modules/.bin`, npx's own cache, npm's `node-gyp-bin`, every entry that is empty or relative, and every
+folder inside the linked one: in the `PATH` it writes for the daemon, and when it looks for a program itself (`gh`,
+`git`, `ssh`, `npm`, `open`, `systemctl`). D-641.
+
+### The hub in the account
+
+Setup asks nothing about the Cloudflare account, the names or the hub (D-636, D-637).
+
+- **The account:** `--account-id`; else the one of this computer's record; else the only one that the sign-in opens;
+  else the one that Cloudflare named after the sign-in's email (`<email>'s Account`); else the first. When there are
+  several, the line that names it also names `--account-id`. The last two are a guess until something is made there.
+- **A Worker is a hub** only when its variables hold `LUNAFOLD_ORIGIN` with an address, `https://<host>` (`GET
+  /accounts/{account_id}/workers/workers` lists all, `.../workers/scripts/{script_name}/settings` gives one's
+  variables). Any other Worker is never touched, whatever its name: a name that is taken is drawn again.
+- **Where setup looks for hubs:** at every Worker of the account it took. When that account was a guess, `init` looks in
+  the others that the sign-in opens too, at the Workers with a name that setup gives (`lunafold`, `lunafold-<rand6>`),
+  and `--recover` at all of theirs. Of an account that it may not look into it says nothing.
+- **A hub that this computer's record does not know:** setup stops before it makes anything. It says the workspace, the
+  computer that made it (`LUNAFOLD_WORKSPACE`, `LUNAFOLD_MADE_ON`; without them the address) and the day, and the ways
+  on. `init --recover` takes the hub back: its name, address and bucket come from the Worker, every token is new, and
+  every device signs in again (auth.md §6). `init --new` makes a second, separate hub. Setup never does either by
+  itself. When Cloudflare does not say what a Worker with a name of Lunafold's is, setup stops too.
+- **Which hub `--recover` takes:** the one that `--worker-name` names, else the only one. When the account was a guess,
+  it is the only one of all these accounts, and it lies in the one named after the sign-in's email. Else setup stops
+  with the command for each: a hub in another account can be somebody else's, and a recovery signs its devices out.
+- **A hub is this computer's** by its storage: that name was drawn, and a Worker's can be chosen. So a run that was cut
+  goes on with the hub it uploaded only when that one has the recorded storage, setup deploys no other one, and
+  uninstall names only a hub that this computer uploaded or took back. With another storage, which the owner can have
+  given it by hand (D-353), it has to answer `GET /v1/status` to this computer's token.
+- **A hub that is gone** (its Worker was deleted, or is another one now): setup stops, and never makes a new one in its
+  place while this computer still syncs with it. After an uninstall `init` says so and makes a new one.
+- **`--new` where this computer has a hub** is a stop until an uninstall. A cut run of `--new` goes on with its own.
+- **A deployment that exists** keeps its name, its address, its bucket and its plan.
+
+### The linked folder
+
+A workspace is one folder, and setup can find it without a question (D-638). `--folder` wins, then the folder of the
+deployment that this computer set up, then this rule, which `lunafold first-look` answers (architecture.md §4.2):
+
+1. **In a repository** that may be linked: the folder strictly below the home folder that holds it and at least one more
+   project where the owner used an agent. Of several the one with the most such projects, of equal ones the deepest.
+   When there is none: the repository.
+2. **In any other folder** that may be linked: that folder.
+3. **In the home folder**, or in one that may not be linked: the folder that holds the most projects where the owner
+   used an agent; of those that hold the same projects the deepest, of others with as many the one used last. Else the
+   one of `~/dev`, `~/code`, `~/projects`, `~/src`, `~/Developer`, `~/repos`, `~/git` and `~/work` with the most
+   repositories. Else `~/my-workspace`, which setup makes when it is not there (`~/my-workspace-2` and so on, when
+   that one may not be linked).
+
+A project here is a repository, or a folder outside of one where a session was started. A submodule counts with the
+repository around it, and a worktree with its own: when the two lie beside each other, the folder that holds both stands
+for the repository, since git needs both. A repository whose root is the home folder counts as none. When it is not the
+folder the owner is in, the line that names the folder also says why. The parts for this are there and tested, and
+`init` does not use them yet: it asks for the folder, and offers the one it was started in.
+
+**Never linked**, asked of the path and of the place a link leads to (`FolderRefusal`):
+
+| Why | Which |
+|---|---|
+| `home` | the home folder and every folder above it: it holds the owner's keys and sign-ins |
+| `agent_settings` | a folder that is, holds or lies in the settings folder of an agent (`home` in its profile) |
+| `hidden` | a hidden folder of the home folder, `~/.lunafold` too |
+| `library` | macOS: `~/Library`, but for a folder inside iCloud Drive |
+| `whole` | `~/Documents`, `~/Desktop` and `~/Downloads` themselves; a folder inside them may be linked |
+| `temporary` | the system's temporary folders and all in them |
+| `disk` | a file system that D-190 refuses |
+| `not_yours` | a folder that this user may not read and write |
+| `not_a_folder`, `missing` | |
+
+**iCloud Drive** syncs the same files and can take them off the disk. A folder in it is linked only when the owner names
+it, and one line says so.
+
+**The size** (D-639). The router never refuses a computer's upload, also past R2's free 10 GB (files-api.md §3.3). So a
+folder that setup found by itself, `~/my-workspace` of an install before too, is linked only when no more than
+`setupFolderMaxBytes` would sync, by the rules of state.md §10. Else setup takes one project of it, the repository the
+owner is in or else the project used last, and says why. When that is too big as well, setup stops before it makes
+anything and names `--folder`. A folder that the owner names is linked at any size, and past that number one line says
+that Cloudflare bills more than 10 GB.
 
 ## 8. Naming of plan caps
 
@@ -647,6 +749,24 @@ the same on both plans.
 | setup | `setupFlyLoginTimeoutMs` | 600000 | | L | C2 | setup's `fly auth login` in the browser; then the owner pastes a Fly token (machine.md §3.3, D-130) |
 | setup | `setupFlyOrgTokenHours` | 24 | | L | C2 | expiry of the Fly org token flyctl makes in a setup run that mints no deploy token (machine.md §3.3) |
 | setup | `setupOwnMachineOnlineMs` | 120000 | | L | C2 | after it installs or updates an own machine, setup waits this long for the router to show it online (machine.md §6, D-339) |
+| setup | `setupLookMs` | 2000 | | L | A3, C2 | all of `lunafold first-look` but the size of a folder (architecture.md §4.2, D-640): what was not seen by then does not count, and the answer says so; setup waits twice as long for the answer, then goes on without it |
+| setup | `setupLookSessions` | 500 | | L | A3 | the newest session files of all agents that the first look opens, for the folder a session was started in |
+| setup | `setupLookHeadBytes` | 65536 | | L | A3 | it reads the first this many bytes of each |
+| setup | `setupFolderMaxBytes` | 7000000000 | | L | C2 | a folder that setup found by itself is linked only when no more than this would sync: R2 is free up to 10 GB, and the rest is for versions and conversations (D-639). A folder that the owner names is linked at any size |
+| setup | `setupSignOutTimeoutMs` | 10000 | | L | C2 | the end of setup's own Cloudflare sign-in waits this long for `wrangler logout`; then its folder goes (§4, D-635) |
+| setup | `setupR2PollMs` | 5000 | | L | C2 | while R2 is off, setup asks Cloudflare this often whether it is on (§4) |
+| setup | `setupR2WaitMs` | 1200000 | | L | C2 | and stops after this long |
+| setup | `setupCodesMax` | 3 | | L | C2 | setup codes for the first passkey that one run makes, each for `setupCodeTtlMs`, before it stops |
+| setup | `setupLookAtOnce` | 16 | | L | A3 | folders, files and agents that the first look looks at side by side |
+| setup | `setupHelpAfterMs` | 8000 | | L | C2 | while the person is at Cloudflare's page, the waiting line says from then on what Enter does |
+| setup | `setupLinkHoldMs` | 300 | | L | C2 | the link of a sign-in is shown when `wrangler login` still runs this long after it printed it: it prints the link before it knows that its port is in use |
+| setup | `setupWorkersAtOnce` | 8 | | L | C2 | Workers whose settings setup reads at the same time (§7) |
+| setup | `setupUploadAttempts` | 2 | | L | C2 | uploads of the hub in one run, with the `reconnect*` backoff between them (§4) |
+| setup | `setupProgramStopMs` | 2000 | | L | C2 | a program that setup ends gets this long after SIGTERM, then SIGKILL |
+| setup | `setupSameSignalMs` | 500 | | L | C2 | a second stop this soon after the first is npm's copy of it; a later one does not wait until everything is cleaned up |
+| setup | `setupUserManagerMs` | 5000 | | L | C2 | on Linux the systemd user manager has this long to answer, else there is none (§7) |
+| setup | `setupLinkOpenerMs` | 3000 | | L | C2 | on Linux setup waits this long for `xdg-open`, which can be the browser itself |
+| setup | `setupInotifyWatches` | 524288 | | L | C2 | on Linux, the watch limit that setup's fix sets at least (§7) |
 | push | `notifyDelayMs` | 6000 | | L | B1 | a push goes out this long after its cause came; an answer before that, given anywhere, keeps it silent (push.md §2) |
 | push | `notifyTouchedMs` | 120000 | | L | B1, A3 | a page or a computer used this recently counts as looked at (push.md §2, §4) |
 | push | `notifyLongReplyMs` | 300000 | | L | B1 | the end of a longer reply rings (push.md §1) |

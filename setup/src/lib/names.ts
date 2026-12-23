@@ -2,17 +2,22 @@ import { DEFAULTS } from "../contract.ts";
 
 const ALNUM = "abcdefghijklmnopqrstuvwxyz0123456789";
 
-/** `<rand6>` of config.md §7: 6 chars `[a-z0-9]`, without modulo bias. */
-export function rand6(bytes: (n: number) => Uint8Array): string {
+/** `n` characters `[a-z0-9]`, without modulo bias. */
+function randomChars(bytes: (n: number) => Uint8Array, n: number): string {
   let out = "";
-  while (out.length < 6) {
+  while (out.length < n) {
     for (const b of bytes(16)) {
       // 252 = 7 * 36: drop bytes ≥ 252 so every character is equally likely.
-      if (b < 252 && out.length < 6) out += ALNUM.charAt(b % 36);
+      if (b < 252 && out.length < n) out += ALNUM.charAt(b % 36);
     }
   }
   return out;
 }
+
+/** `<rand6>` of config.md §7. */
+export const rand6 = (bytes: (n: number) => Uint8Array): string => randomChars(bytes, 6);
+/** `<rand4>`: the part of a new workers.dev name that is drawn. */
+export const rand4 = (bytes: (n: number) => Uint8Array): string => randomChars(bytes, 4);
 
 /** Worker name: ≤ 63 chars `[a-z0-9-]` (config.md §4), Cloudflare's script name rule. */
 export function validateWorkerName(name: string): string | null {
@@ -47,8 +52,8 @@ export function validateDeviceName(name: string): string | null {
   return null;
 }
 
-/** A device name from the host name: `Hazems-MacBook-Pro.local` → `Hazems-MacBook-Pro`. */
-export function deviceNameFromHostname(hostname: string): string {
+/** A device name from the host name: `Hazems-MacBook-Pro.local` → `Hazems-MacBook-Pro`; `fallback` where nothing is left of it. */
+export function deviceNameFromHostname(hostname: string, fallback = "Mac"): string {
   const base = hostname.replace(/\.local$/i, "").split(".")[0] ?? "";
   const cleaned = base
     .replace(/[^A-Za-z0-9 _-]+/g, "-")
@@ -56,7 +61,7 @@ export function deviceNameFromHostname(hostname: string): string {
     .replace(/^[-\s]+|[-\s]+$/g, "")
     .slice(0, DEFAULTS.deviceNameMaxChars)
     .trim();
-  return cleaned === "" ? "Mac" : cleaned;
+  return cleaned === "" ? fallback : cleaned;
 }
 
 /** DisplayName of a space or app password: 1–64 chars, no control characters. */

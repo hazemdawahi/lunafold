@@ -1,13 +1,19 @@
 import { parseArgs } from "node:util";
+import { HAS } from "./commands.ts";
 import { MACHINE_IMAGE_REF, type Plan } from "./contract.ts";
 import { SetupError } from "./errors.ts";
-import { validateHost, validateWorkerName } from "./lib/names.ts";
+import { validateHost, validateSubdomain, validateWorkerName } from "./lib/names.ts";
 import type { MachineChoice, Storage } from "./state.ts";
 
 export interface Options {
   command: "init" | "uninstall" | "help" | "version";
   dryRun: boolean;
+  /** Also `npx lunafold --recover`, without a command. */
   recover: boolean;
+  /** init --new: a second, separate hub in an account that has one (D-637). */
+  newHub: boolean;
+  /** Shows what the programs that setup runs print, without what may be secret. */
+  verbose: boolean;
   /** init --adapter: only Claude's ACP adapter (agents.md §2.1), `lunafold doctor`'s fix when it is missing. */
   adapter: boolean;
   /** False with init --no-modify-path: setup prints the PATH line instead of adding it to the shell profile (D-126). */
@@ -18,6 +24,8 @@ export interface Options {
   plan?: Plan;
   accountId?: string;
   workerName?: string;
+  /** The workers.dev name of an account that has none yet: every address of its Workers ends in it. */
+  subdomain?: string;
   /** Custom domain host (D-47). */
   domain?: string;
   storage?: Storage;
@@ -37,30 +45,46 @@ export interface Options {
 }
 
 export const USAGE = `Usage:
-  npx lunafold@<version> init [options]     set up Lunafold (re-running is safe)
-  npx lunafold@<version> init --recover     take the deployment back (lost passkeys, suspected takeover)
-  npx lunafold@<version> init --adapter     install or repair only Claude's ACP adapter on this Mac
-  npx lunafold@<version> uninstall [--purge] remove Lunafold from this Mac
+  npx lunafold init [options]        set up Lunafold (safe to run again)
+  npx lunafold --recover             take your hub back; every device signs in again
+  npx lunafold init --new            make a second hub, separate from the first
+  npx lunafold init --adapter        install or repair only Claude's part here
+${HAS.add ? "  npx lunafold add <user@server>     add a server\n" : ""}${HAS.join ? "  npx lunafold join <workspace>      add this computer to a workspace\n" : ""}  npx lunafold uninstall [--purge]   remove Lunafold from this computer
 
 Options:
   --dry-run              print every step, change nothing
-  --folder <path>        folder to sync (default: current directory)
-  --space-name <name>    display name of the space (default: folder name)
-  --device-name <name>   this Mac's device name (default: host name)
-  --plan free|paid       Cloudflare Workers plan
-  --account-id <id>      Cloudflare account (when you have several)
-  --worker-name <name>   Worker name (default: lunafold)
-  --domain <host>        serve the router on a custom domain of a zone in your account
-  --storage r2|s3        r2 binding (default) or R2's S3 API with a bucket-scoped token
-  --machine fly|own|none cloud machine
-  --fly-plan free|paid   Fly plan
-  --region <code>        Fly region (default: nearest)
-  --own-host <ssh host>  install on your Linux machine over SSH
-  --own-one-liner        print a command to paste on your Linux machine instead
-  --dev <repo>           build the laptop binary from a Lunafold checkout
-  --image <ref>          machine image <repository>:<version>@sha256:<digest> (dev mode)
-  --no-modify-path       leave your shell profile alone; setup prints the PATH line to add instead
+  --verbose              show what the programs that setup runs print
+  --folder <path>        the folder to link (default: the folder you are in)
+  --space-name <name>    the workspace's name (default: the folder's name)
+  --device-name <name>   this computer's name (default: its host name)
+  --account-id <id>      the Cloudflare account, when you have several
+  --subdomain <name>     the address name of a new account: <name>.workers.dev
+  --plan free|paid       your Cloudflare Workers plan (default: free)
+  --worker-name <name>   the hub's name in your account
+  --domain <host>        the hub's address on a domain of yours in that account
+  --storage r2|s3        how the hub reaches R2: directly (default), or its S3 API
+  --machine fly|own|none where sessions go on while this computer sleeps
+  --fly-plan free|paid   your Fly plan
+  --region <code>        the Fly region (default: the nearest)
+  --own-host <ssh host>  your own server, over SSH
+  --own-one-liner        your own server, with a command to paste there
+  --no-modify-path       leave your shell's profile alone and print its line
+  --dev <repo>           build the program from a Lunafold checkout
+  --image <ref>          the server's image, by digest (with --dev)
 `;
+
+/** `init` without a flag. `add` and `join` give it to the steps they share with init. */
+export const initOptions = (): Options => ({
+  command: "init",
+  dryRun: false,
+  recover: false,
+  newHub: false,
+  verbose: false,
+  adapter: false,
+  modifyPath: true,
+  ownOneLiner: false,
+  purge: false,
+});
 
 const oneOf = <T extends string>(flag: string, value: string | undefined, allowed: readonly T[]): T | undefined => {
   if (value === undefined) return undefined;
@@ -80,6 +104,8 @@ export function parseOptions(argv: readonly string[]): Options {
       options: {
         "dry-run": { type: "boolean" },
         recover: { type: "boolean" },
+        new: { type: "boolean" },
+        verbose: { type: "boolean" },
         adapter: { type: "boolean" },
         "no-modify-path": { type: "boolean" },
         folder: { type: "string" },
@@ -88,6 +114,7 @@ export function parseOptions(argv: readonly string[]): Options {
         plan: { type: "string" },
         "account-id": { type: "string" },
         "worker-name": { type: "string" },
+        subdomain: { type: "string" },
         domain: { type: "string" },
         storage: { type: "string" },
         machine: { type: "string" },
@@ -103,16 +130,18 @@ export function parseOptions(argv: readonly string[]): Options {
       },
     });
   } catch (e) {
-    throw new SetupError("usage", (e as Error).message, "Run `npx lunafold --help`.");
+    throw new SetupError("usage", (e as Error).message, "run `npx lunafold --help`.");
   }
   const v = parsed.values;
   const [command, ...rest] = parsed.positionals;
   if (rest.length > 0) throw new SetupError("usage", `Unexpected argument: ${rest[0]}`);
   let cmd: Options["command"];
   if (v.version) cmd = "version";
-  else if (v.help || command === undefined || command === "help") cmd = "help";
+  else if (v.help) cmd = "help";
+  else if (command === undefined && v.recover) cmd = "init";
+  else if (command === undefined || command === "help") cmd = "help";
   else if (command === "init" || command === "uninstall") cmd = command;
-  else throw new SetupError("usage", `Unknown command: ${command}`, "Run `npx lunafold --help`.");
+  else throw new SetupError("usage", `Unknown command: ${command}`, "run `npx lunafold --help`.");
 
   if (v["account-id"] !== undefined && !/^[0-9a-f]{32}$/.test(v["account-id"])) {
     throw new SetupError("usage", "--account-id must be 32 lowercase hex characters.");
@@ -120,6 +149,10 @@ export function parseOptions(argv: readonly string[]): Options {
   if (v["worker-name"] !== undefined) {
     const err = validateWorkerName(v["worker-name"]);
     if (err) throw new SetupError("usage", `--worker-name: ${err}`);
+  }
+  if (v.subdomain !== undefined) {
+    const err = validateSubdomain(v.subdomain);
+    if (err) throw new SetupError("usage", `--subdomain: ${err}`);
   }
   if (v.domain !== undefined) {
     const err = validateHost(v.domain);
@@ -130,6 +163,9 @@ export function parseOptions(argv: readonly string[]): Options {
   }
   if (v.adapter && (v.recover || cmd === "uninstall")) {
     throw new SetupError("usage", "--adapter goes with init alone: `npx lunafold@<version> init --adapter`.");
+  }
+  if (v.new && (v.recover || v.adapter || cmd === "uninstall")) {
+    throw new SetupError("usage", "--new goes with init alone: `npx lunafold init --new`.");
   }
   if (v["no-modify-path"] && (v.adapter || cmd === "uninstall")) {
     throw new SetupError("usage", "--no-modify-path goes with init without --adapter: `npx lunafold@<version> init --no-modify-path`.");
@@ -144,24 +180,24 @@ export function parseOptions(argv: readonly string[]): Options {
     throw new SetupError("usage", "--image must be pinned by digest: <repository>:<version>@sha256:<64 hex digits>.");
   }
 
-  const opts: Options = {
-    command: cmd,
-    dryRun: v["dry-run"] ?? false,
-    recover: v.recover ?? false,
-    adapter: v.adapter ?? false,
-    modifyPath: !(v["no-modify-path"] ?? false),
-    ownOneLiner: v["own-one-liner"] ?? false,
-    purge: v.purge ?? false,
-  };
+  const opts: Options = { ...initOptions(), command: cmd, modifyPath: !(v["no-modify-path"] ?? false) };
   const set = <K extends keyof Options>(key: K, value: Options[K] | undefined) => {
     if (value !== undefined) opts[key] = value;
   };
+  set("dryRun", v["dry-run"]);
+  set("recover", v.recover);
+  set("newHub", v.new);
+  set("verbose", v.verbose);
+  set("adapter", v.adapter);
+  set("ownOneLiner", v["own-one-liner"]);
+  set("purge", v.purge);
   set("folder", v.folder);
   set("spaceName", v["space-name"]);
   set("deviceName", v["device-name"]);
   set("plan", oneOf("plan", v.plan, ["free", "paid"] as const));
   set("accountId", v["account-id"]);
   set("workerName", v["worker-name"]);
+  set("subdomain", v.subdomain);
   set("domain", v.domain?.toLowerCase());
   set("storage", oneOf("storage", v.storage, ["r2", "s3"] as const));
   set("machine", oneOf("machine", v.machine, ["fly", "own", "none"] as const));

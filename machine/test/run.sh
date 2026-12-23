@@ -33,8 +33,8 @@ case $(uname -m) in
   arm64 | aarch64) arch=arm64 ;;
   *) echo "run.sh: unsupported host architecture $(uname -m)" >&2; exit 1 ;;
 esac
-for need in router/node_modules/.bin/wrangler e2e/node_modules/.bin/tsc; do
-  [ -e "$root/$need" ] || { echo "run.sh: $need is missing: run npm ci in router/ and e2e/" >&2; exit 1; }
+for need in router/node_modules/.bin/wrangler e2e/node_modules/.bin/tsc setup/node_modules/uqr/package.json; do
+  [ -e "$root/$need" ] || { echo "run.sh: $need is missing: run npm ci in router/, e2e/ and setup/" >&2; exit 1; }
 done
 
 cd "$here"

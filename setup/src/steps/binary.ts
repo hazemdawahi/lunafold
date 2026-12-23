@@ -1,17 +1,19 @@
-// The laptop binary (architecture.md §4.2): the darwin archive from the GitHub Release, checked against the SHA-256 in
-// release-digests.json (shipped in this package, SEC-13) and with `gh attestation verify` when gh is installed;
+// The laptop binary (architecture.md §4.2): this computer's archive from the GitHub Release, checked against the SHA-256
+// in release-digests.json (shipped in this package, SEC-13) and with `gh attestation verify` when gh is installed;
 // installed as ~/.lunafold/bin/lunafold (0755). Dev mode builds it from a checkout.
 import { join } from "node:path";
 import { PROJECT_URL_ISSUES, REPO } from "../constants.ts";
 import { DEFAULTS } from "../contract.ts";
 import { type Ctx, persist } from "../context.ts";
 import { SetupError } from "../errors.ts";
-import { archiveName, archiveUrl } from "../lib/release.ts";
+import { archiveUrl } from "../lib/release.ts";
 import { withRetry } from "../lib/retry.ts";
 import { extractSingleFile } from "../lib/tar.ts";
 import { TEMP_PREFIXES, withTempDir } from "../lib/temp.ts";
 import { sha256Hex } from "../lib/tokens.ts";
+import { platformOf } from "../platform/index.ts";
 import { laptopArch } from "./common.ts";
+import { making } from "./laptop.ts";
 
 export async function installBinary(ctx: Ctx): Promise<void> {
   const { io, pkg, paths, state, opts } = ctx;
@@ -29,7 +31,7 @@ export async function installBinary(ctx: Ctx): Promise<void> {
       await io.go.buildLaptopBinary(repo, out);
       const bytes = await io.fs.readBytes(out);
       if (bytes === null) throw new SetupError("dev_build_failed", "go build produced no binary.");
-      await io.fs.writeFileAtomic(paths.bin, bytes, 0o755);
+      await making(ctx, "program", () => io.fs.writeFileAtomic(paths.bin, bytes, 0o755));
       state.binary = { version: pkg.version, sha256: sha256Hex(bytes), source: "dev", installedAt: io.clock.now() };
     });
     await persist(ctx);
@@ -52,7 +54,7 @@ export async function installBinary(ctx: Ctx): Promise<void> {
     return;
   }
 
-  const name = archiveName(pkg.version, "darwin", laptopArch(ctx));
+  const name = platformOf(io).archive(pkg.version, laptopArch(ctx));
   const expected = digests.archives[name];
   if (expected === undefined) throw new SetupError("release_digests_invalid", `release-digests.json has no entry for ${name}.`);
   const url = archiveUrl(pkg.version, name);
@@ -92,7 +94,7 @@ export async function installBinary(ctx: Ctx): Promise<void> {
     }
   });
   const binary = extractSingleFile(archive, "lunafold", DEFAULTS.setupArchiveMaxBytes);
-  await io.fs.writeFileAtomic(paths.bin, binary, 0o755);
+  await making(ctx, "program", () => io.fs.writeFileAtomic(paths.bin, binary, 0o755));
   state.binary = { version: pkg.version, sha256: sha256Hex(binary), source: "release", installedAt: io.clock.now() };
   await persist(ctx);
   io.out.success(`Installed ${paths.bin} (${pkg.version}).`);

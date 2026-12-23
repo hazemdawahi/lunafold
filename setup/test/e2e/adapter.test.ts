@@ -5,7 +5,7 @@ import { parseOptions } from "../../src/args.ts";
 import { DEFAULTS } from "../../src/contract.ts";
 import { INSTALL_HINTS } from "../../src/lib/adapter.ts";
 import { runAdapter } from "../../src/steps/init.ts";
-import { ACP_DIR, ACP_LOCK, ACP_MANIFEST, HOME, PKG, TMP, World } from "../helpers/world.ts";
+import { ACP_DIR, ACP_LOCK, ACP_MANIFEST, HOME, INSTALL_SH, PKG, TMP, World } from "../helpers/world.ts";
 
 const V = DEFAULTS.claudeAgentAcpVersion;
 const ROOT = `${HOME}/.lunafold/agents/claude-agent-acp`;
@@ -67,7 +67,7 @@ describe("Claude's ACP adapter", () => {
     );
     expect(out).toContain(`ok Installed Claude's ACP adapter ${DEFAULTS.claudeAgentAcpVersion}`);
     // Before the router and the daemon: a laptop that runs the daemon has it.
-    expect(w.out.indexOf("== Claude's ACP adapter")).toBeLessThan(w.out.indexOf("== Router"));
+    expect(w.out.indexOf("== Claude's ACP adapter")).toBeLessThan(w.out.indexOf("== Your hub"));
   });
 
   it("a re-run keeps a tree whose marker matches; another lockfile or a tree without a marker is replaced", async () => {
@@ -304,6 +304,7 @@ describe("Claude's ACP adapter", () => {
   it("dev mode installs from the checkout's machine/acp/, and says what to pass when it is missing", async () => {
     const image = `ghcr.io/hazemdawahi/lunafold-machine:dev@sha256:${"f".repeat(64)}`;
     const w = none(new World());
+    w.fs.writeSync("/src/lunafold/deploy/install.sh", INSTALL_SH);
     await w.init(["--dev", "/src/lunafold", "--image", image]);
     expect(w.npmRuns).toHaveLength(0);
     expect(w.output()).toContain("! /src/lunafold/machine/acp has no lockfile of Claude's ACP adapter, so setup does not install it.");
@@ -392,7 +393,7 @@ describe("init --adapter (lunafold setup --adapter, doctor's fix)", () => {
     w.npmFails = 1;
     await expect(adapterOnly(w)).rejects.toMatchObject({
       code: "adapter_not_installed",
-      hint: "Fix what the warning above names, then run `lunafold setup --adapter` again.",
+      hint: "do what the warning above says, then run `lunafold setup --adapter` again.",
     });
     expect(w.output()).toContain("! Claude's ACP adapter was not installed: npm ci failed (exit 1).");
     expect(w.fs.files.has(`${HOME}/.lunafold/setup.lock`)).toBe(false);

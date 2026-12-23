@@ -127,5 +127,16 @@ export function routerClient(fetchFn: FetchFn, routerUrl: string, userAgent: str
       if (asString(r.state) === null || asString(r.provider) === null) throw invalid("GET /v1/machine");
       return r as never;
     },
+    async status(deviceToken) {
+      const r = asObject(await call("GET", "/v1/status", deviceToken));
+      if (asString(r.deploymentId) === null || !Array.isArray(r.devices) || !Array.isArray(r.spaces)) throw invalid("GET /v1/status");
+      return r as never;
+    },
+    async renameSpace(admin, spaceId, name) {
+      const r = asObject(await call("PATCH", `/v1/spaces/${encodeURIComponent(spaceId)}`, admin, { name }));
+      if (asString(r.spaceId) === null || asString(r.name) === null) throw invalid("PATCH /v1/spaces/{id}");
+      return r as never;
+    },
+    call,
   };
 }

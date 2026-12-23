@@ -23,12 +23,15 @@ const base: WorkerConfigParams = {
   storage: "r2",
   bucketName: "lunafold-abc123",
   machine: { provider: "fly", app: "lunafold-abc123", machineId: "e2865013d47e18", region: "iad", flyPlan: "paid", image: IMAGE },
+  workspace: "my notes",
+  madeOn: "MacBook-Pro",
+  installSha256: "d".repeat(64),
 };
 
 const variants: [string, WorkerConfigParams][] = [
   ["paid, Fly, r2", base],
   ["free, own machine", { ...base, plan: "free", machine: { provider: "own", image: IMAGE } }],
-  ["no machine, s3 storage", { ...base, machine: { provider: "none" }, storage: "s3" }],
+  ["no machine, s3 storage", { ...base, machine: { provider: "none", image: IMAGE }, storage: "s3" }],
   ["custom domain", { ...base, host: "files.example.com", customDomain: true }],
 ];
 
@@ -72,6 +75,9 @@ describe("wrangler.json (config.md §4)", () => {
         LUNAFOLD_RP_ID: "lunafold.owner.workers.dev",
         LUNAFOLD_STORAGE: "r2",
         LUNAFOLD_MACHINE_PROVIDER: "fly",
+        LUNAFOLD_WORKSPACE: "my notes",
+        LUNAFOLD_MADE_ON: "MacBook-Pro",
+        LUNAFOLD_INSTALL_SHA256: "d".repeat(64),
         FLY_APP_NAME: "lunafold-abc123",
         FLY_MACHINE_ID: "e2865013d47e18",
         FLY_REGION: "iad",
@@ -84,9 +90,10 @@ describe("wrangler.json (config.md §4)", () => {
     });
   });
 
-  it("LUNAFOLD_MACHINE_IMAGE: the pinned reference for fly and own, absent without a machine (SEC-12)", () => {
+  it("LUNAFOLD_MACHINE_IMAGE: the pinned reference, also without a machine, for one that is added later (SEC-12)", () => {
     const vars = (p: WorkerConfigParams) => buildWranglerConfig(p).vars as Record<string, string>;
-    expect(vars({ ...base, machine: { provider: "own", image: IMAGE } }).LUNAFOLD_MACHINE_IMAGE).toBe(IMAGE);
+    for (const provider of ["own", "none"] as const) expect(vars({ ...base, machine: { provider, image: IMAGE } }).LUNAFOLD_MACHINE_IMAGE).toBe(IMAGE);
+    // A checkout that was given no image knows none.
     expect(vars({ ...base, machine: { provider: "none" } })).not.toHaveProperty("LUNAFOLD_MACHINE_IMAGE");
   });
 

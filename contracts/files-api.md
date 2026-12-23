@@ -267,8 +267,9 @@ device path in tokenized form (state.md §15.1).
   (versions older than the newest N, current one included, are not listed, not restorable, not readable with `atSeq`
   (`404 not_found`) and keep no blob alive, even before `historyRetentionDays`; the rows may be pruned later); stored events per session ≤ `sessionEventsMaxBytes` (oldest
   purged first, `410 events_purged` for reads below the new oldest seq).
-- Cloudflare and Fly spending limits are the owner's backstop: setup tells the owner to set them (machine.md §3; the
-  exact provider settings are not verified, DECISIONS.md open questions).
+- Cloudflare and Fly spending limits are the owner's backstop where usage is billed: setup names Cloudflare's page with
+  `--plan paid` (config.md §4), and Fly's with a Fly machine (machine.md §3). The exact provider settings are not verified
+  (DECISIONS.md open questions).
 
 ## 4. Common shapes
 

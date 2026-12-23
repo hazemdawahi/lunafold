@@ -1,19 +1,29 @@
 import { join } from "node:path";
 import type { Options } from "./args.ts";
 import { LAUNCHD_LABEL } from "./constants.ts";
-import type { Io } from "./io/types.ts";
+import type { CloudflareAccount, Io } from "./io/types.ts";
 import type { ReleaseDigests } from "./lib/release.ts";
 import { saveState, type SetupState } from "./state.ts";
 
 /** Secrets of this run. Memory only: never written to disk, never logged, dropped at exit. */
 export interface Session {
   cloudflareToken?: string;
-  /** setup ran `wrangler login` itself, so it offers `wrangler logout` at the end. */
-  loggedInBySetup?: boolean;
-  /** wrangler was logged in before setup ran: setup asks at the end whether to keep that login (S-4). */
-  loggedInBefore?: boolean;
-  /** Set from CLOUDFLARE_API_TOKEN: wrangler then never touches the keyring. */
+  /**
+   * The folder of this run's own Cloudflare sign-in (`WranglerMode.home`, config.md §4), from before the sign-in starts
+   * until it is ended and the folder is gone.
+   */
+  cloudflareHome?: string;
+  /** While the person has Cloudflare's page open: stops the sign-in. */
+  cloudflareAsking?: AbortController;
+  /** What the sign-in may do: the person can leave a permission out on Cloudflare's page. */
+  cloudflarePermissions?: string[];
+  /** Set from CLOUDFLARE_API_TOKEN: no page opens, and there is no sign-in to end. */
   cloudflareApiToken?: string;
+  /**
+   * Nobody said which of several accounts: the ones that setup did not take, where a hub can lie too, and whether the one
+   * it took is named after the person's email.
+   */
+  cloudflareGuess?: { others: CloudflareAccount[]; own: boolean };
   /** The org token of this run (pasted or minted with flyctl); never stored (machine.md §3.1). */
   flyToken?: string;
   /**
@@ -62,6 +72,60 @@ export interface Pkg {
   digests: ReleaseDigests | null;
 }
 
+/** What has to happen on every way out of a run: the end, a stop, a signal (open-run.ts). */
+export interface ExitWork {
+  /** `work` ends by itself in a bounded time. It runs once, the newest first; the function add answers takes it out. */
+  add(work: () => void | Promise<void>): () => void;
+  /** Runs what is there; one that fails holds up no other. While it runs, a second call waits for the same end. */
+  run(): Promise<void>;
+}
+
+export function exitWork(): ExitWork {
+  const left: (() => void | Promise<void>)[] = [];
+  let running: Promise<void> | null = null;
+  const all = async () => {
+    for (let work = left.pop(); work !== undefined; work = left.pop()) {
+      try {
+        await work();
+      } catch {
+        // The others still run.
+      }
+    }
+  };
+  return {
+    add(work) {
+      left.push(work);
+      return () => {
+        const at = left.lastIndexOf(work);
+        if (at >= 0) left.splice(at, 1);
+      };
+    },
+    run: () =>
+      (running ??= all().finally(() => {
+        running = null;
+      })),
+  };
+}
+
+/**
+ * What setup makes, on this computer and in the account. A step puts it into `Ctx.made` right before the call that makes
+ * it and takes it out when the answer says that nothing was made: so a cut in the middle hides nothing (run/exists.ts).
+ */
+export type Made =
+  | "folder"
+  | "program"
+  /** The account's workers.dev name. */
+  | "address"
+  | "storage"
+  | "hub"
+  /** This computer's token, in the Keychain or in its file. */
+  | "token"
+  | "config"
+  | "hooks"
+  | "background"
+  /** A line in the shell's profile. */
+  | "profile_line";
+
 export interface Ctx {
   io: Io;
   opts: Options;
@@ -70,6 +134,9 @@ export interface Ctx {
   session: Session;
   state: SetupState;
   dryRun: boolean;
+  /** Both from openRun; absent where a test runs single steps. */
+  exit?: ExitWork;
+  made?: Set<Made>;
 }
 
 export function pathsFor(home: string): Paths {
@@ -87,9 +154,15 @@ export function pathsFor(home: string): Paths {
   };
 }
 
+/** By the record itself: work behind the screen has a `Ctx` of its own with the same record. */
+const saving = new WeakMap<SetupState, Promise<void>>();
+/** One save after another: of two at once the older text could land last. */
 export const persist = (ctx: Ctx): Promise<void> => {
   ctx.state.setupVersion = ctx.pkg.version;
-  return saveState(ctx.io.fs, ctx.paths.state, ctx.state);
+  const save = () => saveState(ctx.io.fs, ctx.paths.state, ctx.state);
+  const saved = (saving.get(ctx.state) ?? Promise.resolve()).then(save, save);
+  saving.set(ctx.state, saved);
+  return saved;
 };
 
 /** The router origin once the host is known. */

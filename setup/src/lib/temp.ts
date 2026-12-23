@@ -1,6 +1,6 @@
 // Temporary directories (SEC-25): secrets files live in a fresh 0700 `mkdtemp` directory outside the repo and are
 // deleted in `finally`; directories left behind by a killed run are removed at the next start.
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Fs } from "../io/types.ts";
 
 export const TEMP_PREFIXES = {
@@ -11,18 +11,34 @@ export const TEMP_PREFIXES = {
   npm: "lunafold-npm-",
 } as const;
 
+/**
+ * The folder of one Cloudflare sign-in (config.md §4). It stands apart from the others: an earlier run's is signed out
+ * before it goes (steps/cloudflare.ts).
+ */
+export const SIGN_IN_PREFIX = "lunafold-cf-";
+
 const live = new Set<string>();
-/** Directories to delete synchronously if the process is interrupted (cli.ts wires SIGINT/SIGTERM). */
+/** Directories to delete synchronously if the process is interrupted (open-run.ts wires the signals). */
 export const liveTempDirs = (): string[] => [...live];
 
-export async function withTempDir<T>(fs: Fs, tmpdir: string, prefix: string, fn: (dir: string) => Promise<T>): Promise<T> {
+/** A fresh folder, mode 0700, for whoever ends it with `dropTempDir`. */
+export async function openTempDir(fs: Fs, tmpdir: string, prefix: string): Promise<string> {
   const dir = await fs.mkdtemp(join(tmpdir, prefix));
   live.add(dir);
+  return dir;
+}
+
+export async function dropTempDir(fs: Fs, dir: string): Promise<void> {
+  await fs.remove(dir);
+  live.delete(dir);
+}
+
+export async function withTempDir<T>(fs: Fs, tmpdir: string, prefix: string, fn: (dir: string) => Promise<T>): Promise<T> {
+  const dir = await openTempDir(fs, tmpdir, prefix);
   try {
     return await fn(dir);
   } finally {
-    await fs.remove(dir);
-    live.delete(dir);
+    await dropTempDir(fs, dir);
   }
 }
 
@@ -40,13 +56,31 @@ export function withSecretsFile<T>(
   });
 }
 
-/** Removes `lunafold-*` temp directories of earlier runs; returns their names. */
-export async function removeStaleTempDirs(fs: Fs, tmpdir: string): Promise<string[]> {
-  const prefixes = Object.values(TEMP_PREFIXES);
-  const stale = (await fs.readdir(tmpdir)).filter((n) => prefixes.some((p) => n.startsWith(p)));
-  for (const name of stale) {
+/**
+ * The folders in `tmpdir` that earlier runs left there. Everyone can write to /tmp, so only a real folder of this user
+ * with mode 0700 is ours: anything else with such a name is left alone.
+ */
+export async function staleTempDirs(fs: Fs, tmpdir: string, uid: number, prefixes: readonly string[]): Promise<string[]> {
+  const stale: string[] = [];
+  for (const name of await fs.readdir(tmpdir).catch(() => [])) {
     const path = join(tmpdir, name);
-    if (!live.has(path)) await fs.remove(path);
+    if (live.has(path) || !prefixes.some((p) => name.startsWith(p))) continue;
+    const it = await fs.lstat(path).catch(() => null);
+    if (it !== null && it.isDirectory && it.uid === uid && it.mode === 0o700) stale.push(path);
   }
   return stale;
+}
+
+/** Removes those of `TEMP_PREFIXES`; returns their names. One that cannot be removed stays, and stops nothing. */
+export async function removeStaleTempDirs(fs: Fs, tmpdir: string, uid: number): Promise<string[]> {
+  const removed: string[] = [];
+  for (const path of await staleTempDirs(fs, tmpdir, uid, Object.values(TEMP_PREFIXES))) {
+    try {
+      await fs.remove(path);
+      removed.push(basename(path));
+    } catch {
+      // The next run tries again.
+    }
+  }
+  return removed;
 }

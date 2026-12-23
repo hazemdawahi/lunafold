@@ -2,7 +2,7 @@
 import { CLOUDFLARE_API_BASE } from "../constants.ts";
 import { ApiError } from "../errors.ts";
 import { asObject, asString, type FetchFn, isRetryableStatus, request, retryAfterMs } from "./http.ts";
-import type { CloudflareApi, R2Bucket, Zone } from "./types.ts";
+import type { AccountWorker, CloudflareApi, R2Bucket, WorkerSettings, Zone } from "./types.ts";
 
 /** Cloudflare error codes setup switches on. */
 export const CF = {
@@ -20,15 +20,25 @@ export const CF = {
 interface Envelope {
   success: boolean;
   result: unknown;
+  result_info: unknown;
 }
 
+/** The bucket of a hub with these settings; null when they do not say. Its name was drawn, so it tells two hubs apart. */
+export const bucketOf = ({ vars, bindings }: WorkerSettings): string | null =>
+  bindings.find((b) => b.type === "r2_bucket" && b.name === "BUCKET")?.bucket ?? vars.S3_BUCKET ?? null;
+
+/** The most Workers that one page of the list holds. */
+const WORKERS_PER_PAGE = 100;
+
 export function cloudflareApi(fetchFn: FetchFn, token: string): CloudflareApi {
-  async function call(method: string, path: string, body?: unknown): Promise<unknown> {
+  const call = async (method: string, path: string, body?: unknown) => (await answer(method, path, body)).result ?? null;
+
+  async function answer(method: string, path: string, body?: unknown): Promise<Partial<Envelope>> {
     const opts: { headers: Record<string, string>; body?: unknown } = { headers: { authorization: `Bearer ${token}` } };
     if (body !== undefined) opts.body = body;
     const res = await request(fetchFn, "cloudflare", method, `${CLOUDFLARE_API_BASE}${path}`, opts);
     const env = asObject(res.json) as Partial<Envelope> & { errors?: unknown };
-    if (res.status >= 200 && res.status < 300 && env.success !== false) return env.result ?? null;
+    if (res.status >= 200 && res.status < 300 && env.success !== false) return env;
     const errors = Array.isArray(env.errors) ? env.errors.map(asObject) : [];
     const first = errors[0] ?? {};
     const code = first.code === undefined ? null : String(first.code);
@@ -45,7 +55,46 @@ export function cloudflareApi(fetchFn: FetchFn, token: string): CloudflareApi {
   const codeIs = (e: unknown, ...codes: string[]) => e instanceof ApiError && e.code !== null && codes.includes(e.code);
   const acct = (id: string) => `/accounts/${encodeURIComponent(id)}`;
 
+  /** In Cloudflare's reference this call is "Legacy", with no end date; the pinned wrangler makes it at every deploy. */
+  async function workerSettings(accountId: string, name: string): Promise<WorkerSettings | null> {
+    let bindings: Record<string, unknown>[];
+    try {
+      const r = asObject(await call("GET", `${acct(accountId)}/workers/scripts/${encodeURIComponent(name)}/settings`));
+      bindings = Array.isArray(r.bindings) ? r.bindings.map(asObject) : [];
+    } catch (e) {
+      // No such Worker, or no such call any more. A credential that may not ask stops setup: the answer is there.
+      if (e instanceof ApiError && !e.retryable && e.status !== 401 && e.status !== 403) return null;
+      throw e;
+    }
+    const settings: WorkerSettings = { vars: {}, bindings: [] };
+    for (const b of bindings) {
+      const [bindingName, type, bucket] = [asString(b.name), asString(b.type), asString(b.bucket_name)];
+      if (bindingName === null || type === null) continue;
+      if (type === "plain_text") settings.vars[bindingName] = asString(b.text) ?? "";
+      else settings.bindings.push({ name: bindingName, type, ...(bucket === null ? {} : { bucket }) });
+    }
+    return settings;
+  }
+
   return {
+    async listWorkers(accountId) {
+      const all: AccountWorker[] = [];
+      for (let page = 1; ; page++) {
+        const { result, result_info: info } = await answer(
+          "GET",
+          `${acct(accountId)}/workers/workers?order_by=created_on&order=asc&per_page=${WORKERS_PER_PAGE}&page=${page}`,
+        );
+        const workers = Array.isArray(result) ? result.map(asObject) : [];
+        for (const w of workers) {
+          const name = asString(w.name);
+          const createdAt = Date.parse(asString(w.created_on) ?? "");
+          if (name !== null) all.push({ name, createdAt: Number.isNaN(createdAt) ? null : createdAt });
+        }
+        const pages = asObject(info).total_pages;
+        if (workers.length === 0 || (typeof pages === "number" ? page >= pages : workers.length < WORKERS_PER_PAGE)) return all;
+      }
+    },
+    workerSettings,
     async getWorkersSubdomain(accountId) {
       try {
         const r = asObject(await call("GET", `${acct(accountId)}/workers/subdomain`));
@@ -78,17 +127,8 @@ export function cloudflareApi(fetchFn: FetchFn, token: string): CloudflareApi {
       }
     },
     async workerBucket(accountId, name) {
-      // In Cloudflare's reference this call is "Legacy", with no end date; the pinned wrangler makes it at every deploy.
-      try {
-        const r = asObject(await call("GET", `${acct(accountId)}/workers/scripts/${encodeURIComponent(name)}/settings`));
-        const bindings = Array.isArray(r.bindings) ? r.bindings.map(asObject) : [];
-        const find = (type: string, binding: string) => bindings.find((b) => b.type === type && b.name === binding);
-        return asString(find("r2_bucket", "BUCKET")?.bucket_name) ?? asString(find("plain_text", "S3_BUCKET")?.text);
-      } catch (e) {
-        // No such Worker, or no such call any more. A credential that may not ask stops setup: the answer is there.
-        if (e instanceof ApiError && !e.retryable && e.status !== 401 && e.status !== 403) return null;
-        throw e;
-      }
+      const its = await workerSettings(accountId, name);
+      return its === null ? null : bucketOf(its);
     },
     async createBucket(accountId, name) {
       try {
@@ -107,15 +147,6 @@ export function cloudflareApi(fetchFn: FetchFn, token: string): CloudflareApi {
         if (e instanceof ApiError && e.status === 404) return null;
         throw e;
       }
-    },
-    async listBuckets(accountId) {
-      // The largest page R2 gives; its default is 20 buckets.
-      const r = asObject(await call("GET", `${acct(accountId)}/r2/buckets?per_page=1000`));
-      const buckets = Array.isArray(r.buckets) ? r.buckets.map(asObject) : [];
-      return buckets.flatMap((b) => {
-        const name = asString(b.name);
-        return name === null ? [] : [{ name }];
-      });
     },
     async getManagedDomain(accountId, bucket) {
       const r = asObject(await call("GET", `${acct(accountId)}/r2/buckets/${encodeURIComponent(bucket)}/domains/managed`));

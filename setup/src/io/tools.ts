@@ -1,9 +1,10 @@
 // Thin wrappers over local commands. Secrets go to children only on stdin.
 import { dirname, isAbsolute, join } from "node:path";
-import { DEFAULTS } from "../contract.ts";
+import { DEFAULTS, type Os } from "../contract.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { backoffMs } from "../lib/retry.ts";
-import type { FetchFn } from "./http.ts";
+import type { Platform } from "../platform/index.ts";
+import { asObject, type FetchFn } from "./http.ts";
 import type {
   Browser,
   Clock,
@@ -15,6 +16,7 @@ import type {
   GoBuilder,
   ICloud,
   Launchd,
+  Look,
   LunafoldCli,
   Npm,
   Ssh,
@@ -254,23 +256,61 @@ export function npmCli(exec: Exec): Npm {
   };
 }
 
-export function goBuilder(exec: Exec, env: Record<string, string>): GoBuilder {
+/** cgo as in a release: only macOS needs it. */
+export function goBuilder(exec: Exec, env: Record<string, string>, os: Os): GoBuilder {
   return {
     async buildLaptopBinary(repoRoot, out) {
       const r = await exec.run("go", ["build", "-o", out, "./cmd/lunafold"], {
         cwd: join(repoRoot, "app"),
-        env: { ...env, CGO_ENABLED: "1" },
+        env: { ...env, CGO_ENABLED: os === "darwin" ? "1" : "0" },
       });
       if (r.code !== 0) throw new SetupError("dev_build_failed", `go build failed (exit ${r.code}).\n${tail(r)}`);
     },
   };
 }
 
-export function browser(exec: Exec): Browser {
+/** The person sits at another computer. */
+export const overSsh = (env: Readonly<Record<string, string | undefined>>): boolean =>
+  [env.SSH_CONNECTION, env.SSH_TTY].some((v) => (v ?? "") !== "");
+
+export function browser(exec: Exec, env: Readonly<Record<string, string | undefined>>, platform: Platform): Browser {
+  const display = platform.display(env);
   return {
-    async open(url) {
-      await exec.run("/usr/bin/open", [url]);
-    },
+    here: display && !overSsh(env),
+    open: async (url) => display && (await platform.open(exec, url)),
+  };
+}
+
+/** `lunafold first-look` (architecture.md §4.2): a program without it, a late answer and another shape are all null. */
+export function look(exec: Exec): Look {
+  async function ask<T>(bin: string, args: string[], timeoutMs: number, readable: (o: Record<string, unknown>) => boolean): Promise<T | null> {
+    const r = await exec.run(bin, ["first-look", ...args], { timeoutMs });
+    if (r.code !== 0) return null;
+    try {
+      const o = asObject(JSON.parse(r.stdout));
+      return readable(o) ? (o as T) : null;
+    } catch {
+      return null;
+    }
+  }
+  return {
+    // It stops by itself after `setupLookMs`; twice that is for a program that hangs.
+    first: (bin, { cwd, folder }) =>
+      ask(
+        bin,
+        ["--cwd", cwd, ...(folder === undefined ? [] : ["--folder", folder])],
+        2 * DEFAULTS.setupLookMs,
+        (o) => typeof o.complete === "boolean" && Array.isArray(o.agents) && Array.isArray(o.folders),
+      ),
+    size: (bin, folder, maxBytes) =>
+      ask(
+        bin,
+        ["--size", folder, "--max-bytes", String(maxBytes)],
+        DEFAULTS.setupHttpTimeoutMs,
+        (o) => [o.files, o.folders, o.bytes].every((n) => typeof n === "number") && typeof o.over === "boolean",
+      ),
+    hub: (bin) =>
+      ask(bin, ["--hub"], DEFAULTS.setupHttpTimeoutMs, (o) => typeof o.deploymentId === "string" && Array.isArray(o.devices) && Array.isArray(o.spaces)),
   };
 }
 

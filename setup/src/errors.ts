@@ -1,13 +1,21 @@
-/** A failure setup reports to the owner: `code` is stable for tests, `hint` says what to do next. */
+// This file loads nothing but the look, so a test can print setup's own words without the whole of setup.
+import { cleaned, lay, lookOf, problemLines } from "./ui/look.ts";
+
+/**
+ * A failure setup reports to the owner: `code` is stable for tests, `why` stands only where it adds something, `hint` is
+ * the one command or step that helps (more lines in it stand under that one).
+ */
 export class SetupError extends Error {
   readonly code: string;
   readonly hint: string | undefined;
+  readonly why: string | undefined;
 
-  constructor(code: string, message: string, hint?: string, options?: { cause?: unknown }) {
+  constructor(code: string, message: string, hint?: string, { why, ...options }: { why?: string; cause?: unknown } = {}) {
     super(message, options);
     this.name = "SetupError";
     this.code = code;
     this.hint = hint;
+    this.why = why;
   }
 }
 
@@ -43,15 +51,21 @@ export class ApiError extends Error {
 export const isApiError = (e: unknown, service?: Service): e is ApiError =>
   e instanceof ApiError && (service === undefined || e.service === service);
 
-/** What setup prints when it stops: the message, then its hint or how to go on. */
-export function report(e: unknown, write: (s: string) => void): void {
-  if (e instanceof SetupError) {
-    write(`\nSetup stopped: ${e.message}\n${e.hint ? `${e.hint}\n` : ""}`);
-  } else if (e instanceof ApiError) {
-    write(`\nSetup stopped: ${e.message}\nRe-run setup to continue; finished steps are skipped.\n`);
-  } else {
-    write(`\nSetup stopped by an unexpected error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`);
-  }
+const AGAIN = "run the same command again.";
+
+/** What setup prints when it stops. `verbose`: also where an unexpected error came from. */
+export function report(e: unknown, write: (s: string) => void, verbose = false): void {
+  const look = lookOf(process.stderr);
+  const say = (lines: string[]) => write(`${lines.join("\n")}\n`);
+  if (e instanceof SetupError) return say(problemLines(look, { what: e.message, why: e.why, fix: e.hint }));
+  if (e instanceof ApiError) return say(problemLines(look, { what: e.message, fix: `${AGAIN} It goes on from here.` }));
+  const lines = problemLines(look, {
+    what: "Something in setup went wrong that should not have.",
+    why: cleaned(e instanceof Error ? e.message : String(e)),
+    fix: `${AGAIN} If it comes back, tell us: https://github.com/hazemdawahi/lunafold/issues`,
+  });
+  const stack = verbose && e instanceof Error && e.stack !== undefined ? lay(look, cleaned(e.stack)) : [];
+  say([...lines, ...stack]);
 }
 
 export const aborted = (what = "Stopped at your request."): SetupError => new SetupError("aborted", what);

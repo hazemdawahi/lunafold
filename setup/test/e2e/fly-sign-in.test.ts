@@ -43,7 +43,8 @@ describe("the Fly token at a terminal", () => {
     expect(w.prompt.asked).toContain("Fly organization");
     expect(w.prompt.asked).not.toContain(PASTE_PROMPT);
     expect(stayAsked(w)).toEqual([BEFORE]);
-    expect(w.prompt.asked.indexOf(BEFORE)).toBeGreaterThan(w.prompt.asked.findIndex((q) => q.startsWith("Stay signed in to Cloudflare")));
+    expect(w.prompt.asked.indexOf(BEFORE)).toBeGreaterThan(w.prompt.asked.findIndex((q) => q.startsWith("Create an app password")));
+    expect(w.prompt.asked.some((q) => q.includes("Cloudflare"))).toBe(false);
     expect(w.flyctlSignedIn).toBe(true);
   });
 
@@ -133,8 +134,9 @@ describe("the Fly token at a terminal", () => {
     expect(out.indexOf(URL_LINE)).toBe(out.indexOf(SIGN_IN) + 1);
     expect(out[out.indexOf(URL_LINE) + 1]).toBe("ok Signed in to Fly.");
     expect(w.prompt.asked).not.toContain(PASTE_PROMPT);
-    // At the end, after Cloudflare's question: default no, then `fly auth logout`.
-    expect(w.prompt.asked.indexOf(STAY)).toBeGreaterThan(w.prompt.asked.findIndex((q) => q.startsWith("Stay signed in to Cloudflare")));
+    // At the end: default no, then `fly auth logout`.
+    expect(w.prompt.asked.indexOf(STAY)).toBeGreaterThan(w.prompt.asked.findIndex((q) => q.startsWith("Create an app password")));
+    expect(w.prompt.asked.some((q) => q.includes("Cloudflare"))).toBe(false);
     expect(w.prompt.asked.filter((q) => q === STAY)).toHaveLength(1);
     expect(w.output()).toContain(SIGNED_OUT);
     expect(w.flyctlSignedIn).toBe(false);

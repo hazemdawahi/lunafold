@@ -1,0 +1,627 @@
+// Package firstlook finds what this computer knows before there is a hub (architecture.md §4.2): the agents on it, and the
+// folders that setup may link (config.md §7, "The linked folder"). It writes nothing.
+package firstlook
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// The look ends before setupLookMs is over, because the program has to start and to print too: at probeFor the programs that
+// were asked for their version are stopped, at lookFor nobody looks any more, and at lookEnd the answer is there.
+const (
+	probeFor = contract.SetupLookMs * time.Millisecond * 16 / 20
+	lookFor  = contract.SetupLookMs * time.Millisecond * 17 / 20
+	lookEnd  = contract.SetupLookMs * time.Millisecond * 18 / 20
+)
+
+// Options says where to look, and answers what this package does not know.
+type Options struct {
+	Cwd     string // the folder the person is in
+	Folder  string // the folder that he named, or ""
+	Home    string
+	Environ []string
+	Goos    string
+	// Profiles are all agents: only the shown ones are asked, but no agent's settings folder is ever linked.
+	Profiles []contract.AgentProfile
+	// SignedIn asks the agent at program whether it is signed in. It may take longer than the look, which does not wait then.
+	SignedIn func(p contract.AgentProfile, program string) (bool, error)
+	// Disk reports whether the folder is on a disk that cannot hold a workspace (D-190).
+	Disk func(folder string) bool
+}
+
+func (o Options) env(name string) (value string) {
+	for _, kv := range o.Environ {
+		if v, ok := strings.CutPrefix(kv, name+"="); ok {
+			value = v
+		}
+	}
+	return value
+}
+
+// Look answers within setupLookMs. What was not seen by then is left out, and Complete is false. An error means that the
+// disk of the home folder, or of the folder in question, does not answer at all.
+func Look(ctx context.Context, o Options) (contract.FirstLook, error) {
+	answer, done := context.WithTimeout(ctx, lookEnd)
+	defer done()
+	look, stop := context.WithTimeout(ctx, lookFor)
+	defer stop()
+	silent := errors.New("the disk does not answer")
+	f, ok := try(look, func() *finder { return newFinder(o) })
+	if !ok {
+		return contract.FirstLook{}, cmp.Or(ctx.Err(), silent)
+	}
+	type asked struct {
+		agents []contract.LookAgent
+		all    bool
+	}
+	agents := make(chan asked, 1)
+	go func() {
+		list, all := askAgents(look, answer, o, f.spaces)
+		agents <- asked{list, all}
+	}()
+	out, ok := try(answer, func() contract.FirstLook { return f.find(look) })
+	if !ok {
+		return contract.FirstLook{}, cmp.Or(ctx.Err(), silent)
+	}
+	a := <-agents
+	out.Agents, out.Complete = a.agents, out.Complete && a.all
+	return out, nil
+}
+
+// each calls do for all of in, several at a time, and hands what came back to took, one at a time. It ends with ctx: a call
+// that hangs is left behind, and false says that something did not come.
+func each[In, Out any](ctx context.Context, in []In, do func(In) Out, took func(Out)) bool {
+	todo, done := make(chan In, len(in)), make(chan Out, len(in))
+	for _, i := range in {
+		todo <- i
+	}
+	close(todo)
+	for range min(contract.SetupLookAtOnce, len(in)) {
+		go func() {
+			for i := range todo {
+				if ctx.Err() != nil {
+					return
+				}
+				done <- do(i)
+			}
+		}()
+	}
+	for range in {
+		var out Out
+		select {
+		case out = <-done:
+		case <-ctx.Done():
+			select {
+			case out = <-done:
+			default:
+				return false
+			}
+		}
+		took(out)
+	}
+	return true
+}
+
+// try is each for one call.
+func try[Out any](ctx context.Context, do func() Out) (out Out, ok bool) {
+	ok = each(ctx, []func() Out{do}, func(do func() Out) Out { return do() }, func(o Out) { out = o })
+	return out, ok
+}
+
+// project is a repository, or a folder outside of one where a session was started.
+type project struct {
+	root string
+	repo bool
+	// folder is what has to be linked for it: root, or the folder that holds a worktree and its repository.
+	folder string
+	// place is the folder that led to it: that of a worktree, else root.
+	place string
+	used  int64 // when the newest session in it was last written to, in nanoseconds
+}
+
+// finder knows the folders of one look.
+type finder struct {
+	o        Options
+	home     string // as the environment names it
+	realHome string // where that leads
+	cwd      string
+	uid      uint32
+	open     func(dir string) (*os.File, error)
+
+	// The folders that say which others are never linked.
+	above     []step // the home folder and all above it
+	temporary []fs.FileInfo
+	settings  [][]step // of the agents, each with all above it
+	library   fs.FileInfo
+	whole     []fs.FileInfo
+
+	mine   *project // the repository you are in, when it may be linked
+	spaces []string // the folders whose programs are not the person's
+
+	// Only find changes these.
+	used   []project          // where the person used an agent, the newest first
+	places map[string]project // all projects that were seen, by their place
+}
+
+func newFinder(o Options) *finder {
+	f := &finder{o: o, home: filepath.Clean(o.Home), uid: uint32(os.Getuid()), open: os.Open, places: map[string]project{}}
+	f.realHome = real(f.home)
+	f.above = append(up(f.home), up(f.realHome)...)
+	for _, dir := range []string{o.env("TMPDIR"), "/tmp", "/var/tmp", "/var/folders"} {
+		if info := stat(dir); at(f.above, info) < 0 { // in one that holds the home folder is all that the person has
+			f.temporary = append(f.temporary, info)
+		}
+	}
+	for _, p := range o.Profiles {
+		for _, dir := range f.settingsOf(p) {
+			f.settings = append(f.settings, up(dir), up(real(dir)))
+		}
+	}
+	if o.Goos == "darwin" {
+		f.library = stat(filepath.Join(f.home, "Library"))
+	}
+	for _, name := range []string{"Documents", "Desktop", "Downloads"} {
+		f.whole = append(f.whole, stat(filepath.Join(f.home, name)))
+	}
+
+	f.cwd = f.shown(real(o.Cwd))
+	if p, ok := f.repository(f.cwd); ok {
+		f.spaces = []string{p.place, p.root}
+		if f.refusal(p.folder, false) == "" {
+			f.mine = &p
+		}
+	} else if f.refusal(f.cwd, false) == "" {
+		f.spaces = []string{f.cwd}
+	}
+	if o.Folder != "" {
+		f.spaces = append(f.spaces, o.Folder)
+	}
+	return f
+}
+
+// settingsOf are the folders with an agent's settings: the usual one, and the last one is where they are now.
+func (f *finder) settingsOf(p contract.AgentProfile) (dirs []string) {
+	if rest, ok := strings.CutPrefix(p.Home.Dir, "~/"); ok {
+		dirs = append(dirs, filepath.Join(f.home, rest))
+	}
+	if dir := f.o.env(p.Home.DirEnv); filepath.IsAbs(dir) {
+		dirs = append(dirs, filepath.Clean(dir))
+	}
+	return dirs
+}
+
+// find answers for the folders.
+func (f *finder) find(ctx context.Context) contract.FirstLook {
+	f.sessions(ctx)
+	if f.mine != nil {
+		f.saw(*f.mine)
+	}
+	out := contract.FirstLook{Folders: []contract.LookFolder{}}
+	offer := func(p string, why contract.FolderWhy) {
+		if p != "" && !slices.ContainsFunc(out.Folders, func(l contract.LookFolder) bool { return l.Path == p }) {
+			out.Folders = append(out.Folders, contract.LookFolder{Path: p, Why: why})
+		}
+	}
+	if f.o.Folder != "" {
+		p := f.spelled(filepath.Clean(f.o.Folder))
+		if why := f.refusal(p, false); why != "" {
+			out.Refused = &contract.RefusedFolder{Path: p, Why: why}
+		} else {
+			offer(p, contract.FolderNamed)
+		}
+		f.walk(ctx, f.offered(out))
+	} else {
+		if f.mine != nil {
+			offer(f.around(*f.mine), contract.FolderAround)
+			why := contract.FolderRepository
+			if f.mine.folder != f.mine.root {
+				why = contract.FolderAround
+			}
+			offer(f.mine.folder, why)
+		} else if why := f.refusal(f.cwd, false); why == "" {
+			offer(f.cwd, contract.FolderHere)
+		} else {
+			out.Refused = &contract.RefusedFolder{Path: f.cwd, Why: why}
+		}
+		offer(f.mostUsed(), contract.FolderMostUsed)
+		usual, fresh := f.usual(), f.fresh()
+		f.walk(ctx, append(append(f.offered(out), usual...), fresh))
+		best, most := "", 0
+		for _, dir := range usual {
+			if n := f.projects(dir, true); n > most {
+				best, most = dir, n
+			}
+		}
+		offer(best, contract.FolderUsualName)
+		offer(fresh, contract.FolderNew)
+	}
+	for i, dir := range f.offered(out) {
+		l := &out.Folders[i]
+		l.Projects = f.projects(dir, false)
+		if n := slices.IndexFunc(f.used, func(p project) bool { return within(p.root, dir) }); n >= 0 {
+			l.LastProject = &f.used[n].root
+		}
+	}
+	out.Complete = ctx.Err() == nil
+	return out
+}
+
+// offered are the places of the offered folders: one that was named may be a link.
+func (f *finder) offered(out contract.FirstLook) (dirs []string) {
+	for _, l := range out.Folders {
+		dirs = append(dirs, f.shown(real(l.Path)))
+	}
+	return dirs
+}
+
+// around is the folder above the project you are in that holds the most used projects beside it, "" when none holds more
+// than its own folder does. Of equal ones it is the deepest.
+func (f *finder) around(mine project) (best string) {
+	others := func(dir string) (n int) {
+		for _, p := range f.used {
+			if p.root != mine.root && within(p.folder, dir) {
+				n++
+			}
+		}
+		return n
+	}
+	most := others(mine.folder)
+	for dir := filepath.Dir(mine.folder); f.below(dir); dir = filepath.Dir(dir) {
+		if n := others(dir); n > most && f.refusal(dir, true) == "" {
+			best, most = dir, n
+		}
+	}
+	return best
+}
+
+// mostUsed is the folder that holds the most used projects. Of those that hold the same ones it is the deepest, of others
+// the one used last.
+func (f *finder) mostUsed() (best string) {
+	most := 0
+	for _, p := range f.used {
+		for dir := p.folder; f.below(dir); dir = filepath.Dir(dir) {
+			n := 0
+			for _, other := range f.used {
+				if within(other.folder, dir) {
+					n++
+				}
+			}
+			if n > most && f.refusal(dir, true) == "" {
+				best, most = dir, n
+			}
+		}
+	}
+	return best
+}
+
+// usual are the folders of the home folder in which many people keep their projects. A link does not count: it can lead
+// into a folder for which the system would ask the person.
+func (f *finder) usual() (dirs []string) {
+	for _, name := range []string{"dev", "code", "projects", "src", "Developer", "repos", "git", "work"} {
+		p := filepath.Join(f.home, name)
+		if info, err := os.Lstat(p); err != nil || !info.IsDir() {
+			continue
+		}
+		if p = f.spelled(p); f.refusal(p, true) == "" {
+			dirs = append(dirs, p)
+		}
+	}
+	return dirs
+}
+
+// fresh is the folder that setup makes when there is no other. One of that name may be there already.
+func (f *finder) fresh() string {
+	p := filepath.Join(f.home, "my-workspace")
+	for i, dir := 2, p; ; i++ {
+		if _, err := os.Lstat(dir); err != nil || f.refusal(dir, true) == "" {
+			return dir
+		}
+		dir = p + "-" + strconv.Itoa(i)
+	}
+}
+
+// projects counts the projects that were seen in the folder dir, with dir itself when it is a repository.
+func (f *finder) projects(dir string, onlyRepos bool) int {
+	roots := map[string]bool{}
+	for place, p := range f.places {
+		if within(place, dir) && (p.repo || !onlyRepos && place != dir) {
+			roots[p.root] = true
+		}
+	}
+	return len(roots)
+}
+
+func (f *finder) saw(p project) {
+	f.places[p.place] = p
+	if p.place != p.root {
+		p.place = p.root
+		f.places[p.root] = p
+	}
+}
+
+// folder is one that the walk goes to, on the disk that it must be on; 0 is any.
+type folder struct {
+	path string
+	disk uint64
+}
+
+// walk looks for repositories in dirs, the nearest ones first. It goes into no repository, hidden folder or node_modules, and
+// not to another disk.
+func (f *finder) walk(ctx context.Context, dirs []string) {
+	type seen struct {
+		repo *project
+		in   []folder
+	}
+	var todo []folder
+	for _, dir := range dirs {
+		todo = append(todo, folder{path: dir})
+	}
+	been := map[string]bool{}
+	for len(todo) > 0 {
+		todo = slices.DeleteFunc(todo, func(d folder) bool {
+			again := been[d.path]
+			been[d.path] = true
+			return again
+		})
+		var next []folder
+		all := each(ctx, todo, func(d folder) (s seen) {
+			info, entries := f.list(d.path)
+			if info == nil || d.disk != 0 && d.disk != disk(info) {
+				return s
+			}
+			if slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == ".git" }) {
+				if p, ok := f.repository(d.path); ok {
+					s.repo = &p
+					return s
+				}
+			}
+			for _, e := range entries {
+				if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && e.Name() != "node_modules" {
+					s.in = append(s.in, folder{filepath.Join(d.path, e.Name()), disk(info)})
+				}
+			}
+			return s
+		}, func(s seen) {
+			if s.repo != nil {
+				f.saw(*s.repo)
+			}
+			next = append(next, s.in...)
+		})
+		if !all {
+			return
+		}
+		todo = next
+	}
+}
+
+// list opens the folder dir; info is nil when that does not work.
+func (f *finder) list(dir string) (info fs.FileInfo, entries []fs.DirEntry) {
+	d, err := f.open(dir)
+	if err != nil {
+		return nil, nil
+	}
+	defer d.Close()
+	if info, err = d.Stat(); err != nil {
+		return nil, nil
+	}
+	entries, _ = d.ReadDir(-1)
+	return info, entries
+}
+
+// repository is the repository at or above the folder p. The home folder, and what is above it, counts as none. A submodule
+// belongs to the repository around it, a worktree to its own.
+func (f *finder) repository(p string) (project, bool) {
+	inner := ""
+	for dir, last := p, ""; dir != last && !within(f.home, dir); dir, last = filepath.Dir(dir), dir {
+		info, err := os.Stat(filepath.Join(dir, ".git"))
+		switch {
+		case err != nil:
+		case info.IsDir():
+			return project{root: dir, repo: true, folder: dir, place: dir}, true
+		case info.Mode().IsRegular():
+			root, submodule := f.gitFile(dir)
+			if !submodule {
+				return f.worktree(dir, root), true
+			}
+			inner = dir
+		}
+	}
+	return project{root: inner, repo: true, folder: inner, place: inner}, inner != ""
+}
+
+// gitFile reads the .git file of the folder dir: root is the repository of a worktree, else dir.
+func (f *finder) gitFile(dir string) (root string, submodule bool) {
+	from := func(base, file, start string) string {
+		line, _, _ := strings.Cut(string(head(filepath.Join(base, file), 4096)), "\n")
+		p, ok := strings.CutPrefix(line, start)
+		if p = strings.TrimSpace(p); !ok || p == "" || strings.ContainsFunc(p, unicode.IsControl) {
+			return ""
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(base, p)
+		}
+		return filepath.Clean(p)
+	}
+	git := from(dir, ".git", "gitdir:")
+	if git == "" {
+		return dir, false
+	}
+	common := from(git, "commondir", "")
+	if common == "" {
+		return dir, strings.Contains(git, "/modules/")
+	}
+	common = f.shown(real(common))
+	// The repository of a worktree is the folder with the .git that they share, also when that is only a file which leads to
+	// a bare one beside it.
+	if before, _, ok := strings.Cut(common+"/", "/.git/"); ok {
+		return cmp.Or(before, "/"), false
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(common), ".git")); err == nil {
+		return filepath.Dir(common), false
+	}
+	return common, false
+}
+
+// worktree is the project of the worktree at place. Git needs both, so the deepest folder that holds both is the one to link.
+// Where that cannot be linked, the worktree stands for itself.
+func (f *finder) worktree(place, root string) project {
+	dir := place
+	for !within(root, dir) {
+		dir = filepath.Dir(dir)
+	}
+	switch {
+	case within(place, root) && !within(f.home, root):
+		return project{root: root, repo: true, folder: root, place: place}
+	case f.below(dir) && f.refusal(dir, true) == "":
+		return project{root: root, repo: true, folder: dir, place: place}
+	}
+	return project{root: place, repo: true, folder: place, place: place}
+}
+
+// refusal says why the folder p is never linked, "" for one that may be. It asks p and the place that p leads to, by what
+// the folders on the way are and not by how they are written: a disk may fold names. found: the person neither named the
+// folder nor is in it.
+func (f *finder) refusal(p string, found bool) contract.FolderRefusal {
+	info, err := os.Stat(p)
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return contract.RefusedNotYours
+	case err != nil:
+		return contract.RefusedMissing
+	case !info.IsDir():
+		return contract.RefusedNotAFolder
+	}
+	ways := [][]step{up(p)}
+	if leads := real(p); leads != p {
+		ways = append(ways, up(leads))
+	}
+	either := func(is func(way []step) bool) bool { return slices.ContainsFunc(ways, is) }
+	switch {
+	case either(func(way []step) bool { return at(f.above, way[0].info) >= 0 }):
+		return contract.RefusedHome
+	case either(func(way []step) bool {
+		return slices.ContainsFunc(f.temporary, func(t fs.FileInfo) bool { return at(way, t) >= 0 })
+	}):
+		return contract.RefusedTemporary
+	case either(func(way []step) bool {
+		return slices.ContainsFunc(f.settings, func(s []step) bool {
+			return at(way, s[0].info) >= 0 || !f.hidden(s) && at(s, way[0].info) >= 0
+		})
+	}):
+		return contract.RefusedAgentSettings
+	case either(f.hidden):
+		return contract.RefusedHidden
+	case either(func(way []step) bool {
+		return at(way, f.library) >= 0 && at(way, stat(filepath.Join(f.home, "Library/Mobile Documents/com~apple~CloudDocs"))) < 1
+	}):
+		return contract.RefusedLibrary
+	case either(func(way []step) bool {
+		return slices.ContainsFunc(f.whole, func(w fs.FileInfo) bool { return os.SameFile(w, way[0].info) })
+	}):
+		return contract.RefusedWhole
+	case f.o.Disk(p):
+		return contract.RefusedDisk
+	case unix.Access(p, unix.R_OK|unix.W_OK|unix.X_OK) != nil, found && info.Sys().(*syscall.Stat_t).Uid != f.uid:
+		return contract.RefusedNotYours
+	}
+	return ""
+}
+
+// hidden reports whether the first folder below the home folder on this way is a hidden one.
+func (f *finder) hidden(way []step) bool {
+	home := at(way, f.above[0].info)
+	return home > 0 && strings.HasPrefix(filepath.Base(way[home-1].path), ".")
+}
+
+// stat is what p leads to, nil for nothing.
+func stat(p string) fs.FileInfo {
+	info, _ := os.Stat(p)
+	return info
+}
+
+// step is a folder on the way from one up to the root of the disk; info is nil for one that is not there.
+type step struct {
+	path string
+	info fs.FileInfo
+}
+
+func up(p string) (way []step) {
+	for {
+		way = append(way, step{p, stat(p)})
+		dir := filepath.Dir(p)
+		if dir == p {
+			return way
+		}
+		p = dir
+	}
+}
+
+// at is where a folder is on the way, -1 for nowhere.
+func at(way []step, folder fs.FileInfo) int {
+	return slices.IndexFunc(way, func(s step) bool { return os.SameFile(s.info, folder) })
+}
+
+// spelled is p as the disk spells it. One that folds names opens ~/Dev for ~/dev, and the agents name what is there.
+func (f *finder) spelled(p string) string {
+	dir, name := filepath.Dir(p), filepath.Base(p)
+	if dir == p || p == f.home {
+		return p
+	}
+	dir = f.spelled(dir)
+	p = filepath.Join(dir, name)
+	there, err := os.Lstat(p)
+	if err != nil {
+		return p
+	}
+	_, entries := f.list(dir)
+	if slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == name }) {
+		return p
+	}
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && os.SameFile(info, there) {
+			return filepath.Join(dir, e.Name())
+		}
+	}
+	return p
+}
+
+// real is the place that p leads to, p itself when there is none.
+func real(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
+// shown is a real path as the person writes it: his home folder may be a link.
+func (f *finder) shown(p string) string {
+	if within(p, f.realHome) {
+		return filepath.Join(f.home, p[len(f.realHome):])
+	}
+	return p
+}
+
+// below reports whether p is strictly below the home folder.
+func (f *finder) below(p string) bool { return p != f.home && within(p, f.home) }
+
+// within reports whether p is dir or below it.
+func within(p, dir string) bool {
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+}
+
+func disk(info fs.FileInfo) uint64 { return uint64(info.Sys().(*syscall.Stat_t).Dev) }

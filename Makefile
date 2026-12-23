@@ -115,11 +115,11 @@ machine: machine-image-test deploy-test
 # (machine/test/serverbox), about five minutes more. They need ssh, ssh-keygen and either Docker Desktop or the Docker
 # engine of this Linux computer, with the containerd image store (as deploy-test's live install); with another Docker
 # they skip themselves and say why.
-machine-image-test: router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json
+machine-image-test: router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json setup/node_modules/.package-lock.json
 	sh machine/test/run.sh
 
 # The own-server tests alone, after the same builds.
-machine-server-test: router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json
+machine-server-test: router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json setup/node_modules/.package-lock.json
 	sh machine/test/run.sh --own-server
 
 # install.sh tests, with the dash variants in the test image and a live install of it. The live install pins the image
@@ -133,7 +133,7 @@ deploy-test: machine-image-test
 			echo "deploy-test: this Docker image store does not resolve $$live; TestLiveInstall skips" >&2; live=; fi && \
 		DEPLOY_TEST_SHELL_IMAGE='$(LUNAFOLD_TEST_IMAGE)' DEPLOY_TEST_LIVE_IMAGE="$$live" $(GO) test -race -count=1 ./...
 
-# C2 setup CLI (npm package lunafold): typecheck and tests, then the bundle (setup/dist/cli.js).
+# C2 setup CLI (npm package lunafold): typecheck and tests, then the bundle (setup/dist/).
 setup: setup/node_modules/.package-lock.json
 	cd setup && $(NPM) test && $(NPM) run build
 

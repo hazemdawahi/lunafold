@@ -77,12 +77,11 @@
 1 setup/src/io/tools.ts
 3 setup/src/lib/adapter.ts
 7 setup/src/lib/laptop-config.ts
-2 setup/src/lib/launchd-plist.ts
 3 setup/src/lib/remote-script.ts
 2 setup/src/steps/finish.ts
 3 setup/src/steps/fly.ts
 3 setup/src/steps/init.ts
-20 setup/src/steps/laptop.ts
+18 setup/src/steps/laptop.ts
 6 setup/src/steps/machine-choice.ts
 7 setup/src/steps/own-machine.ts
 6 setup/src/steps/uninstall.ts

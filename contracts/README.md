@@ -201,7 +201,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 
 - MUST CLI (`daemon`, `runner`, `status`, `mode`, `sessions`, `projects`, `hooks`, `doctor`, `agent login`, `agent
   logout`, `agent auth set`, `keychain set`, `review`, `spaces allow-secret`), config and Keychain with only
-  `device-token` (config.md §1–§2), control socket (config.md §3).
+  `device-token` (config.md §1–§2), control socket (config.md §3), and `first-look` for setup alone (architecture.md
+  §4.2).
 - MUST admin tokens only through the device-authorization flow and only in memory (auth.md §4.1); bring-back with the
   laptop's device token (auth.md §4.3); `lunafold agent auth set` with a one-hour Fly token, never stored (auth.md §11).
 - MUST device WebSocket: hello, acks, in-flight limit, heartbeats, reconnect with backoff, close codes, User-Agent
@@ -327,8 +328,9 @@ COULD = only if time remains. Every item names the section that defines it; test
   idempotent on re-run; npm publishing with trusted publishing and provenance (the first version by hand with 2FA,
   D-108), `release-digests.json` from the release job (architecture.md §4.2).
 - MUST Cloudflare: bucket (not public, scoped R2 token), Worker deploy with vars and secrets from a 0700 temp file
-  deleted in `finally`, invocation logs off, wrangler keyring or logout, spending-limit step, "Always Use HTTPS" with a
-  custom domain (config.md §4), workers.dev URL, plan question.
+  deleted in `finally`, invocation logs off, "Always Use HTTPS" with a custom domain (config.md §4), workers.dev URL;
+  setup's own wrangler sign-in, ended on every way out; no question about the account, a name or the plan, no Worker
+  touched that is not Lunafold's, and a hub that this computer does not know is never taken over (config.md §4, §7).
 - MUST Fly through providers/ `createFlyProvider`: org token, app, volume, machine, secrets, one deploy token with
   expiry `flyTokenExpiryHours`, region, plan, adoption and image updates (machine.md §3.3); `LUNAFOLD_MACHINE_IMAGE`
   (machine.md §1.1); no Fly token on the laptop; or own machine with an enrollment code through the packaged

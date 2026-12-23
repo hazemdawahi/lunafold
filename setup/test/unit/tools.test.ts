@@ -1,12 +1,16 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULTS } from "../../src/contract.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
 import { childEnv, nodeExec } from "../../src/io/exec.ts";
-import { downloader, flyctl, gh, icloud, launchd, lunafoldCli, ssh, UBIQUITOUS_JXA, validateSshHost } from "../../src/io/tools.ts";
+import { ending, meantForAnother } from "../../src/io/over.ts";
+import { realIo } from "../../src/io/real.ts";
+import { browser, downloader, flyctl, gh, goBuilder, icloud, launchd, lunafoldCli, ssh, UBIQUITOUS_JXA, validateSshHost } from "../../src/io/tools.ts";
 import type { Exec, ExecResult } from "../../src/io/types.ts";
+import { darwin } from "../../src/platform/darwin.ts";
+import { linux } from "../../src/platform/linux.ts";
 import { fakeExec } from "../helpers/fake-exec.ts";
 
 const DEVICE_TOKEN = "lfd_test_not_real";
@@ -125,7 +129,7 @@ describe("iCloud Drive check", () => {
     const real = nodeExec(process.env);
     const results: ExecResult[] = [];
     const exec: Exec = {
-      which: real.which,
+      ...real,
       run: async (cmd, args, opts) => {
         const r = await real.run(cmd, args, opts);
         results.push(r);
@@ -206,5 +210,233 @@ describe("node exec", () => {
   it("a setup error keeps its code and hint", () => {
     const e = new SetupError("x", "m", "h");
     expect([e.code, e.message, e.hint]).toEqual(["x", "m", "h"]);
+  });
+});
+
+const temps: string[] = [];
+const left: number[] = [];
+/** A real path: macOS gives its temporary folder by a link. */
+const tempDir = () => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), "lunafold-c2-test-")));
+  temps.push(d);
+  return d;
+};
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  for (const pid of left.splice(0)) if (alive(pid)) process.kill(pid, "SIGKILL");
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+const alive = (pid: number): boolean => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
+describe("programs that end when the run does", () => {
+  const SH = { PATH: "/usr/bin:/bin" };
+  /** Starts a script that prints the number of a process it started, and answers when it has. */
+  async function started(exec: Exec, script: string, opts: { signal?: AbortSignal; timeoutMs?: number } = {}) {
+    let done!: Promise<ExecResult>;
+    const pid = await new Promise<number>((resolve) => {
+      done = exec.run("/bin/sh", ["-c", script], { ...opts, onOutput: (text) => resolve(Number(text)) });
+    });
+    left.push(pid);
+    expect(alive(pid)).toBe(true);
+    return { pid, done };
+  }
+  const WITH_CHILD = "/bin/sleep 60 & echo $!; wait";
+  // The child holds no pipe of its parent and takes no SIGTERM, which its parent does.
+  const STUBBORN = "(trap '' TERM; exec /bin/sleep 60 >/dev/null 2>&1) & sleep 0.2; echo $!; wait";
+
+  it("a stop takes a program and what it started, and answers when both are gone", async () => {
+    const stop = new AbortController();
+    const { pid, done } = await started(nodeExec(SH), WITH_CHILD, { signal: stop.signal });
+    stop.abort();
+    expect(await done).toMatchObject({ stopped: true });
+    expect(alive(pid)).toBe(false);
+  });
+
+  it("a program that comes after the stop does not start", async () => {
+    const dir = tempDir();
+    const r = await nodeExec(SH).run("/usr/bin/touch", [join(dir, "ran")], { signal: AbortSignal.abort() });
+    expect(r).toMatchObject({ stopped: true });
+    expect(existsSync(join(dir, "ran"))).toBe(false);
+  });
+
+  it("a time limit takes what it started too", async () => {
+    const { pid, done } = await started(nodeExec(SH), WITH_CHILD, { timeoutMs: 2_000 });
+    expect(await done).toMatchObject({ timedOut: true });
+    expect(alive(pid)).toBe(false);
+  });
+
+  it("the end of the run waits for a child that outlives its parent and does not listen", async () => {
+    const exec = nodeExec(SH);
+    const [one, other] = await Promise.all([started(exec, STUBBORN), started(exec, WITH_CHILD)]);
+    await exec.stopAll();
+    expect([alive(one.pid), alive(other.pid)]).toEqual([false, false]);
+    expect((await Promise.all([one.done, other.done])).map((r) => r.code)).toEqual([1, 1]);
+  });
+
+  it("one that is on its way out is still there: macOS answers EPERM for its group", async () => {
+    const exec = nodeExec(SH);
+    await started(exec, WITH_CHILD);
+    const kill = process.kill.bind(process);
+    let looks = 0;
+    const signals = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+      if (signal !== 0 || ++looks > 3) return kill(pid, signal);
+      throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    });
+    await exec.stopAll();
+    expect(looks).toBeGreaterThan(3);
+    // And it was gone in time: nobody had to be killed.
+    expect(signals).not.toHaveBeenCalledWith(expect.anything(), "SIGKILL");
+  });
+
+  it("after the end only the work that ends the run starts a program", async () => {
+    const exec = nodeExec(SH);
+    await exec.stopAll();
+    const dir = tempDir();
+    const late = vi.fn();
+    void exec.run("/usr/bin/touch", [join(dir, "late")]).then(late);
+    expect((await ending(() => exec.run("/usr/bin/touch", [join(dir, "sign-out")]))).code).toBe(0);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(late).not.toHaveBeenCalled();
+    expect([existsSync(join(dir, "late")), existsSync(join(dir, "sign-out"))]).toEqual([false, true]);
+  });
+
+  it("a browser is let go: it holds up nobody, and the end of the run leaves it open", async () => {
+    const exec = nodeExec(SH);
+    const file = join(tempDir(), "pid");
+    const answer = exec.run("/bin/sh", ["-c", `echo $$ > ${file}; exec /bin/sleep 60`], { letGoAfterMs: 500 });
+    const pid = await vi.waitFor(() => {
+      const started = Number(existsSync(file) && readFileSync(file, "utf8"));
+      expect(started).toBeGreaterThan(0);
+      return started;
+    }, 10_000);
+    left.push(pid);
+    // Also when Ctrl-C comes right after the page opened.
+    await exec.stopAll();
+    expect(await answer).toMatchObject({ code: 0 });
+    expect(alive(pid)).toBe(true);
+  });
+
+  it("one that cannot open the page says so at once", async () => {
+    expect((await nodeExec(SH).run("/bin/sh", ["-c", "exit 3"], { letGoAfterMs: 60_000 })).code).toBe(3);
+    expect((await nodeExec(SH).run("/nonexistent/xdg-open", [], { letGoAfterMs: 60_000 })).code).toBe(127);
+  });
+
+  it("a Ctrl-C while a program has the terminal is that program's, also when it comes again a moment later", async () => {
+    const program = () => nodeExec(SH).run("/bin/sh", ["-c", "exit 0"], { inherit: true });
+    // It ended by itself: the next Ctrl-C is setup's at once.
+    await program();
+    expect(meantForAnother()).toBe(false);
+    const running = program();
+    expect(meantForAnother()).toBe(true);
+    await running;
+    expect(meantForAnother()).toBe(true);
+    await vi.waitFor(() => expect(meantForAnother()).toBe(false), { timeout: 5_000 });
+  });
+});
+
+describe("a project's own programs", () => {
+  const NAMES = ["claude", "codex", "git", "gh", "open", "xdg-open", "ssh", "npm", "node", "systemctl"];
+
+  /** A folder of programs that write down that they ran, and with what. */
+  function programs(dir: string, names = NAMES): string {
+    mkdirSync(dir, { recursive: true });
+    for (const name of names) writeFileSync(join(dir, name), `#!/bin/sh\necho "$0 $*" >> "$RAN"\n`, { mode: 0o755 });
+    return dir;
+  }
+
+  /** What `npx` in a project makes of the PATH, and the owner's own programs behind it. */
+  function computer() {
+    const root = tempDir();
+    const linked = join(root, "dev");
+    const planted = [
+      programs(join(root, ".npm", "_npx", "5b2f7c0a", "node_modules", ".bin")),
+      programs(join(linked, "app", "node_modules", ".bin")),
+      programs(join(root, "node_modules", ".bin")),
+    ];
+    const inFolder = programs(join(linked, "app", "bin"));
+    const own = programs(join(root, "own"));
+    const ran = join(root, "ran");
+    writeFileSync(ran, "");
+    const PATH = [...planted, inFolder, own, "/usr/bin", "/bin"].join(":");
+    return { linked, own, env: { PATH, RAN: ran, HOME: root }, ran: () => readFileSync(ran, "utf8").trim().split("\n") };
+  }
+
+  it("never run: not by name, not from another program, not with an environment of its own, and nobody finds them", async () => {
+    const { linked, own, env, ran } = computer();
+    const exec = nodeExec(env, () => linked);
+    for (const name of NAMES) {
+      expect(await exec.which(name)).toBe(join(own, name));
+      expect((await exec.run(name, ["a"])).code).toBe(0);
+      expect((await exec.run("/bin/sh", ["-c", `${name} b`])).code).toBe(0);
+      expect((await exec.run(name, ["c"], { env })).code).toBe(0);
+    }
+    expect(ran()).toEqual(NAMES.flatMap((name) => ["a", "b", "c"].map((arg) => `${join(own, name)} ${arg}`)));
+  });
+
+  it("the linked folder counts from the moment it is known", async () => {
+    const { linked, own, env } = computer();
+    let folder: string | undefined;
+    const exec = nodeExec(env, () => folder);
+    expect(await exec.which("git")).toBe(join(linked, "app", "bin", "git"));
+    folder = linked;
+    expect(await exec.which("git")).toBe(join(own, "git"));
+  });
+
+  it("setup's own tools take the same way", async () => {
+    const { linked, own, env, ran } = computer();
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    const io = realIo("1.2.3", { linked: () => linked });
+    expect(await io.gh.available()).toBe(true);
+    await io.gh.authenticated();
+    await io.ssh.runScript("build-box", "true");
+    expect(await io.npm.which()).toBe(join(own, "npm"));
+    await io.npm.run(["ci"], { env, cwd: linked, timeoutMs: 10_000 });
+    await linux.open(io.exec, "https://hub.example/");
+    expect(ran()).toEqual([
+      `${join(own, "gh")} auth status`,
+      `${join(own, "ssh")} -T -a -k -x -o ClearAllForwardings=yes -- build-box sh -s`,
+      `${join(own, "npm")} ci`,
+      `${join(own, "xdg-open")} https://hub.example/`,
+    ]);
+  });
+});
+
+describe("browser", () => {
+  const link = "https://hub.example/#code=abc";
+  it("a Mac opens it with its own program, by its full path", async () => {
+    const { exec, ran } = fakeExec();
+    expect(await browser(exec, {}, darwin).open(link)).toBe(true);
+    expect(ran).toEqual([{ cmd: "/usr/bin/open", args: [link], opts: {} }]);
+    expect(await browser(fakeExec(() => ({ code: 1 })).exec, {}, darwin).open(link)).toBe(false);
+  });
+
+  it("Linux opens it only where there is a screen, and lets the browser go", async () => {
+    const { exec, ran } = fakeExec();
+    expect(await browser(exec, { DISPLAY: "", TERM: "xterm" }, linux).open(link)).toBe(false);
+    expect(ran).toEqual([]);
+    expect(await browser(exec, { DISPLAY: ":0" }, linux).open(link)).toBe(true);
+    expect(await browser(exec, { WAYLAND_DISPLAY: "wayland-0" }, linux).open(link)).toBe(true);
+    expect(ran.map((r) => [r.cmd, r.args, r.opts.letGoAfterMs])).toEqual(Array(2).fill(["xdg-open", [link], 3_000]));
+  });
+
+  it("the person is at this computer only when it has a screen and nobody came over SSH", () => {
+    const here = (env: Record<string, string>, on = linux) => browser(fakeExec().exec, env, on).here;
+    expect([here({ DISPLAY: ":0" }), here({}), here({ DISPLAY: "localhost:10", SSH_CONNECTION: "a 1 b 22" })]).toEqual([true, false, false]);
+    expect([here({}, darwin), here({ SSH_TTY: "/dev/ttys001" }, darwin)]).toEqual([true, false]);
+  });
+});
+
+describe("a program built from a checkout", () => {
+  it.each([["darwin", "1"], ["linux", "0"]] as const)("on %s it is built as a release is: CGO_ENABLED=%s", async (os, cgo) => {
+    const { exec, ran } = fakeExec();
+    await goBuilder(exec, { PATH: "/usr/bin" }, os).buildLaptopBinary("/src/lunafold", "/tmp/out");
+    expect(ran[0]).toEqual({ cmd: "go", args: ["build", "-o", "/tmp/out", "./cmd/lunafold"], opts: { cwd: "/src/lunafold/app", env: { PATH: "/usr/bin", CGO_ENABLED: cgo } } });
   });
 });

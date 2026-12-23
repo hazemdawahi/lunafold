@@ -102,6 +102,8 @@ var registry = map[string]func() any{
 	"config/GuardRejectRequest":       ctor[GuardRejectRequest](),
 	"config/DoctorResponse":           ctor[DoctorResponse](),
 	"config/LocalSessionsResponse":    ctor[LocalSessionsResponse](),
+	"config/FirstLook":                ctor[FirstLook](),
+	"config/FolderSize":               ctor[FolderSize](),
 
 	"stream/PingMsg":                       ctor[PingMsg](),
 	"stream/PongMsg":                       ctor[PongMsg](),

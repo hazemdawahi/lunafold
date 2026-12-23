@@ -401,3 +401,93 @@ type DoctorResponse struct {
 type LocalSessionsResponse struct {
 	Sessions []SessionSummary `json:"sessions"`
 }
+
+// LookAgentState (config.json LookAgent.state).
+type LookAgentState string
+
+// What `lunafold first-look` says about an agent.
+const (
+	LookSignedIn  LookAgentState = "signed_in"
+	LookSignedOut LookAgentState = "signed_out"
+	LookTooOld    LookAgentState = "too_old"
+	LookUnknown   LookAgentState = "unknown" // it does not say, or it did not answer in time
+)
+
+// LookSignIn is an agent's own sign-in on this computer.
+type LookSignIn struct {
+	Program string   `json:"program"`
+	Args    []string `json:"args"`
+}
+
+// LookAgent is an agent on this computer (architecture.md §4.2). Its names come from its profile.
+type LookAgent struct {
+	Kind       string         `json:"kind"`
+	Name       string         `json:"name"`
+	Command    string         `json:"command"` // what the person types
+	Version    *string        `json:"version"`
+	State      LookAgentState `json:"state"`
+	MinVersion *string        `json:"minVersion,omitempty"` // only with too_old
+	SignIn     *LookSignIn    `json:"signIn,omitempty"`     // only with signed_out
+}
+
+// FolderWhy (config.json FolderWhy): why a folder is offered (config.md §7, "The linked folder").
+type FolderWhy string
+
+// The reasons, in the words of that section.
+const (
+	FolderNamed      FolderWhy = "named"
+	FolderHere       FolderWhy = "here"
+	FolderAround     FolderWhy = "around"
+	FolderRepository FolderWhy = "repository"
+	FolderMostUsed   FolderWhy = "most_used"
+	FolderUsualName  FolderWhy = "usual_name"
+	FolderNew        FolderWhy = "new"
+)
+
+// FolderRefusal (config.json FolderRefusal): why a folder is never linked (config.md §7, "The linked folder").
+type FolderRefusal string
+
+// The refusals, in the words of that section.
+const (
+	RefusedHome          FolderRefusal = "home" // the home folder, or one above it
+	RefusedAgentSettings FolderRefusal = "agent_settings"
+	RefusedHidden        FolderRefusal = "hidden" // in the home folder; ~/.lunafold too
+	RefusedLibrary       FolderRefusal = "library"
+	RefusedWhole         FolderRefusal = "whole" // ~/Documents, ~/Desktop or ~/Downloads itself
+	RefusedTemporary     FolderRefusal = "temporary"
+	RefusedDisk          FolderRefusal = "disk" // D-190
+	RefusedNotYours      FolderRefusal = "not_yours"
+	RefusedNotAFolder    FolderRefusal = "not_a_folder"
+	RefusedMissing       FolderRefusal = "missing"
+)
+
+// LookFolder is one folder that setup may link.
+type LookFolder struct {
+	Path        string    `json:"path"`
+	Why         FolderWhy `json:"why"`
+	Projects    int       `json:"projects"`
+	LastProject *string   `json:"lastProject"` // the project in it where an agent worked last
+}
+
+// RefusedFolder is a folder that is never linked.
+type RefusedFolder struct {
+	Path string        `json:"path"`
+	Why  FolderRefusal `json:"why"`
+}
+
+// FirstLook is what `lunafold first-look` prints: what this computer knows before a hub is there.
+type FirstLook struct {
+	Complete bool           `json:"complete"` // false: the time was over
+	Agents   []LookAgent    `json:"agents"`   // in the order of the profiles
+	Folders  []LookFolder   `json:"folders"`  // best first, each once
+	Refused  *RefusedFolder `json:"refused,omitempty"`
+}
+
+// FolderSize is what `lunafold first-look --size` prints: what of a folder would sync. With Over the count stopped at
+// the limit.
+type FolderSize struct {
+	Files   int64 `json:"files"`
+	Folders int64 `json:"folders"` // Linux watches each of them
+	Bytes   int64 `json:"bytes"`
+	Over    bool  `json:"over"`
+}

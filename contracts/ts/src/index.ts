@@ -369,6 +369,24 @@ export const DEFAULTS = {
   setupFlyLoginTimeoutMs: 600000,
   setupFlyOrgTokenHours: 24,
   setupOwnMachineOnlineMs: 120000,
+  setupLookMs: 2000,
+  setupLookSessions: 500,
+  setupLookHeadBytes: 65536,
+  setupFolderMaxBytes: 7000000000,
+  setupSignOutTimeoutMs: 10000,
+  setupR2PollMs: 5000,
+  setupR2WaitMs: 1200000,
+  setupCodesMax: 3,
+  setupLookAtOnce: 16,
+  setupHelpAfterMs: 8000,
+  setupLinkHoldMs: 300,
+  setupWorkersAtOnce: 8,
+  setupUploadAttempts: 2,
+  setupProgramStopMs: 2000,
+  setupSameSignalMs: 500,
+  setupUserManagerMs: 5000,
+  setupLinkOpenerMs: 3000,
+  setupInotifyWatches: 524288,
   notifyDelayMs: 6000,
   notifyTouchedMs: 120000,
   notifyLongReplyMs: 300000,
@@ -1642,6 +1660,88 @@ export interface DoctorResponse {
 }
 export interface LocalSessionsResponse {
   sessions: SessionSummary[];
+}
+/** An agent on this computer, as `lunafold first-look` answers (architecture.md §4.2). Names come from its profile. */
+export interface LookAgent {
+  kind: AgentKind;
+  /** "Claude Code" */
+  name: string;
+  /** What the person types: "claude". */
+  command: string;
+  version: string | null;
+  /** `unknown`: it does not say, or it did not answer in time. */
+  state: "signed_in" | "signed_out" | "too_old" | "unknown";
+  /** `too_old`: the oldest version that Lunafold works with. */
+  minVersion?: string;
+  /** `signed_out`: its own sign-in on this computer. */
+  signIn?: { program: AbsPath; args: string[] };
+}
+/** Why a folder is offered (config.md §7, "The linked folder"). */
+export type FolderWhy =
+  /** The person named it. */
+  | "named"
+  /** The folder the person is in. */
+  | "here"
+  /** The folder that holds the repository you are in, and at least one more project where you used an agent. */
+  | "around"
+  /** The repository you are in. */
+  | "repository"
+  /** It holds the most projects where you used an agent. */
+  | "most_used"
+  /** ~/dev, ~/code and the like: the one with the most repositories. */
+  | "usual_name"
+  /** ~/my-workspace, which setup makes. */
+  | "new";
+/** Why a folder is never linked (config.md §7, "The linked folder"). */
+export type FolderRefusal =
+  /** The home folder, or one above it. */
+  | "home"
+  /** It is, holds or lies in an agent's settings folder. */
+  | "agent_settings"
+  /** A hidden folder of the home folder, ~/.lunafold too. */
+  | "hidden"
+  /** ~/Library */
+  | "library"
+  /** ~/Documents, ~/Desktop or ~/Downloads itself. */
+  | "whole"
+  | "temporary"
+  /** A disk that a workspace cannot be on (D-190). */
+  | "disk"
+  | "not_yours"
+  | "not_a_folder"
+  | "missing";
+export interface LookFolder {
+  /** As it was named or found; whether it may be linked is asked of the place it leads to. */
+  path: AbsPath;
+  why: FolderWhy;
+  /** Repositories (worktrees count with theirs, submodules do not) and folders where a session ran. */
+  projects: number;
+  /** The project in it where an agent worked last. */
+  lastProject: AbsPath | null;
+}
+export interface RefusedFolder {
+  path: AbsPath;
+  why: FolderRefusal;
+}
+/** `lunafold first-look`: what this computer knows before a hub is there. */
+export interface FirstLook {
+  /** false: the time was over. What was not seen by then is not in the answer. */
+  complete: boolean;
+  /** Every agent that is here, in the order of the profiles. */
+  agents: LookAgent[];
+  /** Best first, each once. Empty only when the folder that was named may not be linked. */
+  folders: LookFolder[];
+  /** The folder that was named, or else the one the person is in, when it may not be linked. */
+  refused?: RefusedFolder;
+}
+/** `lunafold first-look --size`: what of a folder would sync. With `over` it is what was counted until then. */
+export interface FolderSize {
+  files: number;
+  /** Linux watches each of them. */
+  folders: number;
+  bytes: number;
+  /** More than the limit would sync: the count stopped there. */
+  over: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------

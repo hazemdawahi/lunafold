@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -134,7 +134,7 @@ describe("launchd plist", () => {
       logsDir: "/Users/o/.lunafold/logs",
       home: "/Users/o",
       path: daemonPath("/Users/o/.lunafold/bin", "/opt/homebrew/bin:/usr/bin:/opt/homebrew/bin"),
-      claudeConfigDir: "/Users/o/claude & co",
+      env: { CLAUDE_CONFIG_DIR: "/Users/o/claude & co" },
     });
     expect(xml).toContain("<key>Label</key><string>com.github.hazemdawahi.lunafold</string>");
     expect(xml).toContain("<string>/Users/o/.lunafold/bin:/opt/homebrew/bin:/usr/bin</string>");
@@ -144,6 +144,13 @@ describe("launchd plist", () => {
       writeFileSync(f, xml);
       expect(spawnSync("/usr/bin/plutil", ["-lint", f]).status).toBe(0);
     }
+  });
+
+  it("the PATH that stays holds nothing of npx, of a project or of the linked folder, and the program's own folder once (D-641)", () => {
+    const bin = "/Users/o/.lunafold/bin";
+    const npx = "/Users/o/.npm/_npx/5b2f7c0a/node_modules/.bin:/Users/o/dev/app/node_modules/.bin:/Users/o/dev/app/bin";
+    expect(daemonPath(bin, `${npx}:${bin}:/opt/homebrew/bin:/usr/bin`, "/Users/o/dev")).toBe(`${bin}:/opt/homebrew/bin:/usr/bin`);
+    expect(daemonPath(bin, undefined)).toBe(`${bin}:/usr/bin:/bin:/usr/sbin:/sbin`);
   });
 });
 
@@ -397,11 +404,17 @@ describe("temp folders (SEC-25)", () => {
     expect(readdirSync(dir)).toEqual([]);
     expect(liveTempDirs()).not.toContain(join(seen, ".."));
   });
-  it("removes stale lunafold temp folders only", async () => {
+  it("removes stale lunafold temp folders only: real ones of this user with mode 0700", async () => {
     const dir = tempDir();
-    for (const n of ["lunafold-secrets-abc", "lunafold-deploy-x", "other"]) execFileSync("mkdir", [join(dir, n)]);
-    expect((await removeStaleTempDirs(nodeFs(), dir)).sort()).toEqual(["lunafold-deploy-x", "lunafold-secrets-abc"]);
-    expect(readdirSync(dir)).toEqual(["other"]);
+    const fs = nodeFs();
+    const uid = process.getuid?.() ?? 0;
+    for (const n of ["lunafold-secrets-abc", "lunafold-deploy-x", "other"]) execFileSync("mkdir", ["-m", "700", join(dir, n)]);
+    execFileSync("mkdir", ["-m", "755", join(dir, "lunafold-secrets-open")]);
+    writeFileSync(join(dir, "lunafold-npm-file"), "");
+    symlinkSync(join(dir, "other"), join(dir, "lunafold-npm-link"));
+    expect(await removeStaleTempDirs(fs, dir, uid + 1)).toEqual([]);
+    expect((await removeStaleTempDirs(fs, dir, uid)).sort()).toEqual(["lunafold-deploy-x", "lunafold-secrets-abc"]);
+    expect(readdirSync(dir).sort()).toEqual(["lunafold-npm-file", "lunafold-npm-link", "lunafold-secrets-open", "other"]);
   });
 });
 

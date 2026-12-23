@@ -41,7 +41,7 @@ export async function isCaseInsensitive(fs: Fs, path: string): Promise<boolean> 
 export async function chooseFolder(ctx: Ctx): Promise<void> {
   const { io, opts, state } = ctx;
   if (state.bootstrap !== undefined && state.folder !== undefined) {
-    io.out.info(`Folder: ${state.folder.path} (space "${state.folder.name}")`);
+    io.out.info(`Folder: ${tilde(io.sys.home, state.folder.path)} (space "${state.folder.name}")`);
     if (opts.folder !== undefined && resolve(io.sys.cwd, opts.folder) !== state.folder.path) {
       throw new SetupError("folder_change_unsupported", "This Mac already syncs another folder for this deployment.");
     }
@@ -86,5 +86,5 @@ export async function chooseFolder(ctx: Ctx): Promise<void> {
   state.folder = { path, name, caseInsensitive: await isCaseInsensitive(io.fs, path) };
   state.deviceName = deviceName;
   await persist(ctx);
-  io.out.info(`Folder ${path} → space "${name}"; this Mac is "${deviceName}".`);
+  io.out.info(`Folder ${tilde(io.sys.home, path)} → space "${name}"; this Mac is "${deviceName}".`);
 }

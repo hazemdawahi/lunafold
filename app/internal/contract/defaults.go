@@ -211,6 +211,24 @@ const (
 	SetupFlyLoginTimeoutMs    = 600000
 	SetupFlyOrgTokenHours     = 24
 	SetupOwnMachineOnlineMs   = 120000
+	SetupLookMs               = 2000
+	SetupLookSessions         = 500
+	SetupLookHeadBytes        = 65536
+	SetupFolderMaxBytes       = 7000000000
+	SetupSignOutTimeoutMs     = 10000
+	SetupR2PollMs             = 5000
+	SetupR2WaitMs             = 1200000
+	SetupCodesMax             = 3
+	SetupLookAtOnce           = 16
+	SetupHelpAfterMs          = 8000
+	SetupLinkHoldMs           = 300
+	SetupWorkersAtOnce        = 8
+	SetupUploadAttempts       = 2
+	SetupProgramStopMs        = 2000
+	SetupSameSignalMs         = 500
+	SetupUserManagerMs        = 5000
+	SetupLinkOpenerMs         = 3000
+	SetupInotifyWatches       = 524288
 
 	// Added by explicit modes and folder trust (DECISIONS.md §37, D-343, D-344).
 	SetModeWaitMs       = 30000
@@ -537,6 +555,24 @@ var Defaults = map[string]any{
 	"setupFlyLoginTimeoutMs":    int64(SetupFlyLoginTimeoutMs),
 	"setupFlyOrgTokenHours":     int64(SetupFlyOrgTokenHours),
 	"setupOwnMachineOnlineMs":   int64(SetupOwnMachineOnlineMs),
+	"setupLookMs":               int64(SetupLookMs),
+	"setupLookSessions":         int64(SetupLookSessions),
+	"setupLookHeadBytes":        int64(SetupLookHeadBytes),
+	"setupFolderMaxBytes":       int64(SetupFolderMaxBytes),
+	"setupSignOutTimeoutMs":     int64(SetupSignOutTimeoutMs),
+	"setupR2PollMs":             int64(SetupR2PollMs),
+	"setupR2WaitMs":             int64(SetupR2WaitMs),
+	"setupCodesMax":             int64(SetupCodesMax),
+	"setupLookAtOnce":           int64(SetupLookAtOnce),
+	"setupHelpAfterMs":          int64(SetupHelpAfterMs),
+	"setupLinkHoldMs":           int64(SetupLinkHoldMs),
+	"setupWorkersAtOnce":        int64(SetupWorkersAtOnce),
+	"setupUploadAttempts":       int64(SetupUploadAttempts),
+	"setupProgramStopMs":        int64(SetupProgramStopMs),
+	"setupSameSignalMs":         int64(SetupSameSignalMs),
+	"setupUserManagerMs":        int64(SetupUserManagerMs),
+	"setupLinkOpenerMs":         int64(SetupLinkOpenerMs),
+	"setupInotifyWatches":       int64(SetupInotifyWatches),
 	"setModeWaitMs":             int64(SetModeWaitMs),
 	"agentFollowUpMs":           int64(AgentFollowUpMs),
 	"trustItemsMax":             int64(TrustItemsMax),

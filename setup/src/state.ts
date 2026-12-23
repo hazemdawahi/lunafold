@@ -13,14 +13,16 @@ export interface SetupState {
   version: 1;
   /** setup version of the last run that changed something. */
   setupVersion?: string;
-  folder?: { path: string; name: string; caseInsensitive: boolean };
+  /** `made`: setup made the folder itself. `named`: the person named it, so it is linked at any size (D-639). */
+  folder?: { path: string; name: string; caseInsensitive: boolean; made?: true; named?: true };
   deviceName?: string;
   cloudflare?: {
     plan: Plan;
     accountId: string;
     accountName: string;
     storage: Storage;
-    spendLimitsConfirmedAt?: number;
+    /** The workers.dev name that setup registered, for an account that had none. */
+    addressName?: string;
   };
   bucket?: { name: string; privateCheckedAt?: number };
   router?: {
@@ -28,10 +30,15 @@ export interface SetupState {
     host: string;
     customDomain: boolean;
     zoneId?: string;
+    /** The computer that made the hub (`LUNAFOLD_MADE_ON`, config.md §4). */
+    madeOn?: string;
+    /** `--recover` found this hub and has not got to its end: until then it is not this computer's (`hasHub`). */
+    recovering?: true;
     alwaysUseHttps?: "api" | "owner";
     deployedVersion?: string;
     /** sha256 of the generated wrangler.json; a change means redeploy. */
     deployedConfigSha256?: string;
+    /** When this computer last uploaded the hub, or found that a run which was cut had done it. */
     deployedAt?: number;
     flyTokenSetAt?: number;
     s3SecretsSetAt?: number;
@@ -80,6 +87,10 @@ export interface SetupState {
   passkeyLinkShownAt?: number;
   /** The shell profile setup added its PATH line to, and whether setup created it (uninstall then deletes it). */
   pathLine?: { profile: string; created: boolean };
+  /** The same for the line that starts the background program where no systemd user manager answers (config.md §7). */
+  startLine?: { profile: string; created: boolean };
+  /** This computer joined a hub that another one made: update and uninstall here leave the hub alone. */
+  joined?: true;
   /** init --no-modify-path ran: later runs leave the shell profile alone too and print the PATH line (D-126). */
   noModifyPath?: true;
   /** Completion times of the post-bootstrap steps. */
@@ -95,6 +106,10 @@ export interface SetupState {
 }
 
 export const emptyState = (): SetupState => ({ version: 1, done: {} });
+
+/** This computer has a hub: it uploaded one, or brought one back to its end. */
+export const hasHub = ({ bootstrap, router }: SetupState): boolean =>
+  bootstrap !== undefined || (router?.deployedAt !== undefined && router.recovering !== true);
 
 export async function loadState(fs: Fs, path: string): Promise<SetupState> {
   const text = await fs.readText(path);

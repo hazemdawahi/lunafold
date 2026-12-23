@@ -227,7 +227,7 @@ jobs:
           tar -tzf "$tarball" | sort > "$RUNNER_TEMP/contents.txt"
           cat "$RUNNER_TEMP/contents.txt"
           for f in package/package.json package/README.md package/LICENSE package/npm-shrinkwrap.json \
-            package/dist/cli.js package/release-digests.json package/assets/router/worker.js \
+            package/dist/cli.js package/dist/main.js package/release-digests.json package/assets/router/worker.js \
             package/assets/acp/package.json package/assets/acp/package-lock.json \
             package/assets/router/web/index.html package/assets/router/web/_headers \
             package/assets/deploy/install.sh; do

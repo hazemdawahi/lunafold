@@ -1,12 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { parseOptions } from "../../src/args.ts";
+import { parseOptions, USAGE } from "../../src/args.ts";
+import { HAS } from "../../src/commands.ts";
 
 describe("command line", () => {
   it("commands", () => {
     expect(parseOptions([]).command).toBe("help");
     expect(parseOptions(["--help"]).command).toBe("help");
     expect(parseOptions(["-v"]).command).toBe("version");
-    expect(parseOptions(["init"])).toEqual({ command: "init", dryRun: false, recover: false, adapter: false, modifyPath: true, ownOneLiner: false, purge: false });
+    expect(parseOptions(["init"])).toEqual({
+      command: "init",
+      dryRun: false,
+      recover: false,
+      newHub: false,
+      verbose: false,
+      adapter: false,
+      modifyPath: true,
+      ownOneLiner: false,
+      purge: false,
+    });
     expect(parseOptions(["init", "--no-modify-path"])).toMatchObject({ command: "init", modifyPath: false });
     expect(parseOptions(["uninstall", "--purge"])).toMatchObject({ command: "uninstall", purge: true });
   });
@@ -39,6 +50,8 @@ describe("command line", () => {
       command: "init",
       dryRun: true,
       recover: false,
+      newHub: false,
+      verbose: false,
       adapter: false,
       modifyPath: true,
       ownOneLiner: false,
@@ -57,6 +70,17 @@ describe("command line", () => {
     expect(parseOptions(["init", "--own-one-liner"])).toMatchObject({ machine: "own", ownOneLiner: true });
     const image = `ghcr.io/me/lunafold-machine:dev@sha256:${"0".repeat(64)}`;
     expect(parseOptions(["init", "--dev", "/src/lunafold", "--image", image])).toMatchObject({ dev: "/src/lunafold", image });
+    expect(parseOptions(["init", "--new", "--subdomain", "owner-1", "--verbose"])).toMatchObject({ newHub: true, subdomain: "owner-1", verbose: true });
+  });
+
+  it("--recover without a command is init --recover", () => {
+    expect(parseOptions(["--recover"])).toEqual(parseOptions(["init", "--recover"]));
+    expect(parseOptions(["--recover", "--help"]).command).toBe("help");
+  });
+
+  it("the help names add and join only when this version has them", () => {
+    expect(USAGE.includes("npx lunafold add")).toBe(HAS.add);
+    expect(USAGE.includes("npx lunafold join")).toBe(HAS.join);
   });
 
   it.each([
@@ -66,6 +90,9 @@ describe("command line", () => {
     [["init", "--plan", "pro"]],
     [["init", "--account-id", "XYZ"]],
     [["init", "--worker-name", "-bad"]],
+    [["init", "--subdomain", "-bad"]],
+    [["init", "--new", "--recover"]],
+    [["uninstall", "--new"]],
     [["init", "--domain", "localhost"]],
     [["init", "--region", "iad1"]],
     [["init", "--machine", "aws"]],

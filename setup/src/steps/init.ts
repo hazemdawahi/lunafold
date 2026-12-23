@@ -5,23 +5,23 @@ import { SetupError } from "../errors.ts";
 import { removeStaleTempDirs } from "../lib/temp.ts";
 import { appPassword, passkey } from "./passkey.ts";
 import { bootstrapOrRecover, recoverDeployment } from "./bootstrap.ts";
-import { bucket } from "./bucket.ts";
-import { cloudflareSignIn, spendingLimits } from "./cloudflare.ts";
+import { storage } from "./bucket.ts";
+import { cloudflareSignIn, endLeftSignIns, endSignIn } from "./cloudflare.ts";
 import { installBinary } from "./binary.ts";
 import { alwaysUseHttps, checkRouterVersion, deployRouter, waitForRouter } from "./deploy.ts";
-import { commandOnPath, doctor, flyLogout, summary, wranglerLogout } from "./finish.ts";
+import { commandOnPath, doctor, flyLogout, summary } from "./finish.ts";
 import { flyFirstStart, flyResources, flySecrets } from "./fly.ts";
 import { chooseFolder } from "./folder.ts";
 import { acpAdapter, hooks, keychain, launchAgent, writeConfig } from "./laptop.ts";
 import { agentCredential, machineChoice } from "./machine-choice.ts";
 import { claudeSignIn, ownMachine } from "./own-machine.ts";
 import { acquireLock, checkPlatform, preflight } from "./preflight.ts";
-import { routerHost } from "./router-host.ts";
+import { hubInAccount, hubOfThisComputer, routerHost } from "./router-host.ts";
 
 export async function runInit(ctx: Ctx): Promise<void> {
   const { io } = ctx;
   if (ctx.dryRun) io.out.warn("Dry run: every step is printed, nothing is changed or contacted.");
-  if (ctx.opts.recover) io.out.warn("Recovery: new tokens for this deployment; every earlier device token, web session and app password stops working.");
+  if (ctx.opts.recover) io.out.warn("This takes your hub back: every other device, browser and file app has to sign in again.");
   checkPlatform(ctx);
   await io.fs.mkdir(ctx.paths.dir, 0o700);
   const unlock = ctx.dryRun ? null : await acquireLock(ctx);
@@ -29,16 +29,19 @@ export async function runInit(ctx: Ctx): Promise<void> {
   try {
     io.out.step("Checking this Mac");
     await preflight(ctx);
+    await endLeftSignIns(ctx);
     const binaryBefore = ctx.state.binary?.sha256;
 
     io.out.step("1. Folder");
     await chooseFolder(ctx);
 
     io.out.step("2. Cloudflare");
+    await hubOfThisComputer(ctx);
     await cloudflareSignIn(ctx);
-    await spendingLimits(ctx);
+    // Nothing is made in the account before these two have looked at it.
+    await hubInAccount(ctx);
+    await storage(ctx);
     await routerHost(ctx);
-    await bucket(ctx);
 
     io.out.step("3. Cloud machine");
     await machineChoice(ctx);
@@ -50,7 +53,7 @@ export async function runInit(ctx: Ctx): Promise<void> {
     const binaryChanged = ctx.state.binary?.sha256 !== binaryBefore;
     await acpAdapter(ctx, binaryBefore);
 
-    io.out.step("Router");
+    io.out.step("Your hub");
     await deployRouter(ctx);
     await alwaysUseHttps(ctx);
     await waitForRouter(ctx);
@@ -75,22 +78,22 @@ export async function runInit(ctx: Ctx): Promise<void> {
       await recoverDeployment(ctx);
       await afterBootstrap(true);
     });
+    // Nothing after this needs the account: a takeover, which `passkey` runs, was the last.
+    await endSignIn(ctx);
     io.out.step("7. App password (optional)");
     await appPassword(ctx);
 
     await commandOnPath(ctx);
-    await wranglerLogout(ctx);
     await flyLogout(ctx);
     await claudeSignIn(ctx);
     finished = true;
     await doctor(ctx);
     summary(ctx);
   } finally {
-    // A failed run still offers the logout of a login it made (SEC-14, D-130).
-    if (!finished) await wranglerLogout(ctx).catch(() => undefined);
+    // A failed run still offers the logout of a login it made (D-130).
     if (!finished) await flyLogout(ctx).catch(() => undefined);
     if (!ctx.dryRun) {
-      await removeStaleTempDirs(io.fs, io.sys.tmpdir).catch(() => []);
+      await removeStaleTempDirs(io.fs, io.sys.tmpdir, io.sys.uid);
       await unlock?.();
     }
   }
@@ -109,12 +112,13 @@ export async function runAdapter(ctx: Ctx): Promise<void> {
   const unlock = ctx.dryRun ? null : await acquireLock(ctx);
   try {
     await preflight(ctx);
+    await endLeftSignIns(ctx);
     if (!(await acpAdapter(ctx, ctx.state.binary?.sha256))) {
-      throw new SetupError("adapter_not_installed", "Claude's ACP adapter is not installed.", "Fix what the warning above names, then run `lunafold setup --adapter` again.");
+      throw new SetupError("adapter_not_installed", "Claude's ACP adapter is not installed.", "do what the warning above says, then run `lunafold setup --adapter` again.");
     }
   } finally {
     if (!ctx.dryRun) {
-      await removeStaleTempDirs(io.fs, io.sys.tmpdir).catch(() => []);
+      await removeStaleTempDirs(io.fs, io.sys.tmpdir, io.sys.uid);
       await unlock?.();
     }
   }

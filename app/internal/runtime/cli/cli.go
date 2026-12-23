@@ -85,6 +85,7 @@ func commands() map[string]command {
 		"hooks":      {"hooks install|uninstall", runHooks},
 		"hook":       {"hook <Event>", runHook},
 		"doctor":     {"doctor [--json]", runDoctor},
+		"first-look": {"first-look --cwd <dir> [--folder <dir>] | --size <dir> --max-bytes <n> | --hub", runFirstLook},
 		"keychain":   {"keychain set device-token", runKeychain},
 		"agent":      {"agent login claude --on <[user@]host> [--dir <dir>] [--if-needed] | agent logout claude | agent auth set (--app <fly app> --machine <machine id> [--mint] | --ssh <[user@]host> [--dir <dir>]) [--now]", runAgent},
 		"review":     {"review [accept|reject <namespace> <path>]", runReview},

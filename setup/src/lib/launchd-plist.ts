@@ -1,6 +1,8 @@
 // The launchd agent of config.md §7: runs `lunafold daemon`, KeepAlive, logs under ~/.lunafold/logs/.
 import { join } from "node:path";
 import { LAUNCHD_LABEL } from "../constants.ts";
+import { AGENT_PROFILES } from "../contract.ts";
+import { cleanPath } from "./clean-path.ts";
 
 export interface PlistParams {
   binary: string;
@@ -8,15 +10,15 @@ export interface PlistParams {
   home: string;
   /** launchd starts agents with a minimal PATH; the daemon needs the owner's (claude, node, npx). */
   path: string;
-  claudeConfigDir: string | null;
+  /** What it needs beside PATH (`agentDirs`). */
+  env: Readonly<Record<string, string>>;
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const str = (s: string) => `<string>${esc(s)}</string>`;
 
 export function buildPlist(p: PlistParams): string {
-  const env: [string, string][] = [["PATH", p.path]];
-  if (p.claudeConfigDir !== null) env.push(["CLAUDE_CONFIG_DIR", p.claudeConfigDir]);
+  const env = Object.entries({ PATH: p.path, ...p.env });
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
@@ -38,8 +40,20 @@ export function buildPlist(p: PlistParams): string {
   ].join("\n");
 }
 
-/** PATH for the daemon: the binary's directory first, then the owner's PATH without duplicates. */
-export function daemonPath(binDir: string, ownerPath: string | undefined): string {
-  const parts = [binDir, ...(ownerPath ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(":")].filter((p) => p !== "");
-  return [...new Set(parts)].join(":");
+/**
+ * PATH for the daemon, in the plist and in the systemd unit: the binary's directory first, then the owner's clean PATH
+ * (lib/clean-path.ts) without duplicates.
+ */
+export const daemonPath = (binDir: string, ownerPath: string | undefined, linked?: string): string =>
+  [...new Set([binDir, ...cleanPath(ownerPath, linked).split(":")])].join(":");
+
+/** Where the owner moved an agent's own folder, by its variable: a program that no shell starts does not hear of it. */
+export function agentDirs(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const dirs: Record<string, string> = {};
+  for (const { shown, home } of AGENT_PROFILES) {
+    const { dirEnv = "" } = home;
+    const dir = env[dirEnv];
+    if (shown && dir) dirs[dirEnv] = dir;
+  }
+  return dirs;
 }

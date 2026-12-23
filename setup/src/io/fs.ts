@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
-import { type FileHandle, chmod, cp, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { type FileHandle, chmod, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import type { FileStat, Fs } from "./types.ts";
+import type { FileStat, Fs, LinkStat } from "./types.ts";
 
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
 
@@ -105,6 +105,15 @@ export function nodeFs(): Fs {
       try {
         const s = await stat(path);
         return { isFile: s.isFile(), isDirectory: s.isDirectory(), mode: s.mode & 0o7777, size: s.size };
+      } catch (e) {
+        if (missing(e) || (e as NodeJS.ErrnoException).code === "ENOTDIR") return null;
+        throw e;
+      }
+    },
+    async lstat(path): Promise<LinkStat | null> {
+      try {
+        const s = await lstat(path);
+        return { isFile: s.isFile(), isDirectory: s.isDirectory(), isLink: s.isSymbolicLink(), mode: s.mode & 0o7777, size: s.size, uid: s.uid };
       } catch (e) {
         if (missing(e) || (e as NodeJS.ErrnoException).code === "ENOTDIR") return null;
         throw e;

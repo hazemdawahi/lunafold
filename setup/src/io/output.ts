@@ -1,13 +1,97 @@
-import type { Output } from "./types.ts";
+// Setup's screen: every line of it goes through here. Results that need a look go to stderr, all others to stdout.
+import type { FitCode } from "../lib/qr.ts";
+import { codeLines } from "../ui/code.ts";
+import { bold, cleaned, lay, lookOf, marked, paint, plain, problemLines, type Sign } from "../ui/look.ts";
+import { moons, phase } from "../ui/moon.ts";
+import { bottomOf, lineEnd, linesTo, type Live } from "../ui/wait.ts";
+import type { CodeWait, Output, Problem, Wait } from "./types.ts";
 
-export function consoleOutput(stdout: NodeJS.WriteStream, stderr: NodeJS.WriteStream): Output {
-  const color = stdout.isTTY === true && process.env.NO_COLOR === undefined;
-  const paint = (code: string, s: string) => (color ? `\u001b[${code}m${s}\u001b[0m` : s);
+export interface ScreenOptions {
+  /** `--verbose`: `program` prints. */
+  verbose?: boolean;
+  /**
+   * `fitCode` of lib/qr.ts; without it `code` shows the link alone. It is handed in, because the tests of the server
+   * image run this file where setup's own packages are not installed.
+   */
+  fitCode?: FitCode;
+}
+
+export function consoleOutput(stdout: NodeJS.WriteStream, stderr: NodeJS.WriteStream, { verbose = false, fitCode }: ScreenOptions = {}): Output {
+  const look = lookOf(stdout);
+  const errors = lookOf(stderr);
+  const bottom = bottomOf(stdout);
+  /** The steps of this run, for the row of the last line; what follows that line stands at the margin. */
+  let steps = 0;
+  let indent = 4;
+
+  const print = (lines: string[], to = stdout) => bottom.above(() => void to.write(linesTo(to, lines)));
+  const info = (message: string) => print(lay(look, message, { indent }));
+  const warn = (message: string) => print(marked(errors, "look", message), stderr);
+  const success = (message: string) => print(marked(look, "done", message));
+  const fail = (problem: Problem) => print(problemLines(errors, problem), stderr);
+  const waiting = (live: Live): Wait => {
+    let open = true;
+    const end = (last?: () => void) => {
+      if (!open) return;
+      open = false;
+      bottom.end(live);
+      last?.();
+    };
+    bottom.show(live);
+    return {
+      say(words) {
+        live.words = words;
+        if (open) bottom.changed(live);
+      },
+      done: (line) => end(() => success(line)),
+      warn: (line) => end(() => warn(line)),
+      fail: (problem) => end(() => fail(problem)),
+      clear: () => end(),
+    };
+  };
   return {
-    step: (title) => void stdout.write(`\n${paint("1", `==> ${title}`)}\n`),
-    info: (m) => void stdout.write(`    ${m.replace(/\n/g, "\n    ")}\n`),
-    warn: (m) => void stderr.write(`${paint("33", "!")} ${m.replace(/\n/g, "\n  ")}\n`),
-    success: (m) => void stdout.write(`${paint("32", "✓")} ${m}\n`),
-    block: (t) => void stdout.write(`${t}\n`),
+    title(version) {
+      const moon = look.unicode ? `${paint(look, "gold", "☾")} ` : "";
+      print(["", `  ${moon}${bold(look, paint(look, "violet", "Lunafold"))} ${paint(look, "grey", plain(version))}`, ""]);
+    },
+    step(title, at) {
+      let sign: Sign | undefined;
+      if (at !== undefined) {
+        steps = at.of;
+        const place = look.unicode ? `${at.n} of ${at.of} ` : `[${at.n}/${at.of}]`;
+        const moon = look.unicode ? `${phase(at.n, at.of)} ` : "";
+        sign = { text: moon + place, painted: paint(look, "gold", moon) + paint(look, "grey", place) };
+      }
+      print(["", ...lay(look, title, { sign, indent: 2, paint: (text) => bold(look, text) })]);
+    },
+    info,
+    warn,
+    success,
+    fail,
+    block: (text) => print(plain(text).split("\n")),
+    raw: (text) => bottom.raw(plain(text).replaceAll("\n", lineEnd(stdout))),
+    wait: (words) => waiting({ words, since: Date.now(), head: () => [] }),
+    code(link, words, over): CodeWait {
+      let now = link;
+      const live: Live = { words, since: Date.now(), head: () => codeLines(look, now, fitCode, over, live.words) };
+      return {
+        ...waiting(live),
+        renew(next) {
+          now = next;
+          bottom.changed(live);
+        },
+      };
+    },
+    finish(full, line) {
+      const row = `${moons(steps, full)} `;
+      const sign = look.unicode ? { text: row, painted: paint(look, "gold", row) } : undefined;
+      print(["", ...lay(look, `${full ? "Full moon" : "Almost full"}: ${line}`, { sign, indent: 2, paint: (text) => bold(look, text) })]);
+      indent = 2;
+    },
+    program(name, text) {
+      if (!verbose) return;
+      const lines = cleaned(text).split("\n").filter((line) => line.trim() !== "");
+      if (lines.length > 0) print(lines.map((line) => `    ${paint(look, "grey", `${name}:`)} ${line}`));
+    },
   };
 }

@@ -1,0 +1,286 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// asCLI makes this test program stand for `lunafold`: it runs the command line that it gets.
+const asCLI = "LUNAFOLD_TEST_AS_CLI"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(asCLI) == "" {
+		os.Exit(m.Run())
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		panic(err)
+	}
+	os.Exit(Run(context.Background(), Env{Args: os.Args[1:], Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Environ: os.Environ(),
+		Home: os.Getenv("HOME"), Version: "0.1.0", Executable: exe}))
+}
+
+// listing is all that is in the folder dir, with the time of its last change.
+func listing(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	if err := filepath.Walk(dir, func(p string, i os.FileInfo, err error) error {
+		if err == nil {
+			fmt.Fprintln(&b, p, i.Mode(), i.ModTime().UnixNano())
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func put(t *testing.T, p, text string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFirstLookCommandLine(t *testing.T) {
+	r := newRig(t, false)
+	for _, args := range [][]string{
+		{},
+		{"--cwd"},
+		{"--cwd", "dev"},
+		{"--cwd", ""},
+		{"--cwd", "/x", "--folder", "dev"},
+		{"--cwd", "/x", "--folder", ""},
+		{"--cwd", "/x", "--folder", "~/dev"},
+		{"--folder", "/x"},
+		{"--cwd", "/x", "--hub"},
+		{"--cwd", "/x", "more"},
+		{"more", "--hub"},
+		{"--hub=1"},
+		{"--size", "/x"},
+		{"--max-bytes", "5"},
+		{"--size", "x", "--max-bytes", "5"},
+		{"--size", "/x", "--max-bytes", "-1"},
+		{"--size", "/x", "--max-bytes", "1e9"},
+		{"--size", "/x", "--max-bytes", ""},
+		{"--size", "/x", "--max-bytes", "99999999999999999999"},
+		{"--size", "/x", "--max-bytes", "5", "--cwd", "/x"},
+		{"--signed-in", "nobody", "--program", "/x"},
+		{"--signed-in", "nobody"},
+		{"--what"},
+	} {
+		if code, out, errOut := r.run(t, "", append([]string{"first-look"}, args...)...); code != exitUsage || out != "" || !strings.Contains(errOut, "usage: lunafold first-look") {
+			t.Errorf("%q: exit %d, printed %q, %q", args, code, out, errOut)
+		}
+	}
+	if _, _, help := r.run(t, "", "help"); strings.Contains(help, "first-look") || !strings.Contains(help, "doctor") {
+		t.Errorf("the help lists it:\n%s", help)
+	}
+}
+
+// The folders and the size, on a computer without a config, a token and a hub. Nothing is written.
+func TestFirstLookWithoutConfig(t *testing.T) {
+	r := newRig(t, false)
+	t.Setenv("HOME", r.home) // or the person's own agent would be found
+	home, err := filepath.EvalSymlinks(r.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.home = home
+	put(t, home+"/dev/app/.git/HEAD", "ref: refs/heads/main\n", 0o644)
+	put(t, home+"/dev/app/main.go", "package main\n", 0o644)
+	put(t, home+"/dev/app/.env", "A=1\n", 0o644)
+	before := listing(t, home)
+
+	code, out, errOut := r.run(t, "", "first-look", "--cwd", home+"/dev/app")
+	want := `{"complete":true,"agents":[],"folders":[{"path":"` + home + `/dev/app","why":"repository","projects":1,"lastProject":null},` +
+		`{"path":"` + home + `/dev","why":"usual_name","projects":1,"lastProject":null},` +
+		`{"path":"` + home + `/my-workspace","why":"new","projects":0,"lastProject":null}]}` + "\n"
+	if code != 0 || out != want || errOut != "" {
+		t.Errorf("exit %d, %s%s, want %s", code, out, errOut, want)
+	}
+	code, out, _ = r.run(t, "", "first-look", "--cwd", home, "--folder", home)
+	if want := `{"complete":true,"agents":[],"folders":[],"refused":{"path":"` + home + `","why":"home"}}` + "\n"; code != 0 || out != want {
+		t.Errorf("exit %d, %s, want %s", code, out, want)
+	}
+	for max, want := range map[string]string{
+		"34": `{"files":2,"folders":2,"bytes":34,"over":false}` + "\n", // HEAD and main.go, and not .env
+		"12": `"over":true}` + "\n",
+	} {
+		if code, out, _ := r.run(t, "", "first-look", "--size", home+"/dev", "--max-bytes", max); code != 0 || !strings.HasSuffix(out, want) {
+			t.Errorf("--max-bytes %s: exit %d, %s, want %s", max, code, out, want)
+		}
+	}
+	for _, args := range [][]string{{"--size", home + "/gone", "--max-bytes", "5"}, {"--hub"}} {
+		if code, out, errOut := r.run(t, "", append([]string{"first-look"}, args...)...); code != exitError || out != "" || errOut == "" {
+			t.Errorf("%q: exit %d, printed %q, %q", args, code, out, errOut)
+		}
+	}
+	if after := listing(t, home); after != before {
+		t.Errorf("it wrote something:\n%s\nwas\n%s", after, before)
+	}
+	r.home = "home"
+	if code, out, _ := r.run(t, "", "first-look", "--cwd", home); code != exitError || out != "" {
+		t.Errorf("without a home folder: exit %d, %q", code, out)
+	}
+}
+
+// --hub prints what the hub says as it came, also what this version does not know.
+func TestFirstLookHub(t *testing.T) {
+	r := newRig(t, true)
+	answer, status := `{"deploymentId":"dep_1","later":{"a":[1,2.50]},"devices":[]}`, http.StatusOK
+	r.router.Handle("GET /v1/status", func(w http.ResponseWriter, req *http.Request) {
+		if got := req.Header.Get("Authorization"); got != "Bearer "+cliToken {
+			t.Errorf("the hub got %q", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		fmt.Fprint(w, answer)
+	})
+	if code, out, errOut := r.run(t, "", "first-look", "--hub"); code != 0 || out != answer+"\n" {
+		t.Errorf("exit %d, %s, %s", code, out, errOut)
+	}
+	answer, status = `{"error":{"code":"unauthorized","message":"no","retryable":false}}`, http.StatusUnauthorized
+	if code, out, errOut := r.run(t, "", "first-look", "--hub"); code != exitError || out != "" || errOut == "" {
+		t.Errorf("the hub refuses: exit %d, %q, %q", code, out, errOut)
+	}
+}
+
+// computer is a made-up home folder with a stand-in for the shown agent whose sign-in command runs status, and with an agent
+// that the person added.
+func computer(t *testing.T, status string) (home string, p contract.AgentProfile, lunafold func(args ...string) (*exec.Cmd, *bytes.Buffer)) {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, home+"/.lunafold/agents/acme.json", `{"name":"Acme","command":["acme-cli","acp"],"modesThatAsk":["ask"]}`, 0o600)
+	put(t, home+"/bin/acme-cli", "#!/bin/sh\necho started >> "+home+"/other\n", 0o755)
+	for _, p = range contract.AgentProfiles() {
+		if p.Shown && p.SignIn.Status != nil {
+			break
+		}
+	}
+	put(t, filepath.Join(home, "bin", p.Find.Commands[0]), "#!/bin/sh\n"+
+		`if [ "$*" = "`+strings.Join(p.Find.VersionArgs, " ")+`" ]; then echo `+p.Find.TestedUpTo+"; exit 0; fi\n"+
+		`if [ "$*" != "`+strings.Join(p.SignIn.Status.Args, " ")+`" ]; then echo "$*" >> `+home+"/other; exit 9; fi\n"+status+"\n", 0o755)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return home, p, func(args ...string) (*exec.Cmd, *bytes.Buffer) {
+		out := &bytes.Buffer{}
+		cmd := exec.Command(exe, append([]string{"first-look"}, args...)...)
+		cmd.Env = []string{asCLI + "=1", "HOME=" + home, "PATH=" + home + "/bin", "TMPDIR=" + os.TempDir()}
+		cmd.Stdout, cmd.Stderr = out, os.Stderr
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		return cmd, out
+	}
+}
+
+// The whole command as a program of its own, which asks a stand-in for the agent.
+func TestFirstLookAsksTheAgent(t *testing.T) {
+	for status, state := range map[string]contract.LookAgentState{
+		"exit 0": contract.LookSignedIn, "exit 1": contract.LookSignedOut, "exit 127": contract.LookUnknown,
+		"echo secret-of-the-agent; echo secret-of-the-agent >&2; exit 0": contract.LookSignedIn,
+	} {
+		home, p, lunafold := computer(t, status)
+		cmd, out := lunafold("--cwd", home)
+		cmd.Stderr = out
+		if err := cmd.Run(); err != nil || strings.Contains(out.String(), "secret") {
+			t.Fatalf("%s: %v, %s", status, err, out)
+		}
+		var l contract.FirstLook
+		d := json.NewDecoder(bytes.NewReader(out.Bytes()))
+		d.DisallowUnknownFields()
+		if err := d.Decode(&l); err != nil {
+			t.Fatalf("%s: %v in %s", status, err, out)
+		}
+		want := contract.LookAgent{Kind: p.Kind, Name: p.Name, Command: p.Find.Commands[0], Version: &p.Find.TestedUpTo, State: state}
+		if state == contract.LookSignedOut {
+			for _, way := range p.SignIn.Ways {
+				if way.Way == "own_login" {
+					want.SignIn = &contract.LookSignIn{Program: home + "/bin/" + p.Find.Commands[0], Args: way.Args}
+					break
+				}
+			}
+		}
+		own := contract.LookAgent{Kind: "myacme", Name: "Acme", Command: "acme-cli", State: contract.LookUnknown}
+		if !reflect.DeepEqual(l.Agents, []contract.LookAgent{want, own}) {
+			t.Errorf("%s: %s, want %+v and %+v", status, out, want, own)
+		}
+		if other, err := os.ReadFile(home + "/other"); err == nil {
+			t.Errorf("%s: the agent was also asked %q", status, other)
+		}
+	}
+}
+
+// An agent may renew its sign-in while it is asked, and one that is stopped then can lose it. So the check goes on when the
+// look is over, and also when setup stops the look with all that it started. The process that asks goes on too: it has to end
+// an agent that hangs.
+func TestFirstLookLeavesTheSignInAlone(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		dir := t.TempDir()
+		asked, renewed := dir+"/asked", dir+"/renewed"
+		home, _, lunafold := computer(t, "echo $PPID > "+asked+".new; /bin/mv "+asked+".new "+asked+"; /bin/sleep 3; echo > "+renewed+"; exit 0")
+		there := func(file string) bool { _, err := os.Stat(file); return err == nil }
+		wait := func(file string) {
+			t.Helper()
+			for end := time.Now().Add(20 * time.Second); !there(file); time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("no %s after 20 s", filepath.Base(file))
+				}
+			}
+		}
+		cmd, out := lunafold("--cwd", home)
+		start := time.Now()
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if stopped {
+			wait(asked)
+			if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+				t.Error(err)
+			}
+		}
+		// It ends when nobody holds its output open any more, as setup sees it.
+		err := cmd.Wait()
+		took := time.Since(start)
+		if there(renewed) {
+			t.Errorf("stopped %v: it waited for the agent, %v", stopped, took)
+		}
+		if !stopped {
+			if err != nil || !strings.Contains(out.String(), `"state":"unknown"`) || !strings.Contains(out.String(), `"complete":true`) {
+				t.Errorf("%v, %s", err, out)
+			}
+			if limit := 2 * contract.SetupLookMs * time.Millisecond; took > limit {
+				t.Errorf("it took %v, and setup waits %v", took, limit)
+			}
+			t.Logf("it took %v", took)
+		}
+		time.Sleep(100 * time.Millisecond)
+		text, _ := os.ReadFile(asked)
+		asks, err := strconv.Atoi(strings.TrimSpace(string(text)))
+		if err != nil || syscall.Kill(asks, 0) != nil {
+			t.Errorf("stopped %v: the process that asks (%q) is gone", stopped, text)
+		}
+		wait(renewed)
+	}
+}

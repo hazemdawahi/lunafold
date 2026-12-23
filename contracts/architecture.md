@@ -161,11 +161,16 @@ the machine is not `ready`, the DO calls `MachineProvider.start` and waits for t
 
 ### 3.5 Setup
 
-`npx lunafold@<exact version> init` (C2): pick the folder → Cloudflare (bucket, Worker with secrets and vars, config.md
-§4) → machine (Fly app, volume, machine, secrets, one deploy token with expiry, machine.md §3.3; or an own machine and
-how Claude signs in there, machine.md §6) → `POST /v1/bootstrap` → laptop binary, config, Keychain (device token only),
-launchd agent, hooks (config.md §7) → the own machine's install, now that the laptop has said hello → passkey link and
-QR → optional app password → Claude's own sign-in on the own machine, if the owner chose it (agents.md §3.10).
+`npx lunafold@<exact version> init` (C2): pick the folder → Cloudflare (setup's own sign-in, the account and what is in
+it, config.md §4, §7; then bucket, address, Worker with secrets and vars) → machine (Fly app, volume, machine, secrets,
+one deploy token with expiry, machine.md §3.3; or an own machine and how Claude signs in there, machine.md §6) →
+`POST /v1/bootstrap` → laptop binary, config, Keychain (device token only), launchd agent, hooks (config.md §7) → the own
+machine's install, now that the laptop has said hello → passkey link and QR → optional app password → Claude's own
+sign-in on the own machine, if the owner chose it (agents.md §3.10).
+
+Setup's other commands are parts of their own: the first word `add` goes to `setup/src/add/` and `join` to
+`setup/src/join/`, each with its own options. A version without one of them answers it with one line and exit 2, and
+names it nowhere else (`setup/src/commands.ts`).
 
 ## 4. Repo layout and ownership
 
@@ -218,7 +223,8 @@ step.
   "image": {"repository": "ghcr.io/hazemdawahi/lunafold-machine", "tag": "<version>", "digest": "sha256:<hex>",
   "reference": "ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<hex>"}}`; setup refuses a file whose
   `schemaVersion` or `version` differs from its own.
-- npm package `lunafold@<version>`: `dist/cli.js` (setup, with `providers/` bundled), `assets/router/worker.js` and
+- npm package `lunafold@<version>`: `dist/cli.js` (what `npx` starts: it says when Node is too old, so it is ES2018 and
+  imports nothing but `./main.js`), `dist/main.js` (setup, with `providers/` bundled), `assets/router/worker.js` and
   `assets/router/web/` (the prebuilt router bundle and web assets), `assets/deploy/install.sh` (machine.md §6),
   `assets/acp/package.json` and `assets/acp/package-lock.json` (`machine/acp/`, the ACP adapter's lockfile; agents.md
   §2.1), `release-digests.json`, `npm-shrinkwrap.json`, and the repository's `README.md` and `LICENSE` as they are at the tag
@@ -227,8 +233,23 @@ step.
   keychain set device-token` (the token on stdin), `lunafold hooks install|uninstall`, `lunafold machine status --json`
   (D-339), `lunafold agent login claude --on <host> [--if-needed]` (on the owner's terminal; exit 0 when Claude can work
   on the server, machine.md §6), `lunafold doctor` (exit 1 when a check with severity error fails, 2 on usage errors) and
-  the launchd agent's `lunafold daemon`. `lunafold setup [args]` runs `npx --yes lunafold@<its own version> init [args]`
-  (a dev build refuses, exit 2).
+  the launchd agent's `lunafold daemon`; on Linux `lunafold daemon start` (exit 0 once it answers), `lunafold daemon stop`
+  (exit 0 also when none runs) and `lunafold status --json` (exit 0 when it runs). `lunafold setup [args]` runs
+  `npx --yes lunafold@<its own version> init [args]` (a dev build refuses, exit 2).
+- `lunafold first-look` (C2 ↔ A3, D-640) tells setup what this computer knows before there is a hub. It is internal, so
+  the help does not list it. It prints one JSON document and exits 0; a wrong command line is exit 2, anything else
+  exit 1 with nothing on stdout. It writes nothing and needs no config, no token and no hub, but for `--hub`:
+  - `--cwd <dir> [--folder <dir>]` → `FirstLook` (schema config.json): the agents on this computer, each with its
+    sign-in, and the folders that setup may link, best first (config.md §7, "The linked folder"); with `--folder` only
+    that one. It ends within `setupLookMs`: an agent that hangs is `unknown`, and `complete: false` says that not
+    everything was seen, that agent too. The check of its sign-in is not cut short, since it can renew the sign-in: it
+    runs in a process of its own and ends by itself or after `agentProbeTimeoutMs` (agent-profiles.md §2.2). A disk that
+    does not answer at all is exit 1. Where the owner used an agent comes from the first `setupLookHeadBytes` of the
+    newest `setupLookSessions` session files. Of each only the folder counts that the session was started in, and that
+    only when it exists, belongs to this user, lies below the home folder on the same disk and may be linked.
+  - `--size <dir> --max-bytes <n>` → `FolderSize`: the files, folders and bytes that would sync (state.md §10), by names
+    and sizes alone. It stops at the first byte over `n` (`over`).
+  - `--hub` → `DeploymentStatus`: `GET /v1/status` with this computer's token, for a setup run that holds none.
 - GitHub Release `v<version>` on `github.com/hazemdawahi/lunafold`: `lunafold-<version>-darwin-arm64.tar.gz`,
   `lunafold-<version>-darwin-amd64.tar.gz`, `lunafold-<version>-linux-amd64.tar.gz`,
   `lunafold-<version>-linux-arm64.tar.gz` (each holds one file, `lunafold`), `SHA256SUMS` (`sha256sum` format),

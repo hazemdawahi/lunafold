@@ -1,6 +1,6 @@
 // In-memory file system: setup never touches real paths in the end-to-end tests.
 import { dirname, join } from "node:path";
-import type { FileStat, Fs } from "../../src/io/types.ts";
+import type { FileStat, Fs, LinkStat } from "../../src/io/types.ts";
 
 export interface FakeFile {
   data: Uint8Array;
@@ -20,6 +20,10 @@ export class FakeFs implements Fs {
   synced = new Map<string, string[]>();
   /** `<method> <path>` → the errno code that method fails with on that path and everything under it (`fault`). */
   faults = new Map<string, string>();
+  /** Paths that are links: only `lstat`, `readdir` and `remove` know. */
+  links = new Set<string>();
+  /** path → its owner, where that is not the user of the run (501). */
+  owners = new Map<string, number>();
   private seq = 0;
 
   /** Makes `method` fail with `code` (EACCES, ENOSPC...) on `path` and everything under it. */
@@ -103,6 +107,7 @@ export class FakeFs implements Fs {
     const prefix = `${path}/`;
     for (const k of [...this.files.keys()]) if (k === path || k.startsWith(prefix)) this.files.delete(k);
     for (const k of [...this.dirs.keys()]) if (k === path || k.startsWith(prefix)) this.dirs.delete(k);
+    this.links.delete(path);
   }
   async stat(path: string): Promise<FileStat | null> {
     this.check("stat", path);
@@ -110,6 +115,13 @@ export class FakeFs implements Fs {
     if (f) return { isFile: true, isDirectory: false, mode: f.mode, size: f.data.byteLength };
     if (this.isDir(path)) return { isFile: false, isDirectory: true, mode: this.dirs.get(path) ?? 0o755, size: 0 };
     return null;
+  }
+  async lstat(path: string): Promise<LinkStat | null> {
+    this.check("lstat", path);
+    const uid = this.owners.get(path) ?? 501;
+    if (this.links.has(path)) return { isFile: false, isDirectory: false, isLink: true, mode: 0o755, size: 0, uid };
+    const s = await this.stat(path);
+    return s === null ? null : { ...s, isLink: false, uid };
   }
   /** An existing file keeps its mode; one without the owner's write bit fails as for a user who is not root. */
   async writeInPlace(path: string, data: string | Uint8Array, mode: number) {
@@ -123,7 +135,7 @@ export class FakeFs implements Fs {
     this.check("readdir", path);
     const prefix = path.endsWith("/") ? path : `${path}/`;
     const names = new Set<string>();
-    for (const k of [...this.files.keys(), ...this.dirs.keys()]) {
+    for (const k of [...this.files.keys(), ...this.dirs.keys(), ...this.links]) {
       if (k.startsWith(prefix) && k.length > prefix.length) names.add(k.slice(prefix.length).split("/")[0] as string);
     }
     return [...names];

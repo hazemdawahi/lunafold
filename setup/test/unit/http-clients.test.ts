@@ -91,10 +91,74 @@ describe("Cloudflare API client", () => {
     await expect(bucketOf("down")).rejects.toMatchObject({ status: 503, retryable: true });
   });
 
-  it("lists more buckets than R2's default page of 20", async () => {
-    const all = Array.from({ length: 25 }, (_, i) => ({ name: `lunafold-${i}` }));
-    const f = fakeFetch((c) => ok({ buckets: all.slice(0, Number(new URL(c.url).searchParams.get("per_page") ?? 20)) }));
-    expect(await cloudflareApi(f.fetchFn, CF_TOKEN).listBuckets(ACCT)).toEqual(all);
+  it("reads a Worker's variables and its other bindings, and tells no such Worker from a refusal", async () => {
+    const path = `https://api.cloudflare.com/client/v4/accounts/${ACCT}/workers/scripts/`;
+    const replies: Record<string, Reply> = {
+      hub: ok({
+        bindings: [
+          { type: "plain_text", name: "LUNAFOLD_ORIGIN", text: "https://hub.owner.workers.dev" },
+          { type: "secret_text", name: "SIGNING_KEY" },
+          { type: "r2_bucket", name: "BUCKET", bucket_name: "lunafold-abc123" },
+          { type: "durable_object_namespace", name: "SPACE", class_name: "Space" },
+          { name: "NO_TYPE" },
+          { type: "plain_text" },
+        ],
+      }),
+      empty: ok({}),
+      gone: cfErr(404, 10007),
+      denied: cfErr(403, 10000),
+      out: cfErr(401, 10000),
+      down: { status: 502, json: {} },
+    };
+    const f = fakeFetch((c) => replies[c.url.replace(path, "").replace(/\/settings$/, "")] ?? ok({}));
+    const settings = (worker: string) => cloudflareApi(f.fetchFn, CF_TOKEN).workerSettings(ACCT, worker);
+    expect(await settings("hub")).toEqual({
+      vars: { LUNAFOLD_ORIGIN: "https://hub.owner.workers.dev" },
+      bindings: [
+        { name: "SIGNING_KEY", type: "secret_text" },
+        { name: "BUCKET", type: "r2_bucket", bucket: "lunafold-abc123" },
+        { name: "SPACE", type: "durable_object_namespace" },
+      ],
+    });
+    expect(await settings("empty")).toEqual({ vars: {}, bindings: [] });
+    expect(await settings("gone")).toBeNull();
+    // "I may not ask" is never read as "there is none".
+    for (const [worker, status] of [["denied", 403], ["out", 401], ["down", 502]] as const) await expect(settings(worker)).rejects.toMatchObject({ status });
+  });
+
+  it("lists every Worker of an account, the oldest first, 100 on a page", async () => {
+    const all = Array.from({ length: 205 }, (_, i) => ({ name: `worker-${i}`, created_on: new Date(1_700_000_000_000 + i * 1000).toISOString() }));
+    const pageOf = (c: Call) => {
+      const q = new URL(c.url).searchParams;
+      const [page, size] = [Number(q.get("page")), Number(q.get("per_page"))];
+      return { page, size, workers: all.slice((page - 1) * size, page * size) };
+    };
+    for (const withInfo of [true, false]) {
+      const f = fakeFetch((c) => {
+        const { size, workers } = pageOf(c);
+        return { json: { success: true, errors: [], result: workers, ...(withInfo ? { result_info: { total_pages: Math.ceil(all.length / size) } } : {}) } };
+      });
+      const listed = await cloudflareApi(f.fetchFn, CF_TOKEN).listWorkers(ACCT);
+      expect(listed).toEqual(all.map((w) => ({ name: w.name, createdAt: Date.parse(w.created_on) })));
+      expect(f.calls.map((c) => c.url)).toEqual(
+        [1, 2, 3].map((page) => `https://api.cloudflare.com/client/v4/accounts/${ACCT}/workers/workers?order_by=created_on&order=asc&per_page=100&page=${page}`),
+      );
+    }
+    // An account without a Worker takes one call, and a time that is no time is none.
+    const empty = fakeFetch(() => ok([]));
+    expect(await cloudflareApi(empty.fetchFn, CF_TOKEN).listWorkers(ACCT)).toEqual([]);
+    expect(empty.calls).toHaveLength(1);
+    const odd = fakeFetch(() => ok([{ name: "a", created_on: "soon" }, { created_on: "2026-01-01T00:00:00Z" }, { name: "b" }]));
+    expect(await cloudflareApi(odd.fetchFn, CF_TOKEN).listWorkers(ACCT)).toEqual([{ name: "a", createdAt: null }, { name: "b", createdAt: null }]);
+    await expect(cloudflareApi(fakeFetch(() => cfErr(403, 10000)).fetchFn, CF_TOKEN).listWorkers(ACCT)).rejects.toMatchObject({ status: 403, code: "10000" });
+  });
+
+  it("an error keeps Cloudflare's own words, so setup can tell an email that is not confirmed yet", async () => {
+    const f = fakeFetch(() => cfErr(403, 10034, "workers.api.error.email_verification_required"));
+    const e = await cloudflareApi(f.fetchFn, CF_TOKEN).createWorkersSubdomain(ACCT, "owner").catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ApiError);
+    expect((e as ApiError).message).toContain("workers.api.error.email_verification_required");
+    expect((e as ApiError).message).not.toContain(CF_TOKEN);
   });
 
   it("R2 not enabled surfaces as code 10042; 429 and 5xx are retryable with Retry-After", async () => {
@@ -103,11 +167,11 @@ describe("Cloudflare API client", () => {
     );
     const api = cloudflareApi(f.fetchFn, CF_TOKEN);
     await expect(api.createBucket(ACCT, "b")).rejects.toMatchObject({ code: "10042", status: 403, retryable: false });
-    await expect(api.listBuckets(ACCT)).rejects.toMatchObject({ status: 429, retryable: true, retryAfterMs: 3000 });
+    await expect(api.getBucket(ACCT, "b")).rejects.toMatchObject({ status: 429, retryable: true, retryAfterMs: 3000 });
     const down = fakeFetch(() => ({ status: 502, text: "<html>bad gateway</html>" }));
-    await expect(cloudflareApi(down.fetchFn, CF_TOKEN).listBuckets(ACCT)).rejects.toMatchObject({ status: 502, code: null, retryable: true });
+    await expect(cloudflareApi(down.fetchFn, CF_TOKEN).getBucket(ACCT, "b")).rejects.toMatchObject({ status: 502, code: null, retryable: true });
     const net = fakeFetch(() => new TypeError("fetch failed"));
-    const e = await cloudflareApi(net.fetchFn, CF_TOKEN).listBuckets(ACCT).catch((x: unknown) => x);
+    const e = await cloudflareApi(net.fetchFn, CF_TOKEN).getBucket(ACCT, "b").catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ApiError);
     expect(e).toMatchObject({ status: 0, retryable: true });
   });
