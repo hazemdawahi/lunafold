@@ -1,5 +1,5 @@
 // Deployment settings (config.md §6), stored in the DO and changed with PATCH /v1/settings.
-import { DEFAULTS, type Settings, type SettingsPatch } from "../../../contracts/ts/src/index.ts";
+import { DEFAULT_SESSION_MODE, DEFAULTS, type Settings, type SettingsPatch } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { isRecord } from "../lib/json.ts";
 import type { Db } from "./db.ts";
@@ -51,6 +51,13 @@ export function parseSettingsPatch(body: unknown): SettingsPatch {
     } else if (field === "machineRegion") {
       if (value !== null && (typeof value !== "string" || !/^[a-z0-9-]{1,32}$/.test(value))) throw invalid(field, "format");
       patch[field] = value;
+    } else if (field === "newSessionModes") {
+      if (!isRecord(value)) throw invalid(field, "type");
+      // The one agent that POST /v1/sessions starts. Any other is an unknown field, so these settings, which every
+      // welcome carries and no step-up guards, stay small.
+      const mode = value["claude"];
+      if (mode !== undefined && (typeof mode !== "string" || mode.length < 1 || mode.length > 64)) throw invalid(field, "format");
+      patch[field] = mode === undefined ? {} : { claude: mode };
     } else if (field in INT_RULES) {
       const rule = INT_RULES[field]!;
       if (typeof value !== "number" || !Number.isSafeInteger(value)) throw invalid(field, "integer");
@@ -79,7 +86,12 @@ export class SettingsStore {
   }
 
   update(patch: Partial<Settings>): Settings {
-    const next = { ...this.get(), ...patch };
+    const current = this.get();
+    const next = { ...current, ...patch };
+    // config.md §6: a patch changes the agents it names, and one that starts in the mode that asks needs no entry.
+    const modes = Object.entries({ ...current.newSessionModes, ...patch.newSessionModes }).filter(([, mode]) => mode !== DEFAULT_SESSION_MODE);
+    if (modes.length > 0) next.newSessionModes = Object.fromEntries(modes);
+    else delete next.newSessionModes;
     this.db.setMeta("settings", next);
     this.cached = next;
     return structuredClone(next);

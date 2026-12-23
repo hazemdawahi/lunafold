@@ -122,10 +122,14 @@ function SetupLinkSheet({ res, onClose }: { res: SetupCodeResponse; onClose(): v
   );
 }
 
-export async function deletePasskey(p: Passkey, isCurrent: boolean): Promise<boolean> {
+/**
+ * `knownAlone`: machines that joined before the other passkeys know only this one, so with it gone they take no yes to
+ * Auto mode and Bypass permissions until a recovery (auth.md §4.5).
+ */
+export async function deletePasskey(p: Passkey, isCurrent: boolean, knownAlone = false): Promise<boolean> {
   const ok = await confirm(
     `Delete “${p.name}”?`,
-    isCurrent ? "You are signed in with this passkey; this browser is signed out." : "Browsers signed in with it are signed out.",
+    `${isCurrent ? "You are signed in with this passkey; this browser is signed out." : "Browsers signed in with it are signed out."}${knownAlone ? " Some of your machines may know only this one for Auto mode and Bypass permissions: use one of those modes once before you delete it." : ""}`,
     "Delete",
     true,
   );
@@ -149,7 +153,10 @@ export async function deletePasskey(p: Passkey, isCurrent: boolean): Promise<boo
 
 export function PasskeysScreen() {
   const me = useStore(app, (s) => s.me);
+  const yes = useStore(app, (s) => s.status?.ownerYes);
   const res = useAsync(() => authApi.passkeys(), []);
+  const all = res.data?.passkeys ?? [];
+  const knownAlone = (p: Passkey) => !yes && all.length > 1 && all.every((x) => x.createdAt >= p.createdAt);
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<Passkey | null>(null);
   const [setupLink, setSetupLink] = useState<SetupCodeResponse | null>(null);
@@ -192,7 +199,7 @@ export function PasskeysScreen() {
                 size="sm"
                 className={SMALL}
                 onClick={() =>
-                  deletePasskey(p, me?.passkeyId === p.passkeyId)
+                  deletePasskey(p, me?.passkeyId === p.passkeyId, knownAlone(p))
                     .then((ok) => ok && res.reload())
                     .catch(reportError)
                 }

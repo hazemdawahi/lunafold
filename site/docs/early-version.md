@@ -5,8 +5,8 @@ Not here yet: projects, more machines, picking one per session, parallel session
 
 - **Your Mac:** macOS 13 or later, Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.
 - **Cloudflare:** an account with R2 turned on, which can need a card. You also need your phone.
-- **A server, if you want one:** Linux with Docker that your SSH user can run, or `sudo` without a password, and an
-  Anthropic API key. It can't use your Claude plan or a GPU yet. It's untested with your build and on any real server.
+- **A server, if you want one:** Linux, Docker your SSH user can run (or `sudo` with no password), an Anthropic API key.
+  No Claude plan, GPU, Auto mode or Bypass permissions there yet. It's untested with your build and on any real server.
 
 ## Build and set up
 
@@ -36,8 +36,8 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 
 ## How it works today
 
-- Start Claude with `lunafold claude` in your folder, so it can move. On a server, Claude's Auto becomes Accept edits.
-- Auto, the default mode, moves a running session to your server when your Mac sleeps. An idle one stays on your Mac.
+- Start Claude with `lunafold claude` in your folder, so it can move. On a server, its Auto mode becomes Accept edits.
+- By default (`lunafold mode auto`) a running session moves to your server when your Mac sleeps. An idle one stays.
 - Back at your Mac, tap **Switch to laptop** in the web app or run `lunafold bring-back <sessionId>`. Not in Cloud mode.
 - `lunafold mode laptop` keeps sessions on your Mac, `lunafold mode cloud` on your server. The web app can switch too.
 - A session unused for 14 days moves only while your Mac is online.
@@ -51,7 +51,7 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 ## Repair or remove
 
 - Can't sign in anywhere, or `lunafold doctor` fails `keychain`? Run `node setup/dist/cli.js init --dev "$PWD" --recover`.
-  With a server, add `--image <ref>`. It signs out every device, then gives you a new sign-in link.
+  With a server, add `--image <ref>`. It puts your build's hub back, signs out every device, then gives you a new link.
 - `lunafold doctor` fails `claude_agent_acp`? Run `node setup/dist/cli.js init --dev "$PWD" --adapter`.
 - Remove it once everything synced: `node setup/dist/cli.js uninstall` also prints how to remove your server and hub.
 

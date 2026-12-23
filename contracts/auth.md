@@ -111,8 +111,8 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
 
 Devices (create, enrollment codes, rename, revoke, rotate a machine's token), app passwords (create, delete), setup codes
 **only while the deployment has no passkey** (first setup, or after recovery), sessions (list, read, act), mode, machine
-control, status, guards (confirm, reject; §12). Never: passkey deletion (except the admin token minted by a recovery, §6), web-session revocation,
-settings changes, files (§12).
+control, status, guards (confirm, reject; §12), taking the owner's yes back (§4.5). Never: giving that yes, passkey
+deletion (except the admin token minted by a recovery, §6), web-session revocation, settings changes, files (§12).
 
 ### 4.3 Bring-back from the laptop
 
@@ -125,21 +125,93 @@ A **step-up** is a passkey assertion with user verification on the same web sess
 `LoginOptionsRequest {stepUp: true}` and the router records `WebSession.stepUpAt` instead of creating a session. These
 web actions need `now − stepUpAt ≤ stepUpMaxAgeMs`, else `403 step_up_required`: adding a passkey with an existing
 session, deleting a passkey, revoking another web session, creating an app password, minting a setup code, changing
-settings, deleting a device, removing a start key (power.md §8.5), confirming a mass-delete guard, purging
-(files-api.md §8.9), writing protected
-paths (state.md §10.4), approving an admin-token request, sending a prompt that changes plugins (files-api.md §10.6,
-D-350) and trusting a folder's own commands (`POST /v1/session-requests/{id}/trust`, `POST /v1/sessions/{id}/trust`,
-files-api.md §10.3, D-344): only the router checks the assertion, and the device still compares the folder's files with
-what was trusted (agents.md §3.9, D-346). Answering an `allow_*` permission option of a session running on a laptop
-needs `now − stepUpAt ≤ stepUpApproveMaxAgeMs`. So does changing the agent mode of a session a laptop runs, or would
-run, to a mode that approves by itself (files-api.md §10.9, D-143): such a mode is a standing allow for everything it
-covers. A change to a mode in which the agent asks before every change
-(`ASK_FIRST_AGENT_MODES`: `default`, `plan`) grants nothing and needs no step-up; a mode the router does not know
-counts as one that approves by itself. A change asked for a session on the cloud machine needs no step-up, and the
-mode does not follow the session to a laptop unless the request had one of that age: the router ends such a wish
-when it grants the session to a laptop (files-api.md §10.9). Every such action, and every passkey, app
-password, admin token and device token created, approved or rotated, raises status warning `security_event` (shown on
-the web page). Trusting a folder and a prompt raise none: the folder's record and the session show them.
+settings (for `newSessionModes` alone see below), deleting a device, removing a start key (power.md §8.5), confirming a
+mass-delete guard, purging (files-api.md §8.9), writing protected paths (state.md §10.4), approving an admin-token
+request, sending a prompt that changes plugins or Claude's own settings (files-api.md §10.6, D-350) and trusting a
+folder's own commands (`POST /v1/session-requests/{id}/trust`, `POST /v1/sessions/{id}/trust`, files-api.md §10.3,
+D-344): only the router checks the assertion, and the device still compares the folder's files with what was trusted
+(agents.md §3.9, D-346). Answering an
+`allow_*` permission option of a session running on a laptop needs `now − stepUpAt ≤ stepUpApproveMaxAgeMs`. So does
+putting a session a laptop runs, or would run, into a mode that approves by itself, at its start (files-api.md §10.3,
+D-378) or later (files-api.md §10.9, D-143), and making such a mode the default for new sessions (files-api.md §14,
+D-377): it is a standing allow for everything it covers. None of these needs a step-up while the owner's yes covers the
+session's agent (§4.5, D-378). A mode in which the agent asks before every change (`ASK_FIRST_AGENT_MODES`: `default`,
+`plan`) grants nothing and needs no step-up; a mode the router does not know counts as one that approves by itself.
+Every such action, and every passkey, app password, admin token and device token created, approved or rotated, raises
+status warning `security_event` (shown on the web page). Trusting a folder, a prompt, an answer, a mode and the owner's
+yes raise none: the folder's record, the session and the settings show them.
+
+A mode asked for a session on the cloud machine needs no step-up, and it does not follow the session to a laptop unless
+the request had one of that age: the router ends such a wish, or starts the session in `default`, when it grants the
+session to a laptop. Nor does a mode that the machine reports: after a machine ran a session, a laptop goes on in a mode
+that approves by itself only when the session left a laptop in that mode, a request for it had such a step-up, or the
+owner's yes stands. Else the grant names `default` as the wish (`wantedAgentModeId`), and the laptop sets it before any
+reply goes on.
+
+### 4.5 The owner's yes (D-370 to D-379)
+
+Auto mode and Bypass permissions (`OWNER_YES_MODES`: a model or nothing answers the agent's permission questions) can be
+picked on the web only while the owner's **yes** stands. It is one passkey assertion, given once: it covers both modes,
+whichever was picked first, on every computer and server. The router checks it as it checks a sign-in, and **every
+device checks it itself** with a public key it kept earlier, so that a router someone took over can neither make a yes
+nor put a key of its own in the place of the owner's.
+
+- **What is signed** (D-371). The page runs sign-in with `LoginOptionsRequest {stepUp: true, ownerYes: true}`. The router
+  answers with `statement`, compact JSON with exactly these keys in this order, agents sorted by name:
+  `{"lunafold":"owner-yes","v":1,"deploymentId":"dep_…","passkeyId":"psk_…","modes":{"claude":["auto","bypassPermissions"]},"at":<epoch ms>,"nonce":"<32 random bytes, base64url>"}`.
+  The challenge is the SHA-256 of its UTF-8 bytes, so the signature covers every field. `allowCredentials` names one
+  passkey, the oldest of the deployment, which the most devices know. `OwnerYes` = the statement as text, with the
+  assertion's `clientDataJSON`, `authenticatorData` and `signature` (base64url). A reader parses the text, writes it
+  again and refuses it when a byte differs. An answer without `statement` (an older router) leads to a step-up, never
+  to a yes.
+- **The router** checks what §2 says of a sign-in (the ceremony lives `webauthnChallengeTtlMs` and counts once), and that
+  the passkey it asked answered. It keeps the yes, sets `stepUpAt` (a yes is a step-up too; a step-up is never a yes)
+  and sends `owner` to every device.
+- **`owner`** (`OwnerProof`), in every `welcome` and `settings.changed`: `{"passkeys": [{"passkeyId", "publicKey"}],
+  "yes": OwnerYes | null, "endedAt"?: int}`. `passkeys` are the deployment's, and the one that signed the yes that
+  stands, also when it was deleted since; `publicKey` is its SubjectPublicKeyInfo (DER), base64url. The router sends
+  `settings.changed` when a passkey is added or deleted, and when the yes is given or ends. So a device that was
+  offline, or joins later, has the yes before any session reaches it. While no yes stands, `endedAt` says up to when none
+  counts any more: the `at` of the newest one that ended, and at least the router's time less `webauthnChallengeTtlMs`,
+  before which no ceremony is open. So a device that was away while a yes was given and taken back learns that it ended.
+- **Which keys a device trusts** (D-372). The first `owner` that names a passkey is kept, with the `deploymentId`, in
+  `owner.json` of the state folder (config.md §1). From then on the device takes no other key: a passkey that is added
+  later is ignored there, and one that `owner` no longer lists is dropped for good, the last one too, with a yes it
+  signed. While the record cannot be read, belongs to another user than the device's own process, cannot be written, or
+  names another deployment, no yes counts and no key is trusted afresh. Only an act on the device itself
+  deletes the record: on a laptop `lunafold keychain set device-token` (config.md §2), which setup runs at a bootstrap
+  and a recovery (§6); on a machine a start with another `LUNAFOLD_MACHINE_TOKEN` or `LUNAFOLD_ENROLL_CODE` in its
+  environment (machine.md §1.4). An answer of the router, a `401` included, never does.
+- **What a device checks** before it keeps a yes: the statement's form and its `deploymentId`; a key of its record under
+  `passkeyId`; in `clientDataJSON` the `type` `webauthn.get`, the `challenge`, an `origin` with the host of the device's
+  own router URL, and no `crossOrigin: true`; in `authenticatorData` the SHA-256 of that host, user present and user
+  verified; the signature (ES256, EdDSA or RS256); and an `at` later than the one it holds, than the last one that ended
+  and than the highest `endedAt` it saw, also at its first contact. An `at` or an `endedAt` more than
+  `ownerYesAheadMaxMs` ahead of the device's own clock counts as none: such a yes would outlast every take-back, and such
+  an end would rule out every yes to come. A yes that fails changes nothing: the one the device holds stays. A yes opens
+  only modes of `OWNER_YES_MODES`, whatever its statement names.
+- **What it covers besides:** an `allow_*` answer, Accept edits on a laptop and the default for new sessions (§4.4). It
+  covers nothing else: a folder's own commands, a prompt that changes plugins or Claude's settings, the other settings,
+  deletes, protected files, passkeys and approvals keep their step-up.
+- **Taking it back** (D-373): `DELETE /v1/owner-yes`, with no step-up, since it grants nothing. The router drops the yes,
+  a ceremony that is still open for one, every pick of these modes (modes.md §6.1) and a default for new sessions that
+  names one, and sends `yes: null`. What only the yes let through for a laptop goes too: a request or a wish that still
+  waits starts there in `default`, unless the agent asks first in its mode. A device keeps the `at` of the yes that
+  ended, so neither that one nor an older one ever counts again there, and takes its sessions out of these modes at once
+  (modes.md §6.1). A take-back that it cannot write to disk holds while the device runs, and no yes counts until it is
+  written. A device that is offline does so at its next `welcome`.
+- **A deleted passkey** gives no new yes. The yes it gave stands until the owner takes it back: it is his word, and a new
+  phone must not end it. Only a passkey that the admin token of a recovery deletes (§6) takes its yes along: the owner
+  just said that he does not know it, and whoever has it could give one until then. A device refuses the yes of a passkey
+  that it does not know, and tells the owner both reasons this can have: a new phone, or someone else who controls the
+  router. The status names the devices that refused (files-api.md §14.1). When no older passkey is left, `npx lunafold
+  init --recover` makes every device trust the passkeys of that day.
+- **What it does not stop** (D-379): the page comes from the router, and a passkey prompt shows the site, not the
+  statement, so a router someone took over can use the owner's next touch there, for anything, as the yes; once the yes
+  stands it can use these modes until the yes ends; it can always send prompts, answer questions, also with an answer
+  that keeps an allow rule, and change the files that sync, as before; so it can get a command run on a laptop, which can
+  rewrite `owner.json` there, a file of the same user (on a machine the record is root's, and the agent is not); a device
+  trusts the router of its first contact; and on Fly the router's deploy token can change the machine itself.
 
 ## 5. Web sessions and cookies
 
@@ -165,7 +237,9 @@ the web page). Trusting a folder and a prompt raise none: the folder's record an
   returns the secrets once. A second call → `409 already_bootstrapped`. A missing, empty or non-64-hex
   `LUNAFOLD_BOOTSTRAP_SHA256` → `403 bootstrap_disabled`; the hash comparison is constant-time (SEC-25).
 - **Recovery** (owner lost every passkey, or suspects a takeover): the root of trust is the owner's Cloudflare account.
-  `npx lunafold init --recover` generates a new bootstrap token, sets the new hash as the Worker secret, and calls
+  `npx lunafold init --recover` first deploys the router of its own package, also when that version is there already, and
+  stops when it cannot: whoever took the router over may have changed its code, and every device trusts after a recovery
+  what the router names (§4.5). Then it generates a new bootstrap token, sets the new hash as the Worker secret, and calls
   `POST /v1/bootstrap {recover: true}`. The DO accepts it only if the hash equals the current secret and was never used
   before; it then revokes every admin token, web session, app password and device token (SEC-5), forgets every start
   key, which whoever had the router may have had (power.md §8.2), deletes every outstanding enrollment code, setup code
@@ -177,7 +251,8 @@ the web page). Trusting a folder and a prompt raise none: the folder's record an
   token as a recovery token: until it expires it may also `DELETE /v1/passkeys/{id}` (`force=1` for the last one).
   The CLI lists the passkeys (name, created, last used) and deletes every one the owner does not re-confirm,
   and prints how to revoke Fly tokens (`fly tokens list`, `fly tokens revoke <id>`, research fly.md). Spaces, history
-  and sessions stay; with no passkey left, the admin token may mint a setup code (§4.2).
+  and sessions stay; with no passkey left, the admin token may mint a setup code (§4.2). The owner's yes ends as if he
+  took it back (§4.5), and every device that gets its new token or code trusts the passkeys afresh.
 
 ## 7. App passwords (WebDAV)
 
@@ -265,7 +340,8 @@ the web page). Trusting a folder and a prompt raise none: the folder's record an
 | Device token | `POST /v1/devices/{id}/rotate-token` by that device, or by an admin token for a machine device (never a web session, SEC-3): a pending token; the daemon stores it in the Keychain, then reconnects; the runner rotates its own token once after enrollment or first start and keeps it only in `/data/state` (SHOULD, SEC-8); an admin rotation of a machine token is setup's recovery path (§6), which writes the Fly secret; the laptop CLI does not rotate machine tokens in v1 | `DELETE /v1/devices/{id}` (deletes its locks too, CR-25) | the old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; `security_event`; revoked → socket closed `4401` |
 | Admin token | `POST /v1/admin/rotate-token` (SHOULD; same expiry) | expiry (`adminTokenTtlMs`), revoking its laptop device, recovery (§6) | immediate |
 | Web session | idle and absolute expiry (§5) | logout, `DELETE /v1/web-sessions/{id}` (step-up for other sessions), passkey deletion | immediate |
-| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`) | its web sessions revoked |
+| Passkey | — | `DELETE /v1/passkeys/{id}` (step-up, or a recovery admin token, §6; last one needs `force=1`) | its web sessions revoked; it can give no new yes; the one it gave stands, but not when a recovery deletes the passkey (§4.5) |
+| The owner's yes (§4.5) | giving it again | `DELETE /v1/owner-yes` (no step-up), recovery (§6) | at once on every connected device, on the others at their next `welcome` |
 | App password | create a new one | `DELETE /v1/app-passwords/{id}` (its locks, lock-null and seen records go too); exposure over `http:` (§7) | immediate |
 | Agent API key (DESIGN §16.12) | `lunafold agent auth set` on the laptop writes the provider secret directly (Fly API with a short-lived token the owner pastes or the CLI mints with `fly tokens create deploy -a <app> --expiry 1h`, never stored; or SSH to the own machine's env file) and updates the machine with `min_secrets_version` at a safe point | same, and the owner deletes the old key in Anthropic's Console | never passes through the router or storage; the phone cannot change it |
 | Agent's own login on a machine (D-355) | the agent renews it; `lunafold agent login claude --on <server>` signs in again (agents.md §3.10) | `lunafold agent logout claude` in the container, or Claude's own account settings | made and kept on that machine by the agent's own program: never in Lunafold's memory, its settings, the router or a sync |
@@ -284,11 +360,13 @@ the web page). Trusting a folder and a prompt raise none: the folder's record an
 | Agent namespace: write `config` class | yes | no | no | no | no |
 | Full index listing, event keys | yes | yes | no | no | no |
 | Sessions: list, read, events | yes | yes | yes | yes | no |
-| Sessions: new, prompt, cancel, answers, retry, agent mode, PATCH | no | no | yes (on a laptop, `allow_*` answers and a change to a mode that approves by itself: step-up; a prompt that changes plugins: step-up) | yes | no |
+| Sessions: new, prompt, cancel, answers, retry, agent mode, PATCH | no | no | yes (on a laptop, `allow_*` answers and a mode that approves by itself: step-up, or the owner's yes; `OWNER_YES_MODES` anywhere: the owner's yes, §4.5; a prompt that changes plugins or Claude's settings: step-up) | yes (`OWNER_YES_MODES`: only while the owner's yes stands) | no |
 | Sessions and session requests: trust the folder | no | no | yes (step-up) | no | no |
 | Sessions: bring back | its own home sessions (§4.3) | no | yes | yes | no |
 | Mode: change | yes | no | yes | yes | no |
-| Settings: change; passkeys: delete; web sessions: revoke | no | no | yes (step-up) | no (SEC-5); passkeys: delete with a recovery admin token (§6) | no |
+| Settings: change; passkeys: delete; web sessions: revoke | no | no | yes (step-up; `newSessionModes` alone: only for a mode that approves by itself, and not with the owner's yes, §4.4) | no (SEC-5); passkeys: delete with a recovery admin token (§6) | no |
+| The owner's yes: give | no | no | yes (a passkey assertion of its own, §4.5) | no | no |
+| The owner's yes: take back | no | no | yes | yes | no |
 | Passkeys, web sessions, app passwords: list | no | no | yes | yes | no |
 | App passwords: create (step-up for web), delete | no | no | yes | yes | no |
 | Push: switches, addresses, test (push.md §7) | no | no | yes | no | no |

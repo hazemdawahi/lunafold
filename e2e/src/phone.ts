@@ -205,6 +205,23 @@ export class Phone {
     await this.web("POST", "/v1/auth/login/verify", { ceremonyId: opts.body.ceremonyId, response });
   }
 
+  /**
+   * The owner's yes to Auto mode and Bypass permissions (auth.md §4.5): one passkey assertion over the hash of what it
+   * allows, which the router asks for by name. Returns the statement that was signed.
+   */
+  async giveYes(): Promise<string> {
+    const { ceremonyId, optionsJSON, statement } = (await this.web<{ ceremonyId: string; optionsJSON: RequestOptionsJSON; statement?: string }>("POST", "/v1/auth/login/options", { stepUp: true, ownerYes: true })).body;
+    if (statement === undefined) throw new Error("the router asked for a step-up, not for the owner's yes");
+    if (createHash("sha256").update(statement).digest("base64url") !== optionsJSON.challenge) throw new Error("the challenge is not the hash of the statement");
+    await this.web("POST", "/v1/auth/login/verify", { ceremonyId, response: this.authenticator.get(optionsJSON, this.origin) });
+    return statement;
+  }
+
+  /** "Turn off" in the settings (DELETE /v1/owner-yes): no passkey, since it only takes away. */
+  async endYes(): Promise<void> {
+    await this.web("DELETE", "/v1/owner-yes");
+  }
+
   async me(): Promise<{ webSession: WebSession; passkeyId: string }> {
     return (await this.web<{ webSession: WebSession; passkeyId: string }>("GET", "/v1/auth/me")).body;
   }
@@ -262,16 +279,22 @@ export class Phone {
     return this.web<MachineStatus>("POST", `/v1/machine/${action}`, body, accept);
   }
 
-  /** POST /v1/sessions (files-api.md §10.3) with a text prompt. */
-  async createSession(spaceId: string, prompt: string | null, cwd = ""): Promise<SessionRequest> {
+  /** POST /v1/sessions (files-api.md §10.3) with a text prompt, in the mode that asks when none is named. */
+  async createSession(spaceId: string, prompt: string | null, cwd = "", agentModeId?: string): Promise<SessionRequest> {
     const res = await this.web<SessionRequest>("POST", "/v1/sessions", {
       idempotencyKey: idempotencyKey(),
       agent: "claude",
       spaceId,
       cwd,
       prompt: prompt === null ? null : [{ type: "text", text: prompt }],
+      ...(agentModeId === undefined ? {} : { agentModeId }),
     });
     return res.body;
+  }
+
+  /** An answer to a permission question (files-api.md §10.8). */
+  async answerPermission(sessionId: string, requestId: string, optionId: string): Promise<void> {
+    await this.web("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/permissions/${requestId}`, { outcome: { outcome: "selected", optionId } });
   }
 
   async sessionRequest(requestId: string): Promise<SessionRequest> {

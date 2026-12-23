@@ -10,18 +10,14 @@ import { cloudflareFor, need } from "./common.ts";
 
 export async function bucket(ctx: Ctx): Promise<void> {
   const { io, state } = ctx;
-  if (ctx.opts.recover && state.bucket === undefined) {
-    io.out.info("Recovery leaves the router's bucket binding as it is.");
-    return;
-  }
   const cf = cloudflareFor(ctx);
   const accountId = need(state.cloudflare, "Cloudflare account").accountId;
   const retry = <T>(fn: () => Promise<T>) => withRetry(io.clock, fn);
 
-  if (state.bootstrap !== undefined) {
-    // The router exists, so its Worker knows the bucket: it wins over the name this Mac recorded, which the next deploy
-    // would bind again. Never create an empty one, and never guess. With another router's bucket this one would not find
-    // its own files, and would clean up what it does not know.
+  if (state.bootstrap !== undefined || ctx.opts.recover) {
+    // The router exists, and a recovery deploys it again too, so its Worker knows the bucket: it wins over the name this
+    // Mac recorded, which the next deploy would bind again. Never create an empty one, and never guess. With another
+    // router's bucket this one would not find its own files, and would clean up what it does not know.
     const worker = need(state.router, "router host").workerName;
     let bound = await retry(() => cf.workerBucket(accountId, worker));
     if (bound === null && state.bucket === undefined) {

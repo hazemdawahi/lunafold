@@ -56,7 +56,7 @@ type session struct {
 	lastUsage  json.RawMessage
 	restarts   int
 	detect     chan struct{}
-	replacing  bool // replaceAgent has yet to decide between a built-in continuation and idle
+	replacing  bool // a new agent takes the place of one that crashed, and the reply may go on (endTurn)
 	lastUpdate time.Time
 	resumeFrom contract.ResumeFrom
 	lastHolder bool
@@ -74,6 +74,13 @@ type session struct {
 	grantMode  string
 	modeSent   chan struct{} // closes when the newest record of a mode went out, or failed: one goes after the other (update)
 	modeTail   chan struct{}
+	// picked is the owner's pick among OwnerYesModes for this lease, "" for every other mode (modes.md §6.1): nothing but
+	// session.create, session.set_mode and lease.granted sets it, and only while his yes covers it here. planned: he put
+	// the session into Plan under his pick, so only his answer or his next pick leads back into the picked mode.
+	// unprompted: made here and no prompt ran yet, so there is no transcript that another agent could resume.
+	picked     string
+	planned    bool
+	unprompted bool
 	// startMu lets one caller at a time start the agent: a turn, a restart and a mode change can
 	// each find none running (ensureAgent).
 	startMu sync.Mutex
@@ -97,6 +104,13 @@ type agentProc struct {
 	exited   chan struct{}
 	stopping atomic.Bool
 	started  time.Time // before its credential was read
+	opened   string    // the pick it was opened for (D-375); "": closed to every mode of OwnerYesModes, or to be replaced (pick)
+}
+
+// serves reports whether the agent can go to mode: to one of OwnerYesModes only when it was opened for it, or for one
+// after it in that list (modes.md §6.1).
+func (ap *agentProc) serves(mode string) bool {
+	return slices.Index(contract.OwnerYesModes, mode) <= slices.Index(contract.OwnerYesModes, ap.opened)
 }
 
 type turn struct {
@@ -116,8 +130,9 @@ type input struct {
 	kind   string // permission, elicitation
 	answer chan json.RawMessage
 	done   chan struct{} // closed when waitInput returns, after any *.resolved it sent
-	// refused are the option ids the question left out (offeredOptions); an answer naming one is refused.
-	refused []string
+	// offered are the option ids of a permission question as the owner got it (offered); an answer that names another
+	// one is refused.
+	offered []string
 }
 
 func (e *Engine) newSession(sid string, epoch int64, spaceID, cwdRel, cwdAbs string) *session {
@@ -133,6 +148,11 @@ func (s *session) currentEpoch() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.epoch
+}
+
+// restsLocked reports whether the session is ready and no reply runs, starts again or may go on by itself; s.mu is held.
+func (s *session) restsLocked() bool {
+	return s.phase == phaseReady && s.turn == nil && s.detect == nil && !s.replacing
 }
 
 // finish ends the session locally (after release or loss).
@@ -172,9 +192,9 @@ func (e *Engine) spawnOptions(logID, cwd string) (contract.SpawnOptions, error) 
 	return opts, nil
 }
 
-// spawnAgent starts the adapter in cwd and sends initialize (agents.md §2.3). h receives the
-// agent's updates and requests; onExit runs when the process ends.
-func (e *Engine) spawnAgent(ctx context.Context, logID, cwd string, h *acpHandler, onExit func(*agentProc)) (*agentProc, error) {
+// spawnAgent starts the adapter in cwd, opened for the owner's pick, and sends initialize (agents.md §2.3, §2.4). h
+// receives the agent's updates and requests; onExit runs when the process ends.
+func (e *Engine) spawnAgent(ctx context.Context, logID, cwd, picked string, h *acpHandler, onExit func(*agentProc)) (*agentProc, error) {
 	started := e.now()
 	opts, err := e.spawnOptions(logID, cwd)
 	if err != nil {
@@ -184,8 +204,8 @@ func (e *Engine) spawnAgent(ctx context.Context, logID, cwd string, h *acpHandle
 	if err != nil {
 		return nil, contract.Errorf(contract.CodeAgentStartFailed, "spawn: %v", err)
 	}
-	ap := &agentProc{proc: proc, exited: make(chan struct{}), started: started}
-	ap.acp = acp.New(proc.Stdin(), proc.Stdout(), h, e.log, acp.WithWriteTimeout(e.d.Timing.AgentExitWait), acp.WithSessionMeta(e.d.Adapter.SessionMeta()))
+	ap := &agentProc{proc: proc, exited: make(chan struct{}), started: started, opened: picked}
+	ap.acp = acp.New(proc.Stdin(), proc.Stdout(), h, e.log, acp.WithWriteTimeout(e.d.Timing.AgentExitWait), acp.WithSessionMeta(e.d.Adapter.SessionMeta(picked)))
 	go func() {
 		_ = proc.Wait()
 		close(ap.exited)
@@ -203,11 +223,14 @@ func (e *Engine) spawnAgent(ctx context.Context, logID, cwd string, h *acpHandle
 	return ap, nil
 }
 
-// startAgent spawns the session's adapter.
+// startAgent spawns the session's adapter, opened for its pick.
 func (s *session) startAgent(ctx context.Context) (*agentProc, error) {
 	h := &acpHandler{}
 	h.s.Store(s)
-	ap, err := s.e.spawnAgent(ctx, s.id, s.cwdAbs, h, s.onAgentExit)
+	s.mu.Lock()
+	picked := s.picked
+	s.mu.Unlock()
+	ap, err := s.e.spawnAgent(ctx, s.id, s.cwdAbs, picked, h, s.onAgentExit)
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +442,7 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 	s.mu.Lock()
 	epoch := s.epoch
 	s.lastUpdate = now
-	snapChanged, leave := false, false
+	snapChanged, leave, unpicked := false, false, false
 	switch h.SessionUpdate {
 	case "available_commands_update":
 		var cmds []contract.AcpAvailableCommand
@@ -442,14 +465,22 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 		s.modeSent = sent
 		s.snapshot.AgentModes = contract.Some(withCurrentMode(s.snapshot.AgentModes, h.CurrentModeID))
 		s.modes = modeSeen{named: s.modes.named + 1, now: h.CurrentModeID, updates: s.modes.updates + 1, recorded: h.CurrentModeID}
-		switch taken := s.e.modeAllowed(h.CurrentModeID); {
+		byItself := modeKey == "" && s.phase == phaseReady && s.modeCalls == 0
+		switch {
 		case modeKey != "":
-		case !taken:
-			leave = s.phase == phaseReady && s.modeCalls == 0
-		case s.modeWanted != "":
-			// The agent left the picked mode by itself (an approved plan ends plan mode): an agent
-			// that starts again is put into this mode, not back into the picked one.
-			s.modeWanted = h.CurrentModeID
+		case s.straysLocked(h.CurrentModeID):
+			leave = byItself
+		default:
+			if s.modeWanted != "" {
+				// The agent left the picked mode by itself (an approved plan ends plan mode): an agent
+				// that starts again is put into this mode, not back into the picked one.
+				s.modeWanted = h.CurrentModeID
+			}
+			// That ends a pick of OwnerYesModes too, but for Plan, which the agent enters and leaves by itself, and for a
+			// pick that waits for another agent (modes.md §6.1).
+			if byItself && s.picked != "" && h.CurrentModeID != s.picked && h.CurrentModeID != planMode && !s.waitsLocked() {
+				s.picked, unpicked = "", true
+			}
 		}
 		snapChanged = true
 	case "usage_update":
@@ -511,6 +542,9 @@ func (s *session) update(u contract.AcpSessionUpdate, modeKey string) {
 	}
 	if leave {
 		go s.leaveMode()
+	}
+	if unpicked {
+		go s.giveBack()
 	}
 	if snapChanged && idle {
 		go s.sendState()

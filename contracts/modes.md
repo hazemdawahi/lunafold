@@ -412,20 +412,89 @@ takes a lease the router did not give it. Kind switches follow §5.2 item 7.
   `session.set_mode` (stream.md §5) with an `agentModeId` outside its list: a laptop's `remoteSessionModes` (config.md
   §1), a machine's `DEFAULT_REMOTE_SESSION_MODES`. `DEFAULT_SESSION_MODE` (`default`) is on every list, and a mode of
   `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`: a model or nothing answers a permission
-  question) on none; the router refuses those already (`422 not_allowed`, files-api.md §10.3, §10.9). A refusal is
+  question) on none; two of them are taken with the owner's yes (§6.1). The router refuses the others, and the two
+  without the yes, already (`422 not_allowed`, files-api.md §10.3, §10.9). A refusal is
   `session.create_failed {code: mode_not_allowed}`, and for `session.set_mode` the answer `error mode_not_allowed`
   after a canonical `notice` with title `Mode not changed` (D-143). A session the web starts with no mode starts in
   `DEFAULT_SESSION_MODE`. After every `session/resume`, before any prompt, the device puts the agent into the
-  session's mode; it turns Auto and Bypass permissions off inside the agent, and leaves the options into a mode outside
-  its list out of a question (agents.md §2.4). The web page cannot read a laptop's setting: it offers
-  `DEFAULT_REMOTE_SESSION_MODES`, starting on the mode the owner started his last session in on that browser, at first
-  `DEFAULT_SESSION_MODE`, and shows the device's refusal.
+  session's mode; inside the agent it turns off Auto and Bypass permissions, but for the owner's pick (§6.1), and leaves
+  the options into a mode it does not take out of a question (agents.md §2.4). The web page cannot read a laptop's
+  setting: it offers the modes of §6.1, starting a new session on the owner's default (`newSessionModes`, config.md §6),
+  else on `DEFAULT_SESSION_MODE`, and shows the device's refusal.
 - **Folder trust** (D-344 to D-346, D-348): next to its mode list, every device checks the session's folder on its own
-  disk before it starts an agent, for `session.create` and for a `lease.granted` that continues no cut reply (agents.md
-  §3.9). A folder whose own files can run commands or let the agent act without asking starts only when the `trust` it
-  got covers them, or where the agent itself trusts the folder (on a laptop always; on a machine while the router holds
-  no record). Else the request or session waits as `paused(trust_needed)` for the owner's tap (files-api.md §10.3). A
-  cut reply never waits: it shows one `notice` for what is new.
+  disk before it starts an agent, for `session.create` and for a `lease.granted`, unless that one goes on with a reply
+  that a move cut (agents.md §3.9). A folder whose own files can run commands or let the agent act without asking starts
+  only when the `trust` it got covers them, or where the agent itself trusts the folder (on a laptop always; on a machine
+  while the router holds no record). Else the request or session waits as `paused(trust_needed)` for the owner's tap
+  (files-api.md §10.3). A reply that a move cut never waits: it shows one `notice` for what is new. One that was cut for
+  another agent (`agent_restarted`, §6.1) waits like a prompt at rest, since no agent ran the folder's files as they are
+  now.
+
+### 6.1 The permission modes, and the two that need the owner's yes (D-370, D-374 to D-377)
+
+| Mode of Claude | Name on every screen (`SESSION_MODE_NAMES`) | What a pick on the web needs |
+|---|---|---|
+| `default` | Ask me; every new session's mode until the owner sets another default | nothing |
+| `acceptEdits` | Accept edits | on a laptop a step-up or the owner's yes (auth.md §4.4) |
+| `plan` | Plan | nothing |
+| `auto` | Auto mode: a second model checks each action | the owner's yes (auth.md §4.5) |
+| `bypassPermissions` | Bypass permissions: nothing asks | the owner's yes (auth.md §4.5) |
+
+The last two are `OWNER_YES_MODES`. `dontAsk` is never offered. The few actions that Claude Code asks about in every mode
+reach the owner as any question does: Lunafold answers none. The modes are Claude's: another agent brings its own, and a
+mode never carries over from one agent to another.
+
+- **Only a pick leads into them** (D-374). A **pick** is the owner's choice in the picker (files-api.md §10.9) or in New
+  session (§10.3), where the page names the mode, also when it is his default. A request or a message that names no
+  mode means `default`, never one of these. The router keeps the pick with the session and sends it as
+  `pickedModeId` of `lease.granted` while the session is in that mode, waits for it, or is in `plan`. The pick ends with
+  the next one, when the device refuses it, when a terminal takes the session, when the yes ends, and when the session
+  goes to another mode in any other way (the answer to a question, a mode the agent went to by itself). What a device
+  reports can end a pick, never make one, and a request that a machine answers with a session that ran before, or that
+  another device registered, is refused (stream.md §5).
+- **Plan ends no pick** (D-376), whoever goes there: the agent by itself, or the owner in a session that is in its picked
+  mode. The agent stays open for the pick, and its plan-exit question offers the way back into it. Out of a Plan that the
+  owner picked only his answer or his next pick leads: an agent that goes to the picked mode by itself is put back.
+- **Where a pick goes along** (D-374). The router keeps the kind of device that a pick was made for. After the cloud
+  machine ran the session, a laptop gets a pick that was made for the machine only once the owner moved the session there
+  himself (`POST /v1/sessions/{id}/bring-back`, or laptop mode): the machine's programs could write into the conversation
+  that the laptop goes on with. Else the grant names no pick, and `default` as the wish. So a laptop that goes on by
+  itself with the reply of a machine that went away asks.
+- **What a session shows** while no device runs it: one of these modes only as the owner's pick, and only where that goes
+  along. Without one, as after a terminal that had the session in such a mode closed, `agentModeId` is for viewers the
+  mode in which the next reply from the web runs: `default`, or on the cloud machine `acceptEdits` (agents.md §2.4).
+  `lease.granted` names the mode the router saw last. While a device runs the session for the web, only the modes that
+  its runner reports count, not a record of the transcript, which the agent can write.
+- **Each device decides.** It takes one of these modes, from `session.create`, `session.set_mode` or `pickedModeId`,
+  only while the yes that it checked itself covers the mode for that agent (auth.md §4.5), and on a laptop with a
+  `remoteSessionModes` of its own only when that list names the mode (config.md §1). After a resume the pick comes
+  first; without one, a mode that the agent, a transcript or the router's snapshot names is taken only when it needs no
+  yes (agents.md §2.4).
+- **An agent is opened for one pick** (D-375). The start of an agent (`_meta`, agents.md §2.4) turns off both modes, or
+  all but the owner's pick, for the life of that process: in the order of `OWNER_YES_MODES` an agent opened for one mode
+  serves the ones before it too. When the owner picks a mode that the running agent was not opened for, the device
+  answers `session.set_mode` with `invalid_state`, so that the router keeps the wish, and gives the session back: at
+  once when it is idle; during a reply at the agent's next permission question, which is not shown (one that is open is
+  cancelled), with the reply cut and continued (`agent_restarted`); else when the reply ends. An elicitation is never
+  cut. The next grant names the pick, and its agent is opened for it, once the folder's files are trusted (§6). A
+  session in which no prompt ran yet has no transcript to resume from, so it keeps its agent as during a reply. A pick
+  of a mode that the agent does serve takes effect at once, also during a reply; only a pick of one of the two at an
+  open permission question, as after Plan, cuts the reply there all the same, since no change of the mode answers that
+  question. When the agent is open for more than the new mode, the device gives the session back once the reply ended.
+- **When the yes ends**, or a laptop's own list stops naming the picked mode, a device puts every session with that pick
+  into `default` at once, during a reply too, records it as a mode it set, and gives the session back when the reply
+  ended; an agent that does not go is stopped with its reply. When the yes ends the router keeps `default` as the wish
+  for every session that had a pick (files-api.md §10.9), for one that a device runs from its next lease on, and starts
+  a request that waits for a device in `default`.
+- **Terminals** keep their own mode. The command that starts Claude again in a wrapped terminal (handoff.md §5) names the
+  mode, since nobody types it (`TUIResumeArgv`, agents.md §2.4): the one that this device's own hooks saw in a terminal
+  last, never Bypass permissions, and never Auto mode on the word of a transcript, which the router can write.
+- **Older parts.** The router gives these modes only to a device that announces the capability `owner_yes` (stream.md
+  §5): it refuses a pick for another one (`device_outdated`, files-api.md §10.3, §10.9) and grants it such a session
+  with no pick and `default` as the wish. A laptop that does not know `owner` takes only the modes of its own list, by
+  default neither of these; a machine of version 0.1.3 or older takes any mode that the router names, so it must be
+  updated. A router that does not know them
+  sends no `owner`, so a device takes neither. A page that does not know them offers the other three.
 
 ## 7. Prompt queue
 

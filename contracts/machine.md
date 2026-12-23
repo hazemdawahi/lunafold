@@ -110,7 +110,7 @@ integration: docs/integration/decisions-machine.md.
 | Path | Owner, mode | Content |
 |---|---|---|
 | `/data/` | root 0755 | |
-| `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json`, `agent-sign-in.json` (0600: when an agent last signed in here, `{"<agent>": <ms>}`, agents.md §3.10); for big files `data/`, `data.db` and the socket `data.sock` of the data pipe (data.md §5.1, §6.3; not switched on) |
+| `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json`, `agent-sign-in.json` (0600: when an agent last signed in here, `{"<agent>": <ms>}`, agents.md §3.10), `owner.json` (0600: the owner's passkeys and yes, auth.md §4.5; one that is not root's is never read); for big files `data/`, `data.db` and the socket `data.sock` of the data pipe (data.md §5.1, §6.3; not switched on) |
 | `/data/cache/` | root 0700 | `npm/claude-code/`, `npm/acp/` root's npm caches of the agent software installs, emptied after each install that succeeded (§1.7) |
 | `/data/claude/` | root 0755 | `<version>/`: Claude Code, the pinned version and laptop versions (§1.7; the newest `claudeVersionsKept`, the laptop's and the pinned one kept); `.lock`; readable and executable by `luna` |
 | `/data/acp/` | root 0755 | `<claudeAgentAcpVersion>/`: the ACP adapter (§1.7); `.lock`; readable by `luna` |
@@ -133,6 +133,9 @@ integration: docs/integration/decisions-machine.md.
   `/data/state/welcome.json`, so the first `hello` already carries the right profile (IM-11); a `welcome` whose
   `laptopPaths` differ makes the runner reconnect with the new profile. After set-up, space folders that move take
   file sync and the sessions in them along (stream.md §4.1, D-337).
+- A space's folder is always directly below `/work`, or the laptop's path in `mirror`: its `davName` when that is one safe
+  path element, else its `spaceId`. A space for which neither is one (empty, `.`, `..`, or with `/`, `\` or NUL in it) is
+  left out, with a log line: both names come from the router, and the runner writes there as root.
 - Mirror works per path: only laptop paths under `/Users/` are recreated. Any other path (a space on `/Volumes/…`, a
   HOME elsewhere) gets its rewrite location instead, and the runner reports warning `mirror_unavailable` naming it.
 - **A home that holds a login stays the home** (D-356). A login is a file in the agents' home, and the home can move
@@ -196,6 +199,10 @@ integration: docs/integration/decisions-machine.md.
   as soon as the old token is revoked (recovery revokes every device token, auth.md §6).
 - The runner rotates a token that came from the environment or an enrollment once after it connects and keeps the new
   one only in `/data/state/device-token` (auth.md §11).
+- `owner.json` holds the SHA-256 of `<LUNAFOLD_MACHINE_TOKEN>\n<LUNAFOLD_ENROLL_CODE>` (an unset one empty) of the start
+  that made it. A start with other values deletes the file, so the machine trusts the owner's passkeys afresh (auth.md
+  §4.5, D-372); one with neither value set changes nothing. The router can refuse a token, but it cannot change an own
+  machine's environment. On Fly it can: its deploy token changes the machine itself.
 - After reading them, the runner removes `LUNAFOLD_MACHINE_TOKEN` and `LUNAFOLD_ENROLL_CODE` from its own environment;
   it passes agents only what agents.md §2.2 allows and never logs a secret. Invalid values make `lunafold runner` exit
   non-zero before it connects.

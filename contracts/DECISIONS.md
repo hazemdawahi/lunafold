@@ -1169,7 +1169,9 @@ could be picked only when a session was created. The web page of round 1 has a m
   Cost: one more message, one more capability and two optional summary fields; a pick made while no device holds the
   session shows as wanted, not as the mode, until the next prompt. Source: files-api.md §10.9; stream.md §5, §7.1,
   §8.4; modes.md §6, §7; auth.md §4.4, §12; agents.md §2.4. **Superseded in part by D-342 and D-343:** a machine checks
-  its own list too, and every device puts a resumed session into a mode of its list.
+  its own list too, and every device puts a resumed session into a mode of its list; and by D-375 and D-378: a mode the
+  agent was not opened for waits for the next grant, the owner's yes takes the place of the step-up of point 5, which
+  `POST /v1/sessions` asks for too, and a mode that a session replied in on the machine follows it to a laptop no more.
 - **D-144 Dropped live events are counted on both sides.** A `session.ephemeral` frame is dropped without an answer
   by the device (socket not welcomed, lease suspended or fenced, buffer full, too large, send failed) and by the
   router (another epoch, another holder or instance, an unknown session, a bad frame). Each side now counts the drops
@@ -1671,7 +1673,8 @@ rule: smart and silent. Lunafold never answers a permission question for the own
   `bypassPermissions`. Cost: one more `session/set_mode` per new session. **Deviation:** stream.md §5 "null = the
   agent's default". Source: stream.md §5; files-api.md §10.3; agents.md §2.4, §3.2; adapter `session-mode.js` (start
   mode), `acp-agent.js` (`permissions.defaultMode`); router/src/control/routes-sessions.ts;
-  router/web/src/ui/sessions/NewSessionSheet.tsx.
+  router/web/src/ui/sessions/NewSessionSheet.tsx. **Superseded in part by D-377:** the sheet starts on the default the
+  owner set, in every browser.
 - **D-342 Every device checks its list, a machine too, and no list holds a mode in which a model or nothing
   answers.** From D-486 (design 5.3 points 4, 5 and 10). A machine's list is `DEFAULT_REMOTE_SESSION_MODES`;
   `default` is on every list; `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`) are on none: the
@@ -1688,7 +1691,8 @@ rule: smart and silent. Lunafold never answers a permission question for the own
   the device, only for the sessions the owner picked it for. **Deviation:** modes.md §6 "The
   machine has no such list"; supersedes D-143 in part (its point 3: a laptop's list only). Source: modes.md §6;
   config.md §1; files-api.md §10.3, §10.9; agents.md §2.4; adapter `permissions/options/tools.js` and
-  `permissions/effects.js`; app/internal/runtime/engine/handlers.go, turns.go `offered`.
+  `permissions/effects.js`; app/internal/runtime/engine/handlers.go, turns.go `offered`. **Superseded in part by D-370
+  and D-374:** Auto mode and Bypass permissions are taken for a session the owner picked them for, once he gave his yes.
 - **D-343 After every resume the device puts the session into its mode before any prompt.** From D-486 (design 5.3
   point 3). After `session/resume` (a grant, a handoff, an agent started again after a crash) the wanted mode is the
   lease's pick; else the mode the agent reports, when the device takes it; else the mode the router knew, when this
@@ -1705,7 +1709,9 @@ rule: smart and silent. Lunafold never answers a permission question for the own
   passkey there. Cost: one `session/set_mode` on such a resume, and a session whose mode cannot be set does not
   start. **Deviation:** D-143 point 5, "not for the mode a session resumes or starts in by itself", for the modes
   outside a device's list. Source: agents.md §2.4, §3.2; stream.md §8.4; adapter `session-mode.js` (resume mode);
-  permission-modes.md; app/internal/runtime/engine/mode.go `ensureMode`, `fallbackMode`.
+  permission-modes.md; app/internal/runtime/engine/mode.go `ensureMode`, `fallbackMode`. **Superseded in part by D-374
+  and D-376:** the owner's pick of Auto mode or Bypass permissions, which the grant names, comes first, and a terminal
+  opens in Auto again on the word of this device's own hooks, not of the transcript.
 - **D-344 A folder's own commands wait for one passkey tap before the first web session there.** From D-487 (design
   5.4 points 1 and 4). Before an agent starts, the device lists, by group, name and digest, what the session folder's
   own files can make Claude run, or do without asking, in an SDK session: the hooks, `env` keys, helper commands and
@@ -1741,6 +1747,8 @@ rule: smart and silent. Lunafold never answers a permission question for the own
   Claude trusts, a pulled hook runs from the phone as it would in the terminal, and its list covers a machine too; a
   reply that moves runs a changed hook with one line. **Deviation:** design 5.4 point 3 asks again on every changed
   hash; here not on a laptop that Claude trusts, nor for a removal. Source: agents.md §3.9 items 3 to 5; files-api.md §10.3; stream.md §6, §8.4; router/web/src/state/trustCard.ts.
+  **Superseded in part by D-375 and D-379:** a reply that was cut for another agent, not by a move, waits; and a session
+  in Auto mode asks for the folder's instruction files too.
 - **D-346 The device enforces folder trust; the router checks the passkey.** From D-487 point 1 and auth.md §4.4. The
   device computes the list on its own disk, the files that run, and on a laptop reads Claude's own trust from a file
   the router never writes there. The router alone verifies the step-up, as for every step-up today. A router someone
@@ -1763,7 +1771,8 @@ rule: smart and silent. Lunafold never answers a permission question for the own
   commands that are not read-only ask the owner; the adapter still names Auto among its modes, and the page offers only
   its own list. Auto and Bypass permissions by choice leave the keys out for the sessions the owner picked them for.
   Source: permission-modes.md; sub-agents.md; the Agent SDK's permissions page; adapter `acp-agent.js` (`settings`,
-  `allowDangerouslySkipPermissions`); app/internal/agents/claude/adapter.go `sessionMeta`.
+  `allowDangerouslySkipPermissions`); app/internal/agents/claude/adapter.go `sessionMeta`. **Superseded in part by
+  D-375:** an agent is opened for the owner's pick.
 - **D-348 A prompt to a session at rest waits for trust as a new session does.** From D-487 (design 5.4 points 1 and
   3). A `lease.granted` whose continuation is not needed passes the gate of D-344 before its agent starts: a folder that
   lists something nobody trusted makes the device send `session.trust_needed` and release; the session waits as
@@ -1775,7 +1784,9 @@ rule: smart and silent. Lunafold never answers a permission question for the own
   runs count at its next start. **Deviation:** design 5.4 point 3 "A handoff never asks", for a grant that continues no
   reply. Source: Claude Code settings.md (a running session takes edited settings); stream.md §5; modes.md §3.2, §4;
   handoff.md §2.2 A5; app/internal/runtime/engine/handoff.go `acquire`; router/src/control/sessions/device.ts
-  `onTrustNeeded`.
+  `onTrustNeeded`. **Widened by D-375:** a reply that was cut for another agent (`agent_restarted`), as by the owner's
+  pick at a question, passes the gate too. What the reply itself brought, as by an allowed `git checkout`, ran in no
+  agent yet.
 - **D-349 What a machine lists never counts on a laptop, and a digest names its folder.** From D-487 point 3. The
   router keeps the records per kind of device that made the list, and takes a list only from the tap, from the
   registration of the request that the device holds, and from a laptop whose agent trusts the folder. A laptop gets
@@ -1793,7 +1804,11 @@ rule: smart and silent. Lunafold never answers a permission question for the own
   prompt can move. Why: the adapter runs those itself, installs what they name and loads it into the session, and a
   plugin's hooks run without a question: an unlocked phone was enough to run code. Cost: the passkey also for `/plugin
   list`; the router alone checks it, as every step-up. Source: adapter `plugin-command.js`, `adapter-command.js`;
-  files-api.md §10.6; auth.md §4.4; router/src/control/routes-sessions.ts `guardPlugins`.
+  files-api.md §10.6; auth.md §4.4; router/src/control/routes-sessions.ts `guardSetup`. **Widened (2026-12-21):** also
+  `/config`, `/settings`, `/auto-mode-setup` and `/import`, in any text block of the prompt, since the adapter reads a
+  command in the last one. Claude Code runs them with no question, and they change what later runs unasked: the mode of
+  the owner's next terminals, the rules of Auto mode's second model, MCP servers taken over from another tool. Source:
+  Claude Code commands.md, auto-mode-config.md.
 
 ## 38. Hub cleanup of released pieces (2026-12-20)
 
@@ -2223,6 +2238,158 @@ Objects and on the limits of Workers, ACP's pages, and Claude Code's hooks page
 To be tried on real devices: the tap and the clearing of shown notifications on an iPhone, and pushes to a browser that
 is closed on a computer. With the real Claude Code: whether its own dialog stays usable while a hook waits for the phone
 (§9, question 4), and how late its notification about a prompt can come.
+
+## 41. Five permission modes and the owner's yes (2026-12-21)
+
+Inputs: WebAuthn Level 3 (https://www.w3.org/TR/webauthn-3/), Claude Code's pages (permission-modes.md, sessions.md,
+hooks.md, sub-agents.md, auto-mode-config.md, commands.md, memory.md), fetched 2026-12-21, and a reading of the pinned
+adapter (claude-agent-acp 0.118.1), whose code was read, not run with a real `claude`. Three reviews of the first
+version (a router in other hands, a stolen page or a hostile repository, the owner at his phone) changed D-372 to D-379.
+The rule behind all of it: the owner says yes once with his passkey, and nobody else can say it for him, the router
+included.
+
+- **D-370 The picker has five modes; two of them need the owner's yes.** Ask me (`default`, a new install's default),
+  Accept edits (`acceptEdits`), Plan (`plan`), Auto mode (`auto`: a second model checks each action) and Bypass
+  permissions (`bypassPermissions`: nothing asks, but for the few actions that Claude Code asks about in every mode).
+  `OWNER_YES_MODES` = `auto`, `bypassPermissions`: they stay in `NEVER_REMOTE_SESSION_MODES` and are taken only with one
+  passkey assertion of the owner, given once, for both modes and every device. `dontAsk` is never offered: it refuses
+  in silence what it would have to ask. The names are one table, `SESSION_MODE_NAMES`, and the screens never say "Auto"
+  alone, which is also a deployment mode. The modes are Claude's; another agent brings its own, and a mode never
+  carries over. Why: people who let Claude work alone in a terminal want the same from the phone. Cost: once the yes is
+  given, one tap on an unlocked phone starts work that nothing checks. Source: permission-modes.md; modes.md §6.1.
+- **D-371 The passkey signs a statement that says what it allows.** The WebAuthn challenge is the SHA-256 of a short
+  JSON text: its kind and version, the deployment, the passkey, the modes by agent, a time and 32 random bytes. The
+  assertion signs `authenticatorData` and the hash of `clientDataJSON`, which holds the challenge, so it covers every
+  field. The text has one written form, and a reader refuses any other, since JSON readers differ on repeated keys and
+  Go matches keys in any case. Why each field: the kind and version keep a sign-in, a step-up or a later kind of
+  statement from counting as this yes; the deployment and the passkey bind it to one router and one key; the modes by
+  agent keep it from opening another agent, or a mode the card did not name; the time ends old yeses (D-373); the random
+  bytes keep a signature from being made ahead of time. Not taken: a random challenge as in every sign-in, with the
+  router's word for what it meant. Cost: a text format to keep stable. Source: WebAuthn §5.8.1, §6.3.3, §13.4.3 (random
+  challenges); auth.md §4.5; contracts/ts `ownerYesStatement`; app/internal/contract/auth.go.
+- **D-372 Every device checks the yes itself, with the keys of its first contact.** The router sends the passkeys' public
+  keys and the assertion. A device keeps the keys of the first message that names one. It never takes another key from
+  the router, drops one the router no longer lists, and forgets the record only through an act on the device itself: a
+  token set by hand, or a machine started with another token or enrollment code, as a recovery does. It checks form,
+  deployment, host, user verification, signature and time with Go's standard library. Two locks beside it: a machine
+  puts a space only directly below `/work`, so that the router cannot name the state folder as a space and put a record
+  of its own there, and a record that another user owns is none. A recovery makes every device trust afresh, so setup
+  first deploys the router of its own package, the version that is there too, and stops when it cannot: whoever took
+  the router over may have changed its code. A device that refuses a yes, since it does not know the passkey, names both
+  reasons, a new phone and a router in other hands, and what a recovery costs; the router keeps which devices refused,
+  so that the page does not call the modes on there, and warns before the oldest passkey is deleted while no yes stands.
+  Why: a router that vouches for the yes, or for the key at the time of the yes, can make both up. Not taken: a yes on
+  each device (a touch per device), a key in each browser that signs every pick (the router serves the page that would
+  use it), and an old passkey that vouches for a new one (one more touch at every new passkey; the statement's kind
+  leaves room for it). Cost: a passkey that was added after a device joined cannot give the yes there, so the router asks
+  for the oldest one, and with the first ones gone and no yes given only `npx lunafold init --recover` helps, which signs
+  out every machine and browser; the first contact trusts the router of that moment; a recovery takes one deploy more,
+  and on another computer it asks for the router's address (its Worker says which bucket it has, D-353). Source: auth.md
+  §4.5, §6; machine.md §1.3, §1.4; config.md §1, §2; setup/src/steps/deploy.ts; app/internal/runtime/owner/owner.go.
+- **D-373 The yes travels with every `welcome` and ends with one tap.** `owner` is an optional field of `welcome` and
+  `settings.changed`, so a device that was offline or joins later has the yes before any session, with no message of its
+  own. `DELETE /v1/owner-yes` needs no passkey, since it only takes away. A device remembers the time of the yes that
+  ended and never takes that one or an older one again, so a router that kept a copy cannot bring it back. While no yes
+  stands the router also says up to when none counts (`endedAt`, optional): the newest one that ended, and every time
+  before a ceremony that can still be open. So a device that slept from a yes to its end, one that joins later and one
+  that a recovery made forget its record take no copy either; a router that lies there can only make a device refuse
+  more. A date more than `ownerYesAheadMaxMs` (a day) ahead of the device's own clock counts as none: one touch at a
+  router in other hands could else sign a yes that outlasts every take-back. No yes counts on a device that cannot write
+  its record. Deleting the passkey that gave the yes does not end it: a new phone would otherwise cost the owner a
+  recovery. A recovery ends it, and so does the delete of its passkey during a recovery: whoever has that passkey could
+  give a new yes until then. Giving it raises no `security_event`: the settings show it with its date. Cost: a device
+  that is offline at the take-back learns it at its next contact; one whose clock is more than a day behind takes no yes
+  until it is right; a take-back that was never written is lost when the device starts again before the honest router
+  reaches it. Source: auth.md §4.5; stream.md §5; files-api.md §15; config.md §9.
+- **D-374 Auto mode and Bypass permissions come only from the owner's pick.** The router stores a pick only from its two
+  routes for the owner and names it in the grant (`pickedModeId`); a device takes it only when its own check of the yes
+  covers it. What an agent, a transcript, a settings file, a hook or another device reports never leads into them, and
+  can only end a pick. A missing mode means `default` everywhere. A machine that answers the owner's request with a
+  session that ran before, or with another device's, is refused: the request's mode would go to it. A pick that was made
+  for the cloud machine goes along to a laptop only when the owner moves the session there himself, by "Switch to laptop"
+  or laptop mode: when a machine goes away in the middle of a reply the laptop goes on with it by itself, on a
+  conversation that the machine's programs could write into, so there it asks. While no device runs a session it shows
+  one of these modes only where the next reply runs in it, so gold on the screen means that nothing asks, and one tap
+  picks the mode again. A laptop whose `remoteSessionModes` is set takes the two only when that list names them; the
+  daemon reads the list again at every prompt. Nobody has to set it, and it stays since it is the owner's one switch that
+  does not go through the router. Why: a machine someone took over could report `bypassPermissions` for a session that
+  then moves to the laptop, and a repository can name the mode in its settings. Cost: a session that ran in one of them
+  in a terminal comes back on the phone in a mode that asks, as D-343 has it, and one that a machine left behind asks on
+  the laptop until the next tap. Source: modes.md §6.1; agents.md §2.4; config.md §1; stream.md §5, §7.1;
+  router/src/control/sessions/sessions.ts `carryModes`.
+- **D-375 An agent is opened for one pick, for its whole life.** Its `_meta` turns off what D-347 turns off, but for the
+  pick; Bypass permissions has Auto mode on too, Auto mode has Bypass off. A pick that the running agent was not opened
+  for goes the way of a wish (D-143): the device answers `invalid_state` and gives the session back, at once when idle,
+  in a reply at the agent's next permission question or at its end, and the next grant starts an agent for it. A pick
+  down takes effect at once, and that agent is replaced when its reply ends. A pick back up at an open question cuts the
+  reply too, although the agent serves it: a change of the mode leaves that question open, and one tap has to do on
+  every road. An agent that refuses its pick when it starts (a settings file or a policy can turn the mode off) goes on
+  as without one: `resume_failed` would come back at every Retry. The next agent starts on the folder's files as they
+  are then, so also a reply that was cut for it waits for folder trust (D-348). Why: Claude Code enters Bypass only in a
+  session that was started with it available, and an agent that always had it could go there for a transcript's last
+  mode, a hook's answer or a subagent file, unasked. For the same reason an agent for Auto mode is not opened for Bypass
+  too, although one yes covers both. Holders give idle sessions back after `leaseIdleReleaseMs` anyway, so most picks
+  find no agent to replace. Not taken: a second `session/resume` on the live adapter with another `_meta`, which its
+  code allows and nobody has run. Cost: a pick in the middle of a reply cuts it at a question and goes on a few seconds
+  later; the chat shows the change of the mode and no move, and the agent reads that it was restarted; after a pick
+  down, or when the yes ends, the old agent can still start a subagent whose file names the mode until its reply ends.
+  Source: permission-modes.md; hooks.md (`setMode`); sub-agents.md; adapter `v1/acp-agent.js` (`allowBypass`),
+  `v1/session-fingerprint.js`; modes.md §6.1.
+- **D-376 A question leads only back into the pick, Plan ends no pick, and terminals keep their own mode.** The plan-exit
+  question stays as D-342 left it, also once the yes stands: "Yes", "Yes, and accept edits", "No". Only in a session the
+  owner picked for one of the modes does the agent's own option back into it stay, also when he put the session into Plan
+  himself: a plan for one task, then on as before, with no other agent and no cut reply. Out of his Plan only his answer
+  or his next pick leads, never the agent's own word. The agent gets an answer that the device built from the option it
+  checked, and only one that the question offered: two JSON readers can take different values from one text. Why: a tap
+  on a plan is about the plan, and the picker is one tap away. A terminal that takes a session ends its pick. When
+  Lunafold starts Claude again in a wrapped terminal it names the mode, the one that this device's own hooks saw there
+  last: without one Claude resumes in the mode of the transcript's last prompt, and the router can write the
+  transcript. It never starts one in Bypass permissions. Cost: approving a plan and going to Bypass for the first time
+  are two taps; a terminal that comes back after the daemon started again, or from Bypass permissions, is in the mode
+  that asks until shift+tab. Source: sessions.md (permission mode on resume); hooks.md (`permission_mode`); agents.md
+  §2.4; adapter `permissions/options/tools.js`.
+- **D-377 The owner's default for new sessions only fills in the form.** The setting `newSessionModes` names a mode by
+  agent; the page starts New session on it in every browser and sends the mode by name. The router never fills it in
+  for a request that names none, which stays `default` (D-341), so an old page or a script never starts Bypass by
+  leaving a field out. Changing it alone raises no warning, and needs no step-up for a mode in which the agent asks
+  first or once the yes stands; a mode that approves by itself asks before that what a laptop asks for it, since it
+  lasts longer than the page that set it. A mode that needs the yes is refused while none stands, and removed when the
+  yes ends. It replaces the browser's memory of the last mode. Cost: the last mode is no longer kept by itself, and
+  Accept edits as the default asks for the passkey before the yes, where only a server may run the sessions too. Source:
+  config.md §6; files-api.md §10.3, §14; auth.md §4.4.
+- **D-378 The yes covers Accept edits and an Allow on a laptop too, and a new session asks what a change asks.** With
+  the yes neither needs the step-up of the last `stepUpApproveMaxAgeMs`; without it both do, and `POST /v1/sessions` now
+  asks for it as the change of a mode does, when a laptop would run the session, or may be the first to since no device
+  can run it now: else the session would start in Ask me without a word once the laptop wakes. Why: who allowed that
+  nothing asks has allowed the smaller thing, and a session that starts in Accept edits on a laptop is the same standing
+  allow as a change to it; D-143 named that gap, and the way around by a server: a session that replied in such a mode
+  there goes on on a laptop in the mode that asks, unless it left a laptop in the mode, a request for it passed the
+  laptop's check, or the yes stands. When the yes ends, so does what only the yes let through and still waits. Folder
+  trust, prompts that change plugins or Claude's settings, settings, deletes, protected files and passkeys keep their
+  step-up. The laptop takes the router's word for these two, as before. Cost: an older page gets `403 step_up_required`
+  on such a create, which it answers with the passkey; without the yes, a session that a server runs in Accept edits
+  asks once it is on the laptop. Source: auth.md §4.4; files-api.md §10.3, §10.8, §10.9.
+- **D-379 What older parts do, and what this does not stop.** Every field is optional: an older router sends no `owner`
+  and so opens nothing, and an older page offers three modes. An older laptop takes only what its own list names, by
+  default neither mode. A machine of version 0.1.3 or older takes any mode that the router names, with no check, so the
+  router gives the two modes only to a device that says it checks the yes (`owner_yes`), and names the update that
+  another one needs. In Auto mode a second model reads the folder's `CLAUDE.md` as the owner's word, and Claude Code's
+  own terminal asks for the folder first: so before the first session in Auto mode in a folder that Claude does not
+  trust, the folder's instruction files are on the card too (D-344), once per repository. Not stopped: (a) the router
+  serves the page, and the system's passkey prompt shows the site, not the statement, so a router someone took over can
+  turn the owner's next touch there into the yes; (b) while the yes stands, such a router can pick these modes for any
+  session, on every device whose own list does not leave them out, and a signed-in page without the passkey can too, and
+  can make one the default, which lasts after that page is signed out; (c) with or without the yes, it can send prompts,
+  answer questions, also with an answer that keeps an allow rule, since a device takes its word for a step-up, and
+  change the files that sync (D-346); (d) a pick that the owner made for a laptop, or moved there himself, stays on it
+  with what a machine wrote into the conversation meanwhile; (e) on Fly the router's deploy token can change the machine
+  itself. By (c) such a router can also get one command run on a laptop, and that can write the laptop's `owner.json`, a
+  file of the same user; on a machine the record is root's, and the agent is not. Why it is worth it: a router that is
+  taken over while no yes stands gets no more than it had: no message of it puts a laptop, or an own machine that knew
+  it before, into Bypass, as long as the owner keeps his passkey away from its page, and that costs one small record on
+  each device. Later: a check on the device for an Allow and Accept edits, and a passkey that vouches for a newer one.
+  Source: WebAuthn §13.4.8 (code on the site's origin can void its guarantees); auto-mode-config.md; memory.md; auth.md
+  §4.5; agents.md §3.9.
 
 ## 43. Claude's setup with several computers (2026-12-21)
 

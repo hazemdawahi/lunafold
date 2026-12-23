@@ -1,7 +1,7 @@
 import type { DeploymentStatus, Device, MachineStatus } from "../../src/contract.ts";
-import { requireStepUp } from "./auth.ts";
+import { requireApproveStepUp, requireStepUp } from "./auth.ts";
 import { later } from "./clock.ts";
-import { sessionCounts } from "./sessions.ts";
+import { asksFirst, endYes, modeAllowed, sessionCounts } from "./sessions.ts";
 import type { State, WebSessionRec } from "./state.ts";
 import { fail, noContent, ok, type ApiReq, type Out } from "./util.ts";
 import type { Viewers } from "./viewer.ts";
@@ -117,14 +117,26 @@ export function statusRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, vie
     case "GET /v1/settings":
       return ok(st.status.settings);
     case "PATCH /v1/settings": {
-      requireStepUp(ws);
-      const cur = st.status.settings as unknown as Record<string, unknown>;
-      for (const [k, v] of Object.entries(body)) if (!settingAllowed(k, v)) fail(422, "invalid_request", { field: k });
-      confirmHistoryLoss(st, r, body.historyRetentionDays);
-      Object.assign(cur, body);
+      const { newSessionModes, ...rest } = body as { newSessionModes?: Record<string, string> };
+      // D-377: the mode new sessions start in, sent alone, needs no step-up while the agent asks first in it or the owner's
+      // yes stands; one the yes does not cover is refused.
+      const alone = Object.keys(rest).length === 0 && newSessionModes !== undefined;
+      if (!alone) requireStepUp(ws);
+      for (const [k, v] of Object.entries(rest)) if (!settingAllowed(k, v)) fail(422, "invalid_request", { field: k });
+      if (Object.values(newSessionModes ?? {}).some((mode) => !modeAllowed(st, mode))) fail(422, "invalid_request", { field: "newSessionModes", reason: "not_allowed" });
+      if (alone && !st.status.ownerYes && !Object.values(newSessionModes).every(asksFirst)) requireApproveStepUp(ws);
+      confirmHistoryLoss(st, r, (rest as Record<string, unknown>).historyRetentionDays);
+      Object.assign(st.status.settings, rest);
+      if (newSessionModes) {
+        const next = Object.entries({ ...st.status.settings.newSessionModes, ...newSessionModes }).filter(([, mode]) => mode !== "default");
+        st.status.settings.newSessionModes = next.length ? Object.fromEntries(next) : undefined;
+      }
       push(st, viewers);
       return ok(st.status.settings);
     }
+    case "DELETE /v1/owner-yes":
+      endYes(st, viewers);
+      return noContent();
     case "GET /v1/machine":
       return ok(m);
     case "GET /v1/machine/sizes":

@@ -55,7 +55,9 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude โ
     const laptopId = s.boot.laptop.device.deviceId;
     const machineId = s.machine.device.deviceId;
     const wrapperLog = join(s.logsDir, "wrapper.log");
-    const tuiStarts = (id: string) => stubs.calls().filter((c) => c.tool === "claude" && (c.args === `--resume ${id}` || c.args === `-r ${id}`));
+    /** The terminal's `claude`, started again by its wrapper: nobody types it, so it names the mode (agents.md ยง2.4). */
+    const again = (id: string) => `--permission-mode default -r ${id}`;
+    const tuiStarts = (id: string) => stubs.calls().filter((c) => c.tool === "claude" && (c.args === `--resume ${id}` || c.args === again(id)));
     const logText = (log: string) => (existsSync(log) ? readFileSync(log, "utf8") : "");
     const tuisReady = (log = wrapperLog) => logText(log).split(TUI_READY).length - 1;
     /** agents.md ยง4.4: the line a return prints in the terminal; the stale text would tell the user to exit. */
@@ -209,7 +211,7 @@ describe.skipIf(gate.binaries === null)("terminal round trip: lunafold claude โ
           const res = await phone.switchToLaptop(sessionId, "turn_end");
           expect(res.status, "Switch to laptop is accepted").toBe(202);
           await waitFor("the wrapper restarted claude -r <id>", () => (tuiStarts(sessionId).length > round ? true : undefined), { timeoutMs: HANDOFF_MS });
-          expect(tuiStarts(sessionId).map((c) => c.args)).toEqual([`--resume ${sessionId}`, ...Array.from({ length: round }, () => `-r ${sessionId}`)]);
+          expect(tuiStarts(sessionId).map((c) => c.args)).toEqual([`--resume ${sessionId}`, ...Array.from({ length: round }, () => again(sessionId))]);
           expect(wrapper.running, "the same wrapper (terminal) is still running").toBe(true);
           await waitFor("the laptop holds the session as tui again", async (seen) => (tuisReady() === round + 1 && (await heldInTerminal(sessionId, seen)) ? true : undefined), {
             timeoutMs: 30_000,

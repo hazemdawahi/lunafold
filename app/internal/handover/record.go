@@ -172,8 +172,12 @@ func (r *record) message(kind entryKind, name, key, text string) {
 
 // prompt adds a message of the user. A prompt that Lunafold wrote is one line of Lunafold's own instead.
 func (r *record) prompt(key, text string) {
-	if strings.HasPrefix(text, continuationStart) {
+	switch {
+	case strings.HasPrefix(text, continuationStart):
 		r.add(&entry{kind: moved, text: "(Here Lunafold moved the session to another device, in the middle of a reply.)"})
+		return
+	case strings.HasPrefix(text, restartStart):
+		r.add(&entry{kind: moved, text: "(Here Lunafold restarted the agent, in the middle of a reply.)"})
 		return
 	}
 	if strings.HasPrefix(text, handoverStart) {

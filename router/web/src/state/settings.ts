@@ -1,9 +1,10 @@
 import { D, type PathMode, type Settings, type SettingsPatch } from "../contract.ts";
 
 // Owner-editable deployment settings (config.md §6, files-api.md §14). `mode` has its own route, `machineSize` changes
-// through resize and `machineRegion` is informational, so the form edits the rest.
+// through resize, `machineRegion` is informational and `newSessionModes` is saved by itself (D-377), so the form edits
+// the rest.
 
-export type NumberKey = Exclude<keyof SettingsPatch, "pathMode" | "machineRegion">;
+export type NumberKey = Exclude<keyof SettingsPatch, "pathMode" | "machineRegion" | "newSessionModes">;
 
 export interface NumberField {
   key: NumberKey;

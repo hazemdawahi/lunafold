@@ -1,15 +1,16 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
+import { OWNER_YES_MODES } from "../../src/contract.ts";
 import { authRoutes, COOKIE, createWebSession, reqSession } from "./auth.ts";
 import { stopTimers } from "./clock.ts";
 import { seedDemo } from "./demo.ts";
 import { filesRoutes, remoteWrite } from "./files.ts";
 import { emitEvent, forgetSession, sessionChanged, sessionsRoutes, setFolderCommands } from "./sessions.ts";
 import { pushRoutes } from "./push.ts";
-import { createState, type Failure, type State } from "./state.ts";
+import { createState, TEST_CREDENTIAL_ID, type Failure, type State } from "./state.ts";
 import { statusRoutes } from "./status.ts";
-import { errorBody, HttpError, readBody, send, type ApiReq, type Out } from "./util.ts";
+import { errorBody, HttpError, readBody, send, ulid, type ApiReq, type Out } from "./util.ts";
 import { Viewers } from "./viewer.ts";
 
 // The mock router the Playwright tests run against: the built page from dist/ with its _headers, the /v1 API and the
@@ -117,7 +118,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     if (!ws && !PUBLIC.has(`${method} ${r.path}`)) throw new HttpError(401, "unauthorized");
     if (ws) ws.lastUsedAt = Date.now();
     const out: Out | null =
-      authRoutes(state, r, ws, (id) => viewers.closeSession(id)) ??
+      authRoutes(state, r, ws, viewers) ??
       filesRoutes(state, r, ws, viewers) ??
       sessionsRoutes(state, r, ws, viewers) ??
       statusRoutes(state, r, ws, viewers) ??
@@ -152,12 +153,21 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       state = createState({ fresh: body.fresh === true });
       return reply(null);
     case "/__mock/login": {
-      const passkey = state.passkeys[0];
+      const passkey = state.passkeys.find((p) => p.credentialId === TEST_CREDENTIAL_ID) ?? state.passkeys[0];
       if (!passkey) return send(res, { status: 409, body: { error: "no passkey" } }, {});
       const { ws } = createWebSession(state, passkey.passkeyId, String(req.headers["user-agent"] ?? "e2e"));
       if (body.stepUp === true) ws.stepUpAt = Date.now();
       return reply({ name: COOKIE, value: ws.secret, webSessionId: ws.webSessionId });
     }
+    case "/__mock/owner-yes":
+      // The owner's yes, as if he had given it before the test (auth.md §4.5), and a kind of device that refused it since.
+      state.status.ownerYes = { at: Date.now(), modes: { claude: [...OWNER_YES_MODES] }, ...(body.refusedBy ? { refusedBy: state.devices.filter((d) => d.kind === body.refusedBy).map((d) => d.deviceId) } : {}) };
+      viewers.statusChanged(state.status);
+      return reply(null);
+    case "/__mock/older-passkey":
+      // A passkey made before the one this browser signs in with: the router asks it for the yes.
+      state.passkeys.unshift({ ...state.passkeys[0]!, passkeyId: `psk_${ulid(1)}`, credentialId: "b2xkZXI", name: String(body.name), createdAt: state.passkeys[0]!.createdAt - 86_400_000 });
+      return reply(null);
     case "/__mock/stale-step-up":
       for (const ws of state.webSessions.values()) ws.stepUpAt = null;
       return reply(null);

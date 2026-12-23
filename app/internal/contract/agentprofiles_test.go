@@ -246,6 +246,11 @@ func TestClaudeProfile(t *testing.T) {
 			t.Errorf("mode %s asks %q", m.ID, m.Asks)
 		}
 	}
+	for _, id := range append(slices.Clone(DefaultRemoteSessionModes), OwnerYesModes...) {
+		if m, _ := p.Mode(id); m.Name != SessionModeName(id) {
+			t.Errorf("mode %s is %q in the profile and %q on the screens", id, m.Name, SessionModeName(id))
+		}
+	}
 	if AgentName("claude") != "Claude Code" || AgentName("nobody") != "nobody" {
 		t.Error("AgentName")
 	}

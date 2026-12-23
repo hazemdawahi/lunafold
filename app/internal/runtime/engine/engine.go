@@ -85,9 +85,15 @@ type Deps struct {
 	// SpaceCheck refuses a grant whose space this device cannot hold before anything is
 	// materialized (machine: SpaceTooLarge); nil accepts every space.
 	SpaceCheck func(spaceID string) error
-	// RemoteModes are the agent modes this device accepts from the web (nil: DefaultRemoteSessionModes, a
-	// machine's list; modeAllowed).
-	RemoteModes []string
+	// RemoteModes returns the agent modes this device accepts from the web (nil, or a nil list:
+	// DefaultRemoteSessionModes, a machine's list; modeAllowed). A laptop reads its own list again when its config.json
+	// changed, so it runs under session locks as Covers does.
+	RemoteModes func() []string
+	// Covers reports whether this device takes a mode of OwnerYesModes for a session that the owner picked it for: his yes
+	// covers it, as this device checked it (auth.md §4.5), and a laptop's own list does not leave it out; nil: none. YesUnknown
+	// reports that it does not only since it does not know the passkey of the router's yes. Both run under session locks.
+	Covers     func(mode string) bool
+	YesUnknown func(mode string) bool
 	// Settings returns the deployment settings (welcome, settings.changed).
 	Settings func() contract.Settings
 	// SetOnline closes or reopens the router socket (dark wake); nil when unsupported.
@@ -246,6 +252,17 @@ func (e *Engine) session(sid string) *session {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.sessions[sid]
+}
+
+// addSession makes s the engine's session of its id and returns the one before it. EndYes finds only the engine's sessions,
+// so a yes that ended since the pick of s was checked ends that pick here.
+func (e *Engine) addSession(s *session) (old *session) {
+	e.mu.Lock()
+	old = e.sessions[s.id]
+	e.sessions[s.id] = s
+	e.mu.Unlock()
+	s.endPick()
+	return old
 }
 
 func (e *Engine) dropSession(s *session) {

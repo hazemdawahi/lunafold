@@ -16,8 +16,10 @@ const (
 	// conversation knows an earlier one.
 	handoverStart = "Lunafold, the program that runs you here, hands you "
 	handoverEnd   = "The next message to you:\n"
-	// continuationStart begins the prompt that goes on with a cut reply after a move (handoff.md §11).
+	// continuationStart begins the prompt that goes on with a reply that a move cut, restartStart that of one that was cut
+	// for another agent process, as after a pick of a mode (handoff.md §11).
 	continuationStart = "Lunafold moved this session from "
+	restartStart      = "Lunafold restarted this session while "
 
 	recordStart = "===== record of the conversation =====\n"
 	recordEnd   = "===== end of the record =====\n"

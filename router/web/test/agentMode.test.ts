@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import detailExample from "../../../contracts/examples/stream/SessionDetail.json";
-import { DEFAULT_REMOTE_SESSION_MODES, type JsonObject, type SessionDetail } from "../src/contract.ts";
+import settingsExample from "../../../contracts/examples/config/Settings.new-session-modes.json";
+import statusExample from "../../../contracts/examples/files-api/DeploymentStatus.owner-yes.json";
+import { DEFAULT_REMOTE_SESSION_MODES, OWNER_YES_MODES, SESSION_MODE_NAMES, type DeploymentStatus, type JsonObject, type SessionDetail, type Settings } from "../src/contract.ts";
 import { ApiError } from "../src/api/errors.ts";
-import { AGENT_MODES, canSetAgentMode, currentModeId, modeChangeProblem, modeLabel, modeNeedsStepUp, offeredModes, shownModeId } from "../src/state/agentMode.ts";
+import { AGENT_MODES, canSetAgentMode, currentModeId, modeChangeProblem, modeLabel, modeNeedsStepUp, needsYes, offeredModes, shownModeId, startMode, yesStands } from "../src/state/agentMode.ts";
 
-// The mode picker's rules (files-api.md §10.9, D-143).
+// The mode picker's rules (files-api.md §10.9, D-143; modes.md §6.1, D-370).
 
 const detail = detailExample as unknown as SessionDetail;
 
@@ -16,24 +18,43 @@ describe("agent mode", () => {
     for (const other of [false, "true", 1, null]) expect(canSetAgentMode({ ...detail, canSetAgentMode: other } as unknown as SessionDetail)).toBe(false);
   });
 
-  it("offers the modes a laptop accepts from a remote session, each with a name and what it does", () => {
-    expect(AGENT_MODES.map((m) => m.id)).toEqual([...DEFAULT_REMOTE_SESSION_MODES]);
-    expect(offeredModes(detail).map((m) => m.label)).toEqual(["Ask before edits", "Accept edits", "Plan only"]);
-    // Never a mode that skips approvals, even when the agent lists one.
-    const all = { agentModes: { currentModeId: "default", availableModes: [...detail.agentModes!.availableModes, { id: "bypassPermissions", name: "Bypass" }] } };
-    expect(offeredModes(all).map((m) => m.id)).toEqual(["default", "acceptEdits", "plan"]);
+  it("offers the five modes by the names every screen uses, each with what it does", () => {
+    expect(AGENT_MODES.map((m) => m.id)).toEqual([...DEFAULT_REMOTE_SESSION_MODES, ...OWNER_YES_MODES]);
+    expect(Object.fromEntries(AGENT_MODES.map((m) => [m.id, m.label]))).toEqual(SESSION_MODE_NAMES);
+    expect(offeredModes(detail).map((m) => m.label)).toEqual(["Ask me", "Accept edits", "Plan", "Auto mode", "Bypass permissions"]);
+    // Never the mode that refuses in silence, even when the agent lists it.
+    const all = { agentModes: { currentModeId: "default", availableModes: [...detail.agentModes!.availableModes, { id: "dontAsk", name: "Don't ask" }] } };
+    expect(offeredModes(all).map((m) => m.id)).not.toContain("dontAsk");
   });
 
-  it("leaves out a mode the runner says the agent does not have; with no report it offers all three", () => {
-    expect(offeredModes({ agentModes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan" }] } }).map((m) => m.id)).toEqual(["default", "plan"]);
-    expect(offeredModes({ agentModes: null }).map((m) => m.id)).toEqual(["default", "acceptEdits", "plan"]);
-    expect(offeredModes(null)).toHaveLength(3);
+  it("leaves out a mode the runner says the agent does not have, but for the two an agent lists only once it is opened for them", () => {
+    expect(offeredModes({ agentModes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan" }] } }).map((m) => m.id)).toEqual(["default", "plan", "auto", "bypassPermissions"]);
+    expect(offeredModes({ agentModes: null })).toHaveLength(5);
+    expect(offeredModes(null)).toHaveLength(5);
   });
 
-  it("words Accept edits as the plan asks and promises no silence in any mode", () => {
+  it("counts the owner's yes only while it covers both modes for that agent", () => {
+    const status = statusExample as unknown as DeploymentStatus;
+    expect(AGENT_MODES.filter((m) => needsYes(m.id)).map((m) => m.label)).toEqual(["Auto mode", "Bypass permissions"]);
+    expect(yesStands(status)).toBe(true);
+    expect(yesStands(status, "codex")).toBe(false);
+    expect(yesStands({ ownerYes: { at: 1, modes: { claude: ["auto"] } } })).toBe(false);
+    expect(yesStands({})).toBe(false);
+    expect(yesStands(null)).toBe(false);
+  });
+
+  it("starts a new session on the owner's default, else on the mode that asks", () => {
+    expect(startMode(settingsExample as unknown as Settings)).toBe("bypassPermissions");
+    expect(startMode({ newSessionModes: { claude: "plan" } })).toBe("plan");
+    // None set, another agent's, or one this page does not know.
+    const none: Array<Pick<Settings, "newSessionModes"> | null | undefined> = [null, undefined, {}, { newSessionModes: { codex: "plan" } }, { newSessionModes: { claude: "dontAsk" } }];
+    for (const s of none) expect(startMode(s)).toBe("default");
+  });
+
+  it("words Accept edits so that other commands still ask, and promises no silence in any mode", () => {
     const accept = AGENT_MODES.find((m) => m.id === "acceptEdits")!;
     expect(accept.label).toBe("Accept edits");
-    expect(accept.hint).toBe("Approves edits and simple file commands. Anything new still asks on your phone.");
+    expect(accept.hint).toBe("Approves edits and simple file commands. Other commands still ask you.");
     for (const m of AGENT_MODES) expect(`${m.label} ${m.hint}`).not.toMatch(/never|will not|won't|without asking|no questions/i);
   });
 
@@ -62,12 +83,15 @@ describe("agent mode", () => {
     expect(modeNeedsStepUp("acceptEdits", { where: "cloud" })).toBe(false);
     expect(modeNeedsStepUp("acceptEdits", { where: "none" })).toBe(false);
     expect(modeNeedsStepUp("acceptEdits", null)).toBe(false);
+    // Nor with the owner's yes: who allowed that nothing asks has allowed the smaller thing (D-378).
+    expect(modeNeedsStepUp("acceptEdits", laptop, true)).toBe(false);
   });
 
   it("says what a refused change means: a mode the agent lacks, and why the session cannot change now", () => {
     const err = (status: number, code: string, details: Record<string, unknown>) => new ApiError(status, { code, message: code, details: details as JsonObject });
     expect(modeChangeProblem(err(422, "invalid_request", { field: "agentModeId", reason: "not_offered" }))).toBe("Claude does not offer this mode in this session.");
     expect(modeChangeProblem(err(422, "invalid_request", { field: "agentModeId", reason: "format" }))).toBe("This mode cannot be picked.");
+    expect(modeChangeProblem(err(422, "invalid_request", { field: "agentModeId", reason: "device_outdated" }))).toBe("The machine that would run this session is too old for this mode. Update Lunafold there, then try again.");
     expect(modeChangeProblem(err(409, "invalid_state", { state: "handoff" }))).toBe("The session is moving. Pick the mode again once it has arrived.");
     expect(modeChangeProblem(err(409, "invalid_state", { state: "paused" }))).toBe("The session is paused. Its mode can change once it runs again.");
     expect(modeChangeProblem(err(409, "invalid_state", { state: "error" }))).toBe("The session stopped with an error. Retry it, then pick the mode.");
@@ -80,7 +104,9 @@ describe("agent mode", () => {
 
   it("names a mode it knows and shows any other by its id", () => {
     expect(modeLabel("acceptEdits")).toBe("Accept edits");
-    expect(modeLabel("bypassPermissions")).toBe("bypassPermissions");
+    expect(modeLabel("bypassPermissions")).toBe("Bypass permissions");
+    expect(modeLabel("dontAsk")).toBe("dontAsk");
+    expect(modeLabel("constructor")).toBe("constructor");
     expect(modeLabel(null)).toBeNull();
     expect(modeLabel("")).toBeNull();
   });

@@ -293,6 +293,32 @@ describe("buildChat", () => {
       expect(keys(blocks)).toEqual(["user:turn:t0:start", "turn_end:cancelled", "user:turn:t1:start", "notice:sys:u0", "turn_end:handoff", "handoff:handoff:5"]);
       expect(kinds(chat([turnStarted(1, "t0", "viewer", prompt, "p0"), interruptNotice(2, "u0"), turnEnded(3, "t0", "cancelled")]))).toEqual(["user", "notice", "turn_end"]);
     });
+
+    it("reads as a change of the mode, not as a move or a failure, when the owner's pick cut the reply (modes.md §6.1)", () => {
+      const call = (seq: number, id: string) => acp(seq, `tool:${id}`, { sessionUpdate: "tool_call", toolCallId: id, title: id });
+      const result = (seq: number, id: string, status: string) => acp(seq, `tool:${id}:result`, { sessionUpdate: "tool_call_update", toolCallId: id, status });
+      const mode = acp(12, "mode:m1", { sessionUpdate: "current_mode_update", currentModeId: "bypassPermissions" }, { source: "runner" });
+      const cut = [
+        turnStarted(1, "t1", "viewer", prompt, "p1"),
+        call(2, "tests"),
+        result(3, "tests", "failed"), // it did fail, and the agent went on
+        agentChunk(4, "m1", 0, "I fix it."),
+        call(5, "build"),
+        call(6, "lint"),
+        result(7, "lint", "failed"), // the question it waited for was cancelled; `build` has no result
+        turnEnded(8, "t1", "handoff"),
+        interruptNotice(9, "u1"),
+      ];
+      const stopped = (blocks: ViewBlock[]) => blocks.flatMap((b) => (b.kind === "tool" && b.stopped ? [b.toolCallId] : []));
+      const goesOn = [turnStarted(11, "t2", "continuation", [{ type: "text", text: resume }])];
+      const picked = chat([...cut, handoff(10, 5, "cloud", "cloud", true), ...goesOn, mode]);
+      expect(keys(picked).slice(-3)).toEqual(["tool:tool:lint", "user:turn:t2:start", "info:mode:m1"]);
+      expect(stopped(picked)).toEqual(["build", "lint"]);
+      // Nor without that record, which the next lease takes back, and after a sleep: the same device goes on.
+      expect(keys(chat([...cut, handoff(10, 5, "laptop", "laptop", true), ...goesOn])).slice(-2)).toEqual(["tool:tool:lint", "user:turn:t2:start"]);
+      // A real move is one, also into another mode.
+      expect(keys(chat([...cut, handoff(10, 5, "cloud", "laptop", true), ...goesOn, mode])).slice(-4)).toEqual(["turn_end:handoff", "handoff:handoff:5", "user:turn:t2:start", "info:mode:m1"]);
+    });
   });
 
   it("shows nothing for a terminal turn start and a marker for a continuation", () => {

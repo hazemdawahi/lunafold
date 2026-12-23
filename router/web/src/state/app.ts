@@ -1,4 +1,4 @@
-import type { DeploymentStatus, MeResponse, RouterToViewerMsg, SessionRequest, SessionSummary, Topic } from "../contract.ts";
+import type { DeploymentStatus, MeResponse, OwnerYesStatus, RouterToViewerMsg, SessionRequest, SessionSummary, Topic } from "../contract.ts";
 import { isApiError } from "../api/errors.ts";
 import { onUnauthorized } from "../api/http.ts";
 import { authApi, sessionsApi, statusApi } from "../api/routes.ts";
@@ -241,4 +241,15 @@ export function installGlobalHandlers(): void {
 
 export function noteStepUp(at: number | null | undefined): void {
   app.set({ stepUpAt: typeof at === "number" ? at : serverClock.now() });
+}
+
+/** The owner's yes as he just gave it (auth.md §4.5): it counts here before the router's next status says it too. */
+export function noteOwnerYes({ at, modes }: OwnerYesStatus): void {
+  app.set((s) => ({ status: s.status && { ...s.status, ownerYes: { at, modes } } }));
+}
+
+/** Saves the mode the New session form starts on. Alone it needs a step-up only for some modes (config.md §6, D-377). */
+export async function saveStartMode(mode: string): Promise<void> {
+  const settings = await statusApi.patchSettings({ newSessionModes: { claude: mode } });
+  app.set((s) => ({ status: s.status && { ...s.status, settings } }));
 }

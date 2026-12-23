@@ -19,6 +19,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/ownertest"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
 )
@@ -149,8 +150,8 @@ func TestControlSocketRoutes(t *testing.T) {
 		t.Fatalf("status %+v %v", st, err)
 	}
 	h := e.router.Hellos()[0]
-	if h.Paths.Spaces[e.spaceID] == "" || !strings.HasSuffix(h.Paths.TmpRoot, "/claude-"+strconv.Itoa(os.Getuid())) || len(h.Capabilities) != 5 ||
-		!slices.Contains(h.Capabilities, contract.CapabilityAgentMode) {
+	if h.Paths.Spaces[e.spaceID] == "" || !strings.HasSuffix(h.Paths.TmpRoot, "/claude-"+strconv.Itoa(os.Getuid())) || len(h.Capabilities) != 6 ||
+		!slices.Contains(h.Capabilities, contract.CapabilityAgentMode) || !slices.Contains(h.Capabilities, contract.CapabilityOwnerYes) {
 		t.Fatalf("hello %+v", h)
 	}
 	if s, err := c.Sessions(ctx); err != nil || len(s) != 1 {
@@ -304,6 +305,55 @@ func TestConfigOverridesReachTheComponents(t *testing.T) {
 	o := <-got
 	if o[0].UploadConcurrency == nil || *o[0].UploadConcurrency != 3 || o[1].UploadConcurrency == nil || *o[1].UploadConcurrency != 3 {
 		t.Fatalf("overrides %+v %+v", o[0], o[1])
+	}
+}
+
+// config.md §1 (D-374): once the owner's yes stands, a laptop with no list of its own takes both of its modes, and one with
+// a list only those the list names. A list that is written while the daemon runs counts too: it is the one switch that
+// needs no router.
+func TestTheLaptopsOwnListKeepsTheModesOfTheYesOff(t *testing.T) {
+	for _, tc := range []struct {
+		list, taken []string
+		late        bool
+	}{
+		{list: nil, taken: contract.OwnerYesModes},
+		{list: []string{"default", "acceptEdits", "plan"}},
+		{list: []string{"bypassPermissions"}, taken: []string{"bypassPermissions"}},
+		{list: []string{"default", "acceptEdits", "plan"}, late: true},
+		{list: []string{}, late: true},
+		{list: []string{"auto"}, taken: []string{"auto"}, late: true},
+	} {
+		e := newEnv(t)
+		write := func() {
+			if err := config.Update(e.paths.ConfigFile, func(c *contract.LaptopConfig) error { c.RemoteSessionModes = tc.list; return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !tc.late {
+			write()
+		}
+		k := ownertest.New(t, "psk_1")
+		e.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
+			w.Owner = ownertest.Proof(k.Yes(t, w.DeploymentID, e.router.URL, 10), k.Public(t))
+		})
+		e.start(t)
+		if tc.late {
+			write()
+		}
+		var taken []string
+		for i, mode := range contract.OwnerYesModes {
+			if err := e.router.Push(&contract.SessionCreateMsg{RequestID: "req_" + mode, Agent: "claude", SpaceID: "spc_none", AgentModeID: &mode,
+				Lease: contract.Lease{SessionID: "req_" + mode, HolderDeviceID: "dev_01test", Epoch: 1, Kind: contract.RunnerACP, Status: contract.LeaseGranted}}); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, func() bool { return len(fakews.OfType[*contract.SessionCreateFailedMsg](e.router)) > i }) // it has no such space
+			if fakews.OfType[*contract.SessionCreateFailedMsg](e.router)[i].Error.Code != contract.CodeModeNotAllowed {
+				taken = append(taken, mode)
+			}
+		}
+		if !slices.Equal(taken, tc.taken) {
+			t.Errorf("remoteSessionModes %v: takes %v, want %v", tc.list, taken, tc.taken)
+		}
 	}
 }
 

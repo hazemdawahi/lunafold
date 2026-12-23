@@ -15,7 +15,7 @@ import type { Control } from "../src/control/control.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, device, fails, key, ok, sleep, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, device, fails, giveYes, key, ok, sleep, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -658,6 +658,43 @@ describe("the machine stops for the owner's resize, an own machine restarts (D-1
       expect(grant).toMatchObject({ reason: "prompt", lease: { holderDeviceId: dep.machine.device.deviceId } });
       await idleRelease(again, id, next);
       await noGrant(laptop, id);
+    });
+  });
+});
+
+describe("an own machine goes away in the middle of a reply", () => {
+  it("the laptop goes on with it by itself, and not in Bypass permissions, which was picked for the machine (modes.md §6.1)", async () => {
+    const CAN = { capabilities: ["acp", "agent_mode", "owner_yes"] };
+    const id = sid(22);
+    await giveYes(web);
+    const laptop = await connected(dep.laptop.token, "laptop", CAN);
+    expect((await laptop.request({ type: "presence.sleeping", reason: "system_sleep" })).type).toBe("ack");
+    const machine = await connected(dep.machine.token, "machine", CAN);
+    await asOwnMachine(async () => {
+      const body = { idempotencyKey: key(++k), agent: "claude", spaceId: dep.space.spaceId, cwd: "", prompt: [{ type: "text", text: "clean up" }], agentModeId: "bypassPermissions" };
+      const { requestId } = await ok(call("POST", "/v1/sessions", { cookie: web.cookie }, body), 202);
+      const { lease, prompt: first } = await machine.wait((m) => m.type === "session.create" && m.requestId === requestId, "session.create");
+      const reg = { sessionId: id, agent: "claude", spaceId: dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync: "full", stateBytes: null, updatedAt: clock.t, createdAt: clock.t, attached: null, requestId };
+      expect((await machine.request({ type: "session.register", session: reg })).type).toBe("ack");
+      expect((await machine.request({ type: "session.state", sessionId: id, epoch: lease.epoch, state: "running" })).type).toBe("ack");
+      const started = await event("turn:cut", "turn.started", { turnId: "cut", promptId: first.promptId, source: "viewer", prompt: first.content });
+      expect((await machine.request({ type: "session.events", sessionId: id, epoch: lease.epoch, events: [started] })).type).toBe("ack");
+      await wake(laptop);
+      await noGrant(laptop, id); // it stays on the machine
+      machine.close();
+      const granted = () => laptop.messages.find((m) => m.type === "lease.granted" && m.lease.sessionId === id);
+      for (let waited = 0; granted() === undefined && waited < 2 * DEFAULTS.leaseTtlMs; waited += 5000) {
+        await sleep(20);
+        await advance(5000);
+        await wake(laptop);
+      }
+      const grant = await grantOf(laptop, id);
+      expect(grant).toMatchObject({ reason: "return_to_laptop", continuation: { needed: true, reason: "lease_expired" }, session: { agentModeId: "bypassPermissions", wantedAgentModeId: "default" } });
+      expect(grant.pickedModeId).toBeUndefined();
+      laptop.send({ type: "ack", replyTo: grant.id });
+      expect((await laptop.request({ type: "session.state", sessionId: id, epoch: grant.lease.epoch, state: "idle" })).type).toBe("ack");
+      expect((await laptop.wait((m) => m.type === "session.set_mode" && m.sessionId === id, "session.set_mode")).agentModeId).toBe("default");
+      await idleRelease(laptop, id, grant.lease.epoch);
     });
   });
 });

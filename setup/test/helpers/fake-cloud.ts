@@ -48,7 +48,8 @@ export class FakeCloudflare {
   putSecretsCalls: Record<string, string | null>[] = [];
   wranglerInits: { apiToken: string | null; accountId: string | null }[] = [];
 
-  constructor(private fs: FakeFs) {}
+  /** `fs`: the files of the Mac that runs wrangler; a test of a second Mac on the account sets that one's. */
+  constructor(public fs: FakeFs) {}
 
   wrangler(opts: { apiToken: string | null; accountId: string | null }): Wrangler {
     this.wranglerInits.push(opts);

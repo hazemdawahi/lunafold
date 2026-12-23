@@ -1,5 +1,5 @@
 import { NS, S_ELICIT, S_ERROR, S_LAPTOP, S_LONG, S_MAIN, S_PAUSED } from "./mock/ids.ts";
-import { confirmStepUp, expect, openSignedIn, test, type MockClient } from "./fixtures.ts";
+import { confirmStepUp, expect, openSignedIn, test, UNLOCK, type MockClient } from "./fixtures.ts";
 import type { Page } from "@playwright/test";
 
 // Sessions list and chat over the viewer WebSocket (stream.md §3–§4, §8–§10; files-api.md §10).
@@ -56,7 +56,7 @@ test("allowing a cloud permission needs no passkey and the queue moves on", asyn
 
 test("allowing a laptop permission asks for the passkey first", async ({ page, mock }) => {
   await openSignedIn(page, mock, chat(S_LAPTOP));
-  await expect(permission(page)).toContainText("asks for your passkey");
+  await expect(permission(page)).toContainText(new RegExp(`Allowing runs it on your laptop and asks for ${UNLOCK.source}\\.`));
   await permission(page).getByRole("button", { name: "Allow", exact: true }).click();
   await confirmStepUp(page);
   await expect(permission(page)).toContainText("Answer: Allow");
@@ -449,12 +449,12 @@ test("a prompt that waits for its folder's trust asks in the chat, and runs afte
   expect((await trusts(mock)).map((r) => [r.path, r.body])).toEqual([[`/v1/sessions/${S_LONG}/trust`, { listedAt: 7 }]]);
 });
 
-test("a new session starts in the mode of the last one, and a plugin prompt asks for the passkey", async ({ page, mock }) => {
+test("a mode picked for one new session is not kept for the next one (D-377), and a plugin prompt asks for the passkey", async ({ page, mock }) => {
   await openSignedIn(page, mock, "/#/sessions");
   await page.getByRole("button", { name: "New session" }).click();
   const sheet = page.getByRole("dialog", { name: "New session" });
-  await expect(sheet.getByLabel("Agent permissions")).toHaveValue("default");
-  await sheet.getByLabel("Agent permissions").selectOption("acceptEdits");
+  await expect(sheet.getByLabel("Permission mode")).toHaveValue("default");
+  await sheet.getByLabel("Permission mode").selectOption("acceptEdits");
   await sheet.getByRole("button", { name: "Start session" }).click();
   await expect(page).toHaveURL(/#\/s\/[0-9a-f-]{36}$/, { timeout: 15_000 });
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("/plugin install notes@market");
@@ -463,5 +463,5 @@ test("a new session starts in the mode of the last one, and a plugin prompt asks
   await expect(page.locator('[data-slot="chat"]')).toContainText("/plugin install notes@market");
   await page.goto("/#/sessions");
   await page.getByRole("button", { name: "New session" }).click();
-  await expect(sheet.getByLabel("Agent permissions")).toHaveValue("acceptEdits");
+  await expect(sheet.getByLabel("Permission mode")).toHaveValue("default");
 });

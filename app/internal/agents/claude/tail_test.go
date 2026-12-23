@@ -134,6 +134,9 @@ func TestTailRecordMapping(t *testing.T) {
 			"error": map[string]any{"message": "overloaded"}}),
 		line(t, map[string]any{"type": "ai-title", "aiTitle": "Fix the build", "sessionId": testSID}),
 		line(t, map[string]any{"type": "custom-title", "customTitle": "Mine", "sessionId": testSID}),
+		// A terminal's "mode" record says how it runs (normal, coordinator): no permission mode, so no event.
+		line(t, map[string]any{"type": "mode", "mode": "normal", "sessionId": testSID}),
+		line(t, map[string]any{"type": "permission-mode", "permissionMode": "plan", "sessionId": testSID}),
 		"not json\n",
 	}
 	data := strings.Join(lines, "")
@@ -141,9 +144,13 @@ func TestTailRecordMapping(t *testing.T) {
 	titleKey := contract.TitleEventKey([]byte(strings.TrimSuffix(lines[8], "\n")))
 	want := []string{"msg:u1:0", "tool:toolu_t", "plan:toolu_t", "sys:int", "compact:cb1",
 		contract.CompactSummaryEventKey("cb1"), "sys:e1", titleKey,
-		contract.TitleEventKey([]byte(strings.TrimSuffix(lines[9], "\n")))}
+		contract.TitleEventKey([]byte(strings.TrimSuffix(lines[9], "\n"))),
+		contract.ModeEventKey([]byte(strings.TrimSuffix(lines[11], "\n")))}
 	if got := keysOf(r.Events); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("keys\n got %v\nwant %v", got, want)
+	}
+	if m := update(t, r.Events[9]); m["sessionUpdate"] != "current_mode_update" || m["currentModeId"] != "plan" {
+		t.Fatalf("mode %v", m)
 	}
 	plan := update(t, r.Events[2])
 	if plan["sessionUpdate"] != "plan" {

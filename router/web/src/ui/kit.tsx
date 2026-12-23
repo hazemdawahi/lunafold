@@ -309,7 +309,8 @@ export function useOpener(): { opener: Element | null; frame: (el: HTMLElement |
 
 /**
  * Gives the focus back to `opener`. When the opener went with a dialog of its own (the answer of a confirm that opened
- * the passkey sheet), the focus goes where that dialog would have given it back. False when nothing is left to take it.
+ * the passkey sheet), the focus goes where that dialog would have given it back; when it was an item of a menu, which
+ * closed with the choice, to the button the menu is named by. False when nothing is left to take it.
  */
 export function focusBack(opener: Element | null): boolean {
   let at = opener;
@@ -319,8 +320,9 @@ export function focusBack(opener: Element | null): boolean {
       at.focus({ preventScroll: true });
       return true;
     }
+    const menu = at.closest('[role="menu"]')?.getAttribute("aria-labelledby");
     const dialog = at.closest(DIALOG);
-    at = dialog ? (openers.get(dialog) ?? null) : null;
+    at = menu ? document.getElementById(menu) : dialog ? (openers.get(dialog) ?? null) : null;
   }
   return false;
 }

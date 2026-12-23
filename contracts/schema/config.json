@@ -20,6 +20,12 @@
     "KeychainAccount": { "enum": ["device-token"] },
 
     "AgentModeId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "NewSessionModes": {
+      "description": "agent kind to the permission mode the New session form starts on; an agent that is not named starts on its mode that asks",
+      "type": "object",
+      "propertyNames": { "$ref": "common.json#/$defs/AgentKind" },
+      "additionalProperties": { "$ref": "#/$defs/AgentModeId" }
+    },
     "Settings": {
       "description": "deployment settings (config.md §6)",
       "type": "object",
@@ -38,7 +44,8 @@
         "machineDailyRunMaxS": { "anyOf": [ { "const": 0 }, { "type": "integer", "minimum": 600, "maximum": 86400 } ] },
         "apiSpendDailyMaxUsd": { "type": "integer", "minimum": 0, "maximum": 10000 },
         "machineSize": { "$ref": "machine.json#/$defs/SizeId" },
-        "machineRegion": { "type": ["string", "null"] }
+        "machineRegion": { "type": ["string", "null"] },
+        "newSessionModes": { "$ref": "#/$defs/NewSessionModes", "description": "absent when no agent has one" }
       },
       "unevaluatedProperties": false
     },
@@ -57,7 +64,8 @@
         "turnMaxDurationS": { "type": "integer", "minimum": 300, "maximum": 86400 },
         "machineDailyRunMaxS": { "anyOf": [ { "const": 0 }, { "type": "integer", "minimum": 600, "maximum": 86400 } ] },
         "apiSpendDailyMaxUsd": { "type": "integer", "minimum": 0, "maximum": 10000 },
-        "machineRegion": { "type": ["string", "null"] }
+        "machineRegion": { "type": ["string", "null"] },
+        "newSessionModes": { "$ref": "#/$defs/NewSessionModes", "description": "changes the agents it names" }
       },
       "unevaluatedProperties": false
     },

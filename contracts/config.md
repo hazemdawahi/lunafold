@@ -32,7 +32,7 @@ limit used anywhere in Lunafold is defined in **§9 Defaults** and nowhere else;
 | `plan` | string | yes | `free` \| `paid` | Cloudflare Workers plan; selects plan caps (§9). |
 | `logLevel` | string | no | `debug` \| `info` \| `warn` \| `error`; default `info` | |
 | `hooks.installed` | boolean | no | | Set by `lunafold hooks install`. |
-| `remoteSessionModes` | array of string | no | agent mode ids; default `DEFAULT_REMOTE_SESSION_MODES` = `["default", "acceptEdits", "plan"]` | Modes this laptop takes for sessions created or switched from the web (`session.create`, `session.set_mode`); other modes are refused with `mode_not_allowed` (modes.md §6, SEC-6). `DEFAULT_SESSION_MODE` (`default`) is always taken; a mode of `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`) is left out, with no warning (D-342). A machine takes `DEFAULT_REMOTE_SESSION_MODES`. Changed only on the laptop. |
+| `remoteSessionModes` | array of string | no | agent mode ids; default `DEFAULT_REMOTE_SESSION_MODES` = `["default", "acceptEdits", "plan"]` | Modes this laptop takes for sessions created or switched from the web (`session.create`, `session.set_mode`); other modes are refused with `mode_not_allowed` (modes.md §6, SEC-6). `DEFAULT_SESSION_MODE` (`default`) is always taken; a mode of `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`) is left out, with no warning (D-342). `auto` and `bypassPermissions` need the owner's yes (auth.md §4.5): with this field absent the laptop then takes both, with a list of its own only the ones the list names, so a list without them, an empty one too, keeps them off this laptop (D-374). The daemon reads the list again at every `session.create`, `session.set_mode`, grant and prompt: one that is written while it runs counts from the next of these on and ends the picks it no longer names (modes.md §6.1). A machine takes `DEFAULT_REMOTE_SESSION_MODES`, and both with the yes. Changed only on the laptop. |
 | `overrides` | object | no | keys = defaults names from §9 marked "laptop-overridable" | Local overrides; unknown keys ignored with a warning. |
 
 Other files in `~/.lunafold/` (all 0600 unless noted):
@@ -47,6 +47,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `logs/daemon.out.log` | A3 | Output of a daemon that `lunafold daemon start` started itself (§7). |
 | `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
 | `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). Nothing writes it yet. |
+| `state/owner.json` | A3 | The owner's passkeys (public keys) that this device trusts, and his yes to Auto mode and Bypass permissions (auth.md §4.5). A machine keeps it as `/data/state/owner.json`. Read again at every `welcome`. |
 | `logs/daemon.log` | A3 | JSON lines, rotated at `logMaxBytes`, `logFilesKept` files kept. Every part of the daemon logs here under its `component` (`router`, `leases`, `events`, `engine`, `claude`, `control`, `power`), since D-324 also the file sync (`sync`, with the space's `namespace`) and the agent state sync (`agentstate`). No file path at `info` or above (machine.md §1.8). |
 | `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. |
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
@@ -63,7 +64,9 @@ of the user can read these items without a prompt** (SEC-4; verified in go-keyri
 laptop's same-user boundary is not a security boundary (any such process can also drive the control socket, §3).
 Therefore the Keychain holds only the laptop's device token: admin tokens live only in memory (auth.md §4) and Fly
 tokens are never stored on the laptop (machine.md §3). C2 never touches the Keychain itself: it runs
-`lunafold keychain set device-token` with the secret on stdin (never as an argument). Restricting the item to the
+`lunafold keychain set device-token` with the secret on stdin (never as an argument). That command also deletes
+`state/owner.json`, on Linux too: a token that was set by hand makes the laptop trust the owner's passkeys afresh
+(auth.md §4.5, D-372). The daemon's own token rotation does not. Restricting the item to the
 code-signed `lunafold` binary (Security framework trusted-application list) is an open question: it needs a stable code
 signature (DECISIONS.md open questions).
 
@@ -151,7 +154,7 @@ no new question, and a `tui` grant that brings the session here restarts it.
 |---|---|---|
 | `session` | `{ "sessionId": string }` | The daemon matched the child's session (from SessionStart hook). |
 | `lease_lost` | `{ "sessionId", "holder"?: "laptop"\|"machine", "holderName": string, "reason": string }` | Show banner; if a turn is running, send interrupt (Esc then SIGINT after 2 s) to the child; do not kill the child. `holder`, `holderName`: the device that took the session: another device the router names as its runner, else the cloud machine; `holder` absent and `holderName` `""` in laptop mode, where no device took it, and the banner names none (agents.md §4.4, D-128). |
-| `restart` | `{ "sessionId", "args": [string], "prompt": string\|null }` | Terminate the child (SIGTERM, wait `agentExitWaitMs`, SIGKILL) and start `claude` with `args` (always `--resume <id>`), passing `prompt` as the trailing positional argument when non-null (`claude -r <id> "<prompt>"`, CC cli-reference). |
+| `restart` | `{ "sessionId", "args": [string], "prompt": string\|null }` | Terminate the child (SIGTERM, wait `agentExitWaitMs`, SIGKILL) and start `claude` with `args` (always `--permission-mode <mode> -r <id>`, agents.md §2.4), passing `prompt` as the trailing positional argument when non-null (`claude --permission-mode <mode> -r <id> "<prompt>"`, CC cli-reference). |
 | `interrupt` | `{ "sessionId" }` | Interrupt the running turn (graceful sleep, bring-back to cloud). |
 | `stop` | `WrapperStopEvent { "sessionId", "reason": "kind_switch"\|"lease_lost"\|"stale"\|"return"\|"in_cloud", "holderName"?: string, "busy"?: true }` | End the child (SIGTERM to its process group, SIGKILL after `agentExitWaitMs`), print the guard text, keep the terminal; a later `restart` starts it again (CR-5, agents.md §4.4). `return`: the session comes back into this terminal and a `restart` follows, so the text is the returning one, not one that says to exit. `holderName` (`return`, `stale`): the device the text names; `""` when no other device ran the session since this terminal had it (laptop mode after a sleep), and the text names none; absent: the device the last `lease_lost` named. `in_cloud` (D-129): the session stays on the cloud machine (modes.md §4.1), so the terminal asks whether to switch it to this laptop (agents.md §4.5); `busy`: the cloud machine is working on a reply. In mode `auto` the daemon sends it to a wrapper whose `claude` runs a session this laptop holds no lease of and that `GET /v1/sessions` lists with `canSwitchToLaptop`: after each welcome, when the mode becomes `auto`, and when such a `claude` starts or is matched to its session. Until a later `stop` or `restart` the daemon registers the session as open in a wrapped terminal with `pid: null`, so a switch is granted into it (`tui`). |
 | `banner` | `{ "text": string, "level": "info"\|"warn" }` | Print above the TUI (between child output frames). |
@@ -251,8 +254,8 @@ Deploy: `wrangler deploy --config <file> --secrets-file <temp JSON>`; upgrades a
   storage mode, uses an R2 API token limited to object read and write on that one bucket.
 - **The bucket of a router that exists** (D-353): before it deploys again, setup reads the bucket's name from Cloudflare
   (`GET /accounts/{account_id}/workers/scripts/{script_name}/settings`, `bindings`: the `r2_bucket` named `BUCKET`, or
-  the variable `S3_BUCKET`), and that name wins over the one this computer recorded. A computer that took the router
-  over knows none (recovery leaves the Worker's bucket as it is), and one that recorded another name would bind that
+  the variable `S3_BUCKET`), and that name wins over the one this computer recorded. A computer that takes the router
+  over knows none, and its recovery deploys the router too (auth.md §6); one that recorded another name would bind that
   one again. Only when Cloudflare does not say and none is recorded does setup ask the owner, and with several
   `lunafold-*` buckets it preselects none.
 - **Spending limits** (SEC-10, SEC-11): setup tells the owner to set the Cloudflare Workers/Durable Objects spending
@@ -289,6 +292,7 @@ Stored in the DO; read with `GET /v1/settings`, changed with `PATCH /v1/settings
 | `apiSpendDailyMaxUsd` | integer | §9 | 0 (no limit) or 1–10000; reported API cost per UTC day, only for `api_key` billing (modes.md §11) |
 | `machineSize` | string | `small` | a `SizeOption.id` (machine.md §2) (changed through `POST /v1/machine/resize`) |
 | `machineRegion` | string \| null | the Worker var `FLY_REGION`, else null | Fly region code (informational; setup sets it through `FLY_REGION`, an admin token cannot PATCH settings); null without a Fly machine |
+| `newSessionModes` | object: agent kind → agent mode id | absent | the permission mode the page starts New session on, by agent (D-377); an agent that is not named starts on its mode that asks (`default` for Claude). A PATCH changes the agents it names, and `default` removes the entry; an agent that `POST /v1/sessions` does not start is ignored, as an unknown field is. A mode of `NEVER_REMOTE_SESSION_MODES` is refused, but for `OWNER_YES_MODES` while the owner's yes covers them (auth.md §4.5); when it ends, the router removes such an entry. It fills nothing in: a session starts in the mode the page names (files-api.md §10.3) |
 
 **Lowering `historyRetentionDays`** (D-334). With a lower value the next hourly prune deletes every log record older
 than the new value, in every namespace (state.md §7.2). The earlier versions and the deleted files of that time cannot
@@ -546,6 +550,8 @@ the same on both plans.
 | web | `sheetParseTimeoutMs` | 20000 | | L | B2 | the SheetJS worker is terminated after this |
 | web | `sheetRowsMax` | 2000 | | L | B2 | rows rendered per sheet |
 | web | `sheetColumnsMax` | 200 | | L | B2 | columns rendered per sheet |
+| web | `modeChangeWaitMs` | 15000 | | L | B2 | the mode picker says "Changing…" at most this long, then that the session's machine has not changed the mode yet (D-143) |
+| web | `modeKeptWaitMs` | 3000 | | L | B2 | the same for a pick of `OWNER_YES_MODES`: a machine that neither went to the mode nor refused it by then keeps it for its next agent (modes.md §6.1), and the picker says when it applies |
 | webdav | `webdavPutMaxBytes` | 100000000 | 8388608 | L | B3 | DESIGN §16.1; Paid value = zone body limit (workers.dev/Free/Pro: 100 MB) |
 | webdav | `webdavXmlBodyMaxBytes` | 65536 | | L | B3 | |
 | webdav | `webdavXmlDepthMax` | 64 | | L | B3 | element nesting of an XML request body; deeper → `400` |
@@ -580,6 +586,7 @@ the same on both plans.
 | auth | `tokenRotationOverlapMs` | 604800000 | | L | B1 | old device token stays valid until the new one is first used, at most this long |
 | auth | `adminTokenTtlMs` | 3600000 | | L | B1 | admin token lifetime, also for the bootstrap admin token; rotation keeps the expiry (auth.md §4) |
 | auth | `stepUpApproveMaxAgeMs` | 900000 | | L | B1, B2 | answering an `allow_*` permission option of a session running on a laptop needs a step-up this recent (auth.md §4.4) |
+| auth | `ownerYesAheadMaxMs` | 86400000 | | L | A3 | a device takes no yes of the owner, and no `endedAt`, that is dated further ahead of its own clock than this (auth.md §4.5) |
 | auth | `webauthnOpenCeremoniesMax` | 1000 | | L | B1 | open challenges per deployment; oldest dropped |
 | auth | `authFailuresWarnPerWindow` | 200 | | L | B1 | failed auth attempts per `rateWindowMs` (all IPs) → status warning `auth_failures_high` |
 | auth | `appPasswordFailuresMax` | 10 | | L | B1, B3 | per IP per window |

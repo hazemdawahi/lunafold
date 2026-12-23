@@ -1,9 +1,7 @@
 // Session routes (files-api.md §10; modes.md §6–§7; handoff.md §6; stream.md §10).
 import {
-  ASK_FIRST_AGENT_MODES,
   DEFAULT_SESSION_MODE,
   DEFAULTS,
-  NEVER_REMOTE_SESSION_MODES,
   type AcpPermissionOption,
   type PausedReason,
   type PromptContentBlock,
@@ -16,19 +14,25 @@ import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import { AGENT_NS } from "./files/engine.ts";
 import { bodyOf, forbid, idemKey, invalid, isDevice, optBool, pageLimit, queryBool, queryInt, reply, requireStepUp, route, steppedUp, type Req, type Route } from "./http.ts";
 import { idemLookup, idemStore } from "./idem.ts";
+import { asksFirst, checksYes, modeAllowed, needsYes, yesCovers } from "./owner-yes.ts";
 import { newSessionRec, summaryOf, type SessionRec } from "./sessions/model.ts";
 import type { Sessions } from "./sessions/sessions.ts";
 
 const BLOB_URI = /^lunafold-blob:[0-9a-f]{64}$/;
-/** Prompts that the Claude adapter runs itself (its plugin-command.js): a plugin's code then runs without a question. */
-const PLUGIN_PROMPT = /^\/(?:plugins?|marketplace)(?:\s|$)/;
+/**
+ * Prompts that Claude Code runs as a command of its own, with no question, and that change what later runs unasked on
+ * the device: a plugin's code (the adapter's plugin-command.js), the settings of the owner's next terminals
+ * (`/config permissionMode=acceptEdits`), the rules of Auto mode's second model, another tool's MCP servers.
+ */
+const SETUP_PROMPT = /^\/(?:plugins?|marketplace|config|settings|auto-mode-setup|import)(?:\s|$)/;
 
 /**
- * D-342 (modes.md §6): the web never picks a mode in which a model or nothing answers a permission question, on any
- * device; a device checks its own list too. Full auto widens this later, where the owner turned it on.
+ * auth.md §4.4: whether the request passed what a laptop asks for `mode`. A mode that approves by itself is a standing
+ * allow, so it needs what an allow answer needs there: the step-up of that age, or the owner's yes (D-378). A mode in
+ * which the agent asks first grants nothing.
  */
-function modeAllowed(mode: string): boolean {
-  return !(NEVER_REMOTE_SESSION_MODES as readonly string[]).includes(mode);
+function passesLaptop(req: Req, agent: string, mode: string): boolean {
+  return asksFirst(mode) || yesCovers(req.app, agent) || steppedUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
 }
 /** modes.md §3.3: the pauses an owner retry clears; every other pause clears on its own. */
 const RETRYABLE = new Set<PausedReason>(["machine_start_failed", "input_timeout", "agent_auth_failed", "space_too_large", "state_unavailable"]);
@@ -77,10 +81,12 @@ export function parsePromptContent(v: unknown, field = "content"): PromptContent
   return out;
 }
 
-/** files-api.md §10.6 (D-350): a prompt that changes the plugins of a device needs the passkey. */
-function guardPlugins(req: Req, content: PromptContentBlock[] | null): void {
-  const [first] = content ?? [];
-  if (content?.length === 1 && first?.type === "text" && PLUGIN_PROMPT.test(first.text.trim())) requireStepUp(req);
+/**
+ * files-api.md §10.6 (D-350): a prompt that changes the plugins or the settings of a device needs the passkey. The
+ * adapter reads a command in the last block of a prompt, so every text block that starts like one counts.
+ */
+function guardSetup(req: Req, content: PromptContentBlock[] | null): void {
+  if (content?.some((b) => b.type === "text" && SETUP_PROMPT.test(b.text.trim())) === true) requireStepUp(req);
 }
 
 // -- list, read, update, delete ---------------------------------------------------------------------
@@ -107,7 +113,7 @@ function list(req: Req) {
   const page = all.slice(start, start + limit);
   for (const s of page) s.derived = ss.derive(s, req.at);
   const last = page[page.length - 1];
-  return reply(200, { sessions: page.map(summaryOf), nextCursor: start + limit < all.length && last !== undefined ? `${last.lastActivityAt}.${last.sessionId}` : null });
+  return reply(200, { sessions: page.map((s) => summaryOf(s)), nextCursor: start + limit < all.length && last !== undefined ? `${last.lastActivityAt}.${last.sessionId}` : null });
 }
 
 function get(req: Req) {
@@ -164,19 +170,29 @@ async function create(req: Req) {
   if (asked !== undefined && (typeof asked !== "string" || asked.length < 1 || asked.length > 64)) throw invalid("agentModeId", "format");
   // D-341: a session always starts in a named mode, the one that asks when the request names none.
   const agentModeId = (asked as string | undefined) ?? DEFAULT_SESSION_MODE;
-  if (!modeAllowed(agentModeId)) throw invalid("agentModeId", "not_allowed");
-  guardPlugins(req, content);
+  guardSetup(req, content);
   return idempotent(req, "POST /v1/sessions", b, () => {
+    if (!modeAllowed(req.app, agent, agentModeId)) throw invalid("agentModeId", "not_allowed");
     const at = req.at;
     const requestId = newId("req_", at);
     const prompt: QueuedPrompt | null = content === null ? null : { promptId: newId("prm_", at), content, from: from(req), queuedAt: at, state: "queued" };
+    const laptopOk = passesLaptop(req, agent, agentModeId);
     const s = newSessionRec(requestId, at, {
       agent: "claude",
       spaceId: space.id,
       cwd,
       homeLaptopId: req.app.devices.primaryLaptop()?.deviceId ?? null,
-      request: { requestId, state: "pending", prompt, agentModeId, error: null, sessionId: null, createdAt: at, updatedAt: at },
+      request: { requestId, state: "pending", prompt, agentModeId, laptopOk, error: null, sessionId: null, createdAt: at, updatedAt: at },
     });
+    // D-378: nothing is asked for a session that the cloud machine would run now; grant() starts it in the mode that asks
+    // when a laptop gets it after all. While no device can run it, a laptop may be the first that can, unless everything
+    // runs in the cloud.
+    const d = ss.desired(s, at);
+    const inCloud = d.kind === "paused" ? req.app.settings().mode === "cloud" : d.device.kind === "machine";
+    if (!laptopOk && !inCloud) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
+    // D-379: a mode that rests on the owner's yes starts only on a device that checks the yes itself. One that never
+    // connected yet has not said what it can do: grant() decides then.
+    if (needsYes(agentModeId) && d.kind !== "paused" && d.device.instanceId !== null && !checksYes(d.device)) throw invalid("agentModeId", "device_outdated");
     ss.touch(s, at);
     ss.evaluate(s, at);
     return { status: 202, body: ss.requestView(s, at) };
@@ -295,7 +311,7 @@ async function prompt(req: Req) {
   const s = load(req);
   const b = bodyOf(req);
   const content = parsePromptContent(b["content"]);
-  guardPlugins(req, content);
+  guardSetup(req, content);
   return idempotent(req, `POST /v1/sessions/${s.sessionId}/prompt`, b, () => {
     if (attachedBlocks(req, s, req.at)) throw new FilesError("open_in_terminal", "the session is open in a terminal on the laptop");
     if (s.queue.length >= DEFAULTS.promptQueueMax) throw new FilesError("queue_full", "the prompt queue is full", { limit: DEFAULTS.promptQueueMax });
@@ -353,6 +369,7 @@ function bringBack(req: Req) {
   const onMachine = holder?.kind === "machine";
   if (!onMachine && s.staysInCloud !== true) return reply(200, { changed: false });
   s.staysInCloud = false;
+  if (s.pickedModeId) s.pickedOn = "laptop"; // his own move: a pick that he made for the machine goes along (modes.md §6.1)
   // A later `now` replaces a pending `turn_end` (revoke()); nothing to wait for when no reply runs. A reply counts from
   // the prompt's delivery and from its `turn.started`, before the machine reports `running`: turn_end never cuts it.
   const replying = ss.busy(s) || s.currentTurn !== null || s.queue.some((q) => q.state === "delivering");
@@ -394,20 +411,24 @@ function setAgentMode(req: Req) {
   const s = load(req);
   const mode = bodyOf(req)["agentModeId"];
   if (typeof mode !== "string" || mode.length < 1 || mode.length > 64) throw invalid("agentModeId", "format");
-  if (!modeAllowed(mode)) throw invalid("agentModeId", "not_allowed");
-  // The modes the session's agent last offered; a device's own list (remoteSessionModes on a laptop) is checked there.
+  if (!modeAllowed(req.app, s.agent, mode)) throw invalid("agentModeId", "not_allowed");
+  // The modes the session's agent last offered; a device's own list (remoteSessionModes on a laptop) is checked there. An
+  // agent that was not opened for a mode of the owner's yes does not list it: the next one is (modes.md §6.1).
   const offered = isRecord(s.agentModes) && Array.isArray(s.agentModes["availableModes"]) ? s.agentModes["availableModes"].filter(isRecord).map((m) => m["id"]) : [];
-  if (offered.length > 0 && !offered.includes(mode)) throw invalid("agentModeId", "not_offered");
+  if (offered.length > 0 && !offered.includes(mode) && !needsYes(mode)) throw invalid("agentModeId", "not_offered");
   const runner = s.derived?.canSetAgentMode === true ? ss.agentModeRunner(s, req.at) : null;
   if (runner === null) throw new FilesError("invalid_state", "no device can change the mode of this session now", { state: s.derived?.state ?? "idle" });
-  // auth.md §4.4: a mode that approves by itself is a standing allow, so on a laptop it needs the step-up of an
-  // allow answer there. A mode in which the agent asks first grants nothing.
-  const asksFirst = (ASK_FIRST_AGENT_MODES as readonly string[]).includes(mode);
-  if (runner.kind === "laptop" && !asksFirst) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
+  // D-379: a mode that rests on the owner's yes goes only to a device that checks the yes itself.
+  if (needsYes(mode) && !checksYes(runner)) throw invalid("agentModeId", "device_outdated");
   // The wish can outlive `runner` (the session moves before a reply starts in the mode): it goes to a laptop only
   // when this request passed what a laptop asks for the mode.
-  const laptopOk = asksFirst || steppedUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
+  const laptopOk = passesLaptop(req, s.agent, mode);
+  if (runner.kind === "laptop" && !laptopOk) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
   s.agentModeWish = { agentModeId: mode, at: req.at, epoch: null, state: "waiting", laptopOk };
+  // D-376: Plan ends no pick, whoever goes there: its question then offers the way back into the picked mode.
+  s.pickedModeId = needsYes(mode) ? mode : mode === "plan" && s.pickedModeId === s.agentModeId ? s.pickedModeId : null;
+  if (needsYes(mode)) s.pickedOn = runner.kind;
+  if (laptopOk && !asksFirst(mode)) s.laptopModeId = mode;
   ss.touch(s, req.at);
   ss.evaluate(s, req.at);
   s.derived = ss.derive(s, req.at);
@@ -435,7 +456,7 @@ function answerPermission(req: Req) {
   const option = (pending.options as AcpPermissionOption[]).find((x) => x.optionId === o["optionId"]);
   if (option === undefined) throw invalid("outcome.optionId", "unknown_option");
   const holder = s.lease === null ? null : req.app.devices.get(s.lease.holderDeviceId);
-  if (option.kind.startsWith("allow_") && holder?.kind === "laptop") requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
+  if (option.kind.startsWith("allow_") && holder?.kind === "laptop" && !yesCovers(req.app, s.agent)) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
   const outcome = { outcome: "selected", optionId: option.optionId };
   const p = req.principal!;
   ss.emit(s, "permission.resolved", `perm:${id}:resolved`, { requestId: id, outcome, by: "viewer", principal: { kind: p.kind, id: p.id } }, req.at);

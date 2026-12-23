@@ -19,6 +19,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/events"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/leases"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/owner"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
 )
@@ -152,8 +153,14 @@ type Config struct {
 	// Spawn completes an agent's spawn options (machine: HOME, temp dir, credential, executable).
 	Spawn func(opts contract.SpawnOptions) (contract.SpawnOptions, error)
 	// Prepare is step A4 on the machine (Claude Code version); nil on laptops.
-	Prepare     func(ctx context.Context) error
-	RemoteModes []string
+	Prepare func(ctx context.Context) error
+	// RemoteModes is engine.Deps.RemoteModes. OwnerModes returns the modes of contract.OwnerYesModes that this device takes
+	// once the owner's yes covers them (modes.md §6.1); nil: none. Both are read each time, so a laptop's own list counts
+	// as soon as it is written. OwnerCredential is what a machine's environment gave it to sign in with, "" elsewhere
+	// (owner.Open).
+	RemoteModes     func() []string
+	OwnerModes      func() []string
+	OwnerCredential string
 	// AcceptWelcome runs first on every welcome. Returning false closes that socket before any
 	// pushed message is dispatched and reconnects at once (changed mirror paths, stream.md §5).
 	AcceptWelcome func(w contract.DeviceWelcomeMsg) bool
@@ -194,6 +201,7 @@ type Node struct {
 	started  time.Time
 	welcomed chan struct{}
 	welcOnce sync.Once
+	owner    *owner.Record
 
 	mu       sync.Mutex
 	profile  contract.PathProfile
@@ -205,6 +213,8 @@ type Node struct {
 	names    map[string]contract.Device
 	namesAt  time.Time
 	syncing  bool
+	// deployment is the deploymentId of the last welcome.
+	deployment string
 	// agentStop ends the AgentStateSync loop StartSync started.
 	agentStop context.CancelFunc
 	// syncMu orders StartSync, RestartSync and stopSync; syncRoots are the space roots A1 last started with.
@@ -228,7 +238,7 @@ func New(cfg Config) (*Node, error) {
 	}
 	n := &Node{cfg: cfg, log: cfg.Logger, instance: contract.NewULID(cfg.Clock.Now()), started: cfg.Clock.Now(),
 		welcomed: make(chan struct{}), profile: cfg.Profile, pathMode: cfg.PathMode, deviceID: cfg.DeviceID, settings: defaultSettings(),
-		caps: contract.CapsFor(contract.PlanFree)}
+		caps: contract.CapsFor(contract.PlanFree), owner: owner.Open(cfg.StateDir, cfg.RouterURL, cfg.OwnerCredential, cfg.Logger.With("component", "owner"))}
 	ua := contract.UserAgent(cfg.Version, hostOS(), hostArch(), cfg.Role)
 
 	wsCfg := wsclient.Config{URL: cfg.RouterURL, Token: cfg.Token, UserAgent: ua, Hello: n.hello, OnWelcome: n.onWelcome,
@@ -279,7 +289,8 @@ func New(cfg Config) (*Node, error) {
 	n.Engine = engine.New(engine.Deps{Role: cfg.Role, Version: cfg.Version, DeviceID: n.DeviceID, Router: n.WS, Leases: n.Leases,
 		Events: n.Events, Syncer: n.Syncer, Agent: n.Agent, Adapter: n.Adapter, Clock: cfg.Clock, Logger: cfg.Logger.With("component", "engine"),
 		StateDir: cfg.StateDir, Spaces: cfg.Spaces, SpawnOptions: n.spawnOptions, Prepare: cfg.Prepare, SpaceCheck: cfg.SpaceCheck,
-		RemoteModes: cfg.RemoteModes, Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
+		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
+		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
 		Sessions: n.API.ListSessions, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
 	n.WS.OnState(func(s contract.ConnState) {

@@ -77,6 +77,7 @@ type agent struct {
 // session is a session this process has open.
 type session struct {
 	id, cwd, mode string
+	modes         []string // the ones it offers (sessionParams.offered)
 	live          bool
 	cancel        context.CancelFunc
 	tr            *transcript

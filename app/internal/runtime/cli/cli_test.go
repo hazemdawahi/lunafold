@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -137,6 +138,15 @@ func TestUsageAndVersion(t *testing.T) {
 
 func TestKeychainSet(t *testing.T) {
 	r := newRig(t, false)
+	// D-372: a token set by hand makes this computer trust the owner's passkeys afresh; one that is refused changes nothing.
+	owner := filepath.Join(r.home, ".lunafold", "state", "owner.json")
+	keep := func() {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(owner), 0o700), os.WriteFile(owner, []byte("{}"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep()
 	code, out, errOut := r.run(t, "lfd_FAKE-new-token\n", "keychain", "set", "device-token")
 	if code != 0 || strings.Contains(out+errOut, "lfd_FAKE-new-token") {
 		t.Fatalf("set: %d %q %q", code, out, errOut)
@@ -144,8 +154,15 @@ func TestKeychainSet(t *testing.T) {
 	if v, _ := r.secrets.Get(context.Background(), contract.KeychainDeviceToken); v != "lfd_FAKE-new-token" {
 		t.Fatal("token not stored")
 	}
+	if _, err := os.Stat(owner); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the owner's old passkeys stay: %v", err)
+	}
+	keep()
 	if code, out, errOut := r.run(t, "not a token\n", "keychain", "set", "device-token"); code != exitError || strings.Contains(out+errOut, "not a token") {
 		t.Fatalf("invalid: %d %q", code, errOut)
+	}
+	if _, err := os.Stat(owner); err != nil {
+		t.Fatalf("a refused token reset the owner's passkeys: %v", err)
 	}
 	if code, _, _ := r.run(t, "x\n", "keychain", "set", "admin-token"); code != exitUsage {
 		t.Fatalf("other account: %d", code)

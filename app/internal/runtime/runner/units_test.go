@@ -187,6 +187,17 @@ func TestComputeLayout(t *testing.T) {
 		m.Profile.Spaces["spc_c"] != "/work/c" || m.Profile.TmpRoot != "/private/tmp/claude-1000" || len(m.Warnings) != 2 {
 		t.Fatalf("mirror %+v %+v", m.Profile, m.Warnings)
 	}
+	// A space whose folder would not be directly below /work is left out: both names come from the router, and the runner
+	// writes there as root.
+	for _, s := range []contract.Space{{SpaceID: "../data/state"}, {SpaceID: "..", DavName: "."}, {SpaceID: "a/b", DavName: `x\y`},
+		{SpaceID: "/data/state", DavName: "../../data/state"}, {DavName: ""}, {SpaceID: "spc\x00"}} {
+		for _, mode := range []contract.PathMode{contract.PathModeRewrite, contract.PathModeMirror} {
+			if l := computeLayout(mode, laptop, []contract.Space{s, spaces[0]}, machineBase()); len(l.Spaces) != 1 || len(l.Profile.Spaces) != 1 ||
+				l.Spaces[0].SpaceID != "spc_a" {
+				t.Fatalf("%q %q in %s: %+v", s.SpaceID, s.DavName, mode, l.Spaces)
+			}
+		}
+	}
 	none := computeLayout(contract.PathModeMirror, nil, nil, localBase("/tmp/h", "/tmp/d", 501, ""))
 	if none.Profile.Home != "/tmp/h" || none.Profile.UID != 501 || none.Profile.TmpRoot != "/tmp/d/tmp/claude-501" {
 		t.Fatalf("mirror without laptop paths %+v", none.Profile)

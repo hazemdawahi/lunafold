@@ -5,7 +5,7 @@
 // Example files live in contracts/examples/<schema-file-stem>/ and are named
 // <DefName>[.<label>].json or invalid-<DefName>[.<label>].json; they are
 // validated against <$id of the stem>#/$defs/<DefName>.
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,14 +27,20 @@ import {
   EVENT_TYPES,
   FREE_PLAN_DEFAULTS,
   MESSAGE_TYPES,
+  OWNER_YES_MODES,
+  ownerYesStatement,
   POWER_CLASSES,
   POWER_ERRORS,
   POWER_PROVIDERS,
   PUSH_HOSTS,
   classifyPower,
   SCHEMA_BASE,
+  SESSION_MODE_NAMES,
   TRUST_GROUPS,
   WARNING_CODES,
+  type LoginOptionsResponse,
+  type OwnerProof,
+  type OwnerYesStatement,
 } from "../src/index.ts";
 import { AGENT_PROFILES, agentName, agentProfile, OWN_AGENT_PREFIX, ownerAnswers } from "../src/agent-profiles.ts";
 
@@ -231,6 +237,47 @@ describe("names", () => {
       expect(remote).not.toContain(m);
       expect(asksFirst).not.toContain(m);
     }
+  });
+
+  // D-370; app/internal/contract TestSessionModesAsk checks Go against these.
+  it("the owner's yes opens modes that are refused without it, never dontAsk, and every mode of the picker has a name", () => {
+    const never: readonly string[] = NEVER_REMOTE_SESSION_MODES;
+    for (const m of OWNER_YES_MODES) expect(never).toContain(m);
+    expect(OWNER_YES_MODES).not.toContain("dontAsk");
+    expect(Object.keys(SESSION_MODE_NAMES)).toEqual([...DEFAULT_REMOTE_SESSION_MODES, ...OWNER_YES_MODES]);
+  });
+});
+
+// auth.md §4.5 (D-371): app/internal/contract TestOwnerYesExample checks the same files in Go.
+describe("the owner's yes", () => {
+  const proof = readJson(join(examplesDir, "auth", "OwnerProof.json")) as OwnerProof;
+  const parsed = readJson(join(examplesDir, "auth", "OwnerYesStatement.json")) as OwnerYesStatement;
+  const text = proof.yes!.statement;
+  const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest();
+
+  it("has one written form, whatever the order of the agents", () => {
+    expect(JSON.parse(text)).toEqual(parsed);
+    expect(ownerYesStatement(parsed)).toBe(text);
+    const two = (modes: Record<string, string[]>) => ownerYesStatement({ ...parsed, modes });
+    expect(two({ gemini: ["a"], claude: ["b"] })).toBe(two({ claude: ["b"], gemini: ["a"] }));
+  });
+
+  it("is a passkey's signature over the statement's hash, for this host, with the owner verified", () => {
+    const clientData = Buffer.from(proof.yes!.clientDataJSON, "base64url");
+    const authData = Buffer.from(proof.yes!.authenticatorData, "base64url");
+    expect(JSON.parse(clientData.toString("utf8"))).toMatchObject({ type: "webauthn.get", challenge: sha256(text).toString("base64url"), origin: "https://lunafold.example.com" });
+    expect(authData.subarray(0, 32)).toEqual(sha256("lunafold.example.com"));
+    expect(authData[32]! & 0x05, "user present and user verified").toBe(0x05);
+    const key = proof.passkeys.find((p) => p.passkeyId === parsed.passkeyId)!;
+    const publicKey = createPublicKey({ key: Buffer.from(key.publicKey, "base64url"), format: "der", type: "spki" });
+    const signed = Buffer.concat([authData, sha256(clientData)]);
+    expect(verify("sha256", signed, publicKey, Buffer.from(proof.yes!.signature, "base64url"))).toBe(true);
+  });
+
+  it("is what the sign-in options ask for", () => {
+    const options = readJson(join(examplesDir, "files-api", "LoginOptionsResponse.owner-yes.json")) as LoginOptionsResponse;
+    expect(options.statement).toBe(text);
+    expect(options.optionsJSON.challenge).toBe(sha256(text).toString("base64url"));
   });
 });
 

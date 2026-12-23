@@ -31,12 +31,15 @@ const (
 	// TrustApprovals is what lets Claude act without a question: a permissions.allow rule (name: its tool), an
 	// additional folder ("folder"), a sandbox that skips questions ("sandbox") or autoMemoryDirectory (its key).
 	TrustApprovals TrustGroup = "approvals"
+	// TrustInstructions is a file of standing instructions, such as CLAUDE.md, which the second model of Auto mode reads as
+	// the owner's word: listed only for a session picked for that mode; its name is the file's.
+	TrustInstructions TrustGroup = "instructions"
 	// TrustMore is the items past TrustItemsMax, folded into one; its name is their count.
 	TrustMore TrustGroup = "more"
 )
 
 // TrustGroups are the groups in the order a card names them (stream.json TrustGroup).
-var TrustGroups = []TrustGroup{TrustHooks, TrustMCP, TrustHelpers, TrustEnv, TrustSkills, TrustAgents, TrustPlugins, TrustApprovals, TrustMore}
+var TrustGroups = []TrustGroup{TrustHooks, TrustMCP, TrustHelpers, TrustEnv, TrustSkills, TrustAgents, TrustPlugins, TrustApprovals, TrustInstructions, TrustMore}
 
 // TrustNoticeTitle is the title of the canonical notice a holder sends when a reply it continues after a move runs
 // commands of its folder that the router's records do not hold (stream.md §8.4, D-345).
@@ -164,14 +167,15 @@ func (g *TrustGrant) Uncovered(items []TrustItem) []TrustItem {
 }
 
 var trustWords = map[TrustGroup][2]string{
-	TrustHooks:     {"hook", "hooks"},
-	TrustMCP:       {"MCP server", "MCP servers"},
-	TrustHelpers:   {"helper command", "helper commands"},
-	TrustEnv:       {"environment variable", "environment variables"},
-	TrustSkills:    {"skill", "skills"},
-	TrustAgents:    {"subagent", "subagents"},
-	TrustPlugins:   {"plugin", "plugins"},
-	TrustApprovals: {"tool approval", "tool approvals"},
+	TrustHooks:        {"hook", "hooks"},
+	TrustMCP:          {"MCP server", "MCP servers"},
+	TrustHelpers:      {"helper command", "helper commands"},
+	TrustEnv:          {"environment variable", "environment variables"},
+	TrustSkills:       {"skill", "skills"},
+	TrustAgents:       {"subagent", "subagents"},
+	TrustPlugins:      {"plugin", "plugins"},
+	TrustApprovals:    {"tool approval", "tool approvals"},
+	TrustInstructions: {"instruction file", "instruction files"},
 }
 
 // TrustSummary names items for the owner, per group in the order of TrustGroups, at most TrustNamesShown names each as

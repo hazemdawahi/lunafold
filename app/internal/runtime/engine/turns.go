@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -92,7 +93,7 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 		d.Resolve(nil, nil)
 		return d, nil
 	}
-	if s.phase != phaseReady || s.revokeEnd != nil {
+	if s.phase != phaseReady || s.leavesLocked() != nil {
 		s.mu.Unlock()
 		return nil, contract.NewError(contract.CodeInvalidState, "session is not taking prompts")
 	}
@@ -108,6 +109,7 @@ func (s *session) deliver(p contract.QueuedPrompt, source string) (*wsclient.Def
 	pid := p.PromptID
 	t := &turn{id: contract.NewID(contract.IDPrefixTurn, s.e.now()), promptID: &pid, source: source, done: make(chan struct{})}
 	s.turn = t
+	s.unprompted = false
 	s.touched = nil
 	s.lastUsage = nil
 	s.stopIdleLocked()
@@ -224,7 +226,7 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 	if s.turn == t {
 		s.turn = nil
 	}
-	revoke := s.revokeEnd
+	leaves := s.leavesLocked()
 	epoch := s.epoch
 	usage := s.lastUsage
 	ph := s.phase
@@ -240,7 +242,9 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 		s.restarts++
 		s.grantCont = nil
 		replace = s.restarts <= maxCrashRestarts
-		s.replacing = replace
+	}
+	if crashed {
+		s.replacing = replace || !cancelled // not at rest: the reply goes on under a new agent (crashed), or replaceAgent decides
 	}
 	s.mu.Unlock()
 	defer close(t.done)
@@ -288,7 +292,7 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 		s.e.log.Warn("the agent keeps ending once cancelled: not replaced", "sessionId", s.id)
 		s.dropAgent()
 		s.mu.Lock()
-		revoke = s.revokeEnd
+		leaves = s.leavesLocked()
 		s.mu.Unlock()
 	}
 	s.setState(contract.HolderIdle)
@@ -297,8 +301,8 @@ func (s *session) endTurn(t *turn, stop string, err error) {
 	s.grantCont = nil // a turn ran to its end: the granted continuation is done (CR-18 release)
 	s.mu.Unlock()
 	s.sendState()
-	if revoke != nil {
-		go s.release(*revoke, 0, false)
+	if leaves != nil {
+		go s.release(*leaves, 0, false)
 		return
 	}
 	s.armIdle()
@@ -322,7 +326,7 @@ func (s *session) replaceAgent(epoch int64) {
 	s.mu.Lock()
 	s.detect = nil
 	s.replacing = false
-	revoke := s.revokeEnd
+	leaves := s.leavesLocked()
 	ready := s.phase == phaseReady && s.turn == nil
 	var t *turn
 	if ready && detected {
@@ -339,8 +343,8 @@ func (s *session) replaceAgent(epoch int64) {
 	}
 	s.setState(contract.HolderIdle)
 	s.sendState()
-	if revoke != nil {
-		s.release(*revoke, 0, false)
+	if leaves != nil {
+		s.release(*leaves, 0, false)
 		return
 	}
 	s.armIdle()
@@ -472,16 +476,23 @@ func (e *Engine) inputLimit() time.Duration {
 	return time.Duration(contract.AwaitingInputMaxS) * time.Second
 }
 
-func (s *session) openInput(kind, id string, refused ...string) (*input, int64, bool) {
-	in := &input{id: id, kind: kind, answer: make(chan json.RawMessage, 1), done: make(chan struct{}), refused: refused}
+// errOtherAgent: a permission question does not open, since the reply is cut there and goes on under an agent that is
+// opened for the owner's pick (modes.md §6.1).
+var errOtherAgent = errors.New("the owner picked a mode that this agent was not opened for")
+
+func (s *session) openInput(kind, id string, offered ...string) (*input, int64, error) {
+	in := &input{id: id, kind: kind, answer: make(chan json.RawMessage, 1), done: make(chan struct{}), offered: offered}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.phase != phaseReady {
-		return nil, 0, false
+		return nil, 0, contract.NewError(contract.CodeInvalidState, "session not running")
+	}
+	if kind == "permission" && s.cutsLocked() {
+		return nil, 0, errOtherAgent
 	}
 	s.inputs[id] = in
 	s.state = contract.HolderAwaitingPermission
-	return in, s.epoch, true
+	return in, s.epoch, nil
 }
 
 func (s *session) closeInput(id string) {
@@ -493,8 +504,11 @@ func (s *session) closeInput(id string) {
 	s.mu.Unlock()
 }
 
-// answerInput delivers a viewer's answer; false when the request is unknown. An answer that names
-// an option askPermission left out is refused, and the question stays open.
+// answerInput delivers a viewer's answer; false when the request is unknown. A permission answer that names an option
+// the owner's question did not offer (askPermission left it out, or the agent never had it) is refused, and the question
+// stays open; so is one that switches to a mode of the owner's yes, when that ended while the question was open. The
+// agent gets an answer built from the option that was checked, never the viewer's text: with a key twice, or in another
+// case, its parser would read another option than this one did.
 func (s *session) answerInput(id string, answer json.RawMessage) (bool, error) {
 	s.mu.Lock()
 	in, ok := s.inputs[id]
@@ -502,8 +516,31 @@ func (s *session) answerInput(id string, answer json.RawMessage) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	if chosen := optionID(answer); chosen != "" && slices.Contains(in.refused, chosen) {
-		return false, contract.Errorf(contract.CodeModeNotAllowed, "the option %q switches to a mode this %s does not take from the web", chosen, s.e.deviceWord())
+	if in.kind == "permission" {
+		var a map[string]json.RawMessage // exact keys only
+		var outcome, chosen string
+		_ = json.Unmarshal(answer, &a)
+		_ = json.Unmarshal(a["outcome"], &outcome)
+		_ = json.Unmarshal(a["optionId"], &chosen)
+		mode := planExitModes[chosen]
+		s.mu.Lock()
+		taken := mode == "" || s.takesLocked(mode)
+		s.mu.Unlock()
+		switch {
+		case outcome == "cancelled":
+			answer = json.RawMessage(`{"outcome":"cancelled"}`)
+		case outcome != "selected":
+			return false, contract.NewError(contract.CodeInvalidRequest, "the answer is neither selected nor cancelled")
+		case !taken || !slices.Contains(in.offered, chosen):
+			return false, contract.Errorf(contract.CodeModeNotAllowed, "the question does not offer the option %q: it is not the agent's, or it switches to a mode this %s does not take from the web", chosen, s.e.deviceWord())
+		default:
+			if mode != "" { // his answer leads out of Plan
+				s.mu.Lock()
+				s.planned = false
+				s.mu.Unlock()
+			}
+			answer, _ = contract.Marshal(map[string]string{"outcome": "selected", "optionId": chosen})
+		}
 	}
 	select {
 	case in.answer <- answer:
@@ -561,9 +598,8 @@ var planExitModes = map[string]string{"exit-plan-auto": "auto", "exit-plan-bypas
 
 // question is a permission question as the owner gets it.
 type question struct {
-	opts    []contract.AcpPermissionOption
-	refused []string        // the options left out: they switch to a mode this device does not take from the web
-	always  map[string]bool // the options that make the agent keep an allow rule
+	opts   []contract.AcpPermissionOption // without those that switch to a mode this device does not take from the web
+	always map[string]bool                // the options that make the agent keep an allow rule
 	// acceptEdits: the runner put planExitAcceptEdits there, which this agent did not offer.
 	acceptEdits bool
 }
@@ -571,8 +607,9 @@ type question struct {
 // offered makes the owner's question of the agent's (D-342): without the options that switch to a mode this device does
 // not take from the web, "allow all edits" of an edit question among them where it does not take Accept edits. In the
 // place of the ones left out, the plan-exit question gets "Yes, and accept edits", which the adapter offers only when it
-// has neither Auto nor Bypass permissions. Lunafold answers nothing itself: the owner picks.
-func (e *Engine) offered(tc contract.AcpToolCallUpdate, opts []contract.AcpPermissionOption) question {
+// has neither Auto nor Bypass permissions. The option back into the owner's pick for the session stays (D-376). Lunafold
+// answers nothing itself: the owner picks.
+func (s *session) offered(tc contract.AcpToolCallUpdate, opts []contract.AcpPermissionOption) question {
 	var call struct {
 		Kind string `json:"kind"`
 	}
@@ -589,8 +626,7 @@ func (e *Engine) offered(tc contract.AcpToolCallUpdate, opts []contract.AcpPermi
 		if head.OptionID == allowWithUpdates && call.Kind == "edit" {
 			mode = contract.AcceptEditsMode
 		}
-		if mode != "" && !e.modeAllowed(mode) {
-			q.refused = append(q.refused, head.OptionID)
+		if mode != "" && !s.takes(mode) {
 			if exit && gap < 0 {
 				gap = len(q.opts)
 			}
@@ -600,7 +636,7 @@ func (e *Engine) offered(tc contract.AcpToolCallUpdate, opts []contract.AcpPermi
 		q.always[head.OptionID] = head.Kind == "allow_always" && !exit
 		q.opts = append(q.opts, o)
 	}
-	if gap >= 0 && asksPlan && e.modeAllowed(contract.AcceptEditsMode) && !slices.ContainsFunc(opts, func(o contract.AcpPermissionOption) bool { return optionID(o) == planExitAcceptEdits }) {
+	if gap >= 0 && asksPlan && s.takes(contract.AcceptEditsMode) && !slices.ContainsFunc(opts, func(o contract.AcpPermissionOption) bool { return optionID(o) == planExitAcceptEdits }) {
 		o, _ := contract.Marshal(map[string]string{"optionId": planExitAcceptEdits, "name": "Yes, and accept edits", "kind": "allow_always"})
 		q.opts, q.acceptEdits = slices.Insert(q.opts, gap, contract.AcpPermissionOption(o)), true
 	}
@@ -618,11 +654,19 @@ func optionID(raw []byte) string {
 
 func (s *session) askPermission(ctx context.Context, tc contract.AcpToolCallUpdate, opts []contract.AcpPermissionOption) (contract.AcpRequestPermissionOutcome, error) {
 	id := contract.NewID(contract.IDPrefixPermissionRequest, s.e.now())
-	q := s.e.offered(tc, opts)
 	s.awaitStart(ctx)
-	in, epoch, ok := s.openInput("permission", id, q.refused...)
-	if !ok {
-		return nil, contract.NewError(contract.CodeInvalidState, "session not running")
+	q := s.offered(tc, opts)
+	ids := make([]string, len(q.opts))
+	for i, o := range q.opts {
+		ids[i] = optionID(o)
+	}
+	in, epoch, err := s.openInput("permission", id, ids...)
+	if errors.Is(err, errOtherAgent) {
+		go s.release(contract.ContinuationAgentRestarted, 0, true)
+		<-ctx.Done() // the release answers the question cancelled, once it marked the reply as cut
+	}
+	if err != nil {
+		return nil, err
 	}
 	_ = s.e.emit(s.ctx, s.id, epoch, s.e.event(contract.PermissionEventKey(id), &contract.PermissionRequestedData{RequestID: id, ToolCall: tc, Options: q.opts, Source: "acp"}))
 	go s.sendState()
@@ -672,10 +716,11 @@ func (s *session) acceptEditsAfterPlan(reqID string, seen modeSeen) {
 	}
 	before, done := s.modeTurn()
 	<-before
-	defer done()
 	if err := s.setMode(reqID, contract.AcceptEditsMode); err != nil {
 		s.e.log.Info("Accept edits not set after the plan", "sessionId", s.id, "code", string(contract.CodeOf(err)))
 	}
+	done()
+	s.giveBack()
 }
 
 func (s *session) askElicitation(ctx context.Context, params json.RawMessage) (contract.AcpCreateElicitationResponse, error) {
@@ -690,9 +735,9 @@ func (s *session) askElicitation(ctx context.Context, params json.RawMessage) (c
 	}
 	id := contract.NewID(contract.IDPrefixElicitationRequest, s.e.now())
 	s.awaitStart(ctx)
-	in, epoch, ok := s.openInput("elicitation", id)
-	if !ok {
-		return nil, contract.NewError(contract.CodeInvalidState, "session not running")
+	in, epoch, err := s.openInput("elicitation", id)
+	if err != nil {
+		return nil, err
 	}
 	if len(p.RequestedSchema) == 0 {
 		p.RequestedSchema = json.RawMessage(`{"type":"object","properties":{}}`)
@@ -797,6 +842,7 @@ func (s *session) continueAfter(c contract.Continuation) {
 	}
 	s.mu.Lock()
 	s.detect = nil
+	s.replacing = false
 	if s.phase != phaseReady || s.turn != nil {
 		s.mu.Unlock()
 		return

@@ -30,6 +30,10 @@ export interface MockClient {
   /** Removes a session without telling the viewers, as if it went while this page was offline. */
   forgetSession(sessionId: string): Promise<void>;
   staleStepUp(): Promise<void>;
+  /** The owner's yes to Auto mode and Bypass permissions stands, given before this test (auth.md §4.5); `refusedBy` did not take it. */
+  ownerYes(refusedBy?: "laptop" | "machine"): Promise<void>;
+  /** A passkey of this name is older than the one this browser signs in with: the router asks it for the yes. */
+  olderPasskey(name: string): Promise<void>;
   /** D-344: a folder of the first space whose own files can run commands: a new session there waits for trust. */
   folderCommands(cwd: string, card: { groups: unknown[]; changes: unknown[] } | null): Promise<void>;
 }
@@ -62,6 +66,8 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     demo: async () => void (await post("demo")),
     forgetSession: async (sessionId) => void (await post("forget-session", { sessionId })),
     staleStepUp: async () => void (await post("stale-step-up")),
+    ownerYes: async (refusedBy) => void (await post("owner-yes", { refusedBy })),
+    olderPasskey: async (name) => void (await post("older-passkey", { name })),
     folderCommands: async (cwd, card) => void (await post("folder-commands", { cwd, card })),
   };
 }
@@ -208,10 +214,16 @@ export async function leaveApp(page: Page): Promise<void> {
   await page.goto("/__mock/blank");
 }
 
+/** What the page calls the device's own unlock in the tests' browsers: the iPhone's, the Android phone's, or a desktop's. */
+export const UNLOCK = /(Face ID|your fingerprint or face|Touch ID|Windows Hello|your face, fingerprint or screen lock)/;
+
+/** The button of the step-up sheet. */
+export const CONFIRM = new RegExp(`^Confirm with ${UNLOCK.source}$`);
+
 /** Confirms the step-up sheet with the passkey. */
 export async function confirmStepUp(page: Page): Promise<void> {
   const sheet = page.getByRole("dialog", { name: "Confirm it is you" });
   await expect(sheet).toBeVisible();
-  await sheet.getByRole("button", { name: "Confirm with passkey" }).click();
+  await sheet.getByRole("button", { name: CONFIRM }).click();
   await expect(sheet).toBeHidden();
 }

@@ -29,8 +29,12 @@ func (a *Adapter) continuationPrompt(c contract.Continuation, subagents []string
 		from, to = whereLaptop, whereMachine
 	}
 	var b strings.Builder
-	b.WriteString("Lunafold moved this session from " + from + " to " + to +
-		" while you were working, and your last turn was interrupted.")
+	if c.Reason == contract.ContinuationAgentRestarted { // for the owner's pick above all: nothing moved (modes.md §6.1)
+		b.WriteString("Lunafold restarted this session")
+	} else {
+		b.WriteString("Lunafold moved this session from " + from + " to " + to)
+	}
+	b.WriteString(" while you were working, and your last turn was interrupted.")
 	if c.TurnState == contract.TurnAwaitingPermission {
 		b.WriteString(" A permission request you made was cancelled; ask again if you still need it.")
 	}

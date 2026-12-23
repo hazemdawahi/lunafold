@@ -16,6 +16,7 @@ import { FilesError, validatePath } from "../../../../contracts/ts/src/files-ser
 import { isRecord } from "../../lib/json.ts";
 import type { StoredDevice } from "../devices.ts";
 import type { OutMsg } from "../hub.ts";
+import { asksFirst, needsYes } from "../owner-yes.ts";
 import { parseFolderTrust } from "../trust.ts";
 import { parseEventInput } from "./events.ts";
 import { leaseView, newSessionRec, type SessionRec } from "./model.ts";
@@ -151,6 +152,9 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
     (started || (d.kind === "laptop" && trust.agentTrusted)) &&
     ss.trust.record(spaceId, cwd, agent, d.kind, trust.items, trust.agentTrusted ? "claude" : "start", at);
   if (req?.request != null && req.lease?.holderDeviceId === d.deviceId) {
+    // The answer names a new session. One that ran before, or that another device registered, keeps its own mode and
+    // lease: a request must not hand its mode, or its holder, to a session of another device (D-374).
+    if (s !== null && (s.epoch > 0 || s.registeredByDeviceId !== d.deviceId)) throw badMessage("session.sessionId", "not_new");
     // session.create answered: the lease moves from the request id to the agent's session id (stream.md §5).
     s ??= newSessionRec(sessionId, at, { agent, spaceId, cwd, createdFrom: req.sessionId, createdAt: createdAt ?? at });
     const lease = req.lease;
@@ -162,6 +166,10 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
     s.homeLaptopId = req.homeLaptopId;
     s.resumeFrom = req.resumeFrom;
     s.agentModeId = req.request.agentModeId ?? DEFAULT_SESSION_MODE; // the mode session.create named (D-341)
+    s.pickedModeId = needsYes(s.agentModeId) ? s.agentModeId : null; // picked in New session (D-374)
+    s.pickedOn = d.kind;
+    s.laptopModeId = req.request.laptopOk === true && !asksFirst(s.agentModeId) ? s.agentModeId : null; // D-378
+    ss.yesAnswer(s.agentModeId, d.deviceId, false);
     s.createdFrom = req.sessionId;
     const prompt = req.request.prompt;
     if (prompt !== null && !s.queue.some((q) => q.promptId === prompt.promptId)) {
@@ -455,6 +463,7 @@ export function onCreateFailed(ss: Sessions, c: Conn, m: Record<string, unknown>
     ss.evaluate(s, at);
     return;
   }
+  if (e["code"] === "mode_not_allowed") ss.yesAnswer(s.request.agentModeId, c.device.deviceId, true);
   ss.failRequest(s, { code: e["code"], message: typeof e["message"] === "string" ? e["message"].slice(0, 1000) : e["code"], retryable: e["retryable"] === true } as ErrorBody, at);
 }
 
@@ -507,6 +516,7 @@ export function onAck(ss: Sessions, c: Conn, sent: OutMsg, at: number): FilesErr
       if (s === null || w === null || w.state !== "sent" || w.epoch !== sent["epoch"] || w.agentModeId !== sent["agentModeId"]) return null;
       w.state = "applied";
       if (s.lease?.epoch === w.epoch) s.agentModeId = w.agentModeId;
+      ss.yesAnswer(w.agentModeId, c.device.deviceId, false);
       ss.touch(s, at);
       ss.evaluate(s, at);
       return null;
@@ -536,10 +546,12 @@ export function onRefused(ss: Sessions, c: Conn, sent: OutMsg, error: { code?: u
     const s = ss.get(String(sent["sessionId"]));
     const w = s?.agentModeWish ?? null;
     if (s === null || w === null || w.state !== "sent" || w.epoch !== sent["epoch"] || w.agentModeId !== sent["agentModeId"]) return;
-    // `invalid_state`: the session was leaving that holder, so the wish goes to the next one. Any other answer refuses
-    // the mode (the holder said why in a notice, stream.md §5), and prompts are delivered again.
+    // `invalid_state`: the session was leaving that holder, or its agent was not opened for the mode (modes.md §6.1), so
+    // the wish goes to the next one. Any other answer refuses the mode (the holder said why in a notice, stream.md §5),
+    // and prompts are delivered again.
     if (error.code === "invalid_state") w.state = "skipped";
-    else s.agentModeWish = null;
+    else s.agentModeWish = s.pickedModeId = null;
+    if (error.code === "mode_not_allowed") ss.yesAnswer(w.agentModeId, c.device.deviceId, true);
     ss.touch(s, at);
     ss.evaluate(s, at);
   } else if (sent.type === "session.upload_request") {

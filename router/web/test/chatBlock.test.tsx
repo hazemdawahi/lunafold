@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import type { CanonicalEvent, HandoffData, TurnEndedData } from "../src/contract.ts";
+import type { CanonicalEvent, HandoffData, PermissionRequestedData, PermissionResolvedData, SessionSummary, TurnEndedData } from "../src/contract.ts";
 import { buildChat, type ViewBlock } from "../src/state/chatView.ts";
 import { Timeline } from "../src/state/timeline.ts";
 import { ChatBlock } from "../src/ui/sessions/ChatBlock.tsx";
@@ -16,10 +16,10 @@ afterEach(() => {
   root = null;
 });
 
-function show(b: ViewBlock): HTMLElement {
+function show(b: ViewBlock, session: SessionSummary | null = null): HTMLElement {
   root = document.createElement("div");
   document.body.appendChild(root);
-  render(<ChatBlock b={b} sessionId="ses_1" session={null} />, root);
+  render(<ChatBlock b={b} sessionId="ses_1" session={session} />, root);
   return root;
 }
 
@@ -47,6 +47,20 @@ describe("ChatBlock for a move", () => {
 
   it("ends a turn cut by a move as part of the move", () => {
     expect(show(turnEnd("handoff")).textContent).toBe("Stopped for the move");
+    render(null, root!);
+    expect(show(turnEnd("handoff"), { wantedAgentModeId: "bypassPermissions" } as SessionSummary).textContent).toBe("Stopped to change the mode");
+  });
+
+  it("shows a tool call that the cut stopped as stopped, not as failed, and a question the runner cancelled as cancelled", () => {
+    const result = { sessionUpdate: "tool_call_update", toolCallId: "tc1", title: "make migrate", status: "failed" };
+    const tool = { kind: "tool", key: "tool:tc1", ts: 1, toolCallId: "tc1", call: null, result, live: null, truncated: false } as const;
+    expect(show(tool).querySelector("summary")!.textContent).toBe("make migratefailed");
+    render(null, root!);
+    expect(show({ ...tool, stopped: true }).querySelector("summary")!.textContent).toBe("make migratestopped");
+    render(null, root!);
+    const requested = { requestId: "per_1", toolCall: { toolCallId: "tc1", title: "make migrate" }, options: [], source: "acp" } as unknown as PermissionRequestedData;
+    const resolved = { requestId: "per_1", outcome: { outcome: "cancelled" }, by: "runner", principal: null } as unknown as PermissionResolvedData;
+    expect(show({ kind: "permission", key: "perm:per_1", ts: 1, requested, resolved }).textContent).toMatch(/Answer: Cancelled$/);
   });
 
   it("says where the session went, once", () => {

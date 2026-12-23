@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { confirmStepUp, expect, openSignedIn, type MockClient } from "./fixtures.ts";
+import { confirmStepUp, expect, openSignedIn, UNLOCK, type MockClient } from "./fixtures.ts";
 import { contrast, settled, tabKey, VIOLET, WHITE } from "./kit-cases.ts";
 import { NS, S_DEMO, S_ELICIT, S_LAPTOP, S_LONG, S_MAIN } from "./mock/ids.ts";
 
@@ -190,7 +190,7 @@ export async function newSessionDialog(page: Page, mock: MockClient, size: Size)
   await inTheNewLook(dialog);
   const space = dialog.getByLabel("Space");
   const folder = dialog.getByLabel("Folder");
-  const mode = dialog.getByLabel("Agent permissions");
+  const mode = dialog.getByLabel("Permission mode");
   const prompt = dialog.getByLabel("First prompt");
   const start = dialog.getByRole("button", { name: "Start session" });
   await expect(space.locator("option")).toHaveText(["Projects", "Notes"]);
@@ -201,10 +201,10 @@ export async function newSessionDialog(page: Page, mock: MockClient, size: Size)
   // The mode's hint is the chat's mode picker's wording, and promises no silence. The sheet starts on the mode that
   // asks and offers no "Agent default", so starting a session stays one tap (D-341).
   await expect(mode).toHaveValue("default");
-  await expect(mode.locator("option")).toHaveText(["Ask before edits", "Accept edits", "Plan only"]);
+  await expect(mode.locator("option")).toHaveText(["Ask me", "Accept edits", "Plan", "Auto mode", "Bypass permissions"]);
   await expect(mode).toHaveAccessibleDescription("Claude asks before it edits a file or runs a command.");
   await mode.selectOption("acceptEdits");
-  await expect(mode).toHaveAccessibleDescription("Approves edits and simple file commands. Anything new still asks on your phone.");
+  await expect(mode).toHaveAccessibleDescription("Approves edits and simple file commands. Other commands still ask you.");
   for (const scheme of SCHEMES) {
     await page.emulateMedia({ colorScheme: scheme });
     await readable(dialog.locator("h2, label, p, button:not([aria-label])"), `${scheme} new-session text`);
@@ -504,7 +504,7 @@ async function pickMode(page: Page, name: string): Promise<void> {
 }
 
 /** Records every state the picker shows from now on ("changing", "waiting" or "" for none). */
-async function watchPicker(page: Page): Promise<() => Promise<string[]>> {
+export async function watchPicker(page: Page): Promise<() => Promise<string[]>> {
   await page.evaluate(() => {
     const seen: string[] = [];
     (window as unknown as { __picker: string[] }).__picker = seen;
@@ -552,11 +552,11 @@ export async function modeOnItsMachine(page: Page, mock: MockClient, size: Size,
   await expect(mode).toBeFocused();
   // A pick: "Changing…" until the agent runs in it, then its name. The agent's record of it is in the chat.
   const states = await watchPicker(page);
-  await pickMode(page, "Plan only");
-  await expect(mode).toHaveAccessibleName("Mode: Plan only. Change mode");
+  await pickMode(page, "Plan");
+  await expect(mode).toHaveAccessibleName("Mode: Plan. Change mode");
   expect(await states()).toEqual(["", "changing", ""]);
   expect(await modeCalls(mock, S_DEMO)).toEqual([{ agentModeId: "plan" }]);
-  await expect(messages(page)).toContainText("Mode: Plan only");
+  await expect(messages(page)).toContainText("Mode: Plan");
   // The device refuses the next pick: the mode stays, and its word is in the chat and in a toast (the chat may be
   // scrolled far from its end).
   await mock.patchSession(S_DEMO, { mockRefuseAgentMode: 'The agent went to the mode "plan", not "acceptEdits".' });
@@ -564,7 +564,7 @@ export async function modeOnItsMachine(page: Page, mock: MockClient, size: Size,
   const notice = messages(page).locator('[data-slot="chat-notice"]').filter({ hasText: "Mode not changed" });
   await expect(notice).toContainText('The agent went to the mode "plan", not "acceptEdits".');
   await expect(toastWith(page, 'Mode not changed. The agent went to the mode "plan", not "acceptEdits".')).toBeVisible();
-  await expect(mode).toHaveAccessibleName("Mode: Plan only. Change mode");
+  await expect(mode).toHaveAccessibleName("Mode: Plan. Change mode");
   expect(await modeCalls(mock, S_DEMO)).toEqual([{ agentModeId: "plan" }, { agentModeId: "acceptEdits" }]);
   for (const scheme of SCHEMES) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -582,26 +582,26 @@ export async function modeAsksFirst(page: Page, mock: MockClient): Promise<void>
   await mock.patchSession(S_LAPTOP, { canSetAgentMode: true });
   await openSignedIn(page, mock, chat(S_LAPTOP));
   const mode = picker(page);
-  await expect(mode).toHaveAccessibleName("Mode: Ask before edits. Change mode");
+  await expect(mode).toHaveAccessibleName("Mode: Ask me. Change mode");
   await mode.click();
   const menu = page.getByRole("menu");
   await settled(menu);
-  await expect(menu).toContainText("On your laptop, Accept edits asks for your passkey first.");
+  await expect(menu).toContainText(new RegExp(`On your laptop, Accept edits asks for ${UNLOCK.source} too\\.`));
   await menu.getByRole("menuitemradio", { name: /^Accept edits/ }).click();
   await confirmStepUp(page);
   await expect(mode).toHaveAccessibleName("Mode: Accept edits. Change mode");
   expect(await modeCalls(mock, S_LAPTOP)).toEqual([{ agentModeId: "acceptEdits" }]);
   // Back to a mode that asks first: no passkey.
   await mock.staleStepUp();
-  await pickMode(page, "Ask before edits");
-  await expect(mode).toHaveAccessibleName("Mode: Ask before edits. Change mode");
+  await pickMode(page, "Ask me");
+  await expect(mode).toHaveAccessibleName("Mode: Ask me. Change mode");
   await expect(page.getByRole("dialog", { name: "Confirm it is you" })).toHaveCount(0);
   expect(await modeCalls(mock, S_LAPTOP)).toEqual([{ agentModeId: "acceptEdits" }, { agentModeId: "default" }]);
 
   // A session the page has on the cloud machine, which the router would run on the laptop: its 403 asks for the passkey.
   await mock.patchSession(S_MAIN, { canSetAgentMode: true });
   await page.goto(chat(S_MAIN));
-  await expect(mode).toHaveAccessibleName("Mode: Ask before edits. Change mode");
+  await expect(mode).toHaveAccessibleName("Mode: Ask me. Change mode");
   await mock.fail({ method: "POST", path: `/v1/sessions/${S_MAIN}/agent-mode`, status: 403, code: "step_up_required" });
   await pickMode(page, "Accept edits");
   await confirmStepUp(page);
@@ -609,11 +609,11 @@ export async function modeAsksFirst(page: Page, mock: MockClient): Promise<void>
   expect(await modeCalls(mock, S_MAIN)).toEqual([{ agentModeId: "acceptEdits" }, { agentModeId: "acceptEdits" }]);
   // What the router refuses is said in words; the mode stays.
   await mock.fail({ method: "POST", path: `/v1/sessions/${S_MAIN}/agent-mode`, status: 409, code: "invalid_state", details: { state: "handoff" } });
-  await pickMode(page, "Plan only");
+  await pickMode(page, "Plan");
   await expect(toastWith(page, "The session is moving. Pick the mode again once it has arrived.")).toBeVisible();
   await expect(mode).toHaveAccessibleName("Mode: Accept edits. Change mode");
   await mock.fail({ method: "POST", path: `/v1/sessions/${S_MAIN}/agent-mode`, status: 422, code: "invalid_request", details: { field: "agentModeId", reason: "not_offered" } });
-  await pickMode(page, "Plan only");
+  await pickMode(page, "Plan");
   await expect(toastWith(page, "Claude does not offer this mode in this session.")).toBeVisible();
   await expect(mode).toHaveAccessibleName("Mode: Accept edits. Change mode");
 }
@@ -628,7 +628,7 @@ export async function modeAsksByTheRunner(page: Page, mock: MockClient): Promise
   await mock.patchSession(S_LONG, { canSetAgentMode: true });
   await openSignedIn(page, mock, chat(S_LONG));
   const mode = picker(page);
-  await expect(mode).toHaveAccessibleName("Mode: Ask before edits. Change mode");
+  await expect(mode).toHaveAccessibleName("Mode: Ask me. Change mode");
   await pickMode(page, "Accept edits");
   await confirmStepUp(page);
   await expect(mode).toHaveAccessibleName("Mode: Accept edits, applies with the next message. Change mode");
@@ -640,22 +640,22 @@ export async function modeWithTheNextMessage(page: Page, mock: MockClient): Prom
   await mock.patchSession(S_LONG, { canSetAgentMode: true });
   await openSignedIn(page, mock, chat(S_LONG));
   const mode = picker(page);
-  await expect(mode).toHaveAccessibleName("Mode: Ask before edits. Change mode");
-  await pickMode(page, "Plan only");
-  await expect(toastWith(page, "Plan only applies with the next message.")).toBeVisible();
-  await expect(mode).toHaveAccessibleName("Mode: Plan only, applies with the next message. Change mode");
-  await expect(messages(page)).not.toContainText("Mode: Plan only");
+  await expect(mode).toHaveAccessibleName("Mode: Ask me. Change mode");
+  await pickMode(page, "Plan");
+  await expect(toastWith(page, "Plan applies with the next message.")).toBeVisible();
+  await expect(mode).toHaveAccessibleName("Mode: Plan, applies with the next message. Change mode");
+  await expect(messages(page)).not.toContainText("Mode: Plan");
   await mode.click();
   const menu = page.getByRole("menu");
   await settled(menu);
-  await expect(menu.getByRole("menuitemradio", { name: /^Plan only/ })).toHaveAttribute("aria-checked", "true");
-  await expect(menu.locator('[data-slot="mode-note"]')).toHaveText("Plan only applies with the next message.");
+  await expect(menu.getByRole("menuitemradio", { name: /^Plan/ })).toHaveAttribute("aria-checked", "true");
+  await expect(menu.locator('[data-slot="mode-note"]')).toHaveText("Plan applies with the next message.");
   await page.keyboard.press("Escape");
   // The next message takes it before its prompt runs.
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Plan the next step");
   await page.getByRole("button", { name: "Send" }).click();
-  await expect(messages(page)).toContainText("Mode: Plan only");
-  await expect(mode).toHaveAccessibleName("Mode: Plan only. Change mode");
+  await expect(messages(page)).toContainText("Mode: Plan");
+  await expect(mode).toHaveAccessibleName("Mode: Plan. Change mode");
 }
 
 // Round 4 of the new look: the chosen mode at a glance, and one glow in the chat.
@@ -673,11 +673,13 @@ export async function modeMenuMarksTheChoice(page: Page, mock: MockClient): Prom
   const items = menu.getByRole("menuitemradio");
   const chosen = menu.getByRole("menuitemradio", { name: /^Accept edits/ });
   await expect(chosen).toHaveAttribute("aria-checked", "true");
-  await expect(items.locator("svg")).toHaveCount(1);
-  expect((await chosen.locator("svg").boundingBox())!.width).toBeGreaterThanOrEqual(14);
+  // One check in the menu, beside the marks of the modes.
+  const check = ".lucide-check";
+  await expect(items.locator(check)).toHaveCount(1);
+  expect((await chosen.locator(check).boundingBox())!.width).toBeGreaterThanOrEqual(14);
   for (const scheme of SCHEMES) {
     await page.emulateMedia({ colorScheme: scheme });
-    const fills = async () => items.evaluateAll((els) => els.map((el) => [el.getAttribute("aria-checked"), getComputedStyle(el).backgroundColor, getComputedStyle(el.querySelector("svg") ?? el).color]));
+    const fills = async () => items.evaluateAll((els, mark) => els.map((el) => [el.getAttribute("aria-checked"), getComputedStyle(el).backgroundColor, getComputedStyle(el.querySelector(mark) ?? el).color]), check);
     await expect
       .poll(async () => {
         const all = await fills();

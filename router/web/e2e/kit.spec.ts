@@ -1,4 +1,4 @@
-import { expect, openSignedIn, test } from "./fixtures.ts";
+import { CONFIRM, expect, openSignedIn, test } from "./fixtures.ts";
 import { ADMIN_REQUEST_ID, ADMIN_USER_CODE, S_MAIN } from "./mock/ids.ts";
 import { aBusyButtonKeepsTheFocus, approveAndStepUp, confirmIsAnAlertDialog, dialogsOpenWithoutMotion, focusBackAfterConfirmAndPasskey, mainButtonLook, settled, setup, sheetKeepsTheFocus, shot, SHOTS_DIR, signIn, spinnerStandsStill, tabStaysInDialogs, toastsAreAnnounced } from "./kit-cases.ts";
 
@@ -77,7 +77,7 @@ test("phone: turned on its side, the sheet from the bottom is the same dialog, n
   // It fits the low window.
   expect((await box()).y).toBeGreaterThanOrEqual(0);
   expect((await box()).y + (await box()).height).toBeLessThanOrEqual(390);
-  await expect(sheet.getByRole("button", { name: "Confirm with passkey" })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: CONFIRM })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(sheet).toHaveAttribute("data-seen", "before the turn");
   await expect.poll(async () => Math.round((await box()).y + (await box()).height)).toBe(844);

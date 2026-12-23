@@ -129,27 +129,26 @@ Docker there. Connect only a server you trust. Your claude.ai connectors stay of
 <h2 id="know-the-risks">Know the risks <a class="docs-anchor" href="#know-the-risks" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>There&#39;s no sandbox on your computer: Claude runs with your rights and Claude Code&#39;s permission modes.</li>
+<li>In Bypass permissions nothing asks before Claude runs a command. You allow it once, with your face, fingerprint or
+screen lock, and every machine checks that itself.</li>
+<li>Whoever gets into your hub or your unlocked phone can then use it on all your machines. Turn it off in the settings.</li>
 <li>Your phone asks you to trust a folder&#39;s hooks and MCP servers, unless Claude Code already trusts that folder on your
 computer. It asks again when one is new or changed. It compares the commands, not the scripts they start.</li>
-<li>Text in a <code>CLAUDE.md</code> file or in Claude&#39;s memory can steer later replies, and every machine can change both.</li>
+<li>Text in a <code>CLAUDE.md</code> file or in Claude&#39;s memory can steer later replies, and every machine can change both. In Auto
+mode it can even allow a command, so your phone first asks you to trust the project.</li>
 <li>A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser&#39;s
 maker delivers it and can&#39;t read it. A browser keeps ringing after its sign-in ends: remove it in the app&#39;s settings.</li>
 <li>Any program that runs as you can read your computer&#39;s token.</li>
 <li>There&#39;s no outside audit yet. The rules are in <a href="https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md"><code>contracts/auth.md</code></a>.</li>
 </ul>
 <h2 id="lost-a-machine-or-your-phone">Lost a machine or your phone <a class="docs-anchor" href="#lost-a-machine-or-your-phone" aria-label="Link to this heading">#</a></h2>
-<p>Revoke a lost machine in the web app, under <strong>Devices</strong>. Or in a terminal, and approve with the link that it prints:</p>
-<div class="docs-code">
-<div class="docs-code-bar"><span>sh</span><button class="docs-copy" type="button">copy</button></div>
-<pre tabindex="0"><code class="language-sh">lunafold devices
-lunafold devices revoke &lt;deviceId&gt;
-</code></pre>
-</div>
+<p>Revoke a lost machine in the web app, under <strong>Devices</strong>. Or run <code>lunafold devices</code>, which shows its id, then
+<code class="docs-wrap">lunafold devices revoke &lt;deviceId&gt;</code>. Approve with the link that it prints.</p>
 <p>For a lost server, sign Claude out too: on claude.ai, under <strong>Settings</strong>, <strong>Account</strong>, <strong>Where you&#39;re logged in</strong>, log
 out its <strong>Claude Code</strong> entry. Not there? Delete it under <strong>Settings</strong>, <strong>Claude Code</strong>. Delete its API key, if any, in
 Anthropic&#39;s Console. For a lost phone, delete its passkey in the web app, under <strong>Passkeys</strong>: its notifications end too.</p>
-<p>Can&#39;t sign in anywhere? Run <code>npx lunafold init --recover</code>. It asks you to sign in to Cloudflare, then signs out every
-machine, browser and file app. Your files stay.</p>
+<p>Can&#39;t sign in, or think someone else runs your hub? Run <code>npx lunafold init --recover</code>. You sign in to Cloudflare, it puts
+Lunafold&#39;s own code back on your hub, and it signs out every machine, browser and file app. Your files stay.</p>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li><a href="/docs/what-syncs">What syncs</a>: what leaves a machine, and what never does.</li>

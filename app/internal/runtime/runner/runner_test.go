@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -121,7 +122,7 @@ func TestRunnerServesAndStopsOnSIGTERM(t *testing.T) {
 	}
 	h := g.router.Hellos()[0]
 	if h.Role != contract.DeviceMachine || h.PathMode == nil || *h.PathMode != contract.PathModeRewrite ||
-		len(h.Capabilities) != 2 || h.Capabilities[0] != contract.CapabilityACP || h.Capabilities[1] != contract.CapabilityAgentMode ||
+		!slices.Equal(h.Capabilities, []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes}) ||
 		h.Paths.Home != g.opts.Env.Home {
 		t.Fatalf("hello %+v", h)
 	}

@@ -29,6 +29,7 @@ import { AGENT_NS, type FilesEngine } from "../files/engine.ts";
 import type { Hub, OutMsg } from "../hub.ts";
 import type { Machine } from "../machine.ts";
 import type { Notify } from "../notify/notify.ts";
+import { asksFirst, checksYes, needsYes, noteYesAnswer, yesCovers } from "../owner-yes.ts";
 import { FolderTrustRecords } from "../trust.ts";
 import type { Warnings } from "../warnings.ts";
 import { Events } from "./events.ts";
@@ -282,13 +283,11 @@ export class Sessions {
     const canSwitchToLaptop = s.errorReason === null && s.stickyPause === null && this.staysInCloud(s, at) && this.present(this.homeLaptop(s), at);
     // stream.md §7.1 (D-143): only a session that is not moving, paused or in error can take a mode change.
     const settled = new Set<SessionState>(["idle", "running", "awaiting_permission"]);
-    const out = (state: SessionState, pausedReason: PausedReason | null = null): Derived => ({
-      state,
-      pausedReason,
-      where,
-      canSwitchToLaptop,
-      canSetAgentMode: settled.has(state) && this.agentModeRunner(s, at) !== null,
-    });
+    const out = (state: SessionState, pausedReason: PausedReason | null = null): Derived => {
+      const runner = settled.has(state) ? this.agentModeRunner(s, at) : null;
+      const next = s.lease !== null ? where : this.deviceWhere(runner?.deviceId ?? null);
+      return { state, pausedReason, where, canSwitchToLaptop, canSetAgentMode: runner !== null, next };
+    };
     if (s.errorReason !== null) return out("error");
     if (s.trustWait && this.waiting(s)) return out("paused", "trust_needed");
     if (this.needsRunner(s)) {
@@ -419,7 +418,7 @@ export class Sessions {
     if (w === null || l === null || l.status !== "active" || l.revoke !== null || !s.holderReported || w.epoch === l.epoch) return;
     const holder = this.host.devices.get(l.holderDeviceId);
     if (l.kind !== "acp" || holder?.capabilities.includes("agent_mode") !== true || (holder.kind === "laptop" && w.laptopOk !== true)) {
-      s.agentModeWish = null;
+      s.agentModeWish = s.pickedModeId = null;
       this.touch(s, at);
       return;
     }
@@ -427,6 +426,11 @@ export class Sessions {
     w.state = "sent";
     this.host.hub.push(l.holderDeviceId, { type: "session.set_mode", sessionId: s.sessionId, epoch: l.epoch, agentModeId: w.agentModeId });
     this.touch(s, at);
+  }
+
+  /** A device took a mode that rests on the owner's yes, or refused it (files-api.md §14.1, `ownerYes.refusedBy`). */
+  yesAnswer(mode: unknown, deviceId: string, refused: boolean): void {
+    if (typeof mode === "string" && needsYes(mode)) noteYesAnswer(this.host, deviceId, refused);
   }
 
   /** Current heads as a ResumeFrom (modes.md §5.2 step 1). */
@@ -542,13 +546,18 @@ export class Sessions {
       }
       case "acp.update": {
         const u = d["update"] as Record<string, unknown>;
-        this.applyUpdate(s, u, e.deviceId, at);
+        const own = u["sessionUpdate"] === "current_mode_update" && typeof u["currentModeId"] === "string" && d["source"] === "runner";
+        // While an agent runs the session for the web, its mode is only what its runner saw live: the agent can append a
+        // line to its own session file, and a mode read from there would show a session in Bypass as one that asks.
+        if (u["sessionUpdate"] !== "current_mode_update" || own || s.lease?.kind !== "acp") this.applyUpdate(s, u, e.deviceId, at);
         // D-143: the agent left the picked mode by itself during a reply (an approved plan ends plan mode), so the
         // wish is over and no later holder is put back into it. Only what the runner saw live counts: a transcript
         // record of an earlier change can arrive late, and with no reply running an agent changes no mode.
         const w = s.agentModeWish ?? null;
-        const own = u["sessionUpdate"] === "current_mode_update" && typeof u["currentModeId"] === "string" && d["source"] === "runner";
         if (w !== null && own && w.state === "applied" && w.epoch === e.epoch && s.currentTurn !== null && u["currentModeId"] !== w.agentModeId) s.agentModeWish = null;
+        // modes.md §6.1 (D-374): the pick is over too once the session goes to another mode in any way, as by the answer
+        // to a question. Plan ends no pick: the agent enters and leaves it by itself. A wish still waiting keeps its pick.
+        if (own && !s.agentModeWish && u["currentModeId"] !== s.pickedModeId && u["currentModeId"] !== "plan") s.pickedModeId = null;
         break;
       }
       default:
@@ -601,6 +610,31 @@ export class Sessions {
 
   // -- leases (modes.md §5) -----------------------------------------------------------------------
 
+  /**
+   * The modes that go along with a session to the device that gets it (modes.md §6.1, auth.md §4.4). The owner's pick goes
+   * only to a device that checks his yes itself (D-379). After a machine ran the session, a pick that was made for the
+   * machine goes to no laptop: the machine's programs could write into the conversation that the laptop goes on with
+   * (D-374). And a laptop goes on in a mode that approves by itself only when the session left a laptop in that mode, a
+   * request for it passed what a laptop asks, or the yes stands (D-378). Else the session goes on in the mode that asks,
+   * which the grant names (`session.wantedAgentModeId`).
+   */
+  private carryModes(s: SessionRec, device: StoredDevice, prevKind: "laptop" | "machine" | null, at: number): void {
+    const ask = () => {
+      s.pickedModeId = null;
+      s.agentModeWish = { agentModeId: DEFAULT_SESSION_MODE, at, epoch: null, state: "waiting", laptopOk: true };
+    };
+    const back = device.kind === "laptop" && prevKind === "machine";
+    if (device.kind === "machine" && prevKind === "laptop") s.laptopModeId = s.agentModeId;
+    if (s.pickedModeId) {
+      if (!checksYes(device) || (back && s.pickedOn === "machine")) ask();
+      else if (device.kind === "laptop") s.pickedOn = "laptop";
+    }
+    if (!back) return;
+    const w = s.agentModeWish ?? null;
+    const mode = w?.laptopOk === true ? w.agentModeId : s.agentModeId;
+    if (!asksFirst(mode) && mode !== (s.laptopModeId ?? null) && !yesCovers(this.host, s.agent)) ask();
+  }
+
   grant(s: SessionRec, device: StoredDevice, reason: GrantReason, at: number, opts: { kind?: RunnerKind; activeInstance?: string | null } = {}): void {
     const prev = s.lastHolderDeviceId;
     const continued = s.pendingContinuation?.needed === true;
@@ -619,6 +653,9 @@ export class Sessions {
       grantMsgId: null,
     };
     s.kind = kind;
+    // modes.md §6.1: a terminal keeps its own mode, so one that takes the session ends the owner's pick.
+    if (kind === "tui" && s.pickedModeId) s.agentModeWish = s.pickedModeId = null;
+    if (kind === "acp" && s.request === null) this.carryModes(s, device, prev === null ? null : (this.host.devices.get(prev)?.kind ?? null), at);
     s.holderReported = false;
     s.holderState = null;
     s.holderInstanceId = active ? (opts.activeInstance ?? null) : null;
@@ -654,11 +691,17 @@ export class Sessions {
       // D-344: what the records hold for this device; it checks its own list of the folder against it.
       const trust = this.trust.grant(s.spaceId, s.cwd, s.agent, device.kind);
       const withTrust = trust === undefined ? {} : { trust };
+      // D-374: the owner's pick, while it is the session's mode or the mode it waits for, or the session is in Plan (D-376).
+      const picked = s.pickedModeId && [s.pickedModeId, "plan"].includes(s.agentModeWish?.agentModeId ?? s.agentModeId ?? "") ? { pickedModeId: s.pickedModeId } : {};
+      // D-378: a mode that approves by itself starts on a laptop only when the request passed what a laptop asks for it.
+      // D-379: one that rests on the owner's yes starts only on a device that checks the yes itself.
+      const r = s.request;
+      if (r !== null && ((device.kind === "laptop" && !r.laptopOk) || (needsYes(r.agentModeId) && !checksYes(device)))) r.agentModeId = DEFAULT_SESSION_MODE;
       // D-341: always a named mode, also for a request stored before the router filled one in.
       const msg: OutMsg =
         s.request !== null
           ? { type: "session.create", requestId: s.sessionId, agent: s.agent, spaceId: s.spaceId, cwd: s.cwd, agentModeId: s.request.agentModeId ?? DEFAULT_SESSION_MODE, lease, prompt: s.request.prompt, ...withTrust }
-          : { type: "lease.granted", lease, reason, resumeFrom: s.resumeFrom, continuation: s.pendingContinuation, session: summaryOf(s), ...withTrust };
+          : { type: "lease.granted", lease, reason, resumeFrom: s.resumeFrom, continuation: s.pendingContinuation, session: summaryOf(s, true), ...withTrust, ...picked };
       if (s.request !== null) {
         s.request.state = "starting";
         s.request.updatedAt = at;
@@ -832,10 +875,18 @@ export class Sessions {
     this.touch(s, at);
   }
 
-  /** modes.md §3.2: a mode change clears `space_too_large`; §4.1: laptop mode ends every stay on the machine. */
+  /**
+   * modes.md §3.2: a mode change clears `space_too_large`; §4.1: laptop mode ends every stay on the machine; §6.1: it is
+   * the owner's own move of every session, so a pick that he made for the machine is one for the laptop from here on.
+   */
   onModeChange(at: number): void {
-    if (this.host.settings().mode === "laptop") this.endStays(at);
+    const laptop = this.host.settings().mode === "laptop";
+    if (laptop) this.endStays(at);
     for (const s of this.store.list()) {
+      if (laptop && s.pickedOn === "machine") {
+        s.pickedOn = "laptop";
+        this.touch(s, at);
+      }
       if (s.stickyPause !== "space_too_large") continue;
       s.stickyPause = null;
       this.touch(s, at);
@@ -1050,7 +1101,8 @@ export class Sessions {
         s.derived.pausedReason !== d.pausedReason ||
         s.derived.where !== d.where ||
         s.derived.canSwitchToLaptop !== d.canSwitchToLaptop ||
-        (s.derived.canSetAgentMode ?? false) !== d.canSetAgentMode;
+        (s.derived.canSetAgentMode ?? false) !== d.canSetAgentMode ||
+        (s.derived.next ?? "none") !== d.next;
       if (changed) {
         s.derived = d;
         this.store.save(s);

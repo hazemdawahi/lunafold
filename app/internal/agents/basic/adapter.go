@@ -193,7 +193,11 @@ func (a *Adapter) ContinuationPrompt(_ context.Context, sessionID string, c cont
 	if a.o.Role == contract.DeviceMachine {
 		from, to = to, from
 	}
-	text := "Lunafold moved this session from " + from + " to " + to + " while you were working, and your last turn was interrupted."
+	text := "Lunafold moved this session from " + from + " to " + to
+	if c.Reason == contract.ContinuationAgentRestarted {
+		text = "Lunafold restarted this session"
+	}
+	text += " while you were working, and your last turn was interrupted."
 	if c.TurnState == contract.TurnAwaitingPermission {
 		text += " A permission request you made was cancelled; ask again if you still need it."
 	}
@@ -213,8 +217,8 @@ func (a *Adapter) TUIResumeArgv(string, string) []string { return nil }
 // Hooks is nil: a basic agent has none.
 func (a *Adapter) Hooks() contract.HookInstaller { return nil }
 
-// SessionMeta is nil: what turns modes off inside the agent are its settings (agent-profiles.md §4).
-func (a *Adapter) SessionMeta() json.RawMessage { return nil }
+// SessionMeta is nil: what turns modes off inside the agent are its settings (agent-profiles.md §4), which no pick changes.
+func (a *Adapter) SessionMeta(string) json.RawMessage { return nil }
 
 func realpathOr(p string) string {
 	if real, err := filepath.EvalSymlinks(p); err == nil {

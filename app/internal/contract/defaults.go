@@ -247,6 +247,12 @@ const (
 	PushAddressIdleDays    = 90
 	PushSeenIntervalMs     = 86400000
 	PushEndpointMaxChars   = 2048
+
+	// Added by the permission modes (DECISIONS.md §41): the web app's mode picker (D-143, D-375), the owner's yes (D-373).
+	ModeChangeWaitMs   = 15000
+	ModeKeptWaitMs     = 3000
+	OwnerYesAheadMaxMs = 86400000
+
 	// Added by agent profiles (DECISIONS.md §50, D-467, D-472, D-476).
 	AgentScanMs             = 60000
 	OwnAgentsMax            = 16
@@ -554,6 +560,9 @@ var Defaults = map[string]any{
 	"pushAddressIdleDays":     int64(PushAddressIdleDays),
 	"pushSeenIntervalMs":      int64(PushSeenIntervalMs),
 	"pushEndpointMaxChars":    int64(PushEndpointMaxChars),
+	"modeChangeWaitMs":        int64(ModeChangeWaitMs),
+	"modeKeptWaitMs":          int64(ModeKeptWaitMs),
+	"ownerYesAheadMaxMs":      int64(OwnerYesAheadMaxMs),
 	"agentScanMs":             int64(AgentScanMs),
 	"ownAgentsMax":            int64(OwnAgentsMax),
 	"ownAgentFileMaxBytes":    int64(OwnAgentFileMaxBytes),

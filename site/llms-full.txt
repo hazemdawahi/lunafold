@@ -212,8 +212,8 @@ Not here yet: projects, more machines, picking one per session, parallel session
 
 - **Your Mac:** macOS 13 or later, Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.
 - **Cloudflare:** an account with R2 turned on, which can need a card. You also need your phone.
-- **A server, if you want one:** Linux with Docker that your SSH user can run, or `sudo` without a password, and an
-  Anthropic API key. It can't use your Claude plan or a GPU yet. It's untested with your build and on any real server.
+- **A server, if you want one:** Linux, Docker your SSH user can run (or `sudo` with no password), an Anthropic API key.
+  No Claude plan, GPU, Auto mode or Bypass permissions there yet. It's untested with your build and on any real server.
 
 ## Build and set up
 
@@ -243,8 +243,8 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 
 ## How it works today
 
-- Start Claude with `lunafold claude` in your folder, so it can move. On a server, Claude's Auto becomes Accept edits.
-- Auto, the default mode, moves a running session to your server when your Mac sleeps. An idle one stays on your Mac.
+- Start Claude with `lunafold claude` in your folder, so it can move. On a server, its Auto mode becomes Accept edits.
+- By default (`lunafold mode auto`) a running session moves to your server when your Mac sleeps. An idle one stays.
 - Back at your Mac, tap **Switch to laptop** in the web app or run `lunafold bring-back <sessionId>`. Not in Cloud mode.
 - `lunafold mode laptop` keeps sessions on your Mac, `lunafold mode cloud` on your server. The web app can switch too.
 - A session unused for 14 days moves only while your Mac is online.
@@ -258,7 +258,7 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 ## Repair or remove
 
 - Can't sign in anywhere, or `lunafold doctor` fails `keychain`? Run `node setup/dist/cli.js init --dev "$PWD" --recover`.
-  With a server, add `--image <ref>`. It signs out every device, then gives you a new sign-in link.
+  With a server, add `--image <ref>`. It puts your build's hub back, signs out every device, then gives you a new link.
 - `lunafold doctor` fails `claude_agent_acp`? Run `node setup/dist/cli.js init --dev "$PWD" --adapter`.
 - Remove it once everything synced: `node setup/dist/cli.js uninstall` also prints how to remove your server and hub.
 
@@ -346,17 +346,15 @@ Start a session, move it to another machine with a tap, and follow it from your 
 ## Start a session
 
 On your phone, choose **New session**, then pick the project, agent, model and machine. Or start Claude Code in a
-terminal, in your linked folder:
+terminal, in your linked folder. It takes the same arguments as `claude`:
 
 ```sh
-# takes the same arguments as claude
 lunafold claude
 ```
 
 A terminal can also pick the machine for new sessions, by its name:
 
 ```sh
-# new sessions start on build-box
 lunafold use build-box
 ```
 
@@ -378,7 +376,10 @@ Open the web app at your hub's address, and sign in with your face, fingerprint 
 - It stays silent if you answer within 6 seconds, or touched the session on a screen in the last 2 minutes. For a
   `claude` you typed in a terminal, it rings once nobody has used that computer for 2 minutes.
 - Send prompts, answer the agent, and allow or deny its tool calls.
-- Claude asks before it edits a file or runs a command, unless you pick another mode.
+- Claude asks before it edits a file or runs a command. To change that, tap the session's permission mode.
+- In Auto mode a second model checks each action. In Bypass permissions nothing asks. The first time you pick one of
+  the two, confirm with your face, fingerprint or screen lock. After that they're one tap on every machine.
+- In the web app's settings, pick the mode new sessions start in, or turn those two off again.
 - A folder can hold commands of its own, such as hooks. The first session there lists them: tap **Trust with passkey**.
 - While the session is open in a terminal, type there: your phone can't send prompts until you close it.
 
@@ -386,7 +387,7 @@ Open the web app at your hub's address, and sign in with your face, fingerprint 
 
 - Every git repository in your linked folder is a project, and so is every folder where a session ran.
 - A session started outside your folder asks once whether to add it.
-- A server gets only the projects you use there, and Claude sets each one up.
+- A server gets only [the projects you use there](https://lunafold-snowy.vercel.app/docs/what-syncs.md), and Claude sets each one up.
 - Several sessions can work on one project together. Each extra one works in its own copy and git branch.
 - Lunafold runs the project's checks, shows you the changes, and merges after your OK.
 
@@ -398,7 +399,6 @@ reply on a server can run for 4 hours. Change both times in the web app's settin
 ## Next
 
 - [Add your machines](https://lunafold-snowy.vercel.app/docs/machines.md): a server keeps working while your laptop sleeps.
-- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what each machine gets.
 
 ---
 
@@ -554,9 +554,13 @@ A new computer joins only once you approve it on your phone.
 ## Know the risks
 
 - There's no sandbox on your computer: Claude runs with your rights and Claude Code's permission modes.
+- In Bypass permissions nothing asks before Claude runs a command. You allow it once, with your face, fingerprint or
+  screen lock, and every machine checks that itself.
+- Whoever gets into your hub or your unlocked phone can then use it on all your machines. Turn it off in the settings.
 - Your phone asks you to trust a folder's hooks and MCP servers, unless Claude Code already trusts that folder on your
   computer. It asks again when one is new or changed. It compares the commands, not the scripts they start.
-- Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both.
+- Text in a `CLAUDE.md` file or in Claude's memory can steer later replies, and every machine can change both. In Auto
+  mode it can even allow a command, so your phone first asks you to trust the project.
 - A notification shows the project and the machine on your lock screen, but no command, file or reply. Your browser's
   maker delivers it and can't read it. A browser keeps ringing after its sign-in ends: remove it in the app's settings.
 - Any program that runs as you can read your computer's token.
@@ -564,19 +568,15 @@ A new computer joins only once you approve it on your phone.
 
 ## Lost a machine or your phone
 
-Revoke a lost machine in the web app, under **Devices**. Or in a terminal, and approve with the link that it prints:
-
-```sh
-lunafold devices
-lunafold devices revoke <deviceId>
-```
+Revoke a lost machine in the web app, under **Devices**. Or run `lunafold devices`, which shows its id, then
+`lunafold devices revoke <deviceId>`. Approve with the link that it prints.
 
 For a lost server, sign Claude out too: on claude.ai, under **Settings**, **Account**, **Where you're logged in**, log
 out its **Claude Code** entry. Not there? Delete it under **Settings**, **Claude Code**. Delete its API key, if any, in
 Anthropic's Console. For a lost phone, delete its passkey in the web app, under **Passkeys**: its notifications end too.
 
-Can't sign in anywhere? Run `npx lunafold init --recover`. It asks you to sign in to Cloudflare, then signs out every
-machine, browser and file app. Your files stay.
+Can't sign in, or think someone else runs your hub? Run `npx lunafold init --recover`. You sign in to Cloudflare, it puts
+Lunafold's own code back on your hub, and it signs out every machine, browser and file app. Your files stay.
 
 ## Next
 

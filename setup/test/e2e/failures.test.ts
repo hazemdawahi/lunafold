@@ -503,7 +503,7 @@ describe("interrupted runs and recovery", () => {
     const { name: appName, app } = w.flyApp();
     w.fly.apps.set("lunafold-zzzzzz", { org: "personal", volumes: [], machines: [], secrets: {}, secretsVersion: 0, deployTokens: [], updates: [], creates: [] });
     const w2 = freshFlyAnswers(new World());
-    w2.cf = w.cf;
+    w2.cf = Object.assign(w.cf, { fs: w2.fs });
     w2.router = w.router;
     w2.fly = w.fly;
     w.router.onSetupCode = () => undefined;
@@ -588,7 +588,7 @@ describe("interrupted runs and recovery", () => {
     await w.init();
     // Same Cloudflare account, a second Mac without state.
     const w2 = none(new World());
-    w2.cf = w.cf;
+    w2.cf = Object.assign(w.cf, { fs: w2.fs });
     w2.router = w.router;
     w.router.onSetupCode = () => undefined;
     w2.prompt
@@ -600,12 +600,15 @@ describe("interrupted runs and recovery", () => {
     const d = w.router.deployments.get("lunafold");
     expect(d?.bootstraps.at(-1)).toEqual({ laptop: expect.objectContaining({ name: "Owners-MacBook-Pro" }), recover: true });
     expect(w2.keychain.get("device-token")).toBe(w.router.liveToken("lunafold", "laptop"));
-    expect(w.cf.workers.get("lunafold")?.deploys).toBe(1);
+    expect(w.cf.workers.get("lunafold")?.deploys, "the takeover puts this package's router there").toBe(2);
     expect(w.cf.buckets.size).toBe(1);
   });
 
-  /** A router, another one's bucket that comes first in the account's list, and a second Mac that took the router over. */
-  async function takenOver(args: string[] = []) {
+  /**
+   * A router, another one's bucket that comes first in the account's list, and a second Mac that takes the router over,
+   * after `before`. The takeover is a recovery, so it deploys the router (auth.md §6).
+   */
+  async function takenOver(args: string[] = [], before: (w2: World, own: string) => void = () => undefined) {
     const w = none(new World());
     const w2 = none(new World());
     for (const { prompt } of [w, w2]) {
@@ -618,6 +621,7 @@ describe("interrupted runs and recovery", () => {
     w2.cf.buckets = w.cf.buckets;
     w2.router = w.router;
     w2.prompt.on(/What should setup do/, "recover").on(/Which cloud machine does this deployment use/, "none").on(/Keep passkey/, true);
+    before(w2, own);
     await w2.init();
     return { w, w2, own };
   }
@@ -627,29 +631,29 @@ describe("interrupted runs and recovery", () => {
     { router: [], again: [] },
     { router: S3, again: S3 },
     { router: S3, again: [] }, // the second Mac does not know the router's storage mode
-  ])("a Mac that took a router over deploys it with the bucket its Worker uses, without asking (%j)", async ({ router, again }) => {
+  ])("a Mac that takes a router over deploys it with the bucket its Worker uses, without asking, and again later (%j)", async ({ router, again }) => {
     const { w, w2, own } = await takenOver(router);
+    const bound = [{ binding: "BUCKET", bucket_name: own }];
+    expect([w.worker().deploys, w.worker().config.r2_buckets]).toEqual([2, bound]);
     await w2.init(again);
     const { config, deploys } = w.worker();
-    expect(deploys).toBe(2);
+    expect(deploys).toBe(again === S3 ? 3 : 2); // the same version with the same configuration is not deployed again
     if (again === S3) expect(config.vars).toMatchObject({ S3_BUCKET: own });
-    else expect(config.r2_buckets).toEqual([{ binding: "BUCKET", bucket_name: own }]);
+    else expect(config.r2_buckets).toEqual(bound);
     expect(w2.prompt.selects.some((s) => /Which bucket/.test(s.question))).toBe(false);
   });
 
   it("asks for the bucket only when Cloudflare does not say, and preselects none of several", async () => {
     for (const several of [true, false]) {
-      const { w, w2, own } = await takenOver();
-      if (!several) w.cf.buckets.delete("lunafold-000000");
-      w2.cf.tellsBucket = false;
-      w2.prompt.on(/Which bucket/, own);
-      await w2.init();
-      expect(w2.output()).toContain('Cloudflare did not say which bucket the Worker "lunafold" uses.');
-      expect(w2.prompt.selects.at(-1)).toEqual({
-        question: "Which bucket holds this deployment's files?",
-        labels: several ? ["lunafold-000000", own] : [own],
-        default: several ? undefined : own,
+      const { w, w2, own } = await takenOver([], (w2, own) => {
+        if (!several) w2.cf.buckets.delete("lunafold-000000");
+        w2.cf.tellsBucket = false;
+        w2.prompt.on(/Which bucket/, own);
       });
+      expect(w2.output()).toContain('Cloudflare did not say which bucket the Worker "lunafold" uses.');
+      expect(w2.prompt.selects.filter((s) => /Which bucket/.test(s.question))).toEqual([
+        { question: "Which bucket holds this deployment's files?", labels: several ? ["lunafold-000000", own] : [own], default: several ? undefined : own },
+      ]);
       expect(w.worker().config.r2_buckets).toEqual([{ binding: "BUCKET", bucket_name: own }]);
     }
   });
@@ -665,6 +669,54 @@ describe("interrupted runs and recovery", () => {
     expect(w.worker().deploys).toBe(deploys + 1);
     expect(w.worker().config.r2_buckets).toEqual([{ binding: "BUCKET", bucket_name: own }]);
     expect(w2.state().bucket).toMatchObject({ name: own });
+  });
+
+  it("init --recover puts this package's router back before any token changes, and changes none when it cannot (auth.md §6)", async () => {
+    const w = none(new World());
+    await w.init();
+    const worker = () => w.cf.workers.get("lunafold")!;
+    const honest = worker().bundle;
+    const before = w.keychain.get("device-token");
+    // Someone else changed the code. It carries the same version, so a plain run takes it for its own.
+    worker().bundle = `${honest}\n// names a passkey of someone else to every device`;
+    w.prompt.on(/Keep passkey/, true);
+
+    w.cf.failDeploys = 1;
+    await expect(w.init(["--recover"])).rejects.toThrow();
+    expect(w.router.deployments.get("lunafold")?.bootstraps).toHaveLength(1);
+    expect(w.keychain.get("device-token")).toBe(before);
+
+    // `lunafold keychain set device-token` makes this Mac trust the router's passkeys afresh.
+    const running: (string | undefined)[] = [];
+    const set = w.keychain.set.bind(w.keychain);
+    w.keychain.set = (k, v) => {
+      running.push(worker().bundle);
+      return set(k, v);
+    };
+    await w.init(["--recover"]);
+    expect(running).toEqual([honest]);
+    expect(worker().bundle).toBe(honest);
+    expect(w.keychain.get("device-token")).toBe(w.router.liveToken("lunafold", "laptop"));
+    expect(w.keychain.get("device-token")).not.toBe(before);
+  });
+
+  it("init --recover on another Mac asks for the router's address, since it deploys it, and takes its Worker's bucket (D-353)", async () => {
+    const w = none(new World());
+    await w.init();
+    const { config } = w.cf.workers.get("lunafold")!;
+    const w2 = none(new World());
+    w2.cf = Object.assign(w.cf, { fs: w2.fs });
+    w2.router = w.router;
+    w.router.onSetupCode = () => undefined;
+    w.cf.buckets.set("lunafold-aaaaaa", { managed: false, customDomains: [] });
+    w2.prompt
+      .on(/^Worker name of your/, "lunafold")
+      .on(/Which cloud machine does this deployment use/, "none")
+      .on(/Keep passkey/, true);
+    await w2.init(["--recover"]);
+    expect(w2.prompt.asked.filter((q) => /custom domain|Which bucket/.test(q))).toEqual([expect.stringMatching(/^Is your Lunafold router on a custom domain of yours\?/)]);
+    expect(w.cf.workers.get("lunafold")?.deploys).toBe(2);
+    expect(w.cf.workers.get("lunafold")?.config).toEqual(config);
   });
 });
 

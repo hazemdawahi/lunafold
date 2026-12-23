@@ -4,11 +4,12 @@ import errorSummary from "../../../contracts/examples/stream/SessionSummary.erro
 import pausedSummary from "../../../contracts/examples/stream/SessionSummary.paused.json";
 import runningSummary from "../../../contracts/examples/stream/SessionSummary.running.json";
 import sessionsChanged from "../../../contracts/examples/stream/SessionsChangedMsg.json";
-import { D, type AcpElicitationSchema, type SessionRequest, type SessionSummary } from "../src/contract.ts";
+import statusYes from "../../../contracts/examples/files-api/DeploymentStatus.owner-yes.json";
+import { D, type AcpElicitationSchema, type DeploymentStatus, type SessionRequest, type SessionSummary } from "../src/contract.ts";
 import { ApiError } from "../src/api/errors.ts";
 import { captureSetupLink, normalizeUserCode, parseApproveId } from "../src/auth/links.ts";
-import { guessPasskeyName, PasskeyCancelled, passkeyError } from "../src/auth/passkeys.ts";
-import { completeStepUp, requestStepUp, StepUpCancelled, stepUpFresh, stepUpState, withStepUp } from "../src/auth/stepUp.ts";
+import { guessPasskeyName, PasskeyCancelled, passkeyError, unlockName } from "../src/auth/passkeys.ts";
+import { completeStepUp, requestStepUp, StepUpCancelled, stepUpFresh, stepUpState, withOwnerYes, withStepUp } from "../src/auth/stepUp.ts";
 import { serverClock } from "../src/lib/clock.ts";
 import { app, leaveRequest, onViewerMessage, onViewerState } from "../src/state/app.ts";
 import { buildContent, initialValues, parseSchema } from "../src/state/elicitation.ts";
@@ -22,7 +23,7 @@ import { flush } from "./helpers/timers.ts";
 
 afterEach(() => {
   completeStepUp(false);
-  app.set({ stepUpAt: null });
+  app.set({ stepUpAt: null, status: null });
 });
 
 describe("step-up (auth.md §4.4)", () => {
@@ -93,6 +94,9 @@ describe("step-up (auth.md §4.4)", () => {
     expect(needsApproveStepUp(reject, { where: "laptop" })).toBe(false);
     expect(needsApproveStepUp(allow, { where: "cloud" })).toBe(false);
     expect(needsApproveStepUp(allow, null)).toBe(false);
+    // The owner's yes covers it (D-378).
+    app.set({ status: statusYes as unknown as DeploymentStatus });
+    expect(needsApproveStepUp(allow, { where: "laptop" })).toBe(false);
   });
 
   it("answers send the option unchanged; a stale `where` still gets the passkey prompt on 403 step_up_required", async () => {
@@ -174,6 +178,78 @@ describe("setup and approval links (auth.md §3, §4.1)", () => {
     expect(normalizeUserCode("ABCD-EFGI")).toBeNull(); // I is not in the alphabet
     expect(normalizeUserCode("ABCD-EFG0")).toBeNull();
     expect(normalizeUserCode("ABC")).toBeNull();
+  });
+});
+
+describe("the owner's yes (auth.md §4.5, D-370)", () => {
+  const status = statusYes as unknown as DeploymentStatus;
+  const without = { ...status, ownerYes: undefined };
+  const refused = new ApiError(422, { code: "invalid_request", message: "no", details: { field: "agentModeId", reason: "not_allowed" } });
+  const asked = () => stepUpState.get().request?.yes ?? null;
+
+  it("asks once before the two modes, and for nothing else", async () => {
+    app.set({ status: without });
+    await expect(withOwnerYes("acceptEdits", async () => "sent")).resolves.toBe("sent");
+    let runs = 0;
+    const p = withOwnerYes("bypassPermissions", async () => ++runs);
+    await flush();
+    expect(asked()).toEqual({ mode: "bypassPermissions", newSessions: true });
+    expect(runs).toBe(0);
+    completeStepUp(true);
+    await expect(p).resolves.toBe(1);
+    // While it stands, either mode is one tap.
+    app.set({ status });
+    await expect(withOwnerYes("auto", async () => "sent")).resolves.toBe("sent");
+    expect(asked()).toBeNull();
+  });
+
+  it("a no runs nothing", async () => {
+    app.set({ status: without });
+    let runs = 0;
+    const p = withOwnerYes("auto", async () => ++runs, false);
+    await flush();
+    expect(asked()).toEqual({ mode: "auto", newSessions: false });
+    completeStepUp(false);
+    await expect(p).rejects.toBeInstanceOf(StepUpCancelled);
+    expect(runs).toBe(0);
+  });
+
+  it("with no status yet the router decides: its refusal asks, another failure does not", async () => {
+    let runs = 0;
+    const p = withOwnerYes("auto", async () => {
+      if (++runs === 1) throw refused;
+      return "sent";
+    });
+    await flush();
+    expect(runs).toBe(1);
+    expect(asked()).toEqual({ mode: "auto", newSessions: true });
+    completeStepUp(true);
+    await expect(p).resolves.toBe("sent");
+    expect(runs).toBe(2);
+    await expect(withOwnerYes("auto", () => Promise.reject(new ApiError(409, { code: "invalid_state" })))).rejects.toMatchObject({ code: "invalid_state" });
+    await expect(withOwnerYes("plan", () => Promise.reject(refused))).rejects.toBe(refused);
+    expect(asked()).toBeNull();
+  });
+});
+
+describe("the unlock's name on the screens", () => {
+  it("is what each system calls its own, and never the word passkey", () => {
+    const ua = {
+      iphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Mobile/15E148 Safari/604.1",
+      ipad: "Mozilla/5.0 (iPad; CPU OS 26_2 like Mac OS X) AppleWebKit/605.1.15",
+      mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15",
+      windows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+      android: "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36",
+      linux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+    };
+    expect(unlockName(ua.iphone, true)).toBe("Face ID");
+    expect(unlockName(ua.mac, false)).toBe("Touch ID");
+    expect(unlockName(ua.windows, true)).toBe("Windows Hello");
+    expect(unlockName(ua.android, true)).toBe("your fingerprint or face");
+    expect(unlockName(ua.linux, false)).toBe("your face, fingerprint or screen lock");
+    // Most iPads have Touch ID, and Safari there says it is a Mac.
+    expect(unlockName(ua.ipad, true)).toBe("Face ID or Touch ID");
+    expect(unlockName(ua.mac, true)).toBe("Face ID or Touch ID");
   });
 });
 

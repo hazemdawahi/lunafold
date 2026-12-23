@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
 // turnRun is one turn. Transcript records and live updates share ids: messageId = message.id,
@@ -29,9 +32,10 @@ func (a *agent) turn(ctx context.Context, cancel context.CancelFunc, id json.Raw
 	defer cancel()
 	a.mu.Lock()
 	t := &turnRun{a: a, ctx: ctx, sid: s.id, cwd: s.cwd, tr: s.tr}
+	mode := s.mode
 	a.mu.Unlock()
 	if prompted {
-		t.record("user", map[string]any{"message": map[string]any{"role": "user", "content": prompt}})
+		t.record("user", map[string]any{"permissionMode": mode, "message": map[string]any{"role": "user", "content": prompt}})
 		t.check(t.tr.meta("last-prompt", map[string]any{"lastPrompt": prompt}))
 	} else {
 		t.say("Continuing the interrupted turn.")
@@ -270,10 +274,16 @@ func (t *turnRun) tool(name string, input map[string]any, status string, run fun
 }
 
 // permission asks session/request_permission with the adapter's options and records the outcome
-// as the tool result.
+// as the tool result. In Auto mode and Bypass permissions the tool runs unasked, as Claude Code does it.
 func (t *turnRun) permission() {
 	input := map[string]any{"command": "echo fake"}
 	t.tool("Bash", input, "pending", func(id string) (string, bool, any) {
+		t.a.mu.Lock()
+		mode := t.a.sessions[t.sid].mode
+		t.a.mu.Unlock()
+		if slices.Contains(contract.OwnerYesModes, mode) {
+			return "permission: not asked in " + mode, false, nil
+		}
 		res, ok := t.a.request(t.ctx, "session/request_permission", map[string]any{
 			"sessionId": t.sid,
 			"toolCall": map[string]any{"toolCallId": id, "title": "echo fake", "kind": "execute",

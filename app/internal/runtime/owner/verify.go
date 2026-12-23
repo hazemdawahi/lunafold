@@ -1,0 +1,102 @@
+package owner
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// errUnknownPasskey: the yes names a passkey this device does not trust.
+var errUnknownPasskey = errors.New("it was given with a passkey this device does not know")
+
+// WebAuthn authenticator data (WebAuthn §6.1): the SHA-256 of the RP ID, a byte of flags, a counter.
+const (
+	authDataMin = 37
+	flagUP      = 0x01 // user present
+	flagUV      = 0x04 // user verified
+)
+
+// check verifies a yes with the passkeys of rec (auth.md §4.5): the statement's one form and its deployment, and that the
+// passkey it names signed its hash on a page of host, after it verified the owner. The statement comes back with an error
+// too, once it was read.
+func (rec *record) check(y contract.OwnerYes, host string) (contract.OwnerYesStatement, error) {
+	s, err := contract.ParseOwnerYesStatement(y.Statement)
+	if err != nil {
+		return s, err
+	}
+	if s.DeploymentID != rec.DeploymentID {
+		return s, errors.New("it is for another deployment")
+	}
+	i := slices.IndexFunc(rec.Passkeys, func(k contract.OwnerPasskey) bool { return k.PasskeyID == s.PasskeyID })
+	if i < 0 {
+		return s, errUnknownPasskey
+	}
+	var raw [4][]byte
+	for n, part := range []string{y.ClientDataJSON, y.AuthenticatorData, y.Signature, rec.Passkeys[i].PublicKey} {
+		if raw[n], err = base64.RawURLEncoding.DecodeString(part); err != nil {
+			return s, err
+		}
+	}
+	clientData, authData, signature := raw[0], raw[1], raw[2]
+	var client struct {
+		Type        string `json:"type"`
+		Challenge   string `json:"challenge"`
+		Origin      string `json:"origin"`
+		CrossOrigin bool   `json:"crossOrigin"`
+	}
+	if err := json.Unmarshal(clientData, &client); err != nil {
+		return s, err
+	}
+	origin, err := url.Parse(client.Origin)
+	if err != nil {
+		return s, err
+	}
+	challenge, rpID := sha256.Sum256([]byte(y.Statement)), sha256.Sum256([]byte(host))
+	switch {
+	case client.Type != "webauthn.get":
+		return s, fmt.Errorf("it is a %q, not a sign-in", client.Type)
+	case client.Challenge != base64.RawURLEncoding.EncodeToString(challenge[:]):
+		return s, errors.New("the passkey signed another statement")
+	case client.CrossOrigin:
+		return s, errors.New("it was given inside another site's page")
+	case host == "" || origin.Hostname() != host: // the port is not compared: a device can reach the router through another one
+		return s, fmt.Errorf("it was given at %s, not at this device's router", client.Origin)
+	case len(authData) < authDataMin || !bytes.Equal(authData[:sha256.Size], rpID[:]):
+		return s, errors.New("the passkey is another site's")
+	case authData[sha256.Size]&flagUP == 0 || authData[sha256.Size]&flagUV == 0:
+		return s, errors.New("the passkey did not verify the owner")
+	}
+	key, err := x509.ParsePKIXPublicKey(raw[3])
+	if err != nil {
+		return s, err
+	}
+	clientHash := sha256.Sum256(clientData)
+	signed := slices.Concat(authData, clientHash[:])
+	digest := sha256.Sum256(signed)
+	ok := false
+	switch k := key.(type) {
+	case *ecdsa.PublicKey: // ES256
+		ok = k.Curve == elliptic.P256() && ecdsa.VerifyASN1(k, digest[:], signature)
+	case ed25519.PublicKey: // EdDSA
+		ok = ed25519.Verify(k, signed, signature)
+	case *rsa.PublicKey: // RS256
+		ok = rsa.VerifyPKCS1v15(k, crypto.SHA256, digest[:], signature) == nil
+	}
+	if !ok {
+		return s, errors.New("the signature is not the passkey's")
+	}
+	return s, nil
+}

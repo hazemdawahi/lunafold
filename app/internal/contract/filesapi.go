@@ -492,6 +492,16 @@ type DeploymentStatus struct {
 	Guards        []GuardConfirmation `json:"guards"`
 	Sessions      SessionCounts       `json:"sessions"`
 	Warnings      []Warning           `json:"warnings"`
+	// OwnerYes is nil when none stands.
+	OwnerYes *OwnerYesStatus `json:"ownerYes,omitempty"`
+}
+
+// OwnerYesStatus is the owner's yes that stands: when he gave it and the modes it covers, by agent kind (auth.md §4.5).
+type OwnerYesStatus struct {
+	At    int64               `json:"at"`
+	Modes map[string][]string `json:"modes"`
+	// RefusedBy are the devices that refused one of the modes since then and took none after.
+	RefusedBy []string `json:"refusedBy,omitempty"`
 }
 
 // HealthResponse is GET /v1/health.
@@ -589,12 +599,17 @@ type RegisterVerifyResponse struct {
 type LoginOptionsResponse struct {
 	CeremonyID  string                                `json:"ceremonyId"`
 	OptionsJSON PublicKeyCredentialRequestOptionsJSON `json:"optionsJSON"`
+	// Statement, with OwnerYes, is the text whose SHA-256 is the challenge (auth.md §4.5); without it the assertion is
+	// no yes.
+	Statement string `json:"statement,omitempty"`
 }
 
 // LoginOptionsRequest is the body of POST /v1/auth/login/options; StepUp re-verifies inside the
-// current web session (auth.md §4.4).
+// current web session (auth.md §4.4). OwnerYes, only with it: the assertion is the owner's yes to
+// OwnerYesModes too (auth.md §4.5).
 type LoginOptionsRequest struct {
-	StepUp bool `json:"stepUp,omitempty"`
+	StepUp   bool `json:"stepUp,omitempty"`
+	OwnerYes bool `json:"ownerYes,omitempty"`
 }
 
 // AdminTokenRequestCreateRequest is POST /v1/admin-token-requests (laptop device token).

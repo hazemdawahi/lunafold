@@ -64,6 +64,21 @@ func lastUUID(data []byte) string {
 	return last
 }
 
+// lastMode is the permission mode of the transcript's last prompt, which records its own as Claude Code's do.
+func lastMode(path string) string {
+	data, _ := os.ReadFile(path)
+	last := ""
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		var r struct {
+			Mode string `json:"permissionMode"`
+		}
+		if json.Unmarshal(line, &r) == nil && r.Mode != "" {
+			last = r.Mode
+		}
+	}
+	return last
+}
+
 func now() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
 
 // write appends one record.

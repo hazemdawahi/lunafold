@@ -362,22 +362,25 @@ type AgentAdapter interface {
 	// subagents read from the session's transcript tail (§11 rule 9); without a readable
 	// transcript that sentence is left out.
 	ContinuationPrompt(ctx context.Context, sessionID string, c Continuation) string
-	// TUIResumeArgv is the terminal command that resumes a session, prompt optional.
+	// TUIResumeArgv is the command that resumes a session in a terminal that had it open here, prompt optional. Nobody types
+	// it, so it names the permission mode: the one that this device's own hooks saw there last, never one that needs the
+	// owner's yes on the word of a transcript, which the router can write (modes.md §6.1).
 	TUIResumeArgv(sessionID, prompt string) []string
 	// Hooks returns nil when the agent has no TUI hooks.
 	Hooks() HookInstaller
-	// SessionMeta is the `_meta` of ACP session/new and session/resume, nil for none. It turns off, inside the agent,
-	// every mode in which a model or nothing answers a permission question (NeverRemoteSessionModes), whatever a
-	// transcript, a settings file or a subagent names (agents.md §2.4, D-347). Full auto later leaves it out for the
-	// sessions the owner turned it on for.
-	SessionMeta() json.RawMessage
+	// SessionMeta is the `_meta` of ACP session/new and session/resume, nil for none. picked is the mode of OwnerYesModes
+	// that the owner picked for the session, "" for every other mode: the agent is opened for it, and for the modes before
+	// it in that list. Every other mode in which a model or nothing answers a permission question is off inside the agent,
+	// whatever a transcript, a settings file or a subagent names (agents.md §2.4, D-347, D-375).
+	SessionMeta(picked string) json.RawMessage
 	// SessionMode is the permission mode the session's last prompt ran in, from its transcript; "" when that is unknown.
 	SessionMode(ctx context.Context, sessionID string) string
 	// FolderTrust lists what the files of the session folder cwdAbs can make the agent run, read from this device's disk
 	// only (it never runs git), and whether the agent itself trusts the folder here (agents.md §3.9, D-344). rootAbs is
-	// the space's folder, which a digest's folder is relative to. Required: a device without it cannot start a session
-	// from the web.
-	FolderTrust(ctx context.Context, rootAbs, cwdAbs string) (FolderTrust, error)
+	// the space's folder, which a digest's folder is relative to. picked is the owner's pick as in SessionMeta: in a mode
+	// whose second model reads the folder's standing instructions as the owner's word, those are listed too. Required: a
+	// device without it cannot start a session from the web.
+	FolderTrust(ctx context.Context, rootAbs, cwdAbs, picked string) (FolderTrust, error)
 }
 
 // ToolSetup is implemented by adapters that install the laptop's tools on the machine (agents.md

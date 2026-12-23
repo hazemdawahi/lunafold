@@ -62,6 +62,8 @@ export interface Ceremony {
   kind: "register" | "login";
   challenge: string;
   stepUp: boolean;
+  /** The text the passkey signs for the owner's yes (auth.md §4.5). */
+  statement?: string;
   setup: boolean;
   webSessionId: string | null;
   expiresAt: number;

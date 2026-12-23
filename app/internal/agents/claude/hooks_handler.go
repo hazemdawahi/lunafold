@@ -186,6 +186,8 @@ type hookInput struct {
 	Error                 json.RawMessage `json:"error"`
 	ErrorDetails          json.RawMessage `json:"error_details"`
 	NotificationType      string          `json:"notification_type"`
+	// PermissionMode is the mode the terminal's Claude is in; the events of a reply carry it, SessionStart does not.
+	PermissionMode string `json:"permission_mode"`
 	// MessageDisplay: the hook's id of the message on screen (not the transcript's) and its new lines.
 	MessageID string `json:"message_id"`
 	Delta     string `json:"delta"`
@@ -197,6 +199,9 @@ func (h *HookHandler) Handle(ctx context.Context, event string, input json.RawMe
 	var in hookInput
 	if json.Unmarshal(input, &in) != nil || !SessionIDRe.MatchString(in.SessionID) {
 		return contract.HookReply{}, nil
+	}
+	if in.PermissionMode != "" {
+		h.d.Adapter.sawTerminalMode(in.SessionID, in.PermissionMode)
 	}
 	switch event {
 	case "SessionStart":

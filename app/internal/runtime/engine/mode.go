@@ -15,10 +15,14 @@ import (
 // prompt until a mode change is answered.
 const setModeWait = contract.SetModeWaitMs * time.Millisecond
 
+// planMode is the mode that Claude enters and leaves by itself: going there ends no pick (modes.md §6.1).
+const planMode = "plan"
+
 // onSetMode applies the owner's mode change to a running session (stream.md §5, D-143). The ack
 // goes out once the agent's own session/set_mode returned. A session that is not running here
-// under that lease answers invalid_state: the router then keeps the wish for the next holder. Any
-// other error refuses the mode, and a canonical notice says why.
+// under that lease answers invalid_state: the router then keeps the wish for the next holder. So does
+// one whose agent was not opened for the mode, or has a question open (pick), and it goes back for that
+// (giveBack). Any other error refuses the mode, and a canonical notice says why.
 func (e *Engine) onSetMode(_ context.Context, m *contract.SessionSetModeMsg) (any, error) {
 	s := e.session(m.SessionID)
 	if s == nil || s.currentEpoch() != m.Epoch {
@@ -31,8 +35,9 @@ func (e *Engine) onSetMode(_ context.Context, m *contract.SessionSetModeMsg) (an
 	before, done := s.modeTurn()
 	go func() {
 		<-before
-		defer done()
 		d.Resolve(nil, s.setMode(m.ID, m.AgentModeID))
+		done()
+		s.giveBack()
 	}()
 	return d, nil
 }
@@ -63,12 +68,19 @@ func (s *session) setMode(reqID, mode string) error {
 	if !ready || s.ctx.Err() != nil {
 		return contract.NewError(contract.CodeInvalidState, "the session is leaving this device")
 	}
-	err := s.applyMode(reqID, mode)
-	if err == nil || s.ctx.Err() != nil {
-		return err
+	var err error = contract.NewError(contract.CodeModeNotAllowed, s.e.modeRefusal(mode))
+	picked := s.pick(mode)
+	if picked {
+		err = s.applyMode(reqID, mode)
+		if err == nil || contract.IsCode(err, contract.CodeInvalidState) || s.ctx.Err() != nil {
+			return err
+		}
 	}
 	s.mu.Lock()
 	ready = s.phase == phaseReady
+	if picked && s.picked == mode {
+		s.picked = "" // the agent did not go: a refused pick is none (modes.md §6.1)
+	}
 	s.mu.Unlock()
 	if !ready {
 		return contract.NewError(contract.CodeInvalidState, "the session is leaving this device")
@@ -81,14 +93,18 @@ func (s *session) setMode(reqID, mode string) error {
 	return err
 }
 
+// applyMode sets the agent's mode to one the session takes; invalid_state when the agent was not opened for it.
 func (s *session) applyMode(reqID, mode string) error {
 	e := s.e
-	if !e.modeAllowed(mode) {
-		return contract.NewError(contract.CodeModeNotAllowed, e.modeRefusal(mode))
-	}
 	ap, err := s.ensureAgent(s.ctx)
 	if err != nil {
 		return err
+	}
+	if !ap.serves(mode) {
+		s.mu.Lock()
+		s.modeWanted = mode // an agent that starts again before the session goes back is opened for it
+		s.mu.Unlock()
+		return contract.NewError(contract.CodeInvalidState, "the agent here was not opened for that mode; the next one is")
 	}
 	seen := s.modeCall(1)
 	defer s.modeCall(-1)
@@ -100,9 +116,9 @@ func (s *session) applyMode(reqID, mode string) error {
 	switch {
 	case err == nil:
 	case errors.As(err, &refused):
-		return contract.Errorf(contract.CodeInvalidRequest, "The agent does not offer the mode %q.", mode)
+		return contract.Errorf(contract.CodeInvalidRequest, "The agent does not offer the mode %s.", contract.SessionModeName(mode))
 	case timedOut:
-		return contract.Errorf(contract.CodeUnavailable, "The agent did not answer the change to the mode %q.", mode)
+		return contract.Errorf(contract.CodeUnavailable, "The agent did not answer the change to the mode %s.", contract.SessionModeName(mode))
 	default:
 		return err
 	}
@@ -111,7 +127,7 @@ func (s *session) applyMode(reqID, mode string) error {
 		// The adapter reports a mode only when it is not the one asked for (claude-agent-acp 0.118.1
 		// setSessionMode: a fallback, or the mode Claude Code names in its answer). The agent's own
 		// update is the record of the mode in effect; the change the owner asked for did not happen.
-		return contract.Errorf(contract.CodeInvalidRequest, "The agent went to the mode %q, not %q.", inEffect, mode)
+		return contract.Errorf(contract.CodeInvalidRequest, "The agent went to the mode %s, not %s.", contract.SessionModeName(inEffect), contract.SessionModeName(mode))
 	}
 	if !recorded {
 		// The adapter said nothing, so the device records the change itself.
@@ -120,9 +136,143 @@ func (s *session) applyMode(reqID, mode string) error {
 	return nil
 }
 
-// modeRefusal is why this device does not take mode from the web, for the owner.
+// modeRefusal is why this device does not take mode from the web, for the owner. A yes of a passkey that the device does
+// not know is his own after a new phone, or that of someone who took the router over: the text says both, and what the
+// way out costs (auth.md §6).
 func (e *Engine) modeRefusal(mode string) string {
-	return "Your " + e.deviceWord() + " does not take " + contract.SessionModeName(mode) + " from the web app."
+	name := contract.SessionModeName(mode)
+	if slices.Contains(contract.OwnerYesModes, mode) && e.d.YesUnknown != nil && e.d.YesUnknown(mode) {
+		return "Your " + e.deviceWord() + " does not know the phone or computer you confirmed with, so it does not take " + name +
+			". If you did not just confirm, someone else may control your hub. To make it known here, run npx lunafold init --recover on your computer: that signs out every machine, browser and file app."
+	}
+	return "Your " + e.deviceWord() + " does not take " + name + " from the web app."
+}
+
+// ---- the owner's pick of Auto mode or Bypass permissions (modes.md §6.1, D-374, D-375) ----
+
+// pick makes mode the owner's pick for the session, false when this device does not take it from the web. The yes is
+// checked under the session's lock: one that ends meanwhile finds the pick (EndYes). Plan ends no pick that the agent
+// here is opened for, as when the agent goes to Plan by itself: it comes back to the pick by its own question (D-376).
+func (s *session) pick(mode string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.e.covers(mode):
+		if s.agent != nil && mode != s.modeWanted && slices.ContainsFunc(s.openInputsLocked(), func(in *input) bool { return in.kind == "permission" }) {
+			s.agent.opened = "" // no change of the mode answers the open question: this agent counts as closed, so the reply is cut there
+		}
+		s.picked, s.planned = mode, false
+	case !s.e.modeAllowed(mode):
+		return false
+	case mode == planMode && (s.agent == nil || s.agent.opened == s.picked):
+		s.planned = true
+	default:
+		s.picked = ""
+	}
+	return true
+}
+
+// takes reports whether the session may be in mode: this device takes it from the web, or the owner picked it here.
+func (s *session) takes(mode string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.takesLocked(mode)
+}
+
+func (s *session) takesLocked(mode string) bool {
+	return s.e.modeAllowed(mode) || mode != "" && mode == s.picked
+}
+
+// straysLocked reports whether an agent that went to mode by itself is put back: the session may not be in it, or the
+// owner put the session into Plan and nobody but him leads it back into his pick. s.mu is held.
+func (s *session) straysLocked(mode string) bool {
+	return !s.takesLocked(mode) || s.planned && mode == s.picked
+}
+
+// waitsLocked reports whether the pick waits for another agent, since the running one was not opened for it; s.mu is held.
+func (s *session) waitsLocked() bool { return s.agent != nil && !s.agent.serves(s.picked) }
+
+// cutsLocked reports whether the running reply is cut at a permission question, since the owner's pick waits; not while
+// an elicitation is open, which is never cut. s.mu is held.
+func (s *session) cutsLocked() bool {
+	for _, in := range s.inputs {
+		if in.kind == "elicitation" {
+			return false
+		}
+	}
+	return s.phase == phaseReady && s.turn != nil && s.waitsLocked()
+}
+
+// leavesLocked is the reason for which the session goes back once no reply runs, nil when it stays: a lease.revoke
+// {turn_end}, or an agent that was not opened for exactly the owner's pick, so that the next one is. A session in which
+// no prompt ran keeps its agent: no other could resume it. s.mu is held.
+func (s *session) leavesLocked() *contract.ContinuationReason {
+	if s.revokeEnd == nil && s.agent != nil && s.agent.opened != s.picked && !s.unprompted {
+		none := contract.ContinuationNone
+		return &none
+	}
+	return s.revokeEnd
+}
+
+// giveBack returns the session to the router when its agent is not the one that the owner's pick needs: at once when
+// it rests; in a reply at the permission question that is open, with the reply cut, which goes on under the next agent.
+// Else askPermission does it at the next question, or endTurn.
+func (s *session) giveBack() {
+	s.mu.Lock()
+	leaves, cuts := s.leavesLocked(), s.cutsLocked() && len(s.inputs) > 0
+	rests := s.restsLocked()
+	s.mu.Unlock()
+	switch {
+	case rests && leaves != nil:
+		s.release(*leaves, 0, false)
+	case cuts:
+		s.release(contract.ContinuationAgentRestarted, 0, true)
+	}
+}
+
+// EndYes ends every pick of Auto mode and Bypass permissions that this device takes no more: the owner took his yes back,
+// it counts here no more (auth.md §4.5), or the laptop's own list leaves the mode out now (config.md §1). The sessions
+// leave these modes at once, also during a reply; it does not wait for their agents.
+func (e *Engine) EndYes() {
+	e.mu.Lock()
+	sessions := make([]*session, 0, len(e.sessions))
+	for _, s := range e.sessions {
+		sessions = append(sessions, s)
+	}
+	e.mu.Unlock()
+	for _, s := range sessions {
+		s.endPick()
+	}
+}
+
+// endPick ends the session's pick, if it has one that this device takes no more. One that still starts leaves the mode at
+// the end of its start (acquire, create).
+func (s *session) endPick() {
+	s.mu.Lock()
+	ends := s.picked != "" && !s.e.covers(s.picked)
+	leaves := ends && s.phase == phaseReady
+	if ends {
+		s.picked = ""
+	}
+	s.mu.Unlock()
+	if leaves {
+		go s.leaveYes()
+	}
+}
+
+// leaveYes puts the agent into the mode that asks, as a change the device made, and gives the session back, so that its
+// next agent is closed. An agent that does not go is stopped, and its reply goes on under that next one.
+func (s *session) leaveYes() {
+	before, done := s.modeTurn()
+	<-before
+	err := s.applyMode("resume:"+contract.NewULID(s.e.now()), contract.DefaultSessionMode)
+	done()
+	if err != nil && s.ctx.Err() == nil {
+		s.e.log.Warn("the agent did not leave the mode of the owner's yes; it is stopped", "sessionId", s.id, "code", string(contract.CodeOf(err)))
+		s.release(contract.ContinuationAgentRestarted, 0, true)
+		return
+	}
+	s.giveBack()
 }
 
 // modeCall counts the session/set_mode calls under way, so that the agent's own updates during one are not taken for a
@@ -174,19 +324,31 @@ func (e *Engine) askMode(ctx context.Context, ap *agentProc, sid, mode string) e
 // from the web; else fallbackMode. An adapter resumes in the mode of the transcript's last reply, not in one set after it
 // (adapter issue #1842), so a chat last used in Auto in a terminal comes back in Auto. An agent that reports another
 // mode, or none, is set to it; the set is recorded as a session.set_mode's is (applyMode), unless the router knows the
-// mode as this lease's. A failed set is resume_failed: no prompt runs in a mode this device does not take.
+// mode as this lease's. A failed set is resume_failed: no prompt runs in a mode this device does not take. A mode of the
+// owner's yes stops nothing: when the yes ended meanwhile the session goes to the mode that asks, and where the agent
+// does not go to it (a settings file can turn it off) it goes on as without a pick.
 func (s *session) ensureMode(ctx context.Context, ap *agentProc, pick, reported string, known bool) error {
 	e := s.e
 	wanted := pick
-	if wanted == "" || !e.modeAllowed(wanted) {
+	switch taken := s.takes(wanted); {
+	case !taken && slices.Contains(contract.OwnerYesModes, wanted): // it was the owner's pick until his yes ended
+		wanted, known = contract.DefaultSessionMode, false
+	case !taken:
 		wanted, known = reported, false
-		if reported == "" || !e.modeAllowed(reported) {
+		if !s.takes(reported) {
 			wanted = s.fallbackMode(ctx)
 		}
 	}
+	record := func() {
+		s.recordMode(wanted, contract.ModeEventKey([]byte("resume:"+contract.NewULID(e.now())+":"+wanted)))
+	}
 	if reported == wanted {
+		if !known && wanted != s.grantMode && slices.Contains(contract.OwnerYesModes, s.grantMode) {
+			record() // the router shows a mode that the session is not in here (stream.md §5, pickedModeId)
+		}
 		return nil
 	}
+	ofTheYes := slices.Contains(contract.OwnerYesModes, wanted)
 	seen := s.modeCall(1)
 	defer s.modeCall(-1)
 	if err := e.askMode(ctx, ap, s.id, wanted); err != nil {
@@ -194,20 +356,31 @@ func (s *session) ensureMode(ctx context.Context, ap *agentProc, pick, reported 
 			return ctx.Err()
 		}
 		e.log.Warn("session/set_mode failed", "sessionId", s.id, "mode", wanted, "error", err.Error())
+		var refused *contract.ACPError
+		if ofTheYes && errors.As(err, &refused) {
+			return s.ensureMode(ctx, ap, "", reported, false)
+		}
 		return modeNotTaken(contract.CodeResumeFailed, wanted)
 	}
 	inEffect, recorded := s.modeAfter(seen, wanted)
 	switch {
-	case !e.modeAllowed(inEffect):
+	case !s.takes(inEffect):
+		if inEffect != wanted {
+			pick = "" // the agent went elsewhere by itself; else the yes ended while it went there
+		}
+		if ofTheYes {
+			return s.ensureMode(ctx, ap, pick, inEffect, false)
+		}
 		return modeNotTaken(contract.CodeResumeFailed, wanted)
 	case recorded || inEffect != wanted:
 	case known:
-		// The session was in this mode under this lease before, and its record says so: only the snapshot changes.
+		// The session was in this mode under this lease before, or the grant named it as the owner's pick: only the
+		// snapshot changes.
 		s.mu.Lock()
 		s.snapshot.AgentModes = contract.Some(withCurrentMode(s.snapshot.AgentModes, wanted))
 		s.mu.Unlock()
 	default:
-		s.recordMode(wanted, contract.ModeEventKey([]byte("resume:"+contract.NewULID(e.now())+":"+wanted)))
+		record()
 	}
 	return nil
 }
@@ -226,7 +399,7 @@ func (s *session) fallbackMode(ctx context.Context) string {
 	if s.lastHolder && s.grantMode != "" && e.modeAllowed(s.grantMode) {
 		return s.grantMode
 	}
-	if e.d.Role == contract.DeviceMachine && slices.Contains(contract.UnaskedEditModes, e.d.Adapter.SessionMode(ctx, s.id)) {
+	if e.d.Role == contract.DeviceMachine && slices.Contains(contract.OwnerYesModes, e.d.Adapter.SessionMode(ctx, s.id)) {
 		return contract.AcceptEditsMode
 	}
 	return contract.DefaultSessionMode
@@ -240,8 +413,9 @@ func (s *session) leaveMode() {
 	defer done()
 	s.mu.Lock()
 	ap, now, pick, ready := s.agent, s.modes.now, s.modeWanted, s.phase == phaseReady
+	strays := s.straysLocked(now)
 	s.mu.Unlock()
-	if !ready || ap == nil || s.e.modeAllowed(now) {
+	if !ready || ap == nil || !strays {
 		return
 	}
 	s.e.log.Warn("the agent went to a mode this device does not take from the web", "sessionId", s.id, "mode", now)

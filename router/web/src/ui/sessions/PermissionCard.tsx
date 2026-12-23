@@ -2,9 +2,12 @@ import { ShieldQuestion } from "lucide-react";
 import { D, type AcpPermissionOption, type PermissionRequestedData, type PermissionResolvedData, type SessionSummary } from "../../contract.ts";
 import { isApiError } from "../../api/errors.ts";
 import { sessionsApi } from "../../api/routes.ts";
+import { unlockName } from "../../auth/passkeys.ts";
 import { withStepUp } from "../../auth/stepUp.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
-import { toast } from "../../state/app.ts";
+import { yesStands } from "../../state/agentMode.ts";
+import { app, toast } from "../../state/app.ts";
+import { useStore } from "../../state/store.ts";
 import { ActionButton } from "../kit.tsx";
 import { RawJson, useDisplay } from "./content.tsx";
 import { buttonVariants } from "@/components/ui/button";
@@ -12,10 +15,11 @@ import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 // Permission requests come from the agent: tool name and raw input shown verbatim, options unchanged (auth.md §9,
-// stream.md §10). Allowing an action of a session on a laptop needs a recent step-up (auth.md §4.4).
+// stream.md §10). Allowing an action of a session on a laptop needs a recent step-up (auth.md §4.4), or the owner's yes to
+// the modes in which nothing asks: who allowed that has allowed this (D-378).
 
 export function needsApproveStepUp(option: AcpPermissionOption, session: Pick<SessionSummary, "where"> | null): boolean {
-  return option.kind.startsWith("allow") && session?.where === "laptop";
+  return option.kind.startsWith("allow") && session?.where === "laptop" && !yesStands(app.get().status);
 }
 
 export async function answerPermission(sessionId: string, requestId: string, option: AcpPermissionOption, session: Pick<SessionSummary, "where"> | null): Promise<void> {
@@ -38,7 +42,7 @@ export async function answerPermission(sessionId: string, requestId: string, opt
 }
 
 function outcomeText(resolved: PermissionResolvedData, options: AcpPermissionOption[]): string {
-  const by = resolved.by === "viewer" ? "" : resolved.by === "terminal" ? " in the terminal" : resolved.by === "router" ? " (cancelled by Lunafold)" : " by the runner";
+  const by = resolved.by === "terminal" ? " in the terminal" : resolved.by === "router" ? " (cancelled by Lunafold)" : "";
   if (resolved.outcome.outcome === "cancelled") return `Cancelled${by}`;
   const id = resolved.outcome.optionId;
   const opt = options.find((o) => o.optionId === id);
@@ -65,6 +69,7 @@ export function PermissionCard({
   resolved: PermissionResolvedData | null;
 }) {
   const show = useDisplay();
+  const yes = useStore(app, (s) => yesStands(s.status));
   const tc = requested.toolCall ?? { toolCallId: "" };
   const title = typeof tc.title === "string" && tc.title ? tc.title : "Tool";
   const options = Array.isArray(requested.options) ? requested.options : [];
@@ -102,7 +107,7 @@ export function PermissionCard({
               ))}
             </div>
             {session?.where === "laptop" && options.some((o) => o.kind.startsWith("allow")) ? (
-              <div className="text-[13px] text-muted-foreground">Allowing runs it on your laptop and asks for your passkey.</div>
+              <div className="text-[13px] text-muted-foreground">Allowing runs it on your laptop{yes ? "" : ` and asks for ${unlockName()}`}.</div>
             ) : null}
           </>
         )}

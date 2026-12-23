@@ -1,14 +1,25 @@
 import { D } from "../contract.ts";
 import { isApiError } from "../api/errors.ts";
 import { serverClock } from "../lib/clock.ts";
+import { modeLabel, needsYes, yesStands } from "../state/agentMode.ts";
 import { app } from "../state/app.ts";
 import { createStore } from "../state/store.ts";
 
 // Step-up orchestration (auth.md §4.4): a fresh passkey assertion on the same web session before sensitive
-// actions. The sheet (ui/StepUpSheet.tsx) performs the ceremony and calls `completeStepUp`.
+// actions. The sheet (ui/auth/StepUpSheet.tsx) performs the ceremony and calls `completeStepUp`. The owner's yes to Auto
+// mode and Bypass permissions (§4.5) is such a request too, with a card of its own in the sheet's place.
+
+/** What the card of the owner's yes asks about (ui/sessions/OwnerYesCard.tsx). */
+export interface OwnerYesAsk {
+  /** The mode he picked. */
+  mode: string;
+  /** Offers the mode for new sessions as well. */
+  newSessions: boolean;
+}
 
 export interface StepUpRequest {
   reason: string;
+  yes?: OwnerYesAsk;
   resolve(): void;
   reject(e: Error): void;
 }
@@ -29,12 +40,12 @@ export function stepUpFresh(maxAgeMs: number = D.stepUpMaxAgeMs, now: number = s
   return at !== null && now - at <= maxAgeMs - 5000;
 }
 
-/** Opens the passkey sheet and resolves once the owner confirmed. */
-export function requestStepUp(reason: string): Promise<void> {
+/** Opens the passkey sheet, or the card of the owner's yes, and resolves once the owner confirmed. */
+export function requestStepUp(reason: string, yes?: OwnerYesAsk): Promise<void> {
   const prev = stepUpState.get().request;
   if (prev) prev.reject(new StepUpCancelled());
   return new Promise<void>((resolve, reject) => {
-    stepUpState.set({ request: { reason, resolve, reject } });
+    stepUpState.set({ request: { reason, yes, resolve, reject } });
   });
 }
 
@@ -66,6 +77,24 @@ export async function withStepUp<T>(action: () => Promise<T>, opts: StepUpOption
   } catch (e) {
     if (!isApiError(e, "step_up_required")) throw e;
     await confirm();
+    return action();
+  }
+}
+
+/**
+ * Runs `action` for a mode the owner picked. The first time ever that it is Auto mode or Bypass permissions, the card asks
+ * for his yes before it (auth.md §4.5, D-370); from then on nothing asks, on any machine. The router has the last word: its
+ * refusal brings the card too, for a page that has no status yet or whose yes was just taken back elsewhere.
+ */
+export async function withOwnerYes<T>(mode: string, action: () => Promise<T>, newSessions = true): Promise<T> {
+  const ask = () => requestStepUp(`Use ${modeLabel(mode)}`, { mode, newSessions });
+  const { status } = app.get();
+  if (needsYes(mode) && status && !yesStands(status)) await ask();
+  try {
+    return await action();
+  } catch (e) {
+    if (!needsYes(mode) || !isApiError(e, "invalid_request") || e.details.reason !== "not_allowed") throw e;
+    await ask();
     return action();
   }
 }

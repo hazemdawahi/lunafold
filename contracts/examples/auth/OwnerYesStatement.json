@@ -1,0 +1,9 @@
+{
+  "lunafold": "owner-yes",
+  "v": 1,
+  "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+  "passkeyId": "psk_01m7674jy84czdz9ccgj27e4q9",
+  "modes": { "claude": ["auto", "bypassPermissions"] },
+  "at": 1797431405000,
+  "nonce": "IWtlcu7yyRtluC6oyfSBsigUuvQKLmClg_KSWwE62-g"
+}

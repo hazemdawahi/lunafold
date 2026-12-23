@@ -100,7 +100,7 @@ export function ChatBlock({ b, sessionId, session }: { b: ViewBlock; sessionId: 
         </div>
       );
     case "tool":
-      return <ToolCard call={b.call} result={b.result} live={b.live} sessionId={sessionId} truncated={b.truncated} />;
+      return <ToolCard call={b.call} result={b.result} live={b.live} sessionId={sessionId} truncated={b.truncated} stopped={b.stopped} />;
     case "plan":
       return (
         <div data-slot="plan" aria-label="Plan" className="rounded-xl border bg-card/70 px-3.5 py-3 text-sm">
@@ -136,7 +136,8 @@ export function ChatBlock({ b, sessionId, session }: { b: ViewBlock; sessionId: 
         </div>
       );
     case "turn_end": {
-      const text = STOP_TEXT[b.data.stopReason] ?? "Turn ended";
+      // Until the next agent has the session the chat cannot tell a move from a reply that was cut for the owner's pick.
+      const text = b.data.stopReason === "handoff" && session?.wantedAgentModeId ? "Stopped to change the mode" : (STOP_TEXT[b.data.stopReason] ?? "Turn ended");
       if (!text && !b.data.error) return null;
       return (
         <div data-slot="chat-note" className={NOTE}>

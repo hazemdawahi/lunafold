@@ -230,7 +230,7 @@ func TestReleaseGivesUpAtBudgetEnd(t *testing.T) {
 	h.ready(sidA, 2)
 	deadline := int64(5000)
 	h.mustAck(&contract.LeaseRevokeMsg{SessionID: sidA, Epoch: 2, Reason: contract.RevokeOwner, When: "now", DeadlineMs: &deadline})
-	h.advanceUntil("gone", 250*time.Millisecond, 7*time.Second, func() bool { return h.e.session(sidA) == nil })
+	h.advanceWithin("gone", h.clk.Now(), 250*time.Millisecond, 0, 7*time.Second, func() bool { return h.e.session(sidA) == nil })
 	n := len(h.releases(sidA))
 	if n < 2 || n > 7 {
 		t.Fatalf("lease.release sent %d times within a 5 s budget", n)

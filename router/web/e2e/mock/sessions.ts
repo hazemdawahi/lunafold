@@ -1,4 +1,4 @@
-import { ASK_FIRST_AGENT_MODES, D, MODE_NOT_CHANGED_TITLE, NEVER_REMOTE_SESSION_MODES, type CanonicalEvent, type SessionDetail, type TrustCard } from "../../src/contract.ts";
+import { ASK_FIRST_AGENT_MODES, D, MODE_NOT_CHANGED_TITLE, NEVER_REMOTE_SESSION_MODES, OWNER_YES_MODES, type CanonicalEvent, type SessionDetail, type TrustCard } from "../../src/contract.ts";
 import { requireApproveStepUp, requireStepUp } from "./auth.ts";
 import { later } from "./clock.ts";
 import type { State, WebSessionRec } from "./state.ts";
@@ -31,10 +31,21 @@ function emit(st: State, viewers: Viewers, id: string, type: string, eventKey: s
  */
 function runsOnLaptop(st: State, s: Detail): boolean {
   if (s.lease !== null) return s.where === "laptop";
-  const mode = st.status.mode;
-  if (mode === "auto" && s.where === "cloud" && s.canSwitchToLaptop === true) return false;
-  const laptopOnline = st.devices.some((d) => d.kind === "laptop" && d.presence === "online" && !d.revokedAt);
-  return laptopOnline && (mode === "laptop" || mode === "auto");
+  if (st.status.mode === "auto" && s.where === "cloud" && s.canSwitchToLaptop === true) return false;
+  return startsOnLaptop(st);
+}
+
+/** Whether a new session would start on the laptop now. */
+function startsOnLaptop(st: State): boolean {
+  return st.status.mode !== "cloud" && st.devices.some((d) => d.kind === "laptop" && d.presence === "online" && !d.revokedAt);
+}
+
+export const asksFirst = (mode: string) => (ASK_FIRST_AGENT_MODES as readonly string[]).includes(mode);
+const needsYes = (mode: string | null) => (OWNER_YES_MODES as readonly (string | null)[]).includes(mode);
+
+/** The modes a pick may name: none in which a model or nothing answers (D-342), but for two while the owner's yes stands (D-370). */
+export function modeAllowed(st: State, mode: string): boolean {
+  return !(NEVER_REMOTE_SESSION_MODES as readonly string[]).includes(mode) || (needsYes(mode) && st.status.ownerYes !== undefined);
 }
 
 /** Records of a state that are no session field, kept beside the state: a reset starts without any. */
@@ -94,8 +105,8 @@ export function sessionCounts(st: State) {
 function runTurn(st: State, viewers: Viewers, s: Detail, promptId: string | null, text: string, source = "viewer"): void {
   const turnId = `trn_${ulid()}`;
   const mid = `msg_${ulid()}`;
-  // A kept mode pick goes to the runner before the prompt (files-api.md §10.9).
-  answerWish(st, viewers, s);
+  // A kept mode pick goes to the runner before the prompt (files-api.md §10.9), whose agent is opened for it.
+  answerWish(st, viewers, s, true);
   changed(st, viewers, s, { state: "running", currentTurn: { turnId, startedAt: Date.now(), promptId }, lastActivityAt: Date.now() } as Partial<Detail>);
   emit(st, viewers, s.sessionId, "turn.started", `turn:${turnId}:start`, { turnId, promptId, source, prompt: [{ type: "text", text }] });
   if (source === "continuation") {
@@ -122,23 +133,29 @@ function runTurn(st: State, viewers: Viewers, s: Detail, promptId: string | null
 }
 
 /**
- * The events of a move as the real stack sends them (handoff.md §2.1, §11): the machine cuts a running turn (its open
- * requests cancelled, `turn.ended {handoff}`, then the turn's last transcript record, the agent's interrupt marker),
- * the router's `handoff` at the grant, then the laptop's continuation turn with Lunafold's prompt and its transcript copy.
+ * A running turn that is cut to go on elsewhere (handoff.md §2.1): its open requests are cancelled, `turn.ended
+ * {handoff}`, then the turn's last transcript record, the agent's interrupt marker. True when a request was open.
+ */
+function cutTurn(st: State, viewers: Viewers, s: Detail, turnId: string): boolean {
+  const asked = (s.permissions?.length ?? 0) + (s.elicitations?.length ?? 0) > 0;
+  for (const p of s.permissions ?? []) emit(st, viewers, s.sessionId, "permission.resolved", `perm:${p.requestId}:resolved`, { requestId: p.requestId, outcome: { outcome: "cancelled" }, by: "runner", principal: null });
+  for (const e of s.elicitations ?? []) emit(st, viewers, s.sessionId, "elicitation.resolved", `elic:${e.requestId}:resolved`, { requestId: e.requestId, response: { action: "cancel" }, by: "runner", principal: null });
+  s.permissions = [];
+  s.elicitations = [];
+  emit(st, viewers, s.sessionId, "turn.ended", `turn:${turnId}:end`, { turnId, stopReason: "handoff", error: null });
+  const uuid = crypto.randomUUID();
+  const marker = asked ? "[Request interrupted by user for tool use]" : "[Request interrupted by user]";
+  emit(st, viewers, s.sessionId, "acp.update", `sys:${uuid}`, { update: { sessionUpdate: "notice", severity: "info", title: "Interrupted", description: marker }, source: "transcript", promptId: null, recordUuid: uuid, truncated: null });
+  return asked;
+}
+
+/**
+ * The events of a move as the real stack sends them (handoff.md §2.1, §11): the machine cuts a running turn, the router's
+ * `handoff` at the grant, then the laptop's continuation turn with Lunafold's prompt and its transcript copy.
  */
 function moveToLaptop(st: State, viewers: Viewers, s: Detail): void {
   const turn = s.currentTurn;
-  const asked = (s.permissions?.length ?? 0) + (s.elicitations?.length ?? 0) > 0;
-  if (turn) {
-    for (const p of s.permissions ?? []) emit(st, viewers, s.sessionId, "permission.resolved", `perm:${p.requestId}:resolved`, { requestId: p.requestId, outcome: { outcome: "cancelled" }, by: "runner", principal: null });
-    for (const e of s.elicitations ?? []) emit(st, viewers, s.sessionId, "elicitation.resolved", `elic:${e.requestId}:resolved`, { requestId: e.requestId, response: { action: "cancel" }, by: "runner", principal: null });
-    s.permissions = [];
-    s.elicitations = [];
-    emit(st, viewers, s.sessionId, "turn.ended", `turn:${turn.turnId}:end`, { turnId: turn.turnId, stopReason: "handoff", error: null });
-    const uuid = crypto.randomUUID();
-    const marker = asked ? "[Request interrupted by user for tool use]" : "[Request interrupted by user]";
-    emit(st, viewers, s.sessionId, "acp.update", `sys:${uuid}`, { update: { sessionUpdate: "notice", severity: "info", title: "Interrupted", description: marker }, source: "transcript", promptId: null, recordUuid: uuid, truncated: null });
-  }
+  const asked = turn !== null && cutTurn(st, viewers, s, turn.turnId);
   const epoch = s.epoch + 1;
   const laptop = "dev_01m2h6rpe8nq3q1hhw4qwhkr9d";
   const from = { deviceId: s.lastHolderDeviceId ?? "dev_01m3f0e8y8fyaaajtar921sh8d", where: "cloud" };
@@ -165,7 +182,9 @@ function endTurn(st: State, viewers: Viewers, s: Detail, turnId: string, stopRea
     later(600, () => moveToLaptop(st, viewers, s));
     return;
   }
-  changed(st, viewers, s, { state: "idle", currentTurn: null, lastActivityAt: Date.now() } as Partial<Detail>);
+  // modes.md §6.1: with a pick that this turn's agent was not opened for, the device gives the session back at its end.
+  const lease = needsYes(perState(wishes, st).get(s.sessionId)?.mode ?? null) ? null : s.lease;
+  changed(st, viewers, s, { state: "idle", currentTurn: null, lease, lastActivityAt: Date.now() } as Partial<Detail>);
   const next = s.queue?.[0];
   if (next) {
     s.queue = s.queue.slice(1);
@@ -184,12 +203,37 @@ function wantMode(st: State, viewers: Viewers, s: Detail, mode: string, laptopOk
 }
 
 /**
- * The holder's answer to the kept pick: the agent's `current_mode_update` record, then the ack that sets `agentModeId`.
- * A refusal is a canonical notice titled `Mode not changed` with the reason, and the mode stays as it was.
+ * An agent that was not opened for the picked mode (modes.md §6.1): the wish stays, and the device gives the session back
+ * for an agent that is. At rest it does so at once, but for a session with no prompt yet, which no other agent could
+ * resume. A reply goes on to its end (`endTurn`), or to an open question, which is cancelled: the reply is cut there and
+ * goes on in the new mode.
  */
-function answerWish(st: State, viewers: Viewers, s: Detail): void {
+function giveBack(st: State, viewers: Viewers, s: Detail): void {
+  const { currentTurn: turn, lease } = s;
+  if (!turn && !st.events.get(s.sessionId)?.length) return;
+  if (!turn) return changed(st, viewers, s, { lease: null });
+  if (!s.permissions?.length) return;
+  cutTurn(st, viewers, s, turn.turnId);
+  // The router grants the session again in the same step: the page never sees it without a lease.
+  const epoch = s.epoch + 1;
+  const holder = { deviceId: s.lastHolderDeviceId ?? "dev_01m3f0e8y8fyaaajtar921sh8d", where: s.where };
+  emit(st, viewers, s.sessionId, "handoff", `handoff:${epoch}`, { from: holder, to: holder, epoch, reason: "handoff", continued: true });
+  changed(st, viewers, s, { state: "handoff", epoch, lease: lease && { ...lease, epoch }, currentTurn: null });
+  later(700, () => {
+    changed(st, viewers, s, { state: "idle" });
+    runTurn(st, viewers, s, null, "Lunafold restarted this session while you were working, and your last turn was interrupted. A permission request you made was cancelled; ask again if you still need it. Check the current state of the files, then continue the task from where you left off. If it was already finished, say so briefly.", "continuation");
+  });
+}
+
+/**
+ * The holder's answer to the kept pick: the agent's `current_mode_update` record, then the ack that sets `agentModeId`.
+ * A refusal is a canonical notice titled `Mode not changed` with the reason, and the mode stays as it was. `opened`: the
+ * agent starts now, for this pick.
+ */
+function answerWish(st: State, viewers: Viewers, s: Detail, opened = false): void {
   const wish = perState(wishes, st).get(s.sessionId);
   if (!wish || !st.sessions.has(s.sessionId)) return;
+  if (needsYes(wish.mode) && !opened && !perState(refusals, st).has(s.sessionId)) return giveBack(st, viewers, s);
   perState(wishes, st).delete(s.sessionId);
   const record = (key: string, update: Record<string, unknown>) =>
     emit(st, viewers, s.sessionId, "acp.update", `${key}:${ulid().toLowerCase()}`, { update, source: "runner", promptId: null, recordUuid: null, truncated: null });
@@ -202,6 +246,24 @@ function answerWish(st: State, viewers: Viewers, s: Detail): void {
   }
   if (wish.mode !== s.agentModeId) record("mode", { sessionUpdate: "current_mode_update", currentModeId: wish.mode });
   changed(st, viewers, s, { agentModeId: wish.mode, agentModes: s.agentModes ? { ...s.agentModes, currentModeId: wish.mode } : s.agentModes, wantedAgentModeId: undefined } as Partial<Detail>);
+}
+
+/**
+ * The owner takes his yes back (auth.md §4.5): a session in one of the two modes goes to `default`, at once where a device
+ * holds it, else with its next message, and a default for new sessions that names one goes.
+ */
+export function endYes(st: State, viewers: Viewers): void {
+  delete st.status.ownerYes;
+  if (needsYes(st.status.settings.newSessionModes?.claude ?? null)) delete st.status.settings.newSessionModes;
+  for (const s of st.sessions.values()) {
+    const picked = needsYes(perState(wishes, st).get(s.sessionId)?.mode ?? null);
+    if (picked) perState(wishes, st).delete(s.sessionId);
+    if (needsYes(s.agentModeId)) {
+      wantMode(st, viewers, s, "default", true);
+      if (s.lease !== null) answerWish(st, viewers, s);
+    } else if (picked) changed(st, viewers, s, { wantedAgentModeId: undefined } as Partial<Detail>);
+  }
+  viewers.statusChanged(st.status);
 }
 
 interface Schema {
@@ -242,6 +304,8 @@ function start(st: State, viewers: Viewers, req: { state: string; sessionId: str
     spaceId: String(body.spaceId ?? base.spaceId),
     state: "idle",
     where: "cloud",
+    agentModeId: body.agentModeId ?? "default",
+    canSetAgentMode: true,
     queue: [],
     permissions: [],
     elicitations: [],
@@ -283,8 +347,10 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     if (!space) fail(422, "invalid_request", { field: "spaceId" });
     const cwd = String(body.cwd ?? "");
     if (cwd && space!.files.get(cwd)?.entry.kind !== "dir") fail(422, "invalid_request", { field: "cwd" });
-    // D-342: as the router, no new session in a mode in which a model or nothing answers.
-    if ((NEVER_REMOTE_SESSION_MODES as readonly unknown[]).includes(body.agentModeId)) fail(422, "invalid_request", { field: "agentModeId", reason: "not_allowed" });
+    const mode = String(body.agentModeId ?? "default");
+    if (!modeAllowed(st, mode)) fail(422, "invalid_request", { field: "agentModeId", reason: "not_allowed" });
+    // D-378: a mode that approves by itself, where the laptop would run the session, needs what a change to it needs.
+    if (!asksFirst(mode) && !st.status.ownerYes && startsOnLaptop(st)) requireApproveStepUp(ws);
     const seen = st.prompts.get(`new:${key}`);
     if (seen) {
       if (seen.body !== JSON.stringify(body)) fail(422, "idempotency_mismatch");
@@ -415,8 +481,8 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     const content = Array.isArray(body.content) ? (body.content as Array<{ type: string; text?: string }>) : [];
     if (content.length === 0 || content.some((b) => b.type !== "text" || typeof b.text !== "string")) fail(422, "invalid_request", { field: "content" });
     if (Buffer.byteLength(JSON.stringify(content)) > 65536) fail(413, "too_large", { limit: 65536 });
-    // D-350: a prompt that changes plugins needs the passkey.
-    if (/^\/(plugins?|marketplace)(\s|$)/.test(content[0]!.text!.trim())) requireStepUp(ws);
+    // D-350: a prompt that changes plugins or Claude's settings needs the passkey.
+    if (content.some((b) => /^\/(plugins?|marketplace|config|settings|auto-mode-setup|import)(\s|$)/.test(b.text!.trim()))) requireStepUp(ws);
     if ((s.queue?.length ?? 0) >= 20) fail(409, "queue_full", { limit: 20 });
     const prompt = { promptId: `prm_${ulid()}`, content, from: { kind: "web_session", id: ws?.webSessionId ?? "" }, queuedAt: Date.now(), state: "queued" };
     const busy = s.state !== "idle";
@@ -479,14 +545,15 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     const raw = body.agentModeId;
     if (typeof raw !== "string" || raw.length < 1 || raw.length > 64) fail(422, "invalid_request", { field: "agentModeId", reason: "format" });
     const mode = raw as string;
-    if ((NEVER_REMOTE_SESSION_MODES as readonly string[]).includes(mode)) fail(422, "invalid_request", { field: "agentModeId", reason: "not_allowed" });
+    if (!modeAllowed(st, mode)) fail(422, "invalid_request", { field: "agentModeId", reason: "not_allowed" });
     const offered = (s.agentModes?.availableModes ?? []).map((m) => m.id);
-    if (offered.length > 0 && !offered.includes(mode)) fail(422, "invalid_request", { field: "agentModeId", reason: "not_offered" });
+    if (offered.length > 0 && !offered.includes(mode) && !needsYes(mode)) fail(422, "invalid_request", { field: "agentModeId", reason: "not_offered" });
     if (s.canSetAgentMode !== true) fail(409, "invalid_state", { state: s.state });
-    // A mode that approves by itself is a standing allow: on the laptop it needs the step-up of an allow answer there.
-    const asksFirst = (ASK_FIRST_AGENT_MODES as readonly string[]).includes(mode);
-    if (runsOnLaptop(st, s) && !asksFirst) requireApproveStepUp(ws);
-    const laptopOk = asksFirst || (ws?.stepUpAt != null && Date.now() - ws.stepUpAt <= D.stepUpApproveMaxAgeMs);
+    // A mode that approves by itself is a standing allow: on the laptop it needs the step-up of an allow answer there,
+    // or the owner's yes (D-378).
+    const granted = asksFirst(mode) || st.status.ownerYes !== undefined;
+    if (runsOnLaptop(st, s) && !granted) requireApproveStepUp(ws);
+    const laptopOk = granted || (ws?.stepUpAt != null && Date.now() - ws.stepUpAt <= D.stepUpApproveMaxAgeMs);
     wantMode(st, viewers, s, mode, laptopOk);
     return ok({ session: summary(s) }, 202);
   }
@@ -502,7 +569,7 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     const outcome = (body.outcome ?? {}) as { outcome?: string; optionId?: string };
     const option = p!.options.find((o) => o.optionId === outcome.optionId);
     if (outcome.outcome !== "selected" || !option) fail(422, "invalid_request", { field: "optionId" });
-    if (option!.kind.startsWith("allow") && s.where === "laptop") requireApproveStepUp(ws);
+    if (option!.kind.startsWith("allow") && s.where === "laptop" && !st.status.ownerYes) requireApproveStepUp(ws);
     s.permissions = s.permissions.filter((x) => x !== p);
     emit(st, viewers, s.sessionId, "permission.resolved", `perm:${rid}:resolved`, { requestId: rid, outcome: { outcome: "selected", optionId: option!.optionId }, by: "viewer", principal: { kind: "web_session", id: ws?.webSessionId } });
     changed(st, viewers, s, { state: "running" });

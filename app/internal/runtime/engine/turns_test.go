@@ -177,6 +177,54 @@ func TestPermissionRelay(t *testing.T) {
 	}
 }
 
+// The agent gets an answer built from the option that this device checked, never the router's own text: with a key twice,
+// or in another case, the agent's parser would read another option. An option that the question does not offer is
+// refused, and the question stays open.
+func TestTheAgentGetsTheAnswerThatWasChecked(t *testing.T) {
+	h := newHarness(t)
+	h.ready(sidA, 2)
+	ask := func(promptID string) (answer func(outcome string) error) {
+		asked := len(h.eventsOf(sidA, contract.EventPermissionRequested))
+		h.mustPrompt(sidA, 2, promptID, "fake:permission")
+		h.waitFor("the question", func([]contract.Message) bool { return len(h.eventsOf(sidA, contract.EventPermissionRequested)) > asked })
+		req := lastOf[*contract.PermissionRequestedData](t, h, sidA, contract.EventPermissionRequested)
+		return func(outcome string) error {
+			_, err := h.deliver(&contract.SessionPermissionResponseMsg{SessionID: sidA, Epoch: 2, RequestID: req.RequestID,
+				Outcome: contract.AcpRequestPermissionOutcome(outcome)})
+			return err
+		}
+	}
+	answer := ask("prm_1")
+	for outcome, code := range map[string]contract.ErrorCode{
+		`{"outcome":"selected","optionId":"exit-plan-default"}`:                        contract.CodeModeNotAllowed, // the agent's, in another question
+		`{"outcome":"selected","optionId":"allow-once","optionId":"exit-plan-bypass"}`: contract.CodeModeNotAllowed, // the last key counts
+		`{"outcome":"selected","OptionId":"allow-once"}`:                               contract.CodeModeNotAllowed,
+		`{"Outcome":"cancelled"}`:                                                      contract.CodeInvalidRequest,
+		`[]`:                                                                           contract.CodeInvalidRequest,
+	} {
+		if err := answer(outcome); !contract.IsCode(err, code) {
+			t.Fatalf("%s: %v, want %s", outcome, err, code)
+		}
+	}
+	settle()
+	if got := h.acpAgent(0).Answers(); len(got) != 0 {
+		t.Fatalf("the agent got %s", got)
+	}
+	if err := answer(`{"outcome":"selected","OptionId":"exit-plan-bypass","optionId":"allow-once","updatedPermissions":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	h.waitEvent(sidA, contract.EventTurnEnded, nil)
+	h.waitState(sidA, contract.HolderIdle)
+	if err := ask("prm_2")(`{"outcome":"cancelled","optionId":"allow-with-updates"}`); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor("both answers", func([]contract.Message) bool { return len(h.acpAgent(0).Answers()) == 2 })
+	got := h.acpAgent(0).Answers()
+	if string(got[0]) != `{"outcome":{"optionId":"allow-once","outcome":"selected"}}` || string(got[1]) != `{"outcome":{"outcome":"cancelled"}}` {
+		t.Fatalf("the agent got %s", got)
+	}
+}
+
 func TestElicitationRelay(t *testing.T) {
 	h := newHarness(t)
 	h.ready(sidA, 2)
@@ -303,7 +351,7 @@ func TestPlanExitOptionsIntoModesOffTheListAreLeftOut(t *testing.T) {
 			[]string{"exit-plan-default", "reject"}, "exit-plan-default", []string{"exit-plan-default"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newHarness(t, func(d *Deps) { d.Role, d.RemoteModes = tc.role, tc.list })
+			h := newHarness(t, func(d *Deps) { d.Role, d.RemoteModes = tc.role, modesOf(tc.list...) })
 			answers := planExitAgent(h, tc.offered)
 			h.ready(sidA, 2)
 			h.mustPrompt(sidA, 2, "prm_1", "plan the change")
@@ -355,9 +403,11 @@ func TestAllowAllEditsIsLeftOutWhereAcceptEditsIs(t *testing.T) {
 		call string
 		kept int
 	}{{[]string{"default", "plan"}, "edit", 2}, {[]string{"default", "plan"}, "execute", 3}, {nil, "edit", 3}} {
-		e := &Engine{d: Deps{Role: contract.DeviceLaptop, RemoteModes: tc.list}}
-		if q := e.offered(contract.AcpToolCallUpdate(`{"toolCallId":"t","kind":"`+tc.call+`"}`), opts); len(q.opts) != tc.kept || len(q.refused) != 3-tc.kept || q.acceptEdits {
-			t.Errorf("%v %s: %d options, refused %v", tc.list, tc.call, len(q.opts), q.refused)
+		s := &session{e: &Engine{d: Deps{Role: contract.DeviceLaptop, RemoteModes: modesOf(tc.list...)}}}
+		q := s.offered(contract.AcpToolCallUpdate(`{"toolCallId":"t","kind":"`+tc.call+`"}`), opts)
+		left := !slices.ContainsFunc(q.opts, func(o contract.AcpPermissionOption) bool { return optionID(o) == allowWithUpdates })
+		if len(q.opts) != tc.kept || left != (tc.kept == 2) || q.acceptEdits {
+			t.Errorf("%v %s: %d options, allow all edits left out: %v", tc.list, tc.call, len(q.opts), left)
 		}
 	}
 }

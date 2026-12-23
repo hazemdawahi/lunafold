@@ -32,6 +32,8 @@ describe("trust question", () => {
       { group: "approvals", count: 2, names: ["Bash", "WebFetch"] },
     ];
     expect(trustText(card({ groups }))).toBe("It lets Claude act without asking you: 1 skill (deploy), 1 subagent (reviewer), 2 tool approvals (Bash, WebFetch).");
+    // Listed for a session in Auto mode alone (agents.md §3.9).
+    expect(trustText(card({ groups: [{ group: "instructions", count: 1, names: ["CLAUDE.md"] }] }))).toBe("It lets Claude act without asking you: 1 instruction file (CLAUDE.md).");
   });
 
   it("says only what is new or changed in a folder that was trusted before", () => {

@@ -101,17 +101,19 @@ async function sentAgain(id: string, peer = laptop, ms = 300): Promise<boolean> 
   }
 }
 
-describe("a prompt that changes plugins (D-350)", () => {
-  it("needs the passkey, in a new session and in one that is there", async () => {
+describe("a prompt that changes plugins or Claude's own settings (D-350)", () => {
+  it("needs the passkey, in a new session and in one that is there, in any block of the prompt", async () => {
     const sid = "8c5d2e6f-7a8b-4c9d-8e0f-2a3b4c5d6e90";
     await register(sid, "");
-    for (const text of ["/plugin install evil@market", " /plugins", "/marketplace add x"]) {
+    const setup = ["/plugin install evil@market", " /plugins", "/marketplace add x", "/config permissionMode=acceptEdits", "/settings", "/auto-mode-setup --apply-file /tmp/p.json", "/import --yes"];
+    for (const text of setup) {
       await fails(say(sid, text), 403, "step_up_required");
       await fails(start("", text), 403, "step_up_required");
     }
+    const content = [{ type: "text", text: "hi" }, { type: "text", text: setup[3] }]; // the adapter reads a command in the last block
+    await fails(call("POST", `/v1/sessions/${sid}/prompt`, { cookie: web.cookie }, { idempotencyKey: nextKey(), content }), 403, "step_up_required");
     expect((await session(sid)).queueLength).toBe(0);
-    await ok(say(sid, "/pluginfo"), 202);
-    await ok(say(sid, "what does /plugin install do?"), 202);
+    for (const text of ["/pluginfo", "/configure it", "what does /plugin install do?"]) await ok(say(sid, text), 202);
   });
 });
 

@@ -125,6 +125,9 @@ type harness struct {
 	stop      func()                 // stops the engine and the lease manager; idempotent
 }
 
+// modesOf is a Deps.RemoteModes that returns list each time.
+func modesOf(list ...string) func() []string { return func() []string { return list } }
+
 func newHarness(t *testing.T, mod ...func(*Deps)) *harness {
 	t.Helper()
 	h := &harness{t: t, clk: fakes.NewClock(t0), r: testrouter.New(), syncer: fakes.NewSyncer(), agent: fakes.NewAgentState(),

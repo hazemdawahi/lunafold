@@ -132,17 +132,17 @@ export async function modePicker(page: Page, mock: MockClient): Promise<void> {
   await openSignedIn(page, mock, chat(S_MAIN));
   await expect(permission(page)).toBeVisible();
   await expect(picker).toHaveCount(0);
-  await expect(page.locator('[data-slot="mode-label"]')).toContainText("Ask before edits");
+  await expect(page.locator('[data-slot="mode-label"]')).toContainText("Ask me");
   // A router that offers it marks the session.
   await mock.patchSession(S_MAIN, { canSetAgentMode: true });
-  await expect(picker).toHaveAccessibleName("Mode: Ask before edits. Change mode");
+  await expect(picker).toHaveAccessibleName("Mode: Ask me. Change mode");
   await picker.click();
   const menu = page.getByRole("menu");
-  await expect(menu.getByRole("menuitemradio")).toHaveText([/^Ask before edits/, /^Accept edits/, /^Plan only/]);
-  await expect(menu.getByRole("menuitemradio", { name: /Ask before edits/ })).toHaveAttribute("aria-checked", "true");
-  // The wording promises no silence: anything new still asks.
-  await expect(menu.getByRole("menuitemradio", { name: /Accept edits/ })).toContainText("Approves edits and simple file commands. Anything new still asks on your phone.");
-  await expect(menu).toContainText("In every mode Claude can stop and ask you.");
+  await expect(menu.getByRole("menuitemradio")).toHaveText([/^Ask me/, /^Accept edits/, /^Plan/, /^Auto mode/, /^Bypass permissions/]);
+  await expect(menu.getByRole("menuitemradio", { name: /Ask me/ })).toHaveAttribute("aria-checked", "true");
+  // The wording promises no silence: other commands still ask.
+  await expect(menu.getByRole("menuitemradio", { name: /Accept edits/ })).toContainText("Approves edits and simple file commands. Other commands still ask you.");
+  await expect(menu).toContainText("Claude can still ask you a question of its own.");
   await expect(menu).not.toContainText(/never|will not|won't/i);
   await menu.getByRole("menuitemradio", { name: /Accept edits/ }).click();
   await expect(picker).toHaveAccessibleName("Mode: Accept edits. Change mode");

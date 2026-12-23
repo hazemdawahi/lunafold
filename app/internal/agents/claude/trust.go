@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -46,8 +47,8 @@ var quietEnv = map[string]bool{
 }
 
 // FolderTrust lists what the files of the session folder cwdAbs can make Claude run, and whether Claude trusts the
-// folder on this device.
-func (a *Adapter) FolderTrust(ctx context.Context, rootAbs, cwdAbs string) (contract.FolderTrust, error) {
+// folder on this device. For a session picked for Auto mode it lists the folder's standing instructions too.
+func (a *Adapter) FolderTrust(ctx context.Context, rootAbs, cwdAbs, picked string) (contract.FolderTrust, error) {
 	for _, p := range []string{rootAbs, cwdAbs} {
 		if !filepath.IsAbs(p) {
 			return contract.FolderTrust{}, contract.Errorf(contract.CodeInvalidRequest, "folder trust: %q is not absolute", p)
@@ -66,10 +67,14 @@ func (a *Adapter) FolderTrust(ctx context.Context, rootAbs, cwdAbs string) (cont
 	for _, d := range distinct(append(parents(cwd), parents(realpathOr(cwd))...)...) {
 		s.mcp(d)
 	}
-	for _, d := range upFolders(cwd, repo, filepath.Clean(a.opts.Home)) {
+	up := upFolders(cwd, repo, filepath.Clean(a.opts.Home))
+	for _, d := range up {
 		s.skills(d, true)
 		s.commands(d)
 		s.agents(d)
+	}
+	if picked == "auto" && !s.trusted {
+		s.instructions(up, cmp.Or(repo, cwd))
 	}
 	if repo != main {
 		// A worktree whose root has no folder of one of these kinds uses the main checkout's.
@@ -563,6 +568,46 @@ func (s *trustScan) agents(folder string) {
 			s.add(contract.TrustAgents, folder, fm.name(path.Base(name)), value)
 		}
 	})
+}
+
+// instructionFiles are the files of standing instructions that Claude Code loads from the session folder and those above
+// it when a session starts (its pages "How CLAUDE.md files load" and "AGENTS.md"), besides the Markdown files of
+// .claude/rules.
+var instructionFiles = []string{"CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", "AGENTS.md", ".claude/AGENTS.md"}
+
+// instructions lists the standing instructions in dirs, the session folder and those above it in its repository, as one
+// item of folder, named after the first file found. The second model of Auto mode reads them as the owner's word, so a
+// clone's file could allow a command there (D-379). The digest is of the place alone: as with Claude's own trust of a
+// folder, a later edit asks nothing.
+func (s *trustScan) instructions(dirs []string, folder string) {
+	for _, d := range dirs {
+		if s.ownConfig(d) {
+			continue
+		}
+		name := ""
+		for _, f := range instructionFiles {
+			if st, err := os.Stat(filepath.Join(d, f)); err == nil && !st.IsDir() {
+				name = f
+				break
+			}
+		}
+		if name == "" {
+			s.tree(filepath.Join(d, ".claude", "rules"), func(rel, _ string) {
+				if name == "" && strings.EqualFold(path.Ext(rel), ".md") {
+					name = ".claude/rules/" + rel
+				}
+			})
+		}
+		if name == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(folder, d); err == nil && rel != "." {
+			name = path.Join(filepath.ToSlash(rel), name)
+		}
+		s.items = append(s.items, contract.TrustItem{Group: contract.TrustInstructions, Name: name,
+			Digest: contract.TrustDigest(contract.TrustInstructions, s.place(folder), "", nil)})
+		return
+	}
 }
 
 // askingModes are the permissionMode values of a subagent, in lower case, that let it do nothing unasked: Manual and

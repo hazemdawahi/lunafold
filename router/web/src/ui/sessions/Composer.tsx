@@ -99,8 +99,8 @@ export function Composer({ sessionId, detail, onStop }: { sessionId: string; det
     setBusy(true);
     setProblem(null);
     try {
-      // Only a prompt that changes plugins needs the passkey (files-api.md §10.6).
-      const res = await withStepUp(() => sessionsApi.prompt(sessionId, key, textPrompt(text)), { reason: "Change Claude's plugins", precheck: false });
+      // Only a prompt that changes plugins or Claude's settings needs the passkey (files-api.md §10.6).
+      const res = await withStepUp(() => sessionsApi.prompt(sessionId, key, textPrompt(text)), { reason: "Change Claude's plugins or settings", precheck: false });
       keyRef.current = null;
       setText("");
       requestAnimationFrame(resize);

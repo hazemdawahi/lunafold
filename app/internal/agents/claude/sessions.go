@@ -41,8 +41,8 @@ type transcriptMeta struct {
 	customTitle   string
 	aiTitle       string
 	entrypoint    string
-	// mode is the permission mode of the last prompt, terminalMode of the last one typed in a terminal.
-	mode, terminalMode string
+	// mode is the permission mode of the last prompt.
+	mode string
 	// neverSynced are sha256(path)[0:16] of never-synced files named by file-history records.
 	neverSynced map[string]bool
 	// historyPaths are the absolute or cwd-relative paths of file-history records, deduplicated.
@@ -165,9 +165,6 @@ func (m *transcriptMeta) observe(line []byte, off int64) {
 	}
 	if mode := rawString(rec.PermissionMode); hasMode && mode != "" && rec.Type == "user" && !rec.IsSidechain {
 		m.mode = mode
-		if rec.Entrypoint == "cli" {
-			m.terminalMode = mode
-		}
 	}
 	switch rec.Type {
 	case "custom-title":
@@ -319,11 +316,11 @@ func (a *Adapter) localSession(p string) (contract.LocalSession, error) {
 		UpdatedAt: st.ModTime().UnixMilli(), Title: m.title(), StateBytes: size}, nil
 }
 
-// SessionMeta is the cached transcript scan of a session (title sources, entrypoint, permission modes).
+// SessionMeta is the cached transcript scan of a session (title sources, entrypoint, permission mode).
 type SessionMeta struct {
 	Cwd, Entrypoint, CustomTitle, AITitle, FirstPrompt string
 	CreatedAt                                          int64
-	Mode, TerminalMode                                 string
+	Mode                                               string
 }
 
 // Meta scans (or reuses the scan of) a session's transcript.
@@ -337,7 +334,7 @@ func (a *Adapter) Meta(ctx context.Context, sessionID string) (SessionMeta, erro
 		return SessionMeta{}, contract.Errorf(contract.CodeNotFound, "transcript: %v", err)
 	}
 	return SessionMeta{Cwd: m.cwd, Entrypoint: m.entrypoint, CustomTitle: m.customTitle, AITitle: m.aiTitle,
-		FirstPrompt: m.firstPrompt, CreatedAt: m.createdAt, Mode: m.mode, TerminalMode: m.terminalMode}, nil
+		FirstPrompt: m.firstPrompt, CreatedAt: m.createdAt, Mode: m.mode}, nil
 }
 
 func dirSize(dir string) int64 {

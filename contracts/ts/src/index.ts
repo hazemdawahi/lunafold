@@ -345,6 +345,9 @@ export const DEFAULTS = {
   sheetParseTimeoutMs: 20000,
   sheetRowsMax: 2000,
   sheetColumnsMax: 200,
+  modeChangeWaitMs: 15000,
+  modeKeptWaitMs: 3000,
+  ownerYesAheadMaxMs: 86400000,
   webdavXmlDepthMax: 64,
   webdavIfConditionsMax: 64,
   controlBodyMaxBytes: 16777216,
@@ -1299,6 +1302,50 @@ export interface AppPassword {
   createdAt: TimestampMs;
   lastUsedAt: TimestampMs | null;
 }
+/** Agent kind to its permission modes. */
+export type AgentModes = Record<AgentKind, string[]>;
+/** What the owner's passkey signs, parsed (auth.md §4.5); `ownerYesStatement` writes its one form. */
+export interface OwnerYesStatement {
+  lunafold: "owner-yes";
+  v: 1;
+  deploymentId: DeploymentId;
+  /** The passkey that signs. */
+  passkeyId: PasskeyId;
+  modes: AgentModes;
+  /** A yes that was taken back, and every older one, never counts again. */
+  at: TimestampMs;
+  /** 32 random bytes, base64url. */
+  nonce: string;
+}
+/**
+ * The one written form of a statement (auth.md §4.5): compact JSON in this order of keys, agents sorted by name. The
+ * WebAuthn challenge is the SHA-256 of its UTF-8 bytes, and a reader accepts only a text that this writes again.
+ */
+export function ownerYesStatement(s: Omit<OwnerYesStatement, "lunafold" | "v">): string {
+  const modes = Object.fromEntries(Object.entries(s.modes).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return JSON.stringify({ lunafold: "owner-yes", v: 1, deploymentId: s.deploymentId, passkeyId: s.passkeyId, modes, at: s.at, nonce: s.nonce });
+}
+/** The owner's yes: the statement as it was signed, and the WebAuthn assertion over its hash (base64url). */
+export interface OwnerYes {
+  statement: string;
+  clientDataJSON: string;
+  authenticatorData: string;
+  signature: string;
+}
+export interface OwnerPasskey {
+  passkeyId: PasskeyId;
+  /** SubjectPublicKeyInfo (DER), base64url: P-256, Ed25519 or RSA. */
+  publicKey: string;
+}
+/** What a device needs to check the owner's yes itself (auth.md §4.5). */
+export interface OwnerProof {
+  /** The deployment's passkeys, and the one that signed the yes that stands. */
+  passkeys: OwnerPasskey[];
+  /** Null: none was given, or the owner took it back. */
+  yes: OwnerYes | null;
+  /** With `yes: null`: no yes given at or before this time (its statement's `at`) counts any more. */
+  endedAt?: TimestampMs;
+}
 /** WebAuthn JSON (W3C WebAuthn L3 §5.1.8/§5.1.9 toJSON forms); passed through to the browser. */
 export interface PublicKeyCredentialCreationOptionsJSON {
   rp: { name: string; id?: string };
@@ -1362,6 +1409,11 @@ export interface Settings {
   apiSpendDailyMaxUsd: number;
   machineSize: SizeId;
   machineRegion: string | null;
+  /**
+   * Agent kind to the permission mode the New session form starts on; an agent that is not named starts on the mode that
+   * asks. The router never fills a mode in from it (files-api.md §10.3). A patch changes the agents it names.
+   */
+  newSessionModes?: Record<AgentKind, string>;
 }
 /** `PATCH /v1/settings`; `mode` has its own route and `machineSize` changes through resize. */
 export type SettingsPatch = Partial<Omit<Settings, "mode" | "machineSize">>;
@@ -1385,8 +1437,24 @@ export interface LocalSpace {
 export const DEFAULT_REMOTE_SESSION_MODES = ["default", "acceptEdits", "plan"] as const;
 /** Mode of a session the web starts with none: the agent asks before it edits a file or runs a command (D-341). */
 export const DEFAULT_SESSION_MODE = "default";
-/** Modes in which a model or nothing answers a permission question: on no list, and refused from the web (D-342). */
+/**
+ * Modes in which a model or nothing answers a permission question: on no list, and refused from the web (D-342), but for
+ * OWNER_YES_MODES while the owner's yes stands.
+ */
 export const NEVER_REMOTE_SESSION_MODES = ["auto", "bypassPermissions", "dontAsk"] as const;
+/**
+ * The modes of NEVER_REMOTE_SESSION_MODES that the owner's yes opens (auth.md §4.5, D-370), in rising order: an agent
+ * opened for one serves the ones before it too (modes.md §6.1).
+ */
+export const OWNER_YES_MODES = ["auto", "bypassPermissions"] as const;
+/** Names of the permission modes, on screens and in what a device tells the owner (modes.md §6.1, D-370). */
+export const SESSION_MODE_NAMES: Readonly<Record<string, string>> = {
+  default: "Ask me",
+  acceptEdits: "Accept edits",
+  plan: "Plan",
+  auto: "Auto mode",
+  bypassPermissions: "Bypass permissions",
+};
 export interface ClaudeAgentConfig {
   enabled: boolean;
   executable?: AbsPath | null;
@@ -1421,7 +1489,8 @@ export interface LaptopConfig {
   overrides?: Overrides;
   /**
    * Agent modes remotely started or switched sessions may use here (config.md §1); default DEFAULT_REMOTE_SESSION_MODES.
-   * DEFAULT_SESSION_MODE is always taken, and a mode of NEVER_REMOTE_SESSION_MODES never (D-342).
+   * DEFAULT_SESSION_MODE is always taken, and a mode of NEVER_REMOTE_SESSION_MODES never (D-342), but for OWNER_YES_MODES
+   * once the owner's yes stands: all of them when this field is absent, else the ones it names (D-374).
    */
   remoteSessionModes?: string[];
 }
@@ -1619,8 +1688,11 @@ export type TurnEndReason =
   | "handoff"
   | "lease_lost"
   | "unknown";
-/** `agent_mode`: the device applies `session.set_mode` (D-143); the router asks no other device. */
-export type Capability = "acp" | "tui_hooks" | "wrapper" | "prompt_injection" | "sleep_events" | "agent_mode";
+/**
+ * `agent_mode`: the device applies `session.set_mode` (D-143); the router asks no other device. `owner_yes`: it checks the
+ * owner's yes itself (auth.md §4.5); the router gives a mode of OWNER_YES_MODES to no other device (D-379).
+ */
+export type Capability = "acp" | "tui_hooks" | "wrapper" | "prompt_injection" | "sleep_events" | "agent_mode" | "owner_yes";
 /** `hello.setup` of a machine: `running` until the runner's start-up set-up has ended (machine.md §1.5, D-133). */
 export type SetupState = "running" | "done";
 /** `sessions`, `status` or `files:<namespace>`. */
@@ -1805,7 +1877,7 @@ export interface SessionRegistration {
   trust?: FolderTrust;
 }
 /** Folder trust (agents.md §3.9, D-344): the kinds of thing a session folder's own files can make the agent run. */
-export const TRUST_GROUPS = ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "more"] as const;
+export const TRUST_GROUPS = ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "instructions", "more"] as const;
 export type TrustGroup = (typeof TRUST_GROUPS)[number];
 /** One thing in a session folder's files that can run a command or reach a server; the name is a key or an event, never a value. */
 export interface TrustItem {
@@ -1923,6 +1995,8 @@ export type DeviceWelcomeMsg = Unacked<"welcome"> & {
   leases: Lease[];
   heads: SeqMap;
   laptopPaths: PathProfile | null;
+  /** Absent from an older router: the device keeps what it holds (auth.md §4.5). */
+  owner?: OwnerProof;
 };
 export type PresenceSleepingMsg = Acked<"presence.sleeping"> & {
   reason: "system_sleep" | "shutdown" | "user";
@@ -1932,7 +2006,8 @@ export type PresenceAwakeMsg = Acked<"presence.awake">;
 /** From laptops: whether somebody used this computer within `notifyTouchedMs` (push.md §4). */
 export type PresenceOwnerMsg = Acked<"presence.owner"> & { active: boolean };
 export type DeviceStatusMsg = Unacked<"device.status"> & { status: DeviceRuntimeStatus };
-export type SettingsChangedMsg = Unacked<"settings.changed"> & { settings: Settings; caps: Caps };
+/** `owner` as in DeviceWelcomeMsg. */
+export type SettingsChangedMsg = Unacked<"settings.changed"> & { settings: Settings; caps: Caps; owner?: OwnerProof };
 export type SyncHeadMsg = Unacked<"sync.head"> & { namespace: NamespaceId; seq: Seq };
 export type LeaseRequestMsg = Acked<"lease.request"> & {
   sessionId: SessionId;
@@ -1950,6 +2025,8 @@ export type LeaseGrantedMsg = Acked<"lease.granted"> & {
    * trust; any other starts a new agent, and the holder may answer `session.trust_needed` (agents.md §3.9, D-345, D-348).
    */
   trust?: TrustGrant;
+  /** The owner's pick for this session among OWNER_YES_MODES; absent for every other mode (modes.md §6.1, D-374). */
+  pickedModeId?: string;
 };
 export type LeaseRenewMsg = Acked<"lease.renew"> & { leases: HeldLease[] };
 export type LeaseRevokeMsg = Acked<"lease.revoke"> & {
@@ -2622,8 +2699,8 @@ export interface SetAgentModeRequest {
   agentModeId: string;
 }
 /**
- * Agent modes in which the agent asks before every change. A change to any other mode of a session a laptop runs needs
- * a web step-up within `stepUpApproveMaxAgeMs`, like an `allow_*` answer there (auth.md §4.4, D-143).
+ * Agent modes in which the agent asks before every change. Any other mode for a session a laptop runs needs a web step-up
+ * within `stepUpApproveMaxAgeMs`, like an `allow_*` answer there, unless the owner's yes stands (auth.md §4.4, D-143, D-378).
  */
 export const ASK_FIRST_AGENT_MODES = ["default", "plan"] as const;
 /** Title of the canonical notice a holder sends when it refuses a `session.set_mode` (stream.md §5). */
@@ -2773,6 +2850,15 @@ export interface DeploymentStatus {
   guards: GuardConfirmation[];
   sessions: SessionCounts;
   warnings: Warning[];
+  /** Absent when none stands. */
+  ownerYes?: OwnerYesStatus;
+}
+/** The owner's yes that stands: when he gave it and the modes it covers (auth.md §4.5). */
+export interface OwnerYesStatus {
+  at: TimestampMs;
+  modes: AgentModes;
+  /** Devices that refused one of the modes since then and took none after; absent when none did. */
+  refusedBy?: DeviceId[];
 }
 /** `version` and `durableObject` only for authenticated callers. */
 export interface HealthResponse {
@@ -2836,10 +2922,16 @@ export interface RegisterVerifyResponse {
 export interface LoginOptionsResponse {
   ceremonyId: CeremonyId;
   optionsJSON: PublicKeyCredentialRequestOptionsJSON;
+  /** With `ownerYes`: the text whose SHA-256 is the challenge (auth.md §4.5). Absent, the assertion is no yes. */
+  statement?: string;
 }
-/** `stepUp`: re-verify within the current web session (auth.md §4.4). */
+/**
+ * `stepUp`: re-verify within the current web session (auth.md §4.4). `ownerYes`, only with it: the assertion is the owner's
+ * yes to OWNER_YES_MODES too (auth.md §4.5).
+ */
 export interface LoginOptionsRequest {
   stepUp?: true;
+  ownerYes?: true;
 }
 export interface AdminTokenRequestCreateRequest {
   purpose: string;

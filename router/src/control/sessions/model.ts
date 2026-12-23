@@ -16,6 +16,7 @@ import type {
   TerminalAsk,
   TrustItem,
 } from "../../../../contracts/ts/src/index.ts";
+import { DEFAULT_SESSION_MODE, OWNER_YES_MODES } from "../../../../contracts/ts/src/index.ts";
 import type { Db } from "../db.ts";
 
 export interface LeaseRec extends Omit<Lease, "sessionId"> {
@@ -32,6 +33,11 @@ export interface SessionRec {
     state: "pending" | "starting" | "created" | "failed" | "cancelled";
     prompt: QueuedPrompt | null;
     agentModeId: string | null;
+    /**
+     * The request passed what a laptop asks for its mode, as in `agentModeWish`; without it, as in records written before
+     * it existed, a laptop starts the session in the mode that asks.
+     */
+    laptopOk: boolean;
     error: ErrorBody | null;
     /** The agent's session id once `session.register {requestId}` arrived. */
     sessionId: string | null;
@@ -98,13 +104,42 @@ export interface SessionRec {
   /**
    * files-api.md §10.9 (D-143): the mode the owner picked for the running session. `sent` in `epoch` waits for that
    * holder's answer; `applied` there until a reply starts in it (its transcript then carries the mode); `skipped` when
-   * that holder was already letting the session go. Each new epoch sends it again, before any prompt. `laptopOk`: the
-   * request passed what a laptop asks for the mode (auth.md §4.4: a mode in which the agent asks first, or the
-   * step-up); a wish without it is not sent to a laptop. Absent in records written before it existed (none).
+   * that holder lets the session go, or changes the mode by itself since the owner's yes ended. Each new epoch sends it
+   * again, before any prompt. `laptopOk`: the request passed what a laptop asks for the mode (auth.md §4.4: a mode in
+   * which the agent asks first, the step-up or the owner's yes); a wish without it is not sent to a laptop. Absent in
+   * records written before it existed (none).
    */
   agentModeWish?: { agentModeId: string; at: number; epoch: number | null; state: "waiting" | "sent" | "applied" | "skipped"; laptopOk: boolean } | null;
-  /** Derived state, kept for change detection (`canSetAgentMode` is absent in records written before it existed). */
-  derived: { state: SessionState; pausedReason: PausedReason | null; where: "laptop" | "cloud" | "none"; canSwitchToLaptop: boolean; canSetAgentMode?: boolean } | null;
+  /**
+   * modes.md §6.1 (D-374): the mode among OWNER_YES_MODES that the owner picked for this session, set by his two routes
+   * only; a grant names it. What a device reports can end it, never make it. A wish for one of these modes always has
+   * it beside it: a grant that did not name the mode would open an agent that cannot take the wish. Absent in records
+   * written before it existed (none).
+   */
+  pickedModeId?: string | null;
+  /**
+   * The kind of device the pick was made for, "laptop" also once the owner moved the session there himself. A laptop does
+   * not get one made for a machine that ran the session (D-374, carryModes).
+   */
+  pickedOn?: "laptop" | "machine";
+  /**
+   * auth.md §4.4 (D-378): the mode that approves by itself in which a laptop may go on with the session after a machine
+   * ran it: the one it left a laptop in, or one whose request passed what a laptop asks. In any other such mode a laptop
+   * goes on in the mode that asks, unless the owner's yes stands. Absent in records written before it existed (none).
+   */
+  laptopModeId?: string | null;
+  /**
+   * Derived state, kept for change detection (`canSetAgentMode` and `next` are absent in records written before they
+   * existed). `next`: where the next reply runs.
+   */
+  derived: {
+    state: SessionState;
+    pausedReason: PausedReason | null;
+    where: "laptop" | "cloud" | "none";
+    canSwitchToLaptop: boolean;
+    canSetAgentMode?: boolean;
+    next?: "laptop" | "cloud" | "none";
+  } | null;
   /** Reason for the next grant, set by the revoke that moves the session (bring_back, return_to_laptop, mode_change, retry). */
   nextGrantReason: GrantReason | null;
   /**
@@ -201,8 +236,16 @@ export function switchAtTurnEnd(s: SessionRec): boolean {
   return r !== null && r.when === "turn_end" && (r.reason === "bring_back" || r.reason === "return_to_laptop");
 }
 
-export function summaryOf(s: SessionRec): SessionSummary {
+/** `toHolder`: the summary in a grant, whose `agentModeId` is always the mode the router saw last. */
+export function summaryOf(s: SessionRec, toHolder = false): SessionSummary {
   const d = s.derived ?? { state: "idle" as const, pausedReason: null, where: "none" as const, canSwitchToLaptop: false };
+  // modes.md §6.1: while nothing runs the session, a mode of the owner's yes is its mode only as his pick. With none, as
+  // after a terminal that had it in that mode closed, viewers get the mode the next reply from the web runs in: the one
+  // that asks, or on the cloud machine Accept edits (D-343). So they do for a pick that would stay behind (carryModes).
+  const rests = !toHolder && s.attached === null && (s.lease === null || !s.holderReported);
+  const behind = rests && s.pickedOn === "machine" && d.where === "cloud" && d.next === "laptop";
+  const unpicked = rests && (behind || !s.pickedModeId) && (OWNER_YES_MODES as readonly (string | null)[]).includes(s.agentModeId);
+  const agentModeId = !unpicked ? s.agentModeId : d.next === "cloud" ? "acceptEdits" : DEFAULT_SESSION_MODE;
   const summary: SessionSummary = {
     sessionId: s.sessionId,
     agent: s.agent as SessionSummary["agent"],
@@ -232,7 +275,7 @@ export function summaryOf(s: SessionRec): SessionSummary {
     lastActivityAt: s.lastActivityAt,
     createdFrom: s.createdFrom,
     usage: s.usage,
-    agentModeId: s.agentModeId,
+    agentModeId,
   };
   if (s.registeredByDeviceId !== null) summary.registeredByDeviceId = s.registeredByDeviceId;
   // Both are optional, absent when false (stream.md §7.1).
@@ -240,8 +283,8 @@ export function summaryOf(s: SessionRec): SessionSummary {
   if (switchAtTurnEnd(s)) summary.switchAtTurnEnd = true;
   if (d.canSetAgentMode === true) summary.canSetAgentMode = true;
   // The picked mode shows until an agent runs in it (D-143).
-  const wish = s.agentModeWish ?? null;
-  if (wish !== null && wish.agentModeId !== s.agentModeId) summary.wantedAgentModeId = wish.agentModeId;
+  const wish = behind && s.pickedModeId ? null : (s.agentModeWish ?? null);
+  if (wish !== null && wish.agentModeId !== agentModeId) summary.wantedAgentModeId = wish.agentModeId;
   if (s.terminalAsk && d.state === "awaiting_permission") summary.terminalAsk = s.terminalAsk;
   return summary;
 }

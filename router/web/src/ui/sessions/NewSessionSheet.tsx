@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { DEFAULT_REMOTE_SESSION_MODES, DEFAULT_SESSION_MODE, type CreateSessionRequest, type SessionRequest } from "../../contract.ts";
+import type { CreateSessionRequest, SessionRequest } from "../../contract.ts";
 import { describeError, isApiError } from "../../api/errors.ts";
 import { sessionsApi } from "../../api/routes.ts";
-import { StepUpCancelled, withStepUp } from "../../auth/stepUp.ts";
+import { StepUpCancelled, withOwnerYes, withStepUp } from "../../auth/stepUp.ts";
 import { pathProblem, ruleText } from "../../files/paths.ts";
 import { idempotencyKey } from "../../lib/ulid.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { app, leaveRequest } from "../../state/app.ts";
-import { AGENT_MODES } from "../../state/agentMode.ts";
+import { AGENT_MODES, modeChangeProblem, startMode } from "../../state/agentMode.ts";
 import { promptProblem, textPrompt } from "../../state/prompt.ts";
 import { pausedText } from "../../state/sessions.ts";
+import { useStore } from "../../state/store.ts";
 import { trustText, trustTitle } from "../../state/trustCard.ts";
 import { ActionButton, Button, Field, Input, Modal, ModalActions, Notice, Select, Spinner, Textarea } from "../kit.tsx";
 import { useSpaces } from "../hooks.ts";
@@ -20,29 +21,6 @@ import { TrustButton } from "./TrustButton.tsx";
 // `asked` it opens on the question of a request that waits for its folder's trust (D-344), from the list or by itself.
 
 const POLL_MS = 1500;
-
-/** The modes a session starts in, in the words of the chat's mode picker. */
-const START_MODES = AGENT_MODES.filter((m) => (DEFAULT_REMOTE_SESSION_MODES as readonly string[]).includes(m.id));
-
-const MODE_KEY = "lunafold.startMode";
-
-/** The mode the owner started his last session in, on this browser; the one that asks until he picks another (D-341). */
-function lastMode(): string {
-  try {
-    const m = localStorage.getItem(MODE_KEY);
-    return START_MODES.find((x) => x.id === m)?.id ?? DEFAULT_SESSION_MODE;
-  } catch {
-    return DEFAULT_SESSION_MODE;
-  }
-}
-
-function keepMode(mode: string): void {
-  try {
-    localStorage.setItem(MODE_KEY, mode);
-  } catch {
-    // private mode
-  }
-}
 
 interface Form {
   spaceId: string;
@@ -62,7 +40,11 @@ export function NewSessionSheet({ onClose, defaultSpaceId, asked }: { onClose():
   const [form] = useState(() => (asked ? forms.get(asked.requestId) : undefined));
   const [spaceId, setSpaceId] = useState(form?.spaceId ?? defaultSpaceId ?? spaces[0]?.spaceId ?? "");
   const [cwd, setCwd] = useState(form?.cwd ?? "");
-  const [mode, setMode] = useState<string>(() => form?.mode ?? lastMode());
+  // The owner's default (D-377), read once: an open form does not change under him. Until the first status it is the mode
+  // that asks.
+  const settings = useStore(app, (s) => s.status?.settings);
+  const [chosen, setChosen] = useState<string | null>(() => form?.mode ?? (settings ? startMode(settings) : null));
+  const mode = chosen ?? startMode(null);
   const [text, setText] = useState(form?.text ?? "");
   const [request, setRequest] = useState<SessionRequest | null>(asked ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +55,9 @@ export function NewSessionSheet({ onClose, defaultSpaceId, asked }: { onClose():
   useEffect(() => {
     if (!spaceId && spaces[0]) setSpaceId(spaces[0].spaceId);
   }, [spaces, spaceId]);
+  useEffect(() => {
+    if (chosen === null && settings) setChosen(startMode(settings));
+  }, [chosen, settings]);
 
   // Poll the request until it is created, failed or cancelled.
   useEffect(() => {
@@ -126,14 +111,16 @@ export function NewSessionSheet({ onClose, defaultSpaceId, asked }: { onClose():
     if (!keyRef.current || keyRef.current.sig !== sig) keyRef.current = { sig, key: idempotencyKey() };
     const { key } = keyRef.current;
     try {
-      // Only a prompt that changes plugins needs the passkey (files-api.md §10.6).
-      const made = await withStepUp(() => sessionsApi.create({ idempotencyKey: key, ...body }), { reason: "Change Claude's plugins", precheck: false });
-      keepMode(mode);
+      // The router asks for the passkey for a prompt that changes plugins or Claude's settings (files-api.md §10.6), and
+      // for a mode that approves by itself where a laptop would run the session (§10.3).
+      const made = await withOwnerYes(mode, () => withStepUp(() => sessionsApi.create({ idempotencyKey: key, ...body }), { reason: "Start this session", precheck: false }));
       forms.set(made.requestId, { spaceId, cwd, mode, text });
       setRequest(made);
     } catch (e) {
       if (e instanceof StepUpCancelled) return;
-      if (isApiError(e, "not_found", "parent_not_dir", "invalid_request")) setError(`“${cleanCwd || "/"}” is not a folder in this space.`);
+      const refused = isApiError(e, "invalid_request") ? modeChangeProblem(e) : null;
+      if (refused) setError(refused);
+      else if (isApiError(e, "not_found", "parent_not_dir", "invalid_request")) setError(`“${cleanCwd || "/"}” is not a folder in this space.`);
       else setError(describeError(e));
     }
   };
@@ -252,9 +239,9 @@ export function NewSessionSheet({ onClose, defaultSpaceId, asked }: { onClose():
         <Field label="Folder" hint="A folder inside the space, for example projects/app." error={cwdProblem ? ruleText(cwdProblem, "path") : undefined}>
           <Input value={cwd} onChange={(e) => setCwd(e.currentTarget.value)} placeholder="Space root" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
         </Field>
-        <Field label="Agent permissions" hint={START_MODES.find((m) => m.id === mode)?.hint}>
-          <Select value={mode} onChange={(e) => setMode(e.currentTarget.value)}>
-            {START_MODES.map((m) => (
+        <Field label="Permission mode" hint={AGENT_MODES.find((m) => m.id === mode)?.hint}>
+          <Select value={mode} onChange={(e) => setChosen(e.currentTarget.value)}>
+            {AGENT_MODES.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
               </option>

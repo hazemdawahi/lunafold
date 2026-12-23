@@ -47,7 +47,9 @@ async function chooseDomain(ctx: Ctx): Promise<string | null> {
   if (opts.domain !== undefined) return opts.domain;
   if (state.router !== undefined) return state.router.customDomain ? state.router.host : null;
   const custom = await io.prompt.confirm(
-    "Serve Lunafold on a custom domain of yours instead of workers.dev? (Recommended when a WebDAV app gets blocked by Cloudflare's browser check.)",
+    opts.recover
+      ? "Is your Lunafold router on a custom domain of yours? (No: its address ends in workers.dev. Passkeys work at that address alone.)"
+      : "Serve Lunafold on a custom domain of yours instead of workers.dev? (Recommended when a WebDAV app gets blocked by Cloudflare's browser check.)",
     false,
   );
   if (!custom) return null;

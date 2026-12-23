@@ -79,10 +79,11 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 			return
 		}
 	}
-	if !granted.Needed {
+	if !granted.Needed || granted.Reason == contract.ContinuationAgentRestarted {
 		// D-348: no cut reply goes on, so the agent starts on the folder's files as they are now, as a new session's does:
-		// what nobody trusted waits for the owner, before any agent.
-		ft, err := e.folderTrust(ctx, s.spaceID, s.cwdAbs)
+		// what nobody trusted waits for the owner, before any agent. So does a reply that was cut for another agent and
+		// not for a move (agent_restarted: the owner's pick at a question, above all): nothing ran those files yet.
+		ft, err := s.folderTrust(ctx)
 		if err != nil {
 			fail(err)
 			return
@@ -109,14 +110,15 @@ func (s *session) acquire(from contract.ResumeFrom, cont *contract.Continuation)
 	if ready {
 		s.phase = phaseReady
 	}
-	revoked := s.revokeEnd != nil
+	leaves := s.leavesLocked() != nil
 	s.mu.Unlock()
 	if !ready {
 		return
 	}
 	s.takesWork()
-	if revoked {
-		// lease.revoke {turn_end} arrived while acquiring: hand the granted continuation on.
+	if leaves {
+		// While acquiring, lease.revoke {turn_end} arrived, or the owner's yes ended, for which the agent is open: hand the
+		// granted continuation on.
 		s.releaseWithFrom(granted, &from)
 		return
 	}

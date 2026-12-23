@@ -45,29 +45,32 @@ export function workerConfig(ctx: Ctx): Record<string, unknown> {
   });
 }
 
+/**
+ * A recovery deploys too, also the version that is there, and stops here when it cannot: whoever took the router over may
+ * have changed its code, and after the recovery every device trusts what the router names (auth.md §6). Its two secrets,
+ * the bootstrap hash and the Fly token, follow in recoverDeployment.
+ */
 export async function deployRouter(ctx: Ctx): Promise<void> {
   const { io, state, session, pkg } = ctx;
-  if (ctx.opts.recover) {
-    io.out.info("Recovery does not redeploy the router; run `init` again later to upgrade it.");
-    return;
-  }
+  const { recover } = ctx.opts;
   const router = need(state.router, "router host");
   const accountId = need(state.cloudflare, "Cloudflare account").accountId;
   const config = workerConfig(ctx);
   const sha = configSha256(config);
 
   const secrets: Record<string, string> = {};
-  if (state.bootstrap === undefined) {
+  if (state.bootstrap === undefined && !recover) {
     // A fresh token every run: an earlier run's token died with its process.
     session.bootstrapToken = newBootstrapToken(io.random.bytes);
     secrets.LUNAFOLD_BOOTSTRAP_SHA256 = session.bootstrapToken.sha256;
   }
-  if (session.flyDeployToken !== undefined) secrets.FLY_API_TOKEN = session.flyDeployToken.token;
+  const flyToken = recover ? undefined : session.flyDeployToken;
+  if (flyToken !== undefined) secrets.FLY_API_TOKEN = flyToken.token;
   if (session.s3 !== undefined) {
     secrets.S3_ACCESS_KEY_ID = session.s3.accessKeyId;
     secrets.S3_SECRET_ACCESS_KEY = session.s3.secretAccessKey;
   }
-  const upToDate = router.deployedVersion === pkg.version && router.deployedConfigSha256 === sha;
+  const upToDate = !recover && router.deployedVersion === pkg.version && router.deployedConfigSha256 === sha;
   if (upToDate && Object.keys(secrets).length === 0) {
     io.out.info(`Router ${pkg.version} is deployed at https://${router.host}.`);
     return;
@@ -104,9 +107,9 @@ export async function deployRouter(ctx: Ctx): Promise<void> {
   router.deployedVersion = pkg.version;
   router.deployedConfigSha256 = sha;
   router.deployedAt = now;
-  if (session.flyDeployToken !== undefined) {
+  if (flyToken !== undefined) {
     router.flyTokenSetAt = now;
-    need(state.fly, "Fly state").deployTokenExpiresAt = session.flyDeployToken.expiresAt;
+    need(state.fly, "Fly state").deployTokenExpiresAt = flyToken.expiresAt;
     delete session.flyDeployToken;
   }
   if (session.s3 !== undefined) {

@@ -69,8 +69,10 @@ func identity(t *testing.T, open Open) {
 			t.Errorf("continuation variable %q", kv)
 		}
 	}
-	if meta := a.SessionMeta(); meta != nil && !json.Valid(meta) {
-		t.Errorf("session meta %s", meta)
+	for _, picked := range append([]string{""}, contract.OwnerYesModes...) {
+		if meta := a.SessionMeta(picked); meta != nil && !json.Valid(meta) {
+			t.Errorf("session meta for the pick %q: %s", picked, meta)
+		}
 	}
 	if hooks := a.Hooks() != nil; hooks != a.Capabilities().TUIHooks {
 		t.Errorf("hooks %v, capability %v", hooks, a.Capabilities().TUIHooks)
@@ -658,6 +660,10 @@ func continuation(t *testing.T, open Open) {
 	} else if time.Sleep(200 * time.Millisecond); len(b.Updates()) > 0 {
 		t.Errorf("the agent went on by itself: %+v", b.Updates())
 	}
+	again := d.Adapter.ContinuationPrompt(t.Context(), sid, contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnMidTurn})
+	if !strings.HasPrefix(again, "Lunafold restarted this session while you were working, and your last turn was interrupted.") || strings.Contains(again, "moved") {
+		t.Errorf("the prompt after a restart of the agent, where nothing moved: %s", again)
+	}
 	no := false
 	prompt := d.Adapter.ContinuationPrompt(t.Context(), sid, contract.Continuation{Needed: true, TurnState: contract.TurnAwaitingPermission,
 		SpaceComplete: &no, PendingPaths: []string{"src/cart.ts"}})
@@ -676,7 +682,7 @@ func continuation(t *testing.T, open Open) {
 }
 
 // trust: what a project's own files can make the agent run is listed before a start, by names and digests that are the
-// same on every device.
+// same on every device, and the owner's pick of a mode takes nothing off the list.
 func trust(t *testing.T, open Open) {
 	const planted = "planted-value"
 	list := func(space string, files bool) contract.FolderTrust {
@@ -698,13 +704,21 @@ func trust(t *testing.T, open Open) {
 				}
 			}
 		}
-		ft, err := d.Adapter.FolderTrust(t.Context(), d.Space, d.Cwd)
+		ft, err := d.Adapter.FolderTrust(t.Context(), d.Space, d.Cwd, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		again, _ := d.Adapter.FolderTrust(t.Context(), d.Space, d.Cwd)
+		again, _ := d.Adapter.FolderTrust(t.Context(), d.Space, d.Cwd, "")
 		if !slices.Equal(ft.Items, again.Items) {
 			t.Error("two lists of one folder differ")
+		}
+		for _, picked := range contract.OwnerYesModes {
+			more, _ := d.Adapter.FolderTrust(t.Context(), d.Space, d.Cwd, picked)
+			for _, it := range ft.Items {
+				if !slices.Contains(more.Items, it) {
+					t.Errorf("for the pick %q the list lacks %+v", picked, it)
+				}
+			}
 		}
 		return ft
 	}
@@ -721,7 +735,7 @@ func trust(t *testing.T, open Open) {
 		}
 	}
 	d := NewDevice(t, open, "dev")
-	if _, err := d.Adapter.FolderTrust(t.Context(), "dev", d.Cwd); err == nil {
+	if _, err := d.Adapter.FolderTrust(t.Context(), "dev", d.Cwd, ""); err == nil {
 		t.Error("a relative folder was listed")
 	}
 }

@@ -130,7 +130,8 @@ same at both levels. So does changing the agent of a session: the new one starts
 - `phone` lists the modes a web page may start a session in or pick, per kind of device. It holds only modes in which
   the owner answers (the first four), the first asks `changes`, and a session with no mode starts in it. An empty list:
   no session from a page there. A mode of the last two rows never joins it: only a choice of the owner can open one, for
-  the sessions he picks it for (D-342).
+  the sessions he picks it for (D-342). Today he can choose two of Claude Code's, once he said yes with his passkey
+  (`OWNER_YES_MODES`, modes.md §6.1), and none of another agent.
 - The device sets the mode after every start and every resume, as agents.md §2.4 says for Claude, since a project's
   file can name another.
 - The same name means the same for every agent: "Ask me", "Accept edits", "Plan".

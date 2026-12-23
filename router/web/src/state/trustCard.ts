@@ -13,10 +13,14 @@ const WORDS: Record<Exclude<TrustGroup, "more">, [one: string, many: string]> = 
   agents: ["subagent", "subagents"],
   plugins: ["plugin", "plugins"],
   approvals: ["tool approval", "tool approvals"],
+  instructions: ["instruction file", "instruction files"],
 };
 
-/** Groups that run nothing by themselves: they let Claude use its own tools without a question. */
-const APPROVES: readonly TrustGroup[] = ["skills", "agents", "approvals"];
+/**
+ * Groups that run nothing by themselves: they let Claude use its own tools without a question. Instruction files do so in
+ * Auto mode alone, whose second model reads them as the owner's word.
+ */
+const APPROVES: readonly TrustGroup[] = ["skills", "agents", "approvals", "instructions"];
 
 function counted(group: TrustGroup, count: number, names: string[]): string {
   if (group === "more") return `${count} more`;

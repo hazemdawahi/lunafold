@@ -177,7 +177,7 @@ describe("SessionScreen live reply, working line and mode (docs/LAUNCH.md items 
   it("names the mode in the header, and is a picker only for a session the router offers the change for", async () => {
     await show(running);
     expect(root!.querySelector('[data-slot="mode-picker"]')).toBeNull();
-    expect(root!.querySelector('[data-slot="mode-label"]')!.textContent).toBe("Mode: Ask before edits");
+    expect(root!.querySelector('[data-slot="mode-label"]')!.textContent).toBe("Mode: Ask me");
     onViewerMessage({ v: 1, type: "session.changed", ts: 1, session: { ...running, canSetAgentMode: true, agentModeId: "acceptEdits" } } as unknown as RouterToViewerMsg);
     await settle();
     expect(root!.querySelector('[data-slot="mode-label"]')).toBeNull();
@@ -203,7 +203,33 @@ describe("SessionScreen live reply, working line and mode (docs/LAUNCH.md items 
     // A session the router takes no change for names the mode, with the pick it still keeps.
     await changed({ canSetAgentMode: undefined, state: "handoff", agentModeId: "acceptEdits", wantedAgentModeId: "plan" });
     expect(root!.querySelector('[data-slot="mode-picker"]')).toBeNull();
-    expect(root!.querySelector('[data-slot="mode-label"]')!.textContent).toBe("Mode: Plan only");
+    expect(root!.querySelector('[data-slot="mode-label"]')!.textContent).toBe("Mode: Plan");
+    // It gets another agent for the pick and goes nowhere, so its state does not say that it moves.
+    expect(root!.querySelector("header")!.textContent).toContain("Changing mode");
+    await changed({ canSetAgentMode: undefined, state: "handoff", agentModeId: "acceptEdits" });
+    expect(root!.querySelector("header")!.textContent).toContain("Moving");
+  });
+
+  it("is gold while Bypass permissions is on: picked, or left while the machine that holds the session still runs in it", async () => {
+    const tone = () => root!.querySelector('[data-slot="mode-picker"]')!.getAttribute("data-tone");
+    const changed = async (patch: Record<string, unknown>) => {
+      onViewerMessage({ v: 1, type: "session.changed", ts: 1, session: { ...running, canSetAgentMode: true, ...patch } } as unknown as RouterToViewerMsg);
+      await settle();
+    };
+    await show({ ...running, canSetAgentMode: true, agentModeId: "auto" } as unknown as SessionDetail);
+    expect(tone()).toBeNull();
+    await changed({ agentModeId: "bypassPermissions" });
+    expect(tone()).toBe("gold");
+    // The owner picked Ask me, and the machine has not answered.
+    await changed({ agentModeId: "bypassPermissions", wantedAgentModeId: "default" });
+    expect(root!.querySelector('[data-slot="mode-picker"]')!.getAttribute("aria-label")).toBe("Mode: Ask me, not applied yet. Change mode");
+    expect(tone()).toBe("gold");
+    // No machine holds it: the next message runs in Ask me.
+    await changed({ agentModeId: "bypassPermissions", wantedAgentModeId: "default", lease: null, state: "idle", currentTurn: null });
+    expect(tone()).toBeNull();
+    // Picked, and there with the next message.
+    await changed({ agentModeId: "default", wantedAgentModeId: "bypassPermissions", lease: null, state: "idle", currentTurn: null });
+    expect(tone()).toBe("gold");
   });
 
   it("links a file the agent names to this chat with the file open beside it; web links stay web links", async () => {

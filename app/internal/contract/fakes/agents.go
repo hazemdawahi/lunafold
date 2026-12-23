@@ -428,6 +428,8 @@ type Adapter struct {
 	ProjectDirs map[string]string
 	// FolderTrustFunc answers FolderTrust; nil lists nothing (agents.md §3.9).
 	FolderTrustFunc func(ctx context.Context, cwdAbs string) (contract.FolderTrust, error)
+	// Instructions are what FolderTrust lists besides for a session picked for Auto mode.
+	Instructions []contract.TrustItem
 	// Modes are the SessionMode answers by session id.
 	Modes map[string]string
 	// SignInFunc answers SignIn; nil gives the agent a login, which Auth then shows (agents.md §3.10).
@@ -715,8 +717,11 @@ func (a *Adapter) TUIResumeArgv(sessionID, prompt string) []string {
 	return argv
 }
 
-// SessionMeta is a `_meta` that names nothing of an agent.
-func (a *Adapter) SessionMeta() json.RawMessage { return json.RawMessage(`{"fake":true}`) }
+// SessionMeta is a `_meta` that names only the pick it opens the agent for.
+func (a *Adapter) SessionMeta(picked string) json.RawMessage {
+	raw, _ := contract.Marshal(map[string]any{"fake": true, "picked": picked})
+	return raw
+}
 
 // SessionMode returns Modes[sessionID].
 func (a *Adapter) SessionMode(_ context.Context, sessionID string) string {
@@ -732,15 +737,23 @@ func (a *Adapter) SetMode(sessionID, mode string) {
 	a.Modes[sessionID] = mode
 }
 
-// FolderTrust returns FolderTrustFunc's result; without one the folder lists nothing.
-func (a *Adapter) FolderTrust(ctx context.Context, _, cwdAbs string) (contract.FolderTrust, error) {
+// FolderTrust returns FolderTrustFunc's result, and for the pick of Auto mode Instructions too; without either the folder
+// lists nothing.
+func (a *Adapter) FolderTrust(ctx context.Context, _, cwdAbs, picked string) (contract.FolderTrust, error) {
 	a.mu.Lock()
-	fn := a.FolderTrustFunc
+	fn, more := a.FolderTrustFunc, a.Instructions
 	a.mu.Unlock()
+	ft := contract.NewFolderTrust(nil, false)
 	if fn != nil {
-		return fn(ctx, cwdAbs)
+		var err error
+		if ft, err = fn(ctx, cwdAbs); err != nil {
+			return ft, err
+		}
 	}
-	return contract.NewFolderTrust(nil, false), nil
+	if picked == "auto" {
+		ft = contract.NewFolderTrust(append(slices.Clone(ft.Items), more...), ft.AgentTrusted)
+	}
+	return ft, nil
 }
 
 // SetFolderTrust makes FolderTrust return ft (race-free while the engine runs).

@@ -25,7 +25,7 @@ func put(t *testing.T, root string, files map[string]string) {
 
 func folderTrust(t *testing.T, a *Adapter, root, cwd string) contract.FolderTrust {
 	t.Helper()
-	ft, err := a.FolderTrust(t.Context(), root, cwd)
+	ft, err := a.FolderTrust(t.Context(), root, cwd, "")
 	if err != nil {
 		t.Fatal(err)
 	}

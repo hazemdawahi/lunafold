@@ -52,6 +52,8 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 |---|---|
 | Deployment | One owner's installation: one router, one bucket, zero or one cloud machine, one or more laptops (`dep_…`). |
 | Owner | The one person who uses the deployment; signs in with passkeys. |
+| Owner's yes | One passkey signature, given once, that opens Auto mode and Bypass permissions; every device checks it itself (auth.md §4.5). |
+| Pick | The agent mode the owner chose for a session, in the picker or in New session (modes.md §6.1). |
 | Router | The Cloudflare Worker plus its one Durable Object `Control`. |
 | Device | A laptop or the machine; has a device token (`dev_…`). |
 | Laptop / home laptop / primary laptop | A Mac running the daemon; the session's laptop that may take it back; the laptop enrolled by setup (modes.md §2). |
@@ -204,6 +206,8 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST device WebSocket: hello, acks, in-flight limit, heartbeats, reconnect with backoff, close codes, User-Agent
   (stream.md §1–§5, §8.8, §11).
 - MUST leases: ack grants, `lease.renew`, self-fencing, revoke, release, idle release, `lease.request` (modes.md §5–§6).
+- MUST the owner's yes: `owner.json`, keys only from the first contact, every check of the signature, its end (auth.md
+  §4.5); agent modes only from a pick, one agent for one pick (modes.md §6.1).
 - MUST handoff steps R1–R6 and A1–A6 and every scenario (handoff.md); continuation (handoff.md §11, agents.md §3.7).
 - MUST ACP client and process lifecycle (agents.md §2.3–§2.4), tested against `fakes.ACPAgent`; prompt delivery,
   cancel, permission and elicitation relay (stream.md §5, §10); auth failures inside a turn pause the session and
@@ -235,6 +239,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   security headers, rate limits (IPv6 /64, `auth_failures_high`, ceremony cap), scope matrix (auth.md §1–§12).
 - MUST step-up (`stepUpAt`, `stepUpMaxAgeMs`, `stepUpApproveMaxAgeMs`, `403 step_up_required`), admin-token requests
   (device-authorization flow, `adminTokenTtlMs`), `security_event` warnings (auth.md §4, files-api.md §15).
+- MUST the owner's yes: statement and challenge, one asked passkey, `owner` for every device, taking it back (auth.md
+  §4.5); `pickedModeId` only from the owner's routes (modes.md §6.1).
 - MUST DO `Control` with a compact SQLite schema; device and viewer WebSockets with hibernation and the auto-response
   heartbeat; presence (stream.md §1–§7; modes.md §2).
 - MUST session registry and states, desired runner, leases and fencing, prompt queue, mode changes, machine lifecycle
@@ -274,6 +280,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   as new (files-api.md §11.2); open in app by download and "replace with new version" (files-api.md §11.3).
 - MUST step-up passkey prompts for the actions of auth.md §4.4; approving admin-token requests with the user code;
   protected-path writes with `allowProtected` (state.md §10.4); guard confirmations with step-up.
+- MUST the five permission modes by the names of `SESSION_MODE_NAMES`, one card for the owner's yes, and the default for
+  new sessions (modes.md §6.1, auth.md §4.5, config.md §6).
 - MUST rendering rules of auth.md §9: inline types, PDF framing, blob URLs, links, bidi and zero-width characters,
   permission and elicitation display; SheetJS 0.20.3 from the CDN tarball, not npm (SEC-19).
 - MUST push notifications: turning them on, the switches, "Send a test", the Home Screen step on an iPhone, the service

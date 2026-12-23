@@ -1,7 +1,9 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { OWNER_YES_MODES, ownerYesStatement, type OwnerYesStatement } from "../../src/contract.ts";
 import { b64url, fail, noContent, ok, parseCookies, ulid, type ApiReq, type Out } from "./util.ts";
 import { TEST_USER_HANDLE, type Ceremony, type PasskeyRec, type State, type WebSessionRec } from "./state.ts";
+import type { Viewers } from "./viewer.ts";
 
 // Passkeys, web sessions and step-up (auth.md §2–§5) without signature checks: the mock checks the ceremony, the
 // challenge, the origin and the credential id, which is what the page controls.
@@ -64,7 +66,7 @@ export const requireApproveStepUp = (ws: WebSessionRec | null) => requireStepUp(
 
 function ceremony(st: State, c: Omit<Ceremony, "challenge" | "expiresAt">): { id: string; challenge: string } {
   const id = `cer_${ulid()}`;
-  const challenge = b64url(randomBytes(32));
+  const challenge = c.statement ? b64url(createHash("sha256").update(c.statement).digest()) : b64url(randomBytes(32));
   st.ceremonies.set(id, { ...c, challenge, expiresAt: Date.now() + 300_000 });
   return { id, challenge };
 }
@@ -86,7 +88,8 @@ function checkClientData(r: ApiReq, raw: unknown, type: string, challenge: strin
   if (cd.type !== type || cd.challenge !== challenge || cd.origin !== `http://${r.headers.host}`) fail(400, "invalid_request", { field: "clientDataJSON" });
 }
 
-export function authRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, closeSession: (id: string) => void): Out | null {
+export function authRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, viewers: Viewers): Out | null {
+  const closeSession = (id: string) => viewers.closeSession(id);
   const host = String(r.headers.host ?? "").replace(/:\d+$/, "");
   const body = (r.body ?? {}) as Record<string, unknown>;
   const ua = String(r.headers["user-agent"] ?? "");
@@ -131,8 +134,15 @@ export function authRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, close
     case "POST /v1/auth/login/options": {
       const stepUp = body.stepUp === true;
       if (stepUp && !ws) fail(401, "unauthorized");
-      const c = ceremony(st, { kind: "login", stepUp, setup: false, webSessionId: ws?.webSessionId ?? null });
-      return ok({ ceremonyId: c.id, optionsJSON: { challenge: c.challenge, timeout: 120000, rpId: host, allowCredentials: [], userVerification: "required" } });
+      if (body.ownerYes === true && !stepUp) fail(422, "invalid_request", { field: "ownerYes" });
+      // auth.md §4.5: the oldest passkey signs a text that names both modes; it alone may answer.
+      const asked = body.ownerYes === true ? st.passkeys[0]! : null;
+      const statement = asked
+        ? ownerYesStatement({ deploymentId: st.status.deploymentId, passkeyId: asked.passkeyId, modes: { claude: [...OWNER_YES_MODES] }, at: Date.now(), nonce: b64url(randomBytes(32)) })
+        : undefined;
+      const c = ceremony(st, { kind: "login", stepUp, statement, setup: false, webSessionId: ws?.webSessionId ?? null });
+      const allowCredentials = asked ? [{ id: asked.credentialId, type: "public-key", transports: ["internal", "hybrid"] }] : [];
+      return ok({ ceremonyId: c.id, optionsJSON: { challenge: c.challenge, timeout: 120000, rpId: host, allowCredentials, userVerification: "required" }, statement });
     }
     case "POST /v1/auth/login/verify": {
       const c = takeCeremony(st, body.ceremonyId, "login");
@@ -143,6 +153,12 @@ export function authRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, close
       p!.lastUsedAt = Date.now();
       if (c.stepUp) {
         if (!ws || ws.webSessionId !== c.webSessionId) fail(401, "unauthorized");
+        if (c.statement) {
+          const { passkeyId, at, modes } = JSON.parse(c.statement) as OwnerYesStatement;
+          if (p!.passkeyId !== passkeyId) fail(401, "unauthorized", {}, "another passkey");
+          st.status.ownerYes = { at, modes };
+          viewers.statusChanged(st.status);
+        }
         ws!.stepUpAt = Date.now();
         return ok({ webSession: publicSession(ws!, true) });
       }

@@ -52,7 +52,7 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
 | `src/router.ts` | The router under `wrangler dev` in local mode (see below) |
 | `src/provider-server.ts` | The local machine provider of machine.md §5 |
 | `src/webauthn.ts`, `src/cbor.ts` | Software WebAuthn authenticator: ES256, "none" attestation, UP and UV, discoverable credentials. Checked against @simplewebauthn/server 14.2.1 |
-| `src/phone.ts` | The owner's phone: bootstrap, setup code, passkey registration and sign-in, step-up, app passwords, enrollment codes, and every HTTP route the web page uses (status, devices, mode, machine, sessions, prompts, events, file tree and download) |
+| `src/phone.ts` | The owner's phone: bootstrap, setup code, passkey registration and sign-in, step-up, the owner's yes to Auto mode and Bypass permissions, app passwords, enrollment codes, and every HTTP route the web page uses (status, devices, mode, machine, sessions, prompts, events, file tree and download) |
 | `src/viewer.ts` | Viewer socket `/v1/ws/view`: cookie and Origin, `lunafold.v1`, hello/welcome, subscriptions, `session.subscribe` replay and live events, 25 s ping |
 | `src/webdav.ts` | WebDAV client: PROPFIND (multistatus parsed with saxes), GET, PUT with `If-Match`/`If-None-Match`/`If`, LOCK, UNLOCK, MOVE, DELETE, MKCOL |
 | `src/push.ts` | The makers' push services and the browsers behind them (push.md §9): checks each push's token, decrypts it and keeps it for `test/push.test.ts` |

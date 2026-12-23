@@ -7,11 +7,14 @@ import (
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/owner"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
 )
 
 // runKeychain is `lunafold keychain set device-token`: the token is read from stdin (no echo on a
-// terminal), never from the command line, and never printed (config.md §2).
+// terminal), never from the command line, and never printed (config.md §2). It makes this computer trust
+// the owner's passkeys afresh (auth.md §4.5): setup runs it at a bootstrap and at a recovery. The old
+// ones go first, so that a daemon that connects with the new token never keeps them.
 func runKeychain(ctx context.Context, e *Env, args []string) error {
 	if len(args) != 2 || args[0] != "set" {
 		return usageError{"expected: keychain set device-token"}
@@ -24,6 +27,9 @@ func runKeychain(ctx context.Context, e *Env, args []string) error {
 		return err
 	}
 	if err := secrets.ValidateDeviceToken(v); err != nil {
+		return err
+	}
+	if err := owner.Reset(e.paths().StateDir); err != nil {
 		return err
 	}
 	if err := e.Secrets.Set(ctx, contract.KeychainDeviceToken, v); err != nil {

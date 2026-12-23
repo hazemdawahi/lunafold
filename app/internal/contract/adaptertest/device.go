@@ -220,7 +220,7 @@ func (d *Device) Start() *Agent {
 		d.t.Fatalf("Spawn: %v", err)
 	}
 	a := &Agent{Process: p, Asked: make(chan *Question, 16), d: d, gone: make(chan struct{})}
-	a.Client = acp.New(p.Stdin(), p.Stdout(), a, nil, acp.WithSessionMeta(d.Adapter.SessionMeta()))
+	a.Client = acp.New(p.Stdin(), p.Stdout(), a, nil, acp.WithSessionMeta(d.Adapter.SessionMeta("")))
 	go func() { _ = p.Wait(); close(a.gone) }()
 	d.t.Cleanup(func() { a.Stop() })
 	if _, err := a.Initialize(d.ctx(), contract.NewAcpInitializeParams("0.0.0")); err != nil {

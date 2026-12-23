@@ -278,7 +278,7 @@ func (a *Adapter) projectVariables(ctx context.Context, cwd string, vars map[str
 	}
 	w, add := a.o.Profile.Trust.WithoutItems, map[string]any{}
 	if cwd != "" {
-		list, err := a.FolderTrust(ctx, cwd, cwd)
+		list, err := a.FolderTrust(ctx, cwd, cwd, "")
 		if err != nil {
 			return nil, a.notStarted("the settings files of its folder: %v", err)
 		}

@@ -109,15 +109,19 @@ export async function webLogin(adminToken: string): Promise<Web> {
   return { cookie, auth };
 }
 
-/** Passkey step-up (auth.md §4.4) of an existing web session. */
-export async function stepUp(web: Web): Promise<void> {
-  const o = await ok(call("POST", "/v1/auth/login/options", { cookie: web.cookie }, { stepUp: true }));
+/** Passkey step-up (auth.md §4.4) of an existing web session; with `ownerYes` the owner's yes too. Returns the options. */
+export async function stepUp(web: Web, ownerYes?: true): Promise<Json> {
+  const o = await ok(call("POST", "/v1/auth/login/options", { cookie: web.cookie }, { stepUp: true, ownerYes }));
   const response = await web.auth.assert(o.optionsJSON);
   const res = await call("POST", "/v1/auth/login/verify", { cookie: web.cookie }, { ceremonyId: o.ceremonyId, response });
   const c = cookieOf(res);
   await ok(res);
   if (c !== null) web.cookie = c;
+  return o;
 }
+
+/** The owner's yes to Auto mode and Bypass permissions (auth.md §4.5). Returns the statement it signed. */
+export const giveYes = async (web: Web): Promise<string> => (await stepUp(web, true)).statement;
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

@@ -282,6 +282,10 @@ func TestContinuationPrompt(t *testing.T) {
 	if got := seamMachine.ContinuationPrompt(ctx, noTranscript, contract.Continuation{TurnState: contract.TurnAwaitingPermission}); got != perm {
 		t.Fatalf("machine prompt %q", got)
 	}
+	again := strings.Replace(perm, "moved this session from your laptop to the cloud machine", "restarted this session", 1)
+	if got := seamMachine.ContinuationPrompt(ctx, noTranscript, contract.Continuation{Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnAwaitingPermission}); got != again {
+		t.Fatalf("prompt for another agent %q", got)
+	}
 	incomplete := false
 	got := seamLaptop.ContinuationPrompt(ctx, noTranscript, contract.Continuation{TurnState: contract.TurnMidTurn, SpaceComplete: &incomplete,
 		PendingPaths: []string{"a.go", "b/c.go"}})

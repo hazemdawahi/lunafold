@@ -1,25 +1,49 @@
-import { ASK_FIRST_AGENT_MODES, DEFAULT_REMOTE_SESSION_MODES, type SessionDetail, type SessionSummary } from "../contract.ts";
+import { ASK_FIRST_AGENT_MODES, DEFAULT_SESSION_MODE, OWNER_YES_MODES, SESSION_MODE_NAMES, type AgentKind, type DeploymentStatus, type SessionDetail, type SessionSummary, type Settings } from "../contract.ts";
 import { isApiError } from "../api/errors.ts";
 
 // The agent's permission mode of an open session (files-api.md §10.9, D-143). The mode is the agent's (ACP
-// `currentModeId`, stream.md §7.1), not the deployment mode. The page offers the modes every device takes from the web
-// (modes.md §6, SEC-6, D-342: `DEFAULT_REMOTE_SESSION_MODES`), and a new session starts in `DEFAULT_SESSION_MODE`
-// (D-341); a laptop with a shorter `remoteSessionModes` may still refuse one.
+// `currentModeId`, stream.md §7.1), not the deployment mode. The page offers the five of modes.md §6.1 (D-370). Two of
+// them, Auto mode and Bypass permissions, need the owner's yes, given once for every device (auth.md §4.5). A laptop with
+// a `remoteSessionModes` of its own may still refuse one.
 
 export interface AgentMode {
   id: string;
   label: string;
-  /** What the mode does. It never says the agent will not stop to ask: anything new still asks. */
+  /** What the mode does. It never says the agent will not stop to ask: in every mode Claude Code asks about some actions. */
   hint: string;
 }
 
+const named = (id: string, hint: string): AgentMode => ({ id, label: SESSION_MODE_NAMES[id]!, hint });
+
+/** Bypass permissions, in which nothing asks: the one mode the page shows in gold. */
+export const BYPASS = "bypassPermissions";
+
 export const AGENT_MODES: AgentMode[] = [
-  { id: "default", label: "Ask before edits", hint: "Claude asks before it edits a file or runs a command." },
-  { id: "acceptEdits", label: "Accept edits", hint: "Approves edits and simple file commands. Anything new still asks on your phone." },
-  { id: "plan", label: "Plan only", hint: "Claude reads and plans. It asks before it changes anything." },
+  named("default", "Claude asks before it edits a file or runs a command."),
+  named("acceptEdits", "Approves edits and simple file commands. Other commands still ask you."),
+  named("plan", "Claude reads and plans. It asks before it changes anything."),
+  named("auto", "A second model checks each action before it runs."),
+  named(BYPASS, "No permission questions: Claude edits files and runs commands by itself."),
 ];
 
 type WithModes = SessionSummary & Partial<Pick<SessionDetail, "agentModes">>;
+
+/** Auto mode and Bypass permissions: the router takes a pick of one only while the owner's yes stands. */
+export function needsYes(modeId: string): boolean {
+  return (OWNER_YES_MODES as readonly string[]).includes(modeId);
+}
+
+/** True while the owner's yes covers both of these modes for the agent; every device checks it itself (auth.md §4.5). */
+export function yesStands(status: Pick<DeploymentStatus, "ownerYes"> | null, agent: AgentKind = "claude"): boolean {
+  const modes = status?.ownerYes?.modes[agent] ?? [];
+  return OWNER_YES_MODES.every((m) => modes.includes(m));
+}
+
+/** The mode the New session form starts on: the owner's default, the same in every browser, else the one that asks (D-377). */
+export function startMode(settings: Pick<Settings, "newSessionModes"> | null | undefined): string {
+  const id = settings?.newSessionModes?.claude;
+  return AGENT_MODES.find((m) => m.id === id)?.id ?? DEFAULT_SESSION_MODE;
+}
 
 /** The mode's name; a mode this page does not know shows as its id. */
 export function modeLabel(id: string | null | undefined): string | null {
@@ -43,26 +67,36 @@ export function canSetAgentMode(s: SessionSummary | null): boolean {
   return s?.canSetAgentMode === true;
 }
 
-/** The modes to offer: the remote modes, less those the runner says the agent does not have. */
+/**
+ * The modes to offer: all but those the runner says the agent does not have. The two that need the owner's yes always
+ * are: an agent that was not opened for one does not list it (modes.md §6.1).
+ */
 export function offeredModes(s: Partial<Pick<SessionDetail, "agentModes">> | null): AgentMode[] {
-  const remote = DEFAULT_REMOTE_SESSION_MODES as readonly string[];
   const available = s?.agentModes?.availableModes?.map((m) => m.id) ?? [];
-  return AGENT_MODES.filter((m) => remote.includes(m.id) && (available.length === 0 || available.includes(m.id)));
+  return AGENT_MODES.filter((m) => available.length === 0 || available.includes(m.id) || needsYes(m.id));
 }
 
 /**
  * A mode in which the agent does not ask before every change approves by itself. On the laptop that is a standing
- * allow, so the page asks for the passkey first, as for an allow answer there (auth.md §4.4). The router decides by the
- * device that would run the session, which can differ from `where`: a `403 step_up_required` is handled as well.
+ * allow, so the page asks for the passkey first, as for an allow answer there (auth.md §4.4), unless the owner's yes
+ * stands (`yes`, D-378). The router decides by the device that would run the session, which can differ from `where`: a
+ * `403 step_up_required` is handled as well.
  */
-export function modeNeedsStepUp(modeId: string, s: Pick<SessionSummary, "where"> | null): boolean {
-  return !(ASK_FIRST_AGENT_MODES as readonly string[]).includes(modeId) && s?.where === "laptop";
+export function modeNeedsStepUp(modeId: string, s: Pick<SessionSummary, "where"> | null, yes = false): boolean {
+  return !yes && !(ASK_FIRST_AGENT_MODES as readonly string[]).includes(modeId) && s?.where === "laptop";
 }
 
 /** What a refused change means for the person; null for any other failure. */
 export function modeChangeProblem(e: unknown): string | null {
   if (isApiError(e, "invalid_request") && e.details.field === "agentModeId") {
-    return e.details.reason === "not_offered" ? "Claude does not offer this mode in this session." : "This mode cannot be picked.";
+    switch (e.details.reason) {
+      case "not_offered":
+        return "Claude does not offer this mode in this session.";
+      case "device_outdated":
+        return "The machine that would run this session is too old for this mode. Update Lunafold there, then try again.";
+      default:
+        return "This mode cannot be picked.";
+    }
   }
   if (isApiError(e, "invalid_state")) {
     switch (e.details.state) {

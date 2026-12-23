@@ -163,7 +163,8 @@ func hasULID(s, prefix string) bool {
 }
 
 // RemoteModes returns remoteSessionModes or the default. The modes of NeverRemoteSessionModes are left out and
-// DefaultSessionMode is always on it, with no warning: a list like ["auto"] leaves ["default"] (config.md §1, D-342).
+// DefaultSessionMode is always on it, with no warning: a list like ["auto"] leaves ["default"] (config.md §1, D-342);
+// OwnerModes has the ones the owner's yes opens.
 func RemoteModes(c contract.LaptopConfig) []string {
 	if len(c.RemoteSessionModes) == 0 {
 		return contract.DefaultRemoteSessionModes
@@ -175,6 +176,15 @@ func RemoteModes(c contract.LaptopConfig) []string {
 		}
 	}
 	return out
+}
+
+// OwnerModes are the modes of OwnerYesModes that this laptop takes once the owner's yes stands: all of them, or with a
+// list of its own only the ones the list names, none for an empty one (config.md §1, D-374).
+func OwnerModes(c contract.LaptopConfig) []string {
+	if c.RemoteSessionModes == nil {
+		return contract.OwnerYesModes
+	}
+	return slices.DeleteFunc(slices.Clone(contract.OwnerYesModes), func(m string) bool { return !slices.Contains(c.RemoteSessionModes, m) })
 }
 
 // ClaudeConfigDir returns agents.claude.configDir, else CLAUDE_CONFIG_DIR, else ~/.claude.

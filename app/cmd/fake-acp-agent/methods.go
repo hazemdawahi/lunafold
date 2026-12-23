@@ -5,19 +5,19 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-var modeIDs = []string{"default", "acceptEdits", "plan"}
+var modeNames = map[string]string{"default": "Default", "acceptEdits": "Accept Edits", "plan": "Plan Mode", "auto": "Auto", "bypassPermissions": "Bypass permissions"}
 
-func modes(current string) map[string]any {
-	names := map[string]string{"default": "Default", "acceptEdits": "Accept Edits", "plan": "Plan Mode"}
-	list := make([]map[string]any, 0, len(modeIDs))
-	for _, id := range modeIDs {
-		list = append(list, map[string]any{"id": id, "name": names[id]})
+func modes(current string, offered []string) map[string]any {
+	list := make([]map[string]any, 0, len(offered))
+	for _, id := range offered {
+		list = append(list, map[string]any{"id": id, "name": modeNames[id]})
 	}
 	return map[string]any{"currentModeId": current, "availableModes": list}
 }
@@ -26,6 +26,30 @@ type sessionParams struct {
 	SessionID string  `json:"sessionId"`
 	Cwd       *string `json:"cwd"`
 	ModeID    string  `json:"modeId"`
+	Meta      struct {
+		ClaudeCode struct {
+			Options *struct {
+				Bypass   bool `json:"allowDangerouslySkipPermissions"`
+				Settings struct {
+					DisableAutoMode string `json:"disableAutoMode"`
+				} `json:"settings"`
+			} `json:"options"`
+		} `json:"claudeCode"`
+	} `json:"_meta"`
+}
+
+// offered are the modes of a session opened with p, for the life of this process (agents.md §2.4): Auto mode and Bypass
+// permissions only when `_meta` opens them.
+func (p sessionParams) offered() []string {
+	list := []string{"default", "acceptEdits", "plan"}
+	o := p.Meta.ClaudeCode.Options
+	if o != nil && o.Settings.DisableAutoMode != "disable" {
+		list = append(list, "auto")
+	}
+	if o != nil && o.Bypass {
+		list = append(list, "bypassPermissions")
+	}
+	return list
 }
 
 func (a *agent) call(m rpcMessage) (any, *rpcError) {
@@ -55,10 +79,10 @@ func (a *agent) call(m rpcMessage) (any, *rpcError) {
 		}
 		id := uuidV4()
 		a.mu.Lock()
-		a.sessions[id] = &session{id: id, cwd: *p.Cwd, mode: "default", live: true,
+		a.sessions[id] = &session{id: id, cwd: *p.Cwd, mode: "default", modes: p.offered(), live: true,
 			tr: openTranscript(a.transcriptPath(id, *p.Cwd), id, *p.Cwd)}
 		a.mu.Unlock()
-		return map[string]any{"sessionId": id, "modes": modes("default")}, nil
+		return map[string]any{"sessionId": id, "modes": modes("default", p.offered())}, nil
 	case "session/resume", "session/load":
 		return a.resume(m.Method, p)
 	case "session/list":
@@ -74,13 +98,11 @@ func (a *agent) call(m rpcMessage) (any, *rpcError) {
 		if s == nil || !s.live {
 			return nil, errorf(codeNotFound, "Resource not found: %s", p.SessionID)
 		}
-		for _, id := range modeIDs {
-			if id == p.ModeID {
-				s.mode = id
-				return map[string]any{}, nil
-			}
+		if !slices.Contains(s.modes, p.ModeID) {
+			return nil, errorf(codeInvalidParams, "Mode %s is not available in this session", p.ModeID)
 		}
-		return nil, errorf(codeInvalidParams, "unknown mode %s", p.ModeID)
+		s.mode = p.ModeID
+		return map[string]any{}, nil
 	case "session/close":
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -118,9 +140,12 @@ func (a *agent) resume(method string, p sessionParams) (any, *rpcError) {
 	}
 	if s == nil {
 		s = &session{id: p.SessionID, mode: "default"}
+		if mode := lastMode(path); slices.Contains(p.offered(), mode) {
+			s.mode = mode // as the adapter: a new process goes on in the last prompt's mode, where the session offers it
+		}
 		a.sessions[p.SessionID] = s
 	}
-	s.cwd, s.live = *p.Cwd, true
+	s.cwd, s.live, s.modes = *p.Cwd, true, p.offered()
 	s.tr = openTranscript(path, p.SessionID, *p.Cwd)
 	a.mu.Unlock()
 	if method == "session/load" {
@@ -134,7 +159,7 @@ func (a *agent) resume(method string, p sessionParams) (any, *rpcError) {
 			a.afterReply = func() { a.startContinuation(s) }
 		}
 	}
-	return map[string]any{"modes": modes(s.mode)}, nil
+	return map[string]any{"modes": modes(s.mode, p.offered())}, nil
 }
 
 // replay sends the transcript as session/update notifications with the live ids (agents.md §3.3).

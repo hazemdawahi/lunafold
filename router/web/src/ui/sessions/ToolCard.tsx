@@ -94,12 +94,12 @@ function Status({ status }: { status: string }) {
   return <Chip>{status.replace("_", " ")}</Chip>;
 }
 
-export function ToolCard({ call, result, live, sessionId, truncated }: { call: ToolState | null; result: ToolState | null; live: ToolState | null; sessionId: string; truncated: boolean }) {
+export function ToolCard({ call, result, live, sessionId, truncated, stopped = false }: { call: ToolState | null; result: ToolState | null; live: ToolState | null; sessionId: string; truncated: boolean; stopped?: boolean }) {
   const show = useDisplay();
   const openFile = useContext(LinkResolver);
   const merged: ToolState = { ...(call ?? {}), ...(live ?? {}), ...(result ?? {}) };
   const title = typeof merged.title === "string" && merged.title ? merged.title : "Tool";
-  const status = typeof merged.status === "string" ? merged.status : "pending";
+  const status = stopped ? "stopped" : typeof merged.status === "string" ? merged.status : "pending";
   const content = Array.isArray(merged.content) ? merged.content : [];
   const locations = Array.isArray(merged.locations) ? (merged.locations as Array<{ path?: unknown; line?: unknown }>) : [];
   const KindIcon = KIND_ICON[String(merged.kind ?? "")] ?? Wrench;

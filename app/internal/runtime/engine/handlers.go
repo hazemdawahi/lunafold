@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -95,12 +96,20 @@ func (e *Engine) onGranted(_ context.Context, m *contract.LeaseGrantedMsg) (any,
 	if m.Session.AgentModeID != nil {
 		s.grantMode = *m.Session.AgentModeID
 	}
-	e.mu.Lock()
-	if old := e.sessions[l.SessionID]; old != nil {
+	if e.covers(m.PickedModeID) { // else it goes on in a mode that needs no yes (ensureMode)
+		s.picked, s.modeWanted = m.PickedModeID, m.PickedModeID
+	}
+	// A mode in which the agent asks first, when the owner waits for it, is set before a reply goes on: the router sends
+	// its session.set_mode only after the first state (auth.md §4.4, D-378). Under a pick Plan counts alone: the agent is
+	// opened for the pick and stays in Plan, which it leaves by a question (D-376).
+	now := cmp.Or(m.Session.WantedAgentModeID, s.grantMode)
+	s.planned = s.picked != "" && now == planMode
+	if s.planned || slices.Contains(contract.AskFirstAgentModes, m.Session.WantedAgentModeID) {
+		s.modeWanted = now
+	}
+	if old := e.addSession(s); old != nil {
 		go old.stopDriving(false)
 	}
-	e.sessions[l.SessionID] = s
-	e.mu.Unlock()
 	e.kickStatus()
 	go s.acquire(s.resumeFrom, m.Continuation)
 	return nil, nil
@@ -158,7 +167,7 @@ func (e *Engine) onRevoke(_ context.Context, m *contract.LeaseRevokeMsg) (any, e
 	}
 	s.mu.Lock()
 	s.revokeEnd = &reason
-	idle := s.turn == nil && s.phase == phaseReady && s.detect == nil && !s.replacing
+	idle := s.restsLocked()
 	s.mu.Unlock()
 	if idle {
 		go s.release(reason, 0, false)
@@ -286,6 +295,7 @@ func (e *Engine) onPrompt(_ context.Context, m *contract.SessionPromptMsg) (any,
 		}
 		return nil, nil
 	}
+	s.endPick() // no prompt starts under a pick that this device takes no more: a laptop's own list is read again here
 	source := "viewer"
 	d, err := s.deliver(m.Prompt, source)
 	if err != nil {
@@ -412,18 +422,24 @@ func (e *Engine) waitTurns(d time.Duration) {
 }
 
 // allowedMode is the mode a web request names, DefaultSessionMode for null (D-341), and whether this device takes it
-// from the web (modeAllowed).
+// from the web (modeAllowed, covers).
 func (e *Engine) allowedMode(mode *string) (string, bool) {
 	m := contract.DefaultSessionMode
 	if mode != nil {
 		m = *mode
 	}
-	return m, e.modeAllowed(m)
+	return m, e.modeAllowed(m) || e.covers(m)
+}
+
+// covers reports whether this device takes mode, one of OwnerYesModes, for a session that the owner picked it for: his
+// yes stands here (Deps.Covers; modes.md §6.1).
+func (e *Engine) covers(mode string) bool {
+	return slices.Contains(contract.OwnerYesModes, mode) && e.d.Covers != nil && e.d.Covers(mode)
 }
 
 // modeAllowed checks a mode from the web against this device's list, on a machine too (SEC-6, D-342): RemoteModes,
 // nil meaning DefaultRemoteSessionModes. DefaultSessionMode is always taken and a mode of NeverRemoteSessionModes
-// never. Full auto widens this check later, where the owner turned it on.
+// never: a session gets one of those only as the owner's pick (session.takes).
 func (e *Engine) modeAllowed(mode string) bool {
 	if slices.Contains(contract.NeverRemoteSessionModes, mode) {
 		return false
@@ -431,7 +447,10 @@ func (e *Engine) modeAllowed(mode string) bool {
 	if mode == contract.DefaultSessionMode {
 		return true
 	}
-	list := e.d.RemoteModes
+	var list []string
+	if e.d.RemoteModes != nil {
+		list = e.d.RemoteModes()
+	}
 	if list == nil {
 		list = contract.DefaultRemoteSessionModes
 	}

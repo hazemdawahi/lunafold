@@ -1,0 +1,56 @@
+{
+  "v": 1,
+  "type": "welcome",
+  "ts": 1797431505000,
+  "replyTo": "h-1",
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "deviceName": "cloud",
+  "kind": "machine",
+  "deploymentId": "dep_01m1kd33y8hkhye7qrcdejqwks",
+  "serverTime": 1797431505012,
+  "protocol": 1,
+  "routerVersion": "0.1.0",
+  "settings": {
+    "mode": "auto",
+    "pathMode": "mirror",
+    "sessionRecentDays": 14,
+    "massDeleteMinFiles": 50,
+    "massDeletePercent": 30,
+    "historyRetentionDays": 30,
+    "webdavLockTimeoutDefaultS": 600,
+    "storageBudgetBytes": 107374182400,
+    "awaitingInputMaxS": 3600,
+    "turnMaxDurationS": 14400,
+    "machineDailyRunMaxS": 43200,
+    "apiSpendDailyMaxUsd": 25,
+    "machineSize": "small",
+    "machineRegion": null
+  },
+  "caps": {
+    "plan": "paid",
+    "webdavPutMaxBytes": 100000000,
+    "downloadMaxChunkReads": 45000,
+    "zipMaxChunkReads": 45000,
+    "blobBatchMaxCount": 256,
+    "blobMissingQueryMax": 1000,
+    "workerCpuMs": 60000
+  },
+  "spaces": [],
+  "leases": [],
+  "heads": { "agt_claude": 118 },
+  "laptopPaths": null,
+  "owner": {
+    "passkeys": [
+      {
+        "passkeyId": "psk_01m7674jy84czdz9ccgj27e4q9",
+        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ytmGczuwmf7eikAZtkBZerVeTkPZDgJbtcCdA5VgP7rYXNn-HLEtnNiLbqoZQf36sBnbi8cu4450oPErzgT3g"
+      }
+    ],
+    "yes": {
+      "statement": "{\"lunafold\":\"owner-yes\",\"v\":1,\"deploymentId\":\"dep_01m1kd33y8hkhye7qrcdejqwks\",\"passkeyId\":\"psk_01m7674jy84czdz9ccgj27e4q9\",\"modes\":{\"claude\":[\"auto\",\"bypassPermissions\"]},\"at\":1797431405000,\"nonce\":\"IWtlcu7yyRtluC6oyfSBsigUuvQKLmClg_KSWwE62-g\"}",
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZm94eHNCWWVQb3JybzZtQnIxb083N3M4OGlkOVZwTGRmZlBLcHE0RzZaTSIsIm9yaWdpbiI6Imh0dHBzOi8vbHVuYWZvbGQuZXhhbXBsZS5jb20iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+      "authenticatorData": "uklS68ZeP3emmjlay-KRdYgEORO36r0HEW5FO0ITTUMdAAAAAA",
+      "signature": "MEUCIQD-tOGsNDQGmeDVS9PxplW0fASjqxvXAUzAVoDZqRXOzQIgLH3f0uZ8KmqKBgDlLAxPosAjCBm42_yjnC2vFUjGM0s"
+    }
+  }
+}

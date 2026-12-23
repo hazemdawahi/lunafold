@@ -23,8 +23,8 @@ import (
 // agents.md §3.9.
 
 // FolderTrust lists what the session folder's own files can make the agent run or do unasked. The agent's own trust is
-// never read: AgentTrusted is false.
-func (a *Adapter) FolderTrust(ctx context.Context, rootAbs, cwdAbs string) (contract.FolderTrust, error) {
+// never read: AgentTrusted is false. The owner's pick adds nothing: he gives his yes to modes of Claude only (auth.md §4.5).
+func (a *Adapter) FolderTrust(ctx context.Context, rootAbs, cwdAbs, _ string) (contract.FolderTrust, error) {
 	if !filepath.IsAbs(rootAbs) || !filepath.IsAbs(cwdAbs) {
 		return contract.FolderTrust{}, contract.Errorf(contract.CodeInvalidRequest, "folder trust: %q and %q must be absolute", rootAbs, cwdAbs)
 	}

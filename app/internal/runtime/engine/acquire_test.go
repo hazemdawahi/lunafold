@@ -479,7 +479,7 @@ func TestEveryAgentStartsWithTheAdaptersMeta(t *testing.T) {
 	h.waitEvent(sidB, contract.EventTurnEnded, nil)
 	mu.Lock()
 	defer mu.Unlock()
-	want := string(h.adapter.SessionMeta())
+	want := string(h.adapter.SessionMeta(""))
 	if metas["session/new"] != want || metas["session/resume"] != want || metas["session/prompt"] != "" {
 		t.Fatalf("_meta %v", metas)
 	}

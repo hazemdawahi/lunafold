@@ -273,6 +273,8 @@ type DeviceWelcomeMsg struct {
 	Leases        []Lease      `json:"leases"`
 	Heads         SeqMap       `json:"heads"`
 	LaptopPaths   *PathProfile `json:"laptopPaths"`
+	// Owner is nil from an older router: the device keeps what it holds (auth.md §4.5).
+	Owner *OwnerProof `json:"owner,omitempty"`
 }
 
 // PresenceSleepingMsg announces sleep, shutdown or a user pause.
@@ -306,6 +308,8 @@ type SettingsChangedMsg struct {
 	Header
 	Settings Settings `json:"settings"`
 	Caps     Caps     `json:"caps"`
+	// Owner is as in DeviceWelcomeMsg.
+	Owner *OwnerProof `json:"owner,omitempty"`
 }
 
 // SyncHeadMsg is the head hint of a namespace.
@@ -336,6 +340,9 @@ type LeaseGrantedMsg struct {
 	// starts a new agent, so it starts only as a session.create does, else the holder answers session.trust_needed
 	// (agents.md §3.9, D-345, D-348).
 	Trust *TrustGrant `json:"trust,omitempty"`
+	// PickedModeID is the owner's pick for this session among OwnerYesModes, "" for every other mode (modes.md §6.1,
+	// D-374). The device takes it only when the owner's yes covers it.
+	PickedModeID string `json:"pickedModeId,omitempty"`
 }
 
 // LeaseRenewMsg renews every lease the device holds.

@@ -49,7 +49,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 |---|---|---|
 | `GET /v1/health` | none | 14.2 |
 | `GET /v1/status` | owner, device | 14.1 |
-| `GET /v1/settings`, `PATCH /v1/settings` | GET owner, device; PATCH web (step-up; never admin, auth.md §4.2) | 14 |
+| `GET /v1/settings`, `PATCH /v1/settings` | GET owner, device; PATCH web (step-up; for `newSessionModes` alone see §14; never admin, auth.md §4.2) | 14 |
 | `GET /v1/mode`, `PUT /v1/mode` | GET owner, device; PUT owner, laptop | 14 |
 | `POST /v1/blobs/missing`, `PUT /v1/blobs/{sha256}`, `POST /v1/blobs/batch`, `GET /v1/blobs/{sha256}` | device, web | 5 |
 | `POST /v1/blobs/batch-get` | device | 5 |
@@ -65,15 +65,15 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `GET /v1/guards`, `POST /v1/guards/{id}/confirm`, `POST /v1/guards/{id}/reject` | GET owner, device; confirm owner (web: step-up); reject owner, writing device | 8.8 |
 | `GET /v1/ns/{ns}/file`, `GET /v1/ns/{ns}/zip` | device, web | 9 |
 | `GET /v1/sessions`, `GET /v1/sessions/{id}`, `PATCH /v1/sessions/{id}` | GET owner, device; PATCH owner | 10.1, 10.2 |
-| `POST /v1/sessions`, `GET /v1/session-requests/{requestId}`, `DELETE /v1/session-requests/{requestId}` | owner | 10.3 |
+| `POST /v1/sessions`, `GET /v1/session-requests/{requestId}`, `DELETE /v1/session-requests/{requestId}` | owner (POST in a mode that approves by itself, for a session a laptop would run, or may be the first to run: web step-up within `stepUpApproveMaxAgeMs`, or the owner's yes) | 10.3 |
 | `POST /v1/session-requests/{requestId}/trust`, `POST /v1/sessions/{id}/trust` | web (step-up) | 10.3 |
 | `GET /v1/sessions/{id}/events` | owner, device | 10.4 |
 | `GET /v1/sessions/{id}/event-keys` | device (lease holder) | 10.4 |
 | `POST /v1/sessions/{id}/resume` | owner | 10.5 |
 | `POST /v1/sessions/{id}/prompt`, `DELETE /v1/sessions/{id}/queue/{promptId}` | owner | 10.6 |
 | `POST /v1/sessions/{id}/cancel`, `/bring-back`, `/retry` | owner; bring-back also the session's home laptop device (auth.md §4.3) | 10.7 |
-| `POST /v1/sessions/{id}/permissions/{requestId}`, `/elicitations/{requestId}` | owner (an `allow_*` answer for a session on a laptop: web step-up within `stepUpApproveMaxAgeMs`) | 10.8 |
-| `POST /v1/sessions/{id}/agent-mode` | owner (a mode that approves by itself, for a session a laptop runs: web step-up within `stepUpApproveMaxAgeMs`) | 10.9 |
+| `POST /v1/sessions/{id}/permissions/{requestId}`, `/elicitations/{requestId}` | owner (an `allow_*` answer for a session on a laptop: web step-up within `stepUpApproveMaxAgeMs`, or the owner's yes) | 10.8 |
+| `POST /v1/sessions/{id}/agent-mode` | owner (a mode that approves by itself, for a session a laptop runs: web step-up within `stepUpApproveMaxAgeMs`, or the owner's yes) | 10.9 |
 | `POST /share-target` | none | 11.4 |
 | `GET /v1/devices`, `POST /v1/devices`, `PATCH /v1/devices/{id}`, `DELETE /v1/devices/{id}`, `POST /v1/devices/{id}/rotate-token` | GET owner, device; POST admin; rotate: that device, or admin for a machine device (never web); PATCH owner; DELETE owner (web: step-up) | 12 |
 | `POST /v1/enrollment-codes` | admin | 12 |
@@ -87,6 +87,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `POST /v1/admin-token-requests/{id}/approve`, `/deny` | web (approve: step-up; deny: none) | 15 |
 | `POST /v1/auth/register/options`, `/register/verify` | code (setup code) or web (step-up) | 15 |
 | `POST /v1/auth/login/options`, `/login/verify` | none (with `stepUp`: web) | 15 |
+| `DELETE /v1/owner-yes` | owner | 15 |
 | `POST /v1/auth/logout`, `GET /v1/auth/me` | web | 15 |
 | `GET /v1/passkeys`, `PATCH /v1/passkeys/{id}`, `DELETE /v1/passkeys/{id}` | GET, PATCH owner; DELETE web (step-up), or the admin token of a recovery (auth.md §6) | 15 |
 | `GET /v1/web-sessions`, `DELETE /v1/web-sessions/{id}` | GET owner; DELETE web (step-up unless the current session) | 15 |
@@ -496,9 +497,18 @@ agent's title.
   `202 SessionRequest`.
 - An absent `agentModeId` is `DEFAULT_SESSION_MODE` (`default`: the agent asks before it edits a file or runs a
   command), which the router stores and sends with `session.create` (D-341). `422 invalid_request {field:
-  "agentModeId", reason}`: `format` (not a string of 1–64 characters), or `not_allowed` for a mode of
-  `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`: a model or nothing answers, D-342). The
-  device that starts the session checks its own list (modes.md §6).
+  "agentModeId", reason}`: `format` (not a string of 1–64 characters), `not_allowed` for a mode of
+  `NEVER_REMOTE_SESSION_MODES` (`auto`, `bypassPermissions`, `dontAsk`: a model or nothing answers, D-342), but for
+  `OWNER_YES_MODES` while the owner's yes covers them for that agent (auth.md §4.5), or `device_outdated` for one of
+  those two when the device that would run the session now does not check the yes itself (it connected without the
+  capability `owner_yes`, D-379): it needs an update. A request that waited, for a device that never connected before
+  too, and then goes to such a device starts in `DEFAULT_SESSION_MODE`. The device that starts the session checks its
+  own list, and the yes itself (modes.md §6, §6.1). The page always names the mode, also when it is the owner's default
+  (`newSessionModes`, config.md §6): the router fills nothing in from that setting (D-377).
+- A mode other than `ASK_FIRST_AGENT_MODES` needs what §10.9 asks for it (`403 step_up_required`, D-378) when a laptop
+  would run the session now, and when no device can run it now and the deployment mode is not `cloud`, since a laptop
+  may be the first that can. The router keeps with the request whether it passed that check; a request that did not (the
+  cloud machine would have run it) starts in `DEFAULT_SESSION_MODE` when a laptop is granted it.
 - `SessionRequest` = `{ "requestId": "req_…", "state": "pending"|"starting"|"created"|"failed"|"cancelled",
   "pausedReason": string|null, "sessionId": string|null, "error": ErrorBody|null, "createdAt", "updatedAt",
   "trust"?: TrustCard }`.
@@ -557,9 +567,11 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
   "lunafold-blob:<sha256>"` and `data: ""` COULD (else `422 invalid_request`). Errors: `409 open_in_terminal`,
   `409 queue_full`, `413 too_large` (`promptMaxBytes`), `403 step_up_required` (below). A prompt to a session that waits
   for folder trust ends that wait: its runner lists the folder again (§10.3).
-- A prompt that is one text block starting with `/plugin`, `/plugins` or `/marketplace`, here and in `POST
-  /v1/sessions`, needs a step-up within `stepUpMaxAgeMs` from a web session (D-350): the Claude adapter runs those
-  itself, and the code of a plugin they install runs without a question.
+- A prompt with a text block that starts with `/plugin`, `/plugins`, `/marketplace`, `/config`, `/settings`,
+  `/auto-mode-setup` or `/import`, here and in `POST /v1/sessions`, needs a step-up within `stepUpMaxAgeMs` from a web
+  session (D-350). The adapter or Claude Code runs those itself, with no question, and they change what later runs
+  unasked on that device: a plugin's code, the owner's settings (such as the mode of his next terminals), the rules of
+  Auto mode's second model, MCP servers taken over from another tool.
 - `DELETE /v1/sessions/{id}/queue/{promptId}` → `204`; `409 invalid_state` while `delivering`; `404 not_found`.
 
 ### 10.7 Cancel, bring back, retry
@@ -574,7 +586,8 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
 
 - `POST /v1/sessions/{id}/permissions/{requestId}` `{ "outcome": { "outcome": "selected", "optionId": string } }` →
   `200 { "resolved": true }`; `optionId` must be one of the request's options (`422 invalid_request`); `409
-  already_resolved`; `404 not_found`.
+  already_resolved`; `404 not_found`. An `allow_*` option of a session on a laptop needs the step-up of auth.md §4.4
+  (`403 step_up_required`), unless the owner's yes covers the session's agent (D-378).
 - `POST /v1/sessions/{id}/elicitations/{requestId}` `{ "response": { "action": "accept", "content": object } |
   { "action": "decline" } | { "action": "cancel" } }` → `200 { "resolved": true }`; `content` is validated against
   `requestedSchema` (required properties, types, enum/oneOf values; `422 invalid_request {field}`).
@@ -590,22 +603,30 @@ picks the agent's permission mode (ACP `session/set_mode`), not the deployment m
   lease is being revoked, and one whose runner does not announce capability `agent_mode`.
 - `422 invalid_request {field: "agentModeId", reason}`: `format` (not a string of 1–64 characters), `not_allowed` for
   a mode of `NEVER_REMOTE_SESSION_MODES` on any device, checked before the agent's modes (D-342), or `not_offered`
-  when the session's `agentModes.availableModes` is known and does not list the mode. A device's own list
+  when the session's `agentModes.availableModes` is known and does not list the mode. A mode of `OWNER_YES_MODES` is
+  allowed while the owner's yes covers it for the session's agent (auth.md §4.5), and then never `not_offered`: an agent
+  that was not opened for it does not list it (modes.md §6.1). It is `device_outdated` when the device that would apply
+  it does not check the yes itself (no capability `owner_yes`, D-379): that one needs an update. A device's own list
   (`remoteSessionModes` on a laptop, config.md §1) is not known to the router: the device refuses there (below).
 - **Right**: owner, as for answering a permission request. A mode other than `ASK_FIRST_AGENT_MODES` (`default`,
   `plan`: the agent asks before every change) for a session a laptop runs, or would run, needs a web step-up within
-  `stepUpApproveMaxAgeMs` (`403 step_up_required`, auth.md §4.4). A mode the router does not know counts as one that
-  approves by itself. The router keeps with the wish whether the request passed that check (a mode in which the
-  agent asks first, a step-up of that age, or an admin token): a wish that did not is never sent to a laptop (below).
+  `stepUpApproveMaxAgeMs` (`403 step_up_required`, auth.md §4.4), or the owner's yes for that agent (D-378). A mode the
+  router does not know counts as one that approves by itself. The router keeps with the wish whether the request passed
+  that check (a mode in which the agent asks first, a step-up of that age, the owner's yes, or an admin token): a wish
+  that did not is never sent to a laptop (below).
 - **With a holder**: the router sends `session.set_mode` (stream.md §5). The holder's canonical
   `current_mode_update` (key `mode:…`) comes ahead of its ack, and the ack sets `agentModeId`. A refusal ends the wish
   and shows as a canonical `notice` with title `Mode not changed`; `agentModeId` keeps its value, or takes the mode
-  the agent went to instead.
+  the agent went to instead. When the holder's agent was not opened for a mode of `OWNER_YES_MODES`, or a question of it
+  is open, the holder gives the session back and the next grant starts it in the mode (modes.md §6.1): at once for an
+  idle session, in a reply at the agent's next question or at its end. Until then the wish is kept
+  (`wantedAgentModeId`).
 - **With no holder**: the wish is kept (`wantedAgentModeId`) and goes to the next holder, after its first
   `session.state` and before the prompt. A grant to a holder that cannot take it (a `tui` lease, no `agent_mode`)
   ends the wish. So does a grant to a laptop when the wish names a mode that approves by itself and was made without
   the laptop's step-up (the session ran, or would have run, on the cloud machine then): moving a session does not
-  get around the step-up. The picker then shows the mode the agent is in.
+  get around the step-up, not even once a reply ran in the mode on the machine (auth.md §4.4). The picker then shows the
+  mode the agent is in.
 - **Until a reply starts in the mode**, the router sends it again to every new holder: an adapter resumes with the
   mode of the last reply, not with one set after it. The wish ends when the router accepts a `turn.started` of an
   epoch in which the mode was applied. It also ends when the agent leaves the mode by itself during a reply (an
@@ -726,6 +747,11 @@ Fly machine through the provider; the runner's SIGTERM handling turns running tu
   answers `422 invalid_request` with `details` `{ "field": "historyRetentionDays", "reason": "confirmation_required",
   "from", "to", "cutoffAt", "versions", "deletedPaths", "oldestAt" }`, until it is sent again as
   `PATCH /v1/settings?confirmHistoryRetentionDays=<to>` (config.md §6, D-334).
+- A PATCH of `newSessionModes` alone raises no `security_event` and needs no step-up for a mode in which the agent asks
+  first (`ASK_FIRST_AGENT_MODES`) or while the owner's yes covers the agent; any other mode needs one within
+  `stepUpApproveMaxAgeMs` (D-377): the owner's later sessions start in it, also after the page that set it is signed
+  out. A mode of `NEVER_REMOTE_SESSION_MODES` that no yes of the owner covers there answers `422 {field:
+  "newSessionModes", reason: "not_allowed"}`.
 - `GET /v1/mode` → `{ "mode", "changedAt" }`. `PUT /v1/mode` `{ "mode": "auto"|"laptop"|"cloud" }` → `{ "mode",
   "changedAt" }`; effects in modes.md §9.
 
@@ -734,8 +760,10 @@ Fly machine through the provider; the runner's SIGTERM handling turns running tu
 `GET /v1/status` → `{ "deploymentId", "routerVersion", "protocol": 1, "serverTime", "mode", "settings": Settings,
 "caps": Caps (config.md §8), "devices": [Device], "machine": MachineStatus, "spaces": [Space], "sync": { "namespaces":
 [ { "namespace", "headSeq", "trackedFiles", "totalBytes" } ] }, "guards": [GuardConfirmation] (pending),
-"sessions": { "total", "running", "awaitingPermission", "paused", "error" }, "warnings": [Warning] }`. Pushed to viewers
-as `status.changed`.
+"sessions": { "total", "running", "awaitingPermission", "paused", "error" }, "warnings": [Warning], "ownerYes"?: { "at":
+int, "modes": { <agent kind>: [mode id] }, "refusedBy"?: [deviceId] } }`. Pushed to viewers as `status.changed`.
+`ownerYes` is there while the owner's yes stands (auth.md §4.5); `refusedBy` names the devices that answered
+`mode_not_allowed` to one of its modes since it was given and took none after: there the two modes are not on.
 
 ### 14.2 Health
 
@@ -756,8 +784,9 @@ a valid device, admin or web credential; `503` with the error body when the DO i
 | `GET /v1/admin-token-requests/{id}` | — (the requesting device; or a web session, SHOULD) | `200 AdminTokenRequest`; for the requesting device, once `approved`, the first read carries `token` (`lfa_…`) and `tokenExpiresAt` (`adminTokenTtlMs`) and moves the request to `delivered`; later reads never show the token. A web read (the approve screen shows purpose, device and expiry) never carries `userCode` or the token and never delivers; another device → `404 not_found` |
 | `POST /v1/admin-token-requests/{id}/approve` | `AdminTokenRequestApproveRequest { "userCode" }` (web session with fresh step-up) | `200 AdminTokenRequest` (no token, no `userCode`); wrong code → `401 code_invalid` (counts towards `codeFailuresMax`); `410 expired` after `setupCodeTtlMs` |
 | `POST /v1/admin-token-requests/{id}/deny` | `{}` (web session; no step-up: denying grants nothing) | `200 AdminTokenRequest` (`denied`; no `userCode`) |
-| `POST /v1/auth/login/options` | `LoginOptionsRequest { "stepUp"?: true }` | `200 { "ceremonyId", "optionsJSON": PublicKeyCredentialRequestOptionsJSON }`; with `stepUp` the caller must already have a web session and verification sets its `stepUpAt` (auth.md §4.4) instead of creating a new session |
+| `POST /v1/auth/login/options` | `LoginOptionsRequest { "stepUp"?: true, "ownerYes"?: true }` | `200 { "ceremonyId", "optionsJSON": PublicKeyCredentialRequestOptionsJSON, "statement"?: string }`; with `stepUp` the caller must already have a web session and verification sets its `stepUpAt` (auth.md §4.4) instead of creating a new session; with `ownerYes`, only beside `stepUp` (else `422 {field: "ownerYes"}`), `statement` is what the passkey signs and verification records the owner's yes too (auth.md §4.5) |
 | `POST /v1/auth/login/verify` | `{ "ceremonyId", "response": AuthenticationResponseJSON }` | `200 { "webSession": WebSession }` + `Set-Cookie` |
+| `DELETE /v1/owner-yes` | no body (web or admin; no step-up, since it grants nothing) | `204`, also when none stands; the owner's yes ends on every device (auth.md §4.5) |
 | `POST /v1/auth/logout` | `{}` | `204` + cookie cleared |
 | `GET /v1/auth/me` | — | `200 { "webSession": WebSession, "passkeyId" }` |
 | `GET /v1/passkeys` | — | `{ "passkeys": [Passkey] }` |

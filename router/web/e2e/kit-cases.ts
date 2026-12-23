@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { expect, leaveApp, openSignedIn, type MockClient } from "./fixtures.ts";
+import { CONFIRM, expect, leaveApp, openSignedIn, UNLOCK, type MockClient } from "./fixtures.ts";
 import { ADMIN_REQUEST_ID, ADMIN_USER_CODE, S_MAIN, SETUP_CODE } from "./mock/ids.ts";
 
 // The shared parts (src/ui/kit.tsx) and the screens before sign-in (src/ui/auth), in cases that hold at phone size and
@@ -290,14 +290,14 @@ export async function approveAndStepUp(page: Page, mock: MockClient, size: Size,
   await page.keyboard.press("Enter");
   const sheet = page.getByRole("dialog", { name: "Confirm it is you" });
   await frame(page, sheet, size, 448);
-  await expect(sheet).toHaveAccessibleDescription("Approve the command-line request. This needs your passkey.");
+  await expect(sheet).toHaveAccessibleDescription(new RegExp(`^Approve the command-line request\\. This asks for ${UNLOCK.source}\\.$`));
   // The dialog has the focus, and Tab goes round its three controls without leaving it.
   await expect(sheet).toBeFocused();
   const seen = await tabsStayInside(page, sheet, browserName, 7);
-  expect([...seen].sort()).toEqual(expect.arrayContaining(["Cancel", "Close", "Confirm with passkey"]));
+  expect([...seen].sort()).toEqual(expect.arrayContaining(["Cancel", "Close", expect.stringMatching(CONFIRM)]));
   // The page behind is out of reach for a screen reader too.
   await expect(page.getByRole("button", { name: "Deny" })).toHaveCount(0);
-  const confirm = sheet.getByRole("button", { name: "Confirm with passkey" });
+  const confirm = sheet.getByRole("button", { name: CONFIRM });
   expect(await css(confirm, "background-color")).toBe(VIOLET);
   expect(await css(confirm, "color")).toBe(WHITE);
   for (const scheme of ["dark", "light"] as const) {
@@ -465,7 +465,7 @@ export async function mainButtonLook(page: Page, mock: MockClient, size: Size): 
     await page.getByLabel("Code shown in your terminal").fill(ADMIN_USER_CODE);
     await page.getByRole("button", { name: "Approve" }).click();
     await settled(page.getByRole("dialog", { name: "Confirm it is you" }));
-    const button = await look(page.getByRole("dialog", { name: "Confirm it is you" }).getByRole("button", { name: "Confirm with passkey" }));
+    const button = await look(page.getByRole("dialog", { name: "Confirm it is you" }).getByRole("button", { name: CONFIRM }));
     expect(button, scheme).toEqual({ background: VIOLET, color: WHITE, radius: "16px", height: size === "phone" ? 44 : 40, weight: "600", size: size === "phone" ? "15px" : "14px" });
   }
 }
@@ -540,7 +540,8 @@ export async function tabStaysInDialogs(page: Page, mock: MockClient, browserNam
     stops.push(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim() ?? ""));
   }
   // Its three buttons, twice round.
-  expect(stops).toEqual(["Confirm with passkey", "Cancel", "Close", "Confirm with passkey", "Cancel", "Close"]);
+  const round = [expect.stringMatching(CONFIRM), "Cancel", "Close"];
+  expect(stops).toEqual([...round, ...round]);
 }
 
 /** With less motion a busy button's spinner stands still (the button behind the passkey sheet is busy). */

@@ -138,7 +138,7 @@ func TestSetModeAppliesAndReports(t *testing.T) {
 // modes.md §6 (SEC-6): a laptop takes only its remoteSessionModes from the web. A refusal is
 // answered with the error and a canonical notice; the agent is not asked.
 func TestSetModeRefusedByTheLaptop(t *testing.T) {
-	h := newHarness(t, func(d *Deps) { d.RemoteModes = []string{"default", "plan"} })
+	h := newHarness(t, func(d *Deps) { d.RemoteModes = modesOf("default", "plan") })
 	h.ready(sidA, 1)
 	err := h.setMode("r7", sidA, 1, "acceptEdits")
 	if !contract.IsCode(err, contract.CodeModeNotAllowed) {
@@ -216,7 +216,7 @@ func TestSetModeRefusesTheModesThatDoNotAsk(t *testing.T) {
 		{contract.DeviceLaptop, []string{"default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"}, []string{"auto", "bypassPermissions", "dontAsk"}, "laptop"},
 	} {
 		t.Run(tc.word, func(t *testing.T) {
-			h := newHarness(t, func(d *Deps) { d.Role, d.RemoteModes = tc.role, tc.list })
+			h := newHarness(t, func(d *Deps) { d.Role, d.RemoteModes = tc.role, modesOf(tc.list...) })
 			h.ready(sidA, 1)
 			for i, mode := range tc.modes {
 				if err := h.setMode(fmt.Sprintf("r%d", i), sidA, 1, mode); !contract.IsCode(err, contract.CodeModeNotAllowed) {
@@ -328,7 +328,7 @@ func TestTheModeNamedLastCounts(t *testing.T) {
 	})
 	h.mustAck(h.createMsg("req_2", "", "hello"))
 	h.waitFor("the failure", func([]contract.Message) bool { return len(h.createFailures()) == 1 })
-	if f := h.createFailures()[0]; f.Error.Code != contract.CodeCreateFailed || f.Error.Message != "The agent did not go to the mode Ask before edits, so nothing ran." {
+	if f := h.createFailures()[0]; f.Error.Code != contract.CodeCreateFailed || f.Error.Message != "The agent did not go to the mode Ask me, so nothing ran." {
 		t.Fatalf("failure %+v", f.Error)
 	}
 }
@@ -578,7 +578,7 @@ func TestSetModeRefusedWhenTheAgentWentElsewhere(t *testing.T) {
 		t.Fatalf("error %v, want invalid_request: the agent is not in the mode asked for", err)
 	}
 	h.waitFor("the notice", func([]contract.Message) bool { return len(h.notices(sidA)) == 1 })
-	if n := h.notices(sidA)[0]; n[0] != "notice:r1" || n[1] != contract.ModeNotChangedTitle || !strings.Contains(n[2], "acceptEdits") {
+	if n := h.notices(sidA)[0]; n[0] != "notice:r1" || n[1] != contract.ModeNotChangedTitle || n[2] != "The agent went to the mode Accept edits, not Plan." {
 		t.Fatalf("notice %v", n)
 	}
 	h.waitFor("the agent's mode event", func([]contract.Message) bool { return len(h.modeEvents(sidA)) == 1 })

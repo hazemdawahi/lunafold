@@ -93,7 +93,7 @@ func (l layout) equal(o layout) bool {
 
 // computeLayout maps the laptop's profile and the deployment's spaces to this machine
 // (machine.md §1.3). Mirror recreates only paths under /Users/; any other path gets its rewrite
-// location and warning mirror_unavailable.
+// location and warning mirror_unavailable. A space with no safe location is left out.
 func computeLayout(mode contract.PathMode, laptop *contract.PathProfile, spaces []contract.Space, b base) layout {
 	uid := strconv.FormatInt(b.UID, 10)
 	tmp := b.Tmp
@@ -113,13 +113,19 @@ func computeLayout(mode contract.PathMode, laptop *contract.PathProfile, spaces 
 		l.Profile.ClaudeConfigDir = l.Profile.Home + "/.claude"
 	}
 	for _, s := range spaces {
-		root := filepath.Join(b.Work, davDir(s))
+		root := ""
+		if d := workDir(s); d != "" {
+			root = filepath.Join(b.Work, d)
+		}
 		if mirror {
 			if p, ok := laptop.Spaces[s.SpaceID]; ok && underUsers(p) {
 				root = filepath.Clean(p)
 			} else if ok {
 				l.Warnings = append(l.Warnings, mirrorUnavailable(p))
 			}
+		}
+		if root == "" {
+			continue
 		}
 		l.Profile.Spaces[s.SpaceID] = root
 		l.Spaces = append(l.Spaces, contract.LocalSpace{SpaceID: s.SpaceID, Path: root, Name: s.Name})
@@ -154,13 +160,16 @@ func underUsers(p string) bool {
 	return strings.HasPrefix(c, "/Users/") && !strings.Contains(c, "/../")
 }
 
-// davDir is the space's directory under /work: its davName when that is one safe path element.
-func davDir(s contract.Space) string {
-	d := s.DavName
-	if d == "" || d == "." || d == ".." || strings.ContainsAny(d, "/\\\x00") {
-		return s.SpaceID
+// workDir is the space's directory under /work: its davName, else its id, whichever is one safe path element, and ""
+// when neither is. Both come from the router, and the runner writes there as root: "../data/state" would put a file of
+// the router's in the place of owner.json.
+func workDir(s contract.Space) string {
+	for _, d := range []string{s.DavName, s.SpaceID} {
+		if d != "" && d != "." && d != ".." && !strings.ContainsAny(d, "/\\\x00") {
+			return d
+		}
 	}
-	return d
+	return ""
 }
 
 func mirrorUnavailable(path string) contract.Warning {

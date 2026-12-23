@@ -6,7 +6,7 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
-import { DEFAULTS, type AdminTokenRequest, type AppPassword, type Passkey } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, OWNER_YES_MODES, ownerYesStatement, type AdminTokenRequest, type AppPassword, type Passkey } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { base64url, fromBase64url, newAppPassword, newSecret, newUserCode, normalizeAppPassword, randomBytes, sha256Hex, timingSafeEqualString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
@@ -33,8 +33,9 @@ import {
   type Req,
   type Route,
 } from "./http.ts";
+import { endYes, giveYes, standingYes } from "./owner-yes.ts";
 
-interface StoredPasskey extends Passkey {
+export interface StoredPasskey extends Passkey {
   credentialId: string;
   publicKey: string;
   counter: number;
@@ -46,6 +47,8 @@ interface Ceremony {
   createdAt: number;
   setupCodeHash?: string;
   sessionHash?: string;
+  /** auth.md §4.5: the challenge is the hash of this statement, and the answer of this passkey is the owner's yes too. */
+  yes?: { statement: string; passkeyId: string };
 }
 
 interface StoredAppPassword extends AppPassword {}
@@ -215,6 +218,7 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
     app.notify.wipe();
     if (laptop === null) laptop = app.devices.create("laptop", laptopInfo.name, at, { ...laptopInfo, primary: true });
     else app.devices.save({ ...laptop, ...laptopInfo, primary: true });
+    endYes(app, at);
   });
   app.startKeys.removeAll(at);
   app.hub.closeAll(4401, "unauthorized");
@@ -344,6 +348,9 @@ async function registerVerify(req: Req) {
       if (n === 0) throw codeInvalid();
     }
     app.db.run("INSERT INTO passkey (id, cred_id, data) VALUES (?, ?, ?)", passkey.passkeyId, passkey.credentialId, JSON.stringify(passkey));
+    // Every device learns the new key (auth.md §4.5). Inside the transaction: a key that cannot be told to them would
+    // keep them all out at their next welcome, so it is not kept.
+    app.settingsChanged();
   });
   app.warnings.security("passkey_registered", { passkeyId: passkey.passkeyId, name: passkey.name }, at);
   if (c.setupCodeHash === undefined) {
@@ -359,11 +366,28 @@ async function loginOptions(req: Req) {
   const { app, at } = req;
   const b = bodyOf(req);
   const stepUp = b["stepUp"] === true;
+  const ownerYes = b["ownerYes"] === true;
+  if (ownerYes && !stepUp) throw invalid("ownerYes", "needs_step_up");
   const ceremony: Ceremony = { type: "login", challenge: "", createdAt: at };
   if (stepUp) ceremony.sessionHash = currentSession(req).hash;
-  const options = await generateAuthenticationOptions({ rpID: app.rpId, userVerification: "required", timeout: DEFAULTS.webauthnTimeoutMs });
+  const ask: Parameters<typeof generateAuthenticationOptions>[0] = { rpID: app.rpId, userVerification: "required", timeout: DEFAULTS.webauthnTimeoutMs };
+  if (ownerYes) {
+    // auth.md §4.5 (D-371, D-372): the oldest passkey alone, which the most devices know, signs what the owner allows.
+    const signer = passkeys(app)[0] ?? notFound("no passkey");
+    const statement = ownerYesStatement({
+      deploymentId: app.deployment()!.deploymentId,
+      passkeyId: signer.passkeyId,
+      modes: { claude: [...OWNER_YES_MODES] },
+      at,
+      nonce: base64url(randomBytes(32)),
+    });
+    ceremony.yes = { statement, passkeyId: signer.passkeyId };
+    ask.challenge = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(statement)));
+    ask.allowCredentials = [{ id: signer.credentialId, transports: signer.transports }];
+  }
+  const options = await generateAuthenticationOptions(ask);
   ceremony.challenge = options.challenge;
-  return reply(200, { ceremonyId: storeCeremony(app, ceremony), optionsJSON: options });
+  return reply(200, { ceremonyId: storeCeremony(app, ceremony), optionsJSON: options, statement: ceremony.yes?.statement });
 }
 
 async function loginVerify(req: Req) {
@@ -379,6 +403,7 @@ async function loginVerify(req: Req) {
   const row = app.db.one<{ data: string }>("SELECT data FROM passkey WHERE cred_id = ?", response["id"]);
   if (row === null) throw failed();
   const passkey = JSON.parse(row.data) as StoredPasskey;
+  if (c.yes !== undefined && c.yes.passkeyId !== passkey.passkeyId) throw failed();
   let result;
   try {
     result = await verifyAuthenticationResponse({
@@ -406,6 +431,7 @@ async function loginVerify(req: Req) {
     if (s.hash !== c.sessionHash) forbid("the step-up ceremony belongs to another web session");
     s.session.stepUpAt = at;
     app.auth.saveWebSession(s.hash, s.session);
+    if (c.yes !== undefined) giveYes(app, c.yes.statement, passkey, response["response"] as Record<string, unknown>);
     return reply(200, { webSession: webSessionView(s.session, s.session.webSessionId) });
   }
   const created = await app.auth.createWebSession(passkey.passkeyId, req.call.auth.userAgent, at);
@@ -455,9 +481,19 @@ function deletePasskey(req: Req) {
     for (const s of sessions) app.db.run("DELETE FROM websess WHERE hash = ?", s.hash);
     // Also the addresses of its web sessions that expired before (auth.md §5).
     app.notify.sender.drop((a) => a.passkeyId === p.passkeyId);
+    // auth.md §4.5: devices drop its key, and a yes it gave stands. But a recovery deletes the passkeys that the owner
+    // does not know, and whoever has one could sign in and give a yes until now: that yes goes with it.
+    if (isAdmin(req.principal) && standingYes(app)?.passkey.passkeyId === p.passkeyId) endYes(app, at);
+    else app.settingsChanged();
   });
   for (const s of sessions) app.hub.closeViewer(s.session.webSessionId, 4401, "unauthorized");
   app.warnings.security("passkey_deleted", { passkeyId: p.passkeyId }, at);
+  return reply(204);
+}
+
+/** auth.md §4.5 (D-373): the owner takes his yes back. That grants nothing, so it needs no step-up. */
+function takeYesBack(req: Req) {
+  req.app.run(() => endYes(req.app, req.at));
   return reply(204);
 }
 
@@ -658,6 +694,7 @@ export function authRoutes(): Route[] {
     route("GET", "/v1/passkeys", ["web", "admin"], listPasskeys),
     route("PATCH", "/v1/passkeys/{id}", ["web", "admin"], renamePasskey),
     route("DELETE", "/v1/passkeys/{id}", ["web", "admin"], deletePasskey),
+    route("DELETE", "/v1/owner-yes", ["web", "admin"], takeYesBack),
     route("GET", "/v1/web-sessions", ["web", "admin"], listWebSessions),
     route("DELETE", "/v1/web-sessions/{id}", ["web"], deleteWebSession),
     route("GET", "/v1/app-passwords", ["web", "admin"], listAppPasswords),

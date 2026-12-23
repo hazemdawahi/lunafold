@@ -2,6 +2,10 @@ package contract
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -70,9 +74,11 @@ var registry = map[string]func() any{
 	"agent-profile/OwnAgentProfile": ctor[OwnAgentProfile](),
 	"agent-profile/AgentRecordLine": ctor[AgentRecordLine](),
 
-	"auth/Passkey":     ctor[Passkey](),
-	"auth/WebSession":  ctor[WebSession](),
-	"auth/AppPassword": ctor[AppPassword](),
+	"auth/Passkey":           ctor[Passkey](),
+	"auth/WebSession":        ctor[WebSession](),
+	"auth/AppPassword":       ctor[AppPassword](),
+	"auth/OwnerYesStatement": ctor[OwnerYesStatement](),
+	"auth/OwnerProof":        ctor[OwnerProof](),
 
 	"config/LaptopConfig":             ctor[LaptopConfig](),
 	"config/Settings":                 ctor[Settings](),
@@ -1282,7 +1288,8 @@ func TestDefaultsMatchConfigTable(t *testing.T) {
 }
 
 // D-342 (from design rule D-486, 5.3 point 10): the default mode asks and is on the list a device takes from the web;
-// no list and no default holds a mode in which a model or nothing answers; contracts/ts says the same.
+// no list and no default holds a mode in which a model or nothing answers. D-370: the owner's yes opens modes of the
+// refused ones only, never dontAsk, and every mode of the picker has a name. contracts/ts says the same.
 func TestSessionModesAsk(t *testing.T) {
 	if !slices.Contains(DefaultRemoteSessionModes, DefaultSessionMode) || !slices.Contains(AskFirstAgentModes, DefaultSessionMode) {
 		t.Errorf("DefaultSessionMode %q: not on DefaultRemoteSessionModes %v or AskFirstAgentModes %v", DefaultSessionMode, DefaultRemoteSessionModes, AskFirstAgentModes)
@@ -1292,11 +1299,27 @@ func TestSessionModesAsk(t *testing.T) {
 			t.Errorf("%q of NeverRemoteSessionModes is a default or on a list", m)
 		}
 	}
+	for _, m := range OwnerYesModes {
+		if m == "dontAsk" || !slices.Contains(NeverRemoteSessionModes, m) {
+			t.Errorf("%q of OwnerYesModes needs no yes, or is never offered", m)
+		}
+	}
 	raw, err := os.ReadFile(filepath.Join(contractsDir, "ts", "src", "index.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string][]string{"DEFAULT_REMOTE_SESSION_MODES": DefaultRemoteSessionModes, "NEVER_REMOTE_SESSION_MODES": NeverRemoteSessionModes, "ASK_FIRST_AGENT_MODES": AskFirstAgentModes} {
+	names := regexp.MustCompile(`(?s)\nexport const SESSION_MODE_NAMES: [^=]* = \{\n(.*?)\n\};`).FindSubmatch(raw)
+	if names == nil {
+		t.Fatal("index.ts has no SESSION_MODE_NAMES")
+	}
+	var lines []string
+	for _, m := range append(slices.Clone(DefaultRemoteSessionModes), OwnerYesModes...) {
+		lines = append(lines, "  "+m+": "+strconv.Quote(SessionModeName(m))+",")
+	}
+	if got := strings.Join(lines, "\n"); got != string(names[1]) {
+		t.Errorf("index.ts SESSION_MODE_NAMES:\n%s\nGo SessionModeName:\n%s", names[1], got)
+	}
+	for name, want := range map[string][]string{"DEFAULT_REMOTE_SESSION_MODES": DefaultRemoteSessionModes, "NEVER_REMOTE_SESSION_MODES": NeverRemoteSessionModes, "OWNER_YES_MODES": OwnerYesModes, "ASK_FIRST_AGENT_MODES": AskFirstAgentModes} {
 		m := regexp.MustCompile(`(?m)^export const ` + name + ` = (\[[^\]]*\]) as const;`).FindSubmatch(raw)
 		var got []string
 		if m == nil || json.Unmarshal(m[1], &got) != nil || !slices.Equal(got, want) {
@@ -1305,6 +1328,66 @@ func TestSessionModesAsk(t *testing.T) {
 	}
 	if m := regexp.MustCompile(`(?m)^export const DEFAULT_SESSION_MODE = "([^"]*)";`).FindSubmatch(raw); m == nil || string(m[1]) != DefaultSessionMode {
 		t.Errorf("index.ts DEFAULT_SESSION_MODE: %s, Go %q", m, DefaultSessionMode)
+	}
+}
+
+// D-371: the example of the owner's yes has its one form, any other form is refused, and the passkey it names signed the
+// statement's hash. contracts/ts checks the same files.
+func TestOwnerYesExample(t *testing.T) {
+	read := func(name string, v any) {
+		raw, err := os.ReadFile(filepath.Join(contractsDir, "examples", "auth", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := strictDecode(raw, v); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	var proof OwnerProof
+	var want OwnerYesStatement
+	read("OwnerProof.json", &proof)
+	read("OwnerYesStatement.json", &want)
+	text := proof.Yes.Statement
+	got, err := ParseOwnerYesStatement(text)
+	if err != nil || !reflect.DeepEqual(got, want) || want.Text() != text {
+		t.Fatalf("parsed %+v (%v), want %+v written as %s", got, err, want, text)
+	}
+	for what, bad := range map[string]string{
+		"another kind":          strings.Replace(text, "owner-yes", "owner-passkey", 1),
+		"another version":       strings.Replace(text, `"v":1`, `"v":2`, 1),
+		"a repeated key":        strings.Replace(text, `"v":1`, `"v":1,"v":1`, 1),
+		"an unknown key":        strings.Replace(text, `"v":1`, `"v":1,"x":1`, 1),
+		"a key in another case": strings.Replace(text, `"modes"`, `"Modes"`, 1),
+		"a space":               strings.Replace(text, `"v":1`, `"v": 1`, 1),
+		"more after it":         text + " ",
+		"no JSON":               "owner-yes",
+	} {
+		if s, err := ParseOwnerYesStatement(bad); err == nil {
+			t.Errorf("%s: taken as %+v", what, s)
+		}
+	}
+
+	b64 := func(s string) []byte {
+		b, err := base64.RawURLEncoding.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	clientData, sum := b64(proof.Yes.ClientDataJSON), sha256.Sum256([]byte(text))
+	var client struct{ Type, Challenge, Origin string }
+	if err := json.Unmarshal(clientData, &client); err != nil || client.Type != "webauthn.get" || client.Challenge != base64.RawURLEncoding.EncodeToString(sum[:]) || client.Origin != "https://lunafold.example.com" {
+		t.Fatalf("clientDataJSON %s (%v)", clientData, err)
+	}
+	i := slices.IndexFunc(proof.Passkeys, func(p OwnerPasskey) bool { return p.PasskeyID == want.PasskeyID })
+	key, err := x509.ParsePKIXPublicKey(b64(proof.Passkeys[i].PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientHash := sha256.Sum256(clientData)
+	signed := sha256.Sum256(append(b64(proof.Yes.AuthenticatorData), clientHash[:]...))
+	if !ecdsa.VerifyASN1(key.(*ecdsa.PublicKey), signed[:], b64(proof.Yes.Signature)) {
+		t.Fatal("the signature does not verify")
 	}
 }
 

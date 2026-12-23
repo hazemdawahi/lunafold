@@ -139,7 +139,7 @@ test.describe("pictures of the chat's redone parts", () => {
         await mock.patchSession(S_DEMO, { mockRefuseAgentMode: 'The agent went to the mode "acceptEdits", not "plan".' });
         await picker.click();
         await settled(page.getByRole("menu"));
-        await page.getByRole("menu").getByRole("menuitemradio", { name: /^Plan only/ }).click();
+        await page.getByRole("menu").getByRole("menuitemradio", { name: /^Plan/ }).click();
         await expect(page.locator('[data-slot="chat-notice"]').filter({ hasText: "Mode not changed" })).toBeVisible();
         await expect(page.locator('[data-slot="toast"]').filter({ hasText: "Mode not changed." })).toBeVisible();
         await shot(page, name("mode-refused"));
@@ -149,9 +149,9 @@ test.describe("pictures of the chat's redone parts", () => {
         await page.goto(`/#/s/${S_LONG}`);
         await picker.click();
         await settled(page.getByRole("menu"));
-        await page.getByRole("menu").getByRole("menuitemradio", { name: /^Plan only/ }).click();
+        await page.getByRole("menu").getByRole("menuitemradio", { name: /^Plan/ }).click();
         await expect(page.getByRole("menu")).toHaveCount(0);
-        await expect(picker).toHaveAccessibleName("Mode: Plan only, applies with the next message. Change mode");
+        await expect(picker).toHaveAccessibleName("Mode: Plan, applies with the next message. Change mode");
         await picker.click();
         await settled(page.getByRole("menu"));
         await shot(page, name("mode-next-message"));
@@ -162,7 +162,7 @@ test.describe("pictures of the chat's redone parts", () => {
         await page.getByRole("button", { name: "New session" }).click();
         const form = page.getByRole("dialog", { name: "New session" });
         await form.getByLabel("Folder").fill("shop/gateway");
-        await form.getByLabel("Agent permissions").selectOption("acceptEdits");
+        await form.getByLabel("Permission mode").selectOption("acceptEdits");
         await form.getByLabel("First prompt").fill("Add rate limiting to the public API: 60 requests a minute for each key.");
         await settled(form);
         await shot(page, name("new-session"));

@@ -45,6 +45,7 @@ import { Machine, type MachineHost } from "./machine.ts";
 import { Maintenance } from "./maintenance.ts";
 import { Notify, type NotifyHost } from "./notify/notify.ts";
 import { pushRoutes } from "./notify/routes.ts";
+import { ownerProof, yesStatus } from "./owner-yes.ts";
 import { providerFor } from "./provider.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { authRoutes } from "./routes-auth.ts";
@@ -204,8 +205,9 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     return this.settingsStore.get();
   }
 
-  private settingsChanged(): void {
-    this.hub.toDevices({ type: "settings.changed", settings: this.settings(), caps: this.caps });
+  /** The settings, or the owner's passkeys or yes (auth.md §4.5), changed. */
+  settingsChanged(): void {
+    this.hub.toDevices({ type: "settings.changed", settings: this.settings(), caps: this.caps, owner: ownerProof(this, now()) });
   }
 
   updateSettings(patch: SettingsPatch, at: number): Settings {
@@ -517,6 +519,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   status(at: number): DeploymentStatus {
     const settings = this.settings();
+    const ownerYes = yesStatus(this, (id) => this.devices.get(id)?.revokedAt === null);
     const counts = { total: 0, running: 0, awaitingPermission: 0, paused: 0, error: 0 };
     for (const s of this.sessions.sessions()) {
       const d = this.sessions.derive(s, at);
@@ -548,6 +551,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       guards: this.guards.list("pending", at),
       sessions: counts,
       warnings,
+      ...(ownerYes === null ? {} : { ownerYes }),
     };
   }
 

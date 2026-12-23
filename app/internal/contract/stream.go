@@ -238,6 +238,9 @@ const (
 	CapabilitySleepEvents     Capability = "sleep_events"
 	// CapabilityAgentMode: the device applies session.set_mode (D-143); the router asks no other.
 	CapabilityAgentMode Capability = "agent_mode"
+	// CapabilityOwnerYes: the device checks the owner's yes itself (auth.md §4.5); the router gives a mode of OwnerYesModes
+	// to no other (D-379).
+	CapabilityOwnerYes Capability = "owner_yes"
 )
 
 // SetupState is hello.setup of a machine: running until the runner's start-up set-up (machine.md §1.5 step 2) has

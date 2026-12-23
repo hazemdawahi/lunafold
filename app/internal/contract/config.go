@@ -62,6 +62,9 @@ type Settings struct {
 	APISpendDailyMaxUsd       int64    `json:"apiSpendDailyMaxUsd"` // 0 = no limit
 	MachineSize               SizeID   `json:"machineSize"`
 	MachineRegion             *string  `json:"machineRegion"`
+	// NewSessionModes maps an agent kind to the permission mode the web app's New session form starts on. No device and
+	// no router fills a mode in from it (files-api.md §10.3, D-377).
+	NewSessionModes map[string]string `json:"newSessionModes,omitempty"`
 }
 
 // SettingsPatch is PATCH /v1/settings (mode changes go through PUT /v1/mode).
@@ -78,6 +81,8 @@ type SettingsPatch struct {
 	MachineDailyRunMaxS       *int64           `json:"machineDailyRunMaxS,omitzero"`
 	APISpendDailyMaxUsd       *int64           `json:"apiSpendDailyMaxUsd,omitzero"`
 	MachineRegion             Optional[string] `json:"machineRegion,omitzero"`
+	// NewSessionModes changes the agents it names.
+	NewSessionModes map[string]string `json:"newSessionModes,omitempty"`
 }
 
 // Caps are the effective plan caps (config.md §8); see CapsFor.
@@ -111,25 +116,32 @@ const DefaultSessionMode = "default"
 
 // NeverRemoteSessionModes are the agent modes in which a model or nothing answers a permission question (Claude's
 // Auto, Bypass permissions and Don't ask). No list and no default holds one, and neither the router nor a device takes
-// one from the web (modes.md §6, D-342).
+// one from the web (modes.md §6, D-342), but for OwnerYesModes while the owner's yes stands.
 var NeverRemoteSessionModes = []string{"auto", "bypassPermissions", "dontAsk"}
 
+// OwnerYesModes are the modes of NeverRemoteSessionModes that the owner's yes opens (auth.md §4.5, D-370), in rising
+// order: an agent opened for one serves the ones before it too (modes.md §6.1). In each of them an agent edits files
+// with no question.
+var OwnerYesModes = []string{"auto", "bypassPermissions"}
+
 // AcceptEditsMode is the mode in which file edits need no question and commands still do. A machine continues a session
-// in it whose last prompt ran in one of UnaskedEditModes (D-343).
+// in it whose last prompt ran in one of OwnerYesModes that the owner did not pick for it (D-343).
 const AcceptEditsMode = "acceptEdits"
 
-// UnaskedEditModes are the modes of NeverRemoteSessionModes in which an agent edits files with no question.
-var UnaskedEditModes = []string{"auto", "bypassPermissions"}
-
-// SessionModeName is a mode as the web app names it (router/web/src/state/agentMode.ts); another mode is its quoted id.
+// SessionModeName is a mode as every screen names it (contracts/ts SESSION_MODE_NAMES, D-370); another mode is its
+// quoted id.
 func SessionModeName(id string) string {
 	switch id {
 	case DefaultSessionMode:
-		return "Ask before edits"
+		return "Ask me"
 	case AcceptEditsMode:
 		return "Accept edits"
 	case "plan":
-		return "Plan only"
+		return "Plan"
+	case "auto":
+		return "Auto mode"
+	case "bypassPermissions":
+		return "Bypass permissions"
 	}
 	return strconv.Quote(id)
 }
@@ -176,8 +188,9 @@ type LaptopConfig struct {
 	Overrides    *Overrides   `json:"overrides,omitzero"`
 	// RemoteSessionModes are the agent modes remotely started or switched sessions may use on
 	// this laptop; nil means DefaultRemoteSessionModes. DefaultSessionMode is always taken, and a
-	// mode of NeverRemoteSessionModes never (D-342).
-	RemoteSessionModes []string `json:"remoteSessionModes,omitempty"`
+	// mode of NeverRemoteSessionModes never (D-342), but for OwnerYesModes once the owner's yes
+	// stands: all of them when this is nil, else the ones it names, none for an empty list (D-374).
+	RemoteSessionModes []string `json:"remoteSessionModes,omitzero"`
 }
 
 // SyncState (config.json SyncState).

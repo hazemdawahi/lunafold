@@ -1,0 +1,18 @@
+{
+  "passkeys": [
+    {
+      "passkeyId": "psk_01m7674jy84czdz9ccgj27e4q9",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ytmGczuwmf7eikAZtkBZerVeTkPZDgJbtcCdA5VgP7rYXNn-HLEtnNiLbqoZQf36sBnbi8cu4450oPErzgT3g"
+    },
+    {
+      "passkeyId": "psk_01m9zm4y7f8nq5v2k6t3w1x0r4",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE28DXm5YqWCL6eHqFQVebtayvtjrzDmZtr85zB-pfkVfWcdtnGC1wYjDSdpFgvWlEmN16bFUduoFF0EOyaD1E4Q"
+    }
+  ],
+  "yes": {
+    "statement": "{\"lunafold\":\"owner-yes\",\"v\":1,\"deploymentId\":\"dep_01m1kd33y8hkhye7qrcdejqwks\",\"passkeyId\":\"psk_01m7674jy84czdz9ccgj27e4q9\",\"modes\":{\"claude\":[\"auto\",\"bypassPermissions\"]},\"at\":1797431405000,\"nonce\":\"IWtlcu7yyRtluC6oyfSBsigUuvQKLmClg_KSWwE62-g\"}",
+    "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZm94eHNCWWVQb3JybzZtQnIxb083N3M4OGlkOVZwTGRmZlBLcHE0RzZaTSIsIm9yaWdpbiI6Imh0dHBzOi8vbHVuYWZvbGQuZXhhbXBsZS5jb20iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+    "authenticatorData": "uklS68ZeP3emmjlay-KRdYgEORO36r0HEW5FO0ITTUMdAAAAAA",
+    "signature": "MEUCIQD-tOGsNDQGmeDVS9PxplW0fASjqxvXAUzAVoDZqRXOzQIgLH3f0uZ8KmqKBgDlLAxPosAjCBm42_yjnC2vFUjGM0s"
+  }
+}

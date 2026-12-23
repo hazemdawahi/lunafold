@@ -187,7 +187,7 @@ func lineEvents(line []byte, st *tailState) ([]contract.CanonicalEventInput, err
 		if title != "" {
 			e.add(contract.TitleEventKey(line), sessionInfoUpdate{SessionUpdate: "session_info_update", Title: title})
 		}
-	case "mode", "permission-mode":
+	case "permission-mode": // not "mode": that record says normal or coordinator, which is no permission mode
 		mode := rawString(rec.PermissionMode)
 		if mode == "" {
 			mode = rawString(rec.Mode)

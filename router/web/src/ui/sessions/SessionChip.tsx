@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 export type Tone = "gold" | "violet" | "red" | "green" | "muted";
 
-const TONES: Record<Tone, string> = {
+export const TONES: Record<Tone, string> = {
   gold: "border-amber-600/35 bg-amber-500/10 text-amber-800 dark:border-brand-gold/40 dark:bg-brand-gold/10 dark:text-brand-gold",
   violet: "border-brand-violet/35 bg-brand-violet/10 text-brand-violet-deep dark:border-brand-lilac/45 dark:bg-brand-violet/20 dark:text-[#cfc3ff]",
   // A shade darker than the light theme's red, which reads at 4.45 to 1 on its own tint.
@@ -39,7 +39,7 @@ export function SessionChip({
   countWaiting = false,
   className,
 }: {
-  s: Pick<SessionSummary, "state" | "pendingInputs"> & Partial<Pick<SessionSummary, "pausedReason">>;
+  s: Pick<SessionSummary, "state" | "pendingInputs"> & Partial<Pick<SessionSummary, "pausedReason" | "wantedAgentModeId">>;
   showIdle?: boolean;
   countWaiting?: boolean;
   className?: string;
@@ -59,7 +59,8 @@ export function SessionChip({
   if (s.state === "idle" && !showIdle) return null;
   return (
     <Chip tone={STATE_TONE[s.state] ?? "muted"} pulse={s.state === "running"} className={className}>
-      {STATE_LABEL[s.state] ?? s.state}
+      {/* A session that gets an agent for the mode the owner picked goes nowhere else (modes.md §6.1). */}
+      {s.state === "handoff" && s.wantedAgentModeId ? "Changing mode" : (STATE_LABEL[s.state] ?? s.state)}
     </Chip>
   );
 }

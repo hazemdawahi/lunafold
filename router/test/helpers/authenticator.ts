@@ -1,5 +1,5 @@
-// A software WebAuthn authenticator (ES256, attestation "none", discoverable credential) for tests: it builds real
-// registration and assertion responses that @simplewebauthn/server verifies, so no auth bypass exists in the router.
+// A software WebAuthn authenticator (attestation "none", discoverable credential) for tests: it builds real registration
+// and assertion responses that @simplewebauthn/server verifies, so no auth bypass exists in the router.
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "../../../contracts/ts/src/index.ts";
 
 /** The parts of the ceremony options this authenticator reads (contract and @simplewebauthn shapes both fit). */
@@ -58,6 +58,26 @@ function rawToDer(raw: Uint8Array): Uint8Array {
   return concat(new Uint8Array([0x30, r.length + s.length]), r, s);
 }
 
+/** The algorithms a passkey may have here (auth.md §2), by COSE id: ES256, EdDSA with Ed25519, RS256. */
+export type Alg = -7 | -8 | -257;
+export const WEBCRYPTO = {
+  [-7]: { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" },
+  [-8]: { name: "Ed25519" },
+  [-257]: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
+};
+
+/** A public key in COSE form (RFC 9053 §7, RFC 8230 §4), from its JWK. */
+function coseKey(alg: Alg, jwk: JsonWebKey): Uint8Array {
+  const part = (s: string | undefined) => Uint8Array.from(atob(s!.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  const own: [number, Cbor][] =
+    alg === -7
+      ? [[1, 2], [3, alg], [-1, 1], [-2, part(jwk.x)], [-3, part(jwk.y)]]
+      : alg === -8
+        ? [[1, 1], [3, alg], [-1, 6], [-2, part(jwk.x)]]
+        : [[1, 3], [3, alg], [-1, part(jwk.n)], [-2, part(jwk.e)]];
+  return cbor(new Map(own));
+}
+
 async function sha256(data: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", data as Uint8Array<ArrayBuffer>));
 }
@@ -71,6 +91,7 @@ export class SoftAuthenticator {
   constructor(
     readonly origin: string,
     readonly rpId: string,
+    readonly alg: Alg = -7,
   ) {}
 
   get id(): string {
@@ -78,19 +99,8 @@ export class SoftAuthenticator {
   }
 
   async register(options: CreationOptions): Promise<RegistrationResponseJSON> {
-    this.keys = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
-    const jwk = (await crypto.subtle.exportKey("jwk", this.keys.publicKey)) as JsonWebKey;
-    const x = Uint8Array.from(atob(jwk.x!.replace(/-/g, "+").replace(/_/g, "/") + "="), (c) => c.charCodeAt(0));
-    const y = Uint8Array.from(atob(jwk.y!.replace(/-/g, "+").replace(/_/g, "/") + "="), (c) => c.charCodeAt(0));
-    const cose = cbor(
-      new Map<number, Cbor>([
-        [1, 2],
-        [3, -7],
-        [-1, 1],
-        [-2, x],
-        [-3, y],
-      ]),
-    );
+    this.keys = (await crypto.subtle.generateKey(WEBCRYPTO[this.alg], true, ["sign", "verify"])) as CryptoKeyPair;
+    const cose = coseKey(this.alg, (await crypto.subtle.exportKey("jwk", this.keys.publicKey)) as JsonWebKey);
     this.userHandle = options.user.id;
     const rpIdHash = await sha256(enc.encode(this.rpId));
     const flags = 0x01 | 0x04 | 0x08 | 0x10 | 0x40; // UP, UV, BE, BS, AT
@@ -125,14 +135,14 @@ export class SoftAuthenticator {
       JSON.stringify({ type: "webauthn.get", challenge: opts.challenge ?? options.challenge, origin: this.origin, crossOrigin: false }),
     );
     const signed = concat(authData, await sha256(clientData));
-    const raw = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, this.keys.privateKey, signed));
+    const raw = new Uint8Array(await crypto.subtle.sign(WEBCRYPTO[this.alg], this.keys.privateKey, signed));
     return {
       id: this.id,
       rawId: this.id,
       response: {
         clientDataJSON: b64url(clientData),
         authenticatorData: b64url(authData),
-        signature: b64url(rawToDer(raw)),
+        signature: b64url(this.alg === -7 ? rawToDer(raw) : raw),
         userHandle: this.userHandle ?? undefined,
       },
       type: "public-key",

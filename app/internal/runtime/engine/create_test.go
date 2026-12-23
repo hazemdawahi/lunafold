@@ -153,7 +153,7 @@ func TestSessionCreateRefusesTheModesThatDoNotAsk(t *testing.T) {
 		{contract.DeviceLaptop, []string{"default", "auto", "bypassPermissions", "dontAsk"}, []string{"auto", "bypassPermissions", "dontAsk"}, "laptop"},
 	} {
 		t.Run(tc.word, func(t *testing.T) {
-			h := newHarness(t, func(d *Deps) { d.Role, d.RemoteModes = tc.role, tc.list })
+			h := newHarness(t, func(d *Deps) { d.Role, d.RemoteModes = tc.role, modesOf(tc.list...) })
 			for i, mode := range tc.modes {
 				h.mustAck(h.createMsg(fmt.Sprintf("req_%d", i), mode, "hi"))
 			}
@@ -171,7 +171,7 @@ func TestSessionCreateRefusesTheModesThatDoNotAsk(t *testing.T) {
 }
 
 func TestSessionCreateRefusals(t *testing.T) {
-	h := newHarness(t, func(d *Deps) { d.RemoteModes = []string{"default", "acceptEdits"} })
+	h := newHarness(t, func(d *Deps) { d.RemoteModes = modesOf("default", "acceptEdits") })
 	m := h.createMsg("req_a", "", "")
 	m.Agent = "codex"
 	h.mustAck(m)

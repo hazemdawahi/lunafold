@@ -533,6 +533,77 @@ func TestPermissionAndElicitation(t *testing.T) {
 	}
 }
 
+// D-375: Auto mode and Bypass permissions are there only in a session that `_meta` opened for them, as Lunafold's adapter
+// opens them, and a tool then runs unasked.
+func TestMetaOpensTheModesThatDoNotAsk(t *testing.T) {
+	e := newEnv(t)
+	a, err := claude.NewAdapter(contract.DeviceLaptop, "", e.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for picked, offered := range map[string]string{
+		"":                  "default acceptEdits plan",
+		"auto":              "default acceptEdits plan auto",
+		"bypassPermissions": "default acceptEdits plan auto bypassPermissions",
+	} {
+		c := e.start(t)
+		c.answer = func(string) any {
+			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": "allow-once"}}
+		}
+		sid := c.newSession(e.cwd)
+		c.prompt(sid, "fake:echo hello")
+		modes := c.mustCall("session/resume", map[string]any{"sessionId": sid, "cwd": e.cwd, "mcpServers": []any{}, "_meta": a.SessionMeta(picked)})["modes"].(map[string]any)
+		var ids []string
+		for _, m := range modes["availableModes"].([]any) {
+			ids = append(ids, m.(map[string]any)["id"].(string))
+		}
+		if got := strings.Join(ids, " "); got != offered {
+			t.Errorf("%q: modes %s, want %s", picked, got, offered)
+		}
+		for _, mode := range contract.OwnerYesModes {
+			_, refused := c.call("session/set_mode", map[string]any{"sessionId": sid, "modeId": mode})
+			c.prompt(sid, "fake:permission")
+			c.mu.Lock()
+			asked := len(c.requests)
+			c.requests = nil
+			c.mu.Unlock()
+			if open := strings.Contains(offered, mode); open != (refused == nil) || open != (asked == 0) {
+				t.Errorf("%q: %s refused with %+v, and a tool asked %d times", picked, mode, refused, asked)
+			}
+			c.mustCall("session/set_mode", map[string]any{"sessionId": sid, "modeId": "default"})
+		}
+	}
+}
+
+// As the adapter does it: a new process goes on in the mode of the transcript's last prompt, and in the one that asks where
+// `_meta` leaves that mode closed.
+func TestResumesInTheModeOfTheLastPrompt(t *testing.T) {
+	e := newEnv(t)
+	a, err := claude.NewAdapter(contract.DeviceLaptop, "", e.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := e.start(t)
+	sid := c.newSession(e.cwd)
+	c.prompt(sid, "fake:echo hello")
+	resume := func(picked string) (*client, string) {
+		c := e.start(t)
+		res := c.mustCall("session/resume", map[string]any{"sessionId": sid, "cwd": e.cwd, "mcpServers": []any{}, "_meta": a.SessionMeta(picked)})
+		return c, res["modes"].(map[string]any)["currentModeId"].(string)
+	}
+	for _, mode := range []string{"acceptEdits", "bypassPermissions"} {
+		c, _ := resume(mode)
+		c.mustCall("session/set_mode", map[string]any{"sessionId": sid, "modeId": mode})
+		c.prompt(sid, "fake:echo hello")
+		if _, got := resume(mode); got != mode {
+			t.Errorf("after a prompt in %s: resumed in %s", mode, got)
+		}
+	}
+	if _, got := resume(""); got != "default" {
+		t.Errorf("closed to Bypass permissions: resumed in %s", got)
+	}
+}
+
 func TestCancelTruncateAndLoad(t *testing.T) {
 	e := newEnv(t)
 	c := e.start(t)

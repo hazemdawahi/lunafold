@@ -1,8 +1,9 @@
 // Devices, enrollment, machine, settings, mode, status and health (files-api.md §12–§14).
-import type { Mode, SettingsPatch } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type Mode, type SettingsPatch } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { DAY_MS } from "../lib/clock.ts";
 import { DEVICE_NAME, bodyOf, forbid, invalid, isAdmin, isDevice, isWeb, notFound, optBool, optStr, queryInt, reply, requireStepUp, route, str, type Req, type Route } from "./http.ts";
+import { asksFirst, modeAllowed, yesCovers } from "./owner-yes.ts";
 import { mintEnrollmentCode, takeCode } from "./routes-auth.ts";
 import { onDeviceRevoked } from "./sessions/device.ts";
 import { parseSettingsPatch } from "./settings.ts";
@@ -184,12 +185,20 @@ function confirmHistoryLoss(req: Req, patch: SettingsPatch): void {
 }
 
 function patchSettings(req: Req) {
-  requireStepUp(req);
   // bodyOf: malformed JSON or a wrong Content-Type is refused (400/415) instead of being read as an empty patch.
   const patch = parseSettingsPatch(bodyOf(req));
+  const fields = Object.keys(patch);
+  // D-377: the mode the New session form starts on needs no passkey by itself and is no news while the agent asks first
+  // in it, or the owner's yes stands. Another one is where his later sessions would start, also after the page that set
+  // it is signed out: it asks what a laptop asks for the mode (auth.md §4.4).
+  const formOnly = fields.join() === "newSessionModes";
+  const modes = Object.entries(patch.newSessionModes ?? {});
+  if (!formOnly) requireStepUp(req);
+  for (const [agent, mode] of modes) if (!modeAllowed(req.app, agent, mode)) throw invalid("newSessionModes", "not_allowed");
+  if (formOnly && !modes.every(([agent, mode]) => asksFirst(mode) || yesCovers(req.app, agent))) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
   confirmHistoryLoss(req, patch);
   const settings = req.app.updateSettings(patch, req.at);
-  req.app.warnings.security("settings_changed", { fields: Object.keys(patch) }, req.at);
+  if (!formOnly) req.app.warnings.security("settings_changed", { fields }, req.at);
   return reply(200, settings);
 }
 

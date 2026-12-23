@@ -87,7 +87,7 @@
     "TurnState": { "enum": ["idle", "mid_turn", "awaiting_permission", "unknown"] },
     "ContinuationReason": { "enum": ["sleep", "lease_expired", "mode_change", "bring_back", "return_to_laptop", "self_fence", "resize", "shutdown", "owner", "agent_restarted", "input_timeout", "none"] },
     "TurnEndReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error", "interrupted", "handoff", "lease_lost", "unknown"] },
-    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode"] },
+    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes"] },
     "Topic": { "type": "string", "pattern": "^(sessions|status|files:(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31}))$" },
     "SeqMap": {
       "type": "object",
@@ -349,8 +349,8 @@
       "unevaluatedProperties": false
     },
     "TrustGroup": {
-      "description": "agents.md §3.9: hooks (a hook handler, named by its event), mcp (a .mcp.json server), helpers (a helper command such as apiKeyHelper), env (an env key, never its value), skills (a skill or command with hooks or allowed-tools), agents (a subagent with hooks, mcpServers or a permissionMode that does not ask), plugins, approvals (an allow rule named by its tool, an additional folder, a sandbox that skips questions, or autoMemoryDirectory), more (the items past trustItemsMax, named by their count)",
-      "enum": ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "more"]
+      "description": "agents.md §3.9: hooks (a hook handler, named by its event), mcp (a .mcp.json server), helpers (a helper command such as apiKeyHelper), env (an env key, never its value), skills (a skill or command with hooks or allowed-tools), agents (a subagent with hooks, mcpServers or a permissionMode that does not ask), plugins, approvals (an allow rule named by its tool, an additional folder, a sandbox that skips questions, or autoMemoryDirectory), instructions (a file such as CLAUDE.md, which the second model of Auto mode reads as the owner's word; only for a session picked for that mode), more (the items past trustItemsMax, named by their count)",
+      "enum": ["hooks", "mcp", "helpers", "env", "skills", "agents", "plugins", "approvals", "instructions", "more"]
     },
     "TrustItem": {
       "type": "object",
@@ -472,7 +472,8 @@
         "spaces": { "type": "array", "items": { "$ref": "files-api.json#/$defs/Space" } },
         "leases": { "type": "array", "items": { "$ref": "#/$defs/Lease" } },
         "heads": { "$ref": "#/$defs/SeqMap" },
-        "laptopPaths": { "anyOf": [ { "$ref": "#/$defs/PathProfile" }, { "type": "null" } ] }
+        "laptopPaths": { "anyOf": [ { "$ref": "#/$defs/PathProfile" }, { "type": "null" } ] },
+        "owner": { "$ref": "auth.json#/$defs/OwnerProof", "description": "absent from an older router: the device keeps what it holds (auth.md §4.5)" }
       },
       "unevaluatedProperties": false
     },
@@ -504,7 +505,12 @@
     },
     "SettingsChangedMsg": {
       "$ref": "#/$defs/Envelope", "required": ["settings", "caps"],
-      "properties": { "type": { "const": "settings.changed" }, "id": false, "settings": { "$ref": "config.json#/$defs/Settings" }, "caps": { "$ref": "config.json#/$defs/Caps" } },
+      "properties": {
+        "type": { "const": "settings.changed" }, "id": false,
+        "settings": { "$ref": "config.json#/$defs/Settings" },
+        "caps": { "$ref": "config.json#/$defs/Caps" },
+        "owner": { "$ref": "auth.json#/$defs/OwnerProof", "description": "as in welcome" }
+      },
       "unevaluatedProperties": false
     },
     "SyncHeadMsg": {
@@ -531,7 +537,8 @@
         "resumeFrom": { "anyOf": [ { "$ref": "#/$defs/ResumeFrom" }, { "type": "null" } ] },
         "continuation": { "anyOf": [ { "$ref": "#/$defs/Continuation" }, { "type": "null" } ] },
         "session": { "$ref": "#/$defs/SessionSummary" },
-        "trust": { "$ref": "#/$defs/TrustGrant", "description": "absent when the router holds no record for the device (agents.md §3.9)" }
+        "trust": { "$ref": "#/$defs/TrustGrant", "description": "absent when the router holds no record for the device (agents.md §3.9)" },
+        "pickedModeId": { "$ref": "config.json#/$defs/AgentModeId", "description": "the owner's pick for this session among OWNER_YES_MODES; absent for every other mode (modes.md §6.1)" }
       },
       "unevaluatedProperties": false
     },

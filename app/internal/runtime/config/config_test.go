@@ -78,6 +78,37 @@ func TestRemoteModesDropTheModesThatDoNotAskAndKeepTheDefault(t *testing.T) {
 	}
 }
 
+// config.md §1, D-374: with no list of its own a laptop takes both modes of the owner's yes, with one only those it names,
+// so a list without them keeps them off this laptop; an empty list survives a change of the file.
+func TestOwnerModesFollowTheLaptopsOwnList(t *testing.T) {
+	for _, c := range []struct{ list, want []string }{
+		{nil, []string{"auto", "bypassPermissions"}},
+		{[]string{}, nil},
+		{[]string{"default", "acceptEdits", "plan"}, nil},
+		{[]string{"bypassPermissions", "plan", "dontAsk"}, []string{"bypassPermissions"}},
+		{[]string{"bypassPermissions", "auto"}, []string{"auto", "bypassPermissions"}},
+	} {
+		cfg := validConfig()
+		cfg.RemoteSessionModes = c.list
+		if got := OwnerModes(cfg); !slices.Equal(got, c.want) {
+			t.Errorf("OwnerModes(%v) = %v, want %v", c.list, got, c.want)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	raw, _ := json.Marshal(validConfig())
+	raw = append(raw[:len(raw)-1], `,"remoteSessionModes":[]}`...)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Update(path, func(c *contract.LaptopConfig) error { c.Plan = contract.PlanPaid; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := Load(path)
+	if err != nil || len(OwnerModes(got)) != 0 {
+		t.Fatalf("the empty list was lost: %v %v", got.RemoteSessionModes, err)
+	}
+}
+
 func TestValidateRules(t *testing.T) {
 	cases := map[string]func(c *contract.LaptopConfig){
 		"version":         func(c *contract.LaptopConfig) { c.Version = 2 },

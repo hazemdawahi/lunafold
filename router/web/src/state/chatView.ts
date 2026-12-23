@@ -27,7 +27,8 @@ export type ToolState = Record<string, unknown>;
 export type ViewBlock =
   | { kind: "user"; key: string; ts: number; blocks: AcpContentBlock[]; source: "viewer" | "terminal" | "continuation" | "transcript"; truncated: boolean }
   | { kind: "assistant"; key: string; ts: number; messageId: string; parts: Part[]; live: boolean; truncated: boolean }
-  | { kind: "tool"; key: string; ts: number; toolCallId: string; call: ToolState | null; result: ToolState | null; live: ToolState | null; truncated: boolean }
+  /** `stopped`: the reply was cut during the call, so it neither failed nor goes on. */
+  | { kind: "tool"; key: string; ts: number; toolCallId: string; call: ToolState | null; result: ToolState | null; live: ToolState | null; truncated: boolean; stopped?: boolean }
   | { kind: "plan"; key: string; ts: number; entries: PlanEntry[]; live: boolean }
   | { kind: "permission"; key: string; ts: number; requested: PermissionRequestedData; resolved: PermissionResolvedData | null }
   | { kind: "elicitation"; key: string; ts: number; requested: ElicitationRequestedData; resolved: ElicitationResolvedData | null }
@@ -82,12 +83,14 @@ function isInterruptNotice(e: CanonicalEvent): boolean {
  * the cancel (R2), then sends the turn's remaining transcript records (R4), the agent's interrupt marker last; the
  * router's `handoff` event follows at the next grant, after the release (R6). The cut turn's end shows once, after its
  * last record (before the next `handoff` or `turn.started`), and the interrupt marker of the cut is not shown: the
- * `handoff` event is the move's one marker. Returns the turn ends to show before each item index (`items.length`: at
- * the end) and the event keys not shown in place.
+ * `handoff` event is the move's one marker. A cut reply that goes on on the same device did not move, as when the owner
+ * picked a mode (modes.md §6.1): neither its end nor that `handoff` is shown. Returns the turn ends to show before each
+ * item index (`items.length`: at the end), the event keys not shown in place, and the tool calls that were cut.
  */
-function moveCuts(items: RenderItem[]): { endsBefore: Map<number, TurnEndBlock[]>; hidden: Set<string> } {
+function moveCuts(items: RenderItem[]): { endsBefore: Map<number, TurnEndBlock[]>; hidden: Set<string>; stopped: Set<string> } {
   const endsBefore = new Map<number, TurnEndBlock[]>();
   const hidden = new Set<string>();
+  const stopped = new Set<string>();
   const starts = new Map<string, number>();
   let lastMove = -1;
   items.forEach(({ event: e }, i) => {
@@ -96,18 +99,34 @@ function moveCuts(items: RenderItem[]): { endsBefore: Map<number, TurnEndBlock[]
     if (e.type !== "turn.ended" || e.data.stopReason !== "handoff") return;
     let to = i + 1;
     while (to < items.length && items[to]!.event.type !== "handoff" && items[to]!.event.type !== "turn.started") to++;
+    const from = starts.get(e.data.turnId) ?? lastMove + 1;
     // The cut wrote the newest interrupt marker of its turn; an earlier one is another turn's (the tailer lags).
-    for (let k = to - 1; k >= (starts.get(e.data.turnId) ?? lastMove + 1); k--) {
+    for (let k = to - 1; k >= from; k--) {
       const r = items[k]!.event;
       if (isInterruptNotice(r)) {
         hidden.add(r.eventKey);
         break;
       }
     }
+    // The agent was in the tool calls after its last words and its last call that ended well.
+    for (let k = to - 1; k >= from; k--) {
+      const u = updateOf(items[k]!.event);
+      if (u?.sessionUpdate === "agent_message_chunk" || u?.sessionUpdate === "agent_thought_chunk" || u?.status === "completed") break;
+      if (typeof u?.toolCallId === "string") stopped.add(u.toolCallId);
+    }
     hidden.add(e.eventKey);
+    const next = items[to]?.event;
+    if (next?.type === "handoff" && next.data.from?.deviceId === next.data.to.deviceId) {
+      hidden.add(next.eventKey);
+      return;
+    }
     endsBefore.set(to, [...(endsBefore.get(to) ?? []), { kind: "turn_end", key: e.eventKey, ts: e.ts, data: e.data }]);
   });
-  return { endsBefore, hidden };
+  return { endsBefore, hidden, stopped };
+}
+
+function updateOf(e: CanonicalEvent): Record<string, unknown> | null {
+  return e.type === "acp.update" ? (e.data.update as Record<string, unknown>) : null;
 }
 
 export function buildChat(items: RenderItem[], live: LiveState | null): ViewBlock[] {
@@ -116,7 +135,7 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
   const perms = new Map<string, Extract<ViewBlock, { kind: "permission" }>>();
   const elics = new Map<string, Extract<ViewBlock, { kind: "elicitation" }>>();
   const compactions = new Map<string, Extract<ViewBlock, { kind: "compaction" }>>();
-  const { endsBefore, hidden } = moveCuts(items);
+  const { endsBefore, hidden, stopped } = moveCuts(items);
 
   // Prompts shown from `turn.started` hide the tailer's copy of the same prompt: matched by promptId, or, for a
   // continuation prompt (it has none), by its text, once.
@@ -133,7 +152,7 @@ export function buildChat(items: RenderItem[], live: LiveState | null): ViewBloc
   const toolBlock = (id: string, ts: number, key: string) => {
     let b = tools.get(id);
     if (!b) {
-      b = { kind: "tool", key, ts, toolCallId: id, call: null, result: null, live: null, truncated: false };
+      b = { kind: "tool", key, ts, toolCallId: id, call: null, result: null, live: null, truncated: false, ...(stopped.has(id) ? { stopped: true } : {}) };
       tools.set(id, b);
       out.push(b);
     }

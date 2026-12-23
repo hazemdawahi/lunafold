@@ -1,16 +1,18 @@
 import { useRef, useState, type Ref } from "react";
-import type { PathMode, Settings } from "../../contract.ts";
+import { D, type PathMode, type Settings } from "../../contract.ts";
 import { isApiError } from "../../api/errors.ts";
-import { statusApi } from "../../api/routes.ts";
-import { withStepUp } from "../../auth/stepUp.ts";
+import { authApi, statusApi } from "../../api/routes.ts";
+import { withOwnerYes, withStepUp } from "../../auth/stepUp.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
-import { toast } from "../../state/app.ts";
+import { AGENT_MODES, startMode } from "../../state/agentMode.ts";
+import { app, refreshStatus, saveStartMode, toast } from "../../state/app.ts";
 import { allowedText, draftFrom, NUMBER_FIELDS, patchFrom, SETTING_GROUPS, shownValue, type DraftKey, type NumberField, type SettingsDraft } from "../../state/settings.ts";
-import { ActionButton, Button, Field, Input, Select, useAsync } from "../kit.tsx";
+import { useStore } from "../../state/store.ts";
+import { ActionButton, Button, Field, Input, reportError, Select, useAsync } from "../kit.tsx";
 import { NotificationSettings } from "../notifications/Notifications.tsx";
 import { HistoryLossDialog, historyLossOf, type HistoryAnswer, type HistoryLoss } from "./historyLoss.tsx";
 import { MoreFrame } from "./MoreFrame.tsx";
-import { Failed, Loading, Panel } from "./page.tsx";
+import { Failed, Loading, Panel, SMALL } from "./page.tsx";
 
 // Deployment settings (config.md §6, files-api.md §14). Only the web page changes them, after a step-up (auth.md §4.4).
 // A lower "Keep file history" is saved only once the owner has seen what it deletes (historyLoss.tsx, D-334).
@@ -54,6 +56,69 @@ function NumberInput({ field, value, error, onInput, inputRef }: { field: Number
         </span>
       </div>
     </Field>
+  );
+}
+
+/**
+ * The permission mode new sessions start in, saved at once and alone; one that approves by itself asks for the step-up
+ * that a laptop asks for it, unless the owner's yes stands (D-377). While his yes to Auto mode and Bypass permissions
+ * stands, one tap takes it back on every machine (auth.md §4.5, D-373). A machine that refused it is named: there it is
+ * not on.
+ */
+function StartModePanel({ settings }: { settings: Settings }) {
+  const saved = startMode(useStore(app, (s) => s.status?.settings) ?? settings);
+  const yes = useStore(app, (s) => s.status?.ownerYes);
+  const devices = useStore(app, (s) => s.status?.devices);
+  const refused = (yes?.refusedBy ?? []).flatMap((id) => devices?.find((d) => d.deviceId === id)?.name ?? []);
+  const [picked, setPicked] = useState<string | null>(null);
+  const select = useRef<HTMLSelectElement>(null);
+  const mode = picked ?? saved;
+  const pick = async (next: string) => {
+    setPicked(next);
+    const save = () => withStepUp(() => saveStartMode(next), { reason: "Start new sessions in this mode", maxAgeMs: D.stepUpApproveMaxAgeMs, precheck: false });
+    try {
+      await withOwnerYes(next, save, false);
+    } catch (e) {
+      reportError(e);
+    } finally {
+      setPicked(null);
+    }
+  };
+  const turnOff = async () => {
+    await authApi.endOwnerYes();
+    // The router's answer has the default too, which goes back to Ask me when it was one of the two.
+    await refreshStatus();
+    select.current?.focus();
+    toast("Auto mode and Bypass permissions are off. Sessions in them ask you again.", "success");
+  };
+  return (
+    <Panel title="Permission mode" className="gap-4">
+      <Field label="New sessions start in" hint={AGENT_MODES.find((m) => m.id === mode)?.hint}>
+        <Select ref={select} value={mode} onChange={(e) => void pick(e.currentTarget.value)}>
+          {AGENT_MODES.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {yes ? (
+        <div data-slot="owner-yes" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-t pt-3.5">
+          <p className="min-w-0 flex-1 basis-56 text-[13px] leading-5">
+            Auto mode and Bypass permissions are on {refused.length === 0 ? "for all your machines " : ""}since {new Date(yes.at).toLocaleDateString(undefined, { dateStyle: "long" })}
+            {refused.length === 0 ? null : (
+              <>
+                , but not on <RemoteText text={refused.join(", ")} />, which refused them. The session there says why
+              </>
+            )}
+            .
+          </p>
+          <ActionButton variant="outline" size="sm" className={SMALL} onClick={turnOff}>
+            Turn off
+          </ActionButton>
+        </div>
+      ) : null}
+    </Panel>
   );
 }
 
@@ -128,7 +193,10 @@ function SettingsForm({ settings, onSaved }: { settings: Settings; onSaved(s: Se
     <>
       {/* One column on a phone. Where there is room, two: the last group, the longest, starts the second. */}
       <div data-slot="settings-groups" className="grid items-start gap-4 @2xl/pane:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-4">{SETTING_GROUPS.slice(0, -1).map(group)}</div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <StartModePanel settings={settings} />
+          {SETTING_GROUPS.slice(0, -1).map(group)}
+        </div>
         <div className="flex min-w-0 flex-col gap-4">
           {SETTING_GROUPS.slice(-1).map(group)}
           <Panel title="Cloud machine" className="gap-4">

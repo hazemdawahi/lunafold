@@ -245,6 +245,7 @@ describe("scope matrix (auth.md §12)", () => {
     ["POST", "/v1/sessions/ses_x/bring-back", ["laptop", "web", "admin"]],
     ["GET", "/v1/passkeys", OWNER],
     ["DELETE", "/v1/passkeys/pk_x", ["web"]],
+    ["DELETE", "/v1/owner-yes", OWNER],
     ["GET", "/v1/web-sessions", OWNER],
     ["GET", "/v1/app-passwords", OWNER],
     ["POST", "/v1/admin-token-requests", ["laptop"]],

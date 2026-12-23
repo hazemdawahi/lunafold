@@ -15,13 +15,16 @@ import (
 // Folder trust at the device (agents.md §3.9, D-344 to D-346, D-348): the device lists what a session folder's own files
 // can run, on its own disk, and starts an agent there only when that list is trusted.
 
-// folderTrust lists the session folder cwd of a space on this device.
-func (e *Engine) folderTrust(ctx context.Context, spaceID, cwd string) (contract.FolderTrust, error) {
-	root, ok := e.spaceRoot(spaceID)
+// folderTrust lists the session's folder on this device, for the owner's pick of the session.
+func (s *session) folderTrust(ctx context.Context) (contract.FolderTrust, error) {
+	root, ok := s.e.spaceRoot(s.spaceID)
 	if !ok {
-		root = cwd
+		root = s.cwdAbs
 	}
-	return e.d.Adapter.FolderTrust(ctx, root, cwd)
+	s.mu.Lock()
+	picked := s.picked
+	s.mu.Unlock()
+	return s.e.d.Adapter.FolderTrust(ctx, root, s.cwdAbs, picked)
 }
 
 // trustStarts decides whether an agent may start in a folder that lists ft: where the agent's own trust counts, or when
@@ -65,7 +68,7 @@ const trustRequiredText = "The folder's own files can run commands that you have
 // is the news itself, so a session says the same thing once.
 func (s *session) noteTrust(ctx context.Context) {
 	e := s.e
-	ft, err := e.folderTrust(ctx, s.spaceID, s.cwdAbs)
+	ft, err := s.folderTrust(ctx)
 	if err != nil {
 		e.log.Warn("folder trust not read", "sessionId", s.id, "code", string(contract.CodeOf(err)))
 		return
@@ -113,7 +116,7 @@ func (e *Engine) ownRulesLocked() []string {
 // rules are the allow rules and folders that the session folder's files hold now, by digest; nil where nothing there is
 // ever asked about, or it cannot be read.
 func (s *session) rules(ctx context.Context) map[string]bool {
-	ft, err := s.e.folderTrust(ctx, s.spaceID, s.cwdAbs)
+	ft, err := s.folderTrust(ctx)
 	if err != nil || ft.AgentTrusted && s.e.d.Role == contract.DeviceLaptop {
 		return nil
 	}
@@ -188,7 +191,7 @@ func (e *Engine) readLists(ctx context.Context, regs []contract.SessionRegistrat
 			continue
 		}
 		lists[k] = nil
-		if ft, err := e.d.Adapter.FolderTrust(ctx, root, cwdAbs(root, k.cwd)); err == nil && ft.AgentTrusted {
+		if ft, err := e.d.Adapter.FolderTrust(ctx, root, cwdAbs(root, k.cwd), ""); err == nil && ft.AgentTrusted {
 			lists[k] = &ft
 		}
 	}

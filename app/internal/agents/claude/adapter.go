@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -79,6 +80,8 @@ type Adapter struct {
 	projectsStamp string
 	// auth is the last check of claude's sign-in that got an answer, authRun the one that runs now (AuthStatus).
 	auth, authRun *authCheck
+	// terminalModes is the permission mode that a terminal's own hooks named last here, by session (TUIResumeArgv).
+	terminalModes map[string]string
 }
 
 var (
@@ -261,8 +264,20 @@ func (a *Adapter) ContinuationEnv() []string {
 var sessionMeta = json.RawMessage(`{"claudeCode":{"options":{"allowDangerouslySkipPermissions":false,` +
 	`"settings":{"disableAutoMode":"disable","permissions":{"disableBypassPermissionsMode":"disable"}}}}}`)
 
+// pickedMeta opens the agent for the mode the owner picked, and for no more (D-375): Auto mode leaves Bypass permissions
+// off; Bypass permissions has Auto on too.
+var pickedMeta = map[string]json.RawMessage{
+	"auto":              json.RawMessage(`{"claudeCode":{"options":{"allowDangerouslySkipPermissions":false,"settings":{"permissions":{"disableBypassPermissionsMode":"disable"}}}}}`),
+	"bypassPermissions": json.RawMessage(`{"claudeCode":{"options":{"allowDangerouslySkipPermissions":true}}}`),
+}
+
 // SessionMeta is the `_meta` of session/new and session/resume (agents.md §2.4).
-func (a *Adapter) SessionMeta() json.RawMessage { return sessionMeta }
+func (a *Adapter) SessionMeta(picked string) json.RawMessage {
+	if m, ok := pickedMeta[picked]; ok {
+		return m
+	}
+	return sessionMeta
+}
 
 // SessionMode is the permission mode on the transcript's last prompt: each prompt records its own.
 func (a *Adapter) SessionMode(ctx context.Context, sessionID string) string {
@@ -273,14 +288,37 @@ func (a *Adapter) SessionMode(ctx context.Context, sessionID string) string {
 	return m.Mode
 }
 
-// TUIResumeArgv is ["claude", "-r", id] plus the prompt when given. Claude resumes in the mode of the last prompt: a
-// session that ran in Auto in a terminal and went on in Accept edits on a server (D-343) gets Auto back there.
-func (a *Adapter) TUIResumeArgv(sessionID, prompt string) []string {
-	argv := []string{"claude"}
-	if m, err := a.Meta(context.Background(), sessionID); err == nil && m.TerminalMode == "auto" && m.Mode == contract.AcceptEditsMode {
-		argv = append(argv, "--permission-mode", "auto")
+// terminalResumeModes are the modes a terminal gets back by itself when it was in one (TUIResumeArgv). Never Bypass
+// permissions: nobody is at the keyboard for that start.
+var terminalResumeModes = []string{contract.DefaultSessionMode, contract.AcceptEditsMode, "auto", "dontAsk"}
+
+// sawTerminalMode keeps the permission mode that a hook of a terminal's Claude named for the session. It is kept in
+// memory only: after a restart of this program a terminal comes back in the mode that asks.
+func (a *Adapter) sawTerminalMode(sessionID, mode string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.terminalModes == nil {
+		a.terminalModes = map[string]string{}
 	}
-	argv = append(argv, "-r", sessionID)
+	a.terminalModes[sessionID] = mode
+}
+
+// TUIResumeArgv is ["claude", "--permission-mode", mode, "-r", id] plus the prompt when given. Nobody types this command,
+// and without a mode Claude resumes in the one on the transcript's last prompt, which the router can write. So it names
+// the mode: the one this device's own hooks saw in a terminal last, so that a session that ran in Auto there and went on
+// in Accept edits on a server gets Auto back (D-343), else the mode that asks. The transcript can only narrow it: a
+// reply that was cut in Plan or in the mode that asks goes on in that mode.
+func (a *Adapter) TUIResumeArgv(sessionID, prompt string) []string {
+	a.mu.Lock()
+	mode := a.terminalModes[sessionID]
+	a.mu.Unlock()
+	if !slices.Contains(terminalResumeModes, mode) {
+		mode = contract.DefaultSessionMode
+	}
+	if last := a.SessionMode(context.Background(), sessionID); last == "plan" || last == contract.DefaultSessionMode {
+		mode = last
+	}
+	argv := []string{"claude", "--permission-mode", mode, "-r", sessionID}
 	if prompt != "" {
 		argv = append(argv, prompt)
 	}

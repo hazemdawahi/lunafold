@@ -49,7 +49,9 @@ describe.skipIf(gate.binaries === null)("stay in the cloud: the wake moves nothi
     const wrapperLog = join(s.logsDir, "wrapper.log");
     const logText = () => (existsSync(wrapperLog) ? readFileSync(wrapperLog, "utf8") : "");
     const count = (text: string) => logText().split(text).length - 1;
-    const tuiStarts = (id: string) => stubs.calls().filter((c) => c.tool === "claude" && (c.args === `--resume ${id}` || c.args === `-r ${id}`));
+    /** The terminal's `claude`, started again by its wrapper: nobody types it, so it names the mode (agents.md §2.4). */
+    const again = (id: string) => `--permission-mode default -r ${id}`;
+    const tuiStarts = (id: string) => stubs.calls().filter((c) => c.tool === "claude" && (c.args === `--resume ${id}` || c.args === again(id)));
     const returningLines = () => (logText().match(/Lunafold: this session continued on [^\r\n]+; continuing here with its work\./g) ?? []).length;
     const staleShown = () => logText().includes("so this copy is out of date");
     const lease = (ss: Record<string, unknown>) => ss.lease as { holderDeviceId?: string; status?: string } | null;
@@ -163,7 +165,7 @@ describe.skipIf(gate.binaries === null)("stay in the cloud: the wake moves nothi
         });
         expect([ended.deviceId, ended.data.stopReason, Number(ended.epoch)], "the reply was not cut").toEqual([machineId, "end_turn", reply.epoch]);
         await waitFor("the wrapper restarted claude -r <id>", () => (tuiStarts(sessionId).length > 1 ? true : undefined), { timeoutMs: HANDOFF_MS });
-        expect(tuiStarts(sessionId).map((c) => c.args)).toEqual([`--resume ${sessionId}`, `-r ${sessionId}`]);
+        expect(tuiStarts(sessionId).map((c) => c.args)).toEqual([`--resume ${sessionId}`, again(sessionId)]);
         expect(wrapper.running, "the same wrapper (terminal) is still running").toBe(true);
         await waitFor("the laptop holds the session as tui again", async (seen) => (count(TUI_READY) === 2 && (await heldInTerminal(sessionId, seen)) ? true : undefined), {
           timeoutMs: 30_000,
@@ -211,7 +213,7 @@ describe.skipIf(gate.binaries === null)("stay in the cloud: the wake moves nothi
       await step("the cloud machine stops by itself; the stay ends and the session comes back into the same terminal by itself", "D-129 D2 d (modes.md §4.1, §8): accepted idle exit, returnToTerminal (handoff.md §5)", async () => {
         // The machine releases the idle session after leaseIdleReleaseMs (30 s), then exits IDLE_EXIT_S later.
         await waitFor("the wrapper restarted claude -r <id>", () => (tuiStarts(sessionId).length > 2 ? true : undefined), { timeoutMs: HANDOFF_MS + 60_000 });
-        expect(tuiStarts(sessionId).map((c) => c.args)).toEqual([`--resume ${sessionId}`, `-r ${sessionId}`, `-r ${sessionId}`]);
+        expect(tuiStarts(sessionId).map((c) => c.args)).toEqual([`--resume ${sessionId}`, again(sessionId), again(sessionId)]);
         expect(wrapper.running, "the same wrapper (terminal) is still running").toBe(true);
         await waitFor("the laptop holds the session as tui again", async (seen) => (count(TUI_READY) === 3 && (await heldInTerminal(sessionId, seen)) ? true : undefined), {
           timeoutMs: 30_000,

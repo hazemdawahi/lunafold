@@ -74,6 +74,7 @@ flowchart LR
 | Device ↔ router | device token `lfd_…` (Keychain on a Mac; `~/.lunafold/secrets/device-token`, 0600, on a Linux computer, D-189; Fly secret or `/data/state/device-token` on the machine) | TLS only; the DO stores hashes; revocation closes the socket with `4401` (auth.md §4, §11) |
 | CLI, setup ↔ router | admin token `lfa_…`, minted per command through the device-authorization flow, valid `adminTokenTtlMs`, never written to disk or Keychain | HTTP only, never WebSockets; no space-file access; step-up routes refuse it (auth.md §4, §12) |
 | Browser ↔ router | passkey sign-in → cookie `__Host-lf_session` | Origin check and `Lunafold-Request: 1` on non-GET; CSP; user content only as an attachment or sandboxed inline (auth.md §8–§9) |
+| Owner ↔ device | one passkey signature, the owner's yes, checked with a public key the device kept at its first contact | the one word of the owner that a device does not take from the router: it opens Auto mode and Bypass permissions (auth.md §4.5). Every other passkey check is the router's |
 | WebDAV app ↔ router | app password `lfp-…` (HTTP Basic) | per-space scope, optional read-only, revocable, failures rate-limited (auth.md §7, §10) |
 | Router ↔ bucket | R2 binding (or S3 keys as Worker secrets) | devices and browsers never get bucket credentials; every byte passes the Worker |
 | Router ↔ Fly | app-scoped deploy token `FLY_API_TOKEN` with expiry `flyTokenExpiryHours` (attenuation SHOULD, machine.md §3.1) | status, start, stop, resize only; setup's org token is never stored (machine.md §3.1) |
@@ -366,6 +367,7 @@ Property tests: `DetokenizeFile(TokenizeFile(x)) == x` on one device; the state.
 | `FilesService` (incl. `locks.tombstone`) | `contracts/ts/src/files-service.ts` | B1 | B3 (tests against the in-memory fake) | webdav.md §12 |
 | `MachineProvider`, `MachineProviderSetup`, `CreateProvider`, `FakeMachineProvider`, `MACHINE_IMAGE_REF`, `sameImage` | `contracts/ts/src/machine-provider.ts` | C1 (`providers/`) | B1 (`createProvider`), C2 (`createFlyProvider`; setup members) | machine.md §2, §3.3 |
 | `PATH_RULES`, `isNeverSynced`, `isProtected` | `contracts/ts/src/index.ts` (Go: `contract.IsNeverSynced`, `contract.IsProtected`; both checked against `examples/state/PathRules.json`) | — | A1, B1, B3 | state.md §10.3–§10.4 |
+| `ownerYesStatement`, `OWNER_YES_MODES`, `SESSION_MODE_NAMES` | `contracts/ts/src/index.ts` (Go: `contract.OwnerYesStatement.Text`, `ParseOwnerYesStatement`, `OwnerYesModes`, `SessionModeName`; the statement is checked against `examples/auth/OwnerProof.json`) | shared code | B1 (writes the statement), A3 (checks it), B2 (names) | auth.md §4.5, modes.md §6.1 |
 
 ### 5.10 Other Go seams
 

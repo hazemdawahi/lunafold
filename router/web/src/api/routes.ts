@@ -29,6 +29,7 @@ import type {
   HistoryPage,
   Lock,
   LocksResponse,
+  LoginOptionsRequest,
   LoginOptionsResponse,
   MachineSizesResponse,
   MachineStatus,
@@ -78,9 +79,11 @@ export const authApi = {
   registerOptions: (setupCode?: string) =>
     http.post<RegisterOptionsResponse>("/v1/auth/register/options", setupCode ? { setupCode } : {}),
   registerVerify: (req: RegisterVerifyRequest) => http.post<RegisterVerifyResponse>("/v1/auth/register/verify", req),
-  loginOptions: (stepUp: boolean) => http.post<LoginOptionsResponse>("/v1/auth/login/options", stepUp ? { stepUp: true } : {}),
+  loginOptions: (req: LoginOptionsRequest) => http.post<LoginOptionsResponse>("/v1/auth/login/options", req),
   loginVerify: (ceremonyId: string, response: AuthenticationResponseJSON) =>
     http.post<WebSessionResponse>("/v1/auth/login/verify", { ceremonyId, response }),
+  /** Takes the owner's yes back on every device; no step-up, since it grants nothing (auth.md §4.5). */
+  endOwnerYes: () => http.del<void>("/v1/owner-yes"),
   logout: () => http.post<void>("/v1/auth/logout", {}),
   passkeys: () => http.get<PasskeysResponse>("/v1/passkeys"),
   renamePasskey: (id: string, name: string) => http.patch<Passkey>(`/v1/passkeys/${seg(id)}`, { name }),

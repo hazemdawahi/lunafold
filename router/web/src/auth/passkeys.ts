@@ -4,7 +4,7 @@ import {
   type PublicKeyCredentialCreationOptionsJSON as SwaCreation,
   type PublicKeyCredentialRequestOptionsJSON as SwaRequest,
 } from "@simplewebauthn/browser";
-import { D, type AuthenticationResponseJSON, type LoginOptionsResponse, type MeResponse, type RegisterOptionsResponse, type RegisterVerifyResponse, type RegistrationResponseJSON } from "../contract.ts";
+import { D, type AuthenticationResponseJSON, type LoginOptionsResponse, type MeResponse, type OwnerYesStatement, type RegisterOptionsResponse, type RegisterVerifyResponse, type RegistrationResponseJSON } from "../contract.ts";
 import { authApi } from "../api/routes.ts";
 
 // Passkey ceremonies (auth.md §2, §3, §4.4). Options are fetched before the tap when possible, because Safari
@@ -39,9 +39,13 @@ interface Prepared<T> {
 class Prefetch<T> {
   private p: Promise<Prepared<T>> | null = null;
   constructor(private readonly load: () => Promise<T>) {}
-  warm(): void {
+  /** Loads ahead of the tap. Resolves with what it got, or with null when that failed: the tap then loads again. */
+  warm(): Promise<T | null> {
     this.p = this.load().then((value) => ({ value, at: Date.now() }));
-    this.p.catch(() => (this.p = null));
+    return this.p.then(
+      (got) => got.value,
+      () => (this.p = null),
+    );
   }
   /** Single use: a ceremony id is consumed by its verify call. */
   async take(): Promise<T> {
@@ -68,21 +72,55 @@ export function guessPasskeyName(ua: string = navigator.userAgent): string {
   return "Passkey";
 }
 
+/**
+ * What this device calls its own unlock: the screens name that, never the passkey behind it. Safari on an iPad says it
+ * is a Mac; no Mac has a touch screen.
+ */
+export function unlockName(ua: string = navigator.userAgent, touch: boolean = navigator.maxTouchPoints > 1): string {
+  if (/iPhone/.test(ua)) return "Face ID";
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && touch)) return "Face ID or Touch ID";
+  if (/Macintosh/.test(ua)) return "Touch ID";
+  if (/Windows/.test(ua)) return "Windows Hello";
+  if (/Android/.test(ua)) return "your fingerprint or face";
+  return "your face, fingerprint or screen lock";
+}
+
+/** Runs the assertion and has the router check it; returns when the web session last stepped up. */
+async function assertion(opts: LoginOptionsResponse): Promise<number | null> {
+  let response: AuthenticationResponseJSON;
+  try {
+    response = (await startAuthentication({ optionsJSON: opts.optionsJSON as unknown as SwaRequest })) as unknown as AuthenticationResponseJSON;
+  } catch (e) {
+    throw passkeyError(e);
+  }
+  const res = await authApi.loginVerify(opts.ceremonyId, response);
+  return res.webSession.stepUpAt ?? null;
+}
+
 export function createSignIn(stepUp: boolean) {
-  const pre = new Prefetch<LoginOptionsResponse>(() => authApi.loginOptions(stepUp));
+  const pre = new Prefetch<LoginOptionsResponse>(() => authApi.loginOptions(stepUp ? { stepUp: true } : {}));
+  return {
+    warm: () => void pre.warm(),
+    /** Runs the assertion; returns the verified web session. */
+    run: async (): Promise<{ stepUpAt: number | null }> => ({ stepUpAt: await assertion(await pre.take()) }),
+  };
+}
+
+/**
+ * The owner's yes to Auto mode and Bypass permissions (auth.md §4.5): a step-up whose passkey signs the text the router
+ * answers with. An answer without that text, from an older router, would be a step-up only, so here it is an error.
+ */
+export function createOwnerYes() {
+  const pre = new Prefetch(async () => {
+    const opts = await authApi.loginOptions({ stepUp: true, ownerYes: true });
+    if (!opts.statement) throw new Error("Your hub is older than this page. Update Lunafold, then try again.");
+    return { opts, statement: JSON.parse(opts.statement) as OwnerYesStatement };
+  });
   return {
     warm: () => pre.warm(),
-    /** Runs the assertion; returns the verified web session. */
-    async run(): Promise<{ stepUpAt: number | null }> {
-      const opts = await pre.take();
-      let response: AuthenticationResponseJSON;
-      try {
-        response = (await startAuthentication({ optionsJSON: opts.optionsJSON as unknown as SwaRequest })) as unknown as AuthenticationResponseJSON;
-      } catch (e) {
-        throw passkeyError(e);
-      }
-      const res = await authApi.loginVerify(opts.ceremonyId, response);
-      return { stepUpAt: res.webSession.stepUpAt ?? null };
+    async run(): Promise<{ stepUpAt: number | null; statement: OwnerYesStatement }> {
+      const { opts, statement } = await pre.take();
+      return { stepUpAt: await assertion(opts), statement };
     },
   };
 }
@@ -90,7 +128,7 @@ export function createSignIn(stepUp: boolean) {
 export function createRegistration(setupCode: string | null) {
   const pre = new Prefetch<RegisterOptionsResponse>(() => authApi.registerOptions(setupCode ?? undefined));
   return {
-    warm: () => pre.warm(),
+    warm: () => void pre.warm(),
     async run(name: string): Promise<RegisterVerifyResponse> {
       const opts = await pre.take();
       let response: RegistrationResponseJSON;

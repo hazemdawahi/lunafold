@@ -156,9 +156,10 @@ func (n *Node) onWelcome(ctx context.Context, w contract.DeviceWelcomeMsg) {
 		return
 	}
 	n.mu.Lock()
-	n.deviceID = w.DeviceID
+	n.deviceID, n.deployment = w.DeviceID, w.DeploymentID
 	n.settings, n.caps, n.hasSet = w.Settings, w.Caps, true
 	n.mu.Unlock()
+	n.applyOwner(w.DeploymentID, w.Owner)
 	n.Redactor.SetSpaces(n.cfg.Spaces())
 	n.Engine.OnWelcome(ctx, w)
 	if n.cfg.OnSettings != nil {
@@ -175,12 +176,37 @@ func (n *Node) onSettingsChanged(_ context.Context, msg contract.Message) (any, 
 	}
 	n.mu.Lock()
 	n.settings, n.caps, n.hasSet = m.Settings, m.Caps, true
+	deployment := n.deployment
 	n.mu.Unlock()
+	n.applyOwner(deployment, m.Owner)
 	if n.cfg.OnSettings != nil {
 		n.cfg.OnSettings(m.Settings, m.Caps)
 	}
 	n.Engine.OnSettings(m.Settings)
 	return nil, nil
+}
+
+// applyOwner checks the owner's passkeys and yes of a welcome or a settings.changed before the engine handles anything
+// the router sent after it (stream.md §5): a grant or a session.set_mode finds the new yes, and no session stays in
+// the modes of one that ended.
+func (n *Node) applyOwner(deployment string, p *contract.OwnerProof) {
+	if n.owner.Apply(deployment, p) {
+		n.log.Info("the owner's yes ended: the sessions leave Auto mode and Bypass permissions")
+		n.Engine.EndYes()
+	}
+}
+
+// covers and yesUnknown are engine.Deps.Covers and YesUnknown.
+func (n *Node) covers(mode string) bool {
+	return n.takesOwnerMode(mode) && n.owner.Covers(n.Adapter.Kind(), mode)
+}
+
+func (n *Node) yesUnknown(mode string) bool {
+	return n.takesOwnerMode(mode) && n.owner.Unknown()
+}
+
+func (n *Node) takesOwnerMode(mode string) bool {
+	return n.cfg.OwnerModes != nil && slices.Contains(n.cfg.OwnerModes(), mode)
 }
 
 // Settings are the deployment settings from the last welcome or settings.changed.

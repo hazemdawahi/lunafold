@@ -7,6 +7,7 @@ import type { App } from "./app.ts";
 import { sessionExpiresAt } from "./auth.ts";
 import type { StoredDevice } from "./devices.ts";
 import type { OutMsg, Screen, SocketInfo } from "./hub.ts";
+import { ownerProof } from "./owner-yes.ts";
 import {
   badMessage,
   onAck,
@@ -360,6 +361,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
       leases,
       heads,
       laptopPaths: d.kind === "machine" ? (primary?.paths ?? null) : null,
+      owner: ownerProof(app, at),
     } satisfies OutMsg;
   });
   app.hub.send(ws, welcome);

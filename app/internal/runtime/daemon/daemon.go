@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -78,6 +79,7 @@ type Daemon struct {
 	tmu   sync.Mutex
 	token string
 
+	rmu     sync.Mutex // reloadSpaces
 	cmu     sync.Mutex
 	cfgMod  time.Time
 	cfgSize int64
@@ -173,12 +175,15 @@ func (d *Daemon) build() error {
 	if announces {
 		caps = append(caps, contract.CapabilitySleepEvents)
 	}
-	caps = append(caps, contract.CapabilityAgentMode)
+	caps = append(caps, contract.CapabilityAgentMode, contract.CapabilityOwnerYes)
 	n, err := node.New(node.Config{Role: contract.DeviceLaptop, Version: o.Version, RouterURL: c.RouterURL, Components: o.Components,
 		DeviceID: c.DeviceID, Token: d.currentToken, OnUnauthorized: d.reloadToken, Secrets: []string{d.token},
 		StateDir: o.Paths.StateDir, AgentLogDir: filepath.Join(o.Paths.LogDir, "agents"), Executable: exe, ConfigDir: cfgDir,
 		Profile: d.profile(), Capabilities: caps,
-		Spaces: d.spaces, RemoteModes: config.RemoteModes(c), Overrides: overrides(c), Clock: clock, Logger: d.log,
+		Spaces:      d.spaces,
+		RemoteModes: func() []string { return config.RemoteModes(d.modes()) },
+		OwnerModes:  func() []string { return config.OwnerModes(d.modes()) },
+		Overrides:   overrides(c), Clock: clock, Logger: d.log,
 		HTTPClient: httpClient, OwnerIdle: ownerIdle, Timing: timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
@@ -299,7 +304,18 @@ func (d *Daemon) spaces() []contract.LocalSpace {
 	return out
 }
 
+// modes is config.json for remoteSessionModes, re-read as the spaces are: the laptop's own list is the one switch for the
+// web's modes that needs no router, so it counts as soon as it is written (config.md §1).
+func (d *Daemon) modes() contract.LaptopConfig {
+	d.reloadSpaces()
+	d.cmu.Lock()
+	defer d.cmu.Unlock()
+	return contract.LaptopConfig{RemoteSessionModes: d.cfg.RemoteSessionModes}
+}
+
 func (d *Daemon) reloadSpaces() {
+	d.rmu.Lock() // one reload at a time: no caller reads the old lists while another one loads the file
+	defer d.rmu.Unlock()
 	st, err := os.Stat(d.opts.Paths.ConfigFile)
 	if err != nil {
 		return
@@ -319,12 +335,17 @@ func (d *Daemon) reloadSpaces() {
 	}
 	d.checkSpaces(cfg.Spaces)
 	d.cmu.Lock()
-	d.cfg.Spaces = cfg.Spaces
+	modes := !slices.Equal(d.cfg.RemoteSessionModes, cfg.RemoteSessionModes) || (d.cfg.RemoteSessionModes == nil) != (cfg.RemoteSessionModes == nil)
+	d.cfg.Spaces, d.cfg.RemoteSessionModes = cfg.Spaces, cfg.RemoteSessionModes
 	d.cmu.Unlock()
 	if d.Node != nil {
 		d.Node.Redactor.SetSpaces(cfg.Spaces)
+		if modes {
+			// Not here: a session's lock may be held, and ending a pick takes it.
+			go d.Node.Engine.EndYes()
+		}
 	}
-	d.log.Info("config.json spaces reloaded", "spaces", len(cfg.Spaces))
+	d.log.Info("config.json spaces reloaded", "spaces", len(cfg.Spaces), "remoteSessionModes", modes)
 }
 
 // profile is this laptop's PathProfile (stream.md §5).

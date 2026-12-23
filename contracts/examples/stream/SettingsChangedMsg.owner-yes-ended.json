@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "type": "settings.changed",
+  "ts": 1797431605000,
+  "settings": {
+    "mode": "auto",
+    "pathMode": "mirror",
+    "sessionRecentDays": 14,
+    "massDeleteMinFiles": 50,
+    "massDeletePercent": 30,
+    "historyRetentionDays": 30,
+    "webdavLockTimeoutDefaultS": 600,
+    "storageBudgetBytes": 107374182400,
+    "awaitingInputMaxS": 3600,
+    "turnMaxDurationS": 14400,
+    "machineDailyRunMaxS": 43200,
+    "apiSpendDailyMaxUsd": 25,
+    "machineSize": "small",
+    "machineRegion": null
+  },
+  "caps": {
+    "plan": "free",
+    "webdavPutMaxBytes": 8388608,
+    "downloadMaxChunkReads": 900,
+    "zipMaxChunkReads": 900,
+    "blobBatchMaxCount": 256,
+    "blobMissingQueryMax": 900,
+    "workerCpuMs": 10
+  },
+  "owner": {
+    "passkeys": [
+      {
+        "passkeyId": "psk_01m7674jy84czdz9ccgj27e4q9",
+        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ytmGczuwmf7eikAZtkBZerVeTkPZDgJbtcCdA5VgP7rYXNn-HLEtnNiLbqoZQf36sBnbi8cu4450oPErzgT3g"
+      }
+    ],
+    "yes": null,
+    "endedAt": 1797431405000
+  }
+}

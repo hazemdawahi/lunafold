@@ -380,8 +380,10 @@ func (r *runner) build(tok *tokens) error {
 	n, err = node.New(node.Config{Role: contract.DeviceMachine, Version: o.Version, RouterURL: r.env.RouterURL, Components: o.Components, AgentHome: agentHome,
 		Owner: r.fileOwner(), Executable: r.versions.pinnedExecutable(context.Background()),
 		Token: tok.get, OnUnauthorized: tok.onUnauthorized, Secrets: secretValues, StateDir: r.stateDir(),
+		OwnerModes: func() []string { return contract.OwnerYesModes }, OwnerCredential: ownerCredential(r.env),
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
-		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode}, Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
+		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes},
+		Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
 		SpaceCheck: func(id string) error { r.waitMove(); return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
 		Clock: r.clock, Logger: r.log, HTTPClient: o.HTTPClient, Timing: o.Timing, TuneWS: o.TuneWS})
@@ -392,6 +394,16 @@ func (r *runner) build(tok *tokens) error {
 	r.n, r.cur, r.built = n, n, agentPathsOf(l.Profile)
 	r.mu.Unlock()
 	return nil
+}
+
+// ownerCredential is the SHA-256 of the token and the enrollment code that the environment holds, "" when it holds
+// neither: only a start with another one, as after a recovery, trusts the owner's passkeys afresh (machine.md §1.4). The
+// router can refuse a token, but it cannot change an own machine's environment.
+func ownerCredential(env Env) string {
+	if env.MachineToken == "" && env.EnrollCode == "" {
+		return ""
+	}
+	return contract.SHA256Hex([]byte(env.MachineToken + "\n" + env.EnrollCode))
 }
 
 func (r *runner) node() *node.Node {
@@ -508,6 +520,9 @@ func (r *runner) acceptWelcome(n *node.Node, w contract.DeviceWelcomeMsg) bool {
 	}
 	mode := *r.mode
 	next := r.keepHome(computeLayout(mode, w.LaptopPaths, w.Spaces, r.base))
+	if left := len(w.Spaces) - len(next.Spaces); left > 0 {
+		r.log.Warn("spaces left out: the router names no folder below /work for them", "spaces", left)
+	}
 	if r.syncedUp {
 		// Agents may run with the current HOME and config dir.
 		next.Profile.Home, next.Profile.ClaudeConfigDir, next.Profile.TmpRoot = r.built.home, r.built.configDir, r.built.tmpRoot

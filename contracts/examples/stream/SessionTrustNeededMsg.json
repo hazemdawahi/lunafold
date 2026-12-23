@@ -8,7 +8,8 @@
   "trust": {
     "items": [
       { "group": "hooks", "name": "PostToolUse", "digest": "d466b24526b344e516ce6d979b187fffa89b031ca146046ed83e6ebeaaabd32b" },
-      { "group": "mcp", "name": "github", "digest": "520659dec4a882933422d8ca587ed5824210b59458a1e20cb32a7f73b3544617" }
+      { "group": "mcp", "name": "github", "digest": "520659dec4a882933422d8ca587ed5824210b59458a1e20cb32a7f73b3544617" },
+      { "group": "instructions", "name": "CLAUDE.md", "digest": "af1f335f1158d7bc89757d9a7a759bdc648085474071332d36559bd027d99aef" }
     ],
     "agentTrusted": false
   }

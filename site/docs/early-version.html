@@ -100,8 +100,8 @@ Not here yet: projects, more machines, picking one per session, parallel session
 <ul>
 <li><strong>Your Mac:</strong> macOS 13 or later, Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.</li>
 <li><strong>Cloudflare:</strong> an account with R2 turned on, which can need a card. You also need your phone.</li>
-<li><strong>A server, if you want one:</strong> Linux with Docker that your SSH user can run, or <code>sudo</code> without a password, and an
-Anthropic API key. It can&#39;t use your Claude plan or a GPU yet. It&#39;s untested with your build and on any real server.</li>
+<li><strong>A server, if you want one:</strong> Linux, Docker your SSH user can run (or <code>sudo</code> with no password), an Anthropic API key.
+No Claude plan, GPU, Auto mode or Bypass permissions there yet. It&#39;s untested with your build and on any real server.</li>
 </ul>
 <h2 id="build-and-set-up">Build and set up <a class="docs-anchor" href="#build-and-set-up" aria-label="Link to this heading">#</a></h2>
 <div class="docs-code">
@@ -132,8 +132,8 @@ your Mac sleeps:</p>
 </ul>
 <h2 id="how-it-works-today">How it works today <a class="docs-anchor" href="#how-it-works-today" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li>Start Claude with <code>lunafold claude</code> in your folder, so it can move. On a server, Claude&#39;s Auto becomes Accept edits.</li>
-<li>Auto, the default mode, moves a running session to your server when your Mac sleeps. An idle one stays on your Mac.</li>
+<li>Start Claude with <code>lunafold claude</code> in your folder, so it can move. On a server, its Auto mode becomes Accept edits.</li>
+<li>By default (<code>lunafold mode auto</code>) a running session moves to your server when your Mac sleeps. An idle one stays.</li>
 <li>Back at your Mac, tap <strong>Switch to laptop</strong> in the web app or run <code class="docs-wrap">lunafold bring-back &lt;sessionId&gt;</code>. Not in Cloud mode.</li>
 <li><code>lunafold mode laptop</code> keeps sessions on your Mac, <code>lunafold mode cloud</code> on your server. The web app can switch too.</li>
 <li>A session unused for 14 days moves only while your Mac is online.</li>
@@ -147,7 +147,7 @@ your Mac sleeps:</p>
 <h2 id="repair-or-remove">Repair or remove <a class="docs-anchor" href="#repair-or-remove" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li>Can&#39;t sign in anywhere, or <code>lunafold doctor</code> fails <code>keychain</code>? Run <code class="docs-wrap">node setup/dist/cli.js init <span>--dev</span> &quot;$PWD&quot; <span>--recover</span></code>.
-With a server, add <code>--image &lt;ref&gt;</code>. It signs out every device, then gives you a new sign-in link.</li>
+With a server, add <code>--image &lt;ref&gt;</code>. It puts your build&#39;s hub back, signs out every device, then gives you a new link.</li>
 <li><code>lunafold doctor</code> fails <code>claude_agent_acp</code>? Run <code class="docs-wrap">node setup/dist/cli.js init <span>--dev</span> &quot;$PWD&quot; <span>--adapter</span></code>.</li>
 <li>Remove it once everything synced: <code class="docs-wrap">node setup/dist/cli.js uninstall</code> also prints how to remove your server and hub.</li>
 </ul>
