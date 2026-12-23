@@ -1,0 +1,283 @@
+# Clean machines, every night on main and by hand: the npm package is built as a release builds it, and then used on
+# machines that have nothing but Node: macOS (Apple silicon, Intel), Ubuntu, Debian and Fedora (x86, ARM), Windows
+# (x86, ARM). ci.yml tests the code from a checkout; this file tests what a person downloads.
+# No secrets, nothing is published: every job only reads the repository, and the version is 0.0.0-proof.<run>.
+name: proof
+
+on:
+  schedule:
+    - cron: "43 7 * * *"
+  push:
+    branches: ["test/proof*"]
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Also keep the server image for a day, for a test on a real server
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NODE_VERSION: 22.22.1
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+  VERSION: 0.0.0-proof.${{ github.run_number }}
+
+jobs:
+  mac-programs:
+    name: programs for the Mac
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - run: make binaries-darwin VERSION="$VERSION"
+      - name: Archives, as release.yml makes them
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          for arch in arm64 amd64; do
+            COPYFILE_DISABLE=1 tar --format ustar --no-mac-metadata --uid 0 --gid 0 --uname root --gname root \
+              -czf "$RUNNER_TEMP/dist/lunafold-$VERSION-darwin-$arch.tar.gz" -C "dist/darwin-$arch" lunafold
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs-mac
+          path: ${{ runner.temp }}/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: the package
+    needs: mac-programs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs-mac
+          path: release
+      - name: The programs for Linux
+        run: |
+          make binaries-linux VERSION="$VERSION"
+          for arch in arm64 amd64; do
+            tar --format=ustar --owner=0 --group=0 --numeric-owner \
+              -czf "release/lunafold-$VERSION-linux-$arch.tar.gz" -C "machine/dist/linux-$arch" lunafold
+          done
+      # The same steps as release.yml's package job. The image's digest is made up: no job here loads that image.
+      - name: The hub, the page and setup
+        run: |
+          (cd router/web && npm ci && npm run build)
+          (cd router && npm ci && ./node_modules/.bin/wrangler deploy --dry-run --outdir dist --define "LUNAFOLD_ROUTER_VERSION:\"$VERSION\"")
+          cd setup
+          npm ci --ignore-scripts
+          npm pkg set version="$VERSION"
+          npm run build
+          npm run package-assets
+          node scripts/write-release-digests.mjs --version "$VERSION" --dist ../release \
+            --image-digest "sha256:$(printf 'a proof, not a release' | sha256sum | cut -d ' ' -f 1)" --out release-digests.json
+          cp ../README.md ../LICENSE .
+          npm shrinkwrap
+          npm pack --pack-destination ../release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          retention-days: 1
+
+  # A machine with Node and nothing else of ours. No checkout: what the package needs must be in the package.
+  first-line:
+    name: first line, ${{ matrix.name }}
+    needs: package
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Mac Apple silicon, os: macos-26 }
+          - { name: Mac Intel, os: macos-26-intel }
+          - { name: Ubuntu 26.04 x86, os: ubuntu-26.04 }
+          - { name: Ubuntu 22.04 x86, os: ubuntu-22.04 }
+          - { name: Ubuntu 24.04 ARM, os: ubuntu-24.04-arm }
+          - { name: Debian 13 ARM, os: ubuntu-24.04-arm, container: "debian:13" }
+          - { name: Fedora 43 x86, os: ubuntu-24.04, container: "fedora:43" }
+          - { name: Windows Server x86, os: windows-2025 }
+          - { name: Windows 11 ARM, os: windows-11-arm }
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: npx with an empty cache says its version, helps, and changes nothing
+        run: |
+          mkdir empty
+          export npm_config_cache="$PWD/cache" npm_config_yes=true
+          package="./release/lunafold-$VERSION.tgz"
+          start=$(date +%s)
+          said="$(npx --package "$package" -- lunafold --version)"
+          echo "The first line came after $(($(date +%s) - start)) s: $said" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$said" = "$VERSION" ] || { echo "::error::it says '$said', not $VERSION"; exit 1; }
+          npx --package "$package" -- lunafold --help | grep -q 'npx lunafold' || { echo "::error::no help"; exit 1; }
+          if [ -e "$HOME/.lunafold" ]; then echo "::error::it made ~/.lunafold without being asked"; exit 1; fi
+      - name: The program in the archive starts
+        if: runner.os != 'Windows'
+        run: |
+          case "$(uname -s)" in Darwin) system=darwin ;; *) system=linux ;; esac
+          case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=amd64 ;; esac
+          command -v gzip > /dev/null || { echo "::error::no gzip here"; exit 1; }
+          tar -xzf "release/lunafold-$VERSION-$system-$arch.tar.gz"
+          [ "$(./lunafold version)" = "lunafold $VERSION" ] || { ./lunafold version; exit 1; }
+      # Setup does not work on Windows yet: it says so in one line and makes nothing. When it does, turn this step round.
+      - name: Windows gets a clear no
+        if: runner.os == 'Windows'
+        run: |
+          export npm_config_cache="$PWD/cache" npm_config_yes=true
+          if npx --package "./release/lunafold-$VERSION.tgz" -- lunafold init < /dev/null > said.txt 2>&1; then
+            echo "::error::init ended well on Windows: does setup work there now? Then this step has to go"; exit 1
+          fi
+          cat said.txt
+          if grep -Eq '^ +at |TypeError|ENOENT' said.txt; then echo "::error::a crash, not an answer"; exit 1; fi
+          if [ -e "$HOME/.lunafold" ]; then echo "::error::it left ~/.lunafold behind"; exit 1; fi
+
+
+  two-machines:
+    name: two machines and a hub, ${{ matrix.name }}
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Mac, os: macos-26, archive: darwin-arm64 }
+          - { name: Linux x86, os: ubuntu-26.04, archive: linux-amd64 }
+          - { name: Linux ARM, os: ubuntu-24.04-arm, archive: linux-arm64 }
+    env:
+      LUNAFOLD_E2E_REQUIRE_SCENARIOS: "1"
+      LUNAFOLD_E2E_BIN_DIR: ${{ github.workspace }}/bin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: The program of the package, and the stand-in agent
+        run: |
+          make fake-acp-agent
+          tar -xzf "release/lunafold-$VERSION-${{ matrix.archive }}.tar.gz" -C bin
+      - run: make router/node_modules/.package-lock.json e2e/node_modules/.package-lock.json web-build
+      # Add here each new end to end test that moves work between machines: the second server, git, big files.
+      - name: Two computers, a move there and back, a terminal that gets its session back
+        run: cd e2e && npm test -- test/two-computers.test.ts test/demo-loop.test.ts test/tui-return.test.ts test/router.test.ts
+      - name: Keep the logs of a red run
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: two-machines-${{ matrix.os }}
+          path: |
+            e2e/.state/*/logs/
+            e2e/.state/*/run.json
+            e2e/.state/*/l/h/.lunafold/logs/
+            e2e/.state/*/m/d/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # A real add over SSH onto a Linux server in a box, on ARM. ci.yml does the same on x86 at every push.
+  arm-server:
+    name: a server on ARM, added over SSH
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: Docker with the containerd image store, as in ci.yml
+        run: |
+          conf=/etc/docker/daemon.json
+          current='{}'
+          if sudo test -s "$conf"; then current="$(sudo cat "$conf")"; fi
+          printf '%s\n' "$current" | jq '.features."containerd-snapshotter" = true' | sudo tee "$conf" > /dev/null
+          sudo systemctl restart docker
+          docker info --format '{{json .DriverStatus}}' | grep -F io.containerd.snapshotter
+      - run: make machine-server-test
+
+  # For the test at a real provider, only when asked: a server loads it by a link that works for a minute.
+  server-image:
+    name: server image, ${{ matrix.arch }}
+    if: inputs.image
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - run: |
+          make image VERSION="$VERSION" IMAGE="lunafold-machine:$VERSION"
+          docker save "lunafold-machine:$VERSION" | gzip > image.tar.gz
+          ls -l image.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image-${{ matrix.arch }}
+          path: image.tar.gz
+          if-no-files-found: error
+          retention-days: 1
