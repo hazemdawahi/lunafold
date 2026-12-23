@@ -91,6 +91,7 @@ func TestSessionCreate(t *testing.T) {
 		t.Fatal("create_failed sent")
 	}
 	// The same request again: no second session, the registration is repeated.
+	h.waitCreate("req_1")
 	h.mustAck(h.createMsg("req_1", "plan", "hello"))
 	h.waitFor("re-register", func([]contract.Message) bool { return len(h.registrations()) >= 2 })
 	if h.spawns() != 1 {

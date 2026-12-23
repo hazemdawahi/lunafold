@@ -183,9 +183,28 @@ func newHarness(t *testing.T, mod ...func(*Deps)) *harness {
 	return h
 }
 
-// waitReleases lets releases still in flight finish (lease.release acked, leases.json written)
-// before the temp dirs go; one stuck on its retry timer is left after a second.
+// waitCreate waits until this device is done with a session.create: only then it takes the same request again, and until
+// then it writes below the state dir.
+func (h *harness) waitCreate(requestID string) {
+	h.t.Helper()
+	for end := time.Now().Add(waitMax); h.e.creatingNow(requestID); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			h.t.Fatalf("create %s still runs; sent: %s", requestID, h.summary())
+		}
+	}
+}
+
+// waitReleases lets creates and releases still in flight finish (records written, lease.release acked, leases.json
+// written) before the temp dirs go; one stuck on its retry timer is left after a second.
 func (h *harness) waitReleases() {
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		h.e.mu.Lock()
+		creating := len(h.e.creating)
+		h.e.mu.Unlock()
+		if creating == 0 {
+			break
+		}
+	}
 	h.e.mu.Lock()
 	sessions := make([]*session, 0, len(h.e.sessions))
 	for _, s := range h.e.sessions {
