@@ -36,7 +36,8 @@
       "lastActivityAt": 1797431347000,
       "createdFrom": null,
       "usage": { "used": 53210, "size": 200000, "costUsd": 0.42 },
-      "agentModeId": "default"
+      "agentModeId": "default",
+      "projectId": "prj_01m9jrsq3071hfe865v215de1c"
     }
   ],
   "nextCursor": "MTc5NzQzMTM0NzAwMA"

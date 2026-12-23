@@ -164,7 +164,7 @@ Change (discriminated by `op`):
 | `op` | Fields | Semantics |
 |---|---|---|
 | `put` | `path`, `base`, `kind` (`file`\|`symlink`), `size`, `chunks` (file), `crc32` (file), `contentId`, `exec` (default false), `mtimeMs`, `target` (symlink), `conflictOf` (optional), `neverSyncOverride` (optional `true`, laptops only, §10.3) | create or replace a file or symlink; replacing a `dir` → `409 conflict` |
-| `mkdir` | `path`, `base`, `mtimeMs` | create a directory |
+| `mkdir` | `path`, `base`, `mtimeMs`, `movedFrom` (optional path), `movedFromVersion` and `seenSeq` (optional, only with `movedFrom`) | create a directory, or with the `version` of a directory that is there write its entry again. `movedFrom`: where this folder was before it was renamed or moved, `movedFromVersion`: the version of its entry there, and `seenSeq`: the namespace seq the writer had applied (see "Folders that moved" below) |
 | `delete` | `path`, `base`, `recursive` (default false), `seenSeq` (optional integer ≥ 0, read with `recursive: true` only) | delete; a non-empty directory needs `recursive: true` → else `409 dir_not_empty`. With `seenSeq` a recursive delete leaves what was written after that seq (see "Folder deletes" below) |
 | `move` | `from`, `to`, `base` (on `from`), `toBase` (on `to`, default `{absent: true}`), `mtimeMs` (optional) | atomic rename of a file, symlink or whole directory subtree; dead properties move with entries; locks on the old paths are dropped. If `to` exists and `toBase` is not `absent`, the destination (with its whole subtree) is replaced in the same commit |
 | `copy` | `from`, `to`, `base` (on `from`, default `{any: true}`), `toBase` (default `{absent: true}`) | atomic copy of a file, symlink or subtree (chunks shared, dead properties copied, locks not copied); destination replacement as for `move` |
@@ -221,6 +221,52 @@ A `delete` with `recursive: true` and no `seenSeq` removes the whole subtree as 
 WebDAV sends that under the recent-other-writer guard (§9), a laptop sends it to reject a held directory (§10.4), and
 so do clients from before this rule.
 
+**Folders that moved** (devices, D-382). A folder that is renamed or moved on a disk reaches the router as deletes at
+the old path and `mkdir` and `put` changes at the new one. Only the device can tell that it is the same folder, and it
+says so: `movedFrom` on the `mkdir` names the path the folder had before, `movedFromVersion` the `version` of its entry
+there as the device knew it, and `seenSeq` the device's feed position, as in a folded delete.
+
+- **Which folder.** One that is not at the last place where the device knew it: it had recorded the folder's inode at
+  another place, that folder is no longer there, and a file in it, or in a folder that moved with it, is still a file
+  recorded for it: the same name, inode, size and modification time. With a folder that it sends the device records one
+  of the files right in it, the one whose last change is the oldest: an upload of many commits sends the folders ahead
+  of the files, and a folder can move on before a file of its own went out. When an entry is at the new place already, the
+  `mkdir` has its `version`. The inode alone would be wrong: a Linux file system gives the inode of a deleted folder to
+  the next one. Of the files in a `.git`, only those right in it count, such as `HEAD` and `index`: clones on one disk
+  can share the objects. A folder on another volume that is mounted in the space is left out: it has numbers of its own.
+- **Which place.** The last one at which the device knew the folder. Only the outermost folder of a move is named, and
+  no `.git` nor a folder inside one. What stayed where it was, or was made there, while the folder around it became
+  another one, is named with its own path: it does not go along with the one that was around it. Of what stayed, a file
+  says so here, too: a clone in the place of a deleted folder can get the inodes of the folders in that one.
+- **Another folder in its place.** A folder that is another one than the device recorded at its place is written again,
+  with the `version` of its entry, also when it has no `movedFrom`: when it holds a `.git`, when the one before is
+  somewhere else in the space now, or when a look at the whole space found that one nowhere and no repository is around.
+  It can hold the very bytes of the one before (two `git init` write the same), which no device sends twice. By its
+  entry the router looks at what is there, and knows that what left the place is not around it (§17.2, §17.4). Inside a
+  repository a folder that replaces a deleted one is not written again (a build does that all day), nor is one that the
+  device itself made for what other devices wrote in it.
+- **In one commit,** ahead of the other changes, as far as `commitMaxChanges` allows, with the new folders above them:
+  the router reads every `movedFrom` against the places before that commit. So two folders that swap names, and a new
+  version that takes the old one's place, are told apart. When one commit does not hold everything, these `mkdir`s have
+  one of their own, with the `.git` of the repositories in them. Everything else follows, and the deletes at the old
+  places come last: after the puts they count as moves (§9), and no commit that waits for the owner holds a `movedFrom`.
+  A folder without a `.git` that took such a place comes after those deletes, since the `.git` there goes with them.
+  Only a delete that frees a name (another spelling of what gets it, §5.3) goes ahead of that.
+- **Both ends.** A device that finds such a folder in a partial scan, a repository gone from its place, or a listed
+  folder gone or replaced a moment later, looks at the whole space until two looks agree and the files it then reads are
+  the ones it saw, at most `movedLooksMax` times; a folder that is still on the move then waits for the next scan. It
+  does not look again for folders that lie in a repository, before and after, and hold no `.git`: no project moves with
+  those, and a build or git itself makes and removes them all day. Nor does it for the same moves after a round that
+  failed. It stores the records it dropped or replaced until the second full scan after that has gone through, since it
+  can find the old place empty, or taken, before it finds the new one.
+- **Cut off.** The device stores that a commit with a `movedFrom` went through before it sends the next one. When the
+  answer to one is lost, it reads the feed before it names a move again. A commit of its own in there that it does not
+  know, with the paths and contents it sent last, is that one.
+
+A WebDAV `MOVE` in parts (webdav.md §7.2) has `movedFrom` on the `mkdir` of the new folder. The router uses it for the
+ids of projects and for nothing else (§17.2). It is no part of the entry, the log or the feed, whose `movedFrom` (§6) is
+that of a `move`. A router from before this rule ignores it.
+
 ### 4.2 Evaluation (router)
 
 All preconditions are evaluated against the state before the commit; the commit is applied in one SQLite transaction
@@ -257,8 +303,8 @@ or not at all. Order of checks and their errors:
    blob which GC deleted (§2.2) → `500 blob_missing`.
 8. Guards (§9: mass delete, mass change, recent other writer) → `409 mass_delete_guard`; storage budget (files-api.md
    §3.3) → `507 insufficient_storage`.
-9. Apply: new versions = the new commit seq; append the log record; update `trackedFiles`, `totalBytes`; broadcast
-   `sync.head` to devices and `files.changed` to viewers; reply.
+9. Apply: new versions = the new commit seq; append the log record; update `trackedFiles`, `totalBytes` and, in a
+   space, the projects (§17.3); broadcast `sync.head` to devices and `files.changed` to viewers; reply.
 
 Platform quota errors (Free daily row writes, `SQLITE_FULL`) → `503 platform_quota_exceeded` (`details.resetAt`) or
 `507 insufficient_storage`; the commit is not applied.
@@ -525,6 +571,18 @@ a rule file there the laptop's own (§10.1, D-125). Nor does it take such a fold
 the disk has `ios/`; rule `name_collision`): the remote delete would remove `ios/` (D-125). The remote change
 is then not materialized: the device reports `unsafe_path {path, rule}`, AppliedSeq moves past it, and full rescans try
 it again. A name the local disk refuses for good (EILSEQ, ENAMETOOLONG) is handled the same way, rule `disk_refused`.
+
+A remote delete of a folder takes the folder from the disk when nothing is left in it, system files such as `.DS_Store`
+aside. One that still holds something this device does not sync (a `node_modules/`, §10.2; the `hooks/` of a `.git`,
+§12) stays, on this disk only: the device does not commit it again. Committed again it would be an empty folder on
+every device, at the place that a project left (D-382). It is an entry again as the parent of the first thing in it that
+syncs (`autoParents`, §4.1), and when the owner removes it no delete is sent.
+
+A folder can be another one than the device recorded at its path, with the same bytes in it (§4.1, "Another folder in
+its place"). So the device tells them apart by their inodes (D-382). A remote delete that meant the folder before leaves
+the one that is there now, a `.git` in it too, and the device commits that one again. And when the folder is gone from
+this disk while another device wrote its entry again, it is a new one: the device takes it whole from the router, and
+sends no delete of its own for what is in it.
 
 A remote change whose write fails never makes a device ask the router for the same bytes without end (D-320):
 
@@ -859,7 +917,10 @@ the files it misses (§13.6).
 - `<sid>` must be a lowercase UUID; transcripts are only files named `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$`.
   `<sid>.jsonl.superseded-*` and `<sid>.orphaned-*.jsonl` are `local`.
 - `projectKey` = the repository root path relative to the space root, percent-encoded (RFC 3986: unreserved characters
-  kept, every other byte as `%XX` uppercase, so `/` becomes `%2F`); the space root itself is `_root`.
+  kept, every other byte as `%XX` uppercase, so `/` becomes `%2F`); the space root itself is `_root`. A device finds the
+  repositories of a space with a walk of its folders once every `fullRescanIntervalS`, and in between from the sessions
+  on its own disk (D-388): the repository around the folder each one was started in and around its cwd, for a worktree
+  its main checkout, and outside a repository that folder itself, where Claude keeps the memory then.
 - Everything else under `<cfg>` and in `~/.claude.json` is `local` or never synced (allowlist, §14.5). The router rejects
   agent paths outside this layout with `422 invalid_agent_path`.
 
@@ -1213,3 +1274,153 @@ characters, the Claude CLI (Bun) and SDK (Node) hash differently, so an existing
 characters is reused. Test vectors (A2 MUST): `contracts/examples/state/EncVectors.json` (schema `EncVectors`) holds a
 ≤ 200 path, a 250-character ASCII path, a path with `é` (NFC and NFD inputs), a path with an emoji (non-BMP) and an input
 whose hash is −2³¹, with the expected `output` and `linuxFallback`; both conformance tests check them (IM-18).
+
+## 17. Projects
+
+The owner links one folder, and every project in it shows up by itself: nobody adds one or sets one up (D-380). The
+router finds the projects of a space in its index and in the folders of its sessions. Implemented by B1; A1 sends
+`movedFrom` (§4.1). In a space with `caseInsensitive: true` folders are compared folded here (§5.3).
+
+### 17.1 What is a project
+
+A project is a folder of the space, its `root` (`""` is the linked folder itself), of one of four kinds:
+
+| Kind | Its folder |
+|---|---|
+| `repository` | holds a `.git` folder, or a symlink of that name; or a `.git` file that is neither of the two below (its git data is somewhere else) |
+| `worktree` | holds a `.git` file whose `gitdir:` ends with `/worktrees/<name>`: a working tree of a repository in another folder |
+| `folder` | has no `.git`, and a session was started in it (§17.4) |
+| `workspace` | the linked folder itself. With a `.git` at its top it is a `repository` or a `worktree` instead |
+
+- A repository or a worktree inside another project is a project of its own.
+- A submodule is no project: its `.git` file names a folder below `/modules/`. It belongs to the repository around it.
+- A session that is started inside a project other than the linked folder itself makes no new project: it is that
+  project's.
+- When the `.git` of a repository goes and its folder stays, it is a `folder` project if a session belongs to it
+  (§17.4), and no project otherwise. A `folder` project stays one while its folder is there.
+- A folder project inside a repository or a worktree (`git init` in a folder above it) is no project while that one is
+  there, and its sessions are that one's. It is back, with its id, when that `.git` goes (D-383).
+- What does not sync (§10) is not in the index, so it is no project: a clone in `node_modules/` or in an ignored folder.
+- A `.git` folder makes a repository once it holds a `HEAD` or an `objects`, as every one has after `git init`. One that
+  is there stays while its `.git` does. A device from before this section leaves empty ones behind: it makes a folder
+  that another device renamed or deleted again, with an empty `.git`, for the hooks it keeps in it (§8.1).
+
+### 17.2 The id
+
+An id is `prj_<ulid>`. The router makes it when it finds the project, and never changes it (D-381). The id of the linked
+folder itself has the ULID of its space. For everyone else an id is opaque.
+
+1. **An id stays with its place.** A project whose folder or `.git` goes keeps its place as long as the router keeps the
+   project (§17.5), and the next project there is that one again: after `git init` in a folder project, after its
+   `.git` is removed, after a repository is deleted and cloned again, or restored.
+2. **An id moves with its folder.** When a folder is renamed or moved, every project at or below it keeps its id at the
+   new place, and what comes to the old place later is a new project. A move is a `move` change of a folder (WebDAV, the
+   web page) or a `mkdir` with `movedFrom` (§4.1).
+3. **Everything else is a new project:** a clone, a copy, a fork, a folder that came from another disk.
+
+**A `movedFrom` names a folder, not only a place.** It counts when the entry there, before the commit, still has the
+version `movedFromVersion`, or is gone, and when there is no `movedFromVersion` (a WebDAV `MOVE` in parts). With another
+version, another folder is there by now: that one has the project, and the folder that moved is a new project. When the
+same commit gives that place to a third folder, and does not say where the one that is there went, the move counts all
+the same: the project there has nowhere else to go. And a project further down in the folder stays at its place when
+another writer wrote the entry of its root after `seenSeq`: the device that moved the folder does not have that one, and
+its deletes leave it (§4.1).
+
+**The moves of one commit** are read together, against the projects from before it. For each project the move counts
+whose `from` is the longest at or above its root. Where two projects come to one folder, the one whose `to` is the
+longest has it; the project that was there before gives it up, and is dropped with its name. Then the router looks at
+each new place. What came there stays what it was while the `.git` at that place was not written by this commit: that can
+still be the one of the folder that was there before, and its own comes later when it is another one. What is still at an
+old place (a `MOVE` in parts, deletes that come in a later commit or that the guard holds, files that another device
+wrote meanwhile) is no project until the entry of that folder or something in its `.git` is written.
+
+When two devices rename the same folder before they hear of each other, the rename that reaches the router first keeps
+the id, and the other folder is a new project.
+
+An id names a project and says nothing about its files. What the owner trusts or approves for files needs a key of its
+own, as folder trust has (agents.md §3.9): every device that writes in the space can move an id to another folder.
+
+### 17.3 How the router finds them
+
+- **In commits** (D-385). In step 9 (§4.2), in the commit's transaction, the router looks at the paths that changed: a
+  `.git` entry; anything written inside a `.git` whose folder is no repository yet; the entry of a folder that is the
+  root of a project, holds a `.git`, or is the folder of a session. No device looks for projects, and there is no
+  request for it.
+- **A `.git` file** is read from the bucket once, after the commit that wrote it, at most `gitFileMaxBytes`. Until then
+  a project at that folder stays as it was, and a new one is not there yet, nor a folder project for a session in that
+  folder or below it. The list keeps which files are still to be read; a read that failed is tried again at the space's
+  next commit and at the hourly maintenance. A file with no `gitdir:` line makes no project. The router keeps the path
+  in the file of a worktree, which is one on the device that made it, in the stored list with the project. No answer and
+  no message has it.
+- **The repository of a worktree** (`mainProjectId`). The `gitdir:` is `<repository>/.git/…/worktrees/<name>`, or
+  `<folder>/<bare repository>/worktrees/<name>`. A relative one starts at the worktree's folder. An absolute one is a
+  path of the device that made the worktree, with links resolved, so the router looks for the longest end of
+  `<repository>` (or `<folder>`) that is the root of a repository or worktree project with the rest of the path in the
+  index; that rest can arrive after the `.git` file. It keeps the id it found until the `.git` file names another path:
+  git writes the new path into the worktrees of a repository that moved only at `git worktree repair`. With none, the
+  repository is not in the linked folder.
+- **In registrations.** A registration that gives a session its folder or another one (§17.4) makes the folder project,
+  when that folder is in the index and belongs to no project but the linked folder; a folder that arrives later makes it
+  in the commit that brings it. A device registers the sessions with the shortest folder first: of the folders without
+  git in which old sessions were started, the outermost is the project then, whatever their ids are.
+- **After an upgrade.** A router that has no list of a space makes it when it first needs it, from the index (one query)
+  and the sessions. Of a session from before this section it knows only where Claude was last, and that makes no folder
+  project; the registration that follows does, as for a new session. Each space keeps the number of the last commit that
+  its list took in. When it is not the last commit of the space, a router from before this section was back for a while,
+  and the list is put right from the index in the same way: what is there is there, what is gone is gone, and a folder
+  that was renamed meanwhile is a new project. A list that could not be stored (the rows of the day are used up) is not
+  used: made again later it would have other ids. Until it is stored, `GET /v1/projects` answers with that error, a
+  viewer gets the sessions without `projects.changed`, and a session keeps the `projectId` it had.
+
+### 17.4 The project of a session
+
+Every session belongs to one project: `projectId` of its summary (stream.md §7.1).
+
+- **The session's folder** is the one it was started in: the `startCwd` of its registration (stream.md §7.5), and
+  without one the `cwd` of its first registration. A `cwd` outside of that folder takes its place (a move with `/cd`, a
+  resume somewhere else), one below it changes nothing: every `cd` that Claude runs changes the `cwd` it records, so a
+  session would else wander between projects (D-384).
+- **Its project** is found from that folder upwards, at the first folder that is a project's place, or was one since the
+  session was started (its `createdAt`, else its first registration). Of several there, the project that is there now
+  comes first, then the last one that moved away since then, then one whose folder is gone. A project that moved away
+  before the entry of the session's own folder was written does not count while that folder is there: the session is in
+  another folder now, also when it was started before the router heard of the move. For this the router keeps the last
+  `projectFormerRootsMax` places of a project and when it left each, and of the older ones those at or around the folder
+  of a session that was started by then.
+- A project whose folder is gone keeps its sessions, except that those of a worktree go to its repository.
+- With no such folder, it is the linked folder itself.
+
+**A session whose folder moved** (D-387). Claude keeps a session under the folder it ran in, so a session stays at the
+old path when its project moves. While its `cwd` is not in the index and its project has moved away from there, a prompt
+is refused with `409 folder_moved {projectId, from, to}` (files-api.md §10.6): its agent would start in an empty folder
+at the old path. `from` and `to` are the former and the present root of the project. A folder project that lies in a
+repository now (§17.1) counts here itself: they are its own, and `projectId` is the repository, as in the session's
+summary.
+
+### 17.5 The list
+
+`GET /v1/projects` (files-api.md §6.1) and `projects.changed` (stream.md §6) carry it, always whole for a space.
+
+- **In it:** the linked folder itself; every project whose folder is there; and one that is gone (`state: missing`)
+  while a session that is not archived belongs to it.
+- **Name:** the last segment of the root (for the linked folder itself the space's name), or the name the owner gave it,
+  which stays through a move. Two projects can have the same name; a list then shows their folders.
+- **Order:** by root, in code point order. A client shows a worktree under its repository (`mainProjectId`), and any
+  other project under the innermost one around it (`parentProjectId`).
+- **Kept:** a project that is gone stays stored while a session belongs to it or was started in it (a worktree that was
+  removed), archived or not, and `historyRetentionDays` after it went, as long as its folder can be restored (§7.3).
+- **Limits** (D-389): at most `projectsPerSpaceMax` projects and `projectListMaxBytes` of stored list per space. To add
+  one more the router first drops the project that is gone the longest and has no session. With none to drop it adds
+  nothing: sessions there belong to the project around, and the status carries the warning `projects_too_many`. When
+  moves alone make the stored list too large, the former places go, and no project that is there: the list can be larger
+  than `projectListMaxBytes` then.
+- **Cost:** a space's list is one stored row. It is written once by a commit that changes it, however many projects that
+  commit brings. It is read when it is first needed after the router woke, or after a request that it refused.
+
+### 17.6 Devices and routers of other versions
+
+- A device from before this section sends no `movedFrom`: a folder that is renamed there is a new project, and the old
+  one is `missing` while sessions belong to it. All else comes from what such a device sends anyway.
+- A router from before this section ignores `movedFrom`, sends no `projectId`, and answers `/v1/projects` with `404
+  not_found`.
+- A reader takes a `kind` it does not know for `folder`, and a `state` it does not know for `present`.

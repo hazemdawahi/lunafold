@@ -140,8 +140,9 @@ func (e *engine) resetTree() {
 	e.mu.Lock()
 	e.applied = 0
 	e.mu.Unlock()
-	e.recs = map[string]*record{}
+	e.recs, e.former = map[string]*record{}, map[string]formerRecord{}
 	clear(e.dirtyRecs)
+	clear(e.dirtyFormer)
 	e.deferred = map[string]applyItem{}
 	e.meta.Materialized, e.meta.Tree, e.meta.HadFiles = false, nil, false
 	e.meta.Reviews, e.meta.ConflictOf, e.meta.OwnRules = nil, nil, nil

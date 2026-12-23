@@ -21,7 +21,7 @@
     { "$ref": "#/$defs/ViewerScreenMsg" },
     { "$ref": "#/$defs/SessionsChangedMsg" }, { "$ref": "#/$defs/StatusChangedMsg" }, { "$ref": "#/$defs/FilesChangedMsg" },
     { "$ref": "#/$defs/FilesConflictMsg" }, { "$ref": "#/$defs/SessionChangedMsg" }, { "$ref": "#/$defs/SessionEventsViewerMsg" },
-    { "$ref": "#/$defs/SessionEphemeralViewerMsg" },
+    { "$ref": "#/$defs/SessionEphemeralViewerMsg" }, { "$ref": "#/$defs/ProjectsChangedMsg" },
     { "$ref": "#/$defs/LeaseRequestResult" }, { "$ref": "#/$defs/LeaseRenewResult" }, { "$ref": "#/$defs/LeaseReleaseResult" },
     { "$ref": "#/$defs/SessionRegisterResult" }, { "$ref": "#/$defs/SessionEventsResult" }, { "$ref": "#/$defs/SessionSubscribeResult" },
     { "$ref": "#/$defs/SessionSummary" }, { "$ref": "#/$defs/SessionDetail" }, { "$ref": "#/$defs/CanonicalEvent" },
@@ -251,7 +251,8 @@
         "switchAtTurnEnd": { "type": "boolean", "description": "a move to the laptop waits for the running reply to end: a pending turn_end revoke with reason bring_back or return_to_laptop (modes.md §4.1); absent means false" },
         "canSetAgentMode": { "type": "boolean", "description": "POST /v1/sessions/{id}/agent-mode would be taken now: a device with capability agent_mode runs the session over ACP, or would run it next (files-api.md §10.9, D-143); absent means false" },
         "wantedAgentModeId": { "$ref": "config.json#/$defs/AgentModeId", "description": "the mode the owner picked that no agent runs in yet: it goes to the session's next runner before the prompt (files-api.md §10.9, D-143); in lease.granted also when agentModeId names it (§7.1); absent means none" },
-        "terminalAsk": { "$ref": "#/$defs/TerminalAsk", "description": "the session waits for an answer that only its terminal takes; absent means none" }
+        "terminalAsk": { "$ref": "#/$defs/TerminalAsk", "description": "the session waits for an answer that only its terminal takes; absent means none" },
+        "projectId": { "$ref": "common.json#/$defs/ProjectId", "description": "the project of the folder the session was started in (state.md §17.4); absent from a router older than projects" }
       },
       "allOf": [
         { "if": { "required": ["terminalAsk"] }, "then": { "properties": { "state": { "const": "awaiting_permission" } } } },
@@ -344,6 +345,7 @@
         "stateSync": { "$ref": "#/$defs/StateSync" },
         "stateBytes": { "type": ["integer", "null"], "minimum": 0 },
         "requestId": { "anyOf": [ { "$ref": "common.json#/$defs/SessionRequestId" }, { "type": "null" } ] },
+        "startCwd": { "$ref": "common.json#/$defs/RelPathOrRoot", "description": "the folder the session was started in, when cwd is in a folder below it; it names the session's project (state.md §17.4)" },
         "trust": { "$ref": "#/$defs/FolderTrust", "description": "agents.md §3.9: what the folder's own files can run: the list a session.create started with (an empty one too), and on a laptop the list of a folder the agent itself trusts there" }
       },
       "unevaluatedProperties": false
@@ -831,6 +833,16 @@
         "removed": { "type": "array", "items": { "$ref": "common.json#/$defs/SessionId" } },
         "snapshot": { "$ref": "#/$defs/ReplayInfo", "description": "present only on the snapshot pages sent after subscribe {topics: [sessions]}; done: true on the last page. A client drops the sessions it holds that no page of a completed snapshot listed. Absent on live changes" },
         "requests": { "type": "array", "items": { "$ref": "files-api.json#/$defs/SessionRequest" }, "description": "every session request that waits for its owner (its folder's trust, or a pause that rings, push.md §1), or that failed and was not closed by its owner yet: on the last snapshot page, and whenever the list changed; absent, it did not" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ProjectsChangedMsg": {
+      "description": "all projects of one space: for each space after subscribe {topics: [sessions]}, before the sessions, and again after every change of that list; it replaces what the client holds for the space (state.md §17.5)",
+      "$ref": "#/$defs/Envelope", "required": ["spaceId", "projects"],
+      "properties": {
+        "type": { "const": "projects.changed" }, "id": false,
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "projects": { "type": "array", "items": { "$ref": "files-api.json#/$defs/Project" } }
       },
       "unevaluatedProperties": false
     },

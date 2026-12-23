@@ -64,7 +64,7 @@ func (e *engine) leaseLost(ctx context.Context, cwd string, lastAck time.Time) {
 		e.log.Warn("lease lost: scanning the session folder", "cwd", cwd, "err", err)
 		return
 	}
-	if err := e.hashItems(ctx, out); err != nil {
+	if _, err := e.hashItems(ctx, out); err != nil {
 		return
 	}
 	cut := lastAck.UnixNano()

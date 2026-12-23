@@ -128,7 +128,7 @@ near a phone reads its lock screen.
 
 | Field | Value |
 |---|---|
-| `title` | `<project> on <machine>`; `<machine>` when several sessions fell asleep, or several projects wait for one cause; for `device` the computer's name; for a test `Lunafold`. The project is the last part of `cwd` (in a worktree of Claude Code of the folder above `.claude/worktrees`), or the space's name at its root |
+| `title` | `<project> on <machine>`; `<machine>` when several sessions fell asleep, or several projects wait for one cause; for `device` the computer's name; for a test `Lunafold`. The project is the session's (state.md §17.4), by its name; a worktree of Claude Code (in `.claude/worktrees`) goes by its repository, or by the folder above. A session in no project but the linked folder goes by the last part of the folder it was started in, or by the space's name at its root |
 | `body` | one of the sentences below |
 | `navigate` | `LUNAFOLD_ORIGIN` with `/#/s/<sessionId>`; `/#/` for a request or several sessions; `/approve#atr_…` for `device` |
 | `tag` | the first 32 characters of base64url(SHA-256(the session's id, or the ring's key without one)): a newer ring of a session takes the place of the older one, where the system does that |

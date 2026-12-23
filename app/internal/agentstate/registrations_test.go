@@ -11,6 +11,42 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
+// A registration says where the session was started once Claude is in another folder of the space (state.md §17.4).
+func TestRegistrationsSayWhereASessionWasStarted(t *testing.T) {
+	w := newWorld()
+	lap := w.device(t, contract.DeviceLaptop, laptopID, "MacBook", "dev")
+	at := func(dir string) string { return filepath.Join(lap.space, dir) }
+	for _, tc := range []struct{ name, first, last, cwd, start string }{
+		{"where it was started", at("notes"), at("notes"), "notes", "none"},
+		{"in a folder below", at("notes"), at("notes/2026"), "notes/2026", "notes"},
+		{"started at the top", at(""), at("app/src"), "app/src", ""},
+		{"went on in another folder", at("private/acme"), at("app"), "app", "none"},
+		{"went on in one whose name begins the same", at("app"), at("app-2"), "app-2", "none"},
+		{"started outside of the space", lap.home, at("app"), "app", "none"},
+	} {
+		lap.writeTranscript(t, prompt(t, "u1", tc.first, 1, "hi"), prompt(t, "u2", at("else/where"), 2, "go"), prompt(t, "u3", tc.last, 3, "on"))
+		regs, err := lap.s.Registrations(context.Background())
+		if err != nil || len(regs) != 1 {
+			t.Fatalf("%s: registrations = %+v, %v", tc.name, regs, err)
+		}
+		start := "none"
+		if regs[0].StartCwd != nil {
+			start = *regs[0].StartCwd
+		}
+		if regs[0].Cwd != tc.cwd || start != tc.start {
+			t.Errorf("%s: cwd %q, started in %q, want %q and %q", tc.name, regs[0].Cwd, start, tc.cwd, tc.start)
+		}
+	}
+
+	// The shortest folder comes first, whatever the sessions' ids are (state.md §17.3).
+	lap.writeTranscript(t, prompt(t, "u1", at("notes"), 1, "hi"), prompt(t, "u2", at("notes/2026/december"), 2, "on"))
+	deeper := "00000000" + sid[8:]
+	writeFile(t, filepath.Join(filepath.Dir(lap.transcriptPath()), deeper+".jsonl"), prompt(t, "u1", at("notes/2026"), 1, "hi"))
+	if regs, err := lap.s.Registrations(context.Background()); err != nil || len(regs) != 2 || regs[0].SessionID != sid || regs[1].SessionID != deeper {
+		t.Errorf("registrations = %+v, %v, want the one of notes first", regs, err)
+	}
+}
+
 // TestRegistrationsReportUnwrappedTerminal: a session that a live process outside Claude Code's SDK
 // has open (<cfg>/sessions/<pid>.json) registers as attached to an unwrapped terminal, the state
 // EnsureSingleWriter answers open_in_terminal in (modes.md §6 CR-5).

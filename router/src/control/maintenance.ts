@@ -222,6 +222,7 @@ export class Maintenance {
     app.notify.prune(at);
     const cutoff = at - app.settings().historyRetentionDays * DAY_MS;
     for (const n of app.files.namespaces()) app.files.log.prune(n.id, cutoff);
+    app.projects.prune(at, cutoff);
     app.db.run("DELETE FROM blob_touch WHERE at < ?", at - DEFAULTS.gcGraceDays * DAY_MS);
     // As long as the log can hold a version of a deleted blob, which a purge may list again (state.md §7.2), and never
     // shorter than the default: a writer may sleep that long.

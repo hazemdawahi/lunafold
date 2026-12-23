@@ -296,6 +296,14 @@ const (
 	// Until the other side of a data pipe has proven itself.
 	DataPipeFirstFrameMaxBytes = 1024
 	DataPipeUnprovenMax        = 4
+
+	// Added by projects (DECISIONS.md §42).
+	MovedLooksMax         = 5
+	ProjectsPerSpaceMax   = 1000
+	ProjectListMaxBytes   = 1048576
+	ProjectFormerRootsMax = 5
+	ProjectActiveDays     = 30
+	GitFileMaxBytes       = 4096
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -603,6 +611,13 @@ var Defaults = map[string]any{
 
 	"dataPipeFirstFrameMaxBytes": int64(DataPipeFirstFrameMaxBytes),
 	"dataPipeUnprovenMax":        int64(DataPipeUnprovenMax),
+
+	"movedLooksMax":         int64(MovedLooksMax),
+	"projectsPerSpaceMax":   int64(ProjectsPerSpaceMax),
+	"projectListMaxBytes":   int64(ProjectListMaxBytes),
+	"projectFormerRootsMax": int64(ProjectFormerRootsMax),
+	"projectActiveDays":     int64(ProjectActiveDays),
+	"gitFileMaxBytes":       int64(GitFileMaxBytes),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

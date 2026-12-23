@@ -15,7 +15,7 @@ adapter may assume Claude.
 | `Capabilities()` | `AgentCaps {acpResume, acpLoad, acpList, elicitationForm, tuiHooks, builtInContinuation: bool}` | Claude: all true |
 | `Spawn(ctx, SpawnOptions{cwd, credential, logDir})` | process with stdin/stdout pipes, own process group | §2.1–§2.3 |
 | `ClientCapabilities()` | ACP `ClientCapabilities` JSON | §2.4 |
-| `ListLocal(ctx)` | `[]LocalSession{sessionId, cwdAbs, transcriptPath, createdAt, updatedAt, title, stateBytes}` | sessions on this device's disk (§3.1) |
+| `ListLocal(ctx)` | `[]LocalSession{sessionId, cwdAbs, startAbs, transcriptPath, createdAt, updatedAt, title, stateBytes}` | sessions on this device's disk (§3.1) |
 | `Locate(ctx, sessionId)` | `SessionFiles{transcript, sessionDir, fileHistoryDir, uploadsDir, scratchpadDir}` | device paths, by scanning (never by computing `enc`) |
 | `StateMap(ctx, sessionId)` | `[]StateFile{logicalPath, devicePath, class, tokenize, set: resume\|lazy}` | state.md §13.2 rows for the session |
 | `SharedAndConfigMap(ctx, spaces)` | same for `shared`/`config` classes | state.md §13.2. A folder, file or symlink of the config trees that a path rule skips (state.md §13.5) is listed once as a `StateFile` with `skip` set to the reason (`cache_dir`, `git_dir`) and is not entered; a `StateFile` with `skip` set is never uploaded |
@@ -243,8 +243,12 @@ goes idle with no adapter.
 
 - Transcripts are `<cfg>/projects/*/<uuid>.jsonl` (UUID names only, state.md §13.2). A session is located by scanning
   for `<sid>.jsonl`, never by computing `enc`.
-- Session cwd = the `cwd` of the last record that has one (sessions moved with `/cd` follow the move). Only sessions
-  whose cwd is inside a space are registered (`session.register`, stream.md §7.5), with `cwd` relative to the space root.
+- Session cwd = the `cwd` of the last record that has one (sessions moved with `/cd` follow the move). It also follows
+  every `cd` that Claude runs, so the `cwd` of the first record that has one goes along as `startCwd` when the session is
+  in a folder below it now: that is where it was started, and names its project (state.md §17.4). A first folder that is
+  not around the present one says nothing there, and may be one that never syncs, so it is not sent.
+  Only sessions whose cwd is inside a space are registered (`session.register`, stream.md §7.5), with `cwd` relative to
+  the space root.
   `kind` is `tui` when the session is attached to a terminal or the transcript's `entrypoint` is `cli`, else `acp`. A
   session open in a live unwrapped terminal (its `<cfg>/sessions/*.json` names a live pid) registers with `attached
   {kind: tui, wrapped: false, pid}` (modes.md §6 CR-5).

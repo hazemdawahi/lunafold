@@ -114,13 +114,18 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   if (typeof agent !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/.test(agent)) throw badMessage("session.agent");
   const spaceId = r["spaceId"];
   if (typeof spaceId !== "string" || !spaceExists(spaceId)) throw new FilesError("invalid_request", "unknown space", { field: "session.spaceId", reason: "unknown" });
-  const cwd = r["cwd"];
-  if (typeof cwd !== "string") throw badMessage("session.cwd");
-  try {
-    validatePath(cwd, true);
-  } catch {
-    throw badMessage("session.cwd");
-  }
+  const folder = (field: string): string => {
+    const v = r[field];
+    if (typeof v !== "string") throw badMessage(`session.${field}`);
+    try {
+      validatePath(v, true);
+    } catch {
+      throw badMessage(`session.${field}`);
+    }
+    return v;
+  };
+  const cwd = folder("cwd");
+  const startCwd = r["startCwd"] === undefined ? null : folder("startCwd");
   const title = r["title"];
   if (title !== null && typeof title !== "string") throw badMessage("session.title");
   const kind = r["kind"];
@@ -187,6 +192,7 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   }
   s ??= newSessionRec(sessionId, at, { registeredByDeviceId: d.deviceId, createdAt: createdAt ?? null });
   if (created && d.kind === "laptop") s.homeLaptopId = d.deviceId;
+  const newFolder = ss.projects.rehome(s, created, spaceId, cwd, startCwd, at);
   s.agent = agent;
   s.spaceId = spaceId;
   s.cwd = cwd;
@@ -215,6 +221,7 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   // The device reports what has the session open now: its remembered wrapper is either attached again or gone.
   if (s.staleWrapper?.deviceId === d.deviceId) s.staleWrapper = null;
   ss.touch(s, at);
+  if (newFolder) ss.projects.adopt(s, at);
   ss.evaluate(s, at);
   if (recorded) ss.settleTrust(spaceId, agent, at);
   return { sessionId, created };

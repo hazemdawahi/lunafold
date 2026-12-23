@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -209,8 +211,9 @@ func (a *Adapter) SharedAndConfigMap(ctx context.Context, spaces []contract.Loca
 			Set: contract.StateSetResume})
 	}
 	for _, sp := range spaces {
-		for _, root := range repoRoots(ctx, sp.Path) {
-			key := ProjectKey(sp.Path, root)
+		real := realpathOr(sp.Path)
+		for _, root := range a.memoryRoots(ctx, sp.Path, real) {
+			key := ProjectKey(real, root)
 			dir := filepath.Join(cfg, "projects", a.ProjectDirName(root), "memory")
 			walkFiles(dir, nil, func(rel, p string) {
 				add("memory/"+sp.SpaceID+"/"+key+"/"+rel, p, contract.ClassShared, false)
@@ -270,12 +273,61 @@ func fileExists(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
-// repoRoots are the space root and the git repositories inside it (memory is keyed by repo root).
-func repoRoots(ctx context.Context, spaceRoot string) []string {
+// memoryRoots are the folders of a space that Claude may keep a memory for (state.md §13.2): the space root, the git
+// repositories in it, and outside of one the folders in which sessions on this device were started. The walk for the
+// repositories takes a second in a folder that holds every project, so it runs once every FullRescanIntervalS (D-388);
+// in between each new session leads to its own. real is the space root with its links resolved, and so are the folders.
+func (a *Adapter) memoryRoots(ctx context.Context, spaceRoot, real string) []string {
 	if spaceRoot == "" {
 		return nil
 	}
-	roots := []string{filepath.Clean(spaceRoot)}
+	now := a.opts.Clock.Now()
+	a.mu.Lock()
+	c, ok := a.repoScan[real]
+	c.roots, c.dirs = slices.Clone(c.roots), maps.Clone(c.dirs) // a pass that is stopped keeps nothing
+	dirs := map[string]bool{}
+	for _, m := range a.meta {
+		dirs[m.start], dirs[m.cwd] = true, true
+	}
+	a.mu.Unlock()
+	if !ok || now.Sub(c.at) > contract.FullRescanIntervalS*time.Second {
+		c = repoScan{at: now, roots: repoRoots(ctx, real), dirs: map[string]bool{}}
+	}
+	for dir := range dirs {
+		if c.dirs[dir] || !filepath.IsAbs(dir) {
+			continue
+		}
+		c.dirs[dir] = true
+		if _, main := gitRoots(dir); main != "" {
+			dir = main
+		}
+		for _, base := range distinct(real, filepath.Clean(spaceRoot)) {
+			if rel, err := filepath.Rel(base, dir); err == nil && filepath.IsLocal(rel) {
+				c.roots = append(c.roots, filepath.Join(real, rel))
+				break
+			}
+		}
+	}
+	slices.Sort(c.roots)
+	c.roots = slices.Compact(c.roots)
+	if ctx.Err() == nil {
+		a.mu.Lock()
+		a.repoScan[real] = c
+		a.mu.Unlock()
+	}
+	return c.roots
+}
+
+// repoScan is a walk for repositories, and the session folders looked at since.
+type repoScan struct {
+	at    time.Time
+	roots []string
+	dirs  map[string]bool
+}
+
+// repoRoots are the space root and the git repositories inside it.
+func repoRoots(ctx context.Context, spaceRoot string) []string {
+	roots := []string{spaceRoot}
 	n := 0
 	_ = filepath.WalkDir(spaceRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
@@ -437,7 +489,7 @@ func (a *Adapter) SharedDevicePath(logicalPath string, spaces []contract.LocalSp
 		}
 		for _, sp := range spaces {
 			if sp.SpaceID == parts[0] && sp.Path != "" {
-				root := filepath.Join(sp.Path, filepath.FromSlash(rel))
+				root := filepath.Join(realpathOr(sp.Path), filepath.FromSlash(rel))
 				return filepath.Join(cfg, "projects", a.ProjectDirName(root), "memory", filepath.FromSlash(parts[2])), true
 			}
 		}

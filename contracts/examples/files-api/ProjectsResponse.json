@@ -1,0 +1,81 @@
+{
+  "projects": [
+    {
+      "projectId": "prj_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "root": "",
+      "kind": "workspace",
+      "name": "Projects",
+      "mainProjectId": null,
+      "parentProjectId": null,
+      "state": "present",
+      "lastActivityAt": null
+    },
+    {
+      "projectId": "prj_01m9vpv580rhem3e2msh4dmdzs",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "root": "ideas",
+      "kind": "folder",
+      "name": "ideas",
+      "mainProjectId": null,
+      "parentProjectId": null,
+      "state": "missing",
+      "lastActivityAt": 1797300600000
+    },
+    {
+      "projectId": "prj_01m9jrsq3071hfe865v215de1c",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "root": "lunafold",
+      "kind": "repository",
+      "name": "lunafold",
+      "mainProjectId": null,
+      "parentProjectId": null,
+      "state": "present",
+      "lastActivityAt": 1797431350000
+    },
+    {
+      "projectId": "prj_01m9rqfd00tewh0avnh9dn65r6",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "root": "lunafold-docs",
+      "kind": "worktree",
+      "name": "lunafold-docs",
+      "mainProjectId": "prj_01m9jrsq3071hfe865v215de1c",
+      "parentProjectId": null,
+      "state": "present",
+      "lastActivityAt": 1797210600000
+    },
+    {
+      "projectId": "prj_01m9s10jm0ppg2x7r5jqc42ej5",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "root": "lunafold/site",
+      "kind": "repository",
+      "name": "Website",
+      "mainProjectId": null,
+      "parentProjectId": "prj_01m9jrsq3071hfe865v215de1c",
+      "state": "present",
+      "lastActivityAt": null
+    },
+    {
+      "projectId": "prj_01m9jrsq31e6rhxqaqpdh4afax",
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "root": "shop",
+      "kind": "repository",
+      "name": "shop",
+      "mainProjectId": null,
+      "parentProjectId": null,
+      "state": "present",
+      "lastActivityAt": null
+    },
+    {
+      "projectId": "prj_01m5aksdy83s8z8vrksxg7ecky",
+      "spaceId": "spc_01m5aksdy83s8z8vrksxg7ecky",
+      "root": "",
+      "kind": "workspace",
+      "name": "Notes",
+      "mainProjectId": null,
+      "parentProjectId": null,
+      "state": "present",
+      "lastActivityAt": null
+    }
+  ]
+}

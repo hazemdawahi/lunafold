@@ -51,8 +51,8 @@ export class Warnings {
     }
   }
 
-  has(code: WarningCode, at: number): boolean {
-    return this.load().some((w) => w.code === code && w.until > at);
+  has(code: WarningCode, at: number, key?: string): boolean {
+    return this.load().some((w) => w.code === code && w.until > at && (key === undefined || w.key === key));
   }
 
   list(at: number): Warning[] {

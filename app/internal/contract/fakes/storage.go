@@ -812,10 +812,6 @@ func (s *Storage) apply(work map[string]contract.Entry, c contract.Change, seq, 
 		if old != nil && (old.Kind == contract.EntryDir) != isDir {
 			return res, nil, contract.NewError(contract.CodeConflict, "cannot replace a directory by a file or vice versa").WithDetails(map[string]any{"path": c.Path})
 		}
-		if old != nil && isDir {
-			res.Entry, res.Previous = old, old
-			return res, nil, nil
-		}
 		if q := foldConflict(work, c.Path, ""); old == nil && fold && q != "" {
 			return res, nil, caseErr(c.Path, q)
 		}

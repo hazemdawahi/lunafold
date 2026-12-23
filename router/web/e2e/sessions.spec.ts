@@ -1,11 +1,34 @@
 import { NS, S_ELICIT, S_ERROR, S_LAPTOP, S_LONG, S_MAIN, S_PAUSED } from "./mock/ids.ts";
 import { confirmStepUp, expect, openSignedIn, test, UNLOCK, type MockClient } from "./fixtures.ts";
 import type { Page } from "@playwright/test";
+import projectsExample from "../../../contracts/examples/files-api/ProjectsResponse.json" with { type: "json" };
+import type { Project, SessionSummary } from "../src/contract.ts";
 
 // Sessions list and chat over the viewer WebSocket (stream.md §3–§4, §8–§10; files-api.md §10).
 
 const chat = (id: string) => `/#/s/${id}`;
 const permission = (page: Page) => page.getByRole("region", { name: "Permission request" });
+
+// No screen shows projects yet: this keeps the mock's as the router's (files-api.md §6.1, stream.md §6).
+test("the mock router has the projects of the contracts, ahead of the sessions and again when one changed", async ({ page, mock }) => {
+  const frames: Array<{ type: string; spaceId?: string; projects?: Project[]; sessions?: SessionSummary[] }> = [];
+  page.on("websocket", (ws) => ws.on("framereceived", (f) => void frames.push(JSON.parse(String(f.payload)))));
+  await openSignedIn(page, mock);
+  const { projects } = (await (await page.request.get("/v1/projects")).json()) as { projects: Project[] };
+  expect(projects).toEqual(projectsExample.projects);
+  const pushed = () => frames.filter((f) => f.type === "projects.changed" || f.type === "sessions.changed");
+  await expect.poll(() => pushed().map((f) => f.type)).toEqual(["projects.changed", "projects.changed", "sessions.changed"]);
+  expect(pushed().flatMap((f) => f.projects ?? [])).toEqual(projects);
+  for (const s of pushed()[2]!.sessions!) expect(projects.find((p) => p.projectId === s.projectId)?.root).toBe("lunafold");
+
+  const shop = projects.find((p) => p.root === "shop")!;
+  const rename = (name: string | null) =>
+    page.evaluate(async ([id, body]) => (await fetch(`/v1/projects/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json", "Lunafold-Request": "1" }, body: body! })).json(), [shop.projectId, JSON.stringify({ name })]);
+  expect(await rename("Store")).toEqual({ ...shop, name: "Store" });
+  await expect.poll(() => pushed().at(-1)?.projects?.find((p) => p.root === "shop")?.name).toBe("Store");
+  expect(await rename(null)).toEqual(shop);
+  expect((await page.request.get(`/v1/projects?spaceId=${NS}`)).ok()).toBe(true);
+});
 
 async function requests(mock: MockClient, method: string, path: string) {
   return (await mock.log()).filter((r) => r.method === method && r.path === path);

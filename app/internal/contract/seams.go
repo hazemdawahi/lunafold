@@ -267,8 +267,10 @@ type SpawnOptions struct {
 
 // LocalSession is a session found on this device's disk (agents.md §3.1).
 type LocalSession struct {
-	SessionID      string
-	CwdAbs         string
+	SessionID string
+	CwdAbs    string
+	// StartAbs is the folder the session was started in; "" when it is not known.
+	StartAbs       string
 	TranscriptPath string
 	CreatedAt      int64
 	UpdatedAt      int64

@@ -36,7 +36,7 @@ type transcriptMeta struct {
 	tailHash      string
 	createdAt     int64
 	firstPrompt   string
-	cwd           string
+	start, cwd    string   // the first one, the folder the session was started in, and the last one
 	cwdLine       [2]int64 // offset, length of the last line with a cwd
 	customTitle   string
 	aiTitle       string
@@ -139,21 +139,26 @@ func clone(m map[string]bool) map[string]bool {
 
 // observe looks at one complete line; only lines that can matter are decoded.
 func (m *transcriptMeta) observe(line []byte, off int64) {
-	if bytes.Contains(line, keyCwd) && !bytes.Contains(line, []byte(`"isSidechain":true`)) {
+	hasCwd := bytes.Contains(line, keyCwd) && !bytes.Contains(line, []byte(`"isSidechain":true`))
+	if hasCwd {
 		m.cwdLine = [2]int64{off, int64(len(line))}
 	}
+	needStart := hasCwd && m.start == ""
 	needTS := m.createdAt == 0 && bytes.Contains(line, keyTimestamp)
 	needPrompt := m.firstPrompt == "" && bytes.Contains(line, []byte(`"type":"user"`))
 	isTitle := bytes.Contains(line, []byte(`"type":"custom-title"`)) || bytes.Contains(line, []byte(`"type":"ai-title"`))
 	isHistory := bytes.Contains(line, keyHistory)
 	needEntry := m.entrypoint == "" && bytes.Contains(line, []byte(`"entrypoint":"`))
 	hasMode := bytes.Contains(line, []byte(`"permissionMode":"`))
-	if !needTS && !needPrompt && !isTitle && !isHistory && !needEntry && !hasMode {
+	if !needStart && !needTS && !needPrompt && !isTitle && !isHistory && !needEntry && !hasMode {
 		return
 	}
 	var rec record
 	if json.Unmarshal(line, &rec) != nil {
 		return
+	}
+	if needStart {
+		m.start = rec.Cwd
 	}
 	if needTS {
 		if ts := parseTS(rec.Timestamp); ts > 0 {
@@ -312,7 +317,7 @@ func (a *Adapter) localSession(p string) (contract.LocalSession, error) {
 	for _, dir := range []string{files.SessionDir, files.FileHistoryDir, files.UploadsDir, files.ScratchpadDir} {
 		size += dirSize(dir)
 	}
-	return contract.LocalSession{SessionID: sid, CwdAbs: m.cwd, TranscriptPath: p, CreatedAt: m.createdAt,
+	return contract.LocalSession{SessionID: sid, CwdAbs: m.cwd, StartAbs: m.start, TranscriptPath: p, CreatedAt: m.createdAt,
 		UpdatedAt: st.ModTime().UnixMilli(), Title: m.title(), StateBytes: size}, nil
 }
 

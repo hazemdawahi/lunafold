@@ -1,0 +1,9 @@
+{
+  "idempotencyKey": "01m9zn0q2c8kqxw7m2v5t3h9jc",
+  "changes": [
+    { "op": "mkdir", "path": "work/store", "base": { "absent": true }, "mtimeMs": 1797431404000, "movedFrom": "shop", "movedFromVersion": 12, "seenSeq": 57 },
+    { "op": "mkdir", "path": "work/store/.git", "base": { "absent": true }, "mtimeMs": 1797431404000 },
+    { "op": "delete", "path": "shop", "base": { "version": 12 }, "recursive": true, "seenSeq": 57 }
+  ],
+  "options": { "autoParents": true }
+}

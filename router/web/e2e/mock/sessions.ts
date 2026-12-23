@@ -1,6 +1,7 @@
 import { ASK_FIRST_AGENT_MODES, D, MODE_NOT_CHANGED_TITLE, NEVER_REMOTE_SESSION_MODES, OWNER_YES_MODES, type CanonicalEvent, type SessionDetail, type TrustCard } from "../../src/contract.ts";
 import { requireApproveStepUp, requireStepUp } from "./auth.ts";
 import { later } from "./clock.ts";
+import { projectIdOf } from "./projects.ts";
 import type { State, WebSessionRec } from "./state.ts";
 import { fail, noContent, ok, ulid, type ApiReq, type Out } from "./util.ts";
 import { summary, type Viewers } from "./viewer.ts";
@@ -296,12 +297,15 @@ function start(st: State, viewers: Viewers, req: { state: string; sessionId: str
   if (req.state !== "starting") return;
   const id = crypto.randomUUID();
   const base = [...st.sessions.values()][0]!;
+  const spaceId = String(body.spaceId ?? base.spaceId);
+  const cwd = String(body.cwd ?? "");
   const s = {
     ...structuredClone(base),
     sessionId: id,
     title: null,
-    cwd: String(body.cwd ?? ""),
-    spaceId: String(body.spaceId ?? base.spaceId),
+    cwd,
+    spaceId,
+    projectId: projectIdOf(st, viewers, spaceId, cwd),
     state: "idle",
     where: "cloud",
     agentModeId: body.agentModeId ?? "default",

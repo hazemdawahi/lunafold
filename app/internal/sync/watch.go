@@ -8,6 +8,7 @@ import (
 	gosync "sync"
 
 	"github.com/fsnotify/fsnotify"
+	"golang.org/x/sys/unix"
 )
 
 // watcher reports local changes below a space root. notify gets space-relative local paths, or
@@ -37,20 +38,29 @@ type fsnotifyWatcher struct {
 	skip   func(rel string) bool
 	notify notifyFunc
 	done   chan struct{}
+	lost   chan struct{} // events were lost
 	wg     gosync.WaitGroup
+	// at and ids are the watched directories by identity and by path. A directory keeps its watch when it is renamed,
+	// and fsnotify keeps the path it was added under: it is taken out there before it is added again (add).
+	at  map[dirID]string
+	ids map[string]dirID
 }
+
+type dirID struct{ dev, ino uint64 }
 
 func startFsnotify(root string, skip func(string) bool, notify notifyFunc) (watcher, error) {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
 	}
-	fw := &fsnotifyWatcher{w: w, root: root, skip: skip, notify: notify, done: make(chan struct{})}
+	fw := &fsnotifyWatcher{w: w, root: root, skip: skip, notify: notify, done: make(chan struct{}),
+		lost: make(chan struct{}, 1), at: map[dirID]string{}, ids: map[string]dirID{}}
 	if err := fw.addTree(root); err != nil {
 		w.Close()
 		return nil, err
 	}
-	fw.wg.Add(1)
+	fw.wg.Add(2)
+	go fw.errors()
 	go fw.loop()
 	return fw, nil
 }
@@ -70,11 +80,49 @@ func (fw *fsnotifyWatcher) addTree(dir string) error {
 		if rel, ok := relPath(fw.root, p); ok && rel != "" && fw.skip != nil && fw.skip(rel) {
 			return filepath.SkipDir
 		}
-		if err := fw.w.Add(p); err != nil {
+		var st unix.Stat_t
+		if unix.Lstat(p, &st) != nil {
+			return nil // gone, or renamed meanwhile: the events tell
+		}
+		if err := fw.add(p, dirID{uint64(st.Dev), st.Ino}); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil
 	})
+}
+
+func (fw *fsnotifyWatcher) add(p string, id dirID) error {
+	if old, ok := fw.at[id]; ok && old != p {
+		fw.drop(old)
+	}
+	if old, ok := fw.ids[p]; ok && old != id {
+		delete(fw.at, old)
+	}
+	fw.at[id], fw.ids[p] = p, id
+	return fw.w.Add(p)
+}
+
+// drop forgets the directory watched at p, if there is one.
+func (fw *fsnotifyWatcher) drop(p string) {
+	if id, ok := fw.ids[p]; ok {
+		_ = fw.w.Remove(p)
+		delete(fw.at, id)
+		delete(fw.ids, p)
+	}
+}
+
+// errors reads fsnotify's errors apart from the loop: fsnotify can hold its lock until one is read (a directory that was
+// renamed and deleted at once), and the loop waits for that lock to add and drop directories.
+func (fw *fsnotifyWatcher) errors() {
+	defer fw.wg.Done()
+	for err := range fw.w.Errors {
+		if errors.Is(err, fsnotify.ErrEventOverflow) {
+			select {
+			case fw.lost <- struct{}{}:
+			default:
+			}
+		}
+	}
 }
 
 func (fw *fsnotifyWatcher) loop() {
@@ -83,13 +131,9 @@ func (fw *fsnotifyWatcher) loop() {
 		select {
 		case <-fw.done:
 			return
-		case err, ok := <-fw.w.Errors:
-			if !ok {
-				return
-			}
-			if errors.Is(err, fsnotify.ErrEventOverflow) {
-				fw.notify(nil, true)
-			}
+		case <-fw.lost:
+			_ = fw.addTree(fw.root) // the lost events may have told of new directories
+			fw.notify(nil, true)
 		case ev, ok := <-fw.w.Events:
 			if !ok {
 				return
@@ -97,6 +141,16 @@ func (fw *fsnotifyWatcher) loop() {
 			rel, ok := relPath(fw.root, ev.Name)
 			if !ok {
 				continue
+			}
+			if _, ok := fw.ids[ev.Name]; ok && ev.Has(fsnotify.Rename) { // it may be out of the space now
+				for p := range fw.ids {
+					if strings.HasPrefix(p, ev.Name+"/") {
+						fw.drop(p)
+					}
+				}
+			}
+			if ev.Has(fsnotify.Rename) || ev.Has(fsnotify.Remove) {
+				fw.drop(ev.Name)
 			}
 			if ev.Has(fsnotify.Create) {
 				if st, err := os.Lstat(ev.Name); err == nil && st.IsDir() {

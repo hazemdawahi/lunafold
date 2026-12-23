@@ -57,6 +57,7 @@ const (
 	IDPrefixDeployment         = "dep_"
 	IDPrefixDevice             = "dev_"
 	IDPrefixSpace              = "spc_"
+	IDPrefixProject            = "prj_"
 	IDPrefixAppPassword        = "apw_"
 	IDPrefixPasskey            = "psk_"
 	IDPrefixWebSession         = "wss_"

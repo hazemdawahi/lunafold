@@ -157,7 +157,7 @@ func reply(t *testing.T, open Open) {
 		t.Fatalf("ListLocal: %+v %v", list, err)
 	}
 	files, err := d.Adapter.Locate(t.Context(), sid)
-	if s := list[0]; err != nil || s.SessionID != sid || s.CwdAbs != d.Cwd || s.TranscriptPath != files.Transcript || s.CreatedAt == 0 || s.UpdatedAt < s.CreatedAt-1000 || s.StateBytes == 0 {
+	if s := list[0]; err != nil || s.SessionID != sid || s.CwdAbs != d.Cwd || s.StartAbs != d.Cwd || s.TranscriptPath != files.Transcript || s.CreatedAt == 0 || s.UpdatedAt < s.CreatedAt-1000 || s.StateBytes == 0 {
 		t.Errorf("ListLocal %+v, Locate %+v %v", s, files, err)
 	}
 	if title, err := d.Adapter.Title(t.Context(), sid); err != nil || !strings.HasPrefix(title, "Please fix the cart") || title != list[0].Title {
@@ -603,7 +603,7 @@ func move(t *testing.T, open Open) {
 	if got := b.Events(sid); !same(got, before) {
 		t.Fatalf("the other device reads %v\nnot %v", keys(got), keys(before))
 	}
-	if list, err := b.Adapter.ListLocal(t.Context()); err != nil || len(list) != 1 || list[0].CwdAbs != b.Cwd {
+	if list, err := b.Adapter.ListLocal(t.Context()); err != nil || len(list) != 1 || list[0].CwdAbs != b.Cwd || list[0].StartAbs != b.Cwd {
 		t.Errorf("the other device lists %+v %v", list, err)
 	}
 	two := b.Start()

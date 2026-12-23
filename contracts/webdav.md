@@ -147,7 +147,9 @@ Body present → `415`. URL mapped → `405`. Parent missing → `409`. Else com
   as §7.4).
 - MOVE (collections always Depth infinity) → one commit with one `move` change: atomic for the whole subtree. A subtree
   above `commitMaxAffectedEntries` is moved as moves of child subtrees, each under the cap, in consecutive commits
-  (CR-35); if one of them fails, the parts already moved stay moved and the error is returned.
+  (CR-35); if one of them fails, the parts already moved stay moved and the error is returned. The first of these
+  commits makes the new collection, and its `mkdir` has `movedFrom`, so the projects in it keep their ids (state.md
+  §4.1).
   COPY Depth infinity (default) → one `copy` change; COPY Depth 0 on a collection → `mkdir` of the destination plus its
   dead properties.
 - Locks: a locked source (MOVE) and a locked destination each need their token in the `If` header (`423` otherwise).

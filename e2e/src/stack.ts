@@ -61,6 +61,8 @@ export class Stack {
   provider: LocalProviderServer | null = null;
   stubs: Stubs | null = null;
   laptop: Laptop | null = null;
+  /** The owner's other computers (addLaptop). */
+  readonly moreLaptops: Laptop[] = [];
   runner: Runner | null = null;
   readonly viewers: Viewer[] = [];
   private failed = false;
@@ -101,6 +103,23 @@ export class Stack {
     return v;
   }
 
+  /**
+   * One more computer of the owner: its own device (POST /v1/devices with the admin token, files-api.md §12), home,
+   * empty linked folder and daemon, beside the first laptop and torn down with the stack.
+   */
+  async addLaptop(name: string): Promise<Laptop> {
+    const first = this.laptop;
+    if (first === null) throw new Error("the stack has no laptop to add one to");
+    const made = (await this.phone.bearer<{ device: Device; token: string }>(this.boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name })).body;
+    const n = this.moreLaptops.length + 2;
+    const l = new Laptop({ ...first.o, dir: join(this.runDir, `l${n}`), logFile: join(this.logsDir, `daemon-${n}.log`), boot: { ...this.boot, laptop: made }, deviceName: name });
+    this.moreLaptops.push(l);
+    l.writeConfig();
+    await l.storeToken(made.token);
+    await l.start();
+    return l;
+  }
+
   /** Tears everything down; keeps the run directory when a test failed or LUNAFOLD_E2E_KEEP=1. */
   async stop(): Promise<void> {
     if (this.stopped) return;
@@ -114,7 +133,7 @@ export class Stack {
       }
     };
     for (const v of this.viewers) await attempt(() => v.close());
-    if (this.laptop !== null) await attempt(() => (this.laptop as Laptop).stop());
+    for (const l of [...this.moreLaptops, ...(this.laptop === null ? [] : [this.laptop])]) await attempt(() => l.stop());
     if (this.provider !== null) await attempt(() => (this.provider as LocalProviderServer).close());
     if (this.router !== undefined) await attempt(() => this.router.stop());
     const left = liveProcesses();

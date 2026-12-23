@@ -134,11 +134,16 @@ type Change struct {
 	Target     string      `json:"target,omitempty"`
 	ConflictOf *ConflictOf `json:"conflictOf,omitzero"`
 	Recursive  *bool       `json:"recursive,omitzero"`
-	// SeenSeq (recursive delete): the namespace seq the writer had applied; entries written after
-	// it stay (state.md §4.1).
+	// SeenSeq (recursive delete, and mkdir with MovedFrom): the namespace seq the writer had applied;
+	// entries written after it stay (state.md §4.1).
 	SeenSeq *int64 `json:"seenSeq,omitzero"`
 	// NeverSyncOverride (put, laptops only): state.md §10.3.
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
+	// MovedFrom (mkdir): the path this folder had on the device's disk before it was renamed or
+	// moved, and MovedFromVersion the version of its entry there as the device knew it; the projects
+	// in it keep their ids (state.md §4.1).
+	MovedFrom        string `json:"movedFrom,omitempty"`
+	MovedFromVersion *int64 `json:"movedFromVersion,omitzero"`
 }
 
 // PutFile returns a put of a regular file.

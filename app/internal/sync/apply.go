@@ -2,6 +2,7 @@ package sync
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -84,6 +85,7 @@ func (e *engine) pull(ctx context.Context) (err error) {
 		var items []applyItem
 		last := e.feedPos
 		for _, rec := range page.Changes {
+			e.answered(rec)
 			for _, it := range rec.Items {
 				items = append(items, applyItem{seq: rec.Seq, path: it.Path, op: it.Op, entry: it.Entry, writer: rec.DeviceID, block: true})
 			}
@@ -759,8 +761,10 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 		e.delRec(it.path)
 		return nil
 	}
-	if !unchanged(cur, r.Local) {
-		if gitMeta(it.path) && !it.force {
+	// Another folder is here by now: it is not the one that was deleted.
+	other := r.Kind == contract.EntryDir && !inGit(it.path) && cur.Ino != r.Local.Ino
+	if !unchanged(cur, r.Local) || other {
+		if gitMeta(it.path) && !it.force && !e.otherRepository(it.path) {
 			return nil
 		}
 		e.delRec(it.path)
@@ -773,7 +777,9 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 	name := e.localPath(it.path)
 	if r.Kind == contract.EntryDir {
 		if err := e.removeDir(name); err != nil {
-			e.delRec(it.path)
+			// Something is in it: a part of a .git that goes in a later phase, a file that changed here, or what
+			// never syncs. The folder stays on this disk only, until one of them syncs again (diff) or is gone too.
+			e.setRec(it.path, &record{Kind: r.Kind, Local: cur, LocalName: r.LocalName})
 			e.markDirty(it.path)
 			return nil
 		}
@@ -783,7 +789,19 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 	}
 	e.delRec(it.path)
 	e.afterApply(it)
+	for d := parentOf(it.path); e.recs[d].left() && e.removeDir(e.localPath(d)) == nil; d = parentOf(d) {
+		e.delRec(d)
+	}
 	return nil
+}
+
+// otherRepository reports whether the .git that p is in is another one by now than this device knew there: its files
+// are not the ones that the router speaks of, though they can hold the same bytes.
+func (e *engine) otherRepository(p string) bool {
+	g, _, _ := gitDirOf(p)
+	r := cmp.Or(e.recs[g], e.former[g].record)
+	st, err := e.lstatPath(g)
+	return r.observed() && err == nil && st.Kind == kindDir && st.Ino != r.Local.Ino
 }
 
 // disposable names are system junk a remote directory delete may remove with the directory.
@@ -793,7 +811,7 @@ func disposable(name string) bool {
 }
 
 // removeDir removes an empty directory; one holding only system junk (.DS_Store, …) is emptied
-// first. Anything else keeps it (it is then synced again).
+// first. Anything else keeps it.
 func (e *engine) removeDir(name string) error {
 	err := e.fs.remove(name, true)
 	if err == nil || !errors.Is(err, unix.ENOTEMPTY) && !errors.Is(err, unix.EEXIST) {
@@ -848,6 +866,8 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 			return nil
 		}
 	}
+	// The folder that was here went from this disk, and another device wrote its entry since: another one is there now.
+	another := cur.Kind != kindDir && r.observed() && r.Kind == contract.EntryDir && it.writer != e.deviceID()
 	if cur.Kind != kindDir {
 		if cur.Kind != kindNone {
 			switch {
@@ -883,6 +903,9 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 		cur = st
 	}
 	e.recordEntry(it.path, it.entry, cur, name)
+	if another {
+		e.restoreTree(it.path, nil) // what it has in common with the first one comes too, and is not deleted there
+	}
 	e.afterApply(it)
 	return nil
 }

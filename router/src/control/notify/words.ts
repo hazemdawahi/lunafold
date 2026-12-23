@@ -3,6 +3,7 @@
 // lists the same sentences, so another one is a change of the contract.
 import { AGENT_PROFILES } from "../../../../contracts/ts/src/agent-profiles.ts";
 import { DEFAULTS } from "../../../../contracts/ts/src/index.ts";
+import type { Named } from "../files/projects.ts";
 
 export type RingKind = "permission" | "plan" | "question" | "sign_in" | "trust" | "failed" | "asleep" | "device" | "finished" | "job_ended";
 
@@ -47,12 +48,17 @@ export function cleanName(name: string): string {
   return Array.from(name.replace(HIDDEN, "").trim()).slice(0, DEFAULTS.pushNameMaxChars).join("");
 }
 
+/** A worktree that Claude Code made: it is named after a task, so its repository counts, or the folder it was made in. */
+const OF_A_TASK = /(^|\/)\.claude\/worktrees\/.*$/;
+
 /**
- * The project a session works in: the last part of its folder, or the space's name at its root. A worktree that Claude
- * Code made is named after a task, so the folder it was made in counts.
+ * What the project `of` a session is called: by the name its owner gave it, else by the last part of its folder, and at
+ * the root by the space's name. A session in no project but the linked folder goes by `home`, where it was started.
  */
-export function project(spaceName: string, cwd: string): string {
-  return cwd.replace(/(^|\/)\.claude\/worktrees\/.*$/, "").split("/").pop() || spaceName;
+export function project(spaceName: string, home: string, of?: Named & { main?: Named | undefined }): string {
+  if (of?.kind === "workspace" && home !== "") of = undefined;
+  if (of?.name === undefined && OF_A_TASK.test(of?.root ?? "")) of = of?.main ?? of;
+  return of?.name ?? ((of?.root ?? home).replace(OF_A_TASK, "").split("/").pop() || spaceName);
 }
 
 /** `<project> on <machine>`, or the machine alone. */

@@ -138,8 +138,12 @@
         "op": { "const": "mkdir" },
         "path": { "$ref": "common.json#/$defs/RelPath" },
         "base": { "$ref": "#/$defs/Base" },
-        "mtimeMs": { "type": "integer" }
+        "mtimeMs": { "type": "integer" },
+        "movedFrom": { "$ref": "common.json#/$defs/RelPath", "description": "the path this folder had before it was renamed or moved, on the device's disk or by a WebDAV MOVE in parts; the projects in it keep their ids by this (state.md §4.1, §17.2)" },
+        "movedFromVersion": { "type": "integer", "minimum": 1, "description": "the version of this folder's entry at movedFrom, as the device knew it: when another entry is there by now, movedFrom does not count; absent: the folder that is there now" },
+        "seenSeq": { "$ref": "common.json#/$defs/Seq", "description": "with movedFrom: the namespace seq the device had applied; a folder in this one that another writer wrote after it did not move with it" }
       },
+      "dependentRequired": { "movedFromVersion": ["movedFrom"], "seenSeq": ["movedFrom"] },
       "unevaluatedProperties": false
     },
     "DeleteChange": {

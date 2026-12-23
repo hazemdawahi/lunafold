@@ -70,6 +70,7 @@ function createSpace(req: Req) {
   const input: { name: string; davName?: string; caseInsensitive: boolean } = { name, caseInsensitive };
   if (davName !== undefined) input.davName = davName;
   const space = req.app.files.createSpace(input, req.at);
+  req.app.projects.renamed(space.spaceId);
   req.app.statusChanged();
   return reply(201, space);
 }
@@ -82,8 +83,23 @@ function updateSpace(req: Req) {
   if (name !== undefined) patch.name = name;
   if (davName !== undefined) patch.davName = davName;
   const space = req.app.files.updateSpace(req.params["spaceId"]!, patch);
+  if (name !== undefined) req.app.projects.renamed(space.spaceId);
   req.app.statusChanged();
   return reply(200, space);
+}
+
+// -- projects (state.md §17; files-api.md §6.1) -----------------------------------------------------
+
+function listProjects(req: Req) {
+  const only = req.query["spaceId"] ?? "";
+  const spaces = req.app.files.spaces().filter((s) => only === "" || s.spaceId === only);
+  return reply(200, { projects: spaces.flatMap((s) => req.app.projects.view(s.spaceId, req.at)) });
+}
+
+function updateProject(req: Req) {
+  const b = bodyOf(req);
+  const name = b["name"] === null ? null : optStr(b, "name", DISPLAY_NAME);
+  return reply(200, req.app.projects.rename(req.params["projectId"]!, name, req.at));
 }
 
 // -- index and entries --------------------------------------------------------------------------
@@ -438,6 +454,8 @@ export function filesRoutes(): Route[] {
     route("GET", "/v1/spaces", ["web", "admin", ...dev], listSpaces),
     route("POST", "/v1/spaces", ["web", "admin"], createSpace),
     route("PATCH", "/v1/spaces/{spaceId}", ["web", "admin"], updateSpace),
+    route("GET", "/v1/projects", ["web", "admin", ...dev], listProjects),
+    route("PATCH", "/v1/projects/{projectId}", ["web", "admin"], updateProject),
     route("GET", "/v1/ns/{ns}/index", [...dev], indexPage),
     route("GET", "/v1/ns/{ns}/entries", [...devWeb], entries),
     route("GET", "/v1/ns/{ns}/entry", [...devWeb], entry),

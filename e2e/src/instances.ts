@@ -97,6 +97,11 @@ export class Laptop {
     writeFileSync(join(dir, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
   }
 
+  /** Runs one `lunafold` command on this laptop. */
+  async cli(...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+    return runOnce(this.o.binaries.lunafold, args, this.env(), "", this.o.dir);
+  }
+
   /** `lunafold keychain set device-token` with the token on stdin, as setup does (config.md §2), into the test store. */
   async storeToken(token: string): Promise<void> {
     const r = await runOnce(this.o.binaries.lunafold, ["keychain", "set", "device-token"], this.env(), `${token}\n`, this.o.dir);

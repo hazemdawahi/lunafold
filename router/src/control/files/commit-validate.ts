@@ -100,9 +100,15 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
         changes.push(change as unknown as Change);
         break;
       }
-      case "mkdir":
-        changes.push({ op: "mkdir", path: path(c["path"], `${f}.path`), base: base(c["base"], `${f}.base`, false)!, mtimeMs: int(c["mtimeMs"], `${f}.mtimeMs`, -8.64e15) });
+      case "mkdir": {
+        const change: Change = { op: "mkdir", path: path(c["path"], `${f}.path`), base: base(c["base"], `${f}.base`, false)!, mtimeMs: int(c["mtimeMs"], `${f}.mtimeMs`, -8.64e15) };
+        if (c["movedFrom"] !== undefined) change.movedFrom = path(c["movedFrom"], `${f}.movedFrom`);
+        else if (c["movedFromVersion"] !== undefined || c["seenSeq"] !== undefined) throw bad(`${f}.movedFrom`, "required");
+        if (c["movedFromVersion"] !== undefined) change.movedFromVersion = int(c["movedFromVersion"], `${f}.movedFromVersion`, 1);
+        if (c["seenSeq"] !== undefined) change.seenSeq = int(c["seenSeq"], `${f}.seenSeq`);
+        changes.push(change);
         break;
+      }
       case "delete": {
         if (c["recursive"] !== undefined && typeof c["recursive"] !== "boolean") throw bad(`${f}.recursive`, "type");
         const change: Change = { op: "delete", path: path(c["path"], `${f}.path`), base: base(c["base"], `${f}.base`, false)!, recursive: c["recursive"] === true };

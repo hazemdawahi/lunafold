@@ -48,7 +48,7 @@ Tap the agent at the top of the session, and pick another one. It gets the conve
 
 ## Several sessions at once
 
-- Every git repository in your linked folder is a project, and so is every folder where a session ran.
+- Each git repository in your folder is a project, and so is each folder where a session ran. Rename or move it freely.
 - A session started outside your folder asks once whether to add it.
 - Several sessions can work on one project together. Each extra one works in its own copy and git branch.
 - When the project's checks pass, Lunafold merges that work into your branch. One tap undoes it. The first merge waits

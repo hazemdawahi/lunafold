@@ -182,7 +182,8 @@ Enumerations: `GrantReason` = `prompt`\|`new_session`\|`handoff`\|`return_to_lap
 | `session.subscribe` | V→R | yes | `sessionId`; `sinceSeq`: int ≥ 0 | ack `result: {lastSeq}`; then replay pages, then live events and `session.changed`. If `lastSeq − sinceSeq > replayMaxEvents` → `error replay_too_large` (load older pages over HTTP, files-api.md §10.4, then subscribe again). If `sinceSeq > lastSeq` or `sinceSeq` is below the oldest retained seq, the ack carries `reset: true`: the viewer drops its copy and replays from the oldest retained event (CR-27). At most `viewerMaxSessionSubscriptions` per socket (`error rate_limited`, IM-28). |
 | `session.unsubscribe` | V→R | yes | `sessionId` | ack |
 | `viewer.screen` | V→R | no | `sessionId`: string\|null, the session on the screen; `visible`: bool; `touchedAgoMs`: int, from the last touch of the page to this message | Kept with the socket and forgotten with it; no row, no answer. A push stays silent for what the owner looks at (push.md §2, §4). A router older than this message ignores it. |
-| `sessions.changed` | R→V | no | `sessions`: [SessionSummary]; `removed`: [sessionId]; `requests`?: [SessionRequest], every session request that waits for its owner (folder trust, files-api.md §10.3, or a pause that rings, push.md §1), or that failed and was not closed by its owner yet | Topic `sessions`. First message after subscribe = all non-archived sessions, split into messages of at most `sessionsChangedPageMax` summaries (CR-27). Snapshot pages carry `snapshot: {done}` (`done: true` on the last page); a client drops the sessions it holds that no page of a completed snapshot listed. Live changes carry no `snapshot`. `requests` is on the last snapshot page and on the live change of that list; absent, the list did not change. |
+| `sessions.changed` | R→V | no | `sessions`: [SessionSummary]; `removed`: [sessionId]; `requests`?: [SessionRequest], every session request that waits for its owner (folder trust, files-api.md §10.3, or a pause that rings, push.md §1), or that failed and was not closed by its owner yet | Topic `sessions`. The first ones after subscribe = all non-archived sessions, split into messages of at most `sessionsChangedPageMax` summaries (CR-27). Snapshot pages carry `snapshot: {done}` (`done: true` on the last page); a client drops the sessions it holds that no page of a completed snapshot listed. Live changes carry no `snapshot`. `requests` is on the last snapshot page and on the live change of that list; absent, the list did not change. |
+| `projects.changed` | R→V | no | `spaceId`; `projects`: [Project] (files-api.md §6.1) | Topic `sessions` (D-386). All projects of one space, each time: for every space after subscribe, ahead of the sessions (not while the router cannot store a first list, state.md §17.3), and again whenever that list changed (a project found, moved, renamed, gone or back; not when only a `lastActivityAt` moved). It replaces what the client holds for that space. The sessions whose `projectId` changed with it follow in `sessions.changed`. |
 | `status.changed` | R→V | no | `status`: DeploymentStatus (files-api.md §14.1) | Topic `status`; full snapshot each time. |
 | `files.changed` | R→V | no | `namespace`; `seq` | Topic `files:<namespace>`. |
 | `files.conflict` | R→V | no | `namespace`; `path` (the conflict copy); `originalPath`; `deviceName`; `at`: int | Topic `status`. A commit created an entry with `conflictOf` (state.md §8); the page shows a notice. |
@@ -236,6 +237,7 @@ Timestamps are integer epoch ms; ids per README §4.
 | `canSetAgentMode` | boolean | no | `true` when `POST /v1/sessions/{id}/agent-mode` (files-api.md §10.9) would be taken now: the state is `idle`, `running` or `awaiting_permission`, and a device with capability `agent_mode` holds the session with an `active` `acp` lease and has reported in this epoch, or no device holds it and the runner it would get (modes.md §4) has that capability and would run it over ACP; absent means `false` (the router sends only `true`). Changes of presence, mode, leases and capabilities push it |
 | `wantedAgentModeId` | string | no | the mode the owner picked that no agent runs in yet (files-api.md §10.9); absent when none, and once `agentModeId` equals it. In `lease.granted` it is there until a reply started in the mode, also when `agentModeId` equals it, and for a laptop after a machine ran the session whenever the agent asks first in the session's mode (auth.md §4.4) |
 | `terminalAsk` | string | no | `permission`\|`question`\|`plan`, only with `awaiting_permission`: the holder's `terminalAsk` (§5). The answer can be given only in the terminal, on the device of `runnerDeviceId`, and a viewer says so; a value it does not know counts as `permission`; absent means none |
+| `projectId` | string | no | the project of the folder the session was started in (state.md §17.4), which can be another one than the project around `cwd`; absent from a router older than projects, or one that could not store its first list yet (§17.3 there) |
 
 ### 7.2 SessionDetail
 
@@ -292,7 +294,7 @@ by `current_mode_update` and by the modes the runner sets (`session.create`, `se
 
 | Field | Type | Req | Notes |
 |---|---|---|---|
-| `sessionId`, `agent`, `spaceId`, `cwd` | as SessionSummary | yes | `cwd` relative; sessions whose cwd is outside every space are never registered |
+| `sessionId`, `agent`, `spaceId`, `cwd` | as SessionSummary | yes | `cwd` relative; sessions whose cwd is outside every space are never registered. The first one the router gets counts as the folder the session was started in, which names its project (state.md §17.4), unless `startCwd` says otherwise |
 | `title` | string\|null | yes | |
 | `createdAt` | integer\|null | yes | first record timestamp |
 | `updatedAt` | integer | yes | transcript mtime |
@@ -301,6 +303,7 @@ by `current_mode_update` and by the modes the runner sets (`session.create`, `se
 | `stateSync` | `metadata`\|`partial`\|`full` | yes | what this device has uploaded |
 | `stateBytes` | integer\|null | yes | |
 | `requestId` | string\|null | no | answers `session.create` |
+| `startCwd` | string | no | relative as `cwd`: the folder the session was started in, when `cwd` is in a folder below it (agents.md §3.1) |
 | `trust` | FolderTrust | no | what the folder's own files can run (agents.md §3.9): the list that a `session.create` started with, an empty one too, on its `requestId`'s registration; on a laptop also the list of a folder the agent itself trusts there, on the newest session of that folder (D-345). The router takes no other list (files-api.md §10.3, D-349). |
 
 `FolderTrust` = `{items: [TrustItem {group, name, digest}] (≤ trustItemsMax), agentTrusted: bool}`; a router counts an

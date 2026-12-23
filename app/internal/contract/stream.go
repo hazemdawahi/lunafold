@@ -393,6 +393,9 @@ type SessionSummary struct {
 	// TerminalAsk goes only with StateAwaitingPermission: only the session's terminal takes the answer
 	// (push.md §4); empty: none.
 	TerminalAsk TerminalAsk `json:"terminalAsk,omitempty"`
+	// ProjectID is the project of the folder the session was started in (state.md §17.4); empty from a
+	// router older than projects.
+	ProjectID string `json:"projectId,omitempty"`
 }
 
 // Switchable reports canSwitchToLaptop (absent: false).
@@ -480,6 +483,9 @@ type SessionRegistration struct {
 	StateBytes *int64                `json:"stateBytes"`
 	// RequestID links a web-created session to its session.create.
 	RequestID Optional[string] `json:"requestId,omitzero"`
+	// StartCwd is the folder the session was started in, when Cwd is in a folder below it ("" is the space's root); it
+	// names the session's project (state.md §17.4).
+	StartCwd *string `json:"startCwd,omitempty"`
 	// Trust is what the folder's own files can run (agents.md §3.9): the list a session.create started with, an empty
 	// one too, and on a laptop the list of a folder the agent itself trusts there, so the router's record follows the
 	// owner's own edits (D-345). The router merges it into its record of the folder.

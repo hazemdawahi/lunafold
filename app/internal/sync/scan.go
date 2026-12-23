@@ -3,9 +3,11 @@ package sync
 import (
 	"context"
 	"errors"
+	"maps"
 	"sort"
 	"strings"
 	gosync "sync"
+	"sync/atomic"
 
 	"golang.org/x/sys/unix"
 
@@ -33,13 +35,19 @@ type scanOut struct {
 	dirs     map[string]bool
 	trees    map[string]bool
 	owners   map[string]string // office owner file path → path of the document it locks
+	moved    map[string]origin // folders that moved on this disk → where they were (findMoved)
+	ends     map[string]bool   // both places of each of them
+	left     map[string]bool   // places that another folder has now, which the router has to hear of (replaced)
+	unclear  map[string]bool   // places where one end of a move may be missing
+	torn     []string          // those of them that wait for the next scan (scan)
 	rootSeen bool
 	rootLen  int
 }
 
 func newScanOut(full bool) *scanOut {
 	return &scanOut{full: full, items: map[string]*localItem{}, excluded: map[string]bool{}, gone: map[string]bool{},
-		dirs: map[string]bool{}, trees: map[string]bool{}, owners: map[string]string{}}
+		dirs: map[string]bool{}, trees: map[string]bool{}, owners: map[string]string{}, moved: map[string]origin{},
+		ends: map[string]bool{}, left: map[string]bool{}, unclear: map[string]bool{}}
 }
 
 // covers reports whether the scan saw p's state: it looked at p's parent directory, walked a tree
@@ -73,8 +81,50 @@ func (o *scanOut) excludedAt(p string) bool {
 	return false
 }
 
-// scan looks at the whole tree (full) or at the directories of the given local paths.
+// scan looks at the whole tree (full) or at the directories of the given local paths. When a folder that moved may hold
+// a project, or one end of a move may be missing, it looks at the whole tree until two looks agree and every file read
+// is the one seen: folders that moved together are named together (state.md §4.1), and they can move on at any moment.
+// Moves that two looks agreed on before, in a round that failed, are not looked for again.
 func (e *engine) scan(ctx context.Context, full bool, dirty []string) (*scanOut, error) {
+	var dirs []string
+	if !full {
+		dirs = e.scanDirs(dirty)
+	}
+	out, err := e.look(full, dirs)
+	if err != nil {
+		return nil, err
+	}
+	moving, read := len(out.unclear) > 0 || e.projectMoved(out) && !maps.Equal(out.moved, e.agreed), false
+	for n := 1; moving && !read && n < contract.MovedLooksMax; n++ {
+		last := out
+		if out, err = e.look(true, nil); err != nil {
+			return nil, err
+		}
+		if maps.Equal(last.moved, out.moved) && maps.Equal(last.unclear, out.unclear) {
+			if read, err = e.hashItems(ctx, out); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if read {
+		e.agreed = out.moved
+	} else if _, err := e.hashItems(ctx, out); err != nil {
+		return nil, err
+	}
+	for p := range out.unclear {
+		if r, it := e.recs[p], out.items[p]; r != nil && (it == nil || it.st.Ino != r.Local.Ino) {
+			r.sought = true
+		}
+		if moving && !read { // still on the move: what is there says too little to be sent
+			out.torn = append(out.torn, p)
+			e.notify([]string{e.localPath(p)}, false)
+		}
+	}
+	return out, nil
+}
+
+// look walks the whole tree (full) or lists dirs, without reading files.
+func (e *engine) look(full bool, dirs []string) (*scanOut, error) {
 	out := newScanOut(full)
 	if full {
 		e.refreshRules()
@@ -84,7 +134,7 @@ func (e *engine) scan(ctx context.Context, full bool, dirty []string) (*scanOut,
 			return nil, err
 		}
 	} else {
-		for _, d := range e.scanDirs(dirty) {
+		for _, d := range dirs {
 			pf, ex := e.upRules.frame(parentOf(d))
 			if d != "" && (ex || e.rules.decide(pf, d, true).excluded) {
 				continue
@@ -97,15 +147,14 @@ func (e *engine) scan(ctx context.Context, full bool, dirty []string) (*scanOut,
 			}
 		}
 	}
-	if err := e.hashItems(ctx, out); err != nil {
-		return nil, err
-	}
+	e.findMoved(out)
 	return out, nil
 }
 
 // scanDirs turns watcher paths (local spellings) and urgent space paths into the directories to
 // list: each path's parent, and the path itself when it is a directory. A directory that no longer
-// exists is replaced by its nearest existing ancestor.
+// exists, or that the records do not know as the one it is, is replaced by its nearest ancestor of
+// which neither is true: only its parent's listing shows that a folder is new here, or moved.
 func (e *engine) scanDirs(dirty []string) []string {
 	set := map[string]bool{}
 	add := func(p string) {
@@ -125,11 +174,10 @@ func (e *engine) scanDirs(dirty []string) []string {
 	clear(e.urgent)
 	out := map[string]bool{}
 	for d := range set {
-		for d != "" {
-			if st, err := e.lstatPath(d); err == nil && st.Kind == kindDir {
+		for ; d != ""; d = parentOf(d) {
+			if st, err := e.lstatPath(d); err == nil && st.Kind == kindDir && e.recs[d].observed() && e.recs[d].Local.Ino == st.Ino {
 				break
 			}
-			d = parentOf(d)
 		}
 		out[d] = true
 	}
@@ -149,7 +197,8 @@ type dirEntry struct {
 }
 
 // walk lists directory dir (local name dirName) whose parent's rules are parent. Recursive walks
-// descend everywhere; others descend only into directories the records do not know yet.
+// descend everywhere; others descend only into directories the records do not know yet, or know as
+// another one.
 func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *scanOut) error {
 	fd, err := e.fs.openDir(dirName, false)
 	if err != nil {
@@ -176,8 +225,14 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 	} else {
 		out.dirs[dir] = true
 	}
+	var st unix.Stat_t
 	if dir == "" {
 		out.rootSeen, out.rootLen = true, len(names)
+	} else if unix.Fstat(fd, &st) == nil {
+		it, r := out.items[dir], e.recs[dir]
+		if it != nil && it.st.Ino != st.Ino || it == nil && r.observed() && r.Local.Ino != st.Ino {
+			out.gone[dir] = true // the names are those of another folder than the one its parent listed, or the one known here
+		}
 	}
 	sort.Strings(names)
 	present := make(map[string]bool, len(names))
@@ -221,7 +276,7 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		case kindDir:
 			out.items[p] = it
 			rec := e.recs[p]
-			known := rec != nil && rec.observed() && rec.Kind == contract.EntryDir
+			known := rec.observed() && rec.Kind == contract.EntryDir && rec.Local.Ino == st.Ino
 			if recursive || !known {
 				if err := e.walk(p, rel, fr, true, out); err != nil {
 					return err
@@ -352,11 +407,12 @@ func ownerTarget(name string, present map[string]bool) string {
 }
 
 // hashItems computes the digest of every file whose content may have changed, uploadConcurrency
-// at a time. A file that changes while it is read is looked at again after the debounce.
-func (e *engine) hashItems(ctx context.Context, out *scanOut) error {
+// at a time. A file that changes while it is read is looked at again after the debounce. same is
+// false when a file was gone, or another one in its place, since the scan looked.
+func (e *engine) hashItems(ctx context.Context, out *scanOut) (same bool, err error) {
 	var todo []*localItem
 	for _, it := range out.items {
-		if it.st.Kind != kindFile {
+		if it.st.Kind != kindFile || it.digest != nil {
 			continue
 		}
 		r := e.recs[it.path]
@@ -366,10 +422,11 @@ func (e *engine) hashItems(ctx context.Context, out *scanOut) error {
 		todo = append(todo, it)
 	}
 	if len(todo) == 0 {
-		return nil
+		return true, nil
 	}
 	sem := make(chan struct{}, e.s.opts.UploadConcurrency)
 	var wg gosync.WaitGroup
+	var other atomic.Bool
 	for _, it := range todo {
 		if ctx.Err() != nil {
 			break
@@ -381,10 +438,14 @@ func (e *engine) hashItems(ctx context.Context, out *scanOut) error {
 			defer func() { <-sem }()
 			d, st, err := e.hashFile(it.name)
 			if err != nil {
-				it.unstable = true
-				return
+				st, _ = e.fs.lstat(it.name)
 			}
-			it.digest, it.st = &d, st
+			if st.Ino != it.st.Ino {
+				other.Store(true)
+			}
+			if it.unstable = err != nil; !it.unstable {
+				it.digest, it.st = &d, st
+			}
 		}()
 	}
 	wg.Wait()
@@ -393,7 +454,7 @@ func (e *engine) hashItems(ctx context.Context, out *scanOut) error {
 			e.notify([]string{it.name}, false)
 		}
 	}
-	return ctx.Err()
+	return !other.Load(), ctx.Err()
 }
 
 // hashFile digests a local file and returns the stat it was read at.

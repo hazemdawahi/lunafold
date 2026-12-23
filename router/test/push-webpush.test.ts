@@ -173,6 +173,21 @@ describe("words (push.md §5)", () => {
     expect([project("Files", "clients/shop/.claude/worktrees/fix-the-payroll-leak"), project("Files", ".claude/worktrees/try/src")]).toEqual(["shop", "Files"]);
   });
 
+  it("names a session's project as its owner calls it, wherever the session was started in it", () => {
+    const repo = (root: string, name?: string) => ({ root, kind: "repository" as const, name });
+    const tree = (root: string, main?: ReturnType<typeof repo>, name?: string) => ({ root, kind: "worktree" as const, name, main });
+    const top = (name?: string) => ({ root: "", kind: "workspace" as const, name });
+    expect([project("Files", "shop/src/cart", repo("shop")), project("Files", "shop/src/cart", repo("shop", "Web shop"))]).toEqual(["shop", "Web shop"]);
+    expect([project("Files", "src/cart", repo("")), project("Files", "src/cart", repo("", "Monolith"))]).toEqual(["Files", "Monolith"]);
+    // In none but the linked folder: a name for all of it says less than the folder.
+    expect([project("Files", "clients/shop", top("All of it")), project("Files", "", top("All of it")), project("Files", "", top())]).toEqual(["shop", "All of it", "Files"]);
+    // A worktree has a name of its own, unless Claude Code named it after a task.
+    expect([project("Files", "shop-2", tree("shop-2", repo("shop"))), project("Files", "shop/.trees/fix", tree("shop/.trees/fix", repo("shop")))]).toEqual(["shop-2", "fix"]);
+    const task = "shop/.claude/worktrees/fix-the-payroll-leak";
+    expect([project("Files", task, tree(task, repo("shop", "Web shop"))), project("Files", task, tree(task)), project("Files", task, tree(task, repo("shop"), "Payroll"))]).toEqual(["Web shop", "shop", "Payroll"]);
+    expect(project("Files", ".claude/worktrees/try", tree(".claude/worktrees/try", repo("")))).toBe("Files");
+  });
+
   it("finds a question at the end of a text", () => {
     for (const yes of ["Shall I?", "Shall I？", "هل أكمل؟", "**Shall I?**", "`Shall I?`\n", '"Shall I?"', "„Soll ich?“", "(Shall I?)", "「行いますか？」", "First this. Then: shall I?  \n\n"]) expect(ENDS_WITH_QUESTION.test(yes), yes).toBe(true);
     for (const no of ["Done.", "Why? Because.", "Shall I? Yes", "?a", "", "What? 1. This 2. That"]) expect(ENDS_WITH_QUESTION.test(no), no).toBe(false);

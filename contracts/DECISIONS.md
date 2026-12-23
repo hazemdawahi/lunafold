@@ -2154,7 +2154,7 @@ Objects and on the limits of Workers, ACP's pages, and Claude Code's hooks page
   before him. Of several sessions that wait for one cause the push names one project, or the machine alone. A computer
   that cannot tell its idle time knows only what was typed in that terminal. Source: push.md §1, §2, §4; stream.md §5,
   §6.
-- **D-363 A push says one of a few fixed sentences.** It names the project's folder, the machine, the agent and the
+- **D-363 A push says one of a few fixed sentences.** It names the project (D-384), the machine, the agent and the
   kind of question. `PushMessage` is closed and lists the sentences, so nothing an agent, a file or a command says can
   get in, and a test proves it on every byte that leaves. Its length is always the same, and it has no buttons. Why:
   anyone near a phone reads its lock screen, the maker's service sees the length, and an answer from a lock screen
@@ -2393,6 +2393,127 @@ included.
   each device. Later: a check on the device for an Allow and Accept edits, and a passkey that vouches for a newer one.
   Source: WebAuthn §13.4.8 (code on the site's origin can void its guarantees); auto-mode-config.md; memory.md; auth.md
   §4.5; agents.md §3.9.
+
+## 42. Projects (2026-12-21)
+
+The owner links one folder, and every project in it shows up by itself. Inputs: the code as it is; git's pages on
+worktrees, the repository layout and clones; Claude Code's pages on memory and hooks; and trials with real repositories,
+the real sync engine and the router's rules as a prototype, on macOS (APFS, git 2.54) and Linux (ext4, git 2.47). What
+is kept under a project's id must not be lost, so these rules have to hold for good.
+
+- **D-380 A project is found, and it is one of four things.** A git repository, a worktree, a folder in which a session
+  was started, or the linked folder itself (state.md §17.1). A repository inside another one is a project of its own; a
+  submodule belongs to its repository; a session inside a project makes no new one. A worktree is told by the end of
+  its `gitdir:` (`/worktrees/<name>`), so the worktrees of a bare repository and of a submodule count. **Deviation:**
+  README.md §3, "a directory inside a space where sessions run (their cwd)". Why: the owner declares nothing, and git
+  draws these lines itself. Outside git the project is the folder where the session was started, as Claude Code has
+  it, and not a folder above it: two folders with nothing in common would else be one project under the name of their
+  parent, and which folder it is would depend on what lies beside it that day. Cost: a stray clone is a project; two
+  subfolders of a folder without git, with a session started in each, are two projects. Source: state.md §17.1;
+  git-scm.com/docs/gitrepository-layout ("gitfile", `modules`, `worktrees`) and /docs/git-worktree;
+  code.claude.com/docs/en/memory ("Outside a git repo, the project root is used instead").
+- **D-381 An id stays with its place and moves with its folder; everything else is new.** The three rules of state.md
+  §17.2. Why: what is kept under an id must not be lost when a folder is renamed or a repository is cloned again, and
+  an id must not change once it was shown, nor go to a folder by a guess. Git's own files are no evidence: two clones
+  of one remote had the same bytes in `config`, `HEAD`, `packed-refs` and the branch, and within the same second in the
+  reflog; two fresh `git init` were identical; and those files reach the router last in a round of uploads, minutes or
+  hours after the folder, which has an id by then. Cost: a copy whose original is then deleted, and a folder that comes
+  back from another disk under another name, are new projects; another repository cloned to the place of a deleted one
+  takes over its id; a project whose place a moved folder takes ends at once, with the name the owner gave it. An id
+  proves nothing about files, so what the owner trusts or approves keeps its own key. Source: state.md §17.2;
+  git-scm.com/docs/git-clone.
+- **D-382 The computer says that a folder moved, and says it for all of them at once.** `movedFrom` on the `mkdir` of
+  the folder, when a folder with its inode left the place this computer knew it at, and a file in it is still the same
+  file (state.md §4.1). Why: a rename reaches the router as deletes and puts, and only the disk knows better. The inode
+  alone would be wrong: on ext4 three folders, each made after the one before was deleted, had the same number. Git's
+  object files would be wrong too: a clone on the same disk hard-links them. And the place alone would be wrong: when
+  the router hears of it another folder can be there, from another computer or from this one, and the move would take
+  that one's project along (13 times in 1,250 rounds of two computers on the same folders). So the version of the
+  folder's entry goes with it, `movedFromVersion`, and another folder in a known place has its entry written again. A
+  file with the same bytes is not sent twice, so nobody else would see that it is another one: a computer that had
+  renamed the first folder then deleted the files of the clone that had taken its place. And the feed position goes
+  with it, `seenSeq`: a repository that another computer put into that folder meanwhile is not on this one's disk,
+  stays where it is, and would else lose its project to the new place. The moves go in one commit, since each names a
+  place that another one may have taken: in a simulation, the same moves spread over two commits lost one id in 75.
+  They go ahead of the rest, and the deletes at the old places last: with the deletes first, the rename of a folder
+  with most files of a space was held by the router's guard (§9 there) together with the move it named, and failed when
+  the owner confirmed it. The computer looks at the whole folder again when a project can have moved, names the last
+  place it knew, and stores what it knew of the old places: without that a folder that was renamed twice, while a scan
+  ran, or before a restart without a connection, lost its id. And it records each folder with one of the files in it: a
+  first upload sends all folders ahead of all files, and of 200 repositories with 99,200 files, one that was renamed
+  before its own files went out got a new id. With the rules as they are, 42,000 bursts of random renames, moves,
+  swaps, replacements and deletes while the sync engine ran, with restarts and the router away in between, on macOS and
+  on Linux, lost none of 125,000 ids. On the other computers the old folder goes with the deletes, and one that still
+  holds something that does not sync stays on that disk only (state.md §8.1). Before, such a computer committed the
+  folder again: every clone has a `.git/hooks`, which never syncs, so each repository that was renamed or deleted came
+  back at its old place, empty, on every computer. Cost: when a repository moved or is gone, two to `movedLooksMax`
+  looks at the whole linked folder instead of one at what changed, each 8 seconds of processor time with 200,000 files
+  on a Mac; a folder that is renamed, or comes and goes, inside a repository costs none of them. Both folders lie on
+  the other computers' disks until the new one is complete, and what does not sync there stays at the old place, in a
+  folder that only that disk has. The records of deleted and replaced files are kept for up to two full scans. These
+  are new projects: a folder with no file in it or below, one whose files all changed in the moment it moved, one that
+  moved on another volume that is mounted in the linked folder, and one that left the linked folder and came back after
+  another one had taken its place. On ext4 a folder that is unpacked from the same archive right after the first one
+  was deleted can count as that one. Source: state.md §4.1, §8.1; webdav.md §7.2; git-scm.com/docs/git-clone
+  (`--local`: "hardlinked to save space when possible"); git-scm.com/docs/githooks (the sample hooks of `git init`).
+- **D-383 A folder project in a repository is hidden, not ended.** While a repository or a worktree is above it, its
+  sessions belong to that one and it is not in the list; it is back with its id when that `.git` goes (state.md
+  §17.1). Why: a stray `git init` in the linked folder would else end every project there that has no git, for good.
+  Cost: none; it is worked out when the list is made. Source: state.md §17.1.
+- **D-384 A session belongs to the project of the folder it was started in,** until its `cwd` is outside of that folder
+  (state.md §17.4). The computer reads that folder in the first record of the transcript and sends it as `startCwd` when
+  Claude is in a folder below it by now; without it the router takes the `cwd` of the first registration. A project whose
+  folder is gone keeps its sessions; those of a removed worktree go to its repository. When another project is at that
+  folder now, the session is that one's, since it would work there; else it goes with the one that was there last. Why:
+  Claude Code's `cwd` follows every `cd`, so a session that was started at the top of the linked folder would wander into
+  whichever project Claude looks at. The first registration alone would do that to every session from before Lunafold was
+  set up: a subfolder would be a project, with an id for good, because Claude was last there. For the same reason the
+  sessions that a router had before it knew projects make none until their computer registers them again. The router
+  hears of a rename seconds or hours after it, so a session can be older than the move and still be in the new folder:
+  the folder that is there counts, not the two times. A push names that project too (push.md §5), so it does not call a
+  session by the subfolder that Claude is in. Cost: one optional field; from a computer that does not send it, a
+  session that is registered after Claude had gone into a subfolder counts for that one; right after the upgrade the
+  folders without git come one registration later than the repositories. Source: state.md §17.3, §17.4; stream.md §7.5;
+  agents.md §3.1; code.claude.com/docs/en/hooks ("`cwd` follows Claude").
+- **D-385 The router learns the projects from what it gets anyway.** From the paths of commits, from each `.git` file
+  once, and from registrations; an upgraded router finds them with one query (state.md §17.3). Why: `.git` syncs (§12
+  there), so the index holds every repository that does; a scan by each computer would go through the whole folder, and
+  its report would be a second truth. The repository of a worktree is found by the end of the path in its `.git` file,
+  checked against the index: that path is absolute, with links resolved, from one computer. A space keeps the number of
+  the last commit that its list took in, in the row that each commit writes anyway: an owner can go back to an older
+  router for a while, whose commits change the index alone, and nothing later would put the list right. Cost, on the
+  Free plan: no request; one row written per commit that changes the list (300 repositories: one row when they came in
+  one commit, two when all of them moved); one row read per space after a wake and after a request that was refused; one
+  bucket read per new `.git` file; one query per space after the upgrade and after commits of an older router (100,000
+  files: 10,500 rows read, 41 ms in SQLite on a Mac), and after the upgrade one row per session, which has a `projectId`
+  then. A folder that was renamed under an older router is a new project. Source: state.md §17.3;
+  docs/research/cloudflare.md.
+- **D-386 The list goes out whole.** `projects.changed` carries all projects of a space, on the topic `sessions`, ahead
+  of the sessions after a subscribe and again after every change (stream.md §6). It has no sizes and no counts. Why:
+  one change can alter how others are shown (a repository above them, a worktree's repository), so a delta would cost
+  more code on both sides; a page needs no request when it loads or connects again; outgoing messages are free.
+  Nothing needs sizes yet, and counting them would cost rows. Cost: 68 KB per change with 300 projects. Source:
+  stream.md §6; files-api.md §6.1.
+- **D-387 A prompt to a session whose folder moved is refused.** `409 folder_moved` names the project's former and
+  present folder (state.md §17.4). Why: a device makes a missing folder before it starts an agent, so Claude would work
+  in an empty folder at the old path, which would then be a project of its own and take the old sessions along. Only a
+  move that the router saw counts, so a folder that does not sync, or not yet, is no reason. Cost: the owner goes on in
+  a new session in the new place. Source: files-api.md §10.6; app/internal/runtime/engine/create.go, handoff.go.
+- **D-388 A computer walks the linked folder for repositories once an hour, not every two seconds.** Claude's memory is
+  synced per repository (state.md §13.2). The repositories come from a walk once every `fullRescanIntervalS`, and in
+  between from the folders of the sessions on that disk; outside a repository, the memory that Claude keeps for the
+  session's own folder syncs too. Why: the walk ran in every pass, and with one folder that holds every project it
+  covers them all: 27,000 folders with 40 repositories took one second of CPU time per walk on a Mac. Cost: a memory
+  file that someone changes by hand, in a repository where this computer has no session, waits up to an hour. Source:
+  state.md §13.2; app/internal/agents/claude/statemap.go; code.claude.com/docs/en/memory.
+- **D-389 The list is bounded, and never stops a commit.** At most `projectsPerSpaceMax` projects and
+  `projectListMaxBytes` per space (state.md §17.5). Past that the router lets go of the project that is gone longest
+  and has no session, else it adds none and says so with `projects_too_many`; the commit or registration goes through
+  either way. An older device sends no `movedFrom`, so a folder renamed there is a new project; an older router ignores
+  it (state.md §17.6). An older device also makes a folder again that another one renamed or deleted, with an empty
+  `.git`, so a `.git` folder counts once it holds a `HEAD` or an `objects` (state.md §17.1). Why: files must sync
+  whatever the list does; an agent that makes and removes a worktree per task would fill the list within weeks. Cost:
+  past 1,000 projects new ones are not listed. Source: state.md §17.1, §17.5, §17.6.
 
 ## 43. Claude's setup with several computers (2026-12-21)
 

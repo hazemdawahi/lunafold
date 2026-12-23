@@ -43,6 +43,13 @@ func (c *Client) ListSessions(ctx context.Context) ([]contract.SessionSummary, e
 	}
 }
 
+// Projects is GET /v1/projects: the projects of every space, by space and folder.
+func (c *Client) Projects(ctx context.Context) ([]contract.Project, error) {
+	var out contract.ProjectsResponse
+	_, err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/v1/projects", Retry: true}, &out)
+	return out.Projects, err
+}
+
 // EventKeys reads every page of GET /v1/sessions/{id}/event-keys (lease holder only).
 func (c *Client) EventKeys(ctx context.Context, sessionID, prefix string) (map[string]contract.EventKeyInfo, error) {
 	out := map[string]contract.EventKeyInfo{}

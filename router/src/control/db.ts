@@ -17,6 +17,8 @@ export class Db {
 
   migrate(): void {
     this.sql.exec(SCHEMA_SQL);
+    // A column that came later than its table (`CREATE TABLE IF NOT EXISTS` leaves a table as it is).
+    if (!this.all<{ name: string }>("PRAGMA table_info(ns)").some((c) => c.name === "proj_seq")) this.sql.exec("ALTER TABLE ns ADD COLUMN proj_seq INTEGER NOT NULL DEFAULT 0");
     const row = this.one<{ v: string }>("SELECT v FROM meta WHERE k = 'schema_version'");
     if (row === null) this.run("INSERT INTO meta (k, v) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
   }

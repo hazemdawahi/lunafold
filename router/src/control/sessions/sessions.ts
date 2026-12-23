@@ -26,6 +26,7 @@ import { sha256HexSync } from "../../lib/sha256.ts";
 import type { Db } from "../db.ts";
 import type { Devices, StoredDevice } from "../devices.ts";
 import { AGENT_NS, type FilesEngine } from "../files/engine.ts";
+import type { Projects } from "../files/projects.ts";
 import type { Hub, OutMsg } from "../hub.ts";
 import type { Machine } from "../machine.ts";
 import type { Notify } from "../notify/notify.ts";
@@ -41,6 +42,7 @@ export interface SessionsHost {
   readonly devices: Devices;
   readonly machine: Machine;
   readonly files: FilesEngine;
+  readonly projects: Projects;
   readonly warnings: Warnings;
   readonly notify: Notify;
   settings(): Settings;
@@ -87,6 +89,7 @@ export class Sessions {
   readonly events: Events;
   /** Folder trust records (agents.md §3.9, D-344): their digests go with `session.create` and `lease.granted`. */
   readonly trust: FolderTrustRecords;
+  readonly projects: Projects;
   private dirty = new Set<string>();
   private removed = new Set<string>();
   private allDirty = false;
@@ -99,6 +102,7 @@ export class Sessions {
     this.store = new SessionStore(host.db);
     this.events = new Events(host.db);
     this.trust = new FolderTrustRecords(host.db);
+    this.projects = host.projects;
   }
 
   reset(): void {
@@ -281,12 +285,13 @@ export class Sessions {
     const where = this.deviceWhere(s.lease?.holderDeviceId ?? s.lastHolderDeviceId);
     // stream.md §7.1: "Switch to laptop" would move the staying session to its present home laptop now.
     const canSwitchToLaptop = s.errorReason === null && s.stickyPause === null && this.staysInCloud(s, at) && this.present(this.homeLaptop(s), at);
+    const project = s.request === null ? { projectId: this.projects.idOf(s, at) } : {};
     // stream.md §7.1 (D-143): only a session that is not moving, paused or in error can take a mode change.
     const settled = new Set<SessionState>(["idle", "running", "awaiting_permission"]);
     const out = (state: SessionState, pausedReason: PausedReason | null = null): Derived => {
       const runner = settled.has(state) ? this.agentModeRunner(s, at) : null;
       const next = s.lease !== null ? where : this.deviceWhere(runner?.deviceId ?? null);
-      return { state, pausedReason, where, canSwitchToLaptop, canSetAgentMode: runner !== null, next };
+      return { state, pausedReason, where, canSwitchToLaptop, canSetAgentMode: runner !== null, next, ...project };
     };
     if (s.errorReason !== null) return out("error");
     if (s.trustWait && this.waiting(s)) return out("paused", "trust_needed");
@@ -1107,7 +1112,8 @@ export class Sessions {
         s.derived.where !== d.where ||
         s.derived.canSwitchToLaptop !== d.canSwitchToLaptop ||
         (s.derived.canSetAgentMode ?? false) !== d.canSetAgentMode ||
-        (s.derived.next ?? "none") !== d.next;
+        (s.derived.next ?? "none") !== d.next ||
+        s.derived.projectId !== d.projectId;
       if (changed) {
         s.derived = d;
         this.store.save(s);

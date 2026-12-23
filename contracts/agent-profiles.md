@@ -247,7 +247,7 @@ tokens and fencing as any transcript.
 
 | `type` | Written when | Canonical event (keys: stream.md §8.4) |
 |---|---|---|
-| `session` | an agent process starts on the session: before its first prompt or its first words; for a new session once its first mode is set. `v`, the kind, its version, the folder | none |
+| `session` | an agent process starts on the session: before its first prompt or its first words; for a new session once its first mode is set. `v`, the kind, its version, the folder, which is the session's `startAbs` in the first of these lines and its `cwdAbs` in the last (agents.md §1) | none |
 | `prompt` | a prompt is sent: its id, the mode, who wrote it, the content, an image as the text `[image]` | `user_message_chunk` per block, `msg:<id>:<n>` |
 | `update` | a part is complete: one ACP `SessionUpdate`, the chunks of a message joined into one. A tool call is two lines: `tool_call` (again when what it does changes), and the `tool_call_update` that ends it, with the result. A completed compaction is two: `compaction_update`, and its summary as `compaction_summary_chunk` | as for the same update of a transcript; the `tool_call_update` that ends a call is `tool:<toolCallId>:result` |
 | `end` | the reply ended: the prompt's id and ACP's stop reason, or `error` | none |

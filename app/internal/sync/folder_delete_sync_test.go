@@ -181,6 +181,7 @@ func TestSyncFolderDeleteLeavesWhatThisDeviceDoesNotSync(t *testing.T) {
 	c, a, b := syncedPair(t, map[string]string{"pkg/a.txt": "a", "pkg/dist/app.js": "built", "other.txt": "o"})
 	b.write(".gitignore", "dist/\n")
 	b.flush()
+	b.rescan() // the full scan that new rules ask for: in the background it could see pkg half deleted
 	b.remove("pkg")
 	b.write("unrelated.txt", "u")
 	b.flush()
@@ -226,6 +227,60 @@ func TestSyncFolderDeleteLeavesWhatThisDeviceDoesNotSync(t *testing.T) {
 	b.apply()
 	if w, ok := keptWarn(b, "pkg"); ok {
 		t.Fatalf("Beta still warns about pkg, which is gone everywhere: %+v", w)
+	}
+}
+
+// Another device deletes or renames folders. They go from this disk, a .git as a whole too, but one that holds something
+// that does not sync stays here, and here alone: made again for everyone it would be an empty folder at the place that a
+// project left (state.md §8.1).
+func TestSyncFolderDeletedElsewhereStaysHereAlone(t *testing.T) {
+	c, a, b := syncedPair(t, map[string]string{"other.txt": "o"})
+	for _, p := range []string{"app", "lib", "busy", "web"} {
+		a.repo(p)
+	}
+	a.write("app/.git/hooks/pre-commit", "#!/bin/sh")
+	a.write("app/node_modules/x/index.js", "x")
+	a.write("web/node_modules/x/index.js", "x")
+	a.flush()
+	b.apply()
+	sent := len(a.st.requests())
+	a.write("busy/.git/index.lock", "") // git works in it
+	b.mv("app", "work")
+	for _, p := range []string{"lib", "busy", "web"} {
+		b.remove(p)
+	}
+	head := b.flush()
+	a.apply()
+	a.mustRead("busy/.git/HEAD", "ref: refs/heads/main\n")
+	a.remove("busy/.git/index.lock")
+	if err := a.s.WaitApplied(testCtx(t), testNS, head); err != nil {
+		t.Fatal(err)
+	}
+	a.rescan()
+	a.restart()
+	if got := a.st.requests()[sent:]; len(got) > 0 {
+		t.Errorf("Alpha sent %+v", got)
+	}
+	for dir, want := range map[string][]string{"": {"app", "other.txt", "web", "work"}, "app": {".git", "node_modules"},
+		"app/.git": {"hooks"}, "web": {"node_modules"}, "work": {".git", "README.md", "src"}} {
+		if got := a.names(dir); !slices.Equal(got, want) {
+			t.Errorf("Alpha's %q holds %v, want %v", dir, got, want)
+		}
+	}
+
+	// What syncs in such a folder makes it again for everyone. The folder itself goes without a word.
+	a.write("app/notes.md", "n")
+	a.remove("web")
+	a.flush()
+	c.noEntry("app/.git")
+	a.write("app/.git/HEAD", "ref: refs/heads/main\n")
+	a.flush()
+	b.apply()
+	b.mustRead("app/notes.md", "n")
+	b.mustRead("app/.git/HEAD", "ref: refs/heads/main\n")
+	c.noEntry("web")
+	if got := deletesSent(a); len(got) > 0 {
+		t.Errorf("Alpha sent deletes: %v", got)
 	}
 }
 

@@ -530,6 +530,27 @@ describe("what rings (push.md §1)", () => {
     expect(await bed.later(DELAY)).toMatchObject([{ title: "shop on Test MacBook" }]);
   });
 
+  it("the project of the session, wherever its agent went in it, by the name its owner gave it (state.md §17.4)", async () => {
+    const { spaceId } = bed.dep.space;
+    const mkdir = (path: string) => ({ op: "mkdir", path, base: { any: true }, mtimeMs: bed.clock.t });
+    const changes = ["store/.git/objects", "store/src/cart"].map(mkdir);
+    await ok(call("POST", `/v1/ns/${spaceId}/commit`, { token: bed.dep.laptop.token }, { idempotencyKey: nextKey(), changes, options: { autoParents: true } }));
+    const at = async (cwd: string, deeper: string): Promise<Held> => {
+      const s = await bed.session({ cwd });
+      await bed.register(bed.laptop, s.id, { cwd: deeper });
+      expect((await s.view()).cwd).toBe(deeper);
+      return s;
+    };
+    const title = async (s: Held) => (await s.ask(), (await bed.later(DELAY)).map((g) => g.title));
+    const s = await at("store", "store/src/cart");
+    expect(await title(s)).toEqual(["store on Test MacBook"]);
+    await ok(call("PATCH", `/v1/projects/${(await s.view()).projectId}`, web(), { name: "Web shop" }));
+    expect(await title(s)).toEqual(["Web shop on Test MacBook"]);
+    // In no project but the linked folder: the folder it was started in, which here never synced.
+    expect(await title(await at("clients/shop", "clients/shop/src"))).toEqual(["shop on Test MacBook"]);
+    expect(await title(await at("", "clients"))).toEqual(["Files on Test MacBook"]);
+  });
+
   it("one trust for one folder, and one for each other folder", async () => {
     const refuse = async (cwd: string) => {
       const { requestId } = await ok(call("POST", "/v1/sessions", web(), { idempotencyKey: nextKey(), agent: "claude", spaceId: bed.dep.space.spaceId, cwd: "", prompt: null }), 202);

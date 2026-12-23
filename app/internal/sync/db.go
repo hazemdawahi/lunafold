@@ -29,11 +29,26 @@ type record struct {
 	Local     localStat          `json:"l"`
 	// LocalName is the local spelling when it differs from the NFC path (state.md §5.2).
 	LocalName string `json:"n,omitempty"`
+	// Mark is a file that lay in the folder when this device sent it (markFolders); nil for all others.
+	Mark *folderMark `json:"m,omitempty"`
+	// since counts up with every record for another inode than the one before at its path (setRec); 0 is from before
+	// this start. sought: the folder is gone from its path, and a scan looked for it everywhere (findMoved).
+	since  int
+	sought bool
+}
+
+// folderMark is one file of a folder: its name, and what was seen there.
+type folderMark struct {
+	Name  string    `json:"n"`
+	Local localStat `json:"l"`
 }
 
 func (r *record) observed() bool { return r != nil && r.Local.Kind != kindNone }
 
 func (r *record) remote() bool { return r != nil && r.Version > 0 }
+
+// left is a folder that another device deleted and that stays on this disk for what is in it (applyDelete).
+func (r *record) left() bool { return r.observed() && !r.remote() }
 
 // setRemote copies an entry into the remote side of the record.
 func (r *record) setRemote(e *contract.Entry) {
@@ -100,6 +115,7 @@ type store struct{ db *bolt.DB }
 
 var (
 	bucketRecords = []byte("records")
+	bucketFormer  = []byte("former") // the records keepFormer keeps
 	bucketMeta    = []byte("meta")
 	keyMeta       = []byte("meta")
 )
@@ -124,22 +140,28 @@ func openStore(stateDir string) (*store, error) {
 
 func (s *store) close() error { return s.db.Close() }
 
-// load returns a space's records and meta.
-func (s *store) load(space string) (map[string]*record, spaceMeta, error) {
-	recs := map[string]*record{}
-	var meta spaceMeta
-	err := s.db.View(func(tx *bolt.Tx) error {
+// load returns a space's records, those kept of what was at a path before (keepFormer), and the meta.
+func (s *store) load(space string) (recs, former map[string]*record, meta spaceMeta, err error) {
+	recs, former = map[string]*record{}, map[string]*record{}
+	err = s.db.View(func(tx *bolt.Tx) error {
 		sb := tx.Bucket([]byte(space))
 		if sb == nil {
 			return nil
 		}
-		if rb := sb.Bucket(bucketRecords); rb != nil {
-			if err := rb.ForEach(func(k, v []byte) error {
+		for _, in := range []struct {
+			bucket []byte
+			recs   map[string]*record
+		}{{bucketRecords, recs}, {bucketFormer, former}} {
+			b := sb.Bucket(in.bucket)
+			if b == nil {
+				continue
+			}
+			if err := b.ForEach(func(k, v []byte) error {
 				r := &record{}
 				if err := json.Unmarshal(v, r); err != nil {
 					return fmt.Errorf("record %q: %w", k, err)
 				}
-				recs[string(k)] = r
+				in.recs[string(k)] = r
 				return nil
 			}); err != nil {
 				return err
@@ -152,11 +174,35 @@ func (s *store) load(space string) (map[string]*record, spaceMeta, error) {
 		}
 		return nil
 	})
-	return recs, meta, err
+	return recs, former, meta, err
 }
 
-// save writes changed records (nil = deleted) and the meta in one transaction.
-func (s *store) save(space string, recs map[string]*record, meta *spaceMeta) error {
+// putRecords writes changed records (nil = deleted) into a bucket of a space.
+func putRecords(sb *bolt.Bucket, bucket []byte, recs map[string]*record) error {
+	rb, err := sb.CreateBucketIfNotExists(bucket)
+	if err != nil {
+		return err
+	}
+	for p, r := range recs {
+		if r == nil {
+			if err := rb.Delete([]byte(p)); err != nil {
+				return err
+			}
+			continue
+		}
+		b, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		if err := rb.Put([]byte(p), b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// save writes changed records (nil = deleted), both kinds, and the meta in one transaction.
+func (s *store) save(space string, recs, former map[string]*record, meta *spaceMeta) error {
 	if fsTrace != nil {
 		for p := range recs {
 			fsTrace("save", p)
@@ -167,24 +213,11 @@ func (s *store) save(space string, recs map[string]*record, meta *spaceMeta) err
 		if err != nil {
 			return err
 		}
-		rb, err := sb.CreateBucketIfNotExists(bucketRecords)
-		if err != nil {
+		if err := putRecords(sb, bucketRecords, recs); err != nil {
 			return err
 		}
-		for p, r := range recs {
-			if r == nil {
-				if err := rb.Delete([]byte(p)); err != nil {
-					return err
-				}
-				continue
-			}
-			b, err := json.Marshal(r)
-			if err != nil {
-				return err
-			}
-			if err := rb.Put([]byte(p), b); err != nil {
-				return err
-			}
+		if err := putRecords(sb, bucketFormer, former); err != nil {
+			return err
 		}
 		if meta == nil {
 			return nil
@@ -205,9 +238,14 @@ func (s *store) save(space string, recs map[string]*record, meta *spaceMeta) err
 func (s *store) resetRecords(space string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		sb := tx.Bucket([]byte(space))
-		if sb == nil || sb.Bucket(bucketRecords) == nil {
-			return nil
+		for _, b := range [][]byte{bucketRecords, bucketFormer} {
+			if sb == nil || sb.Bucket(b) == nil {
+				continue
+			}
+			if err := sb.DeleteBucket(b); err != nil {
+				return err
+			}
 		}
-		return sb.DeleteBucket(bucketRecords)
+		return nil
 	})
 }

@@ -6,6 +6,7 @@ import { authRoutes, COOKIE, createWebSession, reqSession } from "./auth.ts";
 import { stopTimers } from "./clock.ts";
 import { seedDemo } from "./demo.ts";
 import { filesRoutes, remoteWrite } from "./files.ts";
+import { projectsRoutes } from "./projects.ts";
 import { emitEvent, forgetSession, sessionChanged, sessionsRoutes, setFolderCommands } from "./sessions.ts";
 import { pushRoutes } from "./push.ts";
 import { createState, TEST_CREDENTIAL_ID, type Failure, type State } from "./state.ts";
@@ -120,6 +121,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const out: Out | null =
       authRoutes(state, r, ws, viewers) ??
       filesRoutes(state, r, ws, viewers) ??
+      projectsRoutes(state, r, viewers) ??
       sessionsRoutes(state, r, ws, viewers) ??
       statusRoutes(state, r, ws, viewers) ??
       pushRoutes(state, r, ws);

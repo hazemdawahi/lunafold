@@ -415,8 +415,13 @@ function subscribe(app: App, ws: WebSocket, info: SocketInfo, topics: unknown, a
   info.topics = [...info.topics, ...fresh];
   app.hub.setInfo(ws, info);
   for (const t of fresh) {
-    if (t === "sessions") for (const msg of app.sessions.snapshot(at)) app.hub.send(ws, msg);
-    else if (t === "status") app.hub.send(ws, { type: "status.changed", status: app.status(at) });
+    if (t === "sessions") {
+      for (const { spaceId } of app.files.spaces()) {
+        const projects = app.projects.pushed(spaceId, at);
+        if (projects !== null) app.hub.send(ws, { type: "projects.changed", spaceId, projects });
+      }
+      for (const msg of app.sessions.snapshot(at)) app.hub.send(ws, msg);
+    } else if (t === "status") app.hub.send(ws, { type: "status.changed", status: app.status(at) });
     else {
       const ns = t.slice("files:".length);
       app.hub.send(ws, { type: "files.changed", namespace: ns, seq: app.files.nsRow(ns)?.head_seq ?? 0 });

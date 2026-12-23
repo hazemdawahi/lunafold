@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -61,9 +62,16 @@ type engine struct {
 	urgent    map[string]bool // space paths to scan without debounce
 	// urgentLater are scanned on the next retry tick (changes waiting for index.lock, …).
 	urgentLater map[string]bool
-	feedPos     int64
-	pullForced  bool
-	fullDue     bool
+	// former are the records dropped or replaced lately (keepFormer), and dirtyFormer those to store or to delete;
+	// scans counts the full scans begun, seen the records made for another inode than the one before (record.since).
+	former      map[string]formerRecord
+	dirtyFormer map[string]bool
+	scans, seen int
+	// agreed are the moves that the last looks agreed on (scan).
+	agreed     map[string]origin
+	feedPos    int64
+	pullForced bool
+	fullDue    bool
 	// welcomeScan: a scan found changes before the router's welcome, which commits need
 	// (errNoWelcome). The welcome wakes no engine and the scan took its triggers, so the first
 	// round once it came scans everything again.
@@ -135,8 +143,8 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		recs: map[string]*record{}, dirtyRecs: map[string]bool{}, blocked: map[string]blockedLock{},
 		owners: map[string]*ownerLock{}, refused: map[string]refusal{}, deferred: map[string]applyItem{},
 		gitWait: map[string]time.Time{}, refetch: map[string]bool{}, urgent: map[string]bool{}, urgentLater: map[string]bool{},
-		noSpace: map[string]bool{},
-		wakeCh:  make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{},
+		noSpace: map[string]bool{}, former: map[string]formerRecord{}, dirtyFormer: map[string]bool{},
+		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{},
 		appliedCh: make(chan struct{}), lostPending: map[string]int{}, volumes: mountsBelow}
 	e.st.warnings = map[string]contract.Warning{}
 	e.upRules = &ruleView{e: e, own: true}
@@ -256,13 +264,16 @@ func (e *engine) run(ctx context.Context, ready chan<- struct{}) {
 }
 
 func (e *engine) init() {
-	recs, meta, err := e.s.store.load(e.ns)
+	recs, former, meta, err := e.s.store.load(e.ns)
 	if err != nil {
 		e.log.Error("sync database unreadable; re-materializing", "err", err)
-		recs, meta = map[string]*record{}, spaceMeta{}
+		recs, former, meta = map[string]*record{}, nil, spaceMeta{}
 		e.metaDirty = true
 	}
 	e.recs, e.meta = recs, meta
+	for p, r := range former {
+		e.former[p] = formerRecord{record: r}
+	}
 	e.restoreSkipped()
 	e.feedPos = meta.Applied
 	head := max(meta.Head, meta.Applied)
@@ -667,12 +678,20 @@ func (e *engine) reconnected() {
 
 // setRec stores a record change for the next persist.
 func (e *engine) setRec(p string, r *record) {
+	if old := e.recs[p]; old != nil && old.Local.Ino == r.Local.Ino {
+		r.since, r.Mark = old.since, cmp.Or(r.Mark, old.Mark)
+	} else {
+		e.keepFormer(p, old)
+		e.seen++
+		r.since, r.sought = e.seen, false
+	}
 	e.recs[p] = r
 	e.dirtyRecs[p] = true
 }
 
 func (e *engine) delRec(p string) {
-	if _, ok := e.recs[p]; ok {
+	if r, ok := e.recs[p]; ok {
+		e.keepFormer(p, r)
 		delete(e.recs, p)
 		e.dirtyRecs[p] = true
 	}
@@ -699,7 +718,7 @@ func (e *engine) persist() {
 	if skipped := e.skippedChanges(); !maps.Equal(skipped, e.meta.Skipped) {
 		e.meta.Skipped, e.metaDirty = skipped, true
 	}
-	if len(e.dirtyRecs) == 0 && !e.metaDirty {
+	if len(e.dirtyRecs) == 0 && len(e.dirtyFormer) == 0 && !e.metaDirty {
 		return
 	}
 	// The folders this round changed go to disk before the records that say so (syncDirs). A
@@ -709,15 +728,19 @@ func (e *engine) persist() {
 			e.log.Warn("flushing changed folders to disk", "err", err)
 		}
 	}
-	out := make(map[string]*record, len(e.dirtyRecs))
+	recs, former := make(map[string]*record, len(e.dirtyRecs)), make(map[string]*record, len(e.dirtyFormer))
 	for p := range e.dirtyRecs {
-		out[p] = e.recs[p]
+		recs[p] = e.recs[p]
 	}
-	if err := e.s.store.save(e.ns, out, &e.meta); err != nil {
+	for p := range e.dirtyFormer {
+		former[p] = e.former[p].record
+	}
+	if err := e.s.store.save(e.ns, recs, former, &e.meta); err != nil {
 		e.log.Error("saving sync state", "err", err)
 		return
 	}
 	clear(e.dirtyRecs)
+	clear(e.dirtyFormer)
 	e.metaDirty = false
 }
 

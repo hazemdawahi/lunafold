@@ -55,6 +55,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `POST /v1/blobs/batch-get` | device | 5 |
 | `POST /v1/ns/{ns}/purge`, `DELETE /v1/sessions/{id}?purge=1` | web (step-up; never admin) | 8.9 |
 | `GET /v1/spaces`, `POST /v1/spaces`, `PATCH /v1/spaces/{spaceId}` | GET owner, device; else owner | 6 |
+| `GET /v1/projects`, `PATCH /v1/projects/{projectId}` | GET owner, device; PATCH owner | 6.1 |
 | `GET /v1/ns/{ns}/index` | device | 7.1 |
 | `GET /v1/ns/{ns}/entries`, `GET /v1/ns/{ns}/entry` | device, web | 7.2, 7.3 |
 | `POST /v1/ns/{ns}/commit` | device, web (space namespaces only) | 8.1 |
@@ -155,6 +156,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `already_resolved` | 409 | no | permission/elicitation/guard already answered | `{resolvedBy?}` |
 | `invalid_state` | 409 | no | action not allowed in the current state | `{state}` |
 | `open_in_terminal` | 409 | no | session attached to an unwrapped (or non-injecting) terminal | `{deviceId}` |
+| `folder_moved` | 409 | no | the session's folder was renamed or moved, so its agent would start in an empty folder (state.md §17.4) | `{projectId, from, to}`: the session's project, and the former and present root of the folder that moved, which is the project's or that of a folder in it |
 | `queue_full` | 409 | no | `promptQueueMax` reached | `{limit}` |
 | `start_key_unavailable` | 409 | no | the router cannot seal a start key: `LUNAFOLD_START_KEY_SECRET` is not set (power.md §8.2) | none |
 | `laptop_not_present` | 409 | yes | bring-back needs a present laptop | — |
@@ -246,8 +248,10 @@ retryAt, error}` with the part that failed (`state`: the router could not store 
 times of the first failure and of the next try and the error text of the last one; it goes when a run works again,
 state.md §7.4, D-336), `start_key_failed` (router: the key that starts a server with every laptop off no longer
 works; details `{deviceId, class}` with the machine and a `PowerClass`; it goes when a check passes again, power.md
-§8.4). A device's space sync warnings carry `details.spaceId` (equal warnings of two spaces stay
-apart); an agent-state `unsafe_path` carries `details.path`, the device path in tokenized form (state.md §15.1).
+§8.4), `projects_too_many` (router: a space holds as many projects as the router keeps, so new ones are not listed,
+state.md §17.5; details `{spaceId, limitName}`; it goes when one is added again). A device's space sync warnings carry
+`details.spaceId` (equal warnings of two spaces stay apart); an agent-state `unsafe_path` carries `details.path`, the
+device path in tokenized form (state.md §15.1).
 
 ### 3.3 Storage and upload budgets (B1)
 
@@ -321,6 +325,33 @@ result would not start with a letter or digit).
 | `PATCH /v1/spaces/{spaceId}` | `{ "name"?, "davName"? }` | `200 Space` |
 
 Deleting a space is not in v1. A device maps a space to a local folder in its own config (config.md §1).
+
+### 6.1 Projects
+
+The projects of a space (state.md §17). The router finds them; no route makes or deletes one.
+
+`Project` = `{ "projectId": "prj_…", "spaceId": "spc_…", "root": string ("" = the linked folder itself), "kind":
+"workspace"|"repository"|"worktree"|"folder", "name": string (1–255), "mainProjectId": string|null, "parentProjectId":
+string|null, "state": "present"|"missing", "lastActivityAt": int|null }`.
+
+- `mainProjectId`: a worktree's repository; null for every other kind, and while that repository is not in the list.
+- `parentProjectId`: the innermost project in the list around this one, other than the linked folder itself.
+- `lastActivityAt`: the newest `lastActivityAt` of its sessions, archived ones too, when the answer was made; a client
+  that holds the sessions takes theirs when it is newer.
+
+| Route | Request | Response |
+|---|---|---|
+| `GET /v1/projects?spaceId=` | — | `{ "projects": [Project] }`: the list of state.md §17.5, of one space or of all, ordered by space and root, in one answer; an unknown `spaceId` gives an empty list |
+| `PATCH /v1/projects/{projectId}` | `{ "name"?: string (1–64) \| null }` | `200 Project`; `null` gives the folder's name back; `404 not_found` for an id that is not in the list |
+
+To start a session in a project, `POST /v1/sessions` (§10.3) takes its `spaceId` and its `root` as `cwd`.
+
+On a computer, `lunafold projects [--all] [--json]` (A3) reads the list with the laptop's device token. It prints a line
+per project with its name, its folder and when it was last used, the newest first, and under a project its worktrees and
+the projects inside it. A project whose folder is gone says so, and the linked folder itself is there when a session was
+started in it. Projects with nothing in the last `projectActiveDays` are one line with their number, unless `--all`, or
+when that is all of them, as in a folder that was just linked. A router from before projects answers `404`: the command
+then says that the hub needs an update. `--json` prints the `ProjectsResponse`.
 
 ## 7. Index and entries
 
@@ -565,8 +596,9 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
 - `POST /v1/sessions/{id}/prompt` `{ "idempotencyKey", "content": [ContentBlock] }`, idem → `202 { "prompt":
   QueuedPrompt, "position": int (0 = next) }`. Content: `text` blocks MUST; `image` blocks with `uri:
   "lunafold-blob:<sha256>"` and `data: ""` COULD (else `422 invalid_request`). Errors: `409 open_in_terminal`,
-  `409 queue_full`, `413 too_large` (`promptMaxBytes`), `403 step_up_required` (below). A prompt to a session that waits
-  for folder trust ends that wait: its runner lists the folder again (§10.3).
+  `409 folder_moved` (state.md §17.4: a new session in the folder's new place goes on there), `409 queue_full`, `413
+  too_large` (`promptMaxBytes`), `403 step_up_required` (below). A prompt to a session that waits for folder trust ends
+  that wait: its runner lists the folder again (§10.3).
 - A prompt with a text block that starts with `/plugin`, `/plugins`, `/marketplace`, `/config`, `/settings`,
   `/auto-mode-setup` or `/import`, here and in `POST /v1/sessions`, needs a step-up within `stepUpMaxAgeMs` from a web
   session (D-350). The adapter or Claude Code runs those itself, with no question, and they change what later runs
@@ -819,6 +851,8 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `POST /v1/blobs/batch` | `BlobBatchManifest` (the JSON manifest inside the body) | `BlobBatchResponse` |
 | `GET /v1/spaces` | — | `SpacesResponse` |
 | `POST /v1/spaces`, `PATCH /v1/spaces/{spaceId}` | `CreateSpaceRequest`, `UpdateSpaceRequest` | `Space` |
+| `GET /v1/projects` | — | `ProjectsResponse` |
+| `PATCH /v1/projects/{projectId}` | `UpdateProjectRequest` | `Project` |
 | `GET /v1/ns/{ns}/index` | — | `IndexPage` |
 | `GET /v1/ns/{ns}/entries` | — | `EntriesPage` |
 | `GET /v1/ns/{ns}/entry` | — | `state.json` `Entry` |

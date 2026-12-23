@@ -22,6 +22,8 @@ export interface NsRow {
   head_seq: number;
   tracked_files: number;
   total_bytes: number;
+  /** The last commit that the list of projects took in (state.md §17.3): a router from before projects leaves it behind. */
+  proj_seq: number;
 }
 
 export const withoutChunks = (e: Entry): Entry => {

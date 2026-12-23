@@ -93,6 +93,7 @@ const (
 	CodeUploadBudgetExceeded        ErrorCode = "upload_budget_exceeded"
 	CodeStartKeyUnavailable         ErrorCode = "start_key_unavailable"
 	CodeStartKeyRefused             ErrorCode = "start_key_refused"
+	CodeFolderMoved                 ErrorCode = "folder_moved"
 	CodeInvalidMessage              ErrorCode = "invalid_message"
 	CodeNotLeaseHolder              ErrorCode = "not_lease_holder"
 	CodeReplayTooLarge              ErrorCode = "replay_too_large"
@@ -137,6 +138,7 @@ var ErrorCodes = map[ErrorCode]ErrorInfo{
 	CodeAlreadyResolved:             {409, false},
 	CodeInvalidState:                {409, false},
 	CodeOpenInTerminal:              {409, false},
+	CodeFolderMoved:                 {409, false},
 	CodeQueueFull:                   {409, false},
 	CodeLaptopNotPresent:            {409, true},
 	CodeStateUnavailable:            {409, true},
@@ -236,6 +238,7 @@ const (
 	WarnStorageOverBudget      WarningCode = "storage_over_budget"
 	WarnCleanupFailing         WarningCode = "cleanup_failing"
 	WarnStartKeyFailed         WarningCode = "start_key_failed"
+	WarnProjectsTooMany        WarningCode = "projects_too_many"
 )
 
 // WarningCodes lists every warning code in schema order.
@@ -247,7 +250,7 @@ var WarningCodes = []WarningCode{
 	WarnTreesNotPersistent, WarnMachineSetupSlow,
 	WarnLeaseLostEdits, WarnDeleteKept, WarnConflictBranch, WarnAgentAuthFailed, WarnProtectedChangePending, WarnProjectFileSecret,
 	WarnSecurityEvent, WarnUnsafePath, WarnGitdirOutsideSpace, WarnAuthFailuresHigh, WarnAppPasswordExposed,
-	WarnStorageOverBudget, WarnCleanupFailing, WarnStartKeyFailed,
+	WarnStorageOverBudget, WarnCleanupFailing, WarnStartKeyFailed, WarnProjectsTooMany,
 }
 
 // Error is the error type of every seam (architecture.md §5.1): router errors verbatim, local

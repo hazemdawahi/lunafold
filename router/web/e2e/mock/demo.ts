@@ -1,6 +1,7 @@
 import type { CanonicalEvent, SessionDetail } from "../../src/contract.ts";
 import { remoteWrite } from "./files.ts";
 import { DEMO_DOC, NS, S_DEMO, S_MAIN } from "./ids.ts";
+import { projectIdOf } from "./projects.ts";
 import type { State } from "./state.ts";
 import { clone } from "./util.ts";
 import type { Viewers } from "./viewer.ts";
@@ -135,6 +136,7 @@ export function seedDemo(st: State, viewers: Viewers): SessionDetail {
     sessionId: S_DEMO,
     title: "Add rate limiting to the API",
     cwd: "shop",
+    projectId: projectIdOf(st, viewers, NS, "shop"),
     state: "awaiting_permission",
     epoch: 2,
     lease: { ...(base.lease as Record<string, unknown>), sessionId: S_DEMO, epoch: 2, grantedAt: now - 60_000, expiresAt: now + 60_000 },

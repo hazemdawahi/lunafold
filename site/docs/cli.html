@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=1f5d62c66a" defer></script>
+  <script src="/docs/docs.js?v=88c6ec356c" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -113,6 +113,7 @@
 <tr><td><code>lunafold status</code></td><td>Your hub, your folder&#39;s sync, and deletes that wait for your OK. <code>--watch</code> prints each change</td></tr>
 <tr><td><code>lunafold sessions</code></td><td>Your sessions: id, state, where each runs, and title</td></tr>
 <tr><td><code>lunafold jobs</code></td><td>The jobs on this computer. Add <code>read &lt;name&gt;</code> to see what one printed, or <code>stop &lt;name&gt;</code> to end it</td></tr>
+<tr><td><code>lunafold projects</code></td><td>The projects in your linked folder, the last used first. <code>--all</code> adds those you haven&#39;t used for 30 days</td></tr>
 <tr><td><code>lunafold doctor</code></td><td>Checks this computer, and prints a fix under each failed check</td></tr>
 <tr><td><code>lunafold version</code>, <code>lunafold help</code></td><td>The version, or every command</td></tr>
 </tbody>
@@ -156,8 +157,8 @@
 </table>
 </div>
 <h2 id="details">Details <a class="docs-anchor" href="#details" aria-label="Link to this heading">#</a></h2>
-<p>For a script, add <code>--json</code> to <code>status</code>, <code>sessions</code>, <code>doctor</code>, <code>machine</code> or <code>version</code>. Exit codes: 0 when it works,
-1 when it fails, 2 on wrong usage. <code>lunafold claude</code> passes on Claude Code&#39;s own exit code.</p>
+<p>For a script, add <code>--json</code> to <code>status</code>, <code>sessions</code>, <code>projects</code>, <code>doctor</code>, <code>machine</code> or <code>version</code>. Exit codes: 0 when
+it works, 1 when it fails, 2 on wrong usage. <code>lunafold claude</code> passes on Claude Code&#39;s own exit code.</p>
 <p><code>lunafold daemon stop</code>, then <code>lunafold daemon start</code>, restarts Lunafold on this computer. <code>lunafold hooks install</code> puts
 Lunafold&#39;s Claude Code hooks back, and <code>lunafold hooks uninstall</code> takes them out. Setup&#39;s own commands are on
 <a href="/docs/setup">Set up</a>.</p>

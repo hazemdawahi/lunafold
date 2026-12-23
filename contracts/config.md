@@ -473,6 +473,7 @@ the same on both plans.
 | sync | `uploadConcurrency` | 4 | | O | A1, B2 | parallel blob PUTs; devices also use it for parallel blob downloads |
 | sync | `gitLockRetryMs` | 2000 | | L | A1 | re-check `index.lock` |
 | sync | `gitLockMaxWaitMs` | 600000 | | L | A1 | then report `git_locked` |
+| sync | `movedLooksMax` | 5 | | L | A1 | how often one scan looks at the whole space while folders in it keep moving (state.md §4.1) |
 | sync | `sessionRecentDays` | 14 | | S | A2 | DESIGN §16.7 |
 | sync | `sessionLazyWarnBytes` | 524288000 | | L | A2 | warn before uploading a session's lazy set above this |
 | sync | `configFileMaxBytes` | 16777216 | | L | A2 | a file of the Claude config trees larger than this is not synced (state.md §13.5); 16 MiB is four chunks |
@@ -629,6 +630,11 @@ the same on both plans.
 | agents | `handoverRecentTurns` | 3 | | L | A2 | the latest turns whose tool results are in a handover (agent-profiles.md §7) |
 | agents | `handoverResultMaxBytes` | 2000 | | L | A2 | one such tool result: its first and its last half of this; in a digest also one earlier message of the user, and the list of changed files (agent-profiles.md §7) |
 | agents | `handoverLineMaxBytes` | 300 | | L | A2 | the line of a tool call in a handover (agent-profiles.md §7) |
+| projects | `projectsPerSpaceMax` | 1000 | | L | B1 | projects of a space, those whose folder is gone too; past it the router adds none (state.md §17.5) |
+| projects | `projectListMaxBytes` | 1048576 | | L | B1 | the stored list of a space's projects, one row; past it, as past `projectsPerSpaceMax`, the router adds none (state.md §17.5) |
+| projects | `projectFormerRootsMax` | 5 | | L | B1 | former places kept per project, newest first, each with the time it was left, for the sessions that were started there; an older one stays too while such a session is there (state.md §17.4) |
+| projects | `projectActiveDays` | 30 | | L | A3, B2 | lists show the projects used this recently first, and only count the others until asked |
+| projects | `gitFileMaxBytes` | 4096 | | L | B1 | the router reads at most this much of a `.git` file (state.md §17.3) |
 | laptop | `controlBodyMaxBytes` | 16777216 | | L | A3 | control socket request body (§3); larger → `413 too_large` (hooks fail open) |
 | laptop | `wrapperBringBackPollMs` | 1000 | | L | A3 | after a bring-back, `lunafold claude` polls the session's lease at this interval |
 | laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine; no limit while the switch waits for the cloud machine's reply to end (`switchAtTurnEnd`, D-129): the wait counts from that reply's end |

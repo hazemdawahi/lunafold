@@ -29,7 +29,8 @@ import { withoutChunks, type FilesEngine, type NsRow } from "./engine.ts";
 import type { GuardDraft } from "./guards.ts";
 import type { HistoryOp, LogItem } from "./log.ts";
 import type { LockTarget } from "./locks.ts";
-import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf } from "./tree.ts";
+import type { Move } from "./projects.ts";
+import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf, type Tree } from "./tree.ts";
 
 export interface FenceInfo {
   epoch: number;
@@ -52,6 +53,10 @@ export interface CommitEnv {
   pendingGuard(ns: string, hash: string, at: number): JsonObject | null;
   /** Guard window records of (ns, principal) since `since`. */
   guardWindow(ns: string, principal: string, since: number): { d: string[]; p: string[]; c: number }[];
+  /** One SQLite transaction; what the router holds in memory is dropped when it fails. */
+  run<T>(fn: () => T): T;
+  /** The projects of a space (state.md §17.3), before the index is written; `get` reads it as it is after the commit. */
+  projects(ns: string, items: readonly LogItem[], moves: readonly Move[], get: (path: string) => Entry | null, at: number): void;
   committed(ev: Committed): void;
 }
 
@@ -190,10 +195,19 @@ const neverSynced = (path: string) => new FilesError("never_synced_path", "this 
  * change removes or creates: the members of a recursive delete, of a move's source, the copies a copy creates, a
  * replaced destination's members, and the directories `autoParents` would create.
  */
-function checkSpaceRules(call: CommitCall, w: Working, ci: boolean): void {
+function checkSpaceRules(call: CommitCall, w: Working, tree: Tree, ci: boolean): void {
   const { p, req, at } = call;
   const laptop = p.kind === "device" && p.deviceKind === "laptop";
-  const members = (root: string) => w.subtree(root).map((e) => e.path);
+  const members = (root: string) => {
+    try {
+      return w.subtree(root).map((e) => e.path);
+    } catch (err) {
+      // A protected member comes before the size here too, else WebDAV splits the MOVE and that stops halfway.
+      const hit = p.kind === "app_password" ? tree.find(call.ns, root, (path) => isProtectedIn(path, ci)) : null;
+      if (hit !== null) throw new FilesError("protected_path", "this path is protected", { path: hit });
+      throw err;
+    }
+  };
   for (const c of req.changes) {
     const two = c.op === "move" || c.op === "copy";
     const written = two ? c.to : c.path;
@@ -272,7 +286,7 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   const ci = n.case_insensitive === 1;
   const w = new Working(engine, ns, ci);
   let sessions = new Set<string>();
-  if (isSpace) checkSpaceRules(call, w, ci);
+  if (isSpace) checkSpaceRules(call, w, engine.tree, ci);
   else {
     // state.md §10.3: agent namespaces apply the never-synced list too, with no override.
     for (const c of req.changes) {
@@ -377,11 +391,13 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   // Step 9: apply.
   env.quota.check(at);
   const result: CommitResult = { seq, committedAt: at, results: plan.results, conflictCopy };
-  const hook = env.db.tx(() => {
+  const hook = env.run(() => {
+    if (isSpace) env.projects(ns, plan.items, movesOf(changes, p.id, (path) => engine.tree.get(ns, path), ci), (path) => w.get(path), at);
     const cacheHook = engine.tree.write(ns, w.staged);
     engine.log.append(ns, { seq, at, writer: p.id, writerName: p.name, message: req.message ?? null, items: plan.items });
     env.db.run(
-      "UPDATE ns SET head_seq = ?, tracked_files = tracked_files + ?, total_bytes = total_bytes + ? WHERE id = ?",
+      "UPDATE ns SET head_seq = ?, proj_seq = ?, tracked_files = tracked_files + ?, total_bytes = total_bytes + ? WHERE id = ?",
+      seq,
       seq,
       plan.filesDelta,
       plan.bytesDelta,
@@ -409,6 +425,25 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
   env.quota.record(at);
   env.committed({ ns, seq, at, principal: p, result, conflicts: plan.conflictEntries });
   return { kind: "done", result };
+}
+
+/**
+ * The folders that moved, as a `move` or as the `mkdir` of a writer that knows where the folder was (state.md §17.2);
+ * `before` reads the index before the commit. When another folder is at that place by now, it is the one that has the
+ * project, unless this commit gives the place to a third one and does not say where that other one went.
+ */
+function movesOf(changes: readonly Change[], by: string, before: (path: string) => Entry | null, ci: boolean): Move[] {
+  const fold = (path: string) => (ci ? foldPath(path) : path);
+  const moves: (Move & { stale: boolean })[] = [];
+  for (const c of changes) {
+    if (c.op === "move" && before(c.from)?.kind === "dir") moves.push({ from: c.from, to: c.to, stale: false });
+    if (c.op !== "mkdir" || c.movedFrom === undefined) continue;
+    const there = before(c.movedFrom);
+    moves.push({ from: c.movedFrom, to: c.path, seen: c.seenSeq, by, stale: there !== null && c.movedFromVersion !== undefined && there.version !== c.movedFromVersion });
+  }
+  const sure = moves.filter((m) => !m.stale);
+  const [left, taken] = [new Set(sure.map((m) => fold(m.from))), new Set(sure.map((m) => fold(m.to)))];
+  return moves.filter((m) => !m.stale || (taken.has(fold(m.from)) && !left.has(fold(m.from))));
 }
 
 interface Plan {

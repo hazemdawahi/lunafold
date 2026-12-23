@@ -34,6 +34,54 @@ type UpdateSpaceRequest struct {
 	DavName string `json:"davName,omitempty"`
 }
 
+// ProjectKind says what a project's folder is; a reader takes a kind it does not know for a folder.
+type ProjectKind string
+
+const (
+	// ProjectWorkspace is the linked folder itself.
+	ProjectWorkspace  ProjectKind = "workspace"
+	ProjectRepository ProjectKind = "repository"
+	ProjectWorktree   ProjectKind = "worktree"
+	// ProjectFolder has no git: a session was started in it.
+	ProjectFolder ProjectKind = "folder"
+)
+
+// Values of Project.State.
+const (
+	ProjectPresent = "present"
+	ProjectMissing = "missing"
+)
+
+// Project is a project of a space (state.md §17): found by the router, never set up.
+type Project struct {
+	ProjectID string `json:"projectId"`
+	SpaceID   string `json:"spaceId"`
+	// Root is its folder relative to the space; "" is the linked folder itself.
+	Root string      `json:"root"`
+	Kind ProjectKind `json:"kind"`
+	// Name is the owner's name for it, else the last segment of Root (the space's name for "").
+	Name string `json:"name"`
+	// MainProjectID is a worktree's repository; null for every other kind, and while that repository
+	// is not in the list.
+	MainProjectID *string `json:"mainProjectId"`
+	// ParentProjectID is the innermost project around it other than the linked folder's own.
+	ParentProjectID *string `json:"parentProjectId"`
+	// State is ProjectMissing when its folder is gone and a session that is not archived belongs to it.
+	State string `json:"state"`
+	// LastActivityAt is the newest one of its sessions when the list was made; null with none.
+	LastActivityAt *int64 `json:"lastActivityAt"`
+}
+
+// ProjectsResponse is GET /v1/projects.
+type ProjectsResponse struct {
+	Projects []Project `json:"projects"`
+}
+
+// UpdateProjectRequest is PATCH /v1/projects/{projectId}; a null name gives the folder's name back.
+type UpdateProjectRequest struct {
+	Name Optional[string] `json:"name,omitzero"`
+}
+
 // BlobsMissingRequest is POST /v1/blobs/missing.
 type BlobsMissingRequest struct {
 	SHA256s []string `json:"sha256s"`

@@ -73,6 +73,7 @@ type Adapter struct {
 	attachments map[string]contract.RegistrationAttached
 	versionMemo map[string]string // executable@size@mtime → version
 	cwdScan     map[string]cwdScan
+	repoScan    map[string]repoScan
 	manifest    []byte // last generated tooling/manifest.json
 	manifestAt  time.Time
 	// projects are the folders Claude trusts here, of the global config whose size and time are projectsStamp.
@@ -179,7 +180,7 @@ func New(opts Options) (*Adapter, error) {
 	}
 	a := &Adapter{opts: opts, userSetCfg: userSet, globalConfig: global, built: time.Now(), meta: map[string]*transcriptMeta{},
 		attachments: map[string]contract.RegistrationAttached{}, versionMemo: map[string]string{},
-		cwdScan: map[string]cwdScan{}}
+		cwdScan: map[string]cwdScan{}, repoScan: map[string]repoScan{}}
 	a.hooks = NewHookInstaller(filepath.Join(opts.ConfigDir, "settings.json"), managedSettingsPath(), opts.Clock, nil)
 	return a, nil
 }

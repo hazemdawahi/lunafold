@@ -11,6 +11,7 @@ import statusExample from "../../../../contracts/examples/files-api/DeploymentSt
 import devicesExample from "../../../../contracts/examples/files-api/DevicesResponse.json" with { type: "json" };
 import sizesExample from "../../../../contracts/examples/files-api/MachineSizesResponse.json" with { type: "json" };
 import machineExample from "../../../../contracts/examples/files-api/MachineStatus.json" with { type: "json" };
+import projectsExample from "../../../../contracts/examples/files-api/ProjectsResponse.json" with { type: "json" };
 import guardExample from "../../../../contracts/examples/state/GuardConfirmation.json" with { type: "json" };
 import spacesExample from "../../../../contracts/examples/files-api/SpacesResponse.json" with { type: "json" };
 import appPasswordsExample from "../../../../contracts/examples/files-api/AppPasswordsResponse.json" with { type: "json" };
@@ -26,6 +27,7 @@ import type {
   GuardConfirmation,
   Lock,
   MachineSizesResponse,
+  Project,
   SessionDetail,
   SessionRequest,
   Space,
@@ -106,6 +108,7 @@ export interface State {
   devices: Device[];
   guards: GuardConfirmation[];
   spaces: Space[];
+  projects: Project[];
   sessions: Map<string, SessionDetail>;
   events: Map<string, CanonicalEvent[]>;
   /** Oldest seq still retained per session (older pages answer events_purged). */
@@ -386,6 +389,7 @@ export function createState(opts: { fresh?: boolean } = {}): State {
     devices: clone(devicesExample.devices) as unknown as Device[],
     guards: status.guards,
     spaces: status.spaces,
+    projects: clone(projectsExample.projects) as unknown as Project[],
     sessions: all,
     events,
     retainedFrom: new Map([[S_MAIN, 101]]),

@@ -3,6 +3,7 @@ package basic
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -183,7 +184,7 @@ func updateKind(update json.RawMessage) string {
 type facts struct {
 	cp            contract.TailCheckpoint
 	size, mtimeNs int64
-	cwd           string // of the last start
+	start, cwd    string // of the first start, and of the last one
 	createdAt     int64
 	title, first  string // the agent's title for it, and the owner's first words
 	prompt, mode  string // the last prompt's id, and the mode it ran in
@@ -196,7 +197,7 @@ func (f *facts) add(l *contract.AgentRecordLine) {
 	}
 	switch l.Type {
 	case contract.RecordSession:
-		f.cwd = l.Cwd
+		f.start, f.cwd = cmp.Or(f.start, l.Cwd), l.Cwd
 	case contract.RecordPrompt:
 		f.prompt, f.mode, f.stop = l.ID, l.Mode, ""
 		if f.first == "" && l.From != fromLunafold {
@@ -273,7 +274,7 @@ func (a *Adapter) ListLocal(ctx context.Context) ([]contract.LocalSession, error
 		if err != nil {
 			continue // not a session, or one that went meanwhile
 		}
-		out = append(out, contract.LocalSession{SessionID: e.Name(), CwdAbs: f.cwd, TranscriptPath: a.recordPath(e.Name()),
+		out = append(out, contract.LocalSession{SessionID: e.Name(), CwdAbs: f.cwd, StartAbs: f.start, TranscriptPath: a.recordPath(e.Name()),
 			CreatedAt: f.createdAt, UpdatedAt: f.mtimeNs / 1e6, Title: f.name(), StateBytes: f.size})
 	}
 	return out, nil

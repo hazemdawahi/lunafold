@@ -48,6 +48,7 @@ const (
 	TypeSessionUnsubscribe         = "session.unsubscribe"
 	TypeViewerScreen               = "viewer.screen"
 	TypeSessionsChanged            = "sessions.changed"
+	TypeProjectsChanged            = "projects.changed"
 	TypeStatusChanged              = "status.changed"
 	TypeFilesChanged               = "files.changed"
 	TypeFilesConflict              = "files.conflict"
@@ -154,6 +155,7 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeSessionUnsubscribe: func() Message { return new(SessionUnsubscribeMsg) },
 		TypeViewerScreen:       func() Message { return new(ViewerScreenMsg) },
 		TypeSessionsChanged:    func() Message { return new(SessionsChangedMsg) },
+		TypeProjectsChanged:    func() Message { return new(ProjectsChangedMsg) },
 		TypeStatusChanged:      func() Message { return new(StatusChangedMsg) },
 		TypeFilesChanged:       func() Message { return new(FilesChangedMsg) },
 		TypeFilesConflict:      func() Message { return new(FilesConflictMsg) },
@@ -602,6 +604,14 @@ type SessionsChangedMsg struct {
 	Requests []SessionRequest `json:"requests,omitzero"`
 }
 
+// ProjectsChangedMsg pushes all projects of one space: after a subscribe to sessions and after every
+// change of that list. It replaces what the viewer holds for the space (state.md §17.5).
+type ProjectsChangedMsg struct {
+	Header
+	SpaceID  string    `json:"spaceId"`
+	Projects []Project `json:"projects"`
+}
+
 // StatusChangedMsg pushes the deployment status.
 type StatusChangedMsg struct {
 	Header
@@ -690,6 +700,7 @@ func (*SessionSubscribeMsg) MsgType() string           { return TypeSessionSubsc
 func (*SessionUnsubscribeMsg) MsgType() string         { return TypeSessionUnsubscribe }
 func (*ViewerScreenMsg) MsgType() string               { return TypeViewerScreen }
 func (*SessionsChangedMsg) MsgType() string            { return TypeSessionsChanged }
+func (*ProjectsChangedMsg) MsgType() string            { return TypeProjectsChanged }
 func (*StatusChangedMsg) MsgType() string              { return TypeStatusChanged }
 func (*FilesChangedMsg) MsgType() string               { return TypeFilesChanged }
 func (*FilesConflictMsg) MsgType() string              { return TypeFilesConflict }

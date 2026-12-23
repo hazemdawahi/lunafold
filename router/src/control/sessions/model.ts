@@ -47,6 +47,8 @@ export interface SessionRec {
   agent: string;
   spaceId: string;
   cwd: string;
+  /** The folder the session was started in, and when (state.md §17.4); absent in records from before projects (`homeOf`). */
+  home?: { cwd: string; at: number };
   agentTitle: string | null;
   customTitle: string | null;
   errorReason: string | null;
@@ -135,8 +137,8 @@ export interface SessionRec {
    */
   laptopModeId?: string | null;
   /**
-   * Derived state, kept for change detection (`canSetAgentMode` and `next` are absent in records written before they
-   * existed). `next`: where the next reply runs.
+   * Derived state, kept for change detection (`canSetAgentMode`, `next` and `projectId` are absent in records written
+   * before they existed). `next`: where the next reply runs.
    */
   derived: {
     state: SessionState;
@@ -145,6 +147,7 @@ export interface SessionRec {
     canSwitchToLaptop: boolean;
     canSetAgentMode?: boolean;
     next?: "laptop" | "cloud" | "none";
+    projectId?: string;
   } | null;
   /** Reason for the next grant, set by the revoke that moves the session (bring_back, return_to_laptop, mode_change, retry). */
   nextGrantReason: GrantReason | null;
@@ -236,6 +239,19 @@ export function leaseView(s: SessionRec): Lease | null {
   };
 }
 
+/** Where and when a session was started (state.md §17.4). */
+export interface Started {
+  cwd: string;
+  at: number;
+  /** The record is from before projects: `cwd` is where the agent was last, and makes no project (state.md §17.3). */
+  guessed?: boolean;
+}
+
+/** What works in a folder: a session, or a program that has none. */
+export type Placed = Pick<SessionRec, "spaceId" | "cwd"> & Partial<Pick<SessionRec, "home" | "createdAt">>;
+
+export const homeOf = (s: Placed): Started => s.home ?? { cwd: s.cwd, at: s.createdAt ?? 0, guessed: true };
+
 /** A move to the laptop waits for the running reply to end: a pending `turn_end` revoke of bring_back or return_to_laptop. */
 export function switchAtTurnEnd(s: SessionRec): boolean {
   const r = s.lease?.revoke ?? null;
@@ -244,7 +260,7 @@ export function switchAtTurnEnd(s: SessionRec): boolean {
 
 /** `toHolder`: the summary in a grant, whose `agentModeId` is always the mode the router saw last. */
 export function summaryOf(s: SessionRec, toHolder = false): SessionSummary {
-  const d = s.derived ?? { state: "idle" as const, pausedReason: null, where: "none" as const, canSwitchToLaptop: false };
+  const d: NonNullable<SessionRec["derived"]> = s.derived ?? { state: "idle", pausedReason: null, where: "none", canSwitchToLaptop: false };
   // modes.md §6.1: while nothing runs the session, a mode of the owner's yes is its mode only as his pick. With none, as
   // after a terminal that had it in that mode closed, viewers get the mode the next reply from the web runs in: the one
   // that asks, or on the cloud machine Accept edits (D-343). So they do for a pick that would stay behind (carryModes).
@@ -288,6 +304,7 @@ export function summaryOf(s: SessionRec, toHolder = false): SessionSummary {
   if (d.canSwitchToLaptop === true) summary.canSwitchToLaptop = true;
   if (switchAtTurnEnd(s)) summary.switchAtTurnEnd = true;
   if (d.canSetAgentMode === true) summary.canSetAgentMode = true;
+  if (d.projectId !== undefined) summary.projectId = d.projectId;
   // The picked mode shows until an agent runs in it (D-143).
   const wish = behind && s.pickedModeId ? null : (s.agentModeWish ?? null);
   // A grant names it also when the router knows the session in it: no reply ran in it yet, so the transcript names another

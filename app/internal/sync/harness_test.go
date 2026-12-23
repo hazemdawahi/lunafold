@@ -136,6 +136,8 @@ type testStorage struct {
 	onChanges func() // runs after each change feed page is read
 	// onCommitCtx runs before onCommit with the request's context (a request that waits on it).
 	onCommitCtx func(ctx context.Context, req contract.CommitRequest) error
+	// onCommitted runs after the store took a commit.
+	onCommitted func(req contract.CommitRequest, res contract.CommitResult)
 	// onPutBlobs runs after the blobs of a PutBlobs call are stored, with the call's context: the
 	// time the upload still takes, or its failure.
 	onPutBlobs func(ctx context.Context, blobs []contract.BlobSource) error
@@ -204,7 +206,7 @@ func (s *testStorage) Devices(ctx context.Context) ([]contract.Device, error) {
 
 func (s *testStorage) Commit(ctx context.Context, ns string, req contract.CommitRequest) (contract.CommitResult, error) {
 	s.mu.Lock()
-	hook, hookCtx := s.onCommit, s.onCommitCtx
+	hook, hookCtx, taken := s.onCommit, s.onCommitCtx, s.onCommitted
 	s.commits = append(s.commits, req)
 	s.mu.Unlock()
 	if hookCtx != nil {
@@ -228,7 +230,11 @@ func (s *testStorage) Commit(ctx context.Context, ns string, req contract.Commit
 			}
 		}
 	}
-	return s.Storage.Commit(ctx, ns, req)
+	res, err := s.Storage.Commit(ctx, ns, req)
+	if err == nil && taken != nil {
+		taken(req, res)
+	}
+	return res, err
 }
 
 func (s *testStorage) Changes(ctx context.Context, ns string, since int64, opts contract.ChangesOptions) (contract.ChangesPage, error) {
@@ -399,6 +405,8 @@ type device struct {
 	router   *fakes.Router
 	s        *Syncer
 	stopped  bool
+	// onLook, when set, runs ahead of every walk of the whole tree.
+	onLook func()
 }
 
 func (c *cluster) device(name string, kind contract.DeviceKind, opts ...deviceOption) *device {
@@ -458,7 +466,12 @@ func (d *device) begin() {
 		Owner:    d.cfg.owner,
 		Leases:   d.cfg.leases,
 		Settings: func() contract.Settings { return d.cfg.settings },
-		Spaces:   func() []contract.LocalSpace { return []contract.LocalSpace{d.localSpace()} }}
+		Spaces: func() []contract.LocalSpace { // read by refreshRules
+			if d.onLook != nil {
+				d.onLook()
+			}
+			return []contract.LocalSpace{d.localSpace()}
+		}}
 	opts := Options{FileSyncDebounce: d.cfg.debounce, FullRescanInterval: d.cfg.rescan, NoWatcher: !d.cfg.watcher}
 	if os.Getenv("LUNAFOLD_SYNC_TEST_LOG") != "" {
 		opts.Logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})).With("device", d.name)

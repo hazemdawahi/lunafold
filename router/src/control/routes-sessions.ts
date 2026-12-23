@@ -130,7 +130,10 @@ function patch(req: Req) {
   }
   const archived = optBool(b, "archived");
   const pinned = optBool(b, "pinned");
-  if (archived !== undefined) s.archived = archived;
+  if (archived !== undefined && archived !== s.archived) {
+    s.archived = archived;
+    req.app.projects.touch(s, req.at);
+  }
   if (pinned !== undefined) s.pinned = pinned;
   sessionsOf(req).touch(s, req.at);
   return reply(200, summaryOf(s));
@@ -145,6 +148,7 @@ async function remove(req: Req) {
   if (req.app.files.nsRow(AGENT_NS) !== null) {
     await req.app.purge({ kind: "web_session", id: req.principal!.id, name: req.principal!.name }, AGENT_NS, [`sessions/${id}`], `purge-session-${id}`.slice(0, 128), `session:${id}`, true);
   }
+  req.app.projects.touch(s, req.at);
   sessionsOf(req).remove(id);
   req.app.warnings.security("session_purged", { sessionId: id }, req.at);
   req.app.statusChanged();
@@ -314,6 +318,8 @@ async function prompt(req: Req) {
   guardSetup(req, content);
   return idempotent(req, `POST /v1/sessions/${s.sessionId}/prompt`, b, () => {
     if (attachedBlocks(req, s, req.at)) throw new FilesError("open_in_terminal", "the session is open in a terminal on the laptop");
+    const moved = req.app.projects.moved(s, req.at);
+    if (moved !== null) throw new FilesError("folder_moved", "the session's folder was renamed or moved", moved);
     if (s.queue.length >= DEFAULTS.promptQueueMax) throw new FilesError("queue_full", "the prompt queue is full", { limit: DEFAULTS.promptQueueMax });
     const entry: QueuedPrompt = { promptId: newId("prm_", req.at), content, from: from(req), queuedAt: req.at, state: "queued" };
     s.queue.push(entry);

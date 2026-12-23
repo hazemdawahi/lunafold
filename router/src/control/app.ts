@@ -28,7 +28,7 @@ import { DAY_MS, nextUtcMidnight, now, utcDay } from "../lib/clock.ts";
 import { sha256Hex } from "../lib/crypto.ts";
 import { retryAfterOf, toFilesError } from "../lib/http.ts";
 import { canonicalJson } from "../lib/json.ts";
-import { blobStore, type BlobStore } from "../lib/store.ts";
+import { blobKey, blobStore, type BlobStore } from "../lib/store.ts";
 import { Auth } from "./auth.ts";
 import { Db, RowQuota } from "./db.ts";
 import { Devices, type StoredDevice } from "./devices.ts";
@@ -37,6 +37,7 @@ import { evaluateCommit, type CommitEnv, type Committed } from "./files/commit.t
 import { FilesEngine } from "./files/engine.ts";
 import { Guards } from "./files/guards.ts";
 import type { HistoryOp, LogItem } from "./files/log.ts";
+import { Projects } from "./files/projects.ts";
 import { inSubtree } from "./files/tree.ts";
 import { checkAllowed, matchRoute, type Req, type Route } from "./http.ts";
 import { Hub } from "./hub.ts";
@@ -80,6 +81,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly auth: Auth;
   readonly devices: Devices;
   readonly files: FilesEngine;
+  readonly projects: Projects;
   readonly guards: Guards;
   readonly hub: Hub;
   readonly machine: Machine;
@@ -97,6 +99,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   /** The pushes that this alarm sent: the platform counts the requests of the whole alarm (push.md §6). */
   private pushed = 0;
   private presenceSeen = new Map<string, string>();
+  /** `.git` files that are being read, so that two commits in a row read each one once. */
+  private reading = new Set<string>();
 
   constructor(
     readonly ctx: DurableObjectState,
@@ -113,6 +117,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.auth = new Auth(this.db, this.rate, this.origin);
     this.devices = new Devices(this.db);
     this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock));
+    this.projects = new Projects(this.db, this.files, this.warnings, () => this.sessions.sessions());
     this.guards = new Guards(
       this.db,
       () => this.store(),
@@ -148,6 +153,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       blobGone: (sha256) => this.maintenance.isGone(sha256),
       pendingGuard: (ns, hash, at) => this.guards.pendingFor(ns, hash, at) as unknown as JsonObject | null,
       guardWindow: (ns, principal, since) => this.guards.window(ns, principal, since),
+      run: (fn) => this.run(fn),
+      projects: (ns, items, moves, get, at) => this.projects.commit(ns, items, moves, get, at),
       committed: (ev) => this.onCommitted(ev),
     };
   }
@@ -180,6 +187,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.machine.reset();
     this.files.locks.reset();
     this.notify.reset();
+    this.projects.reset();
   }
 
   statusChanged(): void {
@@ -390,16 +398,18 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       const purged = this.files.log.purgePaths(ns, roots);
       if (current.size > 0) {
         seq = n.head_seq + 1;
+        const items: LogItem[] = [...current.keys()].map((path) => ({ p: path, o: "delete", e: null, m: null, h: "delete", v: null }));
+        if (n.kind === "space") this.projects.commit(ns, items, [], (path) => (current.has(path) ? null : this.files.tree.get(ns, path)), at);
         hook = this.files.tree.write(ns, new Map([...current.keys()].map((k) => [k, null])));
         const files = [...current.values()].filter((e) => e.kind !== "dir");
         this.db.run(
-          "UPDATE ns SET head_seq = ?, tracked_files = tracked_files - ?, total_bytes = total_bytes - ? WHERE id = ?",
+          "UPDATE ns SET head_seq = ?, proj_seq = ?, tracked_files = tracked_files - ?, total_bytes = total_bytes - ? WHERE id = ?",
+          seq,
           seq,
           files.length,
           files.reduce((s, e) => s + e.size, 0),
           ns,
         );
-        const items: LogItem[] = [...current.keys()].map((path) => ({ p: path, o: "delete", e: null, m: null, h: "delete", v: null }));
         this.files.log.append(ns, { seq, at, writer: p.id, writerName: p.name, message: "purge", items });
         this.files.locks.afterCommit(ns, roots, new Map(), [], at);
         for (const root of roots) this.files.props.dropSubtree(ns, root);
@@ -427,6 +437,42 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   /** SHOULD `lock.changed` (stream.md §5) to devices. */
   private lockChanged(ns: string, path: string, lock: Lock | null): void {
     this.hub.toDevices({ type: "lock.changed", namespace: ns, path, lock });
+  }
+
+  /**
+   * state.md §17.3: reads the `.git` files that commits wrote, each once and at most `gitFileMaxBytes` of it, as many as
+   * one request may read under the plan. What is left, or cannot be read, waits for the space's next commit or the
+   * hourly maintenance.
+   */
+  private async readGitFiles(ns: string): Promise<void> {
+    const max = DEFAULTS.gitFileMaxBytes;
+    const files = this.projects
+      .toRead(ns, now())
+      .map(({ root, entry }) => ({ root, entry, key: `${ns}\n${root}\n${entry.contentId}` }))
+      .filter((f) => !this.reading.has(f.key))
+      .slice(0, this.caps.downloadMaxChunkReads);
+    const texts = new Map<string, { contentId: string; text: string }>();
+    await Promise.all(
+      files.map(async ({ root, entry, key }) => {
+        this.reading.add(key);
+        try {
+          const chunk = entry.chunks?.[0];
+          const got = chunk === undefined ? null : await this.store().get(blobKey(chunk.sha256), { offset: 0, length: Math.min(chunk.size, max) });
+          if (chunk !== undefined && got === null) return;
+          const text = got === null ? "" : await new Response(got.body).text();
+          // A line that goes on past the limit is no whole line.
+          texts.set(root, { contentId: entry.contentId ?? "", text: entry.size > max ? text.slice(0, text.lastIndexOf("\n") + 1) : text });
+        } catch (err) {
+          console.error("a .git file was not read", err);
+        } finally {
+          this.reading.delete(key);
+        }
+      }),
+    );
+    if (texts.size === 0) return;
+    const at = now();
+    this.run(() => this.projects.read(ns, texts, at));
+    await this.afterEntry(at);
   }
 
   // -- storage and upload budgets (files-api.md §3.3) ----------------------------------------------------
@@ -749,6 +795,17 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   }
 
   private flush(at: number): void {
+    const lists = this.projects.takeChanged();
+    if (lists.length > 0) {
+      // stream.md §6 (D-386): each list whole, then the sessions whose project changed with it.
+      if (this.hub.hasViewers("sessions")) {
+        for (const ns of lists) {
+          const projects = this.projects.pushed(ns, at);
+          if (projects !== null) this.hub.toViewers("sessions", { type: "projects.changed", spaceId: ns, projects });
+        }
+      }
+      this.sessions.markAll();
+    }
     if (this.sessions.flush(at)) this.statusDirty = true;
     if (this.statusDirty) {
       this.statusDirty = false;
@@ -764,6 +821,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       console.error("flush failed", err);
       this.resetCaches();
     }
+    for (const ns of this.projects.takeWaiting()) this.waitUntil(this.readGitFiles(ns));
     const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline()];
     const times = deadlines.filter((t): t is number => t !== null);
     if (times.length === 0) return;

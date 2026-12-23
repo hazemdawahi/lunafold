@@ -11,6 +11,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | `lunafold status` | Your hub, your folder's sync, and deletes that wait for your OK. `--watch` prints each change |
 | `lunafold sessions` | Your sessions: id, state, where each runs, and title |
 | `lunafold jobs` | The jobs on this computer. Add `read <name>` to see what one printed, or `stop <name>` to end it |
+| `lunafold projects` | The projects in your linked folder, the last used first. `--all` adds those you haven't used for 30 days |
 | `lunafold doctor` | Checks this computer, and prints a fix under each failed check |
 | `lunafold version`, `lunafold help` | The version, or every command |
 
@@ -43,8 +44,8 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 
 ## Details
 
-For a script, add `--json` to `status`, `sessions`, `doctor`, `machine` or `version`. Exit codes: 0 when it works,
-1 when it fails, 2 on wrong usage. `lunafold claude` passes on Claude Code's own exit code.
+For a script, add `--json` to `status`, `sessions`, `projects`, `doctor`, `machine` or `version`. Exit codes: 0 when
+it works, 1 when it fails, 2 on wrong usage. `lunafold claude` passes on Claude Code's own exit code.
 
 `lunafold daemon stop`, then `lunafold daemon start`, restarts Lunafold on this computer. `lunafold hooks install` puts
 Lunafold's Claude Code hooks back, and `lunafold hooks uninstall` takes them out. Setup's own commands are on

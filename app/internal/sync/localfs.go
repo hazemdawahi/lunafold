@@ -73,9 +73,11 @@ type localFS struct {
 	// owner, when set, owns every file, symlink and directory this handle creates (a root machine
 	// runner gives them to the agent user, machine.md §1.2).
 	owner *contract.FileOwner
-	// dirty are the directories whose entries this handle changed since the last syncDirs.
+	// dirty are the directories whose entries this handle changed since the last syncDirs, and made
+	// the inodes of those it made.
 	dmu   gosync.Mutex
 	dirty map[string]struct{}
+	made  map[uint64]struct{}
 }
 
 // chownNew gives the entry fd, which this handle just created, its owner.
@@ -292,6 +294,7 @@ func (l *localFS) openDir(rel string, create bool) (int, error) {
 				unix.Close(fd)
 				return -1, cerr
 			}
+			l.noteMade(nfd)
 		}
 		if err != nil {
 			var st unix.Stat_t
@@ -555,6 +558,28 @@ func (l *localFS) changed(op, rel string) {
 	}
 	l.dirty[parentOf(rel)] = struct{}{}
 	l.dmu.Unlock()
+}
+
+// noteMade notes that this handle made the directory fd.
+func (l *localFS) noteMade(fd int) {
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil {
+		return
+	}
+	l.dmu.Lock()
+	defer l.dmu.Unlock()
+	if l.made == nil {
+		l.made = map[uint64]struct{}{}
+	}
+	l.made[st.Ino] = struct{}{}
+}
+
+// madeDir reports whether this handle made the directory with this inode.
+func (l *localFS) madeDir(ino uint64) bool {
+	l.dmu.Lock()
+	defer l.dmu.Unlock()
+	_, ok := l.made[ino]
+	return ok
 }
 
 // mkdir creates directory rel and its missing parents.

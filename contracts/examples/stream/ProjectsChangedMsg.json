@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "type": "projects.changed",
+  "ts": 1797431405000,
+  "spaceId": "spc_01m5aksdy83s8z8vrksxg7ecky",
+  "projects": [
+    {
+      "projectId": "prj_01m5aksdy83s8z8vrksxg7ecky",
+      "spaceId": "spc_01m5aksdy83s8z8vrksxg7ecky",
+      "root": "",
+      "kind": "workspace",
+      "name": "Notes",
+      "mainProjectId": null,
+      "parentProjectId": null,
+      "state": "present",
+      "lastActivityAt": null
+    },
+    {
+      "projectId": "prj_01m9zm5ae8x9g8fgvsqe8z5379",
+      "spaceId": "spc_01m5aksdy83s8z8vrksxg7ecky",
+      "root": "2026/recipes",
+      "kind": "folder",
+      "name": "recipes",
+      "mainProjectId": null,
+      "parentProjectId": null,
+      "state": "present",
+      "lastActivityAt": 1797431404000
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "idempotencyKey": "01m9zn6h3v8kqxw7m2v5t3h9je",
+  "changes": [{ "op": "mkdir", "path": "store", "base": { "absent": true }, "mtimeMs": 1797431404000, "movedFromVersion": 12 }]
+}

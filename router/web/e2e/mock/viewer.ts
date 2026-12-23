@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { D, type CanonicalEvent, type DeploymentStatus, type SessionDetail } from "../../src/contract.ts";
+import { projectsOf } from "./projects.ts";
 import type { State, WebSessionRec } from "./state.ts";
 
 // The viewer WebSocket of the mock router (stream.md §1, §3, §6, §9).
@@ -164,7 +165,10 @@ export class Viewers {
     return ring;
   }
 
-  /** stream.md §6: `sessions` = every non-archived session in pages of sessionsChangedPageMax, `snapshot: {done}` on each. */
+  /**
+   * stream.md §6: `sessions` = the projects of every space, then every non-archived session in pages of
+   * sessionsChangedPageMax, `snapshot: {done}` on each.
+   */
   private snapshot(conn: Conn, topic: string): void {
     const st = this.state();
     if (topic === "status") return this.send(conn, { type: "status.changed", status: st.status });
@@ -172,6 +176,7 @@ export class Viewers {
       const namespace = topic.slice("files:".length);
       return this.send(conn, { type: "files.changed", namespace, seq: st.ns.get(namespace)?.seq ?? 0 });
     }
+    for (const { spaceId } of st.spaces) this.send(conn, { type: "projects.changed", spaceId, projects: projectsOf(st, spaceId) });
     const list = [...st.sessions.values()].filter((s) => !s.archived).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     for (let i = 0; i < Math.max(list.length, 1); i += D.sessionsChangedPageMax) {
       const done = i + D.sessionsChangedPageMax >= list.length;
@@ -203,6 +208,11 @@ export class Viewers {
   /** The requests that wait for the owner to trust their folder, whenever that list changed (stream.md §6). */
   requestsChanged(): void {
     this.topic("sessions", { type: "sessions.changed", sessions: [], removed: [], requests: waitingRequests(this.state()) });
+  }
+
+  /** All projects of a space, whenever one of them changed (stream.md §6). */
+  projectsChanged(spaceId: string): void {
+    this.topic("sessions", { type: "projects.changed", spaceId, projects: projectsOf(this.state(), spaceId) });
   }
 
   sessionsRemoved(ids: string[]): void {

@@ -11,7 +11,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 |---|---|---|
 | architecture.md | components, trust boundaries, data flows, repo layout and ownership, code seams | all |
 | stream.md | WebSocket protocol: envelope, heartbeats, device and viewer messages, shapes, session events, replay, approvals | A3, B1, B2 |
-| state.md | namespaces, blobs and chunks, index entries, commits, paths, change feed, history, conflicts, guard, ignore rules, locks, `.git`, agent namespace, sanitization, path tokens, `enc` | A1, A2, B1, B3 |
+| state.md | namespaces, blobs and chunks, index entries, commits, paths, change feed, history, conflicts, guard, ignore rules, locks, `.git`, agent namespace, sanitization, path tokens, `enc`, projects | A1, A2, B1, B3 |
 | modes.md | modes, presence, session states, desired runner, leases and fencing, prompt queue, machine lifecycle | A3, B1, B2 |
 | handoff.md | release and acquire procedures, every handoff scenario, continuation, idempotency | A3, A2, B1 |
 | files-api.md | HTTP API: conventions, route index, error catalog, every route and shape | all |
@@ -59,9 +59,9 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | Laptop / home laptop / primary laptop | A Mac running the daemon; the session's laptop that may take it back; the laptop enrolled by setup (modes.md §2). |
 | Machine | The cloud machine running `lunafold runner` (Fly Machine or own Linux host). |
 | Viewer | A web page connection (`/v1/ws/view`). |
-| Space | A synced folder root (`spc_…`); also the id of its namespace. |
+| Space, linked folder | A synced folder root (`spc_…`); also the id of its namespace. The owner links one folder on a computer. |
 | Namespace | A versioned file tree in the router: a space, or the agent namespace `agt_claude`. |
-| Project | A directory inside a space where sessions run (their cwd). |
+| Project | A git repository or worktree in the linked folder, or a folder there in which a session was started (`prj_…`, state.md §17). |
 | Session | One agent conversation; for Claude, the Claude session UUID. |
 | Turn | One prompt and the agent's work on it, until `turn.ended` (`trn_…`). |
 | Runner / holder | The device that holds a session's lease and drives it. |
@@ -108,7 +108,7 @@ no other file holds a number for it. Every error is a code from files-api.md §3
 | `wss_` | web session | `wrp_` | terminal wrapper |
 | `cnf_` | guard confirmation | `cer_` | WebAuthn ceremony |
 | `lck_` | lock | `psh_` | push address |
-| `dtr_` | data transfer | | |
+| `dtr_` | data transfer | `prj_` | project |
 
   Not ULIDs: agent namespaces `agt_<agent>` (`agt_claude`); session ids are the agent's own (Claude: UUID), for a basic
   agent a UUID of Lunafold's (agent-profiles.md §6.1); WebDAV lock tokens `urn:uuid:<uuid>`; secrets use the formats of
@@ -165,6 +165,7 @@ COULD = only if time remains. Every item names the section that defines it; test
   §8.1); edits after an involuntary lease loss become conflict copies (state.md §8.2).
 - MUST tree identity: infer deletes only for paths seen under the current identity and never before the initial
   materialization (state.md §9); the windowed guard client side (state.md §9, D-85).
+- MUST `movedFrom` for the folders that were renamed or moved on the disk, all in one commit (state.md §4.1, D-382).
 - MUST the extended never-synced list, laptop-only `neverSyncOverrides`, `project_file_contains_secret` scans
   (state.md §10.3); protected paths: hold machine-made changes for `lunafold review` (state.md §10.4); rule files from
   the laptop's own copy (state.md §10.1). Shared constants: `contract.IsNeverSynced`/`IsProtected` (D-83).
@@ -198,9 +199,9 @@ COULD = only if time remains. Every item names the section that defines it; test
 
 ### 6.3 A3 runtime
 
-- MUST CLI (`daemon`, `runner`, `status`, `mode`, `sessions`, `hooks`, `doctor`, `agent login`, `agent logout`, `agent
-  auth set`, `keychain set`, `review`, `spaces allow-secret`), config and Keychain with only `device-token` (config.md
-  §1–§2), control socket (config.md §3).
+- MUST CLI (`daemon`, `runner`, `status`, `mode`, `sessions`, `projects`, `hooks`, `doctor`, `agent login`, `agent
+  logout`, `agent auth set`, `keychain set`, `review`, `spaces allow-secret`), config and Keychain with only
+  `device-token` (config.md §1–§2), control socket (config.md §3).
 - MUST admin tokens only through the device-authorization flow and only in memory (auth.md §4.1); bring-back with the
   laptop's device token (auth.md §4.3); `lunafold agent auth set` with a one-hour Fly token, never stored (auth.md §11).
 - MUST device WebSocket: hello, acks, in-flight limit, heartbeats, reconnect with backoff, close codes, User-Agent
@@ -251,6 +252,8 @@ COULD = only if time remains. Every item names the section that defines it; test
   history, restore, deleted, purge, GC with `touchedAt`, checkpoints, conflict copies, guards (windowed mass delete,
   mass change, recent other writer; `guard.resolved` through the outbox), locks (state.md §1–§12; files-api.md §5–§8);
   web blob reads only for referenced hashes (files-api.md §5); downloads and zip with `symlinks=1` (files-api.md §9).
+- MUST projects: found in commits, `.git` files and registrations, ids that never change, the list, `projectId` of a
+  session, `folder_moved` (state.md §17; files-api.md §6.1, §10.6; stream.md §6).
 - MUST budgets and limits: bucket bytes, daily uploads, versions, events, dead properties, locks; machine time and API
   spend → `paused(budget_exceeded)` (files-api.md §3.3, modes.md §11, config.md §9); `LUNAFOLD_MACHINE_IMAGE` compared
   with `ProviderStatus.image` by `sameImage` at each runner hello (machine.md §1.1); the provider built with providers/
@@ -295,8 +298,9 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST everything in webdav.md §1–§10 against the in-memory `FilesService` fake (webdav.md §12.4), in particular:
   HTTPS only and `app_password_exposed` (§1); read-only and protected-path refusals (§1); dead-property caps and
   text-only rendering (§4.2); symlinks omitted, only GET records `seen` (§5); implied bases 4–6 and conflict copies
-  (§6); Overwrite guard, MOVE split, recursive DELETE guard (§7.2, §7.4); LOCK limits, `locksPerPrincipalMax`,
-  `webdavLockBlockMaxS`, expired-lock tombstones (`locks.tombstone`, §7.3); the status mapping (§10).
+  (§6); Overwrite guard, MOVE split with `movedFrom`, recursive DELETE guard (§7.2, §7.4); LOCK limits,
+  `locksPerPrincipalMax`, `webdavLockBlockMaxS`, expired-lock tombstones (`locks.tombstone`, §7.3); the status mapping
+  (§10).
 - MUST litmus `basic copymove props locks` passing against `wrangler dev`; Finder and rclone behaviour (webdav.md §11).
 - SHOULD Windows quirks, `X-OC-Mtime`, quota properties.
 - COULD anything beyond class 1 and 2.

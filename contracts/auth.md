@@ -361,6 +361,8 @@ nor put a key of its own in the place of the owner's.
 | Agent namespace: write `session`/`shared` classes | yes (fenced) | yes (fenced) | no | no | no |
 | Agent namespace: write `config` class | yes | no | no | no | no |
 | Full index listing, event keys | yes | yes | no | no | no |
+| Projects: list (files-api.md §6.1) | yes | yes | yes | yes | no |
+| Projects: rename | no | no | yes | yes | no |
 | Sessions: list, read, events | yes | yes | yes | yes | no |
 | Sessions: new, prompt, cancel, answers, retry, agent mode, PATCH | no | no | yes (on a laptop, `allow_*` answers and a mode that approves by itself: step-up, or the owner's yes; `OWNER_YES_MODES` anywhere: the owner's yes, §4.5; a prompt that changes plugins or Claude's settings: step-up) | yes (`OWNER_YES_MODES`: only while the owner's yes stands) | no |
 | Sessions and session requests: trust the folder | no | no | yes (step-up) | no | no |

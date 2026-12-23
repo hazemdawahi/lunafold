@@ -35,6 +35,7 @@
   "createdFrom": null,
   "usage": { "used": 53210, "size": 200000, "costUsd": 0.42 },
   "agentModeId": "default",
+  "projectId": "prj_01m9jrsq3071hfe865v215de1c",
   "queue": [
     {
       "promptId": "prm_01m9zm4px8tmqbts1j6mqrm9tf",

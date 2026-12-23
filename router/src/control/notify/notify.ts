@@ -7,8 +7,9 @@ import { pooled } from "../../worker/blobs.ts";
 import type { Db } from "../db.ts";
 import type { Devices, StoredDevice } from "../devices.ts";
 import type { FilesEngine } from "../files/engine.ts";
+import type { Projects } from "../files/projects.ts";
 import type { Hub, Screen } from "../hub.ts";
-import type { SessionRec } from "../sessions/model.ts";
+import { homeOf, type Placed, type SessionRec } from "../sessions/model.ts";
 import type { Sessions } from "../sessions/sessions.ts";
 import { Sender, type StoredAddress } from "./sender.ts";
 import type { Answer } from "./webpush.ts";
@@ -22,6 +23,7 @@ export interface NotifyHost {
   readonly devices: Devices;
   readonly sessions: Sessions;
   readonly files: FilesEngine;
+  readonly projects: Projects;
   settings(): Settings;
   run<T>(fn: () => T): T;
   afterEntry(at: number): Promise<void>;
@@ -213,7 +215,7 @@ export class Notify {
       this.open(key, at, {
         kind: w.kind,
         sid: s.sessionId,
-        title: this.title(s, machine),
+        title: this.title(s, machine, at),
         body: sentence(w.kind, { agent: s.agent, tool: w.tool }),
         path: pathOf(s.sessionId),
         ...(key.startsWith("paused:") ? { cause: `${machine?.deviceId} ${this.causeOf(s, state, w.kind)}` } : {}),
@@ -229,8 +231,8 @@ export class Notify {
     return kind === "sign_in" ? s.agent : String(state.pausedReason);
   }
 
-  private title(s: Pick<SessionRec, "spaceId" | "cwd">, d: StoredDevice | null): string {
-    return titleOf(d?.name ?? "", project(this.host.files.nsRow(s.spaceId)?.name ?? "", s.cwd));
+  private title(s: Placed, d: StoredDevice | null, at: number): string {
+    return titleOf(d?.name ?? "", project(this.host.files.nsRow(s.spaceId)?.name ?? "", homeOf(s).cwd, this.host.projects.projectOf(s, at)));
   }
 
   /** The machine a ring names: the one that has the session, else the one that would run it and cannot, else the last. */
@@ -283,7 +285,7 @@ export class Notify {
     this.open(key, at, {
       kind,
       sid: s.sessionId,
-      title: this.title(s, this.host.devices.get(e.deviceId)),
+      title: this.title(s, this.host.devices.get(e.deviceId), at),
       body: sentence(kind, { agent: s.agent, ranMs, failed: stopReason !== "end_turn" }),
       path: pathOf(s.sessionId),
       ...(kind === "sign_in" ? { cause: `${e.deviceId} ${s.agent}` } : {}), // the cause of a pause for the same sign-in (session())
@@ -319,7 +321,7 @@ export class Notify {
     this.open(`job:${job.jobId}`, at, {
       kind: "job_ended",
       sid: job.sessionId,
-      title: this.title(job, this.host.devices.get(job.deviceId)),
+      title: this.title(job, this.host.devices.get(job.deviceId), at),
       body: sentence("job_ended", job),
       path: pathOf(job.sessionId),
     });
@@ -434,7 +436,7 @@ export class Notify {
       const only = cut.length === 1 ? cut[0]! : null;
       r.sid = only?.sessionId ?? null;
       r.path = pathOf(r.sid);
-      r.title = only === null ? titleOf(d.name) : this.title(only, d);
+      r.title = only === null ? titleOf(d.name) : this.title(only, d, at);
       const lost = d.kind === "machine" ? "server" : d.awake ? "computer" : undefined;
       r.body = sentence("asleep", { replies: cut.length, ...(lost === undefined ? {} : { lost }) });
       return null;

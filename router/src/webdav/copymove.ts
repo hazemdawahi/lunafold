@@ -49,14 +49,15 @@ async function copyDeadProps(r: DavRequest, from: string, to: string): Promise<v
 }
 
 /**
- * Moves `from` to the new path `to` in parts: `mkdir` (with the dead properties), files in batches of at most
- * `commitMaxChanges`, sub-collections one commit each (split again when still too large), then the empty source.
- * Parts already moved stay moved when a later commit fails.
+ * Moves `from` to the new path `to` in parts: `mkdir` (with the dead properties, and with `movedFrom`, by which the
+ * projects in it keep their ids, state.md §4.1), files in batches of at most `commitMaxChanges`, sub-collections one
+ * commit each (split again when still too large), then the empty source. Parts already moved stay moved when a later
+ * commit fails.
  */
 async function moveInParts(r: DavRequest, from: string, to: string, mtimeMs: number): Promise<void> {
   const options = { lockTokens: r.tokens() };
   const message = "WebDAV MOVE";
-  await r.commit([{ op: "mkdir", path: to, base: { absent: true }, mtimeMs }], options, message);
+  await r.commit([{ op: "mkdir", path: to, base: { absent: true }, mtimeMs, movedFrom: from }], options, message);
   await copyDeadProps(r, from, to);
   const children = await r.members(from, Number.MAX_SAFE_INTEGER, true);
   const moveOf = (c: Entry): Change => ({ op: "move", from: c.path, to: joinPath(to, baseName(c.path)), base: { any: true }, toBase: { absent: true } });

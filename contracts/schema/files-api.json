@@ -4,6 +4,7 @@
   "title": "Lunafold HTTP API bodies (files-api.md; names in files-api.md §16)",
   "anyOf": [
     { "$ref": "#/$defs/SpacesResponse" }, { "$ref": "#/$defs/Space" }, { "$ref": "#/$defs/CreateSpaceRequest" }, { "$ref": "#/$defs/UpdateSpaceRequest" },
+    { "$ref": "#/$defs/Project" }, { "$ref": "#/$defs/ProjectsResponse" }, { "$ref": "#/$defs/UpdateProjectRequest" },
     { "$ref": "#/$defs/BlobsMissingRequest" }, { "$ref": "#/$defs/BlobsMissingResponse" }, { "$ref": "#/$defs/BlobPutResponse" },
     { "$ref": "#/$defs/BlobBatchManifest" }, { "$ref": "#/$defs/BlobBatchResponse" },
     { "$ref": "#/$defs/IndexPage" }, { "$ref": "#/$defs/EntriesPage" }, { "$ref": "#/$defs/LocksResponse" },
@@ -59,6 +60,35 @@
     "UpdateSpaceRequest": {
       "type": "object",
       "properties": { "name": { "$ref": "common.json#/$defs/DisplayName" }, "davName": { "$ref": "#/$defs/DavName" } },
+      "unevaluatedProperties": false
+    },
+
+    "Project": {
+      "description": "state.md §17",
+      "type": "object",
+      "required": ["projectId", "spaceId", "root", "kind", "name", "mainProjectId", "parentProjectId", "state", "lastActivityAt"],
+      "properties": {
+        "projectId": { "$ref": "common.json#/$defs/ProjectId" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "root": { "$ref": "common.json#/$defs/RelPathOrRoot", "description": "its folder, relative to the space; \"\" is the linked folder itself" },
+        "kind": { "enum": ["workspace", "repository", "worktree", "folder"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 255, "description": "the owner's name for it, else the last segment of root (the space's name for \"\")" },
+        "mainProjectId": { "anyOf": [ { "$ref": "common.json#/$defs/ProjectId" }, { "type": "null" } ], "description": "a worktree's repository; null for every other kind, and while that repository is not in the list" },
+        "parentProjectId": { "anyOf": [ { "$ref": "common.json#/$defs/ProjectId" }, { "type": "null" } ], "description": "the innermost project around it other than the linked folder's own" },
+        "state": { "enum": ["present", "missing"], "description": "missing: its folder is gone, and a session that is not archived belongs to it" },
+        "lastActivityAt": { "type": ["integer", "null"], "minimum": 0, "description": "the newest lastActivityAt of its sessions, archived ones too, when the list was made; null with none" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "worktree" } } }, "else": { "properties": { "mainProjectId": { "type": "null" } } } },
+        { "if": { "properties": { "kind": { "const": "workspace" } } }, "then": { "properties": { "root": { "const": "" } } } },
+        { "if": { "properties": { "root": { "const": "" } } }, "then": { "properties": { "parentProjectId": { "type": "null" }, "state": { "const": "present" } } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ProjectsResponse": { "type": "object", "required": ["projects"], "properties": { "projects": { "type": "array", "items": { "$ref": "#/$defs/Project" } } }, "unevaluatedProperties": false },
+    "UpdateProjectRequest": {
+      "type": "object",
+      "properties": { "name": { "anyOf": [ { "$ref": "common.json#/$defs/DisplayName" }, { "type": "null" } ], "description": "null: the folder's name again" } },
       "unevaluatedProperties": false
     },
 

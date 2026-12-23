@@ -39,9 +39,21 @@ type change struct {
 	affected int
 	// seen: the feed position a recursive delete of a folder gone from the disk was made at; the
 	// router leaves what was written after it (state.md §4.1). nil: the whole subtree goes (the
-	// reject of a held folder, review.go).
+	// reject of a held folder, review.go). With movedFrom, what was written after it did not move.
 	seen *int64
+	// movedFrom: the place this folder had before it was renamed or moved on this disk (findMoved).
+	movedFrom origin
+	// turn sorts the changes of a phase before anything else does (nameMoved).
+	turn int
+	// mark goes into the record of a folder (markFolders).
+	mark *folderMark
 }
+
+const (
+	turnFirst = -2
+	turnGit   = -1
+	turnLast  = 1
+)
 
 // affectedEntries is what the change counts against commitMaxAffectedEntries (state.md §4.2 step 7).
 func (c change) affectedEntries() int { return max(c.affected, 1) }
@@ -126,11 +138,17 @@ func (e *engine) diff(out *scanOut) []change {
 	sort.Strings(paths)
 	for _, p := range paths {
 		it := out.items[p]
-		if it.unstable || e.reviewHeld(p) {
+		if it.unstable || e.reviewHeld(p) || underAny(p, out.torn) {
 			continue
 		}
 		rec := e.recs[p]
 		kind := entryKindOf(it.st.Kind)
+		if rec.left() {
+			if it.st.Kind == kindDir && it.st.Ino == rec.Local.Ino {
+				continue // with something in it that syncs the router makes it again, as that one's parent
+			}
+			rec = nil
+		}
 		switch {
 		case rec == nil:
 			if c, ok := e.createChange(it, contract.BaseAbsent()); ok {
@@ -166,7 +184,13 @@ func (e *engine) diff(out *scanOut) []change {
 		default:
 			switch kind {
 			case contract.EntryDir:
-				if rec.LocalName != localNameFor(it) || rec.Local.Ino != it.st.Ino {
+				if out.moved[p].path != "" || out.left[p] {
+					// A folder that moved, or another one in this place, which can hold the very files of the one before:
+					// by the new version of its entry the router tells them apart (state.md §4.1).
+					if c, ok := e.createChange(it, contract.BaseVersion(rec.Version)); ok {
+						changes = append(changes, c)
+					}
+				} else if rec.Local.Ino != it.st.Ino || rec.LocalName != localNameFor(it) {
 					e.adopt(p, it)
 				}
 			case contract.EntrySymlink:
@@ -202,7 +226,11 @@ func (e *engine) diff(out *scanOut) []change {
 	}
 	for p, rec := range e.recs {
 		inSwapped := underAny(p, swapped)
-		if !rec.observed() || out.items[p] != nil || !(out.covers(p) || inSwapped) || e.reviewHeld(p) {
+		if !rec.observed() || out.items[p] != nil || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) {
+			continue
+		}
+		if rec.left() {
+			e.delRec(p)
 			continue
 		}
 		if out.excludedAt(p) {
@@ -217,7 +245,10 @@ func (e *engine) diff(out *scanOut) []change {
 		}
 		deletes = append(deletes, deleteChange(p, rec, phase))
 	}
-	return append(e.shapeDeletes(deletes), changes...)
+	changes = append(e.shapeDeletes(deletes), changes...)
+	e.nameMoved(out, changes)
+	markFolders(out, changes)
+	return changes
 }
 
 func localNameFor(it *localItem) string {
@@ -230,7 +261,7 @@ func localNameFor(it *localItem) string {
 // adopt records that a local item already matches its record's remote entry.
 func (e *engine) adopt(p string, it *localItem) {
 	r := *e.recs[p]
-	r.Local, r.LocalName = it.st, localNameFor(it)
+	r.Local, r.LocalName, r.Mark = it.st, localNameFor(it), nil
 	e.setRec(p, &r)
 }
 

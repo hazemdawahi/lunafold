@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -20,16 +21,19 @@ var errNoWelcome = contract.NewError(contract.CodeUnavailable, "sync: waiting fo
 
 // scanAndUpload scans (everything, or the directories of the dirty paths) and commits what changed.
 func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, kind stepKind) error {
+	if full {
+		e.scans++
+	}
 	out, err := e.scan(ctx, full, dirty)
 	if err != nil {
 		return err
 	}
-	if full && out.rootSeen && out.rootLen == 0 && e.meta.HadFiles && !e.forceGuard {
+	if out.full && out.rootSeen && out.rootLen == 0 && e.meta.HadFiles && !e.forceGuard {
 		e.rootIssue = "empty"
 		return errRootMissing
 	}
 	changes := e.diff(out)
-	if !full {
+	if !out.full {
 		for _, c := range changes {
 			if isRuleFile(c.path) {
 				e.rulesChanged()
@@ -40,6 +44,9 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 	e.syncOwnerLocks(ctx, out)
 	err = e.upload(ctx, changes, kind)
 	if full {
+		if err == nil {
+			e.dropFormer()
+		}
 		had := false
 		for _, r := range e.recs {
 			if r.observed() && r.Kind != contract.EntryDir {
@@ -75,7 +82,11 @@ func (c change) contract() contract.Change {
 		ch.ConflictOf, ch.NeverSyncOverride = c.conflictOf, c.override
 		return ch
 	case contract.OpMkdir:
-		return contract.Mkdir(c.path, c.base, mtime)
+		ch := contract.Mkdir(c.path, c.base, mtime)
+		if c.movedFrom.path != "" {
+			ch.MovedFrom, ch.MovedFromVersion, ch.SeenSeq = c.movedFrom.path, &c.movedFrom.version, c.seen
+		}
+		return ch
 	}
 	if c.recursive && c.seen != nil {
 		return contract.DeleteSeen(c.path, c.base, *c.seen)
@@ -300,9 +311,9 @@ type commitGroup struct {
 }
 
 // plan orders changes into commits: during a Flush with first paths, their changes before the
-// rest (CR-7); each part phases in order; within a commit deletes deepest first, then directories
-// shallow first, then puts. Guarded deletes go in commits of their own so the rest of the batch is
-// not held.
+// rest (CR-7), and the folders that moved before both; each part phases in order; within a commit
+// deletes deepest first, then directories shallow first, then puts (sortChanges). Guarded deletes
+// go in commits of their own so the rest of the batch is not held.
 func (e *engine) plan(ready []change, guard bool) []commitGroup {
 	var guarded []string
 	for _, c := range ready {
@@ -317,7 +328,7 @@ func (e *engine) plan(ready []change, guard bool) []commitGroup {
 			c.op == contract.OpDelete && c.counted == 0 && aboveAny(c.path, guarded):
 			// Puts under a guarded delete, and directory deletes above one, wait for the decision.
 			e.pending = append(e.pending, c)
-		case e.flushFirst(c.path):
+		case e.flushFirst(c.path), len(e.first) > 0 && c.turn < 0:
 			first = append(first, c)
 		default:
 			rest = append(rest, c)
@@ -417,6 +428,7 @@ func aboveAny(p string, paths []string) bool {
 	return false
 }
 
+// sortChanges sorts the changes of a phase: by their turn (nameMoved), then deletes, directories, puts.
 func sortChanges(list []change) {
 	rank := func(c change) int {
 		switch c.op {
@@ -429,6 +441,9 @@ func sortChanges(list []change) {
 	}
 	sort.SliceStable(list, func(i, j int) bool {
 		a, b := list[i], list[j]
+		if a.turn != b.turn {
+			return a.turn < b.turn
+		}
 		if rank(a) != rank(b) {
 			return rank(a) < rank(b)
 		}
@@ -446,11 +461,27 @@ func sortChanges(list []change) {
 // commitOverheadBytes covers the request fields besides the changes.
 const commitOverheadBytes = 4096
 
-// splitBatches cuts the ordered changes into commits under commitMaxChanges, commitBodyMaxBytes and
+// splitBatches cuts the ordered changes into commits. When one does not hold them all, the folders
+// that moved go in one of their own: the router may hold a commit with deletes for the owner
+// (state.md §9), and what names a move must not wait with it.
+func splitBatches(list []change) [][]change {
+	out := cutBatches(list)
+	if n := firstTurns(list); len(out) > 1 && n > 0 {
+		out = append(cutBatches(list[:n]), cutBatches(list[n:])...)
+	}
+	return out
+}
+
+// firstTurns counts the changes ahead of the others in an ordered list; 0 when there are no others.
+func firstTurns(list []change) int {
+	return max(slices.IndexFunc(list, func(c change) bool { return c.turn >= 0 }), 0)
+}
+
+// cutBatches cuts the ordered changes into commits under commitMaxChanges, commitBodyMaxBytes and
 // commitMaxAffectedEntries, and at commitContentMaxBytes of file content (a larger file goes alone).
 // Nothing of a commit is stored before all of it is uploaded, and the router keeps a chunk that no
 // commit named for gcGraceDays only (state.md §2.2): an upload of weeks goes in commits of hours.
-func splitBatches(list []change) [][]change {
+func cutBatches(list []change) [][]change {
 	var out [][]change
 	var cur []change
 	size, affected, content := commitOverheadBytes, 0, int64(0)
@@ -498,10 +529,13 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
 		res, err := e.commit(ctx, batch, guard)
 		if err == nil {
 			e.committed(batch, res)
+			if namesMove(batch) {
+				e.persist() // the round can go on for minutes: killed in it, this device still knows where they are now
+			}
 			return nil
 		}
 		if contract.IsCode(err, contract.CodeTooLarge) && len(batch) > 1 {
-			half := len(batch) / 2
+			half := cmp.Or(firstTurns(batch), len(batch)/2)
 			if err := e.commitBatch(ctx, batch[:half], guard, kind); err != nil {
 				e.pending = append(e.pending, batch[half:]...)
 				return err
@@ -545,18 +579,60 @@ func (e *engine) commit(ctx context.Context, batch []change, guard bool) (contra
 	res, err := e.s.deps.Storage.Commit(cctx, e.ns, req)
 	switch {
 	case e.retryable(err):
-		e.unsure = sentCommit{key: req.IdempotencyKey, body: body, feedPos: e.feedPos}
+		e.unsure = sentCommit{key: req.IdempotencyKey, body: body, feedPos: e.feedPos, batch: batch}
+		e.pullForced = e.pullForced || namesMove(batch) // before a folder of it that moves on names its place
 	case e.unsure.body == body:
 		e.unsure = sentCommit{}
 	}
 	return res, err
 }
 
-// sentCommit is a commit request: its idempotency key, the hash of the rest of its body and the
-// feed position it was sent at.
+// sentCommit is a commit request: its idempotency key, the hash of the rest of its body, the feed
+// position it was sent at, and its changes.
 type sentCommit struct {
 	key, body string
 	feedPos   int64
+	batch     []change
+}
+
+func namesMove(batch []change) bool {
+	return slices.ContainsFunc(batch, func(c change) bool { return c.movedFrom.path != "" })
+}
+
+// answered takes in the commit whose answer was lost (unsure) when the feed shows it. A device that
+// does not know its own commit would bring back what moved on here since it was sent: a folder that
+// has yet another name by now would be there twice, and the copy would have its project (§17.2). And
+// it would delete a folder that has its old name again.
+func (e *engine) answered(rec contract.ChangeRecord) {
+	if rec.DeviceID != e.deviceID() || rec.Seq <= e.meta.LastCommit {
+		return
+	}
+	at := map[string]*contract.Entry{}
+	for _, it := range rec.Items {
+		at[it.Path] = it.Entry
+	}
+	var made []change
+	res := contract.CommitResult{Seq: rec.Seq}
+	for _, c := range e.unsure.batch {
+		if c.op == contract.OpDelete {
+			continue
+		}
+		en := at[c.path]
+		if en == nil || en.Kind != c.kind || en.ContentID != c.contentID() {
+			return // another commit
+		}
+		made, res.Results = append(made, c), append(res.Results, contract.CommitResultItem{Entry: en})
+	}
+	if len(made) == 0 {
+		return
+	}
+	for p, en := range at {
+		if en == nil {
+			e.delRec(p) // it was gone from here then, and what is there by now came later
+		}
+	}
+	e.committed(made, res)
+	e.unsure = sentCommit{}
 }
 
 // committed records a successful commit: new versions, the local stats they were made from, and
@@ -583,7 +659,7 @@ func (e *engine) committed(batch []change, res contract.CommitResult) {
 				e.clearPathWarns(contract.WarnDeleteKept, c.path)
 			}
 		default:
-			r := &record{Local: c.st}
+			r := &record{Local: c.st, Mark: c.mark}
 			if c.name != c.path {
 				r.LocalName = c.name
 			}
@@ -809,6 +885,10 @@ func (e *engine) resolveConflict(ctx context.Context, c change, current *contrac
 		}
 	case contract.OpMkdir:
 		if current != nil && current.Kind == contract.EntryDir {
+			if c.movedFrom.path != "" && !c.base.Absent { // another folder was here before the one that moved
+				c.base = contract.BaseVersion(current.Version)
+				return c, true
+			}
 			e.adoptEntry(c, current)
 			return change{}, false
 		}
@@ -846,7 +926,7 @@ func (e *engine) resolveConflict(ctx context.Context, c change, current *contrac
 
 // adoptEntry records that the router already holds this change's result.
 func (e *engine) adoptEntry(c change, en *contract.Entry) {
-	r := &record{Local: c.st}
+	r := &record{Local: c.st, Mark: c.mark}
 	if c.name != c.path {
 		r.LocalName = c.name
 	}

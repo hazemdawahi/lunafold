@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "type": "session.register",
+  "id": "m-000025",
+  "ts": 1797431406000,
+  "session": {
+    "sessionId": "5e8c1b7a-9d24-4f60-8b3e-2a7f6c4d1e90",
+    "agent": "claude",
+    "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+    "cwd": "lunafold/app",
+    "title": "Tidy up the folder",
+    "createdAt": 1797210000000,
+    "updatedAt": 1797210600000,
+    "kind": "tui",
+    "attached": null,
+    "stateSync": "metadata",
+    "stateBytes": 81920,
+    "startCwd": ""
+  }
+}

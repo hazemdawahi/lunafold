@@ -1,12 +1,14 @@
 package agentstate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -408,6 +410,10 @@ func (s *Sync) Registrations(ctx context.Context) ([]contract.SessionRegistratio
 		}
 		reg := contract.SessionRegistration{SessionID: ls.SessionID, Agent: s.adapter.Kind(), SpaceID: spaceID, Cwd: rel,
 			UpdatedAt: ls.UpdatedAt, Kind: contract.RunnerACP, StateSync: contract.StateSyncMetadata}
+		// Only the folder around cwd: the router uses no other one, and that one may be a folder that does not sync.
+		if id, start, ok := SpaceOf(s.tok.Profile().Spaces, ls.StartAbs); ok && id == spaceID && start != rel && (start == "" || strings.HasPrefix(rel, start+"/")) {
+			reg.StartCwd = &start
+		}
 		if ls.Title != "" {
 			t := ls.Title
 			reg.Title = &t
@@ -429,7 +435,16 @@ func (s *Sync) Registrations(ctx context.Context) ([]contract.SessionRegistratio
 		}
 		out = append(out, reg)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].SessionID < out[j].SessionID })
+	// The shortest folder first: which of them are projects does not depend on the sessions' ids then (state.md §17.3).
+	started := func(r contract.SessionRegistration) string {
+		if r.StartCwd != nil {
+			return *r.StartCwd
+		}
+		return r.Cwd
+	}
+	slices.SortFunc(out, func(a, b contract.SessionRegistration) int {
+		return cmp.Or(cmp.Compare(len(started(a)), len(started(b))), cmp.Compare(a.SessionID, b.SessionID))
+	})
 	return out, nil
 }
 

@@ -50,6 +50,7 @@ export const ID_PREFIXES = {
   deployment: "dep_",
   device: "dev_",
   space: "spc_",
+  project: "prj_",
   appPassword: "apw_",
   passkey: "psk_",
   webSession: "wss_",
@@ -160,6 +161,7 @@ export const DEFAULTS = {
   uploadConcurrency: 4,
   gitLockRetryMs: 2000,
   gitLockMaxWaitMs: 600000,
+  movedLooksMax: 5,
   sessionRecentDays: 14,
   sessionLazyWarnBytes: 524288000,
   configFileMaxBytes: 16777216,
@@ -304,6 +306,11 @@ export const DEFAULTS = {
   handoverRecentTurns: 3,
   handoverResultMaxBytes: 2000,
   handoverLineMaxBytes: 300,
+  projectsPerSpaceMax: 1000,
+  projectListMaxBytes: 1048576,
+  projectFormerRootsMax: 5,
+  projectActiveDays: 30,
+  gitFileMaxBytes: 4096,
   workerRequestBodyMaxBytes: 100000000,
   workerCpuMs: 60000,
   workerSubrequests: 50000,
@@ -460,6 +467,7 @@ export const ERROR_CODES = {
   already_resolved: { status: 409, retryable: false },
   invalid_state: { status: 409, retryable: false },
   open_in_terminal: { status: 409, retryable: false },
+  folder_moved: { status: 409, retryable: false },
   queue_full: { status: 409, retryable: false },
   start_key_unavailable: { status: 409, retryable: false },
   laptop_not_present: { status: 409, retryable: true },
@@ -551,6 +559,7 @@ export const WARNING_CODES = [
   "storage_over_budget",
   "cleanup_failing",
   "start_key_failed",
+  "projects_too_many",
 ] as const;
 export type WarningCode = (typeof WARNING_CODES)[number];
 
@@ -563,6 +572,8 @@ export type Ulid = string;
 export type DeploymentId = string;
 export type DeviceId = string;
 export type SpaceId = string;
+/** Made by the router and never changed (state.md §17.2). */
+export type ProjectId = string;
 export type AppPasswordId = string;
 export type PasskeyId = string;
 export type WebSessionId = string;
@@ -828,6 +839,12 @@ export interface MkdirChange {
   path: RelPath;
   base: Base;
   mtimeMs: number;
+  /** The path this folder had before it was renamed or moved: devices, and a WebDAV MOVE in parts (state.md §4.1). */
+  movedFrom?: RelPath;
+  /** The version of its entry there, as the device knew it: when another one is there by now, `movedFrom` does not count. */
+  movedFromVersion?: Seq;
+  /** With `movedFrom`: the namespace seq the device had applied. A folder in this one that another writer wrote after it did not move. */
+  seenSeq?: Seq;
 }
 export interface DeleteChange {
   op: "delete";
@@ -1812,6 +1829,8 @@ export interface SessionSummary {
   wantedAgentModeId?: string;
   /** Only with `awaiting_permission`: the answer can be given only in the session's terminal (push.md §4). */
   terminalAsk?: TerminalAsk;
+  /** The project of the folder the session was started in (state.md §17.4); absent from a router older than projects. */
+  projectId?: ProjectId;
 }
 export interface PendingPermission {
   requestId: PermissionRequestId;
@@ -1870,6 +1889,8 @@ export interface SessionRegistration {
   stateSync: StateSync;
   stateBytes: Bytes | null;
   requestId?: SessionRequestId | null;
+  /** The folder the session was started in, when `cwd` is in a folder below it (state.md §17.4). */
+  startCwd?: RelPathOrRoot;
   /**
    * What the folder's own files can run (agents.md §3.9): the list a session.create started with, an empty one too, and
    * on a laptop the list of a folder the agent itself trusts there (D-345).
@@ -2153,6 +2174,8 @@ export type SessionsChangedMsg = Unacked<"sessions.changed"> & {
    */
   requests?: SessionRequest[];
 };
+/** All projects of one space, after a subscribe to `sessions` and after every change: it replaces what the page holds. */
+export type ProjectsChangedMsg = Unacked<"projects.changed"> & { spaceId: SpaceId; projects: Project[] };
 export type StatusChangedMsg = Unacked<"status.changed"> & { status: DeploymentStatus };
 export type FilesChangedMsg = Unacked<"files.changed"> & { namespace: NamespaceId; seq: Seq };
 export type FilesConflictMsg = Unacked<"files.conflict"> & {
@@ -2251,6 +2274,7 @@ export const MESSAGE_TYPES = {
   SessionUnsubscribeMsg: "session.unsubscribe",
   ViewerScreenMsg: "viewer.screen",
   SessionsChangedMsg: "sessions.changed",
+  ProjectsChangedMsg: "projects.changed",
   StatusChangedMsg: "status.changed",
   FilesChangedMsg: "files.changed",
   FilesConflictMsg: "files.conflict",
@@ -2311,6 +2335,7 @@ export type RouterToViewerMsg =
   | ErrorMsg
   | ViewerWelcomeMsg
   | SessionsChangedMsg
+  | ProjectsChangedMsg
   | StatusChangedMsg
   | FilesChangedMsg
   | FilesConflictMsg
@@ -2511,6 +2536,32 @@ export interface CreateSpaceRequest {
 export interface UpdateSpaceRequest {
   name?: DisplayName;
   davName?: DavName;
+}
+export type ProjectKind = "workspace" | "repository" | "worktree" | "folder";
+/** A project of a space (state.md §17): found by the router, never set up. */
+export interface Project {
+  projectId: ProjectId;
+  spaceId: SpaceId;
+  /** Its folder, relative to the space; "" is the linked folder itself. */
+  root: RelPathOrRoot;
+  kind: ProjectKind;
+  /** The owner's name for it, else the last segment of `root` (the space's name for ""). */
+  name: string;
+  /** A worktree's repository; null for every other kind, and while that repository is not in the list. */
+  mainProjectId: ProjectId | null;
+  /** The innermost project around it other than the linked folder's own. */
+  parentProjectId: ProjectId | null;
+  /** `missing`: its folder is gone, and a session that is not archived belongs to it. */
+  state: "present" | "missing";
+  /** The newest `lastActivityAt` of its sessions when the list was made; null with none. */
+  lastActivityAt: TimestampMs | null;
+}
+export interface ProjectsResponse {
+  projects: Project[];
+}
+export interface UpdateProjectRequest {
+  /** null: the folder's name again. */
+  name?: DisplayName | null;
 }
 export interface BlobsMissingRequest {
   sha256s: Sha256[];
