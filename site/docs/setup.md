@@ -1,29 +1,36 @@
 # Set up
 
-This guide is for the public beta, coming in early 2027. Today, [try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
+Every machine takes one command. Start on the computer that has your projects.
 
-Set up your first computer with one command, then open Lunafold on your phone.
+| Every machine | One command |
+| --- | --- |
+| Set up this computer | `npx lunafold init` |
+| Add another computer | `npx lunafold join my-workspace` |
+| Connect any server | `npx lunafold add user@server` |
+
+Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version.md) today.
+
+`my-workspace` is your workspace's name. Your phone and your first computer show the whole line, ready to copy.
 
 ## You need
 
-- A Mac, a Linux PC or a Windows PC, with Node.js 22.19 or later and Claude Code.
-- A Cloudflare account. A free one works, and setup never asks for a card.
+- A Mac, a Linux PC or a Windows PC, with Node.js 22.19 or later.
+- An agent you use already, such as Claude Code or Codex.
+- A free Cloudflare account. Your work syncs through it, and setup never asks for a card.
 - Your phone.
 
-## Run setup
+## Set up this computer
 
-1. In your projects folder, such as `~/dev`, run one command:
-   ```sh
-   npx lunafold init
-   ```
-   In your home folder, it picks the folder that holds the projects where you used Claude. It tells you which folder it
-   links.
-2. Sign in to Claude Code if you're signed out, then to Cloudflare, and choose **Allow** there.
+1. Open a terminal in your projects folder, such as `~/dev`, and run `npx lunafold init`. In your home folder, it finds
+   the folder with your projects. It says which one it linked.
+2. Sign in to Cloudflare, and choose **Allow** there. If your agent is signed out, its own sign-in opens too.
 3. Scan the QR code with your phone, and confirm with your face, fingerprint or screen lock. That makes your passkey:
    it signs you in from then on, without a password.
+4. Your phone now shows Lunafold, at an address of your own, such as `lunafold-abc123.you.workers.dev`. Open it on any
+   computer too.
+5. Pick a computer, pick an AI, start: choose a project, and ask something.
 
-Every project in that folder shows up on its own. Add servers and other computers later, with one line from your
-phone.
+![A new session on a phone: project demo, agent Claude, machine MacBook Air, model Opus 5.6. The first message says: Build the demo page.](https://lunafold-snowy.vercel.app/docs/img/setup.webp "Your first session. Say what you want, and tap Start.")
 
 ## Let your phone ring
 
@@ -36,11 +43,7 @@ settings, and open that link on the phone.
 
 ## Update or remove
 
-To update Lunafold, or to pick up where setup stopped, run setup again:
-
-```sh
-npx lunafold init
-```
+To update Lunafold, or to pick up where setup stopped, run `npx lunafold init` again.
 
 To remove Lunafold, your hub and the container on your server:
 
@@ -50,9 +53,7 @@ npx lunafold uninstall
 
 The folder on your computers stays. Your hub's copy goes, with the history of your files.
 
-Lost every passkey? [Security](https://lunafold-snowy.vercel.app/docs/security.md) has the way back in.
-
 ## Next
 
 - [Add your machines](https://lunafold-snowy.vercel.app/docs/machines.md): another computer or a server.
-- [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): start one, and move it with a tap.
+- [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): start one, and change its machine or its agent.

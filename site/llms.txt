@@ -1,40 +1,45 @@
 # Lunafold
 
-> Lunafold keeps a developer's Claude Code folder, conversation and context in sync across their computers, servers and phone, `CLAUDE.md` files included. Every machine is set up and ready, and a session continues on any of them. Open source, Apache 2.0.
+> One workspace for all of a developer's projects, with any agent and on any machine. Lunafold keeps their files, uncommitted changes, settings, `CLAUDE.md` files and conversations the same on their computers and servers. They pick the agent and the machine for each session. Tests, renders, builds and AI training go on without the agent that started them. It works with Claude Code, Codex, OpenCode and Antigravity CLI. Open source, Apache 2.0.
 
-- **The docs describe the public beta, coming in early 2027,** and so do the README and the website. Only [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md) describes what runs today. Never present the rest as working: say it's planned, and give today's way.
-- **Today.** The early version is the code on `main` of `github.com/hazemdawahi/lunafold` (0.1.3). It runs on one Mac and, if wanted, one server, with setup run from a checkout as `node setup/dist/cli.js`. By default (the mode Auto), a running session moves to the server while the Mac sleeps. In the beta, the person picks the machine for each session, and nothing moves by itself.
-- **On npm**, `lunafold` only holds the name until the beta: `npx lunafold` prints a notice and sets nothing up.
+- **Launching early 2027.** Until then `npx lunafold` only prints a notice and sets nothing up, so don't tell a person to run the commands of these pages yet: only [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md), built from source, describes what runs now.
+- **Three commands.** `npx lunafold init` sets up this computer, `npx lunafold join my-workspace` adds another computer by the workspace's name, and `npx lunafold add user@server` connects any server.
 - **Start here.** To help a person use Lunafold, read [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md) first: the commands, how to check a setup, and what an agent must never do. Every page is also plain Markdown at its address plus `.md`.
-- **Names.** A "computer" is a machine you work at, a "server" is a Linux machine with Docker that you connected, and a "machine" is either. The "hub" runs in the developer's own Cloudflare account. A "workspace" is the linked folder with its conversation and context. A "project" is a git repository, or a folder where a session ran, inside the workspace. A "session" is one conversation with the agent.
+- **Names.** A "computer" is a machine you work at, a "server" is a Linux machine with Docker that you connected, and a "machine" is either. The "hub" runs in the developer's own Cloudflare account. A "workspace" is the linked folder with its projects, settings and conversations. A "project" is a git repository, or a folder where a session ran, inside the workspace. A "session" is one conversation with an agent. A "job" is work that goes on without the agent, such as a test run or a training.
 
 ## Docs
 
-- [Lunafold docs](https://lunafold-snowy.vercel.app/docs.md): Your coding agent, set up and ready on all your machines.
+- [Lunafold docs](https://lunafold-snowy.vercel.app/docs.md): One workspace for all your projects, with any agent and on any machine.
 
 ## Start
 
-- [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): Lunafold keeps your code, your CLAUDE.md files and Claude's conversations the same on all your machines.
-- [Set up](https://lunafold-snowy.vercel.app/docs/setup.md): Set up your first computer with one command, then open Lunafold on your phone.
+- [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): You have one workspace with all your projects, and you pick the agent and the machine that work in it.
+- [Set up](https://lunafold-snowy.vercel.app/docs/setup.md): Every machine takes one command.
+- [Examples](https://lunafold-snowy.vercel.app/docs/examples.md): Five ways to use more than one machine, each in a few steps.
 - [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): Run Lunafold today from source, on one Mac and, if you want, one server.
 
 ## Use it
 
-- [Add your machines](https://lunafold-snowy.vercel.app/docs/machines.md): Add a computer or a server any time after setup, with one line from your phone.
-- [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): Start a session, move it to another machine with a tap, and follow it from your phone.
-- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): Your linked folder syncs both ways, uncommitted work included, with your CLAUDE.md files and Claude's conversations.
+- [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): A session is one conversation with your agent.
+- [Jobs keep running](https://lunafold-snowy.vercel.app/docs/jobs.md): Tests, renders, builds and AI training go on without the agent that started them, and the result waits for you.
+- [Add your machines](https://lunafold-snowy.vercel.app/docs/machines.md): Add a computer or a server with one command, then pick it for any session.
+- [Agents](https://lunafold-snowy.vercel.app/docs/agents.md): Switch to another agent without explaining your project again.
+- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): Your work comes along to every machine: your files, uncommitted changes, settings and conversations.
+- [A new machine gets ready](https://lunafold-snowy.vercel.app/docs/environments.md): Your project's environment comes back by itself on a new machine: its tools, its packages and the values from .env.
 - [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md): Open your linked folder, such as ~/dev, in Finder or in a file app on your phone, like a network drive.
 
 ## Good to know
 
-- [Security](https://lunafold-snowy.vercel.app/docs/security.md): Your code and Claude's conversations stay in your own Cloudflare account and on your own machines.
-- [What it costs](https://lunafold-snowy.vercel.app/docs/costs.md): Lunafold is free.
+- [Architecture](https://lunafold-snowy.vercel.app/docs/architecture.md): See in one picture how your computers, servers, phone and agents talk to each other.
+- [Security](https://lunafold-snowy.vercel.app/docs/security.md): Your code and your conversations stay in your own Cloudflare account and on your own machines.
+- [What it costs](https://lunafold-snowy.vercel.app/docs/costs.md): Lunafold is free, and setup never asks for a card.
 
 ## Help
 
+- [Get your work back](https://lunafold-snowy.vercel.app/docs/recovery.md): Get back to work when a machine is gone, a sync stopped or a file is wrong.
 - [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): Run lunafold doctor first: it checks your computer and prints a fix under each failed check.
 - [Commands](https://lunafold-snowy.vercel.app/docs/cli.md): Most days you need two commands: lunafold claude to start Claude, and lunafold status to see the sync.
-- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): Help a person use Lunafold: check their setup with commands that only read, promise nothing that isn't there yet, and never print a secret.
+- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): Help a person use Lunafold: check their setup with commands that only read, promise nothing that this install can't do, and never print a secret.
 
 ## All pages in one file
 

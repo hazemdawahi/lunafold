@@ -46,7 +46,7 @@ Open the file in the web app: it shows what your hub holds. Then check `lunafold
 ## You can't sign in
 
 On a phone that's signed in, choose **Get a setup link** in the web app's settings, and open the link on the other
-one. Can't sign in anywhere? See [Security](security.md).
+one. Can't sign in anywhere? [Get your work back](recovery.md) has the way in.
 
 ## Report a bug
 
@@ -54,5 +54,5 @@ Your computer's log is `~/.lunafold/logs/daemon.log`. It holds no prompts or tok
 
 ## Next
 
-- [Security](security.md): get back in, or end a lost machine's access.
-- [Commands](cli.md): every command and what it does.
+- [Get your work back](recovery.md): a machine is gone, or a file is wrong.
+- [Commands](cli.md): what each command does.

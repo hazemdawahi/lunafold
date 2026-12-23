@@ -1,7 +1,5 @@
 # Fix a problem
 
-This guide is for the public beta, coming in early 2027. Today, [try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
-
 Run `lunafold doctor` first: it checks your computer and prints a fix under each failed check. Shell can't find it?
 Open a new terminal, or use `~/.lunafold/bin/lunafold`.
 
@@ -48,7 +46,7 @@ Open the file in the web app: it shows what your hub holds. Then check `lunafold
 ## You can't sign in
 
 On a phone that's signed in, choose **Get a setup link** in the web app's settings, and open the link on the other
-one. Can't sign in anywhere? See [Security](https://lunafold-snowy.vercel.app/docs/security.md).
+one. Can't sign in anywhere? [Get your work back](https://lunafold-snowy.vercel.app/docs/recovery.md) has the way in.
 
 ## Report a bug
 
@@ -56,5 +54,5 @@ Your computer's log is `~/.lunafold/logs/daemon.log`. It holds no prompts or tok
 
 ## Next
 
-- [Security](https://lunafold-snowy.vercel.app/docs/security.md): get back in, or end a lost machine's access.
-- [Commands](https://lunafold-snowy.vercel.app/docs/cli.md): every command and what it does.
+- [Get your work back](https://lunafold-snowy.vercel.app/docs/recovery.md): a machine is gone, or a file is wrong.
+- [Commands](https://lunafold-snowy.vercel.app/docs/cli.md): what each command does.

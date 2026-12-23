@@ -9,8 +9,8 @@ package that exists. The package exists since December 20, 2026 (UTC): version 0
 ## The name on npm: 0.0.1
 
 The owner published `lunafold@0.0.1` by hand from his npm account (`hazemdawahi`), with his sign-in and his second
-factor. It holds the name so that nobody else can take it before the public beta. Its command prints a short notice
-that the beta is planned for early 2027. It installs nothing and changes nothing. `--version`, `--help` and no
+factor. It holds the name so that nobody else can take it before the launch. Its command prints a short notice, and
+the two files below are as published. It installs nothing and changes nothing. `--version`, `--help` and no
 arguments exit with 0; any real command, such as `init`, prints the notice and exits with 1, because it did not run.
 
 0.1.3 was not published in its place: its setup still creates a machine at Fly.io by default, which the owner dropped
@@ -82,9 +82,9 @@ v0.1.0, v0.1.1 and v0.1.2 were tagged and have GitHub Releases, but none was pub
 with real accounts (step 7). 0.1.3 was to be the first version there. The steps stay here because a version can
 still be published by hand this way.
 
-1. README.md's setup command names the version to tag (`npx lunafold@0.1.3 init`). The pre-release text in README.md,
-   AGENTS.md, site/index.html, tools/docs/ (llms-head.md and BETA_LINE in build.mjs) and docs/guide/ is already
-   replaced.
+1. The line "Launching early 2027." is out of README.md, site/index.html, docs/guide/README.md, docs/guide/setup.md and
+   tools/docs/llms-head.md, the list `LAUNCH_AT` in tools/docs/build.mjs is empty, and `make docs` ran. The part "Until
+   the launch" of AGENTS.md goes with it. The pictures of the app are of this version (AGENTS.md, "Pictures of the app").
 2. CI is green on the commit to tag, and its message has no `[skip ci]` (release.yml would not start).
 3. Tag it and push the tag: `git tag v0.1.3 <commit>`, then `git push origin v0.1.3`.
 4. Wait for the release run (Actions → release) to finish, then go on to step 8 without a break: until the publish,
@@ -116,7 +116,7 @@ still be published by hand this way.
    `hazemdawahi`, Repository `lunafold`, Workflow filename `release.yml`, Environment name `npm`, and under allowed
    actions tick `npm publish`. A setting expires when no publish succeeds with it within 2 days.
 2. Set the repository variable: `gh variable set NPM_TRUSTED_PUBLISHING --body true -R hazemdawahi/lunafold`.
-3. Within those 2 days, put the new version in README.md's setup command and tag it as in steps 2 and 3 above. Its release run's npm publish job publishes the
-   package, with provenance; nothing is published by hand.
+3. Within those 2 days, tag the new version as in steps 2 and 3 above (README.md's commands name no version). Its
+   release run's npm publish job publishes the package, with provenance; nothing is published by hand.
 4. After that publish, on npmjs.com, package `lunafold` → Settings → Publishing access → "Require two-factor
    authentication and disallow tokens" → Update Package Settings.

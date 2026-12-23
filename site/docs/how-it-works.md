@@ -1,26 +1,35 @@
 # How it works
 
-This guide is for the public beta, coming in early 2027. Today, [try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
+You have one workspace with all your projects, and you pick the agent and the machine that work in it. Change them at
+any time: your work stays.
 
-Lunafold keeps your code, your `CLAUDE.md` files and Claude's conversations the same on all your machines. Start a
-session on one, and continue on another.
+![Lunafold in a browser, with the projects demo and search-model on the left. In the open session, Codex trains the search model on gpu-box.](https://lunafold-snowy.vercel.app/docs/img/how-it-works.webp "One session: Codex trains a model on the server gpu-box.")
 
-## Five steps
+The agent is the AI that does the work, such as Claude Code or Codex. A machine is any computer or server you added.
 
-1. [Pick your agent](https://lunafold-snowy.vercel.app/docs/setup.md) and sign in. Claude Code comes first, and more agents are coming.
-2. [Continue with Cloudflare](https://lunafold-snowy.vercel.app/docs/setup.md). Your hub, which links your machines, runs in your own account.
-3. [Add your machines](https://lunafold-snowy.vercel.app/docs/machines.md): laptops, desktops and servers.
-4. [Start a session](https://lunafold-snowy.vercel.app/docs/sessions.md): pick the project, agent, model and machine.
-5. [Continue on any machine](https://lunafold-snowy.vercel.app/docs/what-syncs.md). Your code and the whole conversation are already there.
+## An example: a search page
 
-You choose where each session runs, and one tap moves it. Nothing moves by itself.
+1. On your laptop, ask Claude to build a page with a search.
+2. Claude reaches its usage limit? [Switch from Claude to Codex](https://lunafold-snowy.vercel.app/docs/agents.md). It has the conversation and your files.
+3. The search needs an AI model. Start a second session on your PC, and ask Codex to train it.
+4. The model needs 40 GB, and your PC's card has 24. [Pick a bigger machine](https://lunafold-snowy.vercel.app/docs/sessions.md#change-the-machine), such as
+   the server gpu-box. The training starts there.
+5. Close your laptop. [The server keeps working](https://lunafold-snowy.vercel.app/docs/jobs.md), and you follow it on your phone.
+6. Open your laptop. The model is there.
 
-## The web app
+## What's behind it
 
-Your hub also serves the web app, where you start, follow and move sessions. Open it in the browser, on your phone or
-any computer: there's nothing to install.
+- **Your workspace** is one folder on your computer, such as `~/dev`, with all your projects in it. Your files,
+  uncommitted changes, settings and conversations [come along](https://lunafold-snowy.vercel.app/docs/what-syncs.md) to every machine.
+- **Your hub** keeps that folder in sync. It runs in your own Cloudflare account.
+- **A session** is one conversation with an agent. It runs on the machine you pick.
+- **A job** is what an agent started: tests, a render, a build. It goes on without the agent.
+- **A new machine** [gets your projects ready](https://lunafold-snowy.vercel.app/docs/environments.md) by itself.
+
+You work in the browser, on your phone or any computer, or in a terminal. Your phone needs no app.
+[One picture](https://lunafold-snowy.vercel.app/docs/architecture.md) shows how it all fits together.
 
 ## Next
 
 - [Set up](https://lunafold-snowy.vercel.app/docs/setup.md): one command on your first computer.
-- [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): start one, and move it with a tap.
+- [Examples](https://lunafold-snowy.vercel.app/docs/examples.md): five ways to use more than one machine.

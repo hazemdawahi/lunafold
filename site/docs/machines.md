@@ -1,62 +1,60 @@
 # Add your machines
 
-This guide is for the public beta, coming in early 2027. Today, [try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
+Add a computer or a server with one command, then pick it for any session.
 
-Add a computer or a server any time after setup, with one line from your phone.
+| Every machine | One command |
+| --- | --- |
+| Set up this computer | `npx lunafold init` |
+| Add another computer | `npx lunafold join my-workspace` |
+| Connect any server | `npx lunafold add user@server` |
+
+![The page Machines. MacBook Air builds the demo page, My PC with an RTX 4090 prepares the test data, and gpu-box with an H100 trains the search model.](https://lunafold-snowy.vercel.app/docs/img/machines.webp "Three machines at work: a laptop, a desktop and a rented server.")
 
 ## Another computer
 
-1. On your phone, choose **Add machine**. It shows one line.
-2. On the new computer, install Node.js 22.19 or later, sign in to Claude Code, and type that line:
-   ```sh
-   npx lunafold join lunafold-abc123.you.workers.dev
-   ```
-3. On your phone, type the code it prints, and confirm with your face, fingerprint or screen lock.
+1. On the new computer, with Node.js 22.19 or later, run the second command. Put your workspace's name for
+   `my-workspace`: your phone and your first computer show the whole line, ready to copy.
+2. Sign in to Cloudflare. With the line from your phone, you skip this step.
+3. On your phone, type the number that the computer shows, and confirm with your face, fingerprint or screen lock.
 
-Your folder downloads with your `CLAUDE.md` files and Claude's conversations, then stays in sync. In WSL2, keep it in
-the WSL file system, not under `/mnt/c`.
+The other computer then has everything. [Your projects get ready](https://lunafold-snowy.vercel.app/docs/environments.md) by themselves, the one you used last
+first. An agent there uses the computer's own graphics card, without any setup.
 
 ## A server
 
-Any Linux machine with Docker works, at any provider or at home, on x86 or ARM. Choose **Add machine** on your phone,
-run its line on the server, then tap yes at **Is this your server?** The line needs `curl`, and can be a startup script.
+Any Linux machine with Docker works, at any provider or at home, on x86 or ARM. On your computer, run
+`npx lunafold add user@server`. It uses your SSH keys, and also adds a Mac that you reach over SSH, such as a rented one.
 
-Or add it from your computer, with your SSH keys:
+No SSH? Run the line that your phone shows on the server, or use it as the startup script of a new one. Your phone then
+asks you to compare one word, so that only your server gets in.
 
-```sh
-lunafold add user@your-server
-```
-
-- **Claude there** uses your Claude plan. Once the server is ready, Claude's own sign-in opens in your terminal: open
-  its link, sign in, and paste the code. Prefer an Anthropic API key? Paste that when Lunafold asks. After a startup
-  script, or when your phone says that the sign-in ends, run `lunafold agent login claude --on user@your-server`.
+- **Your agent there** signs in itself. Claude uses your Claude plan: once the server is ready, its own sign-in opens in
+  your terminal. Open its link, sign in, and paste the code. Prefer an API key? Paste that when Lunafold asks. After a
+  startup script, or when your phone says that the sign-in ends, run `lunafold agent login claude --on user@server`.
 - **Docker:** the user you connect as must be able to run it, or to use `sudo` without a password. On Debian and
   Ubuntu, Lunafold offers to install it.
-- **A GPU?** An NVIDIA card with its driver is enough: Lunafold sets up the Container Toolkit. RunPod pods won't work.
+- **A GPU?** A card that already works there is used as it is, AMD too. On Ubuntu 22.04, 24.04 and 26.04, Lunafold sets
+  up an NVIDIA card from the RTX 20 series on, driver included. Elsewhere, install NVIDIA's driver and Container Toolkit
+  first. RunPod pods don't work.
 - **Size:** 2 CPUs and 4 GB of memory for most projects, 8 CPUs and 16 GB for big builds.
 
 ## Stop and start a server
 
 - **Stop** syncs everything, then powers the server off. Its sessions wait until you start it again or move them.
-- **Start** is one button. One of your computers runs your provider's tool, such as `aws`, so stay signed in to it
-  there. At home, one of your computers wakes the server over your network.
+- **Start** is one button. One of your computers runs your provider's tool, such as `aws`: stay signed in to it there.
+- **Where?** At AWS, Google Cloud, Azure, Hetzner, DigitalOcean and at home, where a Mac on the same network wakes a
+  server that has a network cable. Elsewhere, stop the server at your provider.
 - **Every computer off?** On AWS or Azure, your phone can start it with a key that can only start and stop it.
 - **Stop when idle** is off by default. It stops a server where nothing has run for a time you choose.
-- **The bill:** AWS, Google Cloud and Azure stop billing a stopped server's computing time. Hetzner and DigitalOcean
-  bill until you delete it. Lunafold never creates, resizes or deletes a server.
+- **The bill:** AWS, Google Cloud and Azure then bill only its disks and any fixed address. Hetzner and DigitalOcean
+  bill until you delete it.
 
 ## Open an app that runs on a server
 
-Only you can open it, and the server opens no port to the internet:
-
-```sh
-# list the ports that programs listen on
-lunafold ports
-# open port 3000 at localhost:3000
-lunafold ports open 3000
-```
+Run `lunafold ports open 3000`, and the app opens at `localhost:3000`, for you only. The server itself opens no port to
+the internet.
 
 ## Next
 
 - [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): pick the machine for each session.
-- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what each machine gets.
+- [Jobs keep running](https://lunafold-snowy.vercel.app/docs/jobs.md): what a machine that stays on is good for.

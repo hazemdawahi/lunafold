@@ -1,13 +1,14 @@
 # Working on Lunafold: for coding agents
 
-Lunafold keeps a developer's Claude Code folder, conversation and context in sync across their laptop, desktop,
-servers and phone, and moves a running session between them. The repository holds one Go program (`lunafold`: the
-daemon on a computer, the runner on a server, and the command line), the hub (a Cloudflare Worker in the user's own
-account, which serves the web app), the setup program (the npm package `lunafold`) and the server image. The code on
-`main` is an early version for Macs (0.1.3, built from source), and the owner's plan for the public beta of early
-2027 is private: it lives only on the owner's computer, never in this repository. Until then the package on npm (0.0.1) only holds the name: its command prints a notice and changes
-nothing. This file is for an agent that changes the repository. To help a person use Lunafold, read
-`docs/guide/for-coding-agents.md` instead.
+Lunafold gives a developer one workspace for all their projects, with any agent and on any machine: files, settings and
+conversations stay in sync on their computers and servers, and a session moves to the machine they pick. The
+repository holds one Go program (`lunafold`: the daemon on a computer, the runner on a server, and the command line),
+the hub (a Cloudflare Worker in the user's own account, which serves the web app), the setup program (the npm package
+`lunafold`) and the server image. The code on `main` is an early version for Macs (0.1.3, built from source). The
+owner's plan for the launch in early 2027 is private: it lives only on the owner's computer, never in this repository.
+Until then the package on npm (0.0.1) only holds the name: its command prints a notice and changes nothing. This file
+is for an agent that changes the repository. To help a person use Lunafold, read `docs/guide/for-coding-agents.md`
+instead.
 
 ## Layout
 
@@ -21,7 +22,7 @@ nothing. This file is for an agent that changes the repository. To help a person
 | `contracts/` | The specification: one Markdown file per topic, `schema/`, `examples/`, `ts/` and `DECISIONS.md` |
 | `e2e/` | The end to end harness (`src/`, `test/`) and the chaos suite (`chaos/`) |
 | `docs/` | `guide/` (the user docs), `DESIGN.md`, and reports in `build/`, `integration/`, `chaos/` |
-| `site/` | The website: plain static files, deployed as they are. Its docs are generated |
+| `site/` | The website: plain static files, deployed as they are. `index.html` and `page.css` are its page, and `site/docs/` is generated |
 | `tools/docs/` | The script that builds the website's docs from `docs/guide/` |
 
 The code says `router` for the hub, `laptop` for a computer, `machine` for a server, `device` for either, and `space`
@@ -86,7 +87,7 @@ What keeps a test away from your own setup:
 
 | Generated | From | Regenerate with |
 | --- | --- | --- |
-| `site/docs/`, `site/docs.md`, `site/llms.txt`, `site/llms-full.txt` | `docs/guide/*.md` and `tools/docs/` | `make docs` |
+| `site/docs/`, `site/docs.md`, `site/404.html`, `site/llms.txt`, `site/llms-full.txt` | `docs/guide/` and `tools/docs/` | `make docs` |
 | `machine/requirements.txt` | `machine/requirements.in` | `python3 machine/lock-requirements.py > machine/requirements.txt` (needs Docker) |
 | `router/web/screenshots/` | `router/web/e2e/screenshots.spec.ts` | `make web` |
 
@@ -103,20 +104,61 @@ make docs-check   # writes nothing; fails on a stale file, a broken link or a br
 python3 -m http.server 18781 --bind 127.0.0.1 --directory site   # to look at the pages on this machine
 ```
 
-The two targets run `node tools/docs/build.mjs` and `node tools/docs/build.mjs --check`. The check counts what a
-script can: at most 25 words a sentence or a table cell, 60 lines a page and 80 characters a code line, a code
-block's language, the one line about the beta (below), the first sentence, the closing `## Next`, the em dash, the
-banned words and emoji. It sets no minimum length.
+The two targets run `node tools/docs/build.mjs` and `node tools/docs/build.mjs --check`. The check counts what a script
+can: at most 25 words a sentence or a table cell, 60 lines a page and 80 characters a code line, a code block's
+language, the launch line and the word "beta" (below), the first sentence, the closing `## Next`, the em dash, the
+banned words and emoji. It also wants words for every picture, at most 60 KB for a page with its CSS and script, at most
+50 KB for a picture of the guide, and a working target for every link and picture of `README.md`. It sets no minimum
+length.
 
-The page shell is `tools/docs/template.html`, with `docs.css`, `docs.js` and `llms-head.md` (the top of `llms.txt`)
-beside it. `site/` has no `package.json` and stays a folder of plain static files: the host deploys it as it is. Only
-the host knows the clean address `/docs/<name>`: on this machine, open `http://127.0.0.1:18781/docs/<name>.html`.
+The page shell is `tools/docs/template.html`. Beside it are `docs.css` (all colours, sizes and spaces are in its first
+block), `docs.js`, `search.js`, `llms-head.md` (the top of `llms.txt`), and `404.md`, the page for an address that leads
+nowhere. The header, the colours and the letters are those of `site/page.css`: change them in both, so that a click on
+Docs stays on the same site. The search looks through `site/docs/search.json`, which the script writes. `site/` has no
+`package.json` and stays a folder of plain static files: the host deploys it as it is. Only the host knows the clean
+address `/docs/<name>`: on this machine, open `http://127.0.0.1:18781/docs/<name>.html`.
+
+**The guide's pictures** are in `docs/guide/img/`. A page may have one real screen of the app where it helps (`.webp`,
+at most 50 KB, "Pictures of the app" below), with `<name>-narrow.webp` beside it for a phone. A diagram (`.svg`) has
+`<name>-wide.svg` beside it for a wide window. The words in quotes after a picture's address stand under it.
+
+## The website's page
+
+`site/index.html` is one calm page: the headline, the three commands, the real app, eight features each with its real
+screen, how it works, and the questions. Its look is `site/page.css`, and its pictures are in `site/img/`. Its one small
+script copies a command and closes the menu of a phone: without it the page is complete.
+
+- **It shows the product, not a drawing.** No illustration, no moving story, no moon or sky outside the app's own
+  screens, and nothing that slides or fades in. Violet is for what you press. Gold is only in the app's screens, for a
+  machine at work. Headings are plain: the serif letters are for the one big line at the top.
+- **It stays light:** at most 700 KB for the first visit on a phone. Each picture is WebP in two widths or more, with
+  its width and height in the page. The first one loads early, the others when a reader comes near.
+- **To look at it,** serve `site/` as above and open `http://127.0.0.1:18781/`: at 390 and 1440 px, in Chromium and in
+  WebKit, and without a script.
+- **Its words and `README.md` go together.** Both have the same headline, the same sentence under it, and the same eight
+  features in the same order. A change to one changes the other, and the guide where it says it too.
+- **The launch line** is the paragraph with the class `small` under the commands.
+
+## Pictures of the app
+
+They stand on the website's page, in `README.md` (`docs/brand/readme/`), in the guide, and in `site/og.png`, which a
+messenger shows beside a link to the site.
+
+- **A picture of the app is a real screen** of the built web app, with the sample projects. Never draw one, and never
+  change one by hand. Only the terminal of `lunafold add` is typed, in `site/index.html` (class `term`): it says what the
+  command prints.
+- **When the app's look changes, take them again,** and look at each one. `make docs` then copies the guide's.
+- **One story everywhere:** MacBook Air, My PC with an RTX 4090 and gpu-box with an H100, with the projects demo and
+  search-model. Claude builds the page, OpenCode prepares the data and Codex trains the model. Never show Claude at
+  training work.
+- **Exact names:** the agents, models and graphics cards are written as the app writes them, such as Opus 5.6.
+- **No number that nobody measured,** such as how fast a project gets ready.
 
 ## Writing rules for docs
 
 They hold for `README.md`, the website and the guide. Write like a developer showing a friend what they built:
-short, concrete, a little warm. Read it out loud. The reader uses Claude Code, reads on a phone, has two minutes and
-may read English as a second language. A coding agent reads the Markdown alone.
+short, concrete, a little warm. Read it out loud. The reader works with a coding agent, reads on a phone, has two
+minutes and may read English as a second language. A coding agent reads the Markdown alone.
 
 1. **Sound like a person.** "You", contractions, everyday verbs. Most sentences stay under 15 words, none over 25.
 2. **Action first.** The step or the command comes first. One short line after it says what happens.
@@ -124,23 +166,32 @@ may read English as a second language. A coding agent reads the Markdown alone.
 4. **No noun piles.** Name the group ("your Claude Code setup") and three examples at most.
 5. **Define only what the reader acts on,** once. No gloss for SSH, Docker or the hub on every page. Say Face ID, or
    "your face, fingerprint or screen lock", where the reader does it: only `setup.md` explains the word passkey.
-6. **Show, don't narrate.** No words for what a picture, the animation or the app already shows: add a picture or cut.
+6. **Show, don't narrate.** No words for what a picture or the app already shows: add a picture or cut.
 7. **Skip the tour.** Never list tabs, buttons or screens. Say what the reader can do.
-8. **Say the beta once per place,** as below, and never on a title or a heading.
+8. **No label on a feature:** no "beta", "planned", "coming soon" or "preview". "Until the launch" below has the one
+   honest line and its places.
 9. **Early version on one page.** The build, `node setup/dist/cli.js`, the modes and today's gaps live in
    `early-version.md`.
 10. **Cut what the reader can't act on:** test setups, "being checked", the code's words (router, space, cloud
     machine, device, lease). A detail few readers need goes under `## Details`, just before `## Next`.
 11. **No padding.** Nothing the reader knows, no recap, no filler heading. A page ends when its task ends.
-12. **Concrete and current.** Real examples (`~/dev`, build-box), the latest plan (no Auto, no Pause), and a number
+12. **Concrete and current.** Real examples (`~/dev`, gpu-box), the latest plan (no Auto, no Pause), and a number
     only when it changes what you do.
 
-- **Names.** A computer is a machine you work at. A server is a Linux machine with Docker that you connected. A
-  machine is either. The hub runs in your own Cloudflare account. A workspace is the one folder you link, and a project
-  is a git repository, or a folder where a session ran, inside it. A session is one conversation with the agent, and
-  a tap such as "Move to build-box" moves it. A Windows PC works natively or through WSL2 (item 28 of the plan): say "a
-  Windows PC", and name WSL2 only where a step differs. Claude Code is the only agent named. One thing, one name,
-  everywhere.
+- **Names.** A computer is a machine you work at. A server is a Linux machine with Docker that you connected. A machine
+  is either. The hub runs in your own Cloudflare account. A workspace is the one folder you link, and a project is a git
+  repository, or a folder where a session ran, inside it. A session is one conversation with the agent, never a "chat",
+  and a tap on another machine moves it. A Windows PC works natively or through WSL2: say "a Windows PC", and name WSL2
+  only where a step differs. One thing, one name, everywhere.
+- **Agents.** Name four: Claude Code, Codex, OpenCode and Antigravity CLI. The app calls them Claude, Codex, OpenCode
+  and Antigravity. Gemini CLI is only for companies and API keys since June 18, 2026: `agents.md` says so in one line.
+  Write "your agent" where any of them does it, and "Claude" only where only Claude is meant. Never show a maker's logo,
+  and never write "approved by".
+- **GPUs.** On a server with Ubuntu 22.04, 24.04 or 26.04, Lunafold sets up NVIDIA cards from the RTX 20 series on. A
+  card that already works on a server is used as it is, AMD too. On a computer, an agent uses the card as it works there
+  now: Lunafold installs nothing. Never promise to set up "any GPU".
+- **A new server** gets a project's tools, packages and `.env` values after one yes. Its databases start empty: say so
+  where you promise them.
 - **Facts** come only from the code, `contracts/` and the owner's plan: never invent a command, a flag, a number or
   a limit. The guide, `README.md` and the site agree. Where syncing comes up, say once that `CLAUDE.md` files and
   Claude's conversations sync too: to a reader, "context" is the context window.
@@ -152,17 +203,21 @@ may read English as a second language. A coding agent reads the Markdown alone.
   Unrelated commands, above all one that deletes or signs out, never share a block: one Copy button would run them all.
   A comment goes on its own line above its command, without an apostrophe, which zsh reads as the start of a quote. A
   code line has at most 80 characters, and a phone shows about 35.
-- **Never** an em dash, an emoji, "self-hosted", "GPU server", "experimental", Fly or Fly.io, or a picture of the web
-  app. Never edit a generated file: change `docs/guide/` or `tools/docs/`, then run `make docs`.
+- **Never** an em dash, an emoji, "self-hosted", "GPU server", "experimental", Fly or Fly.io, or a drawing of the app: a
+  real screen shows what it does ("Pictures of the app" above). Never edit a generated file: change `docs/guide/` or
+  `tools/docs/`, then run `make docs`.
 
-**The beta.** `README.md`, the website and the guide describe the public beta of the owner's plan, and only
-`early-version.md` describes today. Each place says so once. No "(beta)", status line, `# beta:` comment or badge
-repeats it.
+**Until the launch.** `README.md`, the website and the guide describe Lunafold as it is on its launch day, in the
+present tense, and promise nothing that the plan doesn't hold for that day. Only `early-version.md` describes today: the
+modes, their commands, the gaps. The word "beta" stands nowhere that a visitor can read.
 
-- **`README.md`:** one line at the top. **The website:** its top line, and the note under the install command.
-- **A guide page:** one line under its title, which `tools/docs/build.mjs` adds to the page and to its Markdown copy
-  (`BETA_LINE`). The page itself never says "beta".
-- **`early-version.md`** goes without that line. What is true only today goes there: the modes, their commands, the
-  gaps.
-- **`tools/docs/llms-head.md`** says it once, at the top of `llms.txt`. `for-coding-agents.md` tells coding agents which
-  is which with the word "planned".
+- **One honest line** stays until that day, because until then `npx lunafold` only prints a notice: "Launching early
+  2027.", with the link to `early-version.md`. It stands once per place, small: in `README.md`, on the website, on the
+  map and in `setup.md` right under the first commands, and once at the top of `tools/docs/llms-head.md`. On the launch
+  day it is taken out there, the list `LAUNCH_AT` in `tools/docs/build.mjs` is emptied, and nothing else changes.
+- **Three commands come first** on the website, in `README.md`, on the map, in `setup.md` and in `machines.md`, always
+  in this order and with these words: Set up this computer (`npx lunafold init`), Add another computer
+  (`npx lunafold join my-workspace`), Connect any server (`npx lunafold add user@server`). `my-workspace` and
+  `user@server` are examples. In the guide they are a table with a command alone in each second cell: the site shows it
+  as one box, with a copy button in every row.
+- **Under the features** of `README.md` stands one quiet line: "The app, with sample projects."

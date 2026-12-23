@@ -1,27 +1,37 @@
 #!/usr/bin/env node
 // Builds the website's docs from the guide in docs/guide/. Plain Node and one pinned dependency (marked).
 //
-//   node tools/docs/build.mjs           writes site/docs/, site/docs.md, site/llms.txt and site/llms-full.txt
+//   node tools/docs/build.mjs           writes site/docs/, site/docs.md, site/404.html, site/llms.txt and site/llms-full.txt
 //   node tools/docs/build.mjs --check   writes nothing and exits 1 when a generated file is stale, a link does not
 //                                       resolve, a page has no Markdown copy, or a page breaks a writing rule
 //
-// The guide describes the public beta, and only early-version.md describes today. The build says so once a page: it
-// puts BETA_LINE under the title of every page but that one, in the HTML and in the Markdown copy.
+// The guide describes Lunafold as it is on its launch day, and only early-version.md describes today. Until that day one
+// honest line, LAUNCH, stands in the places of LAUNCH_AT and nowhere else, and no label (LABEL) stands anywhere.
 //
-// The writing rules the script knows (AGENTS.md has all of them): no page marks the beta itself, with "(beta)", a
-// status line or a "# beta" comment, and only the page about today uses the word; a first sentence about the reader,
-// not about the page; at most MAX_SENTENCE_WORDS words a sentence, MAX_CELL_WORDS a table cell, MAX_PAGE_LINES lines a
-// page and MAX_CODE_CHARS characters a code line; a language on every code block; "## Next" with one or two links at
-// the end of every page but the map; no em dash, no banned word, no emoji. No page has a minimum length.
+// The other writing rules the script knows (AGENTS.md has all of them): a first sentence about the reader, not about the
+// page; at most MAX_SENTENCE_WORDS words a sentence, MAX_CELL_WORDS a table cell, MAX_PAGE_LINES lines a page and
+// MAX_CODE_CHARS characters a code line; a language on every code block; "## Next" with one or two links at the end of
+// every page but the map; no em dash, no banned word, no emoji. No page has a minimum length.
 // A build with a problem still writes the files, so that the pages can be looked at, and exits 1 as the check does.
 //
 // Every docs/guide/<name>.md becomes site/docs/<name>.html, which the host serves at /docs/<name> (site/vercel.json
 // sets cleanUrls; a plain file server knows only /docs/<name>.html), with the same page as Markdown beside it at
 // /docs/<name>.md. docs/guide/README.md is the map: it becomes /docs and /docs.md, and the order of the pages in its
-// tables and lists is their order on the site.
-// The sources to edit are in this folder: template.html (the page shell), docs.css, docs.js and llms-head.md (the
-// top of llms.txt). Never edit a generated file.
+// tables and lists is their order on the site. A list of links with a few words after each becomes rows on the map, and
+// cards under "## Next". A table of two columns whose second one holds only commands becomes a box, with a copy button in
+// every row. A picture can have another cut of itself beside it: <name>-wide.svg for a wide window, <name>-narrow.webp for
+// a phone. The words in quotes after its address stand under it.
+//
+// site/docs/search.json is what the search looks through. A browser asks for it, and for search.js, only when somebody
+// searches. A page with docs.css and docs.js weighs at most MAX_PAGE_BYTES, a picture of the guide MAX_PICTURE_BYTES, and
+// every picture needs its words in the brackets, for a reader who can't see it.
+//
+// The sources to edit are in this folder: template.html (the page shell), docs.css (all colours, sizes and spaces are
+// in its first block; the look is the one of site/page.css), docs.js, search.js, llms-head.md (the top of llms.txt) and
+// 404.md, the page that the host shows for an address that leads nowhere. Never edit a generated file.
+// A browser keeps docs.css and the scripts (site/vercel.json), so their address changes with what is in them.
 
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,29 +42,36 @@ const GUIDE = 'docs/guide';
 const SITE = 'https://lunafold-snowy.vercel.app';
 const REPO = 'https://github.com/hazemdawahi/lunafold';
 const BRANCH = 'main';
+const RAW = 'https://raw.githubusercontent.com/hazemdawahi/lunafold/main/'; // the README's pictures, which npm shows too
+const README = 'README.md';
+const LOST = `${TOOLS}/404.md`; // it becomes site/404.html
+// The files of this folder that a browser loads, from site/docs/. Each comes after those whose address it holds.
+const SERVED = ['search.js', 'docs.js', 'docs.css'];
 // The place of a page that the map does not list: the reading order of the map.
-const ORDER = ['how-it-works', 'setup', 'early-version', 'machines', 'sessions', 'what-syncs', 'file-apps', 'security',
-  'costs', 'troubleshooting', 'cli', 'for-coding-agents'];
+const ORDER = ['how-it-works', 'setup', 'examples', 'early-version', 'sessions', 'jobs', 'machines', 'agents', 'what-syncs',
+  'environments', 'file-apps', 'architecture', 'security', 'costs', 'recovery', 'troubleshooting', 'cli', 'for-coding-agents'];
 const IMAGE = /\.(png|jpe?g|gif|svg|webp|avif)$/i;
 const OTHER_SITE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 const EM_DASH = new RegExp(`${String.fromCharCode(0x2014)}|&mdash;|&#8212;|&#x2014;`, 'i'); // the character is not typed here
 // The words the docs never use, put together here so that this file does not hold them either. The provider that
-// the early version's setup still offers is never named: the plan takes it out of setup and the docs.
+// the early version's setup still offers is never named: it is on its way out of setup.
 const BANNED = new RegExp([['self', 'hosted'].join('[- ]?'), ['GPU', 'servers?'].join('[- ]'), ['experi', 'mental'].join(''),
   `\\b${['F', 'ly'].join('')}\\b`].join('|'), 'i');
 const EMOJI = new RegExp(`\\p{Emoji_Presentation}|${String.fromCharCode(0xfe0f)}`, 'u'); // the sign that turns a character into an emoji
 const MAX_PAGE_LINES = 60; // most pages need 20 to 45 lines; there is no minimum
-const MAX_CODE_CHARS = 80; // a code block shows about 84 characters on a wide screen; a longer line is cut
+const MAX_CODE_CHARS = 80; // a code block shows about 80 characters on a wide screen; a longer line has to be scrolled
+const MAX_PAGE_BYTES = 60 * 1024; // a page with docs.css and docs.js, as they are on the disk: no fonts, no pictures
+const MAX_PICTURE_BYTES = 50 * 1024; // each picture in docs/guide/img/
 // Lengths a reader of English as a second language takes in at once. A piece of inline code counts as one word.
 const MAX_SENTENCE_WORDS = 25; // most stay under 15
 const MAX_CELL_WORDS = 25;
-// The one line about the beta, and the page about today, which goes without it.
-const BETA_LINE = 'This guide is for the public beta, coming in early 2027. Today, [try the early version](early-version.md).';
-const TODAY_PAGE = 'early-version';
-// The page that may use the word: the one about today. The others call it "planned" where they must tell them apart.
-const MAY_SAY_BETA = [TODAY_PAGE];
-// What no page carries: "(beta)", a "# beta" comment, or a line that starts with "Status." or "**Status:**".
-const BETA_MARK = /\(beta\)|^\s*(?:#|\/\/)\s*beta\b|^\s*(?:>\s*)?(?:\*\*)?status(?:\*\*)?[.:]/i;
+// The one honest line until the launch day, because until then `npx lunafold` only prints a notice. It stands once in each
+// of these files. On the launch day, take it out of them and empty the list: the check then fails wherever it was forgotten.
+const LAUNCH = /Launching early 2027/g;
+const WEBSITE = 'site/index.html';
+const LAUNCH_AT = [README, WEBSITE, `${GUIDE}/README.md`, `${GUIDE}/setup.md`, `${TOOLS}/llms-head.md`];
+// No feature carries a label, and that word is gone from everything a visitor can read.
+const LABEL = /\bbeta\b|\bcoming soon\b|\bplanned\b/i;
 
 const args = process.argv.slice(2);
 const check = args.includes('--check');
@@ -85,6 +102,8 @@ const kind = (path) => {
     return '';
   }
 };
+// The ground of the page, as docs.css has it: a browser paints it before the stylesheet is there, and its own bar too.
+const GROUND = /--bg:\s*(#[0-9a-f]{3,8})/i.exec(read(`${TOOLS}/docs.css`))?.[1] ?? '#000';
 const esc = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const splitHash = (url) => (url.includes('#') ? [url.slice(0, url.indexOf('#')), url.slice(url.indexOf('#') + 1)] : [url, '']);
 const decode = (text) => {
@@ -168,7 +187,6 @@ function describe(page) {
   page.title = at < 0 ? page.slug : words(blocks[at].tokens);
   const first = blocks.slice(at + 1).find((token) => token.type === 'paragraph');
   page.summary = first ? sentence(words([first])) : '';
-  page.betaLine = page.slug !== TODAY_PAGE;
   if (!page.made) {
     if (at < 0) note(page.src, 'no "# Title" line: the file name stands in for the title');
   }
@@ -225,7 +243,8 @@ function arrange(pages) {
   const left = rest.filter((page) => !placed.has(page));
   for (const page of left) note(page.src, `no table or list of the map (${GUIDE}/README.md) links this page: it comes last`);
   if (left.length) groups.push({ name: 'More', pages: left });
-  return { map, groups, sequence: [map, ...groups.flatMap((group) => group.pages)] };
+  const sequence = [map, ...groups.flatMap((group) => group.pages)];
+  return { map, groups, sequence };
 }
 
 // ---------------------------------------------------------------------------------------------- Links
@@ -261,6 +280,47 @@ function linkFor(href, page, format) {
   return `${REPO}/${kind(target) === 'dir' ? 'tree' : 'blob'}/${BRANCH}/${target}${tail}`;
 }
 
+// The width and height of a picture, so that the page keeps its place before it arrives. Nothing for a kind of file
+// that this does not read, such as AVIF.
+function sizeOf(path) {
+  const file = readFileSync(join(ROOT, path));
+  if (/\.svg$/i.test(path)) {
+    const tag = /<svg\b[^>]*>/.exec(file.toString('utf8'))?.[0] ?? '';
+    const box = /\sviewBox="([^"]+)"/.exec(tag)?.[1].trim().split(/[\s,]+/).map(Number) ?? [];
+    const side = (name, i) => Number(/^[\d.]+(?=(?:px)?$)/.exec(new RegExp(`\\s${name}="([^"]+)"`).exec(tag)?.[1] ?? '')?.[0] ?? box[i]);
+    const size = [side('width', 2), side('height', 3)].map(Math.round);
+    return size.every((n) => n > 0) ? size : null;
+  }
+  if (file.toString('latin1', 1, 4) === 'PNG') return [file.readUInt32BE(16), file.readUInt32BE(20)];
+  if (file.toString('latin1', 0, 3) === 'GIF') return [file.readUInt16LE(6), file.readUInt16LE(8)];
+  if (file.toString('latin1', 8, 12) === 'WEBP') {
+    const part = file.toString('latin1', 12, 16);
+    if (part === 'VP8X') return [file.readUIntLE(24, 3) + 1, file.readUIntLE(27, 3) + 1];
+    if (part === 'VP8 ') return [file.readUInt16LE(26) & 0x3fff, file.readUInt16LE(28) & 0x3fff];
+    if (part === 'VP8L') return [(file.readUInt32LE(21) & 0x3fff) + 1, ((file.readUInt32LE(21) >> 14) & 0x3fff) + 1];
+  }
+  if (file[0] === 0xff && file[1] === 0xd8) {
+    for (let at = 2; at + 9 < file.length && file[at] === 0xff; at += 2 + file.readUInt16BE(at + 2)) {
+      if (file[at + 1] >= 0xc0 && file[at + 1] <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(file[at + 1])) return [file.readUInt16BE(at + 7), file.readUInt16BE(at + 5)];
+    }
+  }
+  return null;
+}
+
+// The other cut of a picture, for the other kind of window: <name>-wide.<ext> from 664 px on, <name>-narrow.<ext>
+// below that. The Markdown names only the picture itself, so GitHub shows that one.
+function otherSizes(to) {
+  const from = assets.get(to.slice(1));
+  return [['-wide', '(min-width: 664px)'], ['-narrow', '(max-width: 663px)']].flatMap(([end, media]) => {
+    const other = from.replace(/(\.\w+)$/, `${end}$1`);
+    if (kind(other) !== 'file') return [];
+    const url = to.replace(/(\.\w+)$/, `${end}$1`);
+    assets.set(url.slice(1), other);
+    const size = sizeOf(other);
+    return [`<source media="${media}" srcset="${esc(url)}"${size ? ` width="${size[0]}" height="${size[1]}"` : ''}>`];
+  }).join('');
+}
+
 // Rewrites the targets of the links of a Markdown text ([text](target), ![alt](target) and [name]: target), and
 // leaves code alone.
 function rewriteLinks(source, rewrite) {
@@ -283,6 +343,11 @@ function rewriteLinks(source, rewrite) {
 
 // ---------------------------------------------------------------------------------------------- One page
 
+// A style as a page gets it: without the notes for the people who edit it, and without the spaces that only a person needs,
+// but for those inside quotes.
+const tight = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '').split(/("[^"]*")/)
+  .map((part, i) => (i % 2 ? part : part.replace(/[ \t]*([{};,])[ \t]*/g, '$1').replace(/:[ \t]+/g, ':').replace(/;}/g, '}'))).join('').replace(/^[ \t]+|[ \t]+$/gm, '');
+
 function fill(template, values) {
   return template.replace(/\{\{([a-z_]+)\}\}/g, (all, name) => {
     if (!(name in values)) throw new Error(`${TOOLS}/template.html: nothing to put in {{${name}}}`);
@@ -291,16 +356,39 @@ function fill(template, values) {
 }
 
 function pageList(map, groups, current) {
-  const item = (page) => `            <li><a href="${page.url}"${page === current ? ' aria-current="page"' : ''}>${esc(page.title)}</a></li>`;
-  const list = (pages) => ['          <ul>', ...pages.map(item), '          </ul>'];
+  const item = (page) => `      <li><a href="${page.url}"${page === current ? ' aria-current="page"' : ''}>${esc(page.title)}</a></li>`;
+  const list = (pages) => ['      <ul>', ...pages.map(item), '      </ul>'];
   if (groups.length < 2) return list([map, ...groups.flatMap((group) => group.pages)]).join('\n');
-  const label = (group) => `          <p class="docs-label">${esc(group.name || 'Docs')}</p>`;
+  const label = (group) => `      <p class="docs-label">${esc(group.name || 'Docs')}</p>`;
   return [...list([map]), ...groups.flatMap((group) => [label(group), ...list(group.pages)])].join('\n');
 }
 
-function renderPage(page, { map, groups, sequence, template }) {
+const NEXT = /^next$/i; // the heading at the end of a page, over the links to go on with
+const ARROW = '<svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>';
+const COPY = '<svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.4"/>' +
+  '<path d="M15 9V6.4A2.4 2.4 0 0 0 12.6 4H6.4A2.4 2.4 0 0 0 4 6.4v6.2A2.4 2.4 0 0 0 6.4 15H9"/></svg>';
+
+// Marks the lists that the page shows as rows or cards: on the map and under "## Next", a list in which every item is a
+// link and then, after a colon, a few words without another link.
+function markCards(page) {
+  let heading = '';
+  for (const token of page.tokens) {
+    if (token.type === 'heading') heading = words(token.tokens);
+    if (token.type !== 'list' || token.ordered || !(page.isMap || NEXT.test(heading))) continue;
+    const cards = token.items.map(({ tokens }) => {
+      const [link, ...rest] = (tokens.length === 1 && tokens[0].tokens) || [];
+      const plainRest = rest.length > 0 && /^:\s/.test(rest[0].text ?? '') && ![...walk(rest)].some((t) => t.type === 'link');
+      return link?.type === 'link' && plainRest ? { link, rest } : null;
+    });
+    if (cards.every(Boolean)) token.cards = cards;
+  }
+}
+
+function renderPage(page, { map, groups, template, versions }) {
   const slug = slugger();
   const headings = [];
+  let pictures = 0;
+  markCards(page);
   const marked = new Marked({
     gfm: true,
     renderer: {
@@ -312,22 +400,48 @@ function renderPage(page, { map, groups, sequence, template }) {
         headings.push({ depth, id, text });
         return `<h${depth} id="${id}">${inner} <a class="docs-anchor" href="#${id}" aria-label="Link to this heading">#</a></h${depth}>\n`;
       },
+      list({ cards }) {
+        if (!cards) return false; // marked's own list
+        const card = ({ link, rest }) => {
+          const to = encodeURI(linkFor(link.href, page, 'html')).replace(/%25/g, '%');
+          const text = this.parser.parseInline(rest).replace(/^:\s*/, '').replace(/^[a-z]/, (letter) => letter.toUpperCase());
+          return `<li><a href="${esc(to)}"><b>${this.parser.parseInline(link.tokens)}</b>${ARROW}<span>${text}</span></a></li>`;
+        };
+        return `<ul class="${page.isMap ? 'docs-rows' : 'docs-cards'}">\n${cards.map(card).join('\n')}\n</ul>\n`;
+      },
+      // A picture that stands alone is a figure. The words in quotes after its address, if any, are its caption. The line
+      // about the launch is small.
+      paragraph({ tokens, text }) {
+        if (text.search(LAUNCH) === 0) return `<p class="docs-launch">${this.parser.parseInline(tokens)}</p>\n`;
+        if (tokens.length !== 1 || tokens[0].type !== 'image') return false;
+        const caption = tokens[0].title ? `<figcaption>${esc(tokens[0].title)}</figcaption>` : '';
+        return `<figure class="docs-picture">${this.parser.parseInline(tokens)}${caption}</figure>\n`;
+      },
       link({ href, title, tokens }) {
         const to = encodeURI(linkFor(href, page, 'html')).replace(/%25/g, '%');
         return `<a href="${esc(to)}"${title ? ` title="${esc(title)}"` : ''}>${this.parser.parseInline(tokens)}</a>`;
       },
       image({ href, text }) {
         const to = OTHER_SITE.test(href) ? href : linkFor(href, page, 'html');
-        if (to.startsWith('/docs/img/')) return `<img src="${esc(to)}" alt="${esc(text)}" loading="lazy">`;
+        if (to.startsWith('/docs/img/')) {
+          const size = sizeOf(assets.get(to.slice(1)));
+          if (!text) problem(page.src, `the picture ${href} has no words for a reader who can't see it: write them between the brackets`);
+          pictures += 1; // the first one can be on the first screen, so it doesn't wait
+          const others = otherSizes(to);
+          const img = `<img src="${esc(to)}" alt="${esc(text)}"${size ? ` width="${size[0]}" height="${size[1]}"` : ''} decoding="async"${pictures > 1 ? ' loading="lazy"' : ''}>`;
+          return others ? `<picture>${others}${img}</picture>` : img;
+        }
         problem(page.src, `the picture ${href} is not a picture file of this repository, so the site shows a link in its place`);
         return `<a href="${esc(to)}">${esc(text || href)}</a>`;
       },
       code({ text, lang }) {
         const name = (lang ?? '').trim().split(/\s+/)[0];
-        const bar = `<div class="docs-code-bar"><span>${esc(name)}</span><button class="docs-copy" type="button">copy</button></div>`;
+        // The notes in a block of commands are the lines that start with #. They are quiet, and Copy leaves them out.
+        const note = (line) => (/^(?:sh|bash|zsh)$/.test(name) && /^\s*#/.test(line) ? `<span class="docs-note">${line}</span>` : line);
         // tabindex: a block that scrolls sideways can then be scrolled with the keyboard in every browser.
-        const code = `<pre tabindex="0"><code${name ? ` class="language-${esc(name)}"` : ''}>${esc(text)}\n</code></pre>`;
-        const block = `<div class="docs-code">\n${bar}\n${code}\n</div>\n`;
+        const code = `<pre tabindex="0"><code${name ? ` class="language-${esc(name)}"` : ''}>${esc(text).split('\n').map(note).join('\n')}\n</code></pre>`;
+        // A command of one line wraps on a phone, so that nobody misses its end. A script of several lines scrolls.
+        const block = `<div class="docs-code${/\n/.test(text) ? '' : ' docs-one'}">${code}<button class="docs-copy" type="button">Copy</button></div>\n`;
         // A diagram is not drawn, which would take a library. The page's words carry the meaning.
         return name === 'mermaid' ? `<details class="docs-diagram">\n<summary>Diagram source (Mermaid)</summary>\n${block}</details>\n` : block;
       },
@@ -340,7 +454,14 @@ function renderPage(page, { map, groups, sequence, template }) {
       // the first then carries its column's name; in one of two columns, that name would only repeat on every box.
       // After the first column a long piece of code may wrap (docs.css): it then breaks after a slash or an
       // underscore, and not inside a word. A short one stays on one line, so a flag never breaks at its hyphen.
+      //
+      // A table of two columns whose second one holds only commands is the box with one command for each kind of machine.
       table({ header, rows }) {
+        if (header.length === 2 && rows.every(([, { tokens }]) => tokens.length === 1 && tokens[0].type === 'codespan')) {
+          const row = ([does, { tokens: [{ text }] }]) => `<li><span>${this.parser.parseInline(does.tokens)}</span><code><b aria-hidden="true">$</b> ${esc(text)}</code>` +
+            `<button class="docs-copy" type="button" data-copy="${esc(text)}">${COPY}<span>Copy ${esc(text)}</span></button></li>`;
+          return `<ul class="docs-commands">\n${rows.map(row).join('\n')}\n</ul>\n`;
+        }
         const soft = (html) => html.replace(/<code[^>]*>.*?<\/code>/gs,
           (code) => code.replace(/<[^>]*>|[/_](?=[^/_<])/g, (part) => (part[0] === '<' ? part : `${part}<wbr>`)));
         const cell = (tag, { tokens, align }, label, wraps) => {
@@ -354,32 +475,79 @@ function renderPage(page, { map, groups, sequence, template }) {
       },
     },
   });
-  // The title, then the line about the beta (template.html), then the rest of the page.
+  // The title has a place of its own in the page (template.html).
   const at = page.tokens.findIndex((token) => token.type === 'heading' && token.depth === 1);
   const heading = marked.parser(page.tokens.slice(0, at + 1)).trimEnd();
   const content = marked.parser(page.tokens.slice(at + 1)).trimEnd();
-  const toc = headings.filter((heading) => heading.depth === 2);
+  const toc = headings.filter((heading) => heading.depth === 2 && !NEXT.test(heading.text));
+  const lost = page.src === LOST; // the page for an address that leads nowhere has no address of its own
+  const address = lost ? ['<meta name="robots" content="noindex">'] : [
+    `<meta property="og:url" content="${SITE}${page.url}">`,
+    `<link rel="canonical" href="${SITE}${page.url}">`,
+    `<link rel="alternate" type="text/markdown" href="${page.md}" title="This page as Markdown">`,
+  ];
   return fill(template, {
     source: page.made ? `the pages of ${GUIDE}` : page.src,
-    head_title: esc(page.isMap ? page.title : `${page.title} | Lunafold docs`),
+    kind: lost ? 'docs-lost' : 'docs-page',
+    address: address.map((line) => `  ${line}`).join('\n'),
+    tools: lost ? '' : `        <div class="docs-tools">
+          <a href="${page.md}">View as Markdown</a>
+          <button class="docs-copy" type="button" data-copy-url="${page.md}">Copy page as Markdown</button>
+        </div>`,
+    head_title: lost ? 'Page not found | Lunafold' : esc(page.isMap ? page.title : `${page.title} | Lunafold docs`),
     title: esc(page.title),
     description: esc(page.summary || `${page.title}: a page of the Lunafold docs.`),
     site: SITE,
-    url: page.url,
-    markdown_url: page.md,
     pages: pageList(map, groups, page),
     heading,
-    beta_line: page.betaLine ? `<p class="docs-beta">${marked.parseInline(BETA_LINE)}</p>` : '',
-    content,
-    toc: toc.map((heading) => `          <li><a href="#${heading.id}">${esc(heading.text)}</a></li>`).join('\n'),
+    content: lost ? content.replace('<ul>', '<ul class="docs-ways">\n<li><button class="docs-look" type="button">Search the docs</button></li>') : content,
+    toc: toc.map((heading) => `        <li><a href="#${heading.id}">${esc(heading.text)}</a></li>`).join('\n'),
     toc_hidden: toc.length < 2 ? ' hidden' : '',
+    ground: GROUND,
+    css_v: versions.get('docs.css'),
+    js_v: versions.get('docs.js'),
   });
 }
 
-// The page as Markdown, with the line about the beta under its title, as in the HTML.
+// The page as Markdown, with addresses that work anywhere.
 function markdownCopy(page) {
-  const source = page.betaLine ? page.source.replace(/^# .*\n/, (title) => `${title}\n${BETA_LINE}\n`) : page.source;
-  return `${rewriteLinks(source, (href) => linkFor(href, page, 'md')).trimEnd()}\n`;
+  return `${rewriteLinks(page.source, (href) => linkFor(href, page, 'md')).trimEnd()}\n`;
+}
+
+// ---------------------------------------------------------------------------------------------- The search
+
+// The words of a block as a reader sees them. A dot stands between the rows of a table and the items of a list, unless
+// they are sentences.
+function textOf(token) {
+  const lines = token.type === 'table' ? token.rows.map((row) => row.map((cell) => words(cell.tokens)).join(': '))
+    : token.type === 'list' ? token.items.map((item) => words(item.tokens)) : [words([token])];
+  return lines.reduce((text, line) => `${text}${/[.!?:]["')]?$/.test(text) ? ' ' : ' \u00b7 '}${line}`);
+}
+
+// The same tokens without their pictures: the words of a picture are for a reader who can't see it, and nobody finds them on
+// the page.
+const withoutPictures = (tokens) => tokens.filter((token) => token.type !== 'image').map((token) => ({ ...token,
+  ...(token.tokens && { tokens: withoutPictures(token.tokens) }), ...(token.items && { items: withoutPictures(token.items) }) }));
+
+// What the search looks through: each page with its parts, and each part with its heading's id, its heading and its
+// words. docs.js fetches the file once, when somebody searches.
+function searchIndex({ sequence }) {
+  return sequence.map((page) => {
+    const slug = slugger();
+    const parts = [['', '', []]];
+    for (const token of withoutPictures(page.tokens)) {
+      if (token.type === 'heading') {
+        const text = words(token.tokens);
+        const id = slug(text);
+        if (token.depth > 1) parts.push([id, text, []]);
+      } else if (token.type !== 'space') {
+        parts.at(-1)[2].push(textOf(token));
+      }
+    }
+    // The map's lists and the links under "## Next" only name the other pages.
+    const own = page.isMap ? parts.slice(0, 1) : parts.filter(([, text]) => !NEXT.test(text));
+    return { title: page.title, url: page.url, parts: own.map(([id, text, blocks]) => [id, text, blocks.filter(Boolean).join(' ')]) };
+  });
 }
 
 // ---------------------------------------------------------------------------------------------- llms.txt
@@ -411,7 +579,7 @@ function llmsFull({ sequence }, copies) {
 // Checks the files of a build: every link resolves, every page has its Markdown copy, nothing is fetched from
 // another site, and no page holds an em dash.
 function verify(out, { map, sequence, template }) {
-  const owned = (rel) => rel === 'docs.md' || rel.startsWith('docs/') || rel.startsWith('llms');
+  const owned = (rel) => rel === 'docs.md' || rel === '404.html' || rel.startsWith('docs/') || rel.startsWith('llms');
   // The file the host serves for a path of the site. With clean URLs, /docs/setup is docs/setup.html.
   const served = (path) => {
     const rel = decode(path).replace(/^\/+|\/+$/g, '');
@@ -439,7 +607,7 @@ function verify(out, { map, sequence, template }) {
     }
     const onSite = url === SITE || url.startsWith(`${SITE}/`) ? url.slice(SITE.length) || '/' : url.startsWith('/') && !url.startsWith('//') ? url : null;
     if (onSite !== null) {
-      const [path, hash] = splitHash(onSite);
+      const [path, hash] = splitHash(onSite.replace(/\?v=\w+(?=#|$)/, ''));
       const shown = path.startsWith('/docs') ? path.replace(/\.md$/, '') : path;
       const file = served(path);
       const guide = /^\/docs\/([^/.]+)$/.exec(shown);
@@ -447,7 +615,7 @@ function verify(out, { map, sequence, template }) {
       else if (hash && !ids(file).has(decode(hash))) report(from, `${shown}#${hash}: the page has no such heading`);
       return;
     }
-    const inRepo = [`${REPO}/blob/${BRANCH}/`, `${REPO}/tree/${BRANCH}/`].find((prefix) => url.startsWith(prefix));
+    const inRepo = [`${REPO}/blob/${BRANCH}/`, `${REPO}/tree/${BRANCH}/`, RAW].find((prefix) => url.startsWith(prefix));
     if (inRepo) {
       const [path, hash] = splitHash(url.slice(inRepo.length)).map(decode);
       if (!kind(path)) report(from, `${path}: the repository has no such file`);
@@ -460,21 +628,21 @@ function verify(out, { map, sequence, template }) {
   // A link of the page shell is checked once, for the template, and not again for every page.
   const shell = new Set([...template.matchAll(/\s(?:href|src)="([^"{]*)"/g)].map((m) => m[1]));
   for (const url of shell) checkLink(`${TOOLS}/template.html`, `${map.file}.html`, url);
-  const sourceOf = new Map([['docs.md', map.src]]);
+  const sourceOf = new Map([['docs.md', map.src], ['404.html', LOST]]);
   for (const page of sequence) for (const ext of ['.html', '.md']) sourceOf.set(page.file + ext, page.src);
   for (const [rel, body] of out) {
     if (typeof body !== 'string') continue;
     const from = sourceOf.get(rel) ?? `site/${rel}`;
     if (rel.endsWith('.html')) {
-      for (const m of body.matchAll(/\s(?:href|src|data-copy-url)="([^"]*)"/g)) {
+      for (const m of body.matchAll(/\s(?:href|src|srcset|data-copy-url)="([^"]*)"/g)) {
         if (!shell.has(m[1])) checkLink(from, rel, m[1].replace(/&amp;/g, '&'));
       }
-      const fetched = [...body.matchAll(/<(?:script|img|iframe|source|video|audio|embed)\b[^>]*\ssrc="([^"]*)"/g)].map((m) => m[1]);
+      const fetched = [...body.matchAll(/<(?:script|img|iframe|source|video|audio|embed)\b[^>]*\s(?:src|srcset)="([^"]*)"/g)].map((m) => m[1]);
       for (const tag of body.matchAll(/<link\b[^>]*>/g)) {
         if (/\srel="(?:stylesheet|preload|modulepreload|prefetch|preconnect|dns-prefetch|icon|manifest)"/.test(tag[0])) fetched.push(/\shref="([^"]*)"/.exec(tag[0])?.[1] ?? '');
       }
       for (const url of fetched) if (OTHER_SITE.test(url)) problem(from, `the page would fetch ${url} from another site`);
-      if (!out.has(rel.replace(/\.html$/, '.md'))) problem(from, `site/${rel} has no Markdown copy beside it`);
+      if (from !== LOST && !out.has(rel.replace(/\.html$/, '.md'))) problem(from, `site/${rel} has no Markdown copy beside it`);
     } else if (rel.endsWith('.md') || rel.endsWith('.txt')) {
       for (const m of body.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/g)) checkLink(from, rel, m[0].replace(/[.,;:!?]+$/, ''));
       if (rel.endsWith('.md')) for (const m of body.matchAll(/\]\((#[^)\s]+)\)/g)) checkLink(from, rel, m[1]);
@@ -482,10 +650,36 @@ function verify(out, { map, sequence, template }) {
       problem(`site/${rel}`, 'the file would fetch something from another site');
     }
   }
+  // The search leads to a heading of a page, too.
+  for (const { url, parts } of JSON.parse(out.get('docs/search.json'))) {
+    for (const [id] of parts) checkLink('site/docs/search.json', 'docs/search.json', id ? `${url}#${id}` : url);
+  }
+  // The README's links lead to pages and files that are there, and so do its pictures.
+  const readme = read(README);
+  for (const m of readme.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/g)) checkLink(README, README, m[0].replace(/[.,;:!?]+$/, ''));
+  for (const [, path] of readme.matchAll(/\]\((?!https?:|#)([^)\s]+)\)/g)) if (!kind(path)) report(README, `${path}: the repository has no such file`);
+
   for (const [what, from] of broken) problem([...from].sort().join(', '), `link to ${what}`);
 
-  const sources = sequence.filter((page) => !page.made).map((page) => [page.src, page.source]);
-  for (const name of ['template.html', 'docs.css', 'docs.js', 'llms-head.md']) sources.push([`${TOOLS}/${name}`, read(`${TOOLS}/${name}`)]);
+  // The guide's pictures are light too, and each one stands on a page.
+  const used = new Set(assets.values());
+  for (const name of kind(`${GUIDE}/img`) === 'dir' ? readdirSync(join(ROOT, GUIDE, 'img')).filter((file) => IMAGE.test(file)) : []) {
+    const path = `${GUIDE}/img/${name}`;
+    const { size } = statSync(join(ROOT, path));
+    if (!used.has(path)) problem(path, 'no page shows this picture: delete it, or show it');
+    if (size > MAX_PICTURE_BYTES) problem(path, `the picture weighs ${Math.ceil(size / 1024)} KB, at most ${MAX_PICTURE_BYTES / 1024}`);
+  }
+
+  // A page stays light: what a phone loads for it, before fonts and pictures.
+  const shared = ['docs/docs.css', 'docs/docs.js'].reduce((sum, name) => sum + Buffer.byteLength(out.get(name)), 0);
+  for (const page of sequence) {
+    const bytes = shared + Buffer.byteLength(out.get(`${page.file}.html`));
+    if (bytes > MAX_PAGE_BYTES) problem(page.src, `the page weighs ${Math.ceil(bytes / 1024)} KB with docs.css and docs.js, at most ${MAX_PAGE_BYTES / 1024}`);
+  }
+
+  const sources = [[README, readme], [WEBSITE, read(WEBSITE)], [LOST, read(LOST)], ...sequence.filter((page) => !page.made).map((page) => [page.src, page.source])];
+  const written = [...sources]; // for a reader; the rest are the tools' own files
+  for (const name of ['template.html', ...SERVED, 'llms-head.md']) sources.push([`${TOOLS}/${name}`, read(`${TOOLS}/${name}`)]);
   let dashes = 0;
   for (const [path, text] of sources) {
     text.split('\n').forEach((line, i) => {
@@ -496,29 +690,29 @@ function verify(out, { map, sequence, template }) {
   }
   if (!dashes) for (const [rel, body] of out) if (typeof body === 'string' && EM_DASH.test(body)) problem(`site/${rel}`, 'an em dash');
 
-  // The line about the beta: once in the HTML and once in the Markdown copy of each page, and not on the page about today.
-  for (const page of sequence) {
-    for (const ext of ['.html', '.md']) {
-      const count = out.get(page.file + ext).split(BETA_LINE.split('[')[0]).length - 1;
-      if (count === (page.betaLine ? 1 : 0)) continue;
-      problem(page.src, `site/${page.file}${ext} says the line about the beta ${count} times: start the page with its "# Title", ` +
-        `and leave that line to ${TOOLS}/build.mjs`);
-    }
+  // The line about the launch stands once in each of its places and nowhere else, and no label comes back.
+  for (const [path, text] of sources) {
+    const wanted = LAUNCH_AT.includes(path) ? 1 : 0;
+    const count = text.match(LAUNCH)?.length ?? 0;
+    if (count !== wanted) problem(path, `the line "${LAUNCH.source}" stands here ${count} times, and it should ${wanted} times (LAUNCH_AT in ${TOOLS}/build.mjs)`);
+    text.split('\n').forEach((line, i) => {
+      const label = LABEL.exec(line)?.[0];
+      if (label) problem(`${path}:${i + 1}`, `"${label}": describe Lunafold as it is on its launch day. What holds only today goes to ${GUIDE}/early-version.md`);
+    });
+  }
+
+  for (const [path, text] of written) {
+    text.split('\n').forEach((line, i) => {
+      const word = BANNED.exec(line)?.[0];
+      if (word) problem(`${path}:${i + 1}`, `"${word}": the docs never use this word`);
+      if (EMOJI.test(line)) problem(`${path}:${i + 1}`, 'an emoji');
+    });
   }
 
   // The other writing rules, for the pages of the guide.
   for (const page of sequence.filter((p) => !p.made)) {
     const lines = page.source.trimEnd().split('\n');
     if (lines.length > MAX_PAGE_LINES) problem(page.src, `${lines.length} lines, at most ${MAX_PAGE_LINES}: cut what the reader can't act on`);
-    lines.forEach((line, i) => {
-      const word = BANNED.exec(line)?.[0];
-      if (word) problem(`${page.src}:${i + 1}`, `"${word}": the docs never use this word`);
-      if (EMOJI.test(line)) problem(`${page.src}:${i + 1}`, 'an emoji');
-      if (BETA_MARK.test(line) || (/\bbeta\b/i.test(line) && !MAY_SAY_BETA.includes(page.slug))) {
-        problem(`${page.src}:${i + 1}`, 'the page marks the beta itself: the line under its title says it once, and what holds only ' +
-          `today goes to ${GUIDE}/${TODAY_PAGE}.md`);
-      }
-    });
     // A block of words, such as a prompt to paste, wraps on the page (docs.css), so its lines may be long.
     for (const token of walk(page.tokens)) {
       if (token.type !== 'code' || (token.lang ?? '').trim() === 'text') continue;
@@ -588,17 +782,30 @@ function checkShape(page) {
 
 // ---------------------------------------------------------------------------------------------- Build or check
 
-const site = { ...arrange(loadPages()), template: read(`${TOOLS}/template.html`) };
+const site = { ...arrange(loadPages()), template: read(`${TOOLS}/template.html`), versions: new Map() };
 const out = new Map(); // each generated file: its path under site/, and what it holds
 const copies = new Map(site.sequence.map((page) => [page, markdownCopy(page)]));
+
+// The files that a browser keeps. Each one's version is a short sum of its content, and it stands in the address of the
+// files that load it: a new release is then never shown with an old style or script.
+const serve = (name, body) => {
+  site.versions.set(name, createHash('sha256').update(body).digest('hex').slice(0, 10));
+  out.set(`docs/${name}`, body);
+};
+serve('search.json', `${JSON.stringify(searchIndex(site))}\n`);
+// The served copies go without the notes for the people who edit them: in a script, that is every line of its own.
+for (const name of SERVED) {
+  const text = read(`${TOOLS}/${name}`);
+  const bare = name.endsWith('.css') ? tight(text) : text.replace(/^[ \t]*\/\/.*$/gm, '');
+  const linked = bare.replace(/\/docs\/(search\.json|search\.js)(?=')/g, (path, file) => `${path}?v=${site.versions.get(file)}`);
+  serve(name, `/* Generated from ${TOOLS}/${name} by ${TOOLS}/build.mjs. Edit that file, then rebuild. */\n${linked.replace(/^[ \t]+/gm, '').replace(/\n{2,}/g, '\n').trim()}\n`);
+}
 for (const page of site.sequence) {
   out.set(`${page.file}.html`, renderPage(page, site));
   out.set(`${page.file}.md`, copies.get(page));
 }
 out.set('docs.md', copies.get(site.map));
-for (const name of ['docs.css', 'docs.js']) {
-  out.set(`docs/${name}`, `/* Generated from ${TOOLS}/${name} by ${TOOLS}/build.mjs. Edit that file, then rebuild. */\n${read(`${TOOLS}/${name}`)}`);
-}
+out.set('404.html', renderPage(describe({ src: LOST, slug: '404', source: read(LOST) }), site));
 for (const [to, from] of assets) out.set(to, readFileSync(join(ROOT, from)));
 out.set('llms.txt', llmsTxt(site));
 out.set('llms-full.txt', llmsFull(site, copies));

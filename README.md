@@ -1,95 +1,160 @@
 <p align="center">
   <picture>
-    <source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/hero-narrow.svg">
-    <img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/hero.svg" width="100%" alt="Lunafold. One workspace. Every machine you own. A crescent moon with a laptop, a phone, a desktop and a server circling it.">
+    <source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/app-narrow.webp">
+    <img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/app.webp" width="100%" alt="Lunafold on a computer and on a phone. Codex trains the search model on gpu-box. The phone shows three machines at work: MacBook Air, My PC and gpu-box.">
   </picture>
 </p>
 
-<p align="center">
-  <a href="https://lunafold-snowy.vercel.app"><picture><img src="https://img.shields.io/badge/website-lunafold-6b4bd8?style=flat&labelColor=1d1533&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2YyYzE0ZSIgZD0iTTEwLjQ3IDIuMTJBMTAgMTAgMCAxIDAgMjEuNDUgMTUuMjkgOC42NCA4LjY0IDAgMCAxIDEwLjQ3IDIuMTJaIi8%2BPC9zdmc%2B" alt="Website"></picture></a>
-  <a href="LICENSE"><picture><img src="https://img.shields.io/badge/license-Apache_2.0-6b4bd8?style=flat&labelColor=1d1533" alt="Apache 2.0"></picture></a>
-  <a href="https://github.com/hazemdawahi/lunafold"><picture><img src="https://img.shields.io/badge/star-f2c14e?style=flat&logo=github&logoColor=1d1533" alt="Star Lunafold on GitHub"></picture></a>
-</p>
+# One workspace. Any&nbsp;agent. Any&nbsp;machine.
 
-<p align="center"><b>Your coding agent, set up and ready on all your machines.</b><br>
-For Claude Code first. More agents are coming.</p>
+Run Claude Code, Codex and other agents on any computer or server you have. Your files and sessions come along, and you
+answer from your phone.
 
-Until the public beta in early 2027, `npx lunafold` only prints a notice.
-[Try the early version](https://lunafold-snowy.vercel.app/docs/early-version) on a Mac, built from source.
-
-## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-1-new.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;How it works
-
-<p align="center">
-  <picture>
-    <source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/how-it-works-narrow.gif">
-    <img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/how-it-works.gif" width="100%" alt="You start a session on your laptop and tap Move to build-box, one of your servers. You close the laptop and follow the session on your phone. Back at the laptop, you tap Move to this laptop, and the session continues there.">
-  </picture>
-</p>
-
-1. **Pick your agent** and sign in.
-2. **Continue with Cloudflare.** Your hub, which links your machines, runs in your own account.
-3. **Add your machines:** laptops, desktops and servers.
-4. **Start a session:** pick the project, agent, model and machine.
-5. **Continue on any machine.** Your code, your `CLAUDE.md` files and the whole conversation are already there.
-
-You choose where each session runs, and one tap moves it. Nothing moves by itself.
-
-<!-- Demo video: put its https://github.com/user-attachments/assets/<id> link on its own line
-here, and under it:
-<p align="center"><sub><a href="https://github.com/user-attachments/assets/<id>">Watch the demo</a>: start a session on the machine you pick, then continue on another one.</sub></p>
--->
-
-## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-2-waxing-crescent.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Get started
-
-On your first computer, a Mac, a Linux PC or a Windows PC, run one command:
+Set up this computer:
 
 ```sh
 npx lunafold init
 ```
 
-It finds your projects folder by itself. Sign in to Cloudflare, scan the QR code with your phone, and use Face ID.
-Your phone needs no app: Lunafold opens in the browser. More in [Set up](https://lunafold-snowy.vercel.app/docs/setup).
-
-Add other machines later, with one line from your phone. On another computer, it looks like this:
+Add another computer:
 
 ```sh
-npx lunafold join lunafold-abc123.you.workers.dev
+npx lunafold join my-workspace
 ```
 
-Your phone approves each new computer. For a server (any Linux machine with Docker), paste your phone's line on it.
-Or add it from your computer, over SSH: `lunafold add user@your-server`. More in
-[Add your machines](https://lunafold-snowy.vercel.app/docs/machines).
+Connect any server:
 
-## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-3-first-quarter.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;What syncs
+```sh
+npx lunafold add user@server
+```
 
-Your files, your `CLAUDE.md` files and the whole conversation sync both ways, uncommitted work too. All your machines
-get your Claude Code setup, without secrets. Logins, `.env` files and keys stay on each machine. Each file keeps 30
-days of history, up to its newest 500 versions. More in [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs).
+<sub>Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version) today.</sub>
 
-## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-5-full.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Questions
+## What you can do with it
 
+<table>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ask-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ask.webp" width="100%" alt="Claude asks: may I run this command on MacBook Air? The command is a git commit. The answers are Yes and No."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/sessions"><b>Answer from your phone</b></a><br>
+Claude asks before it changes or runs something. You tap Yes, wherever you are.
+</td>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/changes-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/changes.webp" width="100%" alt="You wrote: the first result is missing, fix it. Claude changed one line of search.ts, ran the tests, and all 24 pass."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/sessions"><b>See what it did</b></a><br>
+Read each change, and see the tests that ran.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machine-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machine.webp" width="100%" alt="The list of machines in a session: MacBook Air, My PC with an RTX 4090, and gpu-box with an H100, which is picked."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/machines"><b>Move to a faster machine</b></a><br>
+Pick the big server in the middle of a session. It goes on there, with your files.
+</td>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/agent-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/agent.webp" width="100%" alt="The list of agents: Claude, which is picked, Codex, OpenCode and Antigravity."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/agents"><b>Switch the agent</b></a><br>
+Claude reached its limit? Go on with Codex. It has the conversation and your files.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ready-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/ready.webp" width="100%" alt="A session on gpu-box. The project demo got Node.js 22, its npm packages, Postgres and .env, and is ready."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/environments"><b>The environment comes back by itself</b></a><br>
+A new server gets your project's tools, packages and <code>.env</code> values, and empty databases. You say yes once.
+</td>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machines-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/machines.webp" width="100%" alt="Three machines at work: MacBook Air builds the demo page, My PC with an RTX 4090 prepares the test data, and gpu-box with an H100 trains the search model."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/machines"><b>Use the GPU you have</b></a><br>
+In your desktop, your laptop or a server. Start the training there, and follow it on your phone.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/job-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/job.webp" width="100%" alt="Codex trained the search model on gpu-box. The training is done, and the model is saved."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/jobs"><b>Let long jobs run</b></a><br>
+Tests, builds and training on a server go on when you close the laptop. The result waits for you.
+</td>
+<td width="50%" valign="top">
+<picture><source media="(max-width: 540px)" srcset="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/add-narrow.webp"><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/add.webp" width="100%" alt="The terminal: npx lunafold add me@gpu-box. Docker is ready, the GPU is ready and tested, and gpu-box is in your list."></picture><br><br>
+<a href="https://lunafold-snowy.vercel.app/docs/machines"><b>Add a server with one command</b></a><br>
+Any Linux server. On Ubuntu, your NVIDIA card gets its driver, too.
+</td>
+</tr>
+</table>
+
+<sub>The app, with sample projects.</sub>
+
+## How it works
+
+[Your files](https://lunafold-snowy.vercel.app/docs/what-syncs), changes you didn't commit yet, settings and
+sessions sync by themselves, through your own Cloudflare account. Logins stay where they are. There's no Lunafold server
+and no Lunafold account.
+
+| Your computers | ⇄ Your Cloudflare account ⇄ | Your servers |
+| :---: | :---: | :---: |
+| Mac, Linux, Windows | Free plan, no card | Any Linux with Docker |
+
+## Questions
+
+<details><summary><b>What do I need?</b></summary>
+
+A Mac, a Linux PC or a Windows PC with Node.js 22.19 or later, and a free Cloudflare account. And an agent you use
+already: [Claude Code, Codex, OpenCode or Antigravity CLI](https://lunafold-snowy.vercel.app/docs/agents). A server
+needs Linux and Docker. On Debian and Ubuntu, Lunafold offers to install Docker. Setup finds your projects by itself and
+asks for no card. [All steps](https://lunafold-snowy.vercel.app/docs/setup).
+</details>
+<details><summary><b>Which GPUs work?</b></summary>
+
+On your own computer, your agent uses the card you have, as it works there now. On a server with Ubuntu 22.04, 24.04 or
+26.04, Lunafold installs the driver of NVIDIA cards from the RTX 20 series on. That includes T4, A100 and H100. A card
+that already works on your server is used as it is, AMD too.
+</details>
+<details><summary><b>Do I need a new editor?</b></summary>
+
+No. Your workspace is a normal folder on your disk. Open it in the editor you use.
+</details>
+<details><summary><b>What comes along, and what stays?</b></summary>
+
+[Your files](https://lunafold-snowy.vercel.app/docs/what-syncs), uncommitted changes, settings such as `CLAUDE.md`, and
+sessions come along. You don't have to commit or push first. Logins stay on each machine. The values in `.env` go only
+where you said yes. Older versions of a file stay for 30 days, up to the newest 500.
+</details>
+<details><summary><b>What happens to a running job when I switch the agent or close the laptop?</b></summary>
+
+It goes on. A job belongs to your workspace, so the next agent can read its output. Only a job on the laptop itself
+waits while the laptop sleeps. After a restart of its machine, Lunafold asks the agent to go on with the work.
+</details>
+<details><summary><b>What happens on a new computer?</b></summary>
+
+You run one command and say yes on your phone. Your workspace comes back from your own Cloudflare account, even with the
+old computer off. Then each project gets its tools, packages and `.env` values by itself.
+</details>
 <details><summary><b>How is this different from SSH or tmux?</b></summary>
 
-They keep you on one machine. Lunafold puts your work and the whole conversation on all of them, so you can close one
-and continue on another.
+They keep you on one machine. Lunafold takes your files and the whole session to the machine you pick.
 </details>
-<details><summary><b>Do I need to commit or push first?</b></summary>
+<details><summary><b>How is this different from Claude in Anthropic's cloud?</b></summary>
 
-No. Uncommitted and untracked files sync as they are.
+That runs on Anthropic's computers. Lunafold runs on yours, with your files and tools, and you can switch the agent.
 </details>
 <details><summary><b>Where does my code go?</b></summary>
 
-Only to your own Cloudflare account and your own machines. There's no Lunafold server and no Lunafold account. Claude
-Code still sends what it reads to Anthropic, as it does now.
+Only to your own Cloudflare account and your own machines. There's no Lunafold server and no Lunafold account. Your
+agent still sends what it reads to its maker.
 </details>
 <details><summary><b>What does it cost?</b></summary>
 
-Lunafold is free, and up to about 3.5 GB you need no card. You pay for your servers, for your Claude plan or an API key,
-and for Cloudflare past its free plan. More in
-[What it costs](https://lunafold-snowy.vercel.app/docs/costs).
+Lunafold is free, and up to about 3.5 GB [you need no card](https://lunafold-snowy.vercel.app/docs/costs). You pay for
+the servers you rent, for your agents as you do now, and for Cloudflare past its free plan. Your Claude plan works on a
+server too.
 </details>
 
-## <picture><img src="https://raw.githubusercontent.com/hazemdawahi/lunafold/main/docs/brand/readme/phase-8-waning-crescent.svg" width="24" height="24" align="absmiddle" alt=""></picture>&nbsp;Docs
+## Docs
 
-[Read the docs](https://lunafold-snowy.vercel.app/docs). Coding agents: [llms.txt](https://lunafold-snowy.vercel.app/llms.txt).
-To work on Lunafold itself, read [AGENTS.md](AGENTS.md).
+[Read the docs](https://lunafold-snowy.vercel.app/docs). Coding agents:
+[llms.txt](https://lunafold-snowy.vercel.app/llms.txt). To work on Lunafold itself, read [AGENTS.md](AGENTS.md).
+
+[Open source](LICENSE), Apache 2.0.
+
+<sub>Lunafold is an independent project. All names belong to their makers.</sub>

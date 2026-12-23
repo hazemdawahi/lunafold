@@ -1,7 +1,5 @@
 # Open files in a file app
 
-This guide is for the public beta, coming in early 2027. Today, [try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md).
-
 Open your linked folder, such as `~/dev`, in Finder or in a file app on your phone, like a network drive.
 
 Cloudflare can block some file apps on a `workers.dev` address. If you plan to use one, set up with your own domain
@@ -9,9 +7,9 @@ from the start, as under "If an app shows error 1010" below.
 
 ## Make an app password
 
-1. In the web app, open **More**, then **Connect a file app**.
-2. Add an app password for one app, named after it, such as "iPhone Owlfiles". Turn on **Read only** if it only reads.
-3. Choose **Create**, confirm with your face, fingerprint or screen lock, and copy the password. It's shown only once.
+1. In the web app's settings, find file apps, and add an app password for one app. Name it after the app, such as
+   "iPhone Owlfiles". Make it read-only if the app only reads.
+2. Confirm with your face, fingerprint or screen lock, and copy the password. It's shown only once.
 
 ## Connect
 

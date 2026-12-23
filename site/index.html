@@ -3,39 +3,36 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Lunafold: one workspace on every machine you own</title>
-  <meta name="description" content="Your coding agent, set up and ready on all your machines. For Claude Code first; more agents are coming. Open source.">
+  <title>Lunafold: one workspace, any agent, any machine</title>
+  <meta name="description" content="Run Claude Code, Codex, OpenCode and Antigravity CLI on any computer or server you have. Your files and sessions come along, and you answer from your phone. Free and open source.">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#090a14">
+  <meta name="theme-color" content="#0a0814">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Lunafold: one workspace. Every machine you own.">
-  <meta property="og:description" content="Your coding agent, set up and ready on all your machines. For Claude Code first; more agents are coming. Open source.">
+  <meta property="og:title" content="Lunafold: one workspace. Any agent. Any machine.">
+  <meta property="og:description" content="Run Claude Code, Codex and other agents on any computer or server you have. Your files and sessions come along, and you answer from your phone.">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/">
   <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <link rel="canonical" href="https://lunafold-snowy.vercel.app/">
+  <meta property="og:image:alt" content="Lunafold on a computer and on a phone: Codex trains a model on gpu-box, and three machines are at work.">
   <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://lunafold-snowy.vercel.app/">
   <link rel="describedby" href="/llms.txt" title="llms.txt: the docs for coding agents">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/InstrumentSerif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/fonts/InstrumentSerif-Italic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/fonts/JetBrainsMono-Variable.woff2" as="font" type="font/woff2" crossorigin>
-  <script>document.documentElement.className = 'js';</script>
-  <link rel="stylesheet" href="/styles.css">
-  <script src="/script.js" defer></script>
+  <link rel="stylesheet" href="/page.css">
+  <!-- Without a script there is nothing to copy with: the commands are there to select. -->
+  <noscript><style>.cmds button { display: none; }</style></noscript>
+  <!-- Chrome makes a docs page ready when the pointer rests on its link -->
+  <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to the page</a>
-  <!-- A hairline under the header fills as you scroll, and a small moon rides it from new to full. -->
-  <div class="progress" aria-hidden="true"><i></i></div>
-
   <header class="nav">
-    <div class="wrap nav-row">
-      <!-- The logo of the README and the app: the folder with the moon, and the rounded name. -->
+    <div class="wrap">
       <a class="brand" href="/" aria-label="Lunafold home">
-        <svg class="brand-logo" viewBox="0 0 425 70" aria-hidden="true" focusable="false">
+        <svg viewBox="0 0 425 70" aria-hidden="true" focusable="false">
           <g transform="translate(-5.5 -9) scale(1.375)">
             <path fill="#5a3ccc" d="M4 14a6 6 0 0 1 6-6h12.6a4 4 0 0 1 3.1 1.5L29 14h25a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
             <path fill="#6b4bd8" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V50a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
@@ -45,464 +42,176 @@
           </g>
           <g transform="translate(97 4)" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
             <path stroke="#ece9f5" d="M4.5 8.5V59.5H30M41.5 28.5V44A16 16 0 0 0 73.5 44M73.5 28.5V59.5M92.5 28.5V59.5M92.5 44A16 16 0 0 1 124.5 44V59.5M173.5 44A16 16 0 1 1 141.5 44A16 16 0 1 1 173.5 44M173.5 28.5V59.5"/>
-            <path stroke="#9d84ff" d="M198.5 59.5V22A13.5 13.5 0 0 1 212 8.5H215.5M189.5 28.5H212.5M257.5 44A16 16 0 1 1 225.5 44A16 16 0 1 1 257.5 44M274.5 8.5V59.5M323.5 44A16 16 0 1 1 291.5 44A16 16 0 1 1 323.5 44M323.5 8.5V59.5"/>
+            <path stroke="#b9a6ff" d="M198.5 59.5V22A13.5 13.5 0 0 1 212 8.5H215.5M189.5 28.5H212.5M257.5 44A16 16 0 1 1 225.5 44A16 16 0 1 1 257.5 44M274.5 8.5V59.5M323.5 44A16 16 0 1 1 291.5 44A16 16 0 1 1 323.5 44M323.5 8.5V59.5"/>
           </g>
         </svg>
       </a>
-      <!-- The docs pages link to /#handoff, /#setup, /#product and /#faq: all four stay on this page. -->
-      <nav class="nav-links" aria-label="Sections">
-        <a href="#product">How it works</a>
-        <a href="#setup">Setup</a>
-        <a href="#security">Security</a>
-        <a href="#faq">FAQ</a>
+      <nav id="menu" popover aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#how">How it works</a>
         <a href="/docs">Docs</a>
       </nav>
-      <a class="btn btn-line btn-small" href="https://github.com/hazemdawahi/lunafold">Star on GitHub <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5"/></svg></a>
+      <a class="btn line" href="https://github.com/hazemdawahi/lunafold">GitHub</a>
+      <button class="open" type="button" popovertarget="menu" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
     </div>
   </header>
 
-  <main id="main">
-    <!-- The first screen: a line of facts, the moon in its dial, one sentence, and one action: the start command. -->
-    <section class="band hero">
+  <main id="main" tabindex="-1">
+    <section class="hero">
       <div class="wrap">
-        <p class="dateline">
-          <span>Open source, Apache 2.0</span>
-          <span>Public beta early 2027</span>
-          <span>Your accounts, your machines</span>
-        </p>
-
-        <!-- The picture: an engraved crescent in a ticked dial, with five orbits around it. The drawing stands
-             still; the seven bodies glide into place once as the page opens, then stop. Four of them are your
-             machines: a laptop, a phone, a desktop and a server. -->
-        <div class="chart" aria-hidden="true"><div class="orrery">
-          <!-- Everything is drawn around the point 0,0, the centre of the moon. -->
-          <svg viewBox="-700 -700 1400 1400" focusable="false">
-            <defs>
-              <radialGradient id="night" cx="0" cy="0" r="420" gradientUnits="userSpaceOnUse">
-                <stop offset="0" stop-color="#6b4bd8" stop-opacity="0.34"/>
-                <stop offset="0.45" stop-color="#5a3ccc" stop-opacity="0.14"/>
-                <stop offset="1" stop-color="#5a3ccc" stop-opacity="0"/>
-              </radialGradient>
-              <filter id="soft" x="-60%" y="-30%" width="220%" height="160%">
-                <feGaussianBlur stdDeviation="7"/>
-              </filter>
-            </defs>
-            <circle r="420" fill="url(#night)"/>
-
-            <!-- The five orbits, fainter the farther out they lie -->
-            <circle class="ring r1" r="200"/>
-            <circle class="ring r2" r="292"/>
-            <circle class="ring r3" r="404"/>
-            <circle class="ring r4" r="540"/>
-            <circle class="ring r5" r="690"/>
-
-            <!-- The stars: points of two brightnesses (each "h.01" is one point, drawn by a round line cap),
-                 a few small crosses, and the sparkle from the logo. -->
-            <path class="dust" d="M-655-120h.01M-548 96h.01M-425 10h.01M-240-128h.01M170-108h.01M318-40h.01M452-62h.01M566-146h.01M640 20h.01M-96-160h.01"/>
-            <path class="dust dim" d="M-590-30h.01M-470-150h.01M-372-86h.01M-300 150h.01M-178 122h.01M226 96h.01M352 132h.01M506 44h.01M676-70h.01M96 166h.01M-684 40h.01M588 140h.01"/>
-            <path class="star" d="M-524-118h8M-520-122v8M-334-140h6M-331-143v6M414-128h8M418-132v8M608-92h6M611-95v6M246-150h6M249-153v6M-612 62h6M-609 59v6"/>
-            <path class="sparkle" transform="translate(-250 46)" d="M0-9Q0 0 9 0Q0 0 0 9Q0 0-9 0Q0 0 0-9Z"/>
-
-            <!-- The dial: a ring with a fine tick every 3 degrees and a longer one every 15, which makes the
-                 24 hours an astronomer divides the sky into. Each ring of ticks is one wide circle drawn in
-                 short strokes; the two numbers are the stroke and the gap that add up to one step. -->
-            <circle class="ring dial" r="124"/>
-            <circle class="marks" r="126.5" stroke-width="5" stroke-dasharray="0.8 5.8235" stroke-dashoffset="0.4"/>
-            <circle class="marks long" r="129" stroke-width="10" stroke-dasharray="1 32.7721" stroke-dashoffset="0.5"/>
-
-            <!-- The moon, 84 across its radius, turned the way the crescent in the logo faces. It is shaded
-                 like an engraved globe: each line runs from pole to pole, and they crowd toward the bright edge. -->
-            <g transform="rotate(140) scale(0.84)">
-              <path class="glow" filter="url(#soft)" d="M0-100A100 100 0 0 1 0 100"/>
-              <circle class="disc" r="100"/>
-              <path class="lit" d="M0-100A100 100 0 0 1 0 100A34.2 100 0 0 0 0-100Z"/>
-              <path class="shade" d="M0-100A20.4 100 0 0 1 0 100M0-100A6.2 100 0 0 1 0 100
-                M0-100A8.2 100 0 0 0 0 100M0-100A22.4 100 0 0 0 0 100M0-100A36.1 100 0 0 0 0 100M0-100A49.1 100 0 0 0 0 100
-                M0-100A61.1 100 0 0 0 0 100M0-100A71.8 100 0 0 0 0 100M0-100A81 100 0 0 0 0 100M0-100A88.6 100 0 0 0 0 100
-                M0-100A94.3 100 0 0 0 0 100M0-100A98.1 100 0 0 0 0 100"/>
-              <path class="hatch inner" d="M0-100A34.2 100 0 0 1 0 100M0-100A40.9 100 0 0 1 0 100M0-100A47.3 100 0 0 1 0 100
-                M0-100A53.5 100 0 0 1 0 100M0-100A59.4 100 0 0 1 0 100M0-100A65.1 100 0 0 1 0 100"/>
-              <path class="hatch mid" d="M0-100A70.3 100 0 0 1 0 100M0-100A75.3 100 0 0 1 0 100M0-100A79.8 100 0 0 1 0 100
-                M0-100A83.9 100 0 0 1 0 100M0-100A87.6 100 0 0 1 0 100M0-100A90.8 100 0 0 1 0 100"/>
-              <path class="hatch outer" d="M0-100A93.6 100 0 0 1 0 100M0-100A95.9 100 0 0 1 0 100M0-100A97.7 100 0 0 1 0 100
-                M0-100A99 100 0 0 1 0 100M0-100A99.7 100 0 0 1 0 100M0-100A100 100 0 0 1 0 100"/>
-              <circle class="limb" r="100"/>
-            </g>
-          </svg>
-          <!-- The bodies. Each one sits at the end of an arm that turns about the centre of the moon; the
-               angle it ends at, the orbit it is on and how far it glides are set in styles.css. -->
-          <i class="arm a1"><b class="machine lit"><svg viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg></b></i>
-          <i class="arm a2"><b class="machine"><svg viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg></b></i>
-          <i class="arm a3"><b class="gold small"></b></i>
-          <i class="arm a4"><b class="small"></b></i>
-          <i class="arm a5"><b class="machine"><svg viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg></b></i>
-          <i class="arm a6"><b class="machine"><svg viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg></b></i>
-          <i class="arm a7"><b class="gold small"></b></i>
-        </div></div>
-
-        <h1>One workspace.<br><em>Every machine <span class="nb">you own.</span></em></h1>
-        <p class="lead">Pick a machine and start a session. Your code, your <span class="nb">CLAUDE.md files</span> and the whole conversation are already there. For Claude Code first; more agents are coming.</p>
-
-        <div class="start">
-          <div class="cmdline">
-            <pre><b aria-hidden="true">$</b> <code>npx lunafold init</code></pre>
-            <button class="btn btn-primary copy" type="button" data-copy="npx lunafold init">Copy<span class="sr-only"> npx lunafold init</span></button>
-          </div>
-          <p class="start-note">Until the beta, it only prints a notice. <a class="under" href="/docs/early-version">Try the early version</a> on a Mac.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- How it works: one task, told once. The drawing is the centerpiece: your laptop on the left, your
-         machines on the right, and the session going to the machine you pick, and back when you choose. While
-         your laptop is closed, your phone takes its place. Nothing moves by itself. The three steps under it fill
-         in time with it. -->
-    <section id="product" class="band">
-      <div class="wrap pad">
-        <p class="label">How it works</p>
-        <div class="head reveal">
-          <h2>Change the machine.<br>Keep the <em>context.</em></h2>
-        </div>
-
-        <!-- Demo video: when the 45-second video exists, its poster frame, a play button
-             and captions go here, above the drawing. Nothing plays until it is pressed. Until then, the drawing
-             below tells the story. -->
-
-        <div class="handoff plate reveal" id="handoff" data-state="ready">
-          <div class="scene" role="img" aria-label="Animation: you start a session on your laptop, then tap Move to build-box, and the session moves to build-box, one of your servers. You close your laptop. While it is closed, you follow the session on your phone. The agent keeps working on build-box until the work is ready for your review. You open your laptop, and the session stays on build-box until you tap Move to this laptop. Then it continues there. Each move is one tap.">
-            <!-- Your laptop and your phone share one place. While the laptop is closed, the phone takes its place
-                 and follows the session on build-box, one line for each step of the work there. -->
-            <div class="dev dev-mac">
-              <div class="spot">
-                <div class="laptop">
-                  <div class="lid">
-                    <div class="screen">
-                      <div class="bar"><i></i><i></i><i></i><span>~/dev/shop</span></div>
-                      <p class="t t1"><b>&gt;</b>add tests, fix failures</p>
-                      <p class="t t2"><em></em>Working on this laptop</p>
-                      <div class="t-slot">
-                        <p class="t t-btn tap1"><span>Move to build-box</span></p>
-                        <p class="t t3"><em></em>Moved to build-box</p>
-                      </div>
-                      <div class="t-slot">
-                        <p class="t t-btn tap2"><span>Move to this laptop</span></p>
-                        <p class="t t4"><em></em>Here now. Tests pass.</p>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="sleep">
-                    <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-                    Laptop closed
-                  </div>
-                  <div class="closed"></div>
-                  <div class="base"></div>
-                </div>
-                <div class="phone">
-                  <div class="phone-screen">
-                    <p class="ph-bar"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>~/dev/shop</p>
-                    <p class="pt pt1"><em></em><span>Working on build-box</span></p>
-                    <p class="pt pt2"><em></em><span>Fixing cart totals</span></p>
-                    <p class="pt pt3"><em></em><span>Ready for your review</span></p>
-                  </div>
-                </div>
-              </div>
-              <p class="dev-label"><span class="lamp"></span><span class="who"><span class="who-mac">Your laptop</span><span class="who-phone">Your phone</span></span></p>
-            </div>
-
-            <div class="link">
-              <div class="reach"></div>
-              <div class="track"></div>
-              <div class="token">
-                <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-                Session
-              </div>
-              <p class="link-label">In sync</p>
-            </div>
-
-            <!-- The machine picker. The session comes to build-box, the middle row, when you tap Move to build-box on
-                 your laptop. The other two rows show a server that is off, with its Start button, and one that is
-                 online. -->
-            <div class="dev dev-server">
-              <div class="picker">
-                <div class="picker-head"><span>Your machines</span></div>
-                <div class="mach">
-                  <svg class="icon" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>
-                  <span class="mach-name"><b>gpu-box</b><small>Linux, NVIDIA GPU</small></span>
-                  <span class="mach-side"><span class="tag tag-off">Off</span><span class="mini">Start</span></span>
-                </div>
-                <div class="mach mach-run">
-                  <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
-                  <span class="mach-name"><b>build-box</b><small class="feed"><span class="spec">Linux, 16 CPU, 64 GB</span><span class="s s1">Writing tests</span><span class="s s2">Fixing cart totals</span><span class="s s3">Ready for your review</span></small></span>
-                  <span class="mach-side swap"><span class="tag st-idle">Online</span><span class="tag tag-run st-busy">Working</span></span>
-                </div>
-                <div class="mach">
-                  <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
-                  <span class="mach-name"><b>home-box</b><small>Linux, at home</small></span>
-                  <span class="mach-side"><span class="tag tag-on">Online</span></span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <ol class="steps">
-            <li class="step step-1">
-              <span class="phase" aria-hidden="true"></span>
-              <h3>Start a session</h3>
-              <p>Start on your laptop, then tap Move to <span class="nb">build-box</span>, one of your servers.</p>
-            </li>
-            <li class="step step-2">
-              <span class="phase" aria-hidden="true"></span>
-              <h3>Same context everywhere</h3>
-              <p>Your code and the whole conversation are on <span class="nb">build-box</span> too. Close your laptop and follow on your phone.</p>
-            </li>
-            <li class="step step-3">
-              <span class="phase" aria-hidden="true"></span>
-              <h3>Continue on any machine</h3>
-              <p>Back at your laptop? Move it back with a tap. Nothing moves by itself.</p>
-            </li>
-          </ol>
-
-          <!-- Shown by script.js: the drawing plays once, and this button pauses it, plays it on, or plays it again. -->
-          <button class="replay" type="button" hidden>
-            <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>
-            <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
-            <svg class="i-again" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
-            <span>Play</span>
-          </button>
-        </div>
-
-        <!-- Try it in your browser (being designed): a simulation of the
-             web app with sample data and simulated machines, labeled as a simulation, with no account. Its button
-             goes here, under the three steps, once it exists. Do not link it before then. -->
-      </div>
-    </section>
-
-    <!-- Get started, in the order of the story: your agent and Cloudflare on your first computer, then your other
-         machines, one command each. Then more you can do, each said once. -->
-    <section id="setup" class="band">
-      <div class="wrap pad">
-        <p class="label">Get started</p>
-        <div class="head reveal">
-          <h2>Sign in, add your machines, <em>start.</em></h2>
-          <p class="section-lead">One command sets up your first computer. Add other machines later, with one line from your phone.</p>
-        </div>
-
-        <div class="qs-plate plate reveal">
-          <ol class="qs">
-            <li>
-              <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>Your first computer</h3>
-              <div class="qs-cmd">
-                <pre><b aria-hidden="true">$</b> <code>npx lunafold init</code></pre>
-                <button class="copy copy-line" type="button" data-copy="npx lunafold init">Copy<span class="sr-only"> npx lunafold init</span></button>
-              </div>
-              <p>A Mac, a Linux PC or a Windows PC. Setup finds your projects folder by itself. Sign in to Cloudflare, where your hub links your machines. Then scan the QR code with your phone, and use Face ID. Your phone needs no app.</p>
-            </li>
-            <li>
-              <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>Another computer</h3>
-              <div class="qs-cmd">
-                <pre><b aria-hidden="true">$</b> <code>npx lunafold join <span class="nb">lunafold-abc123.you.workers.dev</span></code></pre>
-              </div>
-              <p>Type your phone's line there, then approve the computer on your phone. Your folder downloads, then stays in sync.</p>
-            </li>
-            <li>
-              <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>A server</h3>
-              <div class="qs-cmd">
-                <pre><b aria-hidden="true">$</b> <code>lunafold add user@your-server</code></pre>
-              </div>
-              <p>Any Linux machine with Docker, at any provider or at home. Paste your phone's line on it. Or, over SSH, run this on your computer.</p>
-            </li>
-          </ol>
-        </div>
-
-        <h3 class="sub reveal">More you can <em>do.</em></h3>
-        <ul class="abilities plate reveal">
-          <li>
-            <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73zM12 22V12M3.3 7l7.7 4.73a2 2 0 0 0 2 0L20.7 7M7.5 4.27l9 5.15"/></svg>
-            <h4>Ready on every machine</h4>
-            <p>Claude installs what a project needs on a server. You approve its secrets once, on your phone.</p>
-          </li>
-          <li>
-            <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
-            <h4>Stop and start</h4>
-            <p>Stop or start a server with one button, or let it stop when idle.</p>
-          </li>
-          <li>
-            <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>
-            <h4>A GPU, made ready</h4>
-            <p>Install the NVIDIA driver, and Lunafold does the rest.</p>
-          </li>
-          <li>
-            <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></svg>
-            <h4>Open a port</h4>
-            <p><code>lunafold ports open 3000</code> puts a server's app on localhost:3000, for you only.</p>
-          </li>
-          <li>
-            <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
-            <h4>One folder, many projects</h4>
-            <p>Setup links one folder, such as <code>~/dev</code>. Every project in it shows up.</p>
-          </li>
-          <li>
-            <svg class="ab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v12M18 9a9 9 0 0 1-9 9"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></svg>
-            <h4>Parallel sessions</h4>
-            <p>Each works on its own branch. Lunafold runs the project's checks, then merges after your OK.</p>
-          </li>
+        <h1>One workspace. <span>Any agent.</span> <span>Any machine.</span></h1>
+        <p class="lead">Run Claude Code, Codex and other agents on any computer or server you have. Your files and sessions come along, and you answer from your phone.</p>
+        <ul class="cmds">
+        <li><span>Set up this computer</span><code>npx lunafold init</code><button type="button" data-copy="npx lunafold init" aria-label="Copy: npx lunafold init"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="2"/><path d="M4 13V6a2 2 0 0 1 2-2h7"/></svg></button></li>
+        <li><span>Add another computer</span><code>npx lunafold join <i>my-workspace</i></code><button type="button" data-copy="npx lunafold join my-workspace" aria-label="Copy: npx lunafold join my-workspace"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="2"/><path d="M4 13V6a2 2 0 0 1 2-2h7"/></svg></button></li>
+        <li><span>Connect any server</span><code>npx lunafold add <i>user@server</i></code><button type="button" data-copy="npx lunafold add user@server" aria-label="Copy: npx lunafold add user@server"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="2"/><path d="M4 13V6a2 2 0 0 1 2-2h7"/></svg></button></li>
         </ul>
-      </div>
-    </section>
-
-    <!-- Security and sync: where your code goes, in one small drawing and three short lines, then what syncs. -->
-    <section id="security" class="band">
-      <div class="wrap pad">
-        <p class="label">Security and sync</p>
-        <div class="head reveal">
-          <h2>Your code stays <em>yours.</em></h2>
-          <p class="section-lead">No Lunafold server, no Lunafold account.</p>
-        </div>
-
-        <div class="trust reveal">
-          <div class="map plate" role="img" aria-label="Your computers and your servers connect to your hub, which runs in your own Cloudflare account. Your phone opens the hub.">
-            <span class="map-node map-comp"><svg class="icon" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg><b>Your computers</b></span>
-            <span class="map-wire map-w1"></span>
-            <span class="map-node map-hub">
-              <svg class="hub-mark" viewBox="0 0 64 64" aria-hidden="true">
-                <path fill="#5a3ccc" d="M4 14a6 6 0 0 1 6-6h12.6a4 4 0 0 1 3.1 1.5L29 14h25a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
-                <path fill="#6b4bd8" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V50a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
-                <path fill="#f2c14e" d="M35.09 26.65A12.5 12.5 0 1 0 48.81 43.11A10.8 10.8 0 0 1 35.09 26.65Z"/>
-              </svg>
-              <b>Your hub</b><small>In your own Cloudflare account</small>
-            </span>
-            <span class="map-wire map-w2"></span>
-            <span class="map-node map-srv"><svg class="icon" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg><b>Your servers</b></span>
-            <span class="map-wire map-w3"></span>
-            <span class="map-node map-phone"><svg class="icon" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><b>Your phone</b></span>
-          </div>
-          <ul class="ticks">
-            <li>Servers connect out, so you open no ports.</li>
-            <li>You sign in with your face, fingerprint or screen lock.</li>
-          </ul>
-        </div>
-
-        <div class="syncs reveal">
-          <h3 class="sub">What syncs: more than your <em>code.</em></h3>
-          <dl class="sync-table plate">
-            <div>
-              <dt>Both ways</dt>
-              <dd>Your files, uncommitted work included, your <code>CLAUDE.md</code> files and every conversation with Claude.</dd>
-            </div>
-            <div>
-              <dt>From your computers</dt>
-              <dd>Your Claude Code setup, without secrets, to every machine.</dd>
-            </div>
-            <div>
-              <dt>Stays on each machine</dt>
-              <dd>Your logins, <code>.env</code> files and keys, and what <code>.gitignore</code> skips, such as <code>node_modules</code>.</dd>
-            </div>
-          </dl>
-          <p class="note">Two machines changed one file? You keep both. Each file keeps 30 days of history, up to its newest 500 versions.</p>
-          <a class="text-link" href="https://github.com/hazemdawahi/lunafold/blob/main/docs/chaos/REPORT.md">See how we tested it by breaking it <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5"/></svg></a>
+        <p class="small">Launching early 2027. <a href="/docs/early-version">Build it from source</a> today.</p>
+        <div class="shot">
+          <div class="window"><i></i><picture>
+            <!-- A phone shows only the phone: it loads a picture of one pixel here. -->
+            <source media="(max-width: 560px)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+            <img src="/img/session.webp" srcset="/img/session-small.webp 1090w, /img/session.webp 2180w" sizes="(min-width: 1248px) 1090px, 88vw" width="1090" height="684" fetchpriority="high" alt="A session in Lunafold: you asked to train the search model. Codex answers that it needs 40 GB and your PC's card has 24. gpu-box has 80 GB, so the training runs there, for 2 hours now.">
+          </picture></div>
+          <div class="phone"><img src="/img/phone.webp" srcset="/img/phone-small.webp 532w, /img/phone.webp 780w" sizes="(min-width: 1248px) 266px, (min-width: 561px) 21vw, min(306px, 76vw)" width="390" height="800" alt="Your machines on the phone: MacBook Air builds the demo page, My PC prepares the test data, and gpu-box trains the search model."></div>
         </div>
       </div>
     </section>
 
-    <!-- Questions: only what the page does not already say. A ring marks a closed question and a gold moon the open one. -->
-    <section id="faq" class="band">
-      <div class="wrap pad">
-        <p class="label">Questions</p>
-        <h2 class="reveal">Before you <em>ask.</em></h2>
-        <div class="faq reveal">
-          <div class="faq-col">
-            <details>
-              <summary>How is this different from SSH or tmux?</summary>
-              <p>They keep you on one machine. Lunafold puts your work and the whole conversation on all of them, so you can close one and continue on another.</p>
-            </details>
-            <details>
-              <summary>Do I need to commit first?</summary>
-              <p>No. Uncommitted and untracked files sync as they are.</p>
-            </details>
-            <details>
-              <summary>Where does a session run?</summary>
-              <p>On the machine you pick, until you move it. If your laptop sleeps, your phone offers to continue on a server with one tap.</p>
-            </details>
+    <section class="features">
+      <div class="wrap">
+        <h2 id="features">What you can do with it</h2>
+        <div class="grid">
+        <article class="card">
+          <div class="say"><h3><a href="/docs/sessions">Answer from your phone</a></h3><p>Claude asks before it changes or runs something. You tap Yes, wherever you are.</p></div>
+          <picture>
+            <source media="(max-width: 820px)" srcset="/img/ask-phone.webp" width="390" height="394">
+            <img src="/img/ask.webp" srcset="/img/ask-small.webp 588w, /img/ask.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="404" loading="lazy" decoding="async" alt="Claude asks: may I run this command on MacBook Air? The command is a git commit. The answers are Yes, No, and Yes for all git commit commands.">
+          </picture>
+        </article>
+        <article class="card">
+          <div class="say"><h3><a href="/docs/sessions">See what it did</a></h3><p>Read each change, and see the tests that ran.</p></div>
+          <picture>
+            <source media="(max-width: 820px)" srcset="/img/changes-phone.webp" width="390" height="394">
+            <img src="/img/changes.webp" srcset="/img/changes-small.webp 588w, /img/changes.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="404" loading="lazy" decoding="async" alt="You wrote: the first result is missing, fix it. Claude changed one line of search.ts, ran the tests, and all 24 pass.">
+          </picture>
+        </article>
+        <article class="card">
+          <div class="say"><h3><a href="/docs/machines">Move to a faster machine</a></h3><p>Pick the big server in the middle of a session. It goes on there, with your files.</p></div>
+          <picture>
+            <source media="(max-width: 820px)" srcset="/img/machine-phone.webp" width="390" height="400">
+            <img src="/img/machine.webp" srcset="/img/machine-small.webp 588w, /img/machine.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="392" loading="lazy" decoding="async" alt="The list of machines in a session: MacBook Air, My PC with an RTX 4090, and gpu-box with an H100, which is picked.">
+          </picture>
+        </article>
+        <article class="card">
+          <div class="say"><h3><a href="/docs/agents">Switch the agent</a></h3><p>Claude reached its limit? Go on with Codex. It has the conversation and your files.</p></div>
+          <picture>
+            <source media="(max-width: 820px)" srcset="/img/agent-phone.webp" width="390" height="400">
+            <img src="/img/agent.webp" srcset="/img/agent-small.webp 588w, /img/agent.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="392" loading="lazy" decoding="async" alt="The list of agents: Claude, which is picked, Codex, OpenCode and Antigravity.">
+          </picture>
+        </article>
+        <article class="card">
+          <div class="say"><h3><a href="/docs/environments">The environment comes back by itself</a></h3><p>A new server gets your project's tools, packages and <code>.env</code> values, and empty databases. You say yes once.</p></div>
+          <picture>
+            <source media="(max-width: 820px)" srcset="/img/ready-phone.webp" width="390" height="400">
+            <img src="/img/ready.webp" srcset="/img/ready-small.webp 588w, /img/ready.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="392" loading="lazy" decoding="async" alt="A session on gpu-box. The project demo got Node.js 22, its npm packages, Postgres and .env, and is ready.">
+          </picture>
+        </article>
+        <article class="card">
+          <div class="say"><h3><a href="/docs/machines">Use the GPU you have</a></h3><p>In your desktop, your laptop or a server. Start the training there, and follow it on your phone.</p></div>
+          <picture>
+            <source media="(max-width: 820px)" srcset="/img/machines-phone.webp" width="390" height="400">
+            <img src="/img/machines.webp" srcset="/img/machines-small.webp 588w, /img/machines.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="392" loading="lazy" decoding="async" alt="Three machines at work: MacBook Air builds the demo page, My PC with an RTX 4090 prepares the test data, and gpu-box with an H100 trains the search model.">
+          </picture>
+        </article>
+        <article class="card">
+          <div class="say"><h3><a href="/docs/jobs">Let long jobs run</a></h3><p>Tests, builds and training on a server go on when you close the laptop. The result waits for you.</p></div>
+          <picture>
+            <source media="(max-width: 820px)" srcset="/img/job-phone.webp" width="390" height="436">
+            <img src="/img/job.webp" srcset="/img/job-small.webp 588w, /img/job.webp 1176w" sizes="(min-width: 1248px) 588px, calc(50vw - 36px)" width="588" height="392" loading="lazy" decoding="async" alt="Codex trained the search model on gpu-box. The training is done, and the model is saved.">
+          </picture>
+        </article>
+        <article class="card">
+          <div class="say"><h3><a href="/docs/machines">Add a server with one command</a></h3><p>Any Linux server. On Ubuntu, your NVIDIA card gets its driver, too.</p></div>
+          <div class="term" role="img" aria-label="The terminal: npx lunafold add me@gpu-box finds Ubuntu 24.04, 32 CPUs and an H100. After one yes it installs Docker and the NVIDIA driver, and says that the GPU is ready and tested.">
+            <p><b>$</b> npx lunafold add me@gpu-box</p>
+            <p class="gap more">gpu-box <i>Ubuntu 24.04, 32 CPUs, H100</i></p>
+            <p class="gap more">Lunafold installs Docker and the NVIDIA driver. <br>The server restarts once. <i>Enter: OK</i></p>
+            <p class="gap"><u>✓</u> Docker is ready</p>
+            <p><u>✓</u> GPU is ready <i>H100, tested</i></p>
+            <p><u>✓</u> gpu-box is in your list</p>
           </div>
-          <div class="faq-col">
-            <details>
-              <summary>What does it cost?</summary>
-              <p>Lunafold is free, and up to about 3.5 GB you need no card. You pay for your servers, for your Claude plan or an API key, and for Cloudflare past its free plan. On a server with an API key, sessions pause after $25 of use in a day by default.</p>
-            </details>
-            <details>
-              <summary>Do I need an Anthropic API key?</summary>
-              <p>No. Claude Code signs in on each machine with your own Claude plan, on a server too. An API key works as well.</p>
-            </details>
-          </div>
+        </article>
         </div>
-        <p class="faq-more reveal">Anything else? <a class="under" href="https://github.com/hazemdawahi/lunafold/issues">Open an issue</a> or <a class="under" href="/docs">read the docs</a>.</p>
       </div>
     </section>
 
-    <!-- Closing banner: the page began under a crescent and ends with a full moon rising -->
-    <section class="band banner">
-      <div class="wrap banner-row">
-        <p class="banner-line">Bring your own <em>machines.</em></p>
-        <div class="banner-actions">
-          <a class="btn btn-primary" href="https://github.com/hazemdawahi/lunafold">Star on GitHub <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5"/></svg></a>
-          <a class="btn btn-line" href="/docs">Read the docs</a>
+    <section class="how">
+      <div class="wrap">
+        <div>
+          <h2 id="how">Your folder comes along</h2>
+          <p class="lead">Files, changes you didn't commit yet, settings and sessions sync by themselves, through your own Cloudflare account. Logins stay where they are.</p>
+        </div>
+        <ol class="way">
+          <li><b>Your computers</b><small>Mac, Linux, Windows</small></li>
+          <li class="mid"><b>Your Cloudflare account</b><small>Free plan, no card</small></li>
+          <li><b>Your servers</b><small>Any Linux with Docker</small></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="faq">
+      <div class="wrap">
+        <h2>Questions</h2>
+        <div>
+        <details><summary>What do I need?</summary><p>A Mac, a Linux PC or a Windows PC with Node.js, and a free Cloudflare account. No card. And an agent you use already: <a href="/docs/agents">Claude Code, Codex, OpenCode or Antigravity CLI</a>. A server needs Linux and Docker. On Debian and Ubuntu, Lunafold offers to install Docker.</p></details>
+        <details><summary>Which GPUs work?</summary><p>On your own computer, your agent uses the card you have, as it works there now. On a server with Ubuntu 22.04, 24.04 or 26.04, Lunafold installs the driver of NVIDIA cards from the RTX 20 series on. That includes T4, A100 and H100. A card that already works on your server is used as it is, AMD too.</p></details>
+        <details><summary>Where does my code go?</summary><p>Only to your own Cloudflare account and your own machines. There's no Lunafold server and no Lunafold account. Your agent still sends what it reads to its maker.</p></details>
+        <details><summary>What does it cost?</summary><p>Lunafold is free and open source. Up to about 3.5 GB, <a href="/docs/costs">Cloudflare is free too</a> and needs no card. You pay for your servers and your agents as you do now.</p></details>
+        <details><summary>Do I need a new editor?</summary><p>No. Your workspace is a normal folder on your disk.</p></details>
+        <details><summary>How is this different from SSH or tmux?</summary><p>They keep you on one machine. Lunafold takes your files and the whole session to the machine you pick.</p></details>
         </div>
       </div>
-      <!-- Only the top of a disc 1300 units in radius shows. Its lines are the same pole-to-pole lines as the
-           crescent's, seen from the side, so they crowd toward the bright edge. -->
-      <div class="moonrise" aria-hidden="true">
-        <svg viewBox="-640 -1312 1280 172" preserveAspectRatio="xMidYMin slice" focusable="false">
-          <defs>
-            <linearGradient id="rise" x1="0" y1="-1300" x2="0" y2="-1140" gradientUnits="userSpaceOnUse">
-              <stop offset="0" stop-color="#f2c14e" stop-opacity="1"/>
-              <stop offset="0.35" stop-color="#f2c14e" stop-opacity="0.55"/>
-              <stop offset="1" stop-color="#f2c14e" stop-opacity="0.08"/>
-            </linearGradient>
-            <filter id="soft-rise" filterUnits="userSpaceOnUse" x="-680" y="-1340" width="1360" height="220">
-              <feGaussianBlur stdDeviation="8"/>
-            </filter>
-          </defs>
-          <path class="glow" filter="url(#soft-rise)" d="M-1300 0A1300 1300 0 0 1 1300 0"/>
-          <circle class="disc" r="1300"/>
-          <path class="hatch" d="M-1300 0A1300 1300 0 0 1 1300 0M-1300 0A1300 1299.4 0 0 1 1300 0M-1300 0A1300 1297.7 0 0 1 1300 0
-            M-1300 0A1300 1294.9 0 0 1 1300 0M-1300 0A1300 1290.9 0 0 1 1300 0M-1300 0A1300 1285.7 0 0 1 1300 0
-            M-1300 0A1300 1279.5 0 0 1 1300 0M-1300 0A1300 1272.1 0 0 1 1300 0M-1300 0A1300 1263.5 0 0 1 1300 0
-            M-1300 0A1300 1253.9 0 0 1 1300 0M-1300 0A1300 1243.2 0 0 1 1300 0M-1300 0A1300 1231.4 0 0 1 1300 0
-            M-1300 0A1300 1218.5 0 0 1 1300 0M-1300 0A1300 1204.5 0 0 1 1300 0M-1300 0A1300 1189.4 0 0 1 1300 0
-            M-1300 0A1300 1173.4 0 0 1 1300 0M-1300 0A1300 1156.2 0 0 1 1300 0"/>
-        </svg>
+    </section>
+
+    <section class="end">
+      <div class="wrap">
+        <h2>Open source. Runs in your own accounts.</h2>
+        <p><a class="btn full" href="https://github.com/hazemdawahi/lunafold">Star on GitHub</a> <a class="btn line" href="/docs">Read the docs</a></p>
       </div>
     </section>
   </main>
 
-  <footer class="footer">
-    <div class="wrap footer-row">
-      <p class="footer-brand">
-        <svg class="brand-logo" viewBox="0 0 425 70" role="img" aria-label="Lunafold" focusable="false">
-          <g transform="translate(-5.5 -9) scale(1.375)">
-            <path fill="#5a3ccc" d="M4 14a6 6 0 0 1 6-6h12.6a4 4 0 0 1 3.1 1.5L29 14h25a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
-            <path fill="#6b4bd8" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V50a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6z"/>
-            <path fill="#7e60ee" d="M4 24.5a4.5 4.5 0 0 1 4.5-4.5h47a4.5 4.5 0 0 1 4.5 4.5V26H4z"/>
-            <path fill="#f2c14e" d="M35.09 26.65A12.5 12.5 0 1 0 48.81 43.11A10.8 10.8 0 0 1 35.09 26.65Z"/>
-            <path fill="#fff4cf" d="M18.5 28Q18.5 33 23.5 33Q18.5 33 18.5 38Q18.5 33 13.5 33Q18.5 33 18.5 28Z"/>
-          </g>
-          <g transform="translate(97 4)" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
-            <path stroke="#ece9f5" d="M4.5 8.5V59.5H30M41.5 28.5V44A16 16 0 0 0 73.5 44M73.5 28.5V59.5M92.5 28.5V59.5M92.5 44A16 16 0 0 1 124.5 44V59.5M173.5 44A16 16 0 1 1 141.5 44A16 16 0 1 1 173.5 44M173.5 28.5V59.5"/>
-            <path stroke="#9d84ff" d="M198.5 59.5V22A13.5 13.5 0 0 1 212 8.5H215.5M189.5 28.5H212.5M257.5 44A16 16 0 1 1 225.5 44A16 16 0 1 1 257.5 44M274.5 8.5V59.5M323.5 44A16 16 0 1 1 291.5 44A16 16 0 1 1 323.5 44M323.5 8.5V59.5"/>
-          </g>
-        </svg>
-      </p>
+  <footer>
+    <div class="wrap">
+      <p>Lunafold is an independent project. All names belong to their makers.</p>
       <nav aria-label="Footer">
-        <a href="/docs">Docs</a>
+        <a href="/docs/security">Security</a>
         <a href="/llms.txt">llms.txt</a>
-        <a href="https://github.com/hazemdawahi/lunafold">GitHub</a>
-        <a href="https://github.com/hazemdawahi/lunafold/blob/main/LICENSE">License</a>
       </nav>
     </div>
-    <div class="wrap">
-      <p class="fine">Lunafold is an independent open source project and is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.</p>
-    </div>
   </footer>
-  <p class="sr-only" aria-live="polite" id="copied"></p>
+
+  <p class="said" role="status"></p>
+  <script>
+    // A button copies its command and says so, also to a screen reader.
+    const said = document.querySelector('.said');
+    for (const button of document.querySelectorAll('[data-copy]')) {
+      let timer;
+      button.addEventListener('click', async () => {
+        let done = true;
+        try { await navigator.clipboard.writeText(button.dataset.copy); } catch { done = false; }
+        said.textContent = done ? `Copied: ${button.dataset.copy}` : 'Not copied: select the command instead.';
+        button.dataset.said = done ? 'Copied' : 'Not copied';
+        clearTimeout(timer);
+        timer = setTimeout(() => { delete button.dataset.said; said.textContent = ''; }, 2000);
+      });
+    }
+    // The menu of a phone closes when you go somewhere with it, or past it with Tab.
+    const menu = document.getElementById('menu');
+    const close = () => { if (menu.matches(':popover-open')) menu.hidePopover(); };
+    menu.addEventListener('click', (event) => { if (event.target.closest('a')) close(); });
+    menu.addEventListener('focusout', ({ relatedTarget: to }) => { if (to && !menu.contains(to) && !to.matches('.open')) close(); });
+  </script>
 </body>
 </html>

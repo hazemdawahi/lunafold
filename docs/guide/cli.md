@@ -10,6 +10,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | `lunafold use <name>` | Picks a machine, for one session or as the default |
 | `lunafold status` | Your hub, your folder's sync, and deletes that wait for your OK. `--watch` prints each change |
 | `lunafold sessions` | Your sessions: id, state, where each runs, and title |
+| `lunafold jobs` | The jobs on this computer. Add `read <name>` to see what one printed, or `stop <name>` to end it |
 | `lunafold doctor` | Checks this computer, and prints a fix under each failed check |
 | `lunafold version`, `lunafold help` | The version, or every command |
 
@@ -17,10 +18,12 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 
 | Command | What it does |
 | --- | --- |
-| `npx lunafold join <hub-address>` | Adds another computer. Your phone shows this line |
-| `lunafold add user@your-server` | Adds a server over SSH, with your SSH keys |
+| `npx lunafold join my-workspace` | Adds another computer, by your workspace's name. Your phone shows the whole line |
+| `npx lunafold add user@server` | Adds a server over SSH, with your SSH keys |
 | `lunafold machines` | Lists your machines with their CPU, memory, disk, GPU and state |
 | `lunafold machine` | Your server's state, its Claude Code version and today's API cost |
+| `lunafold stop <name>`, `lunafold start <name>` | Powers a server off, and starts it again |
+| `lunafold ssh <name>` | Opens a terminal on a machine, in your project's folder |
 | `lunafold ports` | Lists a server's listening ports. `lunafold ports open 3000` opens one at `localhost:3000` |
 | `lunafold agent login claude --on user@host` | Signs Claude in on your server with your Claude plan, for the first time or again. You finish it on Claude's page |
 | `lunafold agent auth set --ssh user@host --now` | Asks for an Anthropic API key for your server, and restarts its container. Without `--now`, the key counts from the next update |

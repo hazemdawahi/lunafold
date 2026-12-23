@@ -7,9 +7,9 @@ from the start, as under "If an app shows error 1010" below.
 
 ## Make an app password
 
-1. In the web app, open **More**, then **Connect a file app**.
-2. Add an app password for one app, named after it, such as "iPhone Owlfiles". Turn on **Read only** if it only reads.
-3. Choose **Create**, confirm with your face, fingerprint or screen lock, and copy the password. It's shown only once.
+1. In the web app's settings, find file apps, and add an app password for one app. Name it after the app, such as
+   "iPhone Owlfiles". Make it read-only if the app only reads.
+2. Confirm with your face, fingerprint or screen lock, and copy the password. It's shown only once.
 
 ## Connect
 

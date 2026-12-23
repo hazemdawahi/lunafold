@@ -1,36 +1,40 @@
 # Sessions
 
-Start a session, move it to another machine with a tap, and follow it from your phone.
+A session is one conversation with your agent. Change its machine or its agent at any time: your files and the whole
+conversation stay.
 
 ## Start a session
 
-On your phone, choose **New session**, then pick the project, agent, model and machine. Or start Claude Code in a
-terminal, in your linked folder. It takes the same arguments as `claude`:
+On your phone or any computer, choose **New session**. Pick the project, the agent, its model and the machine, then say
+what you want.
+
+Or start one in a terminal, in your linked folder. It takes the same arguments as `claude`:
 
 ```sh
 lunafold claude
 ```
 
-A terminal can also pick the machine for new sessions, by its name:
+A terminal can also pick the machine for new sessions, by its name: `lunafold use gpu-box`.
 
-```sh
-lunafold use build-box
-```
+## Change the machine
 
-## Move it with a tap
+Tap the machine at the top of the session, then the one you want, such as gpu-box.
 
-Tap the machine at the top of the session, then **Move to build-box**, or any other machine.
+![The list of machines on a phone: MacBook Air, My PC with an RTX 4090, and gpu-box with an H100, which is picked.](img/sessions.webp "A machine with a graphics card shows its name.")
 
-- Nothing moves by itself.
+- A session stays where you put it: nothing moves by itself.
 - A move waits for the agent's current step to end, then syncs and moves. You can also move right away.
-- To keep Claude working with your laptop closed, move the session to a server first, or start it there.
+- To keep your agent working with the laptop closed, move the session to a server first, or start it there.
 - If your laptop sleeps, a session on it waits. Your phone offers to continue it on a server, with one tap.
+
+## Change the agent
+
+Tap the agent at the top of the session, and pick another one. It gets the conversation and your files.
+[Agents](agents.md) says which ones work, and what goes along.
 
 ## Follow it from your phone
 
-Open the web app at your hub's address, and sign in with your face, fingerprint or screen lock.
-
-- [Your phone rings](setup.md#let-your-phone-ring) when a session needs you, and when a reply of more than 5 minutes
+- [Your phone rings](setup.md#let-your-phone-ring) when the agent needs you, and when a reply of more than 5 minutes
   ends. It also rings a minute after your computer falls asleep in the middle of a reply.
 - It stays silent if you answer within 6 seconds, or touched the session on a screen in the last 2 minutes. For a
   `claude` you typed in a terminal, it rings once nobody has used that computer for 2 minutes.
@@ -40,21 +44,17 @@ Open the web app at your hub's address, and sign in with your face, fingerprint 
   the two, confirm with your face, fingerprint or screen lock. After that they're one tap on every machine.
 - In the web app's settings, pick the mode new sessions start in, or turn those two off again.
 - A folder can hold commands of its own, such as hooks. The first session there lists them: tap **Trust with passkey**.
-- While the session is open in a terminal, type there: your phone can't send prompts until you close it.
+- When a tool wants a password or a token, your phone shows a field for it. Never type one into the conversation.
 
-## Projects and parallel sessions
+## Several sessions at once
 
 - Every git repository in your linked folder is a project, and so is every folder where a session ran.
 - A session started outside your folder asks once whether to add it.
-- A server gets only [the projects you use there](what-syncs.md), and Claude sets each one up.
 - Several sessions can work on one project together. Each extra one works in its own copy and git branch.
-- Lunafold runs the project's checks, shows you the changes, and merges after your OK.
-
-## Details
-
-Claude's question waits 1 hour for your answer. After that it's cancelled, and the session waits for your prompt. A
-reply on a server can run for 4 hours. Change both times in the web app's settings.
+- When the project's checks pass, Lunafold merges that work into your branch. One tap undoes it. The first merge waits
+  for your OK. So does a change to the tests, the checks or the build.
 
 ## Next
 
-- [Add your machines](machines.md): a server keeps working while your laptop sleeps.
+- [Jobs keep running](jobs.md): tests, renders and training outlast the agent.
+- [Add your machines](machines.md): another computer, or a server.

@@ -1,10 +1,11 @@
 # Try the early version
 
-Run Lunafold today from source, on one Mac and, if you want, one server. The other pages describe the public beta.
-Not here yet: projects, more machines, picking one per session, parallel sessions, ports, server secrets, stop and start.
+Run Lunafold today from source, on one Mac and, if you want, one server. The other pages describe it as it launches. Not
+here yet: Linux and Windows computers, more machines, picking one per session, other agents, and jobs that outlast
+Claude. Also ports, Stop and Start, own copies for parallel sessions, and projects that get ready by themselves.
 
 - **Your Mac:** macOS 13 or later, Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later, signed in.
-- **Cloudflare:** an account with R2 turned on, which can need a card. You also need your phone.
+- **Cloudflare:** an account with R2 turned on, which can need a card. R2 bills past 10 GB. You also need your phone.
 - **A server, if you want one:** Linux, Docker your SSH user can run (or `sudo` with no password), an Anthropic API key.
   No Claude plan, GPU, Auto mode or Bypass permissions there yet. It's untested with your build and on any real server.
 
@@ -20,10 +21,8 @@ cd ../setup && npm ci --ignore-scripts
 npm run build && npm run package-assets && cd ..
 ```
 
-Keep this folder: setup, repair and removal run from it. Choose now, because setup can't change these later: the folder
-to sync, and a server or none. Pick a folder such as `~/dev/my-app`, not your home folder or iCloud Drive. With a
-server, over SSH, replace `--machine none` with `--own-host user@host --image <ref>`. Without one, sessions pause while
-your Mac sleeps:
+Keep this folder: repair and removal run from it. Sync a folder such as `~/dev/my-app`, not your home folder or iCloud
+Drive. For a server, replace `--machine none` with `--own-host user@host --image <ref>`. You can't change either later:
 
 ```sh
 node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
@@ -40,7 +39,8 @@ node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app --machine none
 - By default (`lunafold mode auto`) a running session moves to your server when your Mac sleeps. An idle one stays.
 - Back at your Mac, tap **Switch to laptop** in the web app or run `lunafold bring-back <sessionId>`. Not in Cloud mode.
 - `lunafold mode laptop` keeps sessions on your Mac, `lunafold mode cloud` on your server. The web app can switch too.
-- A session unused for 14 days moves only while your Mac is online.
+- Your phone can't send prompts to a session that's open in a terminal. A question waits 1 hour for your answer.
+- What Claude runs in the background ends soon after its reply. A command with a log file and `&` at its end goes on.
 - On your server, ask Claude to install what the project needs, such as `node_modules/`. It can't install system packages.
 - Did an older build set up your server? Its next update loses files that aren't in the web app yet: look there first.
 - Commit on one machine at a time. Delete a folder only while no other machine changes files in it.

@@ -1,16 +1,14 @@
 # For coding agents
 
-Help a person use Lunafold: check their setup with commands that only read, promise nothing that isn't there yet, and
-never print a secret.
+Help a person use Lunafold: check their setup with commands that only read, promise nothing that this install can't do,
+and never print a secret.
 
-## What works today
+## Know what this install can do
 
-- Only [Try the early version](early-version.md) describes what runs today: one Mac and one optional server, built from
-  source. When you answer from another page, the README or the website, say it's planned.
-- `lunafold help` lists the commands this install has. A command that isn't there isn't out yet.
-- `npx lunafold` only prints a notice for now.
-- Today's default mode, Auto, moves a running session to the server when the Mac sleeps. That mode goes away: the
-  person will pick the machine, and nothing will move by itself.
+- `lunafold help` lists the commands it has. A command that isn't there isn't out yet: say so, and give the way that
+  works now.
+- [Try the early version](early-version.md) says what runs today, and what doesn't. Read it before you tell a person to
+  run anything.
 - Every page is also Markdown at its address plus `.md`, and the code is the last word.
 
 ## Run freely
@@ -25,7 +23,7 @@ These only read. Their output says `router` for the hub, `space` for a workspace
 - On a server: `docker exec lunafold-machine lunafold runner health`.
 
 Tell the person each failed check and its `fix`. `idle` doesn't prove that everything synced: ask them to check the
-file in the web app. Pass on today's rules, such as committing on one machine at a time.
+file in the web app. On the early version, pass on its rules, such as committing on one machine at a time.
 
 ## Ask first
 
@@ -38,18 +36,18 @@ the key.
 ## Never
 
 - Print a token, a key or a password, such as an API key, setup's links and codes, or a server's `machine.env`.
-- Edit `~/.lunafold`, Lunafold's hooks, or a server's `machine.env` and `compose.yaml` by hand.
-  `lunafold hooks install` puts the hooks back. Only `~/.lunafold/machine-setup.sh` is the person's to edit.
-- Promise a planned thing. Say it's planned, and give today's way.
+- Edit `~/.lunafold`, Lunafold's hooks, or a server's `machine.env` and `compose.yaml` by hand. `lunafold hooks install`
+  puts the hooks back. In `~/.lunafold`, only `machine-setup.sh` and the person's own agent files are theirs to edit.
+- Promise what this install doesn't have.
 
 ## A prompt to paste
 
 ```text
-Help me with Lunafold. Read https://lunafold-snowy.vercel.app/llms.txt first, then the pages that fit my question, as Markdown. Only the page "Try the early version" works today, on a Mac, built from source. The other pages describe what's planned, and "npx lunafold" sets nothing up yet. Tell me when something isn't there yet.
+Help me with Lunafold. Read https://lunafold-snowy.vercel.app/llms.txt first, then the pages that fit my question, as Markdown. Read the page "Try the early version" too: it says what runs today and what doesn't. Tell me when something isn't there yet.
 First run "lunafold doctor --json" and "lunafold status --json", tell me what they show, and ask me before you change anything. Never print a token, a key or a password, and never edit ~/.lunafold or Lunafold's hooks by hand.
 My question:
 ```
 
 ## Next
 
-- [Commands](cli.md): every command and what it does.
+- [Commands](cli.md): what each command does.
