@@ -167,7 +167,8 @@ export class Events {
   /** sessionEventRetentionDays after last activity, and sessionEventsMaxBytes per session (oldest first). */
   retain(s: SessionRec, at: number): boolean {
     let changed = false;
-    if (s.lastSeq > 0 && at - s.lastActivityAt > DEFAULTS.sessionEventRetentionDays * DAY_MS) {
+    // Once: every alarm asks for every session, and each yes writes a row.
+    if (s.eventBytes > 0 && at - s.lastActivityAt > DEFAULTS.sessionEventRetentionDays * DAY_MS) {
       this.db.run("DELETE FROM ev WHERE sid = ?", s.sessionId);
       s.oldestSeq = s.lastSeq + 1;
       s.eventBytes = 0;

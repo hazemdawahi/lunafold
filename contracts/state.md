@@ -453,14 +453,17 @@ never comes back in its place. A deleted path can be restored until the record o
   purge that comes while a run lists the bucket can wait for the next one.
 - **The list of deleted blobs** (D-352; what it is for: §2.2). A step writes what it deletes to the DO table `blob_gone`
   before the deletion leaves the router, and marks the row once the bucket has answered. A row holds the time of its
-  last deletion and the first 52 bits of each hash in 8 bytes. The steps of a run share a row; a full row (512 KiB) and
-  a step after a failed one start the next. Two blobs that share those 52 bits count as one: when one of them is stored
+  last deletion and the first 52 bits of each hash in 8 bytes. The steps of a run share a row, and so do the tries
+  after a failed one, each blob once; a full row (512 KiB) and a step within a minute after a failed one start the
+  next. Two blobs that share those 52 bits count as one: when one of them is stored
   again, both leave the list. A row goes with the hourly prune once it is older than `historyRetentionDays`, the setting
-  or its default, whichever is longer.
+  or its default, whichever is longer. A blob that the bucket keeps (an S3 API names it in an answer with status 200)
+  fails the step, but only once the other blobs of the step are deleted and counted (files-api.md §3.3).
 - A router that was updated from a version before D-351 keeps the grace of every upload for `blobRecheckAfterMs` after
   the update: a writer that met a young blob before it left no touch.
-- A maintenance run that fails (the bucket answers with an error, a platform limit is hit) is tried again after a wait
-  and not at the next alarm: 1 minute, doubled for each failure in a row, at most 1 hour (D-335). Until then no part
+- A maintenance run that fails (the bucket answers with an error, an S3 API gives no answer for `s3TimeoutMs`, a limit
+  of the platform is hit) is tried again after a wait and not at the next alarm: 1 minute, doubled for each failure in a
+  row, at most 1 hour (D-335). Until then no part
   of the maintenance runs (the hourly prune, GC, checkpoints). The parts that were done before the failure keep their
   next time, and a GC run goes on from its cursor. The wait holds also when it cannot be stored because the database
   is what fails (the Free plan's daily rows are used up, the database is full): the router keeps it in memory, and
@@ -471,9 +474,12 @@ never comes back in its place. A deleted path can be restored until the record o
   not run (the order is prune, GC, checkpoints): with a failing GC, unused blobs stay in the bucket (a purge's too)
   and no checkpoint is written.
 - GC and checkpoints wait for the bucket, and the platform runs one alarm at a time. So while they wait, the same
-  alarm looks every `maintenanceLookIntervalMs` for what else is due (a lease that ends, a ring) and does it.
+  alarm looks every `maintenanceLookIntervalMs` for what else is due (a lease that ends, a ring) and does it. The next
+  alarm is a minute away at most meanwhile, so an instance that ends in the middle goes on with the cleanup then.
 - No R2 bucket lock by age on prefix `blobs/`: it would refuse the deletion of a young blob that history released, and
   with it the whole run (D-351).
+- Over an S3 API a deletion is sent once: the client may not repeat one that failed by itself, because it can still land
+  after a later try worked, and take what a writer stored anew in between.
 
 ### 7.5 Checkpoints
 

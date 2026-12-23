@@ -15,7 +15,7 @@ import { Db } from "../src/control/db.ts";
 import { newSessionRec } from "../src/control/sessions/model.ts";
 import { DAY_MS, HOUR_MS, setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { blobKey, blobStore, setBlobStoreForTests, type StoredObject } from "../src/lib/store.ts";
+import { blobKey, blobStore, KeptObjects, setBlobStoreForTests, type StoredObject } from "../src/lib/store.ts";
 import { bootstrap, call, fails, key, ok, ORIGIN, sleep, type Deployment, type Json, type Who } from "./helpers/client.ts";
 
 // A test makes 500 to 1,000 commits: a quarter of a second, and much more on a busy computer.
@@ -54,6 +54,8 @@ let pageSize = 1000;
 let crowd: StoredObject[] = [];
 /** The bucket answers every delete with an error and deletes nothing. */
 let refuseDeletes = false;
+/** The bucket keeps this object when it is asked to delete it, and says so. */
+let keeps: string | null = null;
 
 /**
  * Stops the bucket's next `op`: a look or an upload before it answers, a delete before it deletes ("delete") or before
@@ -113,7 +115,8 @@ function useClockedBucket(): void {
     delete: async (keys) => {
       await stop("delete");
       if (refuseDeletes) throw new Error("the bucket answered 500");
-      await real.delete(keys);
+      await real.delete(keys.filter((x) => x !== keeps));
+      if (keys.includes(keeps!)) throw new KeptObjects("InternalError", [keeps!]);
       await stop("deleted");
     },
   });
@@ -370,6 +373,26 @@ describe("what GC takes", () => {
     expect(await (await env.BUCKET!.get(parts[0]!))!.text()).toContain(late.sha);
   });
 
+  it("counts what a deletion took when the bucket kept one piece of it, and takes that one with the next try", async () => {
+    clock.t += GRACE;
+    await gc(); // nothing else is left to take
+    const pieces = [await piece("goes with the first try"), await piece("kept once"), await piece("goes with the first try too")];
+    for (const p of pieces) await ok(upload(p), 201);
+    clock.t += GRACE;
+    const bytes = pieces.map((p) => p.bytes.byteLength);
+    await withApp((app) => app.db.setMeta("storage_bytes", bytes[0]! + bytes[1]! + bytes[2]!));
+    const counted = () => withApp((app) => app.storageBytes());
+    keeps = blobKey(pieces[1]!.sha);
+    await setMaint({ nextGc: clock.t });
+    await alarm();
+    expect([await stored(pieces[0]!), await stored(pieces[1]!), await stored(pieces[2]!)]).toEqual([false, true, false]);
+    expect([await counted(), (await maint()).gcRunning]).toEqual([bytes[1], true]);
+    keeps = null;
+    clock.t += 60_000;
+    await alarm();
+    expect([await stored(pieces[1]!), await counted()]).toEqual([false, 0]);
+  });
+
   it("the purge rule is unchanged: a purged piece goes at the next GC, touched or not, unless another file names it", async () => {
     const alone = await piece("purged alone");
     const both = await piece("purged here, kept there");
@@ -479,6 +502,20 @@ describe("when GC runs", () => {
     } while ((await maint()).gcRunning);
     [pageSize, crowd] = [1000, []];
     expect(steps).toBeGreaterThan(2);
+  });
+
+  it("an object that dies while its cleanup waits for the bucket has an alarm a minute later at most", async () => {
+    const listing = hold("deleted");
+    const p = await released("dies-in-the-middle.txt");
+    await setMaint({ nextGc: clock.t });
+    const run = alarm();
+    await listing.reached();
+    const stored = () => runInDurableObject(stub(), (_c: Control, state) => state.storage.getAlarm());
+    await expect.poll(stored, { timeout: 20_000 }).not.toBeNull();
+    expect((await stored())! - clock.t).toBeLessThanOrEqual(60_000);
+    listing.go();
+    await run;
+    expect(await check(p)).toEqual([p.sha]);
   });
 
   it("a hub that stays over its budget runs GC a few times a day, not every hour", async () => {
@@ -942,6 +979,31 @@ describe("a commit that names a piece GC took", () => {
     clock.t += GRACE + DAY_MS;
     await gc();
     expect(await read("late-failed.txt")).toBe("late-failed.txt");
+  });
+
+  it("a bucket that refuses for days: the list names a piece once or twice, not once for each try", async () => {
+    clock.t += 2 * HOUR_MS;
+    const p = await released("late-refused.txt");
+    refuseDeletes = true;
+    await setMaint({ nextGc: clock.t });
+    const listed = () => withApp((app) => app.db.one<{ n: number }>("SELECT sum(length(shas)) / 8 AS n FROM blob_gone")!.n);
+    const tries = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        await alarm();
+        clock.t = ((await maint()) as { retryAt?: number }).retryAt!;
+      }
+    };
+    await tries(3);
+    const before = await listed();
+    await tries(10); // the last ones come an hour apart
+    expect(await listed()).toBeLessThanOrEqual(before);
+    await evictDurableObject(stub()); // the next object knows of the failed try from the row alone
+    await tries(3);
+    expect(await listed()).toBeLessThanOrEqual(before);
+    refuseDeletes = false;
+    await alarm();
+    expect(await stored(p)).toBe(false);
+    expect((await ok(upload(p), 201)).existed).toBe(false);
   });
 
   it("a deletion that failed may still come after the next try has worked", async () => {

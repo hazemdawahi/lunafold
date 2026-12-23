@@ -1,11 +1,12 @@
 // modes.md §5.4, §5.5, §8 and stream.md §8.5/§10 under a fake clock: grant-ack timeout, lease expiry with the
 // continuation, machine start retries and the start timeout with FakeMachineProvider, the socket rate limit and event
 // retention. Alarms run through runDurableObjectAlarm; the router's clock is the test's.
-import { runDurableObjectAlarm } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { FakeMachineProvider, ProviderError } from "../../contracts/ts/src/machine-provider.ts";
+import type { App } from "../src/control/app.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
@@ -153,5 +154,10 @@ describe("event retention (stream.md §8.6)", () => {
     expect(e.details).toEqual({ oldestSeq: lastSeq + 1 });
     const newest = await ok(call("GET", `/v1/sessions/${sid}/events`, { token: dep.laptop.token }));
     expect(newest.events).toEqual([]);
+    // Once: with a lease an alarm comes every 10 seconds, and Cloudflare's Free plan ends at 100,000 rows written a day.
+    const updatedAt = () => runInDurableObject(stub(), (c) => (c as unknown as { app: App }).app.sessions.get(sid)!.updatedAt);
+    const then = await updatedAt();
+    await advance(10_000);
+    expect(await updatedAt()).toBe(then);
   });
 });

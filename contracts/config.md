@@ -500,6 +500,7 @@ the same on both plans.
 | storage | `gcStepBlobs` | 20000 | | L | B1 | blobs that one GC step decides about, with one reading of the index, the log and the session events (state.md §7.4) |
 | storage | `indexCheckpointIntervalHours` | 24 | | L | B1 | DR checkpoint to the bucket |
 | storage | `maintenanceLookIntervalMs` | 1000 | | L | B1 | while GC or a checkpoint waits for the bucket, its alarm looks this often for what else is due (state.md §7.4) |
+| storage | `s3TimeoutMs` | 120000 | | L | B1, B3 | one call of an S3 API, with its retries and its whole answer; then it failed. Not for the bytes of a blob, up or down (state.md §7.4) |
 | storage | `pathMaxBytes` | 1024 | | L | all | UTF-8 bytes of a relative path |
 | storage | `segmentMaxBytes` | 255 | | L | all | UTF-8 bytes of one name |
 | storage | `deviceNameMaxChars` | 32 | | L | all | conflict-copy names |

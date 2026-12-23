@@ -2,7 +2,7 @@
 import { DEFAULTS, type CommitRequest } from "../../../contracts/ts/src/index.ts";
 import { DAY_MS, HOUR_MS, now, utcDay } from "../lib/clock.ts";
 import { addHashes, BLOB_URI, CHUNK_SHA } from "../lib/json.ts";
-import { blobKey, type BlobStore, type StoredObject } from "../lib/store.ts";
+import { blobKey, KeptObjects, type BlobStore, type StoredObject } from "../lib/store.ts";
 import type { App } from "./app.ts";
 import { sessionExpiresAt } from "./auth.ts";
 import { idemPrune } from "./idem.ts";
@@ -70,6 +70,8 @@ interface Deletion {
   answered?: Promise<void>;
   /** Until this time the last deletion may still reach the bucket. */
   openUntil: number;
+  /** The last deletion failed, or another object of this hub sent it and its answer is not known. */
+  failed?: boolean;
 }
 
 /** The first 52 bits of a hash, which a number holds exactly. Two blobs that share them count as one (state.md §7.4). */
@@ -118,7 +120,9 @@ export class Maintenance {
     this.app.db.setMeta("maint", s);
   }
 
-  nextDeadline(at: number): number {
+  /** While a run is on it is that of a run that fails now: an object that dies in the middle leaves no other trace of it. */
+  nextDeadline(at: number, running = false): number {
+    if (running) return at + RETRY_FIRST_MS;
     const s = this.state(at);
     return Math.max(Math.min(s.nextPrune, s.gcRunning ? at + 1000 : Math.min(s.nextGc, s.nextCheckpoint)), s.retryAt ?? 0);
   }
@@ -331,7 +335,7 @@ export class Maintenance {
       const open = (r: { at: number; open: number }) => r.open === 1 && at - r.at < ALARM_MAX_MS + LATE_DELETION_MS;
       this.deletions = this.app.db
         .all<{ id: number; at: number; open: number; shas: ArrayBuffer }>("SELECT id, at, open, shas FROM blob_gone ORDER BY id")
-        .map((r) => ({ id: r.id, at: r.at, blobs: new Float64Array(r.shas), openUntil: open(r) ? at + LATE_DELETION_MS : 0 }));
+        .map((r) => ({ id: r.id, at: r.at, blobs: new Float64Array(r.shas), openUntil: open(r) ? at + LATE_DELETION_MS : 0, failed: r.open === 1 }));
     }
     return this.deletions;
   }
@@ -354,23 +358,34 @@ export class Maintenance {
     const at = now();
     const last = list.at(-1);
     // The steps of a run share a row: an object that starts reads every row, and a run in a large bucket has many steps.
-    const shared = last !== undefined && at - last.at < DEFAULTS.gcEarlyIntervalHours * HOUR_MS && last.openUntil <= at && last.blobs.length < ROW_BLOBS_MAX;
-    const blobs = Float64Array.from([...(shared ? last.blobs : []), ...doomed.map((o) => prefixOf(o.key.slice(BLOBS.length)))]).sort();
+    // So do the tries after a failed one, however late they come, each blob once: a bucket that refuses for weeks would else
+    // add its blobs to the list with every try, and an object holds the whole list.
+    const recent = last !== undefined && (last.failed === true || at - last.at < DEFAULTS.gcEarlyIntervalHours * HOUR_MS);
+    const shared = recent && last.openUntil <= at && last.blobs.length < ROW_BLOBS_MAX;
+    const blobs = Float64Array.from(new Set([...(shared ? last.blobs : []), ...doomed.map((o) => prefixOf(o.key.slice(BLOBS.length)))])).sort();
     const d: Deletion = { id: (last?.id ?? 0) + (shared ? 0 : 1), at, blobs, openUntil: at + LATE_DELETION_MS };
     app.db.run("INSERT INTO blob_gone (id, at, open, shas) VALUES (?, ?, 1, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at, open = 1, shas = excluded.shas", d.id, at, blobs.buffer);
     if (shared) list.pop();
     list.push(d);
     const send = async () => {
+      let failed: KeptObjects | null = null;
       for (let i = 0; i < doomed.length; i += PAGE) {
         const part = doomed.slice(i, i + PAGE);
-        await app.store().delete(part.map((o) => o.key));
-        app.blobsDeleted(part.reduce((n, o) => n + o.size, 0));
+        try {
+          await app.store().delete(part.map((o) => o.key));
+        } catch (err) {
+          if (!(err instanceof KeptObjects)) throw err;
+          failed = err; // the step fails for what the bucket kept, once the rest is gone and counted
+        }
+        const kept = new Set(failed?.keys);
+        app.blobsDeleted(part.reduce((n, o) => (kept.has(o.key) ? n : n + o.size), 0));
       }
+      if (failed !== null) throw failed;
     };
     const sent = send();
     d.answered = sent.then(
       () => void (d.openUntil = 0),
-      () => void (d.openUntil = now() + LATE_DELETION_MS),
+      () => void Object.assign(d, { openUntil: now() + LATE_DELETION_MS, failed: true }),
     );
     await sent;
     app.db.run("UPDATE blob_gone SET open = 0 WHERE id = ?", d.id);

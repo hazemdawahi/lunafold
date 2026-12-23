@@ -90,6 +90,7 @@ const (
 	GcStepBlobs                  = 20000
 	IndexCheckpointIntervalHours = 24
 	MaintenanceLookIntervalMs    = 1000
+	S3TimeoutMs                  = 120000
 	PathMaxBytes                 = 1024
 	SegmentMaxBytes              = 255
 	DeviceNameMaxChars           = 32
@@ -387,6 +388,7 @@ var Defaults = map[string]any{
 	"gcStepBlobs":                  int64(GcStepBlobs),
 	"indexCheckpointIntervalHours": int64(IndexCheckpointIntervalHours),
 	"maintenanceLookIntervalMs":    int64(MaintenanceLookIntervalMs),
+	"s3TimeoutMs":                  int64(S3TimeoutMs),
 	"pathMaxBytes":                 int64(PathMaxBytes),
 	"segmentMaxBytes":              int64(SegmentMaxBytes),
 	"deviceNameMaxChars":           int64(DeviceNameMaxChars),

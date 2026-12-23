@@ -1,6 +1,7 @@
 // Bucket access (state.md §2): R2 binding, or any S3 API through aws4fetch when LUNAFOLD_STORAGE=s3.
 import { AwsClient } from "aws4fetch";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
+import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import type { Env } from "../env.ts";
 import { sha256Hex } from "./crypto.ts";
 
@@ -19,10 +20,23 @@ export interface BlobStore {
   putBlob(sha256: string, bytes: Uint8Array): Promise<{ existed: boolean }>;
   put(key: string, body: string | Uint8Array): Promise<void>;
   list(prefix: string, cursor: string | null, limit: number): Promise<{ objects: StoredObject[]; cursor: string | null }>;
+  /** Throws `KeptObjects` when only some of them are gone. */
   delete(keys: string[]): Promise<void>;
 }
 
+/** A deletion that took all of its objects but these. */
+export class KeptObjects extends FilesError {
+  constructor(
+    code: string,
+    readonly keys: string[],
+  ) {
+    super("unavailable", `storage kept an object: ${code}`);
+  }
+}
+
 export const blobKey = (sha256: string) => `blobs/${sha256}`;
+
+const unescapeXml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 
 const digestMismatch = (sha256: string) => new FilesError("digest_mismatch", "the bytes do not hash to the blob name", { sha256 });
 
@@ -75,6 +89,16 @@ class R2Store implements BlobStore {
   }
 }
 
+/**
+ * The client sends a request that got a 5xx or a 429 again by itself, up to 10 times. A deletion (the one POST) goes once:
+ * one that failed may still land, and the hub waits for that only when it hears of it (state.md §7.4).
+ */
+class S3Client extends AwsClient {
+  override async fetch(...[url, init]: Parameters<AwsClient["fetch"]>): Promise<Response> {
+    return init?.method === "POST" ? fetch(await this.sign(url, init)) : super.fetch(url, init);
+  }
+}
+
 class S3Store implements BlobStore {
   private readonly client: AwsClient;
   private readonly base: string;
@@ -83,7 +107,7 @@ class S3Store implements BlobStore {
     if (!env.S3_ENDPOINT || !env.S3_BUCKET || !env.S3_ACCESS_KEY_ID || !env.S3_SECRET_ACCESS_KEY) {
       throw new FilesError("internal", "S3 storage is not configured");
     }
-    this.client = new AwsClient({
+    this.client = new S3Client({
       accessKeyId: env.S3_ACCESS_KEY_ID,
       secretAccessKey: env.S3_SECRET_ACCESS_KEY,
       service: "s3",
@@ -96,8 +120,25 @@ class S3Store implements BlobStore {
     return `${this.base}/${key.split("/").map(encodeURIComponent).join("/")}`;
   }
 
+  /**
+   * One call and its whole answer, for all that the cleanup waits for. A service that never answers would hold the alarm
+   * until the platform ends it after 15 minutes, and the object with every connection too (state.md §7.4).
+   */
+  private async ask(url: string, init: RequestInit): Promise<{ r: Response; text: string }> {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), DEFAULTS.s3TimeoutMs);
+    try {
+      const r = await this.client.fetch(url, { ...init, signal: stop.signal });
+      return { r, text: await r.text() };
+    } catch (err) {
+      throw stop.signal.aborted ? new FilesError("unavailable", "storage does not answer") : err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async head(key: string): Promise<StoredObject | null> {
-    const r = await this.client.fetch(this.url(key), { method: "HEAD" });
+    const { r } = await this.ask(this.url(key), { method: "HEAD" });
     if (r.status === 404) return null;
     if (!r.ok) throw new FilesError("unavailable", `storage answered ${r.status}`);
     const lm = r.headers.get("Last-Modified");
@@ -128,22 +169,21 @@ class S3Store implements BlobStore {
   }
 
   async put(key: string, body: string | Uint8Array): Promise<void> {
-    const r = await this.client.fetch(this.url(key), { method: "PUT", body });
+    const { r } = await this.ask(this.url(key), { method: "PUT", body });
     if (!r.ok) throw new FilesError("unavailable", `storage answered ${r.status}`);
   }
 
   async list(prefix: string, cursor: string | null, limit: number) {
     const q = new URLSearchParams({ "list-type": "2", prefix, "max-keys": String(limit) });
     if (cursor !== null) q.set("continuation-token", cursor);
-    const r = await this.client.fetch(`${this.base}?${q}`, { method: "GET" });
+    const { r, text: xml } = await this.ask(`${this.base}?${q}`, { method: "GET" });
     if (!r.ok) throw new FilesError("unavailable", `storage answered ${r.status}`);
-    const xml = await r.text();
     const objects: StoredObject[] = [];
     for (const m of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
       const body = m[1]!;
       const key = /<Key>([\s\S]*?)<\/Key>/.exec(body)?.[1] ?? "";
       objects.push({
-        key: key.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">"),
+        key: unescapeXml(key),
         size: Number(/<Size>(\d+)<\/Size>/.exec(body)?.[1] ?? 0),
         uploaded: Date.parse(/<LastModified>([^<]+)<\/LastModified>/.exec(body)?.[1] ?? ""),
       });
@@ -160,12 +200,15 @@ class S3Store implements BlobStore {
       const body = new TextEncoder().encode(`<Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Quiet>true</Quiet>${objects.join("")}</Delete>`);
       // S3 takes this request only with a checksum of its body.
       const md5 = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("MD5", body))));
-      const r = await this.client.fetch(`${this.base}?delete`, { method: "POST", body, headers: { "Content-Type": "application/xml", "Content-MD5": md5 } });
-      const answer = await r.text();
+      const { r, text: answer } = await this.ask(`${this.base}?delete`, { method: "POST", body, headers: { "Content-Type": "application/xml", "Content-MD5": md5 } });
       if (!r.ok) throw new FilesError("unavailable", `storage answered ${r.status}`);
       // It answers 200 also when it kept some of them, and names those. A key that is not there counts as deleted.
-      const kept = /<Error>[\s\S]*?<Code>([^<]*)<\/Code>/.exec(answer);
-      if (kept !== null) throw new FilesError("unavailable", `storage kept an object: ${kept[1]}`);
+      const errors = [...answer.matchAll(/<Error>[\s\S]*?<\/Error>/g)].map(([e]) => (tag: string) => unescapeXml(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(e)?.[1] ?? ""));
+      if (errors.length > 0) {
+        const kept = errors.map((e) => e("Key"));
+        // An error that names no object is about the whole request.
+        throw new KeptObjects(errors[0]!("Code"), kept.includes("") ? keys.slice(i) : [...kept, ...keys.slice(i + 1000)]);
+      }
     }
   }
 }

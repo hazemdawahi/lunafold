@@ -1830,41 +1830,43 @@ an Apple M4 Pro.
   table `blob_gone` before the deletion leaves the object, and marks the row once the bucket has answered. A commit with
   a put that names one of them is refused with `blob_missing`, before it is applied or held. A blob leaves the list when
   the bucket shows it after every deletion of it is over: then a writer stored it again. A deletion that failed counts
-  as open for 1 minute more. An instance that started since waits that minute only for a row without an answer that is
-  younger than 16 minutes (an alarm runs 15 at most), and not at all for an answered one; until then its blobs are gone
-  without a look. A row stays for `historyRetentionDays`, the longer of the setting and its default. A restore names
-  chunks that no writer checked, so the router looks at the bucket for the listed ones first, and a restore of a folder
-  leaves out a file whose chunk is gone. Devices keep to the check by themselves: the agent-state sync checks again like
-  the file sync (D-322), before each commit of a pass and before the events that name an image. In both the age of the
-  check counts also when nothing was missing. A device repairs a refused commit at once: the file sync in the same
-  round, the agent-state sync up to 3 times in the same flush. The file sync ends a commit at `commitContentMaxBytes`
-  (1 GiB) of file content. Why: a chunk is stored because its writer says so (state.md §2.2), and a writer can be wrong
-  without knowing it. A purge takes a blob between its check and its commit. A computer sleeps for days in the middle of
-  an upload. One upload serves two commits. A deletion lands late, or around a deploy. A clock is off. A purge lists a
-  version again whose chunk is gone. The router took such a commit, and no other device could read the file, for good
-  when the file never changed again. To look at every chunk of every commit would cost one R2 read each; the list costs
-  none. The code `blob_missing` was in the catalog, so a device from before this decision repairs a refused commit too.
-  The mark is there because the object sleeps after 10 seconds without work and wakes all day. Without it every wake
-  began the minute anew, and a device that needed a blob of the last run heard `503` for up to 15 minutes. And a
-  deletion that hung until the platform ended its alarm looked finished to the next instance, 15 minutes after its row.
-  The list can also be wrong the other way: after a roll back, a router from before the list stores a blob again and
-  takes it off no list. The undo of a deleted folder was then refused for up to 30 days though every byte was there, and
-  a web page cannot check chunks. The flush that hands a session to another device has no next pass, so a refused commit
-  there cost that device's last turn. Nothing of a commit is stored before all of its chunks are uploaded, and an upload
-  that no commit named stays 7 days: a commit of 1,000 large files that took longer than that never ended (older than
-  this decision). Cost: two written rows for each step that deletes, one for each row that a stored blob leaves, and one
-  more R2 read for a writer that meets a blob on the list. Such a writer waits up to a minute when the deletion failed,
-  or when the router restarted before the bucket answered. The list holds 52 bits of each hash in 8 bytes, of a purged
-  blob too, and an instance reads it once, when a writer first needs it: 0.04 ms for the 27,000 blobs of the heavy
-  user's 30 days, and 2 microseconds to look up a chunk. For that the steps of a run share a row (a row is full at
-  65,536 blobs, and a step after a failed one starts the next): with a row for each step of 1,000 blobs a hub of 100,000
-  blobs had 3,000 rows, and the times were 2 ms and 43 microseconds. Two blobs that share the 52 bits count as one: when
-  one is stored again, the other leaves the list too, and a late commit that names it would be taken. For the heavy
-  user's 27,000 listed blobs and as many new ones a month, such a pair comes about once in 6 million months by accident.
-  Large folders go up in more commits. What the list does not do: it does not catch a writer that comes after the row
-  went, so a device still checks again by itself (`blobRecheckAfterMs`); the blobs that an event or a prompt names are
-  not looked up; the agent-state sync does not end its commits by content; and the web page and WebDAV only show the
-  refusal as an error. Source: state.md §2.2, §4.2, §7.2, §7.3, §7.4; files-api.md §3.2, §5, §8.4; config.md §9;
+  as open for 1 minute more. Over an S3 API it is sent once: a repeat by the client itself could work, and the first
+  could still land after a writer stored the blob anew. An instance that started since waits that minute only for a row
+  without an answer that is younger than 16 minutes (an alarm runs 15 at most), and not at all for an answered one;
+  until then its blobs are gone without a look. A row stays for `historyRetentionDays`, the longer of the setting and
+  its default. A restore names chunks that no writer checked, so the router looks at the bucket for the listed ones
+  first, and a restore of a folder leaves out a file whose chunk is gone. Devices keep to the check by themselves: the
+  agent-state sync checks again like the file sync (D-322), before each commit of a pass and before the events that name
+  an image. In both the age of the check counts also when nothing was missing. A device repairs a refused commit at
+  once: the file sync in the same round, the agent-state sync up to 3 times in the same flush. The file sync ends a
+  commit at `commitContentMaxBytes` (1 GiB) of file content. Why: a chunk is stored because its writer says so (state.md
+  §2.2), and a writer can be wrong without knowing it. A purge takes a blob between its check and its commit. A computer
+  sleeps for days in the middle of an upload. One upload serves two commits. A deletion lands late, or around a deploy.
+  A clock is off. A purge lists a version again whose chunk is gone. The router took such a commit, and no other device
+  could read the file, for good when the file never changed again. To look at every chunk of every commit would cost one
+  R2 read each; the list costs none. The code `blob_missing` was in the catalog, so a device from before this decision
+  repairs a refused commit too. The mark is there because the object sleeps after 10 seconds without work and wakes all
+  day. Without it every wake began the minute anew, and a device that needed a blob of the last run heard `503` for up
+  to 15 minutes. And a deletion that hung until the platform ended its alarm looked finished to the next instance, 15
+  minutes after its row. The list can also be wrong the other way: after a roll back, a router from before the list
+  stores a blob again and takes it off no list. The undo of a deleted folder was then refused for up to 30 days though
+  every byte was there, and a web page cannot check chunks. The flush that hands a session to another device has no next
+  pass, so a refused commit there cost that device's last turn. Nothing of a commit is stored before all of its chunks
+  are uploaded, and an upload that no commit named stays 7 days: a commit of 1,000 large files that took longer than
+  that never ended (older than this decision). Cost: two written rows for each step that deletes, one for each row that
+  a stored blob leaves, and one more R2 read for a writer that meets a blob on the list. Such a writer waits up to a
+  minute when the deletion failed, or when the router restarted before the bucket answered. The list holds 52 bits of
+  each hash in 8 bytes, of a purged blob too, and an instance reads it once, when a writer first needs it: 0.04 ms for
+  the 27,000 blobs of the heavy user's 30 days, and 2 microseconds to look up a chunk. For that the steps of a run share
+  a row (a row is full at 65,536 blobs, and a step within a minute after a failed one starts the next; later tries of a
+  failed one share its row, each blob once): with a row for each step of 1,000 blobs a hub of 100,000 blobs had 3,000
+  rows, and the times were 2 ms and 43 microseconds. Two blobs that share the 52 bits count as one: when one is stored
+  again, the other leaves the list too, and a late commit that names it would be taken. For the heavy user's 27,000
+  listed blobs and as many new ones a month, such a pair comes about once in 6 million months by accident. Large folders
+  go up in more commits. What the list does not do: it does not catch a writer that comes after the row went, so a
+  device still checks again by itself (`blobRecheckAfterMs`); the blobs that an event or a prompt names are not looked
+  up; the agent-state sync does not end its commits by content; and the web page and WebDAV only show the refusal as an
+  error. Source: state.md §2.2, §4.2, §7.2, §7.3, §7.4; files-api.md §3.2, §5, §8.4; config.md §9;
   docs/research/cloudflare.md (output gates: a request leaves the object once the writes before it are stored; an alarm
   runs 15 minutes at most; an object without work hibernates after 10 seconds); router/src/control/maintenance.ts
   `sweep`, `gone`, `deletionList`; router/src/control/routes-files.ts `restore`; app/internal/sync/upload.go
@@ -1905,39 +1907,40 @@ an Apple M4 Pro.
   queue rows of before its start. No checkpoint is made while a run is on, and its end makes the next one due at once. A
   checkpoint turns the index into entries one directory at a time, and the state is saved before it, with the next try
   an hour away. While a step or a checkpoint waits for the bucket, its alarm looks every `maintenanceLookIntervalMs` for
-  what else is due. Over an S3 API a step deletes 1,000 blobs with one request (`DeleteObjects`), as R2's binding does.
-  **Deviation:** state.md §7.4 before this decision (a step was one page of 1,000 keys); D-335, its last sentence (one
-  step looked up every blob that a purge queued). Why: near the budget released blobs should go before the day is over.
-  But laptops are never refused, so a hub can stay over its budget for good, and what a step costs is its reading,
-  however few blobs it lists: 81,661 rows for a hub with 100,000 files, the heavy user's log and 50,000 stored session
-  events. With a run every hour a hub over its budget read 8.2 million rows a day in a test, and with a step for each
-  page the larger hub read 8.3 million in one run of 101 steps. Cloudflare's Free plan ends at 5 million a day. Now the
-  larger hub has 6 steps a run and 3 runs a day at its budget: GC reads 1.6 million rows a day, and the hub 2.2 million
-  in all. A hub of 5,000 files reads 0.8 million. The log of the heavy user's 30 days (up to 396 MB) does not fit into
-  the 128 MB of an object, and in any other order SQLite sorts it and counts each row twice. A purge of more than about
-  1,000 blobs needed more looks than the Free plan gives one call (1,000 subrequests): every run failed, and the purged
-  data stayed in the bucket. An early run also moves GC away from the time of the daily copy: a file with 500 versions
-  between the two left the newest copy with missing chunks for half of each day. And a run that ends with a copy must
-  not die in it. The copy held every entry at once, more than 96 MB of heap for 100,000 files, where an object has 128
-  MB for everything; and the state was saved only after it, so the next alarm repeated the last GC step and the copy.
-  Now the copy needs 56 MB (both measured in Node 22). The object holds more than the copy: the index that a device
-  read, up to 200,000 entries. And one name that is not Latin makes the text of its whole row twice as wide. With both,
-  a hub with 100,000 files, a month of history and 50,000 session events died in the copy at 128 MB. So the copy first
-  lets go of what the object holds and reads the rows as bytes: then that hub is like one that just woke, which is done
-  at 80 MB (measured in the local runtime). The platform runs one alarm at a time, and a step makes 25 to 41 calls of
-  the bucket, one after the other: with a bucket that took 40 s, a question rang 34 s after it came. And 20,000
-  deletions one by one, over an S3 API, can take the 15 minutes that an alarm may run, and are more requests than the
-  platform allows one call. Cost: a step stays long, 160 ms for a log of 98 MB, 520 ms for one of 396 MB, and about half
-  a second for the hub with 100,000 files and 50,000 events. That is more than the 10 ms of CPU of a Worker on the Free
-  plan; for a Durable Object Cloudflare documents 30 s and leaves open whether the Free plan has them
-  (docs/research/cloudflare.md). A purge that comes while a run lists the bucket can wait for the next run, a day later
-  at most. The rows of an index are still read at once, as bytes, so that the copy shows one commit: an index of well
-  over 100,000 files may not fit. One more index copy for each early run, so the newest 3 can lie hours apart instead of
-  days, and an older copy can still name a chunk that is gone. The rows, times and memory come from the local runtime
-  and from Node, not from a real Durable Object. Source: state.md §7.4, §7.5; config.md §9;
+  what else is due. Over an S3 API a step deletes 1,000 blobs with one request (`DeleteObjects`), as R2's binding does;
+  an answer that names blobs which it kept fails the step once the others are counted as gone, and no call of such an
+  API lasts longer than `s3TimeoutMs`. While a run is on, the next alarm is a minute away at most, so an instance that
+  ends in the middle goes on then. **Deviation:** state.md §7.4 before this decision (a step was one page of 1,000
+  keys); D-335, its last sentence (one step looked up every blob that a purge queued). Why: near the budget released
+  blobs should go before the day is over. But laptops are never refused, so a hub can stay over its budget for good, and
+  what a step costs is its reading, however few blobs it lists: 81,661 rows for a hub with 100,000 files, the heavy
+  user's log and 50,000 stored session events. With a run every hour a hub over its budget read 8.2 million rows a day
+  in a test, and with a step for each page the larger hub read 8.3 million in one run of 101 steps. Cloudflare's Free
+  plan ends at 5 million a day. Now the larger hub has 6 steps a run and 3 runs a day at its budget: GC reads 1.6
+  million rows a day, and the hub 2.2 million in all. A hub of 5,000 files reads 0.8 million. The log of the heavy
+  user's 30 days (up to 396 MB) does not fit into the 128 MB of an object, and in any other order SQLite sorts it and
+  counts each row twice. A purge of more than about 1,000 blobs needed more looks than the Free plan gives one call
+  (1,000 subrequests): every run failed, and the purged data stayed in the bucket. An early run also moves GC away from
+  the time of the daily copy: a file with 500 versions between the two left the newest copy with missing chunks for half
+  of each day. And a run that ends with a copy must not die in it. The copy held every entry at once, more than 96 MB of
+  heap for 100,000 files, where an object has 128 MB for everything; and the state was saved only after it, so the next
+  alarm repeated the last GC step and the copy. Now the copy needs 56 MB (both measured in Node 22). The object holds
+  more than the copy: the index that a device read, up to 200,000 entries. And one name that is not Latin makes the text
+  of its whole row twice as wide. With both, a hub with 100,000 files, a month of history and 50,000 session events died
+  in the copy at 128 MB. So the copy first lets go of what the object holds and reads the rows as bytes: then that hub
+  is like one that just woke, which is done at 80 MB (measured in the local runtime). The platform runs one alarm at a
+  time, and a step makes 25 to 41 calls of the bucket, one after the other: with a bucket that took 40 s, a question
+  rang 34 s after it came. And 20,000 deletions one by one, over an S3 API, can take the 15 minutes that an alarm may
+  run, and are more requests than the platform allows one call. Cost: a step stays long, 160 ms for a log of 98 MB, 520
+  ms for one of 396 MB, and about half a second for the hub with 100,000 files and 50,000 events. That is more than the
+  10 ms of CPU of a Worker on the Free plan; for a Durable Object Cloudflare documents 30 s and leaves open whether the
+  Free plan has them (docs/research/cloudflare.md). A purge that comes while a run lists the bucket can wait for the
+  next run, a day later at most. The rows of an index are still read at once, as bytes, so that the copy shows one
+  commit: an index of well over 100,000 files may not fit. One more index copy for each early run, so the newest 3 can
+  lie hours apart instead of days, and an older copy can still name a chunk that is gone. The rows, times and memory
+  come from the local runtime and from Node, not from a real Durable Object. Source: state.md §7.4, §7.5; config.md §9;
   router/src/control/maintenance.ts `gcStep`, `checkpoints`; router/src/control/files/log.ts `liveRefs`;
   router/src/control/files/tree.ts `all`; docs/research/cloudflare.md (rows read a day, subrequests, memory).
-
 ## 39. Claude's own sign-in on a server (2026-12-21)
 
 Inputs: the owner's rule that a server uses his own Claude plan through Claude Code's own sign-in, of which nothing

@@ -191,6 +191,7 @@ export const DEFAULTS = {
   gcStepBlobs: 20000,
   indexCheckpointIntervalHours: 24,
   maintenanceLookIntervalMs: 1000,
+  s3TimeoutMs: 120000,
   pathMaxBytes: 1024,
   segmentMaxBytes: 255,
   deviceNameMaxChars: 32,

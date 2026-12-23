@@ -760,8 +760,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       console.error("flush failed", err);
       this.resetCaches();
     }
-    const cleanup = this.cleaning ? null : this.maintenance.nextDeadline(at);
-    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), cleanup, this.notify.nextDeadline(), this.startKeys.nextDeadline()];
+    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline()];
     const times = deadlines.filter((t): t is number => t !== null);
     if (times.length === 0) return;
     const next = Math.max(Math.min(...times), at + 100);
