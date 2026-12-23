@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -260,23 +261,144 @@ func TestSetModeAgainOnANewAgent(t *testing.T) {
 	}
 }
 
-// lateRouter is slow with the record of Auto, as a busy computer can be.
-type lateRouter struct{ contract.RouterClient }
+// lateRouter is late with the messages that late picks: on a busy computer whoever sends one can wait for a processor.
+type lateRouter struct {
+	contract.RouterClient
+	late func(contract.Message) bool
+}
 
 func (r lateRouter) Call(ctx context.Context, msg contract.Message) (json.RawMessage, error) {
-	if m, ok := msg.(*contract.SessionEventsMsg); ok && strings.Contains(string(m.Events[0].Data), `"auto"`) {
+	if r.late(msg) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return r.RouterClient.Call(ctx, msg)
 }
 
-// An agent that goes to Auto by itself (a hook's answer can ask for it) is put back into the lease's mode, and the record
-// says so; going to a mode this device takes is the agent's right (an approved plan).
-func TestAnAgentThatGoesToAutoByItselfIsPutBack(t *testing.T) {
-	h := newHarness(t, func(d *Deps) {
-		d.Role = contract.DeviceMachine
-		d.Events = events.New(events.Config{Router: lateRouter{d.Router}, Leases: d.Leases, Clock: d.Clock})
+func lateWith(late func(contract.Message) bool) func(*Deps) {
+	return func(d *Deps) {
+		d.Events = events.New(events.Config{Router: lateRouter{d.Router, late}, Leases: d.Leases, Clock: d.Clock})
+	}
+}
+
+// recordOf picks the record of a change to mode.
+func recordOf(mode string) func(contract.Message) bool {
+	return func(msg contract.Message) bool {
+		m, ok := msg.(*contract.SessionEventsMsg)
+		return ok && strings.Contains(string(m.Events[0].Data), `"currentModeId":"`+mode+`"`)
+	}
+}
+
+// shows is the mode that the router shows after what this device sent: it takes it from the record of a change and from
+// the snapshot of a session.state, whichever comes last (router/src/control/sessions).
+func (h *harness) shows(sid string) (mode string) {
+	for _, msg := range h.r.Sent() {
+		switch m := msg.(type) {
+		case *contract.SessionStateMsg:
+			if m.SessionID == sid {
+				mode = cmp.Or(snapshotMode(*m), mode)
+			}
+		case *contract.SessionEventsMsg:
+			var d struct {
+				Update struct {
+					CurrentModeID string `json:"currentModeId"`
+				} `json:"update"`
+			}
+			if m.SessionID == sid && json.Unmarshal(m.Events[len(m.Events)-1].Data, &d) == nil {
+				mode = cmp.Or(d.Update.CurrentModeID, mode)
+			}
+		}
+	}
+	return mode
+}
+
+// until waits for what no message to the router tells.
+func (h *harness) until(what string, cond func() bool) {
+	h.t.Helper()
+	for deadline := time.Now().Add(waitMax); !cond(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			h.t.Fatalf("timed out waiting for %s; sent: %s", what, h.summary())
+		}
+	}
+}
+
+// knows waits until the engine heard that the agent of sid is in mode.
+func (h *harness) knows(sid, mode string) {
+	h.t.Helper()
+	s := h.e.session(sid)
+	h.until("the engine to hear of "+mode, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.modes.now == mode
 	})
+}
+
+// What the router shows is the mode the agent is in, also when the message that names the mode before is late: it shows no
+// session that asks while nothing is asked, and names no mode at the next grant that the owner has left.
+func TestTheRouterShowsTheModeTheAgentIsIn(t *testing.T) {
+	// The agent left the pick by itself during a reply, and he picks it again.
+	h, _, p := newPickHarness(t, contract.OwnerYesModes, lateWith(recordOf(contract.DefaultSessionMode)))
+	h.ready(sidA, 2, picked(bypassMode))
+	h.mustPrompt(sidA, 2, "prm_1", "wait")
+	p.agent(0).goTo(contract.DefaultSessionMode)
+	h.knows(sidA, contract.DefaultSessionMode)
+	if err := h.setMode("r1", sidA, 2, bypassMode); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor("both records", func([]contract.Message) bool { return len(h.modeEvents(sidA)) == 2 })
+	if got := h.shows(sidA); got != bypassMode {
+		t.Errorf("the agent is in Bypass permissions, the router shows %q; records %v", got, h.modeEvents(sidA))
+	}
+
+	// The agent left his Plan by itself and was put back, both while there was no connection.
+	h, _, p = newPickHarness(t, contract.OwnerYesModes)
+	h.ready(sidA, 2, picked(bypassMode), inMode(planMode))
+	h.mustPrompt(sidA, 2, "prm_1", "wait")
+	calls := []string{"0:resume " + bypassMode, "0:mode " + planMode, "0:prompt wait"}
+	h.wantCalls(p, calls...)
+	h.r.SetState(contract.ConnConnecting)
+	p.agent(0).goTo(bypassMode)
+	h.wantCalls(p, append(calls, "0:mode "+planMode)...)
+	h.knows(sidA, planMode)
+	h.r.SetState(contract.ConnReady)
+	h.waitFor("both records", func([]contract.Message) bool { return len(h.modeEvents(sidA)) == 2 })
+	if got := h.shows(sidA); got != planMode {
+		t.Errorf("the agent is in Plan, the router shows %q; records %v", got, h.modeEvents(sidA))
+	}
+
+	// The session.state that says that the reply runs is late, and names the mode the agent has left since.
+	var replies atomic.Bool
+	h, _, p = newPickHarness(t, contract.OwnerYesModes, lateWith(func(msg contract.Message) bool {
+		m, ok := msg.(*contract.SessionStateMsg)
+		return ok && m.State == contract.HolderRunning && replies.CompareAndSwap(false, true)
+	}))
+	h.ready(sidA, 1, inMode(contract.DefaultSessionMode))
+	h.mustPrompt(sidA, 1, "prm_1", "wait")
+	h.until("the state to be made, and on its way", replies.Load)
+	p.agent(0).goTo(contract.AcceptEditsMode)
+	h.waitFor("the record and the state", func([]contract.Message) bool {
+		st := h.states(sidA)
+		return len(h.modeEvents(sidA)) == 1 && len(st) > 0 && st[len(st)-1].State == contract.HolderRunning
+	})
+	h.waitFor("the mode the agent is in; the router shows "+h.shows(sidA), func([]contract.Message) bool { return h.shows(sidA) == contract.AcceptEditsMode })
+}
+
+// The router names the mode in which the agent asks first when the transcript may say another: his pick in the middle of the
+// reply that was cut, or a session that a machine ran, whose programs could write into it (auth.md §4.4). The device sets
+// it before the reply goes on.
+func TestTheModeThatAGrantNamesComesBeforeTheReply(t *testing.T) {
+	for _, mode := range contract.AskFirstAgentModes {
+		h, _, p := newPickHarness(t, nil)
+		p.resumeIn = contract.AcceptEditsMode
+		h.grant(sidA, 3, cutReply, inMode(mode), func(m *contract.LeaseGrantedMsg) { m.Session.WantedAgentModeID = mode })
+		h.advanceUntil("the reply to go on", 500*time.Millisecond, 10*time.Second, func() bool { return len(p.got()) > 2 })
+		h.wantCalls(p, "0:resume ", "0:mode "+mode, "0:prompt Continue.")
+	}
+}
+
+// An agent that goes to Auto by itself (a hook's answer can ask for it) is put back into the lease's mode, and the record
+// says so, however late that of Auto is; going to a mode this device takes is the agent's right (an approved plan).
+func TestAnAgentThatGoesToAutoByItselfIsPutBack(t *testing.T) {
+	h := newHarness(t, func(d *Deps) { d.Role = contract.DeviceMachine }, lateWith(recordOf(autoMode)))
 	var agent atomic.Pointer[scripted]
 	asked := modeAgents(h, func(sc *scripted, _ int, _ string) { agent.Store(sc) })
 	h.ready(sidA, 1)

@@ -601,32 +601,39 @@ func (e *Engine) spaces() []contract.LocalSpace {
 	return e.d.Spaces()
 }
 
-// sendState sends session.state with the snapshot (last value wins).
+// sendState sends session.state with the snapshot (last value wins), and once more when the agent's mode changed while it
+// was on its way: the router takes the mode from the record of a change (update) and from this message, whichever comes
+// last, so one that the record overtook would show the mode before until the reply ends.
 func (s *session) sendState() {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
-	s.mu.Lock()
-	if s.phase != phaseReady && s.phase != phaseAcquiring {
+	for again := true; again; {
+		s.mu.Lock()
+		if s.phase != phaseReady && s.phase != phaseAcquiring {
+			s.mu.Unlock()
+			return
+		}
+		msg := contract.SessionStateMsg{SessionID: s.id, Epoch: s.epoch, State: s.state}
+		if s.turn != nil {
+			id := s.turn.id
+			msg.TurnID = &id
+		}
+		snap := s.snapshot
+		msg.Snapshot = &snap
+		changes := s.modes.updates
 		s.mu.Unlock()
-		return
+		ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
+		err := s.e.d.Events.State(ctx, msg)
+		cancel()
+		if err != nil {
+			s.e.log.Info("session.state not sent", "sessionId", s.id, "code", string(contract.CodeOf(err)))
+			return
+		}
+		s.mu.Lock()
+		s.stateSent = true
+		again = s.modes.updates != changes
+		s.mu.Unlock()
 	}
-	msg := contract.SessionStateMsg{SessionID: s.id, Epoch: s.epoch, State: s.state}
-	if s.turn != nil {
-		id := s.turn.id
-		msg.TurnID = &id
-	}
-	snap := s.snapshot
-	msg.Snapshot = &snap
-	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
-	defer cancel()
-	if err := s.e.d.Events.State(ctx, msg); err != nil {
-		s.e.log.Info("session.state not sent", "sessionId", s.id, "code", string(contract.CodeOf(err)))
-		return
-	}
-	s.mu.Lock()
-	s.stateSent = true
-	s.mu.Unlock()
 }
 
 func (s *session) setState(st contract.HolderState) {

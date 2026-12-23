@@ -202,7 +202,9 @@ goes idle with no adapter.
   to one the device does not take, or that left the owner's Plan for his pick with no answer of his (modes.md §6.1), is
   put back, or stopped with its reply. A runner starts one agent at a time for a session: a mode change that finds an
   agent starting waits for it. A question that a resumed agent asks during the start waits for the start's end; only the
-  owner answers it.
+  owner answers it. A mode in which the agent asks first counts as picked under this lease when the grant names it
+  (`wantedAgentModeId`, or `plan` beside a `pickedModeId`: stream.md §5), whatever the transcript says; for a `plan` that
+  the device does not take it is `default`.
 - `_meta` (D-347): `{claudeCode: {options: {allowDangerouslySkipPermissions: false, settings: {disableAutoMode:
   "disable", permissions: {disableBypassPermissionsMode: "disable"}}}}}`. The adapter hands `settings` to Claude Code
   as its own settings, above a project's, and offers no Bypass permissions. So Claude Code never runs in Auto or Bypass

@@ -724,6 +724,13 @@ func TestPlanKeepsThePick(t *testing.T) {
 	}
 	h.wantStays(sidA)
 	h.wantCalls(p, "0:resume "+bypassMode, "0:mode "+bypassMode)
+	// A session that comes there in his Plan goes on in the mode that asks: not in the pick, nor in what a transcript says.
+	for _, transcript := range []string{bypassMode, contract.AcceptEditsMode} {
+		h, _, p = newPickHarness(t, contract.OwnerYesModes, func(d *Deps) { d.RemoteModes = modesOf("default", "acceptEdits") })
+		p.resumeIn = transcript
+		h.ready(sidA, 2, picked(bypassMode), inMode(planMode))
+		h.wantCalls(p, "0:resume "+bypassMode, "0:mode "+contract.DefaultSessionMode)
+	}
 }
 
 // A session in which no prompt ran has no transcript that another agent could resume: it keeps its agent, its first

@@ -33,7 +33,7 @@ import { asksFirst, checksYes, needsYes, noteYesAnswer, yesCovers } from "../own
 import { FolderTrustRecords } from "../trust.ts";
 import type { Warnings } from "../warnings.ts";
 import { Events } from "./events.ts";
-import { detailOf, leaseView, SessionStore, stripQueue, summaryOf, type SessionRec } from "./model.ts";
+import { detailOf, leaseView, reportMode, SessionStore, stripQueue, summaryOf, type SessionRec } from "./model.ts";
 
 export interface SessionsHost {
   readonly db: Db;
@@ -571,7 +571,7 @@ export class Sessions {
         if (typeof u["title"] === "string") s.agentTitle = u["title"].slice(0, 200);
         break;
       case "current_mode_update":
-        if (typeof u["currentModeId"] === "string") s.agentModeId = u["currentModeId"];
+        reportMode(s, u["currentModeId"]);
         break;
       case "usage_update": {
         const cost = u["cost"] as { amount?: unknown } | null | undefined;
@@ -616,12 +616,14 @@ export class Sessions {
    * machine goes to no laptop: the machine's programs could write into the conversation that the laptop goes on with
    * (D-374). And a laptop goes on in a mode that approves by itself only when the session left a laptop in that mode, a
    * request for it passed what a laptop asks, or the yes stands (D-378). Else the session goes on in the mode that asks,
-   * which the grant names (`session.wantedAgentModeId`).
+   * or stays in Plan, and the grant names that (`session.wantedAgentModeId`), also when the router knows the session in
+   * it already: the agent would go on in the mode of the transcript, which the machine's programs could write into too.
    */
   private carryModes(s: SessionRec, device: StoredDevice, prevKind: "laptop" | "machine" | null, at: number): void {
     const ask = () => {
+      const now = s.agentModeWish?.agentModeId ?? s.agentModeId ?? DEFAULT_SESSION_MODE;
       s.pickedModeId = null;
-      s.agentModeWish = { agentModeId: DEFAULT_SESSION_MODE, at, epoch: null, state: "waiting", laptopOk: true };
+      s.agentModeWish = { agentModeId: asksFirst(now) ? now : DEFAULT_SESSION_MODE, at, epoch: null, state: "waiting", laptopOk: true };
     };
     const back = device.kind === "laptop" && prevKind === "machine";
     if (device.kind === "machine" && prevKind === "laptop") s.laptopModeId = s.agentModeId;
@@ -630,9 +632,12 @@ export class Sessions {
       else if (device.kind === "laptop") s.pickedOn = "laptop";
     }
     if (!back) return;
-    const w = s.agentModeWish ?? null;
-    const mode = w?.laptopOk === true ? w.agentModeId : s.agentModeId;
-    if (!asksFirst(mode) && mode !== (s.laptopModeId ?? null) && !yesCovers(this.host, s.agent)) ask();
+    const w = s.agentModeWish?.laptopOk === true ? s.agentModeWish : null;
+    const mode = w === null ? s.agentModeId : w.agentModeId;
+    if (mode !== null && asksFirst(mode)) {
+      // The laptop sets it with this grant, so it needs no `session.set_mode` there; the first reply in it ends the wish.
+      if (w === null) s.agentModeWish = { agentModeId: mode, at, epoch: s.epoch, state: "applied", laptopOk: true };
+    } else if (mode !== (s.laptopModeId ?? null) && !yesCovers(this.host, s.agent)) ask();
   }
 
   grant(s: SessionRec, device: StoredDevice, reason: GrantReason, at: number, opts: { kind?: RunnerKind; activeInstance?: string | null } = {}): void {

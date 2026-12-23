@@ -454,12 +454,15 @@ mode never carries over from one agent to another.
   another device registered, is refused (stream.md §5).
 - **Plan ends no pick** (D-376), whoever goes there: the agent by itself, or the owner in a session that is in its picked
   mode. The agent stays open for the pick, and its plan-exit question offers the way back into it. Out of a Plan that the
-  owner picked only his answer or his next pick leads: an agent that goes to the picked mode by itself is put back.
+  owner picked only his answer or his next pick leads: an agent that goes to the picked mode by itself is put back. The
+  router does not take such a report for the session's mode, so when the device goes away before it put the agent back
+  the next grant names `plan`. His answer is an `allow_` option of a question whose tool call has the kind
+  `switch_mode`. A device whose own list leaves `plan` out goes on with such a session in `default`, not in the pick.
 - **Where a pick goes along** (D-374). The router keeps the kind of device that a pick was made for. After the cloud
   machine ran the session, a laptop gets a pick that was made for the machine only once the owner moved the session there
   himself (`POST /v1/sessions/{id}/bring-back`, or laptop mode): the machine's programs could write into the conversation
-  that the laptop goes on with. Else the grant names no pick, and `default` as the wish. So a laptop that goes on by
-  itself with the reply of a machine that went away asks.
+  that the laptop goes on with. Else the grant names no pick, and `default` as the wish, or `plan` for a session in
+  Plan, which asks first too. So a laptop that goes on by itself with the reply of a machine that went away asks.
 - **What a session shows** while no device runs it: one of these modes only as the owner's pick, and only where that goes
   along. Without one, as after a terminal that had the session in such a mode closed, `agentModeId` is for viewers the
   mode in which the next reply from the web runs: `default`, or on the cloud machine `acceptEdits` (agents.md §2.4).
@@ -491,7 +494,7 @@ mode never carries over from one agent to another.
   last, never Bypass permissions, and never Auto mode on the word of a transcript, which the router can write.
 - **Older parts.** The router gives these modes only to a device that announces the capability `owner_yes` (stream.md
   §5): it refuses a pick for another one (`device_outdated`, files-api.md §10.3, §10.9) and grants it such a session
-  with no pick and `default` as the wish. A laptop that does not know `owner` takes only the modes of its own list, by
+  with no pick and that same wish. A laptop that does not know `owner` takes only the modes of its own list, by
   default neither of these; a machine of version 0.1.3 or older takes any mode that the router names, so it must be
   updated. A router that does not know them
   sends no `owner`, so a device takes neither. A page that does not know them offers the other three.

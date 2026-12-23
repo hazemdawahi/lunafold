@@ -427,6 +427,7 @@ function setAgentMode(req: Req) {
   s.agentModeWish = { agentModeId: mode, at: req.at, epoch: null, state: "waiting", laptopOk };
   // D-376: Plan ends no pick, whoever goes there: its question then offers the way back into the picked mode.
   s.pickedModeId = needsYes(mode) ? mode : mode === "plan" && s.pickedModeId === s.agentModeId ? s.pickedModeId : null;
+  s.planned = mode === "plan" && s.pickedModeId !== null; // until he leads out of it: his answer (answerPermission) or his next pick
   if (needsYes(mode)) s.pickedOn = runner.kind;
   if (laptopOk && !asksFirst(mode)) s.laptopModeId = mode;
   ss.touch(s, req.at);
@@ -458,6 +459,7 @@ function answerPermission(req: Req) {
   const holder = s.lease === null ? null : req.app.devices.get(s.lease.holderDeviceId);
   if (option.kind.startsWith("allow_") && holder?.kind === "laptop" && !yesCovers(req.app, s.agent)) requireStepUp(req, DEFAULTS.stepUpApproveMaxAgeMs);
   const outcome = { outcome: "selected", optionId: option.optionId };
+  if (pending.toolCall?.kind === "switch_mode" && option.kind.startsWith("allow_")) s.planned = false; // his yes to the plan
   const p = req.principal!;
   ss.emit(s, "permission.resolved", `perm:${id}:resolved`, { requestId: id, outcome, by: "viewer", principal: { kind: p.kind, id: p.id } }, req.at);
   if (s.lease !== null) ss.push(s.lease.holderDeviceId, { type: "session.permission_response", sessionId: s.sessionId, epoch: s.lease.epoch, requestId: id, outcome });

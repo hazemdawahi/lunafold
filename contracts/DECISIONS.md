@@ -2339,15 +2339,16 @@ included.
   question stays as D-342 left it, also once the yes stands: "Yes", "Yes, and accept edits", "No". Only in a session the
   owner picked for one of the modes does the agent's own option back into it stay, also when he put the session into Plan
   himself: a plan for one task, then on as before, with no other agent and no cut reply. Out of his Plan only his answer
-  or his next pick leads, never the agent's own word. The agent gets an answer that the device built from the option it
-  checked, and only one that the question offered: two JSON readers can take different values from one text. Why: a tap
-  on a plan is about the plan, and the picker is one tap away. A terminal that takes a session ends its pick. When
-  Lunafold starts Claude again in a wrapped terminal it names the mode, the one that this device's own hooks saw there
-  last: without one Claude resumes in the mode of the transcript's last prompt, and the router can write the
-  transcript. It never starts one in Bypass permissions. Cost: approving a plan and going to Bypass for the first time
-  are two taps; a terminal that comes back after the daemon started again, or from Bypass permissions, is in the mode
-  that asks until shift+tab. Source: sessions.md (permission mode on resume); hooks.md (`permission_mode`); agents.md
-  §2.4; adapter `permissions/options/tools.js`.
+  or his next pick leads, never the agent's own word: the device puts the agent back, and the router keeps Plan for the
+  next grant. On a laptop whose own list leaves Plan out such a session goes on in the mode that asks. The agent gets an
+  answer that the device built from the option it checked, and only one that the question offered: two JSON readers can
+  take different values from one text. Why: a tap on a plan is about the plan, and the picker is one tap away. A
+  terminal that takes a session ends its pick. When Lunafold starts Claude again in a wrapped terminal it names the
+  mode, the one that this device's own hooks saw there last: without one Claude resumes in the mode of the transcript's
+  last prompt, and the router can write the transcript. It never starts one in Bypass permissions. Cost: approving a
+  plan and going to Bypass for the first time are two taps; a terminal that comes back after the daemon started again,
+  or from Bypass permissions, is in the mode that asks until shift+tab. Source: sessions.md (permission mode on resume);
+  hooks.md (`permission_mode`); agents.md §2.4; adapter `permissions/options/tools.js`.
 - **D-377 The owner's default for new sessions only fills in the form.** The setting `newSessionModes` names a mode by
   agent; the page starts New session on it in every browser and sends the mode by name. The router never fills it in
   for a request that names none, which stays `default` (D-341), so an old page or a script never starts Bypass by
@@ -2364,11 +2365,13 @@ included.
   nothing asks has allowed the smaller thing, and a session that starts in Accept edits on a laptop is the same standing
   allow as a change to it; D-143 named that gap, and the way around by a server: a session that replied in such a mode
   there goes on on a laptop in the mode that asks, unless it left a laptop in the mode, a request for it passed the
-  laptop's check, or the yes stands. When the yes ends, so does what only the yes let through and still waits. Folder
-  trust, prompts that change plugins or Claude's settings, settings, deletes, protected files and passkeys keep their
-  step-up. The laptop takes the router's word for these two, as before. Cost: an older page gets `403 step_up_required`
-  on such a create, which it answers with the passkey; without the yes, a session that a server runs in Accept edits
-  asks once it is on the laptop. Source: auth.md §4.4; files-api.md §10.3, §10.8, §10.9.
+  laptop's check, or the yes stands. The grant names that mode, also when the router knows the session in it already:
+  Claude resumes in the mode of the transcript's last prompt, and the server's programs could write that. When the yes
+  ends, so does what only the yes let through and still waits. Folder trust, prompts that change plugins or Claude's
+  settings, settings, deletes, protected files and passkeys keep their step-up. The laptop takes the router's word for
+  these two, as before. Cost: an older page gets `403 step_up_required` on such a create, which it answers with the
+  passkey; without the yes, a session that a server runs in Accept edits asks once it is on the laptop. Source: auth.md
+  §4.4; adapter `session-mode.js`; files-api.md §10.3, §10.8, §10.9.
 - **D-379 What older parts do, and what this does not stop.** Every field is optional: an older router sends no `owner`
   and so opens nothing, and an older page offers three modes. An older laptop takes only what its own list names, by
   default neither mode. A machine of version 0.1.3 or older takes any mode that the router names, with no check, so the

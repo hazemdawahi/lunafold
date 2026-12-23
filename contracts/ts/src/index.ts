@@ -1808,7 +1808,7 @@ export interface SessionSummary {
   switchAtTurnEnd?: boolean;
   /** True when `POST /v1/sessions/{id}/agent-mode` would be taken now (files-api.md §10.9, D-143); absent means false. */
   canSetAgentMode?: boolean;
-  /** The mode the owner picked that no agent runs in yet: it goes to the session's next runner before the prompt (D-143); absent means none. */
+  /** The mode the owner picked that no agent runs in yet: it goes to the session's next runner before the prompt (D-143); in `lease.granted` also when `agentModeId` names it (stream.md §7.1); absent means none. */
   wantedAgentModeId?: string;
   /** Only with `awaiting_permission`: the answer can be given only in the session's terminal (push.md §4). */
   terminalAsk?: TerminalAsk;

@@ -187,6 +187,15 @@ async function inBypass(): Promise<string> {
   return sid;
 }
 
+/** The laptop's agent asks the question of its plan, the owner takes one of the options, and the agent says it is in `mode`. */
+async function answersPlan(sid: string, epoch: number, optionId: string, mode: string): Promise<void> {
+  const requestId = `plan${++n}`;
+  const options = [["exit-plan-bypass", "allow_always"], ["exit-plan-default", "allow_once"], ["reject", "reject_once"]].map(([id, kind]) => ({ optionId: id, name: id, kind }));
+  await record(laptop, sid, epoch, `perm:${requestId}`, "permission.requested", { requestId, toolCall: { toolCallId: requestId, title: "Ready to code?", kind: "switch_mode" }, options });
+  await ok(call("POST", `/v1/sessions/${sid}/permissions/${requestId}`, { cookie: phone.cookie }, { outcome: { outcome: "selected", optionId } }));
+  await inMode(laptop, sid, epoch, mode);
+}
+
 /**
  * No grant names a pick for the session any more, not even once its device says that it is in the mode again. While the
  * device runs it the session shows that mode; at rest it shows the one that asks, in which its next reply starts.
@@ -484,16 +493,41 @@ describe("the owner's pick (modes.md §6.1)", () => {
     await ok(setMode(sid, "plan"), 202);
     expect(await round(sid)).toEqual([BYPASS, "plan"]);
     expect((await session(sid)).agentModeId).toBe("plan");
-    expect(await round(sid, laptop, (epoch) => inMode(laptop, sid, epoch, BYPASS)), "his yes to the plan, and back").toEqual([BYPASS, undefined]);
+    expect(await round(sid, laptop, (epoch) => answersPlan(sid, epoch, "exit-plan-bypass", BYPASS)), "his yes to the plan, and back").toEqual([BYPASS, undefined]);
     expect((await session(sid)).agentModeId).toBe(BYPASS);
     await ok(setMode(sid, "plan"), 202);
-    expect(await round(sid, laptop, (epoch) => inMode(laptop, sid, epoch, "default")), "a yes to the plan alone").toEqual([BYPASS, "plan"]);
+    expect(await round(sid, laptop, (epoch) => answersPlan(sid, epoch, "exit-plan-default", "default")), "a yes to the plan alone").toEqual([BYPASS, "plan"]);
     await noPick(sid);
 
     const early = await register(laptop); // no agent ran in the picked mode yet: Plan takes the place of the pick
     await ok(setMode(early, BYPASS), 202);
     await ok(setMode(early, "plan"), 202);
     expect(await round(early)).toEqual([undefined, "plan"]);
+  });
+
+  it("stays under the owner's own Plan, whatever the agent says, until his answer or his next pick leads out of it", async () => {
+    const sid = await inBypass();
+    // The agent goes to the picked mode by its own word, and its device goes away before it put the agent back.
+    const strays = async (epoch: number) => {
+      await inMode(laptop, sid, epoch, BYPASS);
+      await report(laptop, sid, epoch, "running", { agentModes: { currentModeId: BYPASS, availableModes: [{ id: "plan", name: "Plan" }, { id: BYPASS, name: "Bypass" }] } });
+    };
+    const granted = async (during?: (epoch: number) => Promise<void>) => {
+      const { epoch, granted, picked } = await reply(sid, laptop, during);
+      await release(laptop, sid, epoch);
+      return [picked, granted.wantedAgentModeId ?? granted.agentModeId];
+    };
+    await ok(setMode(sid, "plan"), 202);
+    expect(await granted(strays), "in the reply after his pick").toEqual([BYPASS, "plan"]);
+    expect(await granted(strays), "and in the next one").toEqual([BYPASS, "plan"]);
+    expect(await granted((epoch) => answersPlan(sid, epoch, "reject", BYPASS)), "his no to the plan").toEqual([BYPASS, "plan"]);
+    expect(await granted((epoch) => answersPlan(sid, epoch, "exit-plan-bypass", BYPASS)), "his yes").toEqual([BYPASS, "plan"]);
+    expect(await granted()).toEqual([BYPASS, BYPASS]);
+    await ok(setMode(sid, "plan"), 202);
+    expect(await granted(strays)).toEqual([BYPASS, "plan"]);
+    await ok(setMode(sid, BYPASS), 202);
+    expect(await granted(strays), "his next pick").toEqual([BYPASS, BYPASS]);
+    expect(await granted()).toEqual([BYPASS, BYPASS]);
   });
 
   it("never comes from what a device registers or reports", async () => {
@@ -598,9 +632,19 @@ describe("the owner's pick (modes.md §6.1)", () => {
     expect(await round(all)).toEqual([BYPASS, undefined]);
 
     // The machine goes away by itself, and the laptop would go on: they show the mode that asks, and go on in it.
-    const [rest, asked] = [await made(), await made()];
+    const [rest, asked, planned] = [await made(), await made(), await made()];
+    await runIn("cloud");
+    await ok(setMode(planned, "plan"), 202);
+    expect(await round(planned, machine)).toEqual([BYPASS, "plan"]);
+    await runIn("auto");
     await acked(machine, { type: "presence.sleeping", reason: "shutdown" });
     for (const sid of [rest, asked]) expect(await session(sid)).toMatchObject({ agentModeId: "default" });
+    // The pick stays behind, his own Plan over it does not: the session shows it, and goes on in it. The grant names it as
+    // the wish: the laptop would go on in the mode of the transcript else.
+    expect(await session(planned)).toMatchObject({ agentModeId: "plan" });
+    const { granted, ...there } = await reply(planned);
+    expect([there.picked, granted.wantedAgentModeId, (await session(planned)).agentModeId]).toEqual([undefined, "plan", "plan"]);
+    await release(laptop, planned, there.epoch);
     expect(await round(rest)).toEqual([undefined, "default"]);
     await noPick(rest);
     await ok(setMode(asked, BYPASS), 202); // one tap, and it is a pick for the laptop
@@ -685,6 +729,25 @@ describe("what a laptop asks for (auth.md §4.4, D-378)", () => {
       expect(await round(sid, machine)).toEqual([undefined, undefined]);
       await runIn("laptop");
       expect(await round(sid)).toEqual([undefined, undefined]);
+    }
+  });
+
+  it("nor by the transcript, which the machine's programs could write: the grant names the mode that asks, until a reply ran in it", async () => {
+    for (const mode of ["plan", "default"]) {
+      await runIn("cloud");
+      const msg = await create("acceptEdits", machine);
+      const sid = await register(machine, { requestId: msg.requestId });
+      await report(machine, sid, msg.lease.epoch, "idle");
+      await release(machine, sid, msg.lease.epoch);
+      await round(sid, machine, (epoch) => inMode(machine, sid, epoch, mode)); // the prompt itself ran in Accept edits
+      await runIn("laptop");
+      const named = async () => {
+        const { epoch, granted, set } = await reply(sid);
+        await release(laptop, sid, epoch);
+        return [granted.agentModeId, granted.wantedAgentModeId, set];
+      };
+      expect(await named(), "set by the laptop before the reply, with no message of its own").toEqual([mode, mode, undefined]);
+      expect(await named()).toEqual([mode, undefined, undefined]);
     }
   });
 

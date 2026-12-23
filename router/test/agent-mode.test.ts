@@ -248,6 +248,8 @@ describe("changing the agent mode of a running session (files-api.md §10.9)", (
     const queued = await prompt(sid, "the prompt that runs in plan mode");
     const grantAndApply = async (): Promise<{ epoch: number; delivery: Json }> => {
       const grant = await granted(peer, sid);
+      // Named also once the router knows the session in it: a cut reply goes on before the message comes (auth.md §4.4).
+      expect(grant.session.wantedAgentModeId).toBe("plan");
       peer.send({ type: "ack", replyTo: grant.id });
       const epoch = grant.lease.epoch as number;
       expect((await peer.request({ type: "session.state", sessionId: sid, epoch, state: "idle" })).type).toBe("ack");
@@ -277,6 +279,7 @@ describe("changing the agent mode of a running session (files-api.md §10.9)", (
     await peer.request({ type: "lease.release", sessionId: sid, epoch: two.epoch, ...RELEASE });
     await prompt(sid, "third prompt");
     const grant = await granted(peer, sid);
+    expect([grant.session.agentModeId, grant.session.wantedAgentModeId]).toEqual(["plan", undefined]);
     peer.send({ type: "ack", replyTo: grant.id });
     await peer.request({ type: "session.state", sessionId: sid, epoch: grant.lease.epoch, state: "idle" });
     await peer.next("session.prompt");

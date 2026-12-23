@@ -387,7 +387,8 @@ type SessionSummary struct {
 	// CanSetAgentMode: POST /v1/sessions/{id}/agent-mode would be taken now (D-143); absent: false.
 	CanSetAgentMode *bool `json:"canSetAgentMode,omitempty"`
 	// WantedAgentModeID is the mode the owner picked that no agent runs in yet: it is applied when
-	// the session's next runner has it, before the prompt (D-143); empty: none.
+	// the session's next runner has it, before the prompt (D-143). In lease.granted it is there also
+	// when AgentModeID names the mode (stream.md §7.1); empty: none.
 	WantedAgentModeID string `json:"wantedAgentModeId,omitempty"`
 	// TerminalAsk goes only with StateAwaitingPermission: only the session's terminal takes the answer
 	// (push.md §4); empty: none.

@@ -118,6 +118,12 @@ export interface SessionRec {
    */
   pickedModeId?: string | null;
   /**
+   * modes.md §6.1 (D-376): he put the session into Plan over that pick, and neither his answer to the plan's question nor
+   * his next pick led out of it yet; the agent's own word never does (`reportMode`). Absent in records written before it
+   * existed (false).
+   */
+  planned?: boolean;
+  /**
    * The kind of device the pick was made for, "laptop" also once the owner moved the session there himself. A laptop does
    * not get one made for a machine that ran the session (D-374, carryModes).
    */
@@ -284,9 +290,20 @@ export function summaryOf(s: SessionRec, toHolder = false): SessionSummary {
   if (d.canSetAgentMode === true) summary.canSetAgentMode = true;
   // The picked mode shows until an agent runs in it (D-143).
   const wish = behind && s.pickedModeId ? null : (s.agentModeWish ?? null);
-  if (wish !== null && wish.agentModeId !== agentModeId) summary.wantedAgentModeId = wish.agentModeId;
+  // A grant names it also when the router knows the session in it: no reply ran in it yet, so the transcript names another
+  // mode, in which a cut reply would go on until `session.set_mode` comes.
+  if (wish !== null && (toHolder || wish.agentModeId !== agentModeId)) summary.wantedAgentModeId = wish.agentModeId;
   if (s.terminalAsk && d.state === "awaiting_permission") summary.terminalAsk = s.terminalAsk;
   return summary;
+}
+
+/**
+ * A device says which mode the session is in. The picked mode under his Plan is the agent's own word there, and the device
+ * puts the agent back: taken for the session's mode, it would be the one of the next grant when that device goes away
+ * before it did (D-376).
+ */
+export function reportMode(s: SessionRec, mode: unknown): void {
+  if (typeof mode === "string" && !(s.planned === true && mode === s.pickedModeId)) s.agentModeId = mode;
 }
 
 const stripQueue = (q: SessionRec["queue"][number]): QueuedPrompt => {

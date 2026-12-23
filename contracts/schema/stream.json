@@ -250,7 +250,7 @@
         "canSwitchToLaptop": { "type": "boolean", "description": "the session stays on the cloud machine and a bring-back (Switch to laptop) would move it to its present home laptop now (modes.md §4.1, D-129); absent means false" },
         "switchAtTurnEnd": { "type": "boolean", "description": "a move to the laptop waits for the running reply to end: a pending turn_end revoke with reason bring_back or return_to_laptop (modes.md §4.1); absent means false" },
         "canSetAgentMode": { "type": "boolean", "description": "POST /v1/sessions/{id}/agent-mode would be taken now: a device with capability agent_mode runs the session over ACP, or would run it next (files-api.md §10.9, D-143); absent means false" },
-        "wantedAgentModeId": { "$ref": "config.json#/$defs/AgentModeId", "description": "the mode the owner picked that no agent runs in yet: it goes to the session's next runner before the prompt (files-api.md §10.9, D-143); absent means none" },
+        "wantedAgentModeId": { "$ref": "config.json#/$defs/AgentModeId", "description": "the mode the owner picked that no agent runs in yet: it goes to the session's next runner before the prompt (files-api.md §10.9, D-143); in lease.granted also when agentModeId names it (§7.1); absent means none" },
         "terminalAsk": { "$ref": "#/$defs/TerminalAsk", "description": "the session waits for an answer that only its terminal takes; absent means none" }
       },
       "allOf": [

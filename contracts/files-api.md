@@ -632,7 +632,8 @@ picks the agent's permission mode (ACP `session/set_mode`), not the deployment m
   epoch in which the mode was applied. It also ends when the agent leaves the mode by itself during a reply (an
   approved plan ends plan mode): the holder's canonical `current_mode_update` with `source: runner` and another
   mode, accepted while a turn runs in an epoch in which the mode was applied. No later holder is then put back into
-  the picked mode.
+  the picked mode. Until then each grant names the mode too (stream.md §7.1): a cut reply goes on before the message
+  comes.
 - A later request replaces an earlier wish. The holder applies the changes in the order the router sent them, so two
   picks in a row end in the second.
 - The route is not idempotent by key: sending the same mode again applies it again, with no other effect.

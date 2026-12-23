@@ -19,7 +19,8 @@
 // Not covered: the real Claude Code; a session in a terminal (test/tui-return.test.ts); a laptop that has no network
 // when the yes ends, which hears of it at its next contact (D-373); one that was frozen in the middle of a reply
 // (sessions.test.ts S1a), whose agent goes on in its old mode for the moment until the daemon stops it.
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OWNER_YES_MODES } from "../../contracts/ts/src/index.ts";
@@ -39,6 +40,11 @@ const BYPASS = "bypassPermissions";
 const MODES = ["default", "acceptEdits", "plan", "auto", BYPASS];
 /** Up to eight sessions are read side by side: more often would slow down the hub that they all wait for. */
 const POLL_MS = 1_000;
+/**
+ * The project every session runs in, with standing instructions, as most have. It is a repository of its own: the run
+ * folder can lie inside this one (e2e/.state), whose instructions would count for it otherwise.
+ */
+const PROJECT = "app";
 const NO_START = { status: 503, code: "provider_error", message: "chaos: the server does not start again", retryable: true };
 
 if (gate.binaries === null) {
@@ -70,6 +76,7 @@ async function restartHub(s: Stack): Promise<void> {
 
 describe.skipIf(gate.binaries === null)("the permission modes after every kill and move", () => {
   const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
+  let taps = 0;
   recoverAfterFailure(stack, {
     then: async (s) => {
       if ((await s.phone.machine()).state !== "ready") await s.phone.machineAction("start", {}, [200, 202, 409]);
@@ -90,25 +97,38 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
     return {
       s, laptop, provider, phone, online,
 
-      /** The laptop is awake, sessions go to it first, and the yes stands. */
+      /** The laptop is awake and has the project, sessions go to it first, and the yes stands. */
       ready: async () => {
         await online("laptop");
+        const project = join(laptop.spacePath, PROJECT);
+        if (!existsSync(project)) {
+          execFileSync("git", ["init", "-q", "--template=", project]);
+          writeFileSync(join(project, "CLAUDE.md"), "Answer in one line.\n");
+        }
+        await waitFor("the hub to have the project", async () => (await phone.tree(s.space.spaceId)).has(`${PROJECT}/CLAUDE.md`) || undefined, { timeoutMs: HANDOFF_MS });
         await phone.setMode("auto");
         if ((await phone.status()).ownerYes === undefined) await phone.giveYes();
       },
 
       /**
        * A new session in each of `modes`, where sessions start now, one after another: each start makes its device renew
-       * all its leases, and it would give up one whose session the hub has not registered yet.
+       * all its leases, and it would give up one whose session the hub has not registered yet. The first one in Auto mode
+       * waits until he trusts the project, whose instructions its second model reads as his word (D-379): one tap, on the
+       * laptop or on the server, is for both.
        */
       open: async (modes: string[]): Promise<Session[]> => {
         const made: Session[] = [];
         for (const mode of modes) {
-          const { requestId } = await phone.createSession(s.space.spaceId, "fake:echo hello", "", mode);
+          const { requestId } = await phone.createSession(s.space.spaceId, "fake:echo hello", PROJECT, mode);
           const id = await waitFor(`a session in ${mode} to start`, async (seen) => {
             const r = await phone.sessionRequest(requestId);
             seen.value = r;
             if (r.state === "failed") throw new Error(JSON.stringify(r.error));
+            if (r.trust !== undefined) {
+              taps += 1;
+              expect([mode, taps, r.trust.groups]).toEqual(["auto", 1, [{ group: "instructions", count: 1, names: ["CLAUDE.md"] }]]);
+              await phone.trustRequest(requestId, r.trust);
+            }
             return r.sessionId ?? undefined;
           }, { timeoutMs: HANDOFF_MS });
           made.push({ id, mode, waiting: "" });
@@ -172,6 +192,7 @@ describe.skipIf(gate.binaries === null)("the permission modes after every kill a
       /** Its power is back: a server of his own starts by itself then, this one with Start. */
       startServer: async () => {
         const state = await waitFor("the hub to see that the server is gone", async () => {
+          if (provider.current !== null) return "starting"; // by the hub: ready again a moment later, which a look at its state can miss
           const now = (await phone.machine()).state;
           return now === "ready" ? undefined : now;
         }, { timeoutMs: HANDOFF_MS });

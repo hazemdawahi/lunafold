@@ -331,7 +331,9 @@ func (s *session) ensureMode(ctx context.Context, ap *agentProc, pick, reported 
 	e := s.e
 	wanted := pick
 	switch taken := s.takes(wanted); {
-	case !taken && slices.Contains(contract.OwnerYesModes, wanted): // it was the owner's pick until his yes ended
+	case !taken && (slices.Contains(contract.OwnerYesModes, wanted) || slices.Contains(contract.AskFirstAgentModes, wanted)):
+		// The owner's pick until his yes ended, or his Plan, which this device's own list leaves out: neither leads into the
+		// mode that a transcript names, or back into the pick under that Plan.
 		wanted, known = contract.DefaultSessionMode, false
 	case !taken:
 		wanted, known = reported, false

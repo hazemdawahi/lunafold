@@ -19,7 +19,7 @@ import type { OutMsg } from "../hub.ts";
 import { asksFirst, needsYes } from "../owner-yes.ts";
 import { parseFolderTrust } from "../trust.ts";
 import { parseEventInput } from "./events.ts";
-import { leaseView, newSessionRec, type SessionRec } from "./model.ts";
+import { leaseView, newSessionRec, reportMode, type SessionRec } from "./model.ts";
 import type { Sessions } from "./sessions.ts";
 
 /** The sending connection: its device and `hello.instanceId`. */
@@ -248,8 +248,7 @@ export function onState(ss: Sessions, c: Conn, m: Record<string, unknown>, at: n
     if ("usage" in snap) s.usage = isRecord(snap["usage"]) ? (snap["usage"] as SessionRec["usage"]) : null;
     if ("agentModes" in snap) {
       s.agentModes = snap["agentModes"] ?? null;
-      const cur = isRecord(snap["agentModes"]) ? snap["agentModes"]["currentModeId"] : null;
-      if (typeof cur === "string") s.agentModeId = cur;
+      reportMode(s, isRecord(snap["agentModes"]) ? snap["agentModes"]["currentModeId"] : null);
     }
     if ("availableCommands" in snap) s.availableCommands = snap["availableCommands"] ?? null;
     if ("configOptions" in snap) s.configOptions = snap["configOptions"] ?? null;

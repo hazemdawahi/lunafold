@@ -145,7 +145,9 @@ A mode asked for a session on the cloud machine needs no step-up, and it does no
 the request had one of that age: the router ends such a wish, or starts the session in `default`, when it grants the
 session to a laptop. Nor does a mode that the machine reports: after a machine ran a session, a laptop goes on in a mode
 that approves by itself only when the session left a laptop in that mode, a request for it had such a step-up, or the
-owner's yes stands. Else the grant names `default` as the wish (`wantedAgentModeId`), and the laptop sets it before any
+owner's yes stands. Else the grant names the mode that asks as the wish (`wantedAgentModeId`): `plan` for a session in
+Plan, else `default`. It does so too when the router knows the session in one of these two already, since the
+transcript, which the machine's programs could write into, may say another mode. The laptop sets the wish before any
 reply goes on.
 
 ### 4.5 The owner's yes (D-370 to D-379)
