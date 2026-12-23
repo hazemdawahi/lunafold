@@ -243,6 +243,71 @@ func TestAskClosesItsRequestWhenTheHookIsGone(t *testing.T) {
 	}
 }
 
+// A relayed permission is denied when the connection goes (modes.md §5.5, CR-30), but the router keeps the lease and the
+// request. It hears that the request is over once it has confirmed the lease, also when the connection was gone only for
+// a moment: else it goes on asking, and rings.
+func TestAskDeniedWithoutAConnectionCloses(t *testing.T) {
+	for name, c := range map[string]struct {
+		gone time.Duration
+		hook bool // the hook handler ends its ask too, when the lease is suspended
+	}{
+		"for a moment":                      {0, true},
+		"for a moment, Ask alone notices":   {0, false},
+		"for a while":                       {50 * time.Millisecond, true},
+		"for a while, Ask alone notices it": {50 * time.Millisecond, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.tuiLeases(4)
+			l, err := h.e.RequestLease(context.Background(), sidA, contract.RunnerTUI, "tui_prompt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, end := context.WithCancel(context.Background())
+			defer end()
+			defer h.leases.Watch(func(l contract.LeaseChange) {
+				if c.hook && l.Kind == contract.LeaseChangeFenced {
+					end()
+				}
+			})()
+			done := make(chan error, 1)
+			go func() {
+				_, err := h.e.Ask(ctx, sidA, 4, contract.AcpToolCallUpdate(`{"toolCallId":"t1"}`), nil)
+				done <- err
+			}()
+			h.waitEvent(sidA, contract.EventPermissionRequested, nil)
+			h.r.SetState(contract.ConnConnecting)
+			h.e.OnDisconnect()
+			if c.gone > 0 {
+				time.Sleep(c.gone)
+				if n := len(h.eventsOf(sidA, contract.EventPermissionResolved)); n != 0 {
+					t.Fatalf("%d permission.resolved without a connection", n)
+				}
+			}
+			h.e.OnWelcome(context.Background(), contract.DeviceWelcomeMsg{ServerTime: h.clk.Now().UnixMilli(), Leases: []contract.Lease{l}})
+			h.r.SetState(contract.ConnReady)
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("Ask returned an answer nobody gave")
+				}
+			case <-time.After(waitMax):
+				t.Fatal("Ask kept waiting")
+			}
+			h.waitEvent(sidA, contract.EventPermissionResolved, nil)
+			req := lastOf[*contract.PermissionRequestedData](t, h, sidA, contract.EventPermissionRequested)
+			res := lastOf[*contract.PermissionResolvedData](t, h, sidA, contract.EventPermissionResolved)
+			if res.RequestID != req.RequestID || string(res.Outcome) != `{"outcome":"cancelled"}` {
+				t.Fatalf("resolved %+v, want %s", res, req.RequestID)
+			}
+			settle()
+			if n := len(h.eventsOf(sidA, contract.EventPermissionResolved)); n != 1 {
+				t.Fatalf("%d permission.resolved", n)
+			}
+		})
+	}
+}
+
 // A wrapped busy terminal is interrupted on revoke now and released mid_turn; its wrapper then
 // shows lease_lost.
 func TestRevokeWrappedTUI(t *testing.T) {

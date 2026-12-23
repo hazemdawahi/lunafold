@@ -153,10 +153,19 @@ class S3Store implements BlobStore {
     return { objects, cursor: truncated ? next : null };
   }
 
+  /** `DeleteObjects`, 1,000 keys a request: a request for each key would hold a large cleanup for minutes. */
   async delete(keys: string[]): Promise<void> {
-    for (const key of keys) {
-      const r = await this.client.fetch(this.url(key), { method: "DELETE" });
-      if (!r.ok && r.status !== 404) throw new FilesError("unavailable", `storage answered ${r.status}`);
+    for (let i = 0; i < keys.length; i += 1000) {
+      const objects = keys.slice(i, i + 1000).map((key) => `<Object><Key>${key.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</Key></Object>`);
+      const body = new TextEncoder().encode(`<Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Quiet>true</Quiet>${objects.join("")}</Delete>`);
+      // S3 takes this request only with a checksum of its body.
+      const md5 = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("MD5", body))));
+      const r = await this.client.fetch(`${this.base}?delete`, { method: "POST", body, headers: { "Content-Type": "application/xml", "Content-MD5": md5 } });
+      const answer = await r.text();
+      if (!r.ok) throw new FilesError("unavailable", `storage answered ${r.status}`);
+      // It answers 200 also when it kept some of them, and names those. A key that is not there counts as deleted.
+      const kept = /<Error>[\s\S]*?<Code>([^<]*)<\/Code>/.exec(answer);
+      if (kept !== null) throw new FilesError("unavailable", `storage kept an object: ${kept[1]}`);
     }
   }
 }

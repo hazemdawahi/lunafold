@@ -1,12 +1,14 @@
 // How pushes are sent (push.md §6): retries on the one alarm, dead and refused addresses, a push service that is down,
-// a crash in the middle, at most pushSendsPerRun requests in one run, beside the check of a start key, and no timer for
-// a ring.
+// a crash in the middle, at most pushSendsPerRun requests in one run, beside the check of a start key and a cleanup that
+// waits for the bucket, and no timer for a ring.
+import { env } from "cloudflare:workers";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import awsKey from "../../contracts/examples/power/StartKeyRequest.aws.json";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { setCloudFetch } from "../src/control/startkey/cloud.ts";
-import { HOUR_MS } from "../src/lib/clock.ts";
-import type { Json } from "./helpers/client.ts";
+import { DAY_MS, HOUR_MS } from "../src/lib/clock.ts";
+import { blobStore, setBlobStoreForTests, type BlobStore } from "../src/lib/store.ts";
+import { call, ok, sleep, type Json } from "./helpers/client.ts";
 import { FakeCloud } from "./helpers/cloud.ts";
 import { inApp, MIN, PushBed, type Browser, type Got } from "./helpers/push.ts";
 
@@ -18,6 +20,26 @@ const works = bed.push.answer;
 const to = (got: Got[]) => got.map((g) => g.endpoint);
 const addresses = async (): Promise<Json[]> => (await bed.status()).addresses;
 
+const maint = () => inApp((app) => app.db.getMeta<Json>("maint"));
+/** The hub's daily cleanup comes at `t`, as after a good one. */
+async function cleanupAt(t: number): Promise<void> {
+  if ((await maint()) === null) await bed.alarm(); // the first alarm gives it a state
+  await inApp((app) => app.db.setMeta("maint", { ...app.db.getMeta<Json>("maint"), nextGc: t, gcRunning: false, gcCursor: null, failures: 0, retryAt: 0 }));
+}
+/** The bucket answers what the cleanup lists in this way. */
+function listsWith(answer: (list: () => ReturnType<BlobStore["list"]>) => ReturnType<BlobStore["list"]>): void {
+  const real = blobStore(env);
+  setBlobStoreForTests({
+    head: (k) => real.head(k),
+    get: (k, r) => real.get(k, r),
+    getText: (k) => real.getText(k),
+    putBlob: (sha, b) => real.putBlob(sha, b),
+    put: (k, b) => real.put(k, b),
+    delete: (k) => real.delete(k),
+    list: (p, c, l) => answer(() => real.list(p, c, l)),
+  });
+}
+
 /** A question that nobody answers comes and rings. */
 async function rings(): Promise<Got[]> {
   const s = await bed.session();
@@ -27,6 +49,7 @@ async function rings(): Promise<Got[]> {
 
 beforeAll(() => bed.open());
 afterEach(async () => {
+  setBlobStoreForTests(null);
   bed.push.answer = works;
   await bed.clean();
   await inApp((app) => app.run(() => void app.notify.sender.drop((a) => a.pushId !== bed.phoneId)));
@@ -279,6 +302,86 @@ describe("the alarm", () => {
       await inApp((app) => app.startKeys.remove(machineId, bed.clock.t));
       setCloudFetch(null);
     }
+  });
+
+  it("does what comes due while its own cleanup waits for the bucket: a ring goes out, a lease ends", async () => {
+    const s = await bed.session();
+    await s.start();
+    let here = 0;
+    let open = false;
+    listsWith(async (list) => {
+      here += 1;
+      while (!open) await sleep(1);
+      return list();
+    });
+    await cleanupAt(bed.clock.t);
+    const before = bed.push.got.length;
+    const run = bed.fire();
+    while (here === 0) await sleep(1);
+    // The platform runs no other alarm before this one has ended.
+    await s.ask();
+    bed.clock.t += DELAY;
+    await expect.poll(() => bed.push.got.length - before, { timeout: 20_000 }).toBe(1);
+    bed.clock.t += DEFAULTS.leaseTtlMs;
+    await expect.poll(async () => inApp((app) => app.sessions.get(s.id)?.lease), { timeout: 20_000 }).toBeNull();
+    expect([here, (await maint()).gcRunning]).toEqual([1, false]); // still the first step, whose state is stored at its end
+    open = true;
+    await run;
+    await bed.settled();
+    expect(await maint()).toMatchObject({ gcRunning: false, failures: 0, nextGc: expect.any(Number) });
+    expect((await maint()).nextGc).toBeGreaterThan(bed.clock.t);
+    expect(bed.push.got.length - before).toBe(1);
+    // What the computer left unfinished rings next, at an alarm of its own.
+    expect((await bed.later(DELAY, [bed.laptop])).map((g) => g.says)).toEqual(["The computer cannot be reached. A reply waits there."]);
+  });
+
+  it("holds back no ring when its cleanup fails, and the wait after that holds back no later one", async () => {
+    const s = await bed.session();
+    const first = await s.ask();
+    let lists = 0;
+    listsWith(async () => {
+      lists += 1;
+      throw new Error("the bucket answered 500");
+    });
+    await cleanupAt(bed.clock.t + DELAY);
+    expect((await bed.later(DELAY)).length).toBe(1);
+    expect([lists, (await maint()).failures, (await maint()).retryAt]).toEqual([1, 1, bed.clock.t + MIN]);
+    await ok(call("POST", `/v1/sessions/${s.id}/permissions/${first}`, { cookie: bed.web.cookie }, { outcome: { outcome: "selected", optionId: "no" } }));
+    await s.state("running");
+    await s.ask("edit");
+    expect((await inApp((_app, state) => state.storage.getAlarm()))! - bed.clock.t).toBeLessThanOrEqual(DELAY + 500);
+    expect((await bed.later(DELAY)).map((g) => g.says)).toEqual(["Claude asks before it changes a file."]);
+    expect(lists).toBe(1); // the ring's alarm tried no cleanup before its wait was over
+    await cleanupAt(bed.clock.t + DAY_MS);
+  });
+
+  it("sends at most pushSendsPerRun requests however long its cleanup takes, and the next one the rest", async () => {
+    while ((await addresses()).length < DEFAULTS.pushAddressesMax) await bed.turnOn(await bed.push.browser("updates.push.services.mozilla.com"));
+    let here = 0;
+    let open = false;
+    listsWith(async (list) => {
+      here += 1;
+      while (!open) await sleep(1);
+      return list();
+    });
+    await cleanupAt(bed.clock.t);
+    const before = bed.push.got.length;
+    const run = bed.fire();
+    while (here === 0) await sleep(1);
+    for (let sent = DEFAULTS.pushAddressesMax; sent <= DEFAULTS.pushSendsPerRun; sent += DEFAULTS.pushAddressesMax) {
+      await (await bed.session()).ask();
+      bed.clock.t += DELAY;
+      await expect.poll(() => bed.push.got.length - before, { timeout: 20_000 }).toBe(sent);
+    }
+    // All of it counts to one alarm, of which Workers Free allows 50 requests.
+    await (await bed.session()).ask();
+    bed.clock.t += DELAY;
+    await sleep(2.5 * DEFAULTS.maintenanceLookIntervalMs);
+    expect(bed.push.got.length - before).toBe(DEFAULTS.pushSendsPerRun);
+    open = true;
+    await run;
+    await bed.settled();
+    expect((await bed.later(100)).length).toBe(DEFAULTS.pushAddressesMax);
   });
 
   it("goes on for the sessions when notifications fail, and does not come back at once", async () => {

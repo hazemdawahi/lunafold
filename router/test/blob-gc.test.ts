@@ -44,9 +44,10 @@ const withApp = <T>(fn: (app: App) => T | Promise<T>): Promise<T> => runInDurabl
 type Op = "head" | "putBlob" | "put" | "delete" | "deleted";
 const uploads = new Map<string, number>();
 const holds = new Map<Op, { here: boolean; open: boolean }>();
-/** Pages of pieces that GC listed, and looks at a single object. */
+/** Pages of pieces that GC listed, looks at a single object, and index copies that were finished. */
 let pages = 0;
 let looks = 0;
+let copies = 0;
 /** The most keys that the bucket lists at once: GC asks for 1,000. */
 let pageSize = 1000;
 /** Every page also lists these, which no request can delete: with gcStepBlobs of them GC takes one page a step. */
@@ -101,6 +102,7 @@ function useClockedBucket(): void {
     put: async (key, body) => {
       await stop("put");
       await real.put(key, body);
+      if (key.endsWith("/manifest.json")) copies += 1;
     },
     list: async (prefix, cursor, limit) => {
       if (prefix !== "blobs/") return real.list(prefix, cursor, limit);
@@ -326,7 +328,9 @@ describe("what GC takes", () => {
 
   it("an index copy shows one commit, also when another lands while it is written, and an object that dies there waits an hour", async () => {
     const [before, after] = [await piece("before the copy"), await piece("during the copy")];
+    await gc(); // every other index has its copy
     await save("zz/last.txt", before);
+    await save("zz/日本語 ñ 🚀.txt", before);
     await save("zz-after.txt", after);
     // More than one part: the copy waits for the bucket between them, and zz comes last.
     const pad = JSON.stringify({ f: { kind: "file", pad: "x".repeat(500_000) } });
@@ -347,8 +351,23 @@ describe("what GC takes", () => {
     const parts = await keysUnder(`checkpoints/${ns}/${seq}/index-`);
     expect(parts.length).toBe(2);
     const lines = (await (await env.BUCKET!.get(parts[1]!))!.text()).split("\n").filter((l) => l.includes('"path":"zz/'));
-    expect(lines.map((l) => (JSON.parse(l) as Json).chunks[0].sha256)).toEqual([before.sha]);
+    expect(lines.map((l) => JSON.parse(l) as Json).map((e) => [e.path, e.chunks[0].sha256])).toEqual([["zz/last.txt", before.sha], ["zz/日本語 ñ 🚀.txt", before.sha]]);
     await withApp((app) => app.db.run("DELETE FROM dirent WHERE dir LIKE 'big/%'"));
+  });
+
+  it("an index copy has the number of the commit that it shows, also when that one landed while another index was copied", async () => {
+    const late = await piece("while another index is copied");
+    await upload(late);
+    const writing = hold("put"); // the first copy is the one of the agent's namespace
+    await withApp((app) => app.db.setMeta("maint", { ...app.db.getMeta<Maint>("maint"), nextCheckpoint: clock.t, checkpoints: {} }));
+    const run = alarm();
+    await writing.reached();
+    const seq = await name("landed-meanwhile.txt", late);
+    writing.go();
+    await run;
+    const parts = await keysUnder(`checkpoints/${ns}/${seq}/index-`);
+    expect(parts.length).toBe(1);
+    expect(await (await env.BUCKET!.get(parts[0]!))!.text()).toContain(late.sha);
   });
 
   it("the purge rule is unchanged: a purged piece goes at the next GC, touched or not, unless another file names it", async () => {
@@ -437,6 +456,29 @@ describe("when GC runs", () => {
     expect(pages - before).toBeGreaterThan(5);
     expect(read).toBe(1);
     await withApp((app) => delete (app.maintenance as unknown as { liveRefs?: unknown }).liveRefs);
+  });
+
+  it("a daily run makes one index copy, at its end, however many steps it has and whoever saves between them", async () => {
+    for (let i = 0; i < 15; i++) await ok(upload(await piece(`listed on more than one page, number ${i}`)), 201);
+    await gc();
+    clock.t = (await maint()).nextGc;
+    expect((await maint()).nextCheckpoint).toBe(clock.t); // the last run set both: they are due together
+    pageSize = 5;
+    crowd = Array.from({ length: DEFAULTS.gcStepBlobs }, () => ({ key: blobKey("0".repeat(64)), size: 1, uploaded: clock.t + DAY_MS }));
+    const before = copies;
+    let steps = 0;
+    do {
+      await save("saved-meanwhile.txt", await piece(`saved before step ${steps}`));
+      await alarm();
+      steps += 1;
+      const { gcRunning } = await maint();
+      expect(copies - before).toBe(gcRunning ? 0 : 1);
+      // A step leaves a second for whatever else the hub has to do.
+      if (gcRunning) expect((await withApp((app) => app.maintenance.nextDeadline(clock.t))) - clock.t).toBe(1000);
+      clock.t += 1000;
+    } while ((await maint()).gcRunning);
+    [pageSize, crowd] = [1000, []];
+    expect(steps).toBeGreaterThan(2);
   });
 
   it("a hub that stays over its budget runs GC a few times a day, not every hour", async () => {

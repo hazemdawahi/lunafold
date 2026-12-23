@@ -470,15 +470,17 @@ never comes back in its place. A deleted path can be restored until the record o
   §3.2, D-336). It goes with the first run that works. While it stands, the part that fails and the parts after it do
   not run (the order is prune, GC, checkpoints): with a failing GC, unused blobs stay in the bucket (a purge's too)
   and no checkpoint is written.
+- GC and checkpoints wait for the bucket, and the platform runs one alarm at a time. So while they wait, the same
+  alarm looks every `maintenanceLookIntervalMs` for what else is due (a lease that ends, a ring) and does it.
 - No R2 bucket lock by age on prefix `blobs/`: it would refuse the deletion of a young blob that history released, and
   with it the whole run (D-351).
 
 ### 7.5 Checkpoints
 
-Every `indexCheckpointIntervalHours`, and at the end of every GC run (D-354), B1 writes the full index of each namespace
-that changed since its last checkpoint to `checkpoints/<namespace>/<seq>/` (`index-<n>.jsonl` parts of ≤ 4 MiB, one Entry
-with chunks per line; then `manifest.json` `{namespace, seq, parts: [name], createdAt}`), keeping the newest 3. Restoring
-from a checkpoint is an admin operation (COULD: `POST /v1/admin/restore-checkpoint`).
+Every `indexCheckpointIntervalHours`, and at the end of every GC run (D-354) but not while one is on, B1 writes the full
+index of each namespace that changed since its last checkpoint to `checkpoints/<namespace>/<seq>/` (`index-<n>.jsonl`
+parts of ≤ 4 MiB, one Entry with chunks per line; then `manifest.json` `{namespace, seq, parts: [name], createdAt}`),
+keeping the newest 3. Restoring from a checkpoint is an admin operation (COULD: `POST /v1/admin/restore-checkpoint`).
 A checkpoint keeps no blob: a chunk of a version in it that history released since may be gone (§7.4). The newest one names
 no blob that a finished GC run deleted. B1 turns the index into entries one directory at a time, and an instance that
 ends in the middle of a checkpoint (out of memory) tries again an hour later, not at the next alarm.

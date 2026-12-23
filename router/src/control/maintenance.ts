@@ -120,7 +120,7 @@ export class Maintenance {
 
   nextDeadline(at: number): number {
     const s = this.state(at);
-    return Math.max(Math.min(s.nextPrune, s.gcRunning ? at + 1000 : s.nextGc, s.nextCheckpoint), s.retryAt ?? 0);
+    return Math.max(Math.min(s.nextPrune, s.gcRunning ? at + 1000 : Math.min(s.nextGc, s.nextCheckpoint)), s.retryAt ?? 0);
   }
 
   /**
@@ -152,7 +152,7 @@ export class Maintenance {
         }
       }
       part = "checkpoints";
-      // While a run is on, its end makes the copy: one before it would name what the run deletes.
+      // While a GC run is on no copy is made: the end of the run makes one, and this one would name what the run deletes.
       if (at >= s.nextCheckpoint && !s.gcRunning) {
         // An object that dies in the middle, out of memory, tries again in an hour and not at every alarm.
         this.save({ ...s, nextCheckpoint: at + RETRY_MAX_MS });
@@ -403,8 +403,9 @@ export class Maintenance {
     const { app } = this;
     const store = app.store();
     app.files.tree.forget(); // what the object holds of the index and the copy of a large one do not fit into its memory together
-    for (const n of app.files.namespaces()) {
-      if ((s.checkpoints[n.id] ?? -1) === n.head_seq) continue;
+    for (const { id } of app.files.namespaces()) {
+      const n = app.files.nsRow(id); // as it is now: the copy before this one waited for the bucket
+      if (n === null || (s.checkpoints[n.id] ?? -1) === n.head_seq) continue;
       const parts: string[] = [];
       let lines: string[] = [];
       let size = 0;

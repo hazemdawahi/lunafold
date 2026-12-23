@@ -1308,6 +1308,78 @@ func TestTheCleanupTakesAPieceOfTheSetup(t *testing.T) {
 	}
 }
 
+// refusedFor is the router's answer to a commit that names a piece its cleanup took.
+func refusedFor(sha string) error {
+	return contract.NewError(contract.CodeBlobMissing, "a chunk of this commit is not stored any more").WithDetails(map[string]any{"sha256": sha})
+}
+
+// A router that refuses every commit for a missing piece holds the setup back like any other failure of a whole commit:
+// three tries a pass, then longer and longer waits. Nothing counts as sent or as staying here, and all of it goes up once
+// the router takes it.
+func TestARouterThatMissesAPieceEveryTime(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	mac := w.computer(t, laptopID, "MacBook", map[string]string{"CLAUDE.md": "be brief\n"})
+	w.round(t, mac.device)
+	mac.hub.take()
+	mac.writeConfig(t, map[string]string{"CLAUDE.md": "be brief, please\n", "skills/web/SKILL.md": "# web\n"})
+	mac.hub.onCommit = func(contract.CommitRequest) error { return refusedFor(hashOf("# web\n")) }
+	w.clock.Advance(debounce)
+	if err := mac.s.RunOnce(context.Background()); !contract.IsCode(err, contract.CodeBlobMissing) {
+		t.Fatalf("RunOnce = %v, want blob_missing", err)
+	}
+	if n := len(mac.hub.commits); n != 3 {
+		t.Errorf("%d commits in the pass, want 3 tries", n)
+	}
+	for range 60 {
+		w.clock.Advance(debounce)
+		_ = mac.s.RunOnce(context.Background())
+	}
+	if n := len(mac.hub.commits); n > 3*8 {
+		t.Errorf("%d commits in two minutes of refusals", n)
+	}
+	mac.hub.onCommit = nil
+	w.clock.Advance(contract.FullRescanIntervalS * time.Second)
+	mac.run(t)
+	w.checkStored(t, map[string]string{"CLAUDE.md": "be brief, please\n", "skills/web/SKILL.md": "# web\n"})
+	if strings.Contains(mac.log.String(), "stay on this laptop") {
+		t.Errorf("a piece that is gone counts as a file that stays:\n%s", mac.log.String())
+	}
+	w.quiet(t, mac.device)
+}
+
+// One pass meets both: another computer was first with one file, and the cleanup takes the piece of the other before the
+// rest goes again.
+func TestAConflictAndTheCleanupInOnePass(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	base := map[string]string{"CLAUDE.md": "be brief\n", "skills/pdf/SKILL.md": "# pdf\n"}
+	mac, pc := w.computer(t, laptopID, "MacBook", base), w.computer(t, laptop2ID, "PC", base)
+	w.round(t, mac.device, pc.device)
+	writeFile(t, mac.cfg+"/CLAUDE.md", "the Mac's line\n")
+	pc.writeConfig(t, map[string]string{"CLAUDE.md": "the PC's line\n", "skills/web/SKILL.md": "# web\n"})
+	web, n := hashOf("# web\n"), 0
+	pc.hub.onCommit = func(contract.CommitRequest) error {
+		switch n++; n {
+		case 1:
+			mac.run(t) // a moment earlier: a conflict
+			w.storage.DropBlob(web)
+		case 2:
+			w.storage.DropBlob(web)
+			return refusedFor(web)
+		}
+		return nil
+	}
+	w.clock.Advance(debounce)
+	pc.run(t)
+	w.checkStored(t, map[string]string{"CLAUDE.md": "the Mac's line\n", "skills/web/SKILL.md": "# web\n"})
+	pc.checkConfig(t, map[string]string{"CLAUDE.md": "the PC's line\n"})
+	if n != 3 {
+		t.Errorf("%d commits, want the conflict, the missing piece and the rest", n)
+	}
+	w.quiet(t, mac.device, pc.device)
+}
+
 // slowTools is an adapter whose npm does not answer before the test lets it.
 type slowTools struct {
 	toolsAdapter

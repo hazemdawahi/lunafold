@@ -76,6 +76,8 @@ type HookHandler struct {
 	// quiet and quietMax bound the wait for the transcript after Stop (agents.md §3.4).
 	quiet, quietMax time.Duration
 	pollEvery       time.Duration
+	// closeMax bounds Close's wait for the queued work.
+	closeMax time.Duration
 	// exitMax bounds the wait for an exiting claude's process after its SessionEnd (closed); exits
 	// ends those waits, which run off the session's hook queue, at Close.
 	exitMax   time.Duration
@@ -110,6 +112,7 @@ type pendingAsk struct {
 	kind       contract.TerminalAsk // what only the terminal can answer (askInTerminal); "": a permission relayed to viewers
 	toolCallID string               // "": Claude Code's notification named no tool
 	epoch      int64                // the lease a relayed permission was asked under
+	under      int64                // the epoch the session's state said under that it waits (stateEpoch)
 	cancel     context.CancelFunc
 	byTerminal bool
 	leaseEnded bool // the lease it was asked under was lost, suspended or released
@@ -129,20 +132,30 @@ func NewHookHandler(deps HookDeps) (*HookHandler, error) {
 	exits, stopExits := context.WithCancel(base)
 	h := &HookHandler{d: deps, base: base, stop: stop, exits: exits, stopExits: stopExits, sessions: map[string]*hookSession{},
 		queues: map[string]*taskQueue{}, quiet: contract.TranscriptSyncDebounceMs * time.Millisecond,
-		quietMax: turnEndWaitMax, pollEvery: 100 * time.Millisecond, exitMax: 5 * time.Second}
+		quietMax: turnEndWaitMax, pollEvery: 100 * time.Millisecond, closeMax: 2 * turnEndWaitMax, exitMax: 5 * time.Second}
 	h.unwatch = deps.Oracle.Watch(h.onLease)
 	return h, nil
 }
 
 // Close stops the watchers of what is asked in a terminal, then finishes the queued work, theirs too (turn
-// ends wait for the transcript, at most turnEndWaitMax each). It does not wait for an exiting
-// claude's process: the lease it had stays (closed).
+// ends wait for the transcript, at most turnEndWaitMax each). What is left after closeMax waits for a
+// connection that does not come, and is dropped. It does not wait for an exiting claude's process: the
+// lease it had stays (closed).
 func (h *HookHandler) Close() error {
 	h.unwatch()
 	h.stopExits()
 	h.watchers.Wait()
-	h.wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		h.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(h.closeMax):
+	}
 	h.stop()
+	<-done
 	return nil
 }
 

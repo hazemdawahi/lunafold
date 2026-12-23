@@ -209,6 +209,19 @@ func (h *HookHandler) waitQuiet(ctx context.Context, p string) {
 	}
 }
 
+// stateEpoch is the epoch to send a session's state under: that of the lease held here. While the connection is gone the
+// lease is only suspended (modes.md §5.5), and it is under, the one that the turn or the ask had: Events holds the state
+// back until the router has confirmed the lease, and drops it with a lease that ends. 0: no lease, so nothing to send.
+func (h *HookHandler) stateEpoch(sessionID string, under int64) int64 {
+	if e, ok := h.d.Oracle.Held(sessionID); ok {
+		return e
+	}
+	if _, ended := h.d.Oracle.LastHolder(sessionID); ended {
+		return 0
+	}
+	return under
+}
+
 // sendState sends session.state with the current turn.
 func (h *HookHandler) sendState(ctx context.Context, sessionID string, epoch int64, state contract.HolderState) {
 	h.stateMsg(ctx, sessionID, epoch, state, h.turn(sessionID))
@@ -318,10 +331,6 @@ func (h *HookHandler) permissionRequest(ctx context.Context, in *hookInput) cont
 		return contract.HookReply{}
 	}
 	sid := in.SessionID
-	epoch, ok := h.d.Oracle.Held(sid)
-	if !ok {
-		return contract.HookReply{}
-	}
 	id, real := h.toolCallID(in)
 	switch in.ToolName {
 	case "AskUserQuestion":
@@ -331,14 +340,15 @@ func (h *HookHandler) permissionRequest(ctx context.Context, in *hookInput) cont
 		h.askInTerminal(ctx, in, contract.TerminalAskPlan, id, real)
 		return contract.HookReply{}
 	}
-	if h.d.Permissions == nil {
+	epoch, ok := h.d.Oracle.Held(sid)
+	if !ok || h.d.Permissions == nil {
 		return contract.HookReply{}
 	}
 	s := h.session(sid, true)
 	always := nonEmptyArray(in.PermissionSuggestions)
 	askCtx, cancel := context.WithTimeout(ctx, contract.HookPermissionTimeoutS*time.Second)
 	defer cancel()
-	ask := &pendingAsk{toolCallID: id, epoch: epoch, cancel: cancel}
+	ask := &pendingAsk{toolCallID: id, epoch: epoch, under: epoch, cancel: cancel}
 	h.mu.Lock()
 	prev := s.ask
 	s.ask = ask
@@ -368,6 +378,11 @@ func (h *HookHandler) permissionRequest(ctx context.Context, in *hookInput) cont
 		leaseEnded = !held || e != epoch
 	}
 	if leaseEnded {
+		h.enqueue(sid, func(ctx context.Context) {
+			if h.stateEpoch(sid, epoch) == epoch { // only suspended: Claude goes on without that tool
+				h.sendState(ctx, sid, epoch, contract.HolderRunning)
+			}
+		})
 		return permissionReply(permissionDecn{Behavior: "deny", Message: "Denied in Lunafold"})
 	}
 	if byTerminal || err != nil {
@@ -493,8 +508,14 @@ func (h *HookHandler) endAsk(sessionID string, epoch int64) {
 // sessions tells: its terminal waits no more.
 func (h *HookHandler) askInTerminal(ctx context.Context, in *hookInput, kind contract.TerminalAsk, toolCallID string, real bool) {
 	sid := in.SessionID
-	epoch, ok := h.d.Oracle.Held(sid)
-	if !ok {
+	var turn int64
+	h.mu.Lock()
+	if s := h.sessions[sid]; s != nil {
+		turn = s.turnEpoch
+	}
+	h.mu.Unlock()
+	epoch := h.stateEpoch(sid, turn)
+	if epoch == 0 {
 		return
 	}
 	pid := h.listedPID(ctx, sid)
@@ -503,7 +524,7 @@ func (h *HookHandler) askInTerminal(ctx context.Context, in *hookInput, kind con
 	}
 	s := h.session(sid, true)
 	askCtx, cancel := context.WithCancel(h.exits)
-	ask := &pendingAsk{kind: kind, toolCallID: toolCallID, cancel: cancel}
+	ask := &pendingAsk{kind: kind, toolCallID: toolCallID, under: epoch, cancel: cancel}
 	h.mu.Lock()
 	prev := s.ask
 	if prev != nil && toolCallID == "" {
@@ -537,16 +558,10 @@ func (h *HookHandler) answered(sessionID string, ask *pendingAsk, state contract
 		return
 	}
 	s.ask = nil
-	epoch := s.turnEpoch
 	h.enqueue(sessionID, func(ctx context.Context) {
 		h.finishAsk(sessionID, ask) // a relayed request closes before the session goes on
-		if e, ok := h.d.Oracle.Held(sessionID); ok {
-			epoch = e
-		}
-		// Without a connection the turn's lease is only suspended: the state waits until the router confirmed it, and is
-		// dropped with a lease that ended. Unsaid, the session would wait there, and ring, until the turn ends.
-		if epoch > 0 {
-			h.sendState(ctx, sessionID, epoch, state)
+		if e := h.stateEpoch(sessionID, ask.under); e > 0 {
+			h.sendState(ctx, sessionID, e, state)
 		}
 	})
 }

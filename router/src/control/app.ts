@@ -91,6 +91,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   private readonly commitEnv: CommitEnv;
   private statusDirty = false;
   private alarmAt: number | null = null;
+  /** The alarm waits for the cleanup now (`cleanUp`). */
+  private cleaning = false;
+  /** The pushes that this alarm sent: the platform counts the requests of the whole alarm (push.md §6). */
+  private pushed = 0;
   private presenceSeen = new Map<string, string>();
 
   constructor(
@@ -671,36 +675,67 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   }
 
   async alarm(): Promise<void> {
-    const at = now();
     this.alarmAt = null;
+    this.pushed = 0;
     try {
-      this.run(() => {
-        const before = this.machine.state(at);
-        this.sessions.tick(at);
-        this.machine.tick(at);
-        this.doStorageWarning(at);
-        if (this.machine.state(at) !== before) this.statusChanged();
-        for (const d of this.devices.active()) {
-          const p = this.hub.presence(d.deviceId, d.kind, d.awake, d.closedAt, at);
-          if (this.presenceSeen.get(d.deviceId) !== p) {
-            this.presenceSeen.set(d.deviceId, p);
-            this.statusChanged();
-          }
-        }
-      });
-      this.sendDuePushes(at);
-      await this.maintenance.run(at);
+      const at = now();
+      this.tick(at);
+      await this.cleanUp(at);
     } catch (err) {
       console.error("alarm failed", err);
     }
+    await this.afterEntry(now());
+  }
+
+  /** What is due now, but for the cleanup: the checks of start keys, leases and moves, the machine, presence, and rings. */
+  private tick(at: number): void {
     this.waitUntil(this.startKeys.tick(at));
-    await this.afterEntry(at);
+    this.run(() => {
+      const before = this.machine.state(at);
+      this.sessions.tick(at);
+      this.machine.tick(at);
+      this.doStorageWarning(at);
+      if (this.machine.state(at) !== before) this.statusChanged();
+      for (const d of this.devices.active()) {
+        const p = this.hub.presence(d.deviceId, d.kind, d.awake, d.closedAt, at);
+        if (this.presenceSeen.get(d.deviceId) !== p) {
+          this.presenceSeen.set(d.deviceId, p);
+          this.statusChanged();
+        }
+      }
+    });
+    this.sendDuePushes(at);
+  }
+
+  /**
+   * state.md §7.4: the cleanup waits for the bucket, for seconds in a large hub and for minutes when the bucket hangs.
+   * The platform runs no other alarm before this one has ended, so this one does meanwhile what the next one would.
+   */
+  private async cleanUp(at: number): Promise<void> {
+    this.cleaning = true;
+    try {
+      const run = this.maintenance.run(at);
+      while (!(await endsWithin(run, DEFAULTS.maintenanceLookIntervalMs))) {
+        const t = now();
+        if (this.alarmAt !== null && t < this.alarmAt) continue;
+        this.alarmAt = null;
+        try {
+          this.tick(t);
+          await this.afterEntry(t);
+        } catch (err) {
+          console.error("alarm failed", err);
+        }
+      }
+    } finally {
+      this.cleaning = false;
+    }
   }
 
   /** push.md §6: apart from the sessions' own run, so that a fault here stops no lease. */
   private sendDuePushes(at: number): void {
     try {
-      const jobs = this.run(() => this.notify.due(at));
+      const jobs = this.run(() => this.notify.due(at, DEFAULTS.pushSendsPerRun - this.pushed));
+      this.pushed += jobs.length;
       // Sent once that is stored, and not awaited: a slow push service holds up nothing.
       if (jobs.length > 0) this.waitUntil(this.notify.send(jobs));
     } catch (err) {
@@ -725,7 +760,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       console.error("flush failed", err);
       this.resetCaches();
     }
-    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at), this.notify.nextDeadline(), this.startKeys.nextDeadline()];
+    const cleanup = this.cleaning ? null : this.maintenance.nextDeadline(at);
+    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), cleanup, this.notify.nextDeadline(), this.startKeys.nextDeadline()];
     const times = deadlines.filter((t): t is number => t !== null);
     if (times.length === 0) return;
     const next = Math.max(Math.min(...times), at + 100);
@@ -733,6 +769,17 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     if (this.alarmAt !== null && this.alarmAt > now() && this.alarmAt <= next) return;
     await this.ctx.storage.setAlarm(next);
     this.alarmAt = next;
+  }
+}
+
+/** Whether `p` ends within `ms`; its failure is thrown. */
+async function endsWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: number | null = null;
+  const late = new Promise<false>((done) => (timer = setTimeout(done, ms, false)));
+  try {
+    return await Promise.race([p.then(() => true), late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

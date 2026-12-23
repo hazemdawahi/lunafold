@@ -190,6 +190,7 @@ export const DEFAULTS = {
   gcEarlyStepPercent: 5,
   gcStepBlobs: 20000,
   indexCheckpointIntervalHours: 24,
+  maintenanceLookIntervalMs: 1000,
   pathMaxBytes: 1024,
   segmentMaxBytes: 255,
   deviceNameMaxChars: 32,

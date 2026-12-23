@@ -51,6 +51,10 @@ function dropsOnlyPromptId(storedEvent: string, input: CanonicalEventInput): boo
   return canonicalJson({ ...stored, promptId: null }) === canonicalJson({ ...input.data, promptId: null });
 }
 
+/**
+ * The events of all sessions. A lookup by key names its index (`INDEXED BY ev_key`): SQLite else takes the primary key
+ * `(sid, seq)` for the newest one, and reads the whole session when the key is new, as most are.
+ */
 export class Events {
   constructor(private readonly db: Db) {}
 

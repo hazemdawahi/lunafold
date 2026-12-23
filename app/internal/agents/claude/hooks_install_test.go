@@ -173,9 +173,11 @@ func TestHookInstallKeepsOtherHooks(t *testing.T) {
 }
 
 // An install from before a matcher changed misses events, so the doctor names it and a new install puts it right
-// (agents.md §4.2, D-367).
+// (agents.md §4.2, D-367). That changes nothing of the setup that goes to the router, beside a hook of the owner's own
+// too: Lunafold's hooks never go there.
 func TestHookInstallReportsAnOldMatcher(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
+	writeFile(t, path, `{"model":"opus","hooks":{"Notification":[{"matcher":"idle_prompt","hooks":[{"type":"command","command":"say hi"}]}]}}`)
 	self := "/usr/local/bin/lunafold"
 	h := NewHookInstaller(path, "", nil, func() (string, error) { return self, nil })
 	ctx := context.Background()
@@ -186,7 +188,8 @@ func TestHookInstallReportsAnOldMatcher(t *testing.T) {
 	if !strings.Contains(string(raw), `"`+hookMatcher("Notification")+`"`) {
 		t.Fatalf("installed %s", raw)
 	}
-	writeFile(t, path, strings.Replace(string(raw), hookMatcher("Notification"), "permission_prompt", 1))
+	old := strings.Replace(string(raw), hookMatcher("Notification"), "permission_prompt", 1)
+	writeFile(t, path, old)
 	checks, _ := h.Check(ctx)
 	if c := findCheck(checks, "claude_hooks_installed"); c == nil || c.OK || c.Fix == nil || !strings.HasSuffix(c.Message, " for Notification") {
 		t.Fatalf("old matcher not reported: %+v", checks)
@@ -197,6 +200,18 @@ func TestHookInstallReportsAnOldMatcher(t *testing.T) {
 	checks, _ = h.Check(ctx)
 	if c := findCheck(checks, "claude_hooks_installed"); c == nil || !c.OK {
 		t.Fatalf("after a new install: %+v", checks)
+	}
+	updated, _ := os.ReadFile(path)
+	before, _, err := SanitizeSettings([]byte(old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, _, err := SanitizeSettings(updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) || !strings.Contains(string(after), "say hi") || strings.Contains(string(after), "lunafold") {
+		t.Fatalf("the setup was\n%s\nand is\n%s", before, after)
 	}
 }
 

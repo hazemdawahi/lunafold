@@ -72,15 +72,17 @@ func TestHookPermissionDeniedWhenTheLeaseEnds(t *testing.T) {
 
 	allowed := `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`
 	for name, c := range map[string]struct {
-		end  func(r *hookRig)
-		want string
+		end    func(r *hookRig)
+		want   string
+		states []string
 	}{
-		"answer after the lease was lost": {func(r *hookRig) { r.oracle.Lose(testSID) }, deniedInLunafold},
-		"answer after a new epoch":        {func(r *hookRig) { r.oracle.Lose(testSID); r.oracle.Grant(testSID, 2) }, deniedInLunafold},
+		"answer after the lease was lost": {func(r *hookRig) { r.oracle.Lose(testSID) }, deniedInLunafold, []string{"awaiting_permission"}},
+		// The next lease can be another runner's: what the session does under it is not for this hook to say.
+		"answer after a new epoch": {func(r *hookRig) { r.oracle.Lose(testSID); r.oracle.Grant(testSID, 2) }, deniedInLunafold, []string{"awaiting_permission"}},
 		"another session's lease ended": {func(r *hookRig) {
 			r.oracle.Grant("1b6a8f0e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", 4)
 			r.oracle.Lose("1b6a8f0e-1c2d-4e5f-8a9b-0c1d2e3f4a5b")
-		}, allowed},
+		}, allowed, []string{"awaiting_permission", "running"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newHookRig(t)
@@ -90,6 +92,7 @@ func TestHookPermissionDeniedWhenTheLeaseEnds(t *testing.T) {
 			if out := stdout(r.call(t, "PermissionRequest", map[string]any{"tool_name": "Bash", "tool_input": bash})); out != c.want {
 				t.Fatalf("reply %q", out)
 			}
+			r.waitStates(t, c.states...)
 		})
 	}
 }

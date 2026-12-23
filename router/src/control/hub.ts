@@ -181,7 +181,13 @@ export class Hub {
   }
 
   connected(deviceId: string): boolean {
-    return this.deviceSockets(deviceId).some((ws) => this.info(ws)?.welcomed === true);
+    return this.connectedSince(deviceId) !== null;
+  }
+
+  /** When the device's welcomed connection began; null without one. */
+  connectedSince(deviceId: string): number | null {
+    const welcomed = this.deviceSockets(deviceId).map((ws) => this.info(ws)).filter((i) => i?.welcomed === true);
+    return welcomed.length === 0 ? null : Math.max(...welcomed.map((i) => i!.openedAt));
   }
 
   /** modes.md §2: `sleeping` = online but not awake; a device without a live socket is `offline`. */

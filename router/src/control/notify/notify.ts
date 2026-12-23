@@ -51,6 +51,8 @@ interface Ring {
   seen?: true;
   /** A page that showed it is gone, and holds it until then as if it were still there. */
   held?: number;
+  /** When it was first held back because its computer had lost its connection: no longer than a lease lasts, however often that comes and goes. */
+  lost?: number;
   /** The end of a reply: which one, how long it took, whether its text was looked for once, whether a terminal had it. */
   reply?: { turnId: string; ranMs: number; looked?: true; terminal: boolean };
 }
@@ -177,7 +179,7 @@ export class Notify {
     for (const p of s.permissions) if (p.requestId) out.set(p.requestId, { kind: p.toolCall?.kind === "switch_mode" ? "plan" : "permission", tool: p.toolCall?.kind, askedAt: p.requestedAt });
     for (const e of s.elicitations) if (e.requestId) out.set(e.requestId, { kind: "question", askedAt: e.requestedAt });
     // The pause of an awake computer that still has the lease only says that it lost its connection: its terminal waits on.
-    const offline = state.state === "paused" && s.holderState === "awaiting_permission" && this.host.devices.get(s.lease!.holderDeviceId)?.awake === true;
+    const offline = state.state === "paused" && s.holderState === "awaiting_permission" && this.host.devices.get(s.lease?.holderDeviceId ?? "")?.awake === true;
     if ((state.state === "awaiting_permission" || offline) && s.terminalAsk) out.set(`terminal:${s.sessionId}`, { kind: s.terminalAsk });
     // While a reply still runs, the pause only says what comes after it (a budget that is used up, modes.md §11).
     const paused = state.pausedReason === null || this.host.sessions.busy(s) ? undefined : RINGS_WHEN_PAUSED[state.pausedReason];
@@ -354,6 +356,15 @@ export class Notify {
     }
   }
 
+  /** A device is connected again: what was held back for that until its lease ends (`quiet()`) is looked at sooner. */
+  back(deviceId: string, at: number): void {
+    const next = at + DEFAULTS.notifyDelayMs;
+    for (const [key, r] of this.rings()) {
+      if (r.rang !== undefined || onlyTells(r) || r.due === null || r.due <= next || this.record(r)?.lease?.holderDeviceId !== deviceId) continue;
+      this.save(key, { ...r, due: next });
+    }
+  }
+
   private record(r: Ring): SessionRec | null {
     return r.sid === null ? null : this.host.sessions.get(r.sid);
   }
@@ -380,8 +391,12 @@ export class Notify {
     }
     const s = this.record(r);
     // Its computer lost its connection since it asked, or the hub was replaced and lost them all: an answer given there
-    // comes with the next connection. When none comes the lease ends, and the question with it.
-    if (!onlyTells(r) && s?.lease != null && !this.host.hub.connected(s.lease.holderDeviceId)) until = Math.max(until, s.lease.expiresAt);
+    // comes a moment after the next connection. When none comes the lease ends, and the question with it.
+    if (!onlyTells(r) && s?.lease != null) {
+      const since = this.host.hub.connectedSince(s.lease.holderDeviceId);
+      const heard = since === null ? s.lease.expiresAt : since > r.came ? since + DEFAULTS.notifyDelayMs : 0;
+      if (heard > at) until = Math.max(until, Math.min(heard, (r.lost ??= at) + DEFAULTS.leaseTtlMs));
+    }
     const d = this.terminalOf(s);
     if (d === null) {
       if (r.reply?.terminal === true) return "seen"; // its owner closed the terminal since
@@ -460,8 +475,8 @@ export class Notify {
     return true;
   }
 
-  /** The rings that are due at `at`. Returns what to send: `send()` does it once this is stored. */
-  due(at: number): Job[] {
+  /** The rings that are due at `at`. Returns what to send, `max` pushes at most: `send()` does it once this is stored. */
+  due(at: number, max: number = DEFAULTS.pushSendsPerRun): Job[] {
     const jobs: Job[] = [];
     const due = [...this.rings()].filter(([, r]) => r.due !== null && r.due <= at).sort(([, a], [, b]) => a.due! - b.due!);
     for (const [key, r] of due) {
@@ -474,7 +489,7 @@ export class Notify {
       const to = Object.entries(r.to ?? {}).filter(([id]) => takes.has(id));
       r.to = Object.fromEntries(to);
       const ready = to.filter(([, t]) => t.at <= at);
-      if (jobs.length + ready.length > DEFAULTS.pushSendsPerRun) {
+      if (jobs.length + ready.length > max) {
         this.save(key, r); // still due: the next alarm takes it
         break;
       }

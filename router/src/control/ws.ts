@@ -336,6 +336,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
       app.warnings.raise("duplicate_instance", `two ${d.kind} processes use the token of ${d.name}`, { deviceId: d.deviceId }, at, { key: `duplicate_instance:${d.deviceId}` });
     }
     const leases = onHello(app.sessions, d, instanceId, at);
+    app.notify.back(d.deviceId, at);
     if (d.kind === "machine") app.machine.onRunnerHello(at);
     info.welcomed = true;
     info.instanceId = instanceId;

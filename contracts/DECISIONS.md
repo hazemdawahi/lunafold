@@ -1902,8 +1902,10 @@ an Apple M4 Pro.
   `gcEarlyStepPercent` (5) of the budget since. A step lists up to `gcStepBlobs` (20,000) blobs and decides about all of
   them with one reading of the log, the index and the session events, one row at a time, the log backwards along its
   key. A run finds the blobs of a purge in that listing, without a look at the bucket for each, and its end drops the
-  queue rows of before its start. The end of a run also makes the next checkpoint due at once. A checkpoint turns the
-  index into entries one directory at a time, and the state is saved before it, with the next try an hour away.
+  queue rows of before its start. No checkpoint is made while a run is on, and its end makes the next one due at once. A
+  checkpoint turns the index into entries one directory at a time, and the state is saved before it, with the next try
+  an hour away. While a step or a checkpoint waits for the bucket, its alarm looks every `maintenanceLookIntervalMs` for
+  what else is due. Over an S3 API a step deletes 1,000 blobs with one request (`DeleteObjects`), as R2's binding does.
   **Deviation:** state.md §7.4 before this decision (a step was one page of 1,000 keys); D-335, its last sentence (one
   step looked up every blob that a purge queued). Why: near the budget released blobs should go before the day is over.
   But laptops are never refused, so a hub can stay over its budget for good, and what a step costs is its reading,
@@ -1918,14 +1920,21 @@ an Apple M4 Pro.
   between the two left the newest copy with missing chunks for half of each day. And a run that ends with a copy must
   not die in it. The copy held every entry at once, more than 96 MB of heap for 100,000 files, where an object has 128
   MB for everything; and the state was saved only after it, so the next alarm repeated the last GC step and the copy.
-  Now 56 MB are enough (both measured in Node 22). Cost: a step stays long, 160 ms for a log of 98 MB, 520 ms for one of
-  396 MB, and about half a second for the hub with 100,000 files and 50,000 events. That is more than the 10 ms of CPU
-  of a Worker on the Free plan; for a Durable Object Cloudflare documents 30 s and leaves open whether the Free plan
-  has them (docs/research/cloudflare.md). A purge that comes while a run lists the bucket can wait for the next run, a
-  day later at most. The rows of an index are still read at once, as text, so that the copy shows one commit: an index
-  of well over 100,000 files may not fit. One more index copy for each early run, so the newest 3 can lie hours apart
-  instead of days, and an older copy can still name a chunk that is gone. The rows, times and memory come from the local
-  runtime and from Node, not from a real Durable Object. Source: state.md §7.4, §7.5; config.md §9;
+  Now the copy needs 56 MB (both measured in Node 22). The object holds more than the copy: the index that a device
+  read, up to 200,000 entries. And one name that is not Latin makes the text of its whole row twice as wide. With both,
+  a hub with 100,000 files, a month of history and 50,000 session events died in the copy at 128 MB. So the copy first
+  lets go of what the object holds and reads the rows as bytes: then that hub is like one that just woke, which is done
+  at 80 MB (measured in the local runtime). The platform runs one alarm at a time, and a step makes 25 to 41 calls of
+  the bucket, one after the other: with a bucket that took 40 s, a question rang 34 s after it came. And 20,000
+  deletions one by one, over an S3 API, can take the 15 minutes that an alarm may run, and are more requests than the
+  platform allows one call. Cost: a step stays long, 160 ms for a log of 98 MB, 520 ms for one of 396 MB, and about half
+  a second for the hub with 100,000 files and 50,000 events. That is more than the 10 ms of CPU of a Worker on the Free
+  plan; for a Durable Object Cloudflare documents 30 s and leaves open whether the Free plan has them
+  (docs/research/cloudflare.md). A purge that comes while a run lists the bucket can wait for the next run, a day later
+  at most. The rows of an index are still read at once, as bytes, so that the copy shows one commit: an index of well
+  over 100,000 files may not fit. One more index copy for each early run, so the newest 3 can lie hours apart instead of
+  days, and an older copy can still name a chunk that is gone. The rows, times and memory come from the local runtime
+  and from Node, not from a real Durable Object. Source: state.md §7.4, §7.5; config.md §9;
   router/src/control/maintenance.ts `gcStep`, `checkpoints`; router/src/control/files/log.ts `liveRefs`;
   router/src/control/files/tree.ts `all`; docs/research/cloudflare.md (rows read a day, subrequests, memory).
 
@@ -2111,14 +2120,19 @@ Objects and on the limits of Workers, ACP's pages, and Claude Code's hooks page
   back until the last touch is `notifyTouchedMs` old, on a page as in a terminal, and rings then. A page that leaves,
   to the back, to another session or offline, holds a ring as long as if it still showed it. A key rings once until it
   closes, and one cause (a server that does not start, a missing sign-in, a folder to trust) rings once for all the
-  sessions that wait for it. The length of a reply leaves out the time in which it waited for an answer. Why: a page
-  left open on a desk says nothing about its owner, who may hold the phone. A key typed just as the agent asks is no
-  answer, and its owner can leave right after it: counted as seen, that question stayed silent until it timed out. A
-  phone that was put away looks the same as one that went dark by itself, so a ring that came just before must wait,
-  not go. Five sessions behind one closed lid are one piece of news, and ten seconds of work after a late answer are
-  no long job. Cost: two small messages (`viewer.screen`, `presence.owner`) and one look at the idle time every
-  `ownerCheckIntervalMs` while a session is open in a terminal. An owner who reads a question and walks away hears of
-  it two minutes after his last touch, and one who only reads, without a touch for two minutes, gets a ring for what is
+  sessions that wait for it. A machine that is away for a while closes no key that rang. What stops the agent waits
+  while its machine has no connection, and rings `notifyDelayMs` after the next one began. The length of a reply leaves
+  out the time in which it waited for an answer. Why: a page left open on a desk says nothing about its owner, who may
+  hold the phone. A key typed just as the agent asks is no answer, and its owner can leave right after it: counted as
+  seen, that question stayed silent until it timed out. A phone that was put away looks the same as one that went dark
+  by itself, so a ring that came just before must wait, not go. Five sessions behind one closed lid are one piece of
+  news, and ten seconds of work after a late answer are no long job. A terminal's answer that is given while the router
+  restarts or the network is gone is known only after the next connection: without the wait the phone rang 7 seconds
+  after it. And each such gap closed what a terminal or a missing sign-in waited for, and opened it again: one plan
+  rang three times. Cost: two small messages (`viewer.screen`, `presence.owner`) and one look at the idle time every
+  `ownerCheckIntervalMs` while a session is open in a terminal. A question whose machine loses its connection just
+  after it asked rings that much later, `leaseTtlMs` at most. An owner who reads a question and walks away hears of it
+  two minutes after his last touch, and one who only reads, without a touch for two minutes, gets a ring for what is
   before him. Of several sessions that wait for one cause the push names one project, or the machine alone. A computer
   that cannot tell its idle time knows only what was typed in that terminal. Source: push.md §1, §2, §4; stream.md §5,
   §6.
@@ -2130,12 +2144,12 @@ Objects and on the limits of Workers, ACP's pages, and Claude Code's hooks page
   change of the contract. Source: push.md §5; contracts/schema/push.json; RFC 8291 §4 (padding); W3C Push API,
   "declarative push message"; https://webkit.org/blog/16535/meet-declarative-web-push/.
 - **D-364 Rings are rows, and the one alarm wakes them.** A ring and its next time are stored before anything is sent,
-  and the earliest time joins the alarm the Durable Object has already. No timer, no open connection. Why: a timer
-  keeps the object in memory and is lost with it; an alarm runs at least once, also after a crash. Cost: a crash
-  between sending and storing the answer sends a push twice. A busy day of 300 replies and 150 questions writes about
-  2,000 rows and adds about 750 requests: 2 and 0.8 percent of what Workers Free allows a day. One run sends at most
-  `pushSendsPerRun`, since Free allows 50 external subrequests per invocation. Source:
-  https://developers.cloudflare.com/durable-objects/api/alarms/;
+  and the earliest time joins the alarm the Durable Object has already. No timer, no open connection; only an alarm
+  that waits for the cleanup looks by a timer (D-354). Why: a timer keeps the object in memory and is lost with it; an
+  alarm runs at least once, also after a crash. Cost: a crash between sending and storing the answer sends a push
+  twice. A busy day of 300 replies and 150 questions writes about 2,000 rows and adds about 750 requests: 2 and 0.8
+  percent of what Workers Free allows a day. One run sends at most `pushSendsPerRun`, since Free allows 50 external
+  subrequests per invocation. Source: https://developers.cloudflare.com/durable-objects/api/alarms/;
   https://developers.cloudflare.com/durable-objects/best-practices/websockets/;
   https://developers.cloudflare.com/durable-objects/platform/pricing/;
   https://developers.cloudflare.com/workers/platform/limits/.
@@ -2162,17 +2176,19 @@ Objects and on the limits of Workers, ACP's pages, and Claude Code's hooks page
   minute later; a computer without a sleep signal (WSL 2, D-186) rings after its lease has expired. Source: modes.md
   §5.5; stream.md §5; push.md §3.
 - **D-367 A plain terminal says what it waits for.** The hooks report a question, a plan and an MCP server's form as
-  `awaiting_permission` with `terminalAsk`, and `running` once they are answered. Claude Code's own list of live
-  sessions says first that a terminal no longer waits, also while a long command it allowed still runs. A
-  `permission_prompt` notification that comes while that list says so is about a prompt that was answered, and is
+  `awaiting_permission` with `terminalAsk`, and `running` once they are answered. What the terminal asks or takes
+  while the connection is gone goes out once the router has confirmed the lease (modes.md §5.5). Claude Code's own
+  list of live sessions says first that a terminal no longer waits, also while a long command it allowed still runs.
+  A `permission_prompt` notification that comes while that list says so is about a prompt that was answered, and is
   dropped. The exact error type of `StopFailure` replaces most guessing from words. The phone rings for them, and the
   answer is given in the terminal: the page that the ring opens shows the question as the title of its tool call, and
   the plan as its content. Why: a question and a plan were dropped before anything was sent, so nobody away from the
   terminal learned that Claude waited; after a permission answered in the terminal the session kept its waiting state
-  until the reply ended; and a tool call that showed only the tool's name left the question in raw JSON. Cost: the
-  `Notification` hook gets a longer matcher, so `lunafold hooks install` has to run once more (`lunafold doctor` says
-  so); a billing error no longer counts as a sign-in problem; that list is documented only as the output of `claude
-  agents --json`, and where it says nothing, the tool's result does, and a late notification asks once more.
+  until the reply ended; a question that came without a connection never reached the router, and an answer given then
+  left it waiting, and ringing; and a tool call that showed only the tool's name left the question in raw JSON. Cost:
+  the `Notification` hook gets a longer matcher, so `lunafold hooks install` has to run once more (`lunafold doctor`
+  says so); a billing error no longer counts as a sign-in problem; that list is documented only as the output of
+  `claude agents --json`, and where it says nothing, the tool's result does, and a late notification asks once more.
   **Deviation:** agents.md §4.1 "tools `ExitPlanMode` and `AskUserQuestion` are not relayed (exit 0, no output)":
   still not relayed, but reported. Source: https://code.claude.com/docs/en/hooks (PermissionRequest, Notification,
   StopFailure); https://code.claude.com/docs/en/agent-view (`status`, `waitingFor`); agents.md §3.3, §3.4, §4.1.

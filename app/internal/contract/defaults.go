@@ -89,6 +89,7 @@ const (
 	GcEarlyStepPercent           = 5
 	GcStepBlobs                  = 20000
 	IndexCheckpointIntervalHours = 24
+	MaintenanceLookIntervalMs    = 1000
 	PathMaxBytes                 = 1024
 	SegmentMaxBytes              = 255
 	DeviceNameMaxChars           = 32
@@ -385,6 +386,7 @@ var Defaults = map[string]any{
 	"gcEarlyStepPercent":           int64(GcEarlyStepPercent),
 	"gcStepBlobs":                  int64(GcStepBlobs),
 	"indexCheckpointIntervalHours": int64(IndexCheckpointIntervalHours),
+	"maintenanceLookIntervalMs":    int64(MaintenanceLookIntervalMs),
 	"pathMaxBytes":                 int64(PathMaxBytes),
 	"segmentMaxBytes":              int64(SegmentMaxBytes),
 	"deviceNameMaxChars":           int64(DeviceNameMaxChars),

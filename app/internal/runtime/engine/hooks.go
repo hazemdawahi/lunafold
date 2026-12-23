@@ -273,7 +273,7 @@ func (e *Engine) Ask(ctx context.Context, sid string, epoch int64, toolCall cont
 	case <-in.done:
 		return nil, context.Canceled
 	case <-lost:
-		e.closeSuspended(in)
+		e.closeDenied(in)
 		return nil, contract.NewError(contract.CodeNotLeaseHolder, "lease lost while waiting")
 	case <-ctx.Done():
 		// No answer reaches the hook any more: its claude ended it (a "no" or Esc in the terminal does) or it waited
@@ -285,16 +285,16 @@ func (e *Engine) Ask(ctx context.Context, sid string, epoch int64, toolCall cont
 			}
 			_ = e.Resolve(sid, in.toolCallID, string(by))
 		}
-		e.closeSuspended(in)
+		e.closeDenied(in)
 		return nil, ctx.Err()
 	}
 }
 
-// closeSuspended ends the request of a hook that is over while the connection is gone: the hook denied it then (modes.md
-// §5.5, CR-30), and the router, which keeps the lease, would ask on, and ring. It hears of it once it has confirmed the
-// lease; with a lease that ends it closes the request itself.
-func (e *Engine) closeSuspended(in *hookInput) {
-	if !e.d.Leases.Suspended(in.sid) {
+// closeDenied ends the request of a hook that stopped waiting because the connection went: the hook denied it then
+// (modes.md §5.5, CR-30), and the router, which keeps the lease, would ask on, and ring. It hears of it once it has
+// confirmed the lease. A request whose lease ended closes at the router.
+func (e *Engine) closeDenied(in *hookInput) {
+	if l, ok := e.d.Leases.Lease(in.sid); !ok || l.Epoch != in.epoch || e.d.Leases.Fenced(in.sid) {
 		return
 	}
 	e.mu.Lock()

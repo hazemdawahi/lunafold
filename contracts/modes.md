@@ -354,7 +354,9 @@ router grants it again at once (new epoch).
   open permission and elicitation of the session: answers arriving afterwards get `409 input_closed`; the holder emits
   `permission.resolved`/`elicitation.resolved {by: runner, outcome: cancelled}` for the ones it cancels itself (the
   router emits `by: router` only for expiry). The laptop daemon denies a waiting `PermissionRequest` hook (`Denied in
-  Lunafold`) when the lease is lost, suspended or released, or its epoch changed before the answer came.
+  Lunafold`) when the lease is lost, suspended or released, or its epoch changed before the answer came. Under a
+  suspended lease the router still has the request and would go on asking: once the lease is confirmed, the daemon
+  sends `permission.resolved {by: runner, outcome: cancelled}` and the state `running`.
 
 ### 5.6 Revocation and release
 

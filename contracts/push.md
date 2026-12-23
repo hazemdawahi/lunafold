@@ -26,8 +26,10 @@ events and states that every agent has (stream.md §7, §8). Each ring has a key
 | `finished` | a reply longer than `notifyLongReplyMs` ended | the next reply starts | `finished` |
 | `job_ended` | reserved: a program that an agent left running ended | the program's record goes | `finished` |
 
-- **One ring per key.** A key rings at most once until it closes, also after a restart of the router. One failure is
-  one key: the `error` state that follows a failed reply does not ring again, unless a prompt was sent in between.
+- **One ring per key.** A key rings at most once until it closes, also after a restart of the router. A machine that is
+  away for a while closes none that rang: once it is back, the session waits for the same thing. (What waits in a
+  terminal ends when its computer announces a sleep, which rings by itself, §3.) One failure is one key: the `error`
+  state that follows a failed reply does not ring again, unless a prompt was sent in between.
 - **One cause rings once.** Several sessions can wait for the same thing: a `paused` reason of the same machine (a
   sign-in, missing or refused: of the same agent), or the trust of the same folder. The first of them rings, and while
   one of them waits the others count as sent.
@@ -68,6 +70,9 @@ events and states that every agent has (stream.md §7, §8). Each ring has a key
    - A ring without one session of its own (several sessions, a session request) is held back by a page that shows no
      session, and is never seen there. A ring of `device` is on no page but its own, which closes it.
    - A terminal that was closed after a reply ended or failed counts as used.
+   - What stops the agent waits, too, while the machine that asks has no connection: an answer given there comes with
+     the next one. It rings `notifyDelayMs` after that one began, or goes with the lease when none comes. A connection
+     that comes and goes holds it for `leaseTtlMs` at most.
    - Where more than one row applies, a page on which it was seen decides, else the latest time.
 3. **The two switches**, `waits` and `finished`, are on at first and hold for every browser. With its switch off a ring
    counts as sent.
@@ -176,7 +181,8 @@ There is no Allow in a notification: a tap opens the app, where an answer has it
   browser sends it again. A test push that works takes the mark away too.
 - **One alarm.** Rings and their next time are rows, written before a request goes out: after a crash a push can come
   twice, and none is lost. The router sets no timer for them; the earliest time joins the Durable Object's one alarm,
-  so the object hibernates in between. One run sends at most `pushSendsPerRun` requests, the next one the rest.
+  so the object hibernates in between. One run sends at most `pushSendsPerRun` requests, the next one the rest. The
+  router's cleanup runs in the same alarm, and no ring waits for it (state.md §7.4).
 
 ## 7. Routes
 

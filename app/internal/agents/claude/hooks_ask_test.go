@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 )
 
 // says makes Claude's list of live sessions say what the terminal does: busy, waiting or idle.
@@ -326,6 +328,124 @@ func TestHookQuestionAndTheLease(t *testing.T) {
 	r.call(t, "PermissionRequest", asks[1].in)
 	r.call(t, "Notification", map[string]any{"notification_type": "permission_prompt"})
 	r.waitStates(t, "running", "awaiting_permission/plan", "running")
+}
+
+// heldBack is an event sink like the daemon's own: while the lease is suspended a state waits, and goes out once the
+// router has confirmed the lease (modes.md §5.5).
+type heldBack struct {
+	*fakes.Events
+	oracle *fakes.Leases
+}
+
+func (e heldBack) State(ctx context.Context, msg contract.SessionStateMsg) error {
+	for {
+		if _, held := e.oracle.Held(msg.SessionID); held {
+			return e.Events.State(ctx, msg)
+		}
+		if _, ended := e.oracle.LastHolder(msg.SessionID); ended {
+			return contract.NewError(contract.CodeNotLeaseHolder, "lease lost while suspended")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+// The connection goes for a moment (a hub that restarts does that too) while the terminal asks or takes the answer. The
+// router hears of both once it is back: untold, a question would ring for nobody, and an answered one after its answer.
+func TestHookAsksWhileTheConnectionIsGone(t *testing.T) {
+	for _, c := range asks {
+		t.Run(c.name, func(t *testing.T) {
+			rig := func() (*hookRig, *liveClaude) {
+				r := askRig(t, c.in)
+				r.h.d.Events = heldBack{r.events, r.oracle}
+				claude := startClaude(t, r)
+				claude.says(t, r, "waiting")
+				return r, claude
+			}
+			t.Run("answered meanwhile", func(t *testing.T) {
+				r, claude := rig()
+				claude.hook(t, r, c.event, c.in)
+				r.waitStates(t, "running", "awaiting_permission/"+c.ask)
+				r.oracle.Fence(testSID)
+				claude.says(t, r, "busy")
+				r.waitStates(t, "running", "awaiting_permission/"+c.ask)
+				r.oracle.Resume(testSID)
+				r.waitStates(t, "running", "awaiting_permission/"+c.ask, "running")
+			})
+			t.Run("asked meanwhile", func(t *testing.T) {
+				r, claude := rig()
+				r.oracle.Fence(testSID)
+				claude.hook(t, r, c.event, c.in)
+				r.waitStates(t, "running")
+				r.oracle.Resume(testSID)
+				r.waitStates(t, "running", "awaiting_permission/"+c.ask)
+				claude.says(t, r, "busy")
+				r.waitStates(t, "running", "awaiting_permission/"+c.ask, "running")
+			})
+			t.Run("the lease ended", func(t *testing.T) {
+				r, claude := rig()
+				r.oracle.Fence(testSID)
+				claude.hook(t, r, c.event, c.in)
+				claude.says(t, r, "busy")
+				r.oracle.Lose(testSID)
+				r.waitStates(t, "running")
+				claude.hook(t, r, c.event, c.in)
+				r.waitStates(t, "running")
+			})
+		})
+	}
+}
+
+// A daemon that is stopped without a connection does not wait for one: what the terminal said last is dropped.
+func TestHookCloseWithoutAConnection(t *testing.T) {
+	r := askRig(t, asks[1].in)
+	r.h.d.Events = heldBack{r.events, r.oracle}
+	r.h.closeMax = 50 * time.Millisecond
+	r.oracle.Fence(testSID)
+	r.call(t, "PermissionRequest", asks[1].in)
+	done := make(chan struct{})
+	go func() {
+		_ = r.h.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waits for the connection")
+	}
+	r.waitStates(t, "running")
+}
+
+// A permission that waits for the phone is denied when the connection goes (modes.md §5.5, CR-30), and Claude goes on
+// without the tool: the router hears that the session runs, as soon as it can. With a lease that ended nothing is sent.
+func TestHookPermissionDeniedWithoutAConnection(t *testing.T) {
+	bash := map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "make"}}
+	for name, c := range map[string]struct {
+		then func(r *hookRig)
+		want []string
+	}{
+		"back again": {func(r *hookRig) { r.oracle.Resume(testSID) }, []string{"running", "awaiting_permission", "running"}},
+		"lost":       {func(r *hookRig) { r.oracle.Lose(testSID) }, []string{"running", "awaiting_permission"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := askRig(t, bash)
+			r.h.d.Events = heldBack{r.events, r.oracle}
+			done := make(chan string, 1)
+			go func() { done <- stdout(r.call(t, "PermissionRequest", bash)) }()
+			waitAsked(t, r.relay)
+			r.waitStates(t, "running", "awaiting_permission")
+			r.oracle.Fence(testSID)
+			if out := <-done; out != deniedInLunafold {
+				t.Fatalf("reply %q", out)
+			}
+			r.waitStates(t, "running", "awaiting_permission")
+			c.then(r)
+			r.waitStates(t, c.want...)
+		})
+	}
 }
 
 // A plain terminal's reply goes on by itself after a sleep, which gave its lease back. The lease of its next tool brings
