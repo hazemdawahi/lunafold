@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -113,10 +112,11 @@ func TestSessionStateSendsStayInOrder(t *testing.T) {
 	h.ready(sidA, 2)
 	var mu sync.Mutex
 	var applied []contract.HolderState
-	newer := make(chan struct{}, 1)
+	held, newer := make(chan struct{}, 1), make(chan struct{}, 1)
 	h.on(contract.TypeSessionState, func(m contract.Message) (any, error) {
 		st := m.(*contract.SessionStateMsg).State
 		if st == contract.HolderRunning {
+			held <- struct{}{}
 			select {
 			case <-newer: // a later state overtook this one
 			case <-time.After(300 * time.Millisecond):
@@ -132,31 +132,22 @@ func TestSessionStateSendsStayInOrder(t *testing.T) {
 		mu.Unlock()
 		return nil, nil
 	})
-	h.mustPrompt(sidA, 2, "prm_1", "fake:echo hi")
-	deadline := time.Now().Add(waitMax)
-	for n := 2; ; {
+	h.mustPrompt(sidA, 2, "prm_1", "fake:sleep 600000")
+	select { // the reply ends while the word that it runs is on its way, however slow the machine is
+	case <-held:
+	case <-time.After(waitMax):
+		t.Fatal("nobody heard that the reply runs")
+	}
+	h.mustAck(&contract.SessionCancelMsg{SessionID: sidA, Epoch: 2, Reason: "owner"})
+	h.waitFor("both states", func([]contract.Message) bool {
 		mu.Lock()
-		got := slices.Clone(applied)
-		mu.Unlock()
-		if len(got) >= n && !slices.Contains(got, contract.HolderRunning) {
-			// A slow machine was through with the reply before it sent that it runs: the next one tells.
-			h.mustPrompt(sidA, 2, "prm_"+strconv.Itoa(n), "fake:sleep 200")
-			n = len(got) + 2
-			continue
-		}
-		if len(got) >= 2 && got[len(got)-1] == contract.HolderIdle && slices.Contains(got, contract.HolderRunning) {
-			if slices.Index(got, contract.HolderRunning) > slices.Index(got, contract.HolderIdle) {
-				t.Fatalf("states applied out of order: %v", got)
-			}
-			return
-		}
-		if len(got) >= 2 && got[len(got)-1] == contract.HolderRunning {
-			t.Fatalf("router left with %v", got)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("states applied: %v", got)
-		}
-		time.Sleep(5 * time.Millisecond)
+		defer mu.Unlock()
+		return len(applied) >= 2
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if applied[0] != contract.HolderRunning || applied[len(applied)-1] != contract.HolderIdle {
+		t.Fatalf("states applied: %v", applied)
 	}
 }
 
