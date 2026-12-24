@@ -18,6 +18,9 @@ interface State {
   key: string;
 }
 
+/** How many parts could not be drawn so far. A screen that goes sees from it whether that is the reason. */
+export const failures = { count: 0 };
+
 /**
  * An error thrown while a part of the page renders stays in that part. Without it React takes the whole page down
  * (D-142). Every part has its own: the page as a whole and each sign-in screen (App.tsx), the sidebar, the screen, the
@@ -36,6 +39,7 @@ export class ScreenBoundary extends Component<Props, State> {
   }
 
   override componentDidCatch(error: unknown): void {
+    failures.count++;
     this.props.onError?.(error);
   }
 

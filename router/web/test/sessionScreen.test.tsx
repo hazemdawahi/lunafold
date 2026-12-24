@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import elicRequested from "../../../contracts/examples/stream/CanonicalEvent.elicitation-requested.json";
 import permRequested from "../../../contracts/examples/stream/CanonicalEvent.permission-requested.json";
@@ -12,6 +13,7 @@ import { ModePicker } from "../src/ui/sessions/Composer.tsx";
 import { DiffView } from "../src/ui/sessions/Diff.tsx";
 import { SessionScreen } from "../src/ui/sessions/SessionScreen.tsx";
 import { MachineList, preloadPicks } from "../src/ui/shared/Pick.tsx";
+import { ScreenBoundary } from "../src/ui/shell/ScreenBoundary.tsx";
 import { acp, agentChunk, turnEnded, turnStarted } from "./helpers/events.ts";
 import { apiError, json } from "./helpers/fakeRouter.ts";
 import { device, LAPTOP, power, SERVER, serverDevice, status } from "./helpers/hub.ts";
@@ -385,6 +387,45 @@ describe("SessionScreen live reply, working line and mode", () => {
     expect(replies()).toEqual(["Running them now."]);
     await settle();
     expect(asked).toBe(1);
+    // Also when one goes in the moment in which something new came, which is not drawn yet.
+    onViewerMessage({ v: 1, type: "session.changed", ts: 1, session: { ...idle, title: "Newer" } } as unknown as RouterToViewerMsg);
+    render(null, root!);
+    render(<SessionScreen sessionId={SID} />, root!);
+    expect(replies()).toEqual(["Running them now."]);
+    await settle();
+    expect(asked).toBe(1);
+  });
+
+  it("loads a session anew after a screen that could not be drawn", async () => {
+    let asked = 0;
+    const Fails = (): never => {
+      throw new Error("this cannot be drawn");
+    };
+    await open((path) => {
+      if (path === `/v1/sessions/${SID}`) return json(200, idle);
+      if (path !== `/v1/sessions/${SID}/events`) return apiError(404, "not_found");
+      asked++;
+      return json(200, page(history));
+    });
+    const screen = (more?: ReactNode) => (
+      <ScreenBoundary resetKey="">
+        <SessionScreen sessionId={SID} />
+        {more}
+      </ScreenBoundary>
+    );
+    render(screen(), root!);
+    await settle();
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(screen(<Fails />), root!);
+    await settle();
+    said.mockRestore();
+    expect(root!.textContent).toContain("This screen failed to show.");
+    expect(asked).toBe(1);
+    render(null, root!);
+    render(screen(), root!);
+    await settle();
+    expect(asked).toBe(2);
+    expect(replies()).toEqual(["Running them now."]);
   });
 });
 

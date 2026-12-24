@@ -439,12 +439,13 @@ export function ChatScroll({
     };
     const drawn = new ResizeObserver((entries) => {
       let first = false;
-      for (const { target, borderBoxSize } of entries) {
+      for (const { target, contentRect } of entries) {
         const p = target as HTMLElement;
-        const height = borderBoxSize?.[0]?.blockSize ?? 0;
+        const { height } = contentRect;
         if (height <= 0 || p.dataset.calm !== undefined) continue;
         first ||= p.style.getPropertyValue("contain-intrinsic-block-size") === "";
-        p.style.setProperty("contain-intrinsic-block-size", `auto ${Math.round(height)}px`);
+        // Its own air comes to that, and nothing is rounded: a browser that did not remember the height takes this one.
+        p.style.setProperty("contain-intrinsic-block-size", `auto ${height}px`);
       }
       // One that is measured for the first time can rest from now on.
       if (first) soon();

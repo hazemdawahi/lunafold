@@ -10,20 +10,47 @@ const opening = (page: Page) => page.locator('[data-slot="opening"]');
 /** The page's three fonts (public/fonts). */
 const FONTS = "**/fonts/*.woff2";
 
-/** What a start did, frame by frame: how much of the moon showed, where it was, and how much of the screen around it. */
+/** The moon that goes to its place in the screen: its middle, its width, how much of the words around it shows, and how much of its way is behind it. */
+interface OnItsWay {
+  x: number;
+  y: number;
+  width: number;
+  words: number;
+  gone: number;
+}
+
+/** What a start did: how much of the moon showed, where it was, and how much of the screen around it. */
 interface Start {
   /** The moon of the opening at the first frame, and the brightest it became. */
   first: number;
   brightest: number;
-  /** The moon that goes to its place in the screen: the middle of it at each frame, its width, and how much of its way is behind it. */
-  way: Array<{ x: number; y: number; width: number; words: number; gone: number }>;
+  /** Its way in twenty steps, on a clock that the test holds: a busy machine draws only a few frames of it. */
+  way: OnItsWay[];
+  /** And the frames that were drawn. */
+  frames: OnItsWay[];
 }
 
-/** Writes down each frame of the next start, from the first one on. */
+/** Writes down the next start, from its first frame on. */
 async function watchStart(page: Page): Promise<() => Promise<Start>> {
   await page.addInitScript(() => {
-    const start = { first: -1, brightest: 0, way: [] as Array<{ x: number; y: number; width: number; words: number; gone: number }> };
+    const start: Start = { first: -1, brightest: 0, way: [], frames: [] };
     Object.defineProperty(window, "__start", { value: start });
+    const now = (place: Element): OnItsWay => {
+      const r = place.getBoundingClientRect();
+      const line = document.querySelector("#app .lf-line");
+      const gone = place.getAnimations()[0]?.effect?.getComputedTiming().progress ?? 1;
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, words: line ? Number(getComputedStyle(line).opacity) : -1, gone };
+    };
+    const stepped = (place: Element): OnItsWay[] => {
+      const all = document.getAnimations().filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity);
+      const ends = all.map((a) => Number(a.effect!.getComputedTiming().endTime));
+      const at = (time: number) => all.forEach((a, i) => (a.currentTime = Math.min(ends[i]!, time)));
+      for (const a of all) a.pause();
+      const way = Array.from({ length: 21 }, (_, i) => (at((Math.max(...ends) * i) / 20), now(place)));
+      at(0);
+      for (const a of all) a.play();
+      return way;
+    };
     const look = () => {
       const moon = document.querySelector("#opening .lf-moon");
       if (moon) {
@@ -33,12 +60,8 @@ async function watchStart(page: Page): Promise<() => Promise<Start>> {
       }
       if (document.documentElement.dataset.landing !== undefined) {
         const place = [...document.querySelectorAll('#app [data-slot="moon"]')].find((el) => el.getClientRects().length > 0);
-        const line = document.querySelector("#app .lf-line");
-        if (place) {
-          const r = place.getBoundingClientRect();
-          const gone = place.getAnimations()[0]?.effect?.getComputedTiming().progress ?? 1;
-          start.way.push({ x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, words: line ? Number(getComputedStyle(line).opacity) : -1, gone });
-        }
+        if (place && start.way.length === 0) start.way = stepped(place);
+        if (place) start.frames.push(now(place));
       }
       requestAnimationFrame(look);
     };
@@ -65,29 +88,29 @@ export async function theMoonGoesToItsPlace(page: Page, mock: MockClient): Promi
   await expect(home).toBeVisible();
   await expect(opening(page)).toHaveCount(0);
   await expect(page.locator("html[data-landing]")).toHaveCount(0);
-  const { first, brightest, way } = await start();
+  const { first, brightest, way, frames } = await start();
   // The first picture is the ground alone; the moon came while the hub was asked.
   expect(first).toBe(0);
   expect(brightest).toBe(1);
   const place = (await home.locator('[data-slot="moon"]').boundingBox())!;
   const [from, to] = [middle, place].map((r) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 })) as [{ x: number; y: number }, { x: number; y: number }];
   const far = Math.hypot(to.x - from.x, to.y - from.y);
-  const left = way.map((p) => Math.hypot(to.x - p.x, to.y - p.y));
-  expect(way.length).toBeGreaterThan(8);
+  const left = (p: OnItsWay) => Math.hypot(to.x - p.x, to.y - p.y);
   // It starts where the opening's stood and always comes nearer, in one straight way that ends at its place and in its
-  // size: each frame is as far along as the movement is. (A busy computer may not draw the first or the last one.)
-  expect(way[0]!.gone).toBeLessThan(0.4);
-  for (let i = 1; i < left.length; i++) expect(left[i]!, `frame ${i}`).toBeLessThanOrEqual(left[i - 1]! + 0.5);
+  // size: at each step it is as far along as the movement is.
+  expect(way.length).toBe(21);
+  expect([way[0]!.gone, way.at(-1)!.gone]).toEqual([0, 1]);
   for (const [i, p] of way.entries()) {
-    expect(Math.abs(left[i]! - far * (1 - p.gone)), `frame ${i}, ${p.gone.toFixed(2)} of the way`).toBeLessThan(3);
-    expect(Math.abs(p.width - (middle.width + (place.width - middle.width) * p.gone)), `frame ${i}, its width`).toBeLessThan(2);
+    expect(Math.abs(left(p) - far * (1 - p.gone)), `step ${i}, ${p.gone.toFixed(2)} of the way`).toBeLessThan(1.5);
+    expect(Math.abs(p.width - (middle.width + (place.width - middle.width) * p.gone)), `step ${i}, its width`).toBeLessThan(1.5);
   }
-  expect(way.at(-1)!.gone).toBeGreaterThan(0.8);
-  // The words around it came up once, and did not go again.
-  const words = way.map((p) => p.words);
-  expect(words[0]!).toBeLessThan(0.5);
-  for (let i = 1; i < words.length; i++) expect(words[i]!, `words, frame ${i}`).toBeGreaterThanOrEqual(words[i - 1]! - 0.01);
-  expect(words.at(-1)).toBe(1);
+  expect([way[0]!.words, way.at(-1)!.words]).toEqual([0, 1]);
+  // In the frames that were drawn it went there once, and the words around it came up once: nothing began again.
+  expect(frames.length).toBeGreaterThan(0);
+  for (let i = 1; i < frames.length; i++) {
+    expect(left(frames[i]!), `frame ${i}`).toBeLessThanOrEqual(left(frames[i - 1]!) + 0.5);
+    expect(frames[i]!.words, `words, frame ${i}`).toBeGreaterThanOrEqual(frames[i - 1]!.words - 0.01);
+  }
 }
 
 /** Over a screen without a moon the opening fades, and the screen can be used from its first moment on. */

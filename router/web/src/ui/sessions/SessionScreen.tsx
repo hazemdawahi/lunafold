@@ -27,6 +27,7 @@ import { Button } from "../kit.tsx";
 import { SlowLine } from "../shared/Lines.tsx";
 import { SkeletonChat } from "../shared/Skeletons.tsx";
 import { part } from "../shell/part.tsx";
+import { failures } from "../shell/ScreenBoundary.tsx";
 import { useDropTarget } from "./Attach.tsx";
 import { BoxBanner } from "./BoxBanner.tsx";
 import { ElicitationCard, PermissionCard, preloadCards, TrustQuestion } from "./cards.tsx";
@@ -200,10 +201,11 @@ function useDrawn(controller: ReturnType<typeof openSession>) {
 export function SessionScreen({ sessionId }: { sessionId: string }) {
   const controller = useMemo(() => openSession(sessionId), [sessionId]);
   const view = useDrawn(controller);
-  // A screen that goes because it could not draw the newest state lets go of it: the next one loads the session anew.
-  const drawn = useRef(view);
-  useLayoutEffect(() => void (drawn.current = view));
-  useEffect(() => () => closeSession(controller, drawn.current !== controller.store.get()), [controller]);
+  // A screen that goes because something could not be drawn lets go of what it holds: the next one loads the session anew.
+  useEffect(() => {
+    const before = failures.count;
+    return () => closeSession(controller, failures.count !== before);
+  }, [controller]);
   const summary = useStore(app, (s) => s.sessions[sessionId] ?? null);
   const { detail, blocks, phase } = view;
   const session: SessionSummary | null = useMemo(() => sessionNow(detail, summary), [detail, summary]);

@@ -88,6 +88,15 @@ export async function opensAtTheEnd(page: Page, mock: MockClient): Promise<void>
   await expect.poll(() => page.locator('[data-slot="passage"][data-calm]').count()).toBeGreaterThan(5);
   expect(Math.abs((await scroller(page).evaluate((el) => el.scrollHeight)) - long)).toBeLessThanOrEqual(1);
   expect(await toBottom(page)).toBeLessThanOrEqual(1);
+  // And as long with a browser that did not remember how high one was: it takes the height that the page gives.
+  const off = await page.locator('[data-slot="passage"][data-calm]').evaluateAll((all) =>
+    all.map((p) => {
+      const { paddingTop, paddingBottom } = getComputedStyle(p);
+      const given = parseFloat((p as HTMLElement).style.getPropertyValue("contain-intrinsic-block-size").replace("auto", ""));
+      return Math.abs(given + parseFloat(paddingTop) + parseFloat(paddingBottom) - p.getBoundingClientRect().height);
+    }),
+  );
+  expect(Math.max(...off)).toBeLessThan(0.1);
 }
 
 /** Older pages come by themselves before you are at the top, and the line you read stays where it is. */

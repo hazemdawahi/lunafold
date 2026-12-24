@@ -18,7 +18,10 @@ test("phone: with reduced motion the opening is one still picture", async ({ pag
   await theOpeningStandsStill(page, mock);
 });
 
-test("phone: nothing moves when the page's fonts come late", async ({ page, mock }) => {
-  await lateFontsMoveNothing(page, mock, "/#/machines");
-  await lateFontsMoveNothing(page, mock, "/#/");
-});
+// A test for each: a browser can keep the fonts of the page before.
+for (const [screen, at] of [["Machines", "/#/machines"], ["Home", "/#/"]] as const) {
+  test(`phone: nothing moves on ${screen} when the page's fonts come late`, async ({ page, mock, browserName }) => {
+    test.skip(browserName === "webkit" && process.platform === "linux", "WebKit finds the bold stand-in by its name on an Apple device, and not on Linux");
+    await lateFontsMoveNothing(page, mock, at);
+  });
+}

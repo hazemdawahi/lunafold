@@ -237,7 +237,7 @@ export async function answeredBeforeItsCode(page: Page, mock: MockClient, size: 
   const places = () =>
     page.evaluate((parts) => {
       const here = document.querySelector('[data-slot="new-session-room"]')!;
-      const box = (el: Element) => [el.getBoundingClientRect()].map((b) => [b.left, b.top, b.width, b.height].map(Math.round).join(" "))[0]!;
+      const box = (el: Element) => [el.getBoundingClientRect()].map((b) => [b.left, b.top, b.width, b.height])[0]!;
       const start = [...here.querySelectorAll("button")].find((b) => b.textContent!.trim() === "Start")!;
       return [box(here), ...parts.map((q) => box(here.querySelector(q)!)), ...[...here.querySelectorAll('[data-slot="bar"] > *')].map(box), box(start)];
     }, PARTS);
@@ -264,7 +264,11 @@ export async function answeredBeforeItsCode(page: Page, mock: MockClient, size: 
   await expect(size === "phone" ? dialog : words(page)).toBeFocused();
   // The machine and the model are the ones that the project's last session ran with, by their exact names.
   await expect.poll(() => bar(page)).toEqual(["Project lunafold", "Agent Claude", "Machine build-box", "Model Opus 5.6"]);
-  expect(await places()).toEqual(before);
+  const after = await places();
+  expect(after.length).toBe(before.length);
+  // The same, but for the part of a pixel that the height of a font ends on.
+  const moved = after.flatMap((b, i) => (b.some((n, k) => Math.abs(n - before[i]![k]!) > 1) ? [`${before[i]!.join(" ")} to ${b.join(" ")}`] : []));
+  expect(moved).toEqual([]);
   await page.waitForTimeout(500);
   const seen = await page.evaluate(() => (window as unknown as { __room: { frames: number; without: number; again: number } }).__room);
   expect(seen.frames).toBeGreaterThan(10);

@@ -47,7 +47,7 @@ test("no screen offers a switch for where every session runs, and the page never
     await page.goto(route);
     await expect(page.locator('[data-slot="screen-header"]')).toBeVisible();
     await expect(page.locator('main [aria-busy="true"]')).toHaveCount(0);
-    await expect(page.getByRole("group", { name: "Mode" })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Mode", exact: true })).toHaveCount(0);
     await expect(page.getByText("Where sessions run")).toHaveCount(0);
     for (const name of ["Auto", "Laptop", "Cloud"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   }

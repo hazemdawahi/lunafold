@@ -16,7 +16,7 @@
    whose first word is a generic one. */
 @font-face {
   font-family: "Wait Serif";
-  src: local("Times New Roman"), local("Times");
+  src: local("Times New Roman"), local("Times"), local("Liberation Serif"), local("Tinos");
   size-adjust: 81.6%;
   ascent-override: 121.3%;
   descent-override: 38%;

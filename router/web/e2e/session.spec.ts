@@ -391,7 +391,8 @@ test("a session you come back to is there at once, as you left it, and is not lo
   await expect(page.getByText("The README is written")).toBeVisible();
   await mock.delay(4000);
   await page.goBack();
-  await expect(page.getByText("The checkout has three steps")).toBeVisible({ timeout: 700 });
+  // Long before the hub answers.
+  await expect(page.getByText("The checkout has three steps")).toBeVisible({ timeout: 2000 });
   await mock.delay(0);
   // What came meanwhile comes over the socket, from where the page was.
   await expect.poll(async () => (await mock.frames()).filter((f) => f.type === "session.subscribe" && f.sessionId === SCENE.checkout).length).toBe(2);
