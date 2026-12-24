@@ -206,10 +206,15 @@ func TestWhatAStartSaysIsMissing(t *testing.T) {
 	s.ask(t)
 	says("the computer is late", "shop", "did not send them in time")
 	h.waits(true, 1)
+	s.ask(t)
+	says("nothing waits any more", "shop/web", "")
 
 	link := filepath.Join(s.space, "shop/.env")
-	if err := errors.Join(os.Remove(link), os.Symlink("other", link)); err != nil {
+	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
+	}
+	if !symlink(t, "other", link) {
+		t.Skip("this user may not make symlinks: the rest is about one")
 	}
 	h.seal(t, "dev_box", fileRef("shop", ".env"), "KEY=s3cret-2\n")
 	s.ask(t)

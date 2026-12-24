@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -167,6 +168,19 @@ func (d *desk) remove(t *testing.T, rel string) {
 	if err := os.RemoveAll(filepath.Join(d.space, rel)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// symlink is os.Symlink, but for a Windows user who may not make links (Developer Mode is off): false, and there is none.
+func symlink(t *testing.T, target, link string) bool {
+	t.Helper()
+	err := os.Symlink(target, link)
+	if errors.Is(err, syscall.Errno(1314)) { // ERROR_PRIVILEGE_NOT_HELD
+		return false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return true
 }
 
 // welcome is what the daemon does after one.
@@ -657,9 +671,7 @@ func TestWhatTheDaemonLeavesOut(t *testing.T) {
 	}
 	d.edit(t, "shop/.env.large", "A=s3cret-"+strings.Repeat("x", contract.ValueFileMaxBytes))
 	d.edit(t, "elsewhere", "A=s3cret-elsewhere\n")
-	if err := os.Symlink("../elsewhere", filepath.Join(d.space, "shop/.env.link")); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, "../elsewhere", filepath.Join(d.space, "shop/.env.link"))
 	d.ticks(t, 2)
 	d.welcome(t)
 	d.ticks(t, tenMinutes)
