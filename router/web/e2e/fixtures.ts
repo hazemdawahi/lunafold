@@ -226,6 +226,25 @@ async function scriptedAuthenticator(page: Page, withCredential: boolean): Promi
 }
 
 export const test = base.extend<{ mock: MockClient; withCredential: boolean; authenticator: Authenticator; signedIn: boolean }>({
+  // WebKit sometimes cancels the first load of a page, the one that leaves about:blank (leaveApp below), and nothing is ever
+  // asked for. That load is begun once more. One that anything answered is the test's own matter.
+  page: async ({ page, browserName }, use) => {
+    if (browserName === "webkit") {
+      const goto = page.goto.bind(page);
+      page.goto = async (url, options) => {
+        if (page.url() !== "about:blank") return goto(url, options);
+        let answered = false;
+        page.once("response", () => (answered = true));
+        try {
+          return await goto(url, { timeout: 10_000, ...options });
+        } catch (e) {
+          if (answered || page.url() !== "about:blank") throw e;
+          return goto(url, options);
+        }
+      };
+    }
+    await use(page);
+  },
   mock: [
     async ({ request, baseURL }, use) => {
       const m = mockClient(request, baseURL!);

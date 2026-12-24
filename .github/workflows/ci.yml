@@ -122,13 +122,13 @@ jobs:
       - run: make router
 
   web:
-    name: web (${{ matrix.part }} of 3)
+    name: web (${{ matrix.part }} of 4)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -161,7 +161,7 @@ jobs:
         run: cd router/web && npm run check:xlsx && npm run typecheck && npm test
       - run: make web-build
       - name: Browser tests
-        run: cd router/web && npm run e2e -- --shard=${{ matrix.part }}/3
+        run: cd router/web && npm run e2e -- --shard=${{ matrix.part }}/4
       # The traces and screenshots of failed browser tests (playwright.config.ts); `npx playwright show-trace` opens one.
       # failure() is false once the job is cancelled, and timeout-minutes cancels it: cancelled() covers a timeout.
       - name: Upload the failed browser tests' traces
