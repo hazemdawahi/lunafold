@@ -539,13 +539,18 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 	now := e.clock().Now()
 	e.lookAtHeld(now)
 	full := explicit || e.fullDue || !now.Before(e.rescanAt)
+	var dirty []string
 	if full {
 		_, _ = e.takeDirty(true)
+	} else {
+		dirty, full = e.takeDirty(false) // events that were lost make it a full scan, now: nothing else would wake the loop for it
+	}
+	if full {
 		e.fullDue = false
 		e.rescanAt = now.Add(e.s.opts.FullRescanInterval)
 		return e.scanRound(ctx, true, nil, kind)
 	}
-	if dirty, _ := e.takeDirty(false); len(dirty) > 0 || len(e.urgent) > 0 || len(e.busy) > 0 && !now.Before(e.busyDue()) {
+	if len(dirty) > 0 || len(e.urgent) > 0 || len(e.busy) > 0 && !now.Before(e.busyDue()) {
 		for p := range e.busy {
 			dirty = append(dirty, e.localPath(p))
 		}
@@ -613,17 +618,15 @@ func (e *engine) scanRound(ctx context.Context, full bool, dirty []string, kind 
 	return err
 }
 
-// takeDirty returns the watcher's paths once the debounce passed (all: regardless), and whether it lost events: that turns
-// the next round into a full scan.
+// takeDirty returns the watcher's paths once the debounce passed (all: regardless), and whether it lost events: only a full
+// scan makes up for that.
 func (e *engine) takeDirty(all bool) (out []string, lost bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !all && (len(e.dirty) == 0 && !e.dirtyAll || e.clock().Now().Before(e.debounceAt)) {
 		return nil, false
 	}
-	if lost = e.dirtyAll; lost && !all {
-		e.fullDue = true
-	}
+	lost = e.dirtyAll
 	out = make([]string, 0, len(e.dirty))
 	for p := range e.dirty {
 		out = append(out, p)

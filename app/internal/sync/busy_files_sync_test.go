@@ -631,6 +631,32 @@ func TestTheSecondFlushWithAWatcherThatFails(t *testing.T) {
 	rest("two")
 }
 
+// A very busy system drops file events and says only that it did. Everything is looked at then, and not at the next full scan,
+// which can be an hour away.
+func TestLostEventsAreMadeUpForAtOnce(t *testing.T) {
+	c := newCluster(t)
+	a := c.device("Alpha", contract.DeviceLaptop, withWatcher(50*time.Millisecond))
+	a.write("w/a.txt", "one")
+	a.flush()
+	a.onEngine(func(_ context.Context, e *engine) error {
+		e.watch.Close()
+		e.watch = deaf{}
+		return nil
+	})
+	eventually(t, 10*time.Second, "what the watcher told before is done", func() (quiet bool) {
+		a.onEngine(func(_ context.Context, e *engine) error {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			quiet = len(e.dirty) == 0 && e.debounceAt.IsZero()
+			return nil
+		})
+		return quiet
+	})
+	a.write("w/new.txt", "one")
+	a.onEngine(func(_ context.Context, e *engine) error { e.notify(nil, true); return nil })
+	eventually(t, 10*time.Second, "the new file goes up", func() bool { _, ok := c.entry("w/new.txt"); return ok })
+}
+
 // While a round runs, the files it took are not up yet: they are named until it ends.
 func TestWhatARunningRoundTookIsNamed(t *testing.T) {
 	c := newCluster(t)
