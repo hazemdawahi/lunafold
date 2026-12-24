@@ -7,7 +7,7 @@ Stop and Start, own copies for parallel sessions, and projects that get ready by
 - **Your computer:** macOS 13 or later, or Linux, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later.
 - **Cloudflare:** an account. Setup opens the page to turn on R2, which can need a card. R2 bills past 10 GB.
 - **A server, if you want one:** Linux, an SSH user who can use `sudo`, and an Anthropic API key. No Claude plan, GPU,
-  Auto mode or Bypass permissions there yet. It's untested with your build and on any real server.
+  Auto mode or Bypass permissions there yet. On a real one we only tried a newer image, without the real Claude.
 
 ## Build and set up
 

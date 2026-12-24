@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=e9e766f1c9" defer></script>
+  <script src="/docs/docs.js?v=92f6eeee22" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -107,7 +107,7 @@ Stop and Start, own copies for parallel sessions, and projects that get ready by
 <li><strong>Your computer:</strong> macOS 13 or later, or Linux, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later.</li>
 <li><strong>Cloudflare:</strong> an account. Setup opens the page to turn on R2, which can need a card. R2 bills past 10 GB.</li>
 <li><strong>A server, if you want one:</strong> Linux, an SSH user who can use <code>sudo</code>, and an Anthropic API key. No Claude plan, GPU,
-Auto mode or Bypass permissions there yet. It&#39;s untested with your build and on any real server.</li>
+Auto mode or Bypass permissions there yet. On a real one we only tried a newer image, without the real Claude.</li>
 </ul>
 <h2 id="build-and-set-up">Build and set up <a class="docs-anchor" href="#build-and-set-up" aria-label="Link to this heading">#</a></h2>
 <div class="docs-code"><pre tabindex="0"><code class="language-sh">git clone https://github.com/hazemdawahi/lunafold.git &amp;&amp; cd lunafold
