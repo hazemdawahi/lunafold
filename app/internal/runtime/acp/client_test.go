@@ -418,10 +418,11 @@ func agentStdin(t *testing.T) (r, w *os.File) {
 func fill(t *testing.T, w *os.File) {
 	t.Helper()
 	for _, size := range []int{4096, 1} {
-		if err := w.SetWriteDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
-			t.Fatal(err)
-		}
 		for {
+			// For each write anew: a machine that stands still for a moment would end this before the pipe is full.
+			if err := w.SetWriteDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := w.Write(make([]byte, size)); err != nil {
 				if !errors.Is(err, os.ErrDeadlineExceeded) {
 					t.Fatal(err)

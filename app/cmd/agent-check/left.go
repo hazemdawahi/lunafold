@@ -38,6 +38,12 @@ func endLeft(ctx context.Context, mark string) (string, error) {
 				_ = p.Kill()
 			}
 		}
+		for tries := 0; mark != "" && len(found) > 0 && tries < 50; tries++ { // it takes a moment to be gone
+			time.Sleep(100 * time.Millisecond)
+			if found, err = marked(ctx, mark); err != nil {
+				return "", fmt.Errorf("the processes cannot be read: %w", err)
+			}
+		}
 		return name, nil
 	}
 }
