@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	fyne.io/systray v1.12.2
+	github.com/BurntSushi/toml v1.6.0
 	github.com/coder/websocket v1.8.16
 	github.com/creack/pty v1.1.24
 	github.com/fsnotify/fsnotify v1.10.1

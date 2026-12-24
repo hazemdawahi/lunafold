@@ -14,13 +14,13 @@ instead.
 
 | Path | What is in it |
 | --- | --- |
-| `app/` | Go module: `cmd/lunafold`, `cmd/fake-acp-agent`, and in `internal/` the packages `sync`, `jobs` (commands that outlive their agent, not switched on), `data` (big files, not switched on), `agentstate`, `agents/claude`, `envfile`, `runtime` and `contract` (wire types, seams, defaults) |
+| `app/` | Go module: `cmd/lunafold`, `cmd/fake-acp-agent`, and in `internal/` the packages `sync`, `jobs` (commands that outlive their agent, not switched on), `data` (big files, not switched on), `agentstate`, `agents/claude`, `agents/codex` (not switched on), `envfile`, `runtime` and `contract` (wire types, seams, defaults) |
 | `router/` | The hub: Worker and Durable Object. WebDAV is in `router/src/webdav/`, the web app in `router/web/` |
 | `providers/` | Machine providers: your own server, a local one for tests, and Fly.io, which is being switched off |
 | `machine/`, `deploy/` | The server image, `compose.yaml` and the installer `install.sh` |
 | `setup/` | The npm package `lunafold`: `init` and `uninstall` |
 | `contracts/` | The specification: one Markdown file per topic, `schema/`, `examples/`, `ts/` and `DECISIONS.md` |
-| `e2e/` | The end to end harness (`src/`, `test/`) and the chaos suite (`chaos/`) |
+| `e2e/` | The end to end harness (`src/`, `test/`), the chaos suite (`chaos/`), and `codex/`: the published Codex with a scripted model, every night at GitHub (`.github/workflows/codex.yml`) |
 | `docs/` | `guide/` (the user docs), `DESIGN.md`, and reports in `build/`, `integration/`, `chaos/` |
 | `site/` | The website: plain static files, deployed as they are. `index.html` and `page.css` are its page, and `site/docs/` is generated |
 | `tools/docs/` | The script that builds the website's docs from `docs/guide/` |

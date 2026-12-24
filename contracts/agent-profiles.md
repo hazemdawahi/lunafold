@@ -104,7 +104,7 @@ in.
 
 | | `full` | `basic` |
 |---|---|---|
-| Agents | Claude Code; Codex once proved | OpenCode, Gemini CLI, the agents of the list (§11), and any agent the person adds (§8) |
+| Agents | Claude Code, Codex | OpenCode, Gemini CLI, the agents of the list (§11), and any agent the person adds (§8) |
 | A session moves | with the agent's own session files, also in the middle of a reply | between replies, as text: a new agent session on the other device starts with the handover (§7) |
 | History on a screen | from the agent's own files | from Lunafold's record of what the agent sent (§6.2) |
 | Subagents | the agent's own | none, where its settings can say so (§4) |
@@ -136,7 +136,8 @@ same at both levels. So does changing the agent of a session: the new one starts
   (`OWNER_YES_MODES`, modes.md §6.1), and none of another agent.
 - The device sets the mode after every start and every resume, as agents.md §2.4 says for Claude, since a project's
   file can name another.
-- The same name means the same for every agent: "Ask me", "Accept edits", "Plan".
+- The same name means the same for every agent: "Ask me", "Accept edits", "Plan". A mode that asks `sandbox` counts on a
+  machine only where the agent's sandbox starts there; Codex asks reliably in no mode without it (agents.md §8.10).
 
 `settings.value` is what Lunafold gives the agent at every start, so that `asks` is true, its updater is off and nothing
 is shared. `laptop.add` and `machine.add` add top-level keys. It reaches the agent in one of three ways, and **never by
@@ -407,7 +408,7 @@ lines that name an agent elsewhere and fails when a file gains one.
 | Agent | Level | State |
 |---|---|---|
 | Claude Code | full | what Lunafold runs today (agents.md) |
-| Codex | full | its profile only, read from its pages and its adapter; nothing was started. The checks of `notProved` need a signed-in Codex and come before its adapter |
+| Codex | full | its adapter is agents.md §8: its sessions, its process, its folder trust, run with a scripted model on macOS and Linux. Not switched on. Open: a device code typed to its end, a session that changes between plan and key, Windows |
 | OpenCode | basic | the adapter ran it on Linux, as a laptop and as a machine, with a scripted model: its modes, rules, resume, handover, settings and its end do what this file says. Open: `notProved` of its profile |
 | Gemini CLI | basic | the same. A paid key only: since June 18, 2026 Google serves neither its personal plans nor free accounts there |
 | the agents of the list | basic | §11: installed, started and asked by a test; what they do in a session is known only where the list has a `job` |

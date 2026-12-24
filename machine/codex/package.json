@@ -1,0 +1,9 @@
+{
+  "name": "lunafold-machine-codex",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Codex the runner installs from this lockfile into <LUNAFOLD_DATA>/codex/<version> (contracts/machine.md §1.7): npm ci --ignore-scripts, with the optional packages, one of which holds the program for this processor",
+  "dependencies": {
+    "@openai/codex": "0.179.0"
+  }
+}

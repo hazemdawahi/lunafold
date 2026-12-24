@@ -1,0 +1,6 @@
+# Lunafold's settings for Codex on a server: /etc/codex/config.toml (contracts/agents.md §8.10). The settings in
+# CODEX_HOME and in a trusted project come after these, so they win.
+
+[features]
+# With plugins on, Codex loads a list of them from the network at its first start: about 120 MB in its home.
+plugins = false

@@ -287,6 +287,7 @@ SessionSummary plus:
 | | `fromDeviceId` | string\|null | yes | |
 | | `spaceComplete` | boolean | no | `false` when the releasing holder's space flush did not finish (handoff.md §2.1); absent = complete |
 | | `pendingPaths` | [string] | no | first 100 of: the cut turn's touched space paths when the release flush did not finish, plus the paths the flush left as conflict copies or lock-blocked (handoff.md §2.1 R4) |
+| | `cutText` | string | no | only with `needed: true`: what the agent was writing when its reply was cut and keeps in no file (agents.md §1 `CutReply`), without secrets, its paths as tokens (state.md §15). At most `cutTextMaxBytes`: of a longer text the end, after `[...]`. The next holder gives it to the agent (handoff.md §11 rule 12). Routers pass it on and never read it |
 | QueuedPrompt | `promptId` | string | yes | `prm_<ulid>` |
 | | `deliveredEpoch`, `deliveredAt` | int | no (together) | set when a holder acked the delivery; the entry stays until a `turn.started` with its `promptId` is accepted (modes.md §7) |
 | | `content` | [ACP ContentBlock] | yes | v1 viewers send `text` blocks; images as `image` with `uri: "lunafold-blob:<sha256>"` and `data: ""` (COULD) |
@@ -415,7 +416,7 @@ the message.
 
 | `type` | `data` fields | Emitted by |
 |---|---|---|
-| `acp.update` | `update`: ACP SessionUpdate (stable variants); `source`: `transcript`\|`runner`; `promptId`: string\|null (the Lunafold prompt this user message carries; the tailer always leaves it null and the `EventSink` fills it in from a prompt it delivered whose transcript copy it has not sent yet, oldest first (the tailer often reads the record after the turn ended; the device keeps these prompts in its state directory, so a process restarted on it still fills them in, and so does its next lease of the session when no other device had it since: a lost lease leaves copies behind, D-450), recomputing `contentHash`, IM-20); `recordUuid`: string\|null; `truncated`: Truncation\|null | tailer (most); runner promotes the turn-end `usage_update` and `current_mode_update` |
+| `acp.update` | `update`: ACP SessionUpdate (stable variants); `source`: `transcript`\|`runner`; `promptId`: string\|null (the Lunafold prompt this user message carries; the tailer always leaves it null and the `EventSink` fills it in from a prompt it delivered whose transcript copy it has not sent yet, oldest first (the tailer often reads the record after the turn ended; the device keeps these prompts in its state directory, so a process restarted on it still fills them in, and so does its next lease of the session when no other device had it since: a lost lease leaves copies behind, D-450), recomputing `contentHash`, IM-20); `recordUuid`: string\|null; `truncated`: Truncation\|null | tailer (most); runner promotes the turn-end `usage_update`, `current_mode_update` and the message that the agent keeps in no file (`cut:`, §8.4) |
 | `turn.started` | `turnId`: `trn_<ulid>`; `promptId`: string\|null; `source`: `viewer`\|`terminal`\|`continuation`; `prompt`: [ACP ContentBlock]\|null (null for `terminal`); `scheduled`?: `true` when a schedule or a loop of the agent started the reply, not the owner (push.md §1); `truncated`?: Truncation | runner / daemon (UserPromptSubmit hook) |
 | `turn.ended` | `turnId`; `stopReason`: TurnEndReason; `error`: ErrorBody\|null | runner / daemon (Stop, StopFailure, Interrupt hooks) / router (`handoff`, `lease_lost`) |
 | `permission.requested` | `requestId`: `per_<ulid>`; `toolCall`: ACP ToolCallUpdate; `options`: [ACP PermissionOption]; `source`: `acp`\|`tui_hook`; `truncated`?: Truncation | runner / daemon |
@@ -457,6 +458,7 @@ computes the same key.
 | `permission-mode` record | `mode:<sha256(line)[0:16]>` | `current_mode_update`; the router takes the session's mode from it only while no `acp` lease is held |
 | `system` subtypes `informational`, `api_error`, `local_command`, interrupt markers | `sys:<record.uuid>` | `notice` |
 | turn-end usage (runner) | `usage:<turnId>` | `usage_update` |
+| the last message of a reply, when the agent keeps it in no file (runner, agents.md §1 `CutReply`, D-571): it was cut, or the agent answered by itself | `cut:<messageId>`, the id of its live chunks. No transcript holds it, so no tailer retracts it | `agent_message_chunk` {content text, messageId} |
 | turn start / end | `turn:<turnId>:start`, `turn:<turnId>:end` | — |
 | permission | `perm:<requestId>`, `perm:<requestId>:resolved` | — |
 | elicitation | `elic:<requestId>`, `elic:<requestId>:resolved` | — |
@@ -502,7 +504,8 @@ once, after its last record: viewers place it just before the next `handoff` or 
 the holder's final flush, R4, before the release, so before the grant's `handoff`). The cut's interrupt marker, the
 newest interrupt notice (agents.md §3.3) since the cut turn's `turn.started`, is not shown; an interrupt by the owner
 still is. A `turn.started {source: continuation}` prompt is Lunafold's, not the owner's: viewers show it as a note
-that opens to its text.
+that opens to its text. A `cut:` message comes after the records of its turn. When the interrupt notice of the same turn
+stands right before it, viewers show the message first: the agent wrote it before the owner stopped it.
 
 ### 8.6 EphemeralEvent and supersede rules
 

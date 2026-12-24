@@ -475,6 +475,17 @@ const (
 	DiskReadTimeoutMs              = 5000
 	DiskFreeChangeBytes            = 1073741824
 	DiskFreeChangePercent          = 2
+	// Added by Codex (DECISIONS.md §59, D-570 to D-589).
+	CutTextMaxBytes       = 32768
+	LiveOutputMaxBytes    = 8192
+	CodexMinVersion       = "0.171.0"
+	CodexAcpVersion       = "2.16.1"
+	CodexInstallTimeoutMs = 1200000
+	AgentLockWaitMs       = 5000
+	AgentSandboxCheckMs   = 30000
+	AgentNamesMaxBytes    = 4194304
+	CodexTrustMaxBytes    = 16777216
+	TrustParseMaxBytes    = 134217728
 )
 
 // MachineStartRetryDelaysMs are the delays between machine start retries (config.md §9).
@@ -960,6 +971,17 @@ var Defaults = map[string]any{
 	"diskReadTimeoutMs":              int64(DiskReadTimeoutMs),
 	"diskFreeChangeBytes":            int64(DiskFreeChangeBytes),
 	"diskFreeChangePercent":          int64(DiskFreeChangePercent),
+
+	"cutTextMaxBytes":       int64(CutTextMaxBytes),
+	"liveOutputMaxBytes":    int64(LiveOutputMaxBytes),
+	"codexMinVersion":       CodexMinVersion,
+	"codexAcpVersion":       CodexAcpVersion,
+	"codexInstallTimeoutMs": int64(CodexInstallTimeoutMs),
+	"agentLockWaitMs":       int64(AgentLockWaitMs),
+	"agentSandboxCheckMs":   int64(AgentSandboxCheckMs),
+	"agentNamesMaxBytes":    int64(AgentNamesMaxBytes),
+	"codexTrustMaxBytes":    int64(CodexTrustMaxBytes),
+	"trustParseMaxBytes":    int64(TrustParseMaxBytes),
 }
 
 // FreePlanDefaults maps the config.md §9 names whose Free-plan value differs.

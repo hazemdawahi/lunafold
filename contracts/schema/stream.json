@@ -157,10 +157,11 @@
         "cutAt": { "type": ["integer", "null"], "minimum": 0 },
         "fromDeviceId": { "anyOf": [ { "$ref": "common.json#/$defs/DeviceId" }, { "type": "null" } ] },
         "spaceComplete": { "type": "boolean", "description": "false: the releasing holder ran out of budget before its space changes were committed (handoff.md §2.1 R4)" },
-        "pendingPaths": { "type": "array", "maxItems": 100, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "first 100 of: the space paths touched by the cut turn when the release flush did not finish, plus the paths the flush left as conflict copies or lock-blocked (Syncer.PendingPaths); handoff.md §2.1 R4" }
+        "pendingPaths": { "type": "array", "maxItems": 100, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "first 100 of: the space paths touched by the cut turn when the release flush did not finish, plus the paths the flush left as conflict copies or lock-blocked (Syncer.PendingPaths); handoff.md §2.1 R4" },
+        "cutText": { "type": "string", "minLength": 1, "description": "only with needed true: the message the agent was writing when its reply was cut and keeps in no file, redacted and with path tokens; at most cutTextMaxBytes, the end of a longer one after [...] (stream.md §7.3, handoff.md §11 rule 12)" }
       },
       "if": { "properties": { "needed": { "const": false } }, "required": ["needed"] },
-      "then": { "properties": { "turnState": { "const": "idle" }, "turnId": { "type": "null" }, "cutAt": { "type": "null" } } },
+      "then": { "properties": { "turnState": { "const": "idle" }, "turnId": { "type": "null" }, "cutAt": { "type": "null" }, "cutText": false } },
       "unevaluatedProperties": false
     },
     "PromptSource": {
@@ -1098,7 +1099,7 @@
     "EventDataByType": {
       "allOf": [
         { "if": { "properties": { "type": { "const": "acp.update" } }, "required": ["type"] },
-          "then": { "properties": { "eventKey": { "pattern": "^(msg|tool|plan|compact|title|mode|sys|usage|notice):" }, "data": { "$ref": "#/$defs/AcpUpdateData" } } } },
+          "then": { "properties": { "eventKey": { "pattern": "^(msg|tool|plan|compact|title|mode|sys|usage|notice|cut):" }, "data": { "$ref": "#/$defs/AcpUpdateData" } } } },
         { "if": { "properties": { "type": { "const": "turn.started" } }, "required": ["type"] },
           "then": { "properties": { "eventKey": { "pattern": "^turn:trn_[0-7][0-9a-hjkmnp-tv-z]{25}:start$" }, "data": { "$ref": "#/$defs/TurnStartedData" } } } },
         { "if": { "properties": { "type": { "const": "turn.ended" } }, "required": ["type"] },

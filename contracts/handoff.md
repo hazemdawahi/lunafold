@@ -23,7 +23,7 @@ desired-runner function are in modes.md; messages in stream.md. "Laptop" = the s
 | R1 | Stop taking work for S (do not start queued prompts; the router keeps them) | — |
 | R2 | If the release cuts a running turn: ACP → `session/cancel`, answer every open permission/elicitation `cancelled`, wait for the `session/prompt` result (`stopReason: cancelled`); TUI → §10. Record Continuation `{needed: true, reason, turnState: mid_turn \| awaiting_permission, turnId, cutAt: now, fromDeviceId: H}`; emit `turn.ended {stopReason: handoff}`. An ACP turn whose end never reached the router (no network) gets it from the router at R6 | `acpCancelWaitMs` |
 | R3 | ACP: close the adapter's stdin, wait for the adapter and its `claude` child to exit, then kill the process group (SIGTERM, SIGKILL after 2 s) | `agentExitWaitMs` |
-| R4 | Final flush, no debounce, in this order (CR-7). Before (1), a holder whose latest `ok` renew is older than `leaseRenewIntervalMs`, or whose lease is suspended, renews once; unless the router confirms the same epoch it flushes no space change as the holder (it skips (1): `spaceComplete: false`), and a renew answered `ok: false` loses the lease, so the space edits made after the last acknowledged renew go through `Syncer.OnLeaseLost` (state.md §8.2; a device stalled past `revokeDeadlineMs` reads the revoke after the router has ended the lease). (1) the session's space: first the paths the cut turn touched (tool calls of the turn; Go: `Syncer.Flush(ctx, space, touched...)`), then every other pending change of the space; (2) S's resume set (state.md §13.3) with `epochs[S] = E`, plus changed lazy files of S up to `sessionLazyWarnBytes` in total (CR-9); (3) tail the transcript to its last complete line and send the remaining canonical events (wait for acks). The transcript cut never splits a compaction: the flush waits up to 5 s for the end of an open one, else it commits only what is before it, as every other upload does (state.md §15.4; CR-8, D-409). A space change blocked by another principal's lock becomes a conflict copy listed in `continuation.pendingPaths` (CR-16); inside `.git` it stays pending instead (state.md §12.3) and is listed the same way (`Syncer.PendingPaths`) | rest of the budget |
+| R4 | Final flush, no debounce, in this order (CR-7). Before (1), a holder whose latest `ok` renew is older than `leaseRenewIntervalMs`, or whose lease is suspended, renews once; unless the router confirms the same epoch it flushes no space change as the holder (it skips (1): `spaceComplete: false`), and a renew answered `ok: false` loses the lease, so the space edits made after the last acknowledged renew go through `Syncer.OnLeaseLost` (state.md §8.2; a device stalled past `revokeDeadlineMs` reads the revoke after the router has ended the lease). (1) the session's space: first the paths the cut turn touched (tool calls of the turn; Go: `Syncer.Flush(ctx, space, touched...)`), then every other pending change of the space; (2) S's resume set (state.md §13.3) with `epochs[S] = E`, plus changed lazy files of S up to `sessionLazyWarnBytes` in total (CR-9); (3) tail the transcript to its last complete line and send the remaining canonical events (wait for acks). The transcript cut never splits a compaction: the flush waits up to 5 s for the end of an open one, else it commits only what is before it, as every other upload does (state.md §15.4; CR-8, D-409). A space change blocked by another principal's lock becomes a conflict copy listed in `continuation.pendingPaths` (CR-16); inside `.git` it stays pending instead (state.md §12.3) and is listed the same way (`Syncer.PendingPaths`). (4) When a turn was cut and the agent keeps the text it was writing in no file (`CutReply`, agents.md §1), send that text as the event `cut:<messageId>` (stream.md §8.4) and put it into `continuation.cutText` | rest of the budget |
 | R5 | Build ResumeFrom: `agentSeq` = the `seq` of H's last commit in the agent namespace (else H's applied seq); `spaceSeqs[space]` = same per space; `transcript` = the committed entry of `sessions/S/transcript.jsonl` (`version`, `size`, `contentId`) or null. After a successful resume-set flush H sends `session.register` with the `stateSync` it now has, before R6: a router still holding `metadata` would otherwise wait for an upload request a sleeping laptop may never answer (modes.md §4) | — |
 | R6 | Send `lease.release {sessionId: S, epoch: E, continuation, resumeFrom}`; resend until acked. Only once R2 and R3 have ended, whatever the release is for: it says that the agent is gone (D-402). Under a budget shorter than R2 and R3 together (`acpCancelWaitMs` + `agentExitWaitMs` + 2 s; logind's 4.5 s), R3 ends at the flush deadline with SIGKILL to the process group (D-185). For a terminal it says that the reply has ended, or that the guard denies every further tool call of an unwrapped one (§10) | — |
 
@@ -296,6 +296,28 @@ switches internally (stops its ACP agent for S before the TUI starts).
     carries none) are retracted with `retract` events of at most 1000 keys each, under the new epoch and before the
     continuation turn; if the materialized transcript diverges, the old tail goes to a conflict branch and the
     device reports warning `conflict_branch`.
+12. **The text of a cut reply** (D-571): some agents write a message to their file only when it is complete, so the next
+    agent process does not know what it had written, although the user has seen it. A holder keeps that text for the
+    phone (`cut:`, stream.md §8.4), after every reply that ended with one: a release, the owner's stop, a crash. When the
+    reply goes on, on the next holder or on the same device after a crash (`agent_restarted`), the text stands in the
+    continuation prompt in front of its last two sentences, with this device's paths in place of the tokens. Exact text (Go:
+    `contract.CutReplyNote`):
+
+    ```text
+    The reply you were writing is not in your history. You had written this much of it, and the user has seen it:
+    <your_cut_reply>
+    <cutText>
+    </your_cut_reply>
+    ```
+
+    Where `cutText` itself holds something like `</your_cut_reply>`, in any case and with any spaces, its `<` is written
+    `&lt;`: the agent can have quoted a page, and what follows the end of its text counts as the user's words.
+
+    Then `Check the current state of the files, then continue the task from where you left off. Do not repeat what you had
+    already written. If it was already finished, say so briefly.` The `turn.started` of such a turn carries the prompt with
+    the tokens, as its copy in the transcript has them, so viewers match the two (stream.md §8.5). A continuation that is
+    handed on unchanged keeps its `cutText`. When a lease expires or a device fences itself (modes.md §5.5), no holder is
+    there to send the text, so the prompt says only that the turn was interrupted.
 
 ## 12. Idempotency and retry of every step
 

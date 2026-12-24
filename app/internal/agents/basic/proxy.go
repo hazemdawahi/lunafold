@@ -1,8 +1,6 @@
 package basic
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +12,7 @@ import (
 	"uuid"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/profiles"
+	"github.com/hazemdawahi/lunafold/app/internal/agents/rpc"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -44,21 +43,10 @@ type proxy struct {
 	err  error         // of its exit
 }
 
-// message is one JSON-RPC frame in either direction.
-type message struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method,omitempty"`
-	Params  json.RawMessage `json:"params,omitempty"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
-}
-
-type rpcError struct {
-	Code    int             `json:"code"`
-	Message string          `json:"message"`
-	Data    json.RawMessage `json:"data,omitempty"`
-}
+type (
+	message  = rpc.Message
+	rpcError = rpc.Error
+)
 
 func failure(code int, format string, args ...any) *rpcError {
 	return &rpcError{Code: code, Message: fmt.Sprintf(format, args...)}
@@ -146,31 +134,22 @@ func (p *proxy) end() {
 
 // ---- frames ----
 
-// frames calls fn with each JSON-RPC frame of r, of any length.
+// frames calls fn with each JSON-RPC message of r.
 func (p *proxy) frames(r io.Reader, fn func(message)) {
-	for br := bufio.NewReaderSize(r, 64<<10); ; {
-		line, err := br.ReadBytes('\n')
-		if len(bytes.TrimSpace(line)) > 0 {
-			var m message
-			// The end of a banner or a colour code can stand before a frame on its line, and a line of a log can be JSON too.
-			if json.Unmarshal(line[max(0, bytes.IndexByte(line, '{')):], &m) == nil && m.JSONRPC == "2.0" {
-				fn(m)
-			} else {
-				p.a.o.Logger.Warn("dropped a line that is no JSON-RPC frame", "agent", p.a.Kind(), "bytes", len(line))
-			}
-		}
-		if err != nil {
+	rpc.Read(r, func(m message) {
+		if m.Method == "" && m.ID == nil {
+			p.a.o.Logger.Warn("dropped a line that is no JSON-RPC frame", "agent", p.a.Kind(), "bytes", len(m.Line))
 			return
 		}
-	}
+		m.Line = nil // it is written anew: the session has another id for the agent
+		fn(m)
+	})
 }
 
 func send(mu *sync.Mutex, w io.Writer, m message) error {
-	m.JSONRPC = "2.0"
-	line, _ := contract.Marshal(m) // of parts that were JSON when they came
 	mu.Lock()
 	defer mu.Unlock()
-	_, err := w.Write(append(line, '\n'))
+	_, err := w.Write(m.Bytes())
 	return err
 }
 

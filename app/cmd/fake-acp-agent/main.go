@@ -11,6 +11,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 )
 
 // version is reported in agentInfo and written to transcript records.
@@ -19,6 +20,9 @@ const version = "0.118.1-fake"
 func main() {
 	if name := os.Getenv("FAKE_ACP_PROFILE"); name != "" { // an agent that is not Claude (profiles.go)
 		os.Exit(runProfile(name, os.Args[1:]))
+	}
+	if os.Getenv("CODEX_PATH") != "" || filepath.Base(os.Args[0]) == "codex" { // Codex (codex.go)
+		os.Exit(runCodex(os.Args[1:]))
 	}
 	os.Exit(newAgent(os.Stdin, os.Stdout, os.Getenv).serve())
 }

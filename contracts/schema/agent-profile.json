@@ -35,7 +35,7 @@
         "package": { "type": "string", "pattern": "^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$" },
         "version": { "$ref": "common.json#/$defs/Semver" },
         "integrity": { "type": "string", "pattern": "^sha512-[A-Za-z0-9+/]{86}==$" },
-        "entry": { "type": "string", "minLength": 1, "description": "the file that is started, relative to the package's folder" },
+        "entry": { "type": "string", "minLength": 1, "description": "the file that is started, relative to the package's folder. One that starts with ../ is in an optional package, so the install keeps those; {cpu} is x64 or arm64, {triple} the processor's x86_64-unknown-linux-musl or aarch64-unknown-linux-musl" },
         "lockfile": { "type": "string", "pattern": "^machine/[a-z0-9-]+$", "description": "the folder of the repository whose package-lock.json holds the same version and integrity; absent until it is committed" }
       },
       "unevaluatedProperties": false

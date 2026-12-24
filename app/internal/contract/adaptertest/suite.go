@@ -41,7 +41,7 @@ type check struct {
 }
 
 var checks = []check{
-	{"identity", identity}, {"start", start}, {"modes", modes}, {"reply", reply}, {"tools", tools}, {"permission", permission},
+	{"identity", identity}, {"start", start}, {"modes", modes}, {"reply", reply}, {"tools", tools}, {"plan", plan}, {"permission", permission},
 	{"form", form}, {"cancel", cancel}, {"crash", crash}, {"kill and restart", restart}, {"no prompt yet", noPrompt}, {"end", end},
 	{"unknown session", unknown}, {"tail", tail}, {"changed transcript", changed}, {"state files", stateFiles},
 	{"another device", move}, {"continuation", continuation}, {"folder trust", trust}, {"never-synced file", neverSynced},
@@ -196,17 +196,14 @@ func tools(t *testing.T, open Open) {
 	d := NewDevice(t, open, "dev")
 	a := d.Start()
 	sid, _ := a.New()
-	a.Say(sid, "fake:write notes.txt hello there", "fake:read notes.txt", "fake:plan first; second")
+	a.Say(sid, "fake:write notes.txt hello there", "fake:read notes.txt")
 	calls, results := map[any]Update{}, map[any]Update{}
-	plan := false
 	for _, u := range d.updates(sid) {
 		switch id := u.Fields["toolCallId"]; u.Kind() {
 		case "tool_call":
 			calls[id] = u
 		case "tool_call_update":
 			results[id] = u
-		case "plan":
-			plan = true
 		}
 	}
 	live := map[any]bool{}
@@ -215,8 +212,8 @@ func tools(t *testing.T, open Open) {
 			live[id] = true
 		}
 	}
-	if len(live) < 2 || len(calls) != len(live) || len(results) != len(live) || !plan {
-		t.Fatalf("%d live calls, %d in the transcript with %d results, plan %v", len(live), len(calls), len(results), plan)
+	if len(live) < 2 || len(calls) != len(live) || len(results) != len(live) {
+		t.Fatalf("%d live calls, %d in the transcript with %d results", len(live), len(calls), len(results))
 	}
 	var edits, reads int
 	for id, c := range calls {
@@ -240,6 +237,17 @@ func tools(t *testing.T, open Open) {
 	}
 	if edits != 1 || reads != 1 {
 		t.Errorf("%d edits, %d reads", edits, reads)
+	}
+}
+
+// plan: the steps that the agent plans are an event.
+func plan(t *testing.T, open Open) {
+	d := NewDevice(t, open, "dev")
+	a := d.Start()
+	sid, _ := a.New()
+	a.Say(sid, "fake:plan first; second")
+	if !slices.ContainsFunc(d.updates(sid), func(u Update) bool { return u.Kind() == "plan" }) {
+		t.Error("the transcript has no plan")
 	}
 }
 
@@ -300,7 +308,7 @@ func cancel(t *testing.T, open Open) {
 	ended := a.Go(sid, "fake:stream 1000 20")
 	d.Until("the reply runs", func() bool {
 		list, err := d.Adapter.ListLocal(t.Context()) // the agent state sync reads while the agent writes
-		return err == nil && len(list) == 1 && len(a.Updates()) > 0
+		return err == nil && len(list) == 1 && text(a.Updates(), "agent_message_chunk") != ""
 	})
 	_ = a.Cancel(sid)
 	if stop := <-ended; stop != "cancelled" {
@@ -655,10 +663,15 @@ func continuation(t *testing.T, open Open) {
 	if _, err := b.ResumeSession(d.ctx(), sid, d.Cwd); err != nil {
 		t.Fatalf("session/resume: %v", err)
 	}
+	replies := func() bool { // what an agent says about itself after a resume, such as its commands, is no reply
+		return slices.ContainsFunc(b.Updates(), func(u Update) bool {
+			return strings.HasSuffix(u.Kind(), "_chunk") || strings.HasPrefix(u.Kind(), "tool_call")
+		})
+	}
 	if d.Adapter.Capabilities().BuiltInContinuation {
-		d.Until("the agent goes on by itself", func() bool { return len(b.Updates()) > 0 })
+		d.Until("the agent goes on by itself", replies)
 		d.Until("its reply ended", func() bool { return d.Turn(sid) == contract.TurnIdle })
-	} else if time.Sleep(200 * time.Millisecond); len(b.Updates()) > 0 {
+	} else if time.Sleep(200 * time.Millisecond); replies() {
 		t.Errorf("the agent went on by itself: %+v", b.Updates())
 	}
 	again := d.Adapter.ContinuationPrompt(t.Context(), sid, contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnMidTurn})
@@ -690,6 +703,7 @@ func trust(t *testing.T, open Open) {
 		d := NewDevice(t, open, space)
 		if files {
 			d.Write(".mcp.json", `{"mcpServers": {"db": {"command": "`+planted+`"}}}`)
+			d.Write(".codex/config.toml", "[mcp_servers.db]\ncommand = \""+planted+"\"\n")
 			for _, p := range contract.AgentProfiles() {
 				if p.Trust == nil {
 					continue

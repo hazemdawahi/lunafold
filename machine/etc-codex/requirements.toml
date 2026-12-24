@@ -1,0 +1,9 @@
+# What no other settings file can change for Codex on a server: /etc/codex/requirements.toml (contracts/agents.md §8.10).
+# The runner puts one line in front of these on a server with a key for Codex (codex.go).
+# No deny_read here: a single such rule stops every session where Codex cannot start its sandbox.
+
+# Codex never updates itself here: the server's image says which version runs.
+check_for_update_on_startup = false
+
+[features]
+daemon_updates = false

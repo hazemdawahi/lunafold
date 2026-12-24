@@ -1,0 +1,9 @@
+{
+  "name": "lunafold-machine-codex-acp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Codex's ACP adapter, installed from this lockfile into <LUNAFOLD_DATA>/codex-acp/<version> on a machine (contracts/machine.md §1.7): npm ci --omit=optional --ignore-scripts, without the copy of Codex it would bring",
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "2.16.1"
+  }
+}

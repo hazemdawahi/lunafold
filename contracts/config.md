@@ -54,6 +54,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `bin/lunafold` (0755) | C2 | The laptop binary from GitHub Releases (architecture.md §4.2); dev mode builds it from the repo. |
 | `agents/claude-agent-acp/<claudeAgentAcpVersion>/` (0755) | C2 | Claude's ACP adapter, which the daemon starts; setup installs it from the pinned lockfile (agents.md §2.1). |
 | `agents/<name>.json` | owner | An agent the owner added himself (agent-profiles.md §8; no daemon reads it yet). Never synced. |
+| `agents/codex-acp/<codexAcpVersion>/` (0755) | C2 | Codex's ACP adapter, in the same way (agents.md §8.1). Setup does not install it yet. |
 | `setup-state.json` | C2 | Non-secret progress of `npx lunafold init` for idempotent re-runs (setup.md not needed: fields are private to C2). |
 | `jobs/` (0700), `runs/` (0700) | A3 | A folder for each command that Lunafold keeps; a file for each agent process (jobs.md §2). Not switched on: the daemon makes neither yet. |
 | `machine-setup.sh` | owner | Optional script run on the cloud machine at every start, so it must be safe to run again (agents.md §5, machine.md §1.5). |
@@ -546,6 +547,7 @@ the value is the same on both plans.
 | handoff | `acpCancelWaitMs` | 5000 | | L | A3 | wait for `stopReason: cancelled` |
 | handoff | `agentExitWaitMs` | 5000 | | L | A3 | then SIGKILL the process group (acp.md #1011); also the longest one piece (at most 64 KiB) of a write to the adapter's stdin may take, so a reader slower than about 13 KB/s counts as stuck (agents.md §2.3) |
 | handoff | `continuationDetectMs` | 5000 | | L | A3 | wait for a built-in continuation before sending Lunafold's prompt |
+| handoff | `cutTextMaxBytes` | 32768 | | L | A2, A3 | the most a continuation carries of a message that was cut and is in no file: its end (stream.md §7.3, handoff.md §11 rule 12) |
 | handoff | `resumeRetryCount` | 3 | | L | A3 | ACP `-32002` → sync, retry |
 | handoff | `resumeRetryDelayMs` | 2000 | | L | A3 | |
 | handoff | `handoffSyncStallMs` | 60000 | | L | A1, A2, A3 | new holder: no download progress towards `resumeFrom` for this long → `sync_timeout` (handoff.md §2.2); also the longest wait for `.git/index.lock` during a handoff flush |
@@ -733,6 +735,7 @@ the value is the same on both plans.
 | events | `ephemeralEventTtlMs` | 3600000 | | L | B1 | in-memory ring only |
 | events | `ephemeralFlushIntervalMs` | 100 | | L | A3 | runner coalesces chunks |
 | events | `ephemeralBufferMaxEvents` | 2000 | | L | B1 | per session ring |
+| events | `liveOutputMaxBytes` | 8192 | | L | A2 | the end of a running command's output that one live update carries, for an agent that sends the output in pieces (agents.md §8.3) |
 | events | `eventsPageMax` | 200 | | L | B1 | HTTP pages and WS replay pages |
 | events | `replayPageMaxBytes` | 524288 | | L | B1 | |
 | events | `replayMaxEvents` | 2000 | | L | B1 | most events one `session.subscribe` replays over WS; more → `replay_too_large` (stream.md §6) |
@@ -843,7 +846,7 @@ the value is the same on both plans.
 | agents | `trustNamesShown` | 2 | | L | A3, B2 | names the trust card and the "New in this folder" line show per group before "..." (agents.md §3.9) |
 | agents | `trustFileMaxBytes` | 1048576 | | L | A2 | a file of a session folder up to this size is listed by what stands in it; a larger one is one item named by the file, and its digest covers all of it (agents.md §3.9) |
 | agents | `trustReadMaxBytes` | 268435456 | | L | A2 | what a device reads of all files of one list together; those that no longer fit are one item, by name, size and time (agents.md §3.9, D-888) |
-| agents | `trustTreeMaxEntries` | 100000 | | L | A2 | entries a device reads of one `commands`, `agents` or skill plugin folder; those past it are one item, by name, size and time, and three times as many start nothing (agents.md §3.9, D-888) |
+| agents | `trustTreeMaxEntries` | 100000 | | L | A2 | entries a device reads of one `commands`, `agents` or skill plugin folder, and of the skill folders of Codex's; those past it are one item, by name, size and time, and three times as many start nothing (agents.md §3.9, §8.9, D-888) |
 | agents | `trustGrantItemsMax` | 4096 | | L | B1 | digests of a `trust` in `session.create` and `lease.granted`: the folder's and its parents' records first, then the newest others of the space (files-api.md §10.3) |
 | agents | `trustListMaxPercent` | 1 | | L | A3 | the most of a laptop's time that listing the folders Claude trusts there may take (agents.md §3.9) |
 | agents | `npmMinReleaseAgeDays` | 1 | | L | A3 | a laptop installs a version of an npm tool, and of what it pulls in, only when it is at least this old (agents.md §5.1) |
@@ -883,6 +886,14 @@ the value is the same on both plans.
 | values | `valueFilesMax` | 2000 | | L | B1 | environment files the router keeps in all; a new one past it → `413 too_large` (values.md §4.2) |
 | values | `valueCopiesPerRequestMax` | 8 | | L | A3, B1 | copies in one `PUT /v1/values/files`, which keeps its body under `jsonBodyMaxBytes`; a computer sends the others in further requests (values.md §4.2) |
 | values | `valuesPassIntervalMs` | 30000 | | L | A3 | how often a machine compares its environment files with what it was given, and how long an empty one makes a new text wait (values.md §6.2) |
+| agents | `codexMinVersion` | 0.171.0 | | P | A2, C1 | the oldest Codex that Lunafold starts (agents.md §8.1) |
+| agents | `codexAcpVersion` | 2.16.1 | | L | A2, C1 | exact pin of `@agentclientprotocol/codex-acp` (agents.md §8.1) |
+| agents | `agentLockWaitMs` | 5000 | | L | A2 | how long a device waits for the lock that an agent's programs take before they open a session; they hold it for milliseconds (agents.md §8.4) |
+| agents | `codexInstallTimeoutMs` | 1200000 | | L | A3 | each install of Codex or its adapter on a machine and, separately, its wait for another one: Codex is one download of 164 MB, and one that is cut starts from the beginning (machine.md §1.7) |
+| agents | `agentSandboxCheckMs` | 30000 | | L | A3 | the longest a machine waits for an agent's own word on its sandbox, which takes milliseconds; no answer is no yes, and the machine asks again (agents.md §8.10) |
+| agents | `agentNamesMaxBytes` | 4194304 | | L | A2 | a device reads at most this much of the file in which an agent keeps its sessions' names, from the end, where the newest are (agents.md §8.5) |
+| agents | `codexTrustMaxBytes` | 16777216 | | L | A2 | what the files of one folder trust list of Codex's may have together; past it nothing starts (agents.md §8.9) |
+| agents | `trustParseMaxBytes` | 134217728 | | L | A2 | the memory that reading one `config.toml` of a project may take, counted from its marks before it is parsed; past it the file is one item (agents.md §8.9) |
 | laptop | `controlBodyMaxBytes` | 16777216 | | L | A3 | control socket request body (§3); larger → `413 too_large` (hooks fail open) |
 | laptop | `wrapperBringBackPollMs` | 1000 | | L | A3 | after a bring-back, `lunafold claude` polls the session's lease at this interval |
 | laptop | `wrapperBringBackWaitMs` | 120000 | | L | A3 | then gives up and reports the session still on the machine; no limit while the switch waits for the cloud machine's reply to end (`switchAtTurnEnd`, D-129): the wait counts from that reply's end |

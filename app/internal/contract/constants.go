@@ -92,6 +92,10 @@ const (
 // PathTokenSpace returns the token of a space root: @@LF_SPACE:<spaceId>@@.
 func PathTokenSpace(spaceID string) string { return "@@LF_SPACE:" + spaceID + "@@" }
 
+// PathTokenAgentHome returns the token of an agent's own folder: @@LF_AGENT_HOME:<kind>@@ (Claude's is
+// PathTokenClaudeConfig).
+func PathTokenAgentHome(kind string) string { return "@@LF_AGENT_HOME:" + kind + "@@" }
+
 // WebSocket close codes (stream.md §1).
 const (
 	CloseNormal             = 1000

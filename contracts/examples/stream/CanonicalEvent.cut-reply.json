@@ -1,0 +1,23 @@
+{
+  "seq": 121,
+  "eventKey": "cut:msg_0a7d31c09b4e45f2",
+  "type": "acp.update",
+  "ts": 1797431401000,
+  "contentHash": "582dbb79163b92c0366a9d79cc9f612a2cc6274297073e9cf0827f05ddbf1f91",
+  "data": {
+    "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "I moved the parser into its own file. Next I will chan"
+      },
+      "messageId": "msg_0a7d31c09b4e45f2"
+    },
+    "source": "runner",
+    "promptId": null,
+    "recordUuid": null,
+    "truncated": null
+  },
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "epoch": 3
+}

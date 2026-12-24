@@ -200,6 +200,7 @@ step.
 | `app/internal/agents/claude/` | A2 | Claude adapter, transcript tailer, hooks, tool setup |
 | `app/internal/runtime/` | A3 | router client, ACP client, session runner, leases, handoff, power events, control socket, wrapper, tray, Keychain, config, the data pipe, environment values (`values/`) |
 | `app/internal/envfile/` | A3 | environment files: finding, reading and merging them (values.md §4.1, §6.2) |
+| `app/internal/agents/codex/` | A2 | Codex adapter (agents.md §8) |
 | `router/` (except below) | B1 | Worker, DO, `wrangler.json`, router tests |
 | `router/src/webdav/` | B3 | WebDAV endpoint |
 | `router/web/` | B2 | web page (own `package.json`; build output becomes Worker assets) |
@@ -208,7 +209,8 @@ step.
 | `deploy/` | C1 | `compose.yaml`, `install.sh` (the only own-machine installer, machine.md §6), `gpu.sh` and `gpu-check.py` (a server's GPU, machine.md §7) |
 | `setup/` | C2 | npm package `lunafold` (imports `providers/` by relative path; ships `deploy/install.sh`) |
 | `e2e/` | integration step | E2E harness, local provider server |
-| `.github/workflows/` | C1 `image.yml`; C2 `release.yml`; integration `ci.yml` | |
+| `e2e/codex/` | A2 | the scripted model and the pinned packages of the nightly test with the published Codex (D-581) |
+| `.github/workflows/` | C1 `image.yml`; C2 `release.yml`; integration `ci.yml`; A2 `codex.yml` | |
 
 ### 4.2 Release artifacts and versions
 
@@ -413,6 +415,7 @@ types; D-74) and these, each with semantics, concurrency and errors in doc comme
 | `ACPClient` and `ACPHandler`: the hand-written ACP client and the callbacks it makes (agents.md §2) | A3 | A3 |
 | `AgentProcess` (`Stdin`, `Stdout`, `Pid`, `Wait`, `Signal`, `Kill`): what `AgentAdapter.Spawn` returns | A2 | A3 |
 | `AgentSignIn` (`SignIn`, `SignOut`), optional: an adapter whose agent signs in by itself on a machine (agents.md §3.10) | A2 | A3 |
+| `CutReplier` (`CutReply`), `SessionGuard` (`WhileClosed`), `TranscriptChecker` (`CheckTranscript`): what an adapter also has when its agent needs it (agents.md §1), found by a type assertion; each in a file of its own | A2 | A2, A3 |
 | `PowerEvents` (`will_sleep`, `did_wake`, `will_shutdown`) | A3 | A3 |
 | `SecretStore` (Keychain accounts, config.md §2) | A3 | A1, A3 |
 | `Clock` (`Now`, timers, tickers; `contract.SystemClock` is the real one) | — | all |

@@ -240,6 +240,25 @@ func checkSources(t *testing.T, p AgentProfile, raw map[string]any) {
 	}
 }
 
+// Codex's profile says what its adapter does (agents.md §8), until the adapter reads the profile.
+func TestCodexProfile(t *testing.T) {
+	p, ok := AgentProfileOf("codex")
+	if !ok {
+		t.Fatal("no profile")
+	}
+	if p.Find.MinVersion != CodexMinVersion || p.ACP.Adapter.Version != CodexAcpVersion {
+		t.Errorf("profile %s and %s, config.md §9 %s and %s", p.Find.MinVersion, p.ACP.Adapter.Version, CodexMinVersion, CodexAcpVersion)
+	}
+	if p.Level != AgentLevelFull || p.Shown {
+		t.Errorf("level %s, shown %v", p.Level, p.Shown)
+	}
+	for _, w := range p.SignIn.Ways { // codex-acp would store the key in the owner's own auth.json
+		if w.Way == "api_key" && slices.Contains(w.On, DeviceLaptop) {
+			t.Error("a laptop offers a key")
+		}
+	}
+}
+
 // Claude's profile says what today's code does, until the code reads the profile.
 func TestClaudeProfile(t *testing.T) {
 	p, _ := AgentProfileOf("claude")

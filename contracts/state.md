@@ -1299,6 +1299,23 @@ the files it misses (§13.6).
 - Everything else under `<cfg>` and in `~/.claude.json` is `local` or never synced (allowlist, §14.5). The router rejects
   agent paths outside this layout with `422 invalid_agent_path`.
 
+**Codex** (`agt_codex`, agents.md §8.5; `<home>` = `CODEX_HOME`, default `~/.codex`) has one file per session, as every agent
+without files beside its transcript:
+
+| Logical path | Device path | Class | Tokenized (§15) | Upload set |
+|---|---|---|---|---|
+| `sessions/<sid>/transcript.jsonl` | `<home>/sessions/<YYYY>/<MM>/<DD>/rollout-<time>-<sid>.jsonl` | session | yes | resume |
+
+- `<sid>` is the UUID in the file's name. A device that has the file keeps its name; on another one the name comes from the
+  UUID (agents.md §8.5). Nothing of Codex's is ever moved to `displaced/` (§13.3).
+- It is written only while no program of Codex can open the session (`SessionGuard`, agents.md §8.4), and only when the
+  adapter finds nothing in it that this device must not take over (`TranscriptChecker`, agents.md §8.5).
+- A session that needs a second file (an edited or forked one), one that starts servers of its own, and a helper's session
+  are `local`. So is everything else under `<home>`: its settings, rules, skills, databases and lists. `auth.json` is never
+  synced.
+- Its first line holds ids of the ChatGPT account that made it. They go to the owner's own hub with the file.
+- The router takes this layout once it takes sessions of Codex; until then it answers `422 invalid_agent_path`.
+
 ### 13.3 Which sessions sync (DESIGN §16 item 7)
 
 - Only sessions whose cwd is inside a space are registered (stream.md §7.5) and synced.
@@ -1641,7 +1658,8 @@ laptop's version, or where nothing is stored, it sends nothing: that copy is cle
 2. `env`: drop the entry (name **and** value) when the name is a credential variable (`ANTHROPIC_API_KEY`,
    `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`,
    `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `ANTHROPIC_PROFILE`,
-   `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`) or when the name or value is secret-looking (§14.3);
+   `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `OPENAI_API_KEY`, `CODEX_API_KEY`,
+   `CODEX_ACCESS_TOKEN`) or when the name or value is secret-looking (§14.3);
    also drop `CLAUDE_CODE_TRANSCRIPT_LOCAL_GC` and `CLAUDE_CODE_SKIP_PROMPT_HISTORY` (they would trim or stop the
    transcripts Lunafold syncs, CR-32), and `ANTHROPIC_BASE_URL` and `ANTHROPIC_CUSTOM_HEADERS` (they belong to an LLM
    gateway, whose credential stays on the laptop: with the address alone a machine's Claude would send its own login
@@ -1742,9 +1760,10 @@ What a laptop's settings no longer allow, no machine allows. What was allowed on
 | `@@LF_SPACE:<spaceId>@@` | the absolute path of that space's root |
 | `@@LF_CLAUDE_CONFIG@@` | the Claude config dir (`~/.claude` or `CLAUDE_CONFIG_DIR`) |
 | `@@LF_HOME@@` | the home directory |
+| `@@LF_AGENT_HOME:<kind>@@` | the own folder of another agent on this device (`codex`: `CODEX_HOME`, default `~/.codex`) |
 | `@@LF_TMP@@` | the Claude temp root `<tmp>/claude-<uid>` (`/private/tmp/claude-501` on the Mac; on the machine `/private/tmp/claude-1000` in mirror mode, `/tmp/claude-1000` in rewrite mode, machine.md §1.3) |
 | `@@LF_ESC@@` | a literal `@@LF_` in the data |
-| `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1), or text with the form of a token of Claude Code's own login, whose value no device knows: `sk-ant-oat` or `sk-ant-ort`, two digits, `-` and at least 40 of `[A-Za-z0-9_-]` (D-358). `<8 hex>` = the first 8 hex digits of `sha256(value)`; transcripts and tool results only; restored on download only by a device holding a value with that digest, else left as is (SEC-2) |
+| `@@LF_SECRET:<8 hex>@@` | an exact occurrence of one of the uploading device's own secrets (its device token, the agent credential in its agent environment, values of the credential variables of §14.1, the key and the tokens in Codex's `auth.json`, read again when that file changes), or text with the form of a token of Claude Code's own login, whose value no device knows: `sk-ant-oat` or `sk-ant-ort`, two digits, `-` and at least 40 of `[A-Za-z0-9_-]` (D-358). `<8 hex>` = the first 8 hex digits of `sha256(value)`; transcripts and tool results only; restored on download only by a device holding a value with that digest, else left as is (SEC-2) |
 
 Each device builds its **prefix table** from its PathProfile (stream.md §7.7): every token's path as configured and its
 `realpath`, plus `/tmp/…` and `/private/tmp/…` variants on macOS for `@@LF_TMP@@`, sorted by length, longest first.
@@ -1760,6 +1779,9 @@ detector matches it or it is at least 16 bytes.
   `[A-Za-z0-9._~+@%-]`.
 - **detokenize(s)**: scan left to right for `@@LF_`; `@@LF_ESC@@` → `@@LF_`; a known token → the device's path; an
   unknown token → left as is.
+- **After `file://`** (D-575) a path prefix is matched, and written back, as it stands in an address: each space, control
+  byte, byte above 0x7E and each of ``"#%<>?\`{}`` as `%XX` in capitals. A path there that is written in another way is not
+  replaced, so the guarantee below holds. Codex writes the folder of each command as such an address.
 - Guarantee: detokenize(tokenize(s)) = s on the same device, except that the text of a Claude login stays a secret
   token (§15.1); tokenize is applied to every JSON string value **and every object key** (e.g. `~/.claude.json` project
   keys, `file-history-snapshot.snapshot.trackedFileBackups` keys).

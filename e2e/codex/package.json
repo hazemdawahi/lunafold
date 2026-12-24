@@ -1,0 +1,12 @@
+{
+  "name": "lunafold-real-codex",
+  "private": true,
+  "description": "The oldest Codex that Lunafold starts and its ACP adapter, for the nightly test (.github/workflows/codex.yml)",
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "2.16.1",
+    "@openai/codex": "0.171.0"
+  },
+  "overrides": {
+    "@openai/codex": "$@openai/codex"
+  }
+}

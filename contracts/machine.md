@@ -302,6 +302,14 @@ lock and emptied after each install that succeeded) and never a secret. Each ins
   (auth status and sign-in, agents.md §3.6, §3.10) is the pinned one, so until it is installed the runner reports no
   agent auth status rather than `kind: none`. Install failures are logged at `warn` without paths; npm's output only at
   `debug` (§1.8).
+- **Codex** (agents.md §8.1, §8.10; the runner does not install it yet) goes the same way, from two lockfiles of its own:
+  `codex-acp` into `<LUNAFOLD_DATA>/codex-acp/<codexAcpVersion>/`, and Codex into `<LUNAFOLD_DATA>/codex/<version>/`, without
+  `--omit=optional` (its program is an optional package per processor) and without a script. A Codex tree is whole when
+  `codex`, `codex-code-mode-host` and `codex-resources/bwrap` are in it. Each install, and its wait for the lock, is bounded
+  by `codexInstallTimeoutMs`. What an npm that was cut left in its cache goes before the next one, and after an install the
+  versions of earlier images go. Its home is `<LUNAFOLD_DATA>/codex-home/` (`luna`, 0700), and `/etc/codex/config.toml` and
+  `/etc/codex/requirements.toml` are root's files in the image; the runner writes one line into the second one on a machine
+  with a key (agents.md §8.10).
 
 ### 1.8 Health and logs
 

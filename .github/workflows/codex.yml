@@ -1,0 +1,67 @@
+# The published Codex, every night: the newest one, and the oldest that Lunafold starts, both behind the pinned codex-acp.
+# No account, no key, no secret: a scripted model on 127.0.0.1 stands in for OpenAI's (e2e/codex/model.mjs), and every other
+# address is closed to Codex (codextest.Offline). Not part of make test, which runs the fake Codex instead.
+#
+# A failed run is the report. TestCodexHabits holds what Codex does: what fails there has changed at OpenAI, and the fake agent
+# (app/cmd/fake-acp-agent/codex.go) copies it wrong from now on. TestRealCodex is the adapter with it.
+name: codex
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NODE_VERSION: 22.22.1
+  GOTOOLCHAIN: local
+
+jobs:
+  codex:
+    name: codex (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # Codex's sandbox makes user namespaces, which Ubuntu 24.04 keeps from programs without an AppArmor profile.
+      - name: Let Codex's sandbox start
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Everything comes from the lockfile, but for the newest Codex itself: that one is the point of this workflow.
+      - name: Install both versions of Codex
+        run: |
+          cp -R e2e/codex "$RUNNER_TEMP/oldest"
+          cp -R e2e/codex "$RUNNER_TEMP/newest"
+          npm ci --prefix "$RUNNER_TEMP/oldest" --ignore-scripts --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/newest" --ignore-scripts --no-audit --no-fund @openai/codex@latest
+          for codex in "$RUNNER_TEMP"/{newest,oldest}/node_modules/@openai/codex-*/vendor/*/bin/codex; do
+            "$codex" --version | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Run the tests with them
+        working-directory: app
+        env:
+          LUNAFOLD_REAL_CODEX: ${{ runner.temp }}/newest:${{ runner.temp }}/oldest
+        run: go test -count=1 -v -timeout 40m -run 'TestCodexHabits|TestRealCodex' ./cmd/fake-acp-agent/ ./internal/agents/codex/

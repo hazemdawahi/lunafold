@@ -304,6 +304,9 @@ func SysEventKey(uuid string) string { return "sys:" + uuid }
 // UsageEventKey is usage:<turnId>.
 func UsageEventKey(turnID string) string { return "usage:" + turnID }
 
+// CutEventKey is cut:<messageId>: the last message of a reply, when the agent keeps it in no file (CutReplier).
+func CutEventKey(messageID string) string { return "cut:" + messageID }
+
 // TurnStartEventKey is turn:<turnId>:start.
 func TurnStartEventKey(turnID string) string { return "turn:" + turnID + ":start" }
 

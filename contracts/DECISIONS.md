@@ -3195,7 +3195,8 @@ agents, which nothing starts yet; the engine, the agent state and the router fol
 - **D-475 Codex has a profile and no adapter yet.** Its values come from OpenAI's pages and from codex-acp 2.16.1, ten
   fields are open, its phone lists are empty, and it is on no list. Why: its sign-in, its sandbox in a container and the
   move of its files can only be tried with an account. Cost: none until the checks. Source:
-  contracts/agent-profiles/codex.json.
+  contracts/agent-profiles/codex.json. **Superseded by D-570 to D-578**, which changed its floor, its pins, its settings
+  and its phone modes.
 - **D-476 An agent's own short commands run where no project is, and a program counts only from a folder that nobody else
   fills.** Version, status and check start in a folder with no project above it, for at most `agentProbeTimeoutMs`; a
   runner starts them as the owner of the agent's home, never as root. A program counts from the `PATH` and from its
@@ -3947,6 +3948,164 @@ and the hub cannot read them.
   key and gets nothing, an older device ignores the message. Why: a real environment file has a few kilobytes, and what
   is larger is data, not settings. Cost: a larger file is left out and named. Source: config.md §9; README.md §2;
   values.md §9.
+
+## 59. Codex: its files, its process, its trust (2026-12-21)
+
+Inputs: the published packages `@openai/codex` 0.171.0, 0.178.0 and 0.179.0 and `@agentclientprotocol/codex-acp` 2.16.1,
+run on macOS and in Linux containers with a scripted model in place of OpenAI's ("run" below); Codex's source at the
+tags of these versions (github.com/openai/codex, `codex-rs/` below); OpenAI's pages on learn.chatgpt.com. The rules are
+agents.md §8. Nothing starts the adapter yet.
+
+- **D-570 A Codex session moves as Codex's own file.** `agt_codex` holds `sessions/<sid>/transcript.jsonl` and nothing
+  else. Paths in it become tokens as in Claude's, it is never sorted, joined or shortened, and Codex opens it with
+  `session/resume`. A device that has the file keeps its name; another one makes the name from the session id, a UUIDv7
+  that holds its time. An edited or forked session, which needs a second file, a helper's session and one that starts
+  servers of its own stay on their device. Nothing is written beside a file that Codex has compressed. Why: in runs a
+  session went between macOS and Linux, between versions 0.171.0 and 0.179.0 and back, with every turn, and each
+  device's file only grew; Codex looks for a session by the date in the name; with a path of another length the file
+  that a second one points into loses its first turns without an error. Cost: such sessions do not move yet, what the
+  hub had of one before it was edited stays there until the hub learns of it, and a name the owner gave a session is in
+  another file of Codex's and does not move. **Deviation:** agents.md §7 expected an export and an import. Source:
+  state.md §13.2; agents.md §8.5; `codex-rs/rollout/src/rollout_file_name.rs`, `codex-rs/rollout/src/session_index.rs`,
+  `codex-rs/rollout/src/compression.rs`.
+- **D-571 The text of a cut reply is kept and handed on.** An adapter whose agent writes a message to its file only when
+  it is complete has `CutReply`. After every reply that ended with such a text the runner sends it as `cut:<messageId>`,
+  an event that no tailer retracts, and when the reply goes on `continuation.cutText` takes it to the next holder,
+  redacted and with path tokens, where it stands in the continuation prompt. The same way keeps an answer that the agent
+  gave by itself and that is in no file, such as `/status`. Why: after a cut the model said that it had written nothing,
+  while the owner had read it on his phone; with the text in the prompt it went on in the middle of the sentence. Cost:
+  up to `cutTextMaxBytes` more in a prompt, and in a lease record of the router; the text is lost when the device
+  vanishes. An older router passes the field on unread, and an older holder leaves it out of its prompt. Source:
+  stream.md §7.3, §8.4; handoff.md §11 rule 12; `codex-rs/rollout/src/policy.rs`; router/src/control/sessions/device.ts
+  `parseContinuation`.
+- **D-572 Codex's own lock says whether a session is open, and Lunafold writes a session only under it.**
+  `SessionGuard`: the adapter takes `.coordination.lock` for itself alone, as Codex does when it replaces a session's
+  file, then tries the session's lock. Held by another process means open. The file is written while the first lock is
+  held. Why: Codex keeps a file open and does not look at its path again, so what is typed in a terminal after the file
+  was replaced is lost without a word; and Lunafold has no hook in a plain `codex`. In a run thousands of such questions
+  beside a Codex that opened and closed sessions gave the right answer each time and failed no open. Cost: a Codex that
+  starts at that moment waits; the background server of a plain `codex` keeps a session for up to about a minute after
+  its terminal closed. A Codex that changes its lock would not be seen, so the test with the real Codex asks it every
+  night. Source: agents.md §8.4; `codex-rs/rollout/src/writer_lock.rs`.
+- **D-573 The adapter stands between the runner and Codex, and changes only what §8.3 lists.** So the engine stays free
+  of any agent's name. Why, line by line: an unknown session is `-32603` over ACP v1, and `session/resume` can say OK
+  without a file, so the pull and retry of handoff.md §2.2 A5 would never start; `/logout` as a prompt signs the device
+  out, `/goal` made Codex run 43 turns after its reply had ended, and `/review` runs commands without a question in a
+  mode that asks; after `session/cancel` a command ran on, and a queued prompt would reach an agent that is ending if
+  `cancelled` came before that end; a command's output came in a form that no viewer knows; every error came as
+  `Internal error`; and without a title one more model request runs on the owner's subscription. A stop ends only what
+  its own reply started, so a dev server of an earlier one stays. Cost: a stop with a running command takes up to about
+  three seconds more; Codex's own review is not there, and the answer says how to ask for one; one more layer that a new
+  version of `codex-acp` can break, which is why its version is pinned and the nightly test runs the real one. Source:
+  agents.md §8.3; modes.md §7; `codex-acp` 2.16.1 `dist/index.js`; `codex-rs/core/src/tasks/review.rs`.
+- **D-574 Lunafold's settings for Codex go with each start and change no file.** `CODEX_CONFIG` turns goals and the
+  update check off, lets a folder without `AGENTS.md` use its `CLAUDE.md` (behind the names of the project or of the
+  owner) and marks the folder and the project's root as trusted for this start. A key reaches Codex only on a machine,
+  and no command that Codex runs gets it in its environment. `APP_SERVER_LOGS` is never passed on. Why: `CLAUDE.md` in a
+  project then holds for both agents with nothing to do; a list in `CODEX_CONFIG` replaces every other one; in a
+  subfolder of a project Codex leaves out the root's settings when only the subfolder counts as trusted; `codex-acp`
+  stores a key it gets in `auth.json`, which on a computer is the owner's. Cost: whoever wants a key on his computer
+  signs Codex in with it himself. A command outside of the sandbox and a server of the project can still read the key in
+  the environment of the program that started them, and every command can read `auth.json`: Codex's sandbox does not
+  limit reading, and one user runs them all. Source: agents.md §8.2, §8.8;
+  learn.chatgpt.com/docs/config-file/config-reference, learn.chatgpt.com/docs/agent-configuration/agents-md; `codex-acp`
+  2.16.1 `dist/index.js`; `codex-rs/config/src/loader/mod.rs`, `codex-rs/protocol/src/permissions.rs`.
+- **D-575 Path tokens know an address, another agent's folder and Codex's tokens.** After `file://` a prefix is matched
+  and written percent-encoded; `@@LF_AGENT_HOME:<kind>@@` is an agent's own folder; the key and the tokens in
+  `auth.json` are this device's own secrets, read again when the file changes, and so are the values of
+  `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` in its environment. Why: Codex writes a command's folder as
+  an address, and a space or an "ü" in it was missed; its folder lies elsewhere on a machine; and it renews its tokens
+  by itself. Cost: an older device leaves the new token as it is (it holds no session of Codex) and writes a raw path
+  after `file://`. Source: state.md §14.1, §15; `codex login` (learn.chatgpt.com/docs/auth);
+  learn.chatgpt.com/docs/config-file/environment-variables.
+- **D-576 Codex starts in "Read-only", and a web page offers that and "Workspace access".** The names are Codex's own.
+  After every resume the adapter sets the mode that `codex-acp` reports. Why: in `read-only` Codex asks before every
+  change, which is what a session without a chosen mode means here (D-341); in `workspace-write` its sandbox holds the
+  folder; in the other two a model or nobody answers (D-342). A session file brings its mode along, and one that never
+  asks was reported as `workspace-write` once a setting changed only its sandbox. Cost: commands that write ask one by
+  one until the owner picks the second mode. Source: agents.md §8.5; learn.chatgpt.com/docs/agent-approvals-security;
+  run.
+- **D-577 What a folder can make Codex do.** The list of agents.md §8.9: servers, rules, skills with servers, and every
+  key of the project's `config.toml` that Lunafold does not know to be harmless, in the folders that Codex itself takes
+  them from. A tool that the owner allowed for good is an item of its own. Hooks are not listed, because Codex asks for
+  each of them itself and runs none before. On a machine only the owner's yes on a screen trusts a folder. Why: Codex
+  loads a project's servers at `session/new` with no question when it is started through ACP, and a rule file lets
+  commands leave the sandbox unasked; a key of a later version must ask once rather than be missed; Codex writes
+  "always" into the project's own file, and that must not look like a changed server; the trust list of a machine's
+  Codex is a file that a command of the agent's can write. Cost: a harmless new key asks once; a project that comes with
+  an allowed tool shows it as an item; whoever trusted the folder in Codex's terminal on a server says yes once more.
+  Source: learn.chatgpt.com/docs/hooks, learn.chatgpt.com/docs/agent-configuration/rules,
+  learn.chatgpt.com/docs/build-skills, learn.chatgpt.com/docs/config-file/config-advanced;
+  `codex-rs/config/src/loader/mod.rs`, `codex-rs/ext/skills/src/host_roots.rs`, `codex-rs/core/src/mcp_tool_call.rs`;
+  run.
+- **D-578 A server without Codex's sandbox runs no Codex session from a web page.** The probe is `codex sandbox -P
+  :read-only -- /bin/true`: the profile is named, since a settings file that allows everything would make Codex run the
+  command without a sandbox and say yes. The container gets what the sandbox needs (D-585), and no capability. Why:
+  without the sandbox a command fails and the model decides what comes next: in runs it asked, gave up, or said "done"
+  with nothing written, so "asks first" would be a promise nobody keeps. Cost: the installer has two more files, and
+  loading the profile needs root on the server once. Source: agents.md §8.10;
+  learn.chatgpt.com/docs/agent-approvals-security; learn.chatgpt.com/docs/sandboxing;
+  `codex-rs/cli/src/debug_sandbox.rs`; run.
+- **D-579 A Codex session gets a name when it is made.** The adapter sends `session/set_title` with `New session` right
+  after `session/new`, and the real title before the first prompt. That name is on no screen. Why: Codex writes no file
+  of a session before its first prompt, so an empty one would be gone with its process, and with it the lease's subject;
+  a name alone makes it write one. So an empty session is like one of any other agent, and nothing has to wait for the
+  first message. Cost: one more request at a start, and a session without a prompt is called `New session` in Codex's
+  own list. Source: agents.md §8.3, §8.5; `codex-rs/thread-store/src/local/update_thread_metadata.rs`; run.
+- **D-580 Codex's records become the events every agent has.** The table of agents.md §8.6, keyed by the ids that are
+  live and in the file alike. The mode of a turn gives no event, since the runner records the modes it sets. A proposed
+  plan is a message, as `codex-acp` sends it, not a list of steps. A file change that worked has its diff in the call
+  alone. Viewers show a `cut:` message before the interrupt notice of its turn. Why: one screen for all agents, nothing
+  twice, and the reply in the order it was written. Cost: what an older Codex wrote in its older form needs a second
+  reading. Source: agents.md §8.6; stream.md §8.5; `codex-rs/protocol/src/items.rs`.
+- **D-581 A fake Codex for every test, the real one every night.** `fake-acp-agent` also plays Codex, with its files,
+  its locks and its faults. A workflow of its own runs the published Codex each night with a scripted model: it opens
+  recorded sessions, moves one, cuts one, asks the lock, and the cases of the fake run against it, which is how a wrong
+  fake is found. Why: tests never run a real agent or need an account (AGENTS.md rule 5), and Codex publishes several
+  versions a week. Cost: a second behaviour in the fake, and a workflow that can fail for a change at OpenAI. Source:
+  agents.md §8.11; npmjs.com/package/@openai/codex.
+- **D-582 One new Go module, `github.com/BurntSushi/toml`.** It reads Codex's `config.toml`. Why: the folder trust list
+  must see every key of a file that somebody else wrote, and a reader of our own that missed one would be a hole. It has
+  no dependencies. Lunafold never writes such a file. Cost: one more pinned module. Source: app/go.mod;
+  github.com/BurntSushi/toml; toml.io.
+- **D-583 A session's file is checked before a device takes it.** `TranscriptChecker`: the adapter looks at a stored
+  transcript before anything of the session is written. For Codex a device takes no file that starts servers of its own,
+  and a computer takes one that a machine wrote last only while Codex still asks there (agents.md §8.5). Why: Codex
+  starts the servers in the folders that a session's file selects, with no question, and `codex resume` in a terminal
+  goes on with the approval, the sandbox and the writable folders of the file. So a session that had run with full
+  access on a server, or a server that somebody else controls, would let the next command on the owner's computer run
+  without a question. Lunafold does not rewrite such a line: the file would differ from its stored copy, and each
+  version of Codex writes these lines in its own way. Cost: such a session comes to a computer only after one more
+  message from the app; between two computers only the servers are looked at. Source: agents.md §1, §8.5;
+  `codex-rs/core/src/session/mod.rs`, `codex-rs/app-server/src/request_processors/persisted_resume_settings.rs`,
+  `codex-rs/ext/mcp/src/plugin.rs`; run with 0.171.0 and 0.180.0.
+- **D-584 What a device cannot read as Codex will read it starts nothing, and no yes helps.** That is a link whose way
+  leads through `/proc` or `/dev/fd`, and more than `codexTrustMaxBytes` in one list. Why: a yes trusts a digest, and
+  `/proc/self/cwd` is another folder for each program, so the digest would be of a file that Codex does not read. Cost:
+  a project that links its settings that way starts no session from the web. Source: agents.md §8.9; proc_pid_cwd(5) on
+  man7.org; run.
+- **D-585 The rules that a container gets for Codex's sandbox are as narrow as it allows.** The seccomp filter is
+  Docker's own, byte for byte, with five rules before it, for amd64 and arm64: `clone` only together with a new user
+  namespace, `unshare` of exactly one, `umount2` only with `MNT_DETACH`, `mount` and `pivot_root`. The AppArmor profile
+  is Docker's own with `mount` and `pivot_root`, written for AppArmor 3.0, so that one file serves every host from
+  Ubuntu 22.04 on. Why: what is mounted in a user namespace of its own gives no right over the container or the host; a
+  container without a profile would also have lost what Docker forbids in `/proc` and `/sys`. Cost: the rules hold for
+  the whole container, so any program in it, not only Codex, can make a user namespace, as on a Linux desktop, also on a
+  server that never runs Codex: more of the kernel is open to it. What Docker changes in its filter reaches this file
+  only when somebody renews it. A rule by path for `mount` would stop nobody, so there is none. Source:
+  deploy/lunafold-seccomp.json; deploy/lunafold-apparmor; `codex-rs/vendor/bubblewrap/bubblewrap.c`;
+  github.com/moby/profiles; docs.docker.com/engine/security/seccomp, docs.docker.com/engine/security/apparmor;
+  ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces; run.
+- **D-586 What must hold for Codex on a server stands in `requirements.toml`.** No updates, and on a machine with a key
+  that the key is kept in no file. Why: `/etc/codex/config.toml` is the weakest of Codex's settings files. One line in
+  `CODEX_HOME`, which the agent can write, put the key into `auth.json`; the same line against `requirements.toml` did
+  nothing. Cost: the runner writes that file at its start. Source: agents.md §8.10;
+  `codex-rs/config/src/config_requirements.rs`; learn.chatgpt.com/docs/enterprise/managed-configuration; run.
+- **D-587 An install of Codex has a time limit of its own, and a cut download leaves nothing behind.**
+  `codexInstallTimeoutMs`, and the runner empties the folder in which npm keeps what it has not finished. Why: Codex is
+  one download of 164 MB, which took eight minutes on a home line; under the limit of Claude's installs it would be cut
+  and begin again for ever, and each try would leave up to 164 MB on the server. Cost: on a line so slow that 20 minutes
+  are too few a server never gets Codex. Source: machine.md §1.7; run.
 
 ## 60. What must stay on the computer (2026-12-23)
 

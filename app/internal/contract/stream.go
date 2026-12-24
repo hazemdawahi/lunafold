@@ -309,6 +309,9 @@ type Continuation struct {
 	// PendingPaths lists the first 100 of: the cut turn's touched space paths when the release
 	// flush did not finish, plus the flush's conflict-copy and lock-blocked paths (Syncer.PendingPaths).
 	PendingPaths []string `json:"pendingPaths,omitempty"`
+	// CutText is the message the agent was writing when its reply was cut and keeps in no file, only with Needed:
+	// redacted, in logical form, cut by the function CutText (handoff.md §11 rule 12).
+	CutText string `json:"cutText,omitempty"`
 }
 
 // PromptSource is who queued a prompt.

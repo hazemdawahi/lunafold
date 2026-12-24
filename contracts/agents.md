@@ -1,4 +1,4 @@
-# Agents: adapter seam, Claude adapter, TUI integration, fake agent
+# Agents: adapter seam, Claude adapter, TUI integration, fake agent, Codex adapter
 
 Implemented by: A2 (Claude adapter, transcript tailer, hooks, tool setup, fake ACP agent), A3 (ACP client, runner,
 wrapper, hook transport). Sources: docs/research/acp.md, claude-state.md, the ACP schema `schema-v1.39.0`. Limits are
@@ -37,6 +37,15 @@ says went into the background, else empty. What every adapter has:
 | `SessionMeta(picked)` | JSON or nil | `_meta` of every `session/new` and `session/resume`: it turns off, inside the agent, the modes in which a model or nothing answers, but for the owner's pick among `OWNER_YES_MODES` (empty: none; §2.4, D-347, D-375) |
 | `SessionMode(ctx, sessionId)` | string or empty | the permission mode of the transcript's last prompt (§2.4) |
 | `FolderTrust(ctx, rootAbs, cwdAbs, picked)` | `FolderTrust {items: [TrustItem {group, name, digest}], agentTrusted}` | what the session folder's own files can make the agent run, read from this device's disk only (never by running git), and whether the agent itself trusts the folder there (§3.9); `rootAbs` is the space's folder, which the digests are relative to, `picked` the owner's pick as in `SessionMeta`. Required: a device without it does not build |
+
+An adapter also has these three, when its agent needs them (Go: `contract.CutReplier`, `contract.SessionGuard`,
+`contract.TranscriptChecker`; Claude's has none, Codex's has all, §8):
+
+| Method | Returns | Semantics |
+|---|---|---|
+| `CutReply(sessionId)` | message id, text, ok | what the session's last reply said last and the agent keeps in no file: a message that was cut, or an answer that the agent gave by itself. The runner asks when a reply has ended and its transcript is sent, keeps the text as the event `cut:<messageId>` (stream.md §8.4), and hands it to the next agent when the reply goes on (`cutText`, handoff.md §11 rule 12). While the agent still runs the answer can take up to `agentExitWaitMs`: the agent's file has to hold the end of the reply first |
+| `WhileClosed(sessionId, write)` | error | runs `write` while no program of the agent can open the session on this device; `open_in_terminal`, without running `write`, when one has it open |
+| `CheckTranscript(sessionId, transcript, fromServer)` | error | whether a stored transcript, in this device's form, may be put on this device; asked before anything of the session is written. For an agent that takes more from the file than the conversation, such as programs that it starts or what it may do unasked. `invalid_state` with a sentence for the owner when it may not (§8.5). `fromServer`: a machine, or a device that nobody knows, wrote it last |
 
 ## 2. Claude adapter: process, environment, ACP
 
@@ -863,3 +872,317 @@ binary may reuse it and adds the transcripts.
 agent-profiles.md: what Lunafold knows about each agent as data, and how one without an adapter of its own runs, keeps
 its record and moves. An agent at the full level needs its own `AgentAdapter`, namespace `agt_<kind>`, layout table and
 allowlist, as Claude has here.
+
+## 8. Codex adapter (`app/internal/agents/codex`)
+
+Implemented by: A2. Sources: OpenAI's pages on `learn.chatgpt.com` (settings, rules, hooks, sandbox, sign-in), the
+published packages `@openai/codex` 0.171.0, 0.178.0 and 0.179.0 and `@agentclientprotocol/codex-acp` 2.16.1, and Codex's
+source at the tags of those versions. What this section says Codex does was seen in runs of those packages with a
+scripted model, or read in that source. Decisions: DECISIONS.md §59.
+
+Nothing starts this adapter yet: the engine, the agent state and the router still know one kind, `claude`. What is not
+said here is as for Claude (§2, §3).
+
+### 8.1 Programs
+
+- **Codex** (`codex`): the owner's own on a computer, Lunafold's pinned copy on a machine. Below `codexMinVersion` it is
+  not started (`agent_start_failed`, details `{cliVersion}`). `codex --version` prints `codex-cli 0.171.0`. Devices need
+  not have the same version (no rule like §3.8): 0.171.0, 0.178.0 and 0.179.0 went on with each other's sessions.
+- **`codex-acp`** at `codexAcpVersion`: the ACP adapter that starts Codex, installed as Claude's is (§2.1), on a
+  computer at `~/.lunafold/agents/codex-acp/<codexAcpVersion>`, on a machine at `/data/codex-acp/<codexAcpVersion>`.
+  Command: `node <prefix>/node_modules/@agentclientprotocol/codex-acp/dist/index.js`, with cwd, log and process group as
+  §2.2.
+- **On a machine** Codex comes from a committed lockfile with `npm ci --ignore-scripts`, without `--omit=optional`: the
+  program is in an optional package per processor. Lunafold starts that program itself
+  (`vendor/<triple>/bin/codex`), never the package's `codex.js`, which can update itself. An install is whole when
+  `codex`, `codex-code-mode-host` and `codex-resources/bwrap` are there.
+
+### 8.2 Environment and settings
+
+| Variable | Value |
+|---|---|
+| `CODEX_PATH` | absolute path of `codex` |
+| `CODEX_HOME` | on a computer only when the owner set it; on a machine `<LUNAFOLD_DATA>/codex-home`, never below `/tmp`, where Codex refuses to make its helper links |
+| `CODEX_CONFIG` | the settings below as JSON. `codex-acp` gives them to Codex with each session, above the owner's and the project's files, and no file is changed |
+| `NO_BROWSER` | `1`: no sign-in page opens by itself |
+| `LUNAFOLD_ACP` | `1` on a computer, as §2.2 |
+| `CODEX_API_KEY`, `DEFAULT_AUTH_REQUEST` | only on a machine that has a key: the key and `{"methodId":"api-key"}`; the key alone signs nobody in. Never on a computer: `codex-acp` would store the key in the owner's own `auth.json` |
+
+Never passed on: `APP_SERVER_LOGS` (it writes every prompt, answer and key into a file that others can read),
+`INITIAL_AGENT_MODE`, `MODEL_PROVIDER` and a `CODEX_CONFIG` or `DEFAULT_AUTH_REQUEST` of the daemon's own environment.
+The rest is inherited as §2.2 says for each kind of device, and `LUNAFOLD_ACP_AGENT_COMMAND` replaces the command here
+too.
+
+| Setting | Value | Why |
+|---|---|---|
+| `features.goals` | `false` | after `/goal` Codex starts turns by itself when the reply has ended, and again after a resume |
+| `check_for_update_on_startup` | `false` | |
+| `project_doc_fallback_filenames` | the names of the nearest `.codex/config.toml` of the project that has some, else those of the owner's `config.toml`; then `CLAUDE.md` | a folder without `AGENTS.md` gives Codex its `CLAUDE.md`; a list here replaces every other one |
+| `projects.<folder>.trust_level`, for the session's folder and for the project's root (§8.9), each also by its real path | `"trusted"` | the gate of §8.9 came before, for every folder between the two. Codex decides for each folder with a `.codex/` by itself: without the root it leaves out the root's. In a folder that counts as untrusted it leaves out `AGENTS.md` too |
+| `shell_environment_policy` | `{"inherit": "core", "ignore_default_excludes": false}`, only with a key | else every command that Codex runs gets the key |
+
+### 8.3 Between the runner and Codex
+
+`Spawn` returns a process whose stdin and stdout pass through the adapter, so the runner stays a client that knows no
+agent. Every message goes on unchanged, but for these:
+
+| When | What the adapter does |
+|---|---|
+| after `session/new` | `session/set_title` with `New session`, and the runner's answer waits for it. The name alone gives the session its file, so one that never got a prompt stays (D-579). It is on no screen |
+| the first prompt of a new session that is none of `codex-acp`'s commands | sends `session/set_title` before it, with the first line of the prompt's own text, cut to 80 characters. A text that is for the agent alone (`annotations.audience` `["assistant"]`) is not it. Without a title `codex-acp` asks a model for one, on the owner's subscription |
+| `session/resume` | looks for the session's file first and answers `-32002` without one: `codex-acp` can answer that all is well and fail at the prompt. An error that says `no rollout found for thread id` or `thread not found:` becomes `-32002` too (over ACP v1 Codex sends `-32603`). A session that stays on its device (§8.5) is refused with the reason |
+| after a resume | `session/set_mode` with the mode that `codex-acp` reports: it can report `workspace-write` for a session that still never asks. `session/set_title` when this device has no name for the session, or only `New session`, since names do not move |
+| a prompt whose first block is `/goal`, `/logout`, `/review`, `/review-branch` or `/review-commit` as `codex-acp` reads it: in any case, and with spaces (JavaScript's `\s`) before and after the `/` | Codex never gets it, and the adapter answers in one line. `/logout` would sign the device out, `/goal` would work on after the reply. A review would ignore the mode that the owner picked: `codex-acp` sends none with it, and Codex runs it without a question, in the sandbox of the prompt before. All of them are left out of `available_commands_update` |
+| output of a running command (`_meta.terminal_output_delta`) | becomes the text content of its live `tool_call_update`: the end of the output so far, at most `liveOutputMaxBytes`, at most once per `ephemeralFlushIntervalMs`. A `terminal` in the content of a `tool_call` is taken out: nobody can look into it |
+| `_meta.codex.error` that Codex retries | a live `notice` with its text |
+| an error whose message is only `Internal error` | gets the reason from its data (`details`, else `message`): over ACP v1 every error of Codex's comes like that |
+| a message chunk without `messageId` | gets an id of the adapter's; those that follow each other are one message and get the same |
+| `session_info_update` without a title | is not passed on |
+| `session/cancel` while a tool call of that reply, other than an edit, has no end | Codex answers at once and lets a command run on. The adapter keeps that answer back, ends the command at once and then Codex with all else that it started, and then answers the prompt `cancelled`: a queued prompt that comes right after it must find no agent that is ending. That prompt starts Codex again. A command that an earlier reply left running, such as a dev server, is no reason to end Codex |
+
+`Signal` and `Kill` reach every process below the adapter: on macOS a command of Codex's is in a process group of its
+own and outlives the others. The adapter starts in a session of its own, so that nothing below it can join a group of
+the runner's. `Wait` returns when nothing is left of what `codex-acp` started, so that the last lines are in the file
+and the session's lock (§8.4) is free. Codex itself gets `agentExitWaitMs` for that; a command or a server that it
+leaves behind is ended.
+
+### 8.4 Codex's own lock
+
+A Codex that has a session open (a terminal, the app, an IDE, `codex-acp`) holds
+`<CODEX_HOME>/thread-writer-locks/<session id>.lock`. While it opens one it also holds `.coordination.lock` in that
+folder, as a shared lock. Lunafold takes `.coordination.lock` **for itself alone** (`flock`, on Windows `LockFileEx`),
+for at most `agentLockWaitMs`: then no Codex is about to open a session. After that it tries the session's lock, once
+and without waiting, and lets go of both. Codex does the same when it replaces a session's file itself. With a shared
+first lock the try alone could make a Codex fail that opens the session at that moment.
+
+- **Open** means that another process holds the session's lock; without a lock file of the session nobody has it open.
+  An open session is registered with `attached {kind: tui, wrapped: false, pid: null}` (stream.md §7.5), so a plain
+  `codex` needs no hook for it. A session that this adapter itself runs is not reported as open. The background server
+  of a plain `codex` keeps a session for up to about a minute after its terminal closed.
+- **`WhileClosed`** keeps `.coordination.lock` while it writes, and makes it when it is missing. A Codex that starts
+  meanwhile waits for it (up to 30 s) and then reads the whole file. When a file is replaced under an open Codex, all
+  that is typed there later is lost, so an open session is never written, one of this adapter's own either. When it is
+  one of its own that is just ending, `WhileClosed` waits for that, at most `agentExitWaitMs`: it is no terminal.
+- When `.coordination.lock` cannot be had in time, `WhileClosed` fails with `unavailable` and writes nothing, and the
+  session is not reported as open: that report guards no file.
+- The folder and the lock files that a machine's runner makes belong to the agent's user.
+
+### 8.5 Sessions and their files
+
+- A session is one file, `<CODEX_HOME>/sessions/<YYYY>/<MM>/<DD>/rollout-<YYYY-MM-DDTHH-MM-SS>-<id>.jsonl`, and `<id>`,
+  a UUID, is the session id. Its first line (`session_meta`) holds the id, the cwd, the version, the program that made
+  it (`originator`) and the model provider; a later `session_meta` counts for nothing. `archived_sessions/` and `*.zst`
+  are not read.
+- **A session has its file from the start**, because the adapter names it (§8.3). A first prompt that Codex never gets
+  is not in it.
+- **On a device that has the file its name stays.** On another one the name comes from the id, which holds its time
+  (UUIDv7), in UTC; for an id of another version it is 1970-01-01T00-00-00. Codex finds a session by this name. A
+  computer that once had the session and lost its file still looks for the old name: there the session cannot go on.
+- **Nothing is written** for a session that was edited on the device, or whose only file there is one that Codex has
+  compressed (`.jsonl.zst`; off by default in all three versions). The files of an edited session lean on each other,
+  and Codex reads a plain file before a compressed one, so turns would be out of sight without a word.
+- **These stay on their device**, are left out of `ListLocal`, and are refused at a resume with the reason: a helper's
+  session (`parent_thread_id`, or a `source` that is `subagent` or `internal`); one that needs more than one file, which
+  is an edited or forked one (`history_base` in the first line, or a second file `rollout-<time>-<id>_<other
+  id>.jsonl`); and one that starts servers of its own (`selected_capability_roots`), which Codex does with no question.
+  What the hub had of a session before the owner edited it stays there, and another device would go on from that point:
+  before Codex is switched on, the hub has to learn that such a session stays.
+- **A file from another device** is put in place only when it is this session's and none of those above
+  (`CheckTranscript`, D-583). `codex resume` in a terminal names no limits of its own: it goes on with the approval, the
+  reviewer, the sandbox and the writable folders of the file. So a computer takes one that a machine wrote last only
+  while Codex asks there: in its last `thread_settings_applied` and its last `turn_context` the approval is
+  `on-request`, `untrusted` or `on-failure`, the reviewer is the user, the network is closed, and only the session's
+  folder and the temporary folders are open for writing. Else nothing is written, and the answer is `invalid_state` with
+  what helps: one message from the app, after which the session asks again. What another computer wrote is put in place
+  as it is: that was the owner's own choice. A session that Lunafold runs gets its mode with each prompt, whatever the
+  file says.
+- Title: the last name in the last `agentNamesMaxBytes` of `<CODEX_HOME>/session_index.jsonl` (`{id, thread_name}`), but
+  not `New session`, else the first prompt's first line; cut to 80 characters. What an editor's extension puts in front
+  of the prompt does not count: the title is then the first line after the heading `## My request for Codex:`, as in
+  Codex's own list.
+- `TurnState`: `mid_turn` when the last `task_started` has no later `task_complete` or `turn_aborted` of the same
+  `turn_id`, or without one, as older versions write, and the user's words came after it; all else is `idle`. A turn
+  that a crash cut never gets an end, and counts no more once a later one has begun. Codex writes the words up to
+  seconds after the turn began: a turn that was cut before that left nothing that a reply could go on with.
+- `kind` of a registration: `tui` while another program has the session open, or when Codex's terminal made it
+  (`originator` `codex-tui`, or `source` `cli`), else `acp`.
+- `SessionMode`: from the last `turn_context` line, where no `approvals_reviewer` (older versions) means the user; ""
+  for any other combination.
+
+  | Mode | On screens | `approval_policy` | `approvals_reviewer` | `sandbox_policy.type` |
+  |---|---|---|---|---|
+  | `read-only` | Read-only | `on-request` | `user` | `read-only` |
+  | `workspace-write` | Workspace access | `on-request` | `user` | `workspace-write` |
+  | `agent` | Auto review | `on-request` | `auto_review` | `workspace-write` |
+  | `agent-full-access` | Full access | `never` | `user` | `danger-full-access` |
+
+  In `read-only` Codex reads freely, asks before each edit, and refuses a command that writes until it has asked. In
+  `workspace-write` it edits and runs commands inside the folder and the temporary folders, and asks before it leaves
+  them. A web page offers these two, `read-only` first. In `agent` a model answers instead of the owner, in
+  `agent-full-access` nothing asks: never from a web page (modes.md §6).
+
+### 8.6 Records → canonical events
+
+Rules as §3.3. A line is `{timestamp, type, payload}`, an item is the payload of an `event_msg` with type
+`item_completed`. The id of an item in the file is the id that `codex-acp` sends live.
+
+| Line | `acp.update` (`data.update`) | Key |
+|---|---|---|
+| `UserMessage` | `user_message_chunk` per text and image part; an image that is not in the file is the text `[image]` | `msg:<id>:<n>` |
+| `AgentMessage`, `Plan` | `agent_message_chunk` per text part (a `Plan` is a text, no list) | `msg:<id>:<n>` |
+| `Reasoning` | `agent_thought_chunk` per part of its summary, else of its raw text | `msg:<id>:<n>` |
+| `CommandExecution` | `tool_call`, `tool_call_update` with `aggregated_output` | `tool:<id>`, `tool:<id>:result` |
+| `FileChange` | `tool_call` with a `diff` per file, for a changed file one per hunk; `tool_call_update` without content when it worked, else with the diffs and the text of the error, since viewers show it in place of the call's | the same |
+| `McpToolCall`, `DynamicToolCall`, `WebSearch`, `ImageView`, `ImageGeneration`, `Extension` of the kinds `web.search` and `image_gen.generation`, `CollabAgentToolCall`, `SubAgentActivity` | `tool_call`, `tool_call_update` with the text and the images of its result; of a web search title, address and text of each hit | the same |
+| `ContextCompaction` | `compaction_update` (the file holds no summary that can be read) | `compact:<id>` |
+| `EnteredReviewMode`, `ExitedReviewMode` | `notice` `Review started`, `Review ended` | `sys:<id>` |
+| `turn_aborted` with reason `interrupted` | `notice` `Interrupted` | `sys:<turn_id>:aborted` |
+| `task_complete` with an `error` | `notice` with severity `error`: the first line of its message, and all of it as the description when there is more | `sys:<turn_id>:error` |
+| `thread_rolled_back` (`num_turns`): the owner took turns back in the terminal | `notice` `The last <n> turns were taken back` (`The last turn was taken back`) | `sys:<the first 16 hex digits of the line's SHA-256>` |
+| all else (`response_item`, `turn_context`, `token_count`, `compacted`, `world_state`, ...) | none | |
+
+- **What has nothing to show** (a skill, a mention or a sound in a prompt) gives no event and is not counted in `<n>`.
+  An id that no event key can hold (a space, more than 200 characters) counts as none.
+- **Kinds and titles** are those that `codex-acp` sends live, so nothing changes on a screen when the file's event takes
+  the place of the live one. What a record does not name is left out (`List files`, `Search in '<path>'`, `Web search`).
+  At most 200 characters.
+
+  | Record | `kind` | `title` |
+  |---|---|---|
+  | a command whose `parsed_cmd` is one action: `read`; `list_files`; `search` | `read`; `read`; `search` | `Read file '<path>'`; `List files in '<path>'`; `Search for '<query>' in <path>` |
+  | any other command | `execute` | the command without its shell |
+  | `McpToolCall`, `DynamicToolCall` | `execute` | `<server>: <tool>`; `<tool>` |
+  | `FileChange` | `edit` | `Editing files` |
+  | a web search | `search` | `Web search: <query>`, `Open page: <url>` or `Find in page for '<pattern>' in <url>` |
+  | `ImageView`, `ImageGeneration` | `read`; `other` | `View Image <path>`; `Image generation` |
+  | `SubAgentActivity`, `CollabAgentToolCall` | `other` | `Start`, `Interact with`, `Interrupt` or `Complete subagent <name>`; `<tool>` as `codex-acp` writes it (`spawnAgent`, in the file `spawn_agent`) |
+
+- `rawInput` of a command is `{command, cwd}`, the command without its shell and the folder as a path; of an MCP call
+  `{server, tool, arguments}`, of a `DynamicToolCall` `{arguments}`, of a `CollabAgentToolCall` `{prompt}`. The others
+  have none: their title says it all. `locations` are the file that a command reads and the files of a `FileChange`; a
+  relative path is below the command's folder. Status `failed` and `declined` → `failed`.
+- The mode of a `turn_context` gives no event: the runner records the modes it sets (stream.md §8.4).
+- **Older sessions** (`history_mode` `legacy` or none) hold events instead of items: `user_message`, `agent_message`,
+  `agent_reasoning`, `agent_reasoning_raw_content` (shown when there is no `agent_reasoning`), `patch_apply_end`,
+  `mcp_tool_call_end`, `web_search_end`, `image_generation_end`, `sub_agent_activity`, `context_compacted`,
+  `entered_review_mode` and `exited_review_mode`; a `Plan` is an item there too. They give the same events.
+  - A command is only in the model's own calls (`function_call`, `local_shell_call`, `custom_tool_call`). Such a call is
+    shown once its output is there, unless an event with its `call_id` came before; one that is no command is shown like
+    a `DynamicToolCall`. Of the output only what the tool printed is shown, without the lines that Codex puts in front
+    for the model (`Wall time`, `Exit code` and others, up to `Output:`). An exit code other than 0 and `aborted by
+    user` are `failed`.
+  - The id of a message or of reasoning is that of the model's own line beside it: right before a `user_message`, right
+    after an `agent_message` or an `agent_reasoning`, so these two wait until a line of another kind is there: a text in
+    several parts has a line for each. The id of a call is its `call_id`. Where there is none, the first 16 hex digits
+    of the line's SHA-256.
+
+### 8.7 The end of a cut reply
+
+Codex writes a message to its file when it is complete. A message that a Stop, a move or a crash cut is in no file, and
+neither is an answer that `codex-acp` gives by itself (`/status`, `/skills`, `/mcp`) or the adapter's own line of §8.3.
+So the adapter keeps the text of the last message that it sent live.
+
+- `CutReply` returns it as long as the file does not hold that message; while the reply still runs it is the text so
+  far. Of a reply that ended with an error only the message that Codex was writing counts: texts of `codex-acp` about
+  the error are left out.
+- The file can be a moment behind, and a message that is kept although its line still comes would be on the screen
+  twice. So after a reply that ended well only a message without an id of Codex's counts, since Codex writes every other
+  one. After one that was cut or failed the file is read once it holds the end of the turn (`turn_aborted`,
+  `task_complete`) or Codex has ended, at most `agentExitWaitMs` later.
+- It is forgotten at the next prompt. It lives in memory: when the daemon dies too, or the device vanishes, the text is
+  lost, and the next prompt says only that the reply was interrupted.
+
+### 8.8 Sign-in
+
+- `codex login status`, with the environment of §8.2: exit 0 is signed in, any other is not, unless a machine has a key
+  for Codex. It says that a sign-in is stored, not that it works. Its text can show a part of a key: it is never kept or
+  logged. `kind` (`subscription`, `api_key`) and `method` (`chatgpt`, `api_key`) come from `auth_mode` in
+  `<CODEX_HOME>/auth.json`. A word there that Lunafold does not know is `other` without a method: on a machine a command
+  of the agent's can write that file.
+- ACP error `-32000` at a start or a prompt is a sign-in that was refused (§3.6).
+- `auth.json` never leaves its device. The key and the tokens in it are this device's own secrets (state.md §15.1).
+  Codex renews them, so the adapter reads the file again when it has changed.
+- **What a command can still read.** Codex's sandbox limits writing and the network, not reading. So in every mode a
+  command, and a server of the project's, can read `auth.json` with no question. A command outside of the sandbox and a
+  server can also read the key in the environment of the program that started them, although their own does not have it
+  (§8.2). In a session's file the exact values are replaced, but not one that was turned into another form, such as
+  base64: that goes where the session goes.
+
+### 8.9 Folder trust
+
+The gate, the digests and the limits of §3.9, with this list for Codex. It is read in the session's folder and in every
+folder above it up to the project's root: the nearest one with a root marker, which is `.git`, or what
+`project_root_markers` in the owner's `config.toml` or in `/etc/codex/config.toml` names. A `.git` folder without a
+`HEAD` is none. Without a root only the session's folder counts. Where the session's folder is a link, the folders above
+its real path count too.
+
+- `.codex/config.toml`: each entry of `mcp_servers` (`mcp`, by its name), but for one that only says `enabled = false`;
+  each tool of a server with `approval_mode = "approve"` (`approvals`, `<server>/<tool>`), which is no part of the
+  server's digest: Codex writes that line there when the owner answers "always", and the runner learns it as a rule
+  (§3.9). Every other top-level key is one item of group `approvals`, named by the key, so that a key of a later version
+  is never missed. Left out are the keys that Codex ignores in a project's file: `openai_base_url`, `chatgpt_base_url`,
+  `apps_mcp_product_sku`, `responses_api_metadata`, `model_provider`, `model_providers`, `notify`, `profile`,
+  `profiles`, `experimental_realtime_webrtc_call_base_url`, `experimental_realtime_ws_base_url`, `otel`. And those that
+  can neither run nor allow anything: `model`, `review_model`, `model_reasoning_effort`, `plan_mode_reasoning_effort`,
+  `model_reasoning_summary`, `model_verbosity`, `model_context_window`, `model_auto_compact_token_limit`,
+  `model_auto_compact_token_limit_scope`, `personality`, `service_tier`, `hide_agent_reasoning`,
+  `show_raw_agent_reasoning`, `file_opener`, `project_doc_max_bytes`, `tool_output_token_limit`,
+  `background_terminal_max_timeout`, `tui`, `check_for_update_on_startup`, and `project_doc_fallback_filenames` as long
+  as it names only `.md` files of the folder: what it names goes into the prompt and into the session's file, and it
+  could name `.env`;
+- each `*.rules` file below `.codex/rules/` that is not empty (`approvals`, by its path): a rule can let a command run
+  outside the sandbox with no question;
+- a skill of `.agents/skills/` or `.codex/skills/` whose `agents/openai.yaml` names `dependencies` (`skills`, by its
+  folder): those are servers. Skills are looked for as Codex does it: links followed, each real folder once, hidden
+  folders and hidden links left out, the nearest first. Codex stops after 2,000 folders, the list after
+  `trustTreeMaxEntries`.
+
+Not listed: `AGENTS.md` and plain skills (text), subagents (they run with the session's mode and servers), and hooks, in
+`hooks.json` or under `hooks`: Codex runs no hook of a project before the owner has reviewed that very text in Codex.
+But under `hooks` a key that is no event, such as `state`, which holds those reviews, is an item (`hooks`). A `.codex`
+that is `CODEX_HOME` and the skills of the home folder are the owner's own and not listed either.
+
+A `config.toml` that cannot be read as TOML, is no regular file, is larger than `trustFileMaxBytes`, has an empty key,
+or could make the parser take more than `trustParseMaxBytes` of memory is one item of group `mcp`, named by the file. A
+rule or a skill's file of that kind is one item under its own name. The digest covers the whole file. A name with other
+characters than letters, digits and `_ . @ / -` stands in quotes in the list, with its odd characters spelled out.
+
+Two things start nothing, and no yes helps (D-584): files of one list that are more than `codexTrustMaxBytes` together,
+and a link whose way leads through `/proc` or `/dev/fd`. `/proc/self/cwd` is another folder for each program, so what
+the device reads there is not what Codex would read.
+
+`agentTrusted`: on a computer, what the owner's `config.toml` says in `[projects."<folder>"] trust_level`. For each
+folder of the list the first entry among the folder itself, the project's root and a worktree's main checkout counts, as
+in Codex, and every one must be `"trusted"`. On a machine it is always false: none of the owner's settings arrive there,
+and a command of an agent can write that file. Lunafold never writes it.
+
+### 8.10 On a machine: Codex needs its sandbox
+
+Without its sandbox Codex on Linux does not ask reliably: a command fails, and the model decides whether it asks, gives
+up, or says that the work is done. So:
+
+- **The probe** is `codex sandbox -P :read-only -- /bin/true`, as the agent's user with the machine's `CODEX_HOME` and
+  nothing of the runner's environment, for at most `agentSandboxCheckMs`: exit 0 is `ok`. `-P` stands above every
+  settings file: with `default_permissions` set to full access Codex would run the command without a sandbox and say
+  yes. The probe runs at every start of the runner and after an install. Where it fails, no web page can start a Codex
+  session there.
+- **What the container needs**, and no capability: Docker's own seccomp filter plus five calls, each no wider than Codex
+  needs it: `clone` with a new user namespace, `unshare` of exactly one, `umount2` with `MNT_DETACH`, `mount` and
+  `pivot_root`. Where Docker uses AppArmor (Ubuntu, Debian) also a profile: Docker's own with `mount` and `pivot_root`.
+  Both files are in `deploy/`, each rule with its reason. They hold for the whole container, so its other programs may
+  do the same (D-585).
+- **`/etc/codex/`** belongs to root. `config.toml`: no plugins (else Codex loads a list of them from the network at its
+  first start). `requirements.toml`, which no other settings file can change: no updates, and on a machine with a key
+  `cli_auth_credentials_store = "ephemeral"`, so that the key is in no file; the runner writes that line. It holds no
+  `deny_read`: one such rule stops every session where the sandbox cannot start.
+
+### 8.11 The fake Codex
+
+`fake-acp-agent` plays Codex when it runs under the name `codex` or finds `CODEX_PATH` in its environment. It has the
+`fake:` commands of §6 and `fake:run`, `fake:leave`, `fake:think`, `fake:retry` and `fake:fail`, writes the files of
+§8.5, takes the locks of §8.4 and offers the modes above. It does what hurts, as Codex does: no file before a name or a
+prompt, nothing of a message that was cut, a `session/resume` that says OK without a file, a command that runs on after
+`session/cancel`, a "No" that ends the reply, a review that asks nobody. As `codex` it answers `--version`, `login
+status` and `sandbox [-P <profile>] -- <command>`. What a test can set is in `<CODEX_HOME>/fake.json`: `Version`, `Mode`
+(of a new session), `Legacy` (the older form of a file) and `NoSandbox`. It is a file because a machine passes only its
+own list of variables on to an agent.

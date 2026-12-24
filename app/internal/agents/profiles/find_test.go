@@ -122,7 +122,7 @@ func TestScan(t *testing.T) {
 	bin := t.TempDir()
 	at := func(name string) string { return filepath.Join(bin, name) }
 	standIn(t, at("claude"), "echo '2.1.347 (Claude Code)'")
-	standIn(t, at("codex"), "echo codex-cli 0.177.9")
+	standIn(t, at("codex"), "echo codex-cli 0.170.9")
 	standIn(t, at("opencode"), "echo asked >> "+at("asked")+"; echo opencode v2.6.6")
 	standIn(t, at("gemini"), "echo 1.0.0-preview.1")
 	standIn(t, at("acme"), "echo asked >> "+at("asked")+"; echo 9.9.9")
@@ -135,7 +135,7 @@ func TestScan(t *testing.T) {
 	ps := append(contract.AgentProfiles(), own(t, "acme", "acp"))
 	want := []Found{
 		{Kind: "claude", Path: at("claude"), Version: "2.1.347"},
-		{Kind: "codex", Path: at("codex"), Version: "0.177.9", TooOld: true},
+		{Kind: "codex", Path: at("codex"), Version: "0.170.9", TooOld: true},
 		{Kind: "opencode", Path: at("opencode"), Version: "2.6.6"},
 		{Kind: "gemini", Path: at("gemini"), Version: "1.0.0-preview.1", TooNew: true},
 		{Kind: "myacme", Path: at("acme")}, // nobody knows what it does with --version

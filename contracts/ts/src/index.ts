@@ -149,6 +149,7 @@ export const DEFAULTS = {
   acpCancelWaitMs: 5000,
   agentExitWaitMs: 5000,
   continuationDetectMs: 5000,
+  cutTextMaxBytes: 32768,
   resumeRetryCount: 3,
   resumeRetryDelayMs: 2000,
   handoffSyncStallMs: 60000,
@@ -283,6 +284,7 @@ export const DEFAULTS = {
   ephemeralEventTtlMs: 3600000,
   ephemeralFlushIntervalMs: 100,
   ephemeralBufferMaxEvents: 2000,
+  liveOutputMaxBytes: 8192,
   eventsPageMax: 200,
   replayPageMaxBytes: 524288,
   replayMaxEvents: 2000,
@@ -431,6 +433,14 @@ export const DEFAULTS = {
   valueFilesMax: 2000,
   valueCopiesPerRequestMax: 8,
   valuesPassIntervalMs: 30000,
+  codexMinVersion: "0.171.0",
+  codexAcpVersion: "2.16.1",
+  codexInstallTimeoutMs: 1200000,
+  agentLockWaitMs: 5000,
+  agentSandboxCheckMs: 30000,
+  agentNamesMaxBytes: 4194304,
+  codexTrustMaxBytes: 16777216,
+  trustParseMaxBytes: 134217728,
   workerRequestBodyMaxBytes: 100000000,
   workerCpuMs: 60000,
   workerSubrequests: 50000,
@@ -2019,6 +2029,8 @@ export interface Continuation {
   spaceComplete?: boolean;
   /** First 100 of: the cut turn's touched space paths when the release flush did not finish, plus the flush's conflict-copy and lock-blocked paths (handoff.md §2.1 R4). */
   pendingPaths?: RelPath[];
+  /** Only with `needed: true`: the message the agent was writing when its reply was cut and keeps in no file (handoff.md §11 rule 12). */
+  cutText?: string;
 }
 export interface PromptSource {
   kind: "web_session" | "device" | "admin";

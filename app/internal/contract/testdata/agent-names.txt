@@ -1,5 +1,6 @@
 # Lines that name an agent, per source file (TestAgentNames, DECISIONS.md D-473). A count may only go down.
 10 app/cmd/lunafold/wire.go
+2 app/internal/agents/codex/settings.go
 1 app/internal/agentstate/config.go
 1 app/internal/agentstate/config_upload.go
 3 app/internal/agentstate/detect.go
@@ -8,10 +9,11 @@
 1 app/internal/agentstate/materialize.go
 1 app/internal/agentstate/sync.go
 5 app/internal/agentstate/tokenizer.go
+1 app/internal/contract/adaptertest/suite.go
 1 app/internal/contract/agents.go
 2 app/internal/contract/config.go
 1 app/internal/contract/constants.go
-8 app/internal/contract/defaults.go
+16 app/internal/contract/defaults.go
 2 app/internal/contract/errors.go
 2 app/internal/contract/filesapi.go
 2 app/internal/contract/pathrules.go
@@ -26,6 +28,7 @@
 5 app/internal/runtime/daemon/daemon.go
 14 app/internal/runtime/daemon/doctor.go
 1 app/internal/runtime/internal/ownertest/ownertest.go
+2 app/internal/runtime/runner/codex.go
 3 app/internal/runtime/runner/env.go
 9 app/internal/runtime/runner/install.go
 8 app/internal/runtime/runner/paths.go
@@ -38,9 +41,9 @@
 1 app/internal/sync/conflict.go
 4 app/internal/sync/ignore.go
 2 app/internal/sync/secrets.go
-2 app/internal/sync/upload.go
+1 app/internal/sync/upload.go
 5 contracts/ts/src/agent-profiles.ts
-15 contracts/ts/src/index.ts
+19 contracts/ts/src/index.ts
 16 deploy/install.sh
 8 machine/Dockerfile
 6 providers/src/fly/setup.ts
