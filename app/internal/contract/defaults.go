@@ -66,6 +66,10 @@ const (
 	ConfigDeleteWaitMs           = 300000
 	ConfigLostResendHours        = 24
 	ConfigCommitsPerHourMax      = 30
+	SetupKeptDays                = 30
+	SetupTextMergeMaxBytes       = 1048576
+	SetupTextMergeMaxLines       = 20000
+	SetupLastValuesMax           = 2
 	MaxFileBytes                 = 5368709120
 	ChunkMaxBytes                = 4194304
 	SingleChunkMaxBytes          = 1048576
@@ -309,6 +313,11 @@ const (
 	TrustGrantItemsMax  = 4096
 	TrustListMaxPercent = 1
 
+	// Added by npm tools on a laptop (DECISIONS.md §86, D-872).
+	NpmMinReleaseAgeDays = 1
+	NpmInstallTimeoutMs  = 300000
+	NpmKillGraceMs       = 2000
+
 	// Added by the agent's own sign-in on a machine (DECISIONS.md §39, D-355, D-357).
 	AgentLoginWaitMs         = 900000
 	AgentLoginWarnBeforeDays = 10
@@ -477,6 +486,9 @@ var PushRetryDelaysMs = []int64{10000, 60000, 300000}
 // GpuDriverBranches are the NVIDIA driver branches deploy/gpu.sh installs, in the order it tries them (config.md §9).
 var GpuDriverBranches = []int64{580, 620}
 
+// NpmRetryHours are the hours until an npm tool is tried again on a laptop: after the first failure, and after each later one.
+var NpmRetryHours = []int64{1, 24}
+
 // Free-plan values (config.md §9 "Free" column). DoRowsWrittenPerDay and DoRequestsPerDay have no
 // Paid daily quota.
 const (
@@ -556,6 +568,10 @@ var Defaults = map[string]any{
 	"configDeleteWaitMs":           int64(ConfigDeleteWaitMs),
 	"configLostResendHours":        int64(ConfigLostResendHours),
 	"configCommitsPerHourMax":      int64(ConfigCommitsPerHourMax),
+	"setupKeptDays":                int64(SetupKeptDays),
+	"setupTextMergeMaxBytes":       int64(SetupTextMergeMaxBytes),
+	"setupTextMergeMaxLines":       int64(SetupTextMergeMaxLines),
+	"setupLastValuesMax":           int64(SetupLastValuesMax),
 	"maxFileBytes":                 int64(MaxFileBytes),
 	"chunkMaxBytes":                int64(ChunkMaxBytes),
 	"singleChunkMaxBytes":          int64(SingleChunkMaxBytes),
@@ -794,6 +810,10 @@ var Defaults = map[string]any{
 	"trustTreeMaxEntries":       int64(TrustTreeMaxEntries),
 	"trustGrantItemsMax":        int64(TrustGrantItemsMax),
 	"trustListMaxPercent":       int64(TrustListMaxPercent),
+	"npmMinReleaseAgeDays":      int64(NpmMinReleaseAgeDays),
+	"npmInstallTimeoutMs":       int64(NpmInstallTimeoutMs),
+	"npmKillGraceMs":            int64(NpmKillGraceMs),
+	"npmRetryHours":             NpmRetryHours,
 	"agentLoginWaitMs":          int64(AgentLoginWaitMs),
 	"agentLoginWarnBeforeDays":  int64(AgentLoginWarnBeforeDays),
 	"agentAuthCheckIntervalMs":  int64(AgentAuthCheckIntervalMs),

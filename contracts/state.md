@@ -1510,6 +1510,119 @@ receives the class: what another laptop stored is not written to this one's disk
   `configLostResendHours`, until the older laptop is updated; then it stays. Nothing is lost on the newer laptop's
   disk. Two such old laptops commit over each other without end, until one of them is updated.
 
+#### The merge between laptops (D-870, D-871): the rule for the next version, not in use yet
+
+`app/internal/setupmerge` and `app/internal/agents/claude/setupspec.go` hold these rules, and nothing calls them: until
+a version does, no laptop receives the class, as above. That version keeps every sentence above that this part does not
+change.
+
+**What is compared.** *Mine* is the shared form of the file on this disk: tokenized (§15), with `\n` line ends, and
+without the values that stay here (below). `~/.claude.json` is tokenized with the real paths of the folders alone,
+since Claude names a project by its real path (§15.3). *Theirs* is the stored version. The *base* has two parts, both
+from the last time that this laptop read or wrote the file: the shared form of what **this disk** held, and the stored
+version that went with it. What changed here is the difference between mine and the first part, never between mine and
+the stored version. What changed elsewhere is the difference between theirs and the second part. Where the first part
+has no value, this disk never held one, and both sides meet there for the first time. The laptop keeps the bytes of the
+base for these files; the two parts are the same as long as no value stays here.
+
+**The steps.** The merged version is committed first, with the `{version}` of theirs as the base of the commit. As soon
+as it is stored, both parts of the base become mine, and after a clash a copy of the file is kept. So what a person
+types before the file is written is measured against his own words, and does not meet older ones of his as a change
+from elsewhere. Then the merged version is written, unless the file changed meanwhile: then the next pass merges again.
+After the write the first part of the base is the shared form of what the disk holds now, and the second one the stored
+version.
+
+| Files | Unit |
+|---|---|
+| `config/settings.json` | each key path; `permissions.{allow,deny,ask,additionalDirectories}`, `enabledMcpjsonServers` and `disabledMcpjsonServers` are sets; `statusLine` is one value; a list in `hooks` is a set of matcher groups, each known by its event and matcher |
+| `config/claude.json` | each MCP server, one value but for its `env` and `headers`, which merge by key; each key of a project that §14.2 lets through, its lists as sets |
+| `config/plugins/installed_plugins.json`, `known_marketplaces.json` | each plugin and each marketplace, one value |
+| `config/CLAUDE.md` | lines; the whole file above `setupTextMergeMaxBytes` or `setupTextMergeMaxLines` |
+| every other file of the class that a person writes | the whole file, by content id |
+
+Values are compared by meaning: the order of keys and of a set, spacing, `1.0` beside `1`, a carriage return before a
+line end and, in a text, a missing last line end are no change. A list that is no set, an MCP server's `args` for
+example, is one value.
+
+| Mine since the base | Theirs since the base | Result |
+|---|---|---|
+| changed | unchanged | mine |
+| unchanged | changed or deleted | theirs |
+| changed | changed to the same | that value |
+| changed | changed to another | theirs, and one clash |
+| deleted | changed | theirs: a change wins over a delete; in a text with one clash |
+| changed | deleted | mine; in a text, theirs and one clash |
+| no base: only one side has the value | | that value |
+| no base: both have the value, and they differ | | theirs, and one clash |
+
+- **Sets.** What one side added is added and what one side removed is removed, in theirs' order with mine at the end.
+- **What is empty.** An object or a list that lost its last value stays, empty, when the side that took it out still
+  has it so: a list of plugins without a plugin is still a list.
+- **Lines.** Lines that both added at the same place both stay, theirs first. A line that both added there is there
+  once. No conflict marks are written, ever: the agent would read them.
+- **Plugins.** Of an entry that both changed, the one with the later `lastUpdated` stays, without a clash. The files
+  below `config/plugins/{cache,marketplaces}/` go from laptop to laptop, and their deletes do not. When both have
+  another version, the stored one stays, without a clash. A marketplace folder with a `.git` of its own is not written.
+- **A clash** names the file and the key path (a JSON pointer) or the lines, never a value. The laptop's whole file from
+  before is kept for `setupKeptDays` in `~/.lunafold/kept/`.
+- **A file that the agent made again is no change.** A JSON file that is missing, or in which no value of the base is
+  left, is filled from the base at once and deletes nothing elsewhere. One line says so, with an undo, and the file as
+  it was is kept. A value that every new file gets (a format version, a `$schema`, a project's trust) does not count as
+  left. This takes the place of what "Deletes" above says of a file without any value in it. A person can take out the
+  last values too: when at most `setupLastValuesMax` are gone, and the objects and lists that held them are still
+  there, that is a change like any other. A text that a person emptied is a change; one that is missing is filled
+  again.
+- **A file that does not parse,** has the same key twice or is no object is not merged, not sent and not written.
+
+**Values that stay on one laptop.** They are no part of the shared form, so no other device gets them, and writing a
+merged version leaves them in the file. What stays is a whole unit: a hook group, an MCP server, the status line, one
+`env` or `headers` entry, one element of a set, or else the value of a key.
+
+| What stays | How it is known |
+|---|---|
+| what §14 takes out | keys, passwords, Lunafold's own hooks, the keys that §14.1 drops, everything of `~/.claude.json` that §14.2 does not let through, and a `[redacted]` that an older version left. A unit with a key inside a longer text stays whole |
+| a key without a form of its own | what stands beside it says so: a name or an option that ends in a word such as token, secret, password or API key (after a looser one, such as `auth`, the value has to look like a key), an option of one program (`curl -u`), an address that is a key itself (a webhook). So does a word that nobody chose, in an address, an argument, or a value of `env` or `headers` |
+| a `false` where a person says yes | `hasTrustDialogAccepted` and the two `hasClaudeMdExternalIncludes` flags of a project. Claude writes a `false` there by itself, so only a `true` travels, and nobody hears of it |
+| a path of this laptop | after tokenizing, an absolute path outside `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/etc`, `/tmp` and `/dev`; one in `~/Library/` or `~/Applications/`; `/mnt/<letter>/`; a path with a drive letter. In a permission rule of a file tool `Read(/src)` is a path in the project and travels, `Read(//opt/x)` is an absolute one |
+| a program of one system | in any command of a chain, by its base name. macOS: `osascript`, `afplay`, `say`, `pbcopy`, `pbpaste`, `open`, `terminal-notifier`, `launchctl`, `defaults`, `caffeinate`. Windows: `*.exe`, `wslview`. A Linux desktop: `notify-send`, `xdg-open`, `xclip`, `wl-copy`, `paplay` |
+| a project outside this laptop's spaces | its key does not start with the token of one. The entry of a link's own path, which Claude does not read, is one too |
+| a linked file or folder | `settings.json`, `CLAUDE.md`, `~/.claude.json` or one of the trees is a symlink: never sent, never written over |
+
+- **A place with a value that stays is hidden.** When the stored version has another value there, it stays stored and is
+  not written over this laptop's. When this laptop's value goes, the stored one is written. When a shared value becomes
+  one that stays, that is no delete for the others. A hook group that stays hides the stored one of its event and
+  matcher; Lunafold's own hide none. A unit that the others deleted stays whole when a value in it stays here.
+- **A stored value that would stay here** (an older version stored it) is not written, and its absence is no delete.
+- **No echo.** Right after a merged version was written, the file's shared form gives nothing to send and nothing to
+  write.
+
+### 13.8 What is back on a new laptop (D-873): the rule for the next version, not in use yet
+
+`app/internal/runtime/restore` holds these rules, and nothing calls them yet.
+
+- **Order.** What the newest session needs to go on comes first, then the other sessions of its project, then every
+  session, newest first. The subagent files (the lazy set, §13.2) of all of them come last, in the same order. A
+  session that runs or is open on another machine stays there and is only counted.
+- **What counts as here.** A project: all its files that are stored are on this disk. A session: its resume set is. The
+  setup: every stored file of the config class that this laptop takes. A tool: it is installed.
+
+| State | True when |
+|---|---|
+| you can go on now | the files of the project used last and its newest session are here, of those that can come |
+| your work is here | every project, every session that can go on here, and the setup are here |
+| everything is back | the tools and the subagent files are here too |
+
+- **Only true counts.** Nothing is counted before the hub's lists were read. A state is never shown before it is true,
+  and a count of what is here never goes down on a screen that is open: a project that was here once stays counted
+  while a new file of it comes. What is still to come can grow, since other machines go on working. Work that comes in
+  later takes back the second and the third state. The first one stays, with the project and the session it was said
+  of, until a newer one is here. A time left is shown only while the speed is steady.
+- **Only true words.** While something cannot come, the states say "that can come". When a newer session is open on
+  another machine or cannot come, the newest one that is here is called that, and not the last one.
+- **What cannot come** is no part of a count: it is one line of its own with its reason. A part of the setup that stays
+  on another laptop, such as an MCP server with a key of its own (§13.7), is told this way. What failed has one line
+  with its one fix.
+
 ## 14. Sanitization and redaction (config class only)
 
 Transcripts and other session files are **not redacted** (they must stay byte-exact apart from path tokens; their

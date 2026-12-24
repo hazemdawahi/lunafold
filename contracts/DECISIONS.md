@@ -4454,6 +4454,79 @@ with npm 6 to 11, pnpm 7 to 12, yarn 1.22 and 3.0 to 4.19, bun 1.5, uv 0.14, poe
   `config/gitleaks.toml` of gitleaks; AWS IAM "IAM identifiers"; Cloudflare API "Token formats"; Claude API "Prefix
   checks on thinking blocks" and "Change tools or instructions without failing the prefix check".
 
+## 86. A new laptop: merging the setup, npm tools, what is back (2026-12-23)
+
+Inputs: this repository's code and contracts; npm's own source (its settings, and what it does with a dependency from
+git) and the registry's description of its records, read on 2026-12-23; npm 10.8.2, 10.9.4, 11.7.0, 11.10.0, 11.14.0
+and 12.2.3, run in an empty home against a registry on 127.0.0.1. These are rules for the next version, with their
+packages and tests. Nothing calls the packages yet, so nothing changes for anyone, and no message or route changes.
+
+- **D-870 The setup is merged by its parts, against what this disk held.** JSON files merge by key path, `CLAUDE.md` by
+  line, every other file whole. What changed here is measured against the shared form of what this disk held when the
+  laptop last read or wrote the file, never against the stored version. What changed elsewhere is measured against the
+  stored version of that moment. Of two changes of one value the stored one stays, the clash is named by key or line,
+  and the laptop's file is kept for `setupKeptDays`. As soon as a merge is stored, what this disk holds is the base of
+  both. A JSON file in which nothing of the base is left was made again by the agent: it is filled from the base, with
+  one line and an undo, unless only the last one or two values are gone and what held them is still there. A laptop's
+  own value hides the stored one at its place and deletes nothing. Why: two laptops change different parts of the same
+  few files, and whole files lose one of the two edits (D-391). With the stored version as the base, a file that
+  changed between commit and write would read as a delete of every value that came from elsewhere, and a new
+  `~/.claude.json` as a delete of all MCP servers. With one base for both, a stored value that this disk does not hold
+  would read as a change by the others for ever, and an MCP server could not be deleted any more. With the old base
+  after the commit, what a person types before the write would lose to his own older words. An agent writes a few
+  values into a new file at once, so a new one cannot be told by being empty. The first to be stored wins because that
+  needs no clock. No question, since what is replaced is kept. Cost: the bytes of the base, twice where a value stays,
+  for five small files; an edit made offline can lose to a later one that was stored first; who takes out all of a
+  settings file at once gets it back, with the undo, and a deleted `CLAUDE.md` comes back, so a person empties the text
+  instead; a list of one or two plugins that was made again, empty, reads as one whose last plugins he removed; two
+  hook groups with one event and matcher in one file are known by their content, so one changed on two laptops can
+  stand twice, and one that is deleted beside a group that stays there is not deleted elsewhere; an MCP server that he
+  deletes in the moment between commit and write comes back when a value of his own hid a stored one in it.
+  **Deviation:** none yet. The version that merges changes state.md §13.7 in one more point: a `CLAUDE.md` that is gone
+  is no delete any more. D-390 and D-391 stay until then. Source: state.md §13.7; docs/research/claude-state.md (what
+  Claude Code writes by itself); app/internal/agentstate/config.go `configPut`.
+- **D-871 A value that only works on one laptop stays there, as a whole unit.** Keys and passwords, Lunafold's own
+  hooks, paths outside the folders that have a token, and programs of one system are no part of the shared form. A hook
+  group, an MCP server, the status line or one entry stays or goes as a whole, and a linked settings file or folder
+  stays whole. A key without a form of its own is known by the name, the option or the address beside it. A `false`
+  that Claude writes where a person says yes to a project stays too. Why: §14 only takes keys out, so a second laptop
+  would get a hook that starts a missing program at every reply, and writing the merged file would remove the first
+  laptop's keys. A unit without its key or its path is broken elsewhere. Claude writes that `false` before it asks, so
+  it would take away the yes of the other laptop. Cost: an MCP server from `/opt/homebrew/bin` does not reach a second
+  Mac, though it could run there, and no longer a machine, where it cannot; `npx` in place of the full path travels. An
+  MCP server with a key among its arguments stays too, where §14 sends it with `[redacted]`. One with a key of its own
+  in `env` is not deleted here when another laptop deletes it. A value with a word that nobody chose stays, although it
+  may be no key, and a yes that a person takes back in the file stays on the other laptops. A program of one system
+  that is not on the list travels and fails there. **Deviation:** state.md §14.1 and §14.2 send such units without the
+  key; that stays so until this is in use. Source: state.md §13.7, §14, §15.1; app/internal/agents/claude/sanitize.go.
+- **D-872 A laptop installs the owner's npm tools by itself, after checks and without a package's scripts.** Only a
+  tool that another of his laptops has, from npm's public registry, at its highest release, at least a day old, for
+  this system, whose files say what the registry says, and which needs nothing from anywhere else. One that would add a
+  command like `git`, or one that the `PATH` already has, is named and not installed. Why: a new laptop should have the
+  same tools without a question, and each check answers one that Lunafold could else only ask. npm runs a package's
+  scripts with the owner's rights unless it is told not to. Telling it is not enough: npm 10 prepares a dependency from
+  git with its scripts in spite of `--ignore-scripts`, and links that one's commands. So npm first writes down what it
+  would take, every address of it has to be the registry's, and npm gets neither git nor a shell. A name can belong to
+  somebody else on the public registry than in a company's; a day gives others time to find a version that somebody
+  took over; npm's folder can come first on the `PATH`. `--before` is in npm 10, 11 and 12, `min-release-age` is not in
+  10.9.4 or 11.6.2, and on the command line `--before` would loosen a stricter setting of the owner, so the stricter
+  one counts, in place of `--before` where some releases of npm 11 refuse both. Cost: a tool that needs its install
+  script comes without it, and may not work until the owner installs it himself; one that needs a package from git does
+  not come; a tool published today comes tomorrow; npm works twice for each tool, and the package is downloaded twice;
+  while npm writes its plan it can read a file from an address that a package names, and nothing of it is installed;
+  until the lists say where a tool came from, none is installed. **Deviation:** none; machines install as before (§5).
+  Source: agents.md §5 and §5.1; https://docs.npmjs.com/cli/v11/using-npm/config; https://github.com/npm/cli
+  (`workspaces/config/lib/definitions/definitions.js`); https://github.com/npm/pacote (`lib/git.js`, `lib/dir.js`);
+  https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md.
+- **D-873 "Back" is counted, in three states, and never said early.** You can go on now; your work is here; everything
+  is back. Each is true only when what it names is on this disk. The newest session and its project come first,
+  subagent files last. A session that runs elsewhere stays there. What cannot come is named apart from the counts, and
+  a session is called the last one only when no newer one is elsewhere. Why: a person with a new laptop wants to go on
+  with the last thing he did, not to wait for all of it, and one early "ready" makes every later one worth nothing.
+  Cost: the total can grow while he watches, when another machine goes on working; while a new file of a project comes,
+  its count stays full and only the state and the time left say so; without a steady speed there is no time left on the
+  screen. **Deviation:** none. Source: state.md §13.1, §13.2, §13.8.
+
 ## 88. Folder trust: nothing of a folder hides from its list (2026-12-23)
 
 Inputs: folders made to hide something from the list of agents.md §3.9, run on macOS and in a Linux container, there as

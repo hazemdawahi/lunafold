@@ -756,6 +756,50 @@ when set, the runner's proxy and CA variables `HTTPS_PROXY`, `HTTP_PROXY`, `NO_P
 that does tool setup implements the optional `contract.ToolSetup`; the runner calls `SetupTools` once per start and
 adds the returned warnings to `device.status`.
 
+### 5.1 npm tools on a laptop (D-872): the rule for the next version, not in use yet
+
+`app/internal/runtime/localtools` holds these rules, and nothing calls it yet. A laptop gets the npm tools that the
+owner's other laptops have. It asks nothing, removes nothing and changes no tool that is here at another version.
+
+- **What is missing.** The lists of the other laptops are read together: of each name the highest release, a prerelease
+  only when no laptop has a release. A tool that was on this laptop and is gone was removed here by its owner: it does
+  not come back. An npm folder of another Node version starts anew. Never a tool: `npm`, `corepack`, `lunafold`, and a
+  package that an agent profile installs (an agent comes from its maker's own installer).
+- **The checks,** in this order, before anything is installed. The first one that fails decides:
+
+| Check | Else |
+|---|---|
+| the name and the version have the form that §5's manifest allows | cannot |
+| the list says that the tool came from npm's public registry, `https://registry.npmjs.org/`; this laptop's npm takes the name from there too (a scope can have a registry of its own, and the setting `scope` makes that one count for every name); the registry has that version | cannot |
+| its `os` and `cpu` allow this laptop | cannot |
+| its own `package.json`, read from the package file after the registry's `integrity` matched it, says the same name, version, `bin`, `os`, `cpu` and install scripts as the registry, and its commands in a form that npm describes. Keys count by their exact letters, and of two the last one, as for npm | cannot |
+| it adds no command of this list: `sudo`, `su`, `git`, `ssh`, `sh`, `bash`, `zsh`, `node`, `npm`, `npx`, `python`, `python3`, `pip`, `pip3`, `docker`, `make`, `curl`, `lunafold`, and the commands of every agent that has a profile; and none that this laptop's `PATH` has from elsewhere | held |
+| every version that npm picks, for it and for all it pulls in, is at least `npmMinReleaseAgeDays` old, by npm's own `--before` | wait |
+| everything it pulls in comes from that registry too: nothing from git, another address or a folder | cannot |
+
+- **The states.** *Install* runs by itself. *Wait* is tried again after a day. *Held* and *cannot* are never installed
+  by Lunafold: the laptop's list names them with one plain reason, and the owner can run npm himself. They are looked
+  at again after a day, or when the version changes. None is a question or a warning. A list that does not say where a
+  tool came from counts as one from elsewhere.
+- **npm's own plan comes first.** `--ignore-scripts` is not enough: npm 10 runs the scripts of a dependency from git
+  all the same, and links its commands. So the same npm, with the same options and date, first writes down what it
+  would take (`install --package-lock-only`, in an empty folder that is deleted again). When a package in it does not
+  come from the registry itself, nothing is installed. Neither run gets git or a shell.
+- **The command:** `<npm> install -g --ignore-scripts --git=/usr/bin/false --script-shell=/usr/bin/false
+  --registry=https://registry.npmjs.org/ --before=<date> --no-update-notifier <name>@<version>`, with the owner's own
+  npm by its real path and his npm settings, so the tool lands where his own `npm install -g` puts it. When those
+  settings hold a stricter `before` or `min-release-age`, the stricter one counts. When they hold `min-release-age`,
+  the command has `--min-release-age=<days>`, the higher of the two, in place of `--before`: npm 11.10 to at least
+  11.14 stops when it gets both. Never as root or with `sudo`, one tool at a time and by one daemon at a time, in a
+  process group that a stop ends, at most `npmInstallTimeoutMs`, and only while `diskReservePercent` of the disk stays
+  free. It gets no credential and no `LUNAFOLD_*` variable.
+- **Which npm.** The first one on the owner's `PATH`. A folder counts only when it is an absolute path that others
+  cannot change: not one that everyone may write, not one in a folder where everyone may put another in its place, no
+  project's `node_modules/.bin`.
+- **When it fails.** An npm folder that needs an administrator: nothing is installed, and one line gives npm's own advice,
+  a Node version manager. Every other failure is tried again after the first of `npmRetryHours`, then after the second,
+  each time. The output goes to `~/.lunafold/logs/tools.log`, without tokens. A laptop without npm gets one line.
+
 ## 6. Fake ACP agent (`app/cmd/fake-acp-agent`, A2)
 
 A Go binary speaking ACP v1 over stdio that behaves like claude-agent-acp 0.118.1 for tests (no model calls).

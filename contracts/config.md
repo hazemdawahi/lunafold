@@ -612,6 +612,10 @@ the value is the same on both plans.
 | sync | `configDeleteWaitMs` | 300000 | | O | A2 | a laptop deletes a stored setup file once its own has been gone this long: removing a big Claude folder takes a while, and what is gone with the folder is never deleted (state.md §13.7) |
 | sync | `configLostResendHours` | 24 | | L | A2 | how often a laptop sends again a setup file of its own that a laptop from before D-390 deleted (state.md §13.7) |
 | sync | `configCommitsPerHourMax` | 30 | | L | A2 | commits of a laptop to the config class, an hour: one for the passes that send something, one for the two files that a machine joins; those of a quiet hour are saved up (state.md §13.7) |
+| sync | `setupKeptDays` | 30 | | L | A2 | a setup file that another laptop's version replaced or removed stays this long in `~/.lunafold/kept/` (state.md §13.7) |
+| sync | `setupTextMergeMaxBytes` | 1048576 | | L | A2 | a larger text file of the setup is merged as one value, not by lines (state.md §13.7) |
+| sync | `setupTextMergeMaxLines` | 20000 | | L | A2 | the same for one with more lines |
+| sync | `setupLastValuesMax` | 2 | | L | A2 | when nothing else of a setup file is left, a person took out at most this many values at once; more, and a program made the file again (state.md §13.7) |
 | storage | `maxFileBytes` | 5368709120 | | L | A1, B1, B2 | DESIGN §15 |
 | storage | `chunkMaxBytes` | 4194304 | | L | all writers, B1 | also the blob size cap |
 | storage | `singleChunkMaxBytes` | 1048576 | | L | all writers | files ≤ this are one chunk; larger files use fixed `workerChunkBytes` chunks (state.md §2.3, D-76) |
@@ -842,6 +846,10 @@ the value is the same on both plans.
 | agents | `trustTreeMaxEntries` | 100000 | | L | A2 | entries a device reads of one `commands`, `agents` or skill plugin folder; those past it are one item, by name, size and time, and three times as many start nothing (agents.md §3.9, D-888) |
 | agents | `trustGrantItemsMax` | 4096 | | L | B1 | digests of a `trust` in `session.create` and `lease.granted`: the folder's and its parents' records first, then the newest others of the space (files-api.md §10.3) |
 | agents | `trustListMaxPercent` | 1 | | L | A3 | the most of a laptop's time that listing the folders Claude trusts there may take (agents.md §3.9) |
+| agents | `npmMinReleaseAgeDays` | 1 | | L | A3 | a laptop installs a version of an npm tool, and of what it pulls in, only when it is at least this old (agents.md §5.1) |
+| agents | `npmInstallTimeoutMs` | 300000 | | L | A3 | the most that the checks of one npm tool may take on a laptop, and then its install (agents.md §5.1) |
+| agents | `npmKillGraceMs` | 2000 | | L | A3 | an npm that ran out of time gets this long between the first signal and the last one (agents.md §5.1) |
+| agents | `npmRetryHours` | [1, 24] | | L | A3 | hours until a laptop tries an npm tool again after the first failure, and after each later one (agents.md §5.1) |
 | agents | `agentScanMs` | 60000 | | L | A3 | a laptop looks for the programs of the agent profiles at most this often (agent-profiles.md §2) |
 | agents | `ownAgentsMax` | 16 | | L | A3 | files of agents the person added that count, in the order of their names (agent-profiles.md §8) |
 | agents | `ownAgentFileMaxBytes` | 16384 | | L | A3 | the size of one such file; a larger one counts as wrong (agent-profiles.md §8) |
