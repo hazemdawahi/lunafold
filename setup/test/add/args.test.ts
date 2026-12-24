@@ -34,6 +34,7 @@ describe("the command line", () => {
     ["a command in the address", ["sam@box;reboot"], /^That is not an address/],
     ["words around it", ["sam@build box"], /^That is not an address/],
     ["an empty address", [""], /^That is not an address/],
+    ["a user without a server", ["ubuntu@"], /^That is not an address of a server\. It looks like user@server\.\n$/],
     ["a name of a control character", ["build-box", "--name", "a\u001b[2Jb"], /^--name takes letters/],
     ["a name that is too long", ["build-box", "--name", "x".repeat(DEFAULTS.deviceNameMaxChars + 1)], /^--name takes letters/],
     ["an image without a checkout", ["build-box", "--image", IMAGE], /^--image goes with --dev/],

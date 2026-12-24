@@ -71,7 +71,7 @@ export function parseAdd(argv: readonly string[]): AddOptions | { text: string; 
   if (/^[^:[\]]+:\d+$|\]:\d+$/.test(typed)) return inConfig("Another port", "a Port");
   // ssh knows an IPv6 address only without its brackets.
   const address = typed.replace(/\[(.*)\]$/, "$1");
-  if (!SERVER_ADDRESS.test(address)) return wrong("That is not an address of a server. It looks like user@server.");
+  if (!SERVER_ADDRESS.test(address) || hostOf(address) === "") return wrong("That is not an address of a server. It looks like user@server.");
   // As it stands on the phone and on the website.
   if (address === "user@server") return wrong("Put your own server's user and address in place of user@server.");
   if (name !== undefined && !NAME.test(name)) {
