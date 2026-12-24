@@ -91,7 +91,8 @@ describe("the first session", () => {
   });
 
   it("stays closed where the hub did not say which passkeys there are", async () => {
-    setFetch(async () => json(500, { error: { code: "internal", message: "no" } }));
+    // An answer that is not asked for again: the pauses between tries are as long as chance has it.
+    setFetch(async () => json(403, { error: { code: "forbidden", message: "no" } }));
     await noteFirstPasskey();
     show(<HomeScreen />);
     await comes(typed());

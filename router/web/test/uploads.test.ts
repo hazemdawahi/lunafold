@@ -121,10 +121,14 @@ describe("an upload", () => {
       now--;
       return null;
     };
-    const done = startUpload(NS, "docs", Array.from({ length: 10 }, (_, i) => item(`text ${i}`, `docs/${i}.txt`)), ask);
-    for (let i = 0; i < 40; i++) {
-      await flush();
+    let over = false;
+    const done = startUpload(NS, "docs", Array.from({ length: 10 }, (_, i) => item(`text ${i}`, `docs/${i}.txt`)), ask).finally(() => (over = true));
+    // As many as may go at once stand there, which takes a busy machine a while. One more would come in the next moments.
+    await vi.waitFor(() => expect(waiting).toHaveLength(D.uploadConcurrency));
+    for (let i = 0; i < 5; i++) await flush();
+    while (!over) {
       waiting.shift()?.();
+      await flush();
     }
     expect(await done).toMatchObject({ done: 10, failed: 0 });
     expect(most).toBe(D.uploadConcurrency);
