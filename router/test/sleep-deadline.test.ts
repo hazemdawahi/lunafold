@@ -1,4 +1,4 @@
-// D-185 with the review's R1 (notes/computers-design.md §10.2): a laptop that announced its sleep keeps its leases only
+// D-185: a laptop that announced its sleep keeps its leases only
 // until the announced time, its agent's longest stop and a grace; a renew does not lift that deadline until
 // presence.awake. Under a fake clock; one deployment for the file, tests run in order.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

@@ -993,7 +993,7 @@ Inputs: the owner's first session started from the phone, on a Fly trial account
 of about 90 MB each, and 2,246 plugin files), one request per file, into a home folder that Fly resets at every
 start. The router granted at the runner's `hello`, the handoff waited behind that copy on the agent state lock, the
 trial stopped the machine after 5 minutes, and about 22 starts in 2 hours 10 minutes used 90% of the Free plan's
-Durable Object requests for the day. Plan: docs/LAUNCH.md item 1.
+Durable Object requests for the day.
 
 - **D-132 On Fly the agent's trees live on the `/data` volume, bound to their paths.** At every start the runner of
   a Fly machine bind-mounts `/data/trees/Users` on `/Users`, `/data/trees/work` on `/work` and
@@ -1110,7 +1110,7 @@ Durable Object requests for the day. Plan: docs/LAUNCH.md item 1.
 
 ## 30. The mode picker and live text (2026-12-19)
 
-Inputs: docs/LAUNCH.md items 10 and 11. The owner saw no live text on the phone, and the agent's permission mode
+Inputs: the owner saw no live text on the phone, and the agent's permission mode
 could be picked only when a session was created. The web page of round 1 has a mode picker that waits for a route.
 
 - **D-143 The owner changes the agent mode of a running session; the device that runs it applies the change.**
@@ -1314,9 +1314,8 @@ database that refuses writes.
 
 ## 32. The computer you work at: sleep, service, token and disks on Linux (2026-12-20)
 
-Inputs: plan item 22 (docs/LAUNCH.md), its design and the review's faults R1 to R3 (notes/computers-design.md §2.2 to
-§2.7, §3.3, §10.2), and the owner's answers of Dec 19 (the plan's "Open questions for the owner": the token is a file
-on Linux; folders on `/mnt/c` are refused; one sleep rule for every computer). The numbers are the design's (D-182 to
+Inputs: the design for computers, the review's faults R1 to R3, and the owner's answers of Dec 19 (the token is a file on
+Linux; folders on `/mnt/c` are refused; one sleep rule for every computer). The numbers are the design's (D-182 to
 D-196); this section takes the engine's six. D-182, D-183, D-188 and D-191 to D-196 come with setup, the watcher and
 the release work.
 
@@ -1632,7 +1631,7 @@ big clouds' images cannot install, and setup said "Own machine installed." witho
 ## 36. The website on React, Tailwind CSS and shadcn/ui (2026-12-19)
 
 Inputs: the owner's request of 2026-12-19 for a pretty, responsive website (phone, tablet and laptop) built with
-shadcn/ui, in the look of the landing page (docs/LAUNCH.md item 14).
+shadcn/ui, in the look of the landing page.
 
 - **D-142 The website moves from Preact with hand-written CSS to React, Tailwind CSS and shadcn/ui.** `router/web`
   is built on React 19, Tailwind CSS 4 and shadcn/ui (style new-york, lucide icons, Radix primitives), whose
@@ -1655,7 +1654,7 @@ shadcn/ui, in the look of the landing page (docs/LAUNCH.md item 14).
   until a reload (React removes the whole tree; Preact left the last screen standing): every part of the page
   keeps such an error to itself (`src/ui/shell/ScreenBoundary.tsx`), so the rest goes on working: sign-in, setup
   and approve, the sidebar, the screen, the tabs, an open document, the toasts, the dialogs and the passkey
-  sheet. Source: docs/LAUNCH.md item 14; docs/build/B2.md "Framework choice";
+  sheet. Source: docs/build/B2.md "Framework choice";
   router/web/components.json, src/index.css, scripts/check-build.mjs.
 
 ## 37. Explicit modes and folder trust for Claude (2026-12-20)

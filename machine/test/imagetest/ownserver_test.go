@@ -225,7 +225,7 @@ func TestOwnServerLatePaths(t *testing.T) {
 	}
 }
 
-// The own-server path from end to end (machine.md §6, docs/LAUNCH.md item 9), on a local Linux server in Docker with
+// The own-server path from end to end (machine.md §6), on a local Linux server in Docker with
 // its own Docker daemon and SSH server (serverbox_test.go), and with setup's own code on this side:
 //
 //	a. `npx lunafold init --machine own --own-host owner@server`, with Enter for the owner's Claude plan: the installer

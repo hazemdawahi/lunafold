@@ -709,7 +709,7 @@ func TestSetModeRefusedWhenTheAgentWentElsewhere(t *testing.T) {
 	})
 }
 
-// stream.md §8.1, §8.6 (docs/LAUNCH.md item 10): an agent_message_chunk of a running turn goes out
+// stream.md §8.1, §8.6: an agent_message_chunk of a running turn goes out
 // as a session.ephemeral frame while the turn runs, with the lease epoch and the agent's messageId.
 func TestAgentMessageChunkIsRelayedLive(t *testing.T) {
 	h := newHarness(t)

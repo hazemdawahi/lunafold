@@ -1,4 +1,4 @@
-// Two things the phone does with a session that runs (docs/LAUNCH.md items 10 and 11), through the real router, the
+// Two things the phone does with a session that runs, through the real router, the
 // real daemon and the fake ACP agent:
 // - live text (stream.md §8.1, §8.6): the agent streams a reply slowly and the viewer socket receives its chunks as
 //   `session.ephemeral` frames while the turn runs, long before `turn.ended`;

@@ -17,7 +17,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-// Fast cloud start (docs/LAUNCH.md item 1; state.md §13.5, §13.6; D-137 to D-140): the config class
+// Fast cloud start (state.md §13.5, §13.6; D-137 to D-140): the config class
 // comes in batches, a restart fetches only what differs, the filters skip what cannot be used on the
 // machine, and a handoff never waits behind a config sync.
 
