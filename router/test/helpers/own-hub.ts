@@ -167,7 +167,7 @@ export async function piece(size: number, shard?: number): Promise<Piece> {
   return shard === undefined || shardOf(blobKey(sha)) === shard ? { sha, bytes } : piece(size, shard);
 }
 
-export const put = (p: Piece) => call("PUT", `/v1/blobs/${p.sha}`, laptop(), p.bytes as Uint8Array<ArrayBuffer>);
+export const put = (p: Piece, headers: Record<string, string> = {}) => call("PUT", `/v1/blobs/${p.sha}`, laptop(), p.bytes as Uint8Array<ArrayBuffer>, headers);
 
 export async function upload(size: number, shard?: number): Promise<Piece> {
   const p = await piece(size, shard);

@@ -93,7 +93,7 @@ export async function keepsItWithOneTap(page: Page, mock: MockClient): Promise<v
   await expect(card(page)).toHaveCount(0);
   // The hub's page has it, with the way to change his mind.
   await page.goto(HUB);
-  await expect(lines(page)).toContainText("What has no room here stays on your computers.");
+  await expect(lines(page)).toContainText("What has no room here stays on your machines.");
   await lines(page).getByRole("button", { name: "Add storage" }).click();
   await expect(page.getByRole("dialog", { name: "Add storage" })).toContainText(COMMAND);
 }
@@ -165,7 +165,7 @@ export async function almostFullAndRaise(page: Page, mock: MockClient): Promise<
   await home(page, mock, { kind: "do", usedBytes: 3.2 * GB, historyFrom: Date.now() - 86_400_000 });
   await expect(card(page).getByRole("heading", { level: 2 })).toHaveText("Your hub is almost full");
   await expect(add(page)).toBeVisible();
-  await expect(keep(page)).toBeVisible();
+  await expect(keep(page)).toHaveText("Keep it on my machinesFree. Only your machines have it, so a lost machine loses it.");
   await mock.storage({ kind: "r2", usedBytes: 9 * GB, waiting: WAITS }, { storageBudgetBytes: 9 * GB });
   await expect(add(page)).toHaveCount(0);
   await card(page).getByRole("button", { name: /^Raise the storage limit/ }).click();
@@ -222,7 +222,7 @@ export async function theLimit(page: Page, mock: MockClient): Promise<void> {
 
   await mock.storage({ kind: "r2", usedBytes: 1.2 * GB }, { storageBudgetBytes: 9 * GB });
   await expect(limit).toHaveValue("9");
-  await expect(limit).toHaveAccessibleDescription(/^When it is full, the rest waits on your computers\./);
+  await expect(limit).toHaveAccessibleDescription(/^When it is full, the rest waits on your machines\./);
   await limit.fill("20");
   await expect(limit).toHaveAccessibleDescription(/^R2 is free up to 10 GB\. After that, 1 GB more costs \$0\.0185 a month\./);
   await expect(page.locator('[data-slot="settings-actions"]')).toContainText(`Asks for ${await unlockOf(page)}.`);

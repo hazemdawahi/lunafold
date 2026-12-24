@@ -25,7 +25,7 @@ export interface NumberField {
 
 /** As Cloudflare counts what is stored; the least a hub takes is a little more than one (config.md §6). */
 const GB = 1e9;
-const FULL = "When it is full, the rest waits on your computers.";
+const FULL = "When it is full, the rest waits on your machines.";
 /** What a GB of R2 costs a month past the free 10. */
 const R2_GB_MONTH = `$${D.r2GbMonthMicrodollars / 1e6}`;
 

@@ -5421,20 +5421,50 @@ part does is in power.md §10 to §14, §6.4 and §8.6, modes.md §8.1, and mach
   alone (power.md §11.2, §12.1). The capability `power` guards every new message, and every new field is optional: an
   older server, laptop, router or page leaves a server always on, or shows it with the older fields, and any order of
   updates is safe. An update never starts or stops a server: setup leaves one that stops or is off as it is, says so in
-  one line, and does it the next time (machine.md §6). Removing the server ends its order. The router stores a record
-  only when it changed, and how much is still to save at most once in `powerSaveStallMs`. Setup makes
-  `LUNAFOLD_START_KEY_SECRET` once. Why: the owner updates his parts one after the other, and a half-known stop is
-  worse than none; and the hub runs in his own account, whose free plan counts the rows that it writes
-  ([limits](https://developers.cloudflare.com/durable-objects/platform/pricing/)). Cost: a server that is off can stay
-  one version behind until setup runs again; after a router started anew in the middle of a save, the card can show an
-  amount that is up to a minute old; and a removed server can still go off when the order had left. Extends D-512, D-754.
-  Source: power.md §10.1, §11.1, §14; files-api.md §13.
+  one line, and does it the next time (machine.md §6). A recovery ends the server's key before it can know that the
+  server is off, so there it says how the server comes back, `npx lunafold add`, and ends well (auth.md §6). Removing
+  the server ends its order. The router stores a record only when it changed, and how much is still to save at most
+  once in `powerSaveStallMs`. Setup makes `LUNAFOLD_START_KEY_SECRET` once. Why: the owner updates his parts one after
+  the other, and a half-known stop is worse than none; and the hub runs in his own account, whose free plan counts the
+  rows that it writes ([limits](https://developers.cloudflare.com/durable-objects/platform/pricing/)). Cost: a server
+  that is off can stay one version behind until setup runs again; after a recovery without it, its owner removes it on
+  his phone and adds it again; after a router started anew in the middle of a save, the card can show an amount that is
+  up to a minute old; and a removed server can still go off when the order had left. Extends D-512, D-754. Source:
+  power.md §10.1, §11.1, §14; files-api.md §13.
 - **D-762 A Windows PC stops and starts no server so far.** Its daemon leaves the capability `power` out, so the router
   sends it no plan and counts it as no way, and `lunafold stop` and `lunafold start` there say in one sentence that the
   app or another computer does it. Why: the rules for finding and running a provider's tool (power.md §5.3) read modes
   and links of Unix, so on Windows every tool counted as missing, and the owner was told to install one that he has.
   Cost: a server that only a computer can stop needs a Mac or a Linux computer that is awake, or a start key. Extends
   D-420, D-756. Source: power.md §5; config.md §3.
+- **D-763 A server that a pick starts waits for what another device has to send first.** modes.md §8.1. The pick takes
+  the unlock and moves the session, and the start is ordered once the router has all of it. Why: at the pick the router
+  knows only whether it refuses every upload (D-811). A project that is larger than the room that is left failed on its
+  way, and the session stayed where it was, but the server had been started for it. It stayed on and cost money, and
+  nobody said so. Cost: the upload and the start of the server take their time one after the other, and when the other
+  device sleeps meanwhile, the server starts only once it is back. Not covered: a device that runs the session, has said
+  nothing of a missing part and is refused only as it lets go of it. Extends D-759, D-811. Source: modes.md §4, §4.1.
+- **D-764 A stop takes a used-up day for an answer, and says what the files that stay wait for.** power.md §11.3. In the
+  step `save`, `platform_quota_exceeded` is a refusal like `insufficient_storage`: two in a row end the save of that
+  folder. While the router has no room for the files that stayed, the card and `lunafold stop` say that they stay there
+  until it has, and not that they wait for the next start. Why: the code is retryable, so a stop on such a day took the
+  router for one that is away. It tried again for more than six minutes, with requests of a day that had none left. And
+  whoever started the server for its files paid for it, and nothing went up. Cost: on a used-up day a stop right before
+  midnight UTC leaves files that would have gone up minutes later. The room is the one for what can wait: `left` does not
+  say which files those are, so in the last part of the room the words promise too little, and never too much. Extends
+  D-755, D-805. Source: files-api.md §1, §3.3.
+- **D-765 A server says what only its disk has before it goes off, and from then on nobody waits for it.** power.md
+  §11.3. Right before `saved` it registers each session whose `behind` changed, after a pass over them that runs already.
+  It also sends a `device.status` when something began or ended to wait for room or for the day, and an idle machine does
+  so at any time. Where the router looks for the rest of a session, a server that stops, is off or starts is there only
+  while it is connected. Why: it registered its sessions every half minute, so what the last save could not send was not
+  said. A session that rested there went to the laptop with older files, and no word told the owner. One that had been
+  `behind` when the save began stayed so after all of it had gone up, and no device got it before the next start. The
+  status of an idle machine comes every `deviceStatusIdleIntervalMs`, so the router did not know what waited on a server
+  that went off before that. And in the 20 s after the end of the connection a pick was taken that nobody could serve.
+  Cost: a stop with such news takes up to `deviceStatusMinIntervalMs` longer. Not covered: a file that stays since the
+  line was too slow, or that only its owner lets go, is in the stop's `left` and makes no session `behind`. Extends D-612,
+  D-755, D-811. Source: stream.md §3, §7.5, §7.6; modes.md §4.
 
 ## 79. Environment values, switched on (2026-12-23)
 
@@ -5630,10 +5660,12 @@ Counts of rows and requests are those of workerd with the router's own storage.
   command stops and says where to run it. Why: a page on a phone cannot sign in to Cloudflare for a computer, and setup
   already does each of these steps. Cost: a line to copy to a computer; a bucket without a file can be left when
   somebody stops there for good. Source: config.md §4.
-- **D-805 A device says what cannot wait, and the last part of the room and of the day is kept for that.** With the header
-  `Lunafold-Upload: now`: changes to a project that the router has, conversations, the flush of a move, and settings that
-  take a permission back. First copies can wait, and so does everything without the header, which older devices send. In
-  the room `doRoomReserveBytes` (500 MB) is kept. On the own storage first copies stop when 40 % of the free day is left
+- **D-805 A device says what can wait, and the last part of the room and of the day is kept for the rest.** With the
+  header `Lunafold-Upload: wait`: first copies. Nothing else can: changes to a project that the router has,
+  conversations, the flush of a move, and settings that take a permission back. Neither can an upload without the
+  header, as older devices send it: the router is updated first and each computer later, and else their edits and the
+  last files of a move would stay behind, without a word, at a limit that they do not know. In the room
+  `doRoomReserveBytes` (500 MB) is kept. On the own storage first copies stop when 40 % of the free day is left
   (`doWaitReservePercent`), and what cannot wait when 5 % is (`doNowReservePercent`); the page and file apps stay at 10 %.
   Beside a bucket the second copy in the own storage ends at 40 % and at 10 % too, and only what that storage took
   counts: else the day on which a bucket is added would use itself up. Extends D-504. Why these numbers: an edit that is
@@ -5643,8 +5675,8 @@ Counts of rows and requests are those of workerd with the router's own storage.
   sessions that run. Cost: a first copy of 100,000 small files takes two days; the hardest days alone (5,000 edits, each
   sent alone, 100 MB of conversations and ten moves are 60,000 to 90,000 rows) do not fit beside a first copy, and then
   edits wait on their computer until 00:00 UTC; a session that moves out of a project of many small files that the router
-  lacks can take the last part of the day with it. A router from before this ignores the header. Source: state.md §2.4,
-  §2.5; files-api.md §3.3, §5.
+  lacks can take the last part of the day with it; a device from before this can take both parts with a first copy, until
+  it is updated. A router from before this ignores the header. Source: state.md §2.4, §2.5; files-api.md §3.3, §5.
 - **D-806 First copies go project by project, the one used last first, and a refusal holds only them.** A project goes
   whole or waits whole: the device compares it to the room before its first byte, and sends all contents before the
   first commit. A full router or a used-up day no longer ends the round of a device: live edits, pulls and conversations

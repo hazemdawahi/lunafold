@@ -642,7 +642,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     if (this.room(now) === 0) throw fullStorage();
   }
 
-  /** `now`: the request says that it cannot wait, which only a device can say (state.md §2.5). */
+  /** `now`: it cannot wait, which counts for a device alone (state.md §2.5). */
   checkUploadBudget(p: Principal, length: number, at: number, now = false): Uploader {
     if (p.kind === "admin") throw new FilesError("forbidden", "admin tokens do not upload blobs", { required: ["laptop", "machine", "web"] });
     if (p.kind === "app_password" && p.readOnly) throw new FilesError("read_only", "this app password is read-only");

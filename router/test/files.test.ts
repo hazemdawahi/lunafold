@@ -142,8 +142,8 @@ describe("blobs (files-api.md §5)", () => {
     await fails(call("PUT", `/v1/blobs/${sha}`, { cookie: web.cookie }, bytes), 507, "insufficient_storage");
     // The budget holds for a laptop too (files-api.md §3.3, D-807). In a bucket what cannot wait goes on a little longer; the
     // router's own storage ends there (D-503).
-    await fails(call("PUT", `/v1/blobs/${sha}`, laptop, bytes), 507, "insufficient_storage");
-    const now = call("PUT", `/v1/blobs/${sha}`, laptop, bytes, { "Lunafold-Upload": "now" });
+    await fails(call("PUT", `/v1/blobs/${sha}`, laptop, bytes, { "Lunafold-Upload": "wait" }), 507, "insufficient_storage");
+    const now = call("PUT", `/v1/blobs/${sha}`, laptop, bytes);
     if (env.LUNAFOLD_STORAGE === "do") await fails(now, 507, "insufficient_storage");
     else await ok(now, 201);
     await withApp((app) => {

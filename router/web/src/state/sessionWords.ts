@@ -76,7 +76,8 @@ export function sessionWords(s: SessionSummary, machines: readonly Machine[], no
         : s.pausedReason === "budget_exceeded"
           ? { does: "change_limit", label: "Change the limit" }
           : null;
-    return { ...words, line, help: help ?? power, button };
+    // Its button goes where the rest is: then there is nothing to retry.
+    return { ...words, line, help: (next && s.pausedReason === "state_unavailable" ? null : help) ?? power, button };
   }
   if (s.state === "error") return { ...words, line: errorWords(s.errorReason, on?.name ?? null, s.agent), detail: s.errorMessage ?? null, button: { does: "retry", label: "Retry" } };
   return words;

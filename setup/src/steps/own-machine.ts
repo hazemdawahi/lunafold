@@ -28,11 +28,13 @@ async function installer(ctx: Ctx): Promise<Installer> {
   return { text, sha256: sha256Hex(text) };
 }
 
-async function runOverSsh(ctx: Ctx, host: string, stream: string): Promise<void> {
+/** false: a recovery did not reach the server, whose key it has ended. All else goes on without it (auth.md §6). */
+async function runOverSsh(ctx: Ctx, host: string, stream: string): Promise<boolean> {
   const r = await ctx.io.ssh.runScript(host, stream);
-  if (r.code === 0) return;
+  if (r.code === 0) return true;
   // ssh keeps 255 for its own failures (no connection, no login); every other status is install.sh's.
   if (r.code === 255) {
+    if (ctx.opts.recover) return false;
     throw new SetupError(
       "ssh_failed",
       `Could not connect to ${host} over SSH (ssh exit 255).`,
@@ -98,7 +100,11 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
     const host = need(own.host, "SSH host");
     const { apiKey } = session;
     io.out.info(`Installing the machine on ${host} over SSH with install.sh (Docker image ${image}).`);
-    await runOverSsh(ctx, host, sshInstallStream(inst, image, { routerUrl: url, enrollmentCode: enrollment.code, apiKey }, await atHomeOf(ctx, host, inst, image)));
+    const stream = sshInstallStream(inst, image, { routerUrl: url, enrollmentCode: enrollment.code, apiKey }, await atHomeOf(ctx, host, inst, image));
+    if (!(await runOverSsh(ctx, host, stream))) {
+      const next = `Once it is on, remove it on your phone, then run \`npx lunafold add ${host}\`.`;
+      return io.out.warn(`${serverName(host)} does not answer over SSH, so it did not get its new key.\n${next}`);
+    }
     if (apiKey !== undefined) {
       state.credential = { kind: "api_key", setAt: io.clock.now() };
       delete own.signIn;
@@ -255,7 +261,7 @@ async function waitOnline(ctx: Ctx, replaced: boolean, codeExpiresAt?: number): 
 export async function serverSignIn(ctx: Ctx): Promise<void> {
   const { io, state, session } = ctx;
   const own = state.own;
-  if (state.machine?.provider !== "own" || own?.mode !== "ssh" || own.host === undefined) return;
+  if (state.machine?.provider !== "own" || own?.mode !== "ssh" || own.host === undefined || state.done.machineSecrets === undefined) return;
   const pasted = own.signIn === undefined && state.credential?.kind === "oauth";
   if (own.signIn !== "wanted" && !pasted) return;
   const server = serverName(own.host);

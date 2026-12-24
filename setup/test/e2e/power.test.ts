@@ -143,6 +143,31 @@ describe("an update of a server that Lunafold stopped", () => {
   });
 });
 
+describe("a hub that is taken back while its server is off", () => {
+  it("ends well without the server, says how it comes back, and the next run asks for no second recovery", async () => {
+    const w = new World();
+    w.agentLogin = () => false;
+    await own(w);
+    w.router.ownPower = ["off"];
+    w.sshExit = 255;
+    w.out.length = 0;
+    await w.init(["--recover"]);
+    expect(w.out).toContain(
+      "! box does not answer over SSH, so it did not get its new key.\nOnce it is on, remove it on your phone, then run `npx lunafold add box`.",
+    );
+    // All the rest is done, to the last lines, and nothing tries that server once more.
+    expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
+    expect(w.state().lastLines).toBeUndefined();
+    expect(w.agentLogins).toEqual(["box"]);
+
+    w.out.length = 0;
+    await w.init();
+    expect(w.sshScripts).toHaveLength(2);
+    expect(w.out).toContain("! Your server is not set up yet. To go on with it, run `npx lunafold add box`.");
+    expect(w.output()).not.toContain("--recover");
+  });
+});
+
 describe("uninstall", () => {
   const A = "dev_01j000000000000000000000aa";
   const B = "dev_01j000000000000000000000bb";
@@ -164,6 +189,20 @@ describe("uninstall", () => {
     const back = out.indexOf('sh "$p" remove --name lunafold-machine');
     expect(back).toBeGreaterThan(out.indexOf("compose.yaml down"));
     expect(back).toBeLessThan(out.indexOf("docker volume rm"));
+  });
+
+  it.each<["aws" | "azure", string]>([
+    ["aws", `AWS → IAM → Users → lunafold-${A}`],
+    ["azure", `each app whose name starts with lunafold-${A}-`],
+  ])("names a key at %s that another computer made, by the word of the hub", async (provider, line) => {
+    const w = await own();
+    w.router.ownPower = ["on"];
+    const view = w.router.machineView();
+    w.router.machineView = () => ({ ...view, deviceId: A, power: { ...view.power!, provider, key: "ready" } });
+    w.fs.writeSync(`${HOME}/.lunafold/state/power.json`, "{", 0o600);
+    w.prompt.on(/^Remove /, true);
+    await w.uninstall(["--purge"]);
+    expect(w.output()).toContain(line);
   });
 
   it.each([["{", "a broken file"], ["null", "an empty one"], [`{"${C}":{"plan":{"provider":"home"}}}`, "a server at home"]])("names no key with %s", async (text) => {

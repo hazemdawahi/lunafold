@@ -4,7 +4,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
-import { call, fails, instanceId, ok, type Json } from "./helpers/client.ts";
+import { call, fails, instanceId, ok, storeConversation, type Json } from "./helpers/client.ts";
 import { evict, stub, withApp, World, type Live, type Reply } from "./helpers/power.ts";
 import { setVars } from "./helpers/release-hub.ts";
 
@@ -260,6 +260,32 @@ describe("a stop and its sessions", () => {
   });
 });
 
+describe("a session of which only the server has a part (D-765)", () => {
+  /** It rests on the server, which said that the router lacks something of it. */
+  async function rests(): Promise<{ s: Live; l: Live; sid: string }> {
+    const s = await w.server();
+    const l = await w.laptop();
+    const r = await w.reply(s);
+    await w.ends(s, r);
+    await w.registers(s, r.sid, true);
+    await w.releases(s, r, false, "none");
+    return { s, l, sid: r.sid };
+  }
+
+  it("goes nowhere from the moment the server is off, and the refusal names it", async () => {
+    const { s, l, sid } = await rests();
+    await w.stops(s);
+    expect((await fails(w.moves(sid, l.deviceId), 409, "state_unavailable")).details).toMatchObject({ deviceId: w.id });
+    expect(await w.session(sid)).toMatchObject({ state: "idle", where: "cloud" });
+  });
+
+  it("is asked for when only the server's line dropped", async () => {
+    const { s, l, sid } = await rests();
+    await w.cut(s);
+    expect((await ok(w.moves(sid, l.deviceId), 202)).session).toMatchObject({ state: "handoff", where: "laptop" });
+  });
+});
+
 describe("what starts a server that is off", () => {
   it("not a prompt, a retry or a cancel, and the server hears of none", async () => {
     const { l, sid } = await off();
@@ -369,6 +395,112 @@ describe("what starts a server that is off", () => {
     expect(await w.granted(again, sid)).toMatchObject({ lease: { sessionId: sid } });
     for (const code of ["machine_start_failed", "machine_offline", "machine_setup_failed"]) expect(await w.warnings(code), code).toEqual([]);
     expect(w.orders(l.peer).filter((o) => o.action !== "read")).toEqual([]);
+  });
+});
+
+describe("a pick of a server that is off, for a session of which only the laptop has a part (D-763)", () => {
+  /** The server is off, and the laptop ran `here` last. Its project is not whole in the router. */
+  async function rest(): Promise<{ l: Live; here: Reply }> {
+    const s = await w.server();
+    const l = await w.laptop();
+    const here = await w.reply(l);
+    await w.ends(l, here);
+    await w.registers(l, here.sid, true);
+    await w.releases(l, here, false, "none");
+    await w.stops(s);
+    await fails(w.moves(here.sid, w.id), 403, "step_up_required");
+    await w.unlock();
+    return { l, here };
+  }
+  const asked = (l: Live, { sid }: Reply) => l.peer.wait((m) => m.type === "session.upload_request" && m.sessionId === sid, "the upload request");
+  const stays = async (l: Live) => {
+    await w.pass(20 * MIN);
+    expect((await w.power()).state).toBe("off");
+    expect(w.orders(l.peer).filter((o) => o.action !== "read")).toEqual([]);
+  };
+
+  it("starts it once all of the session is there, and says that it moves until then", async () => {
+    const { l, here } = await rest();
+    expect((await ok(w.moves(here.sid, w.id), 202)).session).toMatchObject({ state: "handoff", where: "cloud" });
+    await asked(l, here);
+    // The same pick once more: it is there already, and nothing starts.
+    expect(await ok(w.moves(here.sid, w.id))).toEqual({ changed: false });
+    await w.registers(l, here.sid, true); // its conversation is there, and its files are on their way
+    await stays(l);
+    await evict(); // an update of the router: the pick is stored
+    await w.prompt(here.sid);
+    expect(await w.session(here.sid)).toMatchObject({ state: "handoff" });
+    await w.registers(l, here.sid, false);
+    expect((await w.power()).state).toBe("starting");
+    const again = await starts(l);
+    await w.granted(again, here.sid);
+  });
+
+  it("starts nothing when the router has no room for it: the session is where it was", async () => {
+    const { l, here } = await rest();
+    await ok(w.moves(here.sid, w.id), 202);
+    await asked(l, here);
+    await w.noRoom(l, here);
+    expect(await w.session(here.sid)).toMatchObject({ state: "idle", where: "laptop", errorReason: null });
+    // Later there is room. That is no pick.
+    await w.registers(l, here.sid, false);
+    await stays(l);
+  });
+
+  it("waits while the laptop is away, and asks it again", async () => {
+    const { l, here } = await rest();
+    await ok(w.moves(here.sid, w.id), 202);
+    await asked(l, here);
+    await w.prompt(here.sid);
+    await w.cut(l);
+    await w.pass(2 * MIN);
+    expect(await w.session(here.sid)).toMatchObject({ state: "paused", pausedReason: "machine_offline" }); // nobody could start it now
+    const back = await w.laptop();
+    await asked(back, here);
+    expect(await w.session(here.sid)).toMatchObject({ state: "handoff" });
+    await stays(back);
+    await w.registers(back, here.sid, false);
+    await w.granted(await starts(back), here.sid);
+  });
+
+  it("does not say for ever that it moves when the laptop never answers", async () => {
+    const s = await w.server();
+    const l = await w.laptop();
+    await w.stops(s);
+    const here = { sid: crypto.randomUUID(), epoch: 0 };
+    await w.registers(l, here.sid, false, "metadata"); // a terminal's session, of which the router has only the name
+    await w.unlock();
+    expect((await ok(w.moves(here.sid, w.id), 202)).session).toMatchObject({ state: "handoff" });
+    await asked(l, here);
+    expect((await alarm())! - w.clock.t).toBeLessThanOrEqual(DEFAULTS.presenceCheckIntervalMs);
+    await w.pass(DEFAULTS.handoffSyncStallMs);
+    expect(await w.session(here.sid)).toMatchObject({ state: "idle", where: "cloud" });
+    await stays(l);
+    // Its answer after all.
+    await storeConversation(l.peer, here.sid);
+    await w.registers(l, here.sid, false);
+    expect((await w.power()).state).toBe("starting");
+  });
+
+  it("another pick ends the wait, and so do the archive and his own Start", async () => {
+    const { l, here } = await rest();
+    for (const ends of [() => ok(w.moves(here.sid, l.deviceId), 202), () => ok(call("PATCH", `/v1/sessions/${here.sid}`, w.owner(), { archived: true }))]) {
+      await w.registers(l, here.sid, true);
+      await w.unlock();
+      await ok(w.moves(here.sid, w.id), 202);
+      await ends();
+      await w.registers(l, here.sid, false);
+      await stays(l);
+    }
+
+    await w.registers(l, here.sid, true);
+    await w.unlock();
+    await ok(w.moves(here.sid, w.id), 202);
+    await ok(w.tap("start"), 202);
+    const again = await starts(l);
+    await w.stops(again); // his last word
+    await w.registers(l, here.sid, false);
+    await stays(l);
   });
 });
 

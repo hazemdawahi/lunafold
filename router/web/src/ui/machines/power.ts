@@ -6,6 +6,7 @@ import { statusApi } from "../../api/routes.ts";
 import { isCancelled, withStepUp } from "../../auth/stepUp.ts";
 import { escapeRemote } from "../../render/remoteText.tsx";
 import { app, toast } from "../../state/app.ts";
+import { noRoomFor } from "../../state/hubRoom.ts";
 import type { Machine } from "../../state/machines.ts";
 import { turnsOn } from "../../state/powerState.ts";
 import { afterTap, powerCard, type PowerButton, type PowerCard, type PowerSheet } from "../../state/serverPower.ts";
@@ -142,7 +143,8 @@ export function usePower(m: Machine, now: number): PowerControl | null {
   const [more, setMore] = useState<Partial<MachinePower> | null>(null);
   const titles = useMemo(() => Object.values(sessions).map((s) => ({ id: s.sessionId, title: sessionTitle(s), asks: waitsForOwner(s) })), [sessions]);
   const p = m.power;
-  const card = p && powerCard({ name: m.name, online: m.state !== "offline", power: { ...p, ...more } }, titles, now);
+  const noRoom = useStore(app, (s) => !!p?.left && noRoomFor(p.left, s.status));
+  const card = p && powerCard({ name: m.name, online: m.state !== "offline", noRoom, power: { ...p, ...more } }, titles, now);
   const { confirm } = useUnlock(`Start ${escapeRemote(m.name)}`, p !== null && turnsOn(p) && (p.can.start || p.keyOffer === true));
   // It says what a stop ends now, and stays when there is less of it. It goes when the server stops already, or is off.
   const stops = card !== null && [card.button, card.second].some((b) => b?.action === "stop" && !b.body);

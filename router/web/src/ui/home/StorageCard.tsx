@@ -72,7 +72,7 @@ export function StorageCard() {
         {why === "full" ? null : (
           <AnswerChoice
             label="Keep it on my machines"
-            note={<Sentence text={on ? `Free. Only ${on.name} has it, so a lost ${on.name} loses it.` : "Free. Only your computers have it, so a lost computer loses it."} />}
+            note={<Sentence text={on ? `Free. Only ${on.name} has it, so a lost ${on.name} loses it.` : "Free. Only your machines have it, so a lost machine loses it."} />}
             onClick={async () => void (await keepOnMachines())}
           />
         )}

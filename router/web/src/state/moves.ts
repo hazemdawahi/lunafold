@@ -3,11 +3,11 @@ import { isApiError } from "../api/errors.ts";
 import { withStepUp } from "../auth/stepUp.ts";
 import { sessionsApi } from "../api/routes.ts";
 import { app, toast, whenSignedOut } from "./app.ts";
-import { machineOf, type Machine } from "./machines.ts";
+import { machineOf, machinesOf, restOn, type Machine } from "./machines.ts";
 import { optimistic, patchSession } from "./optimistic.ts";
 import { isOff } from "./powerState.ts";
 import { applySessionsChanged, movesAtTurnEnd, pauseNeedsOwner } from "./sessions.ts";
-import { awayWords, pausedWords } from "./words.ts";
+import { awayWords, pausedWords, restWords } from "./words.ts";
 import { escapeRemote } from "../render/remoteText.tsx";
 
 // Moving a session to a machine the owner picks (modes.md §4.1, D-450): what the machine list offers, and the one place
@@ -93,10 +93,16 @@ function givenTo(s: SessionSummary, machines: readonly Machine[]): Machine | nul
 /** Whether it leaves its machine right now: that one is asked to let go of it, or the hub has not answered to the tap yet. */
 const leaves = (s: SessionSummary, machines: readonly Machine[]) => s.state === "handoff" && !movesAtTurnEnd(s) && (s.lease?.status === "revoking" || pickOf(s, machines) !== null);
 
+/** The server that the owner picked while it was off: it starts once another machine has sent the rest of the session (modes.md §8.1). */
+function startsLater(s: SessionSummary, machines: readonly Machine[]): Machine | null {
+  const at = s.state === "handoff" && s.lease === null ? machineOf(s, machines) : null;
+  return at?.power && isOff(at.power) ? at : null;
+}
+
 /** The machine a session is on its way to; null when it stays, or when nobody can say which one. */
 export function movingTo(s: SessionSummary, machines: readonly Machine[]): Machine | null {
   if (movesAtTurnEnd(s)) return byId(machines, s.moveAtTurnEnd);
-  return leaves(s, machines) ? givenTo(s, machines) : null;
+  return leaves(s, machines) ? givenTo(s, machines) : startsLater(s, machines);
 }
 
 /**
@@ -105,7 +111,7 @@ export function movingTo(s: SessionSummary, machines: readonly Machine[]): Machi
  * nothing moves. Null when the session goes on, or goes somewhere else.
  */
 export function startingOn(s: SessionSummary, machines: readonly Machine[]): Machine | null {
-  if (s.state !== "handoff" || movesAtTurnEnd(s) || leaves(s, machines)) return null;
+  if (s.state !== "handoff" || movesAtTurnEnd(s) || leaves(s, machines) || startsLater(s, machines)) return null;
   return byId(machines, s.lease?.holderDeviceId) ?? machineOf(s, machines);
 }
 
@@ -128,10 +134,15 @@ export function continueOn(s: SessionSummary, machines: readonly Machine[]): Mac
 
 /** The hub took no pick, and nothing has changed: why, where the owner can do something about it. */
 function refused(e: unknown, s: SessionSummary, to: Machine): unknown {
-  if (isApiError(e, "state_unavailable")) return new Error("The newest part of this session is still on your other computer.");
   if (isApiError(e, "insufficient_storage")) return new Error("Your hub is full, and a session moves through it. Your hub's page under Machines shows what helps.");
-  if (!isApiError(e, "laptop_not_present", "machine_unavailable")) return e;
+  if (!isApiError(e, "laptop_not_present", "machine_unavailable", "state_unavailable")) return e;
   const reason = typeof e.details.reason === "string" ? e.details.reason : null;
+  if (e.code === "state_unavailable" || reason === "state_unavailable") {
+    const { deviceId } = e.details;
+    const machines = machinesOf(app.get().status);
+    // For a computer the hub names the machine that has the rest, for a server only that server (files-api.md §3.2).
+    return new Error(restWords(machines.find((m) => m.id === deviceId && m.id !== to.id) ?? restOn(s, machines)));
+  }
   return new Error(pauseNeedsOwner(reason) ? pausedWords(reason, to, s.agent).line : `${to.name} cannot take the session now.`);
 }
 

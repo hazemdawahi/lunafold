@@ -43,10 +43,23 @@ func (h realPowerHub) Machines(ctx context.Context) ([]powerMachine, error) {
 	}
 	for _, d := range status.Devices {
 		if d.DeviceID == *status.Machine.DeviceID && d.RevokedAt == nil {
-			return []powerMachine{{ID: d.DeviceID, Name: d.Name, Power: status.Machine.Power, Away: d.Presence != contract.PresenceOnline}}, nil
+			return []powerMachine{{ID: d.DeviceID, Name: d.Name, Power: status.Machine.Power, Away: d.Presence != contract.PresenceOnline, NoRoom: noRoom(&status)}}, nil
 		}
 	}
 	return nil, nil
+}
+
+// noRoom reports whether the router has no room now for what the server kept when it went off (files-api.md §3.3).
+func noRoom(s *contract.DeploymentStatus) bool {
+	if s.Machine.Power == nil || s.Machine.Power.Left == nil || s.Storage == nil {
+		return false
+	}
+	free := s.Settings.StorageBudgetBytes - s.Storage.UsedBytes
+	if s.Storage.Kind == contract.StorageOwn {
+		free = min(s.Settings.StorageBudgetBytes, contract.DoRoomBytes) - contract.DoRoomReserveBytes - s.Storage.UsedBytes
+	}
+	left := s.Machine.Power.Left
+	return s.Storage.Full || left.Bytes+left.Files*contract.BlobOverheadBytes > free
 }
 
 func (h realPowerHub) Stop(ctx context.Context, id string, r contract.PowerStopRequest) error {

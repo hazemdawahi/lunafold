@@ -31,6 +31,15 @@ func (e *Engine) TakeWork() {
 	e.mu.Unlock()
 }
 
+// TellRest tells the router what it can ask nobody any more once this server is off: which sessions have a part that it
+// lacks (SessionRegistration.Behind), and whether something waits here for its room or its day (power.md §11.3).
+func (e *Engine) TellRest(ctx context.Context) {
+	e.syncRegistrations(ctx)
+	if e.statusDue(ctx) {
+		e.sendDeviceStatus(ctx)
+	}
+}
+
 // Resting reports whether EndSessions was called, and TakeWork not since.
 func (e *Engine) Resting() bool {
 	e.mu.Lock()

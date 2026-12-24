@@ -107,6 +107,8 @@ function makeIo(req: Request, calls: string[]): Io {
       agentLogin: (_bin, host, ifNeeded) =>
         lunafoldCli(nodeExec({ ...req.env, LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_TEST_SECRETS_DIR: join(req.home, "secrets") })).agentLogin(req.lunafold, host, ifNeeded),
     },
+    // No device token is in this test's home, so uninstall cannot ask the hub what its server has at a provider.
+    look: { first: never("lunafold first-look"), size: never("lunafold first-look --size"), hub: async () => "no_key" },
     launchd: {
       isLoaded: async () => false,
       bootout: async (label) => void calls.push(`launchd bootout ${label}`),

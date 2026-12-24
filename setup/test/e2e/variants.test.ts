@@ -109,7 +109,7 @@ describe("own Linux machine", () => {
     expect(w.state().done).toMatchObject({ machineSecrets: expect.any(Number) });
   });
 
-  it("stops with a clear error when the SSH install fails, and only --recover holds a key to finish it", async () => {
+  it("stops with a clear error when the SSH install fails, then names the add, and --recover holds a key to finish it too", async () => {
     const w = new World();
     w.sshExit = 3;
     await expect(w.init(["--own-host", "box"])).rejects.toMatchObject({ code: "ssh_failed" });
@@ -117,7 +117,7 @@ describe("own Linux machine", () => {
     // The computer and the phone are there: the next run says what the server needs, and signs nobody out for it.
     await w.init();
     expect(w.sshScripts).toHaveLength(1);
-    expect(w.out).toContain("! Your server is not set up yet. To go on with it, run `npx lunafold --recover`. Every other device then has to be connected again.");
+    expect(w.out).toContain("! Your server is not set up yet. To go on with it, run `npx lunafold add box`.");
     // The code of the first run died with it: a recovery mints a new one.
     await w.init(["--recover"]);
     const d = w.deployment();
@@ -449,7 +449,7 @@ describe("Claude's own sign-in on a server over SSH", () => {
     w.prompt.on(/^Sign in to Claude on /, API_KEY, 1);
     await w.init(OWN);
     w.sshExit = 255; // the first server is gone
-    await expect(w.init(["--recover"])).rejects.toMatchObject({ code: "ssh_failed" });
+    await w.init(["--recover"]);
     w.sshExit = 0;
     await w.init(["--recover", "--own-host", "me@new-box"]);
     expect(w.prompt.asked.filter((q) => /claude/i.test(q)).map((q) => q.split("\n")[0])).toEqual([

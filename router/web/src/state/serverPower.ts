@@ -37,6 +37,8 @@ export interface PowerMachine {
   name: string;
   /** False without a connection to it; absent: not known. */
   online?: boolean;
+  /** The hub has no room for what the server kept (state/hubRoom.ts `noRoomFor`). */
+  noRoom?: boolean;
   /** Absent from an older router. */
   power?: MachinePower;
 }
@@ -251,8 +253,10 @@ export function powerCard(m: PowerMachine, sessions: readonly PowerSession[], no
   if (p.state === "off") {
     // The page's clock ticks every 30 s, and a phone's can be behind: it went off just now, not "in a moment".
     card.line = `Off${DOT}${relativeTime(p.since, Math.max(now, p.since))}`;
-    if (p.left?.names?.some(isFolder)) notes.push("Some files wait on it for its next start.");
-    else if (p.left?.files) notes.push(p.left.files === 1 ? "1 file waits on it for its next start." : `${p.left.files} files wait on it for its next start.`);
+    if (p.left?.files) {
+      const [some, s] = p.left.names?.some(isFolder) ? ["Some files", ""] : [files(p.left.files), p.left.files === 1 ? "s" : ""];
+      notes.push(m.noRoom ? `${some} stay${s} on it until your hub has room.` : `${some} wait${s} on it for its next start.`);
+    }
     const bill = rowOf(p)?.stopped;
     if (bill) notes.push(bill);
   } else if (p.state === "not_started") {
@@ -264,6 +268,7 @@ export function powerCard(m: PowerMachine, sessions: readonly PowerSession[], no
     const programs = p.state === "not_stopped" && p.result.class === "busy" && p.programs?.length;
     const words = programs ? "Programs still run on it." : why(p, p.result, p.state === "not_started" ? "start" : "stop");
     notes.push(words);
+    if (m.noRoom && p.result.class === "would_erase" && p.left?.digest) notes.push("Your hub has no room for them.");
     // Whatever this start failed on, it can cost money meanwhile. A server without a place, or that is gone, does not run.
     if (p.mayRun && !words.endsWith(MAY_RUN) && p.result.class !== "no_capacity" && p.result.class !== "not_found") notes.push(MAY_RUN);
   }

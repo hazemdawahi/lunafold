@@ -15,6 +15,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/pace"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
@@ -31,9 +32,11 @@ type slowHub struct {
 	*fakes.BatchStorage
 	perPut atomic.Int64
 	puts   atomic.Int64
+	hold   *pace.Hold
 }
 
 func (h *slowHub) Devices(context.Context) ([]contract.Device, error) { return nil, nil }
+func (h *slowHub) Hold() *pace.Hold                                   { return h.hold }
 
 func (h *slowHub) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
 	for _, b := range blobs {
@@ -78,7 +81,8 @@ func newPowerRig(t *testing.T) *powerRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &powerRig{t: t, hub: &slowHub{BatchStorage: fakes.NewBatchStorage(fakes.NewStorage(powerDevice, "m", nil))}, agents: &agentSpawns{}}
+	p := &powerRig{t: t, hub: &slowHub{BatchStorage: fakes.NewBatchStorage(fakes.NewStorage(powerDevice, "m", nil)),
+		hold: pace.NewHold(contract.UploadHoldRetryMs*time.Millisecond, 0)}, agents: &agentSpawns{}}
 	p.rig = newRig(t, func(e *Env) {
 		e.Host = map[string]string{EnvHostFacts: base64.RawURLEncoding.EncodeToString(facts), EnvHostPowerOff: "wakes:eth0", EnvHostRestart: "yes"}
 	})
@@ -303,6 +307,58 @@ func TestAStopSavesAndGoesOff(t *testing.T) {
 	if n := len(p.agents.list()); n != spawned {
 		t.Errorf("%d agents began on a server that goes off", n-spawned)
 	}
+}
+
+// Nobody can ask a server that is off. So it says before "saved" which sessions have a part that only its disk has, and
+// what waits there for room, or that all went up after all.
+func TestAStopTellsWhatStays(t *testing.T) {
+	for name, stays := range map[string]bool{"no room for it": true, "room at last": false} {
+		t.Run(name, func(t *testing.T) {
+			p := newPowerRig(t)
+			p.agent.Regs = []contract.SessionRegistration{{SessionID: moveSID, Agent: "claude", SpaceID: "spc_1", Cwd: "out", Kind: contract.RunnerACP, StateSync: contract.StateSyncFull}}
+			none, plenty := int64(0), int64(1<<30)
+			p.hub.SetRoom(&none, &none)
+			p.start()
+			p.router.WaitFor(10*time.Second, func(ms []contract.Message) bool { return last[*contract.SessionRegisterMsg](ms) != nil })
+			if !stays {
+				p.works(1)
+			}
+			writeTestFile(t, filepath.Join(p.dir, "out", ".git", "HEAD"), "ref: refs/heads/main\n")
+			p.write(3)
+			p.order(contract.OffOrder{Step: contract.OffSave, LeftOK: contract.LeftAny})
+			if !stays {
+				p.released(1)
+				if r := last[*contract.SessionRegisterMsg](p.router.Received()); !r.Session.Behind {
+					t.Fatalf("the session went back as %+v", r.Session)
+				}
+				p.hub.SetRoom(&plenty, &plenty)
+			}
+			if st := p.want(0, contract.OffSave, contract.OffSaved); (st.Left != nil) != stays {
+				t.Fatalf("saved with %+v left", st.Left)
+			}
+			said := p.router.Received()
+			said = said[:slices.IndexFunc(said, func(m contract.Message) bool {
+				st, ok := m.(*contract.DevicePoweroffStateMsg)
+				return ok && st.State.State == contract.OffSaved
+			})]
+			if r := last[*contract.SessionRegisterMsg](said); r.Session.Behind != stays {
+				t.Errorf("before the word saved the server said of the session: %+v", r.Session)
+			}
+			if ns := last[*contract.DeviceStatusMsg](said).Status.Sync.Namespaces; stays && (len(ns) == 0 || ns[0].Waiting == nil || ns[0].Waiting.Files != 4) {
+				t.Errorf("before the word saved the server did not say that the project waits: %+v", ns)
+			}
+		})
+	}
+}
+
+// last is the last message of type T in ms; nil without one.
+func last[T contract.Message](ms []contract.Message) (m T) {
+	for _, x := range ms {
+		if x, ok := x.(T); ok {
+			m = x
+		}
+	}
+	return m
 }
 
 // What held a stop up is in the server's next report, which the router shows from then on.

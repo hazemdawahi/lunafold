@@ -148,8 +148,11 @@ func TestAPickTakenBackWhileTheServerCatchesUp(t *testing.T) {
 
 func TestStatusOfAnIdleServer(t *testing.T) {
 	cpus, free := int64(8), int64(5)
+	sy := &roomSyncer{}
 	h := newHarness(t, func(d *Deps) {
 		d.Role = contract.DeviceMachine
+		sy.Syncer = d.Syncer.(*fakes.Syncer)
+		d.Syncer = sy
 		d.Hardware = func() *contract.Hardware { return &contract.Hardware{CPUs: &cpus} }
 		d.DiskFree = func() *int64 { return &free }
 		d.Power = func() *contract.PowerReport {
@@ -182,6 +185,13 @@ func TestStatusOfAnIdleServer(t *testing.T) {
 	h.adapter.Auth = contract.AgentAuthStatus{Agent: "claude", Kind: "none"}
 	next("the sign-out", 0, time.Minute+time.Second)
 	next("the report after it", idle-time.Second, idle+time.Second)
+
+	// So is a project that waits for room, and that it waits no more.
+	for _, w := range []*contract.SyncWaiting{{Bytes: 4_700_000_000, Files: 9, For: contract.WaitForRoom}, nil} {
+		sy.status.Store(&contract.NamespaceSyncStatus{Namespace: spaceID, Waiting: w})
+		next("what waits", 0, time.Minute+time.Second)
+		next("the report after it", idle-time.Second, idle+time.Second)
+	}
 
 	// While a reply runs every minute.
 	h.ready(sidA, 2)

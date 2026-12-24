@@ -40,8 +40,8 @@ export interface ApiCall extends FromWorker {
   bodyError?: ErrorBody;
   /** `Content-Length` of byte routes. */
   contentLength?: number | null;
-  /** The request says that its upload cannot wait (UPLOAD_HEADER, files-api.md §5). */
-  uploadNow?: true;
+  /** The request says that its upload can wait (UPLOAD_HEADER, files-api.md §5). */
+  canWait?: true;
   /** Request headers byte routes need (Range, If-None-Match, If-Match, If-Range). */
   headers?: Record<string, string>;
 }
@@ -52,7 +52,7 @@ export interface Uploader {
   id: string;
   /** Beside a bucket: the free day has room to store these in the own storage too (state.md §2.4). */
   keep?: true;
-  /** A device's upload that cannot wait (UPLOAD_HEADER, files-api.md §5). */
+  /** A device's upload that cannot wait (files-api.md §5). */
   now?: true;
   /** With the report: the sizes of what the own storage took, which are rows of the free day (files-api.md §3.3). */
   took?: number[];

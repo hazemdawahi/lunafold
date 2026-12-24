@@ -180,7 +180,7 @@ describe.skipIf(gate.binaries === null)("a hub without a card and a folder large
       expect(await storageOf(s)).toMatchObject({ kind: "do" });
     });
 
-    await step("live edits go through, both ways", "what the hub has goes with Lunafold-Upload: now", async () => {
+    await step("live edits go through, both ways", "what the hub has goes without Lunafold-Upload: wait", async () => {
       const edit = randomBytes(300_000);
       await write(laptop.spacePath, "new-1/src/0.bin", edit);
       await write(laptop.spacePath, "new-3/src/added.txt", "a new file\n");

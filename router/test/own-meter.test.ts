@@ -2,7 +2,7 @@
 // uploads to the own storage end while a part of either is left for the rest of the hub, and a restart keeps the count.
 import { exports } from "cloudflare:workers";
 import { expect, it, vi } from "vitest";
-import { DEFAULTS } from "../../contracts/ts/src/index.ts";
+import { DEFAULTS, UPLOAD_HEADER, UPLOAD_HEADER_WAIT } from "../../contracts/ts/src/index.ts";
 import { RowQuota } from "../src/control/db.ts";
 import { DAY_MS, nextUtcMidnight } from "../src/lib/clock.ts";
 import { call, device, fails, ok, runOn, webLogin, type Json } from "./helpers/client.ts";
@@ -77,7 +77,7 @@ it("ends uploads that can wait with four tenths of the requests left, on the own
   await upload(500);
   await spend(90, "requests");
   const p = await piece(500);
-  const refused = await fails(put(p), 503, "platform_quota_exceeded");
+  const refused = await fails(put(p, { [UPLOAD_HEADER]: UPLOAD_HEADER_WAIT }), 503, "platform_quota_exceeded");
   expect(refused.details).toMatchObject({ quota: "doRequestsPerDay", resetAt: nextUtcMidnight(hub.t) });
   expect(refused.retryAfterMs).toBe(nextUtcMidnight(hub.t) - hub.t);
   expect(((await status()).warnings as Json[]).filter((w) => w.code === "free_plan_quota")[0].details).toEqual({ quota: "doRequestsPerDay", percent: 90 });

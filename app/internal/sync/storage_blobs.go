@@ -51,12 +51,12 @@ func (s *HTTPStorage) Room(now bool) (int64, bool) {
 // Hold is the device's one hold of uploads that can wait (HoldOf).
 func (s *HTTPStorage) Hold() *pace.Hold { return s.hold }
 
-// uploadHeader says whether the upload of ctx cannot wait (files-api.md §5).
+// uploadHeader says of the upload of ctx that it can wait (files-api.md §5).
 func uploadHeader(ctx context.Context) http.Header {
-	if !contract.UploadNow(ctx) {
+	if contract.UploadNow(ctx) {
 		return nil
 	}
-	return http.Header{contract.UploadHeader: {contract.UploadHeaderNow}}
+	return http.Header{contract.UploadHeader: {contract.UploadHeaderWait}}
 }
 
 // MissingBlobs returns the hashes the router lacks, in request order (duplicates once), in calls of

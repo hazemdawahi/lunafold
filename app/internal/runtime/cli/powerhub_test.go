@@ -39,6 +39,9 @@ type powerWorld struct {
 	states []*contract.MachinePower
 	asked  []string // method, path and body of each stop and start
 	refuse *contract.Error
+	// storage and budget are what the hub holds and may hold; an older hub says nothing of its storage.
+	storage *contract.StorageStatus
+	budget  int64
 }
 
 func newPowerWorld(t *testing.T, daemon *whoseDaemon, states ...*contract.MachinePower) *powerWorld {
@@ -50,6 +53,7 @@ func newPowerWorld(t *testing.T, daemon *whoseDaemon, states ...*contract.Machin
 		defer w.mu.Unlock()
 		st := contract.DeploymentStatus{Devices: []contract.Device{testDevice(testSelf, "MacBook Air", contract.DeviceLaptop, 5), box}}
 		st.Machine.DeviceID, st.Machine.Power = &box.DeviceID, w.states[0]
+		st.Storage, st.Settings.StorageBudgetBytes = w.storage, w.budget
 		if len(w.states) > 1 {
 			w.states = w.states[1:]
 		}
@@ -115,6 +119,39 @@ func TestStopAndStartWithTheRealHub(t *testing.T) {
 	}
 	if want := `POST /v1/machines/dev_box/start {}`; len(w.asked) != 1 || w.asked[0] != want {
 		t.Errorf("asked %q, want %q", w.asked, want)
+	}
+}
+
+// What a server kept goes up after its next start only while the hub has room for it.
+func TestStopSaysWhatTheFilesWaitFor(t *testing.T) {
+	const gb = 1_000_000_000
+	for name, c := range map[string]struct {
+		storage *contract.StorageStatus
+		files   int64
+		want    string
+	}{
+		"an older hub":                      {nil, 3, "3 files wait on it for its next start.\n"},
+		"room in a bucket":                  {&contract.StorageStatus{Kind: contract.StorageR2, UsedBytes: 5 * gb}, 3, "3 files wait on it for its next start.\n"},
+		"no room for them in a bucket":      {&contract.StorageStatus{Kind: contract.StorageR2, UsedBytes: 8 * gb}, 3, "3 files stay on it until your hub has room.\n"},
+		"no room in the hub's own storage":  {&contract.StorageStatus{Kind: contract.StorageOwn, UsedBytes: gb}, 3, "3 files stay on it until your hub has room.\n"},
+		"a hub that takes nothing any more": {&contract.StorageStatus{Kind: contract.StorageR2, UsedBytes: 5 * gb, Full: true}, 1, "1 file stays on it until your hub has room.\n"},
+	} {
+		w := newPowerWorld(t, &whoseDaemon{}, serverPower(on), serverPower(off, at(contract.HostHome), left(contract.PowerLeft{Files: c.files, Bytes: 2 * gb})))
+		w.storage, w.budget = c.storage, 9*gb
+		if code, out, errs := w.command("", "stop"); code != 0 || out != "gpu-box is off.\n"+c.want || errs != "" {
+			t.Errorf("%s: %d %q %q", name, code, out, errs)
+		}
+	}
+}
+
+// The files that a stop would erase are not saved since the hub has no room for them: then more room is the way.
+func TestStopSaysThatTheHubHasNoRoom(t *testing.T) {
+	for used, want := range map[int64]string{1: "  and 3 more\nNothing was stopped.", 9: "  and 3 more\nYour hub has no room for them.\nNothing was stopped."} {
+		w := newPowerWorld(t, &whoseDaemon{}, serverPower(notStopped, result(contract.PowerWouldErase, ""), left(contract.PowerLeft{Files: 3, Bytes: 5, Digest: "d1"})))
+		w.storage, w.budget = &contract.StorageStatus{Kind: contract.StorageR2, UsedBytes: used * 1e9}, 9e9
+		if code, _, errs := w.command("", "stop", "--yes"); code == 0 || !strings.Contains(errs, want) {
+			t.Errorf("with %d of 9 GB used: %d %q, want %q", used, code, errs, want)
+		}
 	}
 }
 

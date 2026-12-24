@@ -508,7 +508,10 @@ lunafold init` on the computer that made the deployment updates it.
   router still has: when setup knows the device id of the server that it would install on, and `GET /v1/devices` has no
   unrevoked one with it, it makes no code, installs nothing there and forgets that server (D-940). The owner removed it,
   and the code would give it the identity of the one that he has now. A server that he names in that run
-  (`--own-host`, `--own-one-liner`) has no such id, and is his word. The router marks this admin
+  (`--own-host`, `--own-one-liner`) has no such id, and is his word. One that does not answer over SSH, as while it is
+  off, stops no recovery (D-761): setup says that it did not get its new key and how it comes back, which is its removal
+  on the phone and then `npx lunafold add`, and goes on to its last lines. A later run names that `add`, and asks for no
+  second recovery. The router marks this admin
   token as a recovery token: until it expires it may also `DELETE /v1/passkeys/{id}` (`force=1` for the last one).
   With no passkey left the admin token may mint a setup code (§4.2), and setup shows it. With a Fly server it prints how to revoke Fly tokens (`fly tokens list`, `fly tokens revoke <id>`,
   research fly.md). Spaces, history and sessions stay; what somebody read or ran before is not undone. The owner's yes

@@ -28,6 +28,8 @@ type powerMachine struct {
 	Power *contract.MachinePower
 	// Away: the router has no connection to it now.
 	Away bool
+	// NoRoom: the router has no room for the files that the server kept when it went off.
+	NoRoom bool
 }
 
 // powerHub is what the two commands need of the router and of this computer's daemon.
@@ -103,6 +105,8 @@ type powerRun struct {
 	sent bool
 	// hinted: the owner knows how to cut the replies, or did it.
 	hinted bool
+	// noRoom is powerMachine.NoRoom of the last look.
+	noRoom bool
 }
 
 // pickServer finds the server that the owner names, or the only one. Without one the run is nil, and the code says how it ends.
@@ -160,7 +164,7 @@ func pickServer(ctx context.Context, h powerHub, io powerIO, verb contract.Power
 	if m.Power == nil {
 		return none(exitError, "Your hub or the Lunafold on %s is older than this command, so it cannot %s it. Update them: npx lunafold init", name, verb)
 	}
-	return &powerRun{ctx: ctx, h: h, io: io, verb: verb, id: m.ID, name: name, arg: asArg(name)}, m, exitOK
+	return &powerRun{ctx: ctx, h: h, io: io, verb: verb, id: m.ID, name: name, arg: asArg(name), noRoom: m.NoRoom}, m, exitOK
 }
 
 func (r *powerRun) stop(m powerMachine, req contract.PowerStopRequest) int {
@@ -346,6 +350,9 @@ func (r *powerRun) agree(p *contract.MachinePower, req *contract.PowerStopReques
 	for _, a := range all {
 		fmt.Fprintln(r.io.Err, strings.Join(a.lines, "\n"))
 		lost = lost || a.lost
+		if a.lost && r.noRoom {
+			fmt.Fprintln(r.io.Err, "Your hub has no room for them.")
+		}
 	}
 	switch {
 	case r.io.Ask == nil && lost:
@@ -435,6 +442,7 @@ func (r *powerRun) follow() (*contract.MachinePower, int) {
 			return nil, r.fail("%s is not in your list any more.", r.name)
 		default:
 			p := list[at].Power
+			r.noRoom = list[at].NoRoom
 			if p.State != contract.MachinePowerStopping && p.State != contract.MachinePowerStarting {
 				return p, exitOK
 			}
@@ -531,11 +539,15 @@ func (r *powerRun) fail(format string, a ...any) int {
 // after says what a server that is off keeps, and what it costs: the provider's sentence, or nothing at home.
 func (r *powerRun) after(p *contract.MachinePower) {
 	if p.Left != nil && p.Left.Files > 0 {
-		some := countLeft(p.Left) + " wait"
-		if some == "1 file wait" {
-			some += "s"
+		wait, until := "wait", "for its next start"
+		if r.noRoom {
+			wait, until = "stay", "until your hub has room"
 		}
-		r.say("%s on it for its next start.", some)
+		some := countLeft(p.Left)
+		if some == "1 file" {
+			wait += "s"
+		}
+		r.say("%s %s on it %s.", some, wait, until)
 	}
 	if row, ok := contract.PowerProviderOf(p.Provider); ok && row.Stopped != "" {
 		r.say("%s", row.Stopped)

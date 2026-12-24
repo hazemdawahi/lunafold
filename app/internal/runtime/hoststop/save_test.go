@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,12 +21,14 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/pace"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 var (
 	away = contract.NewError(contract.CodeUnavailable, "the router is away")
 	full = contract.NewError(contract.CodeInsufficientStorage, "no room")
+	day  = contract.NewError(contract.CodePlatformQuotaExceeded, "the day is used up")
 )
 
 // size is a file of n bytes that is not with the router.
@@ -201,6 +204,12 @@ func TestSave(t *testing.T) {
 		"an upload that is refused": {func(f *folders) {
 			f.leave("spc_demo", size("b", 5), size("a", 7))
 			f.flush["spc_demo"] = func(context.Context) error { return full }
+		}, contract.OffStalled, 2, savePause, savePause},
+		"an upload that a used-up day refuses": {func(f *folders) {
+			f.leave("spc_demo", size("b", 5), size("a", 7))
+			for _, d := range f.list {
+				f.flush[d.NS] = func(context.Context) error { return day }
+			}
 		}, contract.OffStalled, 2, savePause, savePause},
 		"a folder whose files nobody could read": {func(f *folders) {
 			f.unknown["spc_demo"] = true
@@ -403,12 +412,14 @@ type hub struct {
 	onPut  func(ctx context.Context) error
 	puts   atomic.Int64
 	line   chan struct{} // there is one: the requests that the sync sends at the same time wait for each other
+	hold   *pace.Hold
 }
 
 // The client of a real server can be measured.
 var _ Storage = (*lfsync.HTTPStorage)(nil)
 
 func (h *hub) Devices(context.Context) ([]contract.Device, error) { return nil, nil }
+func (h *hub) Hold() *pace.Hold                                   { return h.hold }
 
 func (h *hub) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
 	if h.line != nil {
@@ -454,6 +465,7 @@ func newSynced(t *testing.T, h *hub) *synced {
 	t.Helper()
 	s := &synced{dir: t.TempDir(), m: NewMeter(h)}
 	h.BatchStorage, h.line = fakes.NewBatchStorage(fakes.NewStorage("dev_box", "box", time.Now)), make(chan struct{}, 1)
+	h.hold = pace.NewHold(contract.UploadHoldRetryMs*time.Millisecond, 0)
 	router := fakes.NewRouter()
 	router.SetWelcome(contract.DeviceWelcomeMsg{DeviceID: "dev_box", DeviceName: "box", Kind: contract.DeviceMachine, ServerTime: time.Now().UnixMilli()})
 	var err error
@@ -582,6 +594,49 @@ func TestSaveManyFilesToASlowHub(t *testing.T) {
 			if got := h.stored(t, fmt.Sprintf("data/%02d/%04d.txt", i%40, i)); got != fmt.Sprintf("file %d", i) {
 				t.Fatalf("file %d: %q", i, got)
 			}
+		}
+	})
+}
+
+// The file sync and the agent state find by its methods what the client can do: one that the Meter hides is missing on
+// every server, and nothing else says so.
+func TestAMeterHidesNothing(t *testing.T) {
+	client, meter := reflect.TypeFor[*lfsync.HTTPStorage](), reflect.TypeFor[*Meter]()
+	for i := range client.NumMethod() {
+		name := client.Method(i).Name
+		if name == "Guards" || name == "RejectGuard" {
+			continue // nobody asks the storage of a server for them
+		}
+		if _, ok := meter.MethodByName(name); !ok {
+			t.Errorf("a Meter hides %s", name)
+		}
+	}
+}
+
+// A project that the hub has no room for sends nothing at all: the room that is left is for the edits of everybody
+// (state.md §2.5).
+func TestSaveKeepsTheLastRoomFree(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &hub{}
+		s := newSynced(t, h)
+		s.write(t, "site/.git/HEAD", "ref: refs/heads/main")
+		s.write(t, "site/notes.md", "notes")
+		s.save(t).want(t, contract.OffSaved, 0, 0, 5*time.Second)
+		room := int64(10_000)
+		h.SetRoom(&room, &room)
+		before := h.puts.Load()
+		s.write(t, "model/.git/HEAD", "ref: refs/heads/main")
+		s.write(t, "model/weights.txt", strings.Repeat("weights ", 2000))
+		s.write(t, "site/notes.md", "edited")
+		got := s.save(t)
+		got.want(t, contract.OffStalled, 2, 2*savePause, 2*savePause)
+		for _, name := range got.left.Names {
+			if !strings.HasPrefix(name, "demo/model/") {
+				t.Errorf("%s is left", name)
+			}
+		}
+		if n := h.puts.Load() - before; n != 1 || h.stored(t, "site/notes.md") != "edited" {
+			t.Errorf("%d uploads, and the hub has %q", n, h.stored(t, "site/notes.md"))
 		}
 	})
 }

@@ -345,7 +345,7 @@ function blobPut(req: Req) {
   if (length < 1 || length > DEFAULTS.chunkMaxBytes) {
     throw new FilesError("too_large", "a blob is 1..chunkMaxBytes bytes", { limitName: "chunkMaxBytes", limit: DEFAULTS.chunkMaxBytes, actual: length });
   }
-  const uploader = req.app.checkUploadBudget(req.principal!, length, req.at, req.call.uploadNow);
+  const uploader = req.app.checkUploadBudget(req.principal!, length, req.at, req.call.canWait !== true);
   return reply(200, undefined, { plan: { kind: "blob_put", sha256: sha, uploader } });
 }
 
@@ -355,7 +355,7 @@ function blobBatch(req: Req) {
   if (length > DEFAULTS.blobBatchMaxBytes) {
     throw new FilesError("too_large", "the batch is too large", { limitName: "blobBatchMaxBytes", limit: DEFAULTS.blobBatchMaxBytes, actual: length });
   }
-  const uploader = req.app.checkUploadBudget(req.principal!, length, req.at, req.call.uploadNow);
+  const uploader = req.app.checkUploadBudget(req.principal!, length, req.at, req.call.canWait !== true);
   return reply(200, undefined, { plan: { kind: "blob_batch", uploader } });
 }
 

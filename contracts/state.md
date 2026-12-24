@@ -219,7 +219,7 @@ points of the object for 30 days. Deleting the Worker deletes this storage with 
 A router's room and its free day end (files-api.md §3.3). So a device says of each upload whether it can wait, and the
 last part of both is kept for those that cannot.
 
-**What cannot wait** goes up with `Lunafold-Upload: now` (files-api.md §5):
+**What cannot wait** goes up without a mark (files-api.md §5):
 
 - every change to a project that the router has;
 - a new project on a server: an agent has just made it, and no other machine has it. It is a first copy in all else;
@@ -230,7 +230,8 @@ last part of both is kept for those that cannot.
   refuses one; for a session that goes to another device only when that is the session's own;
 - settings files that take back a permission (§14.6).
 
-**What can wait** is the first copy of a project on a computer, and the first copy of the agent's setup.
+**What can wait** goes up with `Lunafold-Upload: wait`: the first copy of a project on a computer, and the first copy of
+the agent's setup.
 
 **A project, on a device,** is the outermost folder below the linked one that holds a `.git`, a folder or a file: what is
 in it, such as a submodule or a worktree, arrives with it. Around a path without one it is the linked folder itself, when

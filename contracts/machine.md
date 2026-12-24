@@ -631,7 +631,8 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
     `f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/hazemdawahi/lunafold/v<version>/deploy/install.sh -o "$f" && if [ "$(sha256sum "$f" | cut -d' ' -f1)" = "<sha256>" ]; then sh "$f" --router-url https://<host> --enroll-code lfe_… --image '<reference>'; else echo "install.sh: checksum mismatch" >&2; fi; rm -f "$f"`
     (on a mismatch it says so on stderr; the line's status is that of the cleanup).
   - Over SSH, an `ssh` exit status 255 is ssh's own failure (no connection, no login): setup says it could not connect
-    and to check that `ssh <host> true` works; any other non-zero status is install.sh's (D-340).
+    and to check that `ssh <host> true` works; any other non-zero status is install.sh's (D-340). In a recovery a 255
+    stops nothing (D-761, auth.md §6).
 - Online check (D-339): after an install or an update, over SSH or after the owner's Enter for the one-liner, setup
   asks the router (`GET /v1/machine`, with the run's admin token, else through `lunafold machine status --json` with
   the laptop's device token) every 2 s until it shows the machine `ready`, for at most `setupOwnMachineOnlineMs`. A
@@ -687,7 +688,7 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   first, then what takes the pieces of §6.9 off the host, as root, with their lines in `<dir>/host.lines`, then the
   container's removal and its three volumes. So it does on a computer that joined and added one (§6.7), where it names
   nothing else to delete. On the one that set the hub up it also names, for a server at AWS or Azure, what its start key
-  left there (power.md §8.1).
+  left there (power.md §8.1). The key can be another computer's work: then the hub's word counts, while it answers.
 - Big files (data.md §6, not switched on): a laptop's data pipe is `ssh` to this host with a key that may only run
   `docker exec -i <container> lunafold runner data-pipe`. install.sh does not write that key's line yet.
 - Router view: the owner stops and starts it (power.md §11, §12, §14, modes.md §8.1), where there is a way for both.
@@ -698,6 +699,7 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   `MachineStatus.power`. While that is `stopping`, `off` or `not_started` it changes nothing on the server, says in one
   line that gpu-box gets this version the next time setup runs while it is on, and goes on with everything else. It waits
   for one that is `starting`, for at most `setupOwnMachineOnlineMs`. Setup and an update never start or stop a server.
+  A recovery ends the server's key first and then goes over SSH, where one that is off does not answer: auth.md §6.
   An update that the owner runs on the server himself during a stop is safe too: a new process of the runner has saved
   nothing, so it does not power the host off before it has saved again (power.md §10.3).
 

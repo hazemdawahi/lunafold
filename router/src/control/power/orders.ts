@@ -546,7 +546,7 @@ export class Orders {
   }
 
   /** Whether the owner sees it connected: a line that drops for a moment takes no Stop away. */
-  private there(id: DeviceId, r: PowerRecord | undefined): boolean {
+  there(id: DeviceId, r = this.power(id)): boolean {
     const works = r === undefined || ((r.state === "on" || r.state === "not_stopped") && !r.idle);
     return works ? this.host.online(id) : this.host.connected(id);
   }

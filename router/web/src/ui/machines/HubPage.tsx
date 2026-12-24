@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { Cloud, Folder } from "lucide-react";
 import type { DeploymentStatus } from "../../contract.ts";
 import { formatStored } from "../../lib/format.ts";
-import { RemoteText } from "../../render/remoteText.tsx";
+import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { app, askStored } from "../../state/app.ts";
 import { useHubRoom } from "../../state/hubRoom.ts";
+import { useMachines } from "../../state/machines.ts";
 import { KEEP_FIELDS } from "../../state/settings.ts";
 import { useStore } from "../../state/store.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
@@ -28,7 +29,8 @@ import { cn } from "@/lib/utils";
 /** What goes on with its room, a line each and none of it a warning: the move, what waits, what stays on his computers. */
 function RoomLines({ status }: { status: DeploymentStatus }) {
   const room = useHubRoom();
-  const line = roomLine(room, useNow());
+  const from = useMachines().find((m) => m.id === status.storage?.waiting?.deviceId);
+  const line = roomLine(room, useNow(), undefined, from && from.state !== "online" ? escapeRemote(from.name) : undefined);
   const gave = historyLine(status);
   const [adding, setAdding] = useState(false);
   if (!line && !gave) return null;

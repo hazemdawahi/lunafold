@@ -133,6 +133,7 @@ function patch(req: Req) {
   const pinned = optBool(b, "pinned");
   if (archived !== undefined && archived !== s.archived) {
     s.archived = archived;
+    if (archived) s.startWaits = null; // no server starts for one that he put away
     req.app.projects.touch(s, req.at);
   }
   if (pinned !== undefined) s.pinned = pinned;
@@ -176,12 +177,16 @@ function able(req: Req, s: SessionRec, d: StoredDevice | null): StoredDevice {
   throw new FilesError("machine_unavailable", "the machine cannot take the session now", { deviceId: d.deviceId, reason });
 }
 
-/** modes.md §8.1 (D-759): the pick of a server that is off is the owner's Start. Refused before the session changes. */
-function startFor(req: Req, d: StoredDevice): void {
+/**
+ * modes.md §8.1 (D-759): the pick of a server that is off is the owner's Start. Refused before the session changes. True:
+ * it starts `later`, once the router has all of the session.
+ */
+function startFor(req: Req, d: StoredDevice, later = false): boolean {
   const { orders } = req.app;
-  if (orders.pick(d.deviceId) !== "starts") return;
+  if (orders.pick(d.deviceId) !== "starts") return false;
   if (orders.startNeedsUnlock(d.deviceId)) requireStepUp(req);
-  if (orders.start(d.deviceId, null) === null && orders.pick(d.deviceId) === "waits") return;
+  if (later) return true;
+  if (orders.start(d.deviceId, null) === null && orders.pick(d.deviceId) === "waits") return false;
   throw new FilesError("machine_unavailable", "the machine could not be started", { deviceId: d.deviceId, reason: "machine_offline" });
 }
 
@@ -406,10 +411,11 @@ function pick(req: Req, pickOf: (s: SessionRec) => StoredDevice | null, absent: 
   const moved = isThere ? null : req.app.projects.moved(s, req.at);
   if (moved !== null) throw new FilesError("folder_moved", "the session's folder was renamed or moved", moved);
   const to = able(req, s, d);
+  const lacks = ss.lacks(s, to, req.at) !== null;
   // What still has to go up would be refused, and the session would end on neither device (D-811). No server starts for that.
-  if (!isThere && (s.lease !== null || ss.lacks(s, to, req.at) !== null)) req.app.checkDeviceUpload(req.at, true);
-  startFor(req, to);
-  if (!ss.pick(s, to, when, req.at)) return reply(200, { changed: false });
+  if (!isThere && (s.lease !== null || lacks)) req.app.checkDeviceUpload(req.at, true);
+  const later = startFor(req, to, lacks);
+  if (!ss.pick(s, to, when, req.at, later)) return reply(200, { changed: false });
   s.derived = ss.derive(s, req.at);
   return reply(202, { session: summaryOf(s) });
 }

@@ -173,6 +173,7 @@ type Engine struct {
 	wrappers  *Wrappers
 	statusFns []func()
 	startedAt time.Time
+	regPass   sync.Mutex // one syncRegistrations at a time: the word of an older one never comes last
 	kickReg   chan struct{}
 	kickStat  chan struct{}
 	kickOwn   chan struct{}
@@ -180,6 +181,7 @@ type Engine struct {
 	lastStat  time.Time
 	sentWarn  string // warningsKey of the last device.status sent
 	sentAuth  string // and its signInKey
+	sentWaits bool   // and whether something waited (SyncWaiting)
 	regSent   map[string]string
 	tuiClosed map[string]int64      // the epoch whose terminal lease terminalClosed gave back last, by session
 	hookIns   map[string]*hookInput // terminal permission prompts relayed to viewers

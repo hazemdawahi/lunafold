@@ -162,7 +162,13 @@ export function computerOf(s: Partial<Placed>, all: readonly Machine[]): Machine
   return homeOf(all);
 }
 
-const ON_A_COMPUTER = new Set<string | null>(["laptop_away", "open_in_stale_terminal", "state_unavailable"]);
+/**
+ * The machine with the part of a session that the hub does not have: the one that had the session last, else the one it
+ * was started on (stream.md §7.5 `behind`). A server is one too.
+ */
+export const restOn = (s: Partial<Placed>, all: readonly Machine[]): Machine | null => byId(all, s.lastHolderDeviceId) ?? byId(all, s.registeredByDeviceId);
+
+const ON_A_COMPUTER = new Set<string | null>(["laptop_away", "open_in_stale_terminal"]);
 
 type Waiting = Placed & Pick<SessionSummary, "pausedReason" | "agent">;
 
@@ -174,8 +180,9 @@ function signsInOn(s: Waiting, all: readonly Machine[]): Machine | null {
   return without.find((m) => m.id === last?.id) ?? without[0] ?? null;
 }
 
-/** The machine a waiting session waits for: its computer, or the server. */
+/** The machine a waiting session waits for: its computer, the server, or the one that has the rest of it. */
 export function waitsFor(s: Waiting, all: readonly Machine[]): Machine | null {
+  if (s.pausedReason === "state_unavailable") return restOn(s, all);
   if (ON_A_COMPUTER.has(s.pausedReason)) return computerOf(s, all);
   const signIn = s.pausedReason === "agent_auth_failed" || s.pausedReason === "agent_auth_missing" ? signsInOn(s, all) : null;
   return signIn ?? all.find((m) => m.kind === "server" && m.id === s.lastHolderDeviceId) ?? serverOf(all);

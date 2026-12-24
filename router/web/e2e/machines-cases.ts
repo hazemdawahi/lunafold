@@ -731,7 +731,7 @@ export async function theCopyKeepsItsPlaces(page: Page, mock: MockClient): Promi
     // Of the hub's numbers all is known but the numbers: their names, their units and what they mean stand there.
     if (route === HUB) {
       await expect(main).toContainText("Keep file history");
-      await expect(main).toContainText("When it is full, the rest waits on your computers.");
+      await expect(main).toContainText("When it is full, the rest waits on your machines.");
       await expect(main.locator('[data-slot="number-field"]')).toHaveText(["days", "GB"]);
     }
     await release();

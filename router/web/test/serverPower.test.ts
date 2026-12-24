@@ -269,6 +269,12 @@ describe("a server's card", () => {
     });
   });
 
+  it("says that the hub has no room for the files that a stop would erase", () => {
+    const at = (cls: PowerClass, noRoom: boolean) => powerCard({ name: "build-box", noRoom, power: power({ state: "not_stopped", can: STOP, left: LEFT, result: { class: cls, message: "" } }) }, SESSIONS, NOW)!.note;
+    expect(at("would_erase", true)).toBe("A stop erases its disks, and some files are not saved.\nYour hub has no room for them.");
+    expect([at("would_erase", false), at("timeout", true)]).toEqual(["A stop erases its disks, and some files are not saved.", "It did not go off in time. Try again."]);
+  });
+
   it("asks for a whole folder where nobody knows its files", () => {
     const left: PowerLeft = { files: 2, bytes: 9, names: ["demo/", "shop/a.md"], digest: "d1" };
     expect(card({ state: "not_stopped", can: STOP, left, result: { class: "would_erase", message: "" } }).sheet).toEqual({
@@ -282,14 +288,24 @@ describe("a server's card", () => {
     expect(card({ state: "not_stopped", can: STOP, erases: "unknown", left: LEFT, result: { class: "timeout", message: "" } }).sheet?.yes.body).toEqual({ eraseOK: true });
   });
 
+  it("says what the files on a server that is off wait for: its next start, or room in the hub", () => {
+    const note = (left: PowerLeft, noRoom?: boolean) => powerCard({ name: "build-box", power: power({ state: "off", can: START, provider: "home", left }), ...(noRoom === undefined ? {} : { noRoom }) }, SESSIONS, NOW)!.note;
+    expect([note(LEFT), note(LEFT, false)]).toEqual(["3 files wait on it for its next start.", "3 files wait on it for its next start."]);
+    expect([note(LEFT, true), note({ files: 1, bytes: 9 }, true), note({ files: 2, bytes: 9, names: ["demo/"] }, true)]).toEqual([
+      "3 files stay on it until your hub has room.",
+      "1 file stays on it until your hub has room.",
+      "Some files stay on it until your hub has room.",
+    ]);
+  });
+
   it("stays as it is with an older router", () => {
     expect(powerCard({ name: "build-box" }, SESSIONS, NOW)).toBeNull();
-    expect(startsAndSends({ runnerDeviceId: null }, null)).toBe(false);
+    expect(startsAndSends({ runnerDeviceId: null, state: "idle" }, null)).toBe(false);
   });
 });
 
 describe("Start and send", () => {
-  const free = { runnerDeviceId: null };
+  const free = { runnerDeviceId: null, state: "idle" } as const;
   const at = (over: Partial<MachinePower>) => power(over);
 
   it("is there for a session whose server can be started now", () => {
@@ -303,7 +319,9 @@ describe("Start and send", () => {
     expect(startsAndSends(free, at({ state: "starting", can: START }))).toBe(false);
     expect(startsAndSends(free, at({ state: "stopping", step: "saving", can: START }))).toBe(false);
     expect(startsAndSends(free, at({ state: "off", asleep: true }))).toBe(false);
-    expect(startsAndSends({ runnerDeviceId: "dev_mac" }, at({ state: "off", can: START }))).toBe(false);
+    expect(startsAndSends({ ...free, runnerDeviceId: "dev_mac" }, at({ state: "off", can: START }))).toBe(false);
+    // It moves there, and his pick starts the server once the hub has all of it.
+    expect(startsAndSends({ ...free, state: "handoff" }, at({ state: "off", can: START }))).toBe(false);
   });
 });
 

@@ -207,6 +207,17 @@ export class World {
     const events = [{ eventKey, type, ts: this.clock.t, contentHash: await sha256Hex(JSON.stringify(data)), data }];
     expect(await d.peer.request({ type: "session.events", sessionId: sid, epoch, events })).toMatchObject({ type: "ack" });
   }
+  /** The device says again what it has of a session; `behind`: also a part that the router lacks (stream.md §7.5). */
+  async registers(d: Live, sid: string, behind: boolean, stateSync = "full"): Promise<void> {
+    const at = this.clock.t;
+    const session = { sessionId: sid, agent: "claude", spaceId: this.dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync, stateBytes: null, updatedAt: at, createdAt: at, attached: null, ...(behind && { behind }) };
+    expect(await d.peer.request({ type: "session.register", session })).toMatchObject({ type: "ack" });
+  }
+  /** The router had no room for that part, so the session goes nowhere (modes.md §4.1, D-811). */
+  async noRoom(d: Live, { sid, epoch }: Reply): Promise<void> {
+    await this.event(d, sid, epoch, `room:${++n}`, "session.error", { error: { code: "insufficient_storage", message: "the router is full", retryable: false, details: { limitName: "storageBudgetBytes" } } });
+    await this.registers(d, sid, true);
+  }
   /** The server ends a session itself, as it does in the step `save`. `midTurn`: its reply was cut. */
   async releases(d: Live, r: Reply, midTurn = false, reason = "shutdown"): Promise<void> {
     this.held.set(d.peer, this.leases(d.peer).filter((x) => x.sid !== r.sid));

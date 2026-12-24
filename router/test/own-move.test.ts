@@ -4,7 +4,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULTS, UPLOAD_HEADER, UPLOAD_HEADER_NOW } from "../../contracts/ts/src/index.ts";
+import { DEFAULTS, UPLOAD_HEADER, UPLOAD_HEADER_WAIT } from "../../contracts/ts/src/index.ts";
 import { MovingStore } from "../src/blobs/moving.ts";
 import { shardOf } from "../src/blobs/own.ts";
 import type { Control } from "../src/control/control.ts";
@@ -113,7 +113,7 @@ describe("the move to a bucket", () => {
     deploy("r2");
     await save("a.txt", 5000);
     await until(moved);
-    const now = { [UPLOAD_HEADER]: UPLOAD_HEADER_NOW };
+    const waits = { [UPLOAD_HEADER]: UPLOAD_HEADER_WAIT };
     const send = async (percent: number, headers = {}) => {
       await spend(percent);
       const p = await piece(500);
@@ -122,7 +122,7 @@ describe("the move to a bucket", () => {
     };
     const wait = 100 - DEFAULTS.doWaitReservePercent;
     const live = 100 - DEFAULTS.doRowsReservePercent;
-    expect([await send(wait - 1), await send(wait), await send(wait, now), await send(live - 1, now), await send(live, now)]).toEqual([
+    expect([await send(wait - 1, waits), await send(wait, waits), await send(wait), await send(live - 1), await send(live)]).toEqual([
       [true, true], [true, false], [true, true], [true, true], [true, false],
     ]);
 

@@ -100,7 +100,7 @@ place or machine changes.
 | State | Condition (first match wins) |
 |---|---|
 | `error` | `session.errorReason` is set (sticky until the owner retries, §3.3, or a new grant is acked and the holder reports a state) |
-| `handoff` | a pick (§4.1) moves it and its old place still holds the lease (a pending revoke with reason `bring_back` or `owner`) |
+| `handoff` | a pick (§4.1) moves it and its old place still holds the lease (a pending revoke with reason `bring_back` or `owner`), or the start of the picked machine waits for what another device sends first (§8.1) |
 | `paused` | waits for the owner to trust its folder while it has work (`trust_needed`, §3.2), or needs a runner (§4) and `desiredRunner` returns `paused(reason)` |
 | `handoff` | needs a runner and either no lease is `active`, or the lease is `granted`/`revoking`, or the `active` holder has not yet sent a `session.state` for this epoch |
 | `awaiting_permission` | the holder's last `session.state` is `awaiting_permission` (≥ 1 unresolved permission or elicitation) |
@@ -224,7 +224,9 @@ device that may always have it is back. When that device has no conversation eit
 
 **What only one device has goes up first** (D-811). `behind` is the word of one device, the last that ran the session: the
 registration of another one changes nothing about it, and it goes when that device is removed, or answers that it has no
-conversation of the session. A `lease.request` of another laptop meets it like a lease (`lease_held`, §6).
+conversation of the session. A `lease.request` of another laptop meets it like a lease (`lease_held`, §6). An own machine
+that stops, is off or starts is `online` here only while it is connected (D-765): `wsCloseGraceMs` is for a line that
+dropped.
 
 `wait` grants nobody and keeps the session in `handoff`: the router grants the session only after the device that was
 asked has registered it again, without `behind` and with a `stateSync` other than `metadata` (its upload is done), so
@@ -276,6 +278,7 @@ and the laptop's own commands.
 - **To the machine**: nothing is granted or started until the session needs a runner. Its next prompt runs there. A
   conversation that is only on a laptop (§4) is asked for at the pick, while that laptop is there.
 - **What another device is `behind` with** (stream.md §7.5) is asked for at the pick too, when no device holds the lease.
+  An own machine that is off starts only after it (§8.1).
 - **A pick stands.** When the picked laptop sleeps before the session has come to it, the session waits for it like any
   other. Picking the device that still holds the lease takes a pending `turn_end` back (`lease.revoke_cancel`).
 - **A pick that the router's room or day ends** (D-811). The device that gives the session away, or was asked for it
@@ -779,6 +782,12 @@ session that runs a reply there is not asked again: it keeps its lease until the
 - **A pick is his Start.** The router checks the unlock and the start first and changes nothing when one is refused, so a
   session never moves to a machine that stays off. An admin's token needs no unlock (auth.md §4.4). A new session without
   a `deviceId` waits and starts nothing.
+- **The start waits for what has to come first** (D-763). While another device than the machine has to send something of
+  the session (`lacks()`, §4), the pick takes the unlock and orders no start: the router may have no room for it, and the
+  session then stays where it is (§4.1). It orders the start once it has all of the session and no other device holds the
+  lease. Until then the session is in `handoff`. The wait ends without a start when the session's place changes, by a pick
+  or by such a refusal, when the session is archived, in a recovery, and when somebody starts the machine meanwhile. Where
+  no way works at that moment, the machine stays off, as for any other session there.
 - A page offers "Start and send" for a prompt to such a session: `POST .../start`, then the prompt. The text stays in the
   box until the router took it. When the start is refused, nothing is sent.
 - **A session in a terminal there.** Only a laptop's terminal can hold a lease (§6), so somebody works in it by himself:

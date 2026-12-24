@@ -43,6 +43,7 @@ type Stopper struct {
 	run          *run      // the last step
 	saved        string    // the order that this process said "saved" for
 	savedAt      time.Time // and when
+	known        bool      // Allow was called
 	off, restart bool
 }
 
@@ -65,7 +66,17 @@ func New(o Options) *Stopper {
 func (s *Stopper) Allow(r contract.PowerReport) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.off, s.restart = r.Off, r.Restart
+	s.known, s.off, s.restart = true, r.Off, r.Restart
+}
+
+// allows is whether the host lets this server do verb. known is false while this start still finds that out.
+func (s *Stopper) allows(verb string) (yes, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if verb == "restart" {
+		return s.restart, s.known
+	}
+	return s.off, s.known
 }
 
 // Order takes one step and returns at once. The same step again only tells its state again.
@@ -160,39 +171,46 @@ func (s *Stopper) save(ctx context.Context, r *run) {
 		s.say(ctx, r, contract.OffState{State: contract.OffBusy, Programs: programs})
 		return
 	}
+	// A session sends its files before it ends, so what is left is told from here on.
+	quiet := report(s.o.Folders, func(left contract.PowerLeft) {
+		s.say(ctx, r, contract.OffState{State: contract.OffSaving, Left: &left})
+	})
 	dctx, cancel := context.WithTimeout(ctx, contract.RevokeDeadlineMs*time.Millisecond)
 	s.o.Drain(dctx)
 	cancel()
+	word, left, err := s.saveAll(ctx)
+	quiet()
+	if err != nil {
+		return
+	}
+	st := contract.OffState{State: word}
+	if left.Files > 0 {
+		st.Left = &left
+		if ok := r.order.LeftOK; ok == contract.LeftAny || ok == left.Digest {
+			st.State = contract.OffSaved
+		}
+	}
+	if st.State == contract.OffSaved {
+		st.Programs = s.o.Programs()
+	}
+	s.say(ctx, r, st)
+}
+
+// saveAll saves until the router has everything or refuses the rest. One that is away may be back in a moment: it gives up
+// on this stop after the same time.
+func (s *Stopper) saveAll(ctx context.Context) (contract.OffWord, contract.PowerLeft, error) {
 	var away time.Time
 	for {
-		word, left, err := Save(ctx, s.o.Folders, s.o.Meter, func(left contract.PowerLeft) {
-			s.say(ctx, r, contract.OffState{State: contract.OffSaving, Left: &left})
-		})
-		if err != nil {
-			return
+		word, left, err := Save(ctx, s.o.Folders, s.o.Meter, nil)
+		if err != nil || word != Gone {
+			return word, left, err
 		}
-		if word == Gone {
-			if away.IsZero() {
-				away = time.Now()
-			}
-			// The router may be back in a moment. It gives up on this stop after the same time.
-			if time.Since(away) < contract.PowerOffWaitMs*time.Millisecond {
-				continue
-			}
-			word = contract.OffStalled
+		if away.IsZero() {
+			away = time.Now()
 		}
-		st := contract.OffState{State: word}
-		if left.Files > 0 {
-			st.Left = &left
-			if ok := r.order.LeftOK; ok == contract.LeftAny || ok == left.Digest {
-				st.State = contract.OffSaved
-			}
+		if time.Since(away) >= contract.PowerOffWaitMs*time.Millisecond {
+			return contract.OffStalled, left, nil
 		}
-		if st.State == contract.OffSaved {
-			st.Programs = s.o.Programs()
-		}
-		s.say(ctx, r, st)
-		return
 	}
 }
 
@@ -200,30 +218,31 @@ func (s *Stopper) save(ctx context.Context, r *run) {
 func (s *Stopper) ask(ctx context.Context, r *run, verb string) {
 	s.mu.Lock()
 	saved, savedAt := s.saved == r.order.OrderID, s.savedAt
-	allowed := s.off
-	if verb == "restart" {
-		allowed = s.restart
-	}
 	s.mu.Unlock()
 	tell := func(word contract.OffWord, reasons ...string) {
 		s.say(ctx, r, contract.OffState{State: word, Reasons: reasons})
 	}
-	if saved && !allowed {
-		tell(contract.OffRefused)
-		return
-	}
 	for {
 		if ctx.Err() != nil {
+			return
+		}
+		yes, known := s.allows(verb)
+		if saved && known && !yes {
+			tell(contract.OffRefused)
 			return
 		}
 		if !saved || time.Since(savedAt) > saveStall { // since then a program can have written something new
 			tell(contract.OffNotSaved)
 			return
 		}
-		offset, known := s.o.Offset()
-		if !known || r.order.NotAfter == nil || time.Now().Add(offset).UnixMilli() > *r.order.NotAfter {
+		offset, clock := s.o.Offset()
+		if !clock || r.order.NotAfter == nil || time.Now().Add(offset).UnixMilli() > *r.order.NotAfter {
 			tell(contract.OffLate)
 			return
+		}
+		if !known {
+			pause(ctx, 100*time.Millisecond)
+			continue
 		}
 		a, err := hosthelper.Ask(ctx, s.o.ControlDir, verb, "any")
 		switch {

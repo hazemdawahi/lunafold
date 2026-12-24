@@ -221,8 +221,11 @@ export async function again(ctx: Ctx, hub: HubHere): Promise<number> {
   await launchAgent(ctx, { binaryChanged: hub.repaired === true || older(runs ?? undefined, pkg.version) });
   await commandOnPath(ctx);
   if (serverPending(ctx)) {
-    // A run that was cut between the phone and the server: this one holds no key that could let a server in.
-    out.warn("Your server is not set up yet. To go on with it, run `npx lunafold --recover`. Every other device then has to be connected again.");
+    // A run that was cut between the phone and the server, or a recovery that did not reach it: this one holds no key that
+    // could let a server in. `add` does, and says what it needs for that.
+    const byAdd = `\`npx lunafold add ${state.own?.host ?? "user@server"}\`.`;
+    const next = state.machine?.provider === "own" ? byAdd : "`npx lunafold --recover`. Every other device then has to be connected again.";
+    out.warn(`Your server is not set up yet. To go on with it, run ${next}`);
   } else {
     await flyFirstStart(ctx);
     // Its agents take this computer's home, which the hub knows from the program (D-356).

@@ -47,16 +47,21 @@ async function purge(ctx: Ctx): Promise<boolean> {
   return true;
 }
 
-/** What stays at the providers of the servers that this computer starts and stops: a key there, by its name alone (power.md §8.1). */
+/** What stays at the providers: the key of a server that this computer starts, or of the hub's server, by its name alone (power.md §8.1). */
 async function atProviders({ io, paths }: Ctx): Promise<string[]> {
   let book: unknown;
   try {
     book = JSON.parse((await io.fs.readText(join(paths.dir, "state", "power.json"))) ?? "{}");
   } catch {
-    return [];
+    // The hub's word is left.
   }
+  const servers = { ...(Object(book) as Record<string, { plan?: { provider?: string } } | null>) };
+  // Another computer can have made the key.
+  const hub = await io.look.hub(paths.bin);
+  const { deviceId, power } = (typeof hub === "object" && hub?.machine) || {};
+  if (deviceId && power && power.key !== "none") servers[deviceId] = { plan: { provider: power.provider } };
   const lines: string[] = [];
-  for (const [id, entry] of Object.entries(Object(book) as Record<string, { plan?: { provider?: string } } | null>)) {
+  for (const [id, entry] of Object.entries(servers)) {
     if (!/^dev_[A-Za-z0-9]+$/.test(id)) continue;
     const name = `lunafold-${id}`;
     if (entry?.plan?.provider === "aws") lines.push(`  AWS → IAM → Users → ${name}`);
@@ -103,13 +108,14 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
       io.out.warn(`${(e as Error).message}\nRemove the lunafold entries from the "hooks" section of ~/.claude/settings.json by hand.`);
     }
   }
+  // Only the program can ask the hub. A computer that joined names none of it.
+  const keys = damaged || state.joined !== undefined ? [] : await atProviders(ctx);
   const program = await takeAway(ctx, paths.binDir);
   const part = await takeAway(ctx, paths.agentsDir);
   took ||= program || part;
   const programStays = (await io.fs.stat(paths.binDir)) !== null;
   if (!programStays) delete state.binary;
   delete state.adapterVersionsInUse;
-  const keys = await atProviders(ctx);
   if (opts.purge) took = (await purge(ctx)) || took;
   else if ((program || part) && !programStays) {
     io.out.success(

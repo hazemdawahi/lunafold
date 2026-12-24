@@ -385,8 +385,8 @@ for it but `nvidia-smi`, from a folder of the system, for at most `hardwareReadT
 to say its size, and what is free. The router checks every field again (files-api.md §12).
 
 A machine that holds no lease may send `device.status` every `deviceStatusIdleIntervalMs`, and at once when it finds other
-warnings, sign-ins, leases or programs (power.md §11.5), or another plan. It goes on looking at the sign-ins as often as with a lease: a sign-out there tells it
-nothing.
+warnings, sign-ins, leases or programs (power.md §11.5), or another plan, and when something begins or ends to wait
+(`waiting`). It goes on looking at the sign-ins as often as with a lease: a sign-out there tells it nothing.
 
 **A machine without work** (D-612) may also let hints wait, `sync.head` and the entries of `welcome.heads`. A space's
 hints lead to a pull at most every `machineSpaceIdlePullIntervalMs` while no session of that space has a lease or starts

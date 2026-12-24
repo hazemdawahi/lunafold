@@ -259,6 +259,8 @@ func (e *Engine) syncRegistrations(ctx context.Context) {
 	if e.d.Agent == nil || e.d.Router.State() != contract.ConnReady {
 		return
 	}
+	e.regPass.Lock()
+	defer e.regPass.Unlock()
 	regs, err := e.registrations(ctx)
 	if err != nil {
 		e.log.Info("registrations unavailable", "code", string(contract.CodeOf(err)))
@@ -369,17 +371,22 @@ func (e *Engine) statusLoop(ctx context.Context) {
 }
 
 // statusDue reports whether a tick of StatusEvery sends a device.status. On a machine without a lease most say nothing new
-// (stream.md §7.6, D-612), but nothing else tells of a sign-out there.
+// (stream.md §7.6, D-612), but nothing else tells of a sign-out there, or of work that waits for room.
 func (e *Engine) statusDue(ctx context.Context) bool {
 	if e.d.Role != contract.DeviceMachine || e.d.Leases.Count() > 0 {
 		return true
 	}
-	signIns := signInKey(e.AgentAuth(ctx))
+	signIns, waits := signInKey(e.AgentAuth(ctx)), waits(e.syncStatus())
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	// Half a tick less, so that a tick that comes a moment early does not wait for the next one.
 	idle := contract.DeviceStatusIdleIntervalMs*time.Millisecond - e.d.Timing.StatusEvery/2
-	return signIns != e.sentAuth || e.now().Sub(e.lastStat) >= idle
+	return signIns != e.sentAuth || waits != e.sentWaits || e.now().Sub(e.lastStat) >= idle
+}
+
+// waits reports whether first copies wait for the router's room or its day.
+func waits(st contract.DeviceSyncStatus) bool {
+	return slices.ContainsFunc(st.Namespaces, func(ns contract.NamespaceSyncStatus) bool { return ns.Waiting != nil })
 }
 
 // signInKey identifies what the agents' sign-ins say, whenever that was looked at.
@@ -590,7 +597,7 @@ func (e *Engine) sendDeviceStatus(ctx context.Context) {
 	if err := e.d.Router.Send(&contract.DeviceStatusMsg{Status: st}); err == nil {
 		e.mu.Lock()
 		e.lastStat = e.now()
-		e.sentWarn, e.sentAuth = sent, signInKey(st.Agents)
+		e.sentWarn, e.sentAuth, e.sentWaits = sent, signInKey(st.Agents), waits(st.Sync)
 		e.mu.Unlock()
 	}
 }

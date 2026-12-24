@@ -45,6 +45,7 @@ export const SESSION_CHIP = {
 
 /** Names for the start and for the middle of a sentence; without a name, what the machine is. */
 interface Named {
+  machine: string;
   Computer: string;
   computer: string;
   Server: string;
@@ -85,6 +86,12 @@ export function refusedWords(at: At | null, agent: AgentKind = FIRST_AGENT, name
   return newKeyCommand(at, agent) === null ? `${agentName(agent)}'s sign-in on ${name} was refused` : `Anthropic refused the API key on ${name}`;
 }
 
+const ANOTHER = "another machine";
+const restIsOn = (name: string) => `The newest part of this session is still on ${name}`;
+
+/** The same after a pick that the hub refused: the machine that has it (state/machines.ts `restOn`), and why it does not come. */
+export const restWords = (at: At | null): string => `${restIsOn(at?.name ?? ANOTHER)}${at && at.state !== "online" ? `, which ${awayWords(at.state)}` : ""}.`;
+
 /** Why a session waits. A reason the contract gets needs its words here before this compiles. */
 const PAUSED: Record<PausedReason, (n: Named) => Words> = {
   laptop_away: (n) => ({ line: `${n.Computer} is ${n.away}. This session waits.` }),
@@ -94,7 +101,7 @@ const PAUSED: Record<PausedReason, (n: Named) => Words> = {
   budget_exceeded: () => ({ line: "Today's limit on servers is used up.", help: "It starts again at midnight UTC." }),
   agent_auth_missing: (n) => ({ line: `${n.agent} is not signed in on ${n.server}.`, help: `${n.signIn}.` }),
   agent_auth_failed: (n) => ({ line: `${n.Refused}.`, help: `${n.signIn}, then retry.` }),
-  state_unavailable: (n) => ({ line: `The newest part of this session is still on ${n.computer}.`, help: "Retry once it is online." }),
+  state_unavailable: (n) => ({ line: `${restIsOn(n.machine)}.`, help: "Retry once it is online." }),
   space_too_large: (n) => ({ line: `The folder is too big for ${n.server}'s disk.`, help: "Make room there, then retry." }),
   input_timeout: () => ({ line: "A question waited too long and was cancelled.", help: "Send a message to go on, or retry." }),
   machine_not_configured: () => ({ line: "This session needs a server, and none is set up." }),
@@ -109,6 +116,7 @@ export function pausedWords(reason: string | null, at: At | null = null, agent: 
   if (!words) return { line: "This session waits." };
   const name = at?.name ?? null;
   return words({
+    machine: name ?? ANOTHER,
     Computer: name ?? "Your computer",
     computer: name ?? "your computer",
     Server: name ?? "The server",

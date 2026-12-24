@@ -246,12 +246,27 @@ describe("moving an open session", () => {
       "Not moved. Claude is not signed in on build-box.",
       "Not moved. Today's limit on servers is used up.",
     ]);
-    expect(await says("state_unavailable")).toBe("Not moved. The newest part of this session is still on your other computer.");
     // A move goes through the hub.
     expect(await says("insufficient_storage", { limitName: "storageBudgetBytes" })).toBe("Not moved. Your hub is full, and a session moves through it. Your hub's page under Machines shows what helps.");
     expect(await says("platform_quota_exceeded", { quota: "rowsWritten", resetAt: 0 })).toMatch(/^Not moved\. Cloudflare's limit for today is reached\. It goes on at /);
     // A folder that moved: the hub knows from where to where.
     expect(await says("folder_moved")).toBe("Not moved. The hub's own words.");
+  });
+
+  it("says which machine has what the hub lacks of a session, and why it does not come", async () => {
+    app.set({ status: status({ machine: power({ state: "stopped" }) }) });
+    const says = async (s: Partial<SessionSummary>, to: (typeof all)[number], code: string, details: Record<string, unknown>) => {
+      setFetch(async () => apiError(409, code, { details }));
+      expect(await moveTo(session({ sessionId: "a", ...s } as never), to, "now")).toBe(false);
+      return app.get().toasts.at(-1)!.text;
+    };
+    const [laptop, server] = all;
+    // His pick of a computer: the hub names the machine that has the rest (files-api.md §3.2).
+    expect(await says(onServer, laptop!, "state_unavailable", { deviceId: SERVER })).toBe("Not moved. The newest part of this session is still on build-box, which is off.");
+    // Of a server the hub names only that one, and the rest is where the session was last.
+    const lacks = { deviceId: SERVER, reason: "state_unavailable" };
+    expect(await says(onLaptop, server!, "machine_unavailable", lacks)).toBe("Not moved. The newest part of this session is still on Studio MacBook, which is asleep.");
+    expect(await says({ ...onLaptop, lastHolderDeviceId: "dev_gone", registeredByDeviceId: "dev_gone" }, server!, "machine_unavailable", lacks)).toBe("Not moved. The newest part of this session is still on another machine.");
   });
 
   it("takes a move that still waits back at once, with a tap on the machine it is on", async () => {

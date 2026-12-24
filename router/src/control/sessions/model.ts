@@ -120,6 +120,8 @@ export interface SessionRec {
   stateBytes: number | null;
   /** The device that has a part of the session which the hub lacks, by its own word (stream.md §7.5). */
   behind?: string | null;
+  /** The server that the owner picked while it was off: it starts once the hub has all of the session (modes.md §8.1). Absent: none. */
+  startWaits?: string | null;
   /** `session.upload_request` went out for the current need (modes.md §4); absent in records written before it existed. */
   uploadRequested: boolean;
   /** When it went out; 0 once the device answered with an error. Absent in records written before it existed. */

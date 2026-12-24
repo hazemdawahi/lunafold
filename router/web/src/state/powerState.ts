@@ -19,7 +19,8 @@ export function startHelp(p: MachinePower): string | null {
 }
 
 /** Whether the box of a session starts its server and then sends; else the message goes as always (modes.md §8.1). */
-export function startsAndSends(session: Pick<SessionSummary, "runnerDeviceId">, p: MachinePower | null | undefined): boolean {
-  // A session that a machine holds runs there already. One whose server goes on or off waits for that.
-  return !!p && session.runnerDeviceId === null && p.can.start && turnsOn(p);
+export function startsAndSends(session: Pick<SessionSummary, "runnerDeviceId" | "state">, p: MachinePower | null | undefined): boolean {
+  // A session that a machine holds runs there already. One whose server goes on or off waits for that, and one that moves
+  // to it has his Start already.
+  return !!p && session.runnerDeviceId === null && session.state !== "handoff" && p.can.start && turnsOn(p);
 }

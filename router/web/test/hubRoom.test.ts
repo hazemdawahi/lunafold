@@ -10,7 +10,7 @@ import { statusApi } from "../src/api/routes.ts";
 import type { DeploymentStatus, Settings, Warning } from "../src/contract.ts";
 import { formatStored, formatTime, nextFreeDay } from "../src/lib/format.ts";
 import { app } from "../src/state/app.ts";
-import { hubRoom, keepOnMachines, type HubRoom, type RoomStatus } from "../src/state/hubRoom.ts";
+import { hubRoom, keepOnMachines, noRoomFor, type HubRoom, type RoomStatus } from "../src/state/hubRoom.ts";
 import { historyLine, roomLine } from "../src/ui/machines/hub.ts";
 import { status } from "./helpers/hub.ts";
 
@@ -109,6 +109,18 @@ describe("what the hub's room shows", () => {
   });
 });
 
+describe("what a server kept when it went off", () => {
+  const left = { files: 41_200, bytes: 2 * GB };
+
+  it("has no room while the hub is full, or has less left than it needs", () => {
+    const no = (storage: Record<string, unknown> | undefined, budget?: number) => noRoomFor(left, hub(storage, budget === undefined ? {} : { budget }));
+    expect([no({ kind: "do", usedBytes: 1 * GB }), no({ kind: "r2", usedBytes: 8 * GB }), no({ kind: "r2", usedBytes: 1 * GB, full: true })]).toEqual([true, true, true]);
+    expect([no({ kind: "do", usedBytes: 0.5 * GB }), no({ kind: "r2", usedBytes: 1 * GB }), no({ kind: "r2", usedBytes: 8 * GB }, 50 * GB)]).toEqual([false, false, false]);
+    // Nobody knows it: an older hub, and the page's copy of last time.
+    expect([no(undefined), no({ kind: "do" }), noRoomFor(left, null)]).toEqual([false, false, false]);
+  });
+});
+
 describe("the hub's page", () => {
   const line = (r: HubRoom, now = NOW) => roomLine(r, now, "en-US");
 
@@ -116,8 +128,8 @@ describe("the hub's page", () => {
     expect(line({ show: "move", copied: 1.2 * GB, total: 3.4 * GB })).toBe("Moving to your new storage: 1.2 of 3.4 GB.");
     expect(line({ show: "move", copied: 700e6, total: 3.4 * GB })).toBe("Moving to your new storage: 700 MB of 3.4 GB.");
     expect(line({ show: "move", copied: 0, total: 0 })).toBe("Moving to your new storage.");
-    expect(line({ show: "kept", more: "add" })).toBe("What has no room here stays on your computers.");
-    expect(line({ show: "kept", more: "raise" })).toBe("What has no room here stays on your computers. A higher storage limit brings it in.");
+    expect(line({ show: "kept", more: "add" })).toBe("What has no room here stays on your machines.");
+    expect(line({ show: "kept", more: "raise" })).toBe("What has no room here stays on your machines. A higher storage limit brings it in.");
     expect(line(almost)).toBe("Your hub is almost full.");
     expect([line(ask()), line(ask({ bytes: null }))]).toEqual(["4.7 GB of your work needs a place.", "Some of your work needs a place."]);
     expect(line(full)).toBe("Your hub is full. New work stays on your machines.");
@@ -129,6 +141,8 @@ describe("the hub's page", () => {
     const until = NOW + HOUR;
     expect(line({ show: "day", bytes: 1.2 * GB, until })).toBe(`1.2 GB more goes up after ${formatTime(until, "en-US")}, when Cloudflare's free day starts again.`);
     expect(line({ show: "day", bytes: null, until })).toMatch(/^The rest goes up after /);
+    // The machine that has it is off: midnight alone brings nothing up.
+    expect(roomLine({ show: "day", bytes: 1.2 * GB, until }, NOW, "en-US", "build-box")).toBe(`1.2 GB more goes up after ${formatTime(until, "en-US")}, once build-box is online.`);
     expect(line({ show: "day", bytes: 1, until }, until)).toBeNull();
   });
 

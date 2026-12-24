@@ -819,7 +819,7 @@ replaces it. So a laptop that adopted the old plan counts no more, a start key f
 
 | Step | What the server does | `state` |
 |---|---|---|
-| `save` | looks for programs (§11.5), then ends its sessions, for at most `revokeDeadlineMs`, then saves everything (§11.3) | `busy` with `programs`: they run, nobody agreed to end them, and nothing was ended; `saving` with what is left, at most every `powerProgressMinMs` and at least every `powerSaveStallMs`; then `saved`, with the programs that run by then, or `stalled` |
+| `save` | looks for programs (§11.5), then ends its sessions, for at most `revokeDeadlineMs`, then saves everything (§11.3) | `busy` with `programs`: they run, nobody agreed to end them, and nothing was ended; `saving` with what is left, from the end of its sessions on, which send their files too, at most every `powerProgressMinMs` and at least every `powerSaveStallMs`; then `saved`, with the programs that run by then, or `stalled` |
 | `off` | asks the helper for `poweroff ... any` (§6.3) | `off`, `busy`, `no_helper`, `refused`, `late`, or `not_saved` |
 | `restart` | asks the helper for `restart ... any` | `restarting`, and the others of `off` |
 | `back` | stops saving and takes work again; for an older order than its last one it does nothing | none |
@@ -829,6 +829,7 @@ replaces it. So a laptop that adopted the old plan counts no more, a start key f
 - **`off` and `restart` run only when this process of the runner said `saved` for the same order,** at most
   `powerSaveStallMs` ago. Else the answer is `not_saved` and the router saves again. So nothing powers a server off
   after a runner that started anew in between, after `back`, or after a time in which a program can have written more.
+- `refused` is never a guess: a runner that just started waits until it knows what its host allows, or until `notAfter`.
 - `busy` with `shutdown_lock` alone is no end, and the server does not tell it: it asks the helper again every
   `powerLockRetryMs` until `notAfter`, then it says `late`. Any other `busy`, `no_helper` and `refused` are the end of
   this way.
@@ -911,23 +912,30 @@ round is one that began `powerSaveStallMs` or more after the first one ended: wh
 its look. Then the last whole version of a file that this stop sent counts as saved, and a file of which none got
 through is left.
 
-Files are left, too, when an upload was refused twice in a row, or when no byte got through for `powerSaveStallMs`.
-While the router does not answer at all, the server goes on trying for `powerOffWaitMs`. A file that goes up only after
-the owner did something is left at once and holds up nothing: a secret stands in it, its name or its size does not sync,
-or the server may not read it. `left` has their number and size, the first `powerLeftNamesMax` names as
-`<folder>/<path>`, and a digest over all of them: the SHA-256 of one line `<folder>`, NUL, `<path>`, newline for each,
-sorted by bytes. A folder that nobody could look through is one file whose name ends in `/` (`demo/`), before all others
-in both. What is in it is not known, so a yes to it covers everything in it. What happens then depends on the disks:
+Files are left, too, when an upload was refused twice in a row, or when no byte got through for `powerSaveStallMs`. A
+used-up day is such a refusal, as a full router is (files-api.md §1). While the router does not answer at all, the server
+goes on trying for `powerOffWaitMs`. A file that goes up only after the owner did something is left at once and holds up
+nothing: a secret stands in it, its name or its size does not sync, or the server may not read it. `left` has their
+number and size, the first `powerLeftNamesMax` names as `<folder>/<path>`, and a digest over all of them: the SHA-256 of
+one line `<folder>`, NUL, `<path>`, newline for each, sorted by bytes. A folder that nobody could look through is one
+file whose name ends in `/` (`demo/`), before all others in both. What is in it is not known, so a yes to it covers
+everything in it. What happens then depends on the disks:
 
 - **They survive a stop** (`localDisks: "no"`): the router sends `leftOK: "any"` with `save`. The server says `saved`
   with `left`, the stop goes on, and the card says how many files wait on the server. They are uploaded after its next
-  start.
+  start, once the router has room for them (files-api.md §3.3). While it has none, the card and the command say that they
+  stay there until it has.
 - **They do not, or nobody knows:** the server says `stalled` and the stop ends as `not_stopped`, class `would_erase`,
   with the files. Only a new Stop whose `loseLeft` is exactly this digest goes on without them. One file more is another
-  digest, and asks again.
+  digest, and asks again. The card and the command say when the router has no room for them.
 
 What the owner left out of the sync (sync.md) is not counted. On a server whose disks a stop erases, `eraseOK` says yes
 to that.
+
+**Right before `saved` the server says what only its disk has** (D-765), since nobody can ask it once it is off. It
+registers every session whose `behind` changed (stream.md §7.5): one of which a part stayed goes to no other device
+without it, and one of which all went up is free. It also sends a `device.status` when something began or ended to wait
+for room or for the day since the last one (stream.md §7.6).
 
 ### 11.4 Going off
 

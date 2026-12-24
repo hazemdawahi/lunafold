@@ -2,7 +2,7 @@
 // caller, on the hub's own storage, beside a bucket and in a bucket alone.
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { DEFAULTS, UPLOAD_HEADER, UPLOAD_HEADER_NOW } from "../../contracts/ts/src/index.ts";
+import { DEFAULTS, UPLOAD_HEADER, UPLOAD_HEADER_WAIT } from "../../contracts/ts/src/index.ts";
 import { nextUtcMidnight } from "../src/lib/clock.ts";
 import { call, fails, ok, webLogin, type Who } from "./helpers/client.ts";
 import { change, deploy, hub, laptop, moved, nextKey, piece, restart, save, spend, status, until, upload, useOwnHub, vars, withApp, type Piece } from "./helpers/own-hub.ts";
@@ -11,7 +11,7 @@ useOwnHub();
 const BUDGET = DEFAULTS.storageBudgetBytes;
 const ROOM = DEFAULTS.doRoomBytes;
 const KEPT = DEFAULTS.doRoomReserveBytes;
-const NOW = { [UPLOAD_HEADER]: UPLOAD_HEADER_NOW };
+const WAIT = { [UPLOAD_HEADER]: UPLOAD_HEADER_WAIT };
 const fill = (bytes: number) => withApp((app) => app.db.setMeta("storage_bytes", bytes));
 
 type Send = (p: Piece) => Promise<Response>;
@@ -47,17 +47,18 @@ async function callers(): Promise<[string, Caller, Send][]> {
   const dav = (headers: Record<string, string>): Send => (p) =>
     exports.default.fetch(new Request(`https://router.test/dav/${hub.dep.space.davName}/${p.sha}.bin`, { method: "PUT", body: p.bytes as Uint8Array<ArrayBuffer>, headers: { Authorization: `Basic ${btoa(`luna:${password}`)}`, ...headers } }));
   return [
-    ["a computer", "wait", single(laptop())],
-    ["a computer's batch", "wait", batch(laptop())],
-    ["a computer with another word in the header", "wait", single(laptop(), { [UPLOAD_HEADER]: "soon" })],
-    ["a server", "wait", single(gpu)],
-    ["a computer that cannot wait", "now", single(laptop(), NOW)],
-    ["a computer's batch that cannot wait", "now", batch(laptop(), NOW)],
-    ["a server that cannot wait", "now", single(gpu, NOW)],
+    ["a computer that can wait", "wait", single(laptop(), WAIT)],
+    ["a computer's batch that can wait", "wait", batch(laptop(), WAIT)],
+    ["a server that can wait", "wait", single(gpu, WAIT)],
+    // Without the header, as from every version before it: such a device goes on beside a newer hub.
+    ["a computer", "now", single(laptop())],
+    ["a computer's batch", "now", batch(laptop())],
+    ["a computer with another word in the header", "now", single(laptop(), { [UPLOAD_HEADER]: "soon" })],
+    ["a server", "now", single(gpu)],
     ["the page", "page", single(web)],
-    ["the page with the header", "page", single(web, NOW)],
+    ["the page with the header", "page", single(web, WAIT)],
     ["a file app", "page", dav({})],
-    ["a file app with the header", "page", dav(NOW)],
+    ["a file app with the header", "page", dav(WAIT)],
   ];
 }
 
@@ -89,14 +90,14 @@ describe.each(STORES)("with its files in: %s", (store) => {
     await fill(limit - 1);
     const [a, b] = [await piece(300), await piece(400)];
     // What is refused is the next upload after the limit: these two are both under way before one is stored, or one of them is that.
-    const both = await Promise.all([single(laptop())(a), single(laptop())(b)]);
+    const both = await Promise.all([single(laptop(), WAIT)(a), single(laptop(), WAIT)(b)]);
     const taken = both.filter((r) => r.status === 201).length;
     expect(taken).toBeGreaterThan(0);
     expect(both.every((r) => r.status === 201 || r.status === 507)).toBe(true);
-    await fails(single(laptop())(await piece(300)), 507, "insufficient_storage");
+    await fails(single(laptop(), WAIT)(await piece(300)), 507, "insufficient_storage");
     await fill(1000);
     const c = await piece(500);
-    await Promise.all([single(laptop())(c), single(laptop(), NOW)(c)]);
+    await Promise.all([single(laptop(), WAIT)(c), single(laptop())(c)]);
     expect(await withApp((app) => app.storageBytes())).toBe(1500);
   });
 
@@ -122,7 +123,7 @@ describe.each(STORES)("with its files in: %s", (store) => {
     for (const [stored, room, roomNow] of [[0, wait, now], [wait - 1, 1, KEPT + 1], [wait, 0, KEPT], [now - 1, 0, 1], [now, 0, 0], [now + 5, 0, 0]] as const) {
       await fill(stored);
       expect(await ask(laptop())).toEqual({ missing: [absent], room, roomNow });
-      expect(await ask(laptop(), NOW)).toEqual({ missing: [absent], room, roomNow });
+      expect(await ask(laptop(), WAIT)).toEqual({ missing: [absent], room, roomNow });
       // Full is a hub that takes nothing more from a device.
       expect((await status()).storage.full).toBe(roomNow === 0 ? true : undefined);
     }
@@ -147,11 +148,11 @@ describe.each(STORES)("with its files in: %s", (store) => {
 
 it("knows the bucket's room from the first request after the deploy, before a file moved", async () => {
   await fill(ROOM);
-  await fails(single(laptop(), NOW)(await piece(300)), 507, "insufficient_storage");
+  await fails(single(laptop())(await piece(300)), 507, "insufficient_storage");
   deploy("r2");
   await restart();
   expect((await ok(call("POST", "/v1/blobs/missing", laptop(), { sha256s: ["f".repeat(64)] }))).room).toBe(BUDGET - ROOM);
-  await ok(single(laptop())(await piece(300)), 201);
+  await ok(single(laptop(), WAIT)(await piece(300)), 201);
 });
 
 it("keeps the last part of the free day for what cannot wait", async () => {
@@ -176,9 +177,9 @@ it("keeps the last part of the free day for what cannot wait", async () => {
 it("has no such part of the day where the contents are in a bucket", async () => {
   await becomes("both");
   await spend(96);
-  await ok(single(laptop())(await piece(300)), 201);
+  await ok(single(laptop(), WAIT)(await piece(300)), 201);
   vars.BLOBS = undefined;
   await restart();
   await spend(96);
-  await ok(single(laptop())(await piece(300)), 201);
+  await ok(single(laptop(), WAIT)(await piece(300)), 201);
 });

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/pace"
 	"github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
@@ -14,7 +15,10 @@ import (
 // look for in it beside contract.Storage: a Meter hides what is not named here.
 type Storage interface {
 	contract.Storage
+	contract.RoomTeller
 	sync.BlobBatchGetter
+	// Hold is the device's one hold of uploads that can wait (sync.HoldOf).
+	Hold() *pace.Hold
 	// Devices tells a version that a laptop wrote from one of a machine.
 	Devices(ctx context.Context) ([]contract.Device, error)
 }

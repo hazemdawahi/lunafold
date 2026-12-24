@@ -41,15 +41,18 @@ function part(some: number, all: number): string {
   return `${b.endsWith(` ${unit}`) ? n : a} of ${b}`;
 }
 
-/** What the hub's page says of its room, in one line; null when there is nothing to say. A hub that refuses is a warning. */
-export function roomLine(room: HubRoom, now: number, locale?: string): string | null {
+/**
+ * What the hub's page says of its room, in one line; null when there is nothing to say. A hub that refuses is a warning.
+ * `away`: the machine that has what waits, while it is not there. A new day alone does not bring that up.
+ */
+export function roomLine(room: HubRoom, now: number, locale?: string, away?: string): string | null {
   switch (room.show) {
     case "move":
       return room.total > 0 ? `Moving to your new storage: ${part(room.copied, room.total)}.` : "Moving to your new storage.";
     case "day":
-      return room.until > now ? `${room.bytes ? `${formatStored(room.bytes)} more` : "The rest"} goes up after ${formatTime(room.until, locale)}, when Cloudflare's free day starts again.` : null;
+      return room.until > now ? `${room.bytes ? `${formatStored(room.bytes)} more` : "The rest"} goes up after ${formatTime(room.until, locale)}, ${away ? `once ${away} is online` : "when Cloudflare's free day starts again"}.` : null;
     case "kept":
-      return `What has no room here stays on your computers.${room.more === "raise" ? " A higher storage limit brings it in." : ""}`;
+      return `What has no room here stays on your machines.${room.more === "raise" ? " A higher storage limit brings it in." : ""}`;
     case "ask": {
       const says = { waits: workWaits(room.bytes), almost: "Your hub is almost full.", full: "Your hub is full. New work stays on your machines." }[room.why];
       return `${says}${room.more === "raise" ? " A higher storage limit brings it in." : ""}`;

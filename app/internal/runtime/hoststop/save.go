@@ -42,16 +42,17 @@ const (
 )
 
 // Save sends every folder to the router, in rounds until one finds nothing new, and says OffSaved, OffStalled with the
-// files that are left, or Gone (power.md §11.3). It also saves for the end of a container. progress hears what is left at
-// most every powerProgressMinMs and at least every powerSaveStallMs. An error is only the end of ctx.
+// files that are left, or Gone (power.md §11.3). It also saves for the end of a container. progress, if any, hears what is
+// left at most every powerProgressMinMs and at least every powerSaveStallMs. An error is only the end of ctx.
 //
 // Files that are written all the time do not hold it up for ever: a round that began powerSaveStallMs after the first one
 // ended, or later, is the last. The last whole version of such a file that this Save sent counts, and without one it is
 // left. It goes by the begin of a round, since what changes while one goes up is seen only by the next. A file that waits
 // for the owner holds up nothing.
 func Save(ctx context.Context, f Folders, m *Meter, progress func(contract.PowerLeft)) (contract.OffWord, contract.PowerLeft, error) {
-	stop := report(f, progress)
-	defer stop()
+	if progress != nil {
+		defer report(f, progress)()
+	}
 	stalled := map[string]error{} // by namespace: why
 	sent := map[file]bool{}       // a whole version went up
 	var first time.Time           // the end of the first round
@@ -163,10 +164,11 @@ func flush(ctx context.Context, f Folders, m *Meter, ns string, c *count) error 
 	}
 }
 
-// retryable reports whether the router may take it later: it is away or busy, or the time ran out.
+// retryable reports whether the router may take it soon: it is away or busy, or the time ran out. A router whose day is
+// used up did answer, and says the same until the next day (files-api.md §1): a refusal, as from one without room.
 func retryable(err error) bool {
 	var e *contract.Error
-	return !errors.As(err, &e) || e.Retryable
+	return !errors.As(err, &e) || e.Retryable && !contract.IsNoRoom(err)
 }
 
 func pause(ctx context.Context, d time.Duration) {

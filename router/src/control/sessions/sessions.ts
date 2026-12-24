@@ -266,7 +266,8 @@ export class Sessions {
   lacks(s: SessionRec, d: StoredDevice, at: number): Exclude<Desired, { kind: "device" }> | null {
     if (s.request !== null) return null;
     const from = this.hasRest(s, d);
-    const there = from !== null && this.online(from, at);
+    // A server that stops or is off is gone with its connection: no line that dropped for a moment (D-765).
+    const there = from !== null && this.online(from, at) && (from.kind === "laptop" || this.host.orders.there(from.deviceId));
     if (s.behind != null && s.behind !== d.deviceId) return there ? { kind: "wait", device: d, from } : { kind: "paused", reason: "state_unavailable" };
     if (d.deviceId === s.lastHolderDeviceId || d.deviceId === s.registeredByDeviceId) return null;
     const gaveUp = s.uploadRequested === true && at >= (s.uploadAskedAt ?? at) + DEFAULTS.handoffSyncStallMs;
@@ -280,6 +281,7 @@ export class Sessions {
   put(s: SessionRec, d: StoredDevice): void {
     s.staysInCloud = d.kind === "machine";
     if (d.kind === "laptop") s.homeLaptopId = d.deviceId;
+    s.startWaits = null;
   }
 
   /** The session runs at its place, or waits for it (modes.md §4). */
@@ -311,13 +313,15 @@ export class Sessions {
 
   /**
    * modes.md §4.1 (D-452): the owner picks the device the session runs on, one that refuses() cleared. A reply that runs
-   * elsewhere ends there first (`turn_end`), or is cut now and goes on here. False when the session is there already.
+   * elsewhere ends there first (`turn_end`), or is cut now and goes on here. `startWaits`: `d` is off, and starts later
+   * (startPicked). False when the session is there already.
    */
-  pick(s: SessionRec, d: StoredDevice, when: "now" | "turn_end", at: number): boolean {
+  pick(s: SessionRec, d: StoredDevice, when: "now" | "turn_end", at: number, startWaits = false): boolean {
     const l = s.lease;
     const held = l?.holderDeviceId === d.deviceId;
-    if (this.place(s)?.deviceId === d.deviceId && (l === null || held)) return false;
+    if (this.place(s)?.deviceId === d.deviceId && (l === null || held) && (!startWaits || s.startWaits === d.deviceId)) return false;
     this.put(s, d);
+    if (startWaits) s.startWaits = d.deviceId;
     // modes.md §6.1 (D-374): the owner takes the session there himself, so his pick of a mode goes along.
     if (d.kind === "laptop" && s.pickedModeId) s.pickedOn = "laptop";
     // As after a retry: what stopped the session elsewhere need not hold here, and `d` lists the folder on its own disk.
@@ -351,6 +355,23 @@ export class Sessions {
     s.nextGrantReason = d.kind === "laptop" && s.lease !== null ? "bring_back" : null;
   }
 
+  /**
+   * modes.md §8.1 (D-763): the server that the owner picked starts once the hub has all of the session, which can have no
+   * room there. A start by anybody else ends the wait.
+   */
+  private startPicked(s: SessionRec, at: number): void {
+    const d = this.place(s);
+    const power = d === null || d.deviceId !== s.startWaits ? "runs" : this.host.orders.pick(d.deviceId);
+    if (d !== null && (power === "starts" || power === "no")) {
+      const lacks = this.lacks(s, d, at);
+      if (lacks?.kind === "wait" && s.lease === null) this.requestUpload(s, lacks.from, at);
+      if (lacks !== null || s.lease !== null) return;
+      if (power === "starts") this.host.orders.start(d.deviceId, null);
+    }
+    s.startWaits = null;
+    this.touch(s, at);
+  }
+
   /** A person asked for the session to run (a start, a prompt, a pick, a retry): a machine the owner stopped starts for it. */
   asked(s: SessionRec, at: number): void {
     s.giveBacks = null;
@@ -372,7 +393,7 @@ export class Sessions {
     } else {
       // modes.md §8.1: a reply that runs there ends there, and nothing else gets a server that stops, is off or starts.
       if (!picked && s.lease?.holderDeviceId === device.deviceId && this.works(s)) return target(device);
-      if (!picked || power === "no") return paused("machine_offline");
+      if (!(picked || s.startWaits === device.deviceId) || power === "no") return paused("machine_offline");
     }
     const lacks = this.lacks(s, device, at);
     if (lacks !== null) return lacks;
@@ -405,6 +426,7 @@ export class Sessions {
     if (s.errorReason !== null) return out("error");
     // A pick moves it and its old place still holds it, perhaps until the reply ends there (modes.md §4.1).
     if (l !== null && (l.revoke?.reason === "bring_back" || l.revoke?.reason === "owner")) return out("handoff");
+    if (s.startWaits != null && s.stickyPause === null && this.desired(s, at).kind === "wait") return out("handoff"); // its new one starts later
     if (s.trustWait && this.waiting(s)) return out("paused", "trust_needed");
     if (this.needsRunner(s)) {
       if (s.stickyPause !== null) return out("paused", s.stickyPause);
@@ -1222,6 +1244,7 @@ export class Sessions {
   // -- evaluation (modes.md §4) -------------------------------------------------------------------
 
   evaluate(s: SessionRec, at: number): void {
+    if (s.startWaits != null) this.startPicked(s, at);
     if (s.request !== null && s.request.state !== "pending" && s.request.state !== "starting") return;
     const l = s.lease;
     if (l !== null && l.status === "granted") return;
@@ -1235,7 +1258,7 @@ export class Sessions {
       return;
     }
     this.sendAgentMode(s, at);
-    if (s.uploadRequested === true && !this.needsRunner(s)) {
+    if (s.uploadRequested === true && s.startWaits == null && !this.needsRunner(s)) {
       s.uploadRequested = false;
       this.store.save(s);
     }
@@ -1360,7 +1383,7 @@ export class Sessions {
       }
       if (s.mayStillRun != null) next = Math.min(next, s.mayStillRun.until);
       for (const q of s.queue) if (q.state === "delivering" && q.deliveredAt === undefined && q.sentAt !== undefined) next = Math.min(next, q.sentAt + DEFAULTS.promptDeliveryAckTimeoutMs);
-      if (l !== null || !this.needsRunner(s) || this.waitsQuietly(s, at)) continue;
+      if (l !== null || !(this.needsRunner(s) || s.startWaits != null) || this.waitsQuietly(s, at)) continue;
       const braked = this.brakedUntil(s, this.place(s)?.deviceId);
       if (at >= braked) needsPolling = true;
       else if (this.waiting(s)) next = Math.min(next, braked);

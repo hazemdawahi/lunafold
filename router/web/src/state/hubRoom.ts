@@ -86,6 +86,15 @@ export function hubRoom(status: RoomStatus | null): HubRoom {
   return { show: "nothing" };
 }
 
+/** Whether the hub has no room now for what a server kept when it went off: another start alone does not bring that up. */
+export function noRoomFor(left: { files: number; bytes: number }, status: RoomStatus | null): boolean {
+  const storage = status?.storage;
+  const used = size(storage?.usedBytes);
+  if (!status || !storage || used === null) return false;
+  const free = roomLimit(status) - (keepsAll(storage) ? D.doRoomReserveBytes : 0) - used;
+  return storage.full === true || left.bytes + left.files * D.blobOverheadBytes > free;
+}
+
 /** He has tapped "Keep it on my machines", and the hub has not answered yet: whatever it says meanwhile, he is not asked again. */
 const keeping = createStore({ on: false });
 

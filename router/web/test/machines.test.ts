@@ -132,7 +132,9 @@ describe("where a session is", () => {
 
   it("knows which machine a pause is about", () => {
     const paused = (pausedReason: SessionSummary["pausedReason"], patch = {}) => waitsFor(session({ state: "paused", pausedReason, where: "cloud", lastHolderDeviceId: SERVER, registeredByDeviceId: MINI, runnerDeviceId: null, ...patch }), all)?.name;
-    expect([paused("laptop_away"), paused("state_unavailable"), paused("machine_start_failed"), paused("agent_auth_missing")]).toEqual(["Mac mini", "Mac mini", "build-box", "build-box"]);
+    expect([paused("laptop_away"), paused("machine_start_failed"), paused("agent_auth_missing")]).toEqual(["Mac mini", "build-box", "build-box"]);
+    // What the hub lacks is on the machine that had the session last, a server too, or where one that never ran was started.
+    expect([paused("state_unavailable", { where: "laptop" }), paused("state_unavailable", { lastHolderDeviceId: null }), paused("state_unavailable", { lastHolderDeviceId: LAPTOP })]).toEqual(["build-box", "Mac mini", "Studio MacBook"]);
     // A sign-in can be a computer's too: the one that was refused is where the session ran last, whatever holds it now.
     expect([paused("agent_auth_failed"), paused("agent_auth_failed", { lastHolderDeviceId: MINI })]).toEqual(["build-box", "Mac mini"]);
   });
@@ -237,6 +239,11 @@ describe("moves", () => {
     }
     // A new session, which no machine has had.
     expect(handed({ lastHolderDeviceId: null, lease: lease(LAPTOP) })).toEqual([null, "Studio MacBook"]);
+    // A server that he picked while it was off: it starts once his computer has sent the rest of the session.
+    const off = { state: "off", since: 0, can: { start: true, stop: false, restart: false }, by: [], provider: "aws", key: "none" } as const;
+    const waits = session({ state: "handoff", where: "cloud", runnerDeviceId: null, lastHolderDeviceId: LAPTOP, lease: null });
+    const there = machinesOf(status({ machine: power({ provider: "own", power: off as never }) }));
+    expect([movingTo(waits, there)?.name, startingOn(waits, there)?.name, sessionWords(waits, there).line]).toEqual(["build-box", undefined, "Moving to build-box"]);
     // One that runs, and one that moves after its reply, start nowhere.
     expect(startingOn(session({ state: "running", lease: lease(SERVER, "active") }), two)).toBeNull();
     expect(startingOn(session({ state: "handoff", moveAtTurnEnd: LAPTOP, switchAtTurnEnd: true, lease: lease(SERVER, "revoking") }), two)).toBeNull();
@@ -349,6 +356,15 @@ describe("the words of a session", () => {
     expect(say({ state: "paused", pausedReason: "brand_new" as never })).toEqual(["Waiting", "This session waits.", null]);
     expect(say({ state: "hibernating" as never })[0]).toBe("Waiting");
     expect(say({ state: "error", errorReason: "brand_new" as never })[1]).toBe("This session stopped with an error.");
+  });
+
+  it("names the machine that has what the hub lacks of a session, and says how it goes on", () => {
+    const off = { state: "off", since: 0, can: { start: true, stop: false, restart: false }, by: [], provider: "aws", key: "none" } as const;
+    const there = machinesOf(status({ machine: power({ provider: "own", power: off as never }) }));
+    const s = session({ state: "paused", pausedReason: "state_unavailable", where: "laptop", lastHolderDeviceId: SERVER });
+    const line = "The newest part of this session is still on build-box.";
+    expect(sessionWords({ ...s, continueOn: SERVER } as SessionSummary, there)).toMatchObject({ line, help: "build-box is off and starts first.", button: { label: "Continue on build-box" } });
+    expect(sessionWords(s, there)).toMatchObject({ line, help: "Retry once it is online.", button: { label: "Retry" } });
   });
 
   it("offers to go on elsewhere where a newer hub says so", () => {

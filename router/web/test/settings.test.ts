@@ -74,7 +74,7 @@ describe("settings form (config.md §6, files-api.md §14)", () => {
   it("more than the free part of R2 says what a GB more costs, and only there", () => {
     const hint = (kind: "do" | "r2" | "s3", typed: string) => keepFields({ kind }, typed)[1]!.hint;
     expect(hint("r2", "9.1")).toBe("R2 is free up to 10 GB. After that, 1 GB more costs $0.0185 a month.");
-    for (const h of [hint("r2", "9"), hint("r2", ""), hint("r2", "x"), hint("s3", "50"), hint("do", "50")]) expect(h).toBe("When it is full, the rest waits on your computers.");
+    for (const h of [hint("r2", "9"), hint("r2", ""), hint("r2", "x"), hint("s3", "50"), hint("do", "50")]) expect(h).toBe("When it is full, the rest waits on your machines.");
   });
 
   it("a value that is not a whole number of shown units is shown rounded and never written back", () => {

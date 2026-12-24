@@ -7,15 +7,16 @@ import (
 
 // The router's room and its free day end: what goes up first and what waits (state.md §2.5, files-api.md §3.3).
 
-// UploadHeader marks an upload that cannot wait. Without it the router takes the upload for one that can.
+// UploadHeader marks an upload that can wait. Without it the router takes the upload for one that cannot, as from every
+// device from before it.
 const (
-	UploadHeader    = "Lunafold-Upload"
-	UploadHeaderNow = "now"
+	UploadHeader     = "Lunafold-Upload"
+	UploadHeaderWait = "wait"
 )
 
 type uploadNowKey struct{}
 
-// WithUpload says for the uploads of ctx whether they cannot wait: Storage then sends UploadHeader.
+// WithUpload says for the uploads of ctx whether they cannot wait: for the others Storage sends UploadHeader.
 func WithUpload(ctx context.Context, now bool) context.Context {
 	return context.WithValue(ctx, uploadNowKey{}, now)
 }

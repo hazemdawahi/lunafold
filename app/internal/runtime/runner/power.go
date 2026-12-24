@@ -75,6 +75,9 @@ func (p *powerStop) send(ctx context.Context, n *node.Node) {
 			return
 		case st := <-p.tell:
 			for {
+				if st.State == contract.OffSaved {
+					n.Engine.TellRest(ctx)
+				}
 				_, err := n.WS.Call(ctx, &contract.DevicePoweroffStateMsg{State: st})
 				if err == nil || !contract.IsCode(err, contract.CodeUnavailable) || st.State == contract.OffSaving || len(p.tell) > 0 {
 					break
@@ -166,7 +169,7 @@ func (r *runner) saveRest(budget time.Duration) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
-	word, left, err := hoststop.Save(ctx, p.folders, r.node().Meter, func(contract.PowerLeft) {})
+	word, left, err := hoststop.Save(ctx, p.folders, r.node().Meter, nil)
 	if err != nil {
 		word = contract.OffStalled // the time ended
 	}

@@ -1000,8 +1000,8 @@ func TestARuleTakenBackOnAFullRouter(t *testing.T) {
 	}
 }
 
-// The client says which uploads cannot wait, and hears the room.
-func TestStorageSaysWhatCannotWait(t *testing.T) {
+// The client says which uploads can wait, and hears the room.
+func TestStorageSaysWhatCanWait(t *testing.T) {
 	answer := `{"missing":[],"room":7,"roomNow":9}`
 	s, stub := newStubStorage(t, StorageOptions{}, func(w http.ResponseWriter, r *http.Request, body []byte, n int) {
 		switch {
@@ -1033,7 +1033,9 @@ func TestStorageSaysWhatCannotWait(t *testing.T) {
 			t.Fatalf("%d calls", len(calls))
 		}
 		for _, c := range calls {
-			if got := c.header.Get(contract.UploadHeader); (got == contract.UploadHeaderNow) != now {
+			// Nothing marks one that cannot wait: so did every version before.
+			want := map[bool]string{true: "", false: contract.UploadHeaderWait}[now]
+			if got := c.header.Get(contract.UploadHeader); got != want {
 				t.Errorf("now %v: %s %s says %q", now, c.method, c.path, got)
 			}
 		}

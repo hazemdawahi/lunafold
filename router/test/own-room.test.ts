@@ -106,7 +106,7 @@ it("leaves the last part of the free day to everything that is no upload", async
   const web = await webLogin(hub.dep.admin.token);
   const now = async () => {
     const q = await piece(500);
-    return call("PUT", `/v1/blobs/${q.sha}`, laptop(), q.bytes, { "Lunafold-Upload": "now" });
+    return call("PUT", `/v1/blobs/${q.sha}`, laptop(), q.bytes);
   };
   await spend(59);
   await upload(500);

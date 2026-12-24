@@ -274,6 +274,28 @@ func TestOff(t *testing.T) {
 		s.want(time.Second, "off late")
 		s.helper()
 	})
+	// This runner started a moment ago, in the middle of the stop: it still finds out what its host is.
+	bubble(t, "before the facts are known", func(t *testing.T) {
+		s := newServer(t, "off")
+		s.known = false
+		s.step(order1, contract.OffOff)
+		s.want(time.Second, "off not_saved")
+		s.step(order1, contract.OffSave)
+		s.want(time.Second, "save saved")
+		s.step(order1, contract.OffOff)
+		s.want(5 * time.Second)
+		s.Allow(contract.PowerReport{Off: true})
+		s.want(time.Second, "off off")
+	})
+	bubble(t, "with facts that never come", func(t *testing.T) {
+		s := newServer(t, "off")
+		s.known = false
+		s.step(order1, contract.OffSave)
+		s.want(time.Second, "save saved")
+		s.step(order1, contract.OffOff)
+		s.want(time.Hour, "off not_saved")
+		s.helper()
+	})
 	bubble(t, "taken back while apt installs", func(t *testing.T) {
 		s := newServer(t, "busy shutdown_lock")
 		s.step(order1, contract.OffSave)
@@ -346,6 +368,26 @@ func TestStopEndsTheSessions(t *testing.T) {
 		s.step(order1, contract.OffSave)
 		s.want(10*time.Second - 1)
 		s.want(time.Second, "save saved")
+	})
+	bubble(t, "that send many files first", func(t *testing.T) {
+		s := newServer(t, "off")
+		s.drain = func(ctx context.Context) {
+			pause(ctx, time.Second) // the look at the disk
+			for n := 1500; n > 0; n -= 500 {
+				s.f.leave("spc_demo", slices.Repeat([]File{size("x", 10)}, n)...)
+				pause(ctx, 5*time.Second)
+			}
+			s.f.leave("spc_demo")
+		}
+		s.step(order1, contract.OffSave)
+		for _, want := range []int64{1500, 1000, 500} {
+			time.Sleep(5 * time.Second)
+			synctest.Wait()
+			if st := s.last(); st.State != contract.OffSaving || st.Left == nil || st.Left.Files != want {
+				t.Errorf("told %+v while the session ends; want %d files left", st, want)
+			}
+		}
+		s.want(2*time.Second, "save saved")
 	})
 	bubble(t, "that do not end", func(t *testing.T) {
 		s := newServer(t, "off")

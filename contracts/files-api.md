@@ -288,8 +288,8 @@ device path in tokenized form (state.md §15.1).
 
   | Who uploads | On a bucket | On the router's own storage |
   |---|---|---|
-  | a device, what can wait: no header `Lunafold-Upload` (§5) | at the budget | at the budget less `doRoomReserveBytes` |
-  | a device, with `Lunafold-Upload: now` | at the budget plus `doRoomReserveBytes` | at the budget |
+  | a device, what can wait: `Lunafold-Upload: wait` (§5) | at the budget | at the budget less `doRoomReserveBytes` |
+  | a device, everything else | at the budget plus `doRoomReserveBytes` | at the budget |
   | a web session, an app password | at the budget | at the budget |
 
   A limit is the number of stored bytes at which the next upload is refused, whatever its size. A device's commit of
@@ -298,8 +298,8 @@ device path in tokenized form (state.md §15.1).
 - **A budget that comes to a full router.** The first start of a version with D-807 can find more stored than the budget
   that then holds, the default or one that the owner chose. Nothing is lost: earlier versions give way, and what can wait
   waits.
-  Uploads with `Lunafold-Upload: now` go on up to `doRoomReserveBytes` above what was stored at that start. That mark goes
-  once the stored bytes are under the budget, or when the owner sets one.
+  What cannot wait goes on up to `doRoomReserveBytes` above what was stored at that start, also from a device that still
+  runs the version before. That mark goes once the stored bytes are under the budget, or when the owner sets one.
 - More than the default comes only from the owner's own PATCH, with a step-up (§14).
 - New blob bytes per UTC day: `appPasswordDailyUploadBytes` per app password, `webDailyUploadBytes` for all web
   sessions together → `429 upload_budget_exceeded`. Devices have no daily cap.
@@ -353,10 +353,11 @@ device path in tokenized form (state.md §15.1).
 | `POST /v1/blobs/batch-get` | `{ "sha256s": [hex] }` (1..`blobBatchMaxCount`), `BlobBatchGetRequest` | `200`, `Content-Type: application/vnd.lunafold.blob-batch`, the batch framing of `POST /v1/blobs/batch` with the stored blobs in request order (absent ones left out of the manifest); total ≤ `blobBatchMaxBytes`: the server stops before the item that would exceed it, the client asks again for the rest. Devices fetch small files with it during initial sync and handoffs (CR-15). |
 
 Rules:
-- **What cannot wait** (D-805): a device sends `Lunafold-Upload: now` with `PUT /v1/blobs/{sha256}`, `POST /v1/blobs/batch`
-  and `POST /v1/blobs/missing` for what state.md §2.5 names. Without the header, as from every device from before it, an
-  upload can wait. The router ignores any other value, and the header from anybody but a device. It decides at which
-  limit of §3.3 an upload is refused; a check is never refused for the room.
+- **What can wait** (D-805): a device sends `Lunafold-Upload: wait` with `PUT /v1/blobs/{sha256}`, `POST /v1/blobs/batch`
+  and `POST /v1/blobs/missing` for what state.md §2.5 names. Without the header an upload cannot wait: a device from
+  before it says nothing, and its edits and conversations go on beside a newer router. The router ignores any other
+  value, and the header from anybody but a device. It decides at which limit of §3.3 an upload is refused; a check is
+  never refused for the room.
 - **`room`**, for devices only, is how many bytes uploads that can wait may still store now, never below 0, with or without
   the header, and **`roomNow`** is the same for uploads that cannot wait. They are the router's estimate, so an upload that
   fits can still be refused. A router from before them sends none. A device that was refused, or that knows more to be

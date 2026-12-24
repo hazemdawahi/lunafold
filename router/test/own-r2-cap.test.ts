@@ -1,7 +1,7 @@
 // The cap of 9 GB (config.md §6, files-api.md §3.3, D-807): whose budget is the default, a hub that is over it on the day it
 // is updated, more only with the owner's passkey, and what changes when the files leave the hub's own storage.
 import { describe, expect, it } from "vitest";
-import { DEFAULTS, UPLOAD_HEADER, UPLOAD_HEADER_NOW } from "../../contracts/ts/src/index.ts";
+import { DEFAULTS, UPLOAD_HEADER, UPLOAD_HEADER_WAIT } from "../../contracts/ts/src/index.ts";
 import { capsOf } from "../src/lib/caps.ts";
 import { call, device, fails, ok, stepUp, webLogin, type Json } from "./helpers/client.ts";
 import { advance, but, controlRuns, deploy, hub, laptop, meta, moved, piece, readAll, restart, save, spend, status, until, useOwnHub, withApp } from "./helpers/own-hub.ts";
@@ -12,9 +12,10 @@ const KEPT = DEFAULTS.doRoomReserveBytes;
 const fill = (bytes: number) => withApp((app) => app.db.setMeta("storage_bytes", bytes));
 const budget = async () => (await status()).settings.storageBudgetBytes as number;
 const patch = (who: Json, body: Json) => call("PATCH", "/v1/settings", { cookie: who.cookie }, body);
+/** `now`: it cannot wait, so it has no header, like every upload of a device from before the cap. */
 const put = async (now = false) => {
   const p = await piece(300);
-  return call("PUT", `/v1/blobs/${p.sha}`, laptop(), p.bytes, now ? { [UPLOAD_HEADER]: UPLOAD_HEADER_NOW } : {});
+  return call("PUT", `/v1/blobs/${p.sha}`, laptop(), p.bytes, now ? {} : { [UPLOAD_HEADER]: UPLOAD_HEADER_WAIT });
 };
 /** The hub as the version before the cap left it: all settings stored by some PATCH, and no word of what this version keeps. */
 const updated = async (stored: number, storageBudgetBytes: number = OLD) => {

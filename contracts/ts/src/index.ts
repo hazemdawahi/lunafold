@@ -21,9 +21,9 @@ export const SESSION_COOKIE = "__Host-lf_session";
 /** Cookie-authenticated mutating requests must carry `Lunafold-Request: 1` (auth.md). */
 export const REQUEST_HEADER = "Lunafold-Request";
 export const REQUEST_HEADER_VALUE = "1";
-/** An upload that cannot wait carries `Lunafold-Upload: now`; without it the router takes it for one that can (files-api.md §5). */
+/** An upload that can wait carries `Lunafold-Upload: wait`; without it the router takes it for one that cannot (files-api.md §5). */
 export const UPLOAD_HEADER = "Lunafold-Upload";
-export const UPLOAD_HEADER_NOW = "now";
+export const UPLOAD_HEADER_WAIT = "wait";
 export const BLOB_BATCH_CONTENT_TYPE = "application/vnd.lunafold.blob-batch";
 export const PROJECT_URL = "https://github.com/hazemdawahi/lunafold";
 export const MACHINE_IMAGE = "ghcr.io/hazemdawahi/lunafold-machine";

@@ -1,6 +1,6 @@
 // /v1/* (files-api.md): the Worker turns the request into an ApiCall for the DO, which authenticates, authorizes and
 // answers; routes that carry bytes come back with a plan the Worker executes against the bucket.
-import { DEFAULTS, UPLOAD_HEADER, UPLOAD_HEADER_NOW, type ErrorBody } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, UPLOAD_HEADER, UPLOAD_HEADER_WAIT, type ErrorBody } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import type { ApiCall, ApiReply, AuthInput, BytesPlan } from "../control/types.ts";
 import type { Env } from "../env.ts";
@@ -66,7 +66,7 @@ export async function handleApi(request: Request, env: Env, ctx: ExecutionContex
   for (const [k, v] of url.searchParams) if (!(k in query)) query[k] = v;
   const length = contentLengthOf(request.headers);
   const call: ApiCall = { method, path: url.pathname, query, auth: authInput(request), contentLength: length, ...fromWorker(env) };
-  if (request.headers.get(UPLOAD_HEADER) === UPLOAD_HEADER_NOW) call.uploadNow = true;
+  if (request.headers.get(UPLOAD_HEADER) === UPLOAD_HEADER_WAIT) call.canWait = true;
   const bytesRoute = isBlobPut(method, url.pathname) || isBlobBatch(method, url.pathname);
   if (!bytesRoute && method !== "GET" && method !== "HEAD") Object.assign(call, await jsonBody(request, url.pathname, length));
   let reply: ApiReply;
