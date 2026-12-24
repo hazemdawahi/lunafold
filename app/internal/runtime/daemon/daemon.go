@@ -71,6 +71,8 @@ type Daemon struct {
 	Node *node.Node
 	Hub  *power.Hub
 
+	servers *servers // the owner's servers that this computer can stop and start
+
 	netSwitch  *testNet // test hooks only
 	powerFault string   // why Windows gives no notices of sleep (D-429)
 
@@ -181,6 +183,9 @@ func (d *Daemon) build() error {
 		caps = append(caps, contract.CapabilitySleepEvents)
 	}
 	caps = append(caps, contract.CapabilityAgentMode, contract.CapabilityOwnerYes)
+	if contract.HostOS() != contract.OSWindows { // D-762
+		caps = append(caps, contract.CapabilityPower)
+	}
 	d.makeValues(clock)
 	n, err := node.New(node.Config{Role: contract.DeviceLaptop, Version: o.Version, RouterURL: c.RouterURL, Components: o.Components,
 		DeviceID: c.DeviceID, Token: d.currentToken, OnUnauthorized: d.reloadToken, Secrets: []string{d.token},
@@ -191,6 +196,7 @@ func (d *Daemon) build() error {
 		OwnerModes:  func() []string { return config.OwnerModes(d.modes()) },
 		Overrides:   overrides(c), OnSettings: d.onSettings, Clock: clock, Logger: d.log,
 		OnValuesChanged: d.values.Changed, Values: engine.Values{Send: d.values.Flush},
+		Powers:     func() []contract.PowerAdopted { return d.servers.powers() },
 		HTTPClient: httpClient, OwnerIdle: ownerIdle, Timing: timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
@@ -201,6 +207,7 @@ func (d *Daemon) build() error {
 	d.Node = n
 	d.joinValues()
 	n.Engine.AttachPower(d.Hub)
+	d.servers = newServers(d)
 	d.watch = newBroadcaster()
 	n.Engine.OnStatusChange(d.watch.notify)
 	n.WS.OnState(func(contract.ConnState) { d.watch.notify() })
@@ -258,6 +265,8 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	go func() { srvDone <- srv.Serve(runCtx, ln) }()
 	valuesDone := make(chan struct{})
 	go func() { defer close(valuesDone); d.values.Run(runCtx) }()
+	serversDone := make(chan struct{})
+	go func() { d.servers.run(runCtx); close(serversDone) }()
 	nodeDone := make(chan error, 1)
 	go func() { nodeDone <- d.Node.Run(runCtx) }()
 	if err := d.Node.StartSync(runCtx); err != nil {
@@ -278,6 +287,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 		}
 	}
 	d.log.Info("daemon stopping", "reason", reason)
+	go d.servers.endAll() // beside the last sync, which it must not hold up
 	d.Node.Engine.Sleep(contract.ContinuationShutdown, reason, d.sleepBudget())
 	cancel()
 	if nodeDone != nil {
@@ -285,6 +295,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	}
 	<-srvDone
 	<-valuesDone
+	<-serversDone
 	return nil
 }
 

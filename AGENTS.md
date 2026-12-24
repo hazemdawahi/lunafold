@@ -38,7 +38,7 @@ Playwright's Chromium and WebKit. A target runs `npm ci` itself when `node_modul
 ```sh
 make test       # everything: contracts app router web providers machine setup e2e
 make app        # one part; each name in the line above is a target
-make chaos      # the end to end stack with faults injected: about 43 minutes, not part of make test
+make chaos      # the end to end stack with faults injected: about 67 minutes, not part of make test
 make binaries   # lunafold for Linux, for macOS on a Mac, and bin/fake-acp-agent
 make demo       # site/demo/: the app to try in a browser, with the tests' hub inside the page
 make demo-check # the same in a folder of its own, tried in Chromium and WebKit

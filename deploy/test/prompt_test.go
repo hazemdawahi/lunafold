@@ -3,6 +3,7 @@ package deploytest
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,7 +80,9 @@ func standIns(t *testing.T, home string, commands map[string]string) (bin, log s
 	if err := os.Mkdir(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range commands {
+	all := map[string]string{"sudo": "#!/bin/sh\nexit 1\n"} // never this computer's own
+	maps.Copy(all, commands)
+	for name, text := range all {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0o755); err != nil {
 			t.Fatal(err)
 		}

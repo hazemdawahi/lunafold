@@ -144,6 +144,7 @@ export function describeError(e: unknown): string {
       if (d.quota === "spendingCap") return "The spending limit that you set at Cloudflare is reached.";
       return `Cloudflare's limit for today is reached. It goes on at ${formatTime(typeof d.resetAt === "number" ? d.resetAt : nextFreeDay(Date.now()))}.`;
     case "invalid_state":
+      if (d.state === "no_way" || d.state === "no_laptop") return "Wake one of your computers, then try again.";
       return "Not possible right now.";
     case "case_conflict":
       return `A file with the same name in different case exists: ${String(d.existingPath ?? "")}`;

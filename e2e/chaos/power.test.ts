@@ -471,16 +471,17 @@ describe.skipIf(gate.binaries === null)("chaos power: the laptop closes mid-task
       const st = await w.s.dav.mkcol(`/${c}`);
       expect([201, 405]).toContain(st);
     }
-    const big = randomBytes(48 * 1024 * 1024);
-    const put = await w.s.dav.put(`/${dir}/big.bin`, big);
-    expect([201, 204]).toContain(put.status);
-    expected.set(`${dir}/big.bin`, sha256(big));
     for (let i = 0; i < 30; i++) {
       const body = randomBytes(1024);
       const r = await w.s.dav.put(`/${dir}/small/d${String(i).padStart(3, "0")}.txt`, body);
       expect([201, 204]).toContain(r.status);
       expected.set(`${dir}/small/d${String(i).padStart(3, "0")}.txt`, sha256(body));
     }
+    // The big one comes last: the laptop would have it before the small ones are up.
+    const big = randomBytes(48 * 1024 * 1024);
+    const put = await w.s.dav.put(`/${dir}/big.bin`, big);
+    expect([201, 204]).toContain(put.status);
+    expected.set(`${dir}/big.bin`, sha256(big));
     await step("P7: power loss while the laptop downloads", "A1 download and apply (state.md §6)", async () => {
       await waitFor("the laptop is applying the download (a sync temp file exists, the big file is not complete)", (seen) => {
         const tmp = syncTempFiles(w.laptop.spacePath);

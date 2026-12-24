@@ -141,8 +141,12 @@ func TestAddAnswersWhatTheHubHas(t *testing.T) {
 	status["connects"] = []string{}
 	agents := []contract.AgentAuthStatus{{Agent: "claude", OK: true}, {Agent: "codex"}}
 	status["devices"] = []contract.Device{{DeviceID: server["deviceId"].(string), Name: "build-box", Agents: agents}, {DeviceID: "dev_01m2h6rpe8nq3q1hhw4qwhkr9d", Name: "Mac"}}
-	status["machine"] = contract.MachineStatus{State: contract.MachineOffline, DeviceID: ptr(server["deviceId"].(string))}
+	machine := contract.MachineStatus{State: contract.MachineOffline, DeviceID: ptr(server["deviceId"].(string))}
+	status["machine"] = machine
 	hub("AddHubAnswer.server")
+	machine.State, machine.Power = contract.MachineReady, &contract.MachinePower{State: contract.MachinePowerOn, Provider: contract.HostHome, NoPlan: contract.NoPlanNotSeen}
+	status["machine"] = machine
+	hub("AddHubAnswer.not-seen")
 }
 
 // The computer that adds a server tells the hub that its command ended.

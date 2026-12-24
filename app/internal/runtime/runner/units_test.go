@@ -28,8 +28,12 @@ func TestParseEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	if e.RouterURL != "https://lf.example.workers.dev" || e.Data != "/data" || e.IdleExit != 10*time.Minute || e.PathMode != nil ||
-		e.Credential.Kind != contract.AuthSubscription || e.Fly["FLY_REGION"] != "iad" || e.LogLevel != slog.LevelInfo {
+		e.Credential.Kind != contract.AuthSubscription || e.Fly["FLY_REGION"] != "iad" || e.LogLevel != slog.LevelInfo || len(e.Host) != 0 {
 		t.Fatalf("env %+v", e)
+	}
+	own, err := ParseEnv(append(baseEnv(), "LUNAFOLD_HOST_FACTS=e30", "LUNAFOLD_HOST_POWEROFF=yes", "LUNAFOLD_HOST_RESTART=no", "LUNAFOLD_HOST_LATER=1"))
+	if err != nil || len(own.Host) != 3 || own.Host[EnvHostFacts] != "e30" || own.Host[EnvHostPowerOff] != "yes" || own.Host[EnvHostRestart] != "no" {
+		t.Fatalf("what the installation says of the host: %+v %v", own.Host, err)
 	}
 	both, err := ParseEnv(append(baseEnv(), "ANTHROPIC_API_KEY=sk-ant-api03-FAKE", "LUNAFOLD_PATH_MODE=rewrite", "LUNAFOLD_LOG_LEVEL=debug",
 		"LUNAFOLD_AGENT_CREDENTIAL_SET_AT=1700000000000", `LUNAFOLD_ACP_AGENT_COMMAND=["/bin/fake-acp-agent","--x"]`, "LUNAFOLD_DATA=/tmp/d/"))

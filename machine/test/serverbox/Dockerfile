@@ -11,6 +11,8 @@
 #           gets Docker from the test.
 #   docker  bare with Docker and compose from Ubuntu's own packages, and its own Docker daemon (run it privileged).
 #           owner is in the docker group; plain is not, as a user is right after Docker was installed.
+#   host    docker with Ubuntu's real systemd as the first process, for the power tests (power_test.go): a power-off
+#           that the server asks of itself ends the container, and `docker start` is its power button.
 #   net     the tools of the stand-in internet: a registry for the machine image and TCP forwarders.
 #   source  net with a package source: Ubuntu's own packages of Docker and what they need, for a box that gets Docker
 #           with apt-get and has no way out.
@@ -52,6 +54,26 @@ RUN apt-get update \
  && usermod -aG docker owner
 # The daemon's data cannot live on the container's own overlay filesystem.
 VOLUME /var/lib/docker
+
+FROM docker AS host
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends systemd systemd-sysv dbus libpam-systemd \
+ && rm -rf /var/lib/apt/lists/*
+# Nothing here sets a device, a clock or a kernel setting: they are the computer's that runs the test.
+RUN systemctl mask systemd-udevd.service systemd-udev-trigger.service systemd-udevd-control.socket systemd-udevd-kernel.socket \
+      systemd-sysctl.service systemd-modules-load.service systemd-resolved.service systemd-networkd.service \
+      systemd-timesyncd.service systemd-firstboot.service systemd-remount-fs.service getty.target console-getty.service \
+      sys-kernel-debug.mount sys-kernel-tracing.mount dev-hugepages.mount dev-mqueue.mount
+RUN printf '%s\n' '[Unit]' 'Before=docker.service' '[Service]' 'ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/serverbox-names.conf' \
+      '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/serverbox-names.service \
+ && systemctl enable serverbox-names.service docker.service
+COPY --chmod=0755 host.sh /usr/local/sbin/serverbox-host
+# Here Ubuntu's own containerd runs, with its data outside of Docker's.
+VOLUME /var/lib/containerd
+ENV container=docker
+STOPSIGNAL SIGRTMIN+3
+ENTRYPOINT ["/usr/local/sbin/serverbox-host"]
 
 FROM ${UBUNTU} AS net
 ARG DEBIAN_FRONTEND=noninteractive

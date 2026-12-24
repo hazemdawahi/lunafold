@@ -108,6 +108,10 @@ type runner struct {
 	// secrets even once a sign-in took its place; signInAt is the last sign-in seen (signedIn).
 	credential string
 	signInAt   int64
+	// report is what device.status says of this host's power, nil until it is known; power takes the orders of a stop for
+	// the current node (power.go).
+	report atomic.Pointer[contract.PowerReport]
+	power  *powerStop
 	// lastHome is the agents' home of the run before this one ("": unknown, keepHome).
 	lastHome string
 }
@@ -276,6 +280,7 @@ func (r *runner) enrollAsNew(ctx context.Context, c copiedError) error {
 		return err
 	}
 	r.setupDone.Store(false)
+	r.report.Store(nil) // it names the first server
 	r.mu.Lock()
 	r.syncedUp, r.changed = false, false
 	r.mu.Unlock()
@@ -465,7 +470,7 @@ func (r *runner) newVersions() *claudeVersions {
 	return &claudeVersions{dir: filepath.Join(r.data, "claude"), acpDir: filepath.Join(r.data, "acp"), manifests: manifests,
 		image: image, install: install, installLocked: locked, primary: r.primaryVersion,
 		timeout: time.Duration(contract.ClaudeInstallTimeoutMs) * time.Millisecond, log: r.log.With("component", "claude"),
-		skip: r.env.TestAgentCommand != nil}
+		skip: r.env.TestAgentCommand != nil, rests: r.resting}
 }
 
 // build makes the node for the current layout; the adapter and agent state get the agent's paths.
@@ -493,8 +498,8 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		SealKey: r.values.PublicKey, OnValuesChanged: r.values.Changed, MoreTrust: r.values.MoreTrust,
 		OnSettings:  func(contract.Settings, contract.Caps) { r.values.OwnerChanged() }, // the owner's passkeys are in by then
 		AgentLogDir: filepath.Join(r.data, "logs", "agents"), Profile: l.Profile, PathMode: &mode, ConfigDir: l.Profile.ClaudeConfigDir,
-		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes},
-		Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
+		DataDir: r.data, Capabilities: []contract.Capability{contract.CapabilityACP, contract.CapabilityAgentMode, contract.CapabilityOwnerYes, contract.CapabilityPower},
+		Power: r.report.Load, Setup: r.setupState, Spaces: r.spaces, Spawn: r.spawn,
 		Values:  engine.Values{Ready: r.values.Ready, Missing: r.values.Missing},
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
 		SpaceCheck: func(id string) error { r.waitMove(); return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
@@ -502,8 +507,9 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 	if err != nil {
 		return err
 	}
+	power := r.newPowerStop(n)
 	r.mu.Lock()
-	r.n, r.cur, r.built = n, n, agentPathsOf(l.Profile)
+	r.n, r.cur, r.built, r.power = n, n, agentPathsOf(l.Profile), power
 	r.mu.Unlock()
 	r.keepSecret(r.values.Given()) // before it uploads anything
 	return nil

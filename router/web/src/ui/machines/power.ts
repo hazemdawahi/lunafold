@@ -1,14 +1,24 @@
-import type { MachineStatus, SessionSummary } from "../../contract.ts";
+import { useMemo, useState } from "react";
+import type { MachinePower, MachineStatus, SessionSummary } from "../../contract.ts";
 import { describeError, isApiError } from "../../api/errors.ts";
+import { powerApi } from "../../api/power.ts";
 import { statusApi } from "../../api/routes.ts";
+import { isCancelled, withStepUp } from "../../auth/stepUp.ts";
 import { escapeRemote } from "../../render/remoteText.tsx";
 import { app, toast } from "../../state/app.ts";
 import type { Machine } from "../../state/machines.ts";
+import { turnsOn } from "../../state/powerState.ts";
+import { afterTap, powerCard, type PowerButton, type PowerCard, type PowerSheet } from "../../state/serverPower.ts";
 import { sessionTitle } from "../../state/sessions.ts";
+import { useStore } from "../../state/store.ts";
 import { confirm } from "../dialogs.tsx";
+import { useUnlock } from "../shared/useUnlock.ts";
+import { waitsForOwner } from "./now.ts";
 
 // Starting and stopping a server (files-api.md §13, modes.md §8). Its row says Starting or Stopping at once; when the
-// hub refuses, the server is as it was and one line says why. The only question is about work that would be cut.
+// hub refuses, the server is as it was and one line says why. A server of the owner's own has a card for it (power.md
+// §14, state/serverPower.ts): its Stop waits for the replies, and asks only where something would be lost. A server
+// whose hub is older has only on and off: there the one question is about work that would be cut.
 
 function show(patch: Partial<MachineStatus>): void {
   app.set((s) => (s.status ? { status: { ...s.status, machine: { ...s.status.machine, ...patch } } } : {}));
@@ -57,7 +67,7 @@ async function change(as: MachineStatus["state"], run: () => Promise<MachineStat
   }
 }
 
-export const startServer = (): Promise<void> => change("starting", () => statusApi.startMachine(), "Not started.");
+export const startServer = (): Promise<void> => change("starting", () => withStepUp(() => statusApi.startMachine(), { reason: "Start your server", precheck: false }), "Not started.");
 
 /** `work` is what the page sees working there now: it asks about that first. */
 export async function stopServer(m: Machine, work: readonly SessionSummary[]): Promise<void> {
@@ -67,4 +77,103 @@ export async function stopServer(m: Machine, work: readonly SessionSummary[]): P
     if (!(await askToCut(name, who, work.length === 1))) return;
   }
   await change("stopping", () => (work.length > 0 ? statusApi.stopMachine(true) : stopUnlessBusy(name)), "Not stopped.");
+}
+
+// A server of the owner's own
+
+/** Shows what a tap does until the hub has answered, and puts it back when that says no. */
+async function tapped(tap: PowerButton, ask: () => Promise<MachineStatus>): Promise<void> {
+  // As it is now: an unlock takes its time.
+  const p = app.get().status?.machine.power;
+  const guess = p && afterTap(p, tap, Date.now());
+  // What the hub has said in the meantime is newer than its answer.
+  const still = () => app.get().status?.machine.power === guess;
+  show({ power: guess });
+  try {
+    const m = await ask();
+    if (still()) show(m);
+  } catch (e) {
+    if (still()) show({ power: p });
+    throw e;
+  }
+}
+
+/** Asks for the unlock where the server turns on, then sends the owner's tap. Throws what the hub refused. */
+export function sendPower(m: Machine, tap: PowerButton, confirm?: () => Promise<void>): Promise<void> {
+  const reason = tap.action === "start_key" ? `Let ${escapeRemote(m.name)} start with your computers off` : `Start ${escapeRemote(m.name)}`;
+  const unlock = (ask: () => Promise<MachineStatus>) => withStepUp(() => tapped(tap, ask), { reason, confirm, precheck: tap.action === "start_key" || (m.power !== null && turnsOn(m.power)) });
+  switch (tap.action) {
+    case "start":
+      return unlock(() => powerApi.start(m.id));
+    case "start_key":
+      return unlock(() => powerApi.offerKey(m.id));
+    case "drop_key":
+      // The hub tells the page once the key is gone.
+      return withStepUp(() => powerApi.dropKey(m.id), { reason: `Let only your computers start ${escapeRemote(m.name)}`, confirm });
+    case "stop":
+      return tapped(tap, () => powerApi.stop(m.id, tap.body));
+  }
+}
+
+const FAILED: Record<PowerButton["action"], string> = { start: "Not started.", stop: "Not stopped.", start_key: "Not allowed.", drop_key: "Still allowed." };
+
+/** What the hub knows and the page does not yet, from its refusal: programs that would end, disks that would be erased. */
+function told(e: unknown): Partial<MachinePower> | null {
+  if (isApiError(e, "machine_busy") && Array.isArray(e.details.programs)) return { programs: e.details.programs as unknown as MachinePower["programs"] };
+  if (isApiError(e, "would_erase")) return { erases: e.details.erases === "yes" ? "yes" : "unknown" };
+  return null;
+}
+
+export interface PowerControl {
+  card: PowerCard;
+  /** A tap is on its way to the hub. */
+  busy: boolean;
+  /** The one question before a stop, while it is open. */
+  sheet: PowerSheet | null;
+  press: (tap: PowerButton) => void;
+  close: () => void;
+}
+
+/** The card of a server's Stop and Start, and what its buttons do; null for any other machine. */
+export function usePower(m: Machine, now: number): PowerControl | null {
+  const sessions = useStore(app, (s) => s.sessions);
+  const [busy, setBusy] = useState(false);
+  const [asked, setAsked] = useState<PowerSheet | null>(null);
+  const [more, setMore] = useState<Partial<MachinePower> | null>(null);
+  const titles = useMemo(() => Object.values(sessions).map((s) => ({ id: s.sessionId, title: sessionTitle(s), asks: waitsForOwner(s) })), [sessions]);
+  const p = m.power;
+  const card = p && powerCard({ name: m.name, online: m.state !== "offline", power: { ...p, ...more } }, titles, now);
+  const { confirm } = useUnlock(`Start ${escapeRemote(m.name)}`, p !== null && turnsOn(p) && (p.can.start || p.keyOffer === true));
+  // It says what a stop ends now, and stays when there is less of it. It goes when the server stops already, or is off.
+  const stops = card !== null && [card.button, card.second].some((b) => b?.action === "stop" && !b.body);
+  const sheet = asked && stops ? (card.sheet ?? asked) : null;
+  if (asked && !stops) setAsked(null);
+  if (!card) return null;
+  const send = async (tap: PowerButton) => {
+    setAsked(null);
+    setBusy(true);
+    try {
+      await sendPower(m, tap, confirm);
+      setMore(null);
+    } catch (e) {
+      const all = { ...more, ...(tap.action === "stop" ? told(e) : null) };
+      const question = tap.action === "stop" && told(e) ? powerCard({ name: m.name, power: { ...p!, ...all } }, titles, now)?.sheet : undefined;
+      if (question) {
+        setMore(all);
+        setAsked(question);
+      } else if (!isCancelled(e)) toast(`${FAILED[tap.action]} ${describeError(e)}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return {
+    card,
+    busy,
+    sheet,
+    press: (tap) => (tap.action === "stop" && !tap.body && card.sheet ? setAsked(card.sheet) : void send(tap)),
+    close: () => {
+      setAsked(null);
+      setMore(null);
+    },
+  };
 }

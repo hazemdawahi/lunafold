@@ -24,7 +24,7 @@ net.createServer((c) => {
 // installWrapper adds the test-only settings to machine.env right before install.sh starts the container: the runner
 // trusts the test router's CA, runs the fake ACP agent (machine.md §1.4: then it skips the agent software install and
 // the tool setup) and finds the stand-in claude at the end of its PATH ($lunafold_test_path). install.sh itself
-// accepts none of them.
+// accepts none of them. And no root: this computer is no server, so the pieces of deploy/host stay in the image.
 const installWrapper = `docker() {
   case " $* " in
     *" compose "*" up "*)
@@ -33,6 +33,7 @@ const installWrapper = `docker() {
   esac
   command docker "$@"
 }
+sudo() { return 1; }
 `
 
 // The own-machine path end to end (machine.md §6): deploy/install.sh, run as setup streams it over SSH, writes

@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=af6921576b" defer></script>
+  <script src="/docs/docs.js?v=19396dbae3" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -133,6 +133,8 @@ that server. So can the server&#39;s first user, and anyone who can run Docker t
 Your claude.ai connectors stay off on it.</li>
 <li>You can take a project&#39;s <code>.env</code> values back on the server&#39;s page in the web app. What a program there read before is
 out of reach: change that key where you got it.</li>
+<li>On AWS or Azure you can allow a start key, so your phone starts a server with every computer off. It can only start and
+stop that one server, and your hub keeps it encrypted. <strong>Don&#39;t allow</strong>, on the server&#39;s page, takes it back.</li>
 <li>Some files can run code or steer the agent, such as <code>.mcp.json</code>. A change an agent makes to one there waits for
 <code>lunafold review</code> on your computer.</li>
 </ul>
@@ -153,9 +155,7 @@ it, remove it in the web app&#39;s settings.</li>
 machines can read them there. Your next sign-in could also hand over the values of one project.</li>
 <li>Keep <code>.env</code> files out of git. Its own copy in <code>.git/</code> syncs as it is, so your hub could read that one.</li>
 <li>Any program that runs as you can read your computer&#39;s token.</li>
-<li>A file you erase in the web app leaves your hub with its history. Cloudflare can still bring it back for 30 days, for
-whoever controls your account. So change a leaked key at its maker.</li>
-<li>If you delete the hub in your Cloudflare account, the files in it go too. Your machines keep theirs.</li>
+<li>Erase a file in the web app, and Cloudflare can still bring it back for 30 days. So change a leaked key at its maker.</li>
 <li>There&#39;s no outside audit yet. The rules are in <a href="https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md"><code>contracts/auth.md</code></a>.</li>
 </ul>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>

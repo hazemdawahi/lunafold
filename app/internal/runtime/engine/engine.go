@@ -102,6 +102,11 @@ type Deps struct {
 	// when nobody knows, and can take diskReadTimeoutMs. nil: device.status says neither (tests).
 	Hardware func() *contract.Hardware
 	DiskFree func() *int64
+	// Power is a server's report of its own stop, nil while it is not known. Powers are the servers that a laptop has
+	// adopted: nil while it has not looked, empty for none (power.md §10.1). nil: device.status says neither. Whoever
+	// changes them calls RefreshStatus.
+	Power  func() *contract.PowerReport
+	Powers func() []contract.PowerAdopted
 	// Settings returns the deployment settings (welcome, settings.changed).
 	Settings func() contract.Settings
 	// SetOnline closes or reopens the router socket (dark wake); nil when unsupported.
@@ -161,6 +166,7 @@ type Engine struct {
 	ctx       context.Context
 	awake     bool
 	draining  bool
+	resting   bool // EndSessions
 	authFail  *contract.AgentAuthStatus
 	authSince time.Time       // when the credential last changed (ClearAuthFailure)
 	answered  map[string]bool // permission/elicitation request ids already answered
@@ -312,7 +318,7 @@ func (e *Engine) Sessions() []string {
 // Busy reports whether any lease, agent, pending grant or drain exists (idle exit, machine.md §1.6).
 func (e *Engine) Busy() bool {
 	e.mu.Lock()
-	n, draining := len(e.sessions), e.draining
+	n, draining := len(e.sessions), e.draining || e.resting
 	e.mu.Unlock()
 	return n > 0 || draining || e.d.Leases.Count() > 0
 }

@@ -355,6 +355,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
         <Composer
           sessionId={sessionId}
           session={session}
+          server={on?.kind === "server" ? on : null}
           detail={detail}
           running={running}
           last={last?.key ?? null}
@@ -371,7 +372,8 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
                 </p>
               ) : null}
               <SessionNotes sessionId={sessionId} />
-              <QueueRows sessionId={sessionId} rows={placed.queue} running={running} turn={turn} />
+              {/* While its server stops, nothing would go now: cutting the reply sends none of them. */}
+              <QueueRows sessionId={sessionId} rows={placed.queue} running={running && on?.state !== "stopping"} turn={turn} />
             </>
           }
         />

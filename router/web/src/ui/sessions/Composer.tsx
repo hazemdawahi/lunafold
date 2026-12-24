@@ -1,10 +1,13 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, Square } from "lucide-react";
 import type { SessionDetail, SessionSummary } from "../../contract.ts";
 import { modeLabel, shownModeId } from "../../state/agentMode.ts";
 import { agentName, FIRST_AGENT } from "../../state/agents.ts";
+import { app } from "../../state/app.ts";
+import type { Machine } from "../../state/machines.ts";
 import { boxOf, send, setDraft, useDraft } from "../../state/outbox.ts";
 import { nearLimit } from "../../state/prompt.ts";
+import { startsAndSends } from "../../state/powerState.ts";
 import { cancelTurn } from "../../state/sessionActions.ts";
 import { useStore } from "../../state/store.ts";
 import { hasMouse } from "../device.ts";
@@ -30,6 +33,18 @@ function ModeWaiting({ session }: ModeProps) {
   return label ? <span className="flex h-11 items-center px-10 type-quiet font-medium text-muted-foreground">{label}</span> : null;
 }
 export const ModePicker = part<typeof import("./ModePicker.tsx"), ModeProps>(() => import("./ModePicker.tsx"), (m) => m.ModePicker, ModeWaiting);
+
+type StartProps = Parameters<(typeof import("./StartButton.tsx"))["StartButton"]>[0];
+/** Only a session whose server is off needs it, and it brings the words of the server's card along. */
+const StartButton = part<typeof import("./StartButton.tsx"), StartProps>(
+  () => import("./StartButton.tsx"),
+  (m) => m.StartButton,
+  ({ words }) => (
+    <button type="button" className="send-button start-button" disabled>
+      {words}
+    </button>
+  ),
+);
 
 /**
  * The ground of the box grows and shrinks from its foot when its height changes: a movement of that one layer. What is
@@ -64,6 +79,7 @@ const unknown = (sessionId: string): Pick<SessionSummary, "sessionId" | "state" 
 export function Composer({
   sessionId,
   session = null,
+  server = null,
   detail,
   running = false,
   last = null,
@@ -73,6 +89,8 @@ export function Composer({
 }: {
   sessionId: string;
   session?: SessionSummary | null;
+  /** The server that the session is on, where it is on one. */
+  server?: Machine | null;
   detail: SessionDetail | null;
   /** A reply is running: it can be stopped, and what is sent now waits for its end. */
   running?: boolean;
@@ -96,8 +114,16 @@ export function Composer({
   const empty = text.trim() === "" && attached.length === 0;
   const ready = !empty && !nearLimit(text)?.over && !lost;
 
+  // Its server is off: the button starts that and sends, and says so. With an empty box it starts what waits there already.
+  const stale = useStore(app, (s) => s.stale);
+  const starts = server !== null && session !== null && !running && !stale && startsAndSends(session, server.power);
+  const waits = starts && empty && session.state === "paused";
+  const [starting, setStarting] = useState(false);
+  const start = useRef<() => void>(null);
+
   const submit = () => {
-    if (!ready) return;
+    if (starting || !(ready || waits)) return;
+    if (starts) return start.current?.();
     void send(session ?? detail ?? unknown(sessionId), text, { after: last, waits: running }).catch(reportError);
     onSent?.();
   };
@@ -118,7 +144,7 @@ export function Composer({
   // Stop stands in the place of Send, and beside it once there are words. While it goes from one place to the other it takes
   // no tap: the second of two quick ones on Send would end the reply.
   const stop = running ? (empty ? "over" : "aside") : undefined;
-  const settled = useSettled(stop);
+  const settled = useSettled(starts || starting ? "start" : stop);
   // Stop goes with the reply, and Send takes no press while there is nothing to send: the next thing to do is the words.
   const buttons = useFocusKept<HTMLDivElement>(() => (hasMouse() ? area.current : null));
 
@@ -145,7 +171,8 @@ export function Composer({
             suggest.onCaret(e.currentTarget.selectionStart);
             setDraft(sessionId, e.currentTarget.value);
           }}
-          onPaste={(e) => pasteFiles(attachments, e)}
+          readOnly={starting}
+          onPaste={(e) => (starting ? undefined : pasteFiles(attachments, e))}
           onKeyDown={onKeyDown}
         />
         <SizeLine words={text} className="px-[18px] pt-1" />
@@ -162,9 +189,13 @@ export function Composer({
                 <Square aria-hidden="true" className="size-3.5 fill-current" strokeWidth={0} />
               </ActionButton>
             ) : null}
-            <button type="submit" className="send-button" aria-label="Send" disabled={!ready}>
-              <ArrowUp aria-hidden="true" className="size-5" strokeWidth={2.2} />
-            </button>
+            {session && server && (starts || starting) ? (
+              <StartButton session={session} server={server} words={waits ? "Start" : "Start and send"} off={!(ready || waits)} settled={settled} after={last} press={start} onStarting={setStarting} onSent={onSent} />
+            ) : (
+              <button type="submit" className="send-button" aria-label="Send" disabled={!ready}>
+                <ArrowUp aria-hidden="true" className="size-5" strokeWidth={2.2} />
+              </button>
+            )}
           </div>
         </div>
       </form>

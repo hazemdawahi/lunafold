@@ -2,14 +2,16 @@
 import { DEFAULTS, PROTOCOL_VERSION, WS_SUBPROTOCOL, type Continuation } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { applySecurityHeaders, errorBodyOf, toFilesError } from "../lib/http.ts";
-import { isRecord, utf8Bytes } from "../lib/json.ts";
+import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import type { App } from "./app.ts";
 import { sessionExpiresAt } from "./auth.ts";
 import type { StoredDevice } from "./devices.ts";
 import type { OutMsg, Screen, SocketInfo } from "./hub.ts";
 import { ownerProof } from "./owner-yes.ts";
+import { takeKeyResult, takeOffState, takeResult } from "./power/checks.ts";
+import { isOwnServer, sendPlans } from "./power/host.ts";
 import { mintEnrollmentCode } from "./routes-auth.ts";
-import { sameAgents, sameReport, takeAgents, takeReport } from "./reports.ts";
+import { sameAgents, sameReport, takeAgents, takeReport, type Report } from "./reports.ts";
 import {
   badMessage,
   onAck,
@@ -239,6 +241,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
           app.statusChanged();
         }
       });
+      if (d.kind === "laptop") app.orders.computerAwake(d.deviceId);
       return ack(app, ws, needId(id));
     case "presence.owner": {
       const active = m["active"];
@@ -262,7 +265,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
         // push.md §3: a sleep can overtake the first state of a reply, and a server that shuts down says nothing else. One
         // that its owner stops or resizes tells him nothing new.
         const { needed, reason } = m["continuation"] as Continuation;
-        const his = isTheMachine(app, d) && app.machine.state(at) === "draining";
+        const his = isTheMachine(app, d) && (app.machine.state(at) === "draining" || !app.orders.mayGrant(d.deviceId));
         const goes = (reason === "shutdown" && !his) || (reason === "sleep" && !d.awake);
         if (needed && goes && !("stale" in result)) app.notify.cut(d.deviceId, at + DEFAULTS.notifySleepAfterMs, at);
         return result;
@@ -282,9 +285,27 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
       return ack(app, ws, needId(id));
     case "session.trust_needed":
       return ack(app, ws, needId(id), app.run(() => onTrustNeeded(ss, c, m, at)));
+    // power.md §10: what a laptop and a server say of an order. The record stores each before what follows leaves.
+    case "machine.power_result":
+    case "machine.key_result":
+    case "device.poweroff_state": {
+      if (d.kind !== (type === "device.poweroff_state" ? "machine" : "laptop")) throw new FilesError("forbidden", `${type} does not come from this device`);
+      const msgId = needId(id);
+      if (type === "device.poweroff_state") app.orders.offState(d.deviceId, takeOffState(m["state"]) ?? wrong("state"));
+      else if (type === "machine.power_result") app.orders.result(d.deviceId, takeResult(m["result"]) ?? wrong("result"));
+      else {
+        app.orders.keyResult(d.deviceId, takeKeyResult(m["result"]) ?? wrong("result"));
+        sendPlans(app);
+      }
+      return ack(app, ws, msgId);
+    }
     default:
       if (id !== null) ack(app, ws, id);
   }
+}
+
+function wrong(field: string): never {
+  throw badMessage(field);
 }
 
 function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string, unknown>, id: string, at: number): void {
@@ -369,6 +390,12 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
   app.hub.send(ws, welcome);
   for (const msg of app.hub.pending(d.deviceId)) app.hub.send(ws, msg);
   if (d.sealKey !== sealKey) tellValuesChanged(app, (o) => o.kind === "laptop"); // values.md §4.3
+  // Before the sessions: a server that is there again is on.
+  if (isOwnServer(app, d.deviceId)) app.orders.hello(d.deviceId);
+  else if (d.kind === "laptop") {
+    sendPlans(app, d.deviceId);
+    app.orders.computerAwake(d.deviceId, true);
+  }
   app.run(() => {
     app.sessions.evaluateAll(at);
     app.statusChanged();
@@ -438,6 +465,12 @@ function deviceStatus(app: App, d: StoredDevice, status: unknown, at: number): v
   d.lastSeenAt = at;
   if (Array.isArray(status["agents"])) setAgents(app, d, status["agents"], at);
   app.devices.save(d);
+  if (isOwnServer(app, d.deviceId)) app.orders.reported(d.deviceId);
+  const said = (r: Report | undefined) => canonicalJson(d.kind === "machine" ? (r?.power?.plan ?? null) : (r?.powers ?? null));
+  if (said(report) !== said(next)) {
+    sendPlans(app, d.kind === "machine" ? undefined : d.deviceId);
+    if (d.kind === "laptop") app.orders.computerAwake(d.deviceId);
+  }
   app.sessions.evaluateAll(at);
   app.lookAround(at);
   if (!same || !sameAgents(agents, d.agents)) app.statusChanged();
@@ -587,4 +620,5 @@ export function onClose(app: App, ws: WebSocket, at: number): void {
     if (isTheMachine(app, d)) app.machine.onRunnerClosed(at);
     app.statusChanged();
   });
+  if (isOwnServer(app, d.deviceId)) app.orders.closed(d.deviceId);
 }

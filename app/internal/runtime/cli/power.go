@@ -19,14 +19,12 @@ const (
 	startUsage = "start [name]"
 	// exitInterrupted is what a shell expects after Ctrl-C (128 + SIGINT).
 	exitInterrupted = 130
-	// codeWouldErase is the router's answer to a stop that erases local disks without the owner's yes (power.md §14).
-	codeWouldErase contract.ErrorCode = "would_erase"
 )
 
 // powerMachine is a server of the owner's as `lunafold stop` and `lunafold start` see it.
 type powerMachine struct {
 	ID, Name string
-	// Power is nil from an older router.
+	// Power is nil from an older router, and while the server has not said what it is: one with an older Lunafold.
 	Power *contract.MachinePower
 	// Away: the router has no connection to it now.
 	Away bool
@@ -41,8 +39,9 @@ type powerHub interface {
 	// Ask returns the server as its provider names it when only the owner can say whether it is his (power.md §13); nil once
 	// this computer has adopted it. A contract.PowerError says why neither can be known.
 	Ask(ctx context.Context, id string) (*powerAt, error)
-	// Confirm is the owner's word for that name. It returns once the router knows that this computer has adopted the server.
-	Confirm(ctx context.Context, id, nameAtProvider string) error
+	// Confirm is the owner's yes to what Ask showed. It returns once the router knows that this computer has adopted the
+	// server.
+	Confirm(ctx context.Context, id string, saw powerAt) error
 }
 
 // powerAt is a server at its provider. Place, its id and region, tells it from another one of the same name.
@@ -159,7 +158,7 @@ func pickServer(ctx context.Context, h powerHub, io powerIO, verb contract.Power
 	m := found[0]
 	name := shownText(m.Name)
 	if m.Power == nil {
-		return none(exitError, "Your hub is older than this command, so it cannot %s %s. Update it: npx lunafold init", verb, name)
+		return none(exitError, "Your hub or the Lunafold on %s is older than this command, so it cannot %s it. Update them: npx lunafold init", name, verb)
 	}
 	return &powerRun{ctx: ctx, h: h, io: io, verb: verb, id: m.ID, name: name, arg: asArg(name)}, m, exitOK
 }
@@ -249,13 +248,18 @@ func (r *powerRun) start(m powerMachine) int {
 	return exitOK
 }
 
-// notStarted ends the command after a start that did not bring the server online. It can run all the same.
+const itMayRun = "It may be running."
+
+// notStarted ends the command after a start that did not bring the server online. It can run all the same, and cost money.
 func (r *powerRun) notStarted(p *contract.MachinePower) int {
-	how := ""
-	if p.Can.Stop {
-		how = " To stop it: lunafold stop " + r.arg
+	words := r.why(p, p.Result)
+	if e := p.Result; p.MayRun && e != nil && e.Class != contract.PowerNoCapacity && e.Class != contract.PowerNotFound && !strings.HasSuffix(words, itMayRun) {
+		words += " " + itMayRun
 	}
-	return r.fail("%s did not come online. %s%s", r.name, r.why(p, p.Result), how)
+	if p.Can.Stop {
+		words += " To stop it: lunafold stop " + r.arg
+	}
+	return r.fail("%s did not come online. %s", r.name, words)
 }
 
 // adopt settles once whose server it is (power.md §13). Only the owner, in this terminal, can say it.
@@ -272,7 +276,7 @@ func (r *powerRun) adopt(p *contract.MachinePower) int {
 		if code := r.yes(fmt.Sprintf("%s Is that %s? [y/N] ", called, r.name)); code != exitOK {
 			return code
 		}
-		err = r.h.Confirm(r.ctx, r.id, at.Name)
+		err = r.h.Confirm(r.ctx, r.id, *at)
 	}
 	if err != nil {
 		return r.refused(p, err)
@@ -401,7 +405,7 @@ func askedAgain(p *contract.MachinePower, err error) *contract.MachinePower {
 			return nil
 		}
 		next.Programs = d.Programs
-	case codeWouldErase:
+	case contract.CodeWouldErase:
 		var d struct {
 			Erases contract.LocalDisks `json:"erases"`
 		}
@@ -579,6 +583,10 @@ func (r *powerRun) why(p *contract.MachinePower, e *contract.PowerError) string 
 	}
 	look := e != p.Result // this computer's own, before anything was sent
 	notStarted := !look && p.State == contract.MachinePowerNotStarted
+	again := "Try again."
+	if p.MayRun {
+		again = itMayRun
+	}
 	switch e.Class {
 	case contract.PowerBusy:
 		if len(p.Programs) > 0 && p.State == contract.MachinePowerNotStopped {
@@ -592,7 +600,7 @@ func (r *powerRun) why(p *contract.MachinePower, e *contract.PowerError) string 
 	case contract.PowerNotFound:
 		return fmt.Sprintf("There is no such server at %s any more. Remove it in the app.", at)
 	case contract.PowerNotTagged:
-		return fmt.Sprintf("The server at %s does not show that it is this one. Connect it again: npx lunafold add user@server", at)
+		return "Its tag is gone. Remove this server in the app, then connect it again: npx lunafold add user@server"
 	case contract.PowerNoCapacity:
 		return fmt.Sprintf("There is no room for it at %s now. Try again later.", at)
 	case contract.PowerProtected:
@@ -618,7 +626,7 @@ func (r *powerRun) why(p *contract.MachinePower, e *contract.PowerError) string 
 		case p.Provider == contract.HostHome && (notStarted || look):
 			return "Connect this computer to the server's own network, then try again."
 		case notStarted:
-			return "There was no answer. It may be running."
+			return "There was no answer. " + again
 		}
 		return "There was no answer. Check the connection, then try again."
 	case contract.PowerOK, contract.PowerAlready, contract.PowerTimeout:
@@ -626,7 +634,7 @@ func (r *powerRun) why(p *contract.MachinePower, e *contract.PowerError) string 
 		case look:
 			return "That took too long. Try again."
 		case notStarted:
-			return "It may be running."
+			return again
 		}
 		return "It did not go off in time. Try again."
 	}
@@ -652,6 +660,8 @@ func staysOn(p *contract.MachinePower) string {
 		return "Nothing wakes it over Wi-Fi, so it stays on. Connect it with a cable."
 	case contract.NoPlanWake:
 		return "Its network card cannot wake it, so it stays on."
+	case contract.NoPlanNotSeen:
+		return "No computer in its own network has connected it, so it stays on. Connect it again from there: npx lunafold add user@server"
 	}
 	return "Lunafold cannot start this server again, so it stays on."
 }

@@ -16,7 +16,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { deviceHello } from "../../../e2e/src/device-probe.ts";
+import { adoptingLaptop, deviceHello } from "../../../e2e/src/device-probe.ts";
 import { requestJson } from "../../../e2e/src/http.ts";
 import { newBootstrapToken, Phone, type BootstrapResult } from "../../../e2e/src/phone.ts";
 import { startRouter, type RouterInstance } from "../../../e2e/src/router.ts";
@@ -83,6 +83,7 @@ class Fixture {
   readonly phone: Phone;
   readonly boot: BootstrapResult;
   readonly caPem: string;
+  private adopts = false;
 
   constructor(router: RouterInstance, phone: Phone, boot: BootstrapResult, caPem: string) {
     this.router = router;
@@ -121,6 +122,16 @@ class Fixture {
           paths: { home, spaces: { [this.boot.space.spaceId]: space }, tmpRoot: "/private/tmp/claude-501", claudeConfigDir: `${home}/.claude`, uid: 501 },
         });
         return { type: f.type };
+      }
+      case "laptopAdopts":
+        // A laptop that stays connected and has adopted every server with a plan (power.md §13), so a stop is offered.
+        if (!this.adopts) await adoptingLaptop(this.router.url, this.boot.laptop.token, this.caPem, { [this.boot.space.spaceId]: "/Users/alice/Demo" });
+        this.adopts = true;
+        return {};
+      case "stopServer": {
+        const body = args.endPrograms === true ? { endPrograms: true as const } : {};
+        const res = await p.stopServer(str(args, "deviceId"), body, [409]);
+        return { status: res.status, body: res.body };
       }
       case "createSession":
         return p.createSession(this.boot.space.spaceId, str(args, "prompt"), "", undefined, args.deviceId === undefined ? undefined : str(args, "deviceId"));

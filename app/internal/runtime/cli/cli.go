@@ -44,6 +44,8 @@ type Env struct {
 	ReadSecret func(prompt string) (string, error)
 	// Interactive reports whether stdin is a terminal (questions are asked only then).
 	Interactive bool
+	// Live reports whether stdout is a terminal, where a line can be written again.
+	Live bool
 	// Command runs a program and returns its stdout (`fly tokens create`, doctor probes).
 	Command func(ctx context.Context, name string, args ...string) (string, error)
 	// RunInput runs a program with stdin and the given output (`ssh` for an own machine).
@@ -82,6 +84,9 @@ func commands() map[string]command {
 		"mode":       {"mode [laptop|cloud]", runMode},
 		"machine":    {"machine [status|start|stop|size [small|medium|large]] [--yes] [--json]", runMachine},
 		"machines":   {"machines [--json]", runMachines},
+		"stop":       {stopUsage, powerCommand(runStop)},
+		"start":      {startUsage, powerCommand(runStart)},
+		"at-home":    {atHomeUsage, runAtHome},
 		"sessions":   {"sessions [--json]", runSessions},
 		"projects":   {"projects [--all] [--json]", runProjects},
 		"hooks":      {"hooks install|uninstall", runHooks},
@@ -192,7 +197,7 @@ func message(err error) string {
 
 func (e *Env) usage(cmds map[string]command) {
 	fmt.Fprintln(e.Stderr, "usage: lunafold <command>")
-	for _, name := range []string{"daemon", "runner", "status", "mode", "machine", "machines", "sessions", "projects", "hooks", "hook", "doctor", "keychain", "agent",
+	for _, name := range []string{"daemon", "runner", "status", "mode", "machine", "machines", "stop", "start", "sessions", "projects", "hooks", "hook", "doctor", "keychain", "agent",
 		"review", "spaces", "bring-back", "claude", "tray", "sync", "devices", "setup", "add", "version"} {
 		fmt.Fprintf(e.Stderr, "  lunafold %s\n", cmds[name].usage)
 	}

@@ -12,9 +12,10 @@ import { joinControl, joinsRoutes } from "./joins.ts";
 import { longSession, streamReply } from "./long.ts";
 import { delayOf, isOffline, setDelay, setOffline } from "./net.ts";
 import { MOMENTS, setPicture, type Moment } from "./picture.ts";
+import { setPower } from "./power.ts";
 import { projectsRoutes, setProjects } from "./projects.ts";
 import { pushRoutes } from "./push.ts";
-import { emitEvent, forgetSession, sessionChanged, sessionsRoutes, setFolderCommands, setLateRecords } from "./sessions.ts";
+import { emitEvent, forgetSession, serverIsBack, sessionChanged, sessionsRoutes, setFolderCommands, setLateRecords } from "./sessions.ts";
 import { failStarts, holdStarts, offerModels, setLateFirst, setStartsAgain } from "./start.ts";
 import { createState, TEST_CREDENTIAL_ID, type Failure, type State } from "./state.ts";
 import { currentStatus, statusRoutes } from "./status.ts";
@@ -261,6 +262,12 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       // Where the hub has its files and what waits for them: `{storage, settings}` as a newer or an older hub says it.
       state.status.storage = (body.storage ?? undefined) as typeof state.status.storage;
       Object.assign(state.status.settings, body.settings ?? {});
+      viewers.statusChanged(currentStatus(state));
+      return reply(null);
+    case "/__mock/power":
+      // A server of the owner's own, and how far its Stop or Start is (mock/power.ts); `null` for a hub that knows nothing of it.
+      setPower(state, body.power as never, (on, s, patch) => sessionChanged(on, viewers, s, patch));
+      serverIsBack(state, viewers);
       viewers.statusChanged(currentStatus(state));
       return reply(null);
     case "/__mock/push":

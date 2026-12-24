@@ -275,6 +275,8 @@ const (
 	WebLastLookMaxBytes       = 204800
 	WebLastLookMaxAgeMs       = 604800000
 	WebLastLookSessionsMax    = 60
+	LeaveSendMaxBytes         = 60000
+	LeaveWaitMs               = 1000
 	WebLastLookWriteAfterMs   = 2000
 	WebRecordsWaitMs          = 30000
 	WebShellFallbackMs        = 300
@@ -460,6 +462,9 @@ const (
 	PowerLockRetryMs        = 5000
 	PowerLeftNamesMax       = 20
 	PowerProgramsMax        = 20
+	PowerProgramsEveryMs    = 60000
+	PowerPlansMax           = 100
+	PowerTellMs             = 2000
 	PowerAdoptRetryMs       = 3600000
 	StartKeyTapMs           = 600000
 	StartKeyRenewMs         = 2592000000
@@ -864,6 +869,8 @@ var Defaults = map[string]any{
 	"webLastLookMaxBytes":       int64(WebLastLookMaxBytes),
 	"webLastLookMaxAgeMs":       int64(WebLastLookMaxAgeMs),
 	"webLastLookSessionsMax":    int64(WebLastLookSessionsMax),
+	"leaveSendMaxBytes":         int64(LeaveSendMaxBytes),
+	"leaveWaitMs":               int64(LeaveWaitMs),
 	"webLastLookWriteAfterMs":   int64(WebLastLookWriteAfterMs),
 	"webRecordsWaitMs":          int64(WebRecordsWaitMs),
 	"webShellFallbackMs":        int64(WebShellFallbackMs),
@@ -1035,6 +1042,9 @@ var Defaults = map[string]any{
 	"powerLockRetryMs":        int64(PowerLockRetryMs),
 	"powerLeftNamesMax":       int64(PowerLeftNamesMax),
 	"powerProgramsMax":        int64(PowerProgramsMax),
+	"powerProgramsEveryMs":    int64(PowerProgramsEveryMs),
+	"powerPlansMax":           int64(PowerPlansMax),
+	"powerTellMs":             int64(PowerTellMs),
 	"powerAdoptRetryMs":       int64(PowerAdoptRetryMs),
 	"startKeyTapMs":           int64(StartKeyTapMs),
 	"startKeyRenewMs":         int64(StartKeyRenewMs),

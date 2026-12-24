@@ -27,9 +27,11 @@ export interface Install {
   docker: boolean;
   /** Where sudo asks for a password: the agent whose sign-in opens in the same call, since sudo knows only its terminal. */
   signIn?: string;
+  /** This computer is on the server's own network (machine.md §6.9). */
+  atHome: boolean;
 }
-const options = ({ image, docker, signIn }: Install): string =>
-  `--image ${quoted(image)} --env-stdin --report${docker ? " --install-docker" : ""}${signIn === undefined ? "" : ` --sign-in ${quoted(signIn)}`}`;
+const options = ({ image, docker, atHome, signIn }: Install): string =>
+  `--image ${quoted(image)} --env-stdin --report${docker ? " --install-docker" : ""}${atHome ? " --at-home" : ""}${signIn === undefined ? "" : ` --sign-in ${quoted(signIn)}`}`;
 /** `printf` is a part of the shell, so the settings stand in no list of processes. */
 const print = ({ settings }: Install): string => `printf '%s\\n' ${settings.map(quoted).join(" ")}`;
 
@@ -83,6 +85,9 @@ const KEYS = {
   who: /^(connecting|asks|connected|refused|expired)?$/,
   device: TEXT,
   busy: /^(yes|no)?$/,
+  home_ip: ADDRESS,
+  home_gateway: ADDRESS,
+  at_home: /^(yes|no)?$/,
   notes: TEXT,
   outcome: TEXT,
   end: /^1$/,

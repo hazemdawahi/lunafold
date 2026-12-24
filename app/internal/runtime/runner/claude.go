@@ -54,6 +54,8 @@ type claudeVersions struct {
 	log           *slog.Logger
 	// skip is set while LUNAFOLD_ACP_AGENT_COMMAND replaces the agent (machine.md §1.4).
 	skip bool
+	// rests: the server is being stopped, and no install begins until that is taken back; nil: never.
+	rests func() bool
 
 	mu       sync.Mutex
 	exe      string // the agents' claude, "" until Prepare found one

@@ -36,6 +36,7 @@ import {
   type Route,
 } from "./http.ts";
 import { endYes, giveYes, standingYes } from "./owner-yes.ts";
+import { forgetServer } from "./power/host.ts";
 import { removeDevice } from "./routes-misc.ts";
 import { endOrders } from "./sessions/device.ts";
 
@@ -266,8 +267,9 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
     }
     endYes(app, at);
   });
-  app.startKeys.removeAll(at);
   app.hub.closeAll(4401, "unauthorized");
+  for (const d of app.devices.active()) if (d.kind === "machine") forgetServer(app, d.deviceId, at);
+  app.startKeys.removeAll(at);
   const device = app.devices.get(laptop!.deviceId)!;
   // The computer that recovers may have joined before. It is not that device any more, as when it joins again (§4.7).
   for (const d of app.devices.active()) if (d.kind === "laptop" && d.deviceId !== device.deviceId && d.name === device.name) removeDevice(app, d, at);

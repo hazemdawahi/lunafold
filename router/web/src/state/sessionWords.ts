@@ -1,6 +1,7 @@
 import type { SessionSummary } from "../contract.ts";
 import { machineOf, waitsFor, type Machine } from "./machines.ts";
-import { continueOn, movingTo, startingOn } from "./moves.ts";
+import { continueOn, movingTo, startingOn, startsFor } from "./moves.ts";
+import { startHelp } from "./powerState.ts";
 import { canRetry, movesAtTurnEnd, needsOwner, pauseNeedsOwner } from "./sessions.ts";
 import { activeWords, beginWords, errorWords, movingWords, pausedWords, SESSION_CHIP, WAIT, type ChipWords } from "./words.ts";
 
@@ -64,8 +65,10 @@ export function sessionWords(s: SessionSummary, machines: readonly Machine[], no
     return { ...words, line: movingWords(movingTo(s, machines)?.name ?? null, waiting), button: waiting ? { does: "move_now", label: "Move now" } : null };
   }
   if (s.state === "paused") {
-    const { line, help } = pausedWords(s.pausedReason, waitsFor(s, machines), s.agent);
+    const at = waitsFor(s, machines);
+    const { line, help } = pausedWords(s.pausedReason, at, s.agent);
     const next = continueOn(s, machines);
+    const power = next && startsFor(next) ? `${next.name} is off and starts first.` : s.pausedReason === "machine_offline" && at?.power ? startHelp(at.power) : null;
     const button: SessionButton | null = next
       ? { does: "continue_on", label: `Continue on ${next.name}`, to: next }
       : canRetry(s)
@@ -73,7 +76,7 @@ export function sessionWords(s: SessionSummary, machines: readonly Machine[], no
         : s.pausedReason === "budget_exceeded"
           ? { does: "change_limit", label: "Change the limit" }
           : null;
-    return { ...words, line, help: help ?? null, button };
+    return { ...words, line, help: help ?? power, button };
   }
   if (s.state === "error") return { ...words, line: errorWords(s.errorReason, on?.name ?? null, s.agent), detail: s.errorMessage ?? null, button: { does: "retry", label: "Retry" } };
   return words;

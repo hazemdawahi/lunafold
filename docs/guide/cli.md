@@ -23,7 +23,7 @@ Most days you need two commands: `lunafold claude` to start Claude, and `lunafol
 | `npx lunafold add user@server` | Adds a server over SSH. Did it stop half way? Run it again, and it goes on |
 | `lunafold machines` | Lists your machines with their CPU, memory, disk, GPU and state |
 | `lunafold machine` | Your server's state, its Claude Code version and today's API cost |
-| `lunafold stop <name>`, `lunafold start <name>` | Powers a server off, and starts it again |
+| `lunafold stop <name>`, `lunafold start <name>` | Saves everything and powers a server off, or starts it again. A computer may ask you once if that's your server |
 | `lunafold ssh <name>` | Opens a terminal on a machine, in your project's folder |
 | `lunafold ports` | Lists a server's listening ports. `lunafold ports open 3000` opens one at `localhost:3000` |
 | `lunafold agent login claude --on user@host` | Signs Claude in on your server with your Claude plan, for the first time or again. You finish it on Claude's page |

@@ -70,7 +70,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(seen?.path.startsWith(`${TMP}/lunafold-secrets-`)).toBe(true);
     expect(w.fs.files.has(seen?.path ?? "")).toBe(false);
     expect([...w.fs.dirs.keys(), ...w.fs.files.keys()].some((p) => p.startsWith(`${TMP}/lunafold-`))).toBe(false);
-    expect(Object.keys(seen?.content ?? {}).sort()).toEqual(["FLY_API_TOKEN", "LUNAFOLD_BOOTSTRAP_SHA256"]);
+    expect(Object.keys(seen?.content ?? {}).sort()).toEqual(["FLY_API_TOKEN", "LUNAFOLD_BOOTSTRAP_SHA256", "LUNAFOLD_START_KEY_SECRET"]);
     expect(worker.secrets.FLY_API_TOKEN).toBe(app.deployTokens[0]?.token);
     expect(app.deployTokens).toEqual([{ token: worker.secrets.FLY_API_TOKEN, expiryHours: 8760 }]);
 

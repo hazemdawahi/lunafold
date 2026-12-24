@@ -17,6 +17,7 @@ import { errorBodyOf } from "../lib/http.ts";
 import type { Env } from "../env.ts";
 import type { Db } from "./db.ts";
 import type { StoredDevice } from "./devices.ts";
+import type { Orders } from "./power/orders.ts";
 
 type StoredState = "stopped" | "starting" | "ready" | "draining" | "stopping" | "failed";
 
@@ -43,6 +44,8 @@ interface MachineRec {
 export interface MachineHost {
   readonly env: Env;
   readonly db: Db;
+  /** The stop and the start of an own machine (power.md §10). */
+  readonly orders: Orders;
   provider(): MachineProvider | null;
   settings(): Settings;
   updateMachineSize(size: SizeId): void;
@@ -194,9 +197,12 @@ export class Machine {
     const configured = this.configured();
     const sizes = r.status?.size ?? null;
     const state = this.state(at);
+    const own = this.kind === "own" && device !== null ? device.deviceId : null;
+    const older = own === null ? { alwaysOn: this.kind === "own" } : this.host.orders.older(own);
+    const power = own === null ? null : this.host.orders.view(own);
     return {
       provider: this.kind,
-      state,
+      state: older.state ?? state,
       size: sizes,
       region: r.status?.region ?? this.host.env.FLY_REGION ?? null,
       deviceId: device?.deviceId ?? null,
@@ -205,9 +211,10 @@ export class Machine {
       startedAt: configured && this.kind !== "own" ? r.startedAt : null,
       lastError: r.lastError,
       retry: r.state === "starting" && r.retryAt !== null ? { attempt: r.attempt, nextAt: r.retryAt } : null,
-      alwaysOn: this.kind === "own",
+      alwaysOn: older.alwaysOn,
       usageToday: this.usage(at),
       ...(state === "starting" && this.settingUp(at) && this.host.runnerSeen(at) ? { settingUp: true as const } : {}),
+      ...(power !== null && { power }),
     };
   }
 

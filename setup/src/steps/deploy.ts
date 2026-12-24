@@ -9,6 +9,7 @@ import { ApiError, SetupError } from "../errors.ts";
 import { bucketOf } from "../io/cloudflare-api.ts";
 import type { WranglerDeployResult } from "../io/types.ts";
 import { backoffMs, withRetry } from "../lib/retry.ts";
+import { startKeySecret } from "../lib/start-key-secret.ts";
 import { TEMP_PREFIXES, withSecretsFile, withTempDir } from "../lib/temp.ts";
 import { newBootstrapToken, sha256Hex } from "../lib/tokens.ts";
 import { buildWranglerConfig, configSha256, WORKER_ASSETS_DIR, WORKER_MAIN, type WorkerMachine } from "../lib/wrangler-config.ts";
@@ -124,6 +125,7 @@ export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
   }
   router.madeOn = there?.vars.LUNAFOLD_MADE_ON || router.madeOn || need(state.deviceName, "device name");
   const config = await workerConfig(ctx, there?.vars.LUNAFOLD_WORKSPACE || undefined);
+  Object.assign(secrets, startKeySecret(exists ? there : "none", io.random.bytes));
 
   const upload = (upgrade: boolean) => (): Promise<WranglerDeployResult> =>
     withTempDir(io.fs, io.sys.tmpdir, TEMP_PREFIXES.deploy, async (dir) => {

@@ -1,6 +1,8 @@
 # Lunafold on your own Linux machine (contracts/machine.md §6). deploy/install.sh writes a copy of this file with the
 # image filled in, next to machine.env (mode 0600: router URL, enrollment code or machine token, an API key if Claude
 # uses one there).
+# On a server that Lunafold may stop and start it adds the folder where it asks the server for that (§6.9), below the
+# volumes, and what the server's other pieces need, below ulimits.
 # By hand, from the directory that holds machine.env:
 #   LUNAFOLD_IMAGE=ghcr.io/hazemdawahi/lunafold-machine:<version>@sha256:<digest> docker compose up -d
 # Anyone in this host's docker group can read the container's environment (docker inspect) and its volumes, which hold

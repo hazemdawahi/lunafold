@@ -262,7 +262,7 @@ func (d *Daemon) doctor(ctx context.Context) []contract.DoctorCheck {
 	sctx, cancel := context.WithTimeout(ctx, doctorStepTimeout)
 	defer cancel()
 	in.ServerKeys, _ = d.values.Computer.Doubtful(sctx) // without an answer the check of the router says why
-	return Doctor(ctx, in)
+	return append(Doctor(ctx, in), d.servers.checks(ctx)...)
 }
 
 func (d *Daemon) clockNow() time.Time {

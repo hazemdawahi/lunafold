@@ -1,5 +1,5 @@
 // Devices, enrollment, machine, settings, mode, status and health (files-api.md §12–§14).
-import { DEFAULTS, type EnrollRequest, type SettingsPatch } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type EnrollRequest, type MachineStatus, type SettingsPatch } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { DAY_MS } from "../lib/clock.ts";
 import { newServerRequest } from "./adds.ts";
@@ -7,6 +7,9 @@ import { DEVICE_NAME, bodyOf, forbid, invalid, isAdmin, isDevice, isWeb, notFoun
 import type { App } from "./app.ts";
 import type { StoredDevice } from "./devices.ts";
 import { asksFirst, modeAllowed, yesCovers } from "./owner-yes.ts";
+import { forgetServer, machineStatusOf, ownServers, sendPlans } from "./power/host.ts";
+import { startServer, stopServer } from "./power/routes.ts";
+import { withoutWords } from "./power/view.ts";
 import { currentSession, endCodesOf, findCode, mintEnrollmentCode } from "./routes-auth.ts";
 import { onDeviceRevoked } from "./sessions/device.ts";
 import { parseSettingsPatch } from "./settings.ts";
@@ -45,6 +48,7 @@ function renameDevice(req: Req) {
   if (name !== undefined) {
     d.name = name;
     req.app.devices.save(d);
+    if (d.kind === "machine") sendPlans(req.app);
     req.app.statusChanged();
   }
   return reply(200, req.app.deviceView(d));
@@ -70,8 +74,9 @@ export function removeDevice(app: App, d: StoredDevice, at: number): void {
     app.hub.clearOutbox(d.deviceId);
     onDeviceRevoked(app.sessions, d, at);
     app.files.dropPrincipalState("device", d.deviceId);
-    app.startKeys.remove(d.deviceId, at);
+    forgetServer(app, d.deviceId, at);
     app.warnings.clear("duplicate_instance", duplicateKey(d.deviceId));
+    sendPlans(app);
     app.warnings.security("device_revoked", { deviceId: d.deviceId }, at);
     app.sessions.evaluateAll(at);
     app.statusChanged();
@@ -135,8 +140,8 @@ function enroll(req: Req) {
     if (device === null) device = app.devices.create("machine", copyOf === null ? name : app.devices.freeName(name), at, info);
     else {
       // The machine may be another server now: its old start key would start and stop the old one, and the add that it
-      // came with would give the old one its token back.
-      app.startKeys.remove(device.deviceId, at);
+      // came with would give the old one its token back. Before its report goes: that names the key's server.
+      forgetServer(app, device.deviceId, at);
       app.adds.endCodesOf(device.deviceId, at);
       // The computer that had it may still run a reply: a `bootId` that is no one's makes its sessions wait for that,
       // also when it never named its system (as in a recovery, modes.md §2). What it said it is made of is not true of
@@ -148,6 +153,7 @@ function enroll(req: Req) {
       app.hub.closeDevice(device.deviceId, 4401, "unauthorized");
     }
     const token = app.adds.newToken(device.deviceId, at);
+    sendPlans(app);
     app.warnings.security("machine_enrolled", { deviceId: device.deviceId, ...(copyOf === null ? {} : { copyOf }) }, at);
     app.statusChanged();
     return reply(201, { deploymentId: dep.deploymentId, device: app.deviceView(device), token });
@@ -183,8 +189,13 @@ function dismissAdd(req: Req) {
 
 // -- machine (files-api.md §13) ------------------------------------------------------------------------
 
+/** power.md §14: a machine's own token reads the state, not what a provider said of the owner's account. */
+function seenBy(req: Req, m: MachineStatus): MachineStatus {
+  return isDevice(req.principal) && req.principal.deviceKind === "machine" && m.power !== undefined ? { ...m, power: withoutWords(m.power) } : m;
+}
+
 function machineStatus(req: Req) {
-  return reply(200, req.app.machine.view(req.at));
+  return reply(200, seenBy(req, req.app.machine.view(req.at)));
 }
 
 async function machineSizes(req: Req) {
@@ -192,6 +203,8 @@ async function machineSizes(req: Req) {
 }
 
 function machineStart(req: Req) {
+  const own = ownServers(req.app)[0];
+  if (own !== undefined) return startServer(req.app.orders, machineStatusOf, req, own.deviceId);
   const out = req.app.machine.start(req.at);
   req.app.statusChanged();
   return reply(202, out);
@@ -199,6 +212,8 @@ function machineStart(req: Req) {
 
 function machineStop(req: Req) {
   const force = optBool(bodyOf(req), "force") === true;
+  const own = ownServers(req.app)[0];
+  if (own !== undefined) return stopServer(req.app.orders, machineStatusOf, req, own.deviceId, force ? { now: true, endPrograms: true } : {});
   const out = req.app.machine.stop(req.at, force);
   req.app.sessions.markAll(); // what needs the machine waits for it from now on (modes.md §8)
   req.app.statusChanged();
@@ -281,7 +296,8 @@ function putMode(req: Req) {
 }
 
 function status(req: Req) {
-  return reply(200, req.app.status(req.at));
+  const all = req.app.status(req.at);
+  return reply(200, { ...all, machine: seenBy(req, all.machine) });
 }
 
 function health(req: Req) {

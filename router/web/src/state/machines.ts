@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { DeploymentStatus, Device, MachineState, MachineStatus, Presence, SessionRequest, SessionSummary } from "../contract.ts";
+import type { DeploymentStatus, Device, MachinePower, MachinePowerState, MachineState, MachineStatus, Presence, SessionRequest, SessionSummary } from "../contract.ts";
 import { app } from "./app.ts";
 import { factOf } from "./machineFacts.ts";
 import { movesAtTurnEnd, type SessionMap } from "./sessions.ts";
@@ -24,6 +24,8 @@ export interface Machine {
   /** The first one proposed for a new session, before any session says where the last one ran. */
   startsNew: boolean;
   can: { start: boolean; stop: boolean };
+  /** The Stop and Start of a server of the owner's own (state/serverPower.ts); null where the hub or the server is older. */
+  power: MachinePower | null;
   /** How many sessions work here right now. */
   sessions: number;
   device: Device | null;
@@ -35,14 +37,17 @@ export const SERVER_ID = "server";
 
 const PRESENCE: Record<Presence, MachineStateName> = { online: "online", sleeping: "asleep", offline: "offline" };
 
-const POWER: Record<MachineState, MachineStateName> = {
+/** Also for a server whose `power` the hub knows; while that is on, its connection says the rest. */
+const POWER: Record<MachineState, MachineStateName> & Partial<Record<MachinePowerState, MachineStateName>> = {
   not_configured: "not_set_up",
   stopped: "off",
+  off: "off",
   starting: "starting",
   ready: "online",
   draining: "stopping",
   stopping: "stopping",
   failed: "failed",
+  not_started: "failed",
   offline: "offline",
 };
 
@@ -76,15 +81,17 @@ export function machinesOf(status: Pick<DeploymentStatus, "devices" | "machine" 
   const servers: Machine[] = [];
   const own = devices.find((d) => d.kind === "machine" && d.deviceId === machine.deviceId) ?? null;
   if (hasServer(machine)) {
+    const power = (own && machine.power) ?? null;
     servers.push({
       id: own?.deviceId ?? SERVER_ID,
       kind: "server",
       name: own?.name ?? "Your server",
       fact: factOf(own),
-      state: POWER[machine.state] ?? "offline",
+      state: (power && POWER[power.state]) ?? POWER[machine.state] ?? "offline",
       since: own?.lastSeenAt ?? null,
       startsNew: false,
-      can: powerOf(machine),
+      can: power?.can ?? powerOf(machine),
+      power,
       sessions: 0,
       device: own,
       server: machine,
@@ -99,6 +106,7 @@ export function machinesOf(status: Pick<DeploymentStatus, "devices" | "machine" 
     since: d.lastSeenAt,
     startsNew: false,
     can: NOTHING,
+    power: null,
     sessions: 0,
     device: d,
     server: null,

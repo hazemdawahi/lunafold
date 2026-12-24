@@ -271,6 +271,7 @@ export function dryRunIo(real: Io): Io {
       hooksInstall: async () => would("run `lunafold hooks install`"),
       hooksUninstall: async () => would("run `lunafold hooks uninstall`"),
       machineStatus: async () => (would("run `lunafold machine status --json`"), dryRunMachine),
+      atHome: async () => false,
       agentLogin: async (_bin, host, ifNeeded) => (would(`run \`lunafold agent login claude --on ${host}${ifNeeded ? " --if-needed" : ""}\``), true),
       valuesTrust: async (_bin, host) => (would(`run \`lunafold values trust --ssh ${host}\``), true),
     },
@@ -279,7 +280,7 @@ export function dryRunIo(real: Io): Io {
       bootout: async (l) => would(`launchctl bootout ${l}`),
       bootstrap: async (p) => would(`launchctl bootstrap ${p}`),
     },
-    ssh: { runScript: async (h, s) => (would(`run the install script on ${h} over SSH (${s.split("\n").length} lines on stdin)`), { code: 0, stdout: "", stderr: "" }) },
+    ssh: { look: async () => "", runScript: async (h, s) => (would(`run the install script on ${h} over SSH (${s.split("\n").length} lines on stdin)`), { code: 0, stdout: "", stderr: "" }) },
     gh: { available: async () => false, authenticated: async () => false, attestationVerify: async () => ({ ok: true, output: "" }) },
     npm: {
       which: () => real.npm.which(),

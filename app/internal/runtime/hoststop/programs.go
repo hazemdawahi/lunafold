@@ -28,6 +28,13 @@ type process struct {
 	ticks           int64 // its start, in hundredths of a second since the boot
 }
 
+// Programs are what an agent on this server started to go on by itself. It takes some milliseconds, and finds nothing on
+// a computer without /proc. replies has the begin of each reply that runs, by the process of its agent: what the agent
+// began in it belongs to the reply.
+func Programs(replies map[int]time.Time) []contract.PowerProgram {
+	return programs(procRoot(), os.Getpid(), replies)
+}
+
 // programs lists what runs as the agents' user and goes on by itself (power.md §11.5), the one that runs longest first, at
 // most powerProgramsMax. proc is /proc. The agents of the sessions are children of this process, self. replies has the
 // begin of each reply that runs, by the process of its agent. No file with arguments is read: they can hold a key.

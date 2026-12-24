@@ -1,6 +1,5 @@
 // The start key of a machine's server at AWS or Azure (power.md §8.2 to §8.5): sealed in the DO, checked every day, able
-// to start and stop that one server. Not switched on: setup makes no LUNAFOLD_START_KEY_SECRET yet, so no router takes
-// a key, and nothing calls `run`.
+// to start and stop that one server.
 import {
   DEFAULTS,
   type DeviceId,
@@ -15,7 +14,7 @@ import {
 import { FilesError } from "../../../../contracts/ts/src/files-service.ts";
 import { now } from "../../lib/clock.ts";
 import type { App } from "../app.ts";
-import { int, invalid, notFound, str } from "../http.ts";
+import { int, invalid, notFound, optStr, str } from "../http.ts";
 import { awsCheck, awsRun, type AwsKey } from "./aws.ts";
 import { azureCheck, azureRun, type AzureKey } from "./azure.ts";
 import type { Outcome } from "./cloud.ts";
@@ -35,6 +34,8 @@ interface StoredKey {
   doubt?: true;
   /** The last failed check. */
   error?: PowerError;
+  /** Of the KeyOrder that brought it (power.md §8.6). */
+  orderId?: string;
 }
 
 /** The last start or stop sent for a machine; `until` is Infinity while it is on its way. */
@@ -102,7 +103,7 @@ function settle(k: StoredKey, found: PowerError, at: number): void {
     // Until then a new key may still need its time at the provider.
     else if (at >= k.addedAt + DEFAULTS.startKeySettleMs) k.doubt = true;
   }
-  k.nextAt = at + (k.state === "checking" || k.doubt === true ? DEFAULTS.startKeyRetryMs : DEFAULTS.startKeyCheckMs);
+  k.nextAt = at + (k.state === "checking" || (k.state === "ready" && k.error !== undefined) ? DEFAULTS.startKeyRetryMs : DEFAULTS.startKeyCheckMs);
 }
 
 /** Why the key does not carry out an order for the server of `plan` (power.md §8.3); null when it does. */
@@ -156,6 +157,11 @@ export class StartKeys {
     return s !== undefined && /^[A-Za-z0-9_-]{43}$/.test(s) ? s : null;
   }
 
+  /** This router can keep a start key. */
+  usable(): boolean {
+    return this.workerSecret() !== null;
+  }
+
   /** The whole key, or why the router has none. */
   private async open(deviceId: DeviceId, k: StoredKey): Promise<StartKeyRequest | PowerError> {
     if (k.sealed === undefined) return k.error ?? LOST;
@@ -173,10 +179,11 @@ export class StartKeys {
   view(deviceId: DeviceId): StartKeyStatus {
     const k = this.load(deviceId);
     if (k === null) return { state: "none" };
-    const { target, state, addedAt, checkedAt, error } = k;
+    const { target, state, addedAt, checkedAt, error, orderId } = k;
     const status: StartKeyStatus = { state, provider: target.provider, id: target.id, addedAt, checkedAt };
     if (target.provider === "azure") status.endsAt = target.endsAt;
     if (error !== undefined) status.error = error;
+    if (orderId !== undefined) status.orderId = orderId;
     return status;
   }
 
@@ -189,6 +196,7 @@ export class StartKeys {
     const workerSecret = this.workerSecret();
     if (workerSecret === null) throw new FilesError("start_key_unavailable", "this router cannot keep a start key: LUNAFOLD_START_KEY_SECRET is not set");
     const key = parseKey(body);
+    const orderId = optStr(body, "orderId", { pattern: /^pwr_[0-7][0-9a-hjkmnp-tv-z]{25}$/ });
     const change = this.changed(deviceId);
     const found = await check(key, deviceId);
     if (unfit(found)) throw new FilesError("start_key_refused", "the start key may do more than start and stop its server, or there is no such server", { ...found });
@@ -199,7 +207,7 @@ export class StartKeys {
     if (!stillValid()) throw new FilesError("unauthorized", "this credential was revoked meanwhile", { reason: "revoked" });
     if (this.changes.get(deviceId) !== change) throw new FilesError("invalid_state", "the start key was removed or replaced meanwhile", { state: "start_key_changed" });
     const done = now();
-    const k: StoredKey = { target, sealed, state: "checking", addedAt: at, checkedAt: done, nextAt: done, error: found };
+    const k: StoredKey = { target, sealed, state: "checking", addedAt: at, checkedAt: done, nextAt: done, error: found, ...(orderId !== undefined && { orderId }) };
     settle(k, found, done);
     this.save(deviceId, k, done);
     this.app.warnings.security("start_key_added", { deviceId }, done);
@@ -275,12 +283,20 @@ export class StartKeys {
     return order.result;
   }
 
+  /** The provider refused `k`: its next check is now, and not tomorrow (power.md §8.4). */
+  private refused(deviceId: DeviceId, k: StoredKey | null): void {
+    const current = this.load(deviceId);
+    if (current?.state !== "ready" || current.doubt === true || current.sealed !== k?.sealed) return;
+    this.app.db.setMeta(PREFIX + deviceId, { ...current, nextAt: Math.min(current.nextAt, now()) });
+  }
+
   private async send(deviceId: DeviceId, action: PowerAction): Promise<PowerResult> {
     const k = this.load(deviceId);
     const key: StartKeyRequest | PowerError = k === null ? { class: "no_way", message: "This server has no start key." } : await this.open(deviceId, k);
     let out: Outcome;
     if ("class" in key) out = { ...key, state: "unknown" };
     else out = key.provider === "aws" ? await awsRun(key, action) : await azureRun(key, deviceId, action);
+    if (out.class === "not_signed_in" || out.class === "not_allowed") this.refused(deviceId, k);
     return { machineId: deviceId, action, class: out.class, state: out.state, message: out.message, at: now() };
   }
 }

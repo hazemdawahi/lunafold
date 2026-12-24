@@ -40,11 +40,11 @@ Your phone then asks you to compare one word, so that only your server gets in.
 
 ## Stop and start a server
 
-- **Stop** syncs everything, then powers the server off. Its sessions wait until you start it again or move them.
-- **Start** is one button. One of your computers runs your provider's tool, such as `aws`: stay signed in to it there.
-- **Where?** At AWS, Google Cloud, Azure, Hetzner, DigitalOcean and at home, where a Mac on the same network wakes a
-  server that has a network cable. Elsewhere, stop the server at your provider.
-- **Every computer off?** On AWS or Azure, your phone can start it with a key that can only start and stop it.
+- **Stop** it in the app or with `lunafold stop gpu-box`. A running reply ends first, everything syncs, and sessions wait.
+- **Start** it the same way. A computer that's on does it with your provider's tool, such as `aws`: stay signed in there.
+  At AWS, Google Cloud and Azure, Stop needs that computer too.
+- **Where?** At AWS, Google Cloud, Azure, Hetzner, DigitalOcean, and at home with a network cable and a Mac to wake it.
+- **Every computer off?** On AWS or Azure, your phone can start and stop it with a key that can do nothing else.
 - **Stop when idle** is off by default. It stops a server where nothing has run for a time you choose.
 - **The bill:** AWS, Google Cloud and Azure then bill only its disks and any fixed address. Hetzner and DigitalOcean
   bill until you delete it.

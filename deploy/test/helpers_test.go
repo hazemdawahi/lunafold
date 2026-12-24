@@ -65,7 +65,7 @@ func hostShell(t *testing.T, home, stdin string, scriptOnStdin bool, args ...str
 		argv = []string{"-s"}
 	}
 	cmd := exec.Command("sh", argv...)
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}, dockerEnv()...)
+	cmd.Env = append([]string{"PATH=" + filepath.Join(deployDir, "test/testdata/nosudo") + ":" + os.Getenv("PATH"), "HOME=" + home}, dockerEnv()...)
 	// A new session has no controlling terminal, so the credential prompt cannot block a test.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return execute(t, cmd, stdin)

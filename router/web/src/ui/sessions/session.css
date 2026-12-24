@@ -929,6 +929,21 @@
   opacity: 0.45;
   pointer-events: none;
 }
+/* The server of the session is off: the button says that it starts that first, on one line. */
+.start-button {
+  width: auto;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: var(--type-quiet, 0.90625rem);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.start-button[aria-busy] {
+  opacity: 0.6;
+}
+.foot-end:has(> .start-button) {
+  grid-template-columns: auto;
+}
 .stop-button {
   z-index: 1;
   background: color-mix(in srgb, var(--foreground) 13%, var(--card));

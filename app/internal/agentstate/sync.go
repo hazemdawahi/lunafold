@@ -259,6 +259,23 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 	if s.flushes.Load() > 0 {
 		return nil // it goes first
 	}
+	return s.pass(ctx, false)
+}
+
+// FlushAll is one pass for a server that powers off: it looks at every file, also at those that the last pass saw a
+// moment ago, and brings no other device's sessions here. Without an error the router has all that this device may send.
+// Like the flush of a session it ends the background pass that has the lock, and does not wait until there may be room again.
+func (s *Sync) FlushAll(ctx context.Context) error {
+	if err := s.lockNow(ctx); err != nil {
+		return err
+	}
+	defer s.work.Unlock()
+	s.tryNow()
+	return s.pass(ctx, true)
+}
+
+// pass is RunOnce or FlushAll; the caller holds work.
+func (s *Sync) pass(ctx context.Context, all bool) error {
 	if err := s.ready(); err != nil {
 		return err
 	}
@@ -287,7 +304,7 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 	if err != nil {
 		errs = append(errs, err)
 	}
-	scanFiles := now.Sub(s.lastScan) >= contract.FileSyncDebounceMs*time.Millisecond
+	scanFiles := all || now.Sub(s.lastScan) >= contract.FileSyncDebounceMs*time.Millisecond
 	unsaved := map[string]bool{} // by session listed: what this device wrote there may be stored nowhere yet
 	for _, ls := range locals {
 		if ctx.Err() != nil {
@@ -303,7 +320,7 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 			unsaved[ls.SessionID] = true
 		}
 	}
-	if ctx.Err() == nil {
+	if !all && ctx.Err() == nil {
 		if err := s.materializeRecent(ctx, unsaved); err != nil {
 			errs = append(errs, err)
 		}
@@ -317,7 +334,10 @@ func (s *Sync) RunOnce(ctx context.Context) error {
 	if err := s.save(); err != nil {
 		errs = append(errs, err)
 	}
-	if errors.Is(context.Cause(ctx), errFlush) {
+	switch {
+	case all && ctx.Err() != nil:
+		errs = append(errs, ctxError(ctx)) // it did not get to the end, whatever ended it: nobody may take that for saved
+	case errors.Is(context.Cause(ctx), errFlush):
 		return nil // no failure: the next pass does the rest
 	}
 	return s.fail(errors.Join(errs...))

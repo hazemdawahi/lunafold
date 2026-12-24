@@ -464,6 +464,9 @@ const (
 	// NoPlanWiFi and NoPlanWake: a home server that no packet can start.
 	NoPlanWiFi NoPlan = "wifi"
 	NoPlanWake NoPlan = "wake"
+	// NoPlanNotSeen: a home server without a helper that may power it off, since no laptop of the owner's has seen it on its
+	// own network (power.md §1.3). Only the report of the server says it (hoststop.Facts), never PowerPlanOf.
+	NoPlanNotSeen NoPlan = "not_seen"
 )
 
 // PowerPlanOf makes a machine's plan from its host's facts, or says why there is none (power.md §4).
@@ -757,7 +760,9 @@ type MachinePower struct {
 	Erases   LocalDisks     `json:"erases,omitempty"`
 	Programs []PowerProgram `json:"programs,omitempty"`
 	// Result is why the last order did not end as asked.
-	Result *PowerError   `json:"result,omitzero"`
+	Result *PowerError `json:"result,omitzero"`
+	// MayRun: not started, and the server may run all the same and cost money.
+	MayRun bool          `json:"mayRun,omitempty"`
 	Key    StartKeyState `json:"key"`
 	// KeyOffer: one tap makes the start key now (power.md §8.6).
 	KeyOffer bool        `json:"keyOffer,omitempty"`

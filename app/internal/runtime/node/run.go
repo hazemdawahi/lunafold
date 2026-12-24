@@ -165,6 +165,9 @@ func (n *Node) hello(ctx context.Context) (*contract.DeviceHelloMsg, error) {
 	if n.cfg.SealKey != nil {
 		h.SealKey = n.cfg.SealKey()
 	}
+	n.mu.Lock()
+	n.helloAt = n.clockNow().Round(0)
+	n.mu.Unlock()
 	return h, nil
 }
 
@@ -189,6 +192,8 @@ func (n *Node) onWelcome(ctx context.Context, w contract.DeviceWelcomeMsg) {
 	n.mu.Lock()
 	n.deviceID, n.deployment = w.DeviceID, w.DeploymentID
 	n.settings, n.caps, n.hasSet = w.Settings, w.Caps, true
+	clock := time.UnixMilli(w.ServerTime).Sub(n.helloAt)
+	n.clock = &clock
 	n.mu.Unlock()
 	n.applyOwner(w.DeploymentID, w.Owner)
 	n.Redactor.SetSpaces(n.cfg.Spaces())
@@ -343,6 +348,18 @@ func (n *Node) RestartSync(ctx context.Context, profile contract.PathProfile, mo
 	n.mu.Unlock()
 	n.Engine.SyncStarted()
 	return nil
+}
+
+// Offset is the router's time less this computer's wall clock, from the last welcome; false before the first one. The wall
+// clock is that of before the hello left, so an answer that took long makes the router's time later, never earlier: an
+// order for a server is then too late, and never carried out too late (power.md §10.2).
+func (n *Node) Offset() (time.Duration, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.clock == nil {
+		return 0, false
+	}
+	return *n.clock, true
 }
 
 // DeviceID is the id from the last welcome, else the configured one.

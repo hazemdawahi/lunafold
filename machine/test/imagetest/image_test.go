@@ -235,7 +235,7 @@ getent passwd node >/dev/null && echo "node: present" || echo "node: absent"
 stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/state /data/logs /data/cache /data/claude \
   /data/acp /data/npm-global /opt/lunafold /opt/lunafold/venv /opt/lunafold/empty.npmrc /opt/lunafold/claude-code \
   /opt/lunafold/claude-code/package-lock.json /opt/lunafold/acp /opt/lunafold/acp/package-lock.json /etc/claude-code \
-  /etc/claude-code/managed-settings.json /etc/gitconfig /etc/lunafold /etc/lunafold/gitignore /usr/local/bin/lunafold
+  /etc/claude-code/managed-settings.json /etc/gitconfig /etc/lunafold /etc/lunafold/gitignore /usr/local/bin/lunafold /opt/lunafold/host /opt/lunafold/host/*
 `)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -269,6 +269,9 @@ stat -c 'stat: %n %U %G %a' /home/luna /work /Users /private/tmp /data /data/sta
 		"stat: /etc/lunafold root root 755",
 		"stat: /etc/lunafold/gitignore root root 644",
 		"stat: /usr/local/bin/lunafold root root 755",
+		// What install.sh runs as root on the server itself (machine.md §6.9).
+		"stat: /opt/lunafold/host root root 755",
+		"stat: /opt/lunafold/host/10-power.sh root root 644",
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if !reflect.DeepEqual(lines, want) {

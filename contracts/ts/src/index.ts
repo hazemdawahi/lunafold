@@ -529,6 +529,9 @@ export const DEFAULTS = {
   powerLockRetryMs: 5000,
   powerLeftNamesMax: 20,
   powerProgramsMax: 20,
+  powerProgramsEveryMs: 60000,
+  powerPlansMax: 100,
+  powerTellMs: 2000,
   powerAdoptRetryMs: 3600000,
   startKeyTapMs: 600000,
   startKeyRenewMs: 2592000000,
@@ -549,6 +552,8 @@ export const DEFAULTS = {
   webLastLookMaxBytes: 204800,
   webLastLookMaxAgeMs: 604800000,
   webLastLookSessionsMax: 60,
+  leaveSendMaxBytes: 60000,
+  leaveWaitMs: 1000,
   webLastLookWriteAfterMs: 2000,
   webRecordsWaitMs: 30000,
   webShellFallbackMs: 300,
@@ -726,6 +731,7 @@ export const ERROR_CODES = {
   machine_not_configured: { status: 409, retryable: false },
   machine_always_on: { status: 409, retryable: false },
   machine_busy: { status: 409, retryable: true },
+  would_erase: { status: 409, retryable: false },
   machine_lease_conflict: { status: 409, retryable: true },
   feed_expired: { status: 410, retryable: false },
   events_purged: { status: 410, retryable: false },
@@ -2013,6 +2019,7 @@ export interface FolderSize {
 // ---------------------------------------------------------------------------------------------
 
 import type { JobElsewhere, JobRef } from "./jobs.ts";
+import type { KeyOrder, KeyOrderResult, MachinePower, NoPlan, OffOrder, OffState, PowerAdopted, PowerOrder, PowerOrderResult, PowerReport, PowerServer } from "./power.ts";
 export * from "./jobs.ts";
 
 // ---------------------------------------------------------------------------------------------
@@ -2082,9 +2089,10 @@ export type TurnEndReason =
   | "unknown";
 /**
  * `agent_mode`: the device applies `session.set_mode` (D-143); the router asks no other device. `owner_yes`: it checks the
- * owner's yes itself (auth.md §4.5); the router gives a mode of OWNER_YES_MODES to no other device (D-379).
+ * owner's yes itself (auth.md §4.5); the router gives a mode of OWNER_YES_MODES to no other device (D-379). `power`: it
+ * knows the messages of a stop and a start (power.md §10); the router sends them to no other device.
  */
-export type Capability = "acp" | "tui_hooks" | "wrapper" | "prompt_injection" | "sleep_events" | "agent_mode" | "owner_yes";
+export type Capability = "acp" | "tui_hooks" | "wrapper" | "prompt_injection" | "sleep_events" | "agent_mode" | "owner_yes" | "power";
 /** `hello.setup` of a machine: `running` until the runner's start-up set-up has ended (machine.md §1.5, D-133). */
 export type SetupState = "running" | "done";
 /** `sessions`, `status` or `files:<namespace>`. */
@@ -2357,6 +2365,10 @@ export interface DeviceRuntimeStatus {
   jobs?: JobRef[];
   warnings: Warning[];
   hardware?: Hardware;
+  /** Of a server (power.md §10.1). */
+  power?: PowerReport;
+  /** Of a laptop: the servers that it has adopted, all of them. */
+  powers?: PowerAdopted[];
 }
 export interface PathProfile {
   home: AbsPath;
@@ -2577,6 +2589,14 @@ export type GuardResolvedMsg = Acked<"guard.resolved"> & {
 export type LockChangedMsg = Unacked<"lock.changed"> & { namespace: NamespaceId; path: RelPathOrRoot; lock: Lock | null };
 /** Something about environment values changed for this device: ask again (values.md §4.3). */
 export type ValuesChangedMsg = Unacked<"values.changed">;
+/** `removed`: machines in this laptop's `powers` that the owner removed (power.md §13). */
+export type MachinePlansMsg = Unacked<"machine.plans"> & { servers: PowerServer[]; removed?: DeviceId[] };
+export type MachinePowerMsg = Acked<"machine.power"> & { order: PowerOrder };
+export type MachinePowerResultMsg = Acked<"machine.power_result"> & { result: PowerOrderResult };
+export type MachineKeyMsg = Acked<"machine.key"> & { order: KeyOrder };
+export type MachineKeyResultMsg = Acked<"machine.key_result"> & { result: KeyOrderResult };
+export type DevicePoweroffMsg = Acked<"device.poweroff"> & { order: OffOrder };
+export type DevicePoweroffStateMsg = Acked<"device.poweroff_state"> & { state: OffState };
 
 export type ViewerHelloMsg = Acked<"hello"> & { appVersion: Semver; topics?: Topic[] };
 export type ViewerWelcomeMsg = Unacked<"welcome"> & {
@@ -2706,6 +2726,13 @@ export const MESSAGE_TYPES = {
   GuardResolvedMsg: "guard.resolved",
   LockChangedMsg: "lock.changed",
   ValuesChangedMsg: "values.changed",
+  MachinePlansMsg: "machine.plans",
+  MachinePowerMsg: "machine.power",
+  MachinePowerResultMsg: "machine.power_result",
+  MachineKeyMsg: "machine.key",
+  MachineKeyResultMsg: "machine.key_result",
+  DevicePoweroffMsg: "device.poweroff",
+  DevicePoweroffStateMsg: "device.poweroff_state",
   ViewerHelloMsg: "hello",
   ViewerWelcomeMsg: "welcome",
   SubscribeMsg: "subscribe",
@@ -2743,7 +2770,10 @@ export type DeviceToRouterMsg =
   | SessionEventsMsg
   | SessionEphemeralMsg
   | SessionCreateFailedMsg
-  | SessionTrustNeededMsg;
+  | SessionTrustNeededMsg
+  | MachinePowerResultMsg
+  | MachineKeyResultMsg
+  | DevicePoweroffStateMsg;
 /** Router → device frames on `/v1/ws/device`. */
 export type RouterToDeviceMsg =
   | PongMsg
@@ -2767,7 +2797,11 @@ export type RouterToDeviceMsg =
   | DeviceDrainMsg
   | GuardResolvedMsg
   | LockChangedMsg
-  | ValuesChangedMsg;
+  | ValuesChangedMsg
+  | MachinePlansMsg
+  | MachinePowerMsg
+  | MachineKeyMsg
+  | DevicePoweroffMsg;
 /** Viewer → router frames on `/v1/ws/view`. */
 export type ViewerToRouterMsg = PingMsg | ViewerHelloMsg | SubscribeMsg | UnsubscribeMsg | SessionSubscribeMsg | SessionUnsubscribeMsg | ViewerScreenMsg;
 /** Router → viewer frames on `/v1/ws/view`. */
@@ -3365,7 +3399,14 @@ export interface AddHubAnswer {
   /** `DeploymentStatus.connects` as it came. */
   connects: string[];
   /** The server that the hub has; absent when it has none. `signedIn`: the agents of which the hub knows that they are signed in there. */
-  server?: { deviceId: DeviceId; name: DeviceName; state: MachineState; signedIn?: AgentKind[] };
+  server?: {
+    deviceId: DeviceId;
+    name: DeviceName;
+    state: MachineState;
+    signedIn?: AgentKind[];
+    /** Why it has no Stop (power.md §4); absent for one that has, and before its first report. */
+    noPlan?: NoPlan;
+  };
 }
 /** What `lunafold add --hub` and `--code` answer when they cannot (machine.md §6.7); it never crosses the network. */
 export interface AddFailure {
@@ -3397,6 +3438,8 @@ export interface MachineStatus {
   usageToday?: MachineUsage;
   /** There only while the state is `starting` because the connected runner is still setting up (modes.md §8). */
   settingUp?: true;
+  /** An own machine's Stop and Start (power.md §14); absent before its first report. */
+  power?: MachinePower;
 }
 /** UTC-day usage counted against `machineDailyRunMaxS` and `apiSpendDailyMaxUsd` (modes.md §11). */
 export interface MachineUsage {

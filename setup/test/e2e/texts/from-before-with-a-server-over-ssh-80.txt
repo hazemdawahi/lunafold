@@ -48,4 +48,6 @@
       then stop and remove the container:
         docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down
         (installed without compose: docker stop -t 30 lunafold-machine && docker rm lunafold-machine)
-      then delete its data and settings: docker volume rm -f lunafold-data lunafold-home lunafold-users && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml; rm -rf ~/.lunafold/install.*
+      then take back what Lunafold set up on the server itself, such as its stop from the app:
+        sudo sh -c 'cd /var/lib/lunafold/lunafold-machine 2>/dev/null || exit 0; left=0; for p in $(ls -r pieces/[0-9][0-9]-*.sh 2>/dev/null); do sh "$p" remove --name lunafold-machine </dev/null || left=1; done; cd /; [ $left = 1 ] || rm -rf /var/lib/lunafold/lunafold-machine'
+      then delete its data and settings: docker volume rm -f lunafold-data lunafold-home lunafold-users && rm -f ~/.lunafold/machine.env ~/.lunafold/compose.yaml ~/.lunafold/host.lines; rm -rf ~/.lunafold/install.*

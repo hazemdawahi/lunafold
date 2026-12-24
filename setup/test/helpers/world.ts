@@ -206,6 +206,11 @@ export class World {
   launchdBootstraps = 0;
   sshScripts: { host: string; script: string }[] = [];
   sshExit = 0;
+  sshLooks: { host: string; script: string }[] = [];
+  /** What the server's look prints; "": ssh would have to ask something. */
+  lookThere = "";
+  /** The networks that `lunafold at-home` knows for sure, as `ip gateway`. */
+  atHome = new Set<string>();
   /** Called when setup connects to the server, before the script runs. */
   onSsh: () => void = () => undefined;
   /** What followed `--on` in each `lunafold agent login claude` (`<host> --if-needed`), and whether it exits 0. */
@@ -433,6 +438,7 @@ export class World {
           w.hooksUninstalled++;
         },
         machineStatus: async (bin) => (w.fs.files.get(bin) === undefined ? null : w.router.machineView()),
+        atHome: async (_bin, ip, gateway) => w.atHome.has(`${ip} ${gateway}`),
         agentLogin: async (bin, host, ifNeeded) => {
           if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
           w.agentLogins.push(ifNeeded ? `${host} --if-needed` : host);
@@ -460,6 +466,10 @@ export class World {
           w.onSsh();
           w.sshScripts.push({ host, script });
           return { code: w.sshExit, stdout: "", stderr: "" };
+        },
+        look: async (host, script) => {
+          w.sshLooks.push({ host, script });
+          return w.lookThere;
         },
       },
       gh: {

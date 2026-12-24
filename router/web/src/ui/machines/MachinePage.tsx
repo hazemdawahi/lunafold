@@ -7,6 +7,7 @@ import { app, refreshStatus, toast } from "../../state/app.ts";
 import { machineOf, SERVER_ID, useMachines, type Machine } from "../../state/machines.ts";
 import { optimistic } from "../../state/optimistic.ts";
 import { projectName, projectOf, useProjects, type ProjectView } from "../../state/projects.ts";
+import type { PowerButton } from "../../state/serverPower.ts";
 import { sessionTitle, sortedSessions } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
@@ -25,23 +26,27 @@ import { Loaded } from "../shared/Loaded.tsx";
 import { machineIcon } from "../shared/machineIcon.ts";
 import { Notices } from "../shared/Notices.tsx";
 import { Page } from "../shared/Page.tsx";
-import { Disc, QUIET_TEXT, Rows, UnderRows, useRowPage } from "../shared/Rack.tsx";
+import { Disc, QUIET_TEXT, Rows, UnderRows, useRowPage, WordButton } from "../shared/Rack.tsx";
 import { Section } from "../shared/Section.tsx";
 import { agentWords } from "./agentWords.ts";
 import { FactGrid } from "./FactGrid.tsx";
 import { factsOf, syncWords } from "./facts.ts";
 import { todayFacts } from "./limits.ts";
-import { addNow, addOf, countedByMachine, nowOf, workByMachine } from "./now.ts";
+import { addNow, addOf, countedByMachine, nowOf, powerNow, workByMachine } from "./now.ts";
 import { NowLine } from "./NowLine.tsx";
-import { startServer, stopServer } from "./power.ts";
+import { PowerChange } from "./PowerChange.tsx";
+import { startServer, stopServer, usePower, type PowerControl } from "./power.ts";
 import { UnlockQuestion, useQuestions } from "./questions.ts";
 import { startErrorWords } from "./startErrors.ts";
+import { StopSheet } from "./StopSheet.tsx";
 import { useServerValues, ValuesRow } from "./ValuesRow.tsx";
 import { MachineComing, PARTS, SLOW, useMachinesThere } from "./waiting.tsx";
 import { cn } from "@/lib/utils";
 
 // One machine (files-api.md §12, §13): what it does now, what it is, the sessions and the agents on it, and what the
 // owner can do with it: start it, stop it, give it a name, remove it (D-410). Removing one needs the unlock (auth.md §4.4).
+
+const PAGE_LINK = "rounded-sm underline decoration-1 underline-offset-[3px] outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
 /** So many sessions that are done stand under the ones that go on. */
 const DONE_SHOWN = 3;
@@ -138,16 +143,85 @@ function Power({ m, work }: { m: Machine; work: readonly SessionSummary[] }) {
   );
 }
 
+/**
+ * The same for a server of the owner's own: one button, and beside it the way back while it stops. On its way it keeps the
+ * button's place where there is nothing to tap, for the same reasons.
+ */
+function OwnPower({ m, control }: { m: Machine; control: PowerControl }) {
+  const stale = useStore(app, (s) => s.stale);
+  const { card, busy, press } = control;
+  const goes = m.state === "stopping" ? "Stop" : m.state === "starting" ? "Start" : null;
+  const main = card.button;
+  // What stands under a finger changes with the server: the second of two quick taps on Stop is not one on Stop now.
+  const settled = useSettled(main?.words ?? goes ?? "", true);
+  if (!main && !goes) return null;
+  const waits = cn("max-sm:flex-1", !settled && "pointer-events-none");
+  return (
+    <div data-slot="machine-power" className="flex shrink-0 gap-2.5 max-sm:w-full">
+      {card.second && !ofKey(card.second) ? (
+        <Button variant="outline" disabled={stale} busy={busy} onClick={() => settled && press(card.second!)} className={waits}>
+          {card.second.words}
+        </Button>
+      ) : null}
+      <Button key="main" variant={main?.words === "Start" ? "default" : "outline"} disabled={stale} busy={busy || !main} onClick={() => settled && main && press(main)} className={waits}>
+        {main?.words ?? goes}
+      </Button>
+    </div>
+  );
+}
+
+/** The start key's one tap stands in line with its words, below the others (power.md §8.6). */
+const ofKey = (b: PowerButton) => b.action === "start_key" || b.action === "drop_key";
+
+/** What is to say about a server's Stop and Start, one line for each thing, and the start key's one tap. */
+function PowerNotes({ control }: { control: PowerControl }) {
+  const stale = useStore(app, (s) => s.stale);
+  const { card, busy, press } = control;
+  const offers = card.second && ofKey(card.second) ? card.second : null;
+  const lines = card.note?.split("\n") ?? [];
+  const offer = offers ? lines.pop() : undefined;
+  return (
+    <div data-slot="power-notes" className={cn(QUIET_TEXT, "mt-0.5 flex flex-col gap-0.5")}>
+      {lines.map((line, i) => (
+        <p key={i}>
+          <Sentence text={line} />
+          {card.page && i === lines.length - 1 ? (
+            <>
+              {" "}
+              <a href={card.page.href} target="_blank" rel="noopener noreferrer" className={PAGE_LINK}>
+                {card.page.words}
+              </a>
+            </>
+          ) : null}
+        </p>
+      ))}
+      {offers ? (
+        <p data-slot="start-key" className="flex flex-wrap items-center gap-x-3">
+          {offer}
+          {/* In line with the words above it where it has a line of its own. */}
+          <WordButton tone={offers.action === "start_key" ? "main" : "quiet"} className="-my-2 -ml-3" disabled={stale || busy} onClick={() => press(offers)}>
+            {offers.words}
+          </WordButton>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** What it does now, since when, and its power. `work` is what a stop would cut. */
 function Head({ m, counted, work, now }: { m: Machine; counted: readonly SessionSummary[]; work: readonly SessionSummary[]; now: number }) {
   const add = addOf(m, useAdds());
-  const does = add ? addNow(add) : nowOf(m, counted, now);
+  const control = usePower(m, now);
+  const does = add ? addNow(add) : powerNow(nowOf(m, counted, now), m, control?.card.line);
+  // While it is on, what it works on says more than its power does.
+  const says = control && m.power?.state !== "on" ? control.card : null;
   const s = m.server;
   const setUp = m.state !== "not_set_up";
-  const more = [
+  // The card of a server that is off has its own lines.
+  const more = says ? [] : [
     s?.lastError ? startErrorWords(s.lastError) : "",
     m.state === "online" && s?.startedAt ? `On ${sinceWords(s.startedAt, now)}.` : "",
-    s?.alwaysOn && setUp ? "It is always on: Lunafold does not start or stop it." : "",
+    s?.alwaysOn && setUp && !m.power ? "It is always on: Lunafold does not start or stop it." : "",
     syncWords(m) ? `${syncWords(m)}.` : "",
   ].filter(Boolean);
   return (
@@ -157,12 +231,21 @@ function Head({ m, counted, work, now }: { m: Machine; counted: readonly Session
         <Disc icon={machineIcon(m)} on={does.making && m.state === "online"} className="size-14 [&>svg]:size-6" />
         <div className="min-w-0 flex-1">
           <div data-slot="machine-now" className={cn("relative type-title", does.making && "mb-4")}>
-            <NowLine now={does} whole />
+            {says?.session ? (
+              <a href={href(["s", says.session])} className={cn(PAGE_LINK, "text-inherit")}>
+                <RemoteText text={says.line} />
+              </a>
+            ) : (
+              <NowLine now={does} whole />
+            )}
           </div>
           {more.length > 0 ? <p className={cn(QUIET_TEXT, "mt-0.5")}>{more.join(" ")}</p> : null}
+          {control?.card.note ? <PowerNotes control={control} /> : null}
         </div>
       </div>
-      <Power m={m} work={work} />
+      {control ? <OwnPower m={m} control={control} /> : <Power m={m} work={work} />}
+      {control?.sheet ? <StopSheet sheet={control.sheet} onYes={control.press} onClose={control.close} /> : null}
+      <PowerChange m={m} />
     </section>
   );
 }

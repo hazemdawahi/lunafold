@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import elicRequested from "../../../contracts/examples/stream/CanonicalEvent.elicitation-requested.json";
 import permRequested from "../../../contracts/examples/stream/CanonicalEvent.permission-requested.json";
 import detailExample from "../../../contracts/examples/stream/SessionDetail.json";
-import type { CanonicalEvent, Device, EventsPage, RouterToViewerMsg, SessionDetail } from "../src/contract.ts";
+import type { CanonicalEvent, Device, EventsPage, MachinePower, RouterToViewerMsg, SessionDetail } from "../src/contract.ts";
 import { setFetch } from "../src/api/http.ts";
 import { app, onViewerMessage, signedOut } from "../src/state/app.ts";
 import { DialogHost } from "../src/ui/dialogs.tsx";
@@ -598,6 +598,31 @@ describe("SessionScreen prompts", () => {
     expect(line()).toBeNull();
     app.set({ status: status(off) });
     await changed({ ...rests, updatedAt: rests.updatedAt + 1, state: "paused", pausedReason: "budget_exceeded" });
+    expect(line()).toBeNull();
+  });
+
+  it("says that its server stops or starts, and offers no Send now while it stops: that would cut the reply and send nothing", async () => {
+    const at = (state: MachinePower["state"], over: Partial<MachinePower> = {}) => {
+      const p: MachinePower = { state, since: 0, can: { start: false, stop: true, restart: false }, by: ["helper"], provider: "hetzner", key: "none", ...over };
+      app.set({ status: status({ devices: [device(), serverDevice()], machine: power({ state: "ready", provider: "own", power: p }) }) });
+    };
+    const line = () => words(root!.querySelector('[data-slot="server-off"]')) ?? null;
+    const there = { ...running, attached: null, lastHolderDeviceId: SERVER, runnerDeviceId: SERVER, where: "cloud", lease: { ...running.lease!, holderDeviceId: SERVER } } as unknown as SessionDetail;
+    at("on");
+    await show({ ...there, queue: [queued("prm_2", "Now commit")], queueLength: 1 } as unknown as SessionDetail);
+    expect(line()).toBeNull();
+    expect(queue()).toEqual(["Now commitSend now"]);
+    at("stopping", { step: "reply", waitsFor: [SID] });
+    await settle();
+    expect(line()).toBe("build-box is stopping. What you send waits.");
+    expect(queue()).toEqual(["Now commit"]);
+    await changed({ ...there, updatedAt: there.updatedAt + 1, state: "idle", currentTurn: null });
+    expect(line()).toBe("build-box is stopping. What you send waits.");
+    at("starting");
+    await settle();
+    expect(line()).toBe("build-box is starting.");
+    at("on");
+    await settle();
     expect(line()).toBeNull();
   });
 });

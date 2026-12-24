@@ -278,7 +278,7 @@ describe("takeAgents", () => {
 describe("showReport", () => {
   it("gives nothing for a device that never reported, and nothing that it does not name", () => {
     for (const none of [null, undefined, {}]) expect(showReport(none)).toEqual({});
-    const later = { hardware: FULL, diskFreeBytes: 0, powers: ["x"], host: "h" } as Report;
+    const later = { hardware: FULL, diskFreeBytes: 0, powers: ["x"], host: "h" } as unknown as Report;
     expect(Object.keys(showReport(later))).toEqual(["hardware", "diskFreeBytes"]);
   });
 });

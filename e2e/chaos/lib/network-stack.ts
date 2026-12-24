@@ -7,7 +7,7 @@ import type { Binaries } from "../../src/binaries.ts";
 import { requestJson } from "../../src/http.ts";
 import type { HarnessEnv } from "../../src/paths.ts";
 import { SESSION_COOKIE, type CanonicalEvent, type Phone, type SessionSummary } from "../../src/phone.ts";
-import { startStack, type Stack } from "../../src/stack.ts";
+import { startStack, type Stack, type StackOptions } from "../../src/stack.ts";
 import { useStack } from "../../src/use-stack.ts";
 import { Viewer } from "../../src/viewer.ts";
 import { waitFor } from "../../src/wait.ts";
@@ -28,7 +28,7 @@ export interface NetworkRig {
 }
 
 /** One rig per describe block: proxies first (the devices dial them from the start), torn down after the stack. */
-export function useNetworkRig(env: HarnessEnv, binaries: Binaries): () => NetworkRig {
+export function useNetworkRig(env: HarnessEnv, binaries: Binaries, more: Partial<StackOptions> = {}): () => NetworkRig {
   let proxies: { laptop: FaultProxy; runner: FaultProxy; phone: FaultProxy } | null = null;
   // Registered before useStack's hooks: after-hooks run in reverse, so the proxies close after the stack stopped.
   afterAll(async () => {
@@ -39,7 +39,7 @@ export function useNetworkRig(env: HarnessEnv, binaries: Binaries): () => Networ
     const routerPort = env.portBase;
     const mk = (slot: number) => startProxy({ port: env.portBase + slot, targetPort: routerPort });
     proxies = { laptop: await mk(PROXY_SLOTS.laptop), runner: await mk(PROXY_SLOTS.runner), phone: await mk(PROXY_SLOTS.phone) };
-    return startStack({ env, binaries, laptopRouterUrl: proxies.laptop.httpsUrl(), runnerRouterUrl: proxies.runner.httpsUrl() });
+    return startStack({ ...more, env, binaries, laptopRouterUrl: proxies.laptop.httpsUrl(), runnerRouterUrl: proxies.runner.httpsUrl() });
   });
   recoverAfterFailure(stack, { proxies: () => (proxies === null ? [] : [proxies.laptop, proxies.runner, proxies.phone]) });
   return () => {

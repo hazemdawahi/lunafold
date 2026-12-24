@@ -2,6 +2,7 @@ import { ASK_FIRST_AGENT_MODES, D, MODE_NOT_CHANGED_TITLE, NEVER_REMOTE_SESSION_
 import { requireApproveStepUp, requireStepUp } from "./auth.ts";
 import { later } from "./clock.ts";
 import { asAgent, knowsAgent } from "./home.ts";
+import { pickStarts, powerAway, setPower, startPower } from "./power.ts";
 import { projectIdOf } from "./projects.ts";
 import { failingStarts, firstIsLate, heldStarts, pickedMachine, placedOn, startedAs, startsAgain, startsAt, startWaits } from "./start.ts";
 import type { State, WebSessionRec } from "./state.ts";
@@ -593,7 +594,10 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     const busy = s.state !== "idle";
     const again = startsAgain(st);
     let position = 0;
-    if (busy) {
+    if (!busy && s.where === "cloud" && powerAway(st)) {
+      // Its server is off: the message waits for it, and starts nothing (modes.md §8.1).
+      changed(st, viewers, s, { state: "paused", pausedReason: "machine_offline", queue: [prompt] as never });
+    } else if (busy) {
       s.queue = [...(s.queue ?? []), prompt as never];
       position = s.queue.length - 1;
       changed(st, viewers, s, {});
@@ -638,6 +642,12 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
     // The owner picks the machine (modes.md §4.1): any that is there, once the running reply has ended unless he says now.
     const when = body.when ?? "turn_end";
     if (when !== "now" && when !== "turn_end") fail(422, "invalid_request", { field: "when", reason: "enum" });
+    if (pickStarts(st, body.deviceId)) {
+      startPower(st, ws, (patch) => setPower(st, patch, (_, x, p) => changed(st, viewers, x, p)));
+      viewers.statusChanged(st.status);
+      changed(st, viewers, s, { where: "cloud", lease: null, runnerDeviceId: null, lastHolderDeviceId: body.deviceId as string, state: s.queue.length > 0 ? "paused" : "idle", pausedReason: s.queue.length > 0 ? "machine_offline" : null, continueOn: undefined });
+      return ok({ session: summary(s) }, 202);
+    }
     const at = pickedMachine(st, body.deviceId ?? null);
     if (!at || "refused" in at) return fail(at?.refused.status ?? 422, at?.refused.code ?? "invalid_request", at?.refused.details ?? { field: "deviceId", reason: "unknown" });
     const to = at.device;
@@ -750,6 +760,16 @@ export function sessionsRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, v
 }
 
 /** The session is gone (purged or archived elsewhere) and no viewer was told: only a later snapshot shows it. */
+/** The server is on again: what waits there goes on by itself (modes.md §8.1). */
+export function serverIsBack(st: State, viewers: Viewers): void {
+  if (powerAway(st)) return;
+  for (const s of st.sessions.values()) {
+    if (s.state !== "paused" || s.pausedReason !== "machine_offline" || s.lastHolderDeviceId !== st.status.machine.deviceId) continue;
+    changed(st, viewers, s, { state: "idle", pausedReason: null });
+    if (s.queue.length > 0) nextPrompt(st, viewers, s);
+  }
+}
+
 export function forgetSession(st: State, id: string): boolean {
   st.events.delete(id);
   return st.sessions.delete(id);

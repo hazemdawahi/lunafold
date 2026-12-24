@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "device.poweroff_state",
+  "id": "d-000311",
+  "ts": 1797431411000,
+  "state": {
+    "orderId": "pwr_01m3f0e8y8fyaaajtar921sh9e",
+    "step": "save",
+    "state": "saving",
+    "left": { "files": 14, "bytes": 73400320 }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "type": "device.poweroff",
+  "id": "r-000063",
+  "ts": 1797431405000,
+  "order": {
+    "orderId": "pwr_01m3f0e8y8fyaaajtar921sh9e",
+    "step": "save",
+    "leftOK": "any"
+  }
+}

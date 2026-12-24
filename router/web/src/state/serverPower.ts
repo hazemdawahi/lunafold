@@ -1,5 +1,6 @@
-import { POWER_PROVIDERS, type HostProvider, type MachinePower, type NoPlan, type PowerError, type PowerStopRequest, type SessionSummary } from "../contract.ts";
+import { POWER_PROVIDERS, type HostProvider, type MachinePower, type NoPlan, type PowerError, type PowerStopRequest } from "../contract.ts";
 import { DOT, relativeTime } from "../lib/format.ts";
+import { WAKE_ONE } from "./powerState.ts";
 
 // The words of a server's Stop and Start (power.md §11, §12, §14): what its card says and offers in each state. What a
 // stopped server costs is said only with the sentence of POWER_PROVIDERS, and the provider's own words stay as they are;
@@ -7,8 +8,9 @@ import { DOT, relativeTime } from "../lib/format.ts";
 
 export interface PowerButton {
   words: string;
-  action: "stop" | "start" | "restart" | "start_key";
-  /** Of a stop or a restart. */
+  /** `start_key` and `drop_key`: the start key's yes, and what takes it back (power.md §8.6). */
+  action: "stop" | "start" | "start_key" | "drop_key";
+  /** Of a stop. */
   body?: PowerStopRequest;
 }
 /** What the owner agrees to before a stop: one question for all of it. */
@@ -26,7 +28,7 @@ export interface PowerCard {
   sheet?: PowerSheet;
   /** One or more lines, with "\n" between them. */
   note?: string;
-  /** The one session whose reply it waits for: `line` leads there. */
+  /** The one session that it waits for: `line` leads there. */
   session?: string;
   /** The server's provider, where only its own page helps. */
   page?: { words: string; href: string };
@@ -48,7 +50,17 @@ const PAGES: Partial<Record<HostProvider, string>> = {
   digitalocean: "https://cloud.digitalocean.com/droplets",
 };
 
+/** A session that a stop can wait for; `asks`: it waits for the owner's answer itself. */
+export interface PowerSession {
+  id: string;
+  title: string;
+  asks?: boolean;
+}
+
 type Verb = "stop" | "start";
+
+const NEW_KEY = "Its start key stopped working. Wake a computer for a new one.";
+const MAY_RUN = "It may be running.";
 
 const rowOf = (p: MachinePower) => POWER_PROVIDERS.providers.find((r) => r.provider === p.provider);
 /** "AWS"; at home, and for a provider that this page does not know, "your provider". */
@@ -58,13 +70,18 @@ const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
 /** A name that ends in "/" is a folder: nobody knows which files of it are not saved. */
 const isFolder = (name: string) => name.endsWith("/");
 
+/** Nobody who could do it was awake then, and somebody is now: the router says that without words of a provider. */
+const wasAlone = (p: MachinePower, e: PowerError, verb: Verb | "key"): boolean => e.class === "no_way" && !e.message && verb !== "key" && p.can[verb];
+
 /** Why a stop, a start or a new start key did not end as asked, with one way on. A class that this page does not know is `failed`. */
 function why(p: MachinePower, e: PowerError, verb: Verb | "key"): string {
   const at = placeOf(p);
   const tool = rowOf(p)?.tool;
+  // With every computer asleep it was the key that the provider refused.
+  if (p.asleep && p.key !== "none" && (e.class === "not_signed_in" || e.class === "not_allowed")) return NEW_KEY;
   switch (e.class) {
     case "busy":
-      return "Something is still busy with it. Try again in a minute.";
+      return verb === "stop" ? "Something was still busy with it. Try again." : "Something is still busy with it. Try again in a minute.";
     case "not_signed_in":
       return `Sign in to ${at} on your computer, then try again.`;
     case "not_allowed":
@@ -72,7 +89,7 @@ function why(p: MachinePower, e: PowerError, verb: Verb | "key"): string {
     case "not_found":
       return `${upper(at)} has no such server any more. Remove it here.`;
     case "not_tagged":
-      return `${upper(at)} does not show it as this server. Add it again.`;
+      return "Its tag is gone. Remove this server, then add it again.";
     case "no_capacity":
       return `${upper(at)} has no room for it now. Try again later.`;
     case "protected":
@@ -86,15 +103,19 @@ function why(p: MachinePower, e: PowerError, verb: Verb | "key"): string {
     case "no_tool":
       return tool ? `Your computer needs the ${tool} tool. Install it, then try again.` : "Your computer has no tool for it.";
     case "no_way":
-      return p.asleep && verb !== "key" ? `Wake one of your computers to ${verb} it.` : `Lunafold cannot do this with this server. Do it at ${at}.`;
+      if (p.asleep && verb !== "key") return WAKE_ONE(verb);
+      if (wasAlone(p, e, verb)) return "No computer was awake. Try again.";
+      return `Lunafold cannot do this with this server. ${PAGES[p.provider] ? `Do it at ${at}` : "Do it by hand"}.`;
     case "unreachable":
       if (verb !== "start") return "No answer. Check that it has a connection, then try again.";
-      return p.provider === "home" ? "Wake a computer in its own network, then try again." : "No answer. It may be running.";
+      if (p.provider === "home") return "Wake a computer in its own network, then try again.";
+      return `No answer. ${p.mayRun ? MAY_RUN : "Try again."}`;
     case "ok":
     case "already":
     case "timeout":
       if (verb === "key") return "That took too long. Try again.";
-      return verb === "start" ? "It did not come online. It may be running." : "It did not go off in time. Try again.";
+      if (verb === "stop") return "It did not go off in time. Try again.";
+      return `It did not come online. ${p.mayRun ? MAY_RUN : "Try again."}`;
     default:
       if (!e.message) return "Something went wrong. Try again.";
       return PAGES[p.provider] ? `${at} says: ${e.message}` : `The answer was: ${e.message}`;
@@ -116,6 +137,8 @@ function stays(p: MachinePower, reason: NoPlan): string {
       return "Connect it with a cable. Nothing wakes it over Wi-Fi.";
     case "wake":
       return "Its network card cannot wake it, so it stays on.";
+    case "not_seen":
+      return "Add it again from a computer in its own network.";
     default:
       return "Lunafold cannot start this server again, so it stays on.";
   }
@@ -127,8 +150,22 @@ function noWay(p: MachinePower, verb: Verb, away: boolean): string {
     if (!away) return stays(p, p.noPlan);
     return PAGES[p.provider] ? `Start it at ${placeOf(p)}.` : "Start it by hand.";
   }
-  if (p.asleep) return `Wake one of your computers to ${verb} it.`;
+  if (p.asleep) return WAKE_ONE(verb);
   return `Run lunafold ${verb} on a computer. It asks you once.`;
+}
+
+/** What the page shows from the tap until the hub has answered. */
+export function afterTap(p: MachinePower, tap: Pick<PowerButton, "action">, now: number): MachinePower {
+  const { step, next, waitsFor, result, left, ...same } = p;
+  if (tap.action !== "start" && tap.action !== "stop") return p;
+  const start = tap.action === "start";
+  // Too late to change what goes on: it comes after that, or a wish of before is taken back.
+  if (p.state === "starting" || step === "going_off") {
+    const takesBack = start === (p.state === "starting");
+    return { ...same, step, left, ...(takesBack ? {} : { next: start ? "start" : "stop" }) };
+  }
+  if (p.state === "stopping") return start ? { ...same, state: "on", since: now } : { ...same, step: "reply" };
+  return { ...same, state: start ? "starting" : "stopping", since: now, ...(start ? {} : { step: "reply" }), can: { start: false, stop: false, restart: false } };
 }
 
 /** What a stop ends that the owner has to agree to; undefined: nothing. */
@@ -161,30 +198,32 @@ const STOP: PowerButton = { words: "Stop", action: "stop" };
 const KEEP_ON: PowerButton = { words: "Keep it on", action: "start" };
 
 /** A server that stops: Stop now only while a reply runs, Keep it on until it goes off. */
-function stopping(p: MachinePower, sessions: readonly { id: string; title: string }[]): PowerCard {
+function stopping(p: MachinePower, sessions: readonly PowerSession[]): PowerCard {
   if (p.step === "going_off") {
-    if (p.next === "start") return { line: "Going off, then it starts again", button: { words: "Leave it off", action: "stop" } };
-    return { line: p.restarting && p.next !== "stop" ? "Restarting" : "Going off" };
+    // All is saved, and who could switch it off is asleep.
+    const note = p.asleep && p.by.length === 0 ? { note: WAKE_ONE("stop") } : {};
+    if (p.next === "start") return { line: "Going off, then it starts again", button: { words: "Leave it off", action: "stop" }, ...note };
+    return { line: p.restarting && p.next !== "stop" ? "Restarting" : "Going off", ...note };
   }
-  if (p.step === "saving") return { line: p.left?.files ? `${files(p.left.files)} left` : "Saving everything", button: KEEP_ON };
+  if (p.step === "saving") return { line: p.left?.files ? `Saving, ${files(p.left.files)} left` : "Saving everything", button: KEEP_ON };
   const waits = p.waitsFor ?? [];
   if (waits.length === 0) return { line: p.restarting ? "Restarting" : "Stopping", button: KEEP_ON };
-  const card: PowerCard = {
-    line: waits.length === 1 ? "Waits for 1 reply" : `Waits for ${waits.length} replies`,
-    button: p.restarting ? { words: "Restart now", action: "restart", body: { now: true } } : { words: "Stop now", action: "stop", body: { now: true } },
-    second: KEEP_ON,
-  };
-  const only = waits.length === 1 ? sessions.find((s) => s.id === waits[0]) : undefined;
-  if (only) {
-    const title = only.title.trim().split(/\s+/);
-    card.line = `Waits for the reply in ${title.slice(0, 7).join(" ")}${title.length > 7 ? "..." : ""}`;
-    card.session = only.id;
+  const card: PowerCard = { line: waits.length === 1 ? "Waits for 1 reply" : `Waits for ${waits.length} replies`, button: KEEP_ON };
+  if (!p.restarting) [card.button, card.second] = [{ words: "Stop now", action: "stop", body: { now: true } }, KEEP_ON];
+  const known = sessions.filter((s) => waits.includes(s.id));
+  // A reply that asks the owner ends only after his answer.
+  const one = known.find((s) => s.asks) ?? (waits.length === 1 ? known[0] : undefined);
+  if (one) {
+    const title = one.title.trim().split(/\s+/);
+    const short = `${title.slice(0, 7).join(" ")}${title.length > 7 ? "..." : ""}`;
+    card.line = one.asks ? `${short} needs you first` : `Waits for the reply in ${short}`;
+    card.session = one.id;
   }
   return card;
 }
 
 /** The card of a server's Stop and Start; null without `power`: an older router, whose page stays as it is. */
-export function powerCard(m: PowerMachine, sessions: readonly { id: string; title: string }[], now: number): PowerCard | null {
+export function powerCard(m: PowerMachine, sessions: readonly PowerSession[], now: number): PowerCard | null {
   const p = m.power;
   if (!p) return null;
   if (p.state === "stopping") return stopping(p, sessions);
@@ -210,43 +249,44 @@ export function powerCard(m: PowerMachine, sessions: readonly { id: string; titl
   }
   const notes: string[] = [];
   if (p.state === "off") {
-    card.line = `Off${DOT}${relativeTime(p.since, now)}`;
+    // The page's clock ticks every 30 s, and a phone's can be behind: it went off just now, not "in a moment".
+    card.line = `Off${DOT}${relativeTime(p.since, Math.max(now, p.since))}`;
     if (p.left?.names?.some(isFolder)) notes.push("Some files wait on it for its next start.");
     else if (p.left?.files) notes.push(p.left.files === 1 ? "1 file waits on it for its next start." : `${p.left.files} files wait on it for its next start.`);
     const bill = rowOf(p)?.stopped;
     if (bill) notes.push(bill);
   } else if (p.state === "not_started") {
-    card.line = "Not started";
+    card.line = "Did not start";
   } else if (p.state === "not_stopped") {
     card.line = away ? "Not stopped, and not connected" : "Not stopped, still on";
   }
   if (p.result && (p.state === "not_started" || p.state === "not_stopped")) {
     const programs = p.state === "not_stopped" && p.result.class === "busy" && p.programs?.length;
-    notes.push(programs ? "Programs still run on it." : why(p, p.result, p.state === "not_started" ? "start" : "stop"));
+    const words = programs ? "Programs still run on it." : why(p, p.result, p.state === "not_started" ? "start" : "stop");
+    notes.push(words);
+    // Whatever this start failed on, it can cost money meanwhile. A server without a place, or that is gone, does not run.
+    if (p.mayRun && !words.endsWith(MAY_RUN) && p.result.class !== "no_capacity" && p.result.class !== "not_found") notes.push(MAY_RUN);
   }
   if (!card.button) {
     const more = noWay(p, away ? "start" : "stop", away);
     if (!notes.includes(more)) notes.push(more);
   }
   const href = PAGES[p.provider];
-  const there = p.state === "not_stopped" && (p.result?.class === "no_way" || p.result?.class === "protected");
+  const there = p.state === "not_stopped" && p.result !== undefined && (p.result.class === "protected" || (p.result.class === "no_way" && !wasAlone(p, p.result, "stop")));
   if (href && ((away && !card.button) || p.state === "not_started" || there)) card.page = { words: `Open ${placeOf(p)}`, href };
 
   if (card.second === undefined && p.keyOffer) {
     if (p.keyError) notes.push(why(p, p.keyError, "key"));
-    notes.push("Start it with your computers off, too?");
+    notes.push(p.key === "failed" ? "Its start key stopped working. Allow a new one?" : "Start and stop it with your computers off, too?");
     card.second = { words: "Allow", action: "start_key" };
+  } else if (p.noPlan) {
+    // Nobody stops or starts such a server, so its key says nothing. The key goes when he removes the server.
   } else if (p.key === "failed") {
-    notes.push("Its start key stopped working. Wake a computer for a new one.");
+    if (!notes.includes(NEW_KEY)) notes.push(NEW_KEY);
+  } else if (card.second === undefined && p.key !== "none") {
+    notes.push(p.key === "ready" ? "It starts and stops with your computers off, too." : "Soon it starts and stops with your computers off, too.");
+    card.second = { words: "Don't allow", action: "drop_key" };
   }
   if (notes.length > 0) card.note = notes.join("\n");
   return card;
-}
-
-/** The button of the box of a session whose server is off; null: the message goes as always. */
-export function startAndSend(session: Pick<SessionSummary, "runnerDeviceId">, m: PowerMachine): PowerButton | null {
-  const p = m.power;
-  // A session that a machine holds runs there already.
-  if (!p || session.runnerDeviceId !== null || !p.can.start || p.state === "stopping" || p.state === "starting") return null;
-  return { words: "Start and send", action: "start" };
 }

@@ -412,10 +412,10 @@ func TestAnotherServerOfTheAccount(t *testing.T) {
 			if got := answer[contract.KeyOrderResult](g); got.Class != "not_adopted" {
 				t.Errorf("a key: %+v", got)
 			}
-			if err := g.Confirm(ctx, contract.PowerServer{Plan: p}, "gpu-box"); powerError(err).Class != c.class {
+			if err := g.Confirm(ctx, contract.PowerServer{Plan: p}, Question{Name: "gpu-box", Place: place(p, "gpu-box")}); powerError(err).Class != c.class {
 				t.Errorf("a yes to another name: %v", err)
 			}
-			if err := g.Confirm(ctx, contract.PowerServer{Plan: p}, ""); powerError(err).Class != c.class {
+			if err := g.Confirm(ctx, contract.PowerServer{Plan: p}, Question{Place: place(p, "")}); powerError(err).Class != c.class {
 				t.Errorf("a yes to no name: %v", err)
 			}
 			for _, ran := range g.commands() {
@@ -444,7 +444,7 @@ func TestTheOwnersAnswer(t *testing.T) {
 		if q, err := g.Say(ctx, contract.PowerServer{Plan: p}); q != question || err != nil || len(g.Adopted()) != 0 {
 			t.Errorf("Say: %+v %v", q, err)
 		}
-		must(t, g.Confirm(ctx, contract.PowerServer{Plan: p}, "build-box"))
+		must(t, g.Confirm(ctx, contract.PowerServer{Plan: p}, question))
 		if q, err := g.Say(ctx, contract.PowerServer{Plan: p}); q != (Question{}) || err != nil || g.cloud().Tag != machine {
 			t.Errorf("Say after the yes: %+v %v", q, err)
 		}
@@ -476,7 +476,7 @@ func TestTheOwnersAnswer(t *testing.T) {
 		if q, err := g.Say(ctx, contract.PowerServer{Plan: p}); q != question || err != nil || g.cloud().Tag != another {
 			t.Errorf("Say: %+v %v", q, err)
 		}
-		must(t, g.Confirm(ctx, contract.PowerServer{Plan: p}, "build-box"))
+		must(t, g.Confirm(ctx, contract.PowerServer{Plan: p}, question))
 		if g.cloud().Tag != machine {
 			t.Errorf("the tag is %q", g.cloud().Tag)
 		}

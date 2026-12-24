@@ -192,8 +192,8 @@ export interface StartKeyStatus {
   orderId?: string;
 }
 
-/** Why a machine has no plan (power.md §4). */
-export type NoPlan = "provider" | "grouped" | "system_disk" | "no_return" | "ids" | "wifi" | "wake";
+/** Why a machine has no plan (power.md §4). `not_seen`: no laptop of the owner's has seen a home server on its own network. */
+export type NoPlan = "provider" | "grouped" | "system_disk" | "no_return" | "ids" | "wifi" | "wake" | "not_seen";
 /** How a server is stopped or started (power.md §11.2, §12.1). */
 export type PowerWay = "helper" | "computer" | "key";
 
@@ -334,6 +334,8 @@ export interface MachinePower {
   programs?: PowerProgram[];
   /** Why the last order did not end as asked. */
   result?: PowerError;
+  /** `not_started` only: the server may run all the same, and cost money. */
+  mayRun?: true;
   key: StartKeyState;
   /** One tap makes the start key now (power.md §8.6). */
   keyOffer?: true;

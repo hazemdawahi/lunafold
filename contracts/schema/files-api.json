@@ -694,7 +694,8 @@
             "deviceId": { "$ref": "common.json#/$defs/DeviceId" },
             "name": { "$ref": "common.json#/$defs/DeviceName" },
             "state": { "$ref": "#/$defs/MachineState" },
-            "signedIn": { "type": "array", "items": { "$ref": "common.json#/$defs/AgentKind" }, "description": "the agents of which the hub knows that they are signed in there" }
+            "signedIn": { "type": "array", "items": { "$ref": "common.json#/$defs/AgentKind" }, "description": "the agents of which the hub knows that they are signed in there" },
+            "noPlan": { "$ref": "power.json#/$defs/NoPlan" }
           },
           "unevaluatedProperties": false
         }
@@ -740,7 +741,8 @@
         "retry": { "anyOf": [ { "$ref": "#/$defs/MachineRetry" }, { "type": "null" } ] },
         "alwaysOn": { "type": "boolean" },
         "usageToday": { "$ref": "#/$defs/MachineUsage" },
-        "settingUp": { "const": true, "description": "there only while the state is starting because the connected runner is still setting up (modes.md §8)" }
+        "settingUp": { "const": true, "description": "there only while the state is starting because the connected runner is still setting up (modes.md §8)" },
+        "power": { "description": "an own machine's Stop and Start; absent before its first report (power.md §14)", "$ref": "power.json#/$defs/MachinePower" }
       },
       "unevaluatedProperties": false
     },

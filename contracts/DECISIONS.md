@@ -5319,9 +5319,9 @@ and nothing calls them yet.
 
 ## 76. The order of a stop and a start (2026-12-23)
 
-The pieces of §53 get their order: who decides, who does it, and what has to be true before a server goes off. Nothing
-is switched on: install.sh, the router's connections and the pages do not use it yet, and an own machine stays always
-on. What each part does is in power.md §10 to §14, §6.4 and §8.6, and machine.md §6.9.
+The pieces of §53 get their order (D-754 to D-757): who decides, who does it, and what has to be true before a server
+goes off. D-758 to D-761 connect them, so an own machine has a Stop and a Start where there is a way for both. What each
+part does is in power.md §10 to §14, §6.4 and §8.6, modes.md §8.1, and machine.md §6 and §6.9.
 
 - **D-754 The router keeps one record for each server, and it moves only by events.** A stop is reply, saving, going
   off, off; a start is starting, on (power.md §11, §12). Each change is stored before the message that follows from it
@@ -5329,21 +5329,26 @@ on. What each part does is in power.md §10 to §14, §6.4 and §8.6, and machin
   the router reads before it does anything else. Every wait has an end that the owner sees: `not_stopped` or
   `not_started`, with the reason. A stop is taken back until the server goes off; after that a Start waits its turn.
   Every sequence begins with the owner. A server is called off only when its connection is closed and its own helper or
-  a read at the provider says so, not on the word of whoever stopped it. One that may run and cost money has a Stop,
-  also after a start that did not end well. Why: messages get lost, come twice and come late, a router is ended at any
-  moment, and here a mistake costs money or work. One table can be tested whole; flags in several places cannot. Cost: a
-  start whose answer is lost waits for a read before the next way is tried, up to some minutes; a stop through the
-  provider shows as such until the read says `stopped`; and a host that hangs in its shutdown shows as off until the
-  read after `powerOffWaitMs`, with every laptop asleep until one wakes. Extends D-519. Source: power.md §10.2, §11.1,
-  §11.4, §12.2; the durable storage of the router
-  ([alarms and storage](https://developers.cloudflare.com/durable-objects/api/storage-api/)).
+  a read at the provider says so, not on the word of whoever stopped it; where only the closed connection shows it, the
+  router reads later. One that may run and cost money has a Stop, also after a start that did not end well and in the
+  starts after that one. A word can go into a line that is dead, so each `hello` brings back what still counts: a
+  server that is on hears `back` again, and a laptop its open orders with their old ids. Why: messages get lost, come
+  twice and come late, a router is ended at any moment, and here a mistake costs money or work. One table can be tested
+  whole; flags in several places cannot. Cost: a start whose answer is lost waits for a read before the next way is
+  tried, up to some minutes; a stop through the provider shows as such until the read says `stopped`; a host that hangs
+  in its shutdown shows as off until the read after `powerOffWaitMs`, with every laptop asleep until one wakes; and
+  when a start fails in that time before anybody could look, nobody says that such a host still runs. Extends D-519.
+  Source: power.md §10.2, §11.1, §11.4, §12.2; the durable storage of the router ([alarms and
+  storage](https://developers.cloudflare.com/durable-objects/api/storage-api/)).
 - **D-755 A server never goes off before it said that everything is with the router.** The router waits for the running
   replies. Then the server does the rest as one step, in this order: it looks for programs that an agent left running,
   ends its sessions, and saves. It looks first because the end of a session can end such a program. Only the process
   that said `saved` powers its host off for that order, within `powerSaveStallMs`. What is not with the router is named:
   also a file that changed faster than it went up, one that waits for the owner, and a folder that nobody could look
   through. Files wait on a disk that stays. Where a stop erases the disks the stop ends, and goes on only with a yes for
-  exactly these files, given by a digest. Programs need a yes too. Why: the owner agreed to a stop, not to the loss of
+  exactly these files, given by a digest. Programs need a yes too. A laptop that sees at the provider that a stop would
+  erase a disk nobody named, or that a group would replace the server, ends the stop too: the start key cannot see it.
+  Why: the owner agreed to a stop, not to the loss of
   an hour of work. Cost: a reply that runs all night keeps the server on all night, unless the owner says now; of a log
   that never rests the last whole version counts; a process that an agent keeps in a process session of its own counts
   as a program, so a stop can ask once too often; a server without a connection cannot be stopped from Lunafold when it
@@ -5358,14 +5363,15 @@ on. What each part does is in power.md §10 to §14, §6.4 and §8.6, and machin
   AWS, Google and Azure a second tag says which server the first one is for. A machine that the owner removed is
   forgotten on every laptop: nothing runs for it any more, and its tags come off. The yes for a start key is one tap
   with an unlock: it lets one laptop put one key for one server once, within `startKeyTapMs`, with its own token, so no
-  admin's token is needed on it. A key that the router forgot, or that a new one replaced, is deleted at the provider by
-  an awake laptop, and is done only when that laptop said so. Why: the router must be able to do no more than stop and
-  start what the owner added, even in the wrong hands. Cost: a server that was added with the printed line, or that has
-  only a private address, asks once in the terminal; an address that the provider gave to another server of the same
-  owner since would count as a proof for that one; a router in the wrong hands could name once more the server that this
-  laptop added last, also after the owner removed it, since its address is still the proof; a laptop without a proof
-  reads the server once an hour; and a key that was forgotten while no laptop wakes stays at the provider, and can start
-  and stop that one server. Source: power.md §5.1, §8.6, §13; [launch more like
+  admin's token is needed on it. One tap on the server's page with the same unlock takes the key back. A key that the
+  router forgot, or that a new one replaced, is deleted at the provider by an awake laptop, and is done only when that
+  laptop said so. Why: the router must be able to do no more than stop and start what the owner added, even in the wrong
+  hands. Cost: a server that was added with the printed line, or that has only a private address, asks once in the
+  terminal; an address that the provider gave to another server of the same owner since would count as a proof for that
+  one; a router in the wrong hands could name once more the server that this laptop added last, also after the owner
+  removed it, since its address is still the proof; a laptop without a proof reads the server once an hour; and a key
+  that was forgotten while no laptop wakes stays at the provider, and can start and stop that one server. Source:
+  power.md §5.1, §8.6, §13; [launch more like
   this](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/launch-more-like-this.html), which copies the tags.
 - **D-757 What only the host can do is a piece in the image, and the installer has one hook for all.** machine.md §6.9.
   A piece runs as root before and after the container starts and answers with lines of a few exact forms: a setting, one
@@ -5382,6 +5388,53 @@ on. What each part does is in power.md §10 to §14, §6.4 and §8.6, and machin
   [docker container run](https://docs.docker.com/reference/cli/docker/container/run/) (`--env-file`, `--label-file`),
   [systemd.link](https://www.freedesktop.org/software/systemd/man/latest/systemd.link.html) (only the first matching
   file applies).
+- **D-758 A session keeps its place while its server stops, is off or starts, and a message alone never starts a
+  server.** modes.md §8.1. The reply that runs is not touched: its session stays `running` until it ends, and nothing new
+  is delivered. Every other session takes prompts, keeps them queued, and is `paused(machine_offline)`; all of them go
+  on by themselves after the next `hello`. A page offers "Start and send", which is a Start and then the prompt. It is
+  D-453 with one difference: a start of an own machine costs money and needs an unlock. A session that somebody
+  continued in a terminal on the server is a program, since the router knows of no lease for it, and the Stop asks once.
+  Why: a prompt can come from an old page, a retry or a device with a token, and none of these is the owner saying that
+  he wants to pay. Cost: a prompt that was typed for a server that is off waits until somebody starts it, and the page
+  has to say so; and a terminal that only stands open on the server makes a Stop ask once too often. Extends D-453,
+  D-754. Source: modes.md §4, §6, §8; power.md §11.5.
+- **D-759 A pick of a server that is off is the owner's Start.** modes.md §8.1. Picking it for a session, or making a
+  session with its `deviceId`, starts it when a way works now, with the same unlock as the button. The router checks the
+  unlock and the way first and changes nothing when one is missing. While the server starts, a pick is taken and starts
+  nothing twice. While it stops, a pick is refused: the owner just asked for the opposite, and a Start takes the stop
+  back. Why: whoever picks a machine wants the work to run there, and two taps for one wish are one too many; a session
+  that moved to a machine that nobody can start would be lost from sight. Cost: the pick can answer
+  `403 step_up_required`, so an older page shows an error there until it is loaded again. Extends D-453, D-754. Source:
+  modes.md §4.1; auth.md §4.4.
+- **D-760 A server at home gets its yes from a laptop in its own network, when it is added or updated.** power.md §1.3.
+  The look of install.sh says the server's address and its gateway's card, the laptop compares them with its own network
+  (§7 there), and only a sure `yes` gives install.sh `--at-home`. Nobody is asked and nothing is sent. Without it the
+  server says `not_seen`, has no plan and stays always on. Why: a rented computer behind address translation looks like
+  one at home, and powering that one off could leave the owner without a way to start it; the address alone shows
+  nothing, since many networks give out the same ones ([RFC 1918](https://www.rfc-editor.org/rfc/rfc1918)), but the
+  card of the gateway is another one in each network. Cost: a server at home that was added from elsewhere, or with the
+  printed line, has no Stop until it is added again from a laptop at home; a server without systemd has no helper and
+  can say `not_seen` although it was seen; and a new router at home does not take the yes back. Extends D-756, D-757.
+  Source: power.md §1.3, §6.1, §7.
+- **D-761 One Stop and one Start, on every page and in the terminal, and old and new versions side by side.**
+  `lunafold stop <name>` and `lunafold start <name>` do what the card does, with the laptop's own token, on this laptop
+  alone (power.md §11.2, §12.1). The capability `power` guards every new message, and every new field is optional: an
+  older server, laptop, router or page leaves a server always on, or shows it with the older fields, and any order of
+  updates is safe. An update never starts or stops a server: setup leaves one that stops or is off as it is, says so in
+  one line, and does it the next time (machine.md §6). Removing the server ends its order. The router stores a record
+  only when it changed, and how much is still to save at most once in `powerSaveStallMs`. Setup makes
+  `LUNAFOLD_START_KEY_SECRET` once. Why: the owner updates his parts one after the other, and a half-known stop is
+  worse than none; and the hub runs in his own account, whose free plan counts the rows that it writes
+  ([limits](https://developers.cloudflare.com/durable-objects/platform/pricing/)). Cost: a server that is off can stay
+  one version behind until setup runs again; after a router started anew in the middle of a save, the card can show an
+  amount that is up to a minute old; and a removed server can still go off when the order had left. Extends D-512, D-754.
+  Source: power.md §10.1, §11.1, §14; files-api.md §13.
+- **D-762 A Windows PC stops and starts no server so far.** Its daemon leaves the capability `power` out, so the router
+  sends it no plan and counts it as no way, and `lunafold stop` and `lunafold start` there say in one sentence that the
+  app or another computer does it. Why: the rules for finding and running a provider's tool (power.md §5.3) read modes
+  and links of Unix, so on Windows every tool counted as missing, and the owner was told to install one that he has.
+  Cost: a server that only a computer can stop needs a Mac or a Linux computer that is awake, or a start key. Extends
+  D-420, D-756. Source: power.md §5; config.md §3.
 
 ## 79. Environment values, switched on (2026-12-23)
 

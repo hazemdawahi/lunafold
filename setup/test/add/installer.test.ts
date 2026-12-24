@@ -50,7 +50,7 @@ function server(command: string, input = ""): { status: number | null; stdout: s
   const env = { PATH: join(root, "bin"), HOME: join(root, "home"), LUNAFOLD_TEST_ROOT: join(root, "slash") };
   return spawnSync("/bin/sh", ["-c", command], { input, env, cwd: root, encoding: "utf8", timeout: 30_000 });
 }
-const install: Install = { script: INSTALLER, image: IMAGE, settings: [`LUNAFOLD_ROUTER_URL=${HUB}`, `LUNAFOLD_ENROLL_CODE=${CODE}`], docker: false };
+const install: Install = { script: INSTALLER, image: IMAGE, settings: [`LUNAFOLD_ROUTER_URL=${HUB}`, `LUNAFOLD_ENROLL_CODE=${CODE}`], docker: false, atHome: false };
 function reported(text: string) {
   const steps: string[] = [];
   const nothing = () => undefined;
@@ -76,6 +76,14 @@ it("hands over the settings, and hears why nothing was installed", () => {
   expect(reported(stdout), stderr).toEqual({ steps: ["look"], end: "docker_missing" });
   expect(status).toBe(1);
   expect(readdirSync(join(root, "home"))).toEqual([]);
+});
+
+it("takes the word that this computer is on its network, on both ways", () => {
+  const near = { ...install, atHome: true };
+  expect(reported(server("sh -s", installScript(near)).stdout)).toEqual({ steps: ["look"], end: "docker_missing" });
+  expect(server("sh -s", filesScript(near)).status).toBe(0);
+  expect(installCommand(near)).toContain("--report --at-home; }");
+  expect(reported(server(installCommand(near)).stdout)).toEqual({ steps: ["look"], end: "docker_missing" });
 });
 
 it("does the same with files, for a server whose sudo asks", () => {

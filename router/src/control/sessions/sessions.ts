@@ -33,6 +33,7 @@ import { inSubtree } from "../files/tree.ts";
 import type { Hub, OutMsg } from "../hub.ts";
 import type { Machine } from "../machine.ts";
 import type { Notify } from "../notify/notify.ts";
+import type { Orders } from "../power/orders.ts";
 import { asksFirst, checksYes, needsYes, noteYesAnswer, yesCovers } from "../owner-yes.ts";
 import { FolderTrustRecords } from "../trust.ts";
 import { sealsNow, type Values } from "../values.ts";
@@ -45,6 +46,7 @@ export interface SessionsHost {
   readonly hub: Hub;
   readonly devices: Devices;
   readonly machine: Machine;
+  readonly orders: Orders;
   readonly files: FilesEngine;
   readonly projects: Projects;
   readonly warnings: Warnings;
@@ -213,6 +215,17 @@ export class Sessions {
     return s.lease !== null && s.holderReported && s.holderState !== null && BUSY.has(s.holderState);
   }
 
+  /**
+   * A reply runs under the lease of now, or begins without another word of the router: a prompt that was delivered, a
+   * session that is being created with one, a cut reply that its holder has and did not deal with yet (D-603). A server that
+   * stops waits for it (modes.md §8.1).
+   */
+  works(s: SessionRec): boolean {
+    if (s.lease === null) return false;
+    const begins = s.request !== null ? !s.holderReported && s.request.prompt !== null : this.cutReplyWaits(s);
+    return begins || this.busy(s) || s.currentTurn !== null || s.queue.some((q) => q.state === "delivering");
+  }
+
   needsRunner(s: SessionRec): boolean {
     // The owner picked the laptop: it gets the session also when nothing waits, for its terminal (handoff.md §5).
     if (s.request === null && s.nextGrantReason === "bring_back") return true;
@@ -351,9 +364,16 @@ export class Sessions {
     const m = this.host.machine;
     const device = this.host.devices.machine();
     if (!m.configured() || device === null) return paused("machine_not_configured");
-    const state = m.state(at);
-    if (state === "failed") return paused("machine_start_failed", device);
-    if (state === "offline" || (!picked && m.stoppedByOwner(at))) return paused("machine_offline");
+    const power = this.host.orders.pick(device.deviceId);
+    if (power === "runs") {
+      const state = m.state(at);
+      if (state === "failed") return paused("machine_start_failed", device);
+      if (state === "offline" || (!picked && m.stoppedByOwner(at))) return paused("machine_offline");
+    } else {
+      // modes.md §8.1: a reply that runs there ends there, and nothing else gets a server that stops, is off or starts.
+      if (!picked && s.lease?.holderDeviceId === device.deviceId && this.works(s)) return target(device);
+      if (!picked || power === "no") return paused("machine_offline");
+    }
     const lacks = this.lacks(s, device, at);
     if (lacks !== null) return lacks;
     if (m.budgetExceeded(at)) return paused("budget_exceeded", device);
@@ -1222,7 +1242,8 @@ export class Sessions {
     if (s.errorReason !== null || s.stickyPause !== null || !this.needsRunner(s)) return;
     const d = this.desired(s, at);
     if (l !== null) {
-      if (d.kind === "device" && d.device.deviceId === l.holderDeviceId) this.deliver(s, at);
+      const takes = d.kind === "device" && d.device.deviceId === l.holderDeviceId && this.host.orders.pick(l.holderDeviceId) === "runs";
+      if (takes) this.deliver(s, at);
       return;
     }
     if (d.kind === "wait") {

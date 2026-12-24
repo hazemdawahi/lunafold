@@ -1,5 +1,5 @@
 // Package hoststop is the server's half of a stop (power.md §10.3, §11): it saves everything, asks the helper on the host
-// to power it off or to restart it, and reports what the host is and what an agent left running. Nothing uses it yet.
+// to power it off or to restart it, and reports what the host is and what an agent left running.
 package hoststop
 
 import (

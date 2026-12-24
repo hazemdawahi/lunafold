@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import { app, type NewSessionAt } from "../../state/app.ts";
 import { Attachments } from "../../state/attach.ts";
 import { noteFirstWords, STARTING } from "../../state/firstWords.ts";
-import { canTake } from "../../state/moves.ts";
+import { canTake, startsFor } from "../../state/moves.ts";
 import { boxOf } from "../../state/outbox.ts";
 import { textPrompt } from "../../state/prompt.ts";
 import { useProjects } from "../../state/projects.ts";
@@ -14,6 +14,7 @@ import { browserStarter, startRequest, type Starting } from "../../state/startin
 import { useStore } from "../../state/store.ts";
 import { currentRoute, href, navigate } from "../router.ts";
 import { OfflineLine } from "../shared/Lines.tsx";
+import { useUnlock } from "../shared/useUnlock.ts";
 import { useDropTarget } from "./Attach.tsx";
 import { AWAY, CLOSE, SCROLLS } from "./NewSessionWaiting.tsx";
 import { StartForm } from "./StartForm.tsx";
@@ -105,6 +106,7 @@ export function NewSession({ at, next = false, onNext, onClose }: { at: NewSessi
   const [text, setText] = useState(was?.text ?? "");
   const [mode, setMode] = useStartMode(was?.mode);
   const start = useStartWith(place);
+  const { confirm } = useUnlock("Start this session", start.machine !== null && startsFor(start.machine));
   const field = useRef<HTMLTextAreaElement>(null);
   const [from, setFrom] = useState<number | null>(null);
   const target = useRef<HTMLDivElement>(null);
@@ -126,7 +128,7 @@ export function NewSession({ at, next = false, onNext, onClose }: { at: NewSessi
     noteFirstWords(STARTING, text);
     const body = startRequest({ agent: start.agent, ...place, prompt: text.trim() ? textPrompt(text) : null, mode, deviceId: start.machine && canTake(start.machine) ? start.machine.id : null, modelId: start.modelId });
     void starter.start(body, {
-      run: (send) => startIn(mode, start.machine?.kind ?? null, send),
+      run: (send) => startIn(mode, start.machine, confirm, send),
       prompt: along.length > 0 ? { of: along.map((a) => a.id).join(), make: () => files.finish(text, { spaceId: place.spaceId, dir: place.cwd }) } : undefined,
     });
   };

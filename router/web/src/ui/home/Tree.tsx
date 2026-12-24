@@ -240,7 +240,7 @@ export function MachineLines({ machines }: { machines: readonly Machine[] }) {
                   <RemoteText text={m.name} />
                 </a>
                 {says ? (
-                  <span data-slot="machine-now" className={cn(QUIET, "max-w-full truncate tabular-nums", m.state === "failed" && "text-destructive")}>
+                  <span data-slot="machine-now" className={cn(QUIET, "max-w-full truncate tabular-nums", (m.state === "failed" || m.power?.state === "not_stopped") && "text-destructive")}>
                     {says}
                   </span>
                 ) : null}

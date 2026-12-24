@@ -168,6 +168,23 @@ func TestBodyLimit(t *testing.T) {
 	}
 }
 
+func (b *fakeBackend) Whose(_ context.Context, id string) (Whose, error) {
+	switch id {
+	case "dev_mine":
+		return Whose{}, nil
+	case "dev_other":
+		return Whose{Name: "build box", Place: "i-1, eu-west-1"}, nil
+	}
+	return Whose{}, contract.NewError(contract.CodeNotFound, "no such server")
+}
+
+func (b *fakeBackend) SayMine(_ context.Context, id string, saw Whose) error {
+	if id != "dev_other" || saw != (Whose{Name: "build box", Place: "i-1, eu-west-1"}) {
+		return contract.NewError(contract.CodeInvalidRequest, "refused").WithDetails(map[string]any{"class": "not_adopted", "message": ""})
+	}
+	return nil
+}
+
 func (b *fakeBackend) Doctor(context.Context) ([]contract.DoctorCheck, error) {
 	return []contract.DoctorCheck{{ID: "hooks", OK: true, Severity: "info", Message: "installed"}}, nil
 }
@@ -410,6 +427,22 @@ func TestRoutes(t *testing.T) {
 	e.b.mu.Unlock()
 	if scopes != "pause:all,resume:all,rescan:all" {
 		t.Fatalf("scopes %s", scopes)
+	}
+	if at, err := e.client.Whose(ctx, "dev_mine"); err != nil || at != (Whose{}) {
+		t.Fatalf("whose dev_mine: %+v %v", at, err)
+	}
+	if at, err := e.client.Whose(ctx, "dev_other"); err != nil || at.Name != "build box" || at.Place != "i-1, eu-west-1" {
+		t.Fatalf("whose dev_other: %+v %v", at, err)
+	}
+	if _, err := e.client.Whose(ctx, "dev/none"); !contract.IsCode(err, contract.CodeNotFound) {
+		t.Fatalf("whose without a server: %v", err)
+	}
+	if err := e.client.SayMine(ctx, "dev_other", Whose{Name: "build box", Place: "i-1, eu-west-1"}); err != nil {
+		t.Fatal(err)
+	}
+	var refused *contract.Error
+	if err := e.client.SayMine(ctx, "dev_other", Whose{Name: "build box", Place: "i-2, eu-west-1"}); !errors.As(err, &refused) || refused.Status != 422 || refused.Details["class"] != "not_adopted" {
+		t.Fatalf("another name: %v", err)
 	}
 	checks, err := e.client.Doctor(ctx)
 	if err != nil || len(checks) != 1 || checks[0].ID != "hooks" {

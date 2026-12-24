@@ -1024,7 +1024,7 @@ describe("uninstall", () => {
     const out = w.output();
     expect(out).toContain("docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down");
     expect(out).toContain("docker stop -t 30 lunafold-machine && docker rm lunafold-machine");
-    expect(out).toContain("docker volume rm -f lunafold-data lunafold-home lunafold-users && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml");
+    expect(out).toContain("docker volume rm -f lunafold-data lunafold-home lunafold-users && rm -f ~/.lunafold/machine.env ~/.lunafold/compose.yaml ~/.lunafold/host.lines");
     expect(out).not.toMatch(/docker rm -f/);
     // Claude signs out first, while its login is there.
     const logout = out.indexOf("docker exec lunafold-machine lunafold agent logout claude");

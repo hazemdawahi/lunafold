@@ -15,5 +15,6 @@
   "result": {
     "class": "timeout",
     "message": ""
-  }
+  },
+  "mayRun": true
 }

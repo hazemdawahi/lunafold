@@ -12,7 +12,13 @@ import { endLeftSignIns } from "./cloudflare.ts";
 import { checkPlatform, clearLeft, runningSetup } from "./preflight.ts";
 
 /** What install.sh keeps in ~/.lunafold, where this computer is a server too. */
-const OF_THE_SERVER = ["compose.yaml", "machine.env"];
+const OF_THE_SERVER = ["compose.yaml", "host.lines", "machine.env"];
+
+/** The host's own pieces take back what they did, the last one first (machine.md §6.9). A server without them changes nothing. */
+export const TAKE_BACK =
+  `sudo sh -c 'cd /var/lib/lunafold/${OWN_CONTAINER_NAME} 2>/dev/null || exit 0; left=0; ` +
+  `for p in $(ls -r pieces/[0-9][0-9]-*.sh 2>/dev/null); do sh "$p" remove --name ${OWN_CONTAINER_NAME} </dev/null || left=1; done; ` +
+  `cd /; [ $left = 1 ] || rm -rf /var/lib/lunafold/${OWN_CONTAINER_NAME}'`;
 
 /** Takes one path away. What cannot be taken is said, and the rest goes on; false: it is still there, or never was. */
 async function takeAway({ io }: Ctx, path: string): Promise<boolean> {
@@ -39,6 +45,26 @@ async function purge(ctx: Ctx): Promise<boolean> {
   for (const name of all) if (!kept.includes(name)) took = (await takeAway(ctx, join(paths.dir, name))) && took;
   if (took) io.out.success(`Removed ~/.lunafold, all but ${kept.join(" and ")}: the server on ${platformOf(io).thisComputer} needs them.`);
   return true;
+}
+
+/** What stays at the providers of the servers that this computer starts and stops: a key there, by its name alone (power.md §8.1). */
+async function atProviders({ io, paths }: Ctx): Promise<string[]> {
+  let book: unknown;
+  try {
+    book = JSON.parse((await io.fs.readText(join(paths.dir, "state", "power.json"))) ?? "{}");
+  } catch {
+    return [];
+  }
+  const lines: string[] = [];
+  for (const [id, entry] of Object.entries(Object(book) as Record<string, { plan?: { provider?: string } } | null>)) {
+    if (!/^dev_[A-Za-z0-9]+$/.test(id)) continue;
+    const name = `lunafold-${id}`;
+    if (entry?.plan?.provider === "aws") lines.push(`  AWS → IAM → Users → ${name}`);
+    if (entry?.plan?.provider === "azure") {
+      lines.push(`  Azure → App registrations → each app whose name starts with ${name}-`, `  Azure → Subscriptions → Access control → Roles → ${name}`);
+    }
+  }
+  return lines.length > 0 ? ["To delete the start key that Lunafold made for a server, if it has one:", ...lines] : [];
 }
 
 /** Works after a setup that was cut too: it takes away what is there, says only that, and says what it could not. */
@@ -83,6 +109,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   const programStays = (await io.fs.stat(paths.binDir)) !== null;
   if (!programStays) delete state.binary;
   delete state.adapterVersionsInUse;
+  const keys = await atProviders(ctx);
   if (opts.purge) took = (await purge(ctx)) || took;
   else if ((program || part) && !programStays) {
     io.out.success(
@@ -101,7 +128,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   else if (state.joined !== undefined) {
     lines.push("Your hub stays, with everything in it: this computer only joined it.");
     if (state.machine?.provider === "own") lines.push("The server that you added here stays too. To take Lunafold off it:", ...serverSide(ctx));
-  } else lines.push(...cloudSide(ctx));
+  } else lines.push(...cloudSide(ctx), ...keys);
   if (lines.length > 0) io.out.info(lines.join("\n"));
 }
 
@@ -136,7 +163,9 @@ function serverSide({ state }: Ctx): string[] {
     "  then stop and remove the container:",
     "    docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down",
     `    (installed without compose: docker stop -t 30 ${OWN_CONTAINER_NAME} && docker rm ${OWN_CONTAINER_NAME})`,
-    // -f: a server from before D-356 has only the first volume.
-    `  then delete its data and settings: docker volume rm -f ${OWN_VOLUME_NAMES.join(" ")} && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml; rm -rf ~/.lunafold/install.*`,
+    "  then take back what Lunafold set up on the server itself, such as its stop from the app:",
+    `    ${TAKE_BACK}`,
+    // -f: a server from before D-356 has only the first volume, and one without root no host.lines.
+    `  then delete its data and settings: docker volume rm -f ${OWN_VOLUME_NAMES.join(" ")} && rm -f ~/.lunafold/machine.env ~/.lunafold/compose.yaml ~/.lunafold/host.lines; rm -rf ~/.lunafold/install.*`,
   ];
 }

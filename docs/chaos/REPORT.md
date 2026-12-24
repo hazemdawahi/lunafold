@@ -525,6 +525,24 @@ It prints its list of faults first, and a failure prints the seed and the comman
 faults and the work, not what meets what: a seed that failed once may need a few tries. A fault that a storm finds gets
 a fixed case of its own.
 
+## Stop and Start of a server (D-758 to D-761)
+
+`e2e/chaos/server-power.test.ts` runs a server of the owner's own, a stand-in at a stand-in for AWS with a start key
+(docs/integration/harness.md). Every case starts from calm, and ends with the card held against the server itself, both
+messages answered once, one machine at a time for the session, and the same files everywhere.
+
+- **Twelve cases, one stop and one start each:** the hub, the laptop, the server's runner or the whole network goes away
+  in each step of the stop (`reply`, `saving`, `going_off`), then in the start (just asked, booting, back). The stop ends
+  in `off`, or says why the server is still on and one more tap does it. A message for a server that is off waits and
+  starts nothing. One Start is one start at the provider.
+- **The laptop falls asleep with the order in its hand.** Nothing begins late there, and the key stops the server.
+  That takes about four and a half minutes, when the laptop could not even say that it sleeps: only then can its order no
+  longer arrive (contracts/power.md §10.2).
+- **1,500 files on a slow line:** the card counts what is left, and the server goes off with all of them saved.
+- **The server loses its power while it saves:** nobody can say what it had left, so the card never says `off`. It says
+  that there is no answer and offers Start, and the start brings the rest.
+- **The line dies while it saves:** the server stays on and the card says so. Stop works once the line is back.
+
 ## How to run
 
 ```sh

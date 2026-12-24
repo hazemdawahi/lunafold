@@ -56,12 +56,13 @@ export function machineEnvLines(e: MachineEnv): string[] {
 /**
  * The script piped to `ssh -T ... <host> sh -s`: install.sh verbatim, then `lunafold_install`. With `env` (a first
  * install) it holds the secrets and must only ever travel on stdin; without it (an upgrade) it passes only `--image`
- * and install.sh keeps everything else from the host's earlier install.
+ * and install.sh keeps everything else from the host's earlier install. `atHome`: this computer is on the server's own
+ * network (machine.md §6.9).
  */
-export function sshInstallStream(installer: Installer, image: string, env?: MachineEnv): string {
+export function sshInstallStream(installer: Installer, image: string, env?: MachineEnv, atHome = false): string {
   checkImage(image);
   const script = installer.text.endsWith("\n") ? installer.text : `${installer.text}\n`;
-  const call = `lunafold_install --image '${image}'`;
+  const call = `lunafold_install --image '${image}'${atHome ? " --at-home" : ""}`;
   const values = env === undefined ? [] : machineEnvLines(env).map((l) => `'${l}'`);
   return `LUNAFOLD_INSTALL_DEFER=1\n${script}${env === undefined ? call : `printf '%s\\n' ${values.join(" ")} | ${call} --env-stdin`}\n`;
 }

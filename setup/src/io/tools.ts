@@ -2,6 +2,7 @@
 import { dirname, isAbsolute, join } from "node:path";
 import { DEFAULTS, type Os } from "../contract.ts";
 import { ApiError, SetupError } from "../errors.ts";
+import { atHome } from "../lib/at-home.ts";
 import { backoffMs } from "../lib/retry.ts";
 import type { Platform } from "../platform/index.ts";
 import { lastUsefulLine } from "../ui/look.ts";
@@ -76,6 +77,7 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
       const r = await exec.run(bin, ["values", "trust", "--ssh", host], { timeoutMs: 2 * DEFAULTS.setupHttpTimeoutMs });
       return r.code === 0 && r.timedOut !== true;
     },
+    atHome: (bin, ip, gateway) => atHome(exec.run, bin, ip, gateway),
   };
 }
 
@@ -111,12 +113,14 @@ export function validateSshHost(host: string): string | null {
 }
 
 export function ssh(exec: Exec): Ssh {
+  const args = (host: string, ...more: string[]): string[] => {
+    const err = validateSshHost(host);
+    if (err) throw new SetupError("usage", `Invalid SSH host "${host}": ${err}.`);
+    return ["-T", "-a", "-k", "-x", "-o", "ClearAllForwardings=yes", ...more, "--", host, "sh -s"];
+  };
   return {
-    async runScript(host, script) {
-      const err = validateSshHost(host);
-      if (err) throw new SetupError("usage", `Invalid SSH host "${host}": ${err}.`);
-      return exec.run("ssh", ["-T", "-a", "-k", "-x", "-o", "ClearAllForwardings=yes", "--", host, "sh -s"], { stdin: script, inherit: true });
-    },
+    runScript: async (host, script) => exec.run("ssh", args(host), { stdin: script, inherit: true }),
+    look: async (host, script) => (await exec.run("ssh", args(host, "-o", "BatchMode=yes"), { stdin: script, timeoutMs: DEFAULTS.addLookTimeoutMs })).stdout,
   };
 }
 

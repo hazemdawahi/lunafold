@@ -2,12 +2,14 @@
 // printed one-liner with only the router URL and a single-use enrollment code (auth.md §3). A new release re-runs
 // install.sh with only `--image` (SEC-12/S-3): the host keeps its machine.env.
 import { join } from "node:path";
+import { lookReader, lookScript } from "../add/facts.ts";
 import { type Ctx, persist, routerUrl } from "../context.ts";
 import { DEFAULTS, type Device, type MachineStatus } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import { devInstallInstructions, type Installer, oneLiner, sshInstallStream } from "../lib/remote-script.ts";
 import { sha256Hex } from "../lib/tokens.ts";
 import { fmtTime, machineImage, need, routerFor, serverName } from "./common.ts";
+import { serverPower } from "./server-power.ts";
 
 /** The packaged copy (`assets/deploy/install.sh`), or the checkout's in dev mode. */
 export const installShPath = (ctx: Ctx): string =>
@@ -42,6 +44,15 @@ async function runOverSsh(ctx: Ctx, host: string, stream: string): Promise<void>
     `Installing on ${host} failed (exit ${r.code}).`,
     "Fix the problem shown above and re-run setup; it continues from here.",
   );
+}
+
+/** Whether install.sh gets `--at-home` (power.md §1.3). What the look cannot tell, or was told before, is no question. */
+async function atHomeOf(ctx: Ctx, host: string, inst: Installer, image: string): Promise<boolean> {
+  const { io, paths } = ctx;
+  const reader = lookReader();
+  reader.read(await io.ssh.look(host, lookScript(inst.text, routerUrl(ctx), image)));
+  const look = reader.look();
+  return look !== null && look.at_home !== "yes" && (await io.lunafold.atHome(paths.bin, look.home_ip, look.home_gateway));
 }
 
 /** Prints the command for the host (the release one-liner, or copy instructions in dev mode) and waits for the owner. */
@@ -87,7 +98,7 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
     const host = need(own.host, "SSH host");
     const { apiKey } = session;
     io.out.info(`Installing the machine on ${host} over SSH with install.sh (Docker image ${image}).`);
-    await runOverSsh(ctx, host, sshInstallStream(inst, image, { routerUrl: url, enrollmentCode: enrollment.code, apiKey }));
+    await runOverSsh(ctx, host, sshInstallStream(inst, image, { routerUrl: url, enrollmentCode: enrollment.code, apiKey }, await atHomeOf(ctx, host, inst, image)));
     if (apiKey !== undefined) {
       state.credential = { kind: "api_key", setAt: io.clock.now() };
       delete own.signIn;
@@ -125,6 +136,13 @@ async function upgradeOwnMachine(ctx: Ctx): Promise<void> {
   const { io, state } = ctx;
   const own = need(state.own, "own machine settings");
   const image = machineImage(ctx);
+  if (own.image === image && own.onlineAt !== undefined) return;
+  const power = await powerOf(ctx);
+  if (power !== null) {
+    const name = own.host !== undefined ? serverName(own.host) : (state.machine?.name ?? "Your server");
+    if (own.image !== image) io.out.info(`${name} ${power}. It gets this version the next time setup runs while it is on.`);
+    return;
+  }
   if (own.image === image) {
     // Installed or updated by a run that did not see it come online: look again (D-339).
     if (own.onlineAt === undefined && (await waitOnline(ctx, false))) await isOnline(ctx, "Own machine online.");
@@ -134,7 +152,7 @@ async function upgradeOwnMachine(ctx: Ctx): Promise<void> {
   if (own.mode === "ssh") {
     const host = need(own.host, "SSH host");
     io.out.info(`Updating the machine on ${host} to ${image} over SSH.`);
-    await runOverSsh(ctx, host, sshInstallStream(inst, image));
+    await runOverSsh(ctx, host, sshInstallStream(inst, image, undefined, await atHomeOf(ctx, host, inst, image)));
     if (own.signIn !== undefined) own.signIn = "wanted";
   } else {
     io.out.info(`Update your Linux machine to ${image}: run this on it (it keeps the machine's settings):`);
@@ -148,6 +166,20 @@ async function upgradeOwnMachine(ctx: Ctx): Promise<void> {
 
 /** How often setup asks the router while it waits for the machine. */
 const ONLINE_POLL_MS = 2000;
+
+/** What keeps setup away from the server now, in words, or null. It waits for one that starts. */
+async function powerOf(ctx: Ctx): Promise<string | null> {
+  const { clock } = ctx.io;
+  const end = clock.now() + DEFAULTS.setupOwnMachineOnlineMs;
+  for (;;) {
+    const view = await machineView(ctx);
+    const next = serverPower(view);
+    if (next === "go") return null;
+    if (next === "leave") return view?.power?.state === "stopping" ? "is stopping" : "is off";
+    if (clock.now() >= end) return "is still starting";
+    await clock.sleep(ONLINE_POLL_MS);
+  }
+}
 
 /**
  * The machine as the router sees it (GET /v1/machine): with this run's admin token, or in a run without one (an
@@ -229,7 +261,8 @@ export async function serverSignIn(ctx: Ctx): Promise<void> {
   const server = serverName(own.host);
   const command = `lunafold agent login claude --on ${own.host}`;
   // A server that is not online cannot sign in yet; setup has said what to do about it.
-  const online = own.onlineAt !== undefined || (await machineView(ctx))?.state === "ready";
+  const view = await machineView(ctx);
+  const online = serverPower(view) === "go" && (own.onlineAt !== undefined || view?.state === "ready");
   if (pasted) {
     if (!online || !io.prompt.interactive) return;
     if (!(await io.prompt.confirm(`${server} still uses the Claude token you pasted. Sign in to Claude there now, with your plan?`, true))) {

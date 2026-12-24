@@ -1,0 +1,89 @@
+/install drwx------
+/install/compose.yaml -rw-------
+# Lunafold on your own Linux machine (contracts/machine.md §6), written by install.sh next to machine.env.
+# Anyone in this host's docker group can read the container's environment (docker inspect) and its volumes, which hold
+# Claude's login. A program of this host's user with id 1000 may read what an agent holds too, because Claude runs with
+# that id. Treat the host so (SEC-8).
+name: lunafold-machine
+services:
+  lunafold-machine:
+    image: ghcr.io/hazemdawahi/lunafold-machine:0.1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    container_name: lunafold-machine
+    restart: unless-stopped
+    env_file: ./machine.env
+    volumes:
+      - lunafold-data:/data
+      - lunafold-home:/home/luna
+      - lunafold-users:/Users
+    stop_grace_period: 30s
+    ulimits:
+      core: 0
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+volumes:
+  lunafold-data:
+    name: lunafold-data
+  lunafold-home:
+    name: lunafold-home
+  lunafold-users:
+    name: lunafold-users
+
+/install/machine.env -rw-------
+LUNAFOLD_ROUTER_URL=https://lunafold-router.invalid
+LUNAFOLD_ENROLL_CODE=lfe_FakeFakeFakeFakeFakeFakeFakeFakeFakeFake_-9
+LUNAFOLD_PROVIDER=own
+LUNAFOLD_IDLE_EXIT=0
+
+/container drwx------
+/container/env -rw-------
+LUNAFOLD_ENROLL_CODE=lfe_FakeFakeFakeFakeFakeFakeFakeFakeFakeFake_-9
+LUNAFOLD_IDLE_EXIT=0
+LUNAFOLD_PROVIDER=own
+LUNAFOLD_ROUTER_URL=https://lunafold-router.invalid
+PATH=/image/bin
+
+/container/image -rw-------
+ghcr.io/hazemdawahi/lunafold-machine:0.1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+/container/labels -rw-------
+
+
+/container/made -rw-------
+run
+-d
+--name
+lunafold-machine
+--restart
+unless-stopped
+--env-file
+/install/machine.env
+-v
+lunafold-data:/data
+-v
+lunafold-home:/home/luna
+-v
+lunafold-users:/Users
+--stop-timeout
+30
+--ulimit
+core=0
+--log-driver
+json-file
+--log-opt
+max-size=10m
+--log-opt
+max-file=5
+ghcr.io/hazemdawahi/lunafold-machine:0.1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+
+it said
+Lunafold machine lunafold-machine is starting; it appears in Lunafold once it has enrolled. Logs: docker logs -f lunafold-machine
+
+Docker heard
+docker info
+docker pull ghcr.io/hazemdawahi/lunafold-machine:0.1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+docker container inspect --format {{index .Config.Labels "com.docker.compose.project"}} lunafold-machine
+docker run -d --name lunafold-machine --restart unless-stopped --env-file /install/machine.env -v lunafold-data:/data -v lunafold-home:/home/luna -v lunafold-users:/Users --stop-timeout 30 --ulimit core=0 --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 ghcr.io/hazemdawahi/lunafold-machine:0.1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

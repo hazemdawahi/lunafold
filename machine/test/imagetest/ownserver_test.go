@@ -53,8 +53,15 @@ const (
 	// setup/src/steps/uninstall.ts
 	uninstallLogout = "docker exec lunafold-machine lunafold agent logout claude"
 	uninstallDown   = "docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down"
-	uninstallDelete = "docker volume rm -f lunafold-data lunafold-home lunafold-users && rm ~/.lunafold/machine.env ~/.lunafold/compose.yaml"
+	uninstallBack   = "sudo sh -c 'cd /var/lib/lunafold/lunafold-machine 2>/dev/null || exit 0; left=0; " +
+		`for p in $(ls -r pieces/[0-9][0-9]-*.sh 2>/dev/null); do sh "$p" remove --name lunafold-machine </dev/null || left=1; done; ` +
+		"cd /; [ $left = 1 ] || rm -rf /var/lib/lunafold/lunafold-machine'"
+	uninstallDelete = "docker volume rm -f lunafold-data lunafold-home lunafold-users && rm -f ~/.lunafold/machine.env ~/.lunafold/compose.yaml ~/.lunafold/host.lines"
 )
+
+// wantHostLines are the last lines of machine.env where install.sh had root: this server has no systemd, so nothing here
+// can switch it off (machine.md §6.9).
+const wantHostLines = "\nLUNAFOLD_HOST_FACTS=[A-Za-z0-9_-]+\nLUNAFOLD_HOST_POWEROFF=no$"
 
 // Known faults of the product that this test pins as today's behaviour, most serious first. A step whose name ends in
 // one of these marks passes because the fault is there. When the fault is fixed that step fails, and its expectation
@@ -312,7 +319,7 @@ func TestOwnServer(t *testing.T) {
 			t.Errorf("the installer's files:\n%s\nwant:\n%s", got, want)
 		}
 		env := w.mustConsole(t, w.server, "owner", "cat ~/.lunafold/machine.env")
-		if want := "LUNAFOLD_ROUTER_URL=" + w.r.ServerURL + "\nLUNAFOLD_ENROLL_CODE=" + code.Code + "\nLUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0"; env != want {
+		if want := "LUNAFOLD_ROUTER_URL=" + w.r.ServerURL + "\nLUNAFOLD_ENROLL_CODE=" + code.Code + "\nLUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0"; !regexp.MustCompile("^" + regexp.QuoteMeta(want) + wantHostLines).MatchString(env) {
 			t.Errorf("machine.env is not what setup sent, with no credential for the owner's Claude plan:\n%s", strings.ReplaceAll(env, code.Code, "<code>"))
 		}
 		if got, want := w.container(t, `{{.Config.Image}} {{index .Config.Labels "com.docker.compose.project"}} {{.HostConfig.RestartPolicy.Name}}`),
@@ -457,7 +464,7 @@ func TestOwnServer(t *testing.T) {
 		res := w.setup(t, mac, next, nil, "y\n", "uninstall")
 		t.Logf("uninstall printed:\n%s", res.Out)
 		wantOK(t, res, "on the Linux machine, sign out of Claude there:", "    "+uninstallLogout, "then stop and remove the container:", "    "+uninstallDown,
-			"then delete its data and settings: "+uninstallDelete)
+			"    "+uninstallBack, "then delete its data and settings: "+uninstallDelete)
 		if !slices.Equal(res.Calls, []string{"launchd bootout com.github.hazemdawahi.lunafold"}) {
 			t.Errorf("uninstall asked for %v, want only the daemon's launchd job stopped", res.Calls)
 		}
@@ -470,7 +477,7 @@ func TestOwnServer(t *testing.T) {
 			t.Errorf("after uninstall on this computer the machine is %q, want it still ready", m.State)
 		}
 
-		for _, command := range []string{uninstallLogout, uninstallDown, uninstallDelete} {
+		for _, command := range []string{uninstallLogout, uninstallDown, uninstallBack, uninstallDelete} {
 			start := time.Now()
 			if out, err := w.sshRun(owner, command); err != nil {
 				t.Fatalf("on the server: %s: %v\n%s", command, err, out)
@@ -485,11 +492,12 @@ func TestOwnServer(t *testing.T) {
 		gone := time.Now()
 		left := w.mustConsole(t, w.server, "owner", `echo "containers=$(docker ps -aq | wc -l)"; echo "volumes=$(docker volume ls -q | wc -l)"
 echo "networks=$(docker network ls --format '{{.Name}}' | sort | paste -sd, -)"; echo "directory=$(ls -A ~/.lunafold | paste -sd, -)"
+echo "root=$(sudo ls -A /var/lib/lunafold | paste -sd, -)"
 echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)"`)
 		t.Logf("left on the server:\n%s", left)
 		// K6: the empty directory and both pulled images stay.
 		image := registryHost + "/" + imageRepository
-		want := "containers=0\nvolumes=0\nnetworks=bridge,host,none\ndirectory=\nimages=" + image + "," + image
+		want := "containers=0\nvolumes=0\nnetworks=bridge,host,none\ndirectory=\nroot=\nimages=" + image + "," + image
 		if left != want {
 			t.Errorf("after the printed commands the server has:\n%s\nwant:\n%s", left, want)
 		}
@@ -765,7 +773,7 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 		// The key goes to machine.env, dated by the server's own clock, and nobody has to sign in to anything.
 		env := w.mustConsole(t, w.server, "owner", "cat ~/.lunafold/machine.env")
 		wantEnv := regexp.MustCompile("^" + regexp.QuoteMeta("LUNAFOLD_ROUTER_URL="+w.r.ServerURL+"\nLUNAFOLD_ENROLL_CODE="+code.Code+"\nANTHROPIC_API_KEY="+fakeAPIKey) +
-			"\nLUNAFOLD_AGENT_CREDENTIAL_SET_AT=[0-9]{13}\nLUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0$")
+			"\nLUNAFOLD_AGENT_CREDENTIAL_SET_AT=[0-9]{13}\nLUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0" + wantHostLines)
 		if !wantEnv.MatchString(env) || strings.Contains(res.Out, "Sign in to Claude on "+serverAlias+"\n") {
 			t.Errorf("machine.env is not what setup sent, or it opened a sign-in:\n%s", strings.ReplaceAll(strings.ReplaceAll(env, code.Code, "<code>"), fakeAPIKey, "<key>"))
 		}

@@ -151,6 +151,13 @@ case $verb in
       helper_off
       poweroff=no
     fi
+    # Facts that are the same keep their time, so that an install that changes nothing leaves the container as it is.
+    bare=$(printf '%s\n' "$json" | sed 's/"at":[0-9]*//')
+    if [ "$(sed 1d "$home/facts" 2> /dev/null)" = "$bare" ]; then
+      facts=$(head -n 1 "$home/facts")
+    else
+      printf '%s\n' "$facts" "$bare" > "$home/facts"
+    fi
     echo "env LUNAFOLD_HOST_FACTS=$facts"
     echo "env LUNAFOLD_HOST_POWEROFF=$poweroff"
     ;;
@@ -163,7 +170,7 @@ case $verb in
     fi
     # It stays so: something else of the owner's may count on it by now.
     if [ -e "$home/docker" ]; then echo 'say Docker still starts with this server, as Lunafold set it up.'; fi
-    rm -f "$home/told" "$home/docker"
+    rm -f "$home/told" "$home/docker" "$home/facts"
     ;;
   *) exit 2 ;;
 esac

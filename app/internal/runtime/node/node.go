@@ -19,6 +19,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/events"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/hardware"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/hoststop"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/leases"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/owner"
@@ -181,6 +182,9 @@ type Config struct {
 	MoreTrust func(ctx context.Context, root, cwd string) []contract.TrustItem
 	// Hints is engine.Deps.Hints; nil on laptops, where the owner looks at his files.
 	Hints engine.Hints
+	// Power and Powers are engine.Deps.Power and Powers.
+	Power  func() *contract.PowerReport
+	Powers func() []contract.PowerAdopted
 	// Warnings (device.status) and AgentWarnings (agent auth status) of this device; nil: none.
 	Warnings      func() []contract.Warning
 	AgentWarnings func() []contract.WarningCode
@@ -202,6 +206,7 @@ type Node struct {
 	Leases    *leases.Manager
 	Events    *events.Sink
 	Storage   contract.Storage
+	Meter     *hoststop.Meter // on a machine: Storage, which says what gets through; nil with a storage that cannot
 	Adapter   contract.AgentAdapter
 	Tokenizer *Tokenizer
 	Syncer    contract.Syncer
@@ -228,7 +233,10 @@ type Node struct {
 	syncing  bool
 	// deployment is the deploymentId of the last welcome.
 	deployment string
-	hardware   atomic.Pointer[contract.Hardware] // nil until readHardware has it
+	// helloAt is this computer's wall clock right before the last hello left, clock the router's time less that (Offset).
+	helloAt  time.Time
+	clock    *time.Duration
+	hardware atomic.Pointer[contract.Hardware] // nil until readHardware has it
 	// agentStop ends the AgentStateSync loop StartSync started.
 	agentStop context.CancelFunc
 	// syncMu orders StartSync, RestartSync and stopSync; syncRoots are the space roots A1 last started with.
@@ -274,6 +282,10 @@ func New(cfg Config) (*Node, error) {
 		HTTPClient: cfg.HTTPClient, Clock: cfg.Clock, Caps: n.Caps, UploadConcurrency: uploads}); err != nil {
 		return nil, wrap("storage", err)
 	}
+	if s, ok := n.Storage.(hoststop.Storage); ok && cfg.Role == contract.DeviceMachine {
+		n.Meter = hoststop.NewMeter(s)
+		n.Storage = n.Meter
+	}
 	if mk := cfg.Components.AgentAdapter; mk != nil {
 		n.Adapter, err = mk(AdapterOptions{Role: cfg.Role, Executable: cfg.Executable, ConfigDir: cfg.ConfigDir, Home: cfg.Profile.Home,
 			TmpRoot: cfg.Profile.TmpRoot, DataDir: cfg.DataDir, AgentHome: cfg.AgentHome})
@@ -307,7 +319,7 @@ func New(cfg Config) (*Node, error) {
 		RemoteModes: cfg.RemoteModes, Covers: n.covers, YesUnknown: n.yesUnknown,
 		Settings: n.Settings, SetOnline: n.WS.SetOnline, Storage: n.Storage, HolderOf: n.holderOf,
 		Sessions: n.API.ListSessions, Session: n.API.Session, OwnerIdle: cfg.OwnerIdle, Warnings: cfg.Warnings, AgentWarnings: cfg.AgentWarnings, Timing: cfg.Timing,
-		Hints: cfg.Hints, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
+		Hints: cfg.Hints, Power: cfg.Power, Powers: cfg.Powers, Hardware: n.hardware.Load, DiskFree: func() *int64 { return hardware.FreeDisk(n.diskFolder()) }})
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
 	if changed := cfg.OnValuesChanged; changed != nil {
 		n.WS.Handle(contract.TypeValuesChanged, func(context.Context, contract.Message) (any, error) {

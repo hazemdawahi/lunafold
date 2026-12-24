@@ -1,0 +1,21 @@
+{
+  "provider": "own",
+  "state": "stopped",
+  "size": null,
+  "region": null,
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "image": null,
+  "claudeCodeVersion": "2.1.340",
+  "startedAt": null,
+  "lastError": null,
+  "retry": null,
+  "alwaysOn": false,
+  "power": {
+    "state": "off",
+    "since": 1797431405000,
+    "can": { "start": true, "stop": false, "restart": false },
+    "by": ["computer"],
+    "provider": "hetzner",
+    "key": "none"
+  }
+}

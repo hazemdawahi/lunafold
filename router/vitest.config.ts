@@ -25,12 +25,15 @@ async function outboundService(request: Request): Promise<Response> {
   return new Response(endless ? open : body || null, { status, headers });
 }
 
-/** The router under test: with a bucket, or with storage of its own (state.md §2.4). Then `BUCKET` stays bound, for the move. */
-const router = (own: boolean) =>
+/**
+ * The router under test: with a bucket, or with storage of its own (state.md §2.4). Then `BUCKET` stays bound, for the
+ * move. `provider`: "own" is a router whose machine is the owner's own server (modes.md §8.1).
+ */
+const router = (own: boolean, provider = "fly") =>
   cloudflareTest({
     wrangler: { configPath: "./wrangler.json" },
     miniflare: {
-      bindings: { LUNAFOLD_MACHINE_PROVIDER: "fly", LUNAFOLD_MACHINE_IMAGE: TEST_IMAGE, LUNAFOLD_START_KEY_SECRET: TEST_START_KEY_SECRET, ...(own ? { LUNAFOLD_STORAGE: "do" } : {}) },
+      bindings: { LUNAFOLD_MACHINE_PROVIDER: provider, LUNAFOLD_MACHINE_IMAGE: TEST_IMAGE, LUNAFOLD_START_KEY_SECRET: TEST_START_KEY_SECRET, ...(own ? { LUNAFOLD_STORAGE: "do" } : {}) },
       ...(own ? { durableObjects: { BLOBS: { className: "Blobs", useSQLite: true } } } : {}),
       outboundService: outboundService as never,
     },
@@ -49,14 +52,16 @@ const suites = (name: string, include: string[], exclude: string[], setupFiles: 
 });
 
 const OWN = "test/own-*.test.ts";
+const POWER = "test/power-wired*.test.ts";
 /** What reads, writes or cleans up contents passes on both storages. */
 const BOTH = ["blob-gc", "files", "files-service", "folder-delete", "history-retention", "integration-files", "integration-history", "maintenance", "verify-files", "webdav-real"];
 
 export default defineConfig({
   test: {
     projects: [
-      { plugins: [router(false)], test: suites("bucket", ["test/**/*.test.ts", "src/**/*.test.ts"], [OWN], []) },
+      { plugins: [router(false)], test: suites("bucket", ["test/**/*.test.ts", "src/**/*.test.ts"], [OWN, POWER], []) },
       { plugins: [router(true)], test: suites("own", [OWN, ...BOTH.map((name) => `test/${name}.test.ts`)], [], ["./test/helpers/no-bucket.ts"]) },
+      { plugins: [router(false, "own")], test: suites("power", [POWER], [], []) },
     ],
   },
 });

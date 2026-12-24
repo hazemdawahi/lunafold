@@ -120,7 +120,7 @@ Each is also cleared by a pick of another device (§4.1).
 | `laptop_away` | the session's place is its home laptop, which is away: it sleeps, is off or has no connection | laptop becomes present |
 | `machine_not_configured` | the session's place is the machine, and there is none (yet, or any more) | a server is added (auth.md §3.1) |
 | `machine_start_failed` | start retries exhausted (§8) | owner retry (`POST /v1/machine/start` or `POST /v1/sessions/{id}/retry`) |
-| `machine_offline` | own machine (always on) not connected, or a machine the owner stopped and nobody started since (§8) | the runner connects; for a stopped one, the owner starts it, or sends a prompt to a session there |
+| `machine_offline` | own machine not connected, or one that stops, is off or starts (§8.1), or a machine the owner stopped and nobody started since (§8) | the runner connects; for a stopped one, the owner starts it, or, where a provider of the router's own starts it, sends a prompt to a session there |
 | `agent_auth_missing` | the target device reports no usable credential for the session's agent (`AgentAuthStatus.kind = none`, agents.md §3.6) | the device reports a credential or a login (agents.md §3.10) |
 | `state_unavailable` | the conversation is not stored, and the device that has it is offline, or answered `session.upload_request` with an error (§4). Also when the device that is to run it is another one than the device that is `behind` with it (stream.md §7.5), and that one is offline | that device uploads (`session.upload_request`); an owner retry sends the request again |
 | `open_in_stale_terminal` | derived at each §4 evaluation: the desired runner is the home laptop, which reports the session open in an unwrapped terminal (`attached {kind: tui, wrapped: false}`) and holds no `tui` lease for it (CR-5, §6) | the attachment clears (the terminal exits), the terminal takes a `tui` lease, or the laptop stops being the desired runner; an owner retry does not clear it |
@@ -196,6 +196,7 @@ machineTarget():                                  # M = the machine (or null)
   if M is null: return paused(machine_not_configured)
   if M.state == failed: return paused(machine_start_failed)
   if M is own and M.state == offline, or the owner stopped M (§8): return paused(machine_offline)
+  if M is own and stops, is off or starts, and s runs no reply there: return paused(machine_offline)   # §8.1
   if W = lacks(M): return W
   if today's limit is reached (§11): return paused(budget_exceeded)
   if M reported agent auth none for s.agent: return paused(agent_auth_missing)
@@ -258,13 +259,14 @@ and the laptop's own commands.
   laptop_not_present`), a laptop when only another laptop has the conversation, also while that one is there (§4, D-605:
   `409 state_unavailable`; a resume, files-api.md §10.5, uploads it first; a machine that has it is asked, and the
   session waits), a machine for which `machineTarget()` pauses (`409 machine_unavailable`, its `reason` the
-  PausedReason). A machine that is stopped, by the owner too, takes it: the router starts it. Only the machine of §8 and
-  the laptops can be picked: a copied server (§2) is `422 invalid_request`. A session whose folder moved goes to no
-  other device (`409 folder_moved`, state.md §17.4). One that another device is `behind` with (stream.md §7.5) goes to
-  none while that device is away. One that still has something to upload goes to none while the router refuses even an
-  upload that cannot wait (files-api.md §3.3): the pick answers as that upload would, `507 insufficient_storage` or `503
-  platform_quota_exceeded`. It has something to upload while another device than the picked one holds its lease or is
-  `behind` with it, and while its conversation has to come from another device (§4).
+  PausedReason). A machine that is stopped, by the owner too, takes it: the router starts it. On an own machine that costs
+  money, so the pick is his Start and needs its unlock (§8.1). Only the machine of §8 and the laptops can be picked: a
+  copied server (§2) is `422 invalid_request`. A session whose folder moved goes to no other device (`409 folder_moved`,
+  state.md §17.4). One that another device is `behind` with (stream.md §7.5) goes to none while that device is away. One
+  that still has something to upload goes to none while the router refuses even an upload that cannot wait (files-api.md
+  §3.3): the pick answers as that upload would, `507 insufficient_storage` or `503 platform_quota_exceeded`, and starts no
+  machine. It has something to upload while another device than the picked one holds its lease or is `behind` with it, and
+  while its conversation has to come from another device (§4).
 - **What a pick does**: the place changes at once. An error or a pause of the session ends, as after an owner retry:
   what stopped it elsewhere need not hold here. A lease another device holds is revoked: `now`, or with `turn_end` once
   the running reply has ended there. A reply counts from the prompt's delivery and from its `turn.started`, before its
@@ -282,9 +284,9 @@ and the laptop's own commands.
   that held the lease is granted it as for a pick of the laptop, so that its terminal has it back.
 - **What a page may offer**: `canSwitchToLaptop` (stream.md §7.1) is true while the session's place is the machine and
   its home laptop is present. While the session is `paused`, `continueOn` names the other device that would take it now:
-  the machine for a session whose laptop sleeps ("Continue on build-box"), the present home laptop for one that waits
-  for the machine. `moveAtTurnEnd` names the picked device while a pick waits for the reply to end; for a pick of the
-  laptop `switchAtTurnEnd` is true too, for older pages.
+  the machine for a session whose laptop sleeps ("Continue on build-box"), also an own machine that is off and that a
+  pick starts, the present home laptop for one that waits for the machine. `moveAtTurnEnd` names the picked device while
+  a pick waits for the reply to end; for a pick of the laptop `switchAtTurnEnd` is true too, for older pages.
 - **Terminals**: a `lease.request` for a session whose place is the other kind of device is refused with `lease_held`
   naming that device, also while no device holds the lease (§6). A `lunafold claude` terminal asks whether to switch the
   session to its laptop (agents.md §4.5).
@@ -736,7 +738,8 @@ mode never carries over from one agent to another.
 | `stopping` | runner socket closed, provider reports stopped | `stopped` | — |
 | `ready` | runner socket lost (not graceful) | `starting` or `stopped` | if a session wants it: poll `provider.status()`; restart per §8 rules; else `stopped` |
 | `failed` | owner retry (`POST /v1/machine/start`, session retry) | `starting` | reset retries |
-| any (own machine) | runner connects / disconnects | `starting` while it sets up, then `ready` / `offline` | start/stop requests answer `409 machine_always_on` |
+| any (own machine) | runner connects / disconnects | `starting` while it sets up, then `ready` / `offline` | while its power is `on` or `not_stopped` (§8.1). Without a plan, or without a way to stop it and one to start it again, start/stop requests answer `409 machine_always_on` |
+| any (own machine) | its power changes (power.md §11, §12) | `stopping`, `stopped`, `starting`, `failed` (power.md §14) | §8.1; the router never calls `provider` |
 
 Neither an owner stop nor an idle exit changes the place of a session (§1): the machine's sessions wait there. After an
 idle exit the next prompt starts the machine. After an owner stop (`POST /v1/machine/stop`) nothing starts it by itself:
@@ -752,6 +755,38 @@ recreate the machine in another region" in status (CR-38; automatic recreation i
 The machine of this section is the oldest `machine` device that is not revoked and has said `hello`, or the oldest of
 all when none has. Another one, a copied server that enrolled (§2, D-403), syncs the spaces and is in the list of
 devices. It gets no session, and its `hello`, `presence.*` and closes change nothing here.
+
+### 8.1 An own machine that stops, is off or starts (D-758, D-759)
+
+The owner stops and starts an own machine (power.md §11, §12), and nobody else does. It is as with a machine that he
+stopped (above), but for one thing: a start costs money and needs his unlock, so **a prompt alone never starts one**. In
+§4, `machineTarget()` returns `paused(machine_offline)` for it while it stops, is off, starts or is not connected. A
+session that runs a reply there is not asked again: it keeps its lease until the reply ends.
+
+| Power | A session whose reply runs there | Any other session there | A pick, a new session with this `deviceId` |
+|---|---|---|---|
+| `on`, `not_stopped` | goes on | runs, or `paused(machine_offline)` without a connection | taken; without a connection `409 machine_unavailable` |
+| `stopping`, `reply` | stays `running` or `awaiting_permission` until the reply ends; nothing new is delivered to it | keeps its state while it needs no runner; a prompt is taken, stays queued, and the session is `paused(machine_offline)` | `409 machine_unavailable`, reason `machine_offline` |
+| `stopping`, `saving` or `going_off` | the machine cut it (`now`) and released it: `paused(machine_offline)` with a continuation | the same | the same; taken when the machine starts again after this (`next`) |
+| `off`, `not_started` | none | the same | with a way that works now: it starts the machine and is taken, `403 step_up_required` without the unlock. Else `409 machine_unavailable` |
+| `starting` | none; in a restart as in `off` | the same | taken; nothing starts twice |
+
+- **Everything waits in its place.** After the machine's next `hello` the queued prompts and the cut replies go on by
+  themselves, oldest first as always. The owner can pick another device for a session instead (§4.1).
+- **A cut reply that the machine has** and did not deal with yet (§5.2 item 5) is a reply that runs there: the stop waits
+  until it went on and ended. One that no device has, or that `now` cuts once more, stays with the router and its message
+  until the next start.
+- **A pick is his Start.** The router checks the unlock and the start first and changes nothing when one is refused, so a
+  session never moves to a machine that stays off. An admin's token needs no unlock (auth.md §4.4). A new session without
+  a `deviceId` waits and starts nothing.
+- A page offers "Start and send" for a prompt to such a session: `POST .../start`, then the prompt. The text stays in the
+  box until the router took it. When the start is refused, nothing is sent.
+- **A session in a terminal there.** Only a laptop's terminal can hold a lease (§6), so somebody works in it by himself:
+  an ssh session with `docker exec`, and an agent in it. The router does not know it. The machine reports it as a
+  program, by its own name (power.md §11.5), and the Stop asks before it ends it. What it wrote is saved like everything
+  else (power.md §11.3).
+- The machine ends its sessions itself in the step `save`, with the continuation reason `shutdown`; no `device.drain` is
+  sent.
 
 ## 9. Mode changes
 

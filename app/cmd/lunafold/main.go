@@ -49,7 +49,7 @@ func main() {
 	}
 	env := cli.Env{Args: os.Args[1:], Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Environ: os.Environ(), Home: home,
 		Version: version, Executable: exe, Components: components(), Review: review(), HTTPClient: client,
-		Secrets: store, ReadSecret: readSecret, Interactive: term.IsTerminal(int(os.Stdin.Fd())),
+		Secrets: store, ReadSecret: readSecret, Interactive: term.IsTerminal(int(os.Stdin.Fd())), Live: term.IsTerminal(int(os.Stdout.Fd())),
 		Command: runCommand, RunInput: runInput, StartPower: power.Start}
 	code := cli.Run(ctx, env)
 	stop()

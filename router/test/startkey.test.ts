@@ -679,6 +679,35 @@ describe("the checks over time (power.md §8.4)", () => {
     expect(await warnings("start_key_failed")).toHaveLength(1);
   });
 
+  it("a ready key that the provider refuses for an order is checked at once, and not again before its second try", async () => {
+    await ok(put(azureKey));
+    cloud.azure.secretEnded = true;
+    await advance(DAY / 24);
+    expect(await run("start")).toMatchObject({ class: "not_signed_in" });
+    expect(await nextCheck()).toBe(clock.t);
+    await advance(0);
+    expect(await view()).toMatchObject({ state: "ready", checkedAt: clock.t, error: { class: "not_signed_in" } });
+    const second = clock.t + RETRY;
+    expect(await run("start")).toMatchObject({ class: "not_signed_in" });
+    expect(await nextCheck()).toBe(second);
+    await advance(RETRY);
+    expect((await view()).state).toBe("failed");
+    // A key that worked a moment ago is tried again soon, and has its time like every new one.
+    cloud.azure.secretEnded = false;
+    await ok(put(azureKey));
+    cloud.azure.secretEnded = true;
+    expect(await run("start")).toMatchObject({ class: "not_signed_in" });
+    await advance(RETRY);
+    expect(await view()).toMatchObject({ state: "ready", error: { class: "not_signed_in" } });
+    expect(await nextCheck()).toBe(clock.t + RETRY);
+    // What says nothing about the key changes nothing.
+    cloud.azure.secretEnded = false;
+    await ok(put(azureKey));
+    cloud.outage = "none";
+    expect(await run("start")).toMatchObject({ class: "unreachable" });
+    expect(await nextCheck()).toBe(clock.t + DAY);
+  });
+
   it("a provider that does not answer, or is broken, changes nothing", async () => {
     const page = "<html><title>502 Bad Gateway</title></html>";
     const aws = (code: string) => `<Response><Errors><Error><Code>${code}</Code><Message>Later.</Message></Error></Errors></Response>`;

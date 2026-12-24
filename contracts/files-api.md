@@ -86,12 +86,14 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 | `POST /v1/join-doors` | web (step-up) (auth.md §4.7) | 12 |
 | `POST /v1/join-requests`, `GET /v1/join-requests/{id}`, `POST /v1/join-requests/{id}/again`, `/device`, `/withdraw` | join: a door or a proof; GET: the id; the others: the claim | 12 |
 | `POST /v1/join-requests/{id}/yes/options`, `/yes`, `/deny` | web (yes: the passkey signs it) | 12 |
-| `PUT /v1/devices/{id}/start-key`, `GET /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}/start-key` | PUT admin; GET owner, laptop; DELETE owner (web: step-up) | power.md §8.5 |
+| `PUT /v1/devices/{id}/start-key`, `GET /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}/start-key` | PUT admin, or a laptop with a permit; GET owner, laptop; DELETE owner (web: step-up) | power.md §8.5 |
 | `GET /v1/values`, `PUT /v1/values/files`, `DELETE /v1/values/files` | GET and DELETE owner, laptop; PUT laptop | values.md §4.3, §4.6 |
 | `POST /v1/values/again` | owner | values.md §6.6 |
 | `GET /v1/values/mine`, `GET /v1/values/mine/copy` | machine | values.md §6.1 |
 | `POST /v1/values/yes/options`, `POST /v1/values/yes`, `DELETE /v1/values/yes/{yesId}` | POST web (the passkey signs it); DELETE owner | values.md §5 |
-| `GET /v1/machine`, `GET /v1/machine/sizes`, `POST /v1/machine/start`, `/stop`, `/resize` | GET owner, device; POST owner | 13 |
+| `GET /v1/machine`, `GET /v1/machine/sizes`, `POST /v1/machine/start`, `/stop`, `/resize` | GET owner, device; POST owner (start of an own machine: web step-up) | 13 |
+| `POST /v1/machines/{id}/stop`, `/start` | owner, or a laptop that has adopted the server (start: web step-up) | 13, power.md §14 |
+| `POST /v1/machines/{id}/restart`, `/start-key` | owner (start-key: web step-up) | 13, power.md §14 |
 | `POST /v1/bootstrap` | bootstrap | 15 |
 | `POST /v1/setup-codes` | web (step-up); admin only while no passkey exists | 15 |
 | `POST /v1/admin/rotate-token` | admin (the new token keeps the old expiry) | 15 |
@@ -174,8 +176,9 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `machine_unavailable` | 409 | yes | a pick of the machine (`run-on`, a new session's `deviceId`) that it cannot take now; nothing changed | `{deviceId, reason: PausedReason}` |
 | `state_unavailable` | 409 | yes | the conversation is not stored: it is only on an offline device, or on another one than the picked one (modes.md §4). Or a part of the session is only on an offline device (`behind`, stream.md §7.5) | `{deviceId}` (that device) |
 | `machine_not_configured` | 409 | no | no provider set up | — |
-| `machine_always_on` | 409 | no | own machine: start/stop not applicable | — |
-| `machine_busy` | 409 | yes | resize/stop without `force` while turns run; idle-exit refused | `{sessions: [sessionId]}` |
+| `machine_always_on` | 409 | no | own machine without a way to stop it and one to start it again (power.md §11.2) | — |
+| `machine_busy` | 409 | yes | resize/stop without `force` while turns run; idle-exit refused; stop of an own machine without `endPrograms` while programs of an agent run there (its replies are waited for) | `{sessions: [sessionId]}`, or `{programs: [PowerProgram]}` |
+| `would_erase` | 409 | no | a stop erases the machine's local disks, or may, and carries no `eraseOK` (power.md §11.2) | `{erases: "yes"\|"unknown"}` |
 | `machine_lease_conflict` | 409 | yes | someone else holds the Fly machine lease | — |
 | `feed_expired` | 410 | no | `since` older than the retained log | `{oldestSeq}` |
 | `events_purged` | 410 | no | events older than `sessionEventRetentionDays` | `{oldestSeq}` |
@@ -266,8 +269,9 @@ index checkpoints or the move to a bucket, failed 3 times in a row; details `{pa
 not store the maintenance's own state), the
 times of the first failure and of the next try and the error text of the last one; it goes when a run works again,
 state.md §7.4, D-336), `start_key_failed` (router: the key that starts a server with every laptop off no longer
-works; details `{deviceId, class}` with the machine and a `PowerClass`; it goes when a check passes again, power.md
-§8.4), `projects_too_many` (router: a space holds as many projects as the router keeps, so new ones are not listed,
+works; details `{deviceId, class}` with the machine and a `PowerClass`; it goes when a check passes again, when a new
+key works or when the key is removed, power.md §8.4; a page says "Your phone cannot start gpu-box by itself any more" and
+that it still starts while a computer is on; the reason stands on the server's card), `projects_too_many` (router: a space holds as many projects as the router keeps, so new ones are not listed,
 state.md §17.5; details `{spaceId, limitName}`; it goes when one is added again). A device's space sync warnings carry
 `details.spaceId` (equal warnings of two spaces stay apart); an agent-state `unsafe_path` carries `details.path`, the
 device path in tokenized form (state.md §15.1).
@@ -607,8 +611,9 @@ agent's title.
   is `422 invalid_request {field: "cwd", reason: "not_a_directory"}`: until it is there, a session starts on its computer.
 - `deviceId` (D-452): the machine or the laptop the session starts on, its place from then on (modes.md §1). One that
   cannot take it now is refused, and nothing is stored: `409 laptop_not_present`, `409 machine_unavailable`; an unknown
-  or revoked device is `422 invalid_request {field: "deviceId", reason: "unknown"}`. Without it the session starts where
-  the stored mode says and waits there with a `pausedReason` while that device is away.
+  or revoked device is `422 invalid_request {field: "deviceId", reason: "unknown"}`. An own machine that is off starts
+  with it (modes.md §8.1; web: step-up). Without it the session starts where the stored mode says and waits there with a
+  `pausedReason` while that device is away; that starts no machine.
 - An absent `agentModeId` is `DEFAULT_SESSION_MODE` (`default`: the agent asks before it edits a file or runs a
   command), which the router stores and sends with `session.create` (D-341). `422 invalid_request {field:
   "agentModeId", reason}`: `format` (not a string of 1–64 characters), `not_allowed` for a mode of
@@ -703,7 +708,7 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
 |---|---|---|
 | `POST /v1/sessions/{id}/cancel` | `session.cancel {reason: owner}` to the holder (wrapped TUI: interrupt). A cut reply that waits to go on is dropped instead (modes.md §3.3) | `202 { "sent": bool }` (false when no reply runs or waits to go on); unwrapped terminal → `409 open_in_terminal` |
 | `POST /v1/sessions/{id}/bring-back` | "Switch to laptop", handoff.md §6. Optional body `{ "when": "now" \| "turn_end" }` (no body or no `when`: `now`; `turn_end` lets a running reply finish on the cloud machine first and acts as `now` when none runs): the session's place becomes its home laptop (modes.md §4.1) | `202 { "session" }`; `200 { "changed": false }` if it is there already; `409 laptop_not_present`; `409 state_unavailable` (only another laptop has the conversation, or a device that is away has the rest of it, modes.md §4.1); `409 folder_moved` (state.md §17.4); `507 insufficient_storage` or `503 platform_quota_exceeded` (what still has to go up would be refused, modes.md §4.1); `422 invalid_request` (`field: when`) for another `when` |
-| `POST /v1/sessions/{id}/run-on` | The owner picks the device, handoff.md §6: "Continue on build-box", "Move here". Body `{ "deviceId": string, "when"?: "now" \| "turn_end" }` (no `when`: `turn_end`): the session's place becomes that device, the machine or a laptop (modes.md §4.1). An error or a pause of the session ends, as with a retry | `202 { "session" }`; `200 { "changed": false }` if it is there already; `409 laptop_not_present`; `409 state_unavailable`; `409 machine_unavailable`; `409 folder_moved` (state.md §17.4); `507 insufficient_storage` or `503 platform_quota_exceeded` as for `bring-back`; `422 invalid_request` (`field: deviceId`, `reason: unknown`, or `field: when`) |
+| `POST /v1/sessions/{id}/run-on` | The owner picks the device, handoff.md §6: "Continue on build-box", "Move here". Body `{ "deviceId": string, "when"?: "now" \| "turn_end" }` (no `when`: `turn_end`): the session's place becomes that device, the machine or a laptop (modes.md §4.1). An error or a pause of the session ends, as with a retry. An own machine that is off starts with the pick (modes.md §8.1) | `202 { "session" }`; `200 { "changed": false }` if it is there already; `403 step_up_required` for a machine that has to start; `409 laptop_not_present`; `409 state_unavailable`; `409 machine_unavailable`; `409 folder_moved` (state.md §17.4); `507 insufficient_storage` or `503 platform_quota_exceeded` as for `bring-back`; `422 invalid_request` (`field: deviceId`, `reason: unknown`, or `field: when`) |
 | `POST /v1/sessions/{id}/retry` | clears `error`, or `paused` with `machine_start_failed`, `input_timeout`, `agent_auth_failed`, `space_too_large` or `state_unavailable` (modes.md §3.3), resets machine retries, re-evaluates (a cause that still holds pauses it again) | `202 { "session" }`; `409 invalid_state` otherwise |
 
 ### 10.8 Permission and elicitation answers
@@ -857,7 +862,7 @@ when it opens.
 | `GET /v1/devices` | — | `{ "devices": [Device] }`, revoked devices included (`revokedAt` set) |
 | `POST /v1/devices` | `{ "kind", "name" }` | `201 { "device": Device, "token": "lfd_…" }` (token shown once); `409 already_exists` for `kind: "machine"` while an unrevoked machine device exists (re-token it with `rotate-token` instead) |
 | `PATCH /v1/devices/{id}` | `{ "name"? }` | `200 Device` |
-| `DELETE /v1/devices/{id}` | — | `204`; tokens revoked (from then on they answer `401 unauthorized {reason: "revoked"}`), socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it, and waits until the lease's time ran out, modes.md §5.6), its start key forgotten (power.md §8.2), its sealed copies and the yeses that name only it deleted (values.md §3.4), the codes for a new server that it made ended, and the add that it came with too (auth.md §3.1) |
+| `DELETE /v1/devices/{id}` | — | `204`; tokens revoked (from then on they answer `401 unauthorized {reason: "revoked"}`), socket closed `4401`, its leases cleared (`lease.lost {device_revoked}` is not deliverable; the next grant fences it, and waits until the lease's time ran out, modes.md §5.6), its start key forgotten (power.md §8.2), a stop or start that runs for it ended without another order (power.md §11.1), its sealed copies and the yeses that name only it deleted (values.md §3.4), the codes for a new server that it made ended, and the add that it came with too (auth.md §3.1) |
 | `POST /v1/devices/{id}/rotate-token` | — | `200 { "token" }`: a pending new token. The old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; a second rotation before that replaces the pending token. Callers: the device itself (the runner rotates its own token, auth.md §11), or an admin token for a machine device (setup's recovery, which then writes the Fly secret `LUNAFOLD_MACHINE_TOKEN`, auth.md §6); never a web session (SEC-3). Router adds status warning `security_event`. |
 | `POST /v1/enrollment-codes` | `{ "kind": "machine", "name" }`. For a new server (auth.md §3.1) `{ "kind": "machine", "for": "new", "via": "ssh", "name", "address" }` from a computer, or `{ "kind": "machine", "for": "new", "via": "line", "name"? }` from the web app | `201 { "code": "lfe_…", "expiresAt" }`. For a new server also `"addId"`, and for a line `"command"`: the whole line to paste (machine.md §6.6), shown this once. `409 already_exists {name}` while the router has a server; `409 invalid_state {state: "other_provider"}` where a provider runs its machine; `409 invalid_state {state: "no_line"}` for a line while §14.1's `connects` has no `line` |
 | `POST /v1/enroll` | `{ "code", "appVersion" (≤ 64 chars), "os": "darwin"\|"linux", "arch": "arm64"\|"amd64", "claim"?, "hostname"? }` (the last two: auth.md §3.1; a router from before ignores them) | `201 { "deploymentId", "device": Device, "token" }`; for a line `202 { "waiting": true, "word", "retryAfterMs", "expiresAt" }` until the owner has answered; a code for a new server while the router has another → `409 already_exists {name}`, and where a provider runs its machine `409 invalid_state {state: "other_provider"}`; a string that is not a valid code → `401 code_invalid`; a `code` that is not a string or another invalid field → `422 invalid_request`. A machine code while an unrevoked machine device exists re-tokens that device, revokes its other tokens, forgets its start key (power.md §8.2) and its last report (`hardware`, `diskFreeBytes`, its warnings) and closes its open connection with `4401` (one machine device per deployment): the computer that enrolls takes its place, and the one that had it stops for good (modes.md §5.5). Only a code of `device.copied` (auth.md §3, D-403) makes another machine device and leaves the first one as it is |
@@ -893,16 +898,29 @@ Hardware, "diskFreeBytes"?: int } ] }` in the same order.
 `MachineStatus` = `{ "provider": "fly"|"own"|"local"|"none", "state": MachineState (modes.md §8), "size": SizeOption|null,
 "region": string|null, "deviceId": string|null, "image": string|null, "claudeCodeVersion": string|null, "startedAt":
 int|null, "lastError": ErrorBody|null, "retry": { "attempt": int, "nextAt": int }|null, "alwaysOn": bool,
-"settingUp"?: true }`. `settingUp` is there only while the state is `starting` because the connected runner is still
-setting up (modes.md §8, D-133). `SizeOption`: machine.md §2.
+"settingUp"?: true, "power"?: MachinePower }`. `settingUp` is there only while the state is `starting` because the
+connected runner is still setting up (modes.md §8, D-133). `SizeOption`: machine.md §2. `power` is an own machine's Stop
+and Start: what it does now, what works, what waits, which programs of an agent run there, and why the last order did
+not end as asked (power.md §14). It is absent before the machine's first report, so from a machine without the
+capability `power`: such a machine is `alwaysOn`. `state` and `alwaysOn` follow it, for a page that does not know it. The
+router keeps nothing about a machine in it that a reader could take for a yes: a page shows it, and asks with it.
 
 | Route | Request | Response |
 |---|---|---|
 | `GET /v1/machine` | — | `MachineStatus` |
 | `GET /v1/machine/sizes` | — | `{ "sizes": [SizeOption], "current": string }` |
-| `POST /v1/machine/start` | `{}` | `202 MachineStatus`; `409 machine_always_on`, `409 machine_not_configured` |
-| `POST /v1/machine/stop` | `{ "force"?: bool }` | `202 MachineStatus` (drains first; its sessions wait there until a person starts it or moves them, modes.md §8); `409 machine_busy` when turns run and not `force`; `409 machine_always_on` (own machine) |
+| `POST /v1/machine/start` | `{}` | `202 MachineStatus`; `409 machine_always_on`, `409 machine_not_configured`; for an own machine as `POST /v1/machines/{id}/start` |
+| `POST /v1/machine/stop` | `{ "force"?: bool }` | `202 MachineStatus` (drains first; its sessions wait there until a person starts it or moves them, modes.md §8); `409 machine_busy` when turns run and not `force`; for an own machine as `POST /v1/machines/{id}/stop`, where `force` counts as `now` and `endPrograms` |
+| `POST /v1/machines/{id}/stop`, `/start`, `/restart`, `/start-key` | power.md §14 | `202 MachineStatus` and the refusals of power.md §14; `404 not_found` for an id that is not the machine of modes.md §8 |
 | `POST /v1/machine/resize` | `{ "size": string, "force"?: bool }` | `202 MachineStatus`; `409 machine_busy`; `422 invalid_request` (unknown or unavailable size); `501 not_supported` (own machine) |
+
+On a computer, `lunafold stop [name] [--now] [--yes]` and `lunafold start [name]` (A3, D-761) stop and start an own
+machine with the laptop's device token, so without an approval in a browser: this computer adopted the server with the
+owner's own sign-in at its provider. Without a name they take the only server. Each follows what happens in one line
+until its end, and Ctrl-C ends the line, not the order. They ask only what a page asks before a stop (power.md §14),
+and once whose server it is, where only the owner knows (power.md §13). `--now` cuts the replies; `--yes` agrees to the
+end of programs and of what is on local disks, never to the loss of files that could not be saved. Without a terminal
+nothing is answered for the owner. Exit 0: it is off, or on; 1: it is not, and one line says why.
 
 The laptop CLI has what the page's server card shows (A3). `lunafold machine [status] [--json]` and
 `lunafold machine size [--json]` (every size with CPUs, memory, the router's prices, which include the region factor,
@@ -1098,6 +1116,8 @@ Error bodies are `common.json` `ErrorResponse`; `{}` bodies are `common.json` `E
 | `GET /v1/machine`, `POST /v1/machine/start` | — / `{}` | `MachineStatus` |
 | `GET /v1/machine/sizes` | — | `MachineSizesResponse` |
 | `POST /v1/machine/stop`, `/resize` | `MachineStopRequest`, `MachineResizeRequest` | `MachineStatus` |
+| `POST /v1/machines/{id}/stop`, `/restart` | `power.json` `PowerStopRequest` | `MachineStatus` |
+| `POST /v1/machines/{id}/start`, `/start-key` | `{}` | `MachineStatus` |
 | `POST /v1/bootstrap` | `BootstrapRequest` | `BootstrapResponse` |
 | `POST /v1/setup-codes` | `{}` | `SetupCodeResponse` |
 | `POST /v1/admin/rotate-token` | `{}` | `AdminTokenResponse` |

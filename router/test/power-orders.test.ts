@@ -65,6 +65,8 @@ class Hub {
   records = new Map<string, string>();
   reports = new Map<string, PowerReport>([[S, report("gcp", { off: true })]]);
   up = true;
+  /** Until then its closed connection still counts as one for the owner. */
+  graceUntil = 0;
   boot: string | null = "boot-1";
   busy: string[] = [];
   laptops: PowerComputer[] = [laptop(MAC)];
@@ -90,6 +92,7 @@ class Hub {
       ids: () => [...this.records.keys()],
       report: (id) => this.reports.get(id) ?? null,
       connected: () => this.up,
+      online: () => this.up || this.t < this.graceUntil,
       bootId: () => this.boot,
       busy: () => this.busy,
       computers: () => this.laptops,
@@ -192,6 +195,10 @@ class Hub {
   steps(): string[] {
     const all = this.sent.filter((s) => s.m.type === "device.poweroff").map((s) => JSON.stringify(s.m));
     return [...new Set(all)].map((j) => (JSON.parse(j) as { order: { step: string } }).order.step);
+  }
+  /** The order id of every `back` that left. */
+  backs(): string[] {
+    return this.sent.filter((s) => s.m.type === "device.poweroff" && s.m.order.step === "back").map((s) => s.m.order.orderId);
   }
   /** The orders that laptops got; what went out again counts once. */
   orders(action?: PowerAction): (PowerOrder & { to: string })[] {
@@ -620,6 +627,115 @@ describe.each([
       expect(h.now).toBe("off");
     });
 
+    it("off that only a closed connection showed is read later, and a Start that fails after it says that the server may run", () => {
+      const h = goingOff(anew, report("aws"));
+      h.close();
+      h.pass(WAIT); // the order got no answer
+      expect(h.now).toBe("off");
+      h.pass(WAIT);
+      h.answer("ok", "running");
+      expect(h.view()).toMatchObject({ state: "not_stopped", result: { class: "timeout" }, can: { stop: true } });
+      const f = goingOff(anew, report("aws"));
+      f.close();
+      f.pass(WAIT);
+      f.start();
+      f.answer("not_signed_in");
+      expect(f.view()).toMatchObject({ state: "not_started", mayRun: true, can: { stop: true } });
+    });
+
+    it("off by the server's own word is read again while nobody can, but not for ever", () => {
+      const h = goingOff(anew);
+      h.say("off");
+      h.close();
+      for (let i = 1; i <= 3; i++) {
+        h.pass(WAIT);
+        expect(h.orders("read")).toHaveLength(i);
+        h.answer("not_signed_in");
+      }
+      h.pass(24 * 3_600_000);
+      expect(h.orders("read")).toHaveLength(3);
+      expect(h.now).toBe("off");
+      expect(h.o.nextDeadline()).toBeNull();
+    });
+
+    it("one last hello of a system that goes down is off again, and read", () => {
+      const h = off(anew);
+      h.hello();
+      expect(h.now).toBe("not_stopped");
+      h.close();
+      expect(h.now).toBe("off");
+      h.pass(WAIT);
+      h.answer("ok", "stopped");
+      expect(h.now).toBe("off");
+      const stays = off(anew);
+      stays.hello();
+      stays.pass(WAIT);
+      stays.close();
+      expect(stays.now).toBe("not_stopped");
+    });
+
+    it.each([
+      ["would_erase", ""],
+      ["no_way", "its group at the provider would replace it"],
+    ] as const)("a laptop that answers %s ends the stop, since the start key cannot see that", (cls, message) => {
+      const h = goingOff(anew, report("aws"));
+      h.key = readyKey("aws");
+      h.answer(cls, "running", message);
+      expect(h.view()).toMatchObject({ state: "not_stopped", result: { class: cls, message } });
+      expect(h.runs).toEqual([]);
+      expect(h.steps()).toEqual(["save", "back"]);
+    });
+
+    it("a line that drops for a moment takes no Stop away", () => {
+      const drops = () => {
+        const h = new Hub(anew);
+        h.hello();
+        h.close();
+        h.graceUntil = h.t + DEFAULTS.wsCloseGraceMs;
+        expect(h.view().can).toEqual({ start: false, stop: true, restart: false });
+        expect(h.stop()).toBeNull();
+        expect(h.now).toBe("reply");
+        return h;
+      };
+      const h = drops();
+      h.hello();
+      expect(h.now).toBe("saving");
+      const gone = drops();
+      gone.pass(WAIT);
+      expect(gone.view()).toMatchObject({ state: "not_stopped", result: { class: "unreachable" }, can: { start: true, stop: false } });
+    });
+
+    it("`back` goes out again at each hello, since the one before can have gone into a dead line", () => {
+      const h = new Hub(anew);
+      h.hello();
+      h.hello();
+      expect(h.backs()).toEqual([]); // it was never asked for anything
+      h.stop();
+      const { orderId } = h;
+      h.start();
+      h.hello();
+      expect(h.backs()).toEqual([orderId, orderId]);
+      const f = goingOff(anew);
+      f.say("refused");
+      f.answer("not_allowed");
+      expect(f.now).toBe("not_stopped");
+      f.hello();
+      expect(f.backs()).toEqual([f.orderId, f.orderId]);
+    });
+
+    it("the programs that held a stop up give way to the server's next report", () => {
+      const h = new Hub(anew);
+      h.hello();
+      h.stop();
+      h.do((o) => o.offState(S, { orderId: h.orderId, step: "save", state: "busy", programs: [{ name: "train.py", since: 1 }] }));
+      expect(h.view()).toMatchObject({ state: "not_stopped", result: { class: "busy" }, programs: [{ name: "train.py" }] });
+      h.do((o) => o.reported(S));
+      expect(h.view()).toMatchObject({ state: "not_stopped", result: { class: "busy" } });
+      expect(h.view().programs).toBeUndefined();
+      h.reports.set(S, report("gcp", { off: true, programs: [{ name: "postgres", since: 2 }] }));
+      expect(h.view().programs).toEqual([{ name: "postgres", since: 2 }]);
+    });
+
     it("somebody else than who was asked reads first", () => {
       const h = goingOff(anew, report("aws"));
       h.laptops = [laptop(MAC), laptop(PC)];
@@ -867,6 +983,93 @@ describe.each([
       expect(f.stop()).toBeNull();
       expect(f.now).toBe("off");
       expect(f.orders("stop")).toEqual([]);
+    });
+
+    it("a Start that may have worked is not forgotten by the next one that fails", () => {
+      const twice = (state: ServerState) => {
+        const h = off(anew, report("aws"));
+        h.start();
+        h.answer("timeout");
+        h.pass(DEFAULTS.powerStartMaxMs);
+        expect(h.view()).toMatchObject({ state: "not_started", mayRun: true, can: { stop: true } });
+        h.start();
+        h.answer("no_capacity", state);
+        expect(h.view()).toMatchObject({ state: "not_started", result: { class: "no_capacity" } });
+        const before = h.orders("stop").length;
+        expect(h.stop()).toBeNull();
+        return { h, stops: h.orders("stop").length - before };
+      };
+      const unknown = twice("unknown");
+      expect(unknown).toMatchObject({ stops: 1, h: { now: "going_off" } });
+      // The laptop looked at the server before it was refused.
+      const stopped = twice("stopped");
+      expect(stopped).toMatchObject({ stops: 0, h: { now: "off" } });
+    });
+
+    it("`already`, and a server that did not stop, may run too", () => {
+      const h = off(anew, report("aws"));
+      h.start();
+      h.answer("already", "running");
+      h.pass(DEFAULTS.powerStartMaxMs);
+      expect(h.view()).toMatchObject({ state: "not_started", mayRun: true, can: { stop: true } });
+      h.stop();
+      h.answer("not_allowed", "running");
+      expect(h.now).toBe("not_stopped");
+      h.start();
+      h.answer("not_signed_in");
+      expect(h.view()).toMatchObject({ state: "not_started", mayRun: true, can: { stop: true } });
+      // One that was only not connected can hold work, so there is no Stop without its hello.
+      const lost = new Hub(anew);
+      lost.hello();
+      lost.close();
+      lost.start();
+      lost.answer("not_signed_in");
+      expect(lost.view()).toMatchObject({ state: "not_started", mayRun: true, can: { stop: false } });
+    });
+
+    it("nobody says that it may run once the provider was seen to have it off", () => {
+      const refused = (c: PowerClass, state: ServerState) => {
+        const h = new Hub(anew); // it only lost its connection, as the hub sees it
+        h.hello();
+        h.close();
+        h.start();
+        h.answer(c, state);
+        return h;
+      };
+      for (const h of [refused("not_allowed", "stopped"), refused("not_found", "gone")]) {
+        expect(h.now).toBe("not_started");
+        expect(h.view().mayRun).toBeUndefined();
+      }
+      const read = refused("timeout", "unknown");
+      expect(read.now).toBe("starting");
+      read.pass(DEFAULTS.powerReadEveryMs);
+      read.answer("ok", "stopped");
+      read.pass(DEFAULTS.powerStartMaxMs);
+      expect(read.now).toBe("not_started");
+      expect(read.view().mayRun).toBeUndefined();
+      // One that says `hello` after its Off, still in the boot of before, was never off.
+      const back = off(anew, report("aws"));
+      back.start();
+      back.hello("boot-1");
+      back.close();
+      back.answer("not_signed_in");
+      expect(back.view()).toMatchObject({ state: "not_started", mayRun: true, can: { stop: false } });
+    });
+
+    it("a server that was never off saves before a Stop, also when it was taken for off", () => {
+      const h = goingOff(anew, report("aws"));
+      h.close();
+      h.pass(WAIT);
+      expect(h.now).toBe("off");
+      h.start();
+      h.hello(); // with the boot of before
+      expect(h.now).toBe("starting");
+      h.answer("already", "running");
+      const before = h.orders("stop").length;
+      h.stop();
+      h.pass(WAIT);
+      expect(h.now).toBe("saving");
+      expect(h.orders("stop")).toHaveLength(before);
     });
 
     it("a Stop meanwhile outlives the laptops that sleep", () => {
@@ -1364,6 +1567,17 @@ describe("the owner's yes to a start key (power.md §8.6)", () => {
     expect(keyOrders(h)).toHaveLength(2);
   });
 
+  it("a key that is forgotten takes the open yes to one with it", () => {
+    const h = hub();
+    h.o.offerKey(S, null);
+    const { orderId } = keyOrders(h)[0]!;
+    expect(h.o.permit(S, MAC, { orderId, provider: "aws", id: IDS.aws })).toBe(true);
+    h.o.keyForgotten(S);
+    expect(h.o.permit(S, MAC, { orderId, provider: "aws", id: IDS.aws })).toBe(false);
+    expect(keyOrders(h)).toHaveLength(1);
+    expect(h.o.nextDeadline()).toBeNull();
+  });
+
   it("a forgotten key is deleted by the next awake laptop, also of a removed machine, and never beside a new one", () => {
     const h = hub();
     h.laptops = [laptop(MAC, false)];
@@ -1396,6 +1610,27 @@ describe("the owner's yes to a start key (power.md §8.6)", () => {
     g.o.computerAwake(MAC);
     expect(keyOrders(g)).toHaveLength(1);
   });
+});
+
+it("a laptop that connects again gets what it did not answer once more, with the same ids", () => {
+  const h = goingOff(false, report("aws"));
+  h.laptops = [laptop(MAC), laptop(PC)];
+  const got = (to: string) => h.sent.filter((s) => s.to === to).map((s) => s.m.order.orderId);
+  const [stop] = got(MAC);
+  h.o.computerAwake(PC, true);
+  h.o.computerAwake(MAC); // only its list changed
+  expect(got(MAC)).toEqual([stop]);
+  h.o.computerAwake(MAC, true);
+  expect(got(MAC)).toEqual([stop, stop]);
+  h.answer("timeout"); // its daemon ended in between
+  h.pass(EVERY);
+  const [read] = got(PC); // somebody else reads first
+  h.o.computerAwake(PC, true);
+  expect(got(PC)).toEqual([read, read]);
+  h.o.offerKey(S, MAC);
+  h.o.computerAwake(MAC, true);
+  const keys = h.sent.filter((s) => s.m.type === "machine.key");
+  expect(keys.map((s) => [s.to, s.m.order.orderId])).toEqual([[MAC, keys[0]!.m.order.orderId], [MAC, keys[0]!.m.order.orderId]]);
 });
 
 describe("what a page sees (power.md §14)", () => {
@@ -1466,6 +1701,20 @@ describe("what a page sees (power.md §14)", () => {
     h.stop();
     expect(h.view().can).toEqual({ start: true, stop: false, restart: false });
   });
+  it("who switches it off, or that nobody who can is awake", () => {
+    const h = new Hub();
+    h.reports.set(S, report("aws"));
+    h.hello();
+    h.stop();
+    h.laptops = [laptop(MAC, false)];
+    h.say("saved");
+    expect(h.view()).toMatchObject({ step: "going_off", asleep: true, by: [] });
+    h.laptops = [laptop(MAC)];
+    h.o.computerAwake(MAC);
+    expect(h.orders("stop")).toHaveLength(1);
+    h.laptops = [laptop(MAC, false)];
+    expect(h.view()).toMatchObject({ step: "going_off", asleep: true, by: ["computer"] });
+  });
 });
 
 describe("the routes", () => {
@@ -1519,6 +1768,14 @@ class World {
   private greeted = true;
   /** It runs, and its runner says nothing in this boot any more. */
   private mute = false;
+  /** The runner's last order, and whether it takes no session: from `save` until a `back` that it takes (power.md §10.3). */
+  private order: { id: string; step: string } | null = null;
+  private rests = false;
+  /** Its line is dead, and the router does not know it yet. */
+  private dead = false;
+  /** Counts its connections. */
+  private line = 0;
+  private lastAt = 0;
   private done = new Map<string, PowerResult>();
   /** The owner's last tap that was taken. */
   private want: "stop" | "start" | null = null;
@@ -1565,6 +1822,15 @@ class World {
     if (x > 0.16 && x < 0.24) this.after(this.r() * 30_000, f);
   }
 
+  /** A message on the server's own connection: once, in its order, and lost only with that connection. */
+  private socket(f: () => void): void {
+    const line = this.line;
+    this.lastAt = Math.max(this.lastAt, this.h.t + this.r() * 2_000);
+    this.after(this.lastAt - this.h.t, () => {
+      if (line === this.line && this.h.up && !this.dead) f();
+    });
+  }
+
   /** No order to go off reaches a server with work that is not saved; no start follows a Stop; no two starts. */
   private check(action: PowerAction | "off", id: string): void {
     if (action === "read" || this.ids.has(id)) return;
@@ -1590,7 +1856,7 @@ class World {
     } else if (m.type === "device.poweroff") {
       const { orderId, step, notAfter } = m.order;
       if (step === "off" || step === "restart") this.check("off", `${orderId}:${step}`);
-      this.net(() => this.server(orderId, step, notAfter));
+      this.socket(() => this.server(orderId, step, notAfter));
     }
   }
 
@@ -1618,6 +1884,7 @@ class World {
     this.after(5_000 + this.r() * 60_000, () => {
       this.power = "running";
       this.boots++;
+      this.newProcess();
       this.after(this.r() * 60_000, () => this.connect());
     });
   }
@@ -1630,11 +1897,30 @@ class World {
       then?.();
     });
   }
+  private newProcess(): void {
+    this.savedFor = this.order = null;
+    this.rests = false;
+  }
   private cut(): void {
+    this.line++;
+    this.dead = false;
     if (this.h.up) this.h.close();
   }
+  /** The line dies without a word: the router hears nothing of it, and then finds the server silent. */
+  private dies(): void {
+    const line = ++this.line;
+    this.dead = true;
+    this.log.push(`${this.h.t - T0} THE LINE DIES`);
+    this.after(DEFAULTS.offlineAfterMs, () => {
+      if (line !== this.line) return;
+      this.h.up = false;
+      this.h.o.idle(S);
+    });
+  }
   private connect(): void {
-    if (this.h.up || this.mute || this.power !== "running") return;
+    if ((this.h.up && !this.dead) || this.mute || this.power !== "running") return;
+    this.line++;
+    this.dead = false;
     this.greeted = true;
     this.open = false;
     this.log.push(`${this.h.t - T0} hello ${this.boots}`);
@@ -1676,15 +1962,20 @@ class World {
   }
 
   private server(orderId: string, step: string, notAfter?: number): void {
-    if (this.power !== "running" || !this.h.up) return;
+    if (this.power !== "running") return;
     const tell = (state: OffState["state"], more: Partial<OffState> = {}) =>
       this.net(() => {
-        if (!this.h.up) return;
+        if (!this.h.up || this.dead) return;
         this.log.push(`${this.h.t - T0} <- ${step} ${state}`);
         this.h.o.offState(S, { orderId, step: step as OffState["step"], state, ...more });
       });
-    if (step === "back") this.savedFor = null;
-    else if (step === "save") {
+    if (step === "back" && this.order !== null && this.order.step !== "back" && this.order.id > orderId) return;
+    this.order = { id: orderId, step };
+    if (step === "back") {
+      this.savedFor = null;
+      this.rests = false;
+    } else if (step === "save") {
+      this.rests = true;
       const boot = this.boots;
       if (this.r() < 0.05) return tell("stalled", { left: { files: 1, bytes: 1, names: ["a"], digest: DIGEST } });
       tell("saving", { left: { files: 1, bytes: 1 } });
@@ -1731,16 +2022,17 @@ class World {
       this.h.restart();
       this.h.o.tick();
     } else if (x < 0.6) {
-      if (this.power === "running" && this.h.up) {
-        this.cut();
-        if (this.r() < 0.5) this.savedFor = null;
+      if (this.power === "running" && this.h.up && !this.dead) {
+        if (this.r() < 0.5) this.dies();
+        else this.cut();
+        if (this.r() < 0.5 && !this.mute) this.newProcess(); // a host that hangs in its shutdown starts none
         this.after(this.r() * 200_000, () => this.connect());
       }
     } else if (x < 0.8) {
       const c = this.h.laptops[0];
       if (c === undefined) return;
       c.awake = !c.awake;
-      if (c.awake) this.h.o.computerAwake(c.deviceId);
+      if (c.awake) this.h.o.computerAwake(c.deviceId, this.r() < 0.5);
     } else {
       this.h.busy = this.h.busy.length === 0 ? [SESSION] : [];
       this.h.o.idle(S);
@@ -1792,6 +2084,7 @@ class World {
     if (this.h.up && (state === "off" || state === "not_started")) this.fail(`${state}, and connected`);
     if (this.last === "stop" && state === "not_started") this.fail("his Stop is lost");
     if (state === "not_started" && this.power === "running" && this.provider !== "home" && !this.h.view().can.stop) this.fail("it runs, and nobody can stop it");
+    if (this.h.up && this.rests) this.fail(`${state}, and it takes no session any more`);
     return state;
   }
 }

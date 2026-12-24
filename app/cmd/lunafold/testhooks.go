@@ -62,10 +62,10 @@ func testHooks(environ []string, stderr io.Writer, keychain contract.SecretStore
 	return store, client, err
 }
 
-// secretFreeCommand tells whether the command line reads no secret store: the runner, and `lunafold agent`, which signs
-// the agent in next to it.
+// secretFreeCommand tells whether the command line reads no secret store: the runner, `lunafold agent`, which signs
+// the agent in next to it, and `lunafold at-home`, which setup runs before there is one.
 func secretFreeCommand(args []string) bool {
-	return len(args) > 0 && slices.Contains([]string{"runner", "agent", "jobs", "mcp"}, args[0])
+	return len(args) > 0 && slices.Contains([]string{"runner", "agent", "jobs", "mcp", "at-home"}, args[0])
 }
 
 var errNoSecrets = errors.New("secrets: this command has no secret store under " + control.TestHooksEnv + "=1")

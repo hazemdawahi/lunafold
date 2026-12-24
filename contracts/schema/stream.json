@@ -16,6 +16,9 @@
     { "$ref": "#/$defs/SessionPermissionResponseMsg" }, { "$ref": "#/$defs/SessionElicitationResponseMsg" },
     { "$ref": "#/$defs/SessionUploadRequestMsg" }, { "$ref": "#/$defs/DeviceDrainMsg" }, { "$ref": "#/$defs/GuardResolvedMsg" },
     { "$ref": "#/$defs/LockChangedMsg" }, { "$ref": "#/$defs/ValuesChangedMsg" },
+    { "$ref": "#/$defs/MachinePlansMsg" }, { "$ref": "#/$defs/MachinePowerMsg" }, { "$ref": "#/$defs/MachinePowerResultMsg" },
+    { "$ref": "#/$defs/MachineKeyMsg" }, { "$ref": "#/$defs/MachineKeyResultMsg" },
+    { "$ref": "#/$defs/DevicePoweroffMsg" }, { "$ref": "#/$defs/DevicePoweroffStateMsg" },
     { "$ref": "#/$defs/ViewerHelloMsg" }, { "$ref": "#/$defs/ViewerWelcomeMsg" }, { "$ref": "#/$defs/SubscribeMsg" },
     { "$ref": "#/$defs/UnsubscribeMsg" }, { "$ref": "#/$defs/SessionSubscribeMsg" }, { "$ref": "#/$defs/SessionUnsubscribeMsg" },
     { "$ref": "#/$defs/ViewerScreenMsg" },
@@ -88,7 +91,7 @@
     "TurnState": { "enum": ["idle", "mid_turn", "awaiting_permission", "unknown"] },
     "ContinuationReason": { "enum": ["sleep", "lease_expired", "mode_change", "bring_back", "return_to_laptop", "self_fence", "resize", "shutdown", "owner", "agent_restarted", "input_timeout", "none"] },
     "TurnEndReason": { "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error", "interrupted", "handoff", "lease_lost", "unknown"] },
-    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes"] },
+    "Capability": { "enum": ["acp", "tui_hooks", "wrapper", "prompt_injection", "sleep_events", "agent_mode", "owner_yes", "power"] },
     "Topic": { "type": "string", "pattern": "^(sessions|status|files:(spc_[0-7][0-9a-hjkmnp-tv-z]{25}|agt_[a-z][a-z0-9]{1,31}))$" },
     "SeqMap": {
       "type": "object",
@@ -422,7 +425,9 @@
         "jobs": { "type": "array", "maxItems": 50, "items": { "$ref": "jobs.json#/$defs/JobRef" }, "description": "jobs of sessions in a space that run here or ended lately, at most jobsReportMax (jobs.md §10); absent from a device that keeps none" },
         "uptimeS": { "type": "integer", "minimum": 0 },
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } },
-        "hardware": { "$ref": "#/$defs/Hardware" }
+        "hardware": { "$ref": "#/$defs/Hardware" },
+        "power": { "description": "of a server (power.md §10.1)", "$ref": "power.json#/$defs/PowerReport" },
+        "powers": { "description": "of a laptop: the servers that it has adopted, all of them (power.md §10.1)", "type": "array", "maxItems": 100, "items": { "$ref": "power.json#/$defs/PowerAdopted" } }
       },
       "unevaluatedProperties": false
     },
@@ -789,6 +794,45 @@
     "DeviceDrainMsg": {
       "$ref": "#/$defs/Envelope", "required": ["id", "reason", "deadlineMs"],
       "properties": { "type": { "const": "device.drain" }, "reason": { "enum": ["resize", "stop", "update"] }, "deadlineMs": { "type": "integer", "minimum": 0 } },
+      "unevaluatedProperties": false
+    },
+    "MachinePlansMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["servers"],
+      "properties": {
+        "type": { "const": "machine.plans" }, "id": false,
+        "servers": { "type": "array", "maxItems": 100, "items": { "$ref": "power.json#/$defs/PowerServer" } },
+        "removed": { "description": "machines among this laptop's powers that the owner removed (power.md §13)", "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "common.json#/$defs/DeviceId" } }
+      },
+      "unevaluatedProperties": false
+    },
+    "MachinePowerMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "order"],
+      "properties": { "type": { "const": "machine.power" }, "order": { "$ref": "power.json#/$defs/PowerOrder" } },
+      "unevaluatedProperties": false
+    },
+    "MachinePowerResultMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "result"],
+      "properties": { "type": { "const": "machine.power_result" }, "result": { "$ref": "power.json#/$defs/PowerOrderResult" } },
+      "unevaluatedProperties": false
+    },
+    "MachineKeyMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "order"],
+      "properties": { "type": { "const": "machine.key" }, "order": { "$ref": "power.json#/$defs/KeyOrder" } },
+      "unevaluatedProperties": false
+    },
+    "MachineKeyResultMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "result"],
+      "properties": { "type": { "const": "machine.key_result" }, "result": { "$ref": "power.json#/$defs/KeyOrderResult" } },
+      "unevaluatedProperties": false
+    },
+    "DevicePoweroffMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "order"],
+      "properties": { "type": { "const": "device.poweroff" }, "order": { "$ref": "power.json#/$defs/OffOrder" } },
+      "unevaluatedProperties": false
+    },
+    "DevicePoweroffStateMsg": {
+      "$ref": "#/$defs/Envelope", "required": ["id", "state"],
+      "properties": { "type": { "const": "device.poweroff_state" }, "state": { "$ref": "power.json#/$defs/OffState" } },
       "unevaluatedProperties": false
     },
     "GuardResolvedMsg": {

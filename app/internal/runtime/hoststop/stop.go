@@ -24,9 +24,10 @@ type Options struct {
 	// Tell sends device.poweroff_state. It must not wait for the router, and not call the Stopper.
 	Tell func(contract.OffState)
 	// Drain ends the sessions, so that no agent writes any more, and returns when they have ended or when ctx ends. The
-	// router waited for their replies before it orders to save.
+	// router waited for their replies before it orders to save. Once ctx has ended it begins nothing.
 	Drain func(ctx context.Context)
-	// Resume takes work again, once a stop is taken back.
+	// Resume takes work again, once a stop is taken back, also while Drain runs under a ctx that has ended. It must not call
+	// the Stopper.
 	Resume func()
 	// Programs are what the end of this server would end, and what the end of its sessions does.
 	Programs func() []contract.PowerProgram
@@ -78,8 +79,8 @@ func (s *Stopper) Order(o contract.OffOrder) {
 		}
 		return
 	}
-	if o.Step == contract.OffBack && old != nil && old.order.OrderID != o.OrderID && old.order.Step != contract.OffBack {
-		return // it takes back an older stop, and this is a new one
+	if o.Step == contract.OffBack && old != nil && old.order.OrderID > o.OrderID && old.order.Step != contract.OffBack {
+		return // it takes back an older stop, and this is a new one: an order id has its time in it
 	}
 	if o.Step == contract.OffBack || o.Step == contract.OffSave {
 		s.saved = ""
@@ -89,6 +90,10 @@ func (s *Stopper) Order(o contract.OffOrder) {
 	s.run = r
 	if old != nil {
 		old.cancel()
+	}
+	if o.Step == contract.OffBack {
+		// At once: the router's first grants come right behind this order, and Drain may have a while to go.
+		s.o.Resume()
 	}
 	go func() {
 		defer close(r.done)
@@ -103,13 +108,21 @@ func (s *Stopper) Order(o contract.OffOrder) {
 			s.ask(ctx, r, "poweroff")
 		case contract.OffRestart:
 			s.ask(ctx, r, "restart")
-		case contract.OffBack:
-			s.o.Resume()
 		}
 		s.mu.Lock()
 		r.ended = true
 		s.mu.Unlock()
 	}()
+}
+
+// Close ends the step that runs, for the end of the runner: nothing is asked of the helper any more, and no work is taken.
+func (s *Stopper) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.saved = ""
+	if s.run != nil {
+		s.run.cancel()
+	}
 }
 
 // covers reports whether r is the step that o asks for. A "save" that comes late never takes back a host that goes down.

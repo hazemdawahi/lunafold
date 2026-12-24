@@ -1,0 +1,8 @@
+#!/bin/sh
+# ip on the stand-in server: $SERVER/route is its default route, and $SERVER/address the line of the card that has it.
+. "${0%/*}/stand-in"
+case $* in
+  '-4 route show default') cat "$SERVER/route" ;;
+  "-4 -o addr show dev ${6:-} scope global") grep "^[0-9]*: ${6:-} " "$SERVER/address" ;;
+  *) echo "a new question: $*" >&2 && exit 64 ;;
+esac 2> /dev/null

@@ -30,6 +30,9 @@ const (
 	EnvLogLevel        = "LUNAFOLD_LOG_LEVEL"
 	EnvHostName        = "LUNAFOLD_HOST_NAME"
 	EnvTestAgent       = "LUNAFOLD_ACP_AGENT_COMMAND"
+	EnvHostFacts       = "LUNAFOLD_HOST_FACTS"
+	EnvHostPowerOff    = "LUNAFOLD_HOST_POWEROFF"
+	EnvHostRestart     = "LUNAFOLD_HOST_RESTART"
 )
 
 // Env is the parsed machine environment. Secrets are never logged.
@@ -50,6 +53,8 @@ type Env struct {
 	LogLevel        slog.Level
 	// Fly are FLY_APP_NAME, FLY_MACHINE_ID and FLY_REGION (logged only).
 	Fly map[string]string
+	// Host are the lines of the installation about the server itself, unread (hoststop.Facts, power.md §1).
+	Host map[string]string
 	// TestAgentCommand is LUNAFOLD_ACP_AGENT_COMMAND (tests only, honoured by the adapter).
 	TestAgentCommand []string
 	// Home is $HOME (the local provider's rewrite HOME).
@@ -67,7 +72,7 @@ func ParseEnv(env []string) (Env, error) {
 		}
 	}
 	e := Env{RouterURL: strings.TrimRight(m[EnvRouterURL], "/"), MachineToken: m[EnvMachineToken], EnrollCode: m[EnvEnrollCode], HostName: m[EnvHostName],
-		Provider: m[EnvProvider], Data: m[EnvData], Fly: map[string]string{}}
+		Provider: m[EnvProvider], Data: m[EnvData], Fly: map[string]string{}, Host: map[string]string{}}
 	if e.RouterURL == "" {
 		return Env{}, missing(EnvRouterURL)
 	}
@@ -132,6 +137,11 @@ func ParseEnv(env []string) (Env, error) {
 	for _, k := range []string{"FLY_APP_NAME", "FLY_MACHINE_ID", "FLY_REGION"} {
 		if v := m[k]; v != "" {
 			e.Fly[k] = v
+		}
+	}
+	for _, k := range []string{EnvHostFacts, EnvHostPowerOff, EnvHostRestart} {
+		if v := m[k]; v != "" {
+			e.Host[k] = v
 		}
 	}
 	if raw := m[EnvTestAgent]; raw != "" {

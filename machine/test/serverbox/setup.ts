@@ -102,6 +102,7 @@ function makeIo(req: Request, calls: string[]): Io {
       hooksInstall: never("lunafold hooks install"),
       hooksUninstall: never("lunafold hooks uninstall"),
       machineStatus: never("lunafold machine status"),
+      atHome: async () => false, // no server of this test is on the network of the person who runs it
       // Its secrets, which this command does not read, would be in the test's home, never in a Keychain.
       agentLogin: (_bin, host, ifNeeded) =>
         lunafoldCli(nodeExec({ ...req.env, LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_TEST_SECRETS_DIR: join(req.home, "secrets") })).agentLogin(req.lunafold, host, ifNeeded),

@@ -1,0 +1,441 @@
+package runner
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
+)
+
+const (
+	powerDevice = "dev_01m3f0e8y8fyaaajtar921sh9a"
+	powerOrder  = "pwr_01m3f0e8y8fyaaajtar921sh9e"
+	laterOrder  = "pwr_01m3f0e8y8fyaaajtar921sh9f"
+)
+
+// slowHub is the hub's storage, which takes perPut for each blob.
+type slowHub struct {
+	*fakes.BatchStorage
+	perPut atomic.Int64
+	puts   atomic.Int64
+}
+
+func (h *slowHub) Devices(context.Context) ([]contract.Device, error) { return nil, nil }
+
+func (h *slowHub) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
+	for _, b := range blobs {
+		h.puts.Add(1)
+		select {
+		case <-time.After(time.Duration(h.perPut.Load())):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if err := h.BatchStorage.PutBlobs(ctx, []contract.BlobSource{b}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// wholeAgent is an agent state that can be saved as a whole.
+type wholeAgent struct {
+	*fakes.AgentState
+	flushed atomic.Int64
+}
+
+func (a *wholeAgent) FlushAll(context.Context) error { a.flushed.Add(1); return nil }
+
+// powerRig is a server at home with one space under the real file sync, an agent in it, and a helper on its host.
+type powerRig struct {
+	*rig
+	t      *testing.T
+	hub    *slowHub
+	agent  *wholeAgent
+	agents *agentSpawns
+	dir    string // the space's folder
+
+	mu    sync.Mutex
+	asked []string // of the helper
+}
+
+func newPowerRig(t *testing.T) *powerRig {
+	t.Helper()
+	facts, err := contract.Marshal(contract.HostFacts{Provider: contract.HostHome, ComesBack: true, LocalDisks: contract.LocalDisksNo,
+		Card: &contract.HostCard{Name: "eth0", Mac: "02:00:00:00:00:01", IP: "192.168.1.20/24", GatewayMac: "02:00:00:00:00:02", Wired: true, Wake: contract.WakeOn}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &powerRig{t: t, hub: &slowHub{BatchStorage: fakes.NewBatchStorage(fakes.NewStorage(powerDevice, "m", nil))}, agents: &agentSpawns{}}
+	p.rig = newRig(t, func(e *Env) {
+		e.Host = map[string]string{EnvHostFacts: base64.RawURLEncoding.EncodeToString(facts), EnvHostPowerOff: "wakes:eth0", EnvHostRestart: "yes"}
+	})
+	p.agent = &wholeAgent{AgentState: p.rig.agent}
+	p.opts.PathRoot = string(filepath.Separator)
+	c := &p.opts.Components
+	c.Storage = func(node.StorageOptions) (contract.Storage, error) { return p.hub, nil }
+	c.Syncer = lfsync.New
+	c.AgentSync = func(contract.AgentDeps) (contract.AgentStateSync, error) { return p.agent, nil }
+	transcript := filepath.Join(t.TempDir(), moveSID+".jsonl")
+	writeTestFile(t, transcript, `{"type":"user"}`+"\n")
+	c.Adapter = func(contract.DeviceKind, string, string) (contract.AgentAdapter, error) {
+		a := fakes.NewAdapter()
+		a.SpawnFunc = p.agents.spawn
+		a.Files[moveSID] = contract.SessionFiles{Transcript: transcript}
+		return a, nil
+	}
+	p.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
+		w.DeviceID = powerDevice
+		w.Spaces = []contract.Space{{SpaceID: "spc_1", Name: "demo", DavName: "demo"}}
+	})
+	p.dir = filepath.Join(p.data, "work", "demo")
+	control := filepath.Join(p.data, "host")
+	if err := os.MkdirAll(control, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		p.help(control, quit)
+	}()
+	t.Cleanup(func() { close(quit); <-done })
+	return p
+}
+
+// help is the helper: it takes each request and says yes to it.
+func (p *powerRig) help(control string, quit <-chan struct{}) {
+	taken := filepath.Join(p.data, "taken")
+	for {
+		if os.Rename(filepath.Join(control, "request"), taken) == nil {
+			raw, _ := os.ReadFile(taken)
+			f := strings.Fields(string(raw))
+			p.mu.Lock()
+			p.asked = append(p.asked, f[0]+" "+f[3])
+			p.mu.Unlock()
+			word := map[string]string{"poweroff": "off", "restart": "restarting"}[f[0]]
+			if err := os.WriteFile(taken, []byte(word+" "+f[2]+"\n"), 0o600); err != nil {
+				p.t.Error(err)
+			}
+			if err := os.Rename(taken, filepath.Join(control, "result")); err != nil {
+				p.t.Error(err)
+			}
+		}
+		select {
+		case <-quit:
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func (p *powerRig) helper() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.asked)
+}
+
+// start runs a runner until it is ready.
+func (p *powerRig) start() (stop func()) {
+	p.t.Helper()
+	before := len(p.router.Welcomed())
+	cancel, done := p.run(p.t)
+	eventually(p.t, "ready", func() bool { return len(p.router.Welcomed()) > before && p.health(p.t).State == StateReady })
+	return func() {
+		p.t.Helper()
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			p.t.Fatal("the runner did not stop")
+		}
+	}
+}
+
+func (p *powerRig) grant(epoch int64) {
+	p.t.Helper()
+	now := time.Now().UnixMilli()
+	if err := p.router.Push(&contract.LeaseGrantedMsg{Reason: contract.GrantPrompt,
+		Lease: contract.Lease{SessionID: moveSID, HolderDeviceID: powerDevice, Epoch: epoch, Kind: contract.RunnerACP, Status: contract.LeaseGranted,
+			GrantedAt: now, ExpiresAt: now + 60_000},
+		Session: contract.SessionSummary{SessionID: moveSID, Agent: "claude", SpaceID: "spc_1"}}); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// released waits until the session's lease went back.
+func (p *powerRig) released(epoch int64) {
+	p.t.Helper()
+	eventually(p.t, fmt.Sprintf("the lease %d back", epoch), func() bool {
+		return slices.ContainsFunc(fakews.OfType[*contract.LeaseReleaseMsg](p.router), func(m *contract.LeaseReleaseMsg) bool { return m.Epoch == epoch })
+	})
+}
+
+func (p *powerRig) works(epoch int64) {
+	p.t.Helper()
+	p.grant(epoch)
+	if !p.router.WaitFor(10*time.Second, func(ms []contract.Message) bool { return sessionState(ms, moveSID, epoch) }) {
+		p.t.Fatalf("no session runs under epoch %d", epoch)
+	}
+}
+
+func (p *powerRig) order(o contract.OffOrder) {
+	p.t.Helper()
+	o.OrderID = powerOrder
+	if o.Step == contract.OffOff || o.Step == contract.OffRestart {
+		at := time.Now().Add(contract.PowerOffWaitMs * time.Millisecond).UnixMilli()
+		o.NotAfter = &at
+	}
+	if err := p.router.Push(&contract.DevicePoweroffMsg{Order: o}); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// states are what the server said, from the n-th on.
+func (p *powerRig) states(n int) (out []contract.OffState) {
+	for _, m := range fakews.OfType[*contract.DevicePoweroffStateMsg](p.router)[n:] {
+		out = append(out, m.State)
+	}
+	return out
+}
+
+// want waits for the first state of a step, from the n-th on, that is not saving.
+func (p *powerRig) want(n int, step contract.OffStep, word contract.OffWord) contract.OffState {
+	p.t.Helper()
+	var end contract.OffState
+	eventually(p.t, string(step)+" "+string(word), func() bool {
+		for _, st := range p.states(n) {
+			if st.State != contract.OffSaving && st.Step == step {
+				end = st
+				return true
+			}
+		}
+		return false
+	})
+	if end.State != word || end.OrderID != powerOrder {
+		p.t.Fatalf("the step %s ended with %+v, want %s", step, end, word)
+	}
+	return end
+}
+
+func (p *powerRig) write(n int) {
+	p.t.Helper()
+	for i := range n {
+		writeTestFile(p.t, filepath.Join(p.dir, "out", fmt.Sprintf("%03d.txt", i)), fmt.Sprintf("result %d", i))
+	}
+}
+
+// missing are the files of write that the hub does not have.
+func (p *powerRig) missing(n int) (out []string) {
+	for i := range n {
+		name := fmt.Sprintf("out/%03d.txt", i)
+		if _, ok := p.hub.Entry("spc_1", name); !ok {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// The whole stop of a server: its session ends first, everything it wrote is with the hub, and only then the helper is
+// asked. Nothing starts on it after that.
+func TestAStopSavesAndGoesOff(t *testing.T) {
+	p := newPowerRig(t)
+	p.start()
+	eventually(t, "the report of the host", func() bool {
+		return slices.ContainsFunc(fakews.OfType[*contract.DeviceStatusMsg](p.router), func(m *contract.DeviceStatusMsg) bool {
+			r := m.Status.Power
+			return r != nil && r.Off && r.Restart && r.Plan != nil && r.Plan.MachineID == powerDevice && r.PlanHash == r.Plan.Hash()
+		})
+	})
+	if !slices.Contains(p.router.Hellos()[0].Capabilities, contract.CapabilityPower) {
+		t.Fatal("the hello does not say power")
+	}
+	p.works(1)
+	p.hub.perPut.Store(int64(5 * time.Millisecond))
+	const files = 300
+	p.write(files)
+	p.order(contract.OffOrder{Step: contract.OffSave, LeftOK: contract.LeftAny})
+	if st := p.want(0, contract.OffSave, contract.OffSaved); st.Left != nil {
+		t.Fatalf("left behind: %+v", st.Left)
+	}
+	if left := p.missing(files); len(left) > 0 {
+		t.Fatalf("saved, and the hub misses %d files: %v", len(left), left[:1])
+	}
+	if p.agent.flushed.Load() == 0 {
+		t.Error("the conversations were not saved")
+	}
+	var order []string
+	for _, m := range p.router.Received() {
+		switch m := m.(type) {
+		case *contract.LeaseReleaseMsg:
+			order = append(order, "released "+string(m.Continuation.Reason))
+		case *contract.DevicePoweroffStateMsg:
+			if m.State.State == contract.OffSaved {
+				order = append(order, "saved")
+			}
+		}
+	}
+	if !slices.Equal(order, []string{"released shutdown", "saved"}) {
+		t.Fatalf("in this order: %q", order)
+	}
+	if asked := p.helper(); len(asked) > 0 {
+		t.Fatalf("the helper was asked before the order: %q", asked)
+	}
+	spawned := len(p.agents.list())
+	p.grant(2) // it was on its way
+	p.released(2)
+	p.order(contract.OffOrder{Step: contract.OffOff})
+	p.want(0, contract.OffOff, contract.OffGoing)
+	if asked := p.helper(); !slices.Equal(asked, []string{"poweroff any"}) {
+		t.Errorf("the helper was asked %q", asked)
+	}
+	if n := len(p.agents.list()); n != spawned {
+		t.Errorf("%d agents began on a server that goes off", n-spawned)
+	}
+}
+
+// What held a stop up is in the server's next report, which the router shows from then on.
+func TestProgramsThatHoldAStopUp(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("LUNAFOLD_TEST_HOOKS", "1")
+	t.Setenv("LUNAFOLD_TEST_HOST", host)
+	if err := os.MkdirAll(filepath.Join(host, "proc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := newPowerRig(t)
+	p.start()
+	reports := func() (out []contract.PowerReport) {
+		for _, m := range fakews.OfType[*contract.DeviceStatusMsg](p.router) {
+			if m.Status.Power != nil {
+				out = append(out, *m.Status.Power)
+			}
+		}
+		return out
+	}
+	eventually(t, "the first report", func() bool { return len(reports()) > 0 })
+	if got := reports()[0].Programs; len(got) != 0 {
+		t.Fatalf("it reports %+v before anything ran", got)
+	}
+	writeTestFile(t, filepath.Join(host, "proc", "stat"), "btime 1700000000\n")
+	writeTestFile(t, filepath.Join(host, "proc", "30", "stat"), "30 (train.py) S 1 9 30 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 90000 1000 200 1844 1\n")
+	writeTestFile(t, filepath.Join(host, "proc", "30", "status"), "Name:\ttrain.py\nPPid:\t1\nUid:\t1000\t1000\t1000\t1000\n")
+	p.order(contract.OffOrder{Step: contract.OffSave, LeftOK: contract.LeftAny})
+	busy := p.want(0, contract.OffSave, contract.OffBusy)
+	if len(busy.Programs) != 1 || busy.Programs[0].Name != "train.py" {
+		t.Fatalf("held up by %+v", busy.Programs)
+	}
+	eventually(t, "the report that names it", func() bool {
+		all := reports()
+		return slices.Equal(all[len(all)-1].Programs, busy.Programs)
+	})
+}
+
+// A stop that is taken back in the middle: the server works on without a restart, and an order to go off that comes all
+// the same does nothing. The router can say so with the id of a Start that came after the stop.
+func TestAStopIsTakenBack(t *testing.T) {
+	for _, during := range []string{"the end of its session", "the save", "the save, by the Start after it"} {
+		t.Run(during, func(t *testing.T) {
+			p := newPowerRig(t)
+			p.start()
+			if during == "the end of its session" {
+				p.works(1)
+			}
+			hellos := len(p.router.Hellos())
+			p.hub.perPut.Store(int64(40 * time.Millisecond))
+			const files = 200
+			p.write(files)
+			p.order(contract.OffOrder{Step: contract.OffSave, LeftOK: contract.LeftAny})
+			eventually(t, "the save on its way", func() bool { return p.hub.puts.Load() > 3 && len(p.missing(files)) > 0 })
+			if during == "the save, by the Start after it" {
+				if err := p.router.Push(&contract.DevicePoweroffMsg{Order: contract.OffOrder{OrderID: laterOrder, Step: contract.OffBack}}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				p.order(contract.OffOrder{Step: contract.OffBack})
+			}
+			if during == "the end of its session" {
+				p.released(1) // the router gives nobody a session that somebody has
+			}
+			p.works(2)
+			p.hub.perPut.Store(0)
+			p.order(contract.OffOrder{Step: contract.OffOff})
+			p.want(0, contract.OffOff, contract.OffNotSaved)
+			if asked := p.helper(); len(asked) > 0 {
+				t.Errorf("the helper was asked %q", asked)
+			}
+			eventually(t, "the files at the hub", func() bool { return len(p.missing(files)) == 0 })
+			if n := len(p.router.Hellos()); n != hellos {
+				t.Errorf("%d hellos after %d: it did not work on", n, hellos)
+			}
+		})
+	}
+}
+
+// A runner that ended in the middle of a stop has saved nothing for the next one: whatever step comes then, nothing goes
+// off before this process saved everything itself.
+func TestARunnerThatStartsAnewInAStop(t *testing.T) {
+	for _, step := range []string{"saving", "saved"} {
+		t.Run(step, func(t *testing.T) {
+			p := newPowerRig(t)
+			stop := p.start()
+			const files = 60
+			p.write(files)
+			if step == "saving" {
+				p.hub.perPut.Store(int64(time.Second))
+			}
+			p.order(contract.OffOrder{Step: contract.OffSave, LeftOK: contract.LeftAny})
+			if step == "saving" {
+				eventually(t, "the save on its way", func() bool { return p.hub.puts.Load() > 0 })
+			} else {
+				p.want(0, contract.OffSave, contract.OffSaved)
+			}
+			stop()
+			p.hub.perPut.Store(0)
+			said := len(p.states(0))
+			p.start()
+			p.order(contract.OffOrder{Step: contract.OffOff})
+			p.want(said, contract.OffOff, contract.OffNotSaved)
+			if asked := p.helper(); len(asked) > 0 {
+				t.Fatalf("the helper was asked %q", asked)
+			}
+			p.order(contract.OffOrder{Step: contract.OffSave, LeftOK: contract.LeftAny})
+			p.want(said, contract.OffSave, contract.OffSaved)
+			if left := p.missing(files); len(left) > 0 {
+				t.Fatalf("saved, and the hub misses %v", left)
+			}
+			said = len(p.states(0))
+			p.order(contract.OffOrder{Step: contract.OffOff})
+			p.want(said, contract.OffOff, contract.OffGoing)
+		})
+	}
+}
+
+// The provider switches the host off in the middle of the save: what is left goes up in the time that a container has.
+func TestAStopSignalInTheMiddleOfASave(t *testing.T) {
+	p := newPowerRig(t)
+	p.opts.StopBudget = 15 * time.Second
+	stop := p.start()
+	p.hub.perPut.Store(int64(25 * time.Millisecond))
+	const files = 150
+	p.write(files)
+	p.order(contract.OffOrder{Step: contract.OffSave, LeftOK: contract.LeftAny})
+	eventually(t, "the save on its way", func() bool { return p.hub.puts.Load() > 0 && len(p.missing(files)) > 0 })
+	stop()
+	if left := p.missing(files); len(left) > 0 {
+		t.Fatalf("%d files were not saved", len(left))
+	}
+	if n := len(fakews.OfType[*contract.PresenceSleepingMsg](p.router)); n != 1 {
+		t.Errorf("%d times presence.sleeping", n)
+	}
+}

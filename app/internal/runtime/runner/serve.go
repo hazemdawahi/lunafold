@@ -61,6 +61,11 @@ func (r *runner) serve(ctx context.Context) error {
 			return r.stoppedBy(err)
 		}
 	}
+	loops.Add(1)
+	go func() {
+		defer loops.Done()
+		r.watchPower(runCtx)
+	}()
 	r.setUp(runCtx, ctx)
 	if ctx.Err() != nil {
 		return r.stop(stopNode, nodeDone, "shutdown")
@@ -108,8 +113,17 @@ func (r *runner) serve(ctx context.Context) error {
 func (r *runner) startNode(ctx context.Context) (stop context.CancelFunc, done chan error) {
 	nctx, stop := context.WithCancel(ctx)
 	done = make(chan error, 1)
-	n := r.n
-	go func() { done <- n.Run(nctx) }()
+	n, power := r.n, r.powerStop()
+	if power != nil {
+		go power.send(nctx, n)
+	}
+	go func() {
+		err := n.Run(nctx)
+		if power != nil {
+			power.Close()
+		}
+		done <- err
+	}()
 	return stop, done
 }
 
@@ -229,11 +243,14 @@ func (r *runner) rotateToken(ctx context.Context) {
 	}
 }
 
-// stop releases every lease within machineStopTimeoutS − 5 s (continuation shutdown), then ends.
+// stop releases every lease within machineStopTimeoutS − 5 s (continuation shutdown), then ends. In the middle of a stop of
+// the whole server the rest of that time saves files (saveRest).
 func (r *runner) stop(cancel context.CancelFunc, nodeDone chan error, reason string) error {
 	r.log.Info("runner stopping", "reason", reason)
 	r.health.set(StateDraining)
+	began := time.Now()
 	r.n.Engine.Sleep(contract.ContinuationShutdown, "shutdown", r.stopBudget())
+	r.saveRest(r.stopBudget() - time.Since(began))
 	cancel()
 	<-nodeDone
 	return nil

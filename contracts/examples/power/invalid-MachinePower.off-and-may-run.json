@@ -1,0 +1,15 @@
+{
+  "state": "off",
+  "since": 1797431405000,
+  "can": {
+    "start": true,
+    "stop": false,
+    "restart": false
+  },
+  "by": [
+    "key"
+  ],
+  "provider": "aws",
+  "key": "ready",
+  "mayRun": true
+}

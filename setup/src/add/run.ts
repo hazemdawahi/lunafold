@@ -316,7 +316,9 @@ class Add {
       }
       if (waits === "docker_by_hand" && outcome !== "docker_stopped") this.#say("done", SAYS.docker_runs);
       waits = null;
-      if (row.next === "sign-in" && this.#keys.length === 0) return { device: look.device, replaced: false };
+      // At home its card sends the owner here, since no computer of its network has told the server yet (D-760): this one does.
+      const tellsHome = ours && server.noPlan === "not_seen" && (await this.#atHome(look));
+      if (row.next === "sign-in" && this.#keys.length === 0 && !tellsHome) return { device: look.device, replaced: false };
       this.#describe(row.line);
       for (const note of notesOf(look)) if (this.#first(note)) this.#say("note", note);
       const replaced = server?.state === "ready";
@@ -355,8 +357,9 @@ class Add {
       // What setup has recorded was the server before at this address, also when this run ends in the middle.
       if (this.#record.own !== undefined) await this.#remember({ deviceId: undefined, signIn: this.#record.own.signIn && "wanted" });
     }
+    const atHome = await this.#atHome(look);
     this.#here = password ? "tied" : "working";
-    const install: Install = { script, image, settings, docker: part !== null };
+    const install: Install = { script, image, settings, docker: part !== null, atHome };
     const { end, who, reason, ...told } = await (password ? this.#atTerminal(install, part, secrets, whose === "new") : this.#overSsh(install, part, secrets));
     // Where it ran already as it should, the look has told its id.
     const device = told.device || (whose === "ours" && end === "connected" ? look.device : "");
@@ -615,6 +618,11 @@ class Add {
       if (status !== null && status !== 255) throw this.#stop("no_answer");
       await this.#again(status, this.#here === "installed");
     }
+  }
+
+  /** Whether install.sh gets `--at-home` (contracts/power.md §1.3): nobody told the server yet, and this computer can. */
+  async #atHome(look: Look): Promise<boolean> {
+    return look.at_home !== "yes" && this.#or(this.#io.atHome(look.home_ip, look.home_gateway));
   }
 
   #call(command: string, how: Omit<SshCall, "args">): Promise<SshEnd> {

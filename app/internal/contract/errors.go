@@ -44,6 +44,7 @@ const (
 	CodeMachineNotConfigured        ErrorCode = "machine_not_configured"
 	CodeMachineAlwaysOn             ErrorCode = "machine_always_on"
 	CodeMachineBusy                 ErrorCode = "machine_busy"
+	CodeWouldErase                  ErrorCode = "would_erase"
 	CodeMachineLeaseConflict        ErrorCode = "machine_lease_conflict"
 	CodeFeedExpired                 ErrorCode = "feed_expired"
 	CodeEventsPurged                ErrorCode = "events_purged"
@@ -147,6 +148,7 @@ var ErrorCodes = map[ErrorCode]ErrorInfo{
 	CodeMachineNotConfigured:        {409, false},
 	CodeMachineAlwaysOn:             {409, false},
 	CodeMachineBusy:                 {409, true},
+	CodeWouldErase:                  {409, false},
 	CodeMachineLeaseConflict:        {409, true},
 	CodeFeedExpired:                 {410, false},
 	CodeEventsPurged:                {410, false},

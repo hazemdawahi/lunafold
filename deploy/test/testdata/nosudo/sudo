@@ -1,0 +1,3 @@
+#!/bin/sh
+# This computer is no server: a test that runs the real Docker here gets no root for the pieces (deploy/host).
+exit 1

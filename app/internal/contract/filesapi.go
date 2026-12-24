@@ -547,6 +547,8 @@ type AddHubServer struct {
 	State    MachineState `json:"state"`
 	// SignedIn are the agents of which the hub knows that they are signed in there. A program from before leaves it out.
 	SignedIn []string `json:"signedIn,omitzero"`
+	// NoPlan is why the server has no Stop (power.md §4); empty for one that has, and before its first report.
+	NoPlan NoPlan `json:"noPlan,omitempty"`
 }
 
 // The codes of an AddFailure that the program makes itself; any other is the hub's own.
@@ -607,6 +609,8 @@ type MachineStatus struct {
 	UsageToday        *MachineUsage `json:"usageToday,omitempty"`
 	// SettingUp is set only while State is starting because the connected runner is still setting up (modes.md §8).
 	SettingUp bool `json:"settingUp,omitempty"`
+	// Power is an own machine's Stop and Start (power.md §14); nil before its first report and from an older router.
+	Power *MachinePower `json:"power,omitempty"`
 }
 
 // MachineUsage is the UTC-day usage counted against machineDailyRunMaxS and apiSpendDailyMaxUsd.

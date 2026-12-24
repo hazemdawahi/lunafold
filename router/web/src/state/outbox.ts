@@ -42,6 +42,8 @@ export interface SessionBox {
   attachments: Attachments;
   /** By prompt id, the key a prompt was first shown under. */
   shownAs: Map<string, string>;
+  /** What "Start and send" may have sent while the box still has it: the same goes out again under the same key. */
+  tried?: { key: string; of: string; content: PromptContentBlock[] } | undefined;
 }
 
 const boxes = new Map<string, SessionBox>();
@@ -90,16 +92,21 @@ export function editOutgoing(sessionId: string, o: Outgoing): void {
   giveBack(sessionId, o.text);
 }
 
-type Sendable = Pick<SessionSummary, "sessionId" | "state" | "spaceId" | "cwd" | "lease" | "stateSync">;
+export type Sendable = Pick<SessionSummary, "sessionId" | "state" | "spaceId" | "cwd" | "lease" | "stateSync">;
+
+/** What stands in a box: its words, and which photos and files. */
+export const inBox = (b: SessionBox): string => JSON.stringify([b.store.get().text, b.attachments.list.map((a) => a.id)]);
 
 /** Sends what is in the box, which is empty at once. `after` is the key of the chat's last block, `waits` for a running reply. */
 export function send(session: Sendable, text: string, { after = null, waits = false }: { after?: string | null; waits?: boolean } = {}): Promise<void> {
   const b = boxOf(session.sessionId);
+  const tried = b.tried?.of === inBox(b) ? b.tried : undefined;
+  b.tried = undefined;
   const o: Outgoing = {
-    key: idempotencyKey(),
+    key: tried?.key ?? idempotencyKey(),
     text,
     attachments: b.attachments.moveTo(new Attachments()),
-    content: null,
+    content: tried?.content ?? null,
     state: "sending",
     problem: null,
     promptId: null,

@@ -35,6 +35,9 @@ LUNAFOLD_TEST_PREFIX ?= lunafold-test-
 LUNAFOLD_TEST_OWN_SERVER ?= 1
 # A server whose sh and tools are busybox, for install.sh.
 BUSYBOX_TEST_IMAGE ?= alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+# The servers whose shells run the host's own pieces, and what reads the shell scripts (deploy/test).
+PIECE_TEST_IMAGES ?= $(BUSYBOX_TEST_IMAGE) debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+SHELLCHECK_TEST_IMAGE ?= koalaman/shellcheck:stable@sha256:c9a9cafadb136460fb5a362f6d111427486be1762adb3493d80a56a53c1cc00f
 export LUNAFOLD_TEST_IMAGE LUNAFOLD_TEST_PREFIX LUNAFOLD_TEST_OWN_SERVER
 
 HOST_OS := $(shell uname -s)
@@ -173,6 +176,7 @@ deploy-test: machine-image-test
 		if ! $(DOCKER) image inspect "$$live" >/dev/null 2>&1; then \
 			echo "deploy-test: this Docker image store does not resolve $$live; TestLiveInstall skips" >&2; live=; fi && \
 		DEPLOY_TEST_SHELL_IMAGE='$(LUNAFOLD_TEST_IMAGE)' DEPLOY_TEST_BUSYBOX_IMAGE='$(BUSYBOX_TEST_IMAGE)' \
+		DEPLOY_TEST_PIECE_IMAGES='$(PIECE_TEST_IMAGES)' DEPLOY_TEST_SHELLCHECK_IMAGE='$(SHELLCHECK_TEST_IMAGE)' \
 		DEPLOY_TEST_LIVE_IMAGE="$$live" $(GO) test -race -count=1 -timeout 20m ./...
 
 # C2 setup CLI (npm package lunafold): typecheck and tests, then the bundle (setup/dist/).
@@ -187,7 +191,7 @@ e2e: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json 
 
 # Chaos suite (e2e/chaos, e2e/stress, docs/chaos/REPORT.md): faults injected into the same harness's stacks (sleep,
 # network loss, frozen and killed processes, a TCP fault proxy, failed machine starts), and the storm with its fixed
-# seed. Its files run one after another for about 43 minutes, so make test leaves it out. Same ports and variables as e2e.
+# seed. Its files run one after another for about 67 minutes, so make test leaves it out. Same ports and variables as e2e.
 chaos: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json web-build
 	cd e2e && $(NPM) run test:chaos
 

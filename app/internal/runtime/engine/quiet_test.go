@@ -152,6 +152,10 @@ func TestStatusOfAnIdleServer(t *testing.T) {
 		d.Role = contract.DeviceMachine
 		d.Hardware = func() *contract.Hardware { return &contract.Hardware{CPUs: &cpus} }
 		d.DiskFree = func() *int64 { return &free }
+		d.Power = func() *contract.PowerReport {
+			return &contract.PowerReport{Provider: "aws", NoPlan: contract.NoPlanIDs}
+		}
+		d.Powers = func() []contract.PowerAdopted { return []contract.PowerAdopted{} }
 	})
 	sent := func() int { return countType[*contract.DeviceStatusMsg](h) }
 	h.e.RefreshStatus()
@@ -159,6 +163,9 @@ func TestStatusOfAnIdleServer(t *testing.T) {
 	last := testrouter.OfType[*contract.DeviceStatusMsg](h.r)[sent()-1].Status
 	if last.Hardware == nil || *last.Hardware.CPUs != 8 || last.DiskFreeBytes == nil || *last.DiskFreeBytes != 5 {
 		t.Errorf("status %+v", last)
+	}
+	if last.Power == nil || last.Power.NoPlan != contract.NoPlanIDs || last.Powers == nil {
+		t.Errorf("power %+v, powers %+v", last.Power, last.Powers)
 	}
 
 	// Nothing new: every deviceStatusIdleIntervalMs, give or take half a minute.

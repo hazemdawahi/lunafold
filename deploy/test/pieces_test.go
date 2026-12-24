@@ -15,83 +15,14 @@ import (
 	"testing"
 )
 
-// The hook for the pieces that run on the host (deploy/host/hook.sh, contracts/machine.md §6.9), in a copy of install.sh
-// that calls it as the hook's comment says. The server is a folder: every path that root writes to leads into it, and
-// docker, sudo, systemctl and their like are the stand-ins of testdata/pieces. So nothing here is root, and nothing
-// outside the folder changes.
-
-// pieceEdits put the calls of the hook into install.sh, as text and what takes its place.
-var pieceEdits = [][2]string{
-	{"      --dry-run) dry_run=1 && shift ;;\n", "      --dry-run) dry_run=1 && shift ;;\n" +
-		"      --at-home | --gpu | --no-gpu | --admin | --no-admin) lf_options=\"$lf_options $1\" && shift ;;\n"},
-	{"'LUNAFOLD_LOG_LEVEL=%s\\n' \"$log_level\"; fi\n", "'LUNAFOLD_LOG_LEVEL=%s\\n' \"$log_level\"; fi\n" +
-		"  if [ -n \"$lf_env\" ]; then printf '%s\\n' \"$lf_env\"; fi\n"},
-	{"      - ${volume%-data}-users:/Users\n", "      - ${volume%-data}-users:/Users$lf_yaml_volumes\n"},
-	{"      core: 0\n", "      core: 0$lf_yaml\n"},
-	{"max-file=5 \"$image\"\n", "max-file=5 $(lf_piece_options) \"$image\"\n"},
-	{"\nlunafold_install() {\n", "\n@HOOK@\nlunafold_install() {\n  lf_options='' lf_env='' lf_lines='' lf_yaml='' lf_yaml_volumes='' lf_root_way=''\n"},
-}
-
-// pieceCalls are the rest for install.sh in one function, pieceStepCalls for one that has a function for each step.
-var pieceCalls = [][2]string{
-	{"  mkdir -p \"$dir\"\n  chmod 700 \"$dir\"\n  lf_write \"$dir/machine.env\" lf_env_file\n  lf_write \"$dir/compose.yaml\" lf_compose_file\n\n" +
-		"  if [ \"$pull\" = 1 ]; then lf_run docker pull \"$image\"; fi\n  lf_remove_existing\n",
-		"  if [ \"$pull\" = 1 ]; then lf_run docker pull \"$image\"; fi\n  lf_pieces before\n  test_files\n" +
-			"  test_start || { lf_pieces_bare && test_files && test_start; } || exit 1\n  lf_pieces after\n" +
-			"  if [ \"$lf_again\" = 1 ]; then\n    test_files\n    test_start || { lf_pieces_bare && test_files && test_start; } || exit 1\n  fi\n" +
-			"  if [ \"$dry_run\" = 0 ]; then\n@SAID@}\n\ntest_files() {\n  mkdir -p \"$dir\"\n  chmod 700 \"$dir\"\n" +
-			"  lf_write \"$dir/machine.env\" lf_env_file\n  lf_write \"$dir/compose.yaml\" lf_compose_file\n}\n\ntest_start() {\n  lf_remove_existing\n"},
-}
-
-var pieceStepCalls = [][2]string{
-	{"  lf_step_files\n  # The host's own pieces: their place before the start.\n  lf_step_start\n  # The host's own pieces: their place after the start.\n",
-		"  lf_pieces before\n  lf_step_files\n  lf_step_start\n  lf_pieces after\n  if [ \"$lf_again\" = 1 ]; then\n    lf_step_files\n    lf_step_start\n  fi\n"},
-	{"  fi || lf_fail start_failed \"$?\"\n",
-		"  fi || {\n    lf_pieces_bare || lf_fail start_failed\n    lf_step_files\n    lf_step_start\n    return 0\n  }\n"},
-}
-
-// withHook is install.sh with the hook in it.
-func withHook(t *testing.T) string {
-	t.Helper()
-	read := func(file string) string {
-		b, err := os.ReadFile(filepath.Join(deployDir, file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	text, hook := read("install.sh"), read("host/hook.sh")
-	if strings.Contains(text, "lf_pieces before") {
-		t.Fatal("install.sh calls the hook itself now: run it as it is, without pieceEdits")
-	}
-	steps := strings.Contains(text, "\nlf_step_start() {\n")
-	calls := pieceCalls
-	if steps {
-		calls = pieceStepCalls
-	}
-	for _, e := range slices.Concat(pieceEdits, calls) {
-		if strings.Count(text, e[0]) != 1 {
-			t.Fatalf("install.sh has another form now; the calls of the hook go where this stood:\n%s", e[0])
-		}
-		text = strings.Replace(text, e[0], e[1], 1)
-	}
-	if steps {
-		return strings.Replace(text, "@HOOK@", hook, 1)
-	}
-	// What install.sh does after the start stays behind it.
-	const said = "  if [ \"$dry_run\" = 0 ]; then\n    logs="
-	start, rest, ok := strings.Cut(text, said)
-	if !ok {
-		t.Fatal("install.sh has no words after the start")
-	}
-	text = strings.Replace(start+"}\n\ntest_said() {\n"+said+rest, "  if [ \"$dry_run\" = 0 ]; then\n@SAID@}\n", "  test_said\n}\n", 1)
-	return strings.Replace(text, "@HOOK@", hook, 1)
-}
+// install.sh with the pieces that run on the host (deploy/host, contracts/machine.md §6.9). The server is a folder: every
+// path that root writes to leads into it, and docker, sudo, systemctl and their like are the stand-ins of
+// testdata/pieces. So nothing here is root, and nothing outside the folder changes.
 
 // A pieceServer is the folder root that stands for a server.
 type pieceServer struct {
 	root, shell string
-	hooked      string // install.sh with the hook
+	script      string // its install.sh
 	env         []string
 }
 
@@ -145,7 +76,7 @@ func newPieceServer(t *testing.T, shell string) *pieceServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.hooked = s.here(withHook(t))
+	s.script = s.here(readFile(t, installScript))
 	s.piece(t, "10-power.sh", s.here(string(power)))
 	s.write(t, "root", "", 0o644)
 	s.write(t, "sudo-mode", "none\n", 0o644)
@@ -223,7 +154,7 @@ func (s *pieceServer) command(script string, args ...string) *exec.Cmd {
 	}
 	var cmd *exec.Cmd
 	if strings.Contains(s.shell, ":") {
-		argv := []string{"run", "--rm", "--name", fmt.Sprintf("%spiece-%d-%d", namePrefix(), os.Getpid(), dashRuns.Add(1)),
+		argv := []string{"run", "--rm", "-i", "--name", fmt.Sprintf("%spiece-%d-%d", namePrefix(), os.Getpid(), dashRuns.Add(1)),
 			"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--network", "none", "-v", s.root + ":" + s.root,
 			"-e", "HOME=" + s.at("home"), "-e", "PATH=" + s.at("bin") + ":/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
 		for _, e := range s.env {
@@ -252,7 +183,7 @@ func (s *pieceServer) installArgs(more ...string) []string {
 
 func (s *pieceServer) install(t *testing.T, more ...string) result {
 	t.Helper()
-	r := s.run(t, s.hooked, s.installArgs(more...)...)
+	r := s.run(t, s.script, s.installArgs(more...)...)
 	if r.code != 0 {
 		t.Fatalf("the install ended with %d: %s", r.code, r.stderr)
 	}
@@ -268,7 +199,7 @@ func (s *pieceServer) install(t *testing.T, more ...string) result {
 // uninstall runs the hook's third call.
 func (s *pieceServer) uninstall(t *testing.T) result {
 	t.Helper()
-	script := strings.Replace(s.hooked, "if [ \"${LUNAFOLD_INSTALL_DEFER:-}\" != 1 ]; then", "dir='"+s.at("install")+"' name=lunafold-machine dry_run=0 docker_sudo='' lf_root_way=''\nlf_pieces remove\nif false; then", 1)
+	script := strings.Replace(s.script, "if [ \"${LUNAFOLD_INSTALL_DEFER:-}\" != 1 ]; then", "dir='"+s.at("install")+"' name=lunafold-machine dry_run=0 add=0 docker_sudo='' apart='' lf_root_way=''\nlf_pieces remove\nif false; then", 1)
 	r := s.run(t, script)
 	if r.code != 0 {
 		t.Fatalf("the uninstall ended with %d: %s", r.code, r.stderr)
@@ -395,7 +326,7 @@ func TestPiecesOfAnInstall(t *testing.T) {
 				first := s.tree(t, "var", "install", "etc", "usr", "container")
 				s.write(t, "install/host.lines", kept+"option --admin\n--admin\n", 0o600)
 				s.remove(t, "ran")
-				s.run(t, s.hooked, "--image", image, "--dir", s.at("install"))
+				s.run(t, s.script, "--image", image, "--dir", s.at("install"))
 				if got := s.read("ran"); got != "before"+args+"after"+args {
 					t.Errorf("at an update the pieces ran so:\n%s", got)
 				}
@@ -416,76 +347,66 @@ func TestPiecesOfAnInstall(t *testing.T) {
 	}
 }
 
-// A user without root gets the install of today, byte for byte, and one line. So does everybody with an older image,
-// without the line.
+// left is what an install wrote, said and asked of Docker, without what only root does.
+func (s *pieceServer) left(t *testing.T, r result) string {
+	t.Helper()
+	all := s.tree(t, "install", "container") + "\nit said\n" + r.stdout + r.stderr + "\nDocker heard\n"
+	for line := range strings.Lines(s.read("calls")) {
+		if !strings.HasPrefix(line, "root ") && line != "docker info --format {{.ID}}\n" {
+			all += line
+		}
+	}
+	return strings.ReplaceAll(all, s.root, "")
+}
+
+// A user without root gets the install from before there were pieces, byte for byte, and one line. So does everybody with
+// an image from before them, without the line. testdata/before is what that install.sh left.
 func TestPiecesWithoutRoot(t *testing.T) {
 	for _, shell := range pieceShells() {
 		for how, setup := range map[string]func(t *testing.T, s *pieceServer){
 			"no sudo":          func(t *testing.T, s *pieceServer) { s.remove(t, "root") },
 			"sudo, a password": func(t *testing.T, s *pieceServer) { s.remove(t, "root"); s.write(t, "sudo-mode", "password\n", 0o644) },
 			"an older image":   func(t *testing.T, s *pieceServer) { s.remove(t, "image/host") },
-			"a dry run":        func(t *testing.T, s *pieceServer) { s.env = []string{"DRY=1"} },
+			"a dry run":        func(t *testing.T, s *pieceServer) {},
 			"another Docker":   func(t *testing.T, s *pieceServer) { s.write(t, "other-docker", "", 0o644) },
 			"no var":           func(t *testing.T, s *pieceServer) { s.remove(t, "var") },
 		} {
-			for _, start := range []string{"", "--no-compose"} {
-				t.Run(shell+"/"+how+start, func(t *testing.T) {
+			for _, start := range []string{"compose", "docker-run"} {
+				t.Run(shell+"/"+how+"/"+start, func(t *testing.T) {
 					t.Parallel()
-					var trees, says, calls [2]string
-					for i := range trees {
-						s := newPieceServer(t, shell)
-						setup(t, s)
-						args := s.installArgs()
-						if start != "" {
-							args = append(args, start)
-						}
-						if s.env != nil {
-							args = append(args, "--dry-run")
-						}
-						script := s.hooked
-						if i == 0 {
-							b, err := os.ReadFile(installScript)
-							if err != nil {
-								t.Fatal(err)
-							}
-							script = string(b)
-						}
-						r := s.run(t, script, args...)
-						if r.code != 0 {
-							t.Fatalf("the install ended with %d: %s", r.code, r.stderr)
-						}
-						same := func(text string) string { return strings.ReplaceAll(text, s.root, "") }
-						trees[i], says[i] = same(s.tree(t, "install", "container", "var/lib/lunafold", "etc", "usr")), same(r.stdout+r.stderr)
-						for line := range strings.Lines(same(s.read("calls"))) {
-							if !strings.HasPrefix(line, "root ") && line != "docker info --format {{.ID}}\n" {
-								calls[i] += line
-							}
-						}
-						if i == 1 && (how == "no sudo" || strings.HasPrefix(how, "sudo")) && strings.Contains(s.read("calls"), "--format {{.ID}}") {
-							t.Error("without root there is one more call of Docker")
-						}
+					s := newPieceServer(t, shell)
+					setup(t, s)
+					args, before := s.installArgs(), "testdata/before/"+start
+					if start == "docker-run" {
+						args = append(args, "--no-compose")
 					}
-					if how == "an older image" || how == "another Docker" {
-						trees[1] = regexp.MustCompile(`(?m)^/var/lib/lunafold.*\n`).ReplaceAllString(trees[1], "") // empty folders of root's
+					if how == "a dry run" {
+						args, before = append(args, "--dry-run"), before+"-dry"
 					}
-					if trees[0] != trees[1] {
-						t.Errorf("the files with the hook: %s", pieceDiff(trees[1], trees[0]))
+					r := s.run(t, s.script, args...)
+					if r.code != 0 {
+						t.Fatalf("the install ended with %d: %s", r.code, r.stderr)
 					}
 					want := map[string]string{"no sudo": "without root", "sudo, a password": "without root", "another Docker": "with a Docker that is not this server's own",
 						"no var": "the step pieces did not work"}[how]
 					lines := 0
-					for line := range strings.Lines(says[1]) {
+					for line := range strings.Lines(r.stderr) {
 						if want != "" && strings.Contains(line, want) {
-							says[1] = strings.Replace(says[1], line, "", 1)
+							r.stderr = strings.Replace(r.stderr, line, "", 1)
 							lines++
 						}
 					}
-					if (want != "") != (lines == 1) || says[0] != says[1] {
-						t.Errorf("%d lines say %q; besides them the install said\n%s\ninstead of\n%s", lines, want, says[1], says[0])
+					if (want != "") != (lines == 1) {
+						t.Errorf("%d lines say %q", lines, want)
 					}
-					// Today's install.sh pulls after it wrote the files; that is not a call.
-					if calls[0] != calls[1] {
-						t.Errorf("Docker's calls:\n%s\ninstead of\n%s", calls[1], calls[0])
+					if got, want := s.left(t, r), readFile(t, before+".txt"); got != want {
+						t.Errorf("another install than before: %s\nall of it:\n%s", pieceDiff(got, want), got)
+					}
+					if (how == "no sudo" || how == "sudo, a password") && strings.Contains(s.read("calls"), "--format {{.ID}}") {
+						t.Error("without root there is one more call of Docker")
+					}
+					if left := s.tree(t, "etc", "usr"); strings.Contains(left, "lunafold") {
+						t.Errorf("the server has\n%s", left)
 					}
 				})
 			}
@@ -500,7 +421,7 @@ func TestPiecesWithSudoAtATerminal(t *testing.T) {
 	s.remove(t, "root")
 	s.write(t, "docker-denied", "", 0o644)
 	s.write(t, "sudo-mode", "password\n", 0o644)
-	cmd := s.command(s.hooked, s.installArgs()...)
+	cmd := s.command(s.script, s.installArgs()...)
 	screen, code := onTerminal(t, cmd, signInQuestion, "\n")
 	if code != 0 || !strings.Contains(s.read("install/machine.env"), "LUNAFOLD_HOST_POWEROFF=yes\n") || strings.Contains(screen, "without root") {
 		t.Errorf("exit %d, machine.env\n%s\nand the terminal showed\n%s", code, s.read("install/machine.env"), screen)
@@ -554,7 +475,7 @@ func TestPiecesOnlyKnownLines(t *testing.T) {
 			before := s.read("install/machine.env")
 			s.remove(t, "root")
 			s.write(t, "install/host.lines", s.read("install/host.lines")+"option --admin\noption --evil\n"+strings.Join(bad, "\n")+"\nsay hello\nagain", 0o600)
-			r = s.run(t, s.hooked, "--image", image, "--dir", s.at("install"))
+			r = s.run(t, s.script, "--image", image, "--dir", s.at("install"))
 			if r.code != 0 || r.stderr != "" || strings.Contains(r.stdout, "hello") || s.read("install/machine.env") != before {
 				t.Errorf("exit %d, stdout %q, stderr %q, machine.env\n%s", r.code, r.stdout, r.stderr, s.read("install/machine.env"))
 			}
@@ -582,7 +503,7 @@ func TestPiecesThatFail(t *testing.T) {
 						t.Skip("this computer has no timeout")
 					}
 					// Long enough for the good piece on a busy computer.
-					s.hooked = strings.Replace(strings.Replace(s.hooked, "hostPieceTimeoutS=900", "hostPieceTimeoutS=5", 1), "timeout -k 10 ", "timeout -k 1 ", 1)
+					s.script = strings.Replace(strings.Replace(s.script, "hostPieceTimeoutS=900", "hostPieceTimeoutS=5", 1), "timeout -k 10 ", "timeout -k 1 ", 1)
 				}
 				s.says(t, "")
 				s.piece(t, "10-bad.sh", piece)
@@ -654,7 +575,7 @@ func TestPiecesTakenOutOfTheImage(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.write(t, "open", "", 0o644)
-			s.run(t, s.hooked, s.installArgs()...)
+			s.run(t, s.script, s.installArgs()...)
 			if files, _ := os.ReadDir(s.at("elsewhere")); len(files) != 0 || s.read("ran") != "" {
 				t.Errorf("behind the link: %v; ran %q", files, s.read("ran"))
 			}
@@ -667,12 +588,10 @@ func TestPiecesThenAnOlderVersion(t *testing.T) {
 	for _, shell := range pieceShells() {
 		t.Run(shell, func(t *testing.T) {
 			t.Parallel()
-			old, err := os.ReadFile(installScript)
-			if err != nil {
-				t.Fatal(err)
-			}
+			// An install.sh from before the pieces, which does not know host.lines.
+			old := strings.Replace(readFile(t, installScript), "lunafold_install() {\n", "lf_pieces() { lf_again=0; }\n\nlunafold_install() {\n", 1)
 			plain := newPieceServer(t, shell)
-			plain.run(t, string(old), plain.installArgs()...)
+			plain.run(t, old, plain.installArgs()...)
 			want := strings.ReplaceAll(plain.read("install/machine.env")+plain.read("install/compose.yaml"), plain.root, "")
 
 			s := newPieceServer(t, shell)
@@ -684,7 +603,7 @@ func TestPiecesThenAnOlderVersion(t *testing.T) {
 			}
 			s.install(t)
 			full := s.read("install/machine.env")
-			if r := s.run(t, string(old), "--image", image, "--dir", s.at("install")); r.code != 0 || r.stderr != "" {
+			if r := s.run(t, old, "--image", image, "--dir", s.at("install")); r.code != 0 || r.stderr != "" {
 				t.Errorf("the older install.sh ended with %d: %s", r.code, r.stderr)
 			}
 			same("the older install.sh")
@@ -749,7 +668,7 @@ func TestPiecesAndAStartThatFails(t *testing.T) {
 				s := newPieceServer(t, "sh")
 				s.says(t, card)
 				s.write(t, "refuse", "always", 0o644)
-				if r := s.run(t, s.hooked, s.installArgs(start)...); r.code == 0 || strings.Contains(r.stdout, "is starting") || !strings.Contains(r.stderr, "could not select device driver") {
+				if r := s.run(t, s.script, s.installArgs(start)...); r.code == 0 || strings.Contains(r.stdout, "is starting") || !strings.Contains(r.stderr, "could not select device driver") {
 					t.Errorf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 				}
 			})
@@ -833,7 +752,7 @@ func TestPiecesOfNoName(t *testing.T) {
 			s.install(t)
 			before := s.tree(t, "var", "etc", "usr", "container")
 			for _, name := range []string{"''", ".", "..", "-x", "a/b"} {
-				script := strings.Replace(s.hooked, "if [ \"${LUNAFOLD_INSTALL_DEFER:-}\" != 1 ]; then", "dir='"+s.at("install")+"' name="+name+" dry_run=0 docker_sudo='' lf_root_way=''\nlf_pieces remove\nif false; then", 1)
+				script := strings.Replace(s.script, "if [ \"${LUNAFOLD_INSTALL_DEFER:-}\" != 1 ]; then", "dir='"+s.at("install")+"' name="+name+" dry_run=0 add=0 docker_sudo='' apart='' lf_root_way=''\nlf_pieces remove\nif false; then", 1)
 				s.run(t, script)
 				if after := s.tree(t, "var", "etc", "usr", "container"); after != before {
 					t.Errorf("the name %s: %s", name, pieceDiff(after, before))
@@ -864,10 +783,10 @@ func TestPiecesCutOffAnywhere(t *testing.T) {
 		s.write(t, "count", "0\n", 0o644)
 		s.write(t, "die-at", strconv.Itoa(last)+"\n", 0o644)
 		if remove {
-			script := strings.Replace(s.hooked, "if [ \"${LUNAFOLD_INSTALL_DEFER:-}\" != 1 ]; then", "dir='"+s.at("install")+"' name=lunafold-machine dry_run=0 docker_sudo='' lf_root_way=''\nlf_pieces remove\nif false; then", 1)
+			script := strings.Replace(s.script, "if [ \"${LUNAFOLD_INSTALL_DEFER:-}\" != 1 ]; then", "dir='"+s.at("install")+"' name=lunafold-machine dry_run=0 add=0 docker_sudo='' apart='' lf_root_way=''\nlf_pieces remove\nif false; then", 1)
 			_ = s.command(script).Run()
 		} else {
-			_ = s.command(s.hooked, s.installArgs("--at-home")...).Run()
+			_ = s.command(s.script, s.installArgs("--at-home")...).Run()
 		}
 		count, err := strconv.Atoi(strings.TrimSpace(s.read("count")))
 		if err != nil {
@@ -915,22 +834,19 @@ func TestPiecesCutOffAnywhere(t *testing.T) {
 	}
 }
 
-// The hook's numbers are those of the contract, and what it says is POSIX sh.
+// The hook's numbers are those of the contract, and all that a server runs is POSIX sh.
 func TestPiecesNumbersAndShell(t *testing.T) {
 	config, err := os.ReadFile(filepath.Join(deployDir, "../contracts/config.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	hook, err := os.ReadFile(filepath.Join(deployDir, "host/hook.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	install := readFile(t, installScript)
 	power, err := os.ReadFile(filepath.Join(deployDir, "host/10-power.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for text, names := range map[string][]string{
-		string(hook):  {"hostPieceTimeoutS", "hostPieceOutputMaxBytes", "hostPieceDockerTimeoutS", "hostPiecesMax"},
+		install:       {"hostPieceTimeoutS", "hostPieceOutputMaxBytes", "hostPieceDockerTimeoutS", "hostPiecesMax"},
 		string(power): {"hostPieceDockerTimeoutS"},
 	} {
 		for _, name := range names {
@@ -940,7 +856,7 @@ func TestPiecesNumbersAndShell(t *testing.T) {
 			}
 		}
 	}
-	_, inner, _ := strings.Cut(string(hook), "  cat << 'EOF'\n")
+	_, inner, _ := strings.Cut(install, "  cat << 'EOF'\n")
 	inner, _, ok := strings.Cut(inner, "\nEOF\n")
 	if !ok {
 		t.Fatal("the hook has no part for root")
@@ -949,11 +865,12 @@ func TestPiecesNumbersAndShell(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "root.sh"), []byte(inner+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// SC2209 takes the word tty for a command whose output was meant.
 	var cmd *exec.Cmd
-	if _, err := exec.LookPath("shellcheck"); err == nil {
-		cmd = exec.Command("shellcheck", "-s", "sh", filepath.Join(deployDir, "host/hook.sh"), filepath.Join(deployDir, "host/10-power.sh"), filepath.Join(dir, "root.sh"))
-	} else if img := os.Getenv("DEPLOY_TEST_SHELLCHECK_IMAGE"); img != "" {
-		cmd = exec.Command("docker", "run", "--rm", "-v", filepath.Join(deployDir, "host")+":/host:ro", "-v", dir+":/root-part:ro", img, "-s", "sh", "/host/hook.sh", "/host/10-power.sh", "/root-part/root.sh")
+	if img := os.Getenv("DEPLOY_TEST_SHELLCHECK_IMAGE"); img != "" { // one version everywhere: each reports other hints
+		cmd = exec.Command("docker", "run", "--rm", "-v", deployDir+":/deploy:ro", "-v", dir+":/root-part:ro", img, "-e", "SC2209", "-s", "sh", "/deploy/install.sh", "/deploy/host/10-power.sh", "/root-part/root.sh")
+	} else if _, err := exec.LookPath("shellcheck"); err == nil {
+		cmd = exec.Command("shellcheck", "-e", "SC2209", "-S", "warning", "-s", "sh", installScript, filepath.Join(deployDir, "host/10-power.sh"), filepath.Join(dir, "root.sh"))
 	} else {
 		t.Skip("no shellcheck here, and DEPLOY_TEST_SHELLCHECK_IMAGE is empty")
 	}

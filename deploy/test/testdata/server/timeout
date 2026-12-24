@@ -1,6 +1,7 @@
 #!/bin/sh
-# timeout SECONDS COMMAND...: a command that $SERVER/hangs names runs into its limit at once.
+# timeout [-k SECONDS] SECONDS COMMAND...: a command that $SERVER/hangs names runs into its limit at once.
 . "${0%/*}/stand-in"
+if [ "$1" = -k ]; then shift 2; fi
 shift
 state hangs
 if [ "$text" = "$1" ]; then

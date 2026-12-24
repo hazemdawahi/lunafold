@@ -47,6 +47,7 @@ export const PORTS = {
   routerInspector: 1,
   provider: 2,
   push: 3,
+  cloud: 4,
   testProvider: 20,
   testRouter: 21,
   testRouterInspector: 22,

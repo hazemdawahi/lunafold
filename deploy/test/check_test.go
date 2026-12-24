@@ -146,7 +146,7 @@ const (
 
 // The real tools that install.sh uses. Those in changing change files, so testdata/server/tool stands before them.
 var (
-	tools    = []string{"cat", "cut", "date", "env", "grep", "head", "mktemp", "ps", "sed", "sh", "stty", "tr", "true"}
+	tools    = []string{"cat", "cut", "date", "env", "grep", "head", "mktemp", "ps", "sed", "sh", "stty", "tr", "true", "wc"}
 	changing = []string{"chmod", "ln", "mkdir", "mv", "rm", "rmdir"}
 )
 
@@ -275,6 +275,17 @@ func (s *server) stoppedDocker() {
 	s.write("docker/daemon", "stopped\n")
 }
 
+// atHome gives the server this address behind a router, on one of two cards.
+func (s *server) atHome(address string) {
+	s.write("route", "default via 192.168.1.1 dev enp5s0 proto dhcp src "+address+" metric 100 \ndefault via 10.9.9.1 dev wlp4s0 proto dhcp metric 600 \n")
+	s.write("address", "2: enp5s0    inet "+address+" brd 192.168.1.255 scope global dynamic enp5s0\\       valid_lft 86022sec preferred_lft 86022sec\n"+
+		"3: wlp4s0    inet 10.9.9.7/24 brd 10.9.9.255 scope global wlp4s0\\       valid_lft forever preferred_lft forever\n")
+	s.slash("proc/net/arp", "IP address       HW type     Flags       HW address            Mask     Device\n"+
+		"192.168.1.1      0x1         0x2         aa:aa:aa:aa:aa:aa     *        wlp4s0\n"+
+		"192.168.1.1      0x1         0x2         9c:3d:cf:01:02:03     *        enp5s0\n"+
+		"192.168.1.9      0x1         0x2         bb:bb:bb:bb:bb:bb     *        enp5s0\n")
+}
+
 func (s *server) hasImage(ref string) {
 	s.write("docker/images/"+strings.NewReplacer("/", "_", ":", "_", "@", "_").Replace(ref), "")
 }
@@ -335,10 +346,10 @@ func (s *server) check() result {
 }
 
 // report runs an add as the command on the owner's computer does, once the owner agreed to Docker.
-func (s *server) report() result {
+func (s *server) report(more ...string) result {
 	s.t.Helper()
-	return s.run(envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode), "--image", image, "--env-stdin",
-		"--report", "--install-docker")
+	return s.run(envLines("LUNAFOLD_ROUTER_URL="+router, "LUNAFOLD_ENROLL_CODE="+enrollCode), append([]string{"--image", image, "--env-stdin",
+		"--report", "--install-docker"}, more...)...)
 }
 
 // line runs an add as the pasted line does, without a terminal that could answer something.
@@ -798,6 +809,19 @@ var moreLooks = map[string]func(s *server){
 	"hostname=" + strings.Repeat("a", 12) + "-" + strings.Repeat("b", 19): func(s *server) {
 		s.write("hostname", strings.Repeat("a", 12)+"é"[:1]+strings.Repeat("b", 40)+".example\n")
 	},
+	"home_ip=192.168.1.20/24":        func(s *server) { s.atHome("192.168.1.20/24") },
+	"home_gateway=9c:3d:cf:01:02:03": func(s *server) { s.atHome("192.168.1.20/24") },
+	"home_ip=172.31.255.7/20":        func(s *server) { s.atHome("172.31.255.7/20") },
+	"home_ip=,a public one":          func(s *server) { s.atHome("172.32.0.7/20") },
+	"home_gateway=,nobody answers": func(s *server) {
+		s.atHome("10.0.0.7/8")
+		s.slash("proc/net/arp", "192.168.1.1      0x1         0x0         00:00:00:00:00:00     *        enp5s0\n")
+	},
+	"at_home=yes": func(s *server) {
+		s.slash("var/lib/lunafold/lunafold-machine/options", " --no-gpu --at-home\n")
+	},
+	"at_home=no,other options": func(s *server) { s.slash("var/lib/lunafold/lunafold-machine/options", " --no-gpu\n") },
+
 	"root=yes":          func(s *server) { s.write("uid", "0\n") },
 	"root=password":     func(s *server) { s.write("sudo", "opensesame\n") },
 	"docker=ok":         func(s *server) { s.write("docker/open", "") },

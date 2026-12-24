@@ -44,14 +44,15 @@ export function machinePower(r: PowerRecord | undefined, f: PowerFacts): Machine
   const state = r?.state ?? "on";
   const on = state === "stopping" || ((state === "on" || state === "not_stopped") && f.connected);
   const programs = r?.programs ?? f.report.programs;
-  const waits = r?.step === "reply" && f.busy.length > 0;
+  // A session that is still being created has no id to show.
+  const waitsFor = r?.step === "reply" ? f.busy.filter((id) => !id.startsWith("req_")) : [];
   return {
     state,
     since: r?.since ?? 0,
     ...(state === "stopping" && { step: r!.step }),
     ...(r?.restarting && { restarting: true }),
     ...(r?.next !== undefined && { next: r.next }),
-    ...(waits && { waitsFor: f.busy }),
+    ...(waitsFor.length > 0 && { waitsFor }),
     ...(r?.left !== undefined && { left: r.left }),
     can: can(r, f),
     by: on ? f.stop : f.start,
@@ -61,10 +62,17 @@ export function machinePower(r: PowerRecord | undefined, f: PowerFacts): Machine
     ...(plan !== undefined && plan.localDisks !== "no" && { erases: plan.localDisks }),
     ...(programs !== undefined && programs.length > 0 && { programs }),
     ...(r?.result !== undefined && { result: r.result }),
+    ...(r?.state === "not_started" && r.mayRun && { mayRun: true }),
     key: f.key,
     ...(f.keyOffer && { keyOffer: true }),
     ...(f.keyError !== undefined && { keyError: f.keyError }),
   };
+}
+
+/** The same for the server's own token, which its agents can use: a provider's words name the owner's account. */
+export function withoutWords(p: MachinePower): MachinePower {
+  const bare = (e: PowerError): PowerError => ({ class: e.class, message: "" });
+  return { ...p, ...(p.result !== undefined && { result: bare(p.result) }), ...(p.keyError !== undefined && { keyError: bare(p.keyError) }) };
 }
 
 export interface OlderFields {

@@ -1,6 +1,6 @@
 #!/bin/sh
 # docker on the stand-in server, with the calls that install.sh makes. $SERVER/docker has the daemon ("running" or
-# something else), "socket" while systemd holds its socket open, "context": where it leads without -H, "open" where every
+# something else), "pieces" the image's folder for the host (without it Docker says no ID, so nothing of it runs), "socket" while systemd holds its socket open, "context": where it leads without -H, "open" where every
 # user may use it, "info", "version", "compose" where docker compose is there, the images, and a folder for each container
 # (status, image, env, project) and volume. A download waits while "pull_waits" is there, and "login" is what the registry
 # says to the sign-in that is in this user's settings.
@@ -69,6 +69,7 @@ fi
 
 case $1 in
   info)
+    if [ "$2 $3" = '--format {{.ID}}' ] && [ -e "$docker/pieces" ]; then echo ONE && exit 0; fi
     [ "$2 $3" = '--format {{.DockerRootDir}}|{{.OperatingSystem}}|{{json .SecurityOptions}}|{{json .DriverStatus}}' ] || fail 64 "a new question: $*"
     state docker/info
     echo "$text"
@@ -89,9 +90,10 @@ case $1 in
         printf '%s|' "$text" && state "docker/containers/$name/image"
         echo "$text|$(grep '^LUNAFOLD_ROUTER_URL=' "$container/env")"
         ;;
-      '{{.State.Status}} {{.Config.Image}}{{range .Config.Env}}{{println}}{{.}}{{end}}')
+      '{{.State.Status}} {{.Config.Image}}{{range .Config.Env}}{{println}}{{.}}{{end}}{{range .Mounts}}{{println}}volume {{.Source}}:{{.Destination}}{{end}}')
         printf '%s ' "$text" && state "docker/containers/$name/image"
         echo "$text" && cat "$container/env"
+        if [ -e "$container/mounts" ]; then cat "$container/mounts"; fi
         ;;
       *) fail 64 "a new question: $*" ;;
     esac
@@ -124,6 +126,7 @@ case $1 in
     name=$(sed -n 's/^name: //p' "$folder/compose.yaml")
     image=$(sed -n 's/^    image: //p' "$folder/compose.yaml")
     if [ -e "$docker/start_fails" ]; then fail 1 "$(cat "$docker/start_fails")"; fi
+    if grep -q '^    devices:' "$folder/compose.yaml"; then fail 1 'Error response from daemon: no such device'; fi
     # A name in the environment wins over the one in the file, and -p over both.
     project=${COMPOSE_PROJECT_NAME:-$name}
     while [ "$#" -gt 0 ]; do
@@ -133,6 +136,7 @@ case $1 in
     # shellcheck disable=SC2046 # the names of the volumes
     start_container "$name" "$image" "$folder/machine.env" "$project" \
       $(sed -n 's/^      - \([a-z0-9_.-]*\):.*/\1/p' "$folder/compose.yaml")
+    sed -n 's/^      - \(\/.*\)/volume \1/p' "$folder/compose.yaml" > "$docker/containers/$name/mounts"
     echo " Container $name  Started" >&2
     changed
     ;;
@@ -159,11 +163,15 @@ Run 'docker run --help' for more information"
     echo 4f66ad9a0b2e
     changed
     ;;
+  create) echo piece ;;
+  cp) cp -R "$docker/pieces" "$3" ;;
+  ps) ;;
   stop)
     echo exited > "$docker/containers/$4/status"
     changed
     ;;
   rm)
+    [ "$2" != -fv ] || exit 0
     state "docker/containers/$2/status"
     [ "$text" != running ] || fail 1 'Error response from daemon: cannot remove a running container'
     rm -r "$docker/containers/$2"

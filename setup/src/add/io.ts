@@ -8,6 +8,7 @@ import { type AddFailure, type AddHubAnswer, DEFAULTS, type EnrollmentCodeRespon
 import { MACHINE_IMAGE_REF } from "../../../contracts/ts/src/machine-provider.ts";
 import { childEnv, nodeExec } from "../io/exec.ts";
 import { nodeFs } from "../io/fs.ts";
+import { atHome } from "../lib/at-home.ts";
 import type { AddOptions } from "./args.ts";
 
 export { type AddFailure, type AddHubAnswer, DEFAULTS, type EnrollmentCodeResponse, MACHINE_IMAGE_REF };
@@ -82,6 +83,8 @@ export interface AddIo {
    * SSH, to seal environment values for it. Whether it did; without it the owner's own yes vouches for the key.
    */
   trust(address: string, socket: string | null): Promise<boolean>;
+  /** `lunafold at-home`: this computer is on the server's own network for sure (lib/at-home.ts). */
+  atHome(ip: string, gateway: string): Promise<boolean>;
   record: { read(): Promise<ServerRecord>; write(record: ServerRecord): Promise<void> };
   /** Setup's lock; null while another setup has it. */
   lock(): Promise<(() => Promise<void>) | null>;
@@ -182,6 +185,7 @@ export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
       ({ code }) => code === 0,
       () => false,
     ),
+    atHome: (ip, gateway) => atHome(exec.run, program, ip, gateway),
     record: {
       async read() {
         const { machine, own, credential, done } = await readState();

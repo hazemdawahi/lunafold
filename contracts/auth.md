@@ -234,21 +234,23 @@ A **step-up** is a passkey assertion with user verification on the same web sess
 `LoginOptionsRequest {stepUp: true}` and the router records `WebSession.stepUpAt` instead of creating a session. These
 web actions need `now − stepUpAt ≤ stepUpMaxAgeMs`, else `403 step_up_required`: adding a passkey with an existing
 session, deleting a passkey, revoking another web session, creating an app password, minting a setup code, changing
-settings (for `newSessionModes` alone see below; `olderWork` alone needs none, D-809), deleting a device, removing a start key (power.md §8.5), making a line
-for a new server and saying yes to its word (§3.1), making a line for a new computer (§4.7), confirming a mass-delete
-guard, purging (files-api.md §8.9), writing protected paths (state.md §10.4), approving an admin-token request, sending
-a prompt that changes plugins or Claude's own settings (files-api.md §10.6, D-350) and trusting a folder's own commands
-(`POST /v1/session-requests/{id}/trust`, `POST /v1/sessions/{id}/trust`, files-api.md §10.3, D-344): only the router
-checks the assertion, and the device still compares the folder's files with what was trusted (agents.md §3.9, D-346).
-Answering an `allow_*` permission option of a session running on a laptop needs `now − stepUpAt ≤
-stepUpApproveMaxAgeMs`. So does putting a session a laptop runs, or would run, into a mode that approves by itself, at
-its start (files-api.md §10.3, D-378) or later (files-api.md §10.9, D-143), and making such a mode the default for new
-sessions (files-api.md §14, D-377): it is a standing allow for everything it covers. None of these needs a step-up while
-the owner's yes covers the session's agent (§4.5, D-378). A mode in which the agent asks before every change
-(`ASK_FIRST_AGENT_MODES`: `default`, `plan`) grants nothing and needs no step-up; a mode the router does not know counts
-as one that approves by itself. Every such action, and every passkey, app password, admin token and device token
-created, approved or rotated, raises status warning `security_event` (shown on the web page). Trusting a folder, a
-prompt, an answer, a mode and the owner's yes raise none: the folder's record, the session and the settings show them.
+settings (for `newSessionModes` alone see below; `olderWork` alone needs none, D-809), deleting a device, starting an own machine (power.md §14; also by a
+pick of one that is off, modes.md §8.1; not where the start only takes back a stop, which costs nothing), making a start
+key (power.md §8.6) or removing one (power.md §8.5), making a line for a new server and saying yes to its word (§3.1),
+making a line for a new computer (§4.7), confirming a mass-delete guard, purging (files-api.md §8.9), writing protected
+paths (state.md §10.4), approving an admin-token request, sending a prompt that changes plugins or Claude's own settings
+(files-api.md §10.6, D-350) and trusting a folder's own commands (`POST /v1/session-requests/{id}/trust`, `POST
+/v1/sessions/{id}/trust`, files-api.md §10.3, D-344): only the router checks the assertion, and the device still
+compares the folder's files with what was trusted (agents.md §3.9, D-346). Answering an `allow_*` permission option of a
+session running on a laptop needs `now − stepUpAt ≤ stepUpApproveMaxAgeMs`. So does putting a session a laptop runs, or
+would run, into a mode that approves by itself, at its start (files-api.md §10.3, D-378) or later (files-api.md §10.9,
+D-143), and making such a mode the default for new sessions (files-api.md §14, D-377): it is a standing allow for
+everything it covers. None of these needs a step-up while the owner's yes covers the session's agent (§4.5, D-378). A
+mode in which the agent asks before every change (`ASK_FIRST_AGENT_MODES`: `default`, `plan`) grants nothing and needs
+no step-up; a mode the router does not know counts as one that approves by itself. Every such action, and every passkey,
+app password, admin token and device token created, approved or rotated, raises status warning `security_event` (shown
+on the web page). Trusting a folder, a prompt, an answer, a mode and the owner's yes raise none: the folder's record,
+the session and the settings show them.
 
 A mode asked for a session on the cloud machine needs no step-up, and it does not follow the session to a laptop unless
 the request had one of that age: the router ends such a wish, or starts the session in `default`, when it grants the
@@ -675,9 +677,11 @@ lunafold init` on the computer that made the deployment updates it.
 | Devices: rename, revoke | no | no | yes (revoke: step-up) | yes | no |
 | Own token rotation | yes | yes | — | yes (same expiry) | — |
 | A machine device's token rotation | no | no | no (SEC-3) | yes | no |
-| Start key of a machine (power.md §8.5): add | no | no | no | yes | no |
+| Start key of a machine (power.md §8.5): add | with a permit, once, for one machine (power.md §8.6) | no | no | yes | no |
+| Start key of a machine: have one made (power.md §8.6) | no | no | yes (step-up) | yes | no |
 | Start key of a machine: state, never the key; remove | state only | no | yes (remove: step-up) | yes | no |
-| Machine: start, stop, resize | no | no | yes | yes | no |
+| Machine: start, stop, resize | an own machine that it has adopted: start and stop, `POST /v1/machines/{id}/…` (power.md §14) | no | yes (start of an own machine: step-up) | yes | no |
+| Own machine: restart (power.md §12.3) | no | no | yes | yes | no |
 | Status, settings, devices, machine: read | yes | yes | yes | yes | no |
 | Whether a passkey exists, with the name and time of the newest (in the status) | yes | yes | yes | yes | no |
 | Guard: confirm | no | no | yes | yes | no |
@@ -694,4 +698,6 @@ lunafold init` on the computer that made the deployment updates it.
 Device socket messages (stream.md §5) are checked against the sender: `presence.*` from both kinds (`shutdown` reason
 from machines only; `presence.owner` counts from laptops only); `lease.request` with `tui_*` reasons from laptops only;
 `session.upload_request` is sent only to the laptop that registered a `metadata` session, or to the device that is
-`behind` with a session (stream.md §7.5); session-scoped messages require the lease (modes.md §5.3).
+`behind` with a session (stream.md §7.5); session-scoped messages require the lease (modes.md §5.3);
+`machine.power_result` and `machine.key_result` from laptops only, and `powers` counts only in a laptop's
+`device.status`; `device.poweroff_state` from machines only, and `power` counts only in a machine's.

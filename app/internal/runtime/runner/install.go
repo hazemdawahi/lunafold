@@ -318,5 +318,12 @@ func (c *claudeVersions) boot(ctx context.Context, delays []time.Duration, tried
 			return
 		case <-time.After(wait):
 		}
+		for c.rests != nil && c.rests() { // the server goes off, or a stop is taken back in a moment
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delays[0]):
+			}
+		}
 	}
 }

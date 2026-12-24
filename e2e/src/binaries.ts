@@ -61,6 +61,20 @@ export async function releaseBinaries(env: HarnessEnv, tag: string): Promise<Bin
   return b;
 }
 
+/** The hub of an earlier release, taken from its tag as its source; null without the tag. */
+export async function releaseSource(env: HarnessEnv, tag: string): Promise<string | null> {
+  const dir = join(env.stateDir, `release-${tag}`, "hub");
+  mkdirSync(dir, { recursive: true });
+  const tar = join(dir, "hub.tar");
+  try {
+    await run("git", ["archive", "--output", tar, tag, "router/src", "router/tsconfig.json", "contracts/ts", "providers"], { cwd: REPO_ROOT });
+  } catch {
+    return null;
+  }
+  await run("tar", ["-xf", tar, "-C", dir]);
+  return dir;
+}
+
 async function build(env: HarnessEnv, app: string, dir: string): Promise<Binaries> {
   mkdirSync(dir, { recursive: true });
   const tags = env.goTags.trim() === "" ? [] : ["-tags", env.goTags];

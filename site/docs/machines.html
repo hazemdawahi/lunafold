@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=af6921576b" defer></script>
+  <script src="/docs/docs.js?v=19396dbae3" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -134,11 +134,11 @@ first. RunPod pods don&#39;t work.</li>
 </ul>
 <h2 id="stop-and-start-a-server">Stop and start a server <a class="docs-anchor" href="#stop-and-start-a-server" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li><strong>Stop</strong> syncs everything, then powers the server off. Its sessions wait until you start it again or move them.</li>
-<li><strong>Start</strong> is one button. One of your computers runs your provider&#39;s tool, such as <code>aws</code>: stay signed in to it there.</li>
-<li><strong>Where?</strong> At AWS, Google Cloud, Azure, Hetzner, DigitalOcean and at home, where a Mac on the same network wakes a
-server that has a network cable. Elsewhere, stop the server at your provider.</li>
-<li><strong>Every computer off?</strong> On AWS or Azure, your phone can start it with a key that can only start and stop it.</li>
+<li><strong>Stop</strong> it in the app or with <code>lunafold stop gpu-box</code>. A running reply ends first, everything syncs, and sessions wait.</li>
+<li><strong>Start</strong> it the same way. A computer that&#39;s on does it with your provider&#39;s tool, such as <code>aws</code>: stay signed in there.
+At AWS, Google Cloud and Azure, Stop needs that computer too.</li>
+<li><strong>Where?</strong> At AWS, Google Cloud, Azure, Hetzner, DigitalOcean, and at home with a network cable and a Mac to wake it.</li>
+<li><strong>Every computer off?</strong> On AWS or Azure, your phone can start and stop it with a key that can do nothing else.</li>
 <li><strong>Stop when idle</strong> is off by default. It stops a server where nothing has run for a time you choose.</li>
 <li><strong>The bill:</strong> AWS, Google Cloud and Azure then bill only its disks and any fixed address. Hetzner and DigitalOcean
 bill until you delete it.</li>

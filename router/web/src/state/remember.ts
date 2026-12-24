@@ -1,4 +1,4 @@
-import { D, PROTOCOL_VERSION, type DeploymentStatus, type Device, type Hardware, type MachineStatus, type Project, type SessionSummary, type Space } from "../contract.ts";
+import { D, PROTOCOL_VERSION, type DeploymentStatus, type Device, type Hardware, type MachinePower, type MachineStatus, type Project, type SessionSummary, type Space } from "../contract.ts";
 import { app, LAST_LOOK_KEY, mayRemember, whenSignedOut, type AppState } from "./app.ts";
 import type { Reported } from "./machineFacts.ts";
 import { models } from "./models.ts";
@@ -34,6 +34,8 @@ export interface Remembered {
 const SESSION = ["sessionId", "title", "spaceId", "cwd", "projectId", "agent", "state", "pausedReason", "errorReason", "where", "kind", "runnerDeviceId", "lastHolderDeviceId", "registeredByDeviceId", "createdAt", "updatedAt", "lastActivityAt", "archived", "pinned", "usage"] as const;
 const DEVICE = ["deviceId", "kind", "name", "primary", "createdAt", "lastSeenAt", "presence", "appVersion", "claudeCodeVersion"] as const;
 const MACHINE = ["provider", "state", "deviceId", "claudeCodeVersion", "startedAt", "alwaysOn"] as const;
+/** A server's power: its card has its lines from the start, and no button works before the hub has answered. */
+const POWER = ["state", "since", "can", "provider", "noPlan"] as const;
 const SPACE = ["spaceId", "name", "davName", "caseInsensitive", "createdAt", "headSeq", "trackedFiles", "totalBytes"] as const;
 const PROJECT = ["projectId", "spaceId", "root", "kind", "name", "mainProjectId", "parentProjectId", "state", "lastActivityAt"] as const;
 
@@ -76,7 +78,7 @@ export function lastLook(s: AppState, needs: number, seen: Readonly<Record<strin
         routerVersion: status.routerVersion,
         mode: status.mode,
         devices: status.devices.filter((d) => d.revokedAt === null).map((d) => ({ ...pick(d, DEVICE), ...reported(d) })),
-        machine: pick(status.machine, MACHINE),
+        machine: { ...pick(status.machine, MACHINE), power: status.machine.power && pick(status.machine.power, POWER) },
         spaces: status.spaces.map((x) => pick(x, SPACE)),
       },
       sessions: sessions.map((x) => ({ ...pick(x, SESSION), title: x.title?.slice(0, TITLE_MAX) ?? null })),
@@ -145,6 +147,19 @@ function readSession(o: Raw): SessionSummary {
   };
 }
 
+function readPower(p: Raw): MachinePower {
+  const can = object(p.can);
+  return {
+    state: code(p.state) as MachinePower["state"],
+    since: number(p.since),
+    can: { start: flag(can.start), stop: flag(can.stop), restart: false },
+    by: [],
+    provider: code(p.provider) as MachinePower["provider"],
+    ...(p.noPlan === undefined ? {} : { noPlan: code(p.noPlan) as MachinePower["noPlan"] }),
+    key: "none",
+  };
+}
+
 function readStatus(o: Raw, deploymentId: string, savedAt: number): DeploymentStatus {
   const m = object(o.machine);
   const mode = code(o.mode) as DeploymentStatus["mode"];
@@ -184,6 +199,7 @@ function readStatus(o: Raw, deploymentId: string, savedAt: number): DeploymentSt
       image: null,
       lastError: null,
       retry: null,
+      ...(m.power === undefined ? {} : { power: readPower(object(m.power)) }),
     },
     spaces: items(o.spaces).map(
       (x): Space => ({

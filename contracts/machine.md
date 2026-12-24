@@ -526,9 +526,8 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
   (`localProviderUrl` = `LOCAL_PROVIDER_URL`), once per Durable Object instance and again only when a binding it uses
   changes. Kind `none` (or a failed build) → no provider: machine actions answer `409 machine_not_configured` and
   sessions that need the machine are `paused(machine_not_configured)`.
-- Kind `own`: the router never calls the provider. `POST /v1/machine/start|stop` → `409 machine_always_on`, resize →
-  `501 not_supported`, sizes `[]`, `machine.state` = `starting` while the connected runner is setting up, `ready`
-  after, else `offline` (§6).
+- Kind `own`: the router never calls the provider. Start and stop follow power.md §14 (`409 machine_always_on` without a
+  way for both), resize → `501 not_supported`, sizes `[]`, `machine.state` as in §6.
 - Kind `none` means that there is no server yet. Once a server came in with a code for a new one (auth.md §3.1), the
   router treats it as kind `own` in all of this, in `MachineStatus.provider` too, and as `none` again when it is
   removed (D-631).
@@ -685,13 +684,22 @@ volume and machine elsewhere is not done in v1 (CR-38, DECISIONS.md).
 - `init` installs an own machine after it started the laptop's daemon, so that the router knows the laptop's paths and
   the agents' home is right from the machine's first start (D-356).
 - Uninstall prints the commands for the server and runs none there: `lunafold agent logout claude` in the container
-  first, then the container's removal and its three volumes. So it does on a computer that joined and added one (§6.7),
-  where it names nothing else to delete.
+  first, then what takes the pieces of §6.9 off the host, as root, with their lines in `<dir>/host.lines`, then the
+  container's removal and its three volumes. So it does on a computer that joined and added one (§6.7), where it names
+  nothing else to delete. On the one that set the hub up it also names, for a server at AWS or Azure, what its start key
+  left there (power.md §8.1).
 - Big files (data.md §6, not switched on): a laptop's data pipe is `ssh` to this host with a key that may only run
   `docker exec -i <container> lunafold runner data-pipe`. install.sh does not write that key's line yet.
-- Router view: always on (§4). `POST /v1/machine/start|stop` → `409 machine_always_on`; resize → `501 not_supported`;
-  `machine.state` = `starting` while the connected runner is setting up, `ready` after, else `offline` (modes.md §8);
-  sizes = `[]`. power.md defines the pieces that will stop and start an own machine; nothing uses them yet.
+- Router view: the owner stops and starts it (power.md §11, §12, §14, modes.md §8.1), where there is a way for both.
+  Without one it is always on: `409 machine_always_on`. Resize → `501 not_supported`; `machine.state` follows its power,
+  and while that is `on` it is `starting` while the connected runner is setting up, `ready` after, else `offline`
+  (modes.md §8); sizes = `[]`.
+- **An update and a stop** (D-761). Before setup touches a server that is there, over SSH or with a printed line, it reads
+  `MachineStatus.power`. While that is `stopping`, `off` or `not_started` it changes nothing on the server, says in one
+  line that gpu-box gets this version the next time setup runs while it is on, and goes on with everything else. It waits
+  for one that is `starting`, for at most `setupOwnMachineOnlineMs`. Setup and an update never start or stop a server.
+  An update that the owner runs on the server himself during a stop is safe too: a new process of the runner has saved
+  nothing, so it does not power the host off before it has saved again (power.md §10.3).
 
 §6.1 to §6.8 are the add: one command, or one pasted line, that looks at a server, sets up what is missing and opens the
 agents' sign-ins (D-633). `init` with `--own-host` or `--own-one-liner` still installs a server as above.
@@ -711,7 +719,8 @@ One short main function calls one function for each step, in this order:
 | `word` | only in an add without `--report`, which is a pasted line (§6.6): shows the word and waits for the owner's answer (§6.5) |
 | `sign-in` | opens the agents' sign-ins (today Claude's, §6 above) |
 
-- Two places are kept for the host's own pieces: right before `start` and right after it.
+- The host's own pieces (§6.9) run right before `files`, since both files hold what they say, and right after `start`.
+  When a line changed there (`again`), `files`, `start` and the pieces run once more.
 - The numbers that it needs (config.md §9, area `add`) stand in it once each, as `<name>=<value>` at the start of a
   line, and a test compares them.
 - A step that fails ends the run. A run that the look stops has written nothing. `machine.env` and `compose.yaml` come
@@ -811,6 +820,9 @@ and changes nothing. It needs no terminal and works for every user.
 | `who` | `connecting` \| `asks` \| `connected` \| `refused` \| `expired` | what its runner says (§6.5); empty for an image that does not know the question |
 | `device` | text | its id in that hub, or the last one that it had |
 | `busy` | `yes` \| `no` | whether another add is at work here now (§6.1) |
+| `home_ip` | address | the server's own IPv4 address with its prefix length on the card of its default route, `192.168.1.20/24`; only a private one (RFC 1918), else empty |
+| `home_gateway` | address | the MAC address of the gateway of that route, from `/proc/net/arp`; empty when it is not there |
+| `at_home` | `yes` \| `no` | whether an install here was told `--at-home` (§6.9) |
 | `notes` | text | the notes of §6.3 that apply, with a space between them |
 | `outcome` | text | one outcome of §6.3 |
 | `end` | `1` | the last line |
@@ -828,9 +840,10 @@ command, which stands alone on the line under it.
   user.
 - **Next** is what an add from a computer does (§6.7): `stop` ends it with status 1; `wait` looks again every
   `addLookAgainMs` and goes on by itself, for at most `enrollmentCodeTtlMs`; `install` goes on with the install;
-  `sign-in` has nothing to install and goes on with the sign-ins. A word that this table does not have is no answer
-  (§6.2). A command stands there as `ssh -t <address> '<command>'`, for the terminal that the owner is at; a link stays a
-  link.
+  `sign-in` has nothing to install and goes on with the sign-ins, but for a server at home that no computer of its
+  network has told so (`noPlan` is `not_seen`): from that network it is installed once more, with `--at-home` (D-760).
+  A word that this table does not have is no answer (§6.2). A command stands there as `ssh -t <address> '<command>'`,
+  for the terminal that the owner is at; a link stays a link.
 - On the server's own console install.sh does the same in plain ASCII: `ok`, `!` (a note) or `x` before the line, folded
   at blanks to 80 columns, and the command never folded. Who pasted a line does that again, so there "add the server
   again" and "add it again" are "paste the same line again", "Add the server with" is "Paste the same line as", and ", or
@@ -844,7 +857,7 @@ command, which stands alone on the line under it.
 | `wrong_cpu` | `arch` is `other` | This system is not a 64 bit x86 or ARM one. Put a 64 bit system on the server, or take another server. | | stop |
 | `busy` | `busy` is `yes` | A setup is still at work on this server. This one waits for it. | | wait |
 | `other_hub` | `hub_there` is another hub | This server belongs to another hub, {hub_there}. To move it to yours, run this first. It deletes the Lunafold there, with its files and sign-ins: | `sudo docker stop -t 30 {container}; sudo docker rm {container}; sudo docker volume rm -f {volumes}; rm {dir}/machine.env {dir}/compose.yaml` | stop |
-| `connected` | `container` is `running`, `who` is `connected`, `hub` is not `no`; in an install only without another code or API key than the one that is here, since a new start alone hands them over (`not_connected` then) | Lunafold runs here and is connected to your hub. | | sign-in |
+| `connected` | `container` is `running`, `who` is `connected`, `hub` is not `no`; in an install only without another code or API key than the one that is here, since a new start alone hands them over, and without a new `--at-home`, which its pieces have to hear (§6.9; `not_connected` then) | Lunafold runs here and is connected to your hub. | | sign-in |
 | `docker_impossible` | `docker` is `impossible` | This server shares its system with others, so Docker cannot run on it. Take a server with a Linux system of its own. | | stop |
 | `docker_snap` | `docker` is `snap` | Docker is here as a snap, which cannot read Lunafold's settings. Add the server again after this, which removes that Docker and everything in it: | `sudo snap remove docker` | stop |
 | `docker_rootless` | `docker` is `rootless` | This user's Docker runs without root and can end when the user signs out. Add the server with another user, such as root. | | stop |
@@ -1082,12 +1095,13 @@ lacks one of them, or that is no release, offers no line. This is its form:
   answer to the look has `addLookTimeoutMs` to come, and `add` keeps at most `addReplyMaxBytes` of it.
 
 The npm package holds no token, so it asks the program that `init` installed. `lunafold add --hub` prints an
-`AddHubAnswer`, and `lunafold add --code --name <name> --address <address>` the hub's `EnrollmentCodeResponse`
-(files-api.md §12): one JSON object on stdout, status 0. `lunafold add --stopped <addId>` prints `{}`. When they cannot,
-it is an `AddFailure` and status 1: what is not JSON, such as the page of a hotel's network or Cloudflare's own, is no
-answer of the hub (`no_hub`); a `401` is `not_set_up`, since the owner removed this computer; and a `403` is
-`hub_too_old`. With wrong arguments, or with a terminal as stdout, one line on stderr says so, stdout stays empty and
-the status is 2: so no code ever stands on a screen, and none goes into a log. The help lists none of them.
+`AddHubAnswer`, whose server says why it has no Stop (`noPlan`, power.md §4), and `lunafold add --code --name <name>
+--address <address>` the hub's `EnrollmentCodeResponse` (files-api.md §12): one JSON object on stdout, status 0.
+`lunafold add --stopped <addId>` prints `{}`. When they cannot, it is an `AddFailure` and status 1: what is not JSON,
+such as the page of a hotel's network or Cloudflare's own, is no answer of the hub (`no_hub`); a `401` is `not_set_up`,
+since the owner removed this computer; and a `403` is `hub_too_old`. With wrong arguments, or with a terminal as stdout,
+one line on stderr says so, stdout stays empty and the status is 2: so no code ever stands on a screen, and none goes
+into a log. The help lists none of them.
 
 An add ends with one of these where no outcome of §6.3 says more. `{name}` is the server's name, `{address}` what the
 owner typed, `{typed}` the host in it, `{user}` and `{host}` what `ssh -G` names for them (`[host]:port` for another port
@@ -1142,14 +1156,11 @@ At a terminal Enter agrees; `--yes` agrees without one.
 
 ### 6.9 Pieces that run on the host
 
-**Not switched on yet:** install.sh does not call the hook.
-
 Some things can only be done on the host itself: power it off (power.md §6), give the container the graphics card, give
 the agents admin rights. Each of these is a **piece**: one POSIX sh script `NN-<name>.sh` in the image, in
-`/opt/lunafold/host/` (in the repository `deploy/host/`). install.sh knows none of them. It holds one hook
-(`deploy/host/hook.sh`, `lf_root` and `lf_pieces`), which takes the folder out of the image that it just pulled and runs
-it. So a new piece needs a new image and no other installer, and the pieces are always as old as the image they came
-with.
+`/opt/lunafold/host/` (in the repository `deploy/host/`). install.sh knows none of them. It holds one hook (`lf_root`
+and `lf_pieces`), which takes the folder out of the image that it just pulled and runs it. So a new piece needs a new
+image and no other installer, and the pieces are always as old as the image they came with.
 
 **Where they lie.** `/var/lib/lunafold/<name>/pieces`, root 0700, with `<name>` the container's. At each install and
 update root copies the folder out of the image (a container that is created and never started, `docker cp`) into a new
@@ -1211,7 +1222,8 @@ user's can say `--admin`.
 
 **What is kept.** `<dir>/host.lines`, 0600, beside `machine.env`: every accepted line of the last run, and no option.
 With root the pieces' new lines replace it. An update without root reads it back and checks each line by the same
-rules, so a server keeps what it had. The lines are for the container only, and never run as a command.
+rules, so a server keeps what it had. Facts that did not change keep their first `at` (power.md §1.4), so an install
+that changes nothing leaves the container as it is. The lines are for the container only, and never run as a command.
 
 **A container that does not start with them.** When Docker refuses the start with a `device`, `runtime`, `cap` or
 `security` line, install.sh makes the container once more without these four, and one line says so. A server without its

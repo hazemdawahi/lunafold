@@ -202,6 +202,17 @@ func TestStop(t *testing.T) {
 			t.Errorf("work was taken again %d times", s.resumed)
 		}
 	})
+	bubble(t, "taken back with the id of the Start after it", func(t *testing.T) {
+		s := newServer(t, "off")
+		s.step(order1, contract.OffSave)
+		s.want(time.Second, "save saved")
+		s.step(order2, contract.OffBack)
+		s.step(order1, contract.OffOff)
+		s.want(time.Second, "off not_saved")
+		if s.resumed != 1 {
+			t.Errorf("work was taken again %d times", s.resumed)
+		}
+	})
 	bubble(t, "an older stop is taken back late", func(t *testing.T) {
 		s := newServer(t, "off")
 		s.step(order1, contract.OffSave)
@@ -474,6 +485,8 @@ func TestFacts(t *testing.T) {
 		"Hetzner": {map[string]string{"FACTS": example("hetzner"), "POWEROFF": "yes", "RESTART": "yes"}, "Hetzner", true, true, true, ""},
 		"the installer could not put the helper there": {map[string]string{"FACTS": example("hetzner"), "POWEROFF": "no"}, "Hetzner", true, false, false, ""},
 		"a rule that is not this host's":               {map[string]string{"FACTS": example("hetzner"), "POWEROFF": "wakes:eth0"}, "Hetzner", true, false, false, ""},
+		"at home, seen by nobody":                      {map[string]string{"FACTS": example("home"), "POWEROFF": "no"}, "ASUS System Product Name", false, false, false, contract.NoPlanNotSeen},
+		"at home, seen by a computer":                  {map[string]string{"FACTS": example("home"), "POWEROFF": "wakes:enp5s0", "RESTART": "yes"}, "ASUS System Product Name", true, true, true, ""},
 		"another server, made from its image":          {map[string]string{"FACTS": example("hetzner"), "POWEROFF": "yes", "RESTART": "yes"}, "Amazon EC2", false, false, false, contract.NoPlanIDs},
 		"an older installation":                        {nil, "Hetzner", false, false, false, contract.NoPlanIDs},
 		"facts that are none":                          {map[string]string{"FACTS": "?", "POWEROFF": "yes", "RESTART": "yes"}, "Hetzner", false, false, false, contract.NoPlanIDs},

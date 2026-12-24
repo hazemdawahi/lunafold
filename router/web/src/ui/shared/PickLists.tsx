@@ -3,7 +3,7 @@ import type { AgentKind, SessionDetail, SessionSummary } from "../../contract.ts
 import { agentName } from "../../state/agents.ts";
 import type { Machine, MachineStateName } from "../../state/machines.ts";
 import { modelGroups, models, setAgent, setModel, type ModelGroup } from "../../state/models.ts";
-import { chosenMachine, moveTo, offersFor, type MoveOffer } from "../../state/moves.ts";
+import { chosenMachine, moveTo, offersFor, startsFor, type MoveOffer } from "../../state/moves.ts";
 import { optimistic, patchSession } from "../../state/optimistic.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
 import { warningLine, warningWords } from "../../state/warningWords.ts";
@@ -15,6 +15,7 @@ import { Sentence } from "./Lines.tsx";
 import { machineIcon } from "./machineIcon.ts";
 import { PickRow } from "./Pick.tsx";
 import { PickGroup, PickMore } from "./PickParts.tsx";
+import { useUnlock } from "./useUnlock.ts";
 import { cn } from "@/lib/utils";
 
 // The lists that every choice opens: the machines, the agents, and the models by agent. The first half draws them from
@@ -121,7 +122,8 @@ export function ModelOptions({ groups, current, onPick }: { groups: readonly Mod
 // For an open session: a tap changes it at once on the page, and it is put back when the hub refuses.
 
 /** One tap on a machine moves a session there: a running reply ends first (state/moves.ts). */
-export const takeOffer = (s: SessionSummary, offer: MoveOffer): Promise<boolean> => moveTo(s, offer.to, offer.when.includes("after_reply") ? "after_reply" : "now");
+export const takeOffer = (s: SessionSummary, offer: MoveOffer, confirm?: () => Promise<void>): Promise<boolean> =>
+  moveTo(s, offer.to, offer.when.includes("after_reply") ? "after_reply" : "now", confirm);
 
 const nothing = () => undefined;
 
@@ -134,15 +136,19 @@ export function MachineList({ s, machines }: { s: SessionSummary; machines: read
   const now = useNow();
   const large = usePlacedWarnings(now).find((w) => w.place.at === "session" && w.place.id === s.sessionId && w.place.part === "machine_sheet");
   const chosen = chosenMachine(s, machines);
+  const offers = offersFor(s, machines);
+  // A pick of a server that is off starts it.
+  const off = offers.find((o) => startsFor(o.to))?.to;
+  const { confirm } = useUnlock(`Start ${escapeRemote(off?.name ?? "")}`, off !== undefined);
   return (
     <>
       <MachineOptions
-        options={offersFor(s, machines).map((o) => {
+        options={offers.map((o) => {
           const current = o.to.id === chosen?.id;
           const can = current || o.when.length > 0;
           // The one it is on says until when; for one that is away the state says it already.
           const why = o.current || (!can && (o.to.state === "online" || o.to.state === "starting")) ? o.why : null;
-          return { m: o.to, current, pick: current ? nothing : can ? () => void takeOffer(s, o) : null, line: why };
+          return { m: o.to, current, pick: current ? nothing : can ? () => void takeOffer(s, o, confirm) : null, line: why };
         })}
       />
       {large ? (

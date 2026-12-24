@@ -183,8 +183,8 @@ export const sessionsApi = {
   trustSession: (id: string, listedAt: number) => http.post<SessionActionResponse>(`${sess(id)}/trust`, { listedAt } satisfies TrustFolderRequest),
   events: (id: string, q: { afterSeq?: number; beforeSeq?: number; limit?: number }) => http.get<EventsPage>(`${sess(id)}/events`, q),
   resume: (id: string) => http.post<ResumeSessionResponse>(`${sess(id)}/resume`, {}),
-  prompt: (id: string, idempotencyKey: string, content: PromptContentBlock[]) =>
-    http.post<PromptResponse>(`${sess(id)}/prompt`, { idempotencyKey, content }, { retries: 3 }),
+  prompt: (id: string, idempotencyKey: string, content: PromptContentBlock[], keepalive = false) =>
+    http.post<PromptResponse>(`${sess(id)}/prompt`, { idempotencyKey, content }, { retries: 3, keepalive }),
   deleteQueued: (id: string, promptId: string) => http.del<void>(`${sess(id)}/queue/${seg(promptId)}`),
   cancel: (id: string) => http.post<CancelResponse>(`${sess(id)}/cancel`, {}),
   /** Moves a session to the machine the owner picks (files-api.md §10.7): `turn_end` lets a running reply finish first. */

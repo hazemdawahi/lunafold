@@ -214,7 +214,11 @@ describe("own machine through install.sh (machine.md §6)", () => {
       `LUNAFOLD_INSTALL_DEFER=1\n${INSTALL_SH}printf '%s\\n' 'LUNAFOLD_ROUTER_URL=https://r.example.com' 'LUNAFOLD_ENROLL_CODE=${code}' ` +
         `'ANTHROPIC_API_KEY=${apiKey}' | lunafold_install --image '${image}' --env-stdin\n`,
     );
-    expect(commands(stream).some((l) => /docker\s+rm\s+-f/.test(l))).toBe(false);
+    // Never the server's own container: only one of a piece, which never ran, and one that Docker could not start.
+    expect(commands(stream).filter((l) => /docker\s+rm\s+-f/.test(l)).map((l) => l.trim())).toEqual([
+      expect.stringMatching(/^for id in \$\(docker ps -aq --filter "label=lunafold\.piece=\$name"\); do docker rm -fv "\$id"; done/),
+      'docker rm -f "$name" > /dev/null 2>&1 || :',
+    ]);
     execFileSync(sh, ["-n"], { input: stream });
     // An upgrade passes only the image: nothing secret travels.
     const upgrade = sshInstallStream(installer, newImage);
@@ -280,6 +284,9 @@ describe("own machine through install.sh (machine.md §6)", () => {
     expect(text).not.toContain("raw.githubusercontent.com");
   });
 
+  /** What install.sh says once where it is not root (§6.9): all else works. */
+  const NO_ROOT =
+    "install.sh: without root Lunafold changes nothing on this server itself, so it cannot stop and start the server for you; everything else works\n";
   /** A host with a stub docker that records its arguments; the real install.sh runs under `sh -s`. */
   function host() {
     const home = tempDir();
@@ -290,6 +297,8 @@ describe("own machine through install.sh (machine.md §6)", () => {
       `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncase "$1" in container) exit 1 ;; esac\nexit 0\n`,
       { mode: 0o755 },
     );
+    // Nobody here is root, not even on a computer whose sudo asks for nothing.
+    writeFileSync(join(bin, "sudo"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const run = (stdin: string, args: string[] = ["-s"], extraPath = "") =>
       spawnSync(sh, args, { input: stdin, encoding: "utf8", env: { HOME: home, PATH: `${extraPath}${bin}:/usr/bin:/bin:/usr/sbin:/sbin` } });
     const docker = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
@@ -299,7 +308,7 @@ describe("own machine through install.sh (machine.md §6)", () => {
   it("the SSH stream installs with the real install.sh; the upgrade stream only changes the image", () => {
     const h = host();
     const first = h.run(sshInstallStream(installer, image, env));
-    expect(first.stderr).toBe("");
+    expect(first.stderr).toBe(NO_ROOT);
     expect(first.status).toBe(0);
     const machineEnv = join(h.home, ".lunafold", "machine.env");
     const envText = readFileSync(machineEnv, "utf8");
@@ -340,7 +349,7 @@ describe("own machine through install.sh (machine.md §6)", () => {
       // Right hash: install.sh runs. Without a terminal for its question it installs a server that waits for Claude's own
       // sign-in (D-355), and machine.env has no credential.
       const ok = h.run("", ["-c", oneLiner({ ...args, sha256: installer.sha256 })], `${curlBin}:`);
-      expect(ok.stderr).toBe("");
+      expect(ok.stderr).toBe(NO_ROOT);
       expect(h.docker()).toMatch(new RegExp(`^info\ncompose version\npull ${image}\n[^]*compose --project-directory \\S+ -f \\S+ up -d\n$`));
       expect(readFileSync(join(h.home, ".lunafold", "machine.env"), "utf8")).toBe(
         `LUNAFOLD_ROUTER_URL=https://r.example.com\nLUNAFOLD_ENROLL_CODE=${code}\nLUNAFOLD_PROVIDER=own\nLUNAFOLD_IDLE_EXIT=0\n`,

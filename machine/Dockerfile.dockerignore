@@ -12,4 +12,5 @@
 !machine/npm-globals/package.json
 !machine/npm-globals/package-lock.json
 !machine/dist
+!deploy/host
 !machine/test/.out

@@ -9,6 +9,7 @@ import { openRequests } from "./details.ts";
 import { joins } from "./joins.ts";
 import { machinesOf, startWaitsFor, waitsFor, type Machine } from "./machines.ts";
 import { continueOn } from "./moves.ts";
+import { turnsOn } from "./powerState.ts";
 import { pauseNeedsOwner, requestNeedsOwner, type SessionMap } from "./sessions.ts";
 import { createStore, useStore } from "./store.ts";
 import { placeWarnings, type PlacedWarning } from "./warnings.ts";
@@ -93,6 +94,8 @@ function ofSession(s: SessionSummary, input: NeedsInput): Need | null {
     if (pauseNeedsOwner(s.pausedReason)) return { key, at, kind: "stopped", session: s };
     // It waits for a machine. It can go on somewhere else, or the owner wakes his computer; for a server he can only wait.
     const [on, to] = [waitsFor(s, input.machines), continueOn(s, input.machines)];
+    // The owner switched it off or on himself: the session waits for that, and its row says so.
+    if (on?.power && (!turnsOn(on.power) || on.power.state === "off")) return null;
     if (to) return { key, at, kind: "asleep", session: s, waitsFor: on, to, more: 0 };
     const away = s.pausedReason === "laptop_away" && (on?.state === "asleep" || on?.state === "offline");
     return away ? { key: `away:${on.id}`, at, kind: "asleep", session: s, waitsFor: on, to: null, more: 0 } : null;
@@ -119,7 +122,11 @@ export function needsOf(input: NeedsInput): Need[] {
   for (const r of input.requests) {
     const [key, at] = [`request:${r.requestId}`, r.updatedAt];
     if (r.state === "failed") out.push({ key, at, kind: "not_started", request: r });
-    else if (r.pausedReason && r.pausedReason !== "trust_needed") out.push({ key, at, kind: "start_waits", request: r, on: startWaitsFor(r, input.machines) });
+    else if (r.pausedReason && r.pausedReason !== "trust_needed") {
+      const on = startWaitsFor(r, input.machines);
+      // A server that the owner has just started has it in a moment.
+      if (on?.power?.state !== "starting") out.push({ key, at, kind: "start_waits", request: r, on });
+    }
     else out.push({ key, at, kind: "trust", session: null, request: r, trust: r.trust ?? null });
   }
   for (const j of input.joins ?? []) if (j.state === "asks") out.push({ key: `join:${j.requestId}`, at: j.expiresAt, kind: "join", join: j });

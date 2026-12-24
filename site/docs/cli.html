@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=af6921576b" defer></script>
+  <script src="/docs/docs.js?v=19396dbae3" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -130,7 +130,7 @@
 <tr><td><code>npx lunafold add user@server</code></td><td>Adds a server over SSH. Did it stop half way? Run it again, and it goes on</td></tr>
 <tr><td><code>lunafold machines</code></td><td>Lists your machines with their CPU, memory, disk, GPU and state</td></tr>
 <tr><td><code>lunafold machine</code></td><td>Your server&#39;s state, its Claude Code version and today&#39;s API cost</td></tr>
-<tr><td><code>lunafold stop &lt;name&gt;</code>, <code>lunafold start &lt;name&gt;</code></td><td>Powers a server off, and starts it again</td></tr>
+<tr><td><code>lunafold stop &lt;name&gt;</code>, <code>lunafold start &lt;name&gt;</code></td><td>Saves everything and powers a server off, or starts it again. A computer may ask you once if that&#39;s your server</td></tr>
 <tr><td><code>lunafold ssh &lt;name&gt;</code></td><td>Opens a terminal on a machine, in your project&#39;s folder</td></tr>
 <tr><td><code>lunafold ports</code></td><td>Lists a server&#39;s listening ports. <code>lunafold ports open 3000</code> opens one at <code>localhost:3000</code></td></tr>
 <tr><td><code class="docs-wrap">lunafold agent login claude <span>--on</span> user@host</code></td><td>Signs Claude in on your server with your Claude plan, for the first time or again. You finish it on Claude&#39;s page</td></tr>

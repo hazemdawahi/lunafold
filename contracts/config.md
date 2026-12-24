@@ -50,8 +50,8 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `logs/daemon.out.log` | A3 | Output of a daemon that `lunafold daemon start` started itself (§7); on Windows, of what the supervisor started. |
 | `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
 | `state/keep-sessions.json` | A2 | That Lunafold told the agent to keep old conversations, and the number that stood there before (agents.md §4.7). |
-| `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). Nothing writes it yet. |
-| `state/power-orders.json` | A3 | The orders for servers that this laptop got in the last `powerOrderKeptMs` (0600): each id, when it came and its answer; never a key (power.md §10.2). Nothing writes it yet. |
+| `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). |
+| `state/power-orders.json` | A3 | The orders for servers that this laptop got in the last `powerOrderKeptMs` (0600): each id, when it came and its answer; never a key (power.md §10.2). |
 | `state/owner.json` | A3 | The owner's passkeys (public keys) that this device trusts, and his yes to Auto mode and Bypass permissions (auth.md §4.5). A machine keeps it as `/data/state/owner.json`. Read again at every `welcome`. |
 | `state/values.json` | A3 | What this computer last sent or saw of environment files: places, versions, hashes and the machines' public keys, never a value, and the projects that were ever sent (values.md §4.4). The daemon and `lunafold values send` write it, one at a time. Losing it only makes the computer look again. |
 | `state/values.lock`, `state/seal-keys.lock` | A3 | Empty: a process holds an exclusive `flock` on the first while it reads environment files and changes `state/values.json`, and on the second while it changes `seal-keys.json` (values.md §3.3, §4.5). |
@@ -127,6 +127,8 @@ as with the Keychain. Who signs in to the PC over SSH has no credentials there: 
 | `POST /v1/sync/reject` (SHOULD) | CLI `lunafold sync reject <confirmationId>` | `GuardRejectRequest { "confirmationId" }` | `GuardRejectResponse { "guard" }` (files-api.md §8.8) | Rejects a guard held for this laptop's own commit (`POST /v1/guards/{id}/reject` with the device token); the syncer then restores the paths. |
 | `GET /v1/review` | CLI `lunafold review` | — | `ReviewList { "items": [ReviewItem] }` | Remote changes held for review on this laptop (state.md §10.1, §10.4). `ReviewItem` = `{ "namespace", "path", "kind": "protected"\|"rules", "writer": string (device id or name of the writing principal), "seq": int, "deleted": bool }`. |
 | `POST /v1/review` | CLI `lunafold review accept\|reject <namespace> <path>` | `ReviewDecision { "namespace", "path", "accept": bool }` | `204` | `accept` applies the held change; otherwise this laptop's version is committed over it. `404 not_found` when nothing is held for the path. |
+| `GET /v1/servers/{id}/whose` | CLI `lunafold start\|stop <name>` | — | `{ "name": string, "place": string }`: the name that the server has at its provider (its id where it has none) and where it is; both empty when this laptop has adopted it | Adopts the server when this laptop can show that it is the owner's (power.md §13), else the command asks with these two. `404 not_found`: no server of that id has a plan. `501 not_supported`: a Windows PC (D-762). A PowerError comes as `422 invalid_request` with it in `details` |
+| `POST /v1/servers/{id}/whose` | the same | `{ "name": string, "place": string }`, the two that the owner saw and said yes to | `204` once the router has the report with it | The owner's yes on this laptop. A server that has another name or place by now is class `not_adopted`. Errors as above |
 | `POST /v1/doctor` | CLI `lunafold doctor` | — | `{ "checks": [ { "id": string, "ok": bool, "severity": "info"\|"warn"\|"error", "message": string, "fix": string\|null } ] }` | See agents.md §4.6 for hook checks. `lunafold doctor` exits 1 when a check with `ok: false` has severity `error`, else 0 (setup reads the exit status). |
 | `POST /v1/test/power`, `POST /v1/test/network` | E2E tests only | `{ "event": "will_sleep"\|"will_shutdown"\|"did_wake"\|"dark_wake"\|"display_off" }` (`display_off`: Windows, D-429) / `{ "online": bool }` | `204` | Simulated power and network events. Served only when the daemon runs with `LUNAFOLD_TEST_HOOKS=1` (never set by setup); otherwise `404 not_found`. |
 | `POST /v1/shutdown` | CLI `lunafold daemon stop` | — | `202` | Graceful: flush, release leases (`continue` per handoff.md §3), exit 0. |
@@ -212,7 +214,7 @@ Names are exact. B1 reads them; C2 writes them; B3 and B2 never read env directl
 | `LUNAFOLD_JOIN_SHA256` | secret | 64 lowercase hex | no | SHA-256 of the newest proof that a new computer's owner holds this account (auth.md §4.7). Only `lunafold join` writes it. The router takes each value once, so an old one opens nothing. |
 | `FLY_API_TOKEN` | secret | `FlyV1 fm2_…` app-scoped deploy token | if provider `fly` | Sent verbatim as `Authorization`. |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | secrets | | if storage `s3` | |
-| `LUNAFOLD_START_KEY_SECRET` | secret | 43 base64url characters (32 random bytes) | no | Seals the start keys of servers at AWS and Azure (power.md §8.2). While it is unset the router takes none (`409 start_key_unavailable`); setup does not make it yet. Losing or changing it loses the start keys, nothing else. |
+| `LUNAFOLD_START_KEY_SECRET` | secret | 43 base64url characters (32 random bytes) | no | Seals the start keys of servers at AWS and Azure (power.md §8.2). While it is unset the router takes none (`409 start_key_unavailable`); setup makes it with the first deploy that finds none, an update included, and never replaces it. Losing or changing it loses the start keys, nothing else. |
 
 Wrangler config template (C2 generates `wrangler.json` from it; `<…>` are filled in; Paid-only keys are omitted on Free):
 
@@ -685,14 +687,17 @@ the value is the same on both plans.
 | power | `startKeyAzureYears` | 1 | | L | A3 | lifetime of the client secret of an Azure start key (power.md §8.1) |
 | power | `powerOrderTtlMs` | 60000 | | L | B1 | an order for a laptop may begin this long after the router wrote it, then it is `timeout` there and nothing runs (power.md §10.2) |
 | power | `powerOrderKeptMs` | 86400000 | | L | A3 | a laptop keeps an order's id and its answer for this long, so that none runs twice (power.md §10.2) |
-| power | `powerSaveStallMs` | 60000 | | L | A3, B1 | a stop: files whose upload made no progress for this long have stalled, and while files keep changing the last round of saving is one that began this long after the first one ended; the server says how far it is at least this often, and after its `saved` it goes off only within this time (power.md §10.3, §11.3) |
-| power | `powerOffWaitMs` | 300000 | | L | A3, B1 | a stop: the server may take this long to go off after everything is saved, and the router waits this long for a word from a server that has gone silent before that, and the server for the router (power.md §11.1, §11.3, §11.4); a start: the state is read once more after this (power.md §12.2) |
+| power | `powerSaveStallMs` | 60000 | | L | A3, B1 | a stop: files whose upload made no progress for this long have stalled, and while files keep changing the last round of saving is one that began this long after the first one ended; the server says how far it is at least this often, and after its `saved` it goes off only within this time; the router stores how much is left at most once in this time (power.md §10.3, §11.1, §11.3) |
+| power | `powerOffWaitMs` | 300000 | | L | A3, B1 | a stop: the server may take this long to go off after everything is saved, and the router waits this long for a word from a server that has gone silent before that, and the server for the router (power.md §11.1, §11.3); an `off` that no provider confirmed is read after this (§11.4); a start: the state is read once more after this (power.md §12.2) |
 | power | `powerStartMaxMs` | 900000 | | L | B1 | a start without the server's `hello` for this long is `not_started` (power.md §12.2) |
 | power | `powerReadEveryMs` | 15000 | | L | B1 | between two reads of a server's state at its provider while it stops or starts (power.md §11.4, §12.2) |
 | power | `powerProgressMinMs` | 2000 | | L | A3 | a server that saves says how far it is at most this often (power.md §10.3) |
 | power | `powerLockRetryMs` | 5000 | | L | A3 | the helper is asked again after this while something on the host holds the power-off back (power.md §11.4) |
 | power | `powerLeftNamesMax` | 20 | | L | A3 | names of files in a `PowerLeft`; its digest covers all (power.md §11.3) |
 | power | `powerProgramsMax` | 20 | | L | A3 | programs that a server reports (power.md §11.5) |
+| power | `powerProgramsEveryMs` | 60000 | | L | A3 | a server looks this often for what an agent left running (power.md §11.5) |
+| power | `powerPlansMax` | 100 | | L | A3, B1 | machines in each list of `machine.plans`, and in the `powers` of a laptop (power.md §10.1) |
+| power | `powerTellMs` | 2000 | | L | A3 | the `device.status` of a laptop that has just adopted a server is with the router after this; until then the laptop asks ten times whether the router shows it (power.md §13) |
 | power | `powerAdoptRetryMs` | 3600000 | | L | A3 | a laptop looks again at a server that it could not adopt by itself (power.md §13) |
 | power | `startKeyTapMs` | 600000 | | L | B1 | one yes to a start key is good for this long, for one laptop and one key (power.md §8.6) |
 | power | `startKeyRenewMs` | 2592000000 | | L | B1 | 30 days before it ends, a start key is made anew without a new yes (power.md §8.6) |
@@ -834,6 +839,8 @@ the value is the same on both plans.
 | web | `webLastLookMaxBytes` | 204800 | | L | B2 | the page's copy of its last look in the browser (auth.md §9, D-412); older sessions are left out until it fits |
 | web | `webLastLookMaxAgeMs` | 604800000 | | L | B2 | the copy is gone after this, or when the web session ends if that is sooner |
 | web | `webLastLookSessionsMax` | 60 | | L | B2 | the newest sessions that the copy holds |
+| web | `leaveSendMaxBytes` | 60000 | | L | B2 | a page that closes during "Start and send" still sends a message up to this size (modes.md §8.1): a browser gives such requests of a page 64 KB in all |
+| web | `leaveWaitMs` | 1000 | | L | B2 | a page that closes loses its open requests a moment before it hears that it closes: for this long a start without an answer still counts as one that was cut off so |
 | web | `webLastLookWriteAfterMs` | 2000 | | L | B2 | the copy is written this long after a change, and at once when the page is hidden |
 | web | `webRecordsWaitMs` | 30000 | | L | B2 | what was written live of a reply that has ended stays at most this long without its records (stream.md §8.6, D-916) |
 | web | `webShellFallbackMs` | 300 | | L | B2 | the service worker shows the page it has when the network has not answered after this |

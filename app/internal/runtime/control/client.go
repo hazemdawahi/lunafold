@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -197,6 +198,18 @@ func (c *Client) Doctor(ctx context.Context) ([]contract.DoctorCheck, error) {
 	var res contract.DoctorResponse
 	err := c.Do(ctx, http.MethodPost, "/v1/doctor", nil, &res)
 	return res.Checks, err
+}
+
+// Whose is GET /v1/servers/{id}/whose.
+func (c *Client) Whose(ctx context.Context, machineID string) (Whose, error) {
+	var at Whose
+	err := c.Do(ctx, http.MethodGet, "/v1/servers/"+url.PathEscape(machineID)+"/whose", nil, &at)
+	return at, err
+}
+
+// SayMine is POST /v1/servers/{id}/whose.
+func (c *Client) SayMine(ctx context.Context, machineID string, saw Whose) error {
+	return c.Do(ctx, http.MethodPost, "/v1/servers/"+url.PathEscape(machineID)+"/whose", saw, nil)
 }
 
 // Shutdown is POST /v1/shutdown.

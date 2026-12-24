@@ -11,6 +11,7 @@ import { newBootstrapToken, Phone, type BootstrapResult, type Device, type Space
 import { liveProcesses, type SpawnSpec } from "./proc.ts";
 import { NewComputer } from "./new-computer.ts";
 import { LocalProviderServer } from "./provider-server.ts";
+import { buildFakeCloud, StandInServer, type OwnServerOptions } from "./provider-tools.ts";
 import { startRouter, type RouterInstance } from "./router.ts";
 import { writeStubs, type Stubs } from "./stubs.ts";
 import { makeCertificates, trustCa, type Certificates } from "./tls.ts";
@@ -30,6 +31,10 @@ export interface StackOptions {
   binaries?: Binaries | null;
   /** The laptop's own binaries: a laptop of an earlier release beside this hub and runner (`releaseBinaries`). */
   laptopBinaries?: Binaries | null;
+  /** The server's own binaries: one of an earlier release beside this hub and laptop. */
+  runnerBinaries?: Binaries | null;
+  /** The hub of an earlier release beside this laptop and server (`releaseSource`). */
+  hubSource?: string | null;
   /** The provider's process when no binaries are given (stand-in tests); none = no provider (LUNAFOLD_MACHINE_PROVIDER=none). */
   runner?: ((start: number, stack: Stack) => SpawnSpec) | null;
   idleExitS?: number;
@@ -37,6 +42,8 @@ export interface StackOptions {
   machineCredential?: Record<string, string>;
   /** The machine takes this long to get an agent's software ready (Runner's `slowInstallMs`). */
   slowInstallMs?: number;
+  /** The server is the owner's own, a stand-in with its provider (provider-tools.ts), and not one that the hub starts. */
+  ownServer?: OwnServerOptions;
   /** Provider stop wait (machineStopTimeoutS by default). */
   providerStopTimeoutMs?: number;
   /**
@@ -68,6 +75,8 @@ export class Stack {
   appPassword!: { appPasswordId: string; password: string };
   dav!: DavClient;
   provider: LocalProviderServer | null = null;
+  /** The owner's own server (`ownServer`). */
+  server: StandInServer | null = null;
   stubs: Stubs | null = null;
   laptop: Laptop | null = null;
   /** The owner's other computers (addLaptop). */
@@ -158,6 +167,7 @@ export class Stack {
     for (const v of this.viewers) await attempt(() => v.close());
     for (const l of [...this.moreLaptops, ...(this.laptop === null ? [] : [this.laptop])]) await attempt(() => l.stop());
     if (this.provider !== null) await attempt(() => (this.provider as LocalProviderServer).close());
+    if (this.server !== null) await attempt(() => (this.server as StandInServer).close());
     if (this.router !== undefined) await attempt(() => this.router.stop());
     const left = liveProcesses();
     for (const p of left) await attempt(async () => void (await p.stop({ graceMs: 2_000, group: true })));
@@ -184,7 +194,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       s.stubs = writeStubs(join(s.runDir, "stubs"));
     }
     const runnerSpec = o.runner ?? null;
-    if (b !== null || runnerSpec !== null) {
+    if (o.ownServer === undefined && (b !== null || runnerSpec !== null)) {
       s.provider = new LocalProviderServer({
         port: env.portBase + slots.provider,
         stopTimeoutMs: o.providerStopTimeoutMs,
@@ -197,6 +207,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       await s.provider.listen();
     }
 
+    const cloudPort = port(env.portBase, "cloud");
     const bootstrap = newBootstrapToken();
     s.bootstrapToken = bootstrap.token;
     s.router = await startRouter({
@@ -209,10 +220,11 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       certPath: s.certs.certPath,
       bootstrapSha256: bootstrap.sha256,
       vars: {
-        ...(s.provider === null ? { LUNAFOLD_MACHINE_PROVIDER: "none" } : { LUNAFOLD_MACHINE_PROVIDER: "local", LOCAL_PROVIDER_URL: s.provider.url }),
+        ...(o.ownServer !== undefined ? { LUNAFOLD_MACHINE_PROVIDER: "own" } : s.provider === null ? { LUNAFOLD_MACHINE_PROVIDER: "none" } : { LUNAFOLD_MACHINE_PROVIDER: "local", LOCAL_PROVIDER_URL: s.provider.url }),
         ...o.routerVars,
       },
       ...(o.routerNumbers === undefined ? {} : { numbers: o.routerNumbers }),
+      ...(o.hubSource ? { source: o.hubSource } : o.ownServer === undefined ? {} : { cloudUrl: `http://127.0.0.1:${cloudPort}` }),
     });
     if (s.router.url !== routerUrl) throw new Error(`router URL ${s.router.url} differs from ${routerUrl}`);
 
@@ -234,15 +246,22 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       s.runner = new Runner({
         dir: join(s.runDir, "m"),
         logFile: join(s.logsDir, "runner.log"),
-        binaries: b,
+        binaries: o.runnerBinaries ?? b,
         stubs: s.stubs,
         routerUrl: o.runnerRouterUrl ?? s.router.url,
         caFile: s.certs.caCertPath,
         machineToken: s.machine.token,
         ...(o.idleExitS === undefined ? {} : { idleExitS: o.idleExitS }),
+        ...(o.ownServer === undefined ? {} : { idleExitS: 0 }),
         ...(o.machineCredential === undefined ? {} : { credential: o.machineCredential }),
         ...(o.slowInstallMs === undefined ? {} : { slowInstallMs: o.slowInstallMs }),
       });
+      if (o.ownServer !== undefined) {
+        // Before the laptop's daemon, which looks for the provider's tool.
+        const fakeCloud = await buildFakeCloud(join(env.stateDir, "bin"));
+        s.server = new StandInServer(o.ownServer, { dir: join(s.runDir, "own"), fakeCloud, stubs: s.stubs, runner: s.runner, machineId: s.machine.device.deviceId, apiPort: cloudPort });
+        await s.server.open();
+      }
       s.laptop = new Laptop({
         dir: join(s.runDir, "l"),
         logFile: join(s.logsDir, "daemon.log"),

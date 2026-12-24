@@ -4,6 +4,7 @@ import { withOwnerYes, withStepUp } from "../../auth/stepUp.ts";
 import { modeLabel, modeNeedsStepUp, startMode, yesStands } from "../../state/agentMode.ts";
 import { app } from "../../state/app.ts";
 import type { Machine } from "../../state/machines.ts";
+import { startsFor } from "../../state/moves.ts";
 import { useStore } from "../../state/store.ts";
 import { BarField } from "../shared/Bar.tsx";
 import { ModeRows } from "./modeLook.tsx";
@@ -32,14 +33,16 @@ export function useStartMode(was?: string): [mode: string, pick: (mode: string) 
  * Goes around the start of a session in a mode: what that needs of the owner first. Auto mode and Bypass permissions need
  * his yes, once and for all (auth.md §4.5). Without that yes, a mode that approves by itself needs his unlock where a
  * computer runs the session (files-api.md §10.3, D-378), and so does a prompt that changes plugins or Claude's settings
- * on any machine (§10.6): the hub asks for that one.
+ * on any machine (§10.6): the hub asks for that one. A server that is off starts first, which needs a fresh unlock:
+ * `confirm` is that, right after the tap.
  */
-export function startIn<T>(mode: string, on: Machine["kind"] | null, start: () => Promise<T>): Promise<T> {
+export function startIn<T>(mode: string, on: Machine | null, confirm: () => Promise<void>, start: () => Promise<T>): Promise<T> {
+  const off = on !== null && startsFor(on);
   return withOwnerYes(mode, () =>
     withStepUp(start, {
       reason: "Start this session",
-      maxAgeMs: D.stepUpApproveMaxAgeMs,
-      precheck: modeNeedsStepUp(mode, { where: on === "computer" ? "laptop" : "cloud" }, yesStands(app.get().status)),
+      ...(off ? { confirm } : { maxAgeMs: D.stepUpApproveMaxAgeMs }),
+      precheck: off || modeNeedsStepUp(mode, { where: on?.kind === "computer" ? "laptop" : "cloud" }, yesStands(app.get().status)),
     }),
   );
 }

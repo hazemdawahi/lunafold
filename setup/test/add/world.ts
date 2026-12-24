@@ -49,7 +49,7 @@ const HEALTHY: Facts = {
   files: "no",
   volumes: "unknown",
 };
-const KEYS = "check os arch system family hostname cpus memory_mb disk_free_mb root docker hub registry clock_off_s image container files volumes version hub_there who device busy notes outcome end".split(" ");
+const KEYS = "check os arch system family hostname cpus memory_mb disk_free_mb root docker hub registry clock_off_s image container files volumes version hub_there who device busy home_ip home_gateway at_home notes outcome end".split(" ");
 
 /** What ssh says where it does not get in. */
 const NO_WAY = {
@@ -295,6 +295,8 @@ export class World {
   trustSockets: (string | null)[] = [];
   /** Whether the reading of the server's key works. */
   trusts = true;
+  /** The networks that this computer is on for sure, as `ip gateway`. */
+  networks = new Set<string>();
   /** Every call of ssh, as it was made. */
   readonly calls: SshCall[] = [];
   /** What was asked of the outside, in this order. */
@@ -354,6 +356,7 @@ export class World {
         return this.#login(agent);
       },
       stopped: async (addId) => void this.hub.stopped.push(addId),
+      atHome: async (ip, gateway) => this.networks.has(`${ip} ${gateway}`),
       record: {
         read: async () => structuredClone(this.record),
         write: async (r) => {

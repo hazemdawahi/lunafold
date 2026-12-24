@@ -18,10 +18,18 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/claude"
+	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/hoststop"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
+)
+
+// A server's stop needs both: without them the runner has no way to say what is saved (power.md §11.3).
+var (
+	_ hoststop.Storage                             = (*lfsync.HTTPStorage)(nil)
+	_ interface{ FlushAll(context.Context) error } = (*agentstate.Sync)(nil)
 )
 
 // config.md §1 uploadConcurrency (app-core request): A1's storage client runs that many blob PUTs at

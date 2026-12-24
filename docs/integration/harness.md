@@ -23,7 +23,7 @@ The harness builds `lunafold` (`go build -tags lunafold_wire ./cmd/lunafold`; no
 
 | Variable | Default | Effect |
 |---|---|---|
-| `LUNAFOLD_E2E_PORT_BASE` | 18900 | Ports base+0 to base+29: router 0, router inspector 1, provider 2, push service 3; the unit test provider 20, a spare router 21/22 |
+| `LUNAFOLD_E2E_PORT_BASE` | 18900 | Ports base+0 to base+29: router 0, router inspector 1, provider 2, push service 3, the stand-in for AWS 4; the unit test provider 20, a spare router 21/22 |
 | `LUNAFOLD_E2E_STATE_DIR` | `e2e/.state` | Run directories and built binaries. Keep it short: the daemon socket path must fit in 103 bytes on macOS |
 | `LUNAFOLD_E2E_BIN_DIR` | — | Use prebuilt `lunafold` and `fake-acp-agent` instead of building them |
 | `LUNAFOLD_E2E_GO_TAGS` | `lunafold_wire` | Build tags for `lunafold` |
@@ -59,7 +59,8 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
 | `src/webdav.ts` | WebDAV client: PROPFIND (multistatus parsed with saxes), GET, PUT with `If-Match`/`If-None-Match`/`If`, LOCK, UNLOCK, MOVE, DELETE, MKCOL |
 | `src/push.ts` | The makers' push services and the browsers behind them (push.md §9): checks each push's token, decrypts it and keeps it for `test/push.test.ts` |
 | `src/control.ts` | The laptop daemon's control API over its Unix socket, including `POST /v1/test/power` and `POST /v1/test/network` |
-| `src/device-probe.ts` | A device-socket hello with a device token (checks machine tokens without a runner) |
+| `src/device-probe.ts` | A device-socket hello with a device token (checks machine tokens without a runner), and a laptop that stays and adopts every server (for the image tests) |
+| `src/provider-tools.ts`, `src/own-server.ts` | A server of the owner's own with its provider, as a stand-in (see below), and what the tests of its Stop and Start wait for |
 | `src/stubs.ts` | Stand-in `claude` and `npm` on the instances' PATH, each call logged |
 | `src/instances.ts` | The laptop (`lunafold daemon`) and the runner (`lunafold runner`, started by the provider) |
 | `src/binaries.ts`, `src/use-stack.ts` | Builds and probes the binaries, also those of an earlier release from its tag, gates the scenarios, and runs one stack per test file |
@@ -75,7 +76,7 @@ The package is Node and TypeScript in strict mode, tested with vitest 5.1.2. Dep
   - `LOCAL_PROVIDER_URL=http://127.0.0.1:<port+2>` (with no provider: `none`);
 - `.dev.vars` (mode 0600) holds `LUNAFOLD_BOOTSTRAP_SHA256` of a fresh `lfb_` token;
 - flags: `--ip 127.0.0.1 --port --inspector-ip 127.0.0.1 --inspector-port --local-protocol https --https-key-path --https-cert-path --persist-to <run>/router/state`;
-- environment: HOME, XDG_CONFIG_HOME, the miniflare cache and the wrangler logs all point into the run directory; `CLOUDFLARE_CF_FETCH_ENABLED=false` and `WRANGLER_SEND_METRICS=false`. Nothing remote is called.
+- environment: HOME, XDG_CONFIG_HOME, the miniflare cache and the wrangler logs all point into the run directory; `CLOUDFLARE_CF_FETCH_ENABLED=false` and `WRANGLER_SEND_METRICS=false`. Nothing remote is called. `X_LOCAL_OBSERVABILITY=false` stops wrangler's own database of every span: on a busy disk each request waited for it.
 
 `vars` can name another `LUNAFOLD_ORIGIN`. `test/join.test.ts` uses `https://localhost`, since a hub at Cloudflare has no port: the phone sends that origin and connects to the port.
 
@@ -142,6 +143,22 @@ The harness adds `TMPDIR`, `CLAUDE_CODE_TMPDIR`, `LUNAFOLD_LOG_LEVEL=debug`, `LU
 - Stop sends SIGTERM and waits `machineStopTimeoutS` (30 s) before SIGKILL. A start while stopping runs once the old process is gone.
 - Resize only when `stopped` or `failed` (otherwise `409 invalid_state`). `size` reports the chosen SizeOption from `flySizeOptions(1, "paid")`.
 - Errors use the files-api envelope with a §3.4 code. Every response sends `connection: close`, because undici reused pooled connections to a replaced server.
+
+**A server of the owner's own (`ownServer` of `startStack`, contracts/power.md).** The router runs with
+`LUNAFOLD_MACHINE_PROVIDER=own`, and `src/provider-tools.ts` stands for the server and its provider, `aws` or `hetzner`:
+- The runner's processes are the server. "Off" ends them all; "on" starts the runner again on the same disk with another
+  `LUNAFOLD_TEST_BOOT_ID`. A runner that dies while the server is on starts again, as Docker would start it.
+- `app/cmd/fake-cloud` is the provider's tool, first on the daemon's PATH as `aws` and `hcloud`. The provider is the
+  folder that this program lies in (`<run>/own/cloud`): state, tags, faults, and at AWS the start key's user. The server
+  has Lunafold's tag from the start, so the laptop adopts it without a look into any SSH settings.
+- The helper on the host answers in `<LUNAFOLD_DATA>/host`, where a runner with the provider `local` has its folder.
+- `LUNAFOLD_TEST_HOST=<run>/own/host` (only with `LUNAFOLD_TEST_HOOKS=1`, `hoststop/testhost.go`) puts a folder in the
+  place of `/sys` and `/proc`, and nobody asks a provider's metadata service.
+- The start key's calls: the harness makes its own entry file beside the copy of the Worker. It hands every call for AWS
+  to a stand-in on port base+4 and exports the real Worker unchanged. No variable of the Worker can send a key elsewhere.
+
+The server with a real systemd, a real Docker and today's install.sh is in the image tests (`TestOwnServerPower` in
+`machine/test/imagetest/power_test.go`, part of `sh machine/test/run.sh --own-server`, Docker Desktop only).
 
 ## Decisions
 

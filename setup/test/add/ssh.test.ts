@@ -203,6 +203,40 @@ describe("what goes through it", () => {
     );
   });
 
+  it.each<[string, Record<string, string>, boolean]>([
+    ["on the same network for sure", {}, true],
+    ["on another one", { home_gateway: "aa:bb:cc:dd:ee:99" }, false],
+    ["told before", { at_home: "yes" }, false],
+    ["without a network of its own", { home_ip: "", home_gateway: "" }, false],
+  ])("tells the server that this computer is on its network: %s", async (_what, facts, told) => {
+    const w = new World();
+    Object.assign(w.server.facts, { home_ip: "192.168.1.20/24", home_gateway: "aa:bb:cc:dd:ee:01" }, facts);
+    w.networks.add("192.168.1.20/24 aa:bb:cc:dd:ee:01");
+    w.answers = [""];
+    expect(await w.add()).toBe(0);
+    const install = w.calls.flatMap((c) => c.stdin ?? []).find((s) => s.includes("--env-stdin"));
+    expect(install?.includes("--report --install-docker --at-home; }")).toBe(told);
+  });
+
+  it.each<[string, Record<string, string>, "not_seen" | undefined, boolean]>([
+    ["that nobody told", {}, "not_seen", true],
+    ["that nobody told, where only sudo with a password could show it", { root: "password" }, "not_seen", true],
+    ["from another network", { home_gateway: "aa:bb:cc:dd:ee:99" }, "not_seen", false],
+    ["that was told", { at_home: "yes" }, "not_seen", false],
+    ["that has its Stop", {}, undefined, false],
+  ])("installs a connected server at home once more only to tell it so: one %s", async (_what, facts, noPlan, tells) => {
+    const w = new World();
+    Object.assign(w.server.facts, { docker: "ok", image: "yes", files: "yes", volumes: "yes", container: "running", who: "connected", device: "dev_1" }, { home_ip: "192.168.1.20/24", home_gateway: "aa:bb:cc:dd:ee:01", at_home: "no" }, facts);
+    w.hub.server = { deviceId: "dev_1", name: "build-box", state: "ready", ...(noPlan && { noPlan }) };
+    w.server.signedIn = [{ agent: "claude", at: 0 }];
+    w.record = { own: { mode: "ssh", host: "sam@build-box", signIn: "confirmed" }, done: { machineSecrets: 1 } };
+    w.networks.add("192.168.1.20/24 aa:bb:cc:dd:ee:01");
+    expect(await w.add()).toBe(0);
+    const sent = [...w.calls.flatMap((c) => c.stdin ?? []), ...lines(w)].filter((s) => s.includes("--at-home"));
+    expect(sent.length > 0).toBe(tells);
+    if (!tells) expect(w.lines().at(-1)).toBe("build-box is connected, and nothing is missing.");
+  });
+
   it("brings the settings as a file, which goes before sudo asks, where sudo asks for a password", async () => {
     const w = new World();
     w.server.facts.root = "password";

@@ -81,9 +81,9 @@ flowchart LR
 | Router ↔ Fly | app-scoped deploy token `FLY_API_TOKEN` with expiry `flyTokenExpiryHours` (attenuation SHOULD, machine.md §3.1) | status, start, stop, resize only; setup's org token is never stored (machine.md §3.1) |
 | Router → push services | a P-256 key pair the DO makes for itself (RFC 8292) | only the hosts of `PUSH_HOSTS`; the text is encrypted for one browser and says a fixed sentence, the project and the machine (push.md §5, §6); the service sees the browser's address, the time, the size, which pushes belong together (`Topic`), how urgent one is and how long it may wait (`Urgency`, `TTL`: so roughly its kind), and the router's zone (`CF-Worker`, D-360) |
 | Laptop ↔ Fly | a one-hour deploy token the owner pastes or the CLI mints with the owner's `fly` login, used once and never stored | only to write the agent credential and machine token into Fly secrets (auth.md §11, machine.md §3.1) |
-| Laptop ↔ an own machine's provider (not switched on, power.md §5) | the owner's own sign-in in the provider's own tool; Lunafold reads and stores none of it | start and stop of a server that carries this machine's tag, from argument lists the laptop builds itself; never a create, a resize or a delete; no machine runs such a tool |
-| Router ↔ AWS, Azure (not switched on, power.md §8) | a start key: one server, start and stop only | sealed in the DO under a Worker secret, checked every day, refused when it may do more, never returned |
-| Runner ↔ its host (not switched on, power.md §6) | a file in a folder that only root can enter | a root script on the host powers it off only where its own copy says so, and does nothing else |
+| Laptop ↔ an own machine's provider (power.md §5) | the owner's own sign-in in the provider's own tool; Lunafold reads and stores none of it | start and stop of a server that carries this machine's tag, from argument lists the laptop builds itself; never a create, a resize or a delete; no machine runs such a tool |
+| Router ↔ AWS, Azure (power.md §8) | a start key: one server, start and stop only | sealed in the DO under a Worker secret, checked every day, refused when it may do more, never returned |
+| Runner ↔ its host (power.md §6) | a file in a folder that only root can enter | a root script on the host powers it off only where its own copy says so, and does nothing else |
 | Daemon, runner ↔ Anthropic | each device's own Claude login, made there with Claude Code (agents.md §3.10), or a server's API key | never leaves its device: not in the bucket, not through the router, not in the agent namespace (state.md §14.5) |
 | Computer → machine, through the router | the machine's own seal key; a yes that the owner's passkey signed | environment files are sealed on the computer for one machine's key; the router keeps names and sealed bytes, never a value (values.md) |
 | Agent ↔ files | the OS user | Claude runs as the device user (on the machine the runner runs as root and agents as `luna`, machine.md §1.2); Lunafold adds no sandbox beyond Claude's permission modes. Protected paths (state.md §10.4) keep web and app-password writers away from hooks, settings and git config; `CLAUDE.md` and memory stay writable, a residual prompt-injection risk |
@@ -270,6 +270,7 @@ step.
 - The `lunafold` CLI commands setup calls (C2 ↔ A3): `lunafold version` (prints `lunafold <version>`), `lunafold
   keychain set device-token` (the token on stdin), `lunafold hooks install|uninstall`, `lunafold machine status --json`
   (D-339), `lunafold add --hub` and `lunafold add --code` (one JSON object each, machine.md §6.7),
+  `lunafold at-home <ip/prefix> <gateway mac>` (one word, `yes`, `maybe` or `no`, exit 0; power.md §1.3),
   `lunafold agent login claude --on <host> [--if-needed]` (on the owner's terminal; exit 0 when Claude can work
   on the server, machine.md §6), `lunafold doctor` (exit 1 when a check with severity error fails, 2 on usage errors) and
   the launchd agent's `lunafold daemon`; on Linux `lunafold daemon start` (exit 0 once it answers), `lunafold daemon stop`

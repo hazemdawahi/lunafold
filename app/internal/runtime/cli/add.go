@@ -107,6 +107,9 @@ func (e *Env) addAnswer(ctx context.Context, name, address, stopped string) (any
 					answer.Server.SignedIn = append(answer.Server.SignedIn, a.Agent)
 				}
 			}
+			if p := st.Machine.Power; p != nil {
+				answer.Server.NoPlan = p.NoPlan
+			}
 		}
 	}
 	return answer, nil

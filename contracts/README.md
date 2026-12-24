@@ -21,7 +21,7 @@ Go/TypeScript types. Scope comes from the owner's plan, which is private; decisi
 | push.md | push notifications: what rings and when it stays quiet, what a push says, key, addresses, sending, routes | B1, B2, A2, A3 |
 | agent-profiles.md | every agent as data: the profiles, the two levels, sessions and moves of an agent without an adapter of its own, an agent the person adds, the list of agents | A2, A3, B1, B2, C2 |
 | machine.md | machine image, `MachineProvider`, Fly provider, local provider, own machine, a server's GPU | C1, A3, B1, C2 |
-| power.md | stopping and starting an own machine: where its host runs, each provider's commands, the helper on the host, Wake-on-LAN, the start key (not switched on yet) | A3, B1 |
+| power.md | stopping and starting an own machine: where its host runs, each provider's commands, the helper on the host, Wake-on-LAN, the start key, a stop and a start step by step | A3, B1 |
 | data.md | big files: which files are data, manifests, versions and deletes, the bytes on a disk, room and trash, the data pipe between a laptop and an own machine; not switched on | A1, A3 |
 | values.md | environment files: the seal, a machine's key, names and copies at the router, the owner's yes, writing them on a machine, what it stops | A3, B1, B2 |
 | agents.md | `AgentAdapter`, the Claude adapter, TUI hooks and wrapper, tool setup, fake ACP agent, the Codex adapter | A2, A3 |
@@ -242,7 +242,7 @@ COULD = only if time remains. Every item names the section that defines it; test
 - MUST environment values: a machine's key, finding, sealing, asking, writing, making and taking out (values.md §2 to
   §7).
 - SHOULD `lunafold claude` PTY wrapper (agents.md §4.5); tray (build-tagged) with status; token rotation.
-- SHOULD the pieces that stop and start an own machine, which nothing calls yet: `runner facts` and `runner helper`, the
+- MUST stopping and starting an own machine (power.md §10 to §14): `runner facts` and `runner helper`, the
   provider's own tool on a laptop, Wake-on-LAN, making a start key (power.md §1, §5–§8.1).
 - COULD prompt injection into an idle TUI (`inject_prompt`, config.md §3).
 - Big files, not switched on: the data pipe's two ends in `app/internal/runtime/datapipe/`, `lunafold runner data-pipe`
@@ -282,7 +282,9 @@ COULD = only if time remains. Every item names the section that defines it; test
   §4.2, §4.3, §5).
 - SHOULD `lock.changed`, `POST /v1/admin/rotate-token`, share target route, checkpoints to the bucket, DO storage
   warnings (files-api.md §3.2).
-- SHOULD the start key of a server at AWS or Azure: sealed, checked every day, its three routes (power.md §8.2–§8.5).
+- MUST the order of a stop, a start and a restart, their routes, and what a session does meanwhile (power.md §10 to
+  §14, modes.md §8.1).
+- SHOULD the start key of a server at AWS or Azure: sealed, checked every day, its four routes (power.md §8.2–§8.6).
 - COULD `image` prompt blocks with `lunafold-blob:` URIs (modes.md §7).
 
 ### 6.5 B2 web page

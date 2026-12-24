@@ -116,7 +116,7 @@ func (e *Engine) onGranted(_ context.Context, m *contract.LeaseGrantedMsg) (any,
 	if !e.d.Leases.Grant(l) {
 		return nil, e.endedLease(l.SessionID)
 	}
-	if !e.Awake() {
+	if !e.takesSessions() {
 		// It was on its way while the lid closed: the computer would sleep with the agent at work, which
 		// goes on at the wake beside the next holder's (D-185).
 		e.d.Leases.Released(l.SessionID, l.Epoch)

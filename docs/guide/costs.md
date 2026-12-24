@@ -5,7 +5,7 @@ Lunafold is free, and setup never asks for a card. You pay for the servers you r
 ## Your hub
 
 It runs in your own Cloudflare account, on the free plan. Up to about 3.5 GB, you need no card. Older versions of your
-files count too.
+files count too. If you delete the hub there, its files go with it. Your machines keep theirs.
 
 More than that? Your newest work syncs first, and you choose where the rest goes:
 

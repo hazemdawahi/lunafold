@@ -119,5 +119,9 @@ HEALTHCHECK --interval=10s --start-period=90s CMD ["lunafold", "runner", "health
 # tini: -s because Fly's init is PID 1 there, -g so a stop signal reaches the runner's process group (machine.md §1.5).
 ENTRYPOINT ["/usr/bin/tini", "-s", "-g", "--", "lunafold", "runner"]
 
+# What install.sh runs as root on the server itself (machine.md §6.9). The folder first: --chmod counts for a new one too.
+RUN install -d -m 0755 /opt/lunafold/host
+COPY --chmod=0644 deploy/host/ /opt/lunafold/host/
+
 ARG TARGETARCH
 COPY --from=lunafold --chmod=0755 /out/linux-${TARGETARCH}/lunafold /usr/local/bin/lunafold

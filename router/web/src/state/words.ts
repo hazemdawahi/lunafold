@@ -50,6 +50,8 @@ interface Named {
   Server: string;
   server: string;
   away: "asleep" | "offline";
+  /** "is off", "is starting": of the server. */
+  isAway: string;
   signIn: string;
   /** What was refused, for the start of a sentence: a sign-in, or an API key. */
   Refused: string;
@@ -86,7 +88,7 @@ export function refusedWords(at: At | null, agent: AgentKind = FIRST_AGENT, name
 /** Why a session waits. A reason the contract gets needs its words here before this compiles. */
 const PAUSED: Record<PausedReason, (n: Named) => Words> = {
   laptop_away: (n) => ({ line: `${n.Computer} is ${n.away}. This session waits.` }),
-  machine_offline: (n) => ({ line: `${n.Server} is offline. This session waits.` }),
+  machine_offline: (n) => ({ line: `${n.Server} ${n.isAway}. This session waits.` }),
   open_in_stale_terminal: (n) => ({ line: `Open in a terminal on ${n.computer}. Close that terminal to go on here.` }),
   trust_needed: (n) => ({ line: `This folder needs your yes. ${n.agent} waits for it.` }),
   budget_exceeded: () => ({ line: "Today's limit on servers is used up.", help: "It starts again at midnight UTC." }),
@@ -112,6 +114,7 @@ export function pausedWords(reason: string | null, at: At | null = null, agent: 
     Server: name ?? "The server",
     server: name ?? "the server",
     away: at?.state === "offline" ? "offline" : "asleep",
+    isAway: at ? awayWords(at.state) : "is offline",
     signIn: signInWords(at, agent),
     Refused: refusedWords(at, agent),
     agent: agentName(agent),
@@ -197,6 +200,10 @@ export function awayWords(state: Machine["state"]): string {
       return "is asleep";
     case "off":
       return "is off";
+    case "starting":
+      return "is starting";
+    case "stopping":
+      return "is stopping";
     case "failed":
       return "did not start";
     case "not_set_up":

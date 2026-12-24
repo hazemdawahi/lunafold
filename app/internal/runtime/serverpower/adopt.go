@@ -177,9 +177,13 @@ func place(p contract.PowerPlan, name string) string {
 	return strings.Join(slices.DeleteFunc([]string{id, p.Region, p.Zone, p.Project}, func(s string) bool { return s == "" || s == name }), ", ")
 }
 
-// Confirm adopts the server after the owner's yes to Say's question, on this computer. name is the one he saw.
-func (s *Service) Confirm(ctx context.Context, p contract.PowerServer, name string) error {
-	_, err := s.ask(ctx, p.Plan, name)
+// Confirm adopts the server after the owner's yes to Say's question, on this computer. saw has the Name and the Place that
+// he read: since then the plan can have become that of another server with the same name.
+func (s *Service) Confirm(ctx context.Context, p contract.PowerServer, saw Question) error {
+	if place(p.Plan, saw.Name) != saw.Place {
+		return contract.PowerError{Class: contract.PowerNotAdopted, Message: "it is another server by now"}
+	}
+	_, err := s.ask(ctx, p.Plan, saw.Name)
 	return err
 }
 

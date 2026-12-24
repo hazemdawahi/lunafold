@@ -353,7 +353,7 @@ jobs:
           retention-days: 7
 
   # The chaos suite (e2e/chaos, docs/chaos/REPORT.md): the e2e harness's stacks under injected faults. Its waits are
-  # the contracts' own timers (leaseTtlMs, revokeDeadlineMs, machineStartRetryDelaysMs), about 43 minutes.
+  # the contracts' own timers (leaseTtlMs, revokeDeadlineMs, machineStartRetryDelaysMs), about 67 minutes.
   chaos:
     name: chaos (${{ matrix.part }})
     runs-on: ubuntu-24.04
@@ -361,8 +361,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The two network parts share one file: the second takes every test that the first does not name. `rest` is every
-        # file that no other part names, so a new test or file runs without a change here.
+        # The two network parts share one file: the second takes every test that the first does not name. So do the two
+        # server parts. `rest` is every file that no other part names, so a new test or file runs without a change here.
         include:
           - part: network 1
             tests: chaos/network.test.ts -t '(setup. the phone|N1:|N3:|N4:|N7:|N11:)'
@@ -378,12 +378,17 @@ jobs:
             tests: >-
               chaos/cut-reply.test.ts chaos/old-terminal.test.ts chaos/last-flush.test.ts chaos/early-session.test.ts
               stress/storm.test.ts
+          - part: server 1
+            tests: chaos/server-power.test.ts -t 'goes in the step'
+          - part: server 2
+            tests: chaos/server-power.test.ts -t '^(?!.*goes in the step)'
           - part: rest
             tests: >-
               --exclude chaos/network.test.ts --exclude chaos/power.test.ts --exclude chaos/terminal.test.ts
               --exclude chaos/sessions.test.ts --exclude chaos/sign-in.test.ts --exclude chaos/modes.test.ts
               --exclude chaos/cut-reply.test.ts --exclude chaos/old-terminal.test.ts --exclude chaos/last-flush.test.ts
               --exclude chaos/early-session.test.ts --exclude stress/storm.test.ts
+              --exclude chaos/server-power.test.ts
     env:
       LUNAFOLD_E2E_REQUIRE_SCENARIOS: "1"
     steps:

@@ -15,6 +15,7 @@ The web app says why, with the names of your machine and your folder. Fix the ca
 | --- | --- |
 | "MacBook Air is asleep. This session waits." | Wake it: the session goes on by itself. Or tap **Continue on** your server |
 | "gpu-box is offline." | Check your server, as below |
+| "gpu-box is off. This session waits." | Tap **Start** on the server's page, or write a message and tap **Start and send** |
 | "Claude is not signed in on gpu-box." or "Claude's sign-in on gpu-box was refused." | For a server, run `lunafold agent login claude --on user@host` on your computer. On a computer, run `claude` there |
 | "Anthropic refused the API key on gpu-box." | Run `lunafold agent auth set --ssh user@host --now` on your computer, and paste a new key |
 | "Today's limit on servers is used up." | Wait until midnight UTC, or raise **API spend** on **Machines**, under **Daily limits** |
@@ -42,8 +43,7 @@ Open the file in the web app: it shows what your hub holds. Then check `lunafold
   deletes its files.
 - `deletes held`: a big delete waits for your OK in the web app.
 - `idle`, but nothing moves: run `lunafold sync resume`, then `lunafold sync flush`.
-- On a company network, restart Lunafold: run `lunafold daemon stop`, then `lunafold daemon start`. Some of these
-  networks inspect connections, and that can stop the sync.
+- On a company network that inspects connections, run `lunafold daemon stop`, then `lunafold daemon start`.
 
 ## You can't sign in
 

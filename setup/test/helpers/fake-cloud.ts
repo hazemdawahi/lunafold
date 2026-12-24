@@ -381,6 +381,8 @@ export class FakeRouter {
   machineStops = 0;
   /** The own machine's state in `GET /v1/machine`: an installed machine comes online unless a test says otherwise. */
   ownMachineState: MachineStatus["state"] = "ready";
+  /** What each `GET /v1/machine` says of its stop and start, the last one from then on. */
+  ownPower: NonNullable<MachineStatus["power"]>["state"][] = [];
   /** `GET /v1/machine` calls, with the admin token or through `lunafold machine status --json`. */
   machineReads = 0;
   /** `POST /v1/machine/stop` answers with this error instead of draining (e.g. `409 machine_busy`). */
@@ -615,7 +617,9 @@ export class FakeRouter {
   /** GET /v1/machine of an own machine (files-api.md §13). */
   machineView(): MachineStatus {
     this.machineReads++;
+    const power = this.ownPower.length > 1 ? this.ownPower.shift() : this.ownPower[0];
     return {
+      ...(power && { power: { state: power, since: 1, can: { start: false, stop: false, restart: false }, by: [], provider: "home", key: "none" } }),
       provider: "own", state: this.ownMachineState, size: null, region: null, deviceId: this.ownMachineState === "not_configured" ? null : "dev_ownmachine",
       image: null, claudeCodeVersion: null, startedAt: null, lastError: null, retry: null, alwaysOn: true,
     };

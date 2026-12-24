@@ -1,6 +1,5 @@
 // The order of a stop, a start and a restart of an own machine (power.md §10 to §14): one record for each server, moved
-// only by the events below, and stored before the message that follows from it leaves. Not switched on: nothing makes
-// an `Orders` yet, and an own machine stays always on.
+// only by the events below, and stored before the message that follows from it leaves. host.ts connects it to the router.
 import {
   DEFAULTS,
   POWER_ORDER_PREFIX,
@@ -54,6 +53,8 @@ export interface PowerHost {
   /** The last one, also while the server is off. */
   report(id: DeviceId): PowerReport | null;
   connected(id: DeviceId): boolean;
+  /** The same, and for wsCloseGraceMs after its connection closed, as presence.changed has it. */
+  online(id: DeviceId): boolean;
   bootId(id: DeviceId): string | null;
   /** The sessions whose reply runs there or waits for the owner's answer. */
   busy(id: DeviceId): SessionId[];
@@ -141,16 +142,17 @@ export interface PowerRecord {
   blind?: string;
   /** What the last read said. */
   seen?: ServerState;
-  /** A start was answered with `ok`, or nobody knows what came of it: the server may run and cost money. */
+  /** Nobody knows that it is off: a start may have worked, or it only lost its connection. It may run and cost money. */
   mayRun?: true;
   /** Why the last way failed. */
   failed?: PowerError;
 
   left?: PowerLeft;
+  /** What held a stop up, until the server's next report. */
   programs?: PowerProgram[];
   result?: PowerError;
-  /** `back` has not left yet. */
-  owesBack?: true;
+  /** `not_stopped`: it was off, and said `hello` once more. */
+  wasOff?: true;
 }
 
 /** The start key's side of a server (power.md §8.6). */
@@ -182,6 +184,8 @@ const joined = (before: DeviceId | undefined, by: DeviceId | null): DeviceId | u
 
 export class Orders {
   private awake = false;
+  /** The server's last word while it saves, since the record keeps one only now and then (power.md §11.1). */
+  private readonly words = new Map<DeviceId, { orderId: string; heard: number; left?: PowerLeft }>();
 
   constructor(private readonly host: PowerHost) {}
 
@@ -189,11 +193,17 @@ export class Orders {
 
   private load(id: DeviceId): Stored {
     const json = this.host.load(id);
-    return json === null ? {} : (JSON.parse(json) as Stored);
+    const s = json === null ? {} : (JSON.parse(json) as Stored);
+    const said = this.words.get(id);
+    if (said !== undefined && s.power?.step === "saving" && s.power.orderId === said.orderId) Object.assign(s.power, { heard: Math.max(said.heard, s.power.heard ?? 0), left: said.left });
+    return s;
   }
 
+  /** What changes nothing stores nothing (power.md §11.1). */
   private save(id: DeviceId, s: Stored): void {
-    this.host.store(id, s.power === undefined && s.key === undefined ? null : JSON.stringify(s));
+    const record = s.power === undefined && s.key === undefined ? null : JSON.stringify(s);
+    if (record === this.host.load(id)) return;
+    this.host.store(id, record);
     this.host.changed(id);
   }
 
@@ -219,13 +229,11 @@ export class Orders {
 
   /** `quiet`: this server's own event says next what to send it. */
   private resume(id: DeviceId, quiet: boolean): void {
-    const { power: r, key } = this.load(id);
-    if (key?.permit !== undefined) this.host.send(key.permit.deviceId, { type: "machine.key", order: this.makeOrder(id, key.permit) });
-    if (key?.removing !== undefined) this.host.send(key.removing.deviceId, { type: "machine.key", order: this.removeOrder(id, key.removing) });
+    this.sendAgain(id);
+    const r = this.power(id);
     if (r === undefined) return;
-    if (r.owesBack && !quiet) this.back(id, r);
-    if ((r.step === "reply" || r.step === "saving") && quiet) return;
     if (r.step === "reply" || r.step === "saving") {
+      if (quiet) return;
       // Nobody saw its connection go while the router was away.
       if (!this.host.connected(id)) this.silent(id, r);
       else if (r.step === "reply") this.reply(id, r);
@@ -234,14 +242,22 @@ export class Orders {
     }
     const way = r.way?.done === undefined ? r.way : undefined;
     for (const order of [way, r.read]) {
-      if (order?.lostAt === undefined) continue;
-      if (order.deviceId === undefined) {
-        // The call ended with the router, and nobody knows what the provider did.
-        order.lostAt = this.host.now();
-        this.put(id, r);
-      } else this.host.send(order.deviceId, { type: "machine.power", order: this.orderOf(id, r, order.orderId, order === way ? way.action : "read", order.lostAt - LOST_MS) });
+      if (order?.lostAt === undefined || order.deviceId !== undefined) continue;
+      // The call ended with the router, and nobody knows what the provider did.
+      order.lostAt = this.host.now();
+      this.put(id, r);
     }
     if (way?.kind === "helper" && !quiet) this.sendOff(id, r);
+  }
+
+  /** The orders that laptops (`to`: only this one) have not answered. The same order id runs nothing twice (power.md §10.2). */
+  private sendAgain(id: DeviceId, to?: DeviceId): void {
+    const { power: r, key } = this.load(id);
+    const send = (deviceId: DeviceId | undefined, m: PowerMessage) => deviceId !== undefined && (to === undefined || deviceId === to) && this.host.send(deviceId, m);
+    if (key?.permit !== undefined) send(key.permit.deviceId, { type: "machine.key", order: this.makeOrder(id, key.permit) });
+    if (key?.removing !== undefined) send(key.removing.deviceId, { type: "machine.key", order: this.removeOrder(id, key.removing) });
+    if (r?.way?.lostAt !== undefined && r.way.done === undefined) send(r.way.deviceId, { type: "machine.power", order: this.orderOf(id, r, r.way.orderId, r.way.action, r.way.lostAt - LOST_MS) });
+    if (r?.read !== undefined) send(r.read.deviceId, { type: "machine.power", order: this.orderOf(id, r, r.read.orderId, "read", r.read.lostAt - LOST_MS) });
   }
 
   private silent(id: DeviceId, r: PowerRecord): void {
@@ -274,9 +290,9 @@ export class Orders {
   }
 
   /** The ways that can stop it now, in their order (power.md §11.2). */
-  private stopWays(id: DeviceId, r: Pick<PowerRecord, "by" | "idle" | "restarting">): Way[] {
+  private stopWays(id: DeviceId, r: Pick<PowerRecord, "by" | "idle" | "restarting">, connected = this.host.connected(id)): Way[] {
     const report = this.host.report(id);
-    const helper: Way[] = this.host.connected(id) && !r.idle ? [{ name: "helper", kind: "helper" }] : [];
+    const helper: Way[] = connected && !r.idle ? [{ name: "helper", kind: "helper" }] : [];
     if (r.restarting) return report?.restart ? helper : [];
     if (report?.plan === undefined) return [];
     return [...(report.off ? helper : []), ...(report.plan.provider === "home" ? [] : this.computers(id, r.by)), ...(r.by === undefined ? this.keyWay(id) : [])];
@@ -327,7 +343,7 @@ export class Orders {
       if (r.step === "reply") this.reply(id, r);
       return null;
     }
-    const connected = this.host.connected(id);
+    const connected = this.there(id, r);
     const later = r !== undefined && (r.state === "starting" || r.step === "going_off");
     const dead = !connected && (r?.state === "not_started" || r?.state === "not_stopped") && r.idle === true;
     if (dead && r?.state === "not_started" && !r.mayRun) {
@@ -346,7 +362,7 @@ export class Orders {
       this.insteadOfStart(id, r);
       return null;
     }
-    if (this.stopWays(id, { by: by ?? undefined, idle: dead || undefined }).length === 0) return state("no_way");
+    if (this.stopWays(id, { by: by ?? undefined, idle: dead || undefined }, connected).length === 0) return state("no_way");
     if (dead) this.stopIdle(id, r, body, by ?? undefined);
     else this.beginStop(id, body, by ?? undefined);
     return null;
@@ -364,7 +380,7 @@ export class Orders {
       return null;
     }
     if (r !== undefined && r.state !== "on" && r.state !== "not_stopped") return state(r.state);
-    if (!this.host.connected(id)) return state("not_connected");
+    if (!this.there(id, r)) return state("not_connected");
     if (report.programs !== undefined && report.programs.length > 0 && !body.endPrograms) return { code: "machine_busy", details: { programs: report.programs } };
     this.beginStop(id, body, undefined, true);
     return null;
@@ -400,13 +416,15 @@ export class Orders {
       return null;
     }
     // A server that only lost its connection may be at work: every `hello` of it ends this start.
-    this.beginStart(id, by ?? undefined, on && !r?.idle ? {} : r!);
+    // One that ran nothing and did not stop may run too.
+    this.beginStart(id, by ?? undefined, on ? { ...(r?.idle && r), mayRun: true } : r!);
     return null;
   }
 
-  /** False only for a start that takes back a stop: that costs nothing. */
+  /** False for a start that takes back a stop, which costs nothing, and for one that is refused anyway. */
   startNeedsUnlock(id: DeviceId): boolean {
     const r = this.power(id);
+    if ((r === undefined || !(r.step !== undefined || r.state === "starting")) && this.startWays(id).length === 0) return false;
     return !(r?.step === "reply" || r?.step === "saving" || (r?.state === "starting" && r.next === "stop"));
   }
 
@@ -427,6 +445,7 @@ export class Orders {
       since: now,
       stepAt: now,
       heard: now,
+      gone: this.host.connected(id) ? undefined : true,
       orderId: newId(POWER_ORDER_PREFIX, now),
       planHash: this.host.report(id)?.planHash,
       restarting,
@@ -446,6 +465,7 @@ export class Orders {
   }
 
   private toSaving(id: DeviceId, r: PowerRecord): void {
+    this.words.delete(id);
     r.step = "saving";
     r.stepAt = r.heard = this.host.now();
     r.gone = undefined;
@@ -465,12 +485,10 @@ export class Orders {
     this.host.send(id, { type: "device.poweroff", order });
   }
 
+  /** The server takes work again. This can go into a dead line, so each `hello` in `on` and `not_stopped` sends it once more. */
   private back(id: DeviceId, r: PowerRecord): void {
-    r.owesBack = true;
     this.put(id, r);
-    if (!this.host.send(id, { type: "device.poweroff", order: { orderId: r.orderId, step: "back" } })) return;
-    r.owesBack = undefined;
-    this.put(id, r);
+    this.host.send(id, { type: "device.poweroff", order: { orderId: r.orderId, step: "back" } });
   }
 
   private toOn(id: DeviceId, r: PowerRecord): void {
@@ -478,7 +496,7 @@ export class Orders {
     this.back(id, { state: "on", since: now, stepAt: now, orderId: r.orderId, yes: {}, tried: [], busy: [] });
   }
 
-  private notStopped(id: DeviceId, r: PowerRecord, result: PowerError, more: Pick<PowerRecord, "left" | "programs" | "idle"> = {}): void {
+  private notStopped(id: DeviceId, r: PowerRecord, result: PowerError, more: Pick<PowerRecord, "left" | "programs" | "idle" | "wasOff"> = {}): void {
     const now = this.host.now();
     const { orderId, planHash, by, yes, boot, way } = r;
     // The order stays: its late `ok` still counts. A server that ran nothing may be asked to go off again.
@@ -488,9 +506,12 @@ export class Orders {
   private toOff(id: DeviceId, r: PowerRecord): void {
     const now = this.host.now();
     const { orderId, planHash, by, boot, left, next, nextBy } = r;
+    const read = r.seen === "stopped" || r.seen === "gone";
     // Its own helper's word is from before the end of its shutdown, which can hang.
-    const look = r.way?.kind === "helper" ? now + DEFAULTS.powerOffWaitMs : undefined;
-    const off: PowerRecord = { state: "off", since: now, stepAt: now, orderId, planHash, by, boot, left, idle: true, yes: {}, tried: [], busy: [], look };
+    const look = read || (r.said && r.way?.kind !== "helper") ? undefined : now + DEFAULTS.powerOffWaitMs;
+    // Without any word there is only a closed connection.
+    const mayRun = r.step === "going_off" && !read && !r.said ? true : undefined;
+    const off: PowerRecord = { state: "off", since: now, stepAt: now, orderId, planHash, by, boot, left, idle: true, mayRun, yes: {}, tried: [], busy: [], look };
     this.put(id, off);
     if (next === "start") this.beginStart(id, nextBy, off);
   }
@@ -522,6 +543,12 @@ export class Orders {
     else if (r.arrived) r.look ??= this.host.now() + DEFAULTS.powerReadEveryMs;
     else if (!this.sleeper(id, r)) return this.notStopped(id, r, r.failed ?? NO_WAY);
     this.put(id, r);
+  }
+
+  /** Whether the owner sees it connected: a line that drops for a moment takes no Stop away. */
+  private there(id: DeviceId, r: PowerRecord | undefined): boolean {
+    const works = r === undefined || ((r.state === "on" || r.state === "not_stopped") && !r.idle);
+    return works ? this.host.online(id) : this.host.connected(id);
   }
 
   /** A laptop that could stop it, was not asked and sleeps. */
@@ -559,8 +586,7 @@ export class Orders {
       if (s.state === "stalled") return this.stalled(id, r, s.left);
       // The owner may have agreed since the server was asked.
       if (s.state === "busy") return r.yes.endPrograms ? this.sendSave(id, r) : this.programs(id, r, s.programs);
-      r.left = s.left;
-      return this.put(id, r);
+      return this.saving(id, r, s.left);
     }
     if (s.state === "off" || s.state === "restarting") {
       if (r.way?.kind !== "helper" || r.said || !this.reopen(r)) return;
@@ -577,6 +603,14 @@ export class Orders {
     if (s.state === "busy") r.failed = { class: "busy", message: (s.reasons ?? []).join(", ") };
     else r.failed = { class: ({ no_helper: "no_way", refused: "not_allowed", late: "timeout" } as const)[s.state], message: "" };
     this.nextStop(id, r);
+  }
+
+  private saving(id: DeviceId, r: PowerRecord, left: PowerLeft | undefined): void {
+    const now = this.host.now();
+    const stored = (JSON.parse(this.host.load(id)!) as Stored).power!;
+    this.words.set(id, { orderId: r.orderId, heard: now, left });
+    if (stored.left === undefined || now >= stored.heard! + DEFAULTS.powerSaveStallMs) this.put(id, { ...r, left });
+    else this.host.changed(id);
   }
 
   private saved(id: DeviceId, r: PowerRecord, s: OffState): void {
@@ -605,17 +639,16 @@ export class Orders {
       r.step = "going_off";
       r.since = r.stepAt = this.host.now();
       r.result = undefined;
-      r.owesBack = undefined;
     }
     return r.step === "going_off";
   }
 
   // -- a start --------------------------------------------------------------------------------------
 
-  private beginStart(id: DeviceId, by: DeviceId | undefined, before: Pick<PowerRecord, "boot" | "idle" | "left">): void {
+  private beginStart(id: DeviceId, by: DeviceId | undefined, before: Pick<PowerRecord, "boot" | "idle" | "left" | "mayRun">): void {
     const now = this.host.now();
-    const { boot, idle, left } = before;
-    this.nextStart(id, { state: "starting", since: now, stepAt: now, orderId: newId(POWER_ORDER_PREFIX, now), planHash: this.host.report(id)?.planHash, by, yes: {}, boot, idle, left, tried: [], busy: [] });
+    const { boot, idle, left, mayRun } = before;
+    this.nextStart(id, { state: "starting", since: now, stepAt: now, orderId: newId(POWER_ORDER_PREFIX, now), planHash: this.host.report(id)?.planHash, by, yes: {}, boot, idle, left, mayRun, tried: [], busy: [] });
   }
 
   private toRestart(id: DeviceId, r: PowerRecord): void {
@@ -628,6 +661,8 @@ export class Orders {
   private nextStart(id: DeviceId, r: PowerRecord): void {
     if (r.next === "stop") {
       if (this.insteadOfStart(id, r)) return;
+      if (this.host.connected(id)) return this.put(id, r); // it saves first, once this start has its end
+      if (r.idle && r.mayRun) return this.stopIdle(id, r, r.yes, r.nextBy);
       return r.idle ? this.toOff(id, r) : this.notStarted(id, r);
     }
     const way = this.startWays(id, r.by).find((w) => !r.tried.includes(w.name));
@@ -736,14 +771,17 @@ export class Orders {
       return this.settle(id, r);
     }
     if (res.class === "busy") r.busy.push(r.way!.name);
+    // This computer looked at the server, and the start key cannot: a stop would erase its disks, or its group would replace it.
+    if (r.way!.kind === "computer" && (res.class === "would_erase" || (res.class === "no_way" && res.message !== ""))) return this.notStopped(id, r, res);
     this.nextStop(id, r);
   }
 
-  private startAnswered(id: DeviceId, r: PowerRecord, res: PowerError, done: "answered" | "lost" = "answered"): void {
+  private startAnswered(id: DeviceId, r: PowerRecord, res: PowerError & { state?: ServerState }, done: "answered" | "lost" = "answered"): void {
     r.way!.done = done;
     const unsure = this.unsure(id, res);
     r.why = r.look = undefined;
-    if (unsure || res.class === "ok") r.mayRun = true;
+    if (unsure || res.class === "ok" || res.class === "already") r.mayRun = true;
+    else if (res.state === "stopped" || res.state === "gone") r.mayRun = undefined; // it looked before it was refused
     if (res.class === "ok") {
       r.idle = true;
       r.failed = undefined;
@@ -792,8 +830,10 @@ export class Orders {
     r.look = this.host.now() + DEFAULTS.powerReadEveryMs;
     if (known) r.seen = res.state;
     if (r.state === "off") {
-      r.look = undefined;
+      const again = !known && this.host.now() < r.since + DEFAULTS.powerStartMaxMs;
+      r.look = again ? this.host.now() + DEFAULTS.powerOffWaitMs : undefined;
       r.why = known ? undefined : "unknown";
+      if (known) r.mayRun = undefined;
       // Its host did not get through its shutdown. The next Stop goes to the provider.
       if (known && RUNS.includes(res.state)) return this.notStopped(id, r, TIMEOUT, { left: r.left, idle: true });
       return this.put(id, r);
@@ -843,9 +883,7 @@ export class Orders {
         // It was off in between, so what did not work then is over.
         if (r.state === "not_stopped" && r.boot !== undefined && boot !== undefined && !same) return this.up(id, r);
         r.idle = undefined;
-        this.put(id, r);
-        if (r.owesBack) this.back(id, r);
-        return;
+        return r.orderId === "" ? this.put(id, r) : this.back(id, r);
       case "stopping":
         if (r.step !== "going_off") {
           r.heard = now;
@@ -866,11 +904,13 @@ export class Orders {
         if (r.way?.kind === "helper" && r.way.done === undefined) this.sendOff(id, r);
         return;
       case "off":
-        return same ? this.notStopped(id, r, { class: "failed", message: "" }) : this.up(id, r);
+        return same ? this.notStopped(id, r, { class: "failed", message: "" }, { wasOff: true }) : this.up(id, r);
       case "starting":
         if (!same) return this.up(id, r);
-        // Not off yet, or it never went.
+        // Not off yet, or it never went, and then it can hold work.
         r.heard = now;
+        r.idle = undefined;
+        r.mayRun = true;
         return this.put(id, r);
       case "not_started":
         return this.up(id, r);
@@ -888,24 +928,43 @@ export class Orders {
     const r = this.power(id);
     if (r === undefined) return this.host.changed(id);
     if (r.step === "reply" || r.step === "saving") return this.silent(id, r);
+    // That `hello` was the last one of a system that went down.
+    if (r.wasOff && this.host.now() < r.since + DEFAULTS.powerOffWaitMs) return this.toOff(id, r);
     if (r.state === "starting") r.heard = undefined;
     this.put(id, r);
     if (r.step === "going_off") this.settle(id, r);
   }
 
-  /** `busy()` of this server changed. */
+  /** `busy()` of this server may have changed, or it fell silent, or speaks again without a `hello`. */
   idle(id: DeviceId): void {
     this.wake();
     const r = this.power(id);
+    const connected = this.host.connected(id);
+    // It was never gone: only its old connection was silent when the owner tapped Start.
+    if (r?.state === "starting" && r.heard === undefined && connected) return this.hello(id);
     if (r?.step !== "reply") return;
+    if (!connected) return this.silent(id, r);
+    if (r.gone) {
+      r.gone = undefined;
+      r.heard = this.host.now();
+      this.put(id, r);
+    }
     this.host.changed(id);
     this.reply(id, r);
   }
 
+  /** A server's report, which its runner renews before it says that programs held a stop up. */
+  reported(id: DeviceId): void {
+    const r = this.power(id);
+    if (r?.programs !== undefined) this.put(id, { ...r, programs: undefined });
+  }
+
   /** A laptop's `hello`, or its list of adopted servers changed. */
-  computerAwake(deviceId: DeviceId): void {
+  computerAwake(deviceId: DeviceId, hello = false): void {
     this.wake();
     for (const id of this.host.ids()) {
+      // Its daemon may have ended with the order, and the order or its answer may have gone into a dead line.
+      if (hello) this.sendAgain(id, deviceId);
       this.removeKey(id);
       this.renew(id);
       const r = this.power(id);
@@ -923,7 +982,7 @@ export class Orders {
   /** When the step of now ends by itself. */
   private end(id: DeviceId, r: PowerRecord): number {
     const wait = DEFAULTS.powerOffWaitMs;
-    if (r.step === "reply") return this.host.connected(id) ? Infinity : r.heard! + wait;
+    if (r.step === "reply") return r.gone ? r.heard! + wait : Infinity;
     if (r.step === "saving") return r.heard! + wait;
     // A stop that is still on its way must not hit a server that works again.
     if (r.step === "going_off") return Math.max(r.stepAt + wait, (r.way?.done === undefined && r.way?.lostAt) || 0);
@@ -1032,11 +1091,11 @@ export class Orders {
   }
 
   /** Whether this laptop's own token may put this key now. */
-  permit(id: DeviceId, deviceId: DeviceId, body: { orderId?: string; provider: string; id: string }): boolean {
+  permit(id: DeviceId, deviceId: DeviceId, body: { orderId?: unknown; provider?: unknown; id?: unknown }): boolean {
     const p = this.load(id).key?.permit;
     const report = this.host.report(id);
     if (p === undefined || p.used || p.until <= this.host.now() || p.deviceId !== deviceId || p.orderId !== body.orderId) return false;
-    return report?.planHash === p.planHash && report.plan?.provider === body.provider && report.plan.id === body.id;
+    return report?.planHash === p.planHash && report.plan?.provider === body.provider && report.plan?.id === body.id;
   }
 
   /** A `PUT` stored a key: the permit is used up. The laptop deletes the old ones after it, and only its `ok` says that they are gone. */
@@ -1047,10 +1106,11 @@ export class Orders {
     this.putKey(id, permit === undefined ? { renewedAt } : { permit: { ...permit, used: true }, mark, removing, renewedAt });
   }
 
-  /** The router forgot a key: the next awake laptop deletes it at the provider. */
-  keyForgotten(id: DeviceId, planHash: string): void {
+  /** The router forgot the key and the owner's yes to one. `planHash`: of a key that the next awake laptop deletes at the provider. */
+  keyForgotten(id: DeviceId, planHash?: string): void {
     this.wake();
-    this.putKey(id, { mark: planHash });
+    const { mark, removing } = this.load(id).key ?? {};
+    this.putKey(id, planHash === undefined ? { mark, removing } : { mark: planHash });
     this.removeKey(id);
   }
 
@@ -1094,6 +1154,25 @@ export class Orders {
     return s !== "stopping" && s !== "off" && s !== "starting";
   }
 
+  /**
+   * What the owner's pick of this server for a session does (modes.md §8.1): the session runs there, starts the server,
+   * waits for one that starts already, or is refused.
+   */
+  pick(id: DeviceId): "runs" | "starts" | "waits" | "no" {
+    const r = this.power(id);
+    switch (r?.state) {
+      case "off":
+      case "not_started":
+        return this.startWays(id).length > 0 ? "starts" : "no";
+      case "starting":
+        return r.next === "stop" ? "no" : "waits";
+      case "stopping":
+        return r.next === "start" ? "waits" : "no";
+      default:
+        return "runs";
+    }
+  }
+
   /** `MachineStatus.power`; null before the first report. */
   view(id: DeviceId): MachinePower | null {
     const report = this.host.report(id);
@@ -1103,11 +1182,14 @@ export class Orders {
     const adopted = this.adopted(id);
     const awake = adopted.some((c) => c.awake);
     const keyState = this.host.key(id).state;
+    const connected = this.there(id, r);
+    // The way that switches it off now, also when the computer that was asked sleeps since.
+    const does = r?.step === "going_off" && r.way !== undefined && r.way.done !== "lost" ? [r.way] : null;
     return machinePower(r, {
       report,
-      connected: this.host.connected(id),
+      connected,
       busy: this.host.busy(id),
-      stop: kinds(this.stopWays(id, { idle: r?.idle })),
+      stop: kinds(does ?? this.stopWays(id, { idle: r?.idle }, connected)),
       start: kinds(this.startWays(id)),
       switchable: this.switchable(id),
       asleep: adopted.length > 0 && !awake,

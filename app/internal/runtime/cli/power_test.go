@@ -64,7 +64,10 @@ func (h *fakePowerHub) Start(context.Context, string) error { h.starts++; return
 
 func (h *fakePowerHub) Ask(context.Context, string) (*powerAt, error) { return h.at, h.askErr }
 
-func (h *fakePowerHub) Confirm(_ context.Context, _, at string) error { h.confirmed = at; return nil }
+func (h *fakePowerHub) Confirm(_ context.Context, _ string, saw powerAt) error {
+	h.confirmed = saw.Name
+	return nil
+}
 
 type powerCase struct {
 	hub     *fakePowerHub
@@ -123,6 +126,7 @@ func programs(names ...string) func(*contract.MachinePower) {
 func erases(p *contract.MachinePower)     { p.Erases = contract.LocalDisksYes }
 func restarting(p *contract.MachinePower) { p.Restarting = true }
 func canStop(p *contract.MachinePower)    { p.Can.Stop = true }
+func mayRun(p *contract.MachinePower)     { p.MayRun = true }
 func next(a contract.PowerAction) func(*contract.MachinePower) {
 	return func(p *contract.MachinePower) { p.Next = a }
 }
@@ -227,7 +231,7 @@ func TestPowerStates(t *testing.T) {
 		{"stop, after a start that reached nothing", runStop, []*contract.MachinePower{serverPower(notStarted), serverPower(off)}, true, 0, "build-box is off.\n" + awsBill, "", 1},
 		{"stop, after a start that it did not answer", runStop, []*contract.MachinePower{serverPower(notStarted, canStop), serverPower(stopping, step("going_off")), serverPower(off, at(contract.HostHome))}, true, 0,
 			"Stopping build-box: going off\nbuild-box is off.\n", "", 1},
-		{"stop, during a start that brings nothing", runStop, []*contract.MachinePower{serverPower(starting), serverPower(starting, next(contract.PowerStop)), serverPower(notStarted, canStop, result(contract.PowerTimeout, ""))}, true, 1,
+		{"stop, during a start that brings nothing", runStop, []*contract.MachinePower{serverPower(starting), serverPower(starting, next(contract.PowerStop)), serverPower(notStarted, canStop, mayRun, result(contract.PowerTimeout, ""))}, true, 1,
 			"Starting build-box: it goes off again after that\n", "build-box did not come online. It may be running. To stop it: lunafold stop build-box\n", 1},
 		{"stop, taken back", runStop, []*contract.MachinePower{serverPower(on), serverPower(on)}, false, 1, "", "build-box is still on: the stop was taken back.\n", 1},
 		{"stop, off with files", runStop, []*contract.MachinePower{serverPower(on), serverPower(off, at(contract.HostHome), left(contract.PowerLeft{Files: 3}))}, false, 0,
@@ -246,6 +250,10 @@ func TestPowerStates(t *testing.T) {
 		{"start, stopped again", runStart, []*contract.MachinePower{serverPower(off), serverPower(starting), serverPower(off)}, true, 1, "Starting build-box: waiting until it is online\n", "build-box is off again: somebody stopped it.\n", 1},
 		{"start, not started", runStart, []*contract.MachinePower{serverPower(off), serverPower(notStarted, result(contract.PowerNoCapacity, "Insufficient"))}, true, 1, "",
 			"build-box did not come online. There is no room for it at AWS now. Try again later.\n", 1},
+		{"start, not started, and it may run", runStart, []*contract.MachinePower{serverPower(off), serverPower(notStarted, canStop, mayRun, result(contract.PowerNotSignedIn, ""))}, true, 1, "",
+			"build-box did not come online. This computer is not signed in to AWS. Sign in there, then try again. It may be running. To stop it: lunafold stop build-box\n", 1},
+		{"start, not started, and it cannot run", runStart, []*contract.MachinePower{serverPower(off), serverPower(notStarted, mayRun, result(contract.PowerNotFound, ""))}, true, 1, "",
+			"build-box did not come online. There is no such server at AWS any more. Remove it in the app.\n", 1},
 		{"start, no plan", runStart, []*contract.MachinePower{serverPower(off, func(p *contract.MachinePower) { p.NoPlan = contract.NoPlanIDs })}, true, 1, "", "Lunafold cannot start build-box. Start it at AWS.\n", 0},
 		{"start, no plan at home", runStart, []*contract.MachinePower{serverPower(off, at(contract.HostHome), func(p *contract.MachinePower) { p.NoPlan = contract.NoPlanWiFi })}, true, 1, "", "Lunafold cannot start build-box. Start it by hand.\n", 0},
 	} {
@@ -259,7 +267,7 @@ func TestPowerStates(t *testing.T) {
 
 func TestPowerClasses(t *testing.T) {
 	same := func(text string) [3]string { return [3]string{text, text, text} }
-	late := [3]string{"It did not go off in time. Try again.", "It may be running.", "That took too long. Try again."}
+	late := [3]string{"It did not go off in time. Try again.", "Try again.", "That took too long. Try again."}
 	want := map[contract.PowerClass][3]string{ // how a stop and a start ended, and this computer's own look at the server
 		contract.PowerOK:            late,
 		contract.PowerAlready:       late,
@@ -268,7 +276,7 @@ func TestPowerClasses(t *testing.T) {
 		contract.PowerNotSignedIn:   same("This computer is not signed in to AWS. Sign in there, then try again."),
 		contract.PowerNotAllowed:    same("Your sign-in at AWS may not do this. Use one that may, then try again."),
 		contract.PowerNotFound:      same("There is no such server at AWS any more. Remove it in the app."),
-		contract.PowerNotTagged:     same("The server at AWS does not show that it is this one. Connect it again: npx lunafold add user@server"),
+		contract.PowerNotTagged:     same("Its tag is gone. Remove this server in the app, then connect it again: npx lunafold add user@server"),
 		contract.PowerNoCapacity:    same("There is no room for it at AWS now. Try again later."),
 		contract.PowerProtected:     same("It is protected at AWS. Take that off there, then try again."),
 		contract.PowerWouldErase:    same("A stop erases its local disks. To agree, run: lunafold stop build-box"),
@@ -276,7 +284,7 @@ func TestPowerClasses(t *testing.T) {
 		contract.PowerNotAdopted:    same("This computer does not know it yet. Run lunafold VERB build-box in a terminal."),
 		contract.PowerNoTool:        same("This computer needs the aws tool. Install it, sign in, then try again."),
 		contract.PowerNoWay:         same("Lunafold cannot do this with this server. Do it at AWS."),
-		contract.PowerUnreachable: {"There was no answer. Check the connection, then try again.", "There was no answer. It may be running.",
+		contract.PowerUnreachable: {"There was no answer. Check the connection, then try again.", "There was no answer. Try again.",
 			"There was no answer. Check the connection, then try again."},
 		contract.PowerFailed: same("The answer was: Quota X is used up."),
 		"from_later":         same("The answer was: Quota X is used up."),
@@ -303,6 +311,12 @@ func TestPowerClasses(t *testing.T) {
 		}
 	}
 	r := &powerRun{verb: contract.PowerStart}
+	for class, want := range map[contract.PowerClass]string{contract.PowerTimeout: "It may be running.", contract.PowerUnreachable: "There was no answer. It may be running."} {
+		p := serverPower(notStarted, mayRun, result(class, ""))
+		if got := r.why(p, p.Result); got != want {
+			t.Errorf("%s, and it may run: %q", class, got)
+		}
+	}
 	home := serverPower(notStarted, at(contract.HostHome), result(contract.PowerUnreachable, ""))
 	for _, e := range []*contract.PowerError{home.Result, {Class: contract.PowerUnreachable}} {
 		if got := r.why(home, e); got != "Connect this computer to the server's own network, then try again." {
@@ -323,6 +337,7 @@ func TestPowerStaysOn(t *testing.T) {
 		contract.NoPlanIDs:        "Lunafold could not read which server it is at AWS, so it stays on.",
 		contract.NoPlanWiFi:       "Nothing wakes it over Wi-Fi, so it stays on. Connect it with a cable.",
 		contract.NoPlanWake:       "Its network card cannot wake it, so it stays on.",
+		contract.NoPlanNotSeen:    "No computer in its own network has connected it, so it stays on. Connect it again from there: npx lunafold add user@server",
 	} {
 		h := &fakePowerHub{looks: []*contract.MachinePower{serverPower(on, func(p *contract.MachinePower) { p.NoPlan = reason })}}
 		code, _, errs, _ := powerCase{hub: h}.run(t.Context(), runStop)
@@ -366,7 +381,7 @@ func TestStopAsksOnceForWhatEnds(t *testing.T) {
 func TestStopAsksForWhatCameUpSince(t *testing.T) {
 	busy := contract.NewError(contract.CodeMachineBusy, "")
 	busy.Details = map[string]any{"programs": []any{map[string]any{"name": "train.py", "since": float64(1)}}}
-	erase := contract.NewError(codeWouldErase, "")
+	erase := contract.NewError(contract.CodeWouldErase, "")
 	erase.Details = map[string]any{"erases": "unknown"}
 	h := &fakePowerHub{looks: []*contract.MachinePower{serverPower(on), serverPower(off)}, stopErrs: []error{busy, erase}}
 	code, _, errs, asked := powerCase{hub: h, answers: []string{"yes", "Y"}}.run(t.Context(), runStop)
@@ -460,7 +475,7 @@ func TestPowerFindsTheServer(t *testing.T) {
 		{"two of one name", &fakePowerHub{looks: []*contract.MachinePower{serverPower(on)}, others: twins}, []string{"build-box"}, 2, "", "More than one server is called build-box. Use its id: dev_1, dev_2\n", true},
 		{"two names", &fakePowerHub{}, []string{"gpu", "box"}, 2, "", "lunafold: expected one name; put a name with spaces in quotes\nusage: lunafold stop [name] [--now] [--yes]\n", true},
 		{"a flag it does not have", &fakePowerHub{}, []string{"--yes"}, 2, "", "lunafold: unknown flag --yes\nusage: lunafold start [name]\n", false},
-		{"an older hub", &fakePowerHub{looks: []*contract.MachinePower{nil}}, nil, 1, "", "Your hub is older than this command, so it cannot stop build-box. Update it: npx lunafold init\n", true},
+		{"an older hub", &fakePowerHub{looks: []*contract.MachinePower{nil}}, nil, 1, "", "Your hub or the Lunafold on build-box is older than this command, so it cannot stop it. Update them: npx lunafold init\n", true},
 		{"no answer", &fakePowerHub{listErrs: map[int]error{0: errors.New("no route")}}, nil, 1, "", "lunafold: no route\n", true},
 	} {
 		cmd := runStart

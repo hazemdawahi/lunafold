@@ -265,7 +265,7 @@
     },
 
     "PowerOrderId": { "description": "one start, stop, restart or key order; it runs once (power.md §10.2)", "type": "string", "pattern": "^pwr_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
-    "NoPlan": { "description": "why a machine has no plan (power.md §4)", "enum": ["provider", "grouped", "system_disk", "no_return", "ids", "wifi", "wake"] },
+    "NoPlan": { "description": "why a machine has no plan (power.md §4)", "enum": ["provider", "grouped", "system_disk", "no_return", "ids", "wifi", "wake", "not_seen"] },
     "PowerWay": { "description": "how a server is stopped or started (power.md §11.2, §12.1)", "enum": ["helper", "computer", "key"] },
     "PowerProgram": {
       "description": "a program that an agent started and that belongs to no running session (power.md §11.5)",
@@ -449,13 +449,15 @@
         "erases": { "description": "a stop erases local disks, or may; absent: it does not", "enum": ["yes", "unknown"] },
         "programs": { "$ref": "#/$defs/PowerPrograms" },
         "result": { "description": "why the last order did not end as asked", "$ref": "#/$defs/PowerError" },
+        "mayRun": { "description": "not started, and the server may run all the same and cost money", "const": true },
         "key": { "$ref": "#/$defs/StartKeyState" },
         "keyOffer": { "description": "one tap makes the start key now (power.md §8.6)", "const": true },
         "keyError": { "description": "why the last try to make one failed", "$ref": "#/$defs/PowerError" }
       },
       "allOf": [
         { "if": { "properties": { "state": { "const": "stopping" } } }, "then": { "required": ["step"] }, "else": { "properties": { "step": false, "waitsFor": false } } },
-        { "if": { "properties": { "state": { "enum": ["on", "stopping", "off", "starting"] } } }, "then": { "properties": { "result": false } } }
+        { "if": { "properties": { "state": { "enum": ["on", "stopping", "off", "starting"] } } }, "then": { "properties": { "result": false } } },
+        { "if": { "not": { "properties": { "state": { "const": "not_started" } } } }, "then": { "properties": { "mayRun": false } } }
       ],
       "unevaluatedProperties": false
     }

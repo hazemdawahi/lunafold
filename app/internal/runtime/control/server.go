@@ -39,8 +39,18 @@ type Backend interface {
 	// RejectGuard rejects a guard held for this laptop's own commit (`lunafold sync reject`).
 	RejectGuard(ctx context.Context, confirmationID string) (contract.GuardConfirmation, error)
 	Doctor(ctx context.Context) ([]contract.DoctorCheck, error)
+	// Whose adopts a server when this computer can show that it is the owner's (power.md §13), and else says how its
+	// provider names it. SayMine is the owner's yes to what he saw. Both answer once the router knows of the adoption.
+	Whose(ctx context.Context, machineID string) (Whose, error)
+	SayMine(ctx context.Context, machineID string, saw Whose) error
 	// Shutdown starts the graceful stop (flush, release, exit 0) and returns at once.
 	Shutdown()
+}
+
+// Whose is GET /v1/servers/{id}/whose: the server's name at its provider and where it is; both empty once it is adopted.
+type Whose struct {
+	Name  string `json:"name"`
+	Place string `json:"place"`
 }
 
 // WrapperRegistry is the PTY wrapper registry (engine.Wrappers).
@@ -267,6 +277,16 @@ func (s *Server) Handler() http.Handler {
 		}
 		g, err := b.RejectGuard(r.Context(), req.ConfirmationID)
 		reply(w, http.StatusOK, contract.GuardRejectResponse{Guard: g}, err)
+	})
+	mux.HandleFunc("GET /v1/servers/{id}/whose", func(w http.ResponseWriter, r *http.Request) {
+		at, err := b.Whose(r.Context(), r.PathValue("id"))
+		reply(w, http.StatusOK, at, err)
+	})
+	mux.HandleFunc("POST /v1/servers/{id}/whose", func(w http.ResponseWriter, r *http.Request) {
+		var req Whose
+		if readJSON(w, r, &req) {
+			noContent(w, b.SayMine(r.Context(), r.PathValue("id"), req))
+		}
 	})
 	mux.HandleFunc("POST /v1/doctor", func(w http.ResponseWriter, r *http.Request) {
 		checks, err := b.Doctor(r.Context())

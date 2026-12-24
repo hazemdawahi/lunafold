@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": { "state": "idle", "namespaces": [], "guards": [] },
+    "agents": [],
+    "diskFreeBytes": 120000000000,
+    "uptimeS": 86400,
+    "warnings": [],
+    "powers": [
+      {
+        "machineId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+        "planHash": "5c83e4dd3ff49fa6925c8489b44bbdabb55bcb29433640049c8d296e26cef009"
+      }
+    ]
+  }
+}

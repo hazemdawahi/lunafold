@@ -55,6 +55,9 @@ import { pushRoutes } from "./notify/routes.ts";
 import { ownerProof, yesStatus } from "./owner-yes.ts";
 import { providerFor } from "./provider.ts";
 import { RateLimiter } from "./ratelimit.ts";
+import { machineStatusOf, ownServers, powerHost } from "./power/host.ts";
+import { Orders } from "./power/orders.ts";
+import { powerRoutes } from "./power/routes.ts";
 import { authRoutes, passkeys } from "./routes-auth.ts";
 import { filesRoutes } from "./routes-files.ts";
 import { joinRoutes } from "./routes-joins.ts";
@@ -102,11 +105,17 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly maintenance: Maintenance;
   readonly notify: Notify;
   readonly startKeys: StartKeys;
+  readonly orders: Orders;
   readonly joins: Joins;
   readonly adds: Adds;
   private readonly routes: Route[];
   private readonly commitEnv: CommitEnv;
   private statusDirty = false;
+  /** Something of a server's stop or start changed; `powerShown` is what the pages saw last of it. */
+  private powerDirty = false;
+  private powerShown: string | undefined;
+  /** What a pick of each server did when the sessions were looked at last (`Orders.pick`). */
+  private picks: string | null = null;
   private homeRead: Home | null = null;
   /** Requests as Cloudflare counts them, since the last flush. */
   private requests = 0;
@@ -150,6 +159,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.maintenance = new Maintenance(this);
     this.notify = new Notify(this);
     this.startKeys = new StartKeys(this);
+    this.orders = new Orders(powerHost(this));
     this.joins = new Joins(this);
     this.adds = new Adds(this.db, this.devices, this.rate, {
       takes: () => ["own", "none"].includes(this.env.LUNAFOLD_MACHINE_PROVIDER),
@@ -165,7 +175,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     });
     this.routes = [
       ...miscRoutes(), ...authRoutes(), ...filesRoutes(), ...sessionRoutes(), ...pushRoutes(), ...startKeyRoutes(), ...valuesRoutes(),
-      ...joinRoutes(),
+      ...joinRoutes(), ...powerRoutes(this.orders, machineStatusOf),
     ];
     this.commitEnv = {
       engine: this.files,
@@ -308,6 +318,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   statusChanged(): void {
     this.statusDirty = true;
+  }
+
+  powerChanged(): void {
+    this.powerDirty = true;
   }
 
   waitUntil(p: Promise<unknown>): void {
@@ -972,6 +986,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       if (this.machine.state(at) !== before) this.statusChanged();
       this.lookAround(at);
     });
+    try {
+      this.orders.tick();
+    } catch (err) {
+      console.error("a stop or a start failed", err);
+    }
     this.sendDuePushes(at);
     try {
       this.run(() => this.adds.tick(at)); // apart from the sessions' own run, as the pushes are
@@ -1034,7 +1053,18 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     }
   }
 
+  /** After every entry: a stop goes on once no reply runs, and the sessions of a server follow its power (modes.md §8.1). */
+  private followPower(at: number): void {
+    const servers = ownServers(this);
+    for (const { deviceId } of servers) this.orders.idle(deviceId);
+    const picks = servers.map(({ deviceId }) => this.orders.pick(deviceId)).join();
+    if (servers.length === 0 || picks === this.picks) return;
+    this.run(() => this.sessions.evaluateAll(at));
+    this.picks = picks;
+  }
+
   private flush(at: number): void {
+    this.followPower(at);
     const lists = this.projects.takeChanged();
     if (lists.length > 0) {
       // stream.md §6 (D-386): each list whole, then the sessions whose project changed with it.
@@ -1048,9 +1078,16 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     }
     if (this.projects.takeAdded()) tellValuesChanged(this, (d) => d.kind === "laptop"); // values.md §4.3
     if (this.sessions.flush(at)) this.statusDirty = true;
+    // A step that no page shows is no news.
+    if (this.powerDirty && this.hub.hasViewers("status") && JSON.stringify(this.machine.view(at).power) !== this.powerShown) this.statusDirty = true;
+    this.powerDirty = false;
     if (this.statusDirty) {
       this.statusDirty = false;
-      if (this.hub.hasViewers("status")) this.hub.toViewers("status", { type: "status.changed", status: this.status(at) });
+      if (this.hub.hasViewers("status")) {
+        const status = this.status(at);
+        this.powerShown = JSON.stringify(status.machine.power);
+        this.hub.toViewers("status", { type: "status.changed", status });
+      }
     }
     const requests = this.requests + takeCalls();
     this.requests = 0;
@@ -1065,7 +1102,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
       this.resetCaches();
     }
     for (const ns of this.projects.takeWaiting()) this.waitUntil(this.readGitFiles(ns));
-    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.joins.nextDeadline(), this.adds.nextChangeAt(at)];
+    const deadlines = [this.sessions.nextDeadline(at), this.machine.nextDeadline(at), this.maintenance.nextDeadline(at, this.cleaning), this.notify.nextDeadline(), this.startKeys.nextDeadline(), this.orders.nextDeadline(), this.joins.nextDeadline(), this.adds.nextChangeAt(at)];
     const times = deadlines.filter((t): t is number => t !== null);
     if (times.length === 0) return;
     const next = Math.max(Math.min(...times), at + 100);

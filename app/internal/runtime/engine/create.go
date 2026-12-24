@@ -108,7 +108,7 @@ func (e *Engine) onCreate(_ context.Context, m *contract.SessionCreateMsg) (any,
 	if !e.takeNewer(m, "") {
 		return nil, e.endedLease(m.RequestID)
 	}
-	if l, _ := e.d.Leases.Lease(m.RequestID); !e.Awake() { // as in onGranted
+	if l, _ := e.d.Leases.Lease(m.RequestID); !e.takesSessions() { // as in onGranted
 		me := e.deviceID()
 		go e.releaseBare(l, contract.Continuation{Needed: false, Reason: contract.ContinuationSleep, TurnState: contract.TurnIdle, FromDeviceID: &me}, contract.ContinuationSleep, place{}, 0)
 		return nil, nil

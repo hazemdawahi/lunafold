@@ -3,9 +3,10 @@ import type { SessionSummary } from "../../contract.ts";
 import { relativeTime } from "../../lib/format.ts";
 import { machineOf, waitsFor, type Machine } from "../../state/machines.ts";
 import { movingTo, startingOn } from "../../state/moves.ts";
+import { isOff } from "../../state/powerState.ts";
 import { movesAtTurnEnd } from "../../state/sessions.ts";
 import { sessionChip } from "../../state/sessionWords.ts";
-import { askWords, machineChip, movingWords, plural, SESSION_CHIP, sinceWords } from "../../state/words.ts";
+import { askWords, awayWords as isAway, machineChip, movingWords, plural, SESSION_CHIP, sinceWords } from "../../state/words.ts";
 import { machineIcon } from "../shared/machineIcon.ts";
 
 // What Home says about a session, a machine and a request, in a few words each. A state is said only where it is not the
@@ -59,6 +60,7 @@ export function nowWords(s: SessionSummary, machines: readonly Machine[], now: n
       if (!machine) return say(SESSION_CHIP.waiting.text);
       // The row names the machine it is on: "it" is that one.
       if (machine.id !== machineOf(s, machines)?.id) return say(`Waits for ${machine.name}`);
+      if (machine.power && isOff(machine.power)) return say("Waits until you start it");
       return say(machine.state === "asleep" ? "Waits until it wakes" : machine.state === "online" ? SESSION_CHIP.waiting.text : "Waits until it is back");
     }
     case "idle":
@@ -71,6 +73,7 @@ export function nowWords(s: SessionSummary, machines: readonly Machine[], now: n
 /** What is to say about a machine beside its name: "3 sessions", "Asleep since 18:20"; null for one that is simply there. */
 export function machineNow(m: Machine, now: number, locale?: string): string | null {
   const { text } = machineChip(m);
+  if (m.power?.state === "not_stopped") return "Not stopped";
   if (m.state === "online") return m.sessions > 0 ? plural(m.sessions, "session") : null;
   if ((m.state === "asleep" || m.state === "offline") && m.since !== null) return `${text} ${sinceWords(m.since, now, locale)}`;
   return text;
@@ -114,7 +117,7 @@ function called(m: Machine | null, machines: readonly Machine[]): { name: string
 
 /** "Your laptop is asleep". */
 export function awayWords(m: Machine | null, machines: readonly Machine[]): string {
-  return `${called(m, machines).name} is ${m && m.state !== "asleep" ? "offline" : "asleep"}`;
+  return `${called(m, machines).name} ${m ? isAway(m.state) : "is asleep"}`;
 }
 
 /** "This session waits.": for one or more that wait for the same computer. */

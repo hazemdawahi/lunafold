@@ -3,6 +3,7 @@
 // output, state (--persist-to), cache and home all stay inside the run directory. The Worker is built from a copy of
 // its sources taken at start: wrangler dev reloads the Worker whenever a watched file changes, which would restart
 // the runtime (and drop the Durable Object's pending work) mid-run whenever someone edits router/.
+import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { storageParts } from "../../setup/src/lib/storage-config.ts";
@@ -27,6 +28,13 @@ export interface RouterOptions {
   hadOwnStorage?: boolean;
   /** Numbers of config.md §9 that this start has other values for, so that a scenario fills a hub with megabytes. */
   numbers?: Record<string, number>;
+  /**
+   * `http://127.0.0.1:<port>` of a stand-in for AWS (provider-tools.ts): every call of a start key goes there, and the
+   * Worker gets the secret that seals the keys. Without it the hub takes no start key.
+   */
+  cloudUrl?: string;
+  /** The hub of an earlier release (`releaseSource`), in the place of this checkout's. */
+  source?: string;
   startTimeoutMs?: number;
 }
 
@@ -98,18 +106,18 @@ export function setNumbers(routerRoot: string, numbers: Record<string, number>):
  * providers/src) and their tsconfig.json files into `<dir>/src`, keeping the repository layout, plus the built web page
  * (or an empty assets directory). Returns the copied router root and assets directory.
  */
-export function snapshotRouter(dir: string): { routerRoot: string; assetsDir: string } {
+export function snapshotRouter(dir: string, source?: string): { routerRoot: string; assetsDir: string } {
   const snap = join(dir, "src");
   rmSync(snap, { recursive: true, force: true });
   // LUNAFOLD_E2E_ROUTER_SRC: a root laid out like the repository, from which all of these are copied instead (a chaos
   // check breaks a router mechanism in a scratch copy to see its scenario fail).
-  const from = process.env.LUNAFOLD_E2E_ROUTER_SRC ?? REPO_ROOT;
+  const from = source ?? process.env.LUNAFOLD_E2E_ROUTER_SRC ?? REPO_ROOT;
   for (const pkg of ["router", "contracts/ts", "providers"]) {
     cpSync(join(from, pkg, "src"), join(snap, pkg, "src"), { recursive: true });
     cpSync(join(from, pkg, "tsconfig.json"), join(snap, pkg, "tsconfig.json"));
   }
   // The agents' profiles, which contracts/ts/src/agent-profiles.ts imports.
-  cpSync(join(from, "contracts/agent-profiles"), join(snap, "contracts/agent-profiles"), { recursive: true });
+  if (existsSync(join(from, "contracts/agent-profiles"))) cpSync(join(from, "contracts/agent-profiles"), join(snap, "contracts/agent-profiles"), { recursive: true });
   const routerRoot = join(snap, "router");
   symlinkSync(join(ROUTER_DIR, "node_modules"), join(routerRoot, "node_modules"), "dir");
   const assetsDir = join(dir, "assets");
@@ -119,21 +127,44 @@ export function snapshotRouter(dir: string): { routerRoot: string; assetsDir: st
   return { routerRoot, assetsDir };
 }
 
+/**
+ * An entry of its own for the Worker, in the run's folder: it puts the stand-in in the place of the fetch that start keys
+ * are used with (`setCloudFetch`), then it is the Worker as always. So the Worker itself has no switch that could send a
+ * key somewhere else.
+ */
+export function cloudEntry(cloudUrl: string): string {
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(cloudUrl)) throw new Error(`the stand-in for AWS has to be on 127.0.0.1, not at ${cloudUrl}`);
+  return `import { setCloudFetch } from "./control/startkey/cloud.ts";
+setCloudFetch(async (url, init) => {
+  const r = new Request(url, init);
+  const body = JSON.stringify({ method: r.method, url: r.url, headers: [...r.headers], body: await r.text() });
+  return fetch("${cloudUrl}/", { method: "POST", body, signal: init?.signal, redirect: "manual" });
+});
+export * from "./index.ts";
+export { default } from "./index.ts";
+`;
+}
+
 export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
   const url = `https://${o.host}:${o.port}`;
   const origin = o.vars.LUNAFOLD_ORIGIN ?? url;
   mkdirSync(o.dir, { recursive: true, mode: 0o700 });
-  const { routerRoot, assetsDir } = snapshotRouter(o.dir);
+  const { routerRoot, assetsDir } = snapshotRouter(o.dir, o.source);
   setNumbers(routerRoot, o.numbers ?? {});
   const configPath = join(o.dir, "wrangler.json");
   // Local secrets for wrangler dev; the values are hashes, but they are Worker secrets, so they stay out of argv.
   const secrets: Record<string, string> = { LUNAFOLD_BOOTSTRAP_SHA256: o.bootstrapSha256 };
+  const entry = join(routerRoot, "src", "e2e-entry.ts");
+  if (o.cloudUrl !== undefined) {
+    writeFileSync(entry, cloudEntry(o.cloudUrl));
+    secrets.LUNAFOLD_START_KEY_SECRET = randomBytes(32).toString("base64url");
+  }
   const writeSetUp = (): void => {
     writeFileSync(join(o.dir, ".dev.vars"), Object.entries(secrets).map(([k, v]) => `${k}=${v}\n`).join(""), { mode: 0o600 });
     // After the secrets: a change of this file makes wrangler dev start the Worker anew, one of the secrets does not.
     // wrangler dev gives the Worker only the secrets that the config names; Cloudflare gives it all that it has.
     const config = { ...deriveWranglerConfig(origin, o.host, o.vars, routerRoot, assetsDir, o.hadOwnStorage), secrets: { required: Object.keys(secrets) } };
-    writeFileSync(configPath, JSON.stringify(config, null, 2));
+    writeFileSync(configPath, JSON.stringify({ ...config, ...(o.cloudUrl !== undefined && { main: entry }) }, null, 2));
   };
   writeSetUp();
   const wranglerLogs = join(o.dir, "wrangler-logs");
@@ -146,6 +177,9 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
     TMPDIR: process.env.TMPDIR ?? "/tmp",
     WRANGLER_SEND_METRICS: "false",
     WRANGLER_LOG_PATH: wranglerLogs,
+    // On by default, wrangler writes every span and log line to a database of its own. On a busy disk that falls behind
+    // ("error exporting spans to the OTLP collector" in router.log), and every request waits for it, up to a minute.
+    X_LOCAL_OBSERVABILITY: "false",
     CLOUDFLARE_CF_FETCH_ENABLED: "false",
     MINIFLARE_CACHE_DIR: join(o.dir, "cache"),
     NO_COLOR: "1",

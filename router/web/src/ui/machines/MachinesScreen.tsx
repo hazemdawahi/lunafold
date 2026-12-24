@@ -24,9 +24,12 @@ import { CONNECT_HREF, connectWords, offersLine, useConnects } from "./connects.
 import { storedWords } from "./hub.ts";
 import { limitsWords } from "./limits.ts";
 import { LimitsSheet } from "./LimitsSheet.tsx";
-import { addNow, addOf, countedByMachine, nowOf, workByMachine, type Now } from "./now.ts";
+import { addNow, addOf, countedByMachine, nowOf, powerNow, workByMachine, type Now } from "./now.ts";
 import { NowLine } from "./NowLine.tsx";
-import { startServer, stopServer } from "./power.ts";
+import { PowerChange } from "./PowerChange.tsx";
+import { startServer, stopServer, usePower } from "./power.ts";
+import { useQuestions } from "./questions.ts";
+import { StopSheet } from "./StopSheet.tsx";
 import { SLOW, useMachinesThere } from "./waiting.tsx";
 
 // Machines: every computer and every server in one list, each with what it does now. Below them the hub, which keeps
@@ -38,18 +41,24 @@ const NOTHING: readonly SessionSummary[] = [];
 const THE_SERVER = "server";
 
 /** A new server that is not there yet, in the shape of the others' rows. */
-const comingServer = (a: ServerAdd): Machine => ({ id: a.addId, kind: "server", name: a.name ?? "", fact: null, state: "offline", since: null, startsNew: false, can: { start: false, stop: false }, sessions: 0, device: null, server: null });
+const comingServer = (a: ServerAdd): Machine => ({ id: a.addId, kind: "server", name: a.name ?? "", fact: null, state: "offline", since: null, startsNew: false, can: { start: false, stop: false }, sessions: 0, device: null, server: null, power: null });
 
 /**
- * `work` is the part of what its line counts that a stop would cut. `opens` is where the row leads: its own page, the
- * sheet for a server that asks or whose add stopped, and nowhere for one that only gets ready.
+ * `line` is what it does, as far as its power has nothing else to say. `work` is the part of what its line counts that a
+ * stop would cut. `opens` is where the row leads: its own page, the sheet for a server that asks or whose add stopped, and
+ * nowhere for one that only gets ready.
  */
-function MachineItem({ m, does, part, opens, work, warnings }: { m: Machine; does: Now; part: string; opens: string | undefined; work: readonly SessionSummary[]; warnings: readonly PlacedWarning[] }) {
+function MachineItem({ m, line, part, opens, work, warnings, now }: { m: Machine; line: Now; part: string; opens: string | undefined; work: readonly SessionSummary[]; warnings: readonly PlacedWarning[]; now: number }) {
   // The copy of last time is not the hub's word: what a tap would do may be long done.
   const stale = useStore(app, (s) => s.stale);
   const name = escapeRemote(m.name);
+  const control = usePower(m, now);
+  const does = powerNow(line, m, control?.card.line);
+  // In a row only Stop and Start: what else there is to tap while it goes on or off is on its page.
+  const main = control?.card.button;
+  const own = main && (main.words === "Stop" || main.words === "Start") ? main : null;
   // The second of two quick taps on Start is not one on Stop.
-  const settled = useSettled(m.can.start ? "start" : "stop", true);
+  const settled = useSettled(own?.action ?? (m.can.start ? "start" : "stop"), true);
   const waits = settled ? "" : "pointer-events-none";
   return (
     <RackRow
@@ -63,11 +72,23 @@ function MachineItem({ m, does, part, opens, work, warnings }: { m: Machine; doe
       heading
       dim={does.away}
       fact={m.fact ? <RemoteText text={m.fact} /> : null}
-      line={<NowLine now={does} />}
+      line={
+        <>
+          <NowLine now={does} />
+          <PowerChange m={m} />
+          {control?.sheet ? <StopSheet sheet={control.sheet} onYes={control.press} onClose={control.close} /> : null}
+        </>
+      }
       below={warnings.length > 0 ? <Notices warnings={warnings} first /> : null}
       href={opens}
       action={
-        m.can.stop ? (
+        control ? (
+          own ? (
+            <WordButton tone={own.action === "start" ? "main" : "quiet"} label={`${own.words} ${name}`} disabled={stale || control.busy} className={waits} onClick={() => settled && control.press(own)}>
+              {own.words}
+            </WordButton>
+          ) : null
+        ) : m.can.stop ? (
           <WordButton label={`Stop ${name}`} disabled={stale} className={waits} onClick={() => settled && void stopServer(m, work)}>
             Stop
           </WordButton>
@@ -106,13 +127,14 @@ function Machines({ status, onLimits }: { status: DeploymentStatus; onLimits: ()
       return {
         m,
         part: m === own ? THE_SERVER : m.id,
-        does: add ? addNow(add) : nowOf(m, counted.get(m.id) ?? NOTHING, now),
+        line: add ? addNow(add) : nowOf(m, counted.get(m.id) ?? NOTHING, now),
         opens: href(["machines", m.id]),
         work: work.get(m.id) ?? NOTHING,
         warnings: warnings.filter((w) => w.place.at === "machine" && w.place.id === m.id && w.place.group === "line"),
+        now,
       };
     }),
-    ...coming.map((a) => ({ m: comingServer(a), part: a === placed ? THE_SERVER : a.addId, does: addNow(a), opens: getsReady(a) ? undefined : CONNECT_HREF, work: NOTHING, warnings: [] })),
+    ...coming.map((a) => ({ m: comingServer(a), part: a === placed ? THE_SERVER : a.addId, line: addNow(a), opens: getsReady(a) ? undefined : CONNECT_HREF, work: NOTHING, warnings: [], now })),
   ];
   return (
     <>
@@ -180,6 +202,7 @@ export function MachinesScreen() {
   const { query } = useRoute();
   const [limits, setLimits] = useState(false);
   useEffect(askStored, []);
+  useQuestions();
   // A sheet that an address asked for goes with it: the way back does not open it again.
   const leave = () => {
     setLimits(false);

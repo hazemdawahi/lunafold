@@ -143,6 +143,14 @@ func (b *backend) Doctor(ctx context.Context) ([]contract.DoctorCheck, error) {
 	return b.d.doctor(ctx), nil
 }
 
+func (b *backend) Whose(ctx context.Context, id string) (control.Whose, error) {
+	return b.d.servers.whose(ctx, id)
+}
+
+func (b *backend) SayMine(ctx context.Context, id string, saw control.Whose) error {
+	return b.d.servers.confirm(ctx, id, saw)
+}
+
 func (b *backend) Shutdown() { b.d.Shutdown() }
 
 // testHooks simulate sleep, wake and network loss on a running daemon (LUNAFOLD_TEST_HOOKS=1).

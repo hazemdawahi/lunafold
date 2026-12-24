@@ -2,6 +2,7 @@
 // the real flows (auth.md §2–§7): bootstrap, setup code, passkey registration, sign-in, step-up, app passwords.
 import { createHash, randomBytes } from "node:crypto";
 import type { JoinDoorResponse, JoinRequest } from "../../contracts/ts/src/join.ts";
+import type { MachinePower, PowerStopRequest } from "../../contracts/ts/src/power.ts";
 import type { ValuesProject, ValuesView, ValuesYes } from "../../contracts/ts/src/values.ts";
 import { HttpError, idempotencyKey, requestJson, type JsonResponse } from "./http.ts";
 import { SoftAuthenticator, type CreationOptionsJSON, type RequestOptionsJSON } from "./webauthn.ts";
@@ -125,6 +126,9 @@ export interface MachineStatus {
   state: string;
   deviceId: string | null;
   lastError: { code: string; message: string } | null;
+  alwaysOn?: boolean;
+  /** Stop and Start of a server of the owner's own (power.md §14). */
+  power?: MachinePower;
 }
 
 /** A bootstrap token (auth.md §1: `lfb_` + 43 base64url characters) and the SHA-256 the Worker secret holds. */
@@ -312,6 +316,22 @@ export class Phone {
 
   async machineAction(action: "start" | "stop", body: Record<string, unknown> = {}, accept?: number[]): Promise<JsonResponse<MachineStatus>> {
     return this.web<MachineStatus>("POST", `/v1/machine/${action}`, body, accept);
+  }
+
+  /** Stop on a server's card (power.md §14): the replies end first, everything is saved, then it goes off. */
+  async stopServer(deviceId: string, body: PowerStopRequest = {}, accept?: number[]): Promise<JsonResponse<MachineStatus>> {
+    return this.web<MachineStatus>("POST", `/v1/machines/${deviceId}/stop`, body, accept);
+  }
+
+  /** Start on the card. It costs money, so it needs an unlock (`stepUp`) unless it only takes a stop back. */
+  async startServer(deviceId: string, accept?: number[]): Promise<JsonResponse<MachineStatus>> {
+    return this.web<MachineStatus>("POST", `/v1/machines/${deviceId}/start`, {}, accept);
+  }
+
+  /** The one tap for a start key (power.md §8.6): a computer that is on makes it. */
+  async offerKey(deviceId: string): Promise<void> {
+    await this.stepUp();
+    await this.web("POST", `/v1/machines/${deviceId}/start-key`, {}, [202]);
   }
 
   /**

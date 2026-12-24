@@ -384,6 +384,8 @@ export interface LunafoldCli {
   agentLogin(bin: string, host: string, ifNeeded: boolean): Promise<boolean>;
   /** `lunafold values trust --ssh <host>` (values.md §3.3): this computer reads the server's key itself. true when it did. */
   valuesTrust(bin: string, host: string): Promise<boolean>;
+  /** `lunafold at-home <ip/prefix> <gateway mac>`: this computer is on that server's own network for sure (lib/at-home.ts). */
+  atHome(bin: string, ip: string, gateway: string): Promise<boolean>;
 }
 
 /** `lunafold first-look` (architecture.md §4.2): what this computer knows. It writes nothing. null: no answer, or one that setup cannot read. */
@@ -429,6 +431,8 @@ export interface Ssh {
    * the owner answers host-key and password prompts on the terminal.
    */
   runScript(host: string, script: string): Promise<ExecResult>;
+  /** The same for a script that only looks: what it printed, "" when ssh would have to ask something or it did not work. */
+  look(host: string, script: string): Promise<string>;
 }
 export interface Gh {
   available(): Promise<boolean>;

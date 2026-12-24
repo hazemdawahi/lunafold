@@ -1,11 +1,14 @@
 import type { SessionSummary } from "../contract.ts";
 import { isApiError } from "../api/errors.ts";
+import { withStepUp } from "../auth/stepUp.ts";
 import { sessionsApi } from "../api/routes.ts";
 import { app, toast, whenSignedOut } from "./app.ts";
 import { machineOf, type Machine } from "./machines.ts";
 import { optimistic, patchSession } from "./optimistic.ts";
+import { isOff } from "./powerState.ts";
 import { applySessionsChanged, movesAtTurnEnd, pauseNeedsOwner } from "./sessions.ts";
 import { awayWords, pausedWords } from "./words.ts";
+import { escapeRemote } from "../render/remoteText.tsx";
 
 // Moving a session to a machine the owner picks (modes.md §4.1, D-450): what the machine list offers, and the one place
 // that knows the hub's route for it. A session has one place, and nothing but his pick moves it: a machine that goes
@@ -30,13 +33,20 @@ const busy = (s: SessionSummary) => s.state === "running" || s.state === "awaiti
  * Whether a machine can take a session the owner gives it: it is there, or it is the server, which starts for it. One
  * that has never connected has no name the hub knows it by, and a second server runs no session (D-403).
  */
-export function canTake(m: Pick<Machine, "kind" | "state" | "can" | "device" | "server">): boolean {
+export function canTake(m: Pick<Machine, "kind" | "state" | "can" | "device" | "server"> & Partial<Pick<Machine, "power">>): boolean {
   if (m.device === null || (m.kind === "server" && m.server === null)) return false;
-  return m.state === "online" || m.state === "starting" || (m.state === "off" && m.can.start);
+  // Of a server of the owner's own the pick is his Start; one on its way takes the session where that way ends with it on
+  // (modes.md §8.1).
+  if (m.state === "starting") return m.power?.next !== "stop";
+  if (m.state === "stopping") return m.power?.next === "start";
+  return m.state === "online" || (m.state === "off" && m.can.start) || startsFor(m);
 }
 
+/** Whether a pick of this machine starts a server of the owner's own, which costs money and needs his unlock (modes.md §8.1). */
+export const startsFor = (m: Pick<Machine, "can"> & Partial<Pick<Machine, "power">>): boolean => !!m.power && isOff(m.power) && m.can.start;
+
 function whyNot(m: Machine): string {
-  if (m.state === "stopping") return "It is stopping.";
+  if (m.power?.state === "starting") return "It goes off again.";
   if (m.state !== "online" && m.state !== "starting") return `It ${awayWords(m.state)}.`;
   return m.device ? "It runs no sessions." : "It has not connected yet.";
 }
@@ -104,11 +114,11 @@ export function chosenMachine(s: SessionSummary, machines: readonly Machine[]): 
   return movingTo(s, machines) ?? machineOf(s, machines);
 }
 
-/** The server that is off and starts with the next message of a session that rests on it; null for any other session. */
+/** The server that is off and starts with the next message of a session that rests on it; null for any other session, and for a server that only the owner starts (state/powerState.ts). */
 export function startsWith(s: SessionSummary, machines: readonly Machine[]): Machine | null {
   if (s.state !== "idle" || s.attached !== null) return null;
   const at = machineOf(s, machines);
-  return at?.kind === "server" && at.state === "off" && at.can.start ? at : null;
+  return at?.kind === "server" && !at.power && at.state === "off" && at.can.start ? at : null;
 }
 
 /** The machine that would take a waiting session now ("Continue on build-box"); null when the hub names none. */
@@ -125,8 +135,11 @@ function refused(e: unknown, s: SessionSummary, to: Machine): unknown {
   return new Error(pauseNeedsOwner(reason) ? pausedWords(reason, to, s.agent).line : `${to.name} cannot take the session now.`);
 }
 
-/** Moves a session at once on the page, and puts it back when the hub refuses. It never cuts a reply unless the owner chose `now`. */
-export function moveTo(s: SessionSummary, to: Machine, when: MoveWhen): Promise<boolean> {
+/**
+ * Moves a session at once on the page, and puts it back when the hub refuses. It never cuts a reply unless the owner chose
+ * `now`. `confirm` is his unlock right after the tap, for a server that this starts.
+ */
+export function moveTo(s: SessionSummary, to: Machine, when: MoveWhen, confirm?: () => Promise<void>): Promise<boolean> {
   const { sessionId } = s;
   // It is there: the move that waited for the reply's end is taken back, and nothing is cut.
   const stays = movesAtTurnEnd(s) && to.id === s.runnerDeviceId;
@@ -140,7 +153,8 @@ export function moveTo(s: SessionSummary, to: Machine, when: MoveWhen): Promise<
     },
     async () => {
       try {
-        const res = await sessionsApi.runOn(sessionId, to.id, !stays && when === "now" && busy(s) ? "now" : "turn_end");
+        const run = () => sessionsApi.runOn(sessionId, to.id, !stays && when === "now" && busy(s) ? "now" : "turn_end");
+        const res = await withStepUp(run, { reason: `Start ${escapeRemote(to.name)}`, confirm, precheck: startsFor(to) });
         if ("session" in res) {
           // One that rests is there with the answer: its next prompt starts it, and nothing is on its way.
           if (res.session.state !== "handoff") picked.delete(sessionId);

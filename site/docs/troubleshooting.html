@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=af6921576b" defer></script>
+  <script src="/docs/docs.js?v=19396dbae3" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -114,6 +114,7 @@ Open a new terminal, or use <code>~/.lunafold/bin/lunafold</code>.</p>
 <tbody>
 <tr><td>&quot;MacBook Air is asleep. This session waits.&quot;</td><td>Wake it: the session goes on by itself. Or tap <strong>Continue on</strong> your server</td></tr>
 <tr><td>&quot;gpu-box is offline.&quot;</td><td>Check your server, as below</td></tr>
+<tr><td>&quot;gpu-box is off. This session waits.&quot;</td><td>Tap <strong>Start</strong> on the server&#39;s page, or write a message and tap <strong>Start and send</strong></td></tr>
 <tr><td>&quot;Claude is not signed in on gpu-box.&quot; or &quot;Claude&#39;s sign-in on gpu-box was refused.&quot;</td><td>For a server, run <code class="docs-wrap">lunafold agent login claude <span>--on</span> user@host</code> on your computer. On a computer, run <code>claude</code> there</td></tr>
 <tr><td>&quot;Anthropic refused the API key on gpu-box.&quot;</td><td>Run <code class="docs-wrap">lunafold agent auth set <span>--ssh</span> user@host <span>--now</span></code> on your computer, and paste a new key</td></tr>
 <tr><td>&quot;Today&#39;s limit on servers is used up.&quot;</td><td>Wait until midnight UTC, or raise <strong>API spend</strong> on <strong>Machines</strong>, under <strong>Daily limits</strong></td></tr>
@@ -138,8 +139,7 @@ docker exec lunafold-machine lunafold runner health
 deletes its files.</li>
 <li><code>deletes held</code>: a big delete waits for your OK in the web app.</li>
 <li><code>idle</code>, but nothing moves: run <code>lunafold sync resume</code>, then <code>lunafold sync flush</code>.</li>
-<li>On a company network, restart Lunafold: run <code>lunafold daemon stop</code>, then <code>lunafold daemon start</code>. Some of these
-networks inspect connections, and that can stop the sync.</li>
+<li>On a company network that inspects connections, run <code>lunafold daemon stop</code>, then <code>lunafold daemon start</code>.</li>
 </ul>
 <h2 id="you-cant-sign-in">You can&#39;t sign in <a class="docs-anchor" href="#you-cant-sign-in" aria-label="Link to this heading">#</a></h2>
 <p>On a phone that&#39;s signed in, choose <strong>Get a setup link</strong> in the web app&#39;s settings, and open the link on the other

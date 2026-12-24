@@ -22,7 +22,7 @@ export interface Now {
 }
 
 /** As a session's row says "Needs you" on Home and on the machine's page: one that asks, and one that stopped. */
-const waitsForOwner = (s: SessionSummary) => s.state === "error" || sessionChip(s) === SESSION_CHIP.needsYou;
+export const waitsForOwner = (s: SessionSummary) => s.state === "error" || sessionChip(s) === SESSION_CHIP.needsYou;
 /** What a machine's line counts: what works there, and what stopped there and waits for the owner. */
 const counts = (s: SessionSummary) => !s.archived && (works(s) || waitsForOwner(s));
 
@@ -62,6 +62,16 @@ export const addNow = (a: ServerAdd): Now => ADD_NOW[a.state] ?? ADD_NOW.waiting
 /** The add of a server that the hub has let in and not heard from yet: it gets ready, or stopped on its way. */
 export const addOf = (m: Machine, adds: readonly ServerAdd[]): ServerAdd | undefined =>
   m.device !== null && m.since === null ? adds.find((a) => a.deviceId === m.device!.deviceId && (getsReady(a) || stoppedOnItsWay(a))) : undefined;
+
+/**
+ * The same for a server of the owner's own: while its power is not simply on, `line` of its card (state/serverPower.ts)
+ * says more than the work there does.
+ */
+export function powerNow(does: Now, m: Machine, line: string | undefined): Now {
+  const state = m.power?.state;
+  if (line === undefined || state === undefined || state === "on") return does;
+  return { ...does, text: line, needs: null, making: state === "starting", failed: state === "not_started" || state === "not_stopped" };
+}
 
 /** `counted` is what its line counts (countedByMachine). `locale` is for the tests; the page uses the browser's. */
 export function nowOf(m: Machine, counted: readonly SessionSummary[], now: number, locale?: string): Now {

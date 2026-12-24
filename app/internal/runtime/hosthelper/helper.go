@@ -1,5 +1,5 @@
 // Package hosthelper is the helper on an own machine's host (power.md §6): the three files the installer writes there,
-// and how the runner asks it from its container. Only package hoststop asks it, and nothing uses that yet.
+// and how the runner asks it from its container. Only package hoststop asks it.
 package hosthelper
 
 import (

@@ -10,11 +10,14 @@ import {
   type Hardware,
   type HardwareGpu,
   type JsonObject,
+  type PowerAdopted,
+  type PowerReport,
   type SyncWaiting,
   type Warning,
   type WarningCode,
 } from "../../../contracts/ts/src/index.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
+import { takePower, takePowers } from "./power/checks.ts";
 
 export interface Report {
   hardware?: Hardware;
@@ -23,6 +26,9 @@ export interface Report {
   warnings?: Warning[];
   /** What waits there for room or for the next day, all namespaces together; absent for nothing (stream.md §7.6). */
   waiting?: SyncWaiting;
+  /** Of a server: its plan and what its host allows; of a laptop: the servers that it has adopted (power.md §10.1). */
+  power?: PowerReport;
+  powers?: PowerAdopted[];
 }
 
 /** For each field its check: the value to keep, or undefined for a wrong one. A new field is one line in its table. */
@@ -112,17 +118,20 @@ function waiting(sync: unknown): SyncWaiting | undefined {
   return all;
 }
 
-const REPORT: Checks<Omit<Report, "waiting">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings };
+const REPORT: Checks<Omit<Report, "waiting">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings, power: takePower, powers: takePowers };
 
 /**
- * What is right in a `device.status`. A wrong field is left out and costs no other one. The hardware of the `last` report
- * stays while this one names none: a device that has just started has not read it yet.
+ * What is right in a `device.status`. A wrong field is left out and costs no other one. The hardware and the power of the
+ * `last` report stay while this one names none: a device that has just started has not read them yet.
  */
 export function takeReport(status: Record<string, unknown>, last?: Report | null): Report {
   const report: Report = take(status, REPORT);
   const waits = waiting(status["sync"]);
   if (waits !== undefined) report.waiting = waits;
   if (last?.hardware !== undefined) report.hardware ??= last.hardware;
+  // A wrong one replaces it all the same: the server says something else now.
+  if (status["power"] === undefined && last?.power !== undefined) report.power = last.power;
+  if (status["powers"] === undefined && last?.powers !== undefined) report.powers = last.powers;
   return report;
 }
 

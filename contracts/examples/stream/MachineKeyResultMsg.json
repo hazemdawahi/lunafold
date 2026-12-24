@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "machine.key_result",
+  "id": "d-000208",
+  "ts": 1797431425000,
+  "result": {
+    "orderId": "pwr_01m3f0e8y8fyaaajtar921sh9e",
+    "machineId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+    "action": "make",
+    "class": "ok",
+    "message": ""
+  }
+}

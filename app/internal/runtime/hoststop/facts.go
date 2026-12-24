@@ -14,7 +14,7 @@ import (
 // looked at again now. It takes up to three times hostFactsTimeoutMs, so it runs beside the start. On another server than
 // the one of the installation, and without an installation that wrote it down, there is no plan and nothing is allowed.
 func Facts(ctx context.Context, machineID string, env func(string) string) contract.PowerReport {
-	return facts(ctx, machineID, env, hostfacts.Options{})
+	return facts(ctx, machineID, env, places())
 }
 
 func facts(ctx context.Context, machineID string, env func(string) string, places hostfacts.Options) contract.PowerReport {
@@ -33,8 +33,12 @@ func facts(ctx context.Context, machineID string, env func(string) string, place
 		r.NoPlan = no
 		return r
 	}
-	r.Plan, r.PlanHash = &plan, plan.Hash()
 	rule := env("LUNAFOLD_HOST_POWEROFF")
+	if f.Provider == contract.HostHome && rule == "no" && f.PowerOffInside(true) != "no" {
+		r.NoPlan = contract.NoPlanNotSeen // no laptop of the owner's saw it on its own network (power.md §1.3)
+		return r
+	}
+	r.Plan, r.PlanHash = &plan, plan.Hash()
 	r.Off = rule != "no" && rule == f.PowerOffInside(strings.HasPrefix(rule, "wakes:"))
 	return r
 }

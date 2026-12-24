@@ -44,6 +44,13 @@ const (
 	TypeGuardResolved              = "guard.resolved"
 	TypeLockChanged                = "lock.changed"
 	TypeValuesChanged              = "values.changed"
+	TypeMachinePlans               = "machine.plans"
+	TypeMachinePower               = "machine.power"
+	TypeMachinePowerResult         = "machine.power_result"
+	TypeMachineKey                 = "machine.key"
+	TypeMachineKeyResult           = "machine.key_result"
+	TypeDevicePoweroff             = "device.poweroff"
+	TypeDevicePoweroffState        = "device.poweroff_state"
 	TypeSubscribe                  = "subscribe"
 	TypeUnsubscribe                = "unsubscribe"
 	TypeSessionSubscribe           = "session.subscribe"
@@ -149,6 +156,13 @@ var channelMessages = map[Channel]map[string]func() Message{
 		TypeGuardResolved:              func() Message { return new(GuardResolvedMsg) },
 		TypeLockChanged:                func() Message { return new(LockChangedMsg) },
 		TypeValuesChanged:              func() Message { return new(ValuesChangedMsg) },
+		TypeMachinePlans:               func() Message { return new(MachinePlansMsg) },
+		TypeMachinePower:               func() Message { return new(MachinePowerMsg) },
+		TypeMachinePowerResult:         func() Message { return new(MachinePowerResultMsg) },
+		TypeMachineKey:                 func() Message { return new(MachineKeyMsg) },
+		TypeMachineKeyResult:           func() Message { return new(MachineKeyResultMsg) },
+		TypeDevicePoweroff:             func() Message { return new(DevicePoweroffMsg) },
+		TypeDevicePoweroffState:        func() Message { return new(DevicePoweroffStateMsg) },
 	},
 	ViewerChannel: {
 		TypeHello:              func() Message { return new(ViewerHelloMsg) },
@@ -568,6 +582,51 @@ type ValuesChangedMsg struct {
 	Header
 }
 
+// The messages of a stop and a start (power.md §10), only from and to a device with CapabilityPower.
+
+// MachinePlansMsg tells a laptop all servers with a plan. Removed are machines among its Powers that the owner removed.
+type MachinePlansMsg struct {
+	Header
+	Servers []PowerServer `json:"servers"`
+	Removed []string      `json:"removed,omitempty"`
+}
+
+// MachinePowerMsg asks a laptop to read, start or stop one server.
+type MachinePowerMsg struct {
+	Envelope
+	Order PowerOrder `json:"order"`
+}
+
+// MachinePowerResultMsg is the end of a MachinePowerMsg.
+type MachinePowerResultMsg struct {
+	Envelope
+	Result PowerOrderResult `json:"result"`
+}
+
+// MachineKeyMsg asks a laptop to make or remove a server's start key.
+type MachineKeyMsg struct {
+	Envelope
+	Order KeyOrder `json:"order"`
+}
+
+// MachineKeyResultMsg is the end of a MachineKeyMsg.
+type MachineKeyResultMsg struct {
+	Envelope
+	Result KeyOrderResult `json:"result"`
+}
+
+// DevicePoweroffMsg asks a server for one step of its own stop.
+type DevicePoweroffMsg struct {
+	Envelope
+	Order OffOrder `json:"order"`
+}
+
+// DevicePoweroffStateMsg says how far that step is.
+type DevicePoweroffStateMsg struct {
+	Envelope
+	State OffState `json:"state"`
+}
+
 // ViewerHelloMsg opens a viewer connection.
 type ViewerHelloMsg struct {
 	Envelope
@@ -724,6 +783,13 @@ func (*DeviceDrainMsg) MsgType() string                { return TypeDeviceDrain 
 func (*GuardResolvedMsg) MsgType() string              { return TypeGuardResolved }
 func (*LockChangedMsg) MsgType() string                { return TypeLockChanged }
 func (*ValuesChangedMsg) MsgType() string              { return TypeValuesChanged }
+func (*MachinePlansMsg) MsgType() string               { return TypeMachinePlans }
+func (*MachinePowerMsg) MsgType() string               { return TypeMachinePower }
+func (*MachinePowerResultMsg) MsgType() string         { return TypeMachinePowerResult }
+func (*MachineKeyMsg) MsgType() string                 { return TypeMachineKey }
+func (*MachineKeyResultMsg) MsgType() string           { return TypeMachineKeyResult }
+func (*DevicePoweroffMsg) MsgType() string             { return TypeDevicePoweroff }
+func (*DevicePoweroffStateMsg) MsgType() string        { return TypeDevicePoweroffState }
 func (*ViewerHelloMsg) MsgType() string                { return TypeHello }
 func (*ViewerWelcomeMsg) MsgType() string              { return TypeWelcome }
 func (*SubscribeMsg) MsgType() string                  { return TypeSubscribe }

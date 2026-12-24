@@ -4,6 +4,7 @@ import type { Scene } from "./mock/home.ts";
 import { TEST_CREDENTIAL_ID, TEST_USER_HANDLE } from "./mock/ids.ts";
 import type { Moment } from "./mock/picture.ts";
 import type { PushState } from "./mock/push.ts";
+import type { MachinePower } from "../src/contract.ts";
 
 // Shared fixtures: a mock-router client, a signed-in page and a WebAuthn authenticator.
 // Chromium gets a real virtual authenticator (CDP WebAuthn domain); WebKit has none that Playwright can drive, so it gets a
@@ -37,6 +38,8 @@ export interface MockClient {
   server(does: "none" | "asks" | "ssh" | "in" | "stopped" | "ended" | "hello", more?: Record<string, unknown>): Promise<void>;
   /** What the hub says of its storage from now on, null for an older hub that says nothing, with settings that go with it; tells the open pages. */
   storage(storage: Record<string, unknown> | null, settings?: Record<string, unknown>): Promise<void>;
+  /** The server is one that the owner stops and starts (mock/power.ts), and goes on to this step; `null` for an older hub. */
+  power(patch: Partial<MachinePower> | null): Promise<void>;
   /** Changes what the router knows about notifications (mock/push.ts), and says what it knows now. */
   push(patch?: Partial<PushState>): Promise<PushState>;
   /** Adds the demo session and its document (mock/demo.ts, ids `S_DEMO` and `DEMO_DOC`). */
@@ -124,6 +127,7 @@ function mockClient(request: APIRequestContext, baseURL: string): MockClient {
     joinStep: (step, requestId, number) => post(`join-${step}`, { requestId, number }) as ReturnType<MockClient["joinStep"]>,
     server: async (does, more = {}) => void (await post("server", { does, ...more })),
     storage: async (storage, settings = {}) => void (await post("storage", { storage, settings })),
+    power: async (power) => void (await post("power", { power })),
     push: (patch = {}) => post("push", patch) as Promise<PushState>,
     demo: async () => void (await post("demo")),
     forgetSession: async (sessionId) => void (await post("forget-session", { sessionId })),

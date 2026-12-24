@@ -1,4 +1,5 @@
 import type { AgentAuthStatus, Device, SessionDetail } from "../../src/contract.ts";
+import { powerAway } from "./power.ts";
 import type { State } from "./state.ts";
 import { configOptions, MODELS } from "./story.ts";
 
@@ -35,6 +36,7 @@ export interface Refusal {
 function serverAway(st: State): string | null {
   const { machine } = st.status;
   if (machine.provider === "none" || machine.state === "not_configured" || machine.deviceId === null) return "machine_not_configured";
+  if (powerAway(st)) return "machine_offline";
   return machine.state === "failed" ? "machine_start_failed" : machine.state === "offline" ? "machine_offline" : null;
 }
 

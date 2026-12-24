@@ -265,6 +265,8 @@ const (
 	// CapabilityOwnerYes: the device checks the owner's yes itself (auth.md §4.5); the router gives a mode of OwnerYesModes
 	// to no other (D-379).
 	CapabilityOwnerYes Capability = "owner_yes"
+	// CapabilityPower: the device knows the messages of a stop and a start (power.md §10); the router sends them to no other.
+	CapabilityPower Capability = "power"
 )
 
 // SetupState is hello.setup of a machine: running until the runner's start-up set-up (machine.md §1.5 step 2) has
@@ -560,6 +562,10 @@ type DeviceRuntimeStatus struct {
 	Jobs          []JobRef          `json:"jobs,omitempty"` // at most JobsReportMax (jobs.md §10); no device sends them yet
 	Warnings      []Warning         `json:"warnings"`
 	Hardware      *Hardware         `json:"hardware,omitempty"`
+	// Power is a server's (power.md §10.1). Powers are the servers that a laptop has adopted, all of them: nil while it has
+	// not looked, empty for none.
+	Power  *PowerReport   `json:"power,omitempty"`
+	Powers []PowerAdopted `json:"powers,omitzero"`
 }
 
 // PathProfile is a device's paths (stream.md §7.7, state.md §15).

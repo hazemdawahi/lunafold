@@ -162,8 +162,9 @@ describe("own Linux machine", () => {
     };
     const t0 = w.t;
     await w.init(BOX);
-    // One read before the install (no runner to replace), then until the router shows the machine ready; the end reads it too.
-    expect(reads).toBe(5);
+    // One read before the install (no runner to replace), then until the router shows the machine ready, one before Claude's
+    // sign-in, which leaves a server that is off alone; the end reads it too.
+    expect(reads).toBe(6);
     expect(w.t - t0).toBeLessThan(DEFAULTS.wsCloseGraceMs);
     expect(w.out).toContain("ok Own machine installed and online.");
     expect(w.output()).not.toContain("Own machine installed.\n");
