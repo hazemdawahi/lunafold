@@ -226,7 +226,11 @@ func TestWelcomeAndSettingsChanged(t *testing.T) {
 	if err := p.router.Push(&contract.SettingsChangedMsg{Settings: contract.Settings{Mode: contract.ModeLaptop, PathMode: contract.PathModeMirror}, Caps: contract.CapsFor(contract.PlanFree)}); err != nil {
 		t.Fatal(err)
 	}
-	ok := p.router.WaitFor(5*time.Second, func([]contract.Message) bool { return n.Settings().Mode == contract.ModeLaptop })
+	ok := p.router.WaitFor(5*time.Second, func([]contract.Message) bool { // the call comes right after the settings count
+		mu.Lock()
+		defer mu.Unlock()
+		return n.Settings().Mode == contract.ModeLaptop && len(got) > 1
+	})
 	if !ok {
 		t.Fatalf("settings.changed not applied: %+v", n.Settings())
 	}

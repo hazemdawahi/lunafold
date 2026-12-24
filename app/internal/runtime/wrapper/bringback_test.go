@@ -18,7 +18,7 @@ type timerCount struct {
 }
 
 func (c *timerCount) NewTimer(d time.Duration) contract.Timer {
-	c.timers.Add(1)
+	defer c.timers.Add(1) // counted once it is set: the test moves the clock then
 	return c.Clock.NewTimer(d)
 }
 
