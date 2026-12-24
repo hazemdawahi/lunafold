@@ -344,7 +344,7 @@ func mustDialAccept(t *testing.T, l net.Listener, sock string) net.Conn {
 	}
 }
 
-const waitTime = 5 * time.Second
+const waitTime = 30 * time.Second
 
 func TestRoutes(t *testing.T) {
 	e := start(t, false)

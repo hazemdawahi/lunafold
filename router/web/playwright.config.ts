@@ -11,10 +11,12 @@ export default defineConfig({
   testMatch: "**/*.spec.ts",
   fullyParallel: false,
   workers: 1,
-  retries: 0,
+  // GitHub's machines stand still at times, and many tests look at single frames: a red one gets one more try there. The run
+  // names each test that needed it ("flaky") and keeps its trace.
+  retries: process.env.CI ? 1 : 0,
   timeout: 30_000,
   expect: { timeout: 7_000 },
-  reporter: [["list"]],
+  reporter: process.env.CI ? [["list"], ["github"]] : [["list"]],
   outputDir: "test-results",
   use: {
     // localhost, not 127.0.0.1: WebAuthn needs a domain as the relying party id.

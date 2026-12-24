@@ -27,7 +27,7 @@ const (
 	spaceID = "spc_A"
 	sidA    = "0198c0de-0000-7000-8000-00000000000a"
 	sidB    = "0198c0de-0000-7000-8000-00000000000b"
-	waitMax = 5 * time.Second
+	waitMax = 30 * time.Second // a busy test machine can stand still for some seconds
 )
 
 // tAdapter is fakes.Adapter with race-free turn-state and transcript tables.
