@@ -3508,6 +3508,35 @@ Not seen here: a sign-in at Cloudflare itself, and how few permissions setup cou
   `claude` for as long as it runs. Cost: a program that the owner has only in a project is not found. Source: config.md
   §7; npm's `@npmcli/run-script/lib/set-path.js`; https://docs.npmjs.com/cli/v11/commands/npx.
 
+## 81. First copies: what goes up, and without which values (2026-12-23)
+
+- **D-812 An old conversation goes up without what looks like a key.** `ReplaceKeys` (one line of a transcript) and
+  `ReplaceKeysText` (a tool result), both in `app/internal/agentstate/oldkeys.go`, take the text as the tokenizer
+  returns it (state.md §15.3). They put a `@@LF_SECRET:<8 hex>@@` (§15.1) in the place of a value that has the form of
+  a maker's key, the forms of §14.3 and more, anywhere in a text; that stands beside a secret name (`NAME=value`,
+  `NAME: value`, `--name value`, a row of a table, the next line, another field of the same object, an `Authorization`
+  or `Cookie` line, a password in a URL); that one command hands to another (`echo value | command NAME`,
+  `echo password | sudo -S`); that is the secret key beside an AWS key id; or that is a private key block, also without
+  its first or its last line. A list of texts, such as the lines of a patch, is read as one text. A value of 16
+  characters or more that went once goes from the whole line or result, except a field whose name ends in `id`. Values
+  under 8 characters stay, and so does what reads as words, a path, a number or a variable: `hf_hub_download`,
+  `npm_config_registry`, the CSS class `sk-chase` and `Author: Jane Doe` match §14.3 and are no keys. What a maker
+  signed or encrypted (`signature`, `encrypted_content`, the `data` of a `redacted_thinking` block) never changes, and
+  pictures are not searched. A line without such a value stays byte for byte, and a second run changes nothing.
+  Nothing calls the two functions yet: no conversation goes up that did not go up before. Why: an old conversation can
+  have printed any key, and a device knows only its own secrets; the forms of §14.3 were made for the values of a
+  settings file, and in running text they take out too much and leave real keys in. Cost: this is a search and no
+  proof. Still going up: a key in a form that nobody knows without a name beside it; 40 hex digits without a name,
+  because a git hash looks the same; a password of plain words outside a `NAME=value` line; a value that stands before
+  its name in any other way; a value whose name is in most other languages; and the lines of a file without names, such
+  as `.pgpass`. A value that was replaced by mistake reads as a placeholder on every other machine. Equal values have
+  equal placeholders, so whoever reads the bucket can test a guess (§15.1 has that already). And a thinking block is
+  signed for the text before it, so the newest models refuse a conversation that goes on with a changed text and the
+  thinking after it: whoever sends such a copy has to leave out the `thinking` and `redacted_thinking` blocks after the
+  first replaced value. Source: state.md §14.3, §15.1 to §15.3; GitHub "Supported secret scanning patterns";
+  `config/gitleaks.toml` of gitleaks; AWS IAM "IAM identifiers"; Cloudflare API "Token formats"; Claude API "Prefix
+  checks on thinking blocks" and "Change tools or instructions without failing the prefix check".
+
 ## 88. Folder trust: nothing of a folder hides from its list (2026-12-23)
 
 Inputs: folders made to hide something from the list of agents.md §3.9, run on macOS and in a Linux container, there as
