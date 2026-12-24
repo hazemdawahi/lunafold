@@ -1,6 +1,7 @@
 // `--dry-run`: every effect is printed instead of done, every remote answer is a placeholder, prompts take their
 // defaults. Local reads (setup-state.json, config.json, PATH lookups) stay real so a dry re-run shows what would change.
 import { DEFAULTS, type MachineStatus, type SetupMachine } from "../contract.ts";
+import { ApiError } from "../errors.ts";
 import type { Io, Output, Prompter } from "./types.ts";
 
 const DRY_ACCOUNT = "0".repeat(32);
@@ -139,7 +140,11 @@ export function dryRunIo(real: Io): Io {
       subdomainAvailable: async () => true,
       createWorkersSubdomain: async (_a, n) => would(`register ${n}.workers.dev`),
       workerExists: async () => false,
-      workerBucket: async () => "lunafold-dryrun",
+      workerStorage: async () => null,
+      async listBuckets() {
+        would("ask Cloudflare whether R2 is on: then your hub keeps its files there, else in its own storage");
+        throw new ApiError("cloudflare", 0, null, "a dry run asks nobody", false);
+      },
       createBucket: async (_a, n) => (would(`create R2 bucket ${n}`), "created"),
       getBucket: async () => null,
       getManagedDomain: async () => ({ enabled: false, domain: null }),

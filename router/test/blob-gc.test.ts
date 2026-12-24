@@ -188,6 +188,7 @@ interface Maint {
   nextGc: number;
   gcRunning: boolean;
   nextCheckpoint: number;
+  nextGive?: number;
   releaseFrom?: number;
 }
 const maint = () => withApp((app) => app.db.getMeta<Maint>("maint")!);
@@ -382,21 +383,22 @@ describe("what GC takes", () => {
   it("counts what a deletion took when the bucket kept one piece of it, and takes that one with the next try", async () => {
     clock.t += GRACE;
     await gc(); // nothing else is left to take
+    const counted = () => withApp((app) => app.storageBytes());
+    const rest = await counted();
     const pieces = [await piece("goes with the first try"), await piece("kept once"), await piece("goes with the first try too")];
     for (const p of pieces) await ok(upload(p), 201);
     clock.t += GRACE;
     const bytes = pieces.map((p) => p.bytes.byteLength);
-    await withApp((app) => app.db.setMeta("storage_bytes", bytes[0]! + bytes[1]! + bytes[2]!));
-    const counted = () => withApp((app) => app.storageBytes());
+    expect(await counted()).toBe(rest + bytes[0]! + bytes[1]! + bytes[2]!);
     keeps = blobKey(pieces[1]!.sha);
     await setMaint({ nextGc: clock.t });
     await alarm();
     expect([await stored(pieces[0]!), await stored(pieces[1]!), await stored(pieces[2]!)]).toEqual([false, true, false]);
-    expect([await counted(), (await maint()).gcRunning]).toEqual([bytes[1], true]);
+    expect([await counted(), (await maint()).gcRunning]).toEqual([rest + bytes[1]!, true]);
     keeps = null;
     clock.t += 60_000;
     await alarm();
-    expect([await stored(pieces[1]!), await counted()]).toEqual([false, 0]);
+    expect([await stored(pieces[1]!), await counted()]).toEqual([false, rest]);
   });
 
   it("the purge rule is unchanged: a purged piece goes at the next GC, touched or not, unless another file names it", async () => {
@@ -451,7 +453,8 @@ describe("when GC runs", () => {
     const near = DEFAULTS.gcEarlyPercent;
     await gc();
     const p = await released("early.txt");
-    await fill(near - 1);
+    // From historyGivePercent on earlier versions may give way, and that begins with a run too (D-808).
+    await fill(DEFAULTS.historyGivePercent - 1);
     expect(await runs(2 * HOUR_MS)).toBe(false);
     await fill(near);
     expect(await runs(1000)).toBe(true);
@@ -528,8 +531,10 @@ describe("when GC runs", () => {
     const budget = await withApp((app) => app.settings().storageBudgetBytes);
     const fill = (percent: number) => withApp((app) => app.db.setMeta("storage_bytes", (budget / 100) * percent));
     await fill(110);
+    // The history has nothing left to give: a run that begins because it gave something is own-history-room's.
+    await setMaint({ nextGive: clock.t + 5 * DAY_MS });
     expect(await runs(DEFAULTS.gcIntervalHours * HOUR_MS)).toBe(true);
-    // Computers are never refused: they store another 1 % of the budget every hour, and nothing of it is released.
+    // The hub stores another 1 % of the budget every hour, and nothing of it is released.
     let day = 0;
     for (let h = 1; h <= 24; h++) {
       await fill(110 + h);

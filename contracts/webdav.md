@@ -206,7 +206,9 @@ Body present → `415`. URL mapped → `405`. Parent missing → `409`. Else com
   test that measures it, and if it does not fit, the Free value of `webdavPutMaxBytes` is lowered in config.md §9 (IM-22).
 - `Expect: 100-continue` is handled by the platform; its behaviour on deployed Workers must be smoke-tested (litmus
   `http`).
-- Blobs stored before an aborted or oversized upload are left to GC (state.md §7.4).
+- The budgets of files-api.md §3.3 are checked before the body is read and again before each further chunk, so uploads at
+  the same time pass them by one chunk each at most.
+- Blobs stored before an aborted, refused or oversized upload are left to GC (state.md §7.4).
 
 ## 9. Preconditions
 

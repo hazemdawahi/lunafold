@@ -193,7 +193,7 @@ async function restore(req: Req) {
     });
     // Versions beyond the newest ones that are kept are gone (state.md §7.2): those paths keep their current entry.
     const state = [...app.files.log.subtreeAt(n.id, path, asOf, current).values()]
-      .filter((e) => !app.files.log.hidden(n.id, n.head_seq, e))
+      .filter((e) => !app.files.log.beyond(n.id, n.head_seq, e))
       .sort((x, y) => cmpCodePoints(x.path, y.path));
     if (state.length === 0) throw new FilesError("not_found", "the path did not exist at that seq", { path });
     const gone = await goneOf(state);
@@ -330,7 +330,11 @@ function blobsMissing(req: Req) {
   if (!Array.isArray(list) || list.length < 1 || list.length > max) throw invalid("sha256s", "count");
   if (list.some((s) => typeof s !== "string" || !SHA.test(s))) throw invalid("sha256s", "format");
   // Web sessions get every hash as missing without probing the bucket (files-api.md §5).
-  return reply(200, undefined, { plan: { kind: "blob_missing", sha256s: list as string[], probe: isDevice(req.principal) } });
+  const sha256s = list as string[];
+  const { app } = req;
+  return reply(200, undefined, {
+    plan: isDevice(req.principal) ? { kind: "blob_missing", sha256s, probe: true, room: app.room(false), roomNow: app.room(true) } : { kind: "blob_missing", sha256s, probe: false },
+  });
 }
 
 function blobPut(req: Req) {
@@ -341,7 +345,7 @@ function blobPut(req: Req) {
   if (length < 1 || length > DEFAULTS.chunkMaxBytes) {
     throw new FilesError("too_large", "a blob is 1..chunkMaxBytes bytes", { limitName: "chunkMaxBytes", limit: DEFAULTS.chunkMaxBytes, actual: length });
   }
-  const uploader = req.app.checkUploadBudget(req.principal!, length, req.at);
+  const uploader = req.app.checkUploadBudget(req.principal!, length, req.at, req.call.uploadNow);
   return reply(200, undefined, { plan: { kind: "blob_put", sha256: sha, uploader } });
 }
 
@@ -351,7 +355,7 @@ function blobBatch(req: Req) {
   if (length > DEFAULTS.blobBatchMaxBytes) {
     throw new FilesError("too_large", "the batch is too large", { limitName: "blobBatchMaxBytes", limit: DEFAULTS.blobBatchMaxBytes, actual: length });
   }
-  const uploader = req.app.checkUploadBudget(req.principal!, length, req.at);
+  const uploader = req.app.checkUploadBudget(req.principal!, length, req.at, req.call.uploadNow);
   return reply(200, undefined, { plan: { kind: "blob_batch", uploader } });
 }
 

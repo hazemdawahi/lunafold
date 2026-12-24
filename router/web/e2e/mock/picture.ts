@@ -1,4 +1,4 @@
-import type { Device } from "../../src/contract.ts";
+import { D, type Device } from "../../src/contract.ts";
 import type { Reported } from "../../src/state/machineFacts.ts";
 import { asAgent, setAgents, type Write } from "./home.ts";
 import { offerModels } from "./start.ts";
@@ -45,7 +45,8 @@ function machines(st: State, now: number): { mac: Device; pc: Device; server: De
   st.devices = [mac, pc, server];
   Object.assign(st.status.machine, { state: "ready", startedAt: now - 130 * MINUTE, lastError: null, retry: null });
   // The hub has the storage that is free without a card.
-  Object.assign(st.status.settings, { storageBudgetBytes: 3.5 * GB });
+  st.status.settings.storageBudgetBytes = D.doRoomBytes;
+  st.status.storage = { kind: "do", usedBytes: st.status.spaces[0]!.totalBytes };
   return { mac, pc, server };
 }
 

@@ -1,9 +1,9 @@
 // Fakes of Cloudflare (wrangler + REST) and of the router the deployed Worker runs.
 import { createHash } from "node:crypto";
 import { SIGN_IN_PERMISSIONS } from "../../src/constants.ts";
-import type { BootstrapRequest, BootstrapResponse, Device, MachineStatus, Passkey, Space } from "../../src/contract.ts";
+import type { BootstrapRequest, BootstrapResponse, Device, MachineStatus, Passkey, Space, StorageKind, StorageStatus } from "../../src/contract.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
-import { bucketOf } from "../../src/io/cloudflare-api.ts";
+import { storageOf } from "../../src/io/cloudflare-api.ts";
 import type { CloudflareApi, RouterClient, SignInEnd, Wrangler, WranglerMode } from "../../src/io/types.ts";
 import type { FakeFs } from "./fake-fs.ts";
 
@@ -188,6 +188,12 @@ export class FakeCloudflare {
         const have = { ...(existing?.secrets ?? {}), ...secrets };
         const missing = required.filter((r) => !(r in have));
         if (missing.length > 0) throw new SetupError("wrangler_failed", `required secrets missing: ${missing.join(",")}`);
+        const unknown = (config.r2_buckets as { bucket_name: string }[] | undefined)?.find((b) => !this.buckets.has(b.bucket_name));
+        if (unknown !== undefined) throw new SetupError("wrangler_failed", `R2 bucket '${unknown.bucket_name}' not found.`);
+        // Without the last migration in the config wrangler sends all of them again, and Cloudflare refuses a class that is there.
+        const tags = (c: Record<string, unknown> | undefined) => ((c?.migrations as { tag: string }[] | undefined) ?? []).map((m) => m.tag);
+        const last = tags(existing?.config).at(-1);
+        if (last !== undefined && !tags(config).includes(last)) throw new SetupError("wrangler_failed", "Cannot apply new-sqlite-class migration to a class that is there.");
         this.workers.set(name, {
           createdAt: this.now(),
           ...existing,
@@ -261,9 +267,13 @@ export class FakeCloudflare {
         this.subdomain = n;
       },
       workerExists: async (a, n) => workersOf(a).has(n),
-      workerBucket: async (a, n) => {
+      workerStorage: async (a, n) => {
         const its = await answers.workerSettings(a, n);
-        return its === null ? null : bucketOf(its);
+        return its === null ? null : storageOf(its);
+      },
+      listBuckets: async () => {
+        r2();
+        return [...this.buckets.keys()].map((name) => ({ name }));
       },
       createBucket: async (_a, n) => {
         r2();
@@ -340,7 +350,17 @@ export interface FakeDeployment {
   /** Stays when the name changes. */
   spaceDavName: string;
   bootstraps: BootstrapRequest[];
+  /** The bucket that its files are in or went to by its own record (state.md §2.4); absent: they are in its own storage. */
+  bucket?: string;
 }
+
+/** The storage that a Worker's configuration names. */
+const storageIn = (config: Record<string, unknown>) => {
+  const vars = config.vars as Record<string, string>;
+  const bucket = (config.r2_buckets as { bucket_name: string }[] | undefined)?.[0]?.bucket_name ?? vars.S3_BUCKET;
+  const { bindings } = config.durable_objects as { bindings: { name: string }[] };
+  return { kind: vars.LUNAFOLD_STORAGE as StorageKind, bucket, own: bindings.some((b) => b.name === "BLOBS") };
+};
 
 /** The router as the deployed Worker would behave, keyed by the Worker's LUNAFOLD_ORIGIN. */
 export class FakeRouter {
@@ -369,6 +389,10 @@ export class FakeRouter {
   onCall: (c: { url: string; method: string; path: string; token: string | null; body: unknown }) => unknown = (c) => {
     throw new Error(`fake hub: ${c.method} ${c.path} has no answer`);
   };
+  /** false: a router that does not say where its files are. */
+  tellsStorage = true;
+  /** false: a router that got a bucket has not begun to move its files there. */
+  moves = true;
   /** What the router's drain does to the machine (the world stops the Fly machine). */
   onMachineStop: () => void = () => undefined;
   /** Called when a setup code is minted: by default the owner registers a passkey from "Safari on iPhone". */
@@ -385,6 +409,28 @@ export class FakeRouter {
     const p: Passkey = { passkeyId: id, name, createdAt: this.now(), lastUsedAt: null, backedUp: true, deviceType: "multiDevice", transports: ["internal"] };
     d.passkeys.push(p);
     return p;
+  }
+
+  /**
+   * The hub starts with the configuration that it has now. With a bucket it moves its files there by itself. Whether it
+   * finds them: with another storage than the one they are in it does not.
+   */
+  findsFiles(name: string): boolean {
+    const d = this.deployments.get(name);
+    const w = this.cf.workers.get(name);
+    if (d === undefined || w === undefined) return false;
+    const { bucket, own } = storageIn(w.config);
+    if (d.bucket !== undefined) return bucket === d.bucket && this.cf.buckets.has(bucket);
+    if (!own) return false;
+    if (bucket !== undefined && this.moves) d.bucket = bucket;
+    return true;
+  }
+
+  private storage(name: string, d: FakeDeployment, config: Record<string, unknown>): StorageStatus {
+    const wrong = this.findsFiles(name) ? {} : { wrongDeploy: true as const };
+    const { kind, bucket, own } = storageIn(config);
+    if (d.bucket === undefined) return { kind: "do", usedBytes: 0, ...(bucket === undefined ? {} : { own: true }), ...wrong };
+    return { kind: kind === "do" ? "r2" : kind, usedBytes: 0, ...(own ? { own: true } : {}), ...wrong };
   }
 
   private workerFor(url: string) {
@@ -427,13 +473,15 @@ export class FakeRouter {
     return {
       clock: async () => (dep(), this.now()),
       status: async (token) => {
-        const d = this.deployments.get(dep().name);
+        const { name, w } = dep();
+        const d = this.deployments.get(name);
         if (d === undefined || !d.devices.some((x) => x.token === token && !x.revoked)) throw routerErr(401, "unauthorized");
         const newest = [...d.passkeys].sort((a, b) => b.createdAt - a.createdAt)[0];
         // Only what setup reads.
         return {
           deploymentId: d.deploymentId, routerVersion: this.reportedVersion ?? bundleVersion(), devices: d.devices.map(view), spaces: [space(d)],
           machine: this.machineView(), ...(this.tellsPasskeys ? { passkeys: { newest: newest === undefined ? null : { name: newest.name, createdAt: newest.createdAt } } } : {}),
+          ...(this.tellsStorage ? { storage: this.storage(name, d, w.config) } : {}),
         } as never;
       },
       renameSpace: async (token, spaceId, name) => {
@@ -483,6 +531,8 @@ export class FakeRouter {
             setupCodes: [], enrollmentCodes: [], spaceId: `spc_${ulid(++this.seq)}`, spaceName: req.space?.name ?? "",
             spaceDavName: req.space?.name ?? "", bootstraps: [],
           };
+          const { bucket } = storageIn(w.config);
+          if (bucket !== undefined) d.bucket = bucket;
           this.deployments.set(name, d);
         } else {
           // auth.md §6: every credential goes; devices stay, without tokens; the primary laptop is re-tokened below.

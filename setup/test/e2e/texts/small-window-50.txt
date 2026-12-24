@@ -12,7 +12,7 @@
     then choose Allow.
   ✓ Signed in: Sam's Account.
   ✓ Your hub:
-    https://lunafold-07elsz.you.workers.dev
+    https://lunafold-5cjqx4.you.workers.dev
 
   ◑ 2 of 2  Your phone
     Open this link on your phone, then use your

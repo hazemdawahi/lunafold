@@ -10,5 +10,5 @@
     Cloudflare account Sam's Account (this
     deletes your synced files and history
     there):
-      CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa npx wrangler delete --name lunafold-07elsz
-      Cloudflare dashboard → R2 → lunafold-5cjqx4 → empty it, then delete it
+      CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa npx wrangler delete --name lunafold-5cjqx4
+      Cloudflare dashboard → R2 → lunafold-07elsz → empty it, then delete it

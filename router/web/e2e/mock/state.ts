@@ -17,18 +17,19 @@ import appPasswordsExample from "../../../../contracts/examples/files-api/AppPas
 import adminRequestExample from "../../../../contracts/examples/files-api/AdminTokenRequest.json" with { type: "json" };
 import deletedExample from "../../../../contracts/examples/state/DeletedPage.json" with { type: "json" };
 import lockExample from "../../../../contracts/examples/state/Lock.listed-for-others.json" with { type: "json" };
-import type {
-  AppPassword,
-  CanonicalEvent,
-  DeploymentStatus,
-  Device,
-  Entry,
-  GuardConfirmation,
-  Lock,
-  Project,
-  SessionDetail,
-  SessionRequest,
-  Space,
+import {
+  D,
+  type AppPassword,
+  type CanonicalEvent,
+  type DeploymentStatus,
+  type Device,
+  type Entry,
+  type GuardConfirmation,
+  type Lock,
+  type Project,
+  type SessionDetail,
+  type SessionRequest,
+  type Space,
 } from "../../src/contract.ts";
 import { makePdf, makePng, makeXlsx } from "./content.ts";
 import { createPush, type PushState } from "./push.ts";
@@ -345,6 +346,10 @@ export function createState(opts: { fresh?: boolean } = {}): State {
   status.spaces = clone(spacesExample.spaces) as unknown as Space[];
   // The socket's first status has the same machines as GET /v1/status.
   status.devices = clone(devicesExample.devices) as unknown as Device[];
+  // One warning that needs the owner, and a bucket with the limit that a hub has without a choice of his.
+  status.warnings = [{ code: "multiple_credentials", message: "Two sign-ins are set.", details: { agent: "claude" }, deviceId: status.devices[0]!.deviceId }];
+  status.settings.storageBudgetBytes = D.storageBudgetBytes;
+  status.storage = { kind: "r2", usedBytes: status.spaces.reduce((n, s) => n + s.totalBytes, 0) };
   const ns =new Map([projects(), notes()].map((n) => [n.id, n]));
   const blobs = new Map<string, Buffer>();
   for (const n of ns.values()) {

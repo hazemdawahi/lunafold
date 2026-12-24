@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULTS, TOKEN_PREFIXES } from "../../src/contract.ts";
 import { ApiError, SetupError } from "../../src/errors.ts";
-import { cloudflareApi } from "../../src/io/cloudflare-api.ts";
+import { CF, cloudflareApi } from "../../src/io/cloudflare-api.ts";
 import { flyProvider } from "../../src/io/fly.ts";
 import { routerClient } from "../../src/io/router-client.ts";
 
@@ -70,11 +70,36 @@ describe("Cloudflare API client", () => {
     expect(await api.getBucket(ACCT, "missing")).toBeNull();
   });
 
-  it("reads a Worker's bucket from its settings: the binding BUCKET, or the variable S3_BUCKET", async () => {
+  it("lists the account's buckets; an account without R2 is an error with its code", async () => {
+    const replies = [ok({ buckets: [{ name: "one", creation_date: "2026-12-01" }, { name: "two" }, {}] }), ok({ buckets: [] }), ok({}), cfErr(403, 10042)];
+    const f = fakeFetch(() => replies.shift() as Reply);
+    const api = cloudflareApi(f.fetchFn, CF_TOKEN);
+    expect(await api.listBuckets(ACCT)).toEqual([{ name: "one" }, { name: "two" }]);
+    expect(f.calls[0]).toMatchObject({ method: "GET", url: `https://api.cloudflare.com/client/v4/accounts/${ACCT}/r2/buckets` });
+    expect(await api.listBuckets(ACCT)).toEqual([]);
+    expect(await api.listBuckets(ACCT)).toEqual([]);
+    await expect(api.listBuckets(ACCT)).rejects.toMatchObject({ code: CF.r2NotEntitled, retryable: false });
+  });
+
+  it("reads a hub's storage from its settings: its word, its bucket, and whether it has its own storage", async () => {
+    const text = (name: string, value: string) => ({ type: "plain_text", name, text: value });
+    const origin = text("LUNAFOLD_ORIGIN", "https://hub.owner.workers.dev");
+    const blobs = { type: "durable_object_namespace", name: "BLOBS", class_name: "Blobs" };
+    const bucket = { type: "r2_bucket", name: "BUCKET", bucket_name: "lunafold-abc123" };
     const replies: Record<string, Reply> = {
-      r2: ok({ bindings: [{ type: "r2_bucket", name: "LOGS", bucket_name: "logs" }, { type: "r2_bucket", name: "BUCKET", bucket_name: "lunafold-abc123" }] }),
-      s3: ok({ bindings: [{ type: "plain_text", name: "LUNAFOLD_STORAGE", text: "s3" }, { type: "plain_text", name: "S3_BUCKET", text: "lunafold-def456" }] }),
-      other: ok({ bindings: [{ type: "plain_text", name: "BUCKET", text: "x" }, { type: "secret_text", name: "S3_BUCKET" }] }),
+      r2: ok({ bindings: [origin, text("LUNAFOLD_STORAGE", "r2"), { type: "r2_bucket", name: "LOGS", bucket_name: "logs" }, bucket] }),
+      s3: ok({ bindings: [origin, text("LUNAFOLD_STORAGE", "s3"), text("S3_BUCKET", "lunafold-def456")] }),
+      do: ok({ bindings: [origin, text("LUNAFOLD_STORAGE", "do"), blobs] }),
+      both: ok({ bindings: [origin, text("LUNAFOLD_STORAGE", "r2"), bucket, blobs] }),
+      // From before the variable.
+      old: ok({ bindings: [origin, bucket] }),
+      "old-s3": ok({ bindings: [origin, text("S3_BUCKET", "lunafold-def456")] }),
+      nameless: ok({ bindings: [origin, text("LUNAFOLD_STORAGE", "r2"), { type: "r2_bucket", name: "BUCKET" }, text("BLOBS", "x")] }),
+      later: ok({ bindings: [origin, text("LUNAFOLD_STORAGE", "tape"), bucket] }),
+      other: ok({ bindings: [text("BUCKET", "x"), { type: "secret_text", name: "S3_BUCKET" }] }),
+      // Not a hub.
+      foreign: ok({ bindings: [text("LUNAFOLD_STORAGE", "r2"), bucket] }),
+      empty: ok({}),
       gone: cfErr(404, 10007),
       "no-route": cfErr(400, 7003),
       denied: cfErr(403, 10000),
@@ -82,13 +107,18 @@ describe("Cloudflare API client", () => {
     };
     const path = `https://api.cloudflare.com/client/v4/accounts/${ACCT}/workers/scripts/`;
     const f = fakeFetch((c) => replies[c.url.replace(path, "").replace(/\/settings$/, "")] ?? ok({}));
-    const bucketOf = (worker: string) => cloudflareApi(f.fetchFn, CF_TOKEN).workerBucket(ACCT, worker);
-    expect(await bucketOf("r2")).toBe("lunafold-abc123");
+    const storageOf = (worker: string) => cloudflareApi(f.fetchFn, CF_TOKEN).workerStorage(ACCT, worker);
+    expect(await storageOf("r2")).toEqual({ kind: "r2", bucket: "lunafold-abc123", own: false });
     expect(f.calls[0]).toMatchObject({ method: "GET", url: `${path}r2/settings` });
-    expect(await bucketOf("s3")).toBe("lunafold-def456");
-    for (const silent of ["other", "gone", "no-route"]) expect(await bucketOf(silent)).toBeNull();
-    await expect(bucketOf("denied")).rejects.toMatchObject({ status: 403 });
-    await expect(bucketOf("down")).rejects.toMatchObject({ status: 503, retryable: true });
+    expect(await storageOf("s3")).toEqual({ kind: "s3", bucket: "lunafold-def456", own: false });
+    expect(await storageOf("do")).toEqual({ kind: "do", bucket: null, own: true });
+    expect(await storageOf("both")).toEqual({ kind: "r2", bucket: "lunafold-abc123", own: true });
+    expect(await storageOf("old")).toEqual({ kind: "r2", bucket: "lunafold-abc123", own: false });
+    expect(await storageOf("old-s3")).toEqual({ kind: "s3", bucket: "lunafold-def456", own: false });
+    expect(await storageOf("nameless")).toEqual({ kind: "r2", bucket: null, own: false });
+    for (const silent of ["later", "other", "foreign", "empty", "gone", "no-route"]) expect(await storageOf(silent), silent).toBeNull();
+    await expect(storageOf("denied")).rejects.toMatchObject({ status: 403 });
+    await expect(storageOf("down")).rejects.toMatchObject({ status: 503, retryable: true });
   });
 
   it("reads a Worker's variables and its other bindings, and tells no such Worker from a refusal", async () => {

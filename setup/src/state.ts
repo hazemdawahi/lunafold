@@ -1,11 +1,12 @@
 // `~/.lunafold/setup-state.json`: non-secret progress of `npx lunafold init` (config.md §1). Fields are private to C2.
 // No token, key or password ever enters this file.
-import type { Plan } from "./contract.ts";
+import type { Plan, StorageKind } from "./contract.ts";
 import { SetupError } from "./errors.ts";
 import type { Fs } from "./io/types.ts";
 
 export type MachineChoice = "fly" | "own" | "none";
-export type Storage = "r2" | "s3";
+/** `do`: in the hub itself. `r2`: in a bucket bound to it. `s3`: in a bucket behind R2's S3 API. */
+export type Storage = StorageKind;
 /** `oauth`: a `claude setup-token` token, which only a setup from before D-355 took. */
 export type CredentialKind = "oauth" | "api_key";
 
@@ -14,8 +15,8 @@ export interface SetupState {
   /** setup version of the last run that changed something. */
   setupVersion?: string;
   /**
-   * `made`: setup made the folder itself. `named`: the person named it, so it is linked at any size (D-639). `id`: which
-   * folder it was when this computer's settings named it (`FileStat.id`).
+   * `made`: setup made the folder itself. `named`: the person named it. `id`: which folder it was when this computer's
+   * settings named it (`FileStat.id`).
    */
   folder?: { path: string; name: string; caseInsensitive: boolean; made?: true; named?: true; id?: string };
   /** The folder that this computer had in the hub it left: `join` takes it again while it is that very folder (D-725). */
@@ -25,7 +26,13 @@ export interface SetupState {
     plan: Plan;
     accountId: string;
     accountName: string;
-    storage: Storage;
+    /**
+     * Where the hub keeps its files (config.md §4). Absent until setup knows it; `do` until the deploy that adds a bucket
+     * has worked, with that bucket's name in `bucket` (steps/storage.ts).
+     */
+    storage?: Storage;
+    /** The hub has the class of its own storage, beside a bucket too. */
+    ownStorage?: true;
     /** The workers.dev name that setup registered, for an account that had none. */
     addressName?: string;
   };
@@ -34,6 +41,8 @@ export interface SetupState {
     workerName: string;
     host: string;
     customDomain: boolean;
+    /** `--worker-name` gave the name, so somebody else can have chosen the same one. */
+    chosen?: true;
     zoneId?: string;
     /** The computer that made the hub (`LUNAFOLD_MADE_ON`, config.md §4). */
     madeOn?: string;

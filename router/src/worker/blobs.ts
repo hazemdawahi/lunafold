@@ -2,7 +2,7 @@
 // reports what it stored or found so the DO can keep the storage estimate, daily upload bytes and touches.
 import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
-import type { BlobWrite, Uploader } from "../control/types.ts";
+import type { BlobWrite, BytesPlan, Uploader } from "../control/types.ts";
 import type { Env } from "../env.ts";
 import { isRecord } from "../lib/json.ts";
 import { applySecurityHeaders, jsonResponse } from "../lib/http.ts";
@@ -23,9 +23,10 @@ export async function reportBlobs(env: Env, up: Uploader | null, writes: BlobWri
   return (await unwrap(control(env).blobsReported(up, writes))) ?? [];
 }
 
-/** The report of an upload. A blob that GC took is not stored: the writer sends the request again. */
-export async function reportStored(env: Env, up: Uploader, writes: BlobWrite[]): Promise<void> {
-  const gone = await reportBlobs(env, up, writes);
+/** The report of an upload to `store`. A blob that GC took is not stored: the writer sends the request again. */
+export async function reportStored(env: Env, up: Uploader, writes: BlobWrite[], store: BlobStore): Promise<void> {
+  const took = store.took?.splice(0);
+  const gone = await reportBlobs(env, took === undefined ? up : { ...up, took }, writes);
   if (gone.length > 0) throw new FilesError("unavailable", "the router's cleanup removed a blob during the upload; try again");
 }
 
@@ -58,7 +59,7 @@ async function bytesOf(request: Request, length: number): Promise<Uint8Array<Arr
 export async function blobPut(request: Request, sha256: string, length: number, up: Uploader, store: BlobStore, env: Env): Promise<Response> {
   const bytes = await bytesOf(request, length);
   const put = await store.putBlob(sha256, bytes, up.keep);
-  await reportStored(env, up, [{ sha256, size: length, existed: put.existed }]);
+  await reportStored(env, up, [{ sha256, size: length, existed: put.existed }], store);
   return jsonResponse({ sha256, size: length, existed: put.existed }, put.existed ? 200 : 201);
 }
 
@@ -102,7 +103,7 @@ export async function blobBatch(request: Request, length: number, up: Uploader, 
   const writes: BlobWrite[] = [];
   if (store.putBlobs !== undefined) {
     const written = await store.putBlobs(items, up.keep);
-    await reportStored(env, up, items.flatMap((it, i) => (written[i] === "digest_mismatch" ? [] : [{ sha256: it.sha256, size: it.size, existed: written[i] === "existed" }])));
+    await reportStored(env, up, items.flatMap((it, i) => (written[i] === "digest_mismatch" ? [] : [{ sha256: it.sha256, size: it.size, existed: written[i] === "existed" }])), store);
     return jsonResponse({ results: items.map((it, i) => ({ sha256: it.sha256, status: written[i]! })) });
   }
   const results = await pooled(items, 6, async (it) => {
@@ -115,11 +116,11 @@ export async function blobBatch(request: Request, length: number, up: Uploader, 
       throw err;
     }
   });
-  await reportStored(env, up, writes);
+  await reportStored(env, up, writes, store);
   return jsonResponse({ results });
 }
 
-export async function blobsMissing(sha256s: string[], probe: boolean, store: BlobStore, env: Env): Promise<Response> {
+export async function blobsMissing({ sha256s, probe, room, roomNow }: Extract<BytesPlan, { kind: "blob_missing" }>, store: BlobStore, env: Env): Promise<Response> {
   if (!probe) return jsonResponse({ missing: sha256s });
   const heads = store.heads !== undefined ? await store.heads(sha256s.map(blobKey)) : await pooled(sha256s, 8, (s) => store.head(blobKey(s)));
   const present: BlobWrite[] = [];
@@ -129,7 +130,7 @@ export async function blobsMissing(sha256s: string[], probe: boolean, store: Blo
     else present.push({ sha256: sha256s[i]!, size: h.size, existed: true });
   }
   for (const sha of await reportBlobs(env, null, present)) missing.add(sha);
-  return jsonResponse({ missing: sha256s.filter((s) => missing.has(s)) });
+  return jsonResponse({ missing: sha256s.filter((s) => missing.has(s)), room, roomNow });
 }
 
 const shaOf = (o: StoredObject) => o.key.slice(blobKey("").length);

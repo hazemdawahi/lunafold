@@ -295,7 +295,6 @@ async function takeAccount(ctx: Ctx, who: WranglerWhoami, midway: boolean): Prom
     plan: opts.plan ?? kept?.plan ?? "free",
     accountId: id,
     accountName: name,
-    storage: opts.storage ?? kept?.storage ?? "r2",
   };
   await persist(ctx);
   delete session.cloudflareGuess;

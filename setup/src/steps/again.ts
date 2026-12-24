@@ -15,7 +15,6 @@ import { chooseFolder, firstLook } from "../run/folder.ts";
 import { isSetUp } from "../state.ts";
 import { getProgram } from "./binary.ts";
 import { serverPending } from "./bootstrap.ts";
-import { storage } from "./bucket.ts";
 import { cloudflareSignIn, endSignIn } from "./cloudflare.ts";
 import { during, need, routerFor } from "./common.ts";
 import { alwaysUseHttps, deployRouter, waitForRouter } from "./deploy.ts";
@@ -25,6 +24,7 @@ import { acpAdapter, hooks, launchAgent, writeConfig } from "./laptop.ts";
 import { agentCredential, machineChoice } from "./machine-choice.ts";
 import { ownMachine, serverRemoved, serverSignIn } from "./own-machine.ts";
 import { hubInAccount, routerHost } from "./router-host.ts";
+import { sayMove, storage } from "./storage.ts";
 
 export interface HubHere {
   /** null: this run did not ask it, or it did not answer. */
@@ -153,10 +153,11 @@ export async function hubHere(ctx: Ctx): Promise<HubHere> {
     if (state.done.passkey === undefined) return { ...known, needs: "all" };
     throw new SetupError("passkeys_gone", "Nobody can sign in to your hub any more: its last passkey is gone.", TAKE_BACK, { changedNothing: !repaired });
   }
-  const upload = status?.passkeys === undefined || older(status.routerVersion, pkg.version) || changed(ctx);
+  // Also one that was put back in Cloudflare's dashboard and does not find its files.
+  const old = status?.passkeys === undefined || older(status.routerVersion, pkg.version) || status.storage?.wrongDeploy === true;
   // The record may say that this version is there.
-  if (upload && state.router !== undefined) delete state.router.deployedVersion;
-  return { ...known, needs: upload ? "upload" : "nothing" };
+  if (old && state.router !== undefined) delete state.router.deployedVersion;
+  return { ...known, needs: old || changed(ctx) ? "upload" : "nothing" };
 }
 
 // ---- a computer that is set up -----------------------------------------------------------------------------------------
@@ -164,8 +165,8 @@ export async function hubHere(ctx: Ctx): Promise<HubHere> {
 /** A new version of the hub, in its place, after the sign-in. */
 async function uploadHub(ctx: Ctx, hub: HubHere): Promise<void> {
   await hubInAccount(ctx);
-  await storage(ctx);
   await routerHost(ctx);
+  await storage(ctx);
   await agentCredential(ctx);
   await flyResources(ctx);
   await deployRouter(ctx);
@@ -188,6 +189,8 @@ export async function again(ctx: Ctx, hub: HubHere): Promise<number> {
   const { out } = io;
   // It stays where it is: another one that was named is a stop.
   if (opts.folder !== undefined) await chooseFolder(ctx, null);
+  // "Add storage", run again.
+  if (hub.needs === "nothing") sayMove(ctx);
   if (hub.status !== null) serverRemoved(ctx, hub.status.devices);
   await machineChoice(ctx);
   if (hub.from !== undefined) out.info(`Updating from ${hub.from} to ${pkg.version}.`);

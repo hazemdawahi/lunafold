@@ -8,7 +8,7 @@
   ✓ Signed in: Sam's Account.
   × Your hub is not in this Cloudflare account
     any more:
-    https://lunafold-07elsz.you.workers.dev
+    https://lunafold-5cjqx4.you.workers.dev
     Fix: take it off this Mac:
     `npx lunafold uninstall`. Then
     `npx lunafold init` makes a new one.
@@ -18,5 +18,5 @@
   in the Keychain, hooks for Claude Code, the
   program in the background, a line in
   ~/.zprofile, and in your Cloudflare account
-  the storage lunafold-5cjqx4. To take it off
+  the storage lunafold-07elsz. To take it off
   this computer: `npx lunafold uninstall`

@@ -349,6 +349,7 @@
         "attached": { "anyOf": [ { "$ref": "#/$defs/RegistrationAttached" }, { "type": "null" } ] },
         "stateSync": { "$ref": "#/$defs/StateSync" },
         "stateBytes": { "type": ["integer", "null"], "minimum": 0 },
+        "behind": { "const": true, "description": "this device has a part of the session that the router lacks: the end of its conversation, or files of its project" },
         "requestId": { "anyOf": [ { "$ref": "common.json#/$defs/SessionRequestId" }, { "type": "null" } ] },
         "startCwd": { "$ref": "common.json#/$defs/RelPathOrRoot", "description": "the folder the session was started in, when cwd is in a folder below it; it names the session's project (state.md §17.4)" },
         "trust": { "$ref": "#/$defs/FolderTrust", "description": "agents.md §3.9: what the folder's own files can run: the list a session.create started with (an empty one too), and on a laptop the list of a folder the agent itself trusts there" }
@@ -396,7 +397,8 @@
         "appliedSeq": { "$ref": "common.json#/$defs/Seq" },
         "pendingUploads": { "$ref": "common.json#/$defs/Count" },
         "pendingDownloads": { "$ref": "common.json#/$defs/Count" },
-        "lastError": { "anyOf": [ { "$ref": "common.json#/$defs/ErrorBody" }, { "type": "null" } ] }
+        "lastError": { "anyOf": [ { "$ref": "common.json#/$defs/ErrorBody" }, { "type": "null" } ] },
+        "waiting": { "$ref": "common.json#/$defs/SyncWaiting", "description": "absent when nothing waits" }
       },
       "unevaluatedProperties": false
     },

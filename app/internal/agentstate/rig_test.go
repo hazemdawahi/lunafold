@@ -67,6 +67,7 @@ func (d *device) restart(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.s = s
+	d.s.NoSpread()
 }
 
 // batchLog is a device's storage client with the router's batch-get (fakes.BatchStorage). It
@@ -195,6 +196,7 @@ func (w *world) device(t *testing.T, role contract.DeviceKind, id, name, spaceRe
 	if err != nil {
 		t.Fatal(err)
 	}
+	d.s.NoSpread()
 	return d
 }
 

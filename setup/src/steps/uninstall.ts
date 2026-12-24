@@ -112,11 +112,14 @@ function cloudSide(ctx: Ctx): string[] {
   const lines: string[] = [];
   // The name of a hub is recorded before its upload, so by itself it can be that of somebody else's.
   const hub = hasHub(state) && router?.deployedAt !== undefined ? router : undefined;
-  const files = hub !== undefined || (bucket?.privateCheckedAt !== undefined && !router?.recovering) ? bucket : undefined;
+  // The same for a bucket that the hub does not have yet.
+  const has = hub !== undefined && cloudflare?.storage !== "do";
+  const files = has || (bucket?.privateCheckedAt !== undefined && !router?.recovering) ? bucket : undefined;
   if (hub !== undefined || files !== undefined) {
     lines.push(`To delete the cloud side too, in your Cloudflare account ${cloudflare?.accountName} (this deletes your synced files and history there):`);
   }
   if (hub !== undefined) lines.push(`  CLOUDFLARE_ACCOUNT_ID=${cloudflare?.accountId} npx wrangler delete --name ${hub.workerName}`);
+  if (hub !== undefined && cloudflare?.ownStorage) lines.push("  That deletes the files, conversations and history in it too, at once.");
   if (files !== undefined) lines.push(`  Cloudflare dashboard → R2 → ${files.name} → empty it, then delete it`);
   if (state.fly?.app !== undefined) lines.push(`  fly apps destroy ${state.fly.app}`);
   if (state.machine?.provider === "own") lines.push(...serverSide(ctx));

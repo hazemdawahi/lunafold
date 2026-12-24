@@ -13,6 +13,28 @@ export function formatBytes(n: number | null | undefined): string {
   return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
 }
 
+/** What the hub stores and may store, where a GB is Cloudflare's: a thousand MB. "3.5 GB", "9 GB", "700 MB". */
+export function formatStored(n: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = n;
+  let i = 0;
+  // 999.6 MB would be written "1000 MB".
+  while (v >= 999.5 && i < units.length - 1) {
+    v /= 1000;
+    i++;
+  }
+  return `${i === 0 || v >= 100 ? v.toFixed(0) : v.toFixed(1).replace(/\.0$/, "")} ${units[i]}`;
+}
+
+/** "1:00 AM", in the reader's own zone: the space in it does not break. */
+export function formatTime(ts: number, locale?: string): string {
+  return new Date(ts).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" }).replace(/\s/g, String.fromCharCode(160));
+}
+
+const DAY_MS = 86_400_000;
+/** Cloudflare's free day begins at midnight UTC. */
+export const nextFreeDay = (now: number): number => (Math.floor(now / DAY_MS) + 1) * DAY_MS;
+
 export function relativeTime(ts: number | null | undefined, now: number = Date.now()): string {
   if (ts == null) return "never";
   const s = Math.round((now - ts) / 1000);

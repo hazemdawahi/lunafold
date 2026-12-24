@@ -251,7 +251,7 @@ func TestSyncDoesNotRetryFinalErrors(t *testing.T) {
 	}{
 		{"invalid_request", []error{contract.NewError(contract.CodeInvalidRequest, "").WithDetails(map[string]any{"field": "changes", "reason": "invalid"})}},
 		{"forbidden", []error{contract.NewError(contract.CodeForbidden, "")}},
-		{"insufficient_storage", []error{contract.NewError(contract.CodeInsufficientStorage, "").WithDetails(map[string]any{"limitName": "storageBudgetBytes"})}},
+		{"insufficient_storage", []error{contract.NewError(contract.CodeInsufficientStorage, "").WithDetails(map[string]any{"limitName": "commitContentMaxBytes"})}}, // the router's room: firstcopy_room_sync_test.go
 		{"commit rounds used up", slices.Repeat([]error{contract.NewError(contract.CodeIdempotencyMismatch, "")}, maxCommitRounds)},
 	}
 	for _, tc := range cases {
@@ -278,7 +278,7 @@ func TestSyncDoesNotRetryFinalErrors(t *testing.T) {
 // Stop ends it.
 func TestSyncRetryGivesWay(t *testing.T) {
 	t.Run("a later write", func(t *testing.T) {
-		r := newRetryRig(t, contract.DeviceLaptop, withFiles(map[string]string{"sub/keep.txt": "a known folder"}))
+		r := newRetryRig(t, contract.DeviceLaptop, withFiles(map[string]string{"keep.txt": "known", "sub/keep.txt": "a known folder"}))
 		n := len(r.d.st.requests())
 		r.d.st.Storage.FailNext("Commit", routerDown())
 		r.edit("a.txt", "failed first")
@@ -727,7 +727,7 @@ func clientRetries(ctx context.Context, hangs bool) error {
 // first round failed.
 func poisonRig(t *testing.T, kind contract.DeviceKind, hangs bool) (*retryRig, <-chan struct{}) {
 	t.Helper()
-	r := newRetryRig(t, kind)
+	r := newRetryRig(t, kind, withFiles(map[string]string{"keep.txt": "a known folder", "proj/keep.md": "another one"}))
 	inRetry := make(chan struct{}, 64)
 	var failed atomic.Bool
 	r.d.st.mu.Lock()

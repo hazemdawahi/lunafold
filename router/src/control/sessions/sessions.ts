@@ -61,7 +61,8 @@ export interface SessionsHost {
 export type Desired =
   | { kind: "device"; device: StoredDevice }
   | { kind: "paused"; reason: PausedReason; device?: StoredDevice }
-  | { kind: "wait"; device: StoredDevice };
+  /** `device` gets it once `from` has uploaded what only that one has. */
+  | { kind: "wait"; device: StoredDevice; from: StoredDevice };
 type Derived = NonNullable<SessionRec["derived"]>;
 
 const BUSY = new Set(["running", "awaiting_permission"]);
@@ -239,6 +240,29 @@ export class Sessions {
     return this.host.devices.get(s.registeredByDeviceId ?? s.homeLaptopId ?? "");
   }
 
+  /** The device that has what `d` lacks: the one that is `behind` with the session (D-811), else the one with the conversation. */
+  private hasRest(s: SessionRec, d: StoredDevice | null): StoredDevice | null {
+    return s.behind != null && s.behind !== d?.deviceId ? this.host.devices.get(s.behind) : this.stateOwner(s);
+  }
+
+  /**
+   * modes.md §4: why `d` cannot have all of the session yet; null when it can. What only another device has goes up first,
+   * however long that takes (D-811). Then the index says whether the conversation is stored, not `stateSync` (D-605): the
+   * last holder and the device that registered it may always have it.
+   */
+  lacks(s: SessionRec, d: StoredDevice, at: number): Exclude<Desired, { kind: "device" }> | null {
+    if (s.request !== null) return null;
+    const from = this.hasRest(s, d);
+    const there = from !== null && this.online(from, at);
+    if (s.behind != null && s.behind !== d.deviceId) return there ? { kind: "wait", device: d, from } : { kind: "paused", reason: "state_unavailable" };
+    if (d.deviceId === s.lastHolderDeviceId || d.deviceId === s.registeredByDeviceId) return null;
+    const gaveUp = s.uploadRequested === true && at >= (s.uploadAskedAt ?? at) + DEFAULTS.handoffSyncStallMs;
+    const asks = there && !gaveUp;
+    if (asks && s.stateSync === "metadata") return { kind: "wait", device: d, from }; // its copy may be newer than the stored one
+    if (this.transcript(s) !== null) return null;
+    return asks ? { kind: "wait", device: d, from } : { kind: "paused", reason: "state_unavailable" };
+  }
+
   /** Only a pick of the owner, and what a pick started, puts a session somewhere (D-450). */
   put(s: SessionRec, d: StoredDevice): void {
     s.staysInCloud = d.kind === "machine";
@@ -253,31 +277,20 @@ export class Sessions {
     const tui = s.lease?.kind === "tui" && s.lease.holderDeviceId === home.deviceId;
     if (s.attached?.deviceId === home.deviceId && !s.attached.wrapped && !tui) return paused("open_in_stale_terminal");
     if (authMissing(home, s.agent)) return paused("agent_auth_missing", home);
-    return this.waitsForConversation(s, home, at) ?? target(home);
-  }
-
-  /**
-   * modes.md §4 (D-605): why `d` cannot have the session's conversation yet; null when it can. The index says whether it is
-   * stored, not `stateSync`. Its last holder and the device that registered it may always have it.
-   */
-  waitsForConversation(s: SessionRec, d: StoredDevice, at: number): Desired | null {
-    if (s.request !== null || d.deviceId === s.lastHolderDeviceId || d.deviceId === s.registeredByDeviceId) return null;
-    const gaveUp = s.uploadRequested === true && at >= (s.uploadAskedAt ?? at) + DEFAULTS.handoffSyncStallMs;
-    const asks = !gaveUp && this.online(this.stateOwner(s), at);
-    if (asks && s.stateSync === "metadata") return { kind: "wait", device: d }; // its copy may be newer than the stored one
-    if (this.transcript(s) !== null) return null;
-    return asks ? { kind: "wait", device: d } : paused("state_unavailable");
+    return this.lacks(s, home, at) ?? target(home);
   }
 
   /** Why `d` cannot take the session if the owner picks it now (modes.md §4.1); null when it can. */
   refuses(s: SessionRec, d: StoredDevice, at: number): PausedReason | null {
     if (d.kind === "laptop") {
       if (!this.present(d, at)) return "laptop_away";
-      const w = this.waitsForConversation(s, d, at);
-      if (w === null) return null;
-      // Another laptop has it: a resume uploads it first (files-api.md §10.5). A server is asked, and a holder brings it along.
-      const comes = w.kind === "wait" && (s.lease !== null || this.stateOwner(s)?.kind === "machine");
-      return comes ? null : "state_unavailable";
+      const lacks = this.lacks(s, d, at);
+      if (lacks === null) return null;
+      if (lacks.kind !== "wait") return "state_unavailable";
+      // Another laptop has the conversation: a resume uploads it first (files-api.md §10.5). A server is asked, the device
+      // that only has the last part of the session too, and a holder brings it along.
+      const { from } = lacks;
+      return s.lease !== null || from.kind === "machine" || from.deviceId === s.behind ? null : "state_unavailable";
     }
     const t = this.machineTarget(s, at, true);
     return t.kind === "paused" ? t.reason : null;
@@ -309,9 +322,20 @@ export class Sessions {
     const keeps = held && s.lease?.revoke === null;
     s.nextGrantReason = d.kind === "laptop" && !keeps ? "bring_back" : null;
     this.asked(s, at);
-    // The device that has the conversation may sleep by the time a prompt needs it.
-    if (this.waitsForConversation(s, d, at)?.kind === "wait") this.requestUpload(s, at);
+    // The device that has the rest may sleep by the time a prompt needs it. A holder sends that before its release.
+    const lacks = this.lacks(s, d, at);
+    if (lacks?.kind === "wait" && (l === null || lacks.from.deviceId !== s.behind)) this.requestUpload(s, lacks.from, at);
     return true;
+  }
+
+  /**
+   * A pick ends (modes.md §4.1, D-811): `d` says that the hub has no room or no day left for what another device needs of the session.
+   * It is whole on `d`, so a pick that took it from there ends, and a terminal that it left has it back.
+   */
+  private stay(s: SessionRec, d: StoredDevice): void {
+    this.put(s, d);
+    s.uploadRequested = false;
+    s.nextGrantReason = d.kind === "laptop" && s.lease !== null ? "bring_back" : null;
   }
 
   /** A person asked for the session to run (a start, a prompt, a pick, a retry): a machine the owner stopped starts for it. */
@@ -330,8 +354,8 @@ export class Sessions {
     const state = m.state(at);
     if (state === "failed") return paused("machine_start_failed", device);
     if (state === "offline" || (!picked && m.stoppedByOwner(at))) return paused("machine_offline");
-    const waits = this.waitsForConversation(s, device, at);
-    if (waits !== null) return waits;
+    const lacks = this.lacks(s, device, at);
+    if (lacks !== null) return lacks;
     if (m.budgetExceeded(at)) return paused("budget_exceeded", device);
     if (authMissing(device, s.agent)) return paused("agent_auth_missing", device);
     return target(device);
@@ -611,10 +635,17 @@ export class Sessions {
       }
       case "session.error": {
         const err = d["error"] as { code?: unknown; message?: unknown; details?: unknown } | undefined;
-        const limit = isRecord(err?.details) ? err.details["limitName"] : undefined;
+        const details = isRecord(err?.details) ? err.details : {};
+        const limit = details["limitName"];
         if (err?.code === "insufficient_storage" && limit === "machineSpaceMaxPercent") {
           // CR-15: the holder releases with its continuation; the session waits for a retry or a pick.
           s.stickyPause = "space_too_large";
+          break;
+        }
+        const noRoom = (err?.code === "insufficient_storage" && (limit === "storageBudgetBytes" || limit === "doStorage")) || details["cause"] === "platform_quota_exceeded";
+        const from = this.host.devices.get(e.deviceId);
+        if (noRoom && from !== null && (s.lease === null || s.lease.revoke?.reason === "owner" || s.lease.revoke?.reason === "bring_back")) {
+          this.stay(s, from);
           break;
         }
         const code = typeof err?.code === "string" && ERROR_REASONS.has(err.code) ? err.code : "internal";
@@ -1135,12 +1166,10 @@ export class Sessions {
     return this.host.devices.get(holderId)?.capabilities.includes("prompt_injection") === true;
   }
 
-  /** modes.md §4: `session.upload_request {scope: resume}` to the device that has the conversation, once per need. */
-  private requestUpload(s: SessionRec, at: number): void {
-    if (s.uploadRequested === true) return;
-    const owner = s.registeredByDeviceId ?? s.homeLaptopId;
-    if (owner === null || !this.host.hub.connected(owner)) return;
-    this.host.hub.push(owner, { type: "session.upload_request", sessionId: s.sessionId, scope: "resume" });
+  /** modes.md §4: `session.upload_request {scope: resume}` to the device that has the state or the rest of it, once per need. */
+  private requestUpload(s: SessionRec, from: StoredDevice, at: number): void {
+    if (s.uploadRequested === true || !this.host.hub.connected(from.deviceId)) return;
+    this.host.hub.push(from.deviceId, { type: "session.upload_request", sessionId: s.sessionId, scope: "resume" });
     s.uploadRequested = true;
     s.uploadAskedAt = at;
     this.touch(s, at);
@@ -1148,7 +1177,7 @@ export class Sessions {
 
   /** The device that was asked is there again: what it still has to hear counts from now, else it is asked again. */
   uploadAgain(s: SessionRec, d: StoredDevice, at: number): void {
-    if (s.uploadRequested !== true || (s.registeredByDeviceId ?? s.homeLaptopId) !== d.deviceId) return;
+    if (s.uploadRequested !== true || (s.behind ?? s.registeredByDeviceId ?? s.homeLaptopId) !== d.deviceId) return;
     if (this.host.hub.pending(d.deviceId).some((m) => m.type === "session.upload_request" && m["sessionId"] === s.sessionId)) s.uploadAskedAt = at;
     else s.uploadRequested = false;
     this.store.save(s);
@@ -1197,7 +1226,7 @@ export class Sessions {
       return;
     }
     if (d.kind === "wait") {
-      this.requestUpload(s, at);
+      this.requestUpload(s, d.from, at);
       if (d.device.kind === "machine" && this.host.machine.state(at) !== "ready") this.host.machine.ensureStarted(at);
       return;
     }
@@ -1249,7 +1278,7 @@ export class Sessions {
     for (const s of this.store.list()) {
       if (!this.needsRunner(s) || s.errorReason !== null || s.stickyPause !== null) continue;
       const d = this.desired(s, at);
-      if (d.kind !== "paused" && d.device.kind === "machine") return true;
+      if (d.kind !== "paused" && (d.device.kind === "machine" || (d.kind === "wait" && d.from.kind === "machine"))) return true;
     }
     return false;
   }
@@ -1293,7 +1322,8 @@ export class Sessions {
     const d = this.desired(s, at);
     if (d.kind !== "paused" || d.reason === "budget_exceeded") return false;
     if (d.reason === "open_in_stale_terminal" || d.reason === "agent_auth_missing") return true;
-    const p = d.reason === "state_unavailable" ? this.stateOwner(s) : this.place(s);
+    const place = this.place(s);
+    const p = d.reason === "state_unavailable" ? this.hasRest(s, place) : place;
     if (d.reason === "state_unavailable" && this.online(p, at)) return true; // it was asked: its registration says more
     return p === null || !p.awake || !this.host.hub.connected(p.deviceId);
   }

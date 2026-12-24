@@ -55,6 +55,21 @@ export class CommitLog {
     return ns.startsWith("agt_") && path.startsWith("sessions/") ? this.sessionVersionsMax : DEFAULTS.historyMaxVersionsPerPath;
   }
 
+  /** state.md §7.2 (D-808): versions that were replaced before this time gave way. 0: none did. */
+  get from(): number {
+    return this.db.getMeta<number>("history_from") ?? 0;
+  }
+
+  /** It never goes back: what gave way may be deleted. */
+  set from(at: number) {
+    this.db.setMeta("history_from", Math.max(at, this.from));
+  }
+
+  /** Whether the version that this change replaced gave way. One that a delete removed stays as long as the log has the delete. */
+  private gaveWay(by: { at: number; item: LogItem } | null, from: number): boolean {
+    return by !== null && by.at < from && by.item.o !== "delete";
+  }
+
   append(ns: string, r: LogRecord): void {
     const parts: string[] = [];
     let current: string[] = [];
@@ -173,19 +188,28 @@ export class CommitLog {
       beforeSeq,
       needle,
     )!.n;
+    const from = this.from;
     let before = beforeSeq;
     let more = false;
+    // The rows met so far, listed or not, and the change that replaced the next one.
+    let rows = 0;
+    let by = from === 0 || newer === 0 ? null : this.firstAfter(ns, path, beforeSeq - 1);
     outer: for (;;) {
       const records = this.scan(ns, needle, before, 64);
       if (records.length === 0) break;
       for (const r of records) {
         before = r.seq;
-        for (const i of r.items) {
-          if (i.p !== path) continue;
-          if (versions.length >= limit || newer + versions.length >= cap) {
-            more = newer + versions.length < cap;
+        const items = r.items.filter((i) => i.p === path);
+        for (const i of items) {
+          if (newer + rows >= cap) break outer;
+          // A delete has no contents: it says why the version below it is the last one.
+          const listed = i.e === null || !this.gaveWay(by, from);
+          if (listed && versions.length >= limit) {
+            more = true;
             break outer;
           }
+          rows++;
+          if (!listed) continue;
           versions.push({
             seq: r.seq,
             op: i.h,
@@ -196,12 +220,14 @@ export class CommitLog {
             message: r.message,
           });
         }
+        if (items.length > 0) by = { seq: r.seq, at: r.at, item: items[0]! };
       }
     }
     // state.md §7.2 (D-333): the version the path had before its oldest retained change is still stored, as the earlier
     // entry of that change, and can be read and restored. It is the last row, after every retained change.
-    const earlier = more ? null : (this.firstAfter(ns, path, 0)?.item.v ?? null);
-    if (earlier !== null && earlier.version < beforeSeq && newer + versions.length < cap) {
+    const oldest = more ? null : this.firstAfter(ns, path, 0);
+    const earlier = this.gaveWay(oldest, from) ? null : (oldest?.item.v ?? null);
+    if (earlier !== null && earlier.version < beforeSeq && newer + rows < cap) {
       if (versions.length < limit) {
         versions.push({
           seq: earlier.version,
@@ -219,10 +245,15 @@ export class CommitLog {
   }
 
   /**
-   * state.md §7.2 (B1 M8): a version with `versionsMax` newer versions of its path is neither listed nor restorable, and
-   * GC does not keep its blobs. `e.version` is the commit that wrote it.
+   * state.md §7.2: a version that gave way, or that has `versionsMax` newer versions of its path (B1 M8), is neither
+   * listed nor restorable, and GC does not keep its blobs. `e.version` is the commit that wrote it.
    */
   hidden(ns: string, head: number, e: Entry): boolean {
+    const from = this.from;
+    return this.beyond(ns, head, e) || (from > 0 && this.gaveWay(this.firstAfter(ns, e.path, e.version), from));
+  }
+
+  beyond(ns: string, head: number, e: Entry): boolean {
     const cap = this.versionsMax(ns, e.path);
     if (head - e.version < cap) return false;
     const needle = `"p":${JSON.stringify(e.path)}`;
@@ -234,37 +265,46 @@ export class CommitLog {
    * those of the hidden ones to `released`, each with the time of the last commit that named it in one.
    */
   liveRefs(refs: Set<string>, released: Map<string, number>): void {
-    const add = (e: Entry | null) => {
-      for (const c of e?.chunks ?? []) refs.add(c.sha256);
-    };
-    const release = (e: Entry | null) => {
-      for (const c of e?.chunks ?? []) if (!refs.has(c.sha256)) released.set(c.sha256, Math.max(released.get(c.sha256) ?? 0, e!.committedAt));
-    };
+    const { from } = this;
+    this.eachVersion((e, beyond, replacedAt) => {
+      for (const c of e.chunks ?? []) {
+        if (!beyond && replacedAt >= from) refs.add(c.sha256);
+        else if (!refs.has(c.sha256)) released.set(c.sha256, Math.max(released.get(c.sha256) ?? 0, e.committedAt));
+      }
+    });
+  }
+
+  /**
+   * Every version that the log names, some of them twice: whether it has `versionsMax` newer ones, and when it was
+   * replaced. That is Infinity for a current one, and for one that a delete removed: neither gives way (D-808).
+   */
+  eachVersion(visit: (e: Entry, beyond: boolean, replacedAt: number) => void): void {
     // Newest first per namespace: `seen` counts the commits of each path met so far. The whole log can be larger than the
     // object's memory, so it is read row by row, along its key backwards: any other order would make SQLite sort it.
-    const seen = new Map<string, { commits: number; seq: number }>();
-    for (const r of this.db.each<{ ns: string; seq: number; items: string }>("SELECT ns, seq, items FROM log ORDER BY ns DESC, seq DESC, part DESC")) {
+    const seen = new Map<string, { commits: number; seq: number; replacedAt: number; next: number }>();
+    for (const r of this.db.each<{ ns: string; seq: number; at: number; items: string }>("SELECT ns, seq, at, items FROM log ORDER BY ns DESC, seq DESC, part DESC")) {
       for (const i of JSON.parse(r.items) as LogItem[]) {
         const key = `${r.ns}\n${i.p}`;
-        const c = seen.get(key) ?? { commits: 0, seq: -1 };
+        const c = seen.get(key) ?? { commits: 0, seq: -1, replacedAt: Infinity, next: Infinity };
         if (c.seq !== r.seq) {
           c.commits += 1;
           c.seq = r.seq;
+          c.replacedAt = c.next;
+          c.next = r.at;
           seen.set(key, c);
         }
+        if (i.o === "delete") c.next = Infinity;
         const newer = c.commits - 1;
         const cap = this.versionsMax(r.ns, i.p);
-        if (newer < cap) add(i.e);
-        else release(i.e);
+        if (i.e !== null) visit(i.e, newer >= cap, c.replacedAt);
         // `v` is the version before this commit: one rank older.
-        if (newer + 1 < cap) add(i.v);
-        else release(i.v);
+        if (i.v !== null) visit(i.v, newer + 1 >= cap, i.o === "delete" ? Infinity : r.at);
       }
     }
   }
 
-  /** The first retained item of `path` in a commit after `seq`, with that commit's seq. */
-  private firstAfter(ns: string, path: string, seq: number): { seq: number; item: LogItem } | null {
+  /** The first retained item of `path` in a commit after `seq`, with that commit's seq and time. */
+  private firstAfter(ns: string, path: string, seq: number): { seq: number; at: number; item: LogItem } | null {
     const rows = this.db.all<LogRow>(
       "SELECT seq, part, at, writer, writer_name, message, items FROM log WHERE ns = ? AND seq > ? AND instr(items, ?) > 0 ORDER BY seq, part LIMIT 16",
       ns,
@@ -273,7 +313,7 @@ export class CommitLog {
     );
     for (const r of this.rowsToRecords(rows)) {
       const item = r.items.find((i) => i.p === path);
-      if (item !== undefined) return { seq: r.seq, item };
+      if (item !== undefined) return { seq: r.seq, at: r.at, item };
     }
     return null;
   }
@@ -316,8 +356,12 @@ export class CommitLog {
     return seq + 1 >= oldestSeq || next.item.v.version <= seq ? next.seq : null;
   }
 
-  /** Every path under `root` as it was right after `seq`, from today's entries rolled back through newer commits. */
+  /**
+   * Every path under `root` as it was right after `seq`, from today's entries rolled back through newer commits, but for
+   * the versions that gave way.
+   */
   subtreeAt(ns: string, root: string, seq: number, current: Entry[]): Map<string, Entry> {
+    const { from } = this;
     const state = new Map<string, Entry>();
     for (const e of current) if (inSubtree(root, e.path)) state.set(e.path, e);
     let before = Number.MAX_SAFE_INTEGER;
@@ -329,7 +373,7 @@ export class CommitLog {
         for (let k = r.items.length - 1; k >= 0; k--) {
           const i = r.items[k]!;
           if (!inSubtree(root, i.p)) continue;
-          if (i.v === null) state.delete(i.p);
+          if (i.v === null || this.gaveWay({ at: r.at, item: i }, from)) state.delete(i.p);
           else state.set(i.p, i.v);
         }
       }

@@ -18,6 +18,7 @@ import {
   type Settings,
   type SettingsPatch,
   type SizeId,
+  type StorageKind,
   type StorageStatus,
   type Warning,
 } from "../../../contracts/ts/src/index.ts";
@@ -77,12 +78,13 @@ type AppPasswordPrincipal = Extract<FilesPrincipal, { kind: "app_password" }>;
 /** Where this hub's files are (state.md §2.4): in its own storage, in a bucket, or some only here and some only there. */
 type Home = "own" | "bucket" | "both";
 
+const fullStorage = () => new FilesError("insufficient_storage", "the storage budget is used up", { limitName: "storageBudgetBytes" });
+
 export class App implements SessionsHost, MachineHost, NotifyHost {
   readonly db: Db;
   readonly origin: string;
   readonly rpId: string;
   readonly plan: Plan;
-  readonly caps: Caps;
   readonly version = ROUTER_VERSION;
   readonly settingsStore: SettingsStore;
   readonly warnings: Warnings;
@@ -124,8 +126,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.origin = env.LUNAFOLD_ORIGIN;
     this.rpId = env.LUNAFOLD_RP_ID;
     this.plan = env.LUNAFOLD_PLAN === "free" ? "free" : "paid";
-    this.caps = capsOf(env);
-    this.settingsStore = new SettingsStore(this.db, env.FLY_REGION ?? null, env.LUNAFOLD_STORAGE === "do" ? DEFAULTS.doRoomBytes : Infinity);
+    this.settingsStore = new SettingsStore(this.db, env.FLY_REGION ?? null, () => (this.home === "own" ? DEFAULTS.doRoomBytes : Infinity));
     this.warnings = new Warnings(this.db, () => this.statusChanged());
     this.rate = new RateLimiter(this.db, this.warnings);
     this.auth = new Auth(this.db, this.rate, this.origin);
@@ -200,6 +201,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.db.migrate();
     // Until the hub is set up its files are where its deploy says.
     if (this.deployment() === null) this.setHome(this.ownStorage ? "own" : "bucket");
+    this.db.note(() => {
+      if (!this.ownStorage && this.db.getMeta("bucket_kind") !== this.env.LUNAFOLD_STORAGE) this.db.setMeta("bucket_kind", this.env.LUNAFOLD_STORAGE);
+      // files-api.md §3.3 (D-807): until this version nothing stopped a computer, so more than the budget can be here.
+      if (this.db.getMeta("budget_held") === null) this.db.setMeta("budget_held", this.storageBytes() > this.budget() ? this.storageBytes() : 0);
+    });
     this.alarmAt = await this.ctx.storage.getAlarm();
   }
 
@@ -220,6 +226,11 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     return !this.ownStorage && !this.settled;
   }
 
+  /** The plan's caps as they are now: while the files move, a chunk takes more calls. */
+  get caps(): Caps {
+    return capsOf(this.env, this.moving);
+  }
+
   /** The record says that the bucket has everything, also in an object that still runs with the variables of another deploy. */
   get settled(): boolean {
     return this.home === "bucket";
@@ -231,14 +242,30 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   }
 
   private setHome(home: Home): void {
-    if (home === this.home) return;
-    this.db.setMeta("home", home);
-    this.homeRead = home;
+    const before = this.home;
+    if (home === before) return;
+    const live = this.deployment() !== null;
+    this.run(() => {
+      this.db.setMeta("home", home);
+      this.homeRead = home;
+      if (before !== "own" || !live) return;
+      this.settingsStore.leftOwn();
+      this.db.setMeta("budget_held", 0);
+    });
+    if (!live) return;
+    // The budget and the caps go by the record. A device that waits for room tries again.
+    this.settingsChanged();
+    this.statusChanged();
   }
 
   /** From here on something may be in the bucket alone. */
   private intoBucket(): void {
     if (this.besideBucket && this.home === "own") this.setHome("both");
+  }
+
+  /** This deploy does not name the storage that has the hub's files (state.md §2.4). */
+  private get wrongDeploy(): boolean {
+    return this.deployment() !== null && (this.ownStorage ? this.home !== "own" : this.home !== "bucket" && this.env.BLOBS === undefined);
   }
 
   /**
@@ -247,7 +274,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
    */
   store(asked: string = this.env.LUNAFOLD_STORAGE): BlobStore {
     if (asked !== this.env.LUNAFOLD_STORAGE) throw new FilesError("unavailable", "the router is being replaced by another version; try again", { retryAfterMs: 5_000 });
-    if (this.deployment() !== null && (this.ownStorage ? this.home !== "own" : this.home !== "bucket" && this.env.BLOBS === undefined)) {
+    if (this.wrongDeploy) {
       throw new FilesError("unavailable", `the files of this hub are in ${this.ownStorage ? "a bucket" : "its own storage"}, and it was deployed without it; run setup again`, { retryAfterMs: 60_000 });
     }
     return blobStore(this.env);
@@ -309,6 +336,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
 
   updateSettings(patch: SettingsPatch, at: number): Settings {
     const s = this.settingsStore.update(patch);
+    if (patch.storageBudgetBytes !== undefined) this.db.setMeta("budget_held", 0);
     this.settingsChanged();
     this.sessions.evaluateAll(at);
     this.statusChanged();
@@ -569,16 +597,48 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     return this.db.getMeta<number>("storage_bytes") ?? 0;
   }
 
-  storageFull(): boolean {
-    return this.storageBytes() >= this.settings().storageBudgetBytes;
+  /** storageBudgetBytes, or what it is once the files leave the own storage: right before the next upload. */
+  private budget(): number {
+    return this.besideBucket && this.home === "own" ? DEFAULTS.storageBudgetBytes : this.settings().storageBudgetBytes;
   }
 
-  checkUploadBudget(p: Principal, length: number, at: number): Uploader {
+  storageFull(): boolean {
+    return this.storageBytes() >= this.budget();
+  }
+
+  /** files-api.md §3.3 (D-807): the stored bytes at which a device's next upload is refused. */
+  private deviceLimit(now: boolean): number {
+    const budget = this.budget();
+    const reserve = DEFAULTS.doRoomReserveBytes;
+    if (!now) return this.ownStorage ? budget - reserve : budget;
+    // What was stored when a budget came to this hub, as long as that is more than the budget; else 0.
+    const held = this.db.getMeta<number>("budget_held") ?? 0;
+    if (!this.ownStorage) return Math.max(budget, held) + reserve;
+    return held === 0 ? budget : Math.min(held + reserve, DEFAULTS.doRoomBytes);
+  }
+
+  /** What a device may still store: what can wait, or what cannot (`now`). */
+  room(now: boolean): number {
+    return Math.max(0, this.deviceLimit(now) - this.storageBytes());
+  }
+
+  /** Throws what a device's next upload would be refused with, for the day or for the room. */
+  checkDeviceUpload(at: number, now: boolean): void {
+    if (this.ownStorage) this.quota.checkReserve(at, now ? DEFAULTS.doNowReservePercent : DEFAULTS.doWaitReservePercent);
+    if (this.room(now) === 0) throw fullStorage();
+  }
+
+  /** `now`: the request says that it cannot wait, which only a device can say (state.md §2.5). */
+  checkUploadBudget(p: Principal, length: number, at: number, now = false): Uploader {
     if (p.kind === "admin") throw new FilesError("forbidden", "admin tokens do not upload blobs", { required: ["laptop", "machine", "web"] });
     if (p.kind === "app_password" && p.readOnly) throw new FilesError("read_only", "this app password is read-only");
-    const laptop = p.kind === "device" && p.deviceKind === "laptop";
-    if (this.ownStorage) this.quota.checkReserve(at);
-    if ((!laptop || this.ownStorage) && this.storageFull()) throw new FilesError("insufficient_storage", "the storage budget is used up", { limitName: "storageBudgetBytes" });
+    const device = p.kind === "device";
+    const up: Uploader = { kind: p.kind, id: p.id, ...(device && now ? { now } : {}) };
+    if (device) this.checkDeviceUpload(at, now);
+    else {
+      if (this.ownStorage) this.quota.checkReserve(at, DEFAULTS.doRowsReservePercent);
+      if (this.storageFull()) throw fullStorage();
+    }
     const daily = this.dailyKey(p, at);
     if (daily !== null) {
       const used = this.db.one<{ bytes: number }>("SELECT bytes FROM upl WHERE k = ?", daily.key)?.bytes ?? 0;
@@ -586,10 +646,10 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
         throw new FilesError("upload_budget_exceeded", "today's upload budget is used up", { limitName: daily.limitName, limit: daily.limit, resetAt: nextUtcMidnight(at) });
       }
     }
-    const up: Uploader = { kind: p.kind, id: p.id, laptop };
     if (this.besideBucket) {
       this.intoBucket();
-      if (this.quota.percent(at) < 100 - DEFAULTS.doRowsReservePercent) up.keep = true;
+      // The second copy takes rows of the day, so it ends where such an upload ends without a bucket.
+      if (this.quota.percent(at) < 100 - (device && !now ? DEFAULTS.doWaitReservePercent : DEFAULTS.doRowsReservePercent)) up.keep = true;
     }
     return up;
   }
@@ -604,7 +664,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   blobsStored(up: Uploader, writes: BlobWrite[], at: number): void {
     this.run(() => {
       const fresh = writes.filter((w) => !w.existed).reduce((s, w) => s + w.size, 0);
-      if (this.ownStorage || up.keep === true) this.countRows(writes.filter((w) => !w.existed).map((w) => w.size));
+      this.countRows(up.took ?? []);
       if (fresh > 0) {
         this.db.setMeta("storage_bytes", this.storageBytes() + fresh);
         const daily = this.dailyKey(up, at);
@@ -628,14 +688,17 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
     this.setStorageBytes(this.storageBytes() - sizes.reduce((a, b) => a + b, 0));
   }
 
-  /** The own storage knows its size: the end of a GC run puts it in place of the estimate. */
-  async recount(): Promise<void> {
-    const used = await this.store().used?.();
-    if (used !== undefined) this.setStorageBytes(used);
+  /**
+   * The end of a GC run corrects the estimate. The own storage knows its size. A bucket has what the run `listed`, and
+   * maybe what came since: that only raises it, for an upload whose report was lost.
+   */
+  async recount(listed: number): Promise<void> {
+    this.setStorageBytes((await this.store().used?.()) ?? Math.max(listed, this.storageBytes()));
   }
 
   private setStorageBytes(bytes: number): void {
     this.db.setMeta("storage_bytes", Math.max(0, bytes));
+    if (!this.storageFull() && this.db.getMeta("budget_held") !== 0) this.db.setMeta("budget_held", 0);
     this.storageWarning(now());
   }
 
@@ -684,8 +747,22 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
   // -- status (files-api.md §14.1) -------------------------------------------------------------------
 
   private storageStatus(): StorageStatus {
+    const { env, ownStorage } = this;
+    const inOwn = this.home === "own";
     const move = this.maintenance.move.view();
-    return { kind: this.env.LUNAFOLD_STORAGE, usedBytes: this.storageBytes(), ...(move === undefined ? {} : { move }) };
+    const waiting = this.devices.waiting();
+    const historyFrom = this.files.log.from;
+    return {
+      // Where the files are, also when a version from before the move was put back.
+      kind: inOwn ? "do" : ownStorage ? (this.db.getMeta<StorageKind>("bucket_kind") ?? "r2") : env.LUNAFOLD_STORAGE,
+      usedBytes: this.storageBytes(),
+      ...(this.wrongDeploy ? { wrongDeploy: true } : {}),
+      ...(this.room(true) === 0 ? { full: true } : {}),
+      ...(env.BLOBS === undefined || (inOwn && ownStorage) ? {} : { own: true }),
+      ...(move === undefined ? {} : { move }),
+      ...(waiting === null ? {} : { waiting }),
+      ...(historyFrom === 0 ? {} : { historyFrom }),
+    };
   }
 
   status(at: number): DeploymentStatus {

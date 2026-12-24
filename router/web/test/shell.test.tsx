@@ -233,7 +233,7 @@ describe("AppSidebar", () => {
   it("lists what goes on under its project in its linked folder, with the open session, and marks that one and what waits", async () => {
     const [first, second] = spaces;
     app.set({
-      status: { ...statusExample, spaces } as unknown as DeploymentStatus,
+      status: { ...statusExample, spaces, warnings: [{ code: "auth_failures_high", message: "", details: null, deviceId: null }] } as unknown as DeploymentStatus,
       sessionsLoaded: true,
       sessions: {
         a: session("a", { title: "Older", spaceId: first!.spaceId, lastActivityAt: 100 }),

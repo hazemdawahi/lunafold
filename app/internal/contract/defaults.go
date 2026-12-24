@@ -68,7 +68,10 @@ const (
 	GitLockRetryMs               = 2000
 	GitLockMaxWaitMs             = 600000
 	SessionRecentDays            = 14
+	KeepSessionsDays             = 3650
 	SessionLazyWarnBytes         = 524288000
+	UploadHoldRetryMs            = 600000
+	UploadHoldSpreadMs           = 60000
 	ConfigFileMaxBytes           = 16777216
 	ConfigDeleteWaitMs           = 300000
 	ConfigLostResendHours        = 24
@@ -94,6 +97,9 @@ const (
 	PageMax                      = 1000
 	HistoryPageMax               = 100
 	HistoryRetentionDays         = 30
+	HistoryGivePercent           = 85
+	HistoryGiveUntilPercent      = 75
+	HistoryGiveMinDays           = 1
 	GcGraceDays                  = 7
 	BlobTouchAfterDays           = 3
 	GcIntervalHours              = 24
@@ -178,7 +184,8 @@ const (
 	FlyTokenExpiryHours           = 8760
 	MassDeleteWindowMs            = 600000
 	MassChangeWindowMs            = 600000
-	StorageBudgetBytes            = 107374182400
+	StorageBudgetBytes            = 9000000000
+	StorageBudgetOldBytes         = 107374182400
 	StorageWarnPercent            = 80
 	AppPasswordDailyUploadBytes   = 5368709120
 	WebDailyUploadBytes           = 10737418240
@@ -187,7 +194,12 @@ const (
 	DoShards                      = 8
 	DoPieceMaxBytes               = 1048576
 	DoRoomBytes                   = 3500000000
+	DoRoomReserveBytes            = 500000000
+	BlobOverheadBytes             = 1100
+	R2GbMonthMicrodollars         = 18500
 	DoRowsReservePercent          = 10
+	DoWaitReservePercent          = 40
+	DoNowReservePercent           = 5
 	DoMoveStepMaxBytes            = 16777216
 	DoMoveOverlapMs               = 3600000
 	DoBucketAnswerMs              = 15000
@@ -291,7 +303,6 @@ const (
 	SetupLookMs               = 2000
 	SetupLookSessions         = 500
 	SetupLookHeadBytes        = 65536
-	SetupFolderMaxBytes       = 7000000000
 	SetupSignOutTimeoutMs     = 10000
 	SetupR2PollMs             = 5000
 	SetupR2WaitMs             = 1200000
@@ -647,8 +658,11 @@ var Defaults = map[string]any{
 	"gitLockRetryMs":               int64(GitLockRetryMs),
 	"gitLockMaxWaitMs":             int64(GitLockMaxWaitMs),
 	"sessionRecentDays":            int64(SessionRecentDays),
+	"keepSessionsDays":             int64(KeepSessionsDays),
 	"sessionLazyWarnBytes":         int64(SessionLazyWarnBytes),
 	"configFileMaxBytes":           int64(ConfigFileMaxBytes),
+	"uploadHoldRetryMs":            int64(UploadHoldRetryMs),
+	"uploadHoldSpreadMs":           int64(UploadHoldSpreadMs),
 	"configDeleteWaitMs":           int64(ConfigDeleteWaitMs),
 	"configLostResendHours":        int64(ConfigLostResendHours),
 	"configCommitsPerHourMax":      int64(ConfigCommitsPerHourMax),
@@ -674,6 +688,9 @@ var Defaults = map[string]any{
 	"historyPageMax":               int64(HistoryPageMax),
 	"historyRetentionDays":         int64(HistoryRetentionDays),
 	"gcGraceDays":                  int64(GcGraceDays),
+	"historyGivePercent":           int64(HistoryGivePercent),
+	"historyGiveUntilPercent":      int64(HistoryGiveUntilPercent),
+	"historyGiveMinDays":           int64(HistoryGiveMinDays),
 	"blobTouchAfterDays":           int64(BlobTouchAfterDays),
 	"gcIntervalHours":              int64(GcIntervalHours),
 	"gcEarlyPercent":               int64(GcEarlyPercent),
@@ -759,6 +776,7 @@ var Defaults = map[string]any{
 	"massDeleteWindowMs":            int64(MassDeleteWindowMs),
 	"massChangeWindowMs":            int64(MassChangeWindowMs),
 	"storageBudgetBytes":            int64(StorageBudgetBytes),
+	"storageBudgetOldBytes":         int64(StorageBudgetOldBytes),
 	"storageWarnPercent":            int64(StorageWarnPercent),
 	"appPasswordDailyUploadBytes":   int64(AppPasswordDailyUploadBytes),
 	"webDailyUploadBytes":           int64(WebDailyUploadBytes),
@@ -768,6 +786,11 @@ var Defaults = map[string]any{
 	"doPieceMaxBytes":               int64(DoPieceMaxBytes),
 	"doRoomBytes":                   int64(DoRoomBytes),
 	"doRowsReservePercent":          int64(DoRowsReservePercent),
+	"doRoomReserveBytes":            int64(DoRoomReserveBytes),
+	"blobOverheadBytes":             int64(BlobOverheadBytes),
+	"r2GbMonthMicrodollars":         int64(R2GbMonthMicrodollars),
+	"doWaitReservePercent":          int64(DoWaitReservePercent),
+	"doNowReservePercent":           int64(DoNowReservePercent),
 	"doMoveStepMaxBytes":            int64(DoMoveStepMaxBytes),
 	"doMoveOverlapMs":               int64(DoMoveOverlapMs),
 	"doBucketAnswerMs":              int64(DoBucketAnswerMs),
@@ -869,7 +892,6 @@ var Defaults = map[string]any{
 	"setupLookMs":               int64(SetupLookMs),
 	"setupLookSessions":         int64(SetupLookSessions),
 	"setupLookHeadBytes":        int64(SetupLookHeadBytes),
-	"setupFolderMaxBytes":       int64(SetupFolderMaxBytes),
 	"setupSignOutTimeoutMs":     int64(SetupSignOutTimeoutMs),
 	"setupR2PollMs":             int64(SetupR2PollMs),
 	"setupR2WaitMs":             int64(SetupR2WaitMs),

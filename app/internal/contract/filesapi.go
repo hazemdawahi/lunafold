@@ -107,6 +107,9 @@ type PurgeResponse struct {
 // BlobsMissingResponse lists the missing hashes in request order.
 type BlobsMissingResponse struct {
 	Missing []string `json:"missing"`
+	// Room is how many bytes uploads that can wait may still store, RoomNow those that cannot; nil from an older router.
+	Room    *int64 `json:"room,omitempty"`
+	RoomNow *int64 `json:"roomNow,omitempty"`
 }
 
 // BlobPutResponse is PUT /v1/blobs/{sha256}.
@@ -723,9 +726,21 @@ const (
 
 // StorageStatus is DeploymentStatus.Storage.
 type StorageStatus struct {
-	Kind      StorageKind  `json:"kind"`
-	UsedBytes int64        `json:"usedBytes"`
-	Move      *StorageMove `json:"move,omitempty"`
+	// Kind is where the files are, also when the deploy names another storage.
+	Kind      StorageKind `json:"kind"`
+	UsedBytes int64       `json:"usedBytes"`
+	// Own: beside its bucket the deployment has a storage of its own.
+	Own bool `json:"own,omitempty"`
+	// WrongDeploy: the deploy that runs does not name the storage that has the files, so contents answer 503 until setup
+	// deploys again.
+	WrongDeploy bool `json:"wrongDeploy,omitempty"`
+
+	Move    *StorageMove    `json:"move,omitempty"`
+	Waiting *StorageWaiting `json:"waiting,omitempty"`
+	// Full: the router refuses every upload of a device for its room, also one that cannot wait.
+	Full bool `json:"full,omitempty"`
+	// HistoryFrom: earlier versions that were replaced before this time gave way (state.md §7.2); nil when none did.
+	HistoryFrom *int64 `json:"historyFrom,omitempty"`
 }
 
 // StorageMove is the copy of the router's own storage to the deployment's bucket (state.md §2.4).

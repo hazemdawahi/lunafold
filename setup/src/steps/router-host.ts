@@ -192,8 +192,10 @@ async function stillThere(ctx: Ctx): Promise<boolean> {
   const its = await ask(ctx, (cf) => cf.workerSettings(accountId, workerName));
   if (its === null) return ask(ctx, (cf) => cf.workerExists(accountId, workerName));
   const bound = bucketOf(its);
-  if (bound === null || bucket === undefined || bound === bucket.name) return true;
-  // The person can have given it another storage by hand (D-353). Then it still knows this computer.
+  // Nobody else draws the name of its bucket, nor its own one, unless `--worker-name` gave it.
+  if (bound !== null && bound === bucket?.name) return true;
+  if (router?.chosen === undefined && (bound === null || bucket === undefined || cloudflare?.storage === "do")) return true;
+  // The person can have given it another storage by hand (D-353), or from another computer. Then it still knows this one.
   const known = await ctx.io.look.hub(ctx.paths.bin);
   return known !== null && typeof known !== "string";
 }
@@ -248,8 +250,10 @@ export async function hubInAccount(ctx: Ctx): Promise<void> {
   const record = state.router;
   if (record !== undefined && record.recovering === undefined && !opts.recover) {
     const its = await ask(ctx, (cf) => cf.workerSettings(accountId, record.workerName));
-    // Its name and address may have been chosen, by somebody else too. The name of its storage was drawn.
-    if (its?.vars.LUNAFOLD_ORIGIN === `https://${record.host}` && bucketOf(its) === state.bucket?.name) {
+    // Its name and address may have been chosen, by somebody else too. The name of its bucket was drawn, and without a
+    // bucket its own name was, unless `--worker-name` gave it.
+    const drawn = its?.vars.LUNAFOLD_STORAGE === "do" ? record.chosen === undefined : its !== null && bucketOf(its) === state.bucket?.name;
+    if (its?.vars.LUNAFOLD_ORIGIN === `https://${record.host}` && drawn) {
       // A run that was cut has uploaded it: this is the answer that it did not get.
       record.deployedAt = io.clock.now();
       return persist(ctx);
@@ -266,7 +270,7 @@ export async function hubInAccount(ctx: Ctx): Promise<void> {
       const hub = hubToRecover(ctx, seen);
       const { vars, bindings } = hub.settings;
       const host = hub.origin.replace(/^https:\/\//, "");
-      // Its name, address, storage and plan stay (the bucket comes with steps/bucket.ts).
+      // Its name, address, storage and plan stay (the storage comes with steps/storage.ts).
       state.router = {
         workerName: hub.name,
         host,
@@ -274,11 +278,15 @@ export async function hubInAccount(ctx: Ctx): Promise<void> {
         recovering: true,
         ...(bindings.some((b) => b.name === "S3_SECRET_ACCESS_KEY") ? { s3SecretsSetAt: io.clock.now() } : {}),
       };
-      delete state.bucket;
       // Its server, on a computer that knows nothing of it.
       const provider = vars.LUNAFOLD_MACHINE_PROVIDER;
       if (state.machine === undefined && (provider === "fly" || provider === "own")) state.machine = { provider, name: machineName(provider) };
-      cloudflare.storage = opts.storage ?? (vars.LUNAFOLD_STORAGE === "s3" ? "s3" : "r2");
+      // A recovery that was cut has written down what it found. Any other record can be about another hub.
+      if (!record?.recovering || record.workerName !== hub.name) {
+        delete state.bucket;
+        delete cloudflare.storage;
+        delete cloudflare.ownStorage;
+      }
       cloudflare.plan = opts.plan ?? (vars.LUNAFOLD_PLAN === "paid" ? "paid" : "free");
       await persist(ctx);
       io.out.success(`Found your hub: ${described(ctx, hub)}.`);
@@ -388,6 +396,10 @@ export async function routerHost(ctx: Ctx): Promise<void> {
   }
   state.router = { ...before, workerName, host, customDomain: domain !== null, ...(zoneId === undefined ? {} : { zoneId }) };
   if (zoneId === undefined) delete state.router.zoneId;
+  if (workerName !== before?.workerName) {
+    delete state.router.chosen;
+    if (opts.workerName !== undefined) state.router.chosen = true;
+  }
   await persist(ctx);
   if (domain !== null && before === undefined) {
     io.out.info("Passkeys work at this address alone: with another one later, you make them again.");

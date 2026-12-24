@@ -17,6 +17,7 @@ import { ask, cloudflareFor, guarded } from "./cloudflare.ts";
 import { machineImage, need, routerFor, type Trouble, untilEnter, wranglerFor } from "./common.ts";
 import { installShPath } from "./own-machine.ts";
 import { nameTaken } from "./router-host.ts";
+import { recordStorage, sayMove } from "./storage.ts";
 
 export const assetsDir = (ctx: Ctx): string => join(ctx.pkg.root, "assets", "router");
 
@@ -55,14 +56,16 @@ export async function workerConfig(ctx: Ctx, workspace?: string): Promise<Record
   const { state } = ctx;
   const cf = need(state.cloudflare, "Cloudflare account");
   const router = need(state.router, "router host");
+  const { storage, bucketName, ownStorage } = need(ctx.session.storage, "storage");
   return buildWranglerConfig({
     workerName: router.workerName,
     accountId: cf.accountId,
     plan: cf.plan,
     host: router.host,
     customDomain: router.customDomain,
-    storage: cf.storage,
-    bucketName: need(state.bucket, "bucket").name,
+    storage,
+    ...(bucketName === null ? {} : { bucketName }),
+    ownStorage,
     machine: workerMachine(ctx),
     workspace: state.bootstrap?.spaceName ?? workspace ?? need(state.folder, "folder").name,
     madeOn: router.madeOn ?? need(state.deviceName, "device name"),
@@ -95,9 +98,11 @@ export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
   }
   const upToDate =
     !recover &&
+    // After a rollback in the dashboard the hub runs without the bucket that this computer's last deploy gave it.
+    !need(session.storage, "storage").move &&
     router.deployedVersion === pkg.version &&
     router.deployedConfigSha256 === configSha256(await workerConfig(ctx));
-  if (upToDate && Object.keys(secrets).length === 0) return;
+  if (upToDate && Object.keys(secrets).length === 0) return sayMove(ctx);
 
   const src = assetsDir(ctx);
   const mainSrc = join(src, WORKER_MAIN);
@@ -113,7 +118,10 @@ export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
   // An upload replaces every plain variable, so the two that belong to the hub are read before each.
   const there = exists ? await ask(ctx, (cf) => cf.workerSettings(accountId, router.workerName)) : null;
   const bound = there === null ? null : bucketOf(there);
-  if (there !== null && (there.vars.LUNAFOLD_ORIGIN === undefined || (bound !== null && bound !== state.bucket?.name))) throw nameTaken(router.workerName);
+  if (there !== null && there.vars.LUNAFOLD_ORIGIN === undefined) throw nameTaken(router.workerName);
+  if (bound !== null && bound !== state.bucket?.name) {
+    throw new SetupError("hub_changed", "Another computer changed your hub's storage just now.", "run the same command again.");
+  }
   router.madeOn = there?.vars.LUNAFOLD_MADE_ON || router.madeOn || need(state.deviceName, "device name");
   const config = await workerConfig(ctx, there?.vars.LUNAFOLD_WORKSPACE || undefined);
 
@@ -164,7 +172,12 @@ export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
     router.s3SecretsSetAt = now;
     delete session.s3;
   }
+  const stored = need(session.storage, "storage");
+  recordStorage(ctx, stored);
+  // A first setup uploads once more when its workspace got another name: that begins no other move.
+  session.storage = { ...stored, move: false };
   await persist(ctx);
+  sayMove(ctx);
   const dev = result.targets.find((t) => t.endsWith(".workers.dev"));
   if (!router.customDomain && dev !== undefined && dev.replace(/^https:\/\//, "") !== router.host) {
     throw new SetupError(

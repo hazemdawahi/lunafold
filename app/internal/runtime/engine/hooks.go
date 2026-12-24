@@ -87,7 +87,7 @@ func (e *Engine) ReleaseLease(ctx context.Context, sid string, epoch int64) erro
 		at := e.placeOf(sid) // the terminal is forgotten before the release
 		cont := e.terminalRests(sid, contract.ContinuationNone)
 		e.forgetTUI(sid)
-		e.releaseBare(l, cont, at.spaceID, 0)
+		e.releaseBare(l, cont, contract.ContinuationNone, at, 0)
 	}()
 	select {
 	case <-done:
@@ -242,7 +242,7 @@ func (e *Engine) releaseTUI(l contract.Lease, reason contract.ContinuationReason
 	if budget > 0 {
 		budget = max(budget-e.now().Sub(start), time.Millisecond) // what the end of the reply took is gone
 	}
-	if !e.releaseBare(l, cont, at.spaceID, budget) {
+	if !e.releaseBare(l, cont, reason, at, budget) {
 		return false
 	}
 	e.forgetTUI(l.SessionID)

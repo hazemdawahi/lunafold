@@ -13,10 +13,11 @@ More than that? Your newest work syncs first, and you choose where the rest goes
 | --- | --- | --- |
 | You pay | Nothing up to 10 GB, then $0.0185 per GB a month | Nothing |
 | You need | A payment method at Cloudflare, such as a card or PayPal | One tap |
-| Good to know | Lunafold stays inside the free part until you allow more | If that computer is lost, so is this older work |
+| Good to know | Lunafold stays under 10 GB until you allow more. Your other Cloudflare apps share those 10 GB | If that computer is lost, so is the work that only it has |
 
-Past Cloudflare's daily limits, sync waits until midnight UTC, and nothing is billed. A very big first sync can take
-more than a day. The Workers Paid plan has no daily limits, and costs at least $5 a month.
+Past Cloudflare's daily limits, your hub rests until midnight UTC. Your changes wait on your machines, and nothing is
+billed. A very big first sync can take more than a day, because it leaves room for your daily work. The Workers Paid
+plan has no daily limits, and costs at least $5 a month.
 
 We checked these prices in December 2026. The one for R2 starts in January 2027. Cloudflare's own pages:
 [Workers](https://developers.cloudflare.com/workers/platform/limits/),

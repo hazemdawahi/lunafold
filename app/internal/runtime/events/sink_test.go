@@ -248,6 +248,11 @@ func TestOffloadOverCapAndImages(t *testing.T) {
 	if b, ok := st.Blob(contract.SHA256Hex([]byte("PNGDATA"))); !ok || string(b) != "PNGDATA" {
 		t.Fatal("image blob missing")
 	}
+	for _, sum := range []string{d.Truncated.Ref.SHA256, contract.SHA256Hex([]byte("PNGDATA"))} {
+		if now, _ := st.UploadedNow(sum); !now {
+			t.Fatal("a part of a conversation went as something that can wait (state.md §2.5)")
+		}
+	}
 	noStore := New(Config{Router: r})
 	if _, err := noStore.Canonical(context.Background(), "s", 1, []contract.CanonicalEventInput{ev}); !contract.IsCode(err, contract.CodeTooLarge) {
 		t.Fatalf("no storage: %v", err)

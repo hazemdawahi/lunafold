@@ -531,10 +531,10 @@ func (r *runner) probe() (connected bool, leases int, agentHome string) {
 }
 
 // spaceTooLarge reports a space A1 does not materialize because it exceeds machineSpaceMaxPercent
-// of the trees' filesystem (machine.md §1.3): the engine sends session.error and releases.
+// of the trees' filesystem (machine.md §1.3): the engine sends session.error and releases. A full router is none (D-811).
 func spaceTooLarge(n *node.Node, spaceID string) error {
 	for _, st := range n.Syncer.Status() {
-		if st.Namespace == spaceID && st.LastError != nil && st.LastError.Code == contract.CodeInsufficientStorage {
+		if st.Namespace == spaceID && st.LastError != nil && st.LastError.Code == contract.CodeInsufficientStorage && !st.LastError.RouterFull() {
 			return engine.SpaceTooLarge(spaceID)
 		}
 	}

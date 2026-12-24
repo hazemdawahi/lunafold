@@ -702,6 +702,9 @@ func (e *engine) hashItems(ctx context.Context, out *scanOut) (same bool, err er
 		if r != nil && r.observed() && r.Kind == contract.EntryFile && unchanged(it.st, r.Local) && it.st.exec() == r.Exec {
 			continue
 		}
+		if it.digest = e.waitDigest(it); it.digest != nil {
+			continue
+		}
 		todo = append(todo, it)
 	}
 	if len(todo) == 0 {

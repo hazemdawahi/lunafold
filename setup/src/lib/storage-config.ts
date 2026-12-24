@@ -1,11 +1,5 @@
-// Everything in wrangler.json (config.md §4) that depends on where a hub keeps the contents of files. Nothing calls this
-// yet: buildWranglerConfig still writes r2 and s3 by itself.
-
-/**
- * `do`: the hub's own storage, Durable Objects of the class `Blobs`, which an account without R2 has too. `r2`: a bucket
- * bound to the Worker. `s3`: a bucket behind R2's S3 API.
- */
-export type StorageKind = "do" | "r2" | "s3";
+// Everything in wrangler.json (config.md §4) that depends on where a hub keeps the contents of files.
+import type { StorageKind } from "../contract.ts";
 
 export interface StorageParts {
   /** `LUNAFOLD_STORAGE`, then the `S3_*` of an s3 hub. */
@@ -24,9 +18,9 @@ export interface StorageParts {
  *
  * Setup deploys every hub again whose config has another hash (`configSha256`), and the hash sees the order of the keys.
  * So an r2 or s3 hub without `ownStorage` gets here what it always had. Its config has other variables between
- * `LUNAFOLD_STORAGE` and the `S3_*`: put `LUNAFOLD_STORAGE` in its place first, and assign `vars` where the `S3_*` stand.
+ * `LUNAFOLD_STORAGE` and the `S3_*`, so buildWranglerConfig puts `LUNAFOLD_STORAGE` in its place before it assigns `vars`.
  */
-export function storageParts(p: { storage: StorageKind; accountId: string; bucketName?: string; ownStorage: boolean }): StorageParts {
+export function storageParts(p: { storage: StorageKind; accountId: string; bucketName?: string | undefined; ownStorage: boolean }): StorageParts {
   const parts: StorageParts = {
     vars: { LUNAFOLD_STORAGE: p.storage },
     durableObjects: { bindings: [{ name: "CONTROL", class_name: "Control" }] },

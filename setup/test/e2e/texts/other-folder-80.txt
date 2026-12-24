@@ -9,5 +9,5 @@
   What exists now: Lunafold's program and settings in ~/.lunafold,
   this computer's key in the Keychain, hooks for Claude Code, the
   program in the background, a line in ~/.zprofile, and in your
-  Cloudflare account the storage lunafold-5cjqx4 and your hub. To
+  Cloudflare account the storage lunafold-07elsz and your hub. To
   take it off this computer: `npx lunafold uninstall`

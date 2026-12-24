@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chooseStorage, type StorageChoice, type StorageFacts } from "../../src/lib/storage-choice.ts";
-import { type StorageKind, storageParts } from "../../src/lib/storage-config.ts";
+import type { StorageKind } from "../../src/contract.ts";
+import { storageParts } from "../../src/lib/storage-config.ts";
 
 type Worker = StorageFacts["worker"];
 type Hub = StorageFacts["hub"];
@@ -53,6 +54,8 @@ describe("where a hub keeps its files", () => {
     ["it moves, and Cloudflare says do", { worker: onDo, hub: moving, recorded: moved }, answer("r2", "keep", "R", true, true)],
     ["the same, stopped after its deploy", { worker: onDo, hub: moving, recorded: begun, asked: "r2" }, answer("r2", "keep", "R", true, true)],
     ["it moved, then a rollback in the dashboard", { worker: onDo, recorded: moved }, answer("r2", "keep", "R", true, true)],
+    ["its deploy is done, the hub does not know yet, and Cloudflare is silent", { hub: inOwn, recorded: moved }, answer("r2", "keep", "R", true, true)],
+    ["the same, --storage r2 again", { hub: inOwn, recorded: moved, asked: "r2" }, answer("r2", "keep", "R", true, true)],
     ["deleted, then made again without a bucket", { worker: onDo, hub: inOwn, recorded: moved }, OWN],
     ["the same, --storage r2: not the old bucket", { worker: onDo, hub: inOwn, recorded: moved, asked: "r2" }, answer("r2", "make", null, true, true)],
   ])("a hub that is there: %s", (_name, facts, choice) => {
@@ -98,7 +101,7 @@ const isThere = (f: StorageFacts) => f.exists || f.worker !== null || f.hub !== 
 const WHERE: Record<string, string> = {
   //                    nothing  do   do,R  R    R,own
   "silent, silent":       "-    -    -     R    R",
-  "silent, own":          "own  own  own   own  own",
+  "silent, own":          "own  own  own   own  R",
   "silent, moving":       "?    ?    R     R    R",
   "silent, bucket":       "?    ?    R     R    R",
   "do, silent":           "do   do   do    do   R",
@@ -151,7 +154,7 @@ function byTable(f: StorageFacts): [string, StorageChoice] {
   if (asked !== undefined && asked !== storage) return ["2 the other kind of bucket", { refuse: "other_bucket_kind" }];
   if (storage === undefined || place === "?") return ["2 which bucket?", { refuse: "unknown_bucket" }];
   const had = worker?.own || worker?.kind === "do" || hub?.kind === "do" || hub?.moving || recorded?.own || recorded?.storage === "do";
-  const move = worker === null ? hub?.kind === "do" : worker.kind === "do";
+  const move = worker === null ? had === true : worker.kind === "do"; // a silent Cloudflare hides a rollback
   return [move ? "2 the move again" : "2 the bucket stays", answer(storage, "keep", place, had === true, move)];
 }
 
@@ -177,14 +180,14 @@ describe("every combination of the facts", () => {
     expect(count).toEqual({
       "1 new, own storage": 65,
       "1 new, a bucket": 91,
-      "2 no way back": 6378,
-      "2 the other kind of bucket": 6108,
+      "2 no way back": 6390,
+      "2 the other kind of bucket": 6120,
       "2 which bucket?": 3882,
-      "2 the bucket stays": 6696,
-      "2 the move again": 2448,
-      "3 own storage stays": 1308,
+      "2 the bucket stays": 6444,
+      "2 the move again": 2724,
+      "3 own storage stays": 1284,
       "3 the hub has to say it": 528,
-      "3 the storage is added": 780,
+      "3 the storage is added": 756,
       "4 nobody knows": 108,
     });
   });
@@ -193,7 +196,7 @@ describe("every combination of the facts", () => {
     holds((f, choice) => {
       if ("refuse" in choice) return isThere(f) ? null : "a new hub is refused";
       const { worker, hub, recorded, asked, r2 } = f;
-      const moved = hub === null && recorded?.own && recorded.bucket !== null && isBucket(recorded.storage);
+      const moved = (hub === null || worker === null) && recorded?.own && recorded.bucket !== null && isBucket(recorded.storage);
       const inBucket = isBucket(worker?.kind) || isBucket(hub?.kind) || hub?.moving || moved;
       if (isThere(f) && inBucket && (choice.storage === "do" || choice.bucket !== "keep")) return "the files are in a bucket";
       const had = worker?.own || worker?.kind === "do" || hub?.kind === "do" || hub?.moving || recorded?.own || recorded?.storage === "do";
@@ -247,8 +250,8 @@ describe("a run that was cut", () => {
           for (const hub of hubs) {
             const next = { ...f, exists: true, asked, hub, recorded };
             runs.push(["after its deploy", { ...next, worker: deployed }, kept]);
-            // Only the hub tells: while its files are not in the bucket yet, the deploy may as well not be there.
-            const again = storage !== "do" && hub?.kind === "do";
+            // Nobody says whether that deploy is still the one that runs.
+            const again = storage !== "do" && ownStorage;
             runs.push(["after its deploy, Cloudflare silent", { ...next, worker: null }, { ...kept, move: again }]);
             // Somebody takes the Worker back to its version from before the bucket.
             if (move && hub !== null) runs.push(["after its deploy, then a rollback", { ...next, worker: back }, { ...kept, move: true }]);

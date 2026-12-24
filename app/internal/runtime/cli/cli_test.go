@@ -363,6 +363,14 @@ func TestDoctorWithoutDaemonOrConfig(t *testing.T) {
 	}
 }
 
+type releaser struct {
+	*fakes.Adapter
+	released int
+}
+
+func (r *releaser) KeepSessions(context.Context) error    { return nil }
+func (r *releaser) ReleaseSessions(context.Context) error { r.released++; return nil }
+
 func TestHooksInstallAndUninstall(t *testing.T) {
 	r := newRig(t, true)
 	if code, out, errOut := r.run(t, "", "hooks", "install"); code != 0 || !strings.Contains(out, "installed") {
@@ -373,15 +381,52 @@ func TestHooksInstallAndUninstall(t *testing.T) {
 	if inst.Installed != "/usr/local/bin/lunafold" || cfg.Hooks == nil || !*cfg.Hooks.Installed {
 		t.Fatalf("installed %q %+v", inst.Installed, cfg.Hooks)
 	}
-	if code, _, _ := r.run(t, "", "hooks", "uninstall"); code != 0 {
+	k := &releaser{Adapter: r.adapter}
+	e, _, _ := r.env("", "hooks", "uninstall")
+	e.Components.Adapter = func(contract.DeviceKind, string, string) (contract.AgentAdapter, error) { return k, nil }
+	if code := Run(context.Background(), e); code != 0 {
 		t.Fatalf("uninstall: %d", code)
 	}
 	cfg, _, _ = config.Load(config.PathsIn(filepath.Join(r.home, ".lunafold")).ConfigFile)
 	if inst.Installed != "" || *cfg.Hooks.Installed {
 		t.Fatal("not uninstalled")
 	}
+	if k.released != 1 {
+		t.Fatalf("what the daemon changed so that old conversations stay was put back %d times", k.released) // agents.md §4.7
+	}
 	if code, _, _ := r.run(t, "", "hooks", "reinstall"); code != exitUsage {
 		t.Fatalf("bad verb: %d", code)
+	}
+}
+
+// What waits for the hub, in one line and in the person's own time (state.md §2.5).
+func TestWaitLine(t *testing.T) {
+	until := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC).UnixMilli()
+	local := time.UnixMilli(until).Format("15:04")
+	room := func(bytes int64) contract.DaemonSpaceStatus {
+		return contract.DaemonSpaceStatus{Waiting: &contract.SyncWaiting{Bytes: bytes, Files: 3, For: contract.WaitForRoom}}
+	}
+	day := contract.DaemonSpaceStatus{Waiting: &contract.SyncWaiting{Bytes: 5, Files: 1, For: contract.WaitForDay, Until: &until}}
+	for _, tc := range []struct {
+		goos   string
+		spaces []contract.DaemonSpaceStatus
+		want   string
+	}{
+		{"darwin", nil, ""},
+		{"darwin", []contract.DaemonSpaceStatus{{PendingUploads: 4}}, ""},
+		{"darwin", []contract.DaemonSpaceStatus{room(4_700_000_000)}, "Your hub is full. 4.7 GB of older projects wait on this Mac."},
+		{"linux", []contract.DaemonSpaceStatus{room(200_000_000), {}, room(120_000_000)}, "Your hub is full. 320 MB of older projects wait on this computer."},
+		{"darwin", []contract.DaemonSpaceStatus{day}, "The rest goes up after " + local + ", when Cloudflare's free day starts again."},
+		{"darwin", []contract.DaemonSpaceStatus{day, room(1)}, "Your hub is full. 1 MB of older projects wait on this Mac."},
+	} {
+		if got := waitLine(tc.spaces, tc.goos); got != tc.want {
+			t.Errorf("%q, want %q", got, tc.want)
+		}
+	}
+	for bytes, want := range map[int64]string{999_400_000: "999 MB", 999_600_000: "1.0 GB", 99_940_000_000: "99.9 GB", 120_000_000_000: "120 GB"} {
+		if got := sizeText(bytes); got != want {
+			t.Errorf("%d is %q, want %q", bytes, got, want)
+		}
 	}
 }
 

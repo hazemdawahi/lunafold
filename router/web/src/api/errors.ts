@@ -1,3 +1,4 @@
+import { formatTime, nextFreeDay } from "../lib/format.ts";
 import { ERROR_CODES, type ErrorBody, type ErrorCode, type JsonObject } from "../contract.ts";
 
 /** A router error (files-api.md §3) or a local failure mapped to the closest code. */
@@ -125,7 +126,10 @@ export function describeError(e: unknown): string {
     case "upload_budget_exceeded":
       return "Today's limit for uploads from browsers is used up.";
     case "insufficient_storage":
-      return "Your storage limit is reached, so new files from here are refused.";
+      // Two limits are the hub's; with any other the disk of a machine is meant (files-api.md §3.2).
+      return d.limitName === "storageBudgetBytes" || d.limitName === "doStorage"
+        ? "Your hub is full, so this was not added. Your hub's page under Machines shows what helps."
+        : "The disk of that machine has no room for this.";
     case "rate_limited":
       return "Too many attempts. Wait a moment.";
     case "already_resolved":
@@ -137,7 +141,8 @@ export function describeError(e: unknown): string {
     case "code_invalid":
       return "The code is wrong, used or expired.";
     case "platform_quota_exceeded":
-      return "Today's Cloudflare quota is used up. It starts again at midnight UTC.";
+      if (d.quota === "spendingCap") return "The spending limit that you set at Cloudflare is reached.";
+      return `Cloudflare's limit for today is reached. It goes on at ${formatTime(typeof d.resetAt === "number" ? d.resetAt : nextFreeDay(Date.now()))}.`;
     case "invalid_state":
       return "Not possible right now.";
     case "case_conflict":

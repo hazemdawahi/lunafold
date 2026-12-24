@@ -46,6 +46,8 @@ export type {
   ProviderState,
   SetupCodeResponse,
   Space,
+  StorageKind,
+  StorageStatus,
   TokenResponse,
 } from "../../contracts/ts/src/index.ts";
 export { AGENT_PROFILES } from "../../contracts/ts/src/agent-profiles.ts";

@@ -50,6 +50,10 @@ export class MovingStore implements BlobStore {
     this.bucket = impatient(bucket, answerMs);
   }
 
+  get took(): number[] {
+    return this.own.took;
+  }
+
   /** The bucket first: a read there takes nothing of the free day. */
   private async find<T>(look: (store: BlobStore) => Promise<T | null>): Promise<T | null> {
     let error: unknown;

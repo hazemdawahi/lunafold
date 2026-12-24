@@ -7,7 +7,7 @@
     Allow.
   ✓ Signed in: Sam's Account.
   ✓ Your hub:
-    https://lunafold-07elsz.you.workers.dev
+    https://lunafold-5cjqx4.you.workers.dev
 
   ✓ Lunafold is set up here: ~/dev,
-    https://lunafold-07elsz.you.workers.dev
+    https://lunafold-5cjqx4.you.workers.dev

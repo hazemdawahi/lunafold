@@ -60,7 +60,7 @@ Options:
   --subdomain <name>     the address name of a new account: <name>.workers.dev
   --domain <host>        the hub's address on a domain of yours in that account
   --plan free|paid       your Cloudflare Workers plan (default: free)
-  --storage r2|s3        how the hub reaches R2: directly (default) or over S3
+  --storage do|r2|s3     where files are: in the hub, in R2, in R2 by its S3 API
   --no-modify-path       leave your shell's profile alone and print its line
   --dry-run              print every step, change nothing
   --verbose              show what the programs that setup runs print
@@ -191,7 +191,7 @@ export function parseOptions(argv: readonly string[]): Options {
   set("workerName", v["worker-name"]);
   set("subdomain", v.subdomain);
   set("domain", v.domain?.toLowerCase());
-  set("storage", oneOf("storage", v.storage, ["r2", "s3"] as const));
+  set("storage", oneOf("storage", v.storage, ["do", "r2", "s3"] as const));
   set("machine", oneOf("machine", v.machine, ["fly", "own", "none"] as const));
   set("flyPlan", oneOf("fly-plan", v["fly-plan"], ["free", "paid"] as const));
   set("region", v.region);

@@ -1,12 +1,14 @@
 import { useMemo, type ReactNode } from "react";
 import { app } from "../../state/app.ts";
 import { useFirstSession } from "../../state/firstSession.ts";
+import { useHubRoom } from "../../state/hubRoom.ts";
 import { useMachines } from "../../state/machines.ts";
 import { useNeeds } from "../../state/needs.ts";
 import { offersToRing, push } from "../../state/push.ts";
 import { sortedSessions } from "../../state/sessions.ts";
 import { useStore } from "../../state/store.ts";
 import { EMPTY, WORKSPACE } from "../../state/words.ts";
+import { useFocusKept } from "../focus.ts";
 import { useNow } from "../hooks.ts";
 import { SlowLine } from "../shared/Lines.tsx";
 import { part } from "../shell/part.tsx";
@@ -22,13 +24,15 @@ import { MachineLines, ProjectTree, SkeletonTree } from "./Tree.tsx";
 
 /** Whoever has sessions never loads it. The page that makes the first passkey has it ready for Home (auth/SetupScreen.tsx). */
 export const FirstDay = part(() => import("./FirstDay.tsx"), (m) => m.FirstDay, () => null);
+const StorageCard = part(() => import("../shell/parts/storage.ts"), (m) => m.StorageCard, () => null);
 const PhoneCard = part(() => import("../shell/parts/notifications.ts"), (m) => m.PhoneCard, () => null);
 
 /** So many cards, then the way to all of them. */
 const NEEDS_SHOWN = 3;
 
 /** The focus was in something that has gone: it goes on at the top of the screen. */
-const toTitle = () => document.querySelector<HTMLElement>('[data-slot="home-screen"] h1')?.focus({ preventScroll: true });
+const title = () => document.querySelector<HTMLElement>('[data-slot="home-screen"] h1');
+const toTitle = () => title()?.focus({ preventScroll: true });
 
 /** The cards under the big line. A wait that takes long says so between the two, where nothing has to make room for it. */
 function Cards({ waiting, children }: { waiting: boolean; children: ReactNode }) {
@@ -50,6 +54,9 @@ export function HomeScreen() {
   const now = useNow();
   const offers = useStore(push, offersToRing);
   const all = useMemo(() => sortedSessions(sessions), [sessions]);
+  const asksForRoom = useHubRoom().show === "ask";
+  // A card that goes with its answer leaves the focus to the title.
+  const card = useFocusKept<HTMLDivElement>(title);
   const rest = useSlide<HTMLDivElement>();
   const { list } = useGlide<HTMLDivElement>();
   useWordsOf(loading ? [] : needs);
@@ -88,8 +95,8 @@ export function HomeScreen() {
           <div ref={list} className="relative flex flex-col gap-3.5 md:gap-4">
             {/* One card at a time beside what is always here, and none before the first reply: where more of them have
                 something to say, the first one shows. */}
-            <div data-part="card" className="empty:hidden *:not-first:hidden">
-              {offers && all.some((s) => s.state === "idle") ? <PhoneCard /> : null}
+            <div ref={card} data-part="card" className="empty:hidden *:not-first:hidden">
+              {asksForRoom ? <StorageCard /> : offers && all.some((s) => s.state === "idle") ? <PhoneCard /> : null}
             </div>
             <ProjectTree machines={machines} />
             <MachineLines machines={machines} />

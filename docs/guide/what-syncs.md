@@ -5,7 +5,8 @@ commit or push first.
 
 ## On every machine
 
-- **Your files:** everything in your linked folder, untracked files and `.git` too.
+- **Your files:** everything in your linked folder, untracked files and `.git` too. If that's more than
+  [your hub holds](costs.md), your newest work goes first.
 - **Your conversations:** every session in Lunafold, with Claude's memory, plans and tasks. The values in your `.env`
   files are taken out of them first, but not short or simple ones, such as `postgres`. Another secret that your agent
   printed can sync too.

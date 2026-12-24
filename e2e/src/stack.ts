@@ -49,6 +49,8 @@ export interface StackOptions {
   laptopFolder?: string;
   /** Extra router vars, e.g. the documented LUNAFOLD_WEBDAV_PUT_MAX_BYTES override (config.md §4). */
   routerVars?: Record<string, string>;
+  /** RouterOptions.numbers: small limits for a scenario that fills the hub. */
+  routerNumbers?: Record<string, number>;
 }
 
 export class Stack {
@@ -210,6 +212,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         ...(s.provider === null ? { LUNAFOLD_MACHINE_PROVIDER: "none" } : { LUNAFOLD_MACHINE_PROVIDER: "local", LOCAL_PROVIDER_URL: s.provider.url }),
         ...o.routerVars,
       },
+      ...(o.routerNumbers === undefined ? {} : { numbers: o.routerNumbers }),
     });
     if (s.router.url !== routerUrl) throw new Error(`router URL ${s.router.url} differs from ${routerUrl}`);
 

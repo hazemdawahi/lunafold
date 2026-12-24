@@ -46,7 +46,7 @@ export interface CommitEnv {
   settings(): Settings;
   fence(sessionId: string): FenceInfo;
   gitAuthority(spaceId: string, repoRoot: string): string | null;
-  /** True when the bucket estimate reached storageBudgetBytes (files-api.md §3.3). */
+  /** True when the stored bytes reached storageBudgetBytes (files-api.md §3.3). */
   storageFull(): boolean;
   /** True when GC deleted this blob and nobody stored it again (state.md §2.2). */
   blobGone(sha256: string): boolean;
@@ -397,8 +397,8 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
     const draft = guardCheck(env, call, n, plan, options.clientGuard !== null && options.clientGuard !== undefined);
     if (draft !== null) return { kind: "guard", draft };
   }
-  const laptop = p.kind === "device" && p.deviceKind === "laptop";
-  if (!laptop && plan.bytesDelta > 0 && env.storageFull()) {
+  // A device names what is stored already. A refusal would only leave it there without a name (D-807).
+  if (p.kind !== "device" && plan.bytesDelta > 0 && env.storageFull()) {
     throw new FilesError("insufficient_storage", "the storage budget is used up", { limitName: "storageBudgetBytes" });
   }
 

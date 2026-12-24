@@ -80,7 +80,7 @@ describe("blobs (files-api.md §5)", () => {
   it("answers missing by probing for devices and without probing for web sessions", async () => {
     const present = await upload(laptop, enc.encode("present"));
     const absent = "b".repeat(64);
-    expect(await ok(call("POST", "/v1/blobs/missing", laptop, { sha256s: [absent, present] }))).toEqual({ missing: [absent] });
+    expect(await ok(call("POST", "/v1/blobs/missing", laptop, { sha256s: [absent, present] }))).toEqual({ missing: [absent], room: expect.any(Number), roomNow: expect.any(Number) });
     expect(await ok(call("POST", "/v1/blobs/missing", { cookie: web.cookie }, { sha256s: [absent, present] }))).toEqual({ missing: [absent, present] });
     await fails(call("POST", "/v1/blobs/missing", laptop, { sha256s: [] }), 422, "invalid_request");
   });
@@ -140,9 +140,12 @@ describe("blobs (files-api.md §5)", () => {
     const sha = await sha256Hex(bytes);
     await withApp((app) => app.db.setMeta("storage_bytes", app.settings().storageBudgetBytes));
     await fails(call("PUT", `/v1/blobs/${sha}`, { cookie: web.cookie }, bytes), 507, "insufficient_storage");
-    // A laptop goes on past the budget (files-api.md §3.3), but not on the router's own storage: its room ends (D-503).
-    if (env.LUNAFOLD_STORAGE === "do") await fails(call("PUT", `/v1/blobs/${sha}`, laptop, bytes), 507, "insufficient_storage");
-    else await ok(call("PUT", `/v1/blobs/${sha}`, laptop, bytes), 201);
+    // The budget holds for a laptop too (files-api.md §3.3, D-807). In a bucket what cannot wait goes on a little longer; the
+    // router's own storage ends there (D-503).
+    await fails(call("PUT", `/v1/blobs/${sha}`, laptop, bytes), 507, "insufficient_storage");
+    const now = call("PUT", `/v1/blobs/${sha}`, laptop, bytes, { "Lunafold-Upload": "now" });
+    if (env.LUNAFOLD_STORAGE === "do") await fails(now, 507, "insufficient_storage");
+    else await ok(now, 201);
     await withApp((app) => {
       app.db.setMeta("storage_bytes", 0);
       const day = new Date().toISOString().slice(0, 10);

@@ -1,4 +1,4 @@
-import { DEFAULTS, FREE_PLAN_DEFAULTS } from "../../../contracts/ts/src/index.ts";
+import { FREE_PLAN_DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { DAY_MS, nextUtcMidnight, now, utcDay } from "../lib/clock.ts";
 import { platformLimit } from "../lib/platform.ts";
@@ -170,10 +170,10 @@ export class RowQuota {
     if (this.used >= this.limit) throw this.exceeded(at, "doRowsWrittenPerDay");
   }
 
-  /** Throws it already when only the reserve is left that uploads leave to the rest of the hub (D-504). */
-  checkReserve(at: number): void {
+  /** Throws it already when only this share of the day is left: uploads leave it to the rest of the hub (D-504, D-805). */
+  checkReserve(at: number, reserve: number): void {
     const { percent, quota } = this.spent(at);
-    if (percent >= 100 - DEFAULTS.doRowsReservePercent) throw this.exceeded(at, quota);
+    if (percent >= 100 - reserve) throw this.exceeded(at, quota);
   }
 
   private exceeded(at: number, quota: string): FilesError {

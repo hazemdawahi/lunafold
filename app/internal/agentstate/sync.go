@@ -85,16 +85,17 @@ type Sync struct {
 	pendingUp int64
 	pendingDn int64
 	cfgLeft   int64 // files a running config materialization still has to fetch
-	// The router has no room (noteRoom): until roomAt nothing is stored. roomErr is its refusal, roomWait the last wait.
+	// The router has no room (noteRoom): until roomAt nothing is stored. roomErr is its refusal.
 	roomAt   time.Time
 	roomErr  error
-	roomWait time.Duration
+	spread   time.Duration // daySpread
+	setup    setupWait     // the setup's first copy (hold.go)
 	warnings []contract.Warning
 	wake     chan struct{}
 	stopped  chan struct{} // closed when the loop of Start has ended
 
-	// syncs are the sessions' stateSync as of the last save, for Registrations.
-	syncs map[string]contract.StateSync
+	// syncs are what the router has of the sessions as of the last save, for Registrations.
+	syncs map[string]synced
 	// inUse are the sessions that PrepareSession refused last, since a program has them open: Registrations name it, also
 	// one that no terminal runs, or the router would give the session to this device again and again.
 	inUse map[string]bool
@@ -154,7 +155,7 @@ func NewSync(deps contract.AgentDeps) (*Sync, error) {
 		remote: map[string]contract.Entry{}, seen: map[string]bool{}, cfgGone: map[string]time.Time{}, rewritten: map[string]bool{}, inUse: map[string]bool{},
 		noRules: map[string]time.Time{}, wake: make(chan struct{}, 1),
 		debounce: contract.TranscriptSyncDebounceMs * time.Millisecond, conc: contract.UploadConcurrency,
-		deleteWait: contract.ConfigDeleteWaitMs * time.Millisecond}
+		deleteWait: contract.ConfigDeleteWaitMs * time.Millisecond, spread: daySpread(), setup: newSetupWait(deps.Storage)}
 	if v := deps.Overrides.TranscriptSyncDebounceMs; v != nil && *v > 0 {
 		s.debounce = time.Duration(*v) * time.Millisecond
 	}
@@ -426,6 +427,11 @@ func (s *Sync) Status() []contract.NamespaceSyncStatus {
 		e := *s.lastErr
 		st.LastError = &e
 	}
+	if w := s.setup.waits; w != nil {
+		c := *w
+		st.Waiting = &c
+		st.PendingUploads += w.Files
+	}
 	return []contract.NamespaceSyncStatus{st}
 }
 
@@ -519,8 +525,8 @@ func (s *Sync) Registrations(ctx context.Context) ([]contract.SessionRegistratio
 				reg.Attached = &contract.RegistrationAttached{Kind: "tui", PID: &pid}
 			}
 		}
-		if st := syncs[ls.SessionID]; st != "" {
-			reg.StateSync = st
+		if st := syncs[ls.SessionID]; st.state != "" {
+			reg.StateSync, reg.Behind = st.state, st.behind
 		}
 		out = append(out, reg)
 	}
@@ -537,11 +543,17 @@ func (s *Sync) Registrations(ctx context.Context) ([]contract.SessionRegistratio
 	return out, nil
 }
 
-// noteSyncs notes the sessions' stateSync for Registrations.
+// synced is a session's stateSync, and whether the last upload of its state did not go through.
+type synced struct {
+	state  contract.StateSync
+	behind bool
+}
+
+// noteSyncs notes them for Registrations.
 func (s *Sync) noteSyncs() {
-	syncs := make(map[string]contract.StateSync, len(s.st.Sessions))
+	syncs := make(map[string]synced, len(s.st.Sessions))
 	for sid, r := range s.st.Sessions {
-		syncs[sid] = r.StateSync
+		syncs[sid] = synced{r.StateSync, r.Behind}
 	}
 	s.mu.Lock()
 	s.syncs = syncs

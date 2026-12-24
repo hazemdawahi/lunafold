@@ -1,5 +1,6 @@
 // A free day whose rows are used up (files-api.md §3.3, D-504): Cloudflare then refuses every statement that may write, and
-// every alarm, until 00:00 UTC. The hub starts all the same and answers what only reads; a write says when it is over.
+// every alarm, until 00:00 UTC. It starts no object of the account either, which no test here can show. One that still runs
+// answers what only reads; a write says when it is over.
 import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { expect, it } from "vitest";
@@ -7,7 +8,7 @@ import { App } from "../src/control/app.ts";
 import type { Control } from "../src/control/control.ts";
 import { DAY_MS, HOUR_MS, nextUtcMidnight } from "../src/lib/clock.ts";
 import { call, fails, ok, webLogin } from "./helpers/client.ts";
-import { advance, hub, laptop, put, piece, readAll, save, stub, useOwnHub } from "./helpers/own-hub.ts";
+import { advance, hub, laptop, put, piece, readAll, save, stub, useOwnHub, withApp } from "./helpers/own-hub.ts";
 
 useOwnHub();
 const platform = { refuses: false };
@@ -50,6 +51,8 @@ it("starts, answers what only reads, and works again the next day", async () => 
 
   // Two hours later the page and the app want to note that they are used.
   hub.t += 2 * HOUR_MS;
+  // It is its first start with a version that wants to note something at the start.
+  await withApp((app) => (app.db.deleteMeta("budget_held"), app.db.deleteMeta("bucket_kind")));
   platform.refuses = true;
   try {
     await start();

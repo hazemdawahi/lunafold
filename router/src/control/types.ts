@@ -40,6 +40,8 @@ export interface ApiCall extends FromWorker {
   bodyError?: ErrorBody;
   /** `Content-Length` of byte routes. */
   contentLength?: number | null;
+  /** The request says that its upload cannot wait (UPLOAD_HEADER, files-api.md §5). */
+  uploadNow?: true;
   /** Request headers byte routes need (Range, If-None-Match, If-Match, If-Range). */
   headers?: Record<string, string>;
 }
@@ -48,15 +50,18 @@ export interface ApiCall extends FromWorker {
 export interface Uploader {
   kind: Principal["kind"];
   id: string;
-  laptop: boolean;
   /** Beside a bucket: the free day has room to store these in the own storage too (state.md §2.4). */
   keep?: true;
+  /** A device's upload that cannot wait (UPLOAD_HEADER, files-api.md §5). */
+  now?: true;
+  /** With the report: the sizes of what the own storage took, which are rows of the free day (files-api.md §3.3). */
+  took?: number[];
 }
 
 export type BytesPlan =
   | { kind: "blob_put"; sha256: string; uploader: Uploader }
   | { kind: "blob_batch"; uploader: Uploader }
-  | { kind: "blob_missing"; sha256s: string[]; probe: boolean }
+  | { kind: "blob_missing"; sha256s: string[]; probe: boolean; room?: number; roomNow?: number }
   | { kind: "blob_get"; sha256: string }
   | { kind: "blob_batch_get"; sha256s: string[] }
   | { kind: "file"; entry: Entry; disposition: "attachment" | "inline" }

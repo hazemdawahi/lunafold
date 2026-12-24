@@ -281,7 +281,7 @@ as it launches. Not here yet: Windows computers, more servers, other agents, and
 Stop and Start, own copies for parallel sessions, and projects that get ready by themselves.
 
 - **Your computer:** macOS 13 or later, or Linux, with Go 1.27.5, Node.js 22.19 or later, and Claude Code 2.1.327 or later.
-- **Cloudflare:** an account. Setup opens the page to turn on R2, which can need a card. R2 bills past 10 GB.
+- **Cloudflare:** a free account, without a card.
 - **A server, if you want one:** Linux, an SSH user who can use `sudo`, and an Anthropic API key. No Claude plan, GPU,
   Auto mode or Bypass permissions there yet. On a real one we only tried a newer image, without the real Claude.
 
@@ -584,7 +584,8 @@ commit or push first.
 
 ## On every machine
 
-- **Your files:** everything in your linked folder, untracked files and `.git` too.
+- **Your files:** everything in your linked folder, untracked files and `.git` too. If that's more than
+  [your hub holds](https://lunafold-snowy.vercel.app/docs/costs.md), your newest work goes first.
 - **Your conversations:** every session in Lunafold, with Claude's memory, plans and tasks. The values in your `.env`
   files are taken out of them first, but not short or simple ones, such as `postgres`. Another secret that your agent
   printed can sync too.
@@ -831,6 +832,9 @@ back](https://lunafold-snowy.vercel.app/docs/recovery.md) says how to end its ac
   machines can read them there. Your next sign-in could also hand over the values of one project.
 - Keep `.env` files out of git. Its own copy in `.git/` syncs as it is, so your hub could read that one.
 - Any program that runs as you can read your computer's token.
+- A file you erase in the web app leaves your hub with its history. Cloudflare can still bring it back for 30 days, for
+  whoever controls your account. So change a leaked key at its maker.
+- If you delete the hub in your Cloudflare account, the files in it go too. Your machines keep theirs.
 - There's no outside audit yet. The rules are in [`contracts/auth.md`](https://github.com/hazemdawahi/lunafold/blob/main/contracts/auth.md).
 
 ## Next
@@ -856,10 +860,11 @@ More than that? Your newest work syncs first, and you choose where the rest goes
 | --- | --- | --- |
 | You pay | Nothing up to 10 GB, then $0.0185 per GB a month | Nothing |
 | You need | A payment method at Cloudflare, such as a card or PayPal | One tap |
-| Good to know | Lunafold stays inside the free part until you allow more | If that computer is lost, so is this older work |
+| Good to know | Lunafold stays under 10 GB until you allow more. Your other Cloudflare apps share those 10 GB | If that computer is lost, so is the work that only it has |
 
-Past Cloudflare's daily limits, sync waits until midnight UTC, and nothing is billed. A very big first sync can take
-more than a day. The Workers Paid plan has no daily limits, and costs at least $5 a month.
+Past Cloudflare's daily limits, your hub rests until midnight UTC. Your changes wait on your machines, and nothing is
+billed. A very big first sync can take more than a day, because it leaves room for your daily work. The Workers Paid
+plan has no daily limits, and costs at least $5 a month.
 
 We checked these prices in December 2026. The one for R2 starts in January 2027. Cloudflare's own pages:
 [Workers](https://developers.cloudflare.com/workers/platform/limits/),
@@ -935,9 +940,9 @@ one of them on a branch of its own.
 
 ## A file is deleted or wrong
 
-Open it in the web app and restore an older version. Lunafold keeps 30 days of them, up to the newest 500 of a file.
-Deleted files wait there too, at the end of their folder. Erase one there, and it's gone for good, with its history.
-When many files vanish at once, your phone tells you.
+Open it in the web app and restore an older version. Lunafold keeps 30 days of them, up to the newest 500 of a file, as
+long as your hub has room. Deleted files wait there too, at the end of their folder. Erase one there, and it's gone for
+good, with its history. When many files vanish at once, your phone tells you.
 
 ## The disk is full
 
@@ -992,7 +997,7 @@ docker exec lunafold-machine lunafold runner health
 
 Open the file in the web app: it shows what your hub holds. Then check `lunafold status`:
 
-- `error`: wait, as Lunafold retries. Past Cloudflare's free daily limit, sync waits until midnight UTC.
+- `error`: wait, as Lunafold retries. Past Cloudflare's free daily limit, your hub rests until midnight UTC.
 - `root_missing`: your folder is missing or empty. Put it back before you run `lunafold sync rescan`, or the rescan
   deletes its files.
 - `deletes held`: a big delete waits for your OK in the web app.

@@ -161,7 +161,8 @@ func (s *Sync) commitConfig(ctx context.Context, puts []put, stored bool) error 
 	}
 }
 
-// hold keeps a part of the config class back after a commit of it that failed (err), longer with every failure in a row.
+// hold keeps a part of the config class back after a commit of it that failed (err), longer with every failure in a row,
+// but for a refusal for room.
 type hold struct {
 	wait  time.Duration
 	until time.Time
@@ -175,6 +176,9 @@ func (h *hold) end(ctx context.Context, now time.Time, err error) {
 		return
 	}
 	h.wait = min(max(2*h.wait, contract.FileSyncDebounceMs*time.Millisecond), contract.FullRescanIntervalS*time.Second)
+	if contract.IsNoRoom(err) {
+		h.wait = contract.UploadHoldRetryMs * time.Millisecond // state.md §2.5
+	}
 	h.until, h.err = now.Add(h.wait), err
 }
 

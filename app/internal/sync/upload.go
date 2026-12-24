@@ -59,7 +59,7 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
 	e.noteUnsent(out, changes)
 	e.syncOwnerLocks(ctx, out)
 	back := e.takeBack(ctx, out)
-	if err = e.upload(ctx, changes, kind); err == nil {
+	if err = e.upload(ctx, e.takeFirst(out, changes), kind); err == nil {
 		e.adoptLate(out)
 		err = back
 	}
@@ -147,7 +147,7 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
 	ready, waiting := e.filter(changes, kind)
 	e.pending = append(e.pending, waiting...)
 	if len(ready) == 0 {
-		return nil
+		return e.sendFirst(ctx, kind)
 	}
 	if !e.s.id.known() {
 		e.pending = append(e.pending, ready...)
@@ -156,9 +156,9 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
 	}
 	guard := e.needGuard(ready)
 	e.forceGuard = false
-	groups := e.plan(ready, guard)
 	e.movePuts = putIDs(ready)
 	defer func() { e.movePuts = nil }()
+	groups := e.plan(ready, guard)
 	for i, g := range groups {
 		if err := e.commitBatch(ctx, g.changes, g.guard, kind); err != nil {
 			for _, rest := range groups[i+1:] {
@@ -167,7 +167,7 @@ func (e *engine) upload(ctx context.Context, changes []change, kind stepKind) er
 			return err
 		}
 	}
-	return nil
+	return e.sendFirst(ctx, kind)
 }
 
 // refusal is a local version the router refused (never_synced_path, invalid_path, protected_path):
@@ -990,6 +990,7 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
 		e.warnRefused(p, rule)
 		return without(func(c change) bool { return c.path == p }), nil
 	case contract.CodeIdempotencyMismatch, contract.CodeIdempotencyExpired, contract.CodeBlobMissing:
+		clear(e.there) // the router's cleanup took what was there
 		return batch, nil
 	case contract.CodeNotGitAuthority:
 		i := idx(p)

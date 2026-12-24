@@ -14,7 +14,7 @@ import { render } from "./helpers/render.ts";
 // and when a machine that is online was last heard.
 
 const HOUR = 3_600_000;
-const MB = 1024 ** 2;
+const MB = 1e6;
 const holding = (bytes: number): DeploymentStatus => {
   const s = status();
   return { ...s, storage: { kind: "do", usedBytes: bytes }, spaces: s.spaces.map((x) => ({ ...x, totalBytes: bytes })) };

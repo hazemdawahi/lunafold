@@ -240,6 +240,26 @@ describe("a hub with a bucket beside its own storage", () => {
     expect([met, await inOwn(p)]).toEqual([true, false]);
   });
 
+  it("counts at the end of a run what the bucket took although nobody told the hub, and never less than it knows", async () => {
+    await save("a.txt", 5000);
+    await clean();
+    const lost = await piece(3_000_000);
+    await withApp((app) => void (app.blobsReported = () => Promise.reject(new Error("the connection broke"))));
+    expect((await put(lost)).status).toBeGreaterThanOrEqual(500);
+    await withApp((app) => void delete (app as { blobsReported?: unknown }).blobsReported);
+    await ok(put(lost), 200); // it is there already, so nobody counts it
+    await name("lost.bin", [lost]);
+    const usedBytes = async () => (await status()).storage.usedBytes as number;
+    const before = await usedBytes();
+    await clean();
+    const after = await usedBytes();
+    expect(after).toBe(3_005_000);
+    expect(after).toBeGreaterThan(before);
+    await withApp((app) => app.db.setMeta("storage_bytes", 4_000_000));
+    await clean();
+    expect(await usedBytes()).toBe(4_000_000);
+  });
+
   it("signs the bucket alone: no other hub can use the own storage, and a full one would refuse the signature", async () => {
     await save("kept.txt", 5000);
     const orphan = await upload(5000);

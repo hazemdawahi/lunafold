@@ -1,6 +1,7 @@
 import { useMemo } from "react";
-import type { DeploymentStatus, JsonObject, Warning, WarningCode } from "../contract.ts";
+import type { DeploymentStatus, JsonObject, StorageStatus, Warning, WarningCode } from "../contract.ts";
 import { app } from "./app.ts";
+import { bucketRefuses } from "./hubRoom.ts";
 import { machinesOf, type Machine } from "./machines.ts";
 import type { SessionMap } from "./sessions.ts";
 import { useStore } from "./store.ts";
@@ -26,6 +27,7 @@ export interface WarningContext {
   machines: readonly Machine[];
   sessions: SessionMap;
   spaces: ReadonlyArray<{ spaceId: string; name: string }>;
+  storage?: StorageStatus;
   now: number;
 }
 
@@ -85,14 +87,12 @@ const session =
 export const WARNING_PLACES: Record<WarningCode, Place> = {
   settings_contains_secret: needs,
   project_file_contains_secret: needs,
-  free_plan_quota: needs,
   multiple_credentials: needs,
   lease_lost_edits: needs,
   agent_auth_failed: needs,
   protected_change_pending: needs,
   auth_failures_high: needs,
   app_password_exposed: needs,
-  storage_over_budget: needs,
   unsafe_path: (s) => (diskFull(s) ? needs(s) : machine()(s)),
   security_event: (s) => (imageMismatch(s) ? needs(s) : { at: "settings", page: "browsers" }),
 
@@ -114,7 +114,12 @@ export const WARNING_PLACES: Record<WarningCode, Place> = {
   mirror_unavailable: machine("tools"),
   tool_install_failed: machine("tools"),
 
-  cleanup_failing: () => ({ at: "hub" }),
+  // Its payment is his to look at; any other failure the hub goes on trying by itself.
+  cleanup_failing: ({ w, ctx }) => ({ at: bucketRefuses(w, ctx.storage) ? "needs" : "hub" }),
+  // A free day that ends and a share that is used need nothing from him: the hub paces itself, and Home's card asks when
+  // work waits for room (hubRoom.ts).
+  free_plan_quota: () => ({ at: "hub" }),
+  storage_over_budget: (s) => ({ at: s.d.limitName === "doStorage" ? "needs" : "hub" }),
 
   delete_kept: (s) => {
     const ns = spaceOf(s);
@@ -154,9 +159,9 @@ function allWarnings(status: Pick<DeploymentStatus, "warnings" | "devices">): Wa
 }
 
 /** Every warning with its one place. None is lost: what has no place of its own is on the hub's page. */
-export function placeWarnings(status: Pick<DeploymentStatus, "warnings" | "devices" | "spaces"> | null, ctx: Omit<WarningContext, "spaces">): PlacedWarning[] {
+export function placeWarnings(status: Pick<DeploymentStatus, "warnings" | "devices" | "spaces" | "storage"> | null, ctx: Omit<WarningContext, "spaces" | "storage">): PlacedWarning[] {
   if (!status) return [];
-  const all: WarningContext = { ...ctx, spaces: status.spaces };
+  const all: WarningContext = { ...ctx, spaces: status.spaces, storage: status.storage };
   const seen = new Map<string, number>();
   return allWarnings(status).map((w) => {
     const about = { w, d: w.details ?? {}, ctx: all };

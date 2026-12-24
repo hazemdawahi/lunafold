@@ -12,7 +12,7 @@ import type { Control } from "../src/control/control.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, copyOf, device, fails, key, ok, runOn, sleep, storeConversation, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
+import { bootstrap, call, copyOf, device, fails, key, ok, runOn, sleep, stepUp, storeConversation, viewer, webLogin, type Deployment, type Json, type Peer, type Web } from "./helpers/client.ts";
 
 const clock = { t: Date.now() + 3_600_000 };
 const fake = new FakeMachineProvider("fly", "paid");
@@ -464,6 +464,125 @@ describe("the stored mode (D-451)", () => {
     const { peer, welcome } = await device(dep.laptop.token, "laptop");
     peers.push(peer);
     expect(welcome.settings.mode).toBe("laptop");
+  });
+});
+
+describe("a part of the session is on one device alone (stream.md §7.5, modes.md §4)", () => {
+  const asks = (p: Peer, id: string) => p.wait((m) => m.type === "session.upload_request" && m.sessionId === id, `the upload request for ${id}`);
+
+  it("goes up before another device gets the session, whatever any other one says", async () => {
+    const id = sid(33);
+    const laptop = await connected(dep.laptop.token, "laptop");
+    const machine = await connected(dep.machine.token, "machine");
+    await register(laptop, id, { behind: true });
+    await ok(runOn(web, id, machineId), 202);
+    expect(await asks(laptop, id)).toMatchObject({ scope: "resume" });
+    await prompt(id, "go on there");
+    await register(machine, id);
+    await register(laptop, id, { behind: true });
+    await noGrant(machine, id);
+    expect(await session(id)).toMatchObject({ state: "handoff", pausedReason: null });
+    await register(laptop, id);
+    await take(machine, id);
+    expect(laptop.messages.filter((m) => m.type === "session.upload_request" && m.sessionId === id)).toEqual([]);
+    // From here on the machine has the last word, also one that it says after its release.
+    await register(laptop, id, { behind: true });
+    expect(await withApp((app) => app.sessions.get(id)!.behind)).toBeNull();
+    await register(machine, id, { behind: true });
+    await release(machine, id, (await session(id)).epoch);
+    await ok(runOn(web, id, laptopId), 202);
+    await asks(machine, id);
+    await noGrant(laptop, id);
+    await register(machine, id);
+    expect(await take(laptop, id)).toMatchObject({ reason: "bring_back" });
+  });
+
+  it("is waited for while its device is away, and is no more once that device is removed", async () => {
+    const id = sid(34);
+    const { device: pc, token } = await ok(call("POST", "/v1/devices", { token: dep.admin.token }, { kind: "laptop", name: "My PC" }), 201);
+    const first = await connected(token, "laptop");
+    const laptop = await connected(dep.laptop.token, "laptop");
+    await register(first, id, { behind: true });
+    const typed = await laptop.request({ type: "lease.request", sessionId: id, kind: "tui", reason: "tui_prompt" });
+    expect(typed).toMatchObject({ type: "error", code: "lease_held", details: { holderDeviceId: pc.deviceId, holderKind: "laptop" } });
+    await gone(first, DEFAULTS.wsCloseGraceMs + 1);
+    expect((await fails(runOn(web, id, laptopId), 409, "state_unavailable")).details).toEqual({ deviceId: pc.deviceId });
+
+    const back = await connected(token, "laptop");
+    await ok(runOn(web, id, laptopId), 202);
+    await asks(back, id);
+    await gone(back, DEFAULTS.wsCloseGraceMs + 1);
+    await acked(laptop, { type: "presence.awake" });
+    expect(await session(id)).toMatchObject({ state: "paused", pausedReason: "state_unavailable" });
+    await noGrant(laptop, id);
+    await stepUp(web);
+    await ok(call("DELETE", `/v1/devices/${pc.deviceId}`, { cookie: web.cookie }), 204);
+    expect(await take(laptop, id)).toMatchObject({ reason: "bring_back" });
+  });
+
+  it.each([
+    [35, { code: "insufficient_storage", message: "the hub is full", retryable: false, details: { limitName: "storageBudgetBytes" } }],
+    [36, { code: "internal", message: "the hub's free day is used up", retryable: false, details: { cause: "platform_quota_exceeded" } }],
+  ])("keeps the session on its device when the hub refuses that part after all (%i)", async (n, error) => {
+    const id = sid(n);
+    const laptop = await connected(dep.laptop.token, "laptop");
+    const machine = await connected(dep.machine.token, "machine");
+    await register(laptop, id);
+    const epoch = await hold(laptop, id, "idle");
+    await ok(runOn(web, id, machineId), 202);
+    await revokeOf(laptop, id);
+    await event(laptop, id, epoch, "session.error", { error });
+    await register(laptop, id, { behind: true });
+    await release(laptop, id, epoch, { ...REST, reason: "owner" });
+    const { reason, lease } = await take(laptop, id);
+    expect(reason).toBe("bring_back"); // the terminal that he left has it back
+    expect(await session(id)).toMatchObject({ state: "idle", errorReason: null, where: "laptop" });
+
+    // The same for a device that is asked, and holds nothing any more. No terminal waits there, so nobody is woken.
+    await release(laptop, id, lease.epoch);
+    await ok(runOn(web, id, machineId), 202);
+    await asks(laptop, id);
+    await later(1000); // nothing waits for the machine, and the hub looks at its sessions meanwhile
+    await event(laptop, id, lease.epoch, "session.error", { error });
+    await register(laptop, id, { behind: true });
+    await noGrant(laptop, id);
+    expect(await session(id)).toMatchObject({ state: "idle", errorReason: null, where: "laptop" });
+    await prompt(id, "then here");
+    const last = await take(laptop, id);
+    expect(last.reason).toBe("prompt");
+    await noGrant(machine, id);
+
+    // With no pick on its way such an error is one like any other.
+    await event(laptop, id, last.lease.epoch, "session.error", { error });
+    expect(await session(id)).toMatchObject({ state: "error", errorReason: "internal" });
+  });
+
+  it("is not picked for another device while the hub would refuse that part, and nothing changes", async () => {
+    const [whole, rest, old] = [sid(37), sid(38), sid(39)];
+    const laptop = await connected(dep.laptop.token, "laptop");
+    await connected(dep.machine.token, "machine");
+    await register(laptop, whole);
+    await register(laptop, rest, { behind: true });
+    await register(laptop, old, { stateSync: "metadata" });
+    const stored = await withApp((app) => app.storageBytes());
+    await withApp((app) => app.db.setMeta("storage_bytes", 20_000_000_000));
+    try {
+      for (const id of [rest, old]) {
+        const before = await session(id);
+        expect((await fails(runOn(web, id, machineId), 507, "insufficient_storage")).details).toEqual({ limitName: "storageBudgetBytes" });
+        expect(await session(id)).toEqual(before);
+      }
+      // All of this one is there, until a device runs it: its next words may not be.
+      await ok(runOn(web, whole, machineId), 202);
+      await ok(runOn(web, whole, laptopId), 202);
+      await take(laptop, whole);
+      await fails(runOn(web, whole, machineId), 507, "insufficient_storage");
+      expect(await ok(runOn(web, whole, laptopId))).toEqual({ changed: false });
+    } finally {
+      await withApp((app) => app.db.setMeta("storage_bytes", stored));
+    }
+    await ok(runOn(web, rest, machineId), 202);
+    await asks(laptop, rest);
   });
 });
 

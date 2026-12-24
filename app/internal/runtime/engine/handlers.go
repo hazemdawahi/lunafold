@@ -258,7 +258,7 @@ func (e *Engine) revokeBare(l contract.Lease, m *contract.LeaseRevokeMsg, reason
 		budget = e.revokeBudget(m)
 	}
 	me := e.deviceID()
-	e.releaseBare(l, contract.Continuation{Needed: false, Reason: reason, TurnState: contract.TurnIdle, FromDeviceID: &me}, "", budget)
+	e.releaseBare(l, contract.Continuation{Needed: false, Reason: reason, TurnState: contract.TurnIdle, FromDeviceID: &me}, reason, place{}, budget)
 }
 
 func (e *Engine) revokeBudget(m *contract.LeaseRevokeMsg) time.Duration {
@@ -423,7 +423,23 @@ func (e *Engine) onUploadRequest(ctx context.Context, m *contract.SessionUploadR
 	}
 	go func() {
 		ctx := context.WithoutCancel(e.runCtx())
-		if err := e.d.Agent.Upload(ctx, m.SessionID, m.Scope); err != nil {
+		err := e.d.Agent.Upload(ctx, m.SessionID, m.Scope)
+		if err == nil {
+			at := e.placeOf(m.SessionID)
+			if e.behind(at) {
+				// The project can take longer than the router waits for a conversation. It waits on once it hears that a part
+				// is only here (modes.md §4).
+				e.registerAgain(ctx, m.SessionID, false)
+			}
+			if err = e.sendFolder(ctx, at); err != nil && !contract.IsNoRoom(err) {
+				e.log.Warn("the session's folder did not go up", "sessionId", m.SessionID, "code", string(contract.CodeOf(err)))
+				err = nil // a device that then lacks files says so itself
+			}
+		}
+		if refused := cannotMove(contract.ContinuationOwner, err); refused != nil {
+			epoch, _ := e.d.Leases.LastHolder(m.SessionID) // 0: this device registered it, and nobody ran it
+			e.sessionError(ctx, m.SessionID, epoch, refused)
+		} else if err != nil {
 			e.log.Warn("upload request failed", "sessionId", m.SessionID, "code", string(contract.CodeOf(err)))
 			return
 		}

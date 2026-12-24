@@ -42,7 +42,6 @@ describe("the usual run", () => {
       "look.first",
       "> ok Claude Code, signed in",
       /^> ok Your folder: ~\/dev, 12 projects\./,
-      "look.size",
       "> == 1 of 2 Cloudflare",
       "wrangler.login",
       "> ok Signed in: Sam's Account.",
@@ -128,12 +127,6 @@ describe("what a person can meet on the way", () => {
     ["in the home folder", "home-folder", { cwd: "~", seen: home([found("~/dev", "most_used", 12, "~/dev/app"), NEW]) }],
     ["in a project in ~/Downloads", "one-project", { cwd: "~/Downloads/app", seen: look([CLAUDE], [found("~/Downloads/app", "repository", 1), NEW]) }],
     ["no project was found", "new-folder", { cwd: "~", seen: home([NEW]) }],
-    [
-      "the folder is too big, and a project of it is linked",
-      "folder-too-big",
-      {},
-      (w) => void w.folderSizes.set(at("~/dev"), { files: 9, folders: 9, bytes: 7e9 + 1, over: true }),
-    ],
     ["no phone: Enter", "this-computer", {}, (w) => {
       let hub: Parameters<typeof w.router.onSetupCode>[0];
       w.router.onSetupCode = (d) => void (hub = d);
@@ -234,9 +227,7 @@ describe("nothing leaves before its time", () => {
       }, ["--folder", at("~/dev")]],
       ["another account is named", () => undefined, ["--account-id", "f".repeat(32)]],
       ["a hub is there", (w) => void w.cf.put("lunafold-aaaaaa", { LUNAFOLD_ORIGIN: "https://x", LUNAFOLD_WORKSPACE: "dev", LUNAFOLD_MADE_ON: "MacBook-Pro" })],
-      ["the folder is too big", (w) => {
-        for (const dir of ["~/dev", "~/dev/app"]) w.folderSizes.set(at(dir), { files: 9, folders: 9, bytes: 7e9 + 1, over: true });
-      }],
+      ["the folder that was named is not there", (w) => void (w.firstLook = look([CLAUDE], [], { refused: { path: at("~/gone"), why: "missing" } })), ["--folder", at("~/gone")]],
     ];
     for (const [why, change, args] of stops) {
       const w = sam();
@@ -251,7 +242,6 @@ describe("nothing leaves before its time", () => {
     const w = sam();
     await w.init();
     expect(place(w, MAKES)).toBeGreaterThan(place(w, "cloudflare.listWorkers"));
-    expect(place(w, MAKES)).toBeGreaterThan(place(w, "look.size"));
   });
 });
 
@@ -410,11 +400,11 @@ describe("work behind the screen that fails", () => {
     expect(w.hooksInstalled).toBe(1);
   });
 
-  it("the size of the folder: it is not linked unseen, a project of it is", async () => {
+  it("the size of the folder: it is linked all the same", async () => {
     const w = sam();
     w.folderSizes.set(at("~/dev"), null);
     await w.init();
-    expect(w.out).toContain("! ~/dev is very big. Setup takes ~/dev/app instead, the project you used last. Another\u00a0folder?\u00a0Press\u00a0f");
+    expect(w.state().folder).toMatchObject({ path: at("~/dev") });
     expect(w.status).toBe(0);
   });
 });

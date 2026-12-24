@@ -126,7 +126,7 @@ No. Your workspace is a normal folder on your disk. Open it in the editor you us
 
 [Your files](https://lunafold-snowy.vercel.app/docs/what-syncs), uncommitted changes, settings such as `CLAUDE.md`, and
 sessions come along. You don't have to commit or push first. Logins stay on each machine. The values in `.env` go only
-where you said yes. Older versions of a file stay for 30 days, up to the newest 500.
+where you said yes. Older versions of a file stay for 30 days, up to the newest 500, as long as your hub has room.
 </details>
 <details><summary><b>What happens to a running job when I switch the agent or close the laptop?</b></summary>
 

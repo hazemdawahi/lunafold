@@ -18,7 +18,7 @@ test("the list shows sessions that need an answer first", async ({ page, mock })
   await expect(cards).toHaveCount(3);
   await expect(done).toHaveText([/^Long refactor/]);
   expect((await tree.boundingBox())!.y).toBeGreaterThan((await needs.boundingBox())!.y);
-  // The rest is one tap away, all on one page: five sessions, the held delete, the file changed twice, the quota.
+  // The rest is one tap away, all on one page: five sessions, the held delete, the file changed twice, the two sign-ins.
   await needs.getByRole("link", { name: "5 more: see all" }).click();
   const all = main.locator('[data-slot="needs-screen"]');
   await expect(all.locator("section")).toHaveCount(8);

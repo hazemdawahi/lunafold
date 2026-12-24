@@ -234,7 +234,7 @@ A **step-up** is a passkey assertion with user verification on the same web sess
 `LoginOptionsRequest {stepUp: true}` and the router records `WebSession.stepUpAt` instead of creating a session. These
 web actions need `now − stepUpAt ≤ stepUpMaxAgeMs`, else `403 step_up_required`: adding a passkey with an existing
 session, deleting a passkey, revoking another web session, creating an app password, minting a setup code, changing
-settings (for `newSessionModes` alone see below), deleting a device, removing a start key (power.md §8.5), making a line
+settings (for `newSessionModes` alone see below; `olderWork` alone needs none, D-809), deleting a device, removing a start key (power.md §8.5), making a line
 for a new server and saying yes to its word (§3.1), making a line for a new computer (§4.7), confirming a mass-delete
 guard, purging (files-api.md §8.9), writing protected paths (state.md §10.4), approving an admin-token request, sending
 a prompt that changes plugins or Claude's own settings (files-api.md §10.6, D-350) and trusting a folder's own commands
@@ -656,7 +656,7 @@ lunafold init` on the computer that made the deployment updates it.
 | Sessions: bring back | its own home sessions (§4.3) | no | yes | yes | no |
 | Sessions: run on a device (`run-on`, files-api.md §10.7) | no | no | yes | yes | no |
 | Mode: change | yes | no | yes | yes | no |
-| Settings: change; passkeys: delete; web sessions: revoke | no | no | yes (step-up; `newSessionModes` alone: only for a mode that approves by itself, and not with the owner's yes, §4.4) | no (SEC-5); passkeys: delete with a recovery admin token (§6) | no |
+| Settings: change; passkeys: delete; web sessions: revoke | no | no | yes (step-up; `newSessionModes` alone: only for a mode that approves by itself, and not with the owner's yes, §4.4; `olderWork` alone: none) | no (SEC-5); passkeys: delete with a recovery admin token (§6) | no |
 | The owner's yes: give | no | no | yes (a passkey assertion of its own, §4.5) | no | no |
 | The owner's yes: take back | no | no | yes | yes | no |
 | Passkeys, web sessions, app passwords: list | no | no | yes | yes | no |
@@ -693,4 +693,5 @@ lunafold init` on the computer that made the deployment updates it.
 
 Device socket messages (stream.md §5) are checked against the sender: `presence.*` from both kinds (`shutdown` reason
 from machines only; `presence.owner` counts from laptops only); `lease.request` with `tui_*` reasons from laptops only;
-`session.upload_request` is sent only to laptops; session-scoped messages require the lease (modes.md §5.3).
+`session.upload_request` is sent only to the laptop that registered a `metadata` session, or to the device that is
+`behind` with a session (stream.md §7.5); session-scoped messages require the lease (modes.md §5.3).

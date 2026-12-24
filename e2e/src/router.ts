@@ -5,6 +5,7 @@
 // the runtime (and drop the Durable Object's pending work) mid-run whenever someone edits router/.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { storageParts } from "../../setup/src/lib/storage-config.ts";
 import { ManagedProcess, type SpawnSpec } from "./proc.ts";
 import { REPO_ROOT } from "./paths.ts";
 import { waitFor } from "./wait.ts";
@@ -24,6 +25,8 @@ export interface RouterOptions {
   vars: Record<string, string>;
   /** The router had storage of its own before this start: it stays bound beside the bucket (config.md §4). */
   hadOwnStorage?: boolean;
+  /** Numbers of config.md §9 that this start has other values for, so that a scenario fills a hub with megabytes. */
+  numbers?: Record<string, number>;
   startTimeoutMs?: number;
 }
 
@@ -61,27 +64,33 @@ function baseVars(origin: string, host: string): Record<string, string> {
   };
 }
 
-/** What this function needs to know of router/wrangler.json. */
-interface WranglerConfig extends Record<string, unknown> {
-  durable_objects: { bindings: { name: string; class_name: string }[] };
-  migrations: { tag: string; new_sqlite_classes: string[] }[];
-}
-
+/** The storage is what setup writes for a hub (setup/src/lib/storage-config.ts), the rest is router/wrangler.json. */
 export function deriveWranglerConfig(origin: string, host: string, vars: Record<string, string>, routerRoot: string, assetsDir: string, hadOwnStorage = false): Record<string, unknown> {
-  const base = JSON.parse(readFileSync(join(ROUTER_DIR, "wrangler.json"), "utf8")) as WranglerConfig;
-  delete base.$schema;
-  const own = vars.LUNAFOLD_STORAGE === "do";
-  if (own) delete base.r2_buckets;
-  if (own || hadOwnStorage) {
-    base.durable_objects.bindings.push({ name: "BLOBS", class_name: "Blobs" });
-    base.migrations.push({ tag: "v2", new_sqlite_classes: ["Blobs"] });
-  }
+  const base = JSON.parse(readFileSync(join(ROUTER_DIR, "wrangler.json"), "utf8")) as Record<string, unknown> & { r2_buckets: { bucket_name: string }[] };
+  const { $schema: _, r2_buckets, ...rest } = base;
+  const storage = (vars.LUNAFOLD_STORAGE ?? "r2") as Parameters<typeof storageParts>[0]["storage"];
+  const parts = storageParts({ storage, accountId: "", bucketName: r2_buckets[0]!.bucket_name, ownStorage: storage === "do" || hadOwnStorage });
   return {
-    ...base,
+    ...rest,
+    durable_objects: parts.durableObjects,
+    migrations: parts.migrations,
+    ...(parts.r2Buckets === undefined ? {} : { r2_buckets: parts.r2Buckets }),
     main: join(routerRoot, String(base.main)),
     assets: { ...(base.assets as Record<string, unknown>), directory: assetsDir },
     vars: { ...(base.vars as Record<string, string>), ...baseVars(origin, host), ...vars },
   };
+}
+
+/** Puts other values for `numbers` into the copy of config.md §9 that the Worker is built from. */
+export function setNumbers(routerRoot: string, numbers: Record<string, number>): void {
+  const path = join(routerRoot, "..", "contracts/ts/src/index.ts");
+  let text = readFileSync(path, "utf8");
+  for (const [name, value] of Object.entries(numbers)) {
+    const line = new RegExp(`^  ${name}: \\d+,$`, "gm");
+    if (text.match(line)?.length !== 1) throw new Error(`${name} is no number of config.md §9`);
+    text = text.replace(line, `  ${name}: ${value},`);
+  }
+  writeFileSync(path, text);
 }
 
 /**
@@ -115,6 +124,7 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
   const origin = o.vars.LUNAFOLD_ORIGIN ?? url;
   mkdirSync(o.dir, { recursive: true, mode: 0o700 });
   const { routerRoot, assetsDir } = snapshotRouter(o.dir);
+  setNumbers(routerRoot, o.numbers ?? {});
   const configPath = join(o.dir, "wrangler.json");
   // Local secrets for wrangler dev; the values are hashes, but they are Worker secrets, so they stay out of argv.
   const secrets: Record<string, string> = { LUNAFOLD_BOOTSTRAP_SHA256: o.bootstrapSha256 };

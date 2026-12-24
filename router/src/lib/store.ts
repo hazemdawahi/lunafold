@@ -33,6 +33,8 @@ export interface BlobStore {
   getAll?(objects: StoredObject[]): Promise<(Uint8Array | null)[]>;
   /** The bytes this store takes, exactly; absent where only an estimate exists. */
   used?(): Promise<number>;
+  /** The sizes of the blobs that the own storage took through this object; absent for a bucket alone. */
+  readonly took?: number[];
 }
 
 /** A deletion that took all of its objects but these. */

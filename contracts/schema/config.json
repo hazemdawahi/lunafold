@@ -46,7 +46,8 @@
         "apiSpendDailyMaxUsd": { "type": "integer", "minimum": 0, "maximum": 10000 },
         "machineSize": { "$ref": "machine.json#/$defs/SizeId" },
         "machineRegion": { "type": ["string", "null"] },
-        "newSessionModes": { "$ref": "#/$defs/NewSessionModes", "description": "absent when no agent has one" }
+        "newSessionModes": { "$ref": "#/$defs/NewSessionModes", "description": "absent when no agent has one" },
+        "olderWork": { "$ref": "#/$defs/OlderWork", "description": "absent until the owner chose" }
       },
       "unevaluatedProperties": false
     },
@@ -66,10 +67,12 @@
         "machineDailyRunMaxS": { "anyOf": [ { "const": 0 }, { "type": "integer", "minimum": 600, "maximum": 86400 } ] },
         "apiSpendDailyMaxUsd": { "type": "integer", "minimum": 0, "maximum": 10000 },
         "machineRegion": { "type": ["string", "null"] },
-        "newSessionModes": { "$ref": "#/$defs/NewSessionModes", "description": "changes the agents it names" }
+        "newSessionModes": { "$ref": "#/$defs/NewSessionModes", "description": "changes the agents it names" },
+        "olderWork": { "$ref": "#/$defs/OlderWork" }
       },
       "unevaluatedProperties": false
     },
+    "OlderWork": { "enum": ["machines"], "description": "where work goes that the router has no room for: machines = it stays on the owner's computers (config.md §6)" },
     "Caps": {
       "description": "effective plan caps (config.md §8)",
       "type": "object",
@@ -179,7 +182,8 @@
         "state": { "$ref": "#/$defs/SyncState" },
         "pendingUploads": { "$ref": "common.json#/$defs/Count" },
         "pendingDownloads": { "$ref": "common.json#/$defs/Count" },
-        "lastSyncAt": { "type": ["integer", "null"], "minimum": 0 }
+        "lastSyncAt": { "type": ["integer", "null"], "minimum": 0 },
+        "waiting": { "$ref": "common.json#/$defs/SyncWaiting", "description": "absent when nothing waits" }
       },
       "unevaluatedProperties": false
     },

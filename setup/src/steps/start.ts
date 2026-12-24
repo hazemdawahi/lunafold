@@ -17,7 +17,6 @@ import { isSetUp } from "../state.ts";
 import { again, hubHere, olderPackage } from "./again.ts";
 import { getProgram } from "./binary.ts";
 import { bootstrapOrRecover, serverPending } from "./bootstrap.ts";
-import { storage } from "./bucket.ts";
 import { cloudflareSignIn, endLeftSignIns, endSignIn } from "./cloudflare.ts";
 import { during, inPassing } from "./common.ts";
 import { alwaysUseHttps, checkRouterVersion, deployRouter, waitForRouter } from "./deploy.ts";
@@ -28,6 +27,7 @@ import { agentCredential, machineChoice, serverComesByAdd } from "./machine-choi
 import { ownMachine, serverSignIn } from "./own-machine.ts";
 import { acquireLock, checkPlatform, clearLeft } from "./preflight.ts";
 import { forgetHub, hubInAccount, hubOfThisComputer, routerHost } from "./router-host.ts";
+import { storage } from "./storage.ts";
 
 const COMMANDS: [string, string][] = [
   ["npx lunafold init", "set up this computer"],
@@ -74,6 +74,8 @@ export async function runInit(ctx: Ctx): Promise<number> {
       delete state.cloudflare;
     } else if (!isSetUp(state)) {
       throw new SetupError("join_unfinished", "This computer has not finished joining its workspace.", "go on with it: `npx lunafold join`", { changedNothing: true });
+    } else if ((opts.storage ?? opts.plan ?? opts.domain) !== undefined) {
+      throw new SetupError("hub_elsewhere", "This computer joined its hub, so it does not change what is in the Cloudflare account.", "run it on the computer that made the hub.", { changedNothing: true });
     }
   }
   try {
@@ -189,8 +191,8 @@ async function makeHub(ctx: Ctx, pick: Pick, meanwhile: string): Promise<Passkey
   // Nothing is made in the account before these two have looked at it and at the folder.
   await hubInAccount(ctx);
   await pick.settled();
-  await storage(ctx);
   await routerHost(ctx);
+  await storage(ctx);
   await machineChoice(ctx);
   await agentCredential(ctx);
   await flyResources(ctx);

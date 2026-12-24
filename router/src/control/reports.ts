@@ -10,6 +10,7 @@ import {
   type Hardware,
   type HardwareGpu,
   type JsonObject,
+  type SyncWaiting,
   type Warning,
   type WarningCode,
 } from "../../../contracts/ts/src/index.ts";
@@ -20,6 +21,8 @@ export interface Report {
   diskFreeBytes?: Bytes;
   /** Absent for none; without a device's id. */
   warnings?: Warning[];
+  /** What waits there for room or for the next day, all namespaces together; absent for nothing (stream.md §7.6). */
+  waiting?: SyncWaiting;
 }
 
 /** For each field its check: the value to keep, or undefined for a wrong one. A new field is one line in its table. */
@@ -91,14 +94,34 @@ function warnings(v: unknown): Warning[] | undefined {
   return kept.length > 0 ? kept : undefined;
 }
 
-const REPORT: Checks<Report> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings };
+const count = whole(0, Number.MAX_SAFE_INTEGER);
+const WAITING: Checks<SyncWaiting> = { bytes: count, files: count, for: (v) => (v === "room" || v === "day" ? v : undefined), until: count };
+/** Room stands before the day: a new day ends only the second (files-api.md §14.1). */
+function waiting(sync: unknown): SyncWaiting | undefined {
+  const list = isRecord(sync) && Array.isArray(sync["namespaces"]) ? sync["namespaces"].filter(isRecord).map((n) => n["waiting"]) : [];
+  let all: SyncWaiting | undefined;
+  for (const { bytes, files, for: why, until } of list.filter(isRecord).map((w) => take(w, WAITING))) {
+    if (bytes === undefined || files === undefined || why === undefined || files === 0) continue;
+    all ??= { bytes: 0, files: 0, for: "day" };
+    all.bytes += bytes;
+    all.files += files;
+    if (why === "room") all.for = why;
+    else if (until !== undefined) all.until = Math.max(all.until ?? 0, until);
+  }
+  if (all?.for === "room") delete all.until;
+  return all;
+}
+
+const REPORT: Checks<Omit<Report, "waiting">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings };
 
 /**
  * What is right in a `device.status`. A wrong field is left out and costs no other one. The hardware of the `last` report
  * stays while this one names none: a device that has just started has not read it yet.
  */
 export function takeReport(status: Record<string, unknown>, last?: Report | null): Report {
-  const report = take(status, REPORT);
+  const report: Report = take(status, REPORT);
+  const waits = waiting(status["sync"]);
+  if (waits !== undefined) report.waiting = waits;
   if (last?.hardware !== undefined) report.hardware ??= last.hardware;
   return report;
 }

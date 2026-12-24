@@ -45,7 +45,7 @@ async function sync(app: App, v: number): Promise<void> {
   const p = { kind: "device", id: dep.laptop.device.deviceId, name: "Mac", deviceKind: "laptop" } as FilesPrincipal & { deviceKind: "laptop" };
   const writes = chunks.map((c) => ({ ...c, existed: bucket.has(blobKey(c.sha256)) }));
   for (const w of writes) if (!w.existed) bucket.set(blobKey(w.sha256), { key: blobKey(w.sha256), size: w.size, uploaded: clock.t - 100 });
-  const gone = await app.blobsReported({ kind: "device", id: p.id, laptop: true }, writes);
+  const gone = await app.blobsReported({ kind: "device", id: p.id }, writes);
   expect(gone).toEqual({ ok: true, value: [] });
   const put = { op: "put", path: `sessions/${SID}/transcript.jsonl`, base: { any: true }, kind: "file", mtimeMs: clock.t, size: sum(chunks.map((c) => c.size)), chunks, crc32: "00000000", exec: false, contentId: await contentIdOf(chunks) };
   const req = { idempotencyKey: key(v), changes: [put], epochs: { [SID]: 0 }, options: { autoParents: true } };

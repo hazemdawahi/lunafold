@@ -3758,7 +3758,8 @@ Inputs: Cloudflare's pages, read on these three days, under developers.cloudflar
 (durable-objects/platform/limits), pricing (durable-objects/platform/pricing) and SQLite storage
 (durable-objects/api/sqlite-storage-api), RPC (workers/runtime-apis/rpc), Workers limits (workers/platform/limits) and
 R2 (r2/get-started). Measurements in workerd 1.20261210.1 on an Apple M4 Pro; CPU times are those of the whole process,
-so its disk work is in them. Nothing here is switched on: setup makes a bucket for every deployment.
+so its disk work is in them. Nothing here is switched on: setup makes a bucket for every deployment. (Section 81 switches
+it on, on 2026-12-24.)
 
 - **D-500 A deployment without a bucket keeps its files in Durable Objects of its own.** With `LUNAFOLD_STORAGE=do` the
   class `Blobs` holds everything a bucket would hold, under the same keys and behind the same `BlobStore`. No route, no
@@ -3821,8 +3822,10 @@ so its disk work is in them. Nothing here is switched on: setup makes a bucket f
 - **D-504 The index and the files share one free day, and uploads leave a tenth of it.** Rows that the own storage
   writes count with those of `Control`, and so do requests: each call to an object is one. Uploads there stop with `503
   platform_quota_exceeded` when `doRowsReservePercent` (10) of the day's rows or requests is left. A router whose day is
-  used up still starts and answers reads: at its start it runs no statement that could write, and an alarm that cannot
-  be set does not fail the request. The count is saved every 100 rows and requests. `Control` sleeps after ten quiet
+  used up rests until 00:00 UTC: Cloudflare starts no object of the account until then, "even if they do not access
+  storage" (its page on pricing, read on 2026-12-24). One that still runs goes on with what only reads, and an alarm that
+  cannot be set does not fail the request. A start runs no statement that could write, should Cloudflare let one through.
+  The count is saved every 100 rows and requests. `Control` sleeps after ten quiet
   seconds and forgets the rest: of ten versions of a conversation, one every 12 s, it counted none. So its first save
   after a sleep comes at a random point, and what is added right then counts for a hundred. That costs no row more, and
   over a day the count is right, to a few percent. Why: the limits are the account's, and past one of them "further
@@ -3832,14 +3835,14 @@ so its disk work is in them. Nothing here is switched on: setup makes a bucket f
   many small files could take the last row, and until 00:00 UTC no prompt, lease or sign-in would work; the router as it
   was would not even start. The messages are `Exceeded allowed rows written in Durable Objects free tier.`, and the same
   with `rows read`, `duration` and `volume of requests`. The devices help to stay inside the day.
-  After a refusal the conversation sync sends nothing for a while that grows up to an hour (files-api.md §3.3): it runs
-  each second, and against a full router one small conversation took 3.3 requests a second, so 90 % of a day was gone
+  After a refusal the conversation sync sends nothing for ten minutes (files-api.md §3.3; up to an hour before D-806): it
+  runs each second, and against a full router one small conversation took 3.3 requests a second, so 90 % of a day was gone
   after 7.6 hours. It never waits for the next day in the middle of a pass, since everything of a session waits for that
   pass. The events go out meanwhile, without the pictures and long outputs that they name, so a session can be followed
   and answered on every screen (stream.md §8.7). It checks only the chunks that the stored version does not name
   (state.md §2.2), which saves 8 of 16 requests of a version. Cost: a first copy of 100,000 small files needs a second
   day; in the last tenth a session that moves cannot upload its newest part. That tenth also ends: leases, events and
-  alarms write 700 to 3,600 rows an hour while turns run, so it lasts 2.8 to 14 hours of them. Both stay so until
+  alarms write 700 to 3,600 rows an hour while turns run, so it lasts 2.8 to 14 hours of them. D-805 changed both:
   devices say which uploads can wait, and those stop earlier. Source: files-api.md §3.3;
   durable-objects/platform/pricing (also "Deletes are counted as rows written"); sqlite.org/c3ref/stmt_readonly.html.
 - **D-505 The router remembers where its files are, and refuses a deploy that names another place.** At each start until
@@ -4844,7 +4847,8 @@ Not seen here: a sign-in at Cloudflare itself, and how few permissions setup cou
   start a bill; versions and conversations need the rest of R2's free 10 GB. That holds for `~/my-workspace` too: an
   install before can have filled it. Cost: an owner with a big folder of projects gets one of them until he names the
   folder. Sizes count before anything is packed or found twice, so setup can be too careful. Source: files-api.md
-  §3.3; https://developers.cloudflare.com/r2/pricing/.
+  §3.3; https://developers.cloudflare.com/r2/pricing/. **Superseded by D-807:** a budget now holds for computers too, so
+  no folder can start a bill. Setup links the folder that it finds at any size, and the newest work goes up first.
 - **D-640 `lunafold first-look` tells setup what this computer knows.** One internal command of the Go program answers
   with the agents, the folders and a folder's size as JSON (architecture.md §4.2), writes nothing and ends within
   `setupLookMs`. Why: the agents' profiles, the rules of what syncs and the refused disks are in that program, and a
@@ -4919,15 +4923,16 @@ parts of D-638 to D-640. Not seen here: a real Cloudflare account and a real pho
   §4.2, §6; files-api.md §15.
 - **D-645 A computer that is set up is put right without a word, and never set back.** The program, the adapter,
   `config.json`, the hooks, the service and the profile's line are checked at each run and repaired. Cloudflare's page
-  opens only when the hub needs an upload: the package is newer than the hub, or the hub does not answer. A package
-  older than the program or the hub that is here changes nothing, says so and exits 1. A hub that answers but refuses
-  this computer's token is a stop that names `--recover`, and so is a token that is not here. One that cannot be read,
-  because a Mac keeps its Keychain locked over SSH, sends the owner to that Mac first. A bucket that was deleted under a
-  hub is a stop too, and never made again empty. Why: `npx` can start an older copy from its cache, and that one would
-  take a newer hub back to its own code; an Allow for a check that needs nothing there is one page too many; a recovery
-  cuts off every other device, so it is named only where it helps. Cost: a change by hand of the Worker in Cloudflare is
-  not seen by a run that has nothing to upload; going back to an older version needs an uninstall first. **Deviation:**
-  each run signed in before (D-635). Source: architecture.md §3.5, §4.2; https://docs.npmjs.com/cli/v11/commands/npx.
+  opens only when the hub needs an upload: the package is newer than the hub, the hub does not answer, or it says that
+  it was deployed without the storage of its files (D-803). A package older than the program or the hub that is here
+  changes nothing, says so and exits 1. A hub that answers but refuses this computer's token is a stop that names
+  `--recover`, and so is a token that is not here. One that cannot be read, because a Mac keeps its Keychain locked over
+  SSH, sends the owner to that Mac first. A bucket that was deleted under a hub is a stop too, and never made again
+  empty. Why: `npx` can start an older copy from its cache, and that one would take a newer hub back to its own code; an
+  Allow for a check that needs nothing there is one page too many; a recovery cuts off every other device, so it is
+  named only where it helps. Cost: a change by hand of the Worker in Cloudflare is not seen by a run that has nothing to
+  upload; going back to an older version needs an uninstall first. **Deviation:** each run signed in before (D-635).
+  Source: architecture.md §3.5, §4.2; https://docs.npmjs.com/cli/v11/commands/npx.
 - **D-646 The last line is true.** "Full moon: setup is done." comes only when the conditions of config.md §7, "The last
   lines", hold; the hub has to show this computer online within `setupHelloWaitMs` after its program was started. Else
   "Almost full:" names one missing thing and its one way on. Each first setup says these lines once: after a cut in
@@ -5538,8 +5543,122 @@ with npm 6 to 11, pnpm 7 to 12, yarn 1.22 and 3.0 to 4.19, bun 1.5, uv 0.14, poe
   docs.astral.sh/uv/concepts/python-versions; docs.npmjs.com "semver"; docs.docker.com "Dockerfile reference" (`FROM`);
   devguide.python.org/versions.
 
-## 81. First copies: what goes up, and without which values (2026-12-23)
+## 81. First copies: what goes up, and without which values (2026-12-23, 2026-12-24)
 
+Inputs for D-802 to D-811: Cloudflare's page on R2 pricing, read on 2026-12-24 (developers.cloudflare.com/r2/pricing):
+10 GB-month of standard storage a month are free, a further one costs $0.0185, and usage is rounded up to the next one.
+Counts of rows and requests are those of workerd with the router's own storage.
+
+- **D-802 A new deployment gets a bucket only where R2 is on already.** In every other case, also when Cloudflare does not
+  say or the sign-in may not ask (403), its files are in the router's own storage (D-500), on both plans. Setup asks
+  nothing, opens no page and names no card for it. **Supersedes** the form in a first setup. Why: every new account has R2
+  off, and its form wants a payment method, from people who may never need more than 3.5 GB. An account with R2 on has
+  said yes to it before. Cost: whoever needs more adds a bucket later (D-804); a person whose R2 did not answer in that
+  minute starts without one; where another app uses R2 already, both share its free 10 GB. Source: config.md §4;
+  developers.cloudflare.com/r2/get-started.
+- **D-803 A deployment keeps the storage that it has, and setup reads it before it writes anything.** First from
+  Cloudflare's own list of the Worker's bindings and from the router's record (`storage` in `GET /v1/status`), and only
+  then from what this computer wrote down. `kind` there is now where the files are, not what the deploy names. `do` over
+  files that are in a bucket is refused, and so is a deploy when nobody can tell. A record of a bucket that was added
+  wins over a `do` that only one of the two says while the other is silent, and then setup deploys although nothing else
+  changed. A run with nothing to upload asks Cloudflare nothing (D-645), so the router says itself when the deploy that
+  runs does not name the storage of its files (`wrongDeploy` in `storage`), and that run deploys. `--recover` does not
+  ask the router: its code can be somebody else's. Why: with another storage the router does not find its files (D-505).
+  A default would pick a wrong one after a lost record, a take-over or `--recover`. The bindings alone are wrong after a
+  rollback in Cloudflare's dashboard, and the router's word alone is, until it has begun to move. Cost: setup stops when
+  Cloudflare and the router are both silent and no record names a bucket; a hub without a bucket whose name was chosen
+  with `--worker-name` has to answer this computer before an ordinary run goes on; after a rollback, `--recover` on a
+  computer without a record cannot know of the bucket, and only the next run says which version to put back. Source:
+  config.md §4, §7; state.md §2.4; `setup/src/lib/storage-choice.ts`.
+- **D-804 "Add storage" is the same command with `--storage r2`, and it can be run again after any cut.** It opens R2's
+  form when R2 is off, makes the bucket, and deploys with both; the router moves the files by itself (D-506). The record
+  of the computer says `do` until that deploy worked, and holds the bucket's name from before the bucket is made. A form
+  that is closed changes nothing. A computer that only joined the router has nothing of the account, so there the
+  command stops and says where to run it. Why: a page on a phone cannot sign in to Cloudflare for a computer, and setup
+  already does each of these steps. Cost: a line to copy to a computer; a bucket without a file can be left when
+  somebody stops there for good. Source: config.md §4.
+- **D-805 A device says what cannot wait, and the last part of the room and of the day is kept for that.** With the header
+  `Lunafold-Upload: now`: changes to a project that the router has, conversations, the flush of a move, and settings that
+  take a permission back. First copies can wait, and so does everything without the header, which older devices send. In
+  the room `doRoomReserveBytes` (500 MB) is kept. On the own storage first copies stop when 40 % of the free day is left
+  (`doWaitReservePercent`), and what cannot wait when 5 % is (`doNowReservePercent`); the page and file apps stay at 10 %.
+  Beside a bucket the second copy in the own storage ends at 40 % and at 10 % too, and only what that storage took
+  counts: else the day on which a bucket is added would use itself up. Extends D-504. Why these numbers: an edit that is
+  sent alone takes 7 rows and 6 requests, and a new version of a conversation 7 to 10 rows and 6 to 9 requests. An
+  ordinary day of hard work takes 22,000 to 38,000 of the 100,000 rows, so it fits into what first copies leave. With 10 % the same day would end after two to four hours. A first copy
+  of 3 GB in 47,000 files took 53,000 rows, so it still goes in one day. The last 5,000 rows are one to five hours of
+  sessions that run. Cost: a first copy of 100,000 small files takes two days; the hardest days alone (5,000 edits, each
+  sent alone, 100 MB of conversations and ten moves are 60,000 to 90,000 rows) do not fit beside a first copy, and then
+  edits wait on their computer until 00:00 UTC; a session that moves out of a project of many small files that the router
+  lacks can take the last part of the day with it. A router from before this ignores the header. Source: state.md §2.4,
+  §2.5; files-api.md §3.3, §5.
+- **D-806 First copies go project by project, the one used last first, and a refusal holds only them.** A project goes
+  whole or waits whole: the device compares it to the room before its first byte, and sends all contents before the
+  first commit. A full router or a used-up day no longer ends the round of a device: live edits, pulls and conversations
+  go on. The router is asked again after ten minutes, with one content, or at the end of the day. A flush sends the
+  project of its session when that session goes to another device, also when the project waits, and none of the others.
+  A new project on a server goes the same way, but as one that cannot wait, and with every flush: no other machine has
+  it. A delete stays behind an edit that was refused. On a computer the release of a session that rests counts as
+  complete without the projects that wait, and names of their files only those that its reply touched. A small file of a
+  first copy goes as it is right before its request (D-608), and a larger one that changed comes right after the
+  project. Why: one `507` held every later change of the space until the next edit, and one `503` with the rest of the
+  day as its wait held live edits for as long. Half a project on another computer is worse than none: a repository
+  without its objects does not open. A flush that sent everything could fill the part of the room that is kept for
+  conversations. On a bucket each content that is asked for is a request with a price: three computers that asked for
+  900 every ten minutes made 13 million a month, and 10 million are free. A file that moved, with its delete first, is
+  gone on every other machine until there is room. Cost: a project larger than the room never goes until there is more,
+  so a new one can wait on a full router beside old ones that are there, and what an agent made on a server is then only
+  on that server; a project appears on the other machines only once all of it is up; a project counts as there only once
+  this device saw nothing of it waiting, so a second computer with the same folder can wait with files that the first
+  one is about to send. Source: state.md §2.5; developers.cloudflare.com/r2/pricing (Class B operations).
+- **D-807 A budget is a limit for everybody, and without a choice of the owner it is 9 GB.** `storageBudgetBytes` holds
+  for computers too, on a bucket as well, and its default goes from 100 GiB to 9 GB. What cannot wait goes on for 500 MB
+  more, so a deployment on R2 stays under the 10 GB that are free. A stored 107374182400 counts as not chosen: each
+  PATCH of any setting stored it. More comes only from the owner's own PATCH, with his passkey. **Supersedes** "laptops
+  are never refused" (D-84, D-503) and the size rule of setup (D-639): it links the folder that it finds at any size. A
+  deployment that holds more on the day it is updated loses nothing: earlier versions give way, first copies wait, and
+  what cannot wait goes on for 500 MB above what is there. Why: a computer could store without an end, and the first
+  word about it was a bill. For the full one, a stop of live edits would be worse than the cents that it costs already.
+  Cost: whoever chose exactly 100 GiB before has to choose again. One that held 9.5 GB or more on that day can go past
+  10 GB, by 500 MB at most: a cent or two a month. The number is the router's own estimate, which the end of each GC run
+  corrects upwards (files-api.md §3.3); Cloudflare counts the average of each day's peak, and another app in the account
+  uses the same free 10 GB. Source: files-api.md §3.3; config.md §6; developers.cloudflare.com/r2/pricing.
+- **D-808 Earlier versions of files give way before anything waits.** From 85 % of the budget on, those replaced longest
+  ago go first, a day at once, down to 75 %, and never those of the last day. The current version of a file or a
+  conversation, the last version of one that was deleted in the last 30 days, and what a held commit names always stay.
+  It is one time in the router (`historyFrom`) and changes no log record, so it takes no rows, and a device that was
+  away for a week still reads its changes. Nobody is asked: D-334 stays for a person who shortens the history himself. Why: old versions
+  are what a person misses least, and the room is 3.5 GB. Cost: in a full deployment a version from last week can be gone,
+  and nobody was asked; the page shows from when on versions are there. A deployment on R2 that holds more than 7.65 GB on
+  the day of the update lets them go in its first hours, down to 6.75 GB. Source: state.md §7.2, §7.4.
+- **D-809 "Keep it on my machines" is one setting, and it stops the agents from deleting there.** `olderWork: "machines"`
+  ends the question on the page, until the router takes nothing more at all (`storage.full`): then today's work stays
+  behind too, and the page says so and offers what helps. With that setting each computer sets `cleanupPeriodDays` to
+  3650 for Claude Code, once, never lower than it was and never against managed settings, and takes it back at an
+  uninstall. It needs no step-up: it costs nothing and deletes nothing. The router drops it when the deployment gets a bucket. Why: Claude Code deletes
+  conversations after 30 days, and one that the router had no room for would then be nowhere. Cost: conversations take
+  disk space for ten years; with one computer there is one copy, and the page says so; a new project that has no room
+  stays there as well, not only older work. Source: agents.md §4.7; config.md §6; files-api.md §14.1;
+  code.claude.com/docs/en/settings-reference (`cleanupPeriodDays`).
+- **D-810 A device tells what waits, and the router shows the largest, never a sum.** `waiting` in `device.status` has the
+  bytes and files of the first copies that wait, and why; `storage.waiting` is the one of the computer with the most. Why:
+  two computers with the same folder wait with the same files, and a sum would ask for storage that nobody needs. Cost:
+  two computers with different folders need more than the page says. Source: stream.md §7.6; files-api.md §14.1.
+- **D-811 A session never moves without a part that only one device has, and a full router is no error of a session.**
+  `insufficient_storage` is about the router when its `limitName` is `storageBudgetBytes` or `doStorage`, and about a
+  device's own disk with every other one, or none. A device that could not send a part of a session says so when it
+  registers it (`behind`), and the router asks that device before another one gets the session. The wait for a
+  conversation ends after a minute (D-605), but a project can take hours: a device that sends one says `behind` in
+  between, and the router waits as long as that device is there. When it answers that it has no conversation of the
+  session, its part is gone, and what is stored decides. While that device is away, the session waits and says where the
+  rest is (`state_unavailable`). A pick whose upload would be refused is refused itself, with `507` or `503`, before
+  anything changes. A refusal in the middle leaves the session where it was, without an error. Why: both kinds of full
+  disk used one code, so a session said that the space is larger than the server's disk while only the router was full.
+  A session that let go at rest on a full router said nothing of what it still had, and the next machine went on from an
+  older answer. A move that failed on its way stood in `error`, on no machine, until somebody picked the old one again.
+  Cost: such a session cannot move while its device is off. A device from before this does not say it, and then the
+  session moves with what the router has, as before. Source: files-api.md §3.2; stream.md §7.5; modes.md §3.2, §4, §4.1;
+  handoff.md §2.1.
 - **D-812 An old conversation goes up without what looks like a key.** `ReplaceKeys` (one line of a transcript) and
   `ReplaceKeysText` (a tool result), both in `app/internal/agentstate/oldkeys.go`, take the text as the tokenizer
   returns it (state.md §15.3). They put a `@@LF_SECRET:<8 hex>@@` (§15.1) in the place of a value that has the form of

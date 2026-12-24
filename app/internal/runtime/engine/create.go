@@ -110,7 +110,7 @@ func (e *Engine) onCreate(_ context.Context, m *contract.SessionCreateMsg) (any,
 	}
 	if l, _ := e.d.Leases.Lease(m.RequestID); !e.Awake() { // as in onGranted
 		me := e.deviceID()
-		go e.releaseBare(l, contract.Continuation{Needed: false, Reason: contract.ContinuationSleep, TurnState: contract.TurnIdle, FromDeviceID: &me}, "", 0)
+		go e.releaseBare(l, contract.Continuation{Needed: false, Reason: contract.ContinuationSleep, TurnState: contract.TurnIdle, FromDeviceID: &me}, contract.ContinuationSleep, place{}, 0)
 		return nil, nil
 	}
 	e.mu.Lock()

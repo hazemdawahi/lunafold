@@ -98,7 +98,7 @@ func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]i
 			}
 			var err error
 			res, err = s.deps.Storage.Commit(ctx, s.ns, req)
-			s.noteRoom(err)
+			s.noteRoom(ctx, err)
 			if err == nil {
 				break
 			}
@@ -163,24 +163,21 @@ func (s *Sync) uploadBlobs(ctx context.Context, puts []put, trust bool) error {
 	return s.putMissing(ctx, blobs)
 }
 
-// noteRoom takes the answer of a request that stores. After a refusal for room nothing is stored for a while, twice as
-// long as after the one before: a pass runs every second, and each try takes requests of the router's day. The wait
-// ends with that day at the latest, by the wall clock, and a commit that worked ends the doubling.
-func (s *Sync) noteRoom(err error) {
+// noteRoom takes the answer of a request that stores. After a refusal for room nothing is stored for uploadHoldRetryMs
+// (state.md §2.5): a pass runs every second, and each try takes requests of the router's day. The wait ends with that day
+// at the latest, by the wall clock, and with this device's own part of the time after it. A refusal of what can wait
+// says nothing about the rest (hold.go).
+func (s *Sync) noteRoom(ctx context.Context, err error) {
 	s.answered(err)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err == nil {
-		s.roomWait = 0
-	}
-	if !contract.IsNoRoom(err) {
+	if !contract.IsNoRoom(err) || canWait(ctx) {
 		return
 	}
-	s.roomWait = min(max(2*s.roomWait, contract.FileSyncDebounceMs*time.Millisecond), contract.FullRescanIntervalS*time.Second)
-	wait := s.roomWait
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	wait := contract.UploadHoldRetryMs * time.Millisecond
 	var e *contract.Error
 	if errors.As(err, &e) && e.RetryAfterMs > 0 {
-		wait = min(wait, time.Duration(e.RetryAfterMs)*time.Millisecond)
+		wait = min(wait, time.Duration(e.RetryAfterMs)*time.Millisecond+s.spread)
 	}
 	s.roomAt, s.roomErr = s.clock.Now().Round(0).Add(wait), err
 }
@@ -208,6 +205,7 @@ func (s *Sync) tryNow() {
 // again: the router's cleanup may have removed chunks that nothing names yet. While the router has
 // no room it is not asked (noteRoom).
 func (s *Sync) putMissing(ctx context.Context, blobs []contract.BlobSource) error {
+	ctx = contract.WithUpload(ctx, !canWait(ctx))
 	srcs := map[string]contract.BlobSource{}
 	var hashes []string
 	for _, b := range blobs {
@@ -215,6 +213,9 @@ func (s *Sync) putMissing(ctx context.Context, blobs []contract.BlobSource) erro
 			srcs[b.SHA256] = b
 			hashes = append(hashes, b.SHA256)
 		}
+	}
+	if err := s.askRoom(ctx, srcs); err != nil {
+		return err
 	}
 	for len(hashes) > 0 {
 		if err := s.held(); err != nil {
@@ -224,13 +225,20 @@ func (s *Sync) putMissing(ctx context.Context, blobs []contract.BlobSource) erro
 		missing, err := s.deps.Storage.MissingBlobs(ctx, hashes)
 		if err == nil && len(missing) > 0 {
 			list := make([]contract.BlobSource, 0, len(missing))
+			var bytes int64
 			for _, h := range missing {
 				list = append(list, srcs[h])
+				bytes += srcs[h].Size + contract.BlobOverheadBytes
 			}
-			err = s.deps.Storage.PutBlobs(ctx, list)
+			if canWait(ctx) {
+				s.setup.lacks = bytes
+			}
+			if err = s.fits(ctx, bytes); err == nil {
+				err = s.deps.Storage.PutBlobs(ctx, list)
+			}
 		}
 		if err != nil {
-			s.noteRoom(err)
+			s.noteRoom(ctx, err)
 			return err
 		}
 		if s.clock.Now().Round(0).Sub(checked) < contract.BlobRecheckAfterMs*time.Millisecond {

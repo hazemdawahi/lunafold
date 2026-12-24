@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode, type Ref } from "react";
 import { ChevronRight } from "lucide-react";
-import { D, type PathMode, type Settings } from "../../contract.ts";
+import { D, type PathMode, type Settings, type StorageStatus } from "../../contract.ts";
 import { isApiError } from "../../api/errors.ts";
 import { statusApi } from "../../api/routes.ts";
 import { withStepUp } from "../../auth/stepUp.ts";
@@ -8,7 +8,7 @@ import { unlockName } from "../../auth/unlock.ts";
 import { escapeRemote } from "../../render/remoteText.tsx";
 import { app, toast } from "../../state/app.ts";
 import { homeOf, useMachines } from "../../state/machines.ts";
-import { ADVANCED_FIELDS, draftFrom, KEEP_FIELDS, patchFrom, rebased, shownValue, type DraftKey, type NumberField, type SettingsDraft } from "../../state/settings.ts";
+import { ADVANCED_FIELDS, draftFrom, KEEP_FIELDS, keepFields, patchFrom, rebased, shownValue, type DraftKey, type NumberField, type SettingsDraft } from "../../state/settings.ts";
 import { WAIT } from "../../state/words.ts";
 import { useFocusKept } from "../focus.ts";
 import { Button, Field, Input, Select } from "../kit.tsx";
@@ -51,8 +51,8 @@ export interface SettingsEdit {
   historyInput: Ref<HTMLInputElement>;
 }
 
-/** What the owner types over the hub's `settings`, until it is saved. */
-export function useSettingsEdit(settings: Settings): SettingsEdit {
+/** What the owner types over the hub's `settings`, until it is saved. `storage`: where the hub has its files, for the limit of them. */
+export function useSettingsEdit(settings: Settings, storage?: StorageStatus): SettingsEdit {
   const [draft, setDraft] = useState<SettingsDraft>(() => draftFrom(settings));
   const [base, setBase] = useState(settings);
   if (settings !== base) {
@@ -63,7 +63,7 @@ export function useSettingsEdit(settings: Settings): SettingsEdit {
   const [asked, setAsked] = useState<{ loss: HistoryLoss; answer(a: HistoryAnswer): void } | null>(null);
   const historyInput = useRef<HTMLInputElement>(null);
   useQuestions();
-  const { patch, errors } = patchFrom(settings, draft);
+  const { patch, errors } = patchFrom(settings, draft, storage);
   const ask = (loss: HistoryLoss) =>
     new Promise<HistoryAnswer>((resolve) =>
       setAsked({
@@ -158,7 +158,7 @@ export function NumberSetting({ field, form, late = false, says, inputRef }: { f
         <Input
           ref={inputRef}
           disabled={!form}
-          inputMode="numeric"
+          inputMode={field.tenths ? "decimal" : "numeric"}
           autoComplete="off"
           // Clear of the bar that saves, when the keyboard brings it into view.
           className={cn("scroll-mb-24 disabled:opacity-100", late && "starting:text-transparent", NUMBER_TEXT)}
@@ -219,8 +219,8 @@ const ADVANCED_KEYS: readonly DraftKey[] = [...ADVANCED_FIELDS.map((f) => f.key)
 const ownChanges = (s: Settings) => ADVANCED_FIELDS.filter((f) => s[f.key] !== D[f.key as keyof typeof D]).length + (s.pathMode === "mirror" ? 0 : 1);
 
 /** `late`: the numbers come after the page, which has shown NumbersComing in their place. */
-export function SettingsForm({ settings, late = false }: { settings: Settings; late?: boolean }) {
-  const form = useSettingsEdit(settings);
+export function SettingsForm({ settings, storage, late = false }: { settings: Settings; storage?: StorageStatus; late?: boolean }) {
+  const form = useSettingsEdit(settings, storage);
   const [open, setOpen] = useState(false);
   // A value in there that cannot be saved is never out of sight.
   const problem = ADVANCED_KEYS.some((k) => form.errorFor(k) !== undefined);
@@ -244,7 +244,7 @@ export function SettingsForm({ settings, late = false }: { settings: Settings; l
       }}
     >
       <div data-slot="settings-keep" className="flex flex-col gap-6">
-        {KEEP_FIELDS.map((f) => (
+        {keepFields(storage, form.draft.storageBudgetBytes).map((f) => (
           <NumberSetting key={f.key} field={f} form={form} late={late} inputRef={f.key === HISTORY.key ? form.historyInput : undefined} />
         ))}
       </div>

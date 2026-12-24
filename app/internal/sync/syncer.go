@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/pace"
 )
 
 // Options tune a Syncer beyond contract.SyncDeps. Zero values mean the config.md §9 defaults; the
@@ -62,6 +63,10 @@ type Syncer struct {
 	// ended is closed once the engines of the run Stop ended are gone.
 	ended chan struct{}
 
+	// hold says when first copies are tried again, spread what this device waits after the end of a used-up day.
+	hold   *pace.Hold
+	spread time.Duration
+
 	id      identity
 	devices *deviceKinds
 	// born is the wall time this syncer was made: a temp file last modified before it is an earlier
@@ -114,7 +119,8 @@ func NewWithOptions(deps contract.SyncDeps, opts Options) (*Syncer, error) {
 		opts.Logger = deps.Logger // the daemon's log (D-324); with neither, the lines are discarded
 	}
 	opts = opts.withOverrides(deps.Overrides).withDefaults()
-	s := &Syncer{deps: deps, opts: opts, log: opts.Logger, engines: map[string]*engine{}, born: time.Now()}
+	s := &Syncer{deps: deps, opts: opts, log: opts.Logger, engines: map[string]*engine{}, born: time.Now(),
+		hold: HoldOf(deps.Storage), spread: holdSpread()}
 	s.id.router = deps.Router
 	s.id.clock = deps.Clock
 	s.devices = newDeviceKinds(deps.Storage, deps.Clock, opts.FullRescanInterval)

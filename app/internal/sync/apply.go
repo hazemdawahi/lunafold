@@ -139,6 +139,7 @@ func (e *engine) materialize(ctx context.Context) error {
 		return err
 	}
 	e.meta.Tree, e.meta.Materialized = &id, true
+	e.meta.First, e.meta.Fresh = map[string]bool{}, true
 	e.metaDirty, e.fullDue = true, true
 	e.persist()
 	return nil
@@ -462,6 +463,7 @@ func (e *engine) spaceWaits() bool {
 // tryWaitingNow makes every version that waits after a failed write due, and the next retry with
 // it: the owner asked for a rescan.
 func (e *engine) tryWaitingNow() {
+	e.s.hold.Clear() // the first copies too
 	for p, it := range e.deferred {
 		if it.tries > 0 {
 			it.next, it.need = time.Time{}, 0

@@ -123,6 +123,11 @@ type spaceMeta struct {
 	// Refetch are the paths of engine.refetch and those of them that wait (deferred): a restart in
 	// between would leave them without a file here.
 	Refetch map[string]bool `json:"refetch,omitempty"`
+	// First are the projects whose first copy is not whole in the router (state.md §2.5); true: it has begun. nil: a
+	// version from before D-806 wrote this. Fresh: no full scan was sent since the index came, so what this disk has beside
+	// it belongs to first copies, whatever the router has of those projects.
+	First map[string]bool `json:"first,omitzero"`
+	Fresh bool            `json:"fresh,omitempty"`
 }
 
 // store is the local sync database: one bbolt file in the state directory (config.md §1

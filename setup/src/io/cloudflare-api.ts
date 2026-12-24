@@ -2,7 +2,7 @@
 import { CLOUDFLARE_API_BASE } from "../constants.ts";
 import { ApiError } from "../errors.ts";
 import { asObject, asString, type FetchFn, isRetryableStatus, request, retryAfterMs } from "./http.ts";
-import type { AccountWorker, CloudflareApi, R2Bucket, WorkerSettings, Zone } from "./types.ts";
+import type { AccountWorker, CloudflareApi, R2Bucket, WorkerSettings, WorkerStorage, Zone } from "./types.ts";
 
 /** Cloudflare error codes setup switches on. */
 export const CF = {
@@ -26,6 +26,14 @@ interface Envelope {
 /** The bucket of a hub with these settings; null when they do not say. Its name was drawn, so it tells two hubs apart. */
 export const bucketOf = ({ vars, bindings }: WorkerSettings): string | null =>
   bindings.find((b) => b.type === "r2_bucket" && b.name === "BUCKET")?.bucket ?? vars.S3_BUCKET ?? null;
+
+/** Where a hub with these settings keeps its files; null when they do not say, or are not those of a hub. */
+export function storageOf(its: WorkerSettings): WorkerStorage | null {
+  const { LUNAFOLD_ORIGIN: origin, S3_BUCKET: s3, LUNAFOLD_STORAGE: said = s3 === undefined ? "r2" : "s3" } = its.vars;
+  // A hub from before the variable has a bucket. A word that this version does not know says nothing.
+  if (origin === undefined || (said !== "do" && said !== "r2" && said !== "s3")) return null;
+  return { kind: said, bucket: bucketOf(its), own: its.bindings.some((b) => b.type === "durable_object_namespace" && b.name === "BLOBS") };
+}
 
 /** The most Workers that one page of the list holds. */
 const WORKERS_PER_PAGE = 100;
@@ -132,9 +140,14 @@ export function cloudflareApi(fetchFn: FetchFn, token: string): CloudflareApi {
         throw e;
       }
     },
-    async workerBucket(accountId, name) {
+    async workerStorage(accountId, name) {
       const its = await workerSettings(accountId, name);
-      return its === null ? null : bucketOf(its);
+      return its === null ? null : storageOf(its);
+    },
+    async listBuckets(accountId) {
+      const { buckets } = asObject(await call("GET", `${acct(accountId)}/r2/buckets`));
+      const names = Array.isArray(buckets) ? buckets.map((b) => asString(asObject(b).name)) : [];
+      return names.filter((n): n is string => n !== null).map((name) => ({ name }));
     },
     async createBucket(accountId, name) {
       try {

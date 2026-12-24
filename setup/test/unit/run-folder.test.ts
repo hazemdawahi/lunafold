@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Ctx } from "../../src/context.ts";
-import { AGENT_PROFILES, DEFAULTS, type FirstLook, type FolderRefusal, type FolderSize, type FolderWhy, type LookFolder } from "../../src/contract.ts";
-import { type Chosen, chooseFolder, firstLook, makeFolder, otherFolder, settle, weigh } from "../../src/run/folder.ts";
+import { AGENT_PROFILES, type FirstLook, type FolderRefusal, type FolderSize, type FolderWhy, type LookFolder } from "../../src/contract.ts";
+import { type Chosen, chooseFolder, countFolders, firstLook, makeFolder, otherFolder } from "../../src/run/folder.ts";
 import { HOME, World } from "../helpers/world.ts";
 
 /** `~/dev` in the fake home. */
 const at = (path: string) => path.replace(/^~/, HOME);
 const F = " Another\u00a0folder?\u00a0Press\u00a0f";
 const NAME_IT = "Fix: name the folder you want: `npx lunafold init --folder <path>`";
-const BILLS = "Cloudflare's storage is free up to 10 GB, then it bills by the gigabyte.";
 
 const found = (path: string, why: FolderWhy, projects = 0, lastProject: string | null = null): LookFolder => ({
   path: at(path),
@@ -173,7 +172,7 @@ describe("--folder", () => {
     w.firstLook = answer([found(path, "named", 2)]);
     const folder = await chooseFolder(ctx, await firstLook(ctx));
     expect(w.looks).toEqual([`--cwd ${at(cwd)} --folder ${at(path)}`]);
-    expect(folder).toEqual({ path: at(path), why: "named", lastProject: null, smaller: null });
+    expect(folder).toEqual({ path: at(path), why: "named" });
     expect(w.out).toEqual([`ok Your folder: ${path}, 2 projects.${F}`]);
     expect(w.prompt.asked).toEqual([]);
   });
@@ -207,7 +206,7 @@ describe("a folder that may not be linked", () => {
 
   it.each(REFUSED)("%s (%s), after f: it says why and asks once more", async (why, path, says) => {
     const { w, ctx } = await run("~/dev");
-    const now: Chosen = { path: at("~/dev"), why: "here", lastProject: null, smaller: null };
+    const now: Chosen = { path: at("~/dev"), why: "here" };
     w.prompt.on(/^Folder/, "~/play").on(/^Folder/, at(path), 1);
     ctx.io.look.first = async (_, { folder }) => (folder === at("~/play") ? answer([found("~/play", "named", 3)]) : answer([], refused(why, path)));
     expect(await otherFolder(ctx, now)).toMatchObject({ path: at("~/play"), why: "named" });
@@ -218,7 +217,7 @@ describe("a folder that may not be linked", () => {
 });
 
 describe("f", () => {
-  const now: Chosen = { path: at("~/dev"), why: "around", lastProject: null, smaller: null };
+  const now: Chosen = { path: at("~/dev"), why: "around" };
 
   it.each(["", "  "])("Enter alone keeps the folder (%j)", async (typed) => {
     const { w, ctx } = await run("~/dev");
@@ -312,8 +311,8 @@ describe("the folder of a run before", () => {
     before(ctx, "~/dev");
     w.firstLook = answer([found("~/dev", "named", 12, "~/dev/app")]);
     const folder = await chooseFolder(ctx, await firstLook(ctx));
-    // Setup had found it, so its size still counts.
-    expect(folder).toMatchObject({ path: at("~/dev"), why: "here", smaller: { path: at("~/dev/app") } });
+    // Setup had found it, so it is not the person's own.
+    expect(folder).toEqual({ path: at("~/dev"), why: "here" });
     expect(w.out).toEqual([`ok Your folder: ~/dev, 12 projects.${F}`]);
   });
 
@@ -384,78 +383,31 @@ describe("without an answer of the first look", () => {
   });
 });
 
-describe("the size of the folder", () => {
-  const small: FolderSize = { files: 10, folders: 2, bytes: 1e9, over: false };
-  const big: FolderSize = { files: 9e5, folders: 9e4, bytes: DEFAULTS.setupFolderMaxBytes + 1, over: true };
-  const HERE = found("~/dev", "here", 12, "~/dev/app");
-  const ALL = found("~/dev", "around", 12, "~/dev/site");
+describe("a folder of any size", () => {
+  const huge: FolderSize = { files: 9e5, folders: 9e4, bytes: 5e11, over: true };
 
-  it.each<[string, FirstLook, Record<string, FolderSize | null>, string, string[]]>([
-    ["it fits", answer([HERE]), { "~/dev": small }, "~/dev", []],
-    ["too big: the project used last", answer([HERE]), { "~/dev": big, "~/dev/app": small }, "~/dev/app", [`! ~/dev is over 7 GB. Setup takes ~/dev/app instead, the project you used last.${F}`]],
-    ["too big, around the project you are in", answer([ALL, APP]), { "~/dev": big, "~/dev/app": small }, "~/dev/app", [`! ~/dev is over 7 GB. Setup takes ~/dev/app instead, the project you are in.${F}`]],
-    // A worktree beside its repository: git needs both, so there is no folder for it alone.
-    ["too big, and the one you are in cannot stand alone", answer([ALL]), { "~/dev": big, "~/dev/site": small }, "~/dev/site", [`! ~/dev is over 7 GB. Setup takes ~/dev/site instead, the project you used last.${F}`]],
-    ["its size does not come", answer([HERE]), { "~/dev": null, "~/dev/app": small }, "~/dev/app", [`! ~/dev is very big. Setup takes ~/dev/app instead, the project you used last.${F}`]],
-    ["a new one has none", answer([NEW]), {}, "~/my-workspace", []],
-  ])("%s", async (_, look, sizes, path, lines) => {
+  it("is linked: what the hub has no room for waits here, the newest work goes first", async () => {
     const { w, ctx } = await run("~/dev");
-    for (const [dir, size] of Object.entries(sizes)) w.folderSizes.set(at(dir), size);
-    const folder = await chooseFolder(ctx, look);
-    w.out.length = 0;
-    const weighed = await weigh(ctx, folder);
-    // The counting goes on behind the screen: it says nothing.
-    expect(w.out).toEqual([]);
-    expect(settle(ctx, folder, weighed).path).toBe(at(path));
-    expect(w.out).toEqual(lines);
-    expect(w.looks).toEqual(Object.keys(sizes).sort().map((dir) => `--size ${at(dir)} --max-bytes 7000000000`));
-    w.screen.check();
+    w.folderSizes.set(at("~/dev"), huge);
+    expect(await chooseFolder(ctx, answer([found("~/dev", "here", 12, "~/dev/app")]))).toEqual({ path: at("~/dev"), why: "here" });
+    expect(w.out).toEqual([`ok Your folder: ~/dev, 12 projects.${F}`]);
   });
 
-  it("the folder that setup would make counts when it is there already, from an install before", async () => {
+  it("has its folders counted on Linux, which watches each by itself, and not on a Mac", async () => {
     const { w, ctx } = await run("~/dev");
-    const path = at("~/my-workspace");
-    w.fs.mkdirSync(path);
-    const folder = await chooseFolder(ctx, answer([NEW]));
-    w.folderSizes.set(path, small);
-    expect(settle(ctx, folder, await weigh(ctx, folder))).toBe(folder);
-    w.folderSizes.set(path, big);
-    const weighed = await weigh(ctx, folder);
-    expect(await stopOf((async () => settle(ctx, folder, weighed))())).toEqual(["~/my-workspace is over 7 GB.", `Why: ${BILLS}`, NAME_IT]);
-  });
-
-  it.each<[string, FirstLook, Record<string, FolderSize | null>, string]>([
-    ["both are too big", answer([HERE]), { "~/dev": big, "~/dev/app": big }, "~/dev is over 7 GB, and ~/dev/app is too."],
-    ["one is, of the other nothing is known", answer([HERE]), { "~/dev": big, "~/dev/app": null }, "~/dev is over 7 GB, and ~/dev/app is very big."],
-    ["no project was used there", answer([found("~/code", "usual_name", 5)]), { "~/code": big }, "~/code is over 7 GB."],
-    ["it is the project itself", answer([APP]), { "~/dev/app": big }, "~/dev/app is over 7 GB."],
-    ["no size, and no project was used there", answer([found("~/code", "usual_name", 5)]), { "~/code": null }, "~/code is very big."],
-  ])("a stop when %s", async (_, look, sizes, what) => {
-    const { w, ctx } = await run("~/dev");
-    for (const [dir, size] of Object.entries(sizes)) w.folderSizes.set(at(dir), size);
-    const folder = await chooseFolder(ctx, look);
-    const weighed = await weigh(ctx, folder);
-    expect(await stopOf((async () => settle(ctx, folder, weighed))())).toEqual([what, `Why: ${BILLS}`, NAME_IT]);
-    expect(ctx.made?.size).toBe(0);
-  });
-
-  it("does not matter for a folder that was named: over the limit one line says what it can cost", async () => {
-    const { w, ctx } = await run("~", ["--folder", "~/dev"]);
-    const look = answer([found("~/dev", "named", 12, "~/dev/app")]);
-    const folder = await chooseFolder(ctx, look);
-    w.out.length = 0;
-    for (const size of [big, small, null]) {
-      w.folderSizes.set(at("~/dev"), size);
-      expect(settle(ctx, folder, await weigh(ctx, folder))).toBe(folder);
-    }
-    expect(w.out).toEqual([`~/dev is over 7 GB. ${BILLS}`]);
-    expect(w.looks).toHaveLength(3);
+    const count = (path: string) => countFolders(ctx, { path: at(path), why: "here" });
+    w.folderSizes.set(at("~/dev"), huge).set(at("~/play"), null);
+    expect([await count("~/dev"), w.looks]).toEqual([0, []]);
+    ctx.io.sys = { ...ctx.io.sys, platform: "linux" };
+    // The second one did not answer in time, and the third is still to be made.
+    expect([await count("~/dev"), await count("~/play"), await count("~/my-workspace")]).toEqual([9e4, 0, 0]);
+    expect(w.looks.map((look) => look.split(" ").slice(0, 2))).toEqual([["--size", at("~/dev")], ["--size", at("~/play")]]);
     w.screen.check();
   });
 });
 
 describe("a new folder", () => {
-  const folder: Chosen = { path: at("~/my-workspace"), why: "new", lastProject: null, smaller: null };
+  const folder: Chosen = { path: at("~/my-workspace"), why: "new" };
 
   it("is made when setup says so, and written down as setup's own", async () => {
     const { w, ctx } = await run("~");

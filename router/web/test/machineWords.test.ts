@@ -120,11 +120,16 @@ describe("the daily limit", () => {
 describe("the hub", () => {
   it("holds what its folders hold, or what it says itself, of the owner's limit", () => {
     const hub = status();
-    expect(storedWords(hub)).toBe("700 MB of 100 GB");
-    expect(storedOf({ ...hub, storage: { usedBytes: 50 * 1024 ** 3 } })).toEqual({ used: 50 * 1024 ** 3, limit: 100 * 1024 ** 3, share: 50 });
+    const GB = 1e9;
+    expect(storedWords(hub)).toBe("734 MB of 107 GB");
+    expect(storedOf({ ...hub, storage: { usedBytes: 53_687_091_200 } })).toEqual({ used: 53_687_091_200, limit: 107_374_182_400, share: 50 });
     // Over the limit the bar is full, and not longer than that.
-    expect(storedOf({ ...hub, storage: { usedBytes: 300 * 1024 ** 3 } }).share).toBe(100);
-    expect(storedWords({ ...hub, storage: { usedBytes: "a lot" } })).toBe("700 MB of 100 GB");
+    expect(storedOf({ ...hub, storage: { usedBytes: 300 * GB } }).share).toBe(100);
+    expect(storedWords({ ...hub, storage: { usedBytes: "a lot" } })).toBe("734 MB of 107 GB");
+    // The hub's own storage has less room than an owner once allowed; a lower limit of his counts there too.
+    expect(storedWords({ ...hub, storage: { kind: "do", usedBytes: 1.24 * GB } })).toBe("1.2 GB of 3.5 GB");
+    expect(storedWords({ ...hub, settings: { ...hub.settings, storageBudgetBytes: 3 * GB }, storage: { kind: "do", usedBytes: GB } })).toBe("1 GB of 3 GB");
+    expect(storedWords({ ...hub, settings: { ...hub.settings, storageBudgetBytes: 9 * GB }, storage: { kind: "r2", usedBytes: 999_960_000 } })).toBe("1 GB of 9 GB");
   });
 
   it("shows a bit of its bar as soon as anything is stored, and none before", () => {

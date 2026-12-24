@@ -21,6 +21,9 @@ export const SESSION_COOKIE = "__Host-lf_session";
 /** Cookie-authenticated mutating requests must carry `Lunafold-Request: 1` (auth.md). */
 export const REQUEST_HEADER = "Lunafold-Request";
 export const REQUEST_HEADER_VALUE = "1";
+/** An upload that cannot wait carries `Lunafold-Upload: now`; without it the router takes it for one that can (files-api.md §5). */
+export const UPLOAD_HEADER = "Lunafold-Upload";
+export const UPLOAD_HEADER_NOW = "now";
 export const BLOB_BATCH_CONTENT_TYPE = "application/vnd.lunafold.blob-batch";
 export const PROJECT_URL = "https://github.com/hazemdawahi/lunafold";
 export const MACHINE_IMAGE = "ghcr.io/hazemdawahi/lunafold-machine";
@@ -193,7 +196,10 @@ export const DEFAULTS = {
   gitLockMaxWaitMs: 600000,
   movedLooksMax: 5,
   sessionRecentDays: 14,
+  keepSessionsDays: 3650,
   sessionLazyWarnBytes: 524288000,
+  uploadHoldRetryMs: 600000,
+  uploadHoldSpreadMs: 60000,
   configFileMaxBytes: 16777216,
   configDeleteWaitMs: 300000,
   configLostResendHours: 24,
@@ -219,6 +225,9 @@ export const DEFAULTS = {
   pageMax: 1000,
   historyPageMax: 100,
   historyRetentionDays: 30,
+  historyGivePercent: 85,
+  historyGiveUntilPercent: 75,
+  historyGiveMinDays: 1,
   gcGraceDays: 7,
   blobTouchAfterDays: 3,
   gcIntervalHours: 24,
@@ -233,7 +242,8 @@ export const DEFAULTS = {
   segmentMaxBytes: 255,
   deviceNameMaxChars: 32,
   displayNameMaxChars: 64,
-  storageBudgetBytes: 107374182400,
+  storageBudgetBytes: 9000000000,
+  storageBudgetOldBytes: 107374182400,
   storageWarnPercent: 80,
   appPasswordDailyUploadBytes: 5368709120,
   webDailyUploadBytes: 10737418240,
@@ -254,7 +264,12 @@ export const DEFAULTS = {
   doShards: 8,
   doPieceMaxBytes: 1048576,
   doRoomBytes: 3500000000,
+  doRoomReserveBytes: 500000000,
+  blobOverheadBytes: 1100,
+  r2GbMonthMicrodollars: 18500,
   doRowsReservePercent: 10,
+  doWaitReservePercent: 40,
+  doNowReservePercent: 5,
   doMoveStepMaxBytes: 16777216,
   doMoveOverlapMs: 3600000,
   doBucketAnswerMs: 15000,
@@ -562,7 +577,6 @@ export const DEFAULTS = {
   setupLookMs: 2000,
   setupLookSessions: 500,
   setupLookHeadBytes: 65536,
-  setupFolderMaxBytes: 7000000000,
   setupSignOutTimeoutMs: 10000,
   setupR2PollMs: 5000,
   setupR2WaitMs: 1200000,
@@ -1696,6 +1710,8 @@ export interface Settings {
    * asks. The router never fills a mode in from it (files-api.md §10.3). A patch changes the agents it names.
    */
   newSessionModes?: Record<AgentKind, string>;
+  /** `machines`: what the router has no room for stays on the owner's computers (config.md §6). Absent until he chose. */
+  olderWork?: "machines";
 }
 /** `PATCH /v1/settings`; `mode` has its own route and `machineSize` changes through resize. */
 export type SettingsPatch = Partial<Omit<Settings, "mode" | "machineSize">>;
@@ -1795,6 +1811,8 @@ export interface DaemonSpaceStatus {
   pendingUploads: Count;
   pendingDownloads: Count;
   lastSyncAt: TimestampMs | null;
+  /** Absent when nothing waits. */
+  waiting?: SyncWaiting;
 }
 export interface DaemonLease {
   sessionId: SessionId;
@@ -2253,6 +2271,8 @@ export interface SessionRegistration {
   attached: RegistrationAttached | null;
   stateSync: StateSync;
   stateBytes: Bytes | null;
+  /** This device has a part of the session that the router lacks (state.md §2.5, modes.md §4). */
+  behind?: true;
   requestId?: SessionRequestId | null;
   /** The folder the session was started in, when `cwd` is in a folder below it (state.md §17.4). */
   startCwd?: RelPathOrRoot;
@@ -2297,6 +2317,16 @@ export interface NamespaceSyncStatus {
   pendingUploads: Count;
   pendingDownloads: Count;
   lastError: ErrorBody | null;
+  /** Absent when nothing waits. */
+  waiting?: SyncWaiting;
+}
+/** The first copies that wait on a device, for the router's room or its free day (stream.md §7.6). */
+export interface SyncWaiting {
+  bytes: Bytes;
+  files: Count;
+  for: "room" | "day";
+  /** When the used-up day ends; only with `day`. */
+  until?: TimestampMs;
 }
 export interface DeviceSyncStatus {
   state: SyncState;
@@ -2992,6 +3022,10 @@ export interface PurgeResponse {
 }
 export interface BlobsMissingResponse {
   missing: Sha256[];
+  /** What uploads that can wait may still store; absent from an older router. */
+  room?: Bytes;
+  /** The same for uploads that cannot wait. */
+  roomNow?: Bytes;
 }
 export interface BlobPutResponse {
   sha256: Sha256;
@@ -3453,7 +3487,21 @@ export type StorageKind = "do" | "r2" | "s3";
 export interface StorageStatus {
   kind: StorageKind;
   usedBytes: Bytes;
+  /** Beside its bucket the deployment has a storage of its own. */
+  own?: true;
+  /** The deploy that runs does not name the storage that has the files: contents answer 503 until setup deploys again. */
+  wrongDeploy?: true;
   move?: StorageMove;
+  /** Absent when nothing waits. */
+  waiting?: StorageWaiting;
+  /** The router refuses every upload of a device for its room, also one that cannot wait. */
+  full?: true;
+  /** Earlier versions that were replaced before this time gave way (state.md §7.2). */
+  historyFrom?: TimestampMs;
+}
+/** `SyncWaiting` of the device on which most of it waits. */
+export interface StorageWaiting extends SyncWaiting {
+  deviceId: DeviceId;
 }
 /** The router's own storage is copied to the deployment's bucket. */
 export interface StorageMove {

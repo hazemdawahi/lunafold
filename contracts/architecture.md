@@ -222,6 +222,7 @@ step.
 | `app/cmd/lunafold/` | A3 | `main`, CLI wiring |
 | `app/cmd/fake-acp-agent/` | A2 | fake agent (agents.md §6) |
 | `app/internal/sync/` | A1 | storage client, chunker, scanner, watcher, index and commits, conflicts, guards, locks, ignore rules |
+| `app/internal/pace/` | A1, A2 | which first copies go now, which wait, and when to ask again (state.md §2.5) |
 | `app/internal/data/` | A1; `inuse/`: A3 | big files (data.md): what is data, versions and records; `disk/` its bytes, room and trash; `inuse/` who uses a file |
 | `app/internal/agentstate/` | A2 | state capture, sanitizer, tokenizer, agent-state sync |
 | `app/internal/jobs/` | A3 | the wrapper, the keeper, the store and the tools of jobs.md (not switched on) |
@@ -354,7 +355,7 @@ backoff), the same `idempotencyKey` on every retry.
 | `OnHead(ns string, seq int64)` | `sync.head` hint: pull now | stream.md §5 |
 | `Flush(ctx, ns string, first ...string) (seq int64, err error)` | commit every pending local change now, no debounce, changes at or under the `first` paths (the cut turn's) in the first commits; returns this device's last committed seq | handoff.md §2.1 R4–R5 (CR-7) |
 | `FlushRest(ctx, ns string) (seq int64, err error)` | the second flush of a release, once the agent is gone: what changed since the last `Flush`, where a watcher runs without a look at the whole folder | handoff.md §2.1 R4, state.md §4.1 |
-| `PendingPaths(ns string) []string` | sorted paths whose latest change is not committed at its path (lock-blocked `.git` puts, refused paths, conflict copies of the latest `Flush`, and those of `UnsentPaths`); feeds `continuation.pendingPaths` | handoff.md §2.1, §11 |
+| `PendingPaths(ns string) []string` | sorted paths whose latest change is not committed at its path (lock-blocked `.git` puts, refused paths, conflict copies of the latest `Flush`, what waits for room: state.md §2.5, and those of `UnsentPaths`); feeds `continuation.pendingPaths` | handoff.md §2.1, §11 |
 | `UnsentPaths(ns string) []string` | those of them whose latest bytes are only on this device: files that changed since they were read, and on Windows files that another program holds (state.md §8.1); any of them makes `continuation.spaceComplete` false | handoff.md §2.1 R4, state.md §4.1 |
 | `WaitApplied(ctx, ns string, seq int64) error` | returns once the local tree reflects ≥ `seq` | handoff.md §2.2 A2 |
 | `AppliedSeq(ns string) int64` | | |

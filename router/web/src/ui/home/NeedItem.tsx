@@ -652,7 +652,7 @@ function Warned({ id, need }: { id: string; need: Of<"warning"> }) {
     >
       {links.length > 0
         ? links.map((l) => (
-            <AnswerLink key={l.label} look={links.length === 1 ? "main" : "soft"} href={l.href}>
+            <AnswerLink key={l.label} look={links.length === 1 ? "main" : "soft"} href={l.href} {...(l.href.startsWith("https:") ? { target: "_blank", rel: "noopener noreferrer" } : {})}>
               {l.label}
             </AnswerLink>
           ))

@@ -119,6 +119,7 @@ export function continueOn(s: SessionSummary, machines: readonly Machine[]): Mac
 /** The hub took no pick, and nothing has changed: why, where the owner can do something about it. */
 function refused(e: unknown, s: SessionSummary, to: Machine): unknown {
   if (isApiError(e, "state_unavailable")) return new Error("The newest part of this session is still on your other computer.");
+  if (isApiError(e, "insufficient_storage")) return new Error("Your hub is full, and a session moves through it. Your hub's page under Machines shows what helps.");
   if (!isApiError(e, "laptop_not_present", "machine_unavailable")) return e;
   const reason = typeof e.details.reason === "string" ? e.details.reason : null;
   return new Error(pauseNeedsOwner(reason) ? pausedWords(reason, to, s.agent).line : `${to.name} cannot take the session now.`);

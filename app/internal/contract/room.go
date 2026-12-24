@@ -1,0 +1,122 @@
+package contract
+
+import (
+	"context"
+	"errors"
+)
+
+// The router's room and its free day end: what goes up first and what waits (state.md §2.5, files-api.md §3.3).
+
+// UploadHeader marks an upload that cannot wait. Without it the router takes the upload for one that can.
+const (
+	UploadHeader    = "Lunafold-Upload"
+	UploadHeaderNow = "now"
+)
+
+type uploadNowKey struct{}
+
+// WithUpload says for the uploads of ctx whether they cannot wait: Storage then sends UploadHeader.
+func WithUpload(ctx context.Context, now bool) context.Context {
+	return context.WithValue(ctx, uploadNowKey{}, now)
+}
+
+// UploadNow reports whether the uploads of ctx cannot wait.
+func UploadNow(ctx context.Context) bool {
+	now, _ := ctx.Value(uploadNowKey{}).(bool)
+	return now
+}
+
+type flushFirstKey struct{} // *string: the folder of the one project that goes along, nil for none
+
+// WithFlushFolder marks a Syncer.Flush for a session that goes to another device. The project around rel, the session's
+// folder relative to its space, goes up whole, also when it would wait, and no other project that waits.
+func WithFlushFolder(ctx context.Context, rel string) context.Context {
+	return context.WithValue(ctx, flushFirstKey{}, &rel)
+}
+
+// WithFlushChanges marks a Syncer.Flush that sends only what cannot wait, and no project that waits.
+func WithFlushChanges(ctx context.Context) context.Context {
+	return context.WithValue(ctx, flushFirstKey{}, (*string)(nil))
+}
+
+// FlushFolder is the folder that WithFlushFolder named; false when none was.
+func FlushFolder(ctx context.Context) (string, bool) {
+	rel, _ := ctx.Value(flushFirstKey{}).(*string)
+	if rel == nil {
+		return "", false
+	}
+	return *rel, true
+}
+
+// FlushesAll reports whether a Syncer.Flush of ctx sends every project that waits: it has none of the two marks.
+func FlushesAll(ctx context.Context) bool {
+	_, marked := ctx.Value(flushFirstKey{}).(*string)
+	return !marked
+}
+
+// RoomTeller is implemented by a Storage that hears from the router how much uploads that can wait may still store, or
+// those that cannot (now): `room` and `roomNow` of its last answer to a check. known is false before the first one, and
+// with a router that tells none.
+type RoomTeller interface {
+	Room(now bool) (free int64, known bool)
+}
+
+// BehindTeller is implemented by a Syncer that knows what of a project the router lacks.
+type BehindTeller interface {
+	// Behind reports whether something of the project around rel, a folder of space ns, waits here: its first copy is
+	// not whole in the router, or the router had no room or no day for a change (SessionRegistration.Behind).
+	Behind(ns, rel string) bool
+}
+
+// WaitReason is why first copies wait.
+type WaitReason string
+
+const (
+	WaitForRoom WaitReason = "room"
+	WaitForDay  WaitReason = "day"
+)
+
+// SyncWaiting are the first copies that wait on a device (stream.md §7.6).
+type SyncWaiting struct {
+	Bytes int64      `json:"bytes"`
+	Files int64      `json:"files"`
+	For   WaitReason `json:"for"`
+	// Until is when the used-up day ends; only with WaitForDay.
+	Until *int64 `json:"until,omitempty"`
+}
+
+// StorageWaiting is StorageStatus.Waiting: what waits on the device on which most of it waits.
+type StorageWaiting struct {
+	SyncWaiting
+	DeviceID string `json:"deviceId"`
+}
+
+// OlderWork is the owner's answer to where work goes that the router has no room for (config.md §6).
+type OlderWork string
+
+// OlderWorkMachines keeps it on his computers.
+const OlderWorkMachines OlderWork = "machines"
+
+// SessionKeeper is implemented by an adapter whose agent deletes old conversations from this computer by itself
+// (agents.md §4.7). Servers never call it.
+type SessionKeeper interface {
+	// KeepSessions stops that, once for each choice of the owner, and remembers what was set before.
+	KeepSessions(ctx context.Context) error
+	// ReleaseSessions puts back what KeepSessions changed, unless somebody changed it since.
+	ReleaseSessions(ctx context.Context) error
+}
+
+// IsRouterFull reports whether err is about the router's room, and not about the disk of a device: both have the code
+// insufficient_storage (files-api.md §3.2, D-811).
+func IsRouterFull(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && routerFull(e.Code, e.Details)
+}
+
+// RouterFull is IsRouterFull for an error in a status.
+func (b *ErrorBody) RouterFull() bool { return b != nil && routerFull(b.Code, b.Details) }
+
+func routerFull(code ErrorCode, details map[string]any) bool {
+	return code == CodeInsufficientStorage &&
+		(details["limitName"] == "storageBudgetBytes" || details["limitName"] == "doStorage")
+}

@@ -99,6 +99,7 @@ function activate(ss: Sessions, s: SessionRec, c: Conn, at: number): void {
   l.grantMsgId = null;
   s.nextGrantReason = null;
   s.lastHolderDeviceId = c.device.deviceId;
+  if (s.behind !== c.device.deviceId) s.behind = null; // the word of the one that ran it last
   s.holderInstanceId = c.instanceId;
   s.mayStillRun = null;
   ss.touch(s, at);
@@ -207,7 +208,8 @@ export function onRegister(ss: Sessions, c: Conn, m: Record<string, unknown>, at
   // materialized copy as metadata must not undo the laptop's upload, or the session waits for that laptop (modes.md §4).
   if (STATE_SYNC_RANK[stateSync] > STATE_SYNC_RANK[s.stateSync]) s.stateSync = stateSync;
   s.stateBytes = stateBytes as number | null;
-  if (stateSync !== "metadata") {
+  if ((s.lastHolderDeviceId ?? s.registeredByDeviceId) === d.deviceId) s.behind = r["behind"] === true ? d.deviceId : null;
+  if (stateSync !== "metadata" && s.behind == null) {
     // The device uploaded the state (modes.md §3.2: clears state_unavailable). One that says so with nothing stored is not
     // asked again and again: the question it has stays open until its time is over (modes.md §4).
     if (ss.transcript(s) !== null) s.uploadRequested = false;
@@ -375,6 +377,9 @@ export function onLeaseRequest(ss: Sessions, c: Conn, m: Record<string, unknown>
   const place = ss.place(s);
   if (place !== null && place.deviceId !== d.deviceId && !(place.kind === "laptop" && d.kind === "laptop")) {
     throw new FilesError("lease_held", "the session stays where the owner put it", { holderDeviceId: place.deviceId, holderKind: place.kind });
+  }
+  if (s.behind != null && s.behind !== d.deviceId) {
+    throw new FilesError("lease_held", "another device has a part of the session that is not in the hub yet", { holderDeviceId: s.behind, holderKind: holderKind(s.behind) });
   }
   if (l !== null) {
     if (l.kind !== kind && ss.busy(s)) throw new FilesError("lease_held", "the session is busy under another runner kind", { holderDeviceId: d.deviceId, holderKind: d.kind });
@@ -620,9 +625,15 @@ export function onRefused(ss: Sessions, c: Conn, sent: OutMsg, error: { code?: u
     ss.touch(s, at);
     ss.evaluate(s, at);
   } else if (sent.type === "session.upload_request") {
-    // It has no conversation of the session, or could not send it. What is stored decides now (modes.md §4, D-605).
+    // It has no conversation of the session, or could not send it. What is stored decides then (modes.md §4, D-605).
     const s = ss.get(String(sent["sessionId"]));
     if (s === null) return;
+    if (s.behind === c.device.deviceId && error.code !== "session_not_found") {
+      s.stickyPause = "state_unavailable"; // a part of it is only there: an owner retry asks again
+      ss.touch(s, at);
+      return;
+    }
+    if (s.behind === c.device.deviceId) s.behind = null; // what it had alone is gone
     s.uploadRequested = true;
     s.uploadAskedAt = 0;
     ss.touch(s, at);
@@ -725,6 +736,10 @@ export function onSleeping(ss: Sessions, d: StoredDevice, at: number): boolean {
 /** Device deletion (CR-24): expiry actions for every lease it holds; nothing is deliverable to it. */
 export function onDeviceRevoked(ss: Sessions, d: StoredDevice, at: number): void {
   for (const s of ss.store.list()) {
+    if (s.behind === d.deviceId) {
+      s.behind = null; // what it had alone comes no more
+      ss.touch(s, at);
+    }
     const l = s.lease;
     if (l === null || l.holderDeviceId !== d.deviceId) continue;
     if (l.status === "granted") ss.withdrawGrant(s, at, false);

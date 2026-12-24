@@ -161,7 +161,11 @@
     },
     "BlobsMissingResponse": {
       "type": "object", "required": ["missing"],
-      "properties": { "missing": { "type": "array", "items": { "$ref": "common.json#/$defs/Sha256" } } },
+      "properties": {
+        "missing": { "type": "array", "items": { "$ref": "common.json#/$defs/Sha256" } },
+        "room": { "$ref": "common.json#/$defs/Bytes", "description": "what uploads that can wait may still store; absent from an older router (files-api.md §5)" },
+        "roomNow": { "$ref": "common.json#/$defs/Bytes", "description": "the same for uploads that cannot wait" }
+      },
       "unevaluatedProperties": false
     },
     "BlobPutResponse": {
@@ -844,8 +848,26 @@
       "properties": {
         "kind": { "enum": ["do", "r2", "s3"] },
         "usedBytes": { "$ref": "common.json#/$defs/Bytes" },
-        "move": { "$ref": "#/$defs/StorageMove" }
+        "own": { "const": true, "description": "beside its bucket the deployment has a storage of its own" },
+        "wrongDeploy": { "const": true, "description": "the deploy that runs does not name the storage that has the files: contents answer 503 until setup deploys again" },
+        "move": { "$ref": "#/$defs/StorageMove" },
+        "waiting": { "$ref": "#/$defs/StorageWaiting", "description": "absent when nothing waits" },
+        "full": { "const": true, "description": "the router refuses every upload of a device for its room, also one that cannot wait" },
+        "historyFrom": { "$ref": "common.json#/$defs/TimestampMs", "description": "earlier versions replaced before this time gave way; absent when none did" }
       },
+      "unevaluatedProperties": false
+    },
+    "StorageWaiting": {
+      "description": "SyncWaiting of the computer on which most of it waits",
+      "type": "object", "required": ["bytes", "files", "for", "deviceId"],
+      "properties": {
+        "bytes": { "$ref": "common.json#/$defs/Bytes" },
+        "files": { "$ref": "common.json#/$defs/Count" },
+        "for": { "enum": ["room", "day"] },
+        "until": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the used-up day ends" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId" }
+      },
+      "if": { "required": ["until"] }, "then": { "properties": { "for": { "const": "day" } } },
       "unevaluatedProperties": false
     },
     "StorageMove": {

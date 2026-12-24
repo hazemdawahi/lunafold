@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -73,6 +74,9 @@ func printStatus(e *Env, st contract.DaemonStatus) {
 	for _, s := range st.Spaces {
 		e.printf("space %s: %s (%d up, %d down)\n", s.SpaceID, s.State, s.PendingUploads, s.PendingDownloads)
 	}
+	if line := waitLine(st.Spaces, runtime.GOOS); line != "" {
+		e.printf("%s\n", line)
+	}
 	for _, l := range st.Leases {
 		e.printf("lease %s epoch %d\n", l.SessionID, l.Epoch)
 	}
@@ -83,6 +87,46 @@ func printStatus(e *Env, st contract.DaemonStatus) {
 			e.printf("  confirmation %s: `lunafold sync confirm %s` applies the held changes, `lunafold sync reject %s` drops them\n", id, id, id)
 		}
 	}
+}
+
+// waitLine says in one line what waits on this computer for the hub, and why; "" when nothing does (state.md §2.5).
+func waitLine(spaces []contract.DaemonSpaceStatus, goos string) string {
+	var room int64
+	var day *contract.SyncWaiting
+	for _, s := range spaces {
+		switch w := s.Waiting; {
+		case w == nil:
+		case w.For == contract.WaitForDay:
+			day = w
+		default:
+			room += max(w.Bytes, 1)
+		}
+	}
+	here := "computer"
+	if goos == "darwin" {
+		here = "Mac"
+	}
+	switch {
+	case room > 0:
+		return fmt.Sprintf("Your hub is full. %s of older projects wait on this %s.", sizeText(room), here)
+	case day != nil && day.Until != nil:
+		return "The rest goes up after " + time.UnixMilli(*day.Until).Format("15:04") + ", when Cloudflare's free day starts again."
+	case day != nil:
+		return "The rest goes up when Cloudflare's free day starts again."
+	}
+	return ""
+}
+
+// sizeText is a size as storage is sold, in steps of 1000: 4.7 GB, 320 MB.
+func sizeText(bytes int64) string {
+	v, unit := float64(bytes)/1e6, "MB"
+	if v >= 999.5 {
+		v, unit = v/1e3, "GB"
+	}
+	if unit == "GB" && v < 99.95 {
+		return fmt.Sprintf("%.1f %s", v, unit)
+	}
+	return fmt.Sprintf("%.0f %s", max(v, 1), unit)
 }
 
 // modeNote follows every answer of `lunafold mode`: on stderr, so that a script reads only the value (D-451).

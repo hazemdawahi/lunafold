@@ -1,13 +1,14 @@
 // Alarm housekeeping: pruning, history retention, blob GC and index checkpoints (state.md §7.2, §7.4, §7.5).
 import { DEFAULTS, type CommitRequest } from "../../../contracts/ts/src/index.ts";
 import { MovingStore } from "../blobs/moving.ts";
-import { DAY_MS, HOUR_MS, now, utcDay } from "../lib/clock.ts";
+import { DAY_MS, HOUR_MS, nextUtcMidnight, now, utcDay } from "../lib/clock.ts";
 import { addHashes, BLOB_URI, CHUNK_SHA } from "../lib/json.ts";
 import { blobKey, KeptObjects, type BlobStore, type StoredObject } from "../lib/store.ts";
 import type { App } from "./app.ts";
 import { sessionExpiresAt } from "./auth.ts";
+import { giveWay, historyIsDue } from "./history-room.ts";
 import { idemPrune } from "./idem.ts";
-import { Move } from "./move.ts";
+import { bytesOf, Move } from "./move.ts";
 
 const BLOBS = "blobs/";
 const CHECKPOINTS = "checkpoints/";
@@ -43,6 +44,8 @@ interface MaintState {
   gcFrom?: number;
   /** The storage that the run is at, by its name in LUNAFOLD_STORAGE. */
   gcStore?: string | undefined;
+  /** What the run listed in its last storage and left there, in bytes. */
+  gcBytes?: number;
   gcRunning: boolean;
   nextCheckpoint: number;
   checkpoints: Record<string, number>;
@@ -55,6 +58,8 @@ interface MaintState {
   failingSince?: number;
   /** The stored bytes that the last GC run left (state.md §7.4, `early`). */
   gcLeft?: number;
+  /** Nothing of the history could give way for room: it is looked at again from this time on (state.md §7.2). */
+  nextGive?: number;
   /** GC deletes nothing before this time: another hub used the bucket a while ago (`shared`). */
   sharedUntil?: number;
   /**
@@ -131,7 +136,7 @@ export class Maintenance {
   nextDeadline(at: number, running = false): number {
     if (running) return at + RETRY_FIRST_MS;
     const s = this.state(at);
-    return Math.max(Math.min(s.nextPrune, s.gcRunning ? at + 1000 : Math.min(s.nextGc, s.nextCheckpoint), this.move.due(at) + 1000), s.retryAt ?? 0);
+    return Math.max(Math.min(s.nextPrune, s.gcRunning ? this.gcDue(at) + 1000 : Math.min(s.nextGc, s.nextCheckpoint), this.move.due(at) + 1000), s.retryAt ?? 0);
   }
 
   /**
@@ -141,6 +146,7 @@ export class Maintenance {
    * carries the warning `cleanup_failing` with the part and the error, until a run works again.
    */
   async run(at: number): Promise<void> {
+    const { app } = this;
     const s = this.state(at);
     if (at < (s.retryAt ?? 0)) return;
     let part: Part = "prune";
@@ -151,17 +157,22 @@ export class Maintenance {
         s.nextPrune = at + HOUR_MS;
       }
       part = "gc";
-      if (at >= s.nextGc || (!s.gcRunning && this.early(at, s))) {
+      let begin = at >= s.nextGc || (!s.gcRunning && this.early(at, s));
+      if (hourly && !begin && !s.gcRunning && this.canGive(at, s)) {
+        begin = giveWay(app, await app.guards.pendingRequests(), at);
+        if (!begin) s.nextGive = at + DAY_MS;
+      }
+      if (begin) {
         // Also a run that still waits for the bucket after a day begins again, with the own storage.
         s.gcRunning = true;
         s.gcStore = undefined;
         s.nextGc = at + DEFAULTS.gcIntervalHours * HOUR_MS;
       }
-      if (s.gcRunning) {
+      if (s.gcRunning && at >= this.gcDue(at)) {
         const done = await this.gcStep(at, s);
         if (done) {
           s.gcRunning = false;
-          await this.app.recount();
+          await this.app.recount(s.gcBytes ?? 0);
           s.gcLeft = this.app.storageBytes();
           s.nextGc = at + DEFAULTS.gcIntervalHours * HOUR_MS;
           // The newest index copy may name what this run deleted (state.md §7.5).
@@ -252,32 +263,50 @@ export class Maintenance {
   /**
    * state.md §7.4: near the storage budget GC does not wait for its daily time. Every step reads the whole index and
    * log, so the next run comes gcEarlyIntervalHours later at the soonest, and only for gcEarlyStepPercent of the budget
-   * in new bytes. A hub that stays over its budget would else run it every hour, for nothing.
+   * in new bytes. A hub that stays over its budget would else run it every hour, for nothing. While history can still give
+   * way, it begins there: the hourly part then goes by stored bytes without what a run takes anyway.
    */
   private early(at: number, s: MaintState): boolean {
     const budget = this.app.settings().storageBudgetBytes;
     const used = this.app.storageBytes();
     const lastRun = s.nextGc - DEFAULTS.gcIntervalHours * HOUR_MS;
     return (
-      used * 100 >= budget * DEFAULTS.gcEarlyPercent &&
+      (used * 100 >= budget * DEFAULTS.gcEarlyPercent || this.canGive(at, s)) &&
       at >= lastRun + DEFAULTS.gcEarlyIntervalHours * HOUR_MS &&
       (used - (s.gcLeft ?? 0)) * 100 >= budget * DEFAULTS.gcEarlyStepPercent
     );
   }
 
-  /**
-   * Every blob a live record references (state.md §7.4). `held` are the requests of pending guards. `released` gets the
-   * blobs that a version beyond those kept (§7.2) names, with the time of the last such commit.
-   */
-  liveRefs(held: CommitRequest[], released: Map<string, number>): Set<string> {
+  /** The history was not found to have nothing left to give in the last day. */
+  private canGive(at: number, s: MaintState): boolean {
+    return at >= (s.nextGive ?? 0) && historyIsDue(this.app);
+  }
+
+  /** When the next GC step may run. Each blob that the own storage loses is a row of the free day, as where the move drops them. */
+  private gcDue(at: number): number {
+    const { env, quota } = this.app;
+    return env.BLOBS === undefined || quota.percent(at) < DEFAULTS.doDropRowsPercent ? at : nextUtcMidnight(at);
+  }
+
+  /** The blobs that something other than the log names: the index, `held` (the requests of pending guards), events and prompts. */
+  namedNow(held: CommitRequest[]): Set<string> {
     const refs = new Set<string>();
     const { app } = this;
     for (const r of app.db.each<{ data: string }>("SELECT data FROM dirent")) addHashes(refs, r.data, CHUNK_SHA);
-    app.files.log.liveRefs(refs, released);
     for (const req of held) addHashes(refs, JSON.stringify(req), CHUNK_SHA);
     app.sessions.events.blobRefs(refs);
     // The prompt of a started turn is in no event until its device sends one.
     for (const s of app.sessions.store.list()) addHashes(refs, JSON.stringify([s.queue, s.request?.prompt ?? null, s.turnPrompts, s.pendingContinuation?.prompt ?? null]), BLOB_URI);
+    return refs;
+  }
+
+  /**
+   * Every blob a live record references (state.md §7.4). `held` are the requests of pending guards. `released` gets the
+   * blobs that a version that history hides (§7.2) names, with the time of the last such commit.
+   */
+  liveRefs(held: CommitRequest[], released: Map<string, number>): Set<string> {
+    const refs = this.namedNow(held);
+    this.app.files.log.liveRefs(refs, released);
     return refs;
   }
 
@@ -306,6 +335,7 @@ export class Maintenance {
       s.gcStore = names[0]!;
       s.gcCursor = null; // it means nothing to another storage
       s.gcFrom = at;
+      s.gcBytes = 0;
     }
     const store = storages.get(s.gcStore)!;
     const next = names[names.indexOf(s.gcStore) + 1];
@@ -339,6 +369,7 @@ export class Maintenance {
     });
     if (doomed.length > 0) await this.sweep(doomed, next === undefined ? [...storages.values()] : [store], next === undefined);
     s.gcCursor = cursor;
+    if (next === undefined) s.gcBytes = (s.gcBytes ?? 0) + bytesOf(blobs) - bytesOf(doomed);
     if (cursor === null) s.gcStore = next;
     if (s.gcStore !== undefined) return false;
     // The run listed every blob, so what was purged before it began is done. A later purge waits for the next run.

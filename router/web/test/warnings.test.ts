@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import statusExample from "../../../contracts/examples/files-api/DeploymentStatus.json";
 import { warningSamples } from "../e2e/mock/warnings.ts";
 import { WARNING_CODES, type DeploymentStatus, type Warning, type WarningCode } from "../src/contract.ts";
+import { formatTime, nextFreeDay } from "../src/lib/format.ts";
 import { machinesOf } from "../src/state/machines.ts";
 import { placeWarnings, WARNING_PLACES } from "../src/state/warnings.ts";
 import { WARNING_WORDS, warningLine, warningWords } from "../src/state/warningWords.ts";
@@ -29,10 +30,10 @@ describe("the place of a warning", () => {
     const placed = place(WARNING_CODES.map((c) => warning(c)));
     expect(placed).toHaveLength(WARNING_CODES.length);
     const at = (kind: string, group?: string) => placed.filter((p) => p.place.at === kind && (!group || (p.place as { group?: string }).group === group)).map((p) => p.warning.code).sort();
-    expect(at("needs")).toEqual(["agent_auth_failed", "app_password_exposed", "auth_failures_high", "free_plan_quota", "lease_lost_edits", "multiple_credentials", "project_file_contains_secret", "protected_change_pending", "settings_contains_secret", "storage_over_budget"]);
+    expect(at("needs")).toEqual(["agent_auth_failed", "app_password_exposed", "auth_failures_high", "lease_lost_edits", "multiple_credentials", "project_file_contains_secret", "protected_change_pending", "settings_contains_secret"]);
     expect(at("machine", "line")).toEqual(["duplicate_instance", "git_locked", "hooks_disabled", "invalid_name", "machine_setup_failed", "machine_setup_slow", "start_key_failed", "trees_not_persistent", "unsafe_path", "values_not_written"]);
     expect(at("machine", "tools")).toEqual(["agent_login_expiring", "agent_token_expiring", "api_key_billing", "claude_version_skew", "config_files_skipped", "mirror_unavailable", "tool_install_failed"]);
-    expect([at("hub"), at("folder"), at("project"), at("session"), at("settings")]).toEqual([["cleanup_failing"], ["delete_kept"], ["conflict_branch", "gitdir_outside_space", "projects_too_many"], ["session_large"], ["bic_blocked", "security_event"]]);
+    expect([at("hub"), at("folder"), at("project"), at("session"), at("settings")]).toEqual([["cleanup_failing", "free_plan_quota", "storage_over_budget"], ["delete_kept"], ["conflict_branch", "gitdir_outside_space", "projects_too_many"], ["session_large"], ["bic_blocked", "security_event"]]);
     expect(new Set(placed.map((p) => p.key)).size).toBe(placed.length);
   });
 
@@ -68,7 +69,7 @@ describe("the words of a warning", () => {
     for (const p of place(WARNING_CODES.map((c) => warning(c)))) {
       const words = warningWords(p);
       const text = `${warningLine(words)} ${(words.links ?? []).map((l) => l.label).join(" ")}`;
-      expect([p.warning.code, text]).not.toEqual([p.warning.code, expect.stringMatching(/[a-z]_[a-z]|laptop|cloud machine|router|\bspace\b|undefined|null|NaN/i)]);
+      expect([p.warning.code, text]).not.toEqual([p.warning.code, expect.stringMatching(/[a-z]_[a-z]|laptop|cloud machine|router|bucket|durable object|quota|\bspace\b|undefined|null|NaN/i)]);
       expect(words.title.length, p.warning.code).toBeGreaterThan(10);
       expect(words.title, p.warning.code).not.toMatch(/\.$/);
     }
@@ -79,7 +80,7 @@ describe("the words of a warning", () => {
     expect(say(warning("agent_auth_failed"))).toBe("Claude's sign-in on build-box was refused. On your computer, run `lunafold agent login claude --on user@server`.");
     // A computer asks for it itself.
     expect(say(warning("agent_auth_failed", { deviceId: LAPTOP }))).toBe("Claude's sign-in on Studio MacBook was refused. Run `claude` there and sign in.");
-    expect(say(warning("free_plan_quota"))).toBe("80% of today's free Cloudflare quota is used. It starts again at midnight UTC. When it is used up before that, your hub stops until then.");
+    expect(say(warning("free_plan_quota"))).toBe(`80% of Cloudflare's free day is used. The next one starts at ${formatTime(nextFreeDay(NOW))}. If this one is used up before that, your hub rests until then, and new work waits on your machines.`);
     expect(say(warning("git_locked"))).toBe("Git is busy in shop, so its changes wait.");
     expect(say(warning("unsafe_path", { details: { path: "a", rule: "disk_full", count: 1 } }))).toBe("The disk of build-box is full. 1 file waits for room there.");
     // One code, three reasons: only for a name does another name help.
@@ -127,9 +128,40 @@ describe("the words of a warning", () => {
     expect(warningWords(p!).detail).toBe("The cleanup keeps failing while removing unused data: R2 list: 500");
   });
 
+  it("say that Cloudflare's storage does not answer only where the hub goes on without it, and need the owner there", () => {
+    const failing = (part: string, storage?: DeploymentStatus["storage"]) => place([warning("cleanup_failing", { details: { part, failures: 3 } })], { storage })[0]!;
+    const both = { kind: "r2", usedBytes: 1, own: true } as const;
+    for (const part of ["gc", "move"]) {
+      const p = failing(part, both);
+      expect([part, p.place, warningWords(p)]).toEqual([
+        part,
+        { at: "needs" },
+        {
+          title: "Cloudflare's storage does not answer",
+          text: "Your newest work goes on. If this stays, look at your payment method at Cloudflare.",
+          links: [{ label: "Open Cloudflare's billing page", href: "https://dash.cloudflare.com/?to=/:account/billing" }],
+        },
+      ]);
+    }
+    // Another part, a hub with a bucket alone, one without a bucket, one that says nothing of it.
+    for (const p of [failing("prune", both), failing("gc", { kind: "r2", usedBytes: 1 }), failing("gc", { kind: "do", usedBytes: 1 }), failing("gc")]) {
+      expect([p.place, warningWords(p).title]).toEqual([{ at: "hub" }, "Your hub's cleanup keeps failing"]);
+    }
+  });
+
+  it("need the owner when the hub's own database fills up, and not for a share of his storage limit", () => {
+    const over = (limitName: string) => place([warning("storage_over_budget", { details: { limitName, percent: 85 } })])[0]!;
+    expect([over("doStorage").place, over("storageBudgetBytes").place]).toEqual([{ at: "needs" }, { at: "hub" }]);
+    expect(warningLine(warningWords(over("storageBudgetBytes")))).toBe("85% of your storage limit is used. Earlier versions of files make room first.");
+  });
+
+  it("tell of a password to change it too, as an erased version can stay at Cloudflare", () => {
+    for (const code of ["settings_contains_secret", "project_file_contains_secret"] as const) expect(warningLine(warningWords(place([warning(code)])[0]!)), code).toMatch(/change the password/i);
+  });
+
   it("show the example of the contract in the app's words", () => {
     const [p] = place((statusExample as unknown as DeploymentStatus).warnings);
-    expect(p!.place).toEqual({ at: "needs" });
-    expect(warningWords(p!).title).toBe("Today's free Cloudflare quota is almost used");
+    expect(p!.place).toEqual({ at: "hub" });
+    expect(warningWords(p!).title).toBe("Cloudflare's free day is almost used up");
   });
 });

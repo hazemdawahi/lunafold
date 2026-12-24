@@ -503,6 +503,7 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 	if wait, err := s.configWaits(); wait {
 		return err
 	}
+	sctx := s.setupContext(ctx) // the first copy of the setup can wait
 	seq := s.st.LastSeq
 	var puts []put
 	var errs []error
@@ -569,27 +570,32 @@ func (s *Sync) uploadConfig(ctx context.Context, files []contract.StateFile) err
 	// The blobs go up with the lock released, so a release flush never waits behind them, nor a rule that was taken
 	// back; cfgBusy keeps another pass from uploading the same set meanwhile (state.md §13.6). The commit below then
 	// needs no check of its own.
-	if len(puts) > 0 {
-		s.beside(ctx, func() { err = s.uploadBlobs(ctx, puts, true) })
+	if err = s.setupHeld(sctx); len(puts) > 0 && err == nil {
+		s.beside(ctx, func() { err = s.uploadBlobs(sctx, puts, true) })
 	}
 	if err == nil {
-		err = s.commitConfig(ctx, puts, true)
+		err = s.commitConfig(sctx, puts, true)
 	}
 	if err == nil && listed[skippedLP] {
-		err = s.commitSkipped(ctx, skipped)
+		err = s.commitSkipped(sctx, skipped)
+	}
+	waits := err
+	if err = s.endSetup(sctx, puts, err); waits != nil && err == nil {
+		s.endConfig(ctx, s.st.LastSeq != seq, nil)
+		return errors.Join(errs...)
 	}
 	s.endConfig(ctx, len(puts) > 0 || s.st.LastSeq != seq, err)
 	return errors.Join(append(errs, err)...)
 }
 
 // configWaits reports whether the config class is held back now, and why: after a commit that failed, or without a word
-// when the commits of the hour are used up.
+// when the commits of the hour are used up or its first copy waits (setupDue).
 func (s *Sync) configWaits() (bool, error) {
 	now := s.clock.Now()
 	if now.Before(s.cfgHold.until) {
 		return true, s.cfgHold.err
 	}
-	return now.Before(s.cfgDue), nil
+	return now.Before(s.cfgDue) || !s.setupDue(), nil
 }
 
 // beside runs fn, a slow step of the laptop's config class, with the lock released and no other pass over the class

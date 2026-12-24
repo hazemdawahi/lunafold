@@ -82,6 +82,8 @@ type sessRec struct {
 	Registered bool `json:"reg,omitempty"`
 	// Owes: events went out while the router had no room for contents that they name (emitEvents).
 	Owes bool `json:"ow,omitempty"`
+	// Behind: the last upload of its state did not go through, so the router lacks a part of it (stream.md §7.5).
+	Behind bool `json:"bh,omitempty"`
 }
 
 type persisted struct {
@@ -112,6 +114,8 @@ type persisted struct {
 	// such files are sent again (ms).
 	LostTo     string `json:"lostTo,omitempty"`
 	NextResend int64  `json:"nextResend,omitempty"`
+	// FirstSetup: the first copy of this laptop's setup is not whole in the router yet (hold.go).
+	FirstSetup bool `json:"firstSetup,omitempty"`
 }
 
 func newPersisted() *persisted {

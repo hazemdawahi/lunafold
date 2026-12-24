@@ -12,9 +12,11 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/pace"
 )
 
 // StorageOptions configure the HTTP Storage client (files-api.md).
@@ -52,9 +54,15 @@ type HTTPStorage struct {
 	stall time.Duration
 	// sleep waits between retries; tests replace it.
 	sleep func(ctx context.Context, d time.Duration) error
+	// room and roomNow are what the router told last (Room; nil: nothing), hold what HoldOf hands out.
+	room, roomNow atomic.Pointer[int64]
+	hold          *pace.Hold
 }
 
-var _ contract.Storage = (*HTTPStorage)(nil)
+var (
+	_ contract.Storage    = (*HTTPStorage)(nil)
+	_ contract.RoomTeller = (*HTTPStorage)(nil)
+)
 
 // NewStorage returns the HTTP Storage client.
 func NewStorage(opts StorageOptions) (contract.Storage, error) {
@@ -74,7 +82,7 @@ func newHTTPStorage(opts StorageOptions) (*HTTPStorage, error) {
 	}
 	s := &HTTPStorage{base: u, token: opts.Token, userAgent: opts.UserAgent, client: opts.HTTPClient,
 		clock: opts.Clock, caps: opts.Caps, concurrency: opts.UploadConcurrency,
-		stall: contract.OfflineAfterMs * time.Millisecond}
+		stall: contract.OfflineAfterMs * time.Millisecond, hold: newHold()}
 	if s.client == nil {
 		s.client = &http.Client{}
 	}

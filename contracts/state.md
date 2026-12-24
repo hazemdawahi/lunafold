@@ -121,7 +121,7 @@ for laptop and web uploads of the same bytes; the `go-cdc-chunkers` pin was remo
 With `LUNAFOLD_STORAGE=do` (config.md §4) a deployment has no bucket. Everything of §2.1 is in Durable Objects of the
 class `Blobs` (binding `BLOBS`), under the same keys and by the same rules: create-only blobs with a checked digest
 (§2.2), GC (§7.4), checkpoints (§7.5). No route changes, and a device or a page needs to know nothing of it. Setup
-does not choose this storage yet: it makes a bucket for every deployment.
+chooses it for a new deployment in an account where R2 is off (config.md §4, D-802).
 
 **Which object** (D-502). `doShards` objects with the names `"0"`, `"1"` and so on. A key is in the object whose name is
 the sum of the key's character codes modulo `doShards`. Neither the number nor the rule ever changes for a deployment
@@ -162,8 +162,8 @@ a bucket (`bucket`, and so does a deployment without a record), or some only her
 the deployment is set up the record is what the deploy names. `own` becomes `both` before the first contents go to a
 bucket: an upload, the body of a held commit (§2.1) or a step of the move. A deploy has to fit the record: `do` fits
 `own`, a bucket without the binding `BLOBS` fits `bucket`, and a bucket beside `BLOBS` fits all three. Under any other
-deploy every route that reads or writes contents answers `503 unavailable` and says which store is missing, GC does not
-run, and the rest of the router works.
+deploy every route that reads or writes contents answers `503 unavailable` and says which store is missing, the status
+says `wrongDeploy` (files-api.md §14.1), GC does not run, and the rest of the router works.
 
 For up to five minutes after a deploy a Worker and `Control` can run with different variables. So the Worker names its
 storage in each call after which it reads or writes contents, and `Control` answers `503 unavailable` ("try again") when
@@ -175,8 +175,10 @@ router knows, everything that is here. A piece can still be here alone, after an
 3 finds it and rule 5 copies it, so a deployment that ever had this storage keeps the binding `BLOBS` for good.
 
 1. **New contents** go to the bucket. After that the own storage gets them too (the object's call `keep`), as long as
-   the free day has more than its reserve left (files-api.md §3.3) and the object has not used its part of the room,
-   `doRoomBytes / doShards`. In this order a request that breaks off leaves nothing there that the bucket lacks. The
+   the free day has more left than an upload of its kind stops at without a bucket (files-api.md §3.3:
+   `doWaitReservePercent` for what can wait, else `doRowsReservePercent`) and the object has not used its part of the
+   room, `doRoomBytes / doShards`. The day pays for what that storage took, and for nothing that went to the bucket
+   alone. In this order a request that breaks off leaves nothing there that the bucket lacks. The
    call `write` of an instance of the Worker from before the deploy is refused (`503 unavailable`), so it stores nothing
    behind the move.
 2. **A bucket that refuses**, with an error or with no answer after `doBucketAnswerMs`, stops no writer: the own storage
@@ -211,6 +213,60 @@ go back to one without.
 
 **What Cloudflare keeps** (D-507). A deletion here, a purge too (files-api.md §8.9), stays in Cloudflare's recovery
 points of the object for 30 days. Deleting the Worker deletes this storage with it, the checkpoints of §7.5 included.
+
+### 2.5 What goes up first, and what waits (D-805, D-806)
+
+A router's room and its free day end (files-api.md §3.3). So a device says of each upload whether it can wait, and the
+last part of both is kept for those that cannot.
+
+**What cannot wait** goes up with `Lunafold-Upload: now` (files-api.md §5):
+
+- every change to a project that the router has;
+- a new project on a server: an agent has just made it, and no other machine has it. It is a first copy in all else;
+- the state of a session that syncs (§13.3), and of one that is asked for (`session.upload_request`) or handed over;
+- a `Flush`: all of the above. For a session that goes to another device it is also the whole project around the
+  session's folder, which the router may not have yet. Other projects that wait go on waiting, also with a path that the
+  flush was given first, and the flush is complete without them. On a server it sends them too, and fails when the router
+  refuses one; for a session that goes to another device only when that is the session's own;
+- settings files that take back a permission (§14.6).
+
+**What can wait** is the first copy of a project on a computer, and the first copy of the agent's setup.
+
+**A project, on a device,** is the outermost folder below the linked one that holds a `.git`, a folder or a file: what is
+in it, such as a submodule or a worktree, arrives with it. Around a path without one it is the linked folder itself, when
+that holds a `.git`, and else the folder directly below the linked one. Files directly in the linked folder belong to the
+linked folder. This is a unit for sending only: the router's list of projects (§17) has rules of its own.
+
+**The router has a project** once a round of this device left nothing of it waiting. The device keeps that on its disk,
+so a first copy that was cut goes on as one. A device from before this section takes every project that it has a record
+of as there. A folder that moved on this disk (`movedFrom`, §4.1) is a change to the project it was.
+
+**A round** sends first what cannot wait, in the order of §12 and §9 as ever. Then come the first copies, project by
+project, each in that same order: one that was begun before the others, then the one used last (the newest `mtimeMs` of
+its files). What cannot wait and comes meanwhile goes next, after at most `uploadConcurrency` × `chunkMaxBytes` more of
+the first copy, or `uploadConcurrency` × `blobBatchMaxCount` contents of it.
+
+**A project goes whole or waits whole.** Before the first byte the device asks which of its contents the router lacks
+(§2.2), and compares their size, with `blobOverheadBytes` for each, to `room`; for one that cannot wait, to `roomNow`.
+One that is larger waits, and a smaller, older one passes it. One whose contents the router has already goes in any
+case. All contents go up before the first commit, each small file as it is right before its request; a larger one that
+changed meanwhile comes right after the project (§4.1). So the other machines see a project once all of it is there, and
+none of it when the room or the day ends in the middle. A delete whose content goes up in a project that waits (a file
+moved there) waits with it. The first copy of the setup goes the same way.
+
+**A refusal** (`507` for the room, `503 platform_quota_exceeded` for the day) of a first copy ends nothing: the rest of
+the round goes on, pulls and live edits too, and the status has no error. First copies are asked for again after
+`uploadHoldRetryMs`, or at the end of the used-up day plus the device's own part of `uploadHoldSpreadMs`, and earlier
+when `room`, the setting `storageBudgetBytes` or the storage changes, or on a rescan that the owner asks for. A device
+that heard a `room` before asks for one content first: every answer tells the room. A refusal of any other upload is an
+error, and it is asked again after the same times, not at every pass. What was refused stays pending in both cases, and
+a delete keeps its place behind it: else a file that moved would be gone on the other machines. After a wait the check
+of §2.2 runs again before the commit (`blobRecheckAfterMs`).
+
+**What waits** is in the device's status (stream.md §7.6, `waiting`), and what of a session is on this device alone in
+its registration (stream.md §7.5, `behind`). On a server it is in the `pendingPaths` of a release too (handoff.md §2.1), a
+new folder as one path. A router from before this section tells no `room`: then everything goes, and only a refusal
+makes a first copy wait.
 
 ## 3. Index entry
 
@@ -602,6 +658,22 @@ tell.
 A lower `historyRetentionDays` lets the next hourly prune delete every record older than the new value. The router
 saves such a change only after a confirmation (config.md §6, D-334).
 
+**History gives way** (D-808). When the stored bytes reach `historyGivePercent` of `storageBudgetBytes`, on any storage,
+the hourly maintenance lets earlier versions go, the oldest first, and asks nobody. The router keeps one time for the
+deployment, `historyFrom`. A version that was **replaced** before that time is not listed, not restorable, not readable
+with `atSeq` (`404 not_found`), and keeps no blob alive, like one beyond the newest `historyMaxVersionsPerPath`. The time
+goes forward by a day at once, until what is still named would be under `historyGiveUntilPercent` of the budget, and never
+into the last `historyGiveMinDays`. It never goes back. A day whose versions would free nothing keeps them, and when no
+day frees anything the router looks again a day later. When the time moved, a GC run starts at once, inside the free day
+(§7.4). These stay, whatever their age:
+
+- the current version of every file, and of every conversation: its earlier versions go like those of a file;
+- the version that a **delete** removed, until `historyRetentionDays` after the delete;
+- what a held commit (§9), a lock-null resource (webdav.md), a session's events or its prompts name;
+- the log records themselves, which the change feed (§6) and the restore of a deleted folder read.
+
+`GET /v1/status` tells the time (`storage.historyFrom`). When nothing can give way any more, first copies wait (§2.5).
+
 ### 7.3 Restore
 
 `POST /v1/ns/{ns}/restore` `{ idempotencyKey, path, seq, to?: string, recursive?: bool, base?: Base }` creates a **new
@@ -639,8 +711,12 @@ never comes back in its place. A deleted path can be restored until the record o
 - **Early runs** (D-354). When the stored bytes (files-api.md §3.3) reach `gcEarlyPercent` of `storageBudgetBytes`, a run
   does not wait for that time and starts at the next alarm: at least `gcEarlyIntervalHours` after the last run, and only
   when the stored bytes grew by `gcEarlyStepPercent` of the budget since. A deployment can stay at or over its budget
-  for good, because laptops are never refused. It then runs GC each time it stored that share of its budget anew, and
-  at least once per `gcIntervalHours`.
+  for good (files-api.md §3.3). It then runs GC each time it stored that share of its budget anew, and at least once per
+  `gcIntervalHours`. While history can give way (§7.2) the same holds from `historyGivePercent` on, so that no version
+  goes for what a run takes anyway; and when `historyFrom` moved, a run starts without any of these conditions.
+- **On the router's own storage** (§2.4) each blob that goes is a row of the free day. So a step waits for the next one
+  once `doDropRowsPercent` of this day is used.
+- The end of a run sets the stored bytes right (files-api.md §3.3).
 - A blob is **live** if any of these references it: a current entry; an entry in a retained log record that is one of
   the newest `historyMaxVersionsPerPath` versions of its path (§7.2); a pending guard confirmation; an event
   `truncated.ref` or image `lunafold-blob:` ref in a retained session event, a queued prompt or the prompt of a turn that
@@ -1642,8 +1718,9 @@ receives the class: what another laptop stored is not written to this one's disk
   looks at the file again when the file or that stored entry changes, and sends it when it then can be taken. So the
   version that reached the router first stays stored, a refused change is not sent again after that pass, and one
   refused file holds back no other. An edit that lost to a delete of the same file is sent by the next pass, as a new
-  file. A commit that fails as a whole (`507`, for example) is tried again after `fileSyncDebounceMs`, doubled with
-  every failure, up to `fullRescanIntervalS`; one that did not reach the router (`unavailable`), by the next pass.
+  file. A commit that fails as a whole is tried again after `fileSyncDebounceMs`, doubled with
+  every failure, up to `fullRescanIntervalS`; after a refusal for the room or for the day, after `uploadHoldRetryMs`
+  (§2.5); one that did not reach the router (`unavailable`), by the next pass.
 - **Deletes.** Skipped paths aside (§13.5), a laptop deletes a stored entry when it is its own, a record says the file
   was on this disk, and the file has been gone for `configDeleteWaitMs` from a config dir that can be read. A new
   laptop, a reinstalled one, one that joined again and one that lost its state have no record, so they delete nothing. A

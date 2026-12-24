@@ -52,7 +52,7 @@ config.md §9 names. WebDAV (`/dav/…`) is in webdav.md.
 |---|---|---|
 | `GET /v1/health` | none | 14.2 |
 | `GET /v1/status` | owner, device | 14.1 |
-| `GET /v1/settings`, `PATCH /v1/settings` | GET owner, device; PATCH web (step-up; for `newSessionModes` alone see §14; never admin, auth.md §4.2) | 14 |
+| `GET /v1/settings`, `PATCH /v1/settings` | GET owner, device; PATCH web (step-up; for `newSessionModes` or `olderWork` alone see §14; never admin, auth.md §4.2) | 14 |
 | `GET /v1/mode`, `PUT /v1/mode` | GET owner, device; PUT owner, laptop | 14 |
 | `POST /v1/blobs/missing`, `PUT /v1/blobs/{sha256}`, `POST /v1/blobs/batch`, `GET /v1/blobs/{sha256}` | device, web | 5 |
 | `POST /v1/blobs/batch-get` | device | 5 |
@@ -172,7 +172,7 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `start_key_unavailable` | 409 | no | the router cannot seal a start key: `LUNAFOLD_START_KEY_SECRET` is not set (power.md §8.2) | none |
 | `laptop_not_present` | 409 | yes | a pick of a laptop (`bring-back`, `run-on`, a new session's `deviceId`) needs it present | — |
 | `machine_unavailable` | 409 | yes | a pick of the machine (`run-on`, a new session's `deviceId`) that it cannot take now; nothing changed | `{deviceId, reason: PausedReason}` |
-| `state_unavailable` | 409 | yes | the conversation is not stored: it is only on an offline device, or on another one than the picked one (modes.md §4) | `{deviceId}` (that laptop) |
+| `state_unavailable` | 409 | yes | the conversation is not stored: it is only on an offline device, or on another one than the picked one (modes.md §4). Or a part of the session is only on an offline device (`behind`, stream.md §7.5) | `{deviceId}` (that device) |
 | `machine_not_configured` | 409 | no | no provider set up | — |
 | `machine_always_on` | 409 | no | own machine: start/stop not applicable | — |
 | `machine_busy` | 409 | yes | resize/stop without `force` while turns run; idle-exit refused | `{sessions: [sessionId]}` |
@@ -203,12 +203,12 @@ Every non-2xx response (except `304`, `206` and WebDAV, which maps codes per web
 | `machine_not_found` | 502 | no | the provider machine no longer exists | — |
 | `machine_crashed` | 502 | yes | runner exited non-zero or OOM (machine.md §3.4) | `{exitCode, oomKilled}` |
 | `unavailable` | 503 | yes | DO overloaded, maintenance | — |
-| `platform_quota_exceeded` | 503 | yes | Free daily quota (requests, rows written), or for an upload to the router's own storage the share of it that is kept back (§3.3) | `{quota, resetAt}` |
+| `platform_quota_exceeded` | 503 | yes | Free daily quota (requests, rows written), or for an upload to the router's own storage the share of it that is kept back (§3.3). With `quota: "spendingCap"` it is the limit that the account's owner set for Durable Objects on a paid plan: Cloudflare does not say when it ends, so there is no `resetAt`, and a device asks again after `uploadHoldRetryMs` | `{quota, resetAt?}` |
 | `provider_unavailable` | 503 | yes | provider API down | — |
 | `provider_rate_limited` | 503 | yes | provider 429 | `{retryAfterMs}` |
 | `machine_insufficient_capacity` | 503 | yes | no capacity in the region | `{region}` |
 | `machine_start_timeout` | 504 | yes | no runner `hello` within `machineStartTimeoutMs`, or the runner went away during its set-up (modes.md §8, D-134) | — |
-| `insufficient_storage` | 507 | no | DO storage full (`SQLITE_FULL`), or `storageBudgetBytes` reached for a non-laptop add, and for any upload to the router's own storage (§3.3) | `{limitName?}` |
+| `insufficient_storage` | 507 | no | DO storage full (`SQLITE_FULL`), or the limit of §3.3 for this upload is reached: then `limitName` is `storageBudgetBytes` or `doStorage`. Any other `limitName` is about a device's own disk | `{limitName?}` |
 
 Codes that appear only inside events (`session.error`, `session.create_failed`) and statuses: `resume_failed`,
 `sync_timeout`, `agent_start_failed`, `agent_crashed`, `install_failed`, `create_failed`, `agent_auth_missing`,
@@ -275,11 +275,28 @@ device path in tokenized form (state.md §15.1).
 ### 3.3 Storage and upload budgets (B1)
 
 - The router keeps an estimate of stored bytes (sum of `size` of blobs it accepted minus blobs it garbage-collected;
-  exact R2 usage is not queryable cheaply). At `storageWarnPercent` of the `storageBudgetBytes` setting the status gets
-  warning `storage_over_budget`; at 100 % new blob uploads and commits that add bytes from web sessions, app passwords
-  and the machine fail with `507 insufficient_storage {limitName: "storageBudgetBytes"}`. Laptops are never refused
-  (their data must not be stranded); deletes and history pruning always work. From `gcEarlyPercent` on, GC does not wait
-  for its daily time (state.md §7.4).
+  exact R2 usage is not queryable cheaply). A Worker can die before it reports an upload, so the end of a GC run raises
+  the estimate to the size of what it listed and kept, where that is more. At `storageWarnPercent` of the
+  `storageBudgetBytes` setting the status gets warning `storage_over_budget`. From `historyGivePercent` on, earlier versions of files give way (state.md §7.2), and from
+  `gcEarlyPercent` on, GC does not wait for its daily time (state.md §7.4). Deletes and history pruning always work.
+- **A budget is a limit for everybody** (D-807), computers too. New blob uploads end with `507 insufficient_storage
+  {limitName: "storageBudgetBytes"}`:
+
+  | Who uploads | On a bucket | On the router's own storage |
+  |---|---|---|
+  | a device, what can wait: no header `Lunafold-Upload` (§5) | at the budget | at the budget less `doRoomReserveBytes` |
+  | a device, with `Lunafold-Upload: now` | at the budget plus `doRoomReserveBytes` | at the budget |
+  | a web session, an app password | at the budget | at the budget |
+
+  A limit is the number of stored bytes at which the next upload is refused, whatever its size. A device's commit of
+  blobs that are stored is never refused for the room; one that adds bytes from a web session or an app password is, at
+  the budget. A device that was refused keeps what it has and sends it later (state.md §2.5).
+- **A budget that comes to a full router.** The first start of a version with D-807 can find more stored than the budget
+  that then holds, the default or one that the owner chose. Nothing is lost: earlier versions give way, and what can wait
+  waits.
+  Uploads with `Lunafold-Upload: now` go on up to `doRoomReserveBytes` above what was stored at that start. That mark goes
+  once the stored bytes are under the budget, or when the owner sets one.
+- More than the default comes only from the owner's own PATCH, with a step-up (§14).
 - New blob bytes per UTC day: `appPasswordDailyUploadBytes` per app password, `webDailyUploadBytes` for all web
   sessions together → `429 upload_budget_exceeded`. Devices have no daily cap.
 - Row caps: live locks per principal ≤ `locksPerPrincipalMax`; history versions per path ≤ `historyMaxVersionsPerPath`,
@@ -291,26 +308,28 @@ device path in tokenized form (state.md §15.1).
   `--plan paid` (config.md §4), and Fly's with a Fly machine (machine.md §3). The exact provider settings are not verified
   (DECISIONS.md open questions).
 - **The router's own storage** (state.md §2.4) has a room that ends, `doRoomBytes`, so `storageBudgetBytes` is at most
-  that (config.md §6) and holds for laptops too (D-503): at 100 % every upload answers `507 insufficient_storage
-  {limitName: "storageBudgetBytes"}`. A device keeps what it could not send and tries again with its next change or
-  rescan. Reads, deletes and a laptop's commits of blobs that are stored go on. The bytes are the estimate above, and
-  the end of each GC run replaces it with the exact size of the objects (`databaseSize`, their overhead included).
+  that (config.md §6, D-503). Reads, deletes and commits of blobs that are stored go on when it is full. The bytes are the
+  estimate above, and the end of each GC run replaces it with the exact size of the objects (`databaseSize`, their
+  overhead included).
 - **The Free plan's day on that storage** (D-504). A stored or deleted blob takes one of the account's
   `doRowsWrittenPerDay` for each started `doPieceMaxBytes`, and the router counts them with its own. Uploads (`PUT
-  /v1/blobs/…`, a batch, a WebDAV `PUT`) answer `503 platform_quota_exceeded` with `resetAt` as soon as only
-  `doRowsReservePercent` of the day is left: sign-in, leases, prompts and events live on the rest. When the whole day is
-  used up, on any storage, the router still starts and answers what only reads: status, listings, downloads. Only a new
-  version that has a table to make cannot start on such a day: every route then answers this error until the next one.
+  /v1/blobs/…`, a batch, a WebDAV `PUT`) answer `503 platform_quota_exceeded` with `resetAt` as soon as only a part of the
+  day is left (D-805): `doWaitReservePercent` for what a device can wait with, `doNowReservePercent` for what it cannot,
+  and `doRowsReservePercent` for web sessions and app passwords. Sign-in, leases, prompts and events live on the rest.
+  When the whole day is used up, on any storage, the router rests until 00:00 UTC. Cloudflare starts no object of the
+  account until then, also for a request that only reads (developers.cloudflare.com/durable-objects/platform/pricing), and
+  every route answers this error. One that still runs answers what only reads, until it sleeps. Sessions go on where they
+  are.
 - **Requests** (D-504). The same holds for `doRequestsPerDay`, whichever of the two ends first; `quota` names it, in the
   error and in `free_plan_quota`. The router counts every call to `Control`, an incoming WebSocket message as a
   twentieth, each alarm, and every call to the objects of its own storage, which a Worker reports with its next request.
   It is a count of its own: Cloudflare does not say how much is left, and other apps of the account use the same day.
 - **Sessions on a router without room** (D-504). A pass of the agent-state sync runs every second. After
-  `insufficient_storage` or `platform_quota_exceeded` it stores nothing for `fileSyncDebounceMs`, after each further
-  refusal for twice as long, up to `fullRescanIntervalS`, and never beyond the end of a day that is used up. What needs
-  no room goes on: pulls, the events of its sessions (stream.md §8.7), and commits that only delete while the day has
-  something left. A session goes on where it is although its newest part is not stored. One that is released, prepared
-  or asked for (`session.upload_request`) does not wait for the next try.
+  `insufficient_storage` or `platform_quota_exceeded` it stores nothing for `uploadHoldRetryMs`, and on a used-up day not
+  beyond the end of that day and the device's own part of `uploadHoldSpreadMs`. What needs no room goes on: pulls, the
+  events of its sessions (stream.md §8.7), and commits that only delete while the day has something left. A session goes
+  on where it is although its newest part is not stored, and the device says that it is `behind` with it (stream.md §7.5).
+  One that is released, prepared or asked for (`session.upload_request`) does not wait for the next try.
 
 ## 4. Common shapes
 
@@ -323,13 +342,22 @@ device path in tokenized form (state.md §15.1).
 
 | Route | Request | Response |
 |---|---|---|
-| `POST /v1/blobs/missing` | `{ "sha256s": [hex] }` (1..`blobMissingQueryMax`) | `200 { "missing": [hex] }` (subset, request order). One R2 `head` per hash, and a second one for a stored blob that GC deleted before (state.md §2.2). |
+| `POST /v1/blobs/missing` | `{ "sha256s": [hex] }` (1..`blobMissingQueryMax`) | `200 { "missing": [hex], "room"?: int, "roomNow"?: int }` (subset, request order; the two numbers below). One R2 `head` per hash, and a second one for a stored blob that GC deleted before (state.md §2.2). |
 | `PUT /v1/blobs/{sha256}` | raw bytes, `Content-Type: application/octet-stream`, `Content-Length` required (1..`chunkMaxBytes`) | `201 { "sha256", "size", "existed": false }` or `200 {…, "existed": true}`. Stored with R2 `sha256` verification and create-only `If-None-Match: *` (state.md §2.2). Errors: `400 bad_request` (no length), `413 too_large`, `422 digest_mismatch`. |
 | `POST /v1/blobs/batch` | `Content-Type: application/vnd.lunafold.blob-batch`; body = 4-byte big-endian manifest length *N*, *N* bytes of JSON `{ "items": [ { "sha256", "size" } ] }`, then the item bytes concatenated in manifest order | `200 { "results": [ { "sha256", "status": "stored"\|"existed"\|"digest_mismatch" } ] }`. Limits: ≤ `blobBatchMaxCount` items, each ≤ `blobBatchItemMaxBytes`, body ≤ `blobBatchMaxBytes` (`413 too_large`). Not atomic: each item stands alone. |
 | `GET /v1/blobs/{sha256}` | optional `Range` (one range); web sessions must add `?sessionId=<id>` | `200`/`206` bytes, `Content-Type: application/octet-stream`, `ETag: "<sha256>"`, `Cache-Control: private, max-age=31536000, immutable`, `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`. `404 not_found`. Used for event offloads and images (stream.md §8.7). Web sessions get only blobs referenced by that session's events or queue (else `404`); file bytes are read through `/v1/ns/{ns}/file`. |
 | `POST /v1/blobs/batch-get` | `{ "sha256s": [hex] }` (1..`blobBatchMaxCount`), `BlobBatchGetRequest` | `200`, `Content-Type: application/vnd.lunafold.blob-batch`, the batch framing of `POST /v1/blobs/batch` with the stored blobs in request order (absent ones left out of the manifest); total ≤ `blobBatchMaxBytes`: the server stops before the item that would exceed it, the client asks again for the rest. Devices fetch small files with it during initial sync and handoffs (CR-15). |
 
 Rules:
+- **What cannot wait** (D-805): a device sends `Lunafold-Upload: now` with `PUT /v1/blobs/{sha256}`, `POST /v1/blobs/batch`
+  and `POST /v1/blobs/missing` for what state.md §2.5 names. Without the header, as from every device from before it, an
+  upload can wait. The router ignores any other value, and the header from anybody but a device. It decides at which
+  limit of §3.3 an upload is refused; a check is never refused for the room.
+- **`room`**, for devices only, is how many bytes uploads that can wait may still store now, never below 0, with or without
+  the header, and **`roomNow`** is the same for uploads that cannot wait. They are the router's estimate, so an upload that
+  fits can still be refused. A router from before them sends none. A device that was refused, or that knows more to be
+  missing than there is room for, asks again with one hash: that tells the room as well, and on a bucket each hash is a
+  read that counts.
 - **Web sessions and `blobs/missing`**: for web sessions the router answers every hash as missing without touching R2
   (no probing whether content exists); uploads of existing content then return `200 {existed: true}`.
 - **Touch** (D-351): `blobs/missing` (devices), `PUT` and `batch` record `touchedAt = now` for the blobs they find already
@@ -575,7 +603,8 @@ agent's title.
 
 - `POST /v1/sessions` `{ "idempotencyKey", "agent": "claude", "spaceId", "cwd": string (relative, `""` = space root,
   must be an existing directory), "prompt": [ContentBlock] | null, "agentModeId"?: string, "deviceId"?: string }`, idem →
-  `202 SessionRequest`.
+  `202 SessionRequest`. A folder that the router does not have yet, such as that of a project that waits (state.md §2.5),
+  is `422 invalid_request {field: "cwd", reason: "not_a_directory"}`: until it is there, a session starts on its computer.
 - `deviceId` (D-452): the machine or the laptop the session starts on, its place from then on (modes.md §1). One that
   cannot take it now is refused, and nothing is stored: `409 laptop_not_present`, `409 machine_unavailable`; an unknown
   or revoked device is `422 invalid_request {field: "deviceId", reason: "unknown"}`. Without it the session starts where
@@ -673,8 +702,8 @@ state_unavailable` when it is offline). No agent starts until a prompt arrives (
 | Route | Effect | Response |
 |---|---|---|
 | `POST /v1/sessions/{id}/cancel` | `session.cancel {reason: owner}` to the holder (wrapped TUI: interrupt). A cut reply that waits to go on is dropped instead (modes.md §3.3) | `202 { "sent": bool }` (false when no reply runs or waits to go on); unwrapped terminal → `409 open_in_terminal` |
-| `POST /v1/sessions/{id}/bring-back` | "Switch to laptop", handoff.md §6. Optional body `{ "when": "now" \| "turn_end" }` (no body or no `when`: `now`; `turn_end` lets a running reply finish on the cloud machine first and acts as `now` when none runs): the session's place becomes its home laptop (modes.md §4.1) | `202 { "session" }`; `200 { "changed": false }` if it is there already; `409 laptop_not_present`; `409 state_unavailable` (only another laptop has the conversation, modes.md §4.1); `409 folder_moved` (state.md §17.4); `422 invalid_request` (`field: when`) for another `when` |
-| `POST /v1/sessions/{id}/run-on` | The owner picks the device, handoff.md §6: "Continue on build-box", "Move here". Body `{ "deviceId": string, "when"?: "now" \| "turn_end" }` (no `when`: `turn_end`): the session's place becomes that device, the machine or a laptop (modes.md §4.1). An error or a pause of the session ends, as with a retry | `202 { "session" }`; `200 { "changed": false }` if it is there already; `409 laptop_not_present`; `409 state_unavailable`; `409 machine_unavailable`; `409 folder_moved` (state.md §17.4); `422 invalid_request` (`field: deviceId`, `reason: unknown`, or `field: when`) |
+| `POST /v1/sessions/{id}/bring-back` | "Switch to laptop", handoff.md §6. Optional body `{ "when": "now" \| "turn_end" }` (no body or no `when`: `now`; `turn_end` lets a running reply finish on the cloud machine first and acts as `now` when none runs): the session's place becomes its home laptop (modes.md §4.1) | `202 { "session" }`; `200 { "changed": false }` if it is there already; `409 laptop_not_present`; `409 state_unavailable` (only another laptop has the conversation, or a device that is away has the rest of it, modes.md §4.1); `409 folder_moved` (state.md §17.4); `507 insufficient_storage` or `503 platform_quota_exceeded` (what still has to go up would be refused, modes.md §4.1); `422 invalid_request` (`field: when`) for another `when` |
+| `POST /v1/sessions/{id}/run-on` | The owner picks the device, handoff.md §6: "Continue on build-box", "Move here". Body `{ "deviceId": string, "when"?: "now" \| "turn_end" }` (no `when`: `turn_end`): the session's place becomes that device, the machine or a laptop (modes.md §4.1). An error or a pause of the session ends, as with a retry | `202 { "session" }`; `200 { "changed": false }` if it is there already; `409 laptop_not_present`; `409 state_unavailable`; `409 machine_unavailable`; `409 folder_moved` (state.md §17.4); `507 insufficient_storage` or `503 platform_quota_exceeded` as for `bring-back`; `422 invalid_request` (`field: deviceId`, `reason: unknown`, or `field: when`) |
 | `POST /v1/sessions/{id}/retry` | clears `error`, or `paused` with `machine_start_failed`, `input_timeout`, `agent_auth_failed`, `space_too_large` or `state_unavailable` (modes.md §3.3), resets machine retries, re-evaluates (a cause that still holds pauses it again) | `202 { "session" }`; `409 invalid_state` otherwise |
 
 ### 10.8 Permission and elicitation answers
@@ -903,6 +932,8 @@ Fly machine through the provider; the runner's SIGTERM handling turns running tu
   `stepUpApproveMaxAgeMs` (D-377): the owner's later sessions start in it, also after the page that set it is signed
   out. A mode of `NEVER_REMOTE_SESSION_MODES` that no yes of the owner covers there answers `422 {field:
   "newSessionModes", reason: "not_allowed"}`.
+- A PATCH of `olderWork` alone needs no step-up and raises no `security_event` (D-809): it costs nothing, deletes nothing
+  and sends nothing anywhere. With any other field beside it the rules of that field hold.
 - `GET /v1/mode` → `{ "mode", "changedAt" }`. `PUT /v1/mode` `{ "mode": "auto"|"laptop"|"cloud" }` → `{ "mode",
   "changedAt" }`. It moves no session: the owner picks the device of each (`deviceId` in §10.3, `run-on` in §10.7). The
   mode is only where a new session starts that names none; `auto` is stored and answered as `laptop` (modes.md §1).
@@ -925,11 +956,27 @@ text from the page that made the passkey. A passkey that is made, renamed or del
 own: the web app lists its passkeys with `GET /v1/passkeys`.
 
 `"storage": StorageStatus` (optional; absent from a router older than D-505, which has a bucket) says where the contents
-of files are: `{ "kind": "do"|"r2"|"s3", "usedBytes", "move"?: { "copiedBytes", "totalBytes" } }`. `kind` is where new
-ones go (`LUNAFOLD_STORAGE`), `usedBytes` what §3.3 counts against `storageBudgetBytes`. `move` is there while a
-deployment's own storage is copied to its bucket (state.md §2.4) and goes when the bucket has everything; `totalBytes`
-is its size when the move began, so `copiedBytes` can end a little below it. When the bucket refuses later and the own
-storage takes what comes, there is no `move`: `cleanup_failing` says it, with the part `gc` or `move`.
+of files are: `{ "kind": "do"|"r2"|"s3", "usedBytes", "own"?: true, "move"?: { "copiedBytes", "totalBytes" },
+"waiting"?: StorageWaiting, "full"?: true, "historyFrom"?: int, "wrongDeploy"?: true }`. `usedBytes` is what §3.3 counts
+against `storageBudgetBytes`.
+
+- `kind` is where the files are by the record of state.md §2.4, also when the deploy names another storage: `do` while
+  the record says `own`, else the kind of the bucket that they went to. So setup can tell where the files of a router
+  are after its record was lost or an older version was put back (config.md §4).
+- `own` is there when a deployment with a bucket has a storage of its own beside it.
+- `wrongDeploy`: the deploy that runs does not fit that record, as after an older one was put back, so contents answer
+  `503 unavailable` (state.md §2.4). Only another deploy ends it, and setup makes one when it reads this (config.md §4).
+- `waiting` = SyncWaiting (stream.md §7.6) and `deviceId`: what waits on the device on which most of it waits, by
+  `bytes`. It is that device's last word, also while it sleeps, and never a sum over devices: two of them can have the
+  same folder. All namespaces of one device count together, and `room` stands before `day`. It goes when that device
+  has nothing left that waits, or is removed.
+- `full`: the router refuses every upload of a device for its room now, also one that cannot wait (§3.3). So the newest
+  work stays where it was made.
+- `historyFrom`: earlier versions of files that were replaced before this time gave way (state.md §7.2).
+- `move` is there while a deployment's own storage is copied to its bucket (state.md §2.4) and goes when the bucket has
+  everything; `totalBytes` is its size when the move began, so `copiedBytes` can end a little below it. When the bucket
+  refuses later and the own storage takes what comes, there is no `move`: `cleanup_failing` says it, with the part `gc`
+  or `move`.
 
 What a person can connect next (all are absent from a router older than D-633):
 

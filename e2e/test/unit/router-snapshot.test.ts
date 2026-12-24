@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { harnessEnv, newRunDir, REPO_ROOT } from "../../src/paths.ts";
-import { deriveWranglerConfig, snapshotRouter } from "../../src/router.ts";
+import { deriveWranglerConfig, setNumbers, snapshotRouter } from "../../src/router.ts";
 
 const run = newRunDir(harnessEnv().stateDir);
 afterAll(() => rmSync(run.dir, { recursive: true, force: true }));
@@ -39,6 +39,14 @@ describe("router snapshot", () => {
     expect(bound("r2")).toEqual([["CONTROL"], ["v1"], 1]);
     expect(bound("do")).toEqual([["CONTROL", "BLOBS"], ["v1", "v2"], 0]);
     expect(bound("r2", true)).toEqual([["CONTROL", "BLOBS"], ["v1", "v2"], 1]);
+  });
+
+  it("gives the copy other numbers, and refuses one that config.md §9 does not have", () => {
+    const { routerRoot } = snapshotRouter(join(run.dir, "numbers"));
+    const text = () => readFileSync(join(routerRoot, "..", "contracts/ts/src/index.ts"), "utf8");
+    setNumbers(routerRoot, { doRoomReserveBytes: 7 });
+    expect(text()).toContain("\n  doRoomReserveBytes: 7,\n");
+    expect(() => setNumbers(routerRoot, { noSuchNumber: 7 })).toThrow("noSuchNumber");
   });
 
   it("copies into a folder that a router used before", () => {

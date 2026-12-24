@@ -2,13 +2,21 @@
 // the test-only routes of LUNAFOLD_TEST_HOOKS=1 (A3 report: POST /v1/test/power, POST /v1/test/network).
 import { request } from "node:http";
 
+/** SyncWaiting (stream.md §7.6): the first copies that wait for the hub. */
+export interface SyncWaiting {
+  bytes: number;
+  files: number;
+  for: "room" | "day";
+  until?: number;
+}
+
 export interface DaemonStatus {
   version: string;
   deviceId: string;
   router: { connected: boolean; lastConnectedAt: number | null; lastError: { code: string; message: string } | null };
   mode: string | null;
   awake: boolean;
-  spaces: { spaceId: string; path: string; state: string; pendingUploads: number; pendingDownloads: number; lastSyncAt: number | null }[];
+  spaces: { spaceId: string; path: string; state: string; pendingUploads: number; pendingDownloads: number; lastSyncAt: number | null; waiting?: SyncWaiting }[];
   leases: { sessionId: string; epoch: number; expiresAt: number }[];
   /** LocalGuard (config.md §3): guards this laptop holds or waits on. */
   guards: unknown[];

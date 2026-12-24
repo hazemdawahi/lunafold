@@ -39,6 +39,18 @@
     "Epoch": { "type": "integer", "minimum": 0 },
     "Bytes": { "type": "integer", "minimum": 0 },
     "Count": { "type": "integer", "minimum": 0 },
+    "SyncWaiting": {
+      "description": "the first copies that wait on a device, for the router's room or its free day (stream.md §7.6)",
+      "type": "object", "required": ["bytes", "files", "for"],
+      "properties": {
+        "bytes": { "$ref": "#/$defs/Bytes" },
+        "files": { "$ref": "#/$defs/Count" },
+        "for": { "enum": ["room", "day"] },
+        "until": { "$ref": "#/$defs/TimestampMs", "description": "when the used-up day ends" }
+      },
+      "if": { "required": ["until"] }, "then": { "properties": { "for": { "const": "day" } } },
+      "unevaluatedProperties": false
+    },
     "IdempotencyKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$" },
     "Semver": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
     "RelPath": {

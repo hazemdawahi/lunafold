@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { RowQuota } from "../src/control/db.ts";
 import { DAY_MS, nextUtcMidnight } from "../src/lib/clock.ts";
-import { call, device, fails, ok, type Json } from "./helpers/client.ts";
+import { call, device, fails, ok, runOn, webLogin, type Json } from "./helpers/client.ts";
 import { MIB, advance, deploy, hub, laptop, name, piece, put, readAll, restart, save, saveMany, spend, status, upload, used, useOwnHub, withApp } from "./helpers/own-hub.ts";
 
 useOwnHub();
@@ -71,9 +71,9 @@ it("writes nothing when the maintenance finds nothing to do", async () => {
   saves.mockRestore();
 });
 
-it("ends uploads with a tenth of the requests left, on the own storage alone, and nothing else", async () => {
+it("ends uploads that can wait with four tenths of the requests left, on the own storage alone, and nothing else", async () => {
   const [kept] = await save("kept.txt", 5000);
-  await spend(89, "requests");
+  await spend(59, "requests");
   await upload(500);
   await spend(90, "requests");
   const p = await piece(500);
@@ -91,6 +91,24 @@ it("ends uploads with a tenth of the requests left, on the own storage alone, an
   deploy("r2");
   await spend(95, "requests");
   await upload(500);
+});
+
+it("lets no session go that still has something to upload in the last part of the day, and says when that ends", async () => {
+  await spend(0);
+  const web = await webLogin(hub.dep.admin.token);
+  const made = await ok(call("POST", "/v1/devices", { token: hub.dep.admin.token }, { kind: "laptop", name: "My PC" }), 201);
+  const pc = (await device(made.token, "laptop")).peer;
+  const mac = (await device(hub.dep.laptop.token, "laptop")).peer;
+  const sessionId = "9b1ace00-0000-4000-8000-000000000001";
+  const session = { sessionId, agent: "claude", spaceId: hub.dep.space.spaceId, cwd: "", title: null, kind: "acp", stateSync: "full", stateBytes: null, updatedAt: hub.t, createdAt: hub.t, attached: null, behind: true };
+  expect((await mac.request({ type: "session.register", session })).type).toBe("ack");
+  const line = 100 - DEFAULTS.doNowReservePercent;
+  await spend(line);
+  expect((await fails(runOn(web, sessionId, made.device.deviceId), 503, "platform_quota_exceeded")).details).toMatchObject({ resetAt: nextUtcMidnight(hub.t) });
+  await spend(line - 1);
+  await ok(runOn(web, sessionId, made.device.deviceId), 202);
+  await mac.wait((m) => m.type === "session.upload_request", "the upload request");
+  for (const p of [pc, mac]) p.close();
 });
 
 it("keeps the count when the object sleeps or is replaced", async () => {

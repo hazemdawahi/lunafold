@@ -1,16 +1,12 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { Ajv } from "ajv";
 import { describe, expect, it } from "vitest";
-import { type StorageKind, storageParts } from "../../src/lib/storage-config.ts";
-import {
-  buildWranglerConfig,
-  configSha256,
-  requiredSecrets,
-  type WorkerConfigParams,
-  type WorkerMachine,
-} from "../../src/lib/wrangler-config.ts";
+import type { StorageKind } from "../../src/contract.ts";
+import { storageParts } from "../../src/lib/storage-config.ts";
+import { buildWranglerConfig, configSha256, type WorkerConfigParams, type WorkerMachine } from "../../src/lib/wrangler-config.ts";
 
 // The JSON schema shipped with the pinned wrangler, as in wrangler-config.test.ts.
 const require = createRequire(import.meta.url);
@@ -30,7 +26,7 @@ const MACHINES: WorkerMachine[] = [
 /** What a hub says about itself: nothing of it depends on the storage. */
 const ABOUT = { workspace: "my notes", madeOn: "MacBook-Pro", installSha256: "d".repeat(64) };
 
-type Hub = Omit<WorkerConfigParams, "storage">;
+type Hub = Omit<WorkerConfigParams, "storage" | "ownStorage">;
 /** Every hub that buildWranglerConfig can write, but for its storage. */
 const HUBS: Hub[] = (["free", "paid"] as const).flatMap((plan) =>
   ["lunafold.owner.workers.dev", "files.example.com"].flatMap((host) =>
@@ -50,32 +46,20 @@ const HUBS: Hub[] = (["free", "paid"] as const).flatMap((plan) =>
 /** Every storage, and whether the hub has the class of its own storage. */
 const STORAGES: [StorageKind, boolean][] = [["do", true], ["r2", false], ["r2", true], ["s3", false], ["s3", true]];
 
-/** wrangler.json with its storage from storageParts. Everything else is buildWranglerConfig's, in its place. */
-function withParts(hub: Hub, storage: StorageKind, ownStorage: boolean) {
-  const parts = storageParts({ storage, accountId: hub.accountId, bucketName: hub.bucketName, ownStorage });
-  const config = buildWranglerConfig({ ...hub, storage: "r2" });
-  Object.assign(config.vars as Record<string, string>, parts.vars);
-  config.durable_objects = parts.durableObjects;
-  config.migrations = parts.migrations;
-  if (parts.r2Buckets !== undefined) config.r2_buckets = parts.r2Buckets;
-  else delete config.r2_buckets;
-  config.secrets = { required: [...requiredSecrets({ machine: hub.machine, storage: "r2" }), ...parts.requiredSecrets] };
-  return config;
-}
+const withParts = (hub: Hub, storage: StorageKind, ownStorage: boolean) => buildWranglerConfig({ ...hub, storage, ownStorage });
 
 describe("what wrangler.json says about the storage", () => {
-  it("r2 and s3 without the own storage: byte for byte buildWranglerConfig, so no hub is deployed again", () => {
-    for (const hub of HUBS) {
-      for (const storage of ["r2", "s3"] as const) {
-        const today = buildWranglerConfig({ ...hub, storage });
-        const config = withParts(hub, storage, false);
-        expect(JSON.stringify(config)).toBe(JSON.stringify(today));
-        expect(configSha256(config)).toBe(configSha256(today));
-      }
-    }
+  // The hashes of these 12 hubs from before a hub could have its own storage. With another one every hub that is there
+  // would be deployed again. A change of the template on purpose changes them.
+  it.each([
+    ["r2", "630915c5128217801de65a7008a8343841f7a079c29c395531a26257ab7f8edf", "30349f98118e468582ecedfd729640bd177c9ab7526e642f48b035266d3fbccb"],
+    ["s3", "1237218992cb21c95802d81c79812aa016599d80b9b80af33dc54b3d556188bb", "9c90d9abdc39b2d1310bc76ea0a8fcd6666dc9de55b2d2f8a4a7315a6ff69a64"],
+  ] as const)("%s without the own storage: the hash of before, so no hub is deployed again", (storage, first, all) => {
+    const hashes = HUBS.map((hub) => configSha256(withParts(hub, storage, false)));
+    expect(hashes[0]).toBe(first);
+    expect(createHash("sha256").update(hashes.join("\n")).digest("hex")).toBe(all);
   });
 
-  // Written out, because the test above proves nothing any more once buildWranglerConfig takes its storage from here.
   const CONTROL = `{"name":"CONTROL","class_name":"Control"}`;
   const V1 = `{"tag":"v1","new_sqlite_classes":["Control"]}`;
   const without = [`{"bindings":[${CONTROL}]}`, `[${V1}]`];

@@ -20,6 +20,7 @@ import type {
   Plan,
   SetupCodeResponse,
   Space,
+  StorageKind,
 } from "../contract.ts";
 
 // ---- processes and files --------------------------------------------------------------------------------------
@@ -211,6 +212,12 @@ export interface WorkerSettings {
   /** All the others: a bucket, a Durable Object, a secret. */
   bindings: { name: string; type: string; bucket?: string }[];
 }
+/** What the settings of a hub say about its storage (config.md §4); `bucket`: `BUCKET`, or `S3_BUCKET`; `own`: it has `BLOBS`. */
+export interface WorkerStorage {
+  kind: StorageKind;
+  bucket: string | null;
+  own: boolean;
+}
 /** Cloudflare REST calls setup needs beyond wrangler (cloudflare.md §2, §5). */
 export interface CloudflareApi {
   /** Cloudflare answers this computer, whatever it says. An error where it does not. It needs no login. */
@@ -227,8 +234,10 @@ export interface CloudflareApi {
   subdomainAvailable(accountId: string, name: string): Promise<boolean>;
   createWorkersSubdomain(accountId: string, name: string): Promise<void>;
   workerExists(accountId: string, name: string): Promise<boolean>;
-  /** The bucket a deployed Worker uses (config.md §4: `BUCKET`, or `S3_BUCKET` in s3 mode); null: Cloudflare does not say. */
-  workerBucket(accountId: string, name: string): Promise<string | null>;
+  /** Where a deployed hub keeps its files; null: Cloudflare does not say. */
+  workerStorage(accountId: string, name: string): Promise<WorkerStorage | null>;
+  /** The first page of the account's buckets. An account without R2 answers with the error `CF.r2NotEntitled`. */
+  listBuckets(accountId: string): Promise<R2Bucket[]>;
   /** Creates the bucket; "exists" when the account already has a bucket of that name. */
   createBucket(accountId: string, name: string): Promise<"created" | "exists">;
   getBucket(accountId: string, name: string): Promise<R2Bucket | null>;

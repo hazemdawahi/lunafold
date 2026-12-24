@@ -1,7 +1,6 @@
 // Package pace says which first copies of projects go to the router now, which ones wait, and when a device asks again
 // after the router said no. It only decides: the caller looks at the disk, sends, and says what time it is. What cannot
-// wait never comes here: a change to a project that the router has, a conversation, a flush. Not switched on: only
-// tests call it.
+// wait never comes here: a change to a project that the router has, a conversation, a flush.
 package pace
 
 import (

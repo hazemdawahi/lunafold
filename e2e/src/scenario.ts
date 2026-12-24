@@ -47,7 +47,8 @@ export function localTree(root: string): Map<string, string> {
     for (const name of readdirSync(dir).sort()) {
       if (IGNORED.some((re) => re.test(name))) continue;
       const full = join(dir, name);
-      const st = statSync(full);
+      const st = statSync(full, { throwIfNoEntry: false });
+      if (st === undefined) continue; // renamed or deleted since the folder was read, such as a lock of git
       if (st.isDirectory()) walk(full);
       else if (st.isFile()) out.set(relative(root, full).split("\\").join("/"), sha256(readFileSync(full)));
     }

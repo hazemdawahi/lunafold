@@ -146,6 +146,8 @@ type engine struct {
 	putOffAt time.Time // when putOff looked last, and what it found
 	putOffN  int64
 
+	firstCopies
+
 	downloaded atomic.Int64
 
 	mu         gosync.Mutex
@@ -187,6 +189,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
 		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), dirty: map[string]bool{}, wentAt: map[string]time.Time{}, settledLosses: map[lossKey]bool{},
 		appliedCh: make(chan struct{}), unsent: map[string]contract.UnsentFile{}, volumes: mountsBelow}
 	e.st.warnings = map[string]contract.Warning{}
+	e.firsts, e.told, e.there = map[waitKey]waitChange{}, map[string]bool{}, map[string]bool{}
 	e.upRules = &ruleView{e: e, own: true}
 	e.downRules = &ruleView{e: e}
 	e.left, e.busy, e.wentUp = map[string]bool{}, map[string]bool{}, map[string]time.Time{}
@@ -313,6 +316,9 @@ func (e *engine) init() {
 		e.metaDirty = true
 	}
 	e.recs, e.meta = recs, meta
+	if e.meta.Materialized && e.meta.First == nil {
+		e.meta.First, e.metaDirty = map[string]bool{}, true // from before D-806: the router has every project with a record
+	}
 	for p, r := range former {
 		e.former[p] = formerRecord{record: r}
 	}
@@ -361,6 +367,7 @@ func (e *engine) shutdown() {
 // (retryRound) once the backoff passed. A failed upload backs off its retry, not the pulls: while
 // it waits, a pull that came due (a sync.head, WaitApplied) runs at once, as when nothing failed.
 func (e *engine) work(ctx context.Context) {
+	e.lookAtBudget()
 	switch {
 	case e.pausedReason() != "":
 	case e.clock().Now().Before(e.retryTime()):
@@ -551,7 +558,7 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
 		e.rescanAt = now.Add(e.s.opts.FullRescanInterval)
 		return e.scanRound(ctx, true, nil, kind)
 	}
-	if len(dirty) > 0 || len(e.urgent) > 0 || len(e.busy) > 0 && !now.Before(e.busyDue()) {
+	if len(dirty) > 0 || len(e.urgent) > 0 || len(e.busy) > 0 && !now.Before(e.busyDue()) || e.firstDue() {
 		for p := range e.busy {
 			dirty = append(dirty, e.localPath(p))
 		}
@@ -592,7 +599,7 @@ func (e *engine) scanRound(ctx context.Context, full bool, dirty []string, kind 
 		maps.DeleteFunc(e.wentAt, func(p string, at time.Time) bool { return at.Before(start) && !e.dirty[p] })
 		e.mu.Unlock()
 	}
-	if err == nil || !e.retryable(err) {
+	if err == nil || !e.retryable(err) && !contract.IsRouterFull(err) {
 		return err
 	}
 	e.fullDue = e.fullDue || full
@@ -715,7 +722,9 @@ func (e *engine) nextWake() time.Time {
 	if e.pausedReason() != "" {
 		return now.Add(time.Hour) // work waits for Resume, which wakes the loop as posted calls do
 	}
-	if at := e.retryTime(); at.After(now) {
+	if at := e.retryTime(); at.After(now) && e.full {
+		return minTime(at, now.Add(contract.ReconnectMaxMs*time.Millisecond)) // or once there is more room (lookAtBudget)
+	} else if at.After(now) {
 		return at // work waits for it: an earlier wake (a debounce that passed) would spin
 	}
 	next := now.Add(time.Hour)
@@ -725,6 +734,7 @@ func (e *engine) nextWake() time.Time {
 		}
 	}
 	consider(e.rescanAt)
+	consider(e.firstWake())
 	e.mu.Lock()
 	if len(e.dirty) > 0 || e.dirtyAll {
 		consider(e.debounceAt)
@@ -781,7 +791,7 @@ func (e *engine) retryable(err error) bool {
 func (e *engine) noteResult(err error) {
 	switch {
 	case err == nil:
-		e.backoff, e.hinted, e.pullsOn = 0, false, false
+		e.backoff, e.hinted, e.pullsOn, e.full, e.denied = 0, false, false, false, false
 		e.retryAt = time.Time{}
 		// A round that was fine while remote versions wait for room on the disk leaves the status
 		// at insufficient_storage: the owner sees why downloads wait (D-320).
@@ -801,6 +811,10 @@ func (e *engine) noteResult(err error) {
 		e.hinted = errors.As(err, &ce) && ce.RetryAfterMs > 0
 		if e.hinted {
 			e.backoff = max(e.backoff, time.Duration(ce.RetryAfterMs)*time.Millisecond)
+		}
+		wait := e.refusedNow(err)
+		if e.denied = wait > 0; e.denied {
+			e.backoff, e.hinted = wait, true
 		}
 		e.retryAt = e.clock().Now().Add(e.backoff)
 		e.mu.Lock()
@@ -838,6 +852,7 @@ func (e *engine) setRec(p string, r *record) {
 	}
 	e.recs[p] = r
 	e.dirtyRecs[p] = true
+	e.waitChanged(p, r)
 }
 
 func (e *engine) delRec(p string) {
@@ -1010,7 +1025,8 @@ func (e *engine) checkActive() error {
 }
 
 // flush scans everything now, pulls, commits every pending change (those at or under a first path
-// in the first commits) and returns the last commit seq (else the applied seq).
+// in the first commits) and returns the last commit seq (else the applied seq). A first path in a project
+// that goes on waiting (state.md §2.5) is one of PendingPaths; on a server all that waits is.
 func (e *engine) flush(ctx context.Context, first []string) (int64, error) {
 	e.mu.Lock()
 	e.looked, e.st.whole = false, false
@@ -1032,7 +1048,14 @@ func (e *engine) flushed(ctx context.Context, err error) (int64, error) {
 		err = e.followUp(ctx, stepFlush)
 	}
 	e.noteResult(err)
-	if err != nil {
+	e.mu.Lock()
+	for _, c := range e.firsts {
+		if c.op != contract.OpDelete && underAny(c.path, e.first) {
+			e.st.flushCopies = append(e.st.flushCopies, c.path)
+		}
+	}
+	e.mu.Unlock()
+	if err = cmp.Or(err, e.stayed); err != nil {
 		return 0, err
 	}
 	if e.meta.LastCommit > 0 {
@@ -1051,6 +1074,7 @@ func (e *engine) flushRest(ctx context.Context) (int64, error) {
 	if err := e.ensureRoot(); err != nil {
 		return 0, err
 	}
+	e.stayed = nil // that was another session's: this one's first flush worked
 	told := e.caughtUp(ctx)
 	names, lost := e.takeDirty(true)
 	if !told || lost || e.fullDue || !e.meta.Materialized {

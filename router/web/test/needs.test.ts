@@ -48,9 +48,9 @@ describe("needsOf", () => {
       wait("archived", 1, { archived: true }),
       session({ sessionId: "new", state: "paused", pausedReason: "brand_new" as never }),
     );
-    const quota: Warning = { code: "free_plan_quota", message: "", details: null, deviceId: null };
+    const signIns: Warning = { code: "auth_failures_high", message: "", details: null, deviceId: null };
     const quiet: Warning = { code: "git_locked", message: "", details: {}, deviceId: SERVER };
-    const warnings = placeWarnings(status({ warnings: [quiet, quota] }), { machines, sessions, now: 1 });
+    const warnings = placeWarnings(status({ warnings: [quiet, signIns] }), { machines, sessions, now: 1 });
     const requests = [
       { requestId: "req_1", state: "pending", pausedReason: "trust_needed", updatedAt: 5 },
       { requestId: "req_2", state: "failed", pausedReason: null, updatedAt: 3 },
@@ -74,7 +74,7 @@ describe("needsOf", () => {
       ["held_delete", `guard:${guard.confirmationId}`],
       ["two_versions", `copy:${NS}:a (conflict)`],
       ["two_versions", `copy:${NS}:b (conflict)`],
-      ["warning", "warning:free_plan_quota:::"],
+      ["warning", "warning:auth_failures_high:::"],
     ]);
   });
 

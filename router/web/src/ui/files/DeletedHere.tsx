@@ -30,7 +30,7 @@ async function erase(ns: string, item: DeletedItem): Promise<boolean> {
   const ok = await confirm(
     "Erase for good?",
     <>
-      Every version of <RemoteText text={item.path} /> goes, from your hub and from its history. Use this for a password that got into a file. It cannot be undone.
+      Every version of <RemoteText text={item.path} /> goes, from your hub and from its history. For a password that got into a file, change the password too: Cloudflare can keep a copy for 30 days. It cannot be undone.
     </>,
     "Erase forever",
     true,

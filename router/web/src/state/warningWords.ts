@@ -1,7 +1,8 @@
 import { D, type JsonObject, type Warning, type WarningCode } from "../contract.ts";
-import { formatDateTime, relativeTime } from "../lib/format.ts";
+import { formatDateTime, formatTime, nextFreeDay, relativeTime } from "../lib/format.ts";
 import { href } from "../ui/addresses.ts";
 import { agentName, FIRST_AGENT } from "./agents.ts";
+import { bucketRefuses } from "./hubRoom.ts";
 import { diskFull, gitFolder, imageMismatch, spaceOf, str, type PlacedWarning, type SeenWarning } from "./warnings.ts";
 import { plural, refusedWords, signInWords } from "./words.ts";
 
@@ -98,17 +99,17 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
   // What needs the owner.
   settings_contains_secret: (s) => ({
     title: `A password is in ${str(s.d.path) ?? "a Claude Code settings file"}`,
-    text: `The file does not sync while it is there. Take it out of the file on ${s.on}.`,
+    text: `The file does not sync while it is there. Take it out of the file on ${s.on}. If the file synced with it before, change the password too.`,
     links: secretLinks(s, false),
   }),
   project_file_contains_secret: (s) => ({
     title: `A password is in ${str(s.d.path) ?? "a project file"}`,
-    text: "It syncs with the file to your hub and every machine, and it stays in the file's versions.",
+    text: "It syncs with the file to your hub and every machine, and it stays in the file's versions. Change the password: what you erase can stay at Cloudflare for 30 more days.",
     links: secretLinks(s, true),
   }),
-  free_plan_quota: ({ d }) => ({
-    title: percent(d) === null ? "Today's free Cloudflare quota is almost used" : `${percent(d)}% of today's free Cloudflare quota is used`,
-    text: "It starts again at midnight UTC. When it is used up before that, your hub stops until then.",
+  free_plan_quota: ({ d, ctx }) => ({
+    title: percent(d) === null ? "Cloudflare's free day is almost used up" : `${percent(d)}% of Cloudflare's free day is used`,
+    text: `The next one starts at ${formatTime(nextFreeDay(ctx.now))}. If this one is used up before that, your hub rests until then, and new work waits on your machines.`,
   }),
   multiple_credentials: ({ on, d }) => ({ title: `${agentName(agentIn(d))} has two sign-ins on ${on}`, text: "A subscription and an API key are both set. Lunafold uses the subscription. Take one of them away." }),
   lease_lost_edits: (s) => {
@@ -137,7 +138,7 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
   }),
   storage_over_budget: ({ d }) => ({
     title: d.limitName === "doStorage" ? "Your hub's database is filling up" : percent(d) === null ? "Your storage limit is almost used" : `${percent(d)}% of your storage limit is used`,
-    text: d.limitName === "doStorage" ? (percent(d) === null ? undefined : `${percent(d)}% of what Cloudflare allows is used.`) : "When it is full, only your computers can add files.",
+    text: d.limitName === "doStorage" ? (percent(d) === null ? undefined : `${percent(d)}% of what Cloudflare allows is used.`) : "Earlier versions of files make room first.",
     links: [{ label: "Storage and history", href: href(["machines", "hub"]) }],
   }),
   unsafe_path: (s) => {
@@ -194,7 +195,14 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
   tool_install_failed: ({ d, w }) => ({ title: `${str(d.name) ?? "A tool"} could not be installed here`, detail: w.message }),
 
   // The hub's card.
-  cleanup_failing: ({ w, d, ctx }) => ({ title: "Your hub's cleanup keeps failing", text: cleanupFacts(w, ctx.now)?.when ?? undefined, detail: str(d.error)?.trim() || w.message }),
+  cleanup_failing: ({ w, d, ctx }) =>
+    bucketRefuses(w, ctx.storage)
+      ? {
+          title: "Cloudflare's storage does not answer",
+          text: "Your newest work goes on. If this stays, look at your payment method at Cloudflare.",
+          links: [{ label: "Open Cloudflare's billing page", href: "https://dash.cloudflare.com/?to=/:account/billing" }],
+        }
+      : { title: "Your hub's cleanup keeps failing", text: cleanupFacts(w, ctx.now)?.when ?? undefined, detail: str(d.error)?.trim() || w.message },
 
   // Where it belongs: a folder, a project, a session, Settings.
   delete_kept: ({ d, w }) => ({ title: `${str(d.path) ?? "A deleted folder"} is back`, text: KEPT[str(d.reason) ?? ""], detail: d.reason ? undefined : w.message }),

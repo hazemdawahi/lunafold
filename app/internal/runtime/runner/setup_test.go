@@ -278,6 +278,19 @@ func TestSpaceTooLargeReleases(t *testing.T) {
 	}
 }
 
+// D-811: a full router says nothing about this server's disk, so a session still comes here.
+func TestAFullHubIsNoSpaceTooLarge(t *testing.T) {
+	sy := fakes.NewSyncer()
+	n := &node.Node{Syncer: sy}
+	for limit, tooLarge := range map[string]bool{"storageBudgetBytes": false, "doStorage": false, "machineSpaceMaxPercent": true, "": true} {
+		sy.StatusValue = []contract.NamespaceSyncStatus{{Namespace: "spc_1",
+			LastError: &contract.ErrorBody{Code: contract.CodeInsufficientStorage, Details: map[string]any{"limitName": limit}}}}
+		if err := spaceTooLarge(n, "spc_1"); (err != nil) != tooLarge {
+			t.Errorf("limitName %q: %v", limit, err)
+		}
+	}
+}
+
 // security-device F1: parents the runner creates stay root's; only HOME, the config dir and the
 // space roots go to luna, and a symlink on the way is refused.
 func TestMirrorParentsStayRoot(t *testing.T) {

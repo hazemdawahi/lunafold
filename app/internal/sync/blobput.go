@@ -29,22 +29,17 @@ import (
 // slept in the middle of them), the check runs again before the caller commits, also when it found
 // nothing missing: the router's cleanup may have removed chunks that no entry names yet.
 func (e *engine) uploadBlobs(ctx context.Context, batch []change) ([]change, error) {
+	if e.sending != nil {
+		return e.uploadFirst(ctx, batch)
+	}
+	ctx = contract.WithUpload(ctx, true) // only a first copy can wait (state.md §2.5)
 	for {
-		var hashes []string
-		for _, c := range batch {
-			if c.op == contract.OpPut && c.kind == contract.EntryFile {
-				for _, ch := range c.digest.Chunks {
-					hashes = append(hashes, ch.SHA256)
-				}
-			}
-		}
+		hashes := hashesOf(batch)
 		if len(hashes) == 0 {
 			return batch, nil
 		}
 		checked := e.clock().Now().Round(0) // wall time: Round drops the reading that stands still in a suspend
-		cctx, cancel := context.WithTimeout(ctx, opTimeout)
-		list, err := e.s.deps.Storage.MissingBlobs(cctx, hashes)
-		cancel()
+		list, err := e.askMissing(ctx, hashes)
 		if err == nil && len(list) > 0 {
 			missing := make(map[string]bool, len(list))
 			for _, h := range list {
@@ -57,6 +52,23 @@ func (e *engine) uploadBlobs(ctx context.Context, batch []change) ([]change, err
 		}
 		e.log.Info("the check is older than blobRecheckAfterMs; checking the chunks again", "chunks", len(hashes))
 	}
+}
+
+// chunksOf are the chunks of the files that batch puts.
+func chunksOf(batch []change) (list []contract.Chunk) {
+	for _, c := range batch {
+		if c.op == contract.OpPut && c.kind == contract.EntryFile {
+			list = append(list, c.digest.Chunks...)
+		}
+	}
+	return list
+}
+
+func hashesOf(batch []change) (list []string) {
+	for _, ch := range chunksOf(batch) {
+		list = append(list, ch.SHA256)
+	}
+	return list
 }
 
 // send puts the missing chunks of batch, uploadConcurrency requests at a time: the small files as they
@@ -265,4 +277,15 @@ func (e *engine) readWhole(name string) ([]byte, localStat, error) {
 		return nil, st, errFileChanged
 	}
 	return data, st, nil
+}
+
+// askMissing asks which of hashes the router lacks. Its answer tells the room too.
+func (e *engine) askMissing(ctx context.Context, hashes []string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, opTimeout)
+	defer cancel()
+	missing, err := e.s.deps.Storage.MissingBlobs(ctx, hashes)
+	if err == nil {
+		e.heard++
+	}
+	return missing, err
 }

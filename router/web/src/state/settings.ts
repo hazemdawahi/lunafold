@@ -1,10 +1,11 @@
-import { D, type PathMode, type Settings, type SettingsPatch } from "../contract.ts";
+import { D, type PathMode, type Settings, type SettingsPatch, type StorageStatus } from "../contract.ts";
+import { keepsAll } from "./hubRoom.ts";
 
 // The settings of the hub that its owner edits (config.md §6, files-api.md §14). `mode` has its own route, and
-// `newSessionModes` is saved by itself (D-377). What only a rented server had is not here, whatever the hub still says of
-// it: its size, its region, its hours a day (D-410).
+// `newSessionModes` (D-377) and `olderWork` (D-809) are saved by themselves. What only a rented server had is not here,
+// whatever the hub still says of it: its size, its region, its hours a day (D-410).
 
-export type NumberKey = Exclude<keyof SettingsPatch, "pathMode" | "machineRegion" | "newSessionModes" | "machineDailyRunMaxS">;
+export type NumberKey = Exclude<keyof SettingsPatch, "pathMode" | "machineRegion" | "newSessionModes" | "olderWork" | "machineDailyRunMaxS">;
 
 export interface NumberField {
   key: NumberKey;
@@ -18,16 +19,28 @@ export interface NumberField {
   max: number;
   /** 0 means no limit and is allowed besides min–max. */
   zeroIsNoLimit?: boolean;
+  /** One digit after the point is allowed. */
+  tenths?: boolean;
 }
 
-const GIB = 1073741824;
+/** As Cloudflare counts what is stored; the least a hub takes is a little more than one (config.md §6). */
+const GB = 1e9;
+const FULL = "When it is full, the rest waits on your computers.";
+/** What a GB of R2 costs a month past the free 10. */
+const R2_GB_MONTH = `$${D.r2GbMonthMicrodollars / 1e6}`;
+
+const HISTORY: NumberField = { key: "historyRetentionDays", label: "Keep file history", unit: "days", scale: 1, min: 1, max: 365, hint: "How long you can bring back an earlier version or a deleted file." };
+const STORAGE: NumberField = { key: "storageBudgetBytes", label: "Storage limit", unit: "GB", scale: GB, min: 2 * GB, max: 1099 * GB, tenths: true, hint: FULL };
 
 /** What the hub keeps, and how much: on its own page. */
-export const KEEP_FIELDS: NumberField[] = [
-  { key: "historyRetentionDays", label: "Keep file history", unit: "days", scale: 1, min: 1, max: 365, hint: "How long you can bring back an earlier version or a deleted file." },
-  // The app counts a GB as 1024 MB everywhere (lib/format.ts).
-  { key: "storageBudgetBytes", label: "Storage limit", unit: "GB", scale: GIB, min: GIB, max: 1024 * GIB, hint: "When it is full, only your computers can add files." },
-];
+export const KEEP_FIELDS: NumberField[] = [HISTORY, STORAGE];
+
+/** The same for this hub: its own storage has an end, and past the free part of R2 a GB has a price. `typed` is what stands in the box. */
+export function keepFields(storage: Pick<Partial<StorageStatus>, "kind"> | undefined, typed?: string): NumberField[] {
+  if (keepsAll(storage)) return [HISTORY, { ...STORAGE, max: D.doRoomBytes }];
+  const costs = storage?.kind === "r2" && typed !== undefined && numberOf(typed) * GB > D.storageBudgetBytes;
+  return [HISTORY, costs ? { ...STORAGE, hint: `R2 is free up to 10 GB. After that, 1 GB more costs ${R2_GB_MONTH} a month.` } : STORAGE];
+}
 
 /** What an API key on a server may cost a day: one row under the machines. */
 export const LIMIT_FIELDS: NumberField[] = [{ key: "apiSpendDailyMaxUsd", label: "API spend", unit: "USD", scale: 1, min: 1, max: 10000, zeroIsNoLimit: true, hint: "Counts only what an API key pays for." }];
@@ -62,11 +75,13 @@ export function shownValue(f: NumberField, raw: number): string {
   return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
 }
 
-/** Parses shown units, a whole number of them, back to contract units, within config.md §6. */
+/** A phone's keyboard has the point of its own language: "3,5" is 3.5. */
+const numberOf = (text: string): number => Number(text.trim().replace(",", "."));
+
+/** Parses shown units, a whole number of them or tenths, back to contract units, within config.md §6. */
 export function parseValue(f: NumberField, text: string): { value: number } | { error: string } {
-  const t = text.trim();
-  if (!/^\d+$/.test(t)) return { error: `Enter a whole number: ${allowedText(f)}.` };
-  const value = Number(t) * f.scale;
+  if (!(f.tenths ? /^\d+([.,]\d)?$/ : /^\d+$/).test(text.trim())) return { error: `Enter a ${f.tenths ? "number like 3 or 3.5" : "whole number"}: ${allowedText(f)}.` };
+  const value = Math.round(numberOf(text) * f.scale);
   if ((value === 0 && f.zeroIsNoLimit) || (value >= f.min && value <= f.max)) return { value };
   return { error: `Allowed: ${allowedText(f)}.` };
 }
@@ -85,14 +100,14 @@ export function rebased(draft: SettingsDraft, from: Settings, to: Settings): Set
 
 /**
  * The PATCH body for what the owner changed. Only fields whose text differs from the router's value are sent, so
- * a value shown rounded is never written back.
+ * a value shown rounded is never written back. `storage`: where this hub has its files, for what the limit may be.
  */
-export function patchFrom(s: Settings, draft: SettingsDraft): { patch: SettingsPatch; errors: DraftErrors } {
+export function patchFrom(s: Settings, draft: SettingsDraft, storage?: Pick<Partial<StorageStatus>, "kind">): { patch: SettingsPatch; errors: DraftErrors } {
   const base = draftFrom(s);
   const patch: SettingsPatch = {};
   const errors: DraftErrors = {};
   if (draft.pathMode !== base.pathMode) patch.pathMode = draft.pathMode;
-  for (const f of NUMBER_FIELDS) {
+  for (const f of [...keepFields(storage), ...LIMIT_FIELDS, ...ADVANCED_FIELDS]) {
     if (draft[f.key].trim() === base[f.key]) continue;
     const r = parseValue(f, draft[f.key]);
     if ("error" in r) errors[f.key] = r.error;

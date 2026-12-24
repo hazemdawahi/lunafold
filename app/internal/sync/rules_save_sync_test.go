@@ -122,6 +122,18 @@ func TestRuleSavedWhileARoundUploads(t *testing.T) {
 		t.Fatal(err)
 	}
 	neverUploaded(c, privateNotes)
+	// A project that the router does not have yet sends all of its contents before its first commit. It has the same rule.
+	const privateRef = "a branch of my own"
+	a.write("repo/readme.md", "read me")
+	a.write("repo/.git/refs/heads/mine", privateRef)
+	once = gosync.Once{}
+	a.st.onPutBlobs = func(context.Context, []contract.BlobSource) error {
+		once.Do(func() { a.write("repo/.lunafoldignore", ".git/refs/heads/mine\n") })
+		return nil
+	}
+	a.flush()
+	c.mustEntry("repo/readme.md")
+	neverUploaded(c, privateRef)
 	// Saved between the upload of a file and its commit: the file gets no entry.
 	a.write("late.txt", "late")
 	a.st.onPutBlobs = func(context.Context, []contract.BlobSource) error {

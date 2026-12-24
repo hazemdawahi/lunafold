@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=92f6eeee22" defer></script>
+  <script src="/docs/docs.js?v=af6921576b" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -133,7 +133,7 @@ docker exec lunafold-machine lunafold runner health
 <h2 id="nothing-syncs">Nothing syncs <a class="docs-anchor" href="#nothing-syncs" aria-label="Link to this heading">#</a></h2>
 <p>Open the file in the web app: it shows what your hub holds. Then check <code>lunafold status</code>:</p>
 <ul>
-<li><code>error</code>: wait, as Lunafold retries. Past Cloudflare&#39;s free daily limit, sync waits until midnight UTC.</li>
+<li><code>error</code>: wait, as Lunafold retries. Past Cloudflare&#39;s free daily limit, your hub rests until midnight UTC.</li>
 <li><code>root_missing</code>: your folder is missing or empty. Put it back before you run <code>lunafold sync rescan</code>, or the rescan
 deletes its files.</li>
 <li><code>deletes held</code>: a big delete waits for your OK in the web app.</li>

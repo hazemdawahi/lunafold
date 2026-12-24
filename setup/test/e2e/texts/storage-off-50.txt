@@ -11,15 +11,10 @@
     Your browser opens now: sign in or sign up,
     then choose Allow.
   ✓ Signed in: Sam's Account.
-  ! Storage (R2) is not turned on in this
-    Cloudflare account yet.
-    Why: Cloudflare has every account turn it on
-    once. It is free up to 10 GB, and its form
-    may ask for a card.
-    Fix: turn it on in the page that just
-    opened. Setup goes on by itself.
-  × Storage is still off.
-    Fix: turn it on in that page, then run the
+    Cloudflare's form opens: R2 is free up to 10
+    GB, then Cloudflare bills it.
+  × R2 is still off.
+    Fix: turn it on in that form, then run the
     same command again.
     Setup ended the Cloudflare sign-in it made.
   What exists now: Lunafold's program in

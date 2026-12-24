@@ -20,14 +20,14 @@ export function zoneBodyLimit(env: CapsEnv): number {
 }
 
 /** `LUNAFOLD_WEBDAV_PUT_MAX_BYTES` overrides `webdavPutMaxBytes` and is capped at the zone body limit. */
-export function capsOf(env: CapsEnv): Caps {
+export function capsOf(env: CapsEnv, moving = false): Caps {
   const caps = capsFor(env.LUNAFOLD_PLAN === "free" ? "free" : "paid");
   const override = positiveInt(env.LUNAFOLD_WEBDAV_PUT_MAX_BYTES);
   const zone = zoneBodyLimit(env);
   return {
     ...caps,
     webdavPutMaxBytes: Math.min(override ?? caps.webdavPutMaxBytes, zone),
-    downloadMaxChunkReads: Math.floor(caps.downloadMaxChunkReads / chunkReads([{ size: DEFAULTS.chunkMaxBytes }], env)),
+    downloadMaxChunkReads: Math.floor(caps.downloadMaxChunkReads / chunkReads([{ size: DEFAULTS.chunkMaxBytes }], env, moving)),
   };
 }
 

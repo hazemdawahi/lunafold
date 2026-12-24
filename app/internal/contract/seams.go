@@ -150,9 +150,10 @@ type Syncer interface {
 	// never at the whole folder. The seq is as Flush's.
 	FlushRest(ctx context.Context, ns string) (seq int64, err error)
 	// PendingPaths are the namespace-relative paths whose latest local change is not committed at
-	// that path: still pending (a lock-blocked .git put, a refused path), committed as a conflict
-	// copy by the latest Flush, or never sent (UnsentPaths). Sorted; a path leaves the list once it is
-	// committed at its path. No ignored, never-synced or temporary names.
+	// that path: still pending (a lock-blocked .git put, a refused path), without room in the router
+	// (state.md §2.5), committed as a conflict copy by the latest Flush, or never sent (UnsentPaths).
+	// Sorted; a path leaves the list once it is committed at its path. No ignored, never-synced or
+	// temporary names.
 	// Feeds continuation.pendingPaths (handoff.md §2.1, §11 rule 8).
 	PendingPaths(ns string) []string
 	// UnsentPaths are those of PendingPaths whose latest bytes are nowhere but here: a file that changed

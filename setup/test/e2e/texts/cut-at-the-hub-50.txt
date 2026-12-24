@@ -13,7 +13,7 @@
   ✓ Signed in: Sam's Account.
 
   Stopped. What exists now: Lunafold's program
-  in ~/.lunafold and the storage lunafold-5cjqx4
+  in ~/.lunafold and the storage lunafold-07elsz
   in your Cloudflare account. Run the same
   command again to go on, or
   `npx lunafold uninstall` to take it off this

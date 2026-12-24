@@ -1,6 +1,6 @@
-// Where a hub keeps the contents of files, decided from what setup finds out by itself, without a question. Nothing calls
-// this yet: setup still makes a bucket for every hub.
-import type { StorageKind } from "./storage-config.ts";
+// Where a hub keeps the contents of files, decided from what setup finds out by itself, without a question
+// (steps/storage.ts).
+import type { StorageKind } from "../contract.ts";
 
 export interface StorageFacts {
   /** `--storage`. */
@@ -39,11 +39,17 @@ export type StorageRefusal = "unknown_store" | "unknown_bucket" | "no_way_back" 
 
 /**
  * `keep` always has a name; `make` without one: draw it. `ownStorage` is the one of `storageParts`. `move`: with this
- * deploy the hub begins to move its files to the bucket, or takes it up again.
+ * deploy the hub begins to move its files to the bucket, or takes it up again, so it is made even when nothing else
+ * changed.
  */
-export type StorageChoice =
-  | { storage: StorageKind; bucket: "make" | "keep" | "none"; bucketName: string | null; ownStorage: boolean; move: boolean }
-  | { refuse: StorageRefusal };
+export interface StoragePick {
+  storage: StorageKind;
+  bucket: "make" | "keep" | "none";
+  bucketName: string | null;
+  ownStorage: boolean;
+  move: boolean;
+}
+export type StorageChoice = StoragePick | { refuse: StorageRefusal };
 
 const isBucket = (kind: StorageKind | undefined): kind is "r2" | "s3" => kind === "r2" || kind === "s3";
 
@@ -53,7 +59,8 @@ const isBucket = (kind: StorageKind | undefined): kind is "r2" | "s3" => kind ==
  * 1. No hub yet: what was asked for, else r2 when R2 is on, else `do`. A recorded name is that of a run that was cut.
  * 2. The files are in a bucket, or on their way, when the hub or Cloudflare says so: keep that bucket. There is no way
  *    back to `do`, and none from one kind of bucket to the other. A record of a hub that had its own storage and got a
- *    bucket beats Cloudflare's `do` while the hub is silent: that is a rollback, and the files did not go back with it.
+ *    bucket beats a `do` that only one of the two says: Cloudflare's is a rollback, and the files did not go back with
+ *    it, and the hub's can be from right before that deploy.
  * 3. The files are in the hub's own storage: it stays, and asking for a bucket is the move. A move begins only when the
  *    hub itself says where its files are: after a rollback Cloudflare says `do` too, and a second, empty bucket would take
  *    the place of the first. A recorded name counts only from a move that was cut, else the bucket is that of an earlier hub.
@@ -76,7 +83,7 @@ export function chooseStorage({ asked, exists, worker, hub, recorded, r2 }: Stor
     hub?.moving ||
     isBucket(hub?.kind) ||
     isBucket(worker?.kind) ||
-    (bucketHub !== null && (deployed === undefined || (hub === null && bucketHub.own)))
+    (bucketHub !== null && (deployed === undefined || (bucketHub.own && (hub === null || worker === null))))
   ) {
     if (asked === "do") return { refuse: "no_way_back" };
     // A move that was cut has no kind in the record: the same command, run again, names it.
@@ -86,7 +93,8 @@ export function chooseStorage({ asked, exists, worker, hub, recorded, r2 }: Stor
     if (storage === undefined || bucketName === null) return { refuse: "unknown_bucket" };
     // One word for the class is enough: a class too many costs nothing, and without a class that is there no deploy works.
     const ownStorage = [worker?.own, recorded?.own, hub?.moving].includes(true) || [worker?.kind, hub?.kind, recorded?.storage].includes("do");
-    return { storage, bucket: "keep", bucketName, ownStorage, move: deployed === "do" };
+    // While Cloudflare is silent nobody sees a rollback to a version without the bucket, so that deploy goes again.
+    return { storage, bucket: "keep", bucketName, ownStorage, move: worker === null ? ownStorage : worker.kind === "do" };
   }
 
   if (deployed === "do" && !isBucket(asked)) return { storage: "do", bucket: "none", bucketName: null, ownStorage: true, move: false };

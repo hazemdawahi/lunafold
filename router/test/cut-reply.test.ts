@@ -748,6 +748,40 @@ describe("only to a machine that can have the conversation (modes.md §4, D-605)
     expect((await take(p, id)).grant.continuation).toMatchObject({ needed: true });
   });
 
+  it("what only one device has takes as long as it takes: the project of an old conversation (D-811)", async () => {
+    const p = await server();
+    const id = sid();
+    await says(bed.laptop, id, "metadata");
+    await pick(id, serverId());
+    await say(id, "go on");
+    const request = await bed.laptop.next("session.upload_request");
+    bed.laptop.send({ type: "ack", replyTo: request.id });
+    await storeConversation(bed.laptop, id);
+    await says(bed.laptop, id, "partial", { behind: true }); // its project is still on the way
+    for (let left = 3 * DEFAULTS.handoffSyncStallMs; left > 0; left -= 10_000) await bed.later(10_000);
+    expect([asked(bed.laptop, id), heard(p, "lease.granted", id).length, (await view(id)).state]).toEqual([0, 0, "handoff"]);
+    await says(bed.laptop, id, "partial");
+    await take(p, id);
+  });
+
+  it("a device that is behind with a session keeps its part while it cannot send it, and has none once it has no conversation", async () => {
+    const p = await server();
+    const id = sid();
+    await storeConversation(bed.laptop, id);
+    await says(bed.laptop, id, "full", { behind: true });
+    await pick(id, serverId());
+    await say(id, "go on");
+    const request = await bed.laptop.next("session.upload_request");
+    bed.laptop.send({ type: "error", replyTo: request.id, code: "internal", message: "no", retryable: true });
+    await sleep(20);
+    expect(await view(id)).toMatchObject({ state: "paused", pausedReason: "state_unavailable" });
+    expect(heard(p, "lease.granted", id)).toEqual([]);
+    await ok(call("POST", `/v1/sessions/${id}/retry`, web(), {}), 202);
+    const again = await bed.laptop.next("session.upload_request");
+    bed.laptop.send({ type: "error", replyTo: again.id, code: "session_not_found", message: "no conversation", retryable: false });
+    await take(p, id);
+  });
+
   it("a second computer: refused while only the first has it, taken once it is stored; a computer that was set up again has its own", async () => {
     const [other, token] = await inApp(async (app) => {
       const { deviceId } = app.devices.create("laptop", "Studio PC", bed.clock.t);

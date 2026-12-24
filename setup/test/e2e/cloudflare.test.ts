@@ -283,9 +283,9 @@ describe("the sign-in", () => {
     w.cf.granted = SIGN_IN_PERMISSIONS.filter((p) => p !== "ai:write");
     // Storage that is off is an answer, also with status 403, and no refusal.
     w.cf.notEntitled = 2;
-    await w.init();
+    await w.init(["--storage", "r2"]);
     expect([w.cf.logins, w.cf.workers.size]).toEqual([1, 1]);
-    expect(w.out).toContain("ok Storage is on.");
+    expect(w.out).toContain("ok R2 is on.");
   });
 
   it("a refusal with every permission there is the error that it is", async () => {
@@ -942,9 +942,16 @@ describe("the hub in the account", () => {
   });
 
   // Many computers are called "MacBook-Pro".
-  it.each(["Studio", "Owners-MacBook-Pro"])("nor is one with the name of this computer's hub that was deleted meanwhile, made on %s", async (madeOn) => {
+  it.each([
+    ["Studio", "on"],
+    ["Owners-MacBook-Pro", "on"],
+    ["Owners-MacBook-Pro", "off"],
+    ["Owners-MacBook-Pro", "on again"],
+  ])("nor is one with the name of this computer's hub that was deleted meanwhile, made on %s, R2 %s", async (madeOn, r2) => {
     const w = account((x) => x.prompt.on(/^Remove /, true));
+    if (r2 !== "on") w.cf.notEntitled = Number.POSITIVE_INFINITY;
     await w.init(["--worker-name", "team-hub"]);
+    if (r2 === "on again") w.cf.notEntitled = 0;
     w.cf.workers.clear();
     w.router.deployments.clear();
     const theirs = another(w);
@@ -1310,11 +1317,11 @@ describe("the hub in the account", () => {
   });
 });
 
-describe("the storage", () => {
-  const off = "! Storage (R2) is not turned on in this Cloudflare account yet.";
-  const why = "Why: Cloudflare has every account turn it on once. It is free up to 10 GB, and its form may ask for a card.";
+// A new hub that takes what is there, a hub that exists and "Add storage": test/e2e/storage.test.ts.
+describe("R2, where the person asked for it", () => {
+  const R2 = ["--storage", "r2"];
 
-  it("off: its page opens once, setup asks every setupR2PollMs and goes on by itself, before anything is made", async () => {
+  it("off: its form opens once, setup asks every setupR2PollMs and goes on by itself, before the hub is made", async () => {
     const w = computer((x) => {
       x.cf.notEntitled = 4;
       x.cf.subdomain = null;
@@ -1332,28 +1339,27 @@ describe("the storage", () => {
       if (c[0]?.startsWith("getBucket")) times.push(w.t);
       return push(...c);
     };
-    await w.init();
+    await w.init(R2);
     expect(atCloudflare(w).slice(5)).toEqual([
       READY,
       LOOKS,
-      off,
-      why,
-      "Fix: turn it on in the page that just opened. Setup goes on by itself.",
-      ".. Waiting for storage to be on. Page closed? Press Enter",
-      "ok Storage is on.",
       expect.stringMatching(/^ok This account had no address yet\. It is lunafold-[a-z0-9]{4}\.workers\.dev now\.$/),
+      "Cloudflare's form opens: R2 is free up to 10 GB, then Cloudflare bills it.",
+      ".. Waiting for R2 to be on. Page closed? Press Enter",
+      "ok R2 is on.",
     ]);
     expect(w.browserOpened).toEqual([LINK, R2_PAGE]);
     expect(times.slice(0, 5).map((t, i) => t - (times[i - 1] ?? t))).toEqual([0, ...Array(4).fill(DEFAULTS.setupR2PollMs)]);
     const order = calls.map((c) => c.split(" ")[0]);
-    expect(order.lastIndexOf("createBucket")).toBeLessThan(order.indexOf("createWorkersSubdomain"));
+    expect(order.filter((c) => c === "createBucket")).toHaveLength(1);
+    expect([w.cf.workers.size, w.cf.deployCalls.length]).toEqual([1, 1]);
     expect(w.prompt.asked.some((q) => /R2|storage/i.test(q))).toBe(false);
   });
 
-  it("Enter opens its page again", async () => {
+  it("Enter opens its form again", async () => {
     const w = computer((x) => (x.cf.notEntitled = 3));
-    w.screen.onWait = (words) => void (words.startsWith("Waiting for storage") && w.screen.press("enter"));
-    await w.init();
+    w.screen.onWait = (words) => void (words.startsWith("Waiting for R2") && w.screen.press("enter"));
+    await w.init(R2);
     expect(w.browserOpened).toEqual([LINK, R2_PAGE, R2_PAGE]);
   });
 
@@ -1362,42 +1368,39 @@ describe("the storage", () => {
       x.browserHere = false;
       x.cf.notEntitled = 2;
     });
-    w.screen.onWait = (words) => void (words.startsWith("Waiting for storage") && w.screen.press("enter"));
-    await w.init();
-    expect(w.out).toContain(`Fix: turn it on at ${R2_PAGE}, on any device. Setup goes on by itself.`);
-    expect(w.out).toContain(".. Waiting for storage to be on");
+    w.screen.onWait = (words) => void (words.startsWith("Waiting for R2") && w.screen.press("enter"));
+    await w.init(R2);
+    expect(w.out).toContain(`Turn on R2 at ${R2_PAGE}, on any device: it is free up to 10 GB, then Cloudflare bills it.`);
+    expect(w.out).toContain(".. Waiting for R2 to be on");
     expect(w.browserOpened).toEqual([]);
   });
 
   it("still off after setupR2WaitMs: stops, with nothing made, and the next run goes on", async () => {
-    const w = computer((x) => {
-      x.cf.notEntitled = Number.POSITIVE_INFINITY;
-      x.cf.subdomain = null;
-    });
+    const w = computer((x) => (x.cf.notEntitled = Number.POSITIVE_INFINITY));
     const started = w.t;
     const before = w.cf.holds();
-    expect(await stopOf(w.init())).toEqual({
+    expect(await stopOf(w.init(R2))).toEqual({
       code: "r2_off",
-      what: "Storage is still off.",
+      what: "R2 is still off.",
       why: undefined,
-      fix: "turn it on in that page, then run the same command again.",
+      fix: "turn it on in that form, then run the same command again.",
     });
     expect(w.t - started).toBeGreaterThanOrEqual(DEFAULTS.setupR2WaitMs);
     expect(w.t - started).toBeLessThan(DEFAULTS.setupR2WaitMs + 30_000);
     expect(w.cf.holds()).toEqual(before);
     w.cf.notEntitled = 0;
-    await w.init();
+    await w.init(R2);
     expect([w.cf.buckets.size, w.cf.workers.size]).toEqual([1, 1]);
   });
 
   it("a sign-in that runs out while setup waits is read once more", async () => {
     const w = computer((x) => (x.cf.notEntitled = 3));
     w.screen.onWait = (words) => {
-      if (!words.startsWith("Waiting for storage")) return;
+      if (!words.startsWith("Waiting for R2")) return;
       for (const login of w.cf.live) w.cf.ranOut.add(login);
       w.screen.onWait = () => undefined;
     };
-    await w.init();
+    await w.init(R2);
     expect([w.cf.logins, w.cf.buckets.size]).toEqual([1, 1]);
   });
 
@@ -1433,10 +1436,10 @@ describe("the storage", () => {
   it("an error of the moment while it is off does not end the wait", async () => {
     const w = computer((x) => (x.cf.notEntitled = 2));
     w.screen.onWait = (words) => {
-      if (words.startsWith("Waiting for storage to be on")) w.cf.refuse("getBucket", cfError(503, "0", "busy", true));
+      if (words.startsWith("Waiting for R2 to be on")) w.cf.refuse("getBucket", cfError(503, "0", "busy", true));
     };
-    await w.init();
-    expect(w.out).toContain("ok Storage is on.");
+    await w.init(R2);
+    expect(w.out).toContain("ok R2 is on.");
     expect([w.cf.buckets.size, w.cf.workers.size]).toEqual([1, 1]);
   });
 });
@@ -1715,7 +1718,7 @@ describe("a run that was cut", () => {
     nameless.cf.refuse("createWorkersSubdomain", cfError(400, "10001", "no"));
     await expect(runInit(unnamed)).rejects.toThrow("no");
     await unnamed.exit?.run();
-    expect([...(unnamed.made ?? [])]).toContain("storage");
+    expect([...(unnamed.made ?? [])]).not.toContain("storage");
     expect([...(unnamed.made ?? [])]).not.toContain("address");
     const upload = start();
     const failed = await upload.ctx();
@@ -1775,9 +1778,10 @@ describe("its words", () => {
       x.router.unhealthyChecks = 2;
       x.onTrouble = () => "enter";
     });
-    await w.init(["--plan", "paid"]);
+    await w.init(["--plan", "paid", "--storage", "r2"]);
     const lines = [...under(w, "1 of 2 Cloudflare"), w.out.at(-1) ?? ""];
-    expect(lines.length).toBeGreaterThan(30);
+    expect(lines.length).toBeGreaterThan(28);
+    expect(lines.filter((l) => l.includes("R2"))).toHaveLength(3);
     expect(lines.map(plain).filter((l) => CODE_WORDS.test(l))).toEqual([]);
   });
 });

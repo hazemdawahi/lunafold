@@ -43,6 +43,8 @@ function calls<T>(items: readonly T[], keyOf: (item: T) => string, bytesOf: (ite
 }
 
 export class OwnStore implements BlobStore {
+  readonly took: number[] = [];
+
   constructor(
     private readonly ns: DurableObjectNamespace<Blobs>,
     /** This deploy has a bucket beside this storage (D-506, D-509). */
@@ -152,7 +154,10 @@ export class OwnStore implements BlobStore {
         bytes.byteLength > PIECE
           ? [(await sha256Hex(bytes)) === sha256 ? await this.write(blobKey(sha256), bytes) : ("digest_mismatch" as const)]
           : await this.store(c.shard, some.map((b) => pieceOf(blobKey(b.sha256), b.bytes, 0)));
-      c.at.forEach((i, n) => (out[i] = written[n]!));
+      c.at.forEach((i, n) => {
+        out[i] = written[n]!;
+        if (written[n] === "stored") this.took.push(blobs[i]!.bytes.byteLength);
+      });
     });
     return out;
   }

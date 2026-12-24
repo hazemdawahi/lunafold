@@ -50,6 +50,9 @@ back](recovery.md) says how to end its access.
   machines can read them there. Your next sign-in could also hand over the values of one project.
 - Keep `.env` files out of git. Its own copy in `.git/` syncs as it is, so your hub could read that one.
 - Any program that runs as you can read your computer's token.
+- A file you erase in the web app leaves your hub with its history. Cloudflare can still bring it back for 30 days, for
+  whoever controls your account. So change a leaked key at its maker.
+- If you delete the hub in your Cloudflare account, the files in it go too. Your machines keep theirs.
 - There's no outside audit yet. The rules are in [`contracts/auth.md`](../../contracts/auth.md).
 
 ## Next

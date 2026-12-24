@@ -17,7 +17,7 @@ interface MoveState extends StorageMove {
   again?: number;
 }
 
-const bytesOf = (objects: StoredObject[]) => objects.reduce((n, o) => n + o.size, 0);
+export const bytesOf = (objects: StoredObject[]) => objects.reduce((n, o) => n + o.size, 0);
 
 export class Move {
   /** What the own storage gives up next, the oldest first. Lost with the instance: the next look finds it again. */

@@ -733,8 +733,8 @@ func TestTheSecondFlushReadsOnlyWhatChanged(t *testing.T) {
 	}
 	scans := a.scans()
 	before := len(a.st.requests())
-	a.write("d7/late.txt", "written while the agent stopped")
-	a.write("d8/f8000", "changed")
+	a.write("d3/late.txt", "written while the agent stopped")
+	a.write("d4/f4000", "changed")
 	start = time.Now()
 	if _, err := a.s.FlushRest(testCtx(t), testNS); err != nil {
 		t.Fatal(err)
@@ -743,9 +743,9 @@ func TestTheSecondFlushReadsOnlyWhatChanged(t *testing.T) {
 	if got := a.scans(); got != scans {
 		t.Fatalf("%d looks at the whole folder", got-scans)
 	}
-	c.mustEntry("d7/late.txt")
-	if got := c.remoteContent("d8/f8000"); got != "changed" {
-		t.Fatalf("d8/f8000 is %q", got)
+	c.mustEntry("d3/late.txt")
+	if got := c.remoteContent("d4/f4000"); got != "changed" {
+		t.Fatalf("d4/f4000 is %q", got)
 	}
 	if got := len(a.st.requests()) - before; got != 1 {
 		t.Fatalf("%d commits", got)

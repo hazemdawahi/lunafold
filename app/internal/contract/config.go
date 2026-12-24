@@ -66,6 +66,8 @@ type Settings struct {
 	// NewSessionModes maps an agent kind to the permission mode the web app's New session form starts on. No device and
 	// no router fills a mode in from it (files-api.md §10.3, D-377).
 	NewSessionModes map[string]string `json:"newSessionModes,omitempty"`
+	// OlderWork is empty until the owner chose.
+	OlderWork OlderWork `json:"olderWork,omitempty"`
 }
 
 // SettingsPatch is PATCH /v1/settings (mode changes go through PUT /v1/mode).
@@ -84,6 +86,7 @@ type SettingsPatch struct {
 	MachineRegion             Optional[string] `json:"machineRegion,omitzero"`
 	// NewSessionModes changes the agents it names.
 	NewSessionModes map[string]string `json:"newSessionModes,omitempty"`
+	OlderWork       OlderWork         `json:"olderWork,omitempty"`
 }
 
 // Caps are the effective plan caps (config.md §8); see CapsFor.
@@ -237,6 +240,8 @@ type DaemonSpaceStatus struct {
 	PendingUploads   int64     `json:"pendingUploads"`
 	PendingDownloads int64     `json:"pendingDownloads"`
 	LastSyncAt       *int64    `json:"lastSyncAt"`
+	// Waiting are the first copies that wait for the router; nil when none do.
+	Waiting *SyncWaiting `json:"waiting,omitempty"`
 }
 
 // DaemonLease is one lease held by this device.

@@ -49,6 +49,7 @@ Other files in `~/.lunafold/` (all 0600 unless noted):
 | `data/` (0700) | A1 | Big files that are not in place: kept copies, versions on their way, the trash (data.md §5.1). Not switched on. |
 | `logs/daemon.out.log` | A3 | Output of a daemon that `lunafold daemon start` started itself (§7); on Windows, of what the supervisor started. |
 | `state/` (0700) | A1/A2 | Local sync databases (index mirror, upload queues, tailer checkpoints). Format private to A1/A2. |
+| `state/keep-sessions.json` | A2 | That Lunafold told the agent to keep old conversations, and the number that stood there before (agents.md §4.7). |
 | `state/power.json` | A3 | The servers this laptop may stop and start with a provider's own tool: ids, the tool's path, the name of its sign-in; never a credential (power.md §5.2). Nothing writes it yet. |
 | `state/power-orders.json` | A3 | The orders for servers that this laptop got in the last `powerOrderKeptMs` (0600): each id, when it came and its answer; never a key (power.md §10.2). Nothing writes it yet. |
 | `state/owner.json` | A3 | The owner's passkeys (public keys) that this device trusts, and his yes to Auto mode and Bypass permissions (auth.md §4.5). A machine keeps it as `/data/state/owner.json`. Read again at every `welcome`. |
@@ -143,8 +144,8 @@ without work (stream.md §7.6) by its milliseconds.
 
 `DaemonStatus`: `{ "version": string, "deviceId": string, "router": { "connected": bool, "lastConnectedAt": int\|null,
 "lastError": ErrorBody\|null }, "mode": "auto"\|"laptop"\|"cloud"\|null, "awake": bool, "spaces": [ { "spaceId", "path",
-"state": SyncState, "pendingUploads": int, "pendingDownloads": int, "lastSyncAt": int\|null } ], "leases": [ { "sessionId",
-"epoch": int, "expiresAt": int } ], "guards": [LocalGuard] }` where `SyncState` = `idle`\|`syncing`\|`paused`\|
+"state": SyncState, "pendingUploads": int, "pendingDownloads": int, "lastSyncAt": int\|null, "waiting"?: SyncWaiting
+(stream.md §7.6) } ], "leases": [ { "sessionId", "epoch": int, "expiresAt": int } ], "guards": [LocalGuard] }` where `SyncState` = `idle`\|`syncing`\|`paused`\|
 `paused_root_missing`\|`guard_pending`\|`error` and `LocalGuard` = `{ "spaceId", "reason": "root_missing"\|"batch_threshold"\|
 GuardReason, "deleteCount": int, "confirmationId": string\|null }`: `root_missing` and `batch_threshold` are held on this
 laptop (`confirmationId` null); a guard the router holds for this laptop's commit carries the router's `GuardReason`
@@ -263,7 +264,25 @@ Deploy: `wrangler deploy --config <file> --secrets-file <temp JSON>`; upgrades a
 - **Development config**: `router/wrangler.json` (development and tests only) differs from the template on purpose:
   `main: "src/index.ts"` with wrangler's bundling, `assets.directory: "./web/dist"` (B2's build output), no
   `account_id`, local bucket name, vars for `localhost`.
-- **Own storage** (`LUNAFOLD_STORAGE=do`, D-500; C2 does not generate it yet): no `r2_buckets`, the second binding
+- **Which storage** (D-802, D-803). A new router gets a bucket when R2 is on in the account (Cloudflare answers setup's
+  list of buckets) and its own storage in every other case, on both plans. Setup asks nothing, opens no page and names
+  no card. A router that exists keeps the storage it has. Before an upload setup reads it from Cloudflare (the settings
+  call below: `LUNAFOLD_STORAGE`, the bindings `BUCKET` and `BLOBS`, `S3_BUCKET`) and from the router (`storage` in `GET
+  /v1/status`, files-api.md §14.1), and only then from its own record; `--recover` does not ask the router, whose code
+  can be somebody else's. When nobody can tell, or `do` is asked for over a bucket, it stops before it changes anything.
+- **A bucket that was added stays** (D-803). After a rollback in Cloudflare's dashboard to the version before it, that
+  version says `do`, and right after the deploy the router can still say it. So where only one of the two says `do` and
+  the other is silent, a record of the added bucket wins. A run with nothing to upload asks Cloudflare nothing (D-645), so
+  the router says itself that its files are not where its deploy looks (`wrongDeploy`, files-api.md §14.1). The next run
+  of setup then deploys the bucket again, also when the version and the configuration are those of its last deploy. So
+  does a run that uploads for another reason while Cloudflare is silent about such a router.
+- **Add storage** (D-804): `init --storage r2` over a router with its own storage. When R2 is off, setup opens the account's
+  R2 page once, asks again every `setupR2PollMs` and goes on by itself; after `setupR2WaitMs` it stops. Then it makes the
+  bucket and deploys with both bindings, and the router moves its files by itself (state.md §2.4). Until that deploy
+  worked, nothing of the router has changed, and setup's record says `do`, with the bucket's name written down before the
+  bucket is made. So the same command finishes a run that was cut anywhere, and makes no second bucket. A computer that
+  only joined the router has nothing of the account: there it stops, and so do `--plan` and `--domain` (`hub_elsewhere`).
+- **Own storage** (`LUNAFOLD_STORAGE=do`, D-500): no `r2_buckets`, the second binding
   `{ "name": "BLOBS", "class_name": "Blobs" }`, and after `v1` the migration
   `{ "tag": "v2", "new_sqlite_classes": ["Blobs"] }`. Both stay when the deployment gets a bucket, which then comes
   beside them. No other deployment gets them: a class goes only together with its data, and Cloudflare rolls no Worker
@@ -288,9 +307,9 @@ Deploy: `wrangler deploy --config <file> --secrets-file <temp JSON>`; upgrades a
   so no `wrangler.json` in a folder above it counts.
 - **The bucket's access** (SEC-14): setup asserts that the bucket has no public access (no r2.dev URL, no custom domain)
   and, in `s3` storage mode, uses an R2 API token limited to object read and write on that one bucket.
-- **R2 is off** (every new Cloudflare account): setup tries R2 before it makes an address name or a Worker. On error
-  10042 it opens the account's R2 page once, asks again every `setupR2PollMs` and goes on by itself; after
-  `setupR2WaitMs` it stops.
+- **R2 is off** in every new Cloudflare account: error 10042. An answer that stays an error after the retries is not known,
+  and for a new router that counts as off, a 403 too: a router needs no R2. When R2 says no only as the bucket is made
+  (10042 or 403), it is the same, and no form opens. A sign-in that ran out (401) stops setup, as in every call.
 - **The bucket of a router that exists** (D-353): before it deploys again, setup reads the bucket's name from Cloudflare
   (`GET /accounts/{account_id}/workers/scripts/{script_name}/settings`, `bindings`: the `r2_bucket` named `BUCKET`, or
   the variable `S3_BUCKET`), and that name wins over the one this computer recorded. A computer that takes the router
@@ -325,7 +344,7 @@ Stored in the DO; read with `GET /v1/settings`, changed with `PATCH /v1/settings
 | `massDeletePercent` | integer | §9 | 1–100 |
 | `historyRetentionDays` | integer | §9 | 1–365; a lower value needs a confirmation (below) |
 | `webdavLockTimeoutDefaultS` | integer | §9 | 1–`webdavLockTimeoutMaxS` |
-| `storageBudgetBytes` | integer | §9 | 1073741824–1099511627776; bucket budget (files-api.md §3.3). On the router's own storage (state.md §2.4) at most `doRoomBytes`: a higher stored value counts and reads as that, and a PATCH above it answers `422 invalid_request` (`reason: "range"`) |
+| `storageBudgetBytes` | integer | §9 | 1073741824–1099511627776; the most that stored files may take (files-api.md §3.3). On the router's own storage (state.md §2.4) at most `doRoomBytes`: a higher stored value counts and reads as that, and a PATCH above it answers `422 invalid_request` (`reason: "range"`). A stored `storageBudgetOldBytes` counts and reads as the default, unless a PATCH that names this field stored it from D-807 on: every PATCH before stored all settings, the default too. When the record of a deployment with a storage of its own leaves `own` (state.md §2.4), the value goes back to the default in the same transaction |
 | `awaitingInputMaxS` | integer | §9 | 60–86400; an unanswered permission/elicitation is cancelled after this (modes.md §11) |
 | `turnMaxDurationS` | integer | §9 | 300–86400; a cloud turn running longer is cancelled (modes.md §11) |
 | `machineDailyRunMaxS` | integer | §9 | 0 (no limit) or 600–86400; machine run time per UTC day (modes.md §11) |
@@ -333,6 +352,7 @@ Stored in the DO; read with `GET /v1/settings`, changed with `PATCH /v1/settings
 | `machineSize` | string | `small` | a `SizeOption.id` (machine.md §2) (changed through `POST /v1/machine/resize`) |
 | `machineRegion` | string \| null | the Worker var `FLY_REGION`, else null | Fly region code (informational; setup sets it through `FLY_REGION`, an admin token cannot PATCH settings); null without a Fly machine |
 | `newSessionModes` | object: agent kind → agent mode id | absent | the permission mode the page starts New session on, by agent (D-377); an agent that is not named starts on its mode that asks (`default` for Claude). A PATCH changes the agents it names, and `default` removes the entry; an agent that `POST /v1/sessions` does not start is ignored, as an unknown field is. A mode of `NEVER_REMOTE_SESSION_MODES` is refused, but for `OWNER_YES_MODES` while the owner's yes covers them (auth.md §4.5); when it ends, the router removes such an entry. It fills nothing in: a session starts in the mode the page names (files-api.md §10.3) |
+| `olderWork` | string | absent (not chosen) | `machines`: what the router has no room for stays on the owner's computers, and the page does not ask about it again (D-809). Each computer, never a server, then stops its agents from deleting old conversations there (agents.md §4.7). A PATCH sets it and cannot take it back; it goes in the transaction in which the record of state.md §2.4 leaves `own` |
 
 **Lowering `historyRetentionDays`** (D-334). With a lower value the next hourly prune deletes every log record older
 than the new value, in every namespace (state.md §7.2). The earlier versions and the deleted files of that time cannot
@@ -448,23 +468,25 @@ Setup asks nothing about the Cloudflare account, the names or the hub (D-636, D-
   and `--recover` at all of theirs. Of an account that it may not look into it says nothing.
 - **A hub that this computer's record does not know:** setup stops before it makes anything. It says the workspace, the
   computer that made it (`LUNAFOLD_WORKSPACE`, `LUNAFOLD_MADE_ON`; without them the address) and the day, and the ways
-  on. `init --recover` takes the hub back: its name, address and bucket come from the Worker, every token is new, no
+  on. `init --recover` takes the hub back: its name, address and storage come from the Worker, every token is new, no
   passkey is left, and every other device has to be connected again (auth.md §6). `init --new` makes a second, separate
   hub. Setup never does either by itself. When Cloudflare does not say what a Worker with a name of Lunafold's is, setup
   stops too.
 - **Which hub `--recover` takes:** the one that `--worker-name` names, else the only one. When the account was a guess,
   it is the only one of all these accounts, and it lies in the one named after the sign-in's email. Else setup stops
   with the command for each: a hub in another account can be somebody else's, and a recovery signs its devices out.
-- **A hub is this computer's** by its storage: that name was drawn, and a Worker's can be chosen. So a run that was cut
-  goes on with the hub it uploaded only when that one has the recorded storage, setup deploys no other one, and
-  uninstall names only a hub that this computer uploaded or took back. With another storage, which the owner can have
-  given it by hand (D-353), it has to answer `GET /v1/status` to this computer's token.
+- **A hub is this computer's** by a name that setup drew: the one of its bucket, or without a bucket its own. A name that
+  `--worker-name` gave proves nothing. So a run that was cut goes on with the hub it uploaded only when that one has the
+  recorded bucket, or its own storage and a drawn name; setup deploys no other one, and uninstall names only a hub that
+  this computer uploaded or took back. Any other one, such as a hub that got another bucket by hand (D-353), has to
+  answer `GET /v1/status` to this computer's token. A cut first run with `--worker-name` and without a bucket goes on
+  with `--recover`: a router that was never set up has nothing to recover, so setup finishes it as a new one.
 - **A hub that is gone** (its Worker was deleted, or is another one now): setup stops, and never makes a new one in its
   place while this computer still syncs with it. After an uninstall `init` says so and makes a new one.
 - **`--new` where this computer has a hub** is a stop until an uninstall. A cut run of `--new` goes on with its own.
 - **A bucket that is gone** under a hub that is there held its files: setup stops, says so, and never makes an empty one
   in its place. The way on is an uninstall, then `init --new`.
-- **A deployment that exists** keeps its name, its address, its bucket and its plan.
+- **A deployment that exists** keeps its name, its address, its storage and its plan.
 - **Which hub `join` takes:** the one whose `LUNAFOLD_WORKSPACE` is the name it was given, whatever its case, spaces
   and dashes, or whose `LUNAFOLD_ORIGIN` is the address; without either the only one. When none fits, or several do, it
   stops and names each with its computer, its day and its command. It asks nothing, takes no second best, and changes no
@@ -547,12 +569,9 @@ made the deployment (`JoinDeviceResponse.place`), else at `~/<workspace's name>`
 **iCloud Drive** syncs the same files and can take them off the disk. A folder in it is linked only when the owner names
 it, and one line says so.
 
-**The size** (D-639). The router never refuses a computer's upload, also past R2's free 10 GB (files-api.md §3.3). So a
-folder that setup found by itself, `~/my-workspace` of an install before too, is linked only when no more than
-`setupFolderMaxBytes` would sync, by the rules of state.md §10. Else setup takes one project of it, the repository the
-owner is in or else the project used last, and says why. When that is too big as well, setup stops before it makes
-anything and names `--folder`. A folder that the owner names is linked at any size, and past that number one line says
-that Cloudflare bills more than 10 GB.
+**The size** does not matter: nothing goes up past `storageBudgetBytes` without the owner's own change of it, and what has
+no room waits on the computer, project by project, the one used last first (state.md §2.5, D-807). On Linux setup counts
+the folders that would sync, since the system watches each by itself, and says when its limit is lower.
 
 ## 8. Naming of plan caps
 
@@ -561,8 +580,9 @@ that Cloudflare bills more than 10 GB.
 `{ "plan": "free"|"paid", "webdavPutMaxBytes": int, "downloadMaxChunkReads": int, "zipMaxChunkReads": int,
 "blobBatchMaxCount": int, "blobMissingQueryMax": int, "workerCpuMs": int }`.
 On the router's own storage (state.md §2.4) a chunk takes `chunkMaxBytes / doPieceMaxBytes` calls, so
-`downloadMaxChunkReads` is reported and enforced divided by that number. A zip is counted by the calls it takes
-(files-api.md §9.2).
+`downloadMaxChunkReads` is reported and enforced divided by that number: 225 on Free. While the files are in both places
+a chunk takes one call more, for the bucket: 180 on Free, 9000 on Paid. Devices hear the change with `settings.changed`.
+A zip is counted by the calls it takes (files-api.md §9.2).
 
 ## 9. Defaults (the one table)
 
@@ -699,7 +719,10 @@ the value is the same on both plans.
 | sync | `gitLockMaxWaitMs` | 600000 | | L | A1 | then report `git_locked`; also how long the old rules of an empty or missing rule file still count (state.md §10.1) |
 | sync | `movedLooksMax` | 5 | | L | A1 | how often one scan looks at the whole space while folders in it keep moving (state.md §4.1) |
 | sync | `sessionRecentDays` | 14 | | S | A2 | DESIGN §16.7 |
+| sync | `keepSessionsDays` | 3650 | | L | A2 | how long an agent on a laptop keeps its old conversations once the owner keeps older work on the machines (agents.md §4.7): ten years, as good as never |
 | sync | `sessionLazyWarnBytes` | 524288000 | | L | A2 | warn before uploading a session's lazy set above this |
+| sync | `uploadHoldRetryMs` | 600000 | | L | A1, A2 | after a refusal for room or for the day, how long before a device asks again (state.md §2.5) |
+| sync | `uploadHoldSpreadMs` | 60000 | | L | A1, A2 | after the end of a used-up day each device waits up to this much longer, so that they do not all ask in one second |
 | sync | `configFileMaxBytes` | 16777216 | | L | A2 | a file of the Claude config trees larger than this is not synced (state.md §13.5); 16 MiB is four chunks |
 | sync | `configDeleteWaitMs` | 300000 | | O | A2 | a laptop deletes a stored setup file once its own has been gone this long: removing a big Claude folder takes a while, and what is gone with the folder is never deleted (state.md §13.7) |
 | sync | `configLostResendHours` | 24 | | L | A2 | how often a laptop sends again a setup file of its own that a laptop from before D-390 deleted (state.md §13.7) |
@@ -730,6 +753,9 @@ the value is the same on both plans.
 | storage | `pageMax` | 1000 | | L | B1 | index, entries, changes pages |
 | storage | `historyPageMax` | 100 | | L | B1 | |
 | storage | `historyRetentionDays` | 30 | | S | B1 | DESIGN §15 |
+| storage | `historyGivePercent` | 85 | | L | B1 | from this share of `storageBudgetBytes` on, earlier versions of files give way, the oldest first (state.md §7.2) |
+| storage | `historyGiveUntilPercent` | 75 | | L | B1 | until what is still named would be under this share |
+| storage | `historyGiveMinDays` | 1 | | L | B1 | versions replaced in the last this many days never give way |
 | storage | `gcGraceDays` | 7 | | L | B1 | DESIGN §15; counted from an upload that no commit has named since, and from a touch (state.md §7.4) |
 | storage | `blobTouchAfterDays` | 3 | | L | B1 | a writer that meets a stored blob touches it when its last touch is older than this (state.md §2.2); `gcGraceDays` less this leaves more than `blobRecheckAfterMs` |
 | storage | `gcIntervalHours` | 24 | | L | B1 | |
@@ -744,7 +770,8 @@ the value is the same on both plans.
 | storage | `segmentMaxBytes` | 255 | | L | all | UTF-8 bytes of one name |
 | storage | `deviceNameMaxChars` | 32 | | L | all | conflict-copy names |
 | storage | `displayNameMaxChars` | 64 | | L | B1, C2 | the name of a workspace, a passkey or an app password |
-| storage | `storageBudgetBytes` | 107374182400 | | S | B1 | estimated bucket bytes; above → `507 insufficient_storage` for non-laptop adds (files-api.md §3.3) |
+| storage | `storageBudgetBytes` | 9000000000 | | S | B1 | the most that stored files may take, by the estimate of files-api.md §3.3; above → `507 insufficient_storage`. R2 is free up to 10 GB, so this leaves a margin (D-807) |
+| storage | `storageBudgetOldBytes` | 107374182400 | | L | B1 | that default until D-807: a stored one that no owner is known to have set counts as not chosen |
 | storage | `storageWarnPercent` | 80 | | L | B1 | status warning `storage_over_budget` at this share of `storageBudgetBytes` |
 | storage | `appPasswordDailyUploadBytes` | 5368709120 | | L | B1, B3 | new blob bytes per app password per UTC day → `429 upload_budget_exceeded` |
 | storage | `webDailyUploadBytes` | 10737418240 | | L | B1, B2 | new blob bytes from web sessions per UTC day → `429 upload_budget_exceeded` |
@@ -764,7 +791,12 @@ the value is the same on both plans.
 | storage | `doShards` | 8 | | L | B1 | objects of the router's own storage (state.md §2.4); fixed for good once a deployment holds files there |
 | storage | `doPieceMaxBytes` | 1048576 | | L | B1 | the most contents in one row of that storage and in one call to one of its objects (D-501); 4194304 would save three of four rows and calls of a large file, once a Free account has shown that an object may use the CPU for it |
 | storage | `doRoomBytes` | 3500000000 | | L | B1 | the room of that storage, for every writer (files-api.md §3.3): what a Free account's 5 GB leave beside `Control` (up to 1 GB) and a margin |
-| storage | `doRowsReservePercent` | 10 | | L | B1 | uploads to that storage, and the move out of it, stop when this share of `doRowsWrittenPerDay` or `doRequestsPerDay` is left (files-api.md §3.3) |
+| storage | `doRoomReserveBytes` | 500000000 | | L | B1 | the last part of the room that uploads which cannot wait have for themselves: inside `storageBudgetBytes` on that storage, above it on a bucket (files-api.md §3.3) |
+| storage | `blobOverheadBytes` | 1100 | | L | A1, B2 | what a stored content takes in the router's list beside its own bytes: a device and the page count it for each file that waits (state.md §2.5) |
+| storage | `r2GbMonthMicrodollars` | 18500 | | L | B2 | what a GB costs a month on R2 past the free 10, in millionths of a dollar: the page says it before the owner sets `storageBudgetBytes` above its default (D-807) |
+| storage | `doRowsReservePercent` | 10 | | L | B1 | uploads of the page and of file apps to that storage, and the move out of it, stop when this share of `doRowsWrittenPerDay` or `doRequestsPerDay` is left (files-api.md §3.3) |
+| storage | `doWaitReservePercent` | 40 | | L | B1 | uploads of devices that can wait stop there already when this share is left: a day of work after a first copy needs about a third of the free day (D-805) |
+| storage | `doNowReservePercent` | 5 | | L | B1 | uploads of devices that cannot wait stop there when this share is left: sign-in, leases, prompts and events live on it |
 | storage | `doMoveStepMaxBytes` | 16777216 | | L | B1 | one step of the move to a bucket ends after this many bytes (state.md §2.4) |
 | storage | `doMoveOverlapMs` | 3600000 | | L | B1 | how far before a refusal of the bucket the next pass of the move begins: longer than any request takes, and any difference between two clocks |
 | storage | `doBucketAnswerMs` | 15000 | | L | B1 | beside that storage a bucket that does not answer a call for this long has refused it, and is asked nothing for as long again (state.md §2.4) |
@@ -1025,7 +1057,6 @@ the value is the same on both plans.
 | setup | `setupLookMs` | 2000 | | L | A3, C2 | all of `lunafold first-look` but the size of a folder (architecture.md §4.2, D-640): what was not seen by then does not count, and the answer says so; setup waits twice as long for the answer, then goes on without it |
 | setup | `setupLookSessions` | 500 | | L | A3 | the newest session files of all agents that the first look opens, for the folder a session was started in |
 | setup | `setupLookHeadBytes` | 65536 | | L | A3 | it reads the first this many bytes of each |
-| setup | `setupFolderMaxBytes` | 7000000000 | | L | C2 | a folder that setup found by itself is linked only when no more than this would sync: R2 is free up to 10 GB, and the rest is for versions and conversations (D-639). A folder that the owner names is linked at any size |
 | setup | `setupSignOutTimeoutMs` | 10000 | | L | C2 | the end of setup's own Cloudflare sign-in waits this long for `wrangler logout`; then its folder goes (§4, D-635) |
 | setup | `setupR2PollMs` | 5000 | | L | C2 | while R2 is off, setup asks Cloudflare this often whether it is on (§4) |
 | setup | `setupR2WaitMs` | 1200000 | | L | C2 | and stops after this long |

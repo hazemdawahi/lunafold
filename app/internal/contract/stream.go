@@ -519,6 +519,9 @@ type SessionRegistration struct {
 	Attached   *RegistrationAttached `json:"attached"`
 	StateSync  StateSync             `json:"stateSync"`
 	StateBytes *int64                `json:"stateBytes"`
+	// Behind: this device has a part of the session that the router lacks, the end of its conversation or files of its
+	// project (state.md §2.5). The router asks it for that before another device gets the session (modes.md §4).
+	Behind bool `json:"behind,omitempty"`
 	// RequestID links a web-created session to its session.create.
 	RequestID Optional[string] `json:"requestId,omitzero"`
 	// StartCwd is the folder the session was started in, when Cwd is in a folder below it ("" is the space's root); it
@@ -537,6 +540,8 @@ type NamespaceSyncStatus struct {
 	PendingUploads   int64      `json:"pendingUploads"`
 	PendingDownloads int64      `json:"pendingDownloads"`
 	LastError        *ErrorBody `json:"lastError"`
+	// Waiting are the first copies that wait for the router; nil when none do.
+	Waiting *SyncWaiting `json:"waiting,omitempty"`
 }
 
 // DeviceSyncStatus is the sync part of device.status.

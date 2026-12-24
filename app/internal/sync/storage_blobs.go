@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/pace"
 )
 
 func validSHA(s string) bool {
@@ -33,6 +34,29 @@ func validSHA(s string) bool {
 func digestMismatch(sha string) *contract.Error {
 	return contract.NewError(contract.CodeDigestMismatch, "blob "+sha+" does not match its hash").
 		WithDetails(map[string]any{"sha256": sha})
+}
+
+// Room implements contract.RoomTeller.
+func (s *HTTPStorage) Room(now bool) (int64, bool) {
+	free := s.room.Load()
+	if now {
+		free = s.roomNow.Load()
+	}
+	if free == nil {
+		return 0, false
+	}
+	return *free, true
+}
+
+// Hold is the device's one hold of uploads that can wait (HoldOf).
+func (s *HTTPStorage) Hold() *pace.Hold { return s.hold }
+
+// uploadHeader says whether the upload of ctx cannot wait (files-api.md §5).
+func uploadHeader(ctx context.Context) http.Header {
+	if !contract.UploadNow(ctx) {
+		return nil
+	}
+	return http.Header{contract.UploadHeader: {contract.UploadHeaderNow}}
 }
 
 // MissingBlobs returns the hashes the router lacks, in request order (duplicates once), in calls of
@@ -57,9 +81,20 @@ func (s *HTTPStorage) MissingBlobs(ctx context.Context, hashes []string) ([]stri
 	for start := 0; start < len(uniq); start += limit {
 		part := uniq[start:min(start+limit, len(uniq))]
 		var out contract.BlobsMissingResponse
-		if err := s.sendJSON(ctx, http.MethodPost, "/v1/blobs/missing", contract.BlobsMissingRequest{SHA256s: part}, &out); err != nil {
+		req, err := jsonRequest(http.MethodPost, "/v1/blobs/missing", contract.BlobsMissingRequest{SHA256s: part})
+		if err != nil {
 			return nil, err
 		}
+		req.header = uploadHeader(ctx)
+		resp, _, err := s.do(ctx, req)
+		if err == nil {
+			err = decodeBody(resp, &out)
+		}
+		if err != nil {
+			return nil, err
+		}
+		s.room.Store(out.Room)
+		s.roomNow.Store(out.RoomNow)
 		for _, h := range out.Missing {
 			missing[h] = true
 		}
@@ -137,7 +172,7 @@ func planBatches(items []contract.BlobSource) [][]contract.BlobSource {
 
 func (s *HTTPStorage) putBlob(ctx context.Context, b contract.BlobSource) error {
 	req := request{method: http.MethodPut, path: "/v1/blobs/" + b.SHA256, ctype: "application/octet-stream",
-		length: b.Size, okStatus: []int{http.StatusOK, http.StatusCreated},
+		header: uploadHeader(ctx), length: b.Size, okStatus: []int{http.StatusOK, http.StatusCreated},
 		body: func() (io.ReadCloser, error) { return openChecked(b) }}
 	resp, _, err := s.do(ctx, req)
 	if err != nil {
@@ -158,7 +193,7 @@ func (s *HTTPStorage) putBatch(ctx context.Context, batch []contract.BlobSource)
 		return contract.NewError(contract.CodeInternal, err.Error())
 	}
 	req := request{method: http.MethodPost, path: "/v1/blobs/batch", ctype: contract.BlobBatchContentType,
-		length: 4 + int64(len(mb)) + total,
+		header: uploadHeader(ctx), length: 4 + int64(len(mb)) + total,
 		body: func() (io.ReadCloser, error) {
 			head := make([]byte, 4+len(mb))
 			binary.BigEndian.PutUint32(head, uint32(len(mb)))

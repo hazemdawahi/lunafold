@@ -16,11 +16,8 @@ import type { Background } from "./background.ts";
 
 export interface Chosen {
   path: string;
-  /** `named`: the person said it, so it is linked at any size. `new`: `makeFolder` makes it. */
+  /** `named`: the person said it. `new`: `makeFolder` makes it. */
   why: FolderWhy;
-  lastProject: string | null;
-  /** The project that is linked in its place when it is too big: the one the person is in, or else used last. */
-  smaller: Chosen | null;
 }
 
 /** `dir` itself or in it. */
@@ -73,7 +70,6 @@ async function ownLook(ctx: Ctx, named?: string): Promise<FirstLook> {
 }
 
 const NAME_IT = "name the folder you want: `npx lunafold init --folder <path>`";
-const BILLS = "Cloudflare's storage is free up to 10 GB, then it bills by the gigabyte.";
 
 /** Why a folder that was named is not linked. */
 export function refusal({ io: { sys } }: Ctx, look: { refused?: FirstLook["refused"] }): Problem {
@@ -169,7 +165,7 @@ async function lineOf(ctx: Ctx, look: FirstLook | null, folder: LookFolder, inCl
   }
 }
 
-const chosen = ({ path, why, lastProject }: LookFolder, smaller: Chosen | null = null): Chosen => ({ path, why, lastProject, smaller });
+const chosen = ({ path, why }: LookFolder): Chosen => ({ path, why });
 
 /** Links a folder that the person named, with one more line when it is in iCloud Drive. */
 async function linkNamed(ctx: Ctx, look: FirstLook, folder: LookFolder): Promise<Chosen> {
@@ -178,14 +174,10 @@ async function linkNamed(ctx: Ctx, look: FirstLook, folder: LookFolder): Promise
   return chosen(folder);
 }
 
-/** Links a folder that setup found. One project of it may take its place (`settle`): the one the person is in, or used last. */
+/** Links a folder that setup found. */
 async function linkFound(ctx: Ctx, look: FirstLook, folder: LookFolder, inCloud?: string): Promise<Chosen> {
   ctx.io.out.success(`${await lineOf(ctx, look, folder, inCloud)}${another(ctx)}`);
-  const { path, why, lastProject } = folder;
-  const around = why === "around" ? look.folders.find((f) => f.why === "repository") : undefined;
-  const last: LookFolder[] = lastProject === null ? [] : [{ path: lastProject, why: "most_used", projects: 1, lastProject }];
-  const smaller = [...(around ? [around] : []), ...last].find((f) => f.path !== path);
-  return chosen(folder, smaller && chosen(smaller));
+  return chosen(folder);
 }
 
 /** Files of the folder can be at the hub: the program that sends them has run here, or a passkey was there to start it. */
@@ -241,57 +233,16 @@ export async function chooseFolder(ctx: Ctx, look: FirstLook | null, stays = was
   return linkFound(ctx, seen, newFolder(ctx), inCloud);
 }
 
-// ---- the size (config.md §7) ----------------------------------------------------------------------------------------
-
-/** What is too big about a folder; null: it fits. */
-export interface Weighed {
-  folder: string | null;
-  smaller: string | null;
-  /** How many folders are in the one that `settle` links. */
-  folders: number;
-}
-
-/** Counts what would sync, behind the screen, because it can take its time. `settle` says what comes of it. */
-export async function weigh(ctx: Ctx, { path, why, smaller }: Chosen): Promise<Weighed> {
-  const { fs, look } = ctx.io;
-  const max = DEFAULTS.setupFolderMaxBytes;
-  let folders = 0;
-  const tooBig = async (folder: string): Promise<string | null> => {
-    // A dry run has not installed what counts.
-    if (ctx.dryRun && (await fs.stat(ctx.paths.bin)) === null) return null;
-    const size = await look.size(ctx.paths.bin, folder, max);
-    folders = size?.folders ?? 0;
-    return size === null ? "is very big" : size.over ? `is over ${max / 1e9} GB` : null;
-  };
-  // The folder that setup would make can be there already, from an install before.
-  const folder = why === "new" && (await fs.stat(path)) === null ? null : await tooBig(path);
-  const less = folder !== null && why !== "named" && smaller !== null ? await tooBig(smaller.path) : null;
-  return { folder, smaller: less, folders };
-}
-
 /**
- * The size rule at its place, before anything is made in the account: a folder that was named is linked at any size, for
- * one that setup found a project of it is linked when it is too big, and when that is too big as well setup stops.
+ * How many folders of it would sync, counted behind the screen, because it can take its time: Linux watches each by itself,
+ * up to a limit. Its size does not matter (D-807). 0: nobody knows.
  */
-export function settle(ctx: Ctx, folder: Chosen, weighed: Weighed): Chosen {
-  const { out, sys } = ctx.io;
-  const { smaller } = folder;
-  if (weighed.folder === null) return folder;
-  const big = `${tilde(sys.home, folder.path)} ${weighed.folder}`;
-  if (folder.why === "named") {
-    // A size that did not come says nothing about a folder.
-    if (weighed.folder !== "is very big") out.info(`${big}. ${BILLS}`);
-    return folder;
-  }
-  if (smaller === null) throw stop("folder_too_big", { what: `${big}.`, why: BILLS });
-  const less = tilde(sys.home, smaller.path);
-  if (weighed.smaller !== null) {
-    const too = weighed.smaller === weighed.folder ? "is too" : weighed.smaller;
-    throw stop("folder_too_big", { what: `${big}, and ${less} ${too}.`, why: BILLS });
-  }
-  const which = smaller.why === "repository" ? "the project you are in" : "the project you used last";
-  out.warn(`${big}. Setup takes ${less} instead, ${which}.${another(ctx)}`);
-  return smaller;
+export async function countFolders(ctx: Ctx, { path }: Chosen): Promise<number> {
+  const { fs, look } = ctx.io;
+  if (platformOf(ctx.io).os === "darwin" || (await fs.stat(path)) === null) return 0;
+  // A dry run has not installed what counts.
+  if (ctx.dryRun && (await fs.stat(ctx.paths.bin)) === null) return 0;
+  return (await look.size(ctx.paths.bin, path, Number.MAX_SAFE_INTEGER))?.folders ?? 0;
 }
 
 /**
@@ -371,7 +322,7 @@ async function record(ctx: Ctx, { path, why }: Chosen): Promise<void> {
 export interface Pick {
   /** The folder of the record. */
   now(): Chosen;
-  /** After the size rule, before anything is made in the account. */
+  /** Once no question about it is open and its folders are counted, before anything is made in the account. */
   settled(): Promise<Chosen>;
   /** `f` is off: the folder is final. */
   close(): Promise<Chosen>;
@@ -391,7 +342,7 @@ export async function pickFolder(ctx: Ctx, look: FirstLook | null, behind: Backg
   const count = () => {
     const folder = chosen;
     const it = tilde(io.sys.home, folder.path);
-    return { folder, it, job: behind.start(`the size of ${it}`, `${it} could not be counted.`, (own) => weigh(own, folder)) };
+    return { folder, it, job: behind.start(`the folders in ${it}`, `${it} could not be counted.`, (own) => countFolders(own, folder)) };
   };
   let counting = count();
   let settled = false;
@@ -426,13 +377,11 @@ export async function pickFolder(ctx: Ctx, look: FirstLook | null, behind: Backg
         await answered();
         const { folder, it, job } = counting;
         const wait = job.state() === "runs" ? io.out.wait(`Looking at ${it}`) : undefined;
-        const weighed = await job.result().finally(() => wait?.clear());
+        const folders = await job.result().finally(() => wait?.clear());
         await answered();
         if (folder !== chosen) continue;
-        chosen = settle(ctx, folder, weighed);
         settled = true;
-        if (chosen !== folder) await record(ctx, chosen);
-        await platformOf(io).watches(io, chosen.path, weighed.folders);
+        await platformOf(io).watches(io, chosen.path, folders);
         return chosen;
       }
     },

@@ -9,7 +9,7 @@
     Your hub runs in your own account there. Your browser opens
     now: sign in or sign up, then choose Allow.
   ✓ Signed in: Sam's Account.
-  ✓ Your hub: https://lunafold-07elsz.you.workers.dev
+  ✓ Your hub: https://lunafold-5cjqx4.you.workers.dev
 
   ◑ 2 of 2  Your phone
     Scan this with your camera, then use your face, fingerprint or
@@ -19,6 +19,6 @@
   Stopped. What exists now: Lunafold's program and settings in
   ~/.lunafold, this computer's key in the Keychain, hooks for
   Claude Code, and in your Cloudflare account the storage
-  lunafold-5cjqx4 and your hub. Run the same command again to go
+  lunafold-07elsz and your hub. Run the same command again to go
   on, or `npx lunafold uninstall` to take it off this computer.
     Setup ended the Cloudflare sign-in it made.

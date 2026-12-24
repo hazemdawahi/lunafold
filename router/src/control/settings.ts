@@ -51,6 +51,9 @@ export function parseSettingsPatch(body: unknown): SettingsPatch {
     } else if (field === "machineRegion") {
       if (value !== null && (typeof value !== "string" || !/^[a-z0-9-]{1,32}$/.test(value))) throw invalid(field, "format");
       patch[field] = value;
+    } else if (field === "olderWork") {
+      if (value !== "machines") throw invalid(field, "enum");
+      patch[field] = value;
     } else if (field === "newSessionModes") {
       if (!isRecord(value)) throw invalid(field, "type");
       // The one agent that POST /v1/sessions starts. Any other is an unknown field, so these settings, which every
@@ -69,14 +72,17 @@ export function parseSettingsPatch(body: unknown): SettingsPatch {
   return patch as SettingsPatch;
 }
 
+/** Marks that a PATCH named storageBudgetBytes, in this version or a later one. */
+const BUDGET_SET = "budget_set";
+
 export class SettingsStore {
   private cached: Settings | null = null;
 
   constructor(
     private readonly db: Db,
     private readonly region: string | null,
-    /** The most storageBudgetBytes can be: the room of the hub's own storage. */
-    private readonly room: number = Infinity,
+    /** The most storageBudgetBytes can be: the room of the hub's own storage while its files are there. */
+    private readonly room: () => number = () => Infinity,
   ) {}
 
   get(): Settings {
@@ -85,12 +91,14 @@ export class SettingsStore {
       this.cached = { ...defaultSettings(this.region), ...(stored ?? {}) };
       // modes.md §1 (D-451): an install from before keeps `auto` stored, which reads as `laptop`.
       if (this.cached.mode === "auto") this.cached.mode = "laptop";
+      // config.md §6 (D-807): every PATCH stored all settings, so the default from before says nothing about the owner.
+      if (this.cached.storageBudgetBytes === DEFAULTS.storageBudgetOldBytes && this.db.getMeta(BUDGET_SET) === null) this.cached.storageBudgetBytes = DEFAULTS.storageBudgetBytes;
     }
-    return { ...structuredClone(this.cached), storageBudgetBytes: Math.min(this.cached.storageBudgetBytes, this.room) };
+    return { ...structuredClone(this.cached), storageBudgetBytes: Math.min(this.cached.storageBudgetBytes, this.room()) };
   }
 
   update(patch: Partial<Settings>): Settings {
-    if ((patch.storageBudgetBytes ?? 0) > this.room) throw invalid("storageBudgetBytes", "range");
+    if ((patch.storageBudgetBytes ?? 0) > this.room()) throw invalid("storageBudgetBytes", "range");
     this.get();
     const current = this.cached!;
     const next = { ...current, ...patch };
@@ -98,9 +106,22 @@ export class SettingsStore {
     const modes = Object.entries({ ...current.newSessionModes, ...patch.newSessionModes }).filter(([, mode]) => mode !== DEFAULT_SESSION_MODE);
     if (modes.length > 0) next.newSessionModes = Object.fromEntries(modes);
     else delete next.newSessionModes;
+    if (patch.storageBudgetBytes !== undefined) this.db.setMeta(BUDGET_SET, true);
+    this.save(next);
+    return this.get();
+  }
+
+  private save(next: Settings): void {
     this.db.setMeta("settings", next);
     this.cached = next;
-    return this.get();
+  }
+
+  /** The files leave the hub's own storage (config.md §6): what the owner chose for its room is not about the bucket. */
+  leftOwn(): void {
+    this.get();
+    const { olderWork: _, ...next } = this.cached!;
+    this.db.deleteMeta(BUDGET_SET);
+    this.save({ ...next, storageBudgetBytes: DEFAULTS.storageBudgetBytes });
   }
 
   /** Forgets the cache (after a rolled-back transaction). */

@@ -9,11 +9,12 @@ import type { App } from "../src/control/app.ts";
 import type { Control } from "../src/control/control.ts";
 import { nextUtcMidnight } from "../src/lib/clock.ts";
 import { platformLimit } from "../src/lib/platform.ts";
+import { errorResponse } from "../src/lib/http.ts";
 import { blobKey } from "../src/lib/store.ts";
 import { unreachable } from "../src/worker/rpc.ts";
 import { call, device, fails, ok, stepUp, webLogin, type Json } from "./helpers/client.ts";
 import {
-  MIB, advance, bucketKeys, commit, controlRuns, deploy, hub, inOwn, laptop, meta, name, own, piece, put, readAll, restart, save, spend, status, upload, used, useOwnHub, vars, withApp, type Piece,
+  MIB, advance, bucketKeys, commit, controlRuns, deploy, hub, inOwn, laptop, meta, name, own, piece, put, readAll, restart, moved, save, spend, status, until, upload, used, useOwnHub, vars, withApp, type Piece,
 } from "./helpers/own-hub.ts";
 
 useOwnHub();
@@ -57,7 +58,7 @@ it("is full at 100 % for a laptop too, and then reads, deletes and commits of wh
   await readAll();
 });
 
-it("has a budget of at most its room, and the owner's own again with a bucket", async () => {
+it("has a budget of at most its room, and the bucket's once the files leave it", async () => {
   const web = await webLogin(hub.dep.admin.token);
   await stepUp(web);
   const budget = async () => (await status()).settings.storageBudgetBytes;
@@ -68,13 +69,15 @@ it("has a budget of at most its room, and the owner's own again with a bucket", 
   await fails(put(await piece(500)), 507, "insufficient_storage");
   await withApp((app) => void app.settingsStore.update({ historyRetentionDays: 20 }));
   expect(await budget()).toBe(2_000_000_000);
-  // What the settings held before the hub had storage of its own is not lost.
+  // A higher number that the settings hold counts as the room.
   await withApp((app) => (app.db.setMeta("settings", { storageBudgetBytes: 50_000_000_000 }), app.settingsStore.reset()));
   expect(await budget()).toBe(DEFAULTS.doRoomBytes);
   await ok(call("PATCH", "/v1/settings", { cookie: web.cookie }, { historyRetentionDays: 21 }));
   deploy("r2");
   await restart();
-  expect(await budget()).toBe(50_000_000_000);
+  expect(await budget()).toBe(DEFAULTS.doRoomBytes);
+  await until(moved);
+  expect(await budget()).toBe(DEFAULTS.storageBudgetBytes);
 });
 
 it("counts the rows of contents: one for each started piece, stored or deleted", async () => {
@@ -97,13 +100,22 @@ it("counts the rows of contents: one for each started piece, stored or deleted",
   expect((await rows()) - from).toBeGreaterThanOrEqual(5);
 });
 
-it("leaves a tenth of the free day to everything that is no upload", async () => {
+it("leaves the last part of the free day to everything that is no upload", async () => {
   const [kept] = await save("a.txt", 5000);
   const dav = await appPassword();
   const web = await webLogin(hub.dep.admin.token);
-  await spend(89);
+  const now = async () => {
+    const q = await piece(500);
+    return call("PUT", `/v1/blobs/${q.sha}`, laptop(), q.bytes, { "Lunafold-Upload": "now" });
+  };
+  await spend(59);
   await upload(500);
+  await spend(89);
+  expect((await dav("PUT", "c.txt", (await piece(500)).bytes)).status).toBe(201);
   await spend(90);
+  await ok(now(), 201);
+  await spend(95);
+  await fails(now(), 503, "platform_quota_exceeded");
   const p = await piece(500);
   for (const res of [put(p), batch(p)]) {
     const err = await fails(res, 503, "platform_quota_exceeded");
@@ -234,6 +246,10 @@ it("knows the messages of the platform", () => {
   // A new version cannot make its tables on such a day, so the object does not start: every call gets the message alone.
   const { message } = platformLimit(new Error("Exceeded allowed rows written in Durable Objects free tier."))!;
   expect(unreachable(new Error(message))).toMatchObject({ code: "platform_quota_exceeded", details: { quota: "doRowsWrittenPerDay", resetAt: expect.any(Number) } });
+  // A paid account's own limit has no time at which it ends, and nobody asks again in a second.
+  const capped = platformLimit(new Error("Exceeded the account's spending cap for Durable Objects"))!;
+  expect([capped.code, capped.details]).toEqual(["platform_quota_exceeded", { quota: "spendingCap", retryAfterMs: DEFAULTS.uploadHoldRetryMs }]);
+  for (const text of ["Exceeded the account's spending cap for Durable Objects.", capped.message]) expect(errorResponse(unreachable(new Error(text))).headers.get("Retry-After")).toBe("600");
   expect(platformLimit(new Error("database or disk is full: SQLITE_FULL"))!.code).toBe("insufficient_storage");
   expect(platformLimit(new Error("network connection lost"))).toBeNull();
   expect(blobKey("x")).toBe("blobs/x");

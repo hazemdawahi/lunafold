@@ -122,7 +122,7 @@ Each is also cleared by a pick of another device (§4.1).
 | `machine_start_failed` | start retries exhausted (§8) | owner retry (`POST /v1/machine/start` or `POST /v1/sessions/{id}/retry`) |
 | `machine_offline` | own machine (always on) not connected, or a machine the owner stopped and nobody started since (§8) | the runner connects; for a stopped one, the owner starts it, or sends a prompt to a session there |
 | `agent_auth_missing` | the target device reports no usable credential for the session's agent (`AgentAuthStatus.kind = none`, agents.md §3.6) | the device reports a credential or a login (agents.md §3.10) |
-| `state_unavailable` | the conversation is not stored, and the device that has it is offline, or answered `session.upload_request` with an error (§4) | the laptop uploads (`session.upload_request`); an owner retry sends the request again |
+| `state_unavailable` | the conversation is not stored, and the device that has it is offline, or answered `session.upload_request` with an error (§4). Also when the device that is to run it is another one than the device that is `behind` with it (stream.md §7.5), and that one is offline | that device uploads (`session.upload_request`); an owner retry sends the request again |
 | `open_in_stale_terminal` | derived at each §4 evaluation: the desired runner is the home laptop, which reports the session open in an unwrapped terminal (`attached {kind: tui, wrapped: false}`) and holds no `tui` lease for it (CR-5, §6) | the attachment clears (the terminal exits), the terminal takes a `tui` lease, or the laptop stops being the desired runner; an owner retry does not clear it |
 | `space_too_large` | the machine holder reported that the session's space exceeds `machineSpaceMaxPercent` of its volume (CR-15): `session.error {code: insufficient_storage, details: {limitName: machineSpaceMaxPercent, spaceId}}`, then a release with the granted continuation | owner retry (after resizing the volume) |
 | `agent_auth_failed` | the agent rejected its credential during a turn (CR-18) | that device, or the one that is to run the session now, reports `AgentAuthStatus.ok: true` (on a machine after `lunafold agent login claude`, agents.md §3.10, or a new key with `lunafold agent auth set`). Another device's report changes nothing. In a session that is open in a terminal, a reply that starts there |
@@ -143,9 +143,11 @@ Each is also cleared by a pick of another device (§4.1).
 
 A holder sets an error with a `session.error` canonical event whose `data.error.code` is the ErrorReason, then releases
 the lease with `continuation` unchanged (still pending). `errorMessage` holds the human text. A failure whose code is
-not an ErrorReason is sent as `internal` with `details.cause = <code>`. One exception: a `session.error` with code
+not an ErrorReason is sent as `internal` with `details.cause = <code>`. Two exceptions. A `session.error` with code
 `insufficient_storage` and `details.limitName = machineSpaceMaxPercent` sets `paused(space_too_large)` instead of
-`error`; that pause stays until an owner retry or a pick (§4.1).
+`error`; that pause stays until an owner retry or a pick (§4.1). One that says that the router has no room or no day
+left (`insufficient_storage` with `storageBudgetBytes` or `doStorage`, or the cause `platform_quota_exceeded`) sets
+neither, when it ends a pick: the session is whole on the device that sent it, and stays there (§4.1).
 
 ### 3.3 Transitions
 
@@ -187,27 +189,30 @@ L = homeLaptop(s)
 if not present(L): return paused(laptop_away)
 if s.attached on L, not wrapped, and L holds no tui lease of s: return paused(open_in_stale_terminal)   # CR-5
 if L reported agent auth none for s.agent: return paused(agent_auth_missing)
-if W = waitsForConversation(L): return W
+if W = lacks(L): return W
 return L
 
 machineTarget():                                  # M = the machine (or null)
   if M is null: return paused(machine_not_configured)
   if M.state == failed: return paused(machine_start_failed)
   if M is own and M.state == offline, or the owner stopped M (§8): return paused(machine_offline)
-  if W = waitsForConversation(M): return W
+  if W = lacks(M): return W
   if today's limit is reached (§11): return paused(budget_exceeded)
   if M reported agent auth none for s.agent: return paused(agent_auth_missing)
   return M  (start it if not ready, §8)
 
-waitsForConversation(D):                          # nothing when D can have the conversation (D-605)
+lacks(D):                                         # nothing when D can have all of the session (D-605, D-811)
+  if a device B other than D is behind with s (stream.md §7.5): return askFor(B)
   if D is the last holder of s, or the device that registered s: return nothing
   O = the device that registered s, else the home laptop
-  if s.stateSync == metadata and online(O):       # its copy may be newer than what is stored
-    send session.upload_request {scope: resume} to O (once per need)
-    return wait  (start D if not ready, §8)       # an error answer, or none that helps → paused(state_unavailable)
+  if s.stateSync == metadata and online(O): return askFor(O)      # its copy may be newer than what is stored
   if the index has sessions/<sid>/transcript.jsonl: return nothing
-  if online(O): the same request, return wait
-  return paused(state_unavailable)
+  return askFor(O)
+
+askFor(X):
+  if not online(X): return paused(state_unavailable)
+  send session.upload_request {scope: resume} to X (once per need)
+  return wait  (start D when it is the machine and not ready, §8)
 ```
 
 **The index says whether a conversation is there** (D-605). `stateSync` is what a device reported, and says neither yes
@@ -216,14 +221,21 @@ follow the same rule. A session in `paused(state_unavailable)` goes on by itself
 device that may always have it is back. When that device has no conversation either, its agent finds none to resume:
 `session.error {session_not_found}`, and the messages that wait stay where they are.
 
-`wait` grants nobody and keeps the session in `handoff`: the router grants the machine only after the device that was
-asked has registered the session again with `stateSync` other than `metadata` (its upload is done), so that upload is
-never fenced by a machine lease (§5.3 (c)). It does not last for ever: a device without the conversation answers `error
-session_not_found`, and when nothing is stored `handoffSyncStallMs` after the request the session is
-`paused(state_unavailable)` too. An upload that ends later still lets it go on by itself. When the device that
-registered the session was removed, the next one that registers it takes its place. A registration never lowers the
+**What only one device has goes up first** (D-811). `behind` is the word of one device, the last that ran the session: the
+registration of another one changes nothing about it, and it goes when that device is removed, or answers that it has no
+conversation of the session. A `lease.request` of another laptop meets it like a lease (`lease_held`, §6).
+
+`wait` grants nobody and keeps the session in `handoff`: the router grants the session only after the device that was
+asked has registered it again, without `behind` and with a `stateSync` other than `metadata` (its upload is done), so
+that upload is never fenced by another lease (§5.3 (c)), and the next device starts with all of it. The wait for a
+conversation does not last for ever: a device without it answers `error session_not_found`, and when nothing is stored
+`handoffSyncStallMs` after the request the session is `paused(state_unavailable)` too. An upload that ends later still
+lets it go on by itself. The project of the session's folder goes up after its conversation, and can take hours. So a
+device registers in between, with `behind: true`, and the router waits on, as long as that device is there. When it
+answers the request with another error, the session is `paused(state_unavailable)` until an owner retry. When the device
+that registered the session was removed, the next one that registers it takes its place. A registration never lowers the
 session's `stateSync` (`metadata` < `partial` < `full`): the machine registers its materialized copy as `metadata`,
-which must not undo the laptop's `full`; a registration that raises it ends the upload request.
+which must not undo the laptop's `full`; a registration after which nothing is missing ends the upload request.
 
 **When a holder gives a session up:**
 
@@ -248,7 +260,11 @@ and the laptop's own commands.
   session waits), a machine for which `machineTarget()` pauses (`409 machine_unavailable`, its `reason` the
   PausedReason). A machine that is stopped, by the owner too, takes it: the router starts it. Only the machine of §8 and
   the laptops can be picked: a copied server (§2) is `422 invalid_request`. A session whose folder moved goes to no
-  other device (`409 folder_moved`, state.md §17.4).
+  other device (`409 folder_moved`, state.md §17.4). One that another device is `behind` with (stream.md §7.5) goes to
+  none while that device is away. One that still has something to upload goes to none while the router refuses even an
+  upload that cannot wait (files-api.md §3.3): the pick answers as that upload would, `507 insufficient_storage` or `503
+  platform_quota_exceeded`. It has something to upload while another device than the picked one holds its lease or is
+  `behind` with it, and while its conversation has to come from another device (§4).
 - **What a pick does**: the place changes at once. An error or a pause of the session ends, as after an owner retry:
   what stopped it elsewhere need not hold here. A lease another device holds is revoked: `now`, or with `turn_end` once
   the running reply has ended there. A reply counts from the prompt's delivery and from its `turn.started`, before its
@@ -257,8 +273,13 @@ and the laptop's own commands.
   that the laptop does not ack (§5.4) is made again.
 - **To the machine**: nothing is granted or started until the session needs a runner. Its next prompt runs there. A
   conversation that is only on a laptop (§4) is asked for at the pick, while that laptop is there.
+- **What another device is `behind` with** (stream.md §7.5) is asked for at the pick too, when no device holds the lease.
 - **A pick stands.** When the picked laptop sleeps before the session has come to it, the session waits for it like any
   other. Picking the device that still holds the lease takes a pending `turn_end` back (`lease.revoke_cancel`).
+- **A pick that the router's room or day ends** (D-811). The device that gives the session away, or was asked for it
+  (`session.upload_request`), is refused after all. It says so with a `session.error` (§3.2), before its release when it
+  holds the lease. The session's place is that device again, and a cut reply and queued prompts go on there. A laptop
+  that held the lease is granted it as for a pick of the laptop, so that its terminal has it back.
 - **What a page may offer**: `canSwitchToLaptop` (stream.md §7.1) is true while the session's place is the machine and
   its home laptop is present. While the session is `paused`, `continueOn` names the other device that would take it now:
   the machine for a session whose laptop sleeps ("Continue on build-box"), the present home laptop for one that waits
@@ -525,8 +546,8 @@ and after an unwrapped `claude`'s `SessionEnd` once its process is gone and no o
 
 A request for the lease the device holds already is answered with it. The place counts for every other one, also while a
 pick takes the session away from the device that asks (§4.1). Only a laptop has terminals: `tui_prompt` or `tui_started`
-from a machine is `forbidden`. A laptop takes a session of another laptop that no device holds: the owner sits at it. The
-router never answers
+from a machine is `forbidden`. A laptop takes a session of another laptop that no device holds: the owner sits at it. It
+does not while the other one is `behind` with it (stream.md §7.5): `lease_held` names that one. The router never answers
 `mode_forbids` (D-451); an older one does, in its cloud mode, and a device then prints agents.md §4.4's text for it.
 Unregistered sessions must be registered first (`session.register`); unknown → `session_not_found`. A grant through a
 request is `active` at once (the ack is the reply) and emits the `handoff` event (reason `prompt`, the GrantReason of every

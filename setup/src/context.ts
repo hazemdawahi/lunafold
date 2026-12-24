@@ -3,6 +3,7 @@ import type { Options } from "./args.ts";
 import { LAUNCHD_LABEL } from "./constants.ts";
 import type { CloudflareAccount, Io } from "./io/types.ts";
 import type { ReleaseDigests } from "./lib/release.ts";
+import type { StoragePick } from "./lib/storage-choice.ts";
 import { saveState, type SetupState } from "./state.ts";
 
 /** Secrets of this run. Memory only: never written to disk, never logged, dropped at exit. */
@@ -39,6 +40,10 @@ export interface Session {
   apiKey?: string;
   /** The owner chose his Claude plan for the server: Claude's own sign-in there, at the end of this run (D-355). */
   claudePlan?: true;
+  /** Where the hub keeps its files, picked by this run and with the name of its bucket (steps/storage.ts). */
+  storage?: StoragePick;
+  /** The line about the hub's new storage was said. */
+  moveSaid?: true;
   s3?: { accessKeyId: string; secretAccessKey: string };
   bootstrapToken?: { token: string; sha256: string };
   adminToken?: string;

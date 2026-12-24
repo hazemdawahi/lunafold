@@ -87,6 +87,8 @@ type Daemon struct {
 	cfgMod  time.Time
 	cfgSize int64
 	refused map[string]string // spaceId → why its folder is not synced (D-190)
+
+	keep sync.Once // onSettings
 }
 
 // ErrNotSetUp means config.json is missing.
@@ -187,9 +189,8 @@ func (d *Daemon) build() error {
 		Spaces:      d.spaces,
 		RemoteModes: func() []string { return config.RemoteModes(d.modes()) },
 		OwnerModes:  func() []string { return config.OwnerModes(d.modes()) },
-		Overrides:   overrides(c), Clock: clock, Logger: d.log,
-		OnSettings: func(contract.Settings, contract.Caps) { d.values.Changed() }, OnValuesChanged: d.values.Changed,
-		Values:     engine.Values{Send: d.values.Flush},
+		Overrides:   overrides(c), OnSettings: d.onSettings, Clock: clock, Logger: d.log,
+		OnValuesChanged: d.values.Changed, Values: engine.Values{Send: d.values.Flush},
 		HTTPClient: httpClient, OwnerIdle: ownerIdle, Timing: timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
@@ -204,6 +205,27 @@ func (d *Daemon) build() error {
 	n.Engine.OnStatusChange(d.watch.notify)
 	n.WS.OnState(func(contract.ConnState) { d.watch.notify() })
 	return nil
+}
+
+// onSettings tells the values that the settings changed, and asks the agent to keep its old conversations here once the
+// owner keeps older work on his computers (agents.md §4.7). That once a start: a settings file that cannot be written now
+// is tried again with the next one.
+func (d *Daemon) onSettings(s contract.Settings, _ contract.Caps) {
+	d.values.Changed()
+	if s.OlderWork != contract.OlderWorkMachines {
+		return
+	}
+	d.keep.Do(func() {
+		k, ok := d.Node.Adapter.(contract.SessionKeeper)
+		if !ok {
+			return
+		}
+		go func() { // the socket does not wait for the disk
+			if err := k.KeepSessions(context.Background()); err != nil {
+				d.log.Warn("the agent still deletes old conversations here by itself", "error", err.Error())
+			}
+		}()
+	})
 }
 
 // overrides are config.json's overrides for A1 and A2 (config.md §1); none: the defaults.

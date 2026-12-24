@@ -32,6 +32,7 @@ type cluster struct {
 	// hostile maps stored paths to the spelling every device reads in index pages and change
 	// records: a broken or hostile router sending paths the fake refuses to store.
 	hostile map[string]string
+	hub     *fullHub // a router whose room and day end (firstcopy_room_sync_test.go); nil: one without an end
 }
 
 func newCluster(t testing.TB) *cluster {
@@ -163,7 +164,7 @@ func (s *testStorage) PutBlobs(ctx context.Context, blobs []contract.BlobSource)
 	}
 	hook := s.onPutBlobs
 	s.mu.Unlock()
-	if err := s.Storage.PutBlobs(ctx, blobs); err != nil {
+	if err := s.c.hub.store(ctx, s.Storage, blobs); err != nil {
 		return err
 	}
 	if hook != nil {
@@ -177,6 +178,7 @@ func (s *testStorage) MissingBlobs(ctx context.Context, hashes []string) ([]stri
 	s.missingCalls++
 	hook := s.onMissing
 	s.mu.Unlock()
+	s.c.hub.asked(ctx, "missing", len(hashes))
 	missing, err := s.Storage.MissingBlobs(ctx, hashes)
 	if hook != nil {
 		hook()
@@ -247,6 +249,7 @@ func (s *testStorage) Commit(ctx context.Context, ns string, req contract.Commit
 			}
 		}
 	}
+	s.c.hub.asked(ctx, "commit", 0)
 	res, err := s.Storage.Commit(ctx, ns, req)
 	if err == nil && taken != nil {
 		taken(req, res)
@@ -341,6 +344,7 @@ type deviceConfig struct {
 	overrides []string
 	settings  contract.Settings
 	files     map[string]string // written into the root before the Syncer starts
+	before    func(d *device)   // runs then, too
 	// caseSensitive: the welcome lists the space with caseInsensitive false (the cluster's store
 	// is set to match with c.base.SetCaseInsensitive).
 	caseSensitive bool
@@ -450,6 +454,8 @@ func withOverrides(globs ...string) deviceOption {
 
 func withRoot(dir string) deviceOption { return func(c *deviceConfig) { c.root = dir } }
 
+func withBefore(fn func(d *device)) deviceOption { return func(c *deviceConfig) { c.before = fn } }
+
 func withFiles(files map[string]string) deviceOption {
 	return func(c *deviceConfig) { c.files = files }
 }
@@ -506,6 +512,9 @@ func (c *cluster) device(name string, kind contract.DeviceKind, opts ...deviceOp
 	}
 	for p, content := range cfg.files {
 		d.write(p, content)
+	}
+	if cfg.before != nil {
+		cfg.before(d)
 	}
 	d.st = &testStorage{Storage: c.base.As(id, name), c: c, id: id}
 	if cfg.batch {

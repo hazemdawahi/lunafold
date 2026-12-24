@@ -1,8 +1,8 @@
 // wrangler.json generated from the template of config.md §4.
 import { createHash } from "node:crypto";
 import { COMPATIBILITY_DATE, RUN_WORKER_FIRST } from "../constants.ts";
-import { DEFAULTS, type Plan } from "../contract.ts";
-import type { Storage } from "../state.ts";
+import { DEFAULTS, type Plan, type StorageKind } from "../contract.ts";
+import { storageParts } from "./storage-config.ts";
 
 /**
  * `image`: the expected machine image reference with digest, `LUNAFOLD_MACHINE_IMAGE` (SEC-12). Without a server it is
@@ -20,8 +20,11 @@ export interface WorkerConfigParams {
   /** Router host: `<worker>.<subdomain>.workers.dev` or the custom domain. */
   host: string;
   customDomain: boolean;
-  storage: Storage;
-  bucketName: string;
+  storage: StorageKind;
+  /** Not with `do`. */
+  bucketName?: string;
+  /** The hub has the class of its own storage, or gets it now. */
+  ownStorage: boolean;
   machine: WorkerMachine;
   /** The workspace's name, the computer that made the hub, and the SHA-256 of the packed deploy/install.sh (D-637). */
   workspace: string;
@@ -32,15 +35,8 @@ export interface WorkerConfigParams {
 export const WORKER_MAIN = "worker.js";
 export const WORKER_ASSETS_DIR = "web";
 
-/** Secrets the Worker cannot start without (`secrets.required`). */
-export function requiredSecrets(p: Pick<WorkerConfigParams, "machine" | "storage">): string[] {
-  const names = ["LUNAFOLD_BOOTSTRAP_SHA256"];
-  if (p.machine.provider === "fly") names.push("FLY_API_TOKEN");
-  if (p.storage === "s3") names.push("S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY");
-  return names;
-}
-
 export function buildWranglerConfig(p: WorkerConfigParams): Record<string, unknown> {
+  const stored = storageParts(p);
   const vars: Record<string, string> = {
     LUNAFOLD_PLAN: p.plan,
     LUNAFOLD_ORIGIN: `https://${p.host}`,
@@ -58,11 +54,11 @@ export function buildWranglerConfig(p: WorkerConfigParams): Record<string, unkno
     vars.FLY_PLAN = p.machine.flyPlan;
   }
   if (p.machine.image !== undefined) vars.LUNAFOLD_MACHINE_IMAGE = p.machine.image;
-  if (p.storage === "s3") {
-    vars.S3_ENDPOINT = `https://${p.accountId}.r2.cloudflarestorage.com`;
-    vars.S3_BUCKET = p.bucketName;
-    vars.S3_REGION = "auto";
-  }
+  Object.assign(vars, stored.vars);
+  // The secrets that the Worker cannot start without.
+  const required = ["LUNAFOLD_BOOTSTRAP_SHA256"];
+  if (p.machine.provider === "fly") required.push("FLY_API_TOKEN");
+  required.push(...stored.requiredSecrets);
   const config: Record<string, unknown> = {
     name: p.workerName,
     main: WORKER_MAIN,
@@ -75,10 +71,10 @@ export function buildWranglerConfig(p: WorkerConfigParams): Record<string, unkno
     workers_dev: true,
     preview_urls: false,
     routes: p.customDomain ? [{ pattern: p.host, custom_domain: true }] : [],
-    durable_objects: { bindings: [{ name: "CONTROL", class_name: "Control" }] },
-    migrations: [{ tag: "v1", new_sqlite_classes: ["Control"] }],
+    durable_objects: stored.durableObjects,
+    migrations: stored.migrations,
   };
-  if (p.storage === "r2") config.r2_buckets = [{ binding: "BUCKET", bucket_name: p.bucketName }];
+  if (stored.r2Buckets !== undefined) config.r2_buckets = stored.r2Buckets;
   config.assets = {
     directory: `./${WORKER_ASSETS_DIR}`,
     binding: "ASSETS",
@@ -86,7 +82,7 @@ export function buildWranglerConfig(p: WorkerConfigParams): Record<string, unkno
     run_worker_first: [...RUN_WORKER_FIRST],
   };
   config.vars = vars;
-  config.secrets = { required: requiredSecrets(p) };
+  config.secrets = { required };
   if (p.plan === "paid") config.limits = { cpu_ms: DEFAULTS.workerCpuMs, subrequests: DEFAULTS.workerSubrequests };
   config.observability = { enabled: true, logs: { invocation_logs: false }, traces: { enabled: false } };
   return config;

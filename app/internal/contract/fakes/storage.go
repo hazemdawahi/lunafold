@@ -48,6 +48,8 @@ type sharedState struct {
 	guards        map[string]*heldGuard
 	deletes       map[string][]deleteMark // namespace + "\n" + writer id
 	caseSensitive map[string]bool         // spaces set to caseInsensitive: false
+	room          map[bool]*int64         // SetRoom
+	now           map[string]bool         // UploadedNow
 }
 
 type fakeLease struct {
@@ -71,7 +73,10 @@ type deleteMark struct {
 	deleted, puts []string
 }
 
-var _ contract.Storage = (*Storage)(nil)
+var (
+	_ contract.Storage    = (*Storage)(nil)
+	_ contract.RoomTeller = (*Storage)(nil)
+)
 
 type nsState struct {
 	head    int64
@@ -94,7 +99,7 @@ func NewStorage(deviceID, deviceName string, now func() time.Time) *Storage {
 	}
 	return &Storage{mu: &sync.Mutex{}, now: now, holder: contract.LockHolder{Kind: contract.HolderDevice, ID: deviceID, Name: deviceName},
 		blobs: map[string][]byte{}, spaces: map[string]*nsState{}, idem: map[string]idemRecord{}, failures: map[string][]error{},
-		shared: &sharedState{leases: map[string]fakeLease{}, guards: map[string]*heldGuard{}, deletes: map[string][]deleteMark{},
+		shared: &sharedState{now: map[string]bool{}, leases: map[string]fakeLease{}, guards: map[string]*heldGuard{}, deletes: map[string][]deleteMark{},
 			caseSensitive: map[string]bool{}}}
 }
 
@@ -207,6 +212,32 @@ func (s *Storage) DropBlob(sha256 string) {
 	delete(s.blobs, sha256)
 }
 
+// SetRoom sets what Room tells of uploads that can wait and of those that cannot; nil is a router that tells none.
+func (s *Storage) SetRoom(wait, now *int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shared.room = map[bool]*int64{false: wait, true: now}
+}
+
+// Room implements contract.RoomTeller.
+func (s *Storage) Room(now bool) (int64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if free := s.shared.room[now]; free != nil {
+		return *free, true
+	}
+	return 0, false
+}
+
+// UploadedNow reports whether the last PutBlobs of the blob could not wait (contract.WithUpload); known is false when
+// none stored it.
+func (s *Storage) UploadedNow(sha256 string) (now, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now, known = s.shared.now[sha256]
+	return now, known
+}
+
 // Blob returns a stored blob.
 func (s *Storage) Blob(sha256 string) ([]byte, bool) {
 	s.mu.Lock()
@@ -273,6 +304,7 @@ func (s *Storage) PutBlobs(ctx context.Context, blobs []contract.BlobSource) err
 		}
 		s.mu.Lock()
 		s.blobs[b.SHA256] = data
+		s.shared.now[b.SHA256] = contract.UploadNow(ctx)
 		s.mu.Unlock()
 	}
 	return nil

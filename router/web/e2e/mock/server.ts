@@ -257,6 +257,12 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
       return reply(null);
     case "/__mock/server":
       return reply(newServer(state, viewers, body));
+    case "/__mock/storage":
+      // Where the hub has its files and what waits for them: `{storage, settings}` as a newer or an older hub says it.
+      state.status.storage = (body.storage ?? undefined) as typeof state.status.storage;
+      Object.assign(state.status.settings, body.settings ?? {});
+      viewers.statusChanged(currentStatus(state));
+      return reply(null);
     case "/__mock/push":
       // What the router would know by itself: the last ring, other browsers, how a test push ends (mock/push.ts).
       return reply(Object.assign(state.push, body));

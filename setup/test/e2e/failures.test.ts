@@ -20,7 +20,7 @@ const strangerFirst = (w: World): (() => number) => {
 };
 
 describe("Cloudflare failures", () => {
-  it("R2 not enabled: opens its page once, asks again every setupR2PollMs, and goes on by itself", async () => {
+  it("R2 not enabled, and asked for: opens its form once, asks again every setupR2PollMs, and goes on by itself", async () => {
     const w = new World();
     w.cf.notEntitled = 3;
     const asked: number[] = [];
@@ -40,7 +40,7 @@ describe("Cloudflare failures", () => {
       keys++;
       return "end";
     };
-    await w.init();
+    await w.init(["--storage", "r2"]);
     // The page of the account that setup uses, whichever one the browser had open last.
     expect(w.browserOpened.filter((u) => u.includes("/r2/"))).toEqual([`https://dash.cloudflare.com/${ACCOUNT_ID}/r2/overview`]);
     expect(asked.slice(1).map((t, i) => t - (asked[i] ?? 0))).toEqual([DEFAULTS.setupR2PollMs, DEFAULTS.setupR2PollMs, DEFAULTS.setupR2PollMs]);
@@ -708,24 +708,26 @@ describe("interrupted runs and recovery", () => {
   }
 
   const S3 = ["--storage", "s3"];
-  // The takeover is a recovery, so it deploys the router (auth.md §6). The router says how it keeps its files.
-  it.each([
+  // The takeover is a recovery, so it deploys the router (auth.md §6). The router says how it keeps its files, and there is
+  // no way from one kind of bucket to the other.
+  it.each<{ router: string[]; again: string[]; deploys: number; refused?: true }>([
     { router: [], again: [], deploys: 2 }, // the same version with the same configuration is not deployed again
     { router: S3, again: S3, deploys: 2 },
     { router: S3, again: [], deploys: 2 },
-    { router: [], again: S3, deploys: 3 },
-  ])("a Mac that takes a router over deploys it with the bucket its Worker uses, without asking, and again later (%j)", async ({ router, again, deploys }) => {
+    { router: [], again: S3, deploys: 2, refused: true },
+  ])("a Mac that takes a router over deploys it with the bucket its Worker uses, without asking, and again later (%j)", async ({ router, again, deploys, refused }) => {
     const { w, w2, own } = await secondMac(router);
     const uses = (mode: string[]) => (mode === S3 ? { vars: { LUNAFOLD_STORAGE: "s3", S3_BUCKET: own } } : { r2_buckets: [{ binding: "BUCKET", bucket_name: own }] });
     await w2.init(["--recover"]);
     expect(w.worker().deploys).toBe(2);
     expect(w.worker().config).toMatchObject(uses(router));
-    await w2.init(again);
+    if (refused) await expect(w2.init(again)).rejects.toMatchObject({ code: "storage_stays" });
+    else await w2.init(again);
     expect(w.worker().deploys).toBe(deploys);
-    expect(w.worker().config).toMatchObject(uses(again === S3 ? S3 : router));
+    expect(w.worker().config).toMatchObject(uses(router));
     expect(w2.prompt.selects.some((s) => /Which bucket/.test(s.question))).toBe(false);
-    // The keys of its storage stay in the router: setup asks for them only where it changes over to that mode.
-    expect(w2.prompt.asked.some((q) => /Access Key/.test(q))).toBe(router !== S3 && again === S3);
+    // The keys of its storage stay in the router.
+    expect(w2.prompt.asked.some((q) => /Access Key/.test(q))).toBe(false);
   });
 
   it("stops when Cloudflare does not say which bucket a router uses: none is guessed, also not the only one, and nothing changes", async () => {
@@ -885,7 +887,7 @@ describe("locking and dry run", () => {
     const w = freshFlyAnswers(new World());
     const files = new Map(w.fs.files);
     const dirs = new Map(w.fs.dirs);
-    await w.init(["--dry-run"]);
+    await w.init(["--dry-run", "--storage", "r2"]);
     expect(w.fs.files).toEqual(files);
     expect(w.fs.dirs).toEqual(dirs);
     expect(w.fs.writes).toEqual([]);

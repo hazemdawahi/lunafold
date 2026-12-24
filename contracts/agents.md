@@ -816,6 +816,21 @@ check); `server_key`: a machine with another seal key than the one that this com
 router called removed and lists again (warning), and each machine that gets values only because a yes names its key
 (values.md §3.3); on Windows, that the daemon gets the notices of sleep (`power`, D-429).
 
+### 4.7 Old conversations stay on a computer (D-809)
+
+An agent can delete old conversations by itself; Claude Code does so after 30 days. While the setting `olderWork` is
+`machines` (config.md §6), what the router has no room for is on the computers alone. So each computer, never a server,
+asks every agent adapter that has the seam `SessionKeeper` to stop that. For Claude it is `cleanupPeriodDays` in
+`<cfg>/settings.json`, set to `keepSessionsDays` (3650) the way of §4.2: the order and all other keys stay, and a file
+that does not parse is left alone, with a warning, and tried again at the next start.
+
+- A number that is higher already stays. A computer where managed settings name the key is left alone.
+- It is written once for each choice of the owner. Whoever sets another number afterwards keeps it.
+- Lunafold remembers what stood there (`~/.lunafold/state/keep-sessions.json`). `lunafold hooks uninstall`, which
+  `uninstall` runs, puts it back when the file still says 3650.
+- The key goes to the servers with the other settings (state.md §14.1), and to no other computer: each one writes its
+  own. A file that has it already, by the owner's hand or a sync of his own, is left alone, and nothing is put back.
+
 ## 5. Tool setup on the cloud machine (DESIGN §5 "tool setup")
 
 | Level | What | How |

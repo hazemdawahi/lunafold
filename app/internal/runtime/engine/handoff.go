@@ -208,7 +208,11 @@ func (e *Engine) waitSpace(ctx context.Context, ns string, seq int64, stall time
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if contract.IsCode(err, contract.CodeInsufficientStorage) {
+		if contract.IsRouterFull(err) { // it holds back what goes up, not what comes down (D-811)
+			if err := e.sleep(ctx, time.Second); err != nil {
+				return err
+			}
+		} else if contract.IsCode(err, contract.CodeInsufficientStorage) {
 			return SpaceTooLarge(ns)
 		}
 		// A1 may decide only now (its first listing) that the space is too large to materialize.
@@ -231,6 +235,59 @@ func (e *Engine) waitSpace(ctx context.Context, ns string, seq int64, stall time
 func SpaceTooLarge(spaceID string) *contract.Error {
 	return contract.NewError(contract.CodeInsufficientStorage, "the space is larger than machineSpaceMaxPercent of the machine volume").
 		WithDetails(map[string]any{"limitName": "machineSpaceMaxPercent", "spaceId": spaceID})
+}
+
+// movesOn reports whether a release for reason gives the session to another device.
+func movesOn(reason contract.ContinuationReason) bool {
+	switch reason {
+	case contract.ContinuationOwner, contract.ContinuationBringBack, contract.ContinuationReturnToLaptop, contract.ContinuationModeChange:
+		return true
+	}
+	return false
+}
+
+// flushFor marks the flush of a release: a session that goes to another device takes its project along, also one that
+// waits for room, and any other release sends nothing that waits (state.md §2.5).
+func flushFor(ctx context.Context, reason contract.ContinuationReason, folder string) context.Context {
+	if movesOn(reason) {
+		return contract.WithFlushFolder(ctx, folder)
+	}
+	return contract.WithFlushChanges(ctx)
+}
+
+// cannotMove is the session.error of a release that gives the session to another device while the router has no room for
+// what that one needs, or no more of its free day (D-811); nil for any other release. The session then goes on nowhere
+// but here, where all of it is, and not half saved elsewhere.
+func cannotMove(reason contract.ContinuationReason, flushes ...error) error {
+	if !movesOn(reason) {
+		return nil
+	}
+	for _, err := range flushes {
+		why := "the hub is full"
+		if contract.IsCode(err, contract.CodePlatformQuotaExceeded) {
+			why = "the hub's free day is used up"
+		} else if !contract.IsRouterFull(err) {
+			continue
+		}
+		ce := asContractError(err)
+		return contract.NewError(ce.Code, why+": the session cannot move now, and all of it is still where it ran").WithDetails(ce.Details)
+	}
+	return nil
+}
+
+// tellOnlyHere says before the release of a session what its flushes did not bring up: why it cannot move now
+// (cannotMove), and in a new registration that a part of it is only here, or the next device would go on without it
+// (stream.md §7.5). The flushes can have used all of their time, until end, so it has half of what is kept for the release.
+func (e *Engine) tellOnlyHere(ctx context.Context, end time.Time, sid string, epoch int64, reason contract.ContinuationReason, flushes ...error) {
+	if !end.IsZero() {
+		end = end.Add(e.d.Timing.R6Margin / 2)
+	}
+	ctx, cancel := e.withDeadline(ctx, end)
+	defer cancel()
+	if err := cannotMove(reason, flushes...); err != nil {
+		e.sessionError(ctx, sid, epoch, err)
+	}
+	e.registerAgain(ctx, sid, false)
 }
 
 // ---- release (handoff.md §2.1) ----
@@ -274,7 +331,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 	s.stopIdleLocked()
 	t, ap := s.turn, s.agent
 	inputs := s.openInputsLocked()
-	epoch, spaceID := s.epoch, s.spaceID
+	epoch, spaceID, folder := s.epoch, s.spaceID, s.cwdRel
 	touched := append([]string(nil), s.touched...)
 	granted, stateSent, grantedFrom, crashed := s.grantCont, s.stateSent, s.resumeFrom, s.crashCont
 	cutTurn, cutAt := t != nil && cut, start.UnixMilli()
@@ -342,7 +399,7 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		}
 		s.mu.Unlock()
 	}()
-	flushes := e.flushSpace(bg, flushDeadline, s.id, epoch, spaceID, touched, stopDone)
+	flushes := e.flushSpace(flushFor(bg, base.Reason, folder), flushDeadline, s.id, epoch, spaceID, touched, stopDone)
 	valuesSent := e.sendValues(flushDeadline)
 	if budget > 0 {
 		half := e.d.Clock.NewTimer(budget / 2)
@@ -394,9 +451,11 @@ func (s *session) doRelease(base contract.Continuation, budget time.Duration, cu
 		rf.AgentSeq = e.agentApplied()
 	}
 	e.nameSpace(&rf, &cont, spaceID, space, touched)
+	refused := []error{flushErr, space.err}
 	if fixedFrom != nil {
-		rf = *fixedFrom
+		rf, refused = *fixedFrom, nil // it never got ready here, so nothing of it is only here
 	}
+	e.tellOnlyHere(bg, flushDeadline, s.id, epoch, base.Reason, refused...)
 	// R6: send until acked or the budget ends, whatever the release is for only once R2 and R3 ended: a
 	// release sent while the agent still runs lets the next holder start beside it (D-185, D-402). A budget
 	// shorter than the agent's whole stop (logind's 4.5 s) ends that stop at the flush deadline with
@@ -424,13 +483,14 @@ type spaceFlush struct {
 	seq      int64 // of the last one that worked, 0 when it named none
 	worked   bool  // one worked
 	complete bool  // the last one did
+	err      error // why the last one that ended did not
 }
 
 // flushSpace is R4 (1): a flush of the folder, the paths touched by the cut turn first (CR-7), and once gone is closed a
 // short one of what changed since: what a program wrote while its agent stopped (D-608). A nil gone: the first one is all.
 // The channel gets the result of each and is closed after the last; before that the router confirms the lease, since a
 // device that stalled past its revoke deadline reads the revoke late: its edits are no holder's commits then but
-// Syncer.OnLeaseLost's conflict copies (state.md §8.2).
+// Syncer.OnLeaseLost's conflict copies (state.md §8.2). Which projects that wait go along says ctx (flushFor), to both.
 func (e *Engine) flushSpace(ctx context.Context, end time.Time, sid string, epoch int64, spaceID string, touched []string, gone <-chan struct{}) <-chan spaceFlush {
 	out := make(chan spaceFlush, 2)
 	if e.d.Syncer == nil || spaceID == "" {
@@ -448,7 +508,7 @@ func (e *Engine) flushSpace(ctx context.Context, end time.Time, sid string, epoc
 			if e.d.Leases.Confirm(ctx, sid, epoch) {
 				f.seq, err = run()
 			}
-			if f.complete = err == nil; err != nil {
+			if f.complete, f.err = err == nil, err; err != nil {
 				f.seq = 0
 				e.log.Warn("space flush failed", "sessionId", sid, "spaceId", spaceID, "code", string(contract.CodeOf(err)))
 			}
@@ -480,6 +540,9 @@ func (e *Engine) flushSpace(ctx context.Context, end time.Time, sid string, epoc
 func (e *Engine) flushedSpace(flushes <-chan spaceFlush, end time.Time) (all spaceFlush) {
 	add := func(f spaceFlush) {
 		all.complete, all.worked = f.complete, all.worked || f.worked
+		if f.complete || f.err != nil {
+			all.err = f.err
+		}
 		if f.seq > 0 {
 			all.seq = f.seq
 		}
@@ -753,6 +816,7 @@ func (s *session) doReleaseFenced() {
 		} else {
 			s.flushed()
 		}
+		s.e.registerAgain(context.WithoutCancel(s.e.runCtx()), s.id, false) // as before every release
 		if err == nil && flush.AgentSeq > 0 {
 			rf.AgentSeq, rf.Transcript = flush.AgentSeq, flush.Transcript
 		}
@@ -772,10 +836,11 @@ func (e *Engine) appliedFrom(spaceID string) contract.ResumeFrom {
 }
 
 // releaseBare releases a lease this device holds without a running session (unknown after a
-// restart, TUI leases, a session.create whose agent is not there yet or just starts). spaceID is the folder of a
-// terminal's session, which is flushed as doRelease does, "" when there is none to flush. False: an idle terminal gave the
-// lease back, but works again since, and keeps it.
-func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, spaceID string, budget time.Duration) bool {
+// restart, TUI leases, a session.create whose agent is not there yet or just starts). reason is why: a cont that is only
+// handed on can name another one. at is the folder of a terminal's session, which is flushed as doRelease does; without it
+// only a session that goes to another device has its folder flushed, since nothing runs there without that. False: an idle
+// terminal gave the lease back, but works again since, and keeps it.
+func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, reason contract.ContinuationReason, at place, budget time.Duration) bool {
 	start := e.now()
 	e.d.Leases.MarkRevoking(l.SessionID, l.Epoch) // the end of a new session's agent is no failure (createFailed)
 	e.stopAgents(e.agentsOf(l.SessionID, nil))
@@ -783,32 +848,49 @@ func (e *Engine) releaseBare(l contract.Lease, cont contract.Continuation, space
 	if budget > 0 {
 		flushEnd = start.Add(budget - e.d.Timing.R6Margin)
 	}
+	if at.spaceID == "" && movesOn(reason) {
+		at = e.placeOf(l.SessionID)
+	}
 	bg := context.WithoutCancel(e.runCtx())
-	flushes := e.flushSpace(bg, flushEnd, l.SessionID, l.Epoch, spaceID, nil, nil)
+	flushes := e.flushSpace(flushFor(bg, reason, at.cwd), flushEnd, l.SessionID, l.Epoch, at.spaceID, nil, nil)
 	valuesSent := e.sendValues(flushEnd)
 	rf := e.appliedFrom("")
+	var flushErr error
 	if e.d.Agent != nil {
 		ctx, cancel := e.withDeadline(bg, flushEnd)
-		flush, err := e.d.Agent.FlushSession(ctx, l.SessionID, l.Epoch)
-		if err != nil {
-			e.log.Warn("session flush failed", "sessionId", l.SessionID, "code", string(contract.CodeOf(err)))
+		var flush contract.FlushResult
+		flush, flushErr = e.d.Agent.FlushSession(ctx, l.SessionID, l.Epoch)
+		if flushErr != nil {
+			e.log.Warn("session flush failed", "sessionId", l.SessionID, "code", string(contract.CodeOf(flushErr)))
 		} else {
-			e.registerSession(ctx, l.SessionID) // the new stateSync, before the release (doRelease)
+			e.registerSession(ctx, l.SessionID) // as in doRelease
 			if flush.AgentSeq > 0 {
 				rf.AgentSeq, rf.Transcript = flush.AgentSeq, flush.Transcript
 			}
 		}
 		cancel()
 	}
-	e.nameSpace(&rf, &cont, spaceID, e.flushedSpace(flushes, flushEnd), nil)
+	space := e.flushedSpace(flushes, flushEnd)
+	e.nameSpace(&rf, &cont, at.spaceID, space, nil)
 	<-valuesSent
 	if cont.Reason == contract.ContinuationNone && !cont.Needed && e.tuiBusy(l.SessionID) {
 		e.d.Leases.ClearRevoking(l.SessionID, l.Epoch)
 		return false
 	}
+	e.tellOnlyHere(bg, flushEnd, l.SessionID, l.Epoch, reason, flushErr, space.err)
 	e.sendRelease(l.SessionID, l.Epoch, cont, rf, start, budget)
 	e.d.Leases.Released(l.SessionID, l.Epoch)
 	return true
+}
+
+// sendFolder sends the project around at, the folder of a session that rests here and that another device is to go on with,
+// also when the project waits for room (state.md §2.5).
+func (e *Engine) sendFolder(ctx context.Context, at place) error {
+	if at.spaceID == "" || e.d.Syncer == nil {
+		return nil
+	}
+	_, err := e.d.Syncer.Flush(contract.WithFlushFolder(ctx, at.cwd), at.spaceID)
+	return err
 }
 
 // ReleaseSpaces releases every session this device runs in one of spaceIDs as a handoff does
@@ -907,7 +989,7 @@ func (e *Engine) releaseAll(reason contract.ContinuationReason, budget time.Dura
 				e.releaseTUI(l, reason, budget)
 				return
 			}
-			e.releaseBare(l, contract.Continuation{Needed: false, Reason: reason, TurnState: contract.TurnIdle, FromDeviceID: &me}, "", budget)
+			e.releaseBare(l, contract.Continuation{Needed: false, Reason: reason, TurnState: contract.TurnIdle, FromDeviceID: &me}, reason, place{}, budget)
 		}(l)
 	}
 	wg.Wait()

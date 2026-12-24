@@ -18,14 +18,12 @@ const PLACES: Record<string, Partial<Record<(typeof WARNING_CODES)[number], stri
   "/#/needs": {
     settings_contains_secret: "A password is in .claude/settings.json",
     project_file_contains_secret: "A password is in shop/.mcp.json",
-    free_plan_quota: "80% of today's free Cloudflare quota is used",
     multiple_credentials: "Claude has two sign-ins on build-box",
     lease_lost_edits: "2 files changed on build-box after the session had moved",
     agent_auth_failed: "Claude's sign-in on build-box was refused",
     protected_change_pending: "1 protected file waits for your OK on build-box",
     auth_failures_high: "Many sign-ins at your hub failed",
     app_password_exposed: "The app password Finder was sent without encryption",
-    storage_over_budget: "85% of your storage limit is used",
   },
   [`/#/machines/${SERVER}`]: {
     git_locked: "Git is busy in shop, so its changes wait",
@@ -46,7 +44,11 @@ const PLACES: Record<string, Partial<Record<(typeof WARNING_CODES)[number], stri
     tool_install_failed: "typescript could not be installed here",
   },
   [`/#/machines/${COMPUTER}`]: { duplicate_instance: "Lunafold runs twice on Studio MacBook" },
-  "/#/machines/hub": { cleanup_failing: "Your hub's cleanup keeps failing" },
+  "/#/machines/hub": {
+    cleanup_failing: "Your hub's cleanup keeps failing",
+    free_plan_quota: "80% of Cloudflare's free day is used",
+    storage_over_budget: "85% of your storage limit is used",
+  },
   [`/#/files/${NS}`]: { delete_kept: "old is back" },
   [`/#/p/${NS}?root=shop`]: { conflict_branch: "Two machines moved a git branch at once" },
   // Its folder is no project here: no session ran in it.
@@ -93,7 +95,7 @@ test("every warning of the hub says what it means at one place, and no screen sh
     for (const [code, words] of Object.entries(own)) expect([code, [...said].filter(([, text]) => text.includes(words)).map(([where]) => where)]).toEqual([code, [at]]);
   }
 
-  // What needs the owner is counted, and nothing else of it: seven sessions, a held delete, a file, and these ten.
+  // What needs the owner is counted, and nothing else of it: seven sessions, a held delete, a file, and these eight.
   await page.goto("/#/");
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: `Home, ${8 + Object.keys(PLACES["/#/needs"]!).length} need you` })).toBeVisible();
 });

@@ -10,8 +10,6 @@ import { liveTempDirs } from "../../src/lib/temp.ts";
 import { saved, type Terminal } from "../helpers/saved.ts";
 import { HOME, TMP } from "../helpers/world.ts";
 
-const DEV = `${HOME}/dev`;
-const big = { files: 9, folders: 9, bytes: 8e9, over: true };
 
 /** What the last line says of this computer and of the account, each beside what the fakes hold. */
 function toldAndTrue(t: Terminal): void {
@@ -42,13 +40,6 @@ function overAtOnce(t: Terminal): void {
 }
 
 describe("a stop", () => {
-  it("a folder that is too big, and nothing smaller in it", () =>
-    saved("too-big", async (t) => {
-      t.folderSizes.set(DEV, big).set(`${DEV}/app`, big);
-      expect(await t.run()).toBe(1);
-      toldAndTrue(t);
-    }));
-
   it("a hub in the account that this computer did not make", () =>
     saved("hub-there", async (t) => {
       t.cf.put(
@@ -82,10 +73,10 @@ describe("a stop", () => {
       toldAndTrue(t);
     }));
 
-  it("storage that nobody turns on", () =>
+  it("storage that somebody asked for and nobody turns on", () =>
     saved("storage-off", async (t) => {
       t.cf.notEntitled = Number.POSITIVE_INFINITY;
-      expect(await t.run()).toBe(1);
+      expect(await t.run("init", "--storage", "r2")).toBe(1);
       toldAndTrue(t);
     }));
 

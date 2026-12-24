@@ -257,7 +257,9 @@ function patchSettings(req: Req) {
   // D-377: the mode the New session form starts on needs no passkey by itself and is no news while the agent asks first
   // in it, or the owner's yes stands. Another one is where his later sessions would start, also after the page that set
   // it is signed out: it asks what a laptop asks for the mode (auth.md §4.4).
-  const formOnly = fields.join() === "newSessionModes";
+  // D-809: `olderWork` costs nothing and deletes nothing, so by itself it asks for nothing, and beside others for nothing more.
+  const others = fields.filter((f) => f !== "olderWork");
+  const formOnly = fields.length > 0 && (others.length === 0 || others.join() === "newSessionModes");
   const modes = Object.entries(patch.newSessionModes ?? {});
   if (!formOnly) requireStepUp(req);
   for (const [agent, mode] of modes) if (!modeAllowed(req.app, agent, mode)) throw invalid("newSessionModes", "not_allowed");

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -238,6 +239,61 @@ func TestSleepWakeNetworkAndShutdown(t *testing.T) {
 	}
 	if _, err := os.Stat(e.paths.Socket); !os.IsNotExist(err) {
 		t.Fatalf("socket left behind: %v", err)
+	}
+}
+
+// keeper is an adapter that counts what it is asked to keep.
+type keeper struct {
+	*fakes.Adapter
+	kept atomic.Int64
+	err  error
+}
+
+func (k *keeper) KeepSessions(context.Context) error {
+	k.kept.Add(1)
+	return k.err
+}
+
+func (k *keeper) ReleaseSessions(context.Context) error { return nil }
+
+// agents.md §4.7: a computer keeps its old conversations once the owner keeps older work on his computers, chosen before
+// the start or during it, once a start, and also when it could not.
+func TestKeepsOldConversationsWhenTheOwnerKeepsThem(t *testing.T) {
+	for name, tc := range map[string]struct {
+		atStart bool
+		err     error
+	}{"chosen before": {atStart: true}, "chosen while it runs": {}, "a file that cannot be written": {atStart: true, err: errors.New("no")}} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			k := &keeper{Adapter: e.adapter, err: tc.err}
+			e.opts.Components.Adapter = func(contract.DeviceKind, string, string) (contract.AgentAdapter, error) { return k, nil }
+			var settings contract.Settings
+			e.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
+				settings = w.Settings
+				if tc.atStart {
+					w.Settings.OlderWork = contract.OlderWorkMachines
+				}
+			})
+			e.start(t)
+			if !tc.atStart {
+				if err := e.router.Push(&contract.SettingsChangedMsg{Settings: settings}); err != nil {
+					t.Fatal(err)
+				}
+				if n := k.kept.Load(); n != 0 {
+					t.Fatalf("asked %d times before he chose", n)
+				}
+			}
+			for range 2 {
+				settings.OlderWork = contract.OlderWorkMachines
+				if err := e.router.Push(&contract.SettingsChangedMsg{Settings: settings}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitFor(t, func() bool { return k.kept.Load() > 0 })
+			if n := k.kept.Load(); n != 1 {
+				t.Fatalf("asked %d times", n)
+			}
+		})
 	}
 }
 

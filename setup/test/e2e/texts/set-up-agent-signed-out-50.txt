@@ -5,4 +5,4 @@
     sign-in opens here now.
   ✓ Claude Code, signed in
   ✓ Lunafold is set up here: ~/dev,
-    https://lunafold-07elsz.you.workers.dev
+    https://lunafold-5cjqx4.you.workers.dev

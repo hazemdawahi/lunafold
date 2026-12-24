@@ -24,7 +24,7 @@
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
   <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=92f6eeee22" defer></script>
+  <script src="/docs/docs.js?v=af6921576b" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -113,12 +113,13 @@ files count too.</p>
 <tbody>
 <tr><td>You pay</td><td data-label="Cloudflare's R2">Nothing up to 10 GB, then $0.0185 per GB a month</td><td data-label="Your own computers">Nothing</td></tr>
 <tr><td>You need</td><td data-label="Cloudflare's R2">A payment method at Cloudflare, such as a card or PayPal</td><td data-label="Your own computers">One tap</td></tr>
-<tr><td>Good to know</td><td data-label="Cloudflare's R2">Lunafold stays inside the free part until you allow more</td><td data-label="Your own computers">If that computer is lost, so is this older work</td></tr>
+<tr><td>Good to know</td><td data-label="Cloudflare's R2">Lunafold stays under 10 GB until you allow more. Your other Cloudflare apps share those 10 GB</td><td data-label="Your own computers">If that computer is lost, so is the work that only it has</td></tr>
 </tbody>
 </table>
 </div>
-<p>Past Cloudflare&#39;s daily limits, sync waits until midnight UTC, and nothing is billed. A very big first sync can take
-more than a day. The Workers Paid plan has no daily limits, and costs at least $5 a month.</p>
+<p>Past Cloudflare&#39;s daily limits, your hub rests until midnight UTC. Your changes wait on your machines, and nothing is
+billed. A very big first sync can take more than a day, because it leaves room for your daily work. The Workers Paid
+plan has no daily limits, and costs at least $5 a month.</p>
 <p>We checked these prices in December 2026. The one for R2 starts in January 2027. Cloudflare&#39;s own pages:
 <a href="https://developers.cloudflare.com/workers/platform/limits/">Workers</a>,
 <a href="https://developers.cloudflare.com/durable-objects/platform/pricing/">Durable Objects</a> and

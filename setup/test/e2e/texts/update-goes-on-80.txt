@@ -7,7 +7,7 @@
     Your hub runs in your own account there. Your browser opens
     now: sign in, then choose Allow.
   ✓ Signed in: Sam's Account.
-  ✓ Your hub: https://lunafold-07elsz.you.workers.dev
+  ✓ Your hub: https://lunafold-5cjqx4.you.workers.dev
 
   ✓ Lunafold 0.5.0 is here: ~/dev,
-    https://lunafold-07elsz.you.workers.dev
+    https://lunafold-5cjqx4.you.workers.dev

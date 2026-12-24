@@ -1,4 +1,4 @@
-import type { DeploymentStatus, Device, MachineStatus } from "../../src/contract.ts";
+import { D, type DeploymentStatus, type Device, type MachineStatus } from "../../src/contract.ts";
 import { requireApproveStepUp, requireStepUp } from "./auth.ts";
 import { later } from "./clock.ts";
 import { asksFirst, endYes, modeAllowed, sessionCounts } from "./sessions.ts";
@@ -120,16 +120,21 @@ export function statusRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, vie
     case "GET /v1/settings":
       return ok(st.status.settings);
     case "PATCH /v1/settings": {
-      const { newSessionModes, ...rest } = body as { newSessionModes?: Record<string, string> };
+      const { newSessionModes, olderWork, ...rest } = body as { newSessionModes?: Record<string, string>; olderWork?: string };
       // D-377: the mode new sessions start in, sent alone, needs no step-up while the agent asks first in it or the owner's
       // yes stands; one the yes does not cover is refused.
       const alone = Object.keys(rest).length === 0 && newSessionModes !== undefined;
-      if (!alone) requireStepUp(ws);
+      // D-809: neither does what stays on his computers, sent alone.
+      const stays = Object.keys(rest).length === 0 && newSessionModes === undefined && olderWork !== undefined;
+      if (!alone && !stays) requireStepUp(ws);
+      if (olderWork !== undefined && olderWork !== "machines") fail(422, "invalid_request", { field: "olderWork" });
       for (const [k, v] of Object.entries(rest)) if (!settingAllowed(k, v)) fail(422, "invalid_request", { field: k });
       if (Object.values(newSessionModes ?? {}).some((mode) => !modeAllowed(st, mode))) fail(422, "invalid_request", { field: "newSessionModes", reason: "not_allowed" });
       if (alone && !st.status.ownerYes && !Object.values(newSessionModes).every(asksFirst)) requireApproveStepUp(ws);
+      // config.md §6: the hub's own storage has an end.
+      if (st.status.storage?.kind === "do" && Number((rest as Record<string, unknown>).storageBudgetBytes ?? 0) > D.doRoomBytes) fail(422, "invalid_request", { field: "storageBudgetBytes", reason: "range" });
       confirmHistoryLoss(st, r, (rest as Record<string, unknown>).historyRetentionDays);
-      Object.assign(st.status.settings, rest);
+      Object.assign(st.status.settings, rest, olderWork ? { olderWork } : {});
       if (newSessionModes) {
         const next = Object.entries({ ...st.status.settings.newSessionModes, ...newSessionModes }).filter(([, mode]) => mode !== "default");
         st.status.settings.newSessionModes = next.length ? Object.fromEntries(next) : undefined;

@@ -204,8 +204,10 @@ func (d *device) touched(paths ...string) {
 		taken = len(e.dirty) == 0
 		e.mu.Unlock()
 	}
-	if err := e.call(testCtx(d.t), func(context.Context) error { return nil }); err != nil {
-		d.t.Fatal(err)
+	for left := 1; left > 0; { // first copies let a call go before them
+		if err := e.call(testCtx(d.t), func(context.Context) error { left = len(e.firsts); return nil }); err != nil {
+			d.t.Fatal(err)
+		}
 	}
 }
 
@@ -1237,9 +1239,8 @@ func TestMovedDuringItsFirstUpload(t *testing.T) {
 	h.want(t, first, []string{"huge <- big"}, map[string]string{"huge": "big"})
 }
 
-// A repository is renamed during the first upload of many, before the first of its own files went out: the folders of all
-// repositories go ahead of all files. While this computer syncs, its files leave the round, since they are gone, and the
-// next one finds them at their new place.
+// A repository is renamed during the first upload of many, after the commit of its folders and before that of its files.
+// While this computer syncs, the files still go to the old place, and the next round brings all of it to the new one.
 func TestMovedDuringTheUploadOfOthers(t *testing.T) {
 	for _, stopped := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stopped %v", stopped), func(t *testing.T) {
@@ -1251,20 +1252,26 @@ func TestMovedDuringTheUploadOfOthers(t *testing.T) {
 				d.write(fmt.Sprintf("a/src/f%d", i), "x")
 			}
 			d.repo("z/app")
+			d.many("z/app", contract.CommitMaxChanges)
 			for i := range 5 {
 				d.write(fmt.Sprintf("z/app/src/f%d", i), fmt.Sprintf("only here: %d", i))
 			}
-			n := 0
-			d.st.onCommit = func(contract.CommitRequest) error {
-				if n++; n > 1 && stopped {
+			d.setMtime("a/src/f0", time.Now().Add(time.Hour)) // the other one goes first
+			folders := false                                  // of z/app are sent
+			d.st.onCommit = func(req contract.CommitRequest) error {
+				if folders && stopped {
 					return contract.NewError(contract.CodeUnavailable, "the router is away")
-				} else if n == 2 {
+				} else if folders && d.exists("z/app") {
 					d.mv("z/app", "z/new")
 				}
+				folders = slices.Contains(requestPaths(req), "z/app")
 				return nil
 			}
 			if _, err := d.s.Flush(testCtx(t), testNS); (err != nil) != stopped {
 				t.Fatalf("the flush: %v", err)
+			}
+			if !stopped && d.exists("z/app") {
+				t.Fatal("nothing was renamed")
 			}
 			if stopped {
 				d.stop()

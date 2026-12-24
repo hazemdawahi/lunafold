@@ -45,9 +45,9 @@ one of them on a branch of its own.
 
 ## A file is deleted or wrong
 
-Open it in the web app and restore an older version. Lunafold keeps 30 days of them, up to the newest 500 of a file.
-Deleted files wait there too, at the end of their folder. Erase one there, and it's gone for good, with its history.
-When many files vanish at once, your phone tells you.
+Open it in the web app and restore an older version. Lunafold keeps 30 days of them, up to the newest 500 of a file, as
+long as your hub has room. Deleted files wait there too, at the end of their folder. Erase one there, and it's gone for
+good, with its history. When many files vanish at once, your phone tells you.
 
 ## The disk is full
 

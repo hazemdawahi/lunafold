@@ -108,11 +108,10 @@ describe("main", () => {
   it("a stop on the way says what went wrong, then what is there", async () => {
     const w = new World();
     const root = packageRoot(w, JSON.stringify(w.digests));
-    w.folderSizes.set(w.cwd, { files: 1, folders: 1, bytes: 8e9, over: true });
-    const r = await run([], w, root);
+    const r = await run(["--folder", `${HOME}/gone`], w, root);
     expect(r.code).toBe(1);
     expect(r.errors).toBe(
-      "  × ~/notes is over 7 GB.\n    Why: Cloudflare's storage is free up to 10 GB, then it bills by the gigabyte.\n    Fix: name the folder you want: `npx lunafold init --folder <path>`\n" +
+      "  × There is no folder ~/gone.\n    Fix: name the folder you want: `npx lunafold init --folder <path>`\n" +
         "  What exists now: Lunafold's program in ~/.lunafold. To take it off this computer: `npx lunafold uninstall`\n",
     );
     expect(w.fs.files.has(`${HOME}/.lunafold/setup.lock`)).toBe(false);

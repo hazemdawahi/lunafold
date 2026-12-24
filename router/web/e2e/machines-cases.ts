@@ -122,7 +122,7 @@ export async function machinesScreen(page: Page, mock: MockClient, browserName: 
   await newLook(page, screen, "Machines");
   await expect(screen.getByRole("heading", { level: 2 })).toHaveText(["Studio MacBook", "cloud", "Your hub", "Daily limits"]);
   await expect(screen.locator('[data-slot="machine-row"]')).toHaveCount(2);
-  await expect(machineRow(page, "Your hub")).toContainText("MB of 100 GB");
+  await expect(machineRow(page, "Your hub")).toContainText("MB of 9 GB");
   await expect(limitsLine(page)).toHaveText("$25 of API spend");
   // Whole, at a phone's width too: a limit is not cut.
   expect(await limitsLine(page).evaluate((el) => (el.firstElementChild ?? el).scrollWidth - (el.firstElementChild ?? el).clientWidth)).toBeLessThanOrEqual(0);
@@ -731,7 +731,7 @@ export async function theCopyKeepsItsPlaces(page: Page, mock: MockClient): Promi
     // Of the hub's numbers all is known but the numbers: their names, their units and what they mean stand there.
     if (route === HUB) {
       await expect(main).toContainText("Keep file history");
-      await expect(main).toContainText("When it is full, only your computers can add files.");
+      await expect(main).toContainText("When it is full, the rest waits on your computers.");
       await expect(main.locator('[data-slot="number-field"]')).toHaveText(["days", "GB"]);
     }
     await release();

@@ -23,7 +23,7 @@ import {
   type SpaceInfo,
 } from "../../../contracts/ts/src/files-service.ts";
 import type { FilesCall } from "../control/files-rpc.ts";
-import type { BlobWrite, Uploader } from "../control/types.ts";
+import type { Uploader } from "../control/types.ts";
 import type { Env } from "../env.ts";
 import type { WebDavContext } from "../webdav/index.ts";
 import { capsOf } from "../lib/caps.ts";
@@ -101,7 +101,8 @@ export class RouterFilesService implements FilesService {
 
   /** webdav.md §8: one `workerChunkBytes` buffer at a time, hashed, CRC continued, stored create-only. */
   async ingest(p: FilesPrincipal, body: ReadableStream<Uint8Array>, opts: IngestOptions): Promise<IngestResult> {
-    const up = await this.call<Uploader>({ op: "ingest", p, declaredLength: opts.declaredLength });
+    const ask = (declaredLength: number | null) => this.call<Uploader>({ op: "ingest", p, declaredLength });
+    let up = await ask(opts.declaredLength);
     const tooLarge = (actual: number | null) =>
       new FilesError("too_large", `the body is larger than ${opts.maxBytes} bytes`, {
         limitName: "webdavPutMaxBytes",
@@ -111,17 +112,18 @@ export class RouterFilesService implements FilesService {
     if (opts.declaredLength !== null && opts.declaredLength > opts.maxBytes) throw tooLarge(opts.declaredLength);
     const reader = body.getReader();
     const chunks: Chunk[] = [];
-    const writes: BlobWrite[] = [];
     const buf = new Uint8Array(DEFAULTS.workerChunkBytes);
     let fill = 0;
     let size = 0;
     let crc = 0;
     const flush = async () => {
       if (fill === 0) return;
+      // Others upload too, so each further chunk asks again: together they pass the budget by one chunk each at most.
+      if (chunks.length > 0) up = await ask(0);
       const bytes = buf.slice(0, fill);
       const sha256 = await sha256Hex(bytes);
       const put = await this.store.putBlob(sha256, bytes, up.keep);
-      writes.push({ sha256, size: fill, existed: put.existed });
+      await reportStored(this.env, up, [{ sha256, size: fill, existed: put.existed }], this.store);
       chunks.push({ sha256, size: fill });
       crc = crc32(bytes, crc);
       fill = 0;
@@ -144,10 +146,8 @@ export class RouterFilesService implements FilesService {
       await flush();
     } catch (err) {
       await reader.cancel(err).catch(() => undefined);
-      await reportStored(this.env, up, writes).catch(() => undefined);
       throw err;
     }
-    await reportStored(this.env, up, writes);
     return { size, chunks, crc32: crc32Hex(crc), contentId: await contentIdOf(chunks) };
   }
 

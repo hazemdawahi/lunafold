@@ -37,7 +37,7 @@ docker exec lunafold-machine lunafold runner health
 
 Open the file in the web app: it shows what your hub holds. Then check `lunafold status`:
 
-- `error`: wait, as Lunafold retries. Past Cloudflare's free daily limit, sync waits until midnight UTC.
+- `error`: wait, as Lunafold retries. Past Cloudflare's free daily limit, your hub rests until midnight UTC.
 - `root_missing`: your folder is missing or empty. Put it back before you run `lunafold sync rescan`, or the rescan
   deletes its files.
 - `deletes held`: a big delete waits for your OK in the web app.

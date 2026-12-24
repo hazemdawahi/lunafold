@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -21,6 +22,8 @@ type statusData struct {
 	pendingDown int64
 	toCome      int64 // the files a first copy that runs now still has to bring (showCopy)
 	lastErr     *contract.ErrorBody
+	waiting     *contract.SyncWaiting
+	behind      map[string]bool // the projects of which something waits here (Behind); never changed in place
 	warnings    map[string]contract.Warning
 	guards      []contract.LocalGuard
 	reviews     []ReviewItem
@@ -54,7 +57,7 @@ func (e *engine) status() contract.NamespaceSyncStatus {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return contract.NamespaceSyncStatus{Namespace: e.ns, AppliedSeq: e.applied, PendingUploads: e.st.pendingUp,
-		PendingDownloads: e.st.pendingDown, LastError: e.st.lastErr}
+		PendingDownloads: e.st.pendingDown, LastError: e.st.lastErr, Waiting: e.st.waiting}
 }
 
 func (e *engine) report() SpaceReport {
@@ -98,7 +101,7 @@ func (e *engine) publish() {
 		}
 		guards = append(guards, contract.LocalGuard{SpaceID: e.ns, Reason: reason, DeleteCount: g.DeleteCount, ConfirmationID: &id})
 	}
-	reviews := e.reviewList()
+	reviews, waiting := e.reviewList(), e.waiting()
 	var pendingDown int64
 	for range e.deferred {
 		pendingDown++
@@ -106,6 +109,11 @@ func (e *engine) publish() {
 	pending := make([]string, 0, len(e.pending))
 	for _, c := range e.pending {
 		pending = append(pending, c.path)
+	}
+	for _, c := range e.firsts { // on a server it is nowhere else; a new folder stands for what is in it
+		if _, above := e.firsts[waitKey{path: parentOf(c.path)}]; !above && !e.laptop() {
+			pending = append(pending, c.path)
+		}
 	}
 	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
 		if e.unsafeRule(p) == "in_use" { // another device's version of it is not on this disk (D-424)
@@ -131,12 +139,25 @@ func (e *engine) publish() {
 	if up == 0 {
 		up = e.putOff()
 	}
+	behind := map[string]bool{}
+	if e.scans == 0 {
+		maps.Copy(behind, e.meta.First) // the first scan finds what is left of them
+	}
+	for _, c := range e.firsts {
+		behind[c.unit] = true
+	}
+	if e.denied {
+		in := e.projects()
+		for _, c := range e.pending {
+			behind[in.of(c.path, c.kind == contract.EntryDir)] = true
+		}
+	}
 	stuck := e.stuckNames()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.st.guards, e.st.reviews, e.st.pending, e.st.unsent = guards, reviews, pending, stuck
+	e.st.guards, e.st.reviews, e.st.pending, e.st.behind, e.st.unsent = guards, reviews, pending, behind, stuck
 	e.st.whole = e.looked && len(e.urgent) == 0
-	e.st.pendingUp, e.st.pendingDown = up, max(pendingDown, e.st.toCome)
+	e.st.pendingUp, e.st.pendingDown, e.st.waiting = up+int64(len(e.firsts)), max(pendingDown, e.st.toCome), waiting
 	if full := len(e.noSpace) > 0; full != e.st.noSpace {
 		e.st.noSpace = full
 		if full { // wake WaitApplied callers
@@ -153,7 +174,7 @@ func (e *engine) publish() {
 		e.st.state = contract.SyncGuardPending
 	case e.st.lastErr != nil:
 		e.st.state = contract.SyncError
-	case e.st.pendingUp > 0 || e.st.pendingDown > 0:
+	case up > 0 || len(e.firsts) > 0 && waiting == nil || e.st.pendingDown > 0: // what waits for room can wait for days
 		e.st.state = contract.SyncSyncing
 	default:
 		e.st.state = contract.SyncIdle
@@ -198,8 +219,9 @@ func (e *engine) putOff() int64 {
 		names, e.putOffAt, e.putOffN = slices.Collect(maps.Keys(e.dirty)), now, 0
 	}
 	e.mu.Unlock()
+	in := e.projects()
 	for _, name := range names {
-		if e.fs != nil && e.putOffN < contract.PendingPathsMax && e.changed(name) {
+		if e.fs != nil && e.putOffN < contract.PendingPathsMax && e.changed(in, name) {
 			e.putOffN++
 		}
 	}
@@ -420,9 +442,9 @@ func (e *engine) unsentNames() []string {
 	}
 	e.mu.Unlock()
 	sort.Strings(names)
-	out := e.unreadPaths()
+	out, in := e.unreadPaths(), e.projects()
 	for i, name := range names {
-		if len(out) < contract.PendingPathsMax && (i == 0 || name != names[i-1]) && e.changed(name) {
+		if len(out) < contract.PendingPathsMax && (i == 0 || name != names[i-1]) && e.changed(in, name) {
 			out = append(out, nfc(name))
 		}
 	}
@@ -437,7 +459,7 @@ func firstPaths(paths []string) []string {
 
 // changed reports whether the local path name has something that would go up and did not: a new or another version, or
 // a delete.
-func (e *engine) changed(name string) bool {
+func (e *engine) changed(in projects, name string) bool {
 	p := nfc(name)
 	st, err := e.fs.lstat(name)
 	r := e.recs[p]
@@ -447,6 +469,9 @@ func (e *engine) changed(name string) bool {
 	}
 	if d := e.upRules.decide(p, st.Kind == kindDir); d.excluded && !(r != nil && e.rules.overrideEntry(d, r.NSO)) {
 		return false
+	}
+	if e.inFirst(in, p, st) {
+		return false // goes with its project, and a flush is complete without that (state.md §2.5)
 	}
 	if st.Kind == kindNone {
 		return r.observed() && r.remote() && !e.away(p, r.Local)
@@ -499,6 +524,28 @@ func (s *Syncer) Guards() []contract.LocalGuard {
 		out = append(out, e.report().Guards...)
 	}
 	return out
+}
+
+var _ contract.BehindTeller = (*Syncer)(nil)
+
+// Behind implements contract.BehindTeller, as of the last round.
+func (s *Syncer) Behind(ns, rel string) bool {
+	e := s.engine(ns)
+	if e == nil {
+		return false
+	}
+	e.mu.Lock()
+	behind := e.st.behind
+	e.mu.Unlock()
+	if len(behind) == 0 {
+		return false
+	}
+	in := projects{behind, func(dir string) bool {
+		_, err := os.Lstat(filepath.Join(e.root, filepath.FromSlash(dir), ".git"))
+		return err == nil
+	}, map[string]bool{}}
+	_, is := behind[in.of(strings.Join(cleanFirstPaths([]string{rel}), ""), true)]
+	return is
 }
 
 // PendingPaths lists the paths of ns not yet committed, the conflict copies the last Flush made for

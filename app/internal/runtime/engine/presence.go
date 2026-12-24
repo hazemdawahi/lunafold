@@ -208,7 +208,7 @@ func (e *Engine) releaseUnknown(l contract.Lease) {
 	me := e.deviceID()
 	cont := contract.Continuation{Needed: true, Reason: contract.ContinuationAgentRestarted, TurnState: contract.TurnUnknown, FromDeviceID: &me}
 	e.nameUnsent(&cont, e.placeOf(l.SessionID).spaceID, true)
-	e.releaseBare(l, cont, "", 0)
+	e.releaseBare(l, cont, contract.ContinuationAgentRestarted, place{}, 0)
 }
 
 // releaseSelfFenced gives back a lease that this device fenced itself and the welcome still lists (IM-10),
@@ -234,7 +234,7 @@ func (e *Engine) releaseSelfFenced(l contract.Lease) {
 		e.replyEnds(l.SessionID)
 	}
 	e.nameUnsent(&cont, e.placeOf(l.SessionID).spaceID, true)
-	e.releaseBare(l, cont, "", 0)
+	e.releaseBare(l, cont, contract.ContinuationSelfFence, place{}, 0)
 	e.forgetTUI(l.SessionID)
 }
 
@@ -279,7 +279,10 @@ func (e *Engine) syncRegistrations(ctx context.Context) {
 // before whatever this device sends next for it (CR-5: the unwrapped terminal, then the release). One that names an open
 // terminal goes out again although nothing changed: the router clears the attachment when the session moves, and would
 // send the session straight back here (D-606). It returns after the answer.
-func (e *Engine) registerSession(ctx context.Context, sid string) {
+func (e *Engine) registerSession(ctx context.Context, sid string) { e.registerAgain(ctx, sid, true) }
+
+// registerAgain is registerSession, without again only when the registration changed.
+func (e *Engine) registerAgain(ctx context.Context, sid string, again bool) {
 	if e.d.Agent == nil {
 		return
 	}
@@ -290,7 +293,7 @@ func (e *Engine) registerSession(ctx context.Context, sid string) {
 	}
 	for _, r := range e.attachLists(regs) {
 		if r.SessionID == sid {
-			e.sendRegistration(ctx, r, true)
+			e.sendRegistration(ctx, r, again)
 		}
 	}
 }
@@ -597,7 +600,7 @@ func (e *Engine) syncStatus() contract.DeviceSyncStatus {
 	for _, ns := range out.Namespaces {
 		if ns.LastError != nil {
 			out.State = contract.SyncError
-		} else if out.State == contract.SyncIdle && (ns.PendingUploads > 0 || ns.PendingDownloads > 0) {
+		} else if out.State == contract.SyncIdle && moves(ns) {
 			out.State = contract.SyncSyncing
 		}
 	}
@@ -626,10 +629,17 @@ func (e *Engine) SpaceStatus() []contract.DaemonSpaceStatus {
 		st := contract.SyncIdle
 		if ns.LastError != nil {
 			st = contract.SyncError
-		} else if ns.PendingUploads > 0 || ns.PendingDownloads > 0 {
+		} else if moves(ns) {
 			st = contract.SyncSyncing
 		}
-		out = append(out, contract.DaemonSpaceStatus{SpaceID: sp.SpaceID, Path: sp.Path, State: st, PendingUploads: ns.PendingUploads, PendingDownloads: ns.PendingDownloads})
+		out = append(out, contract.DaemonSpaceStatus{SpaceID: sp.SpaceID, Path: sp.Path, State: st, PendingUploads: ns.PendingUploads, PendingDownloads: ns.PendingDownloads, Waiting: ns.Waiting})
 	}
 	return out
+}
+
+// moves reports whether files of ns go up or come down now. While first copies wait for the router's room or its next day,
+// what is left to go up is they, but for the seconds of a live edit: a folder that waits for weeks is not "syncing" all
+// that time (state.md §2.5). PendingUploads counts their folders too, so the two numbers say no more than that.
+func moves(ns contract.NamespaceSyncStatus) bool {
+	return ns.PendingDownloads > 0 || ns.PendingUploads > 0 && ns.Waiting == nil
 }

@@ -102,6 +102,16 @@ func (s *Sync) goesOn(sid string, epoch int64) bool {
 // session again (state.md §13.4). aside: this device's copy may not go up (mayGoUp), so nothing was sent.
 func (s *Sync) uploadSession(ctx context.Context, sid string, epoch int64, scope string, lazyBudget int64,
 	flush bool) (aside bool, err error) {
+	defer func() {
+		switch r := s.session(sid); {
+		case aside: // the session is what is stored, and this copy is none of it
+			r.Behind = false
+		case err != nil:
+			r.Behind = !isStale(err)
+		case scope != "": // without one only the transcript went
+			r.Behind = false
+		}
+	}()
 	for try := 1; ; try++ {
 		aside, err = s.sendSession(ctx, sid, epoch, scope, lazyBudget, flush)
 		if try == commitTries || !contract.IsCode(err, contract.CodeConflict) {

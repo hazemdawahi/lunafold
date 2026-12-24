@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -379,12 +380,28 @@ func (e *Engine) placeOf(sid string) place {
 	return place{}
 }
 
-// registrations are A2's registrations of this device's sessions; they name the folders of the terminals'.
+// behind reports whether something of the project around at is only here (contract.BehindTeller).
+func (e *Engine) behind(at place) bool {
+	t, ok := e.d.Syncer.(contract.BehindTeller)
+	return ok && at.spaceID != "" && t.Behind(at.spaceID, at.cwd)
+}
+
+// registrations are A2's registrations of this device's sessions, with what A1 says of their projects; they name the
+// folders of the terminals'.
 func (e *Engine) registrations(ctx context.Context) ([]contract.SessionRegistration, error) {
 	if e.d.Agent == nil {
 		return nil, nil
 	}
 	regs, err := e.d.Agent.Registrations(ctx)
+	regs = slices.Clone(regs)
+	waits := map[place]bool{}
+	for i, r := range regs {
+		at := place{r.SpaceID, r.Cwd}
+		if _, asked := waits[at]; !asked {
+			waits[at] = e.behind(at)
+		}
+		regs[i].Behind = r.StateSync != contract.StateSyncMetadata && (r.Behind || waits[at]) // metadata says more
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, r := range regs {

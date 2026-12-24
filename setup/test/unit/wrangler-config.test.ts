@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { join, dirname } from "node:path";
 import { Ajv } from "ajv";
 import { describe, expect, it } from "vitest";
-import { buildWranglerConfig, configSha256, requiredSecrets, type WorkerConfigParams } from "../../src/lib/wrangler-config.ts";
+import { buildWranglerConfig, configSha256, type WorkerConfigParams } from "../../src/lib/wrangler-config.ts";
 import { DEFAULTS } from "../../src/contract.ts";
 
 // The JSON schema shipped with the pinned wrangler (definitions.RawConfig is the wrangler.json shape).
@@ -22,6 +22,7 @@ const base: WorkerConfigParams = {
   customDomain: false,
   storage: "r2",
   bucketName: "lunafold-abc123",
+  ownStorage: false,
   machine: { provider: "fly", app: "lunafold-abc123", machineId: "e2865013d47e18", region: "iad", flyPlan: "paid", image: IMAGE },
   workspace: "my notes",
   madeOn: "MacBook-Pro",
@@ -112,8 +113,10 @@ describe("wrangler.json (config.md §4)", () => {
   });
 
   it("required secrets follow the machine and storage", () => {
-    expect(requiredSecrets({ machine: { provider: "own", image: IMAGE }, storage: "r2" })).toEqual(["LUNAFOLD_BOOTSTRAP_SHA256"]);
-    expect(requiredSecrets({ machine: { provider: "none" }, storage: "s3" })).toEqual([
+    const required = (p: Partial<WorkerConfigParams>) => (buildWranglerConfig({ ...base, ...p }).secrets as { required: string[] }).required;
+    expect(required({ machine: { provider: "own", image: IMAGE }, storage: "r2" })).toEqual(["LUNAFOLD_BOOTSTRAP_SHA256"]);
+    expect(required({ machine: { provider: "own", image: IMAGE }, storage: "do", ownStorage: true })).toEqual(["LUNAFOLD_BOOTSTRAP_SHA256"]);
+    expect(required({ machine: { provider: "none" }, storage: "s3" })).toEqual([
       "LUNAFOLD_BOOTSTRAP_SHA256",
       "S3_ACCESS_KEY_ID",
       "S3_SECRET_ACCESS_KEY",

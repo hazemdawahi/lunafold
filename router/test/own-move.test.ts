@@ -4,7 +4,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULTS } from "../../contracts/ts/src/index.ts";
+import { DEFAULTS, UPLOAD_HEADER, UPLOAD_HEADER_NOW } from "../../contracts/ts/src/index.ts";
 import { MovingStore } from "../src/blobs/moving.ts";
 import { shardOf } from "../src/blobs/own.ts";
 import type { Control } from "../src/control/control.ts";
@@ -34,7 +34,7 @@ describe("the move to a bucket", () => {
     await until(async () => {
       await readAll(10);
       const { storage } = await status();
-      expect(storage.kind).toBe("r2");
+      expect([storage.kind, storage.own]).toEqual([(await meta("home")) === "own" ? "do" : "r2", true]);
       if (storage.move?.copiedBytes > 0) seen.push(storage.move.copiedBytes / storage.move.totalBytes);
       return moved();
     });
@@ -44,7 +44,7 @@ describe("the move to a bucket", () => {
     expect(seen.at(-1)).toBeLessThanOrEqual(1);
     await readAll();
     for (const p of [...hub.files.values()].flat()) expect([await inBucket(p), await inOwn(p)]).toEqual([true, true]);
-    expect((await status()).storage).toEqual({ kind: "r2", usedBytes: expect.any(Number) });
+    expect((await status()).storage).toEqual({ kind: "r2", usedBytes: expect.any(Number), own: true });
     // Nothing more is due before the hourly work.
     expect([await meta("move"), await withApp((app) => app.maintenance.move.due(hub.t))]).toEqual([null, Infinity]);
   });
@@ -107,6 +107,38 @@ describe("the move to a bucket", () => {
     await advance(nextUtcMidnight(hub.t) - hub.t + 1000);
     await until(moved);
     await readAll();
+  });
+
+  it("takes rows of the free day only for the copies that it keeps here, and none for what can wait in its last four tenths", async () => {
+    deploy("r2");
+    await save("a.txt", 5000);
+    await until(moved);
+    const now = { [UPLOAD_HEADER]: UPLOAD_HEADER_NOW };
+    const send = async (percent: number, headers = {}) => {
+      await spend(percent);
+      const p = await piece(500);
+      await ok(call("PUT", `/v1/blobs/${p.sha}`, laptop(), p.bytes, headers), 201);
+      return [await inBucket(p), await inOwn(p)];
+    };
+    const wait = 100 - DEFAULTS.doWaitReservePercent;
+    const live = 100 - DEFAULTS.doRowsReservePercent;
+    expect([await send(wait - 1), await send(wait), await send(wait, now), await send(live - 1, now), await send(live, now)]).toEqual([
+      [true, true], [true, false], [true, true], [true, true], [true, false],
+    ]);
+
+    // Four rows for a large piece, and none for one that this storage had no room for.
+    await spend(0);
+    const rows = async (refused: boolean) => {
+      const p = await piece(4 * MIB);
+      const open = refused ? between(p, "keep", () => Promise.reject(new Error("no room"))) : () => {};
+      const before = (await used()).rows;
+      await ok(put(p), 201);
+      open();
+      expect(await inBucket(p)).toBe(true);
+      return (await used()).rows - before;
+    };
+    // The count saves itself now and then, which is a row too.
+    expect(Math.abs((await rows(true)) + 4 - (await rows(false)))).toBeLessThanOrEqual(1);
   });
 
   it("goes on after a bucket that failed anywhere, and after an object that was replaced in the middle of a step", async () => {
@@ -271,7 +303,7 @@ describe("the move to a bucket", () => {
     deploy("s3");
     await until(moved);
     await save("after.txt", 5000);
-    expect((await status()).storage).toEqual({ kind: "s3", usedBytes: expect.any(Number) });
+    expect((await status()).storage).toEqual({ kind: "s3", usedBytes: expect.any(Number), own: true });
     for (const p of [...hub.files.values()].flat()) expect(await sha256Hex(objects.get(blobKey(p.sha))!)).toBe(p.sha);
     expect(await bucketKeys()).toEqual([]);
     await readAll();
@@ -331,7 +363,7 @@ describe("the own storage beside the bucket", () => {
     const fresh = [...hub.files].filter(([path]) => path.startsWith("new")).flatMap(([, parts]) => parts);
     for (const p of fresh) expect([await inBucket(p), await inOwn(p)]).toEqual([false, true]);
     // The status does not call this a move, and says after three tries what is wrong.
-    expect([await meta("home"), (await status()).storage]).toEqual(["both", { kind: "r2", usedBytes: expect.any(Number) }]);
+    expect([await meta("home"), (await status()).storage]).toEqual(["both", { kind: "r2", usedBytes: expect.any(Number), own: true }]);
     await advance(1500);
     expect(await cleanupWarnings()).toEqual([]);
     for (let i = 0; i < 2; i++) await advance(HOUR_MS);

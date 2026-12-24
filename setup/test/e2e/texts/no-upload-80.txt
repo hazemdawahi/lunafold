@@ -14,5 +14,5 @@
     Fix: run the same command again. It goes on from here.
     Setup ended the Cloudflare sign-in it made.
   What exists now: Lunafold's program in ~/.lunafold and the
-  storage lunafold-5cjqx4 in your Cloudflare account. To take it
+  storage lunafold-07elsz in your Cloudflare account. To take it
   off this computer: `npx lunafold uninstall`

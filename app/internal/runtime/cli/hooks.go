@@ -40,6 +40,9 @@ func runHooks(ctx context.Context, e *Env, args []string) error {
 		err = h.Install(ctx, e.Executable)
 	} else {
 		err = h.Uninstall(ctx)
+		if k, ok := ad.(contract.SessionKeeper); ok && err == nil {
+			err = k.ReleaseSessions(ctx) // agents.md §4.7
+		}
 	}
 	if err != nil {
 		return err

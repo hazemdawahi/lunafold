@@ -1,15 +1,16 @@
-import type { DeploymentStatus } from "../../contract.ts";
-import { formatBytes } from "../../lib/format.ts";
+import type { DeploymentStatus, StorageStatus } from "../../contract.ts";
+import { formatStored, formatTime } from "../../lib/format.ts";
+import { roomLimit, type HubRoom } from "../../state/hubRoom.ts";
 import type { Fact } from "./facts.ts";
 
-// What the hub holds and what it is, in words. Today's hub counts its folders; a newer one says what its storage really
+// What the hub holds and what it is, in words. An older hub counts its folders; a newer one says what its storage really
 // holds, earlier versions included (`storage`), and that number then counts.
 
-type Holding = Pick<DeploymentStatus, "spaces" | "settings"> & { storage?: { usedBytes?: unknown } };
+type Holding = Pick<DeploymentStatus, "spaces" | "settings"> & { storage?: { kind?: StorageStatus["kind"]; usedBytes?: unknown } };
 
 export interface Stored {
   used: number;
-  /** The owner's limit; 0 when there is none to say. */
+  /** What it may hold: the owner's limit, or the hub's own storage where that is less. 0 when there is none to say. */
   limit: number;
   /** 0 to 100. */
   share: number;
@@ -18,7 +19,7 @@ export interface Stored {
 export function storedOf(status: Holding): Stored {
   const said = status.storage?.usedBytes;
   const used = typeof said === "number" && Number.isFinite(said) && said >= 0 ? said : status.spaces.reduce((n, s) => n + s.totalBytes, 0);
-  const limit = status.settings.storageBudgetBytes;
+  const limit = roomLimit(status);
   return { used, limit, share: limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0 };
 }
 
@@ -27,11 +28,46 @@ const SEEN_PERCENT = 2;
 /** How far the bar goes, 0 to 100. */
 export const barOf = ({ used, limit, share }: Stored): number => (used > 0 && limit > 0 ? Math.max(SEEN_PERCENT, share) : 0);
 
-/** "700 MB of 100 GB". */
+/** "700 MB of 3.5 GB". */
 export function storedWords(status: Holding): string {
   const { used, limit } = storedOf(status);
-  return limit > 0 ? `${formatBytes(used)} of ${formatBytes(limit)}` : formatBytes(used);
+  return limit > 0 ? `${formatStored(used)} of ${formatStored(limit)}` : formatStored(used);
 }
+
+/** "1.2 of 3.4 GB"; "700 MB of 3.4 GB" where the two have other units. */
+function part(some: number, all: number): string {
+  const [a, b] = [formatStored(some), formatStored(all)];
+  const [n, unit] = a.split(" ");
+  return `${b.endsWith(` ${unit}`) ? n : a} of ${b}`;
+}
+
+/** What the hub's page says of its room, in one line; null when there is nothing to say. A hub that refuses is a warning. */
+export function roomLine(room: HubRoom, now: number, locale?: string): string | null {
+  switch (room.show) {
+    case "move":
+      return room.total > 0 ? `Moving to your new storage: ${part(room.copied, room.total)}.` : "Moving to your new storage.";
+    case "day":
+      return room.until > now ? `${room.bytes ? `${formatStored(room.bytes)} more` : "The rest"} goes up after ${formatTime(room.until, locale)}, when Cloudflare's free day starts again.` : null;
+    case "kept":
+      return `What has no room here stays on your computers.${room.more === "raise" ? " A higher storage limit brings it in." : ""}`;
+    case "ask": {
+      const says = { waits: workWaits(room.bytes), almost: "Your hub is almost full.", full: "Your hub is full. New work stays on your machines." }[room.why];
+      return `${says}${room.more === "raise" ? " A higher storage limit brings it in." : ""}`;
+    }
+    default:
+      return null;
+  }
+}
+
+/** From when on earlier versions are there, once some of them made room before their time (state.md §7.2). */
+export function historyLine(status: DeploymentStatus, locale?: string): string | null {
+  const from = status.storage?.historyFrom;
+  if (typeof from !== "number" || from <= status.serverTime - status.settings.historyRetentionDays * 86_400_000) return null;
+  return `Earlier versions of files are kept from ${new Date(from).toLocaleDateString(locale, { month: "short", day: "numeric" })} on. Older ones made room.`;
+}
+
+/** "4.7 GB of your work needs a place." */
+export const workWaits = (bytes: number | null): string => `${bytes ? formatStored(bytes) : "Some"} of your work needs a place.`;
 
 /** "1,200 files". */
 export const filesWords = (n: number): string => `${n.toLocaleString()} ${n === 1 ? "file" : "files"}`;

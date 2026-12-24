@@ -171,7 +171,7 @@ function deviceOf(req: Req): StoredDevice {
 function able(req: Req, s: SessionRec, d: StoredDevice | null): StoredDevice {
   const reason = d === null ? "laptop_away" : sessionsOf(req).refuses(s, d, req.at);
   if (d !== null && reason === null) return d;
-  if (d?.kind === "laptop" && reason === "state_unavailable") throw new FilesError("state_unavailable", "only another laptop has this session's conversation", { deviceId: s.registeredByDeviceId });
+  if (d?.kind === "laptop" && reason === "state_unavailable") throw new FilesError("state_unavailable", "only another device has all of this session", { deviceId: s.behind ?? s.registeredByDeviceId });
   if (d?.kind !== "machine") throw new FilesError("laptop_not_present", "the laptop is not present");
   throw new FilesError("machine_unavailable", "the machine cannot take the session now", { deviceId: d.deviceId, reason });
 }
@@ -395,7 +395,10 @@ function pick(req: Req, pickOf: (s: SessionRec) => StoredDevice | null, absent: 
   const isThere = d?.deviceId === (s.lease?.holderDeviceId ?? ss.place(s)?.deviceId);
   const moved = isThere ? null : req.app.projects.moved(s, req.at);
   if (moved !== null) throw new FilesError("folder_moved", "the session's folder was renamed or moved", moved);
-  if (!ss.pick(s, able(req, s, d), when, req.at)) return reply(200, { changed: false });
+  const to = able(req, s, d);
+  // What still has to go up would be refused, and the session would end on neither device (D-811).
+  if (!isThere && (s.lease !== null || ss.lacks(s, to, req.at) !== null)) req.app.checkDeviceUpload(req.at, true);
+  if (!ss.pick(s, to, when, req.at)) return reply(200, { changed: false });
   s.derived = ss.derive(s, req.at);
   return reply(202, { session: summaryOf(s) });
 }

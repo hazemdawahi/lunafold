@@ -1,5 +1,5 @@
 // Device registry (files-api.md §12, stream.md §3, §7.6).
-import { DEFAULTS, type AgentAuthStatus, type Device, type PathProfile, type Presence } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type AgentAuthStatus, type Device, type PathProfile, type Presence, type StorageWaiting } from "../../../contracts/ts/src/index.ts";
 import { newId } from "../lib/ids.ts";
 import type { Db } from "./db.ts";
 import { showReport, type Report } from "./reports.ts";
@@ -137,6 +137,15 @@ export class Devices {
   reset(): void {
     this.cache.clear();
     this.loaded = false;
+  }
+
+  /** The most that waits on one device (files-api.md §14.1, D-810): two of them can wait with the same files, so no sum. */
+  waiting(): StorageWaiting | null {
+    let most: StorageWaiting | null = null;
+    for (const { deviceId, report } of this.active()) {
+      if (report?.waiting !== undefined && report.waiting.bytes > (most?.bytes ?? -1)) most = { ...report.waiting, deviceId };
+    }
+    return most;
   }
 
   primaryLaptop(): StoredDevice | null {

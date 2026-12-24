@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import example from "../../../contracts/examples/config/Settings.json";
 import type { Settings } from "../src/contract.ts";
-import { allowedText, draftFrom, NUMBER_FIELDS, parseValue, patchFrom, rebased, type NumberField } from "../src/state/settings.ts";
+import { allowedText, draftFrom, keepFields, NUMBER_FIELDS, parseValue, patchFrom, rebased, type NumberField } from "../src/state/settings.ts";
 
 const settings = example as unknown as Settings;
 const field = (key: string) => NUMBER_FIELDS.find((f) => f.key === key) as NumberField;
@@ -23,7 +23,7 @@ describe("settings form (config.md §6, files-api.md §14)", () => {
 
   it("sends only the changed fields, in contract units", () => {
     const d = { ...draftFrom(settings), awaitingInputMaxS: "90", storageBudgetBytes: "200", pathMode: "rewrite" as const };
-    expect(patchFrom(settings, d)).toEqual({ patch: { awaitingInputMaxS: 5400, storageBudgetBytes: 200 * 1073741824, pathMode: "rewrite" }, errors: {} });
+    expect(patchFrom(settings, d)).toEqual({ patch: { awaitingInputMaxS: 5400, storageBudgetBytes: 200_000_000_000, pathMode: "rewrite" }, errors: {} });
   });
 
   it("accepts the edges of each range and refuses one past them", () => {
@@ -61,11 +61,27 @@ describe("settings form (config.md §6, files-api.md §14)", () => {
     expect(patchFrom(elsewhere, draft)).toEqual({ patch: { historyRetentionDays: 7 }, errors: {} });
   });
 
+  it("the storage limit goes as far as the hub's storage does, in tenths of Cloudflare's GB", () => {
+    const limit = (kind?: "do" | "r2" | "s3", typed?: string) => keepFields(kind && { kind }, typed).find((f) => f.key === "storageBudgetBytes")!;
+    expect([undefined, "do" as const, "r2" as const, "s3" as const].map((k) => allowedText(limit(k)))).toEqual(["2–1099 GB", "2–3.5 GB", "2–1099 GB", "2–1099 GB"]);
+    expect(["3.5", "3,5", " 3 ", "2"].map((t) => parseValue(limit("do"), t))).toEqual([3_500_000_000, 3_500_000_000, 3_000_000_000, 2_000_000_000].map((value) => ({ value })));
+    for (const bad of ["3.6", "1", "3.55", "3.", ".5", "", "-3"]) expect(parseValue(limit("do"), bad), bad).toHaveProperty("error");
+    expect(parseValue(limit("do"), "9")).toEqual({ error: "Allowed: 2–3.5 GB." });
+    expect(patchFrom(settings, { ...draftFrom(settings), storageBudgetBytes: "9" }, { kind: "do" }).errors).toHaveProperty("storageBudgetBytes");
+    expect(patchFrom(settings, { ...draftFrom(settings), storageBudgetBytes: "9.5" }, { kind: "r2" }).patch).toEqual({ storageBudgetBytes: 9_500_000_000 });
+  });
+
+  it("more than the free part of R2 says what a GB more costs, and only there", () => {
+    const hint = (kind: "do" | "r2" | "s3", typed: string) => keepFields({ kind }, typed)[1]!.hint;
+    expect(hint("r2", "9.1")).toBe("R2 is free up to 10 GB. After that, 1 GB more costs $0.0185 a month.");
+    for (const h of [hint("r2", "9"), hint("r2", ""), hint("r2", "x"), hint("s3", "50"), hint("do", "50")]) expect(h).toBe("When it is full, the rest waits on your computers.");
+  });
+
   it("a value that is not a whole number of shown units is shown rounded and never written back", () => {
     const odd = { ...settings, awaitingInputMaxS: 100, storageBudgetBytes: 1500000000 };
     const d = draftFrom(odd);
     expect(d.awaitingInputMaxS).toBe("1.67");
-    expect(d.storageBudgetBytes).toBe("1.4");
+    expect(d.storageBudgetBytes).toBe("1.5");
     expect(patchFrom(odd, d)).toEqual({ patch: {}, errors: {} });
   });
 });
