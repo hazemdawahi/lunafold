@@ -95,8 +95,11 @@ export function expectViewerSawLogOnce(v: Viewer, sessionId: string, routerEvent
   const seqs = deliveredSeqs(v, sessionId);
   const dupes = seqs.filter((s, i) => seqs.indexOf(s) !== i);
   expect(dupes, "seqs the viewer received twice").toEqual([]);
-  expect(seqs, "seqs the viewer received, in order").toEqual(routerEvents.map((e) => e.seq));
-  const got = v.sessionEvents(sessionId) as CanonicalEvent[];
+  // The log can grow after routerEvents was read: what the viewer got since then has to go on in order, too.
+  const last = routerEvents.at(-1)?.seq ?? 0;
+  const later = seqs.filter((s) => s > last).map((_, i) => last + 1 + i);
+  expect(seqs, "seqs the viewer received, in order").toEqual([...routerEvents.map((e) => e.seq), ...later]);
+  const got = (v.sessionEvents(sessionId) as CanonicalEvent[]).filter((e) => e.seq <= last);
   expect(got.map((e) => [e.seq, e.eventKey, e.contentHash]), "viewer events").toEqual(routerEvents.map((e) => [e.seq, e.eventKey, e.contentHash]));
   expect(unmatchedViewerPrompts(renderMap(got)), "viewer prompts shown twice or not at all").toEqual([]);
 }
